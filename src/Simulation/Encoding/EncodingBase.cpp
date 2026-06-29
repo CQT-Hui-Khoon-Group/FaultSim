@@ -1,0 +1,224 @@
+////////////////////////////////////////////////////////////
+/// @file EncodingBase.cpp
+/// @brief Implementation of the EncodingBase class for quantum error correction encodings.
+///
+/// This file contains the implementation of the EncodingBase class member functions.
+/// The class serves as an abstract base class for various types of quantum encodings
+/// used in simulation, including full error-correcting codes and mitigation-oriented schemes.
+///
+/// Author: Mark Myers II with the aid of Cursor
+/// Tabsize: 2 spaces
+////////////////////////////////////////////////////////////
+
+#include <Simulation/Noise/Noise.hpp>
+
+#include "EncodingBase.hpp"
+
+#include <cstdlib>
+
+#include <algorithm>
+#include <stdexcept>
+
+EncodingBase::EncodingBase(
+    const std::string& encodingIdentifier,
+    const std::string& simulatorIdentifier)
+    : encodingIdentifier(encodingIdentifier) {
+  (void)(simulatorIdentifier);
+}
+
+void EncodingBase::Initialize(
+    const std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
+    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>& initializationObservableConfigs,
+    Noise& noise,
+    bool noisyLogicalInitialization,
+    bool noisyLogicalObservables,
+    const std::string& simulatorIdentifier) {
+  if (initializationObservableConfigs.empty()) {
+    throw std::invalid_argument("EncodingBase::Initialize: initialization/observable configuration map must not be empty.");
+  }
+
+  noisyInitalization = noisyLogicalInitialization;
+  noisyObservables = noisyLogicalObservables;
+  circuitConfigurations.clear();
+  encodedIdealInitalizationStates.clear();
+  encodedIdealObservableCircuits.clear();
+  encodedCircuit.clear();
+  logicalCircuit.clear();
+  logicalQubits.clear();
+  logicalQubitID.clear();
+  logicalQubitCount = 0;
+  encodedQubitCount = 0;
+
+  circuitConfigurations = initializationObservableConfigs;
+  logicalCircuit = circuitLayouts.begin()->second;
+  const auto logicalQubitSet = GetQubitCoordinates(logicalCircuit);
+  logicalQubits.clear();
+  logicalQubitID.clear();
+  logicalQubits.reserve(logicalQubitSet.size());
+  logicalQubitID.reserve(logicalQubitSet.size());
+  uint64_t logicalIndex = 0;
+  for (const auto& logicalQubit : logicalQubitSet) {
+    logicalQubits.push_back(logicalQubit);
+    logicalQubitID.emplace(logicalQubit, logicalIndex++);
+  }
+  logicalQubitCount = logicalQubits.size();
+
+  EncodeCircuits(noise, simulatorIdentifier);
+  uninitialized = false;
+}
+
+void EncodingBase::Setup(
+    Noise& noise) {
+  (void)(noise);
+}
+
+std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> EncodingBase::Run(
+    Noise& noise,
+    Decoding& decoding,
+    const std::string& simulatorIdentifier) {
+  (void)(decoding);
+  (void)(noise);
+  (void)(simulatorIdentifier);
+  if (uninitialized) {
+    throw std::runtime_error("Encoding must be initialized before running");
+  }
+  return {};
+}
+
+void EncodingBase::EncodeCircuits(
+    Noise& noise,
+    const std::string& simulatorIdentifier) {
+  Setup(noise);
+
+  if (!noisyInitalization) {
+    for (const auto& [initState, obsConfigs] : circuitConfigurations) {
+      (void)(obsConfigs);
+      if (!encodedIdealInitalizationStates.contains(initState)) {
+        encodedIdealInitalizationStates.emplace(
+            initState,
+            EncodeState(initState, noise, simulatorIdentifier));
+      }
+    }
+  }
+
+  EncodeCircuit(noise);
+}
+
+const std::unordered_map<char, std::uint16_t>& EncodingBase::GetCorrectionCapacities() const {
+  static const std::unordered_map<char, std::uint16_t> empty;
+  return empty;
+}
+
+bool EncodingBase::CheckDecoderSupport(
+    const std::vector<std::string>& decoderIdentifiers) const {
+  bool supportsNonNativeDecoder = false;
+  for (const auto& decoderIdentifier : decoderIdentifiers) {
+    const bool isSupported = supportedDecoderIdentifiers.contains(decoderIdentifier);
+    if (decoderIdentifier != NATIVE_DECODER_IDENTIFIER && isSupported) {
+      supportsNonNativeDecoder = true;
+    }
+    if (!isSupported) {
+      throw std::invalid_argument("EncodingBase::CheckDecoderSupport: Unsupported decoder identifier: " + decoderIdentifier);
+    }
+  }
+  return supportsNonNativeDecoder;
+}
+
+const std::vector<FaultEvent>& EncodingBase::GetFaultOutcomes(
+    const Noise& noise,
+    const std::string& circuitIdentifier) const {
+  (void)(noise);
+  (void)(circuitIdentifier);
+  static const std::vector<FaultEvent> empty;
+  return empty;
+}
+
+const CircuitLayout& EncodingBase::GetLogicalCircuit() const {
+  return logicalCircuit;
+}
+
+const std::vector<QubitCoordinates>& EncodingBase::GetLogicalQubits() const {
+  return logicalQubits;
+}
+
+int EncodingBase::GetLogicalQubitCount() const {
+  return logicalQubitCount;
+}
+
+const std::vector<std::vector<CircuitLayout>>& EncodingBase::GetEncodedCircuit() const {
+  return encodedCircuit;
+}
+
+int EncodingBase::GetEncodedQubitCount() const {
+  return encodedQubitCount;
+}
+
+const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>& EncodingBase::GetCircuitConfigurations() const {
+  return circuitConfigurations;
+}
+
+std::string EncodingBase::GetEncodingIdentifier(
+    bool filesystemSafe) const {
+  if (!filesystemSafe) {
+    return encodingIdentifier;
+  }
+  return FilesystemPathSanitizer(encodingIdentifier);
+}
+
+bool EncodingBase::HasNoisyInitalization() const {
+  return noisyInitalization;
+}
+
+bool EncodingBase::HasNoisyObservables() const {
+  return noisyObservables;
+}
+
+double EncodingBase::ComputeSampleFidelity(
+    const PauliEigenstate& initialization,
+    const std::vector<QubitCoordinates>& qubitsToCheck,
+    const std::unordered_map<QubitCoordinates, std::int8_t>& measurementRegister) const {
+  double trialSample = 1.0;
+  for (const QubitCoordinates& logicalQubit : qubitsToCheck) {
+    const auto outcomeIt = measurementRegister.find(logicalQubit);
+    if (outcomeIt == measurementRegister.end()) {
+      throw std::runtime_error(
+          "EncodingBase::ComputeSampleFidelity: missing measurement outcome for logical qubit");
+    }
+
+    bool plusEigen = true;
+    const auto initIt = initialization.find(logicalQubit);
+    if (initIt != initialization.end()) {
+      plusEigen = initIt->second.second;
+    }
+
+    const std::int8_t measurementOutcome = outcomeIt->second;
+    const std::int8_t outcomeSign = measurementOutcome < 0 ? static_cast<std::int8_t>(-1) : static_cast<std::int8_t>(1);
+    if (std::abs(measurementOutcome) == 2) {
+      trialSample *= 0.5;
+      continue;
+    }
+    if ((outcomeSign == -1 && plusEigen) || (outcomeSign == 1 && !plusEigen)) {
+      return 0.0;
+    }
+  }
+
+  return trialSample;
+}
+
+double EncodingBase::ComputeSampleObservableExpectation(
+    const PauliOperator& observable,
+    const std::unordered_map<QubitCoordinates, std::int8_t>& measurementRegister) const {
+  int product = 1;
+  for (const auto& [logicalQubit, letter] : observable.second) {
+    (void)(letter);
+    const auto outcomeIt = measurementRegister.find(logicalQubit);
+    if (outcomeIt == measurementRegister.end()) {
+      throw std::runtime_error(
+          "EncodingBase::ComputeSampleObservableExpectation: missing measurement outcome for observable support qubit");
+    }
+    const std::int8_t measurementOutcome = outcomeIt->second;
+    product *= measurementOutcome < 0 ? -1 : 1;
+  }
+
+  return product;
+}

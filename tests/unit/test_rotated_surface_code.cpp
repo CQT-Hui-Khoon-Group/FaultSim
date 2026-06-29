@@ -1,0 +1,1740 @@
+////////////////////////////////////////////////////////////
+/// @file test_rotated_surface_code.cpp
+/// @brief Unit tests for RotatedSurfaceCode geometry, encoding, and decoding.
+////////////////////////////////////////////////////////////
+
+#include <Simulation/Circuit/Memory.hpp>
+#include <Simulation/Configurator/Configurator.hpp>
+#include <Simulation/Decoding/Decoding.hpp>
+#include <Simulation/Encoding/Encoding.hpp>
+#include <Simulation/Encoding/ErrorCorrectionCodeBase.hpp>
+#include <Simulation/Encoding/RotatedSurfaceCode.hpp>
+#include <Simulation/Logging/Logging.hpp>
+#include <Simulation/Noise/Noise.hpp>
+#include <Simulation/Utility/Operations.hpp>
+
+#include <gtest/gtest.h>
+#include <test_paths.hpp>
+
+#include <algorithm>
+#include <array>
+#include <filesystem>
+#include <functional>
+#include <iomanip>
+#include <limits>
+#include <map>
+#include <random>
+#include <sstream>
+#include <unordered_map>
+#include <unordered_set>
+
+static constexpr std::tuple<double, double, int> rotatedTestNoiseRange = {1e-5, 1e-3, 3};
+static constexpr const char* DEFAULT_PHYSICAL_METRIC = "ChannelInfidelity(WRST)";
+
+static CircuitLayout BuildRotatedMemoryBody() {
+  return {{{"I", {{0}}}}};
+}
+
+static void InitializeRotatedEncoding(
+    Encoding& encoding,
+    Noise& noise,
+    const CircuitLayout& body,
+    const PauliEigenstate& initialization,
+    const PauliOperator& observable,
+    const std::string& circuitId = "RotatedCircuit") {
+  std::unordered_map<std::string, CircuitLayout> circuitLayouts;
+  circuitLayouts[circuitId] = body;
+
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs;
+  initObs[initialization] = {{observable, circuitId}};
+
+  encoding().Initialize(
+      circuitLayouts,
+      initObs,
+      noise,
+      false,
+      false,
+      "StabilizerState");
+  noise.localization().Initialize(encoding, noise);
+  noise.localization().ConstructNoiseMap(encoding, noise);
+}
+
+static void InitializeRotatedDecoding(
+    Encoding& encoding,
+    Noise& noise,
+    Decoding& decoding,
+    const std::string& circuitId) {
+  if (!encoding().CheckDecoderSupport(decoding.GetDecoderIdentifiers())) {
+    return;
+  }
+  const std::vector<FaultEvent>& faultEvents = encoding().GetFaultOutcomes(noise, circuitId);
+  decoding.Initialize(faultEvents, noise);
+}
+
+class RotatedValidationAccessor : public RotatedSurfaceCode {
+ public:
+  using RotatedSurfaceCode::RotatedSurfaceCode;
+
+  TrialData RunConfiguredTrial(
+      Decoding& decoding,
+      const PauliEigenstate& initialization,
+      const PauliOperator& observable,
+      const SampledFaultConfiguration& faultConfiguration,
+      const std::string& simulatorIdentifier = "StabilizerState") {
+    if (uninitialized) {
+      throw std::runtime_error("RotatedValidationAccessor::RunConfiguredTrial: encoding not initialized");
+    }
+
+    Simulator state(simulatorIdentifier, static_cast<std::uint64_t>(encodedQubitCount));
+    if (!noisyInitalization) {
+      state = encodedIdealInitalizationStates.at(initialization);
+      const auto& priorMeasurements = state().GetMeasurementRegister();
+      if (!priorMeasurements.empty()) {
+        state().SetCycleIndex(priorMeasurements.rbegin()->first + 1);
+      }
+    } else {
+      throw std::runtime_error("RotatedValidationAccessor::RunConfiguredTrial: noisy initialization is not used in this validation");
+    }
+
+    std::size_t endingCycleIndex = encodedCircuit.size();
+    if (noisyObservables && endingCycleIndex > 0) {
+      --endingCycleIndex;
+    }
+    for (std::size_t cycle = 0; cycle < endingCycleIndex; ++cycle) {
+      state().Evolve(encodedCircuit[cycle], faultConfiguration, *validationNoise);
+    }
+
+    TrialData trial;
+    trial.trialWeight = 1.0;
+    trial.SetFaultConfiguration(faultConfiguration);
+    const Noise* previousActiveDecodeNoise = activeDecodeNoise;
+    activeDecodeNoise = validationNoise;
+    std::unordered_map<std::string, double> expectations;
+    try {
+      expectations = DecodeObservableExpectations(decoding, state, initialization, observable);
+      activeDecodeNoise = previousActiveDecodeNoise;
+    } catch (...) {
+      activeDecodeNoise = previousActiveDecodeNoise;
+      throw;
+    }
+    const std::int8_t logicalExpectation = expectations.at("MWPM");
+    const int eigenspaceSign = observable.first ? -1 : 1;
+    trial.trialExpectation = std::abs(1.0 + static_cast<double>(eigenspaceSign * logicalExpectation)) / 2.0;
+    return trial;
+  }
+
+  void SetValidationNoise(
+      Noise& noise) {
+    validationNoise = &noise;
+  }
+
+ private:
+  Noise* validationNoise = nullptr;
+};
+
+class ScopedRotatedResourcesRoot {
+ public:
+  explicit ScopedRotatedResourcesRoot(
+      const std::filesystem::path& resourcesPath)
+      : priorResourcesPath(RESOURCES_PATH),
+        priorResetCache(RESET_CACHE),
+        priorLogging(LOGGING),
+        resourcesPath(resourcesPath) {
+    RESOURCES_PATH = resourcesPath;
+    RESET_CACHE = false;
+    LOGGING = Logging::NONE;
+    std::filesystem::remove_all(RESOURCES_PATH);
+    std::filesystem::create_directories(RESOURCES_PATH);
+  }
+
+  ~ScopedRotatedResourcesRoot() {
+    RESET_CACHE = priorResetCache;
+    LOGGING = priorLogging;
+    RESOURCES_PATH = priorResourcesPath;
+    std::filesystem::remove_all(resourcesPath);
+  }
+
+  ScopedRotatedResourcesRoot(const ScopedRotatedResourcesRoot&) = delete;
+  ScopedRotatedResourcesRoot& operator=(const ScopedRotatedResourcesRoot&) = delete;
+
+ private:
+  std::filesystem::path priorResourcesPath;
+  bool priorResetCache = false;
+  Logging priorLogging = Logging::INFO;
+  std::filesystem::path resourcesPath;
+};
+
+static bool RotatedPathContainingExists(
+    const std::filesystem::path& root,
+    const std::vector<std::string>& requiredFragments) {
+  if (!std::filesystem::exists(root)) {
+    return false;
+  }
+
+  std::error_code iteratorError;
+  std::filesystem::recursive_directory_iterator pathIt(
+      root,
+      std::filesystem::directory_options::skip_permission_denied,
+      iteratorError);
+  const std::filesystem::recursive_directory_iterator end;
+  while (!iteratorError && pathIt != end) {
+    const std::string candidate = pathIt->path().generic_string();
+    bool containsAllFragments = true;
+    for (const std::string& fragment : requiredFragments) {
+      if (candidate.find(fragment) == std::string::npos) {
+        containsAllFragments = false;
+        break;
+      }
+    }
+    if (containsAllFragments) {
+      return true;
+    }
+    pathIt.increment(iteratorError);
+  }
+  return false;
+}
+
+static std::string RotatedDiagnosticDetectorKey(
+    const Detector& detector) {
+  std::ostringstream key;
+  std::vector<QubitCoordinates> qubits;
+  qubits.reserve(detector.size());
+  for (const auto& [qubit, cycles] : detector) {
+    (void)cycles;
+    qubits.push_back(qubit);
+  }
+  std::sort(qubits.begin(), qubits.end());
+  for (const QubitCoordinates& qubit : qubits) {
+    key << "q(";
+    for (const std::uint16_t coordinate : qubit) {
+      key << coordinate << ",";
+    }
+    key << ")c(";
+    std::vector<std::uint64_t> cycles = detector.at(qubit);
+    std::sort(cycles.begin(), cycles.end());
+    for (const std::uint64_t cycle : cycles) {
+      key << cycle << ",";
+    }
+    key << ")";
+  }
+  return key.str();
+}
+
+static std::string RotatedDiagnosticFaultEventKey(
+    const FaultEvent& faultEvent) {
+  std::ostringstream key;
+  key << faultEvent.circuitLocation.cycleIndex
+      << "|" << faultEvent.circuitLocation.operationType
+      << "|" << faultEvent.faultOperationType;
+  std::vector<QubitCoordinates> locationQubits = faultEvent.circuitLocation.qubits;
+  std::sort(locationQubits.begin(), locationQubits.end());
+  for (const QubitCoordinates& qubit : locationQubits) {
+    key << "|q(";
+    for (const std::uint16_t coordinate : qubit) {
+      key << coordinate << ",";
+    }
+    key << ")";
+  }
+
+  std::vector<std::string> outcomeKeys;
+  outcomeKeys.reserve(faultEvent.outcomes.size());
+  for (const FaultOutcome& outcome : faultEvent.outcomes) {
+    std::ostringstream outcomeKey;
+    outcomeKey << std::setprecision(17) << outcome.probability;
+    std::vector<std::string> detectorKeys;
+    detectorKeys.reserve(outcome.detectors.size());
+    for (const Detector& detector : outcome.detectors) {
+      detectorKeys.push_back(RotatedDiagnosticDetectorKey(detector));
+    }
+    std::sort(detectorKeys.begin(), detectorKeys.end());
+    for (const std::string& detectorKey : detectorKeys) {
+      outcomeKey << "|d{" << detectorKey << "}";
+    }
+
+    std::vector<QubitCoordinates> observableQubits;
+    observableQubits.reserve(outcome.observables.size());
+    for (const auto& [qubit, observables] : outcome.observables) {
+      (void)observables;
+      observableQubits.push_back(qubit);
+    }
+    std::sort(observableQubits.begin(), observableQubits.end());
+    for (const QubitCoordinates& qubit : observableQubits) {
+      outcomeKey << "|o(";
+      for (const std::uint16_t coordinate : qubit) {
+        outcomeKey << coordinate << ",";
+      }
+      outcomeKey << ")=";
+      std::vector<char> observables = outcome.observables.at(qubit);
+      std::sort(observables.begin(), observables.end());
+      for (const char observable : observables) {
+        outcomeKey << observable;
+      }
+    }
+    outcomeKeys.push_back(outcomeKey.str());
+  }
+  std::sort(outcomeKeys.begin(), outcomeKeys.end());
+  for (const std::string& outcomeKey : outcomeKeys) {
+    key << "|b{" << outcomeKey << "}";
+  }
+  return key.str();
+}
+
+static void InitializeRotatedExperiment(
+    Encoding& encoding,
+    RotatedValidationAccessor& rotatedAccessor,
+    Noise& noise,
+    const std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
+    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>&
+        initializationObservableConfigs,
+    const std::string& simulatorIdentifier) {
+  encoding().Initialize(
+      circuitLayouts,
+      initializationObservableConfigs,
+      noise,
+      false,
+      false,
+      simulatorIdentifier);
+  rotatedAccessor.Initialize(
+      circuitLayouts,
+      initializationObservableConfigs,
+      noise,
+      false,
+      false,
+      simulatorIdentifier);
+  rotatedAccessor.SetValidationNoise(noise);
+  noise.localization().Initialize(encoding, noise);
+  noise.localization().ConstructNoiseMap(encoding, noise);
+}
+
+static const RotatedSurfaceCode& AsRotatedSurfaceCode(
+    const Encoding& encoding) {
+  return dynamic_cast<const RotatedSurfaceCode&>(encoding());
+}
+
+static std::size_t ExpectedCircuitLevelMemoryFaultLocations(
+    const int distance) {
+  return static_cast<std::size_t>((2 * distance * distance - 1) * 8 * distance);
+}
+
+static std::size_t CountSampledFaultLocations(
+    const TrialData& trialData) {
+  std::size_t faultCount = 0;
+  for (const SampledFaultConfiguration& faultConfiguration : trialData.trialFaultConfiguration) {
+    for (const auto& [cycleIndex, cycleFaultConfiguration] : faultConfiguration) {
+      (void)(cycleIndex);
+      faultCount += cycleFaultConfiguration.first.first.size();
+      faultCount += cycleFaultConfiguration.second.first.size();
+    }
+  }
+  return faultCount;
+}
+
+static std::string DescribeSampledFaults(
+    const Noise& noise,
+    const TrialData& trialData) {
+  const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
+  const auto& labelTable = GetSerializedFaultOperationLabelTable();
+  std::ostringstream out;
+  auto describeSlot = [&](const auto& slot) {
+    for (std::size_t faultIndex = 0; faultIndex < slot.first.size(); ++faultIndex) {
+      const std::size_t scheduleIndex = slot.first[faultIndex];
+      const std::uint16_t labelIndex = slot.second[faultIndex];
+      if (scheduleIndex >= schedule.size()) {
+        out << " schedule=" << scheduleIndex << " <out-of-range>";
+        continue;
+      }
+      const auto& [location, channelIndex] = schedule[scheduleIndex];
+      out << " schedule=" << scheduleIndex
+          << " cycle=" << location.cycleIndex
+          << " op=" << location.operationType
+          << " channel=" << static_cast<int>(channelIndex)
+          << " fault=" << (labelIndex < labelTable.size() ? labelTable[labelIndex] : "<unknown>")
+          << " qubits=";
+      for (const QubitCoordinates& qubit : location.qubits) {
+        out << "(";
+        for (std::size_t coordIndex = 0; coordIndex < qubit.size(); ++coordIndex) {
+          if (coordIndex != 0) {
+            out << ",";
+          }
+          out << qubit[coordIndex];
+        }
+        out << ")";
+      }
+    }
+  };
+
+  for (const SampledFaultConfiguration& faultConfiguration : trialData.trialFaultConfiguration) {
+    for (const auto& [cycleIndex, cycleFaultConfiguration] : faultConfiguration) {
+      (void)(cycleIndex);
+      describeSlot(cycleFaultConfiguration.first);
+      describeSlot(cycleFaultConfiguration.second);
+    }
+  }
+  return out.str();
+}
+
+static std::string RotatedDetectorKey(
+    const Detector& detector) {
+  std::vector<std::pair<QubitCoordinates, std::vector<std::uint64_t>>> entries(
+      detector.begin(),
+      detector.end());
+  for (auto& [qubit, cycles] : entries) {
+    (void)(qubit);
+    std::sort(cycles.begin(), cycles.end());
+  }
+  std::sort(entries.begin(), entries.end());
+
+  std::ostringstream key;
+  for (const auto& [qubit, cycles] : entries) {
+    for (const std::uint16_t coordinate : qubit) {
+      key << coordinate << ',';
+    }
+    key << ':';
+    for (const std::uint64_t cycle : cycles) {
+      key << cycle << ',';
+    }
+    key << ';';
+  }
+  return key.str();
+}
+
+static std::string RotatedDetectorSetKey(
+    const std::vector<Detector>& detectors) {
+  std::vector<std::string> detectorKeys;
+  detectorKeys.reserve(detectors.size());
+  for (const Detector& detector : detectors) {
+    detectorKeys.push_back(RotatedDetectorKey(detector));
+  }
+  std::sort(detectorKeys.begin(), detectorKeys.end());
+  std::ostringstream key;
+  for (const std::string& detectorKey : detectorKeys) {
+    key << detectorKey << '|';
+  }
+  return key.str();
+}
+
+static std::string RotatedLocationKey(
+    const CircuitLocation& location) {
+  std::ostringstream key;
+  key << location.cycleIndex << '|' << location.operationType << '|';
+  for (const QubitCoordinates& qubit : location.qubits) {
+    key << '(';
+    for (const std::uint16_t coordinate : qubit) {
+      key << coordinate << ',';
+    }
+    key << ')';
+  }
+  return key.str();
+}
+
+static std::string RotatedFaultOutcomeKey(
+    const CircuitLocation& location,
+    const std::string& faultOperation) {
+  return RotatedLocationKey(location) + "|" + faultOperation;
+}
+
+static std::string RotatedObservableKey(
+    const QubitCoordinates& logicalQubit,
+    const std::vector<char>& pauliLetters) {
+  std::vector<char> sortedLetters = pauliLetters;
+  std::sort(sortedLetters.begin(), sortedLetters.end());
+  std::ostringstream key;
+  for (const std::uint16_t coordinate : logicalQubit) {
+    key << coordinate << ',';
+  }
+  key << ':';
+  for (const char letter : sortedLetters) {
+    key << letter;
+  }
+  return key.str();
+}
+
+static std::string RotatedFaultOutcomesCanonicalDigest(
+    const std::vector<FaultEvent>& faultEvents) {
+  std::vector<std::string> rows;
+  for (const FaultEvent& faultEvent : faultEvents) {
+    for (const FaultOutcome& outcome : faultEvent.outcomes) {
+      std::vector<std::string> detectorKeys;
+      detectorKeys.reserve(outcome.detectors.size());
+      for (const Detector& detector : outcome.detectors) {
+        detectorKeys.push_back(RotatedDetectorKey(detector));
+      }
+      std::sort(detectorKeys.begin(), detectorKeys.end());
+
+      std::vector<std::string> observableKeys;
+      observableKeys.reserve(outcome.observables.size());
+      for (const auto& [logicalQubit, pauliLetters] : outcome.observables) {
+        observableKeys.push_back(RotatedObservableKey(logicalQubit, pauliLetters));
+      }
+      std::sort(observableKeys.begin(), observableKeys.end());
+
+      std::ostringstream row;
+      row << RotatedFaultOutcomeKey(faultEvent.circuitLocation, faultEvent.faultOperationType)
+          << "|p=" << std::setprecision(std::numeric_limits<double>::max_digits10)
+          << outcome.probability
+          << "|D:";
+      for (const std::string& detectorKey : detectorKeys) {
+        row << detectorKey << '#';
+      }
+      row << "|O:";
+      for (const std::string& observableKey : observableKeys) {
+        row << observableKey << '#';
+      }
+      rows.push_back(row.str());
+    }
+  }
+  std::sort(rows.begin(), rows.end());
+
+  std::ostringstream digest;
+  for (const std::string& row : rows) {
+    digest << row << '\n';
+  }
+  return digest.str();
+}
+
+struct RotatedFaultOutcomeLookup {
+  std::unordered_map<std::string, const FaultOutcome*> outcomeByFaultKey;
+  std::unordered_map<std::string, std::vector<std::string>> labelsByLocationKey;
+};
+
+static RotatedFaultOutcomeLookup BuildRotatedFaultOutcomeLookup(
+    const std::vector<FaultEvent>& faultEvents) {
+  RotatedFaultOutcomeLookup lookup;
+  for (const FaultEvent& faultEvent : faultEvents) {
+    if (faultEvent.outcomes.empty()) {
+      continue;
+    }
+    const std::string locationKey = RotatedLocationKey(faultEvent.circuitLocation);
+    lookup.labelsByLocationKey[locationKey].push_back(faultEvent.faultOperationType);
+    lookup.outcomeByFaultKey.emplace(
+        RotatedFaultOutcomeKey(faultEvent.circuitLocation, faultEvent.faultOperationType),
+        &faultEvent.outcomes.front());
+  }
+  for (auto& [locationKey, labels] : lookup.labelsByLocationKey) {
+    (void)(locationKey);
+    std::sort(labels.begin(), labels.end());
+    labels.erase(std::unique(labels.begin(), labels.end()), labels.end());
+  }
+  return lookup;
+}
+
+static void ToggleRotatedTestDetector(
+    std::unordered_map<std::string, Detector>& activeDetectors,
+    const Detector& detector) {
+  const std::string key = RotatedDetectorKey(detector);
+  const auto activeIt = activeDetectors.find(key);
+  if (activeIt != activeDetectors.end()) {
+    activeDetectors.erase(activeIt);
+    return;
+  }
+  activeDetectors[key] = detector;
+}
+
+static void ToggleRotatedLogicalFlip(
+    std::unordered_map<QubitCoordinates, std::vector<char>>& logicalFlips,
+    const QubitCoordinates& logicalQubit,
+    const char pauliLetter) {
+  auto& letters = logicalFlips[logicalQubit];
+  const auto letterIt = std::find(letters.begin(), letters.end(), pauliLetter);
+  if (letterIt != letters.end()) {
+    letters.erase(letterIt);
+  } else {
+    letters.push_back(pauliLetter);
+  }
+  if (letters.empty()) {
+    logicalFlips.erase(logicalQubit);
+  }
+}
+
+static void ToggleRotatedFaultOutcome(
+    std::unordered_map<std::string, Detector>& activeDetectors,
+    std::unordered_map<QubitCoordinates, std::vector<char>>& logicalFlips,
+  const FaultOutcome& outcome) {
+  for (const Detector& detector : outcome.detectors) {
+    ToggleRotatedTestDetector(activeDetectors, detector);
+  }
+  for (const auto& [logicalQubit, pauliLetters] : outcome.observables) {
+    for (const char pauliLetter : pauliLetters) {
+      ToggleRotatedLogicalFlip(logicalFlips, logicalQubit, pauliLetter);
+    }
+  }
+}
+
+static bool RotatedLogicalFlipsAnticommuteWithAxis(
+    const std::unordered_map<QubitCoordinates, std::vector<char>>& logicalFlips,
+    const QubitCoordinates& logicalQubit,
+    const char axis) {
+  const auto flipsIt = logicalFlips.find(logicalQubit);
+  if (flipsIt == logicalFlips.end()) {
+    return false;
+  }
+  bool anticommutes = false;
+  for (const char pauliLetter : flipsIt->second) {
+    const bool letterAnticommutes =
+        (axis == 'X' && pauliLetter == 'Z') ||
+        (axis == 'Z' && pauliLetter == 'X') ||
+        (axis == 'Y' && (pauliLetter == 'X' || pauliLetter == 'Z'));
+    if (letterAnticommutes) {
+      anticommutes = !anticommutes;
+    }
+  }
+  return anticommutes;
+}
+
+static int RotatedFaultChannelArity(
+    const Noise& noise,
+    const CircuitLocation& location) {
+  if (location.qubits.size() == 2 &&
+      noise.UseTwoQubitChannels() &&
+      TWO_QUBIT_OPERATIONS.contains(location.operationType)) {
+    return 2;
+  }
+  return 1;
+}
+
+static double SampleRotatedKMaxMeanExpectationFromFaultEvents(
+    Decoding& decoding,
+    const Noise& noise,
+    const std::vector<FaultEvent>& faultEvents,
+    const char observableAxis,
+    const int sampleCount,
+    std::mt19937& rng) {
+  const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
+  const auto& weights = noise.localization().GetEncodedLocalizedWeights();
+  if (schedule.size() != weights.size()) {
+    throw std::runtime_error("SampleRotatedKMaxMeanExpectationFromFaultEvents: localized schedule/weight size mismatch");
+  }
+  auto [noiseParameter, faultCount] = noise.localization().GetNoiseParameter();
+  (void)(faultCount);
+  if (noiseParameter <= 0.0) {
+    noiseParameter = std::get<1>(noise.GetChannelInfidelityRange());
+  }
+  const RotatedFaultOutcomeLookup lookup = BuildRotatedFaultOutcomeLookup(faultEvents);
+  const QubitCoordinates logicalQubit{0, 0};
+  int idealSamples = 0;
+
+  for (int sampleIndex = 0; sampleIndex < sampleCount; ++sampleIndex) {
+    std::unordered_map<std::string, Detector> activeDetectors;
+    std::unordered_map<QubitCoordinates, std::vector<char>> rawLogicalFlips;
+    for (std::size_t scheduleIndex = 0; scheduleIndex < schedule.size(); ++scheduleIndex) {
+      const auto& [location, channelIndex] = schedule[scheduleIndex];
+      const std::string locationKey = RotatedLocationKey(location);
+      const double effectiveInfidelity = noise.RelativeChannelInfidelity() ?
+          (weights[scheduleIndex] * noiseParameter) :
+          weights[scheduleIndex];
+      const auto& distribution = noise.GetChannel(channelIndex)().GetSamplingDistribution(
+          effectiveInfidelity,
+          RotatedFaultChannelArity(noise, location));
+      std::vector<std::string> sampledLabels;
+      sampledLabels.reserve(distribution.size());
+      for (const auto& [operationLabel, probability] : distribution) {
+        if (operationLabel == "I" || probability <= 0.0) {
+          continue;
+        }
+        if (lookup.outcomeByFaultKey.contains(RotatedFaultOutcomeKey(location, operationLabel))) {
+          sampledLabels.push_back(operationLabel);
+        }
+      }
+      if (sampledLabels.empty()) {
+        throw std::runtime_error(
+            "SampleRotatedKMaxMeanExpectationFromFaultEvents: missing fault labels for " + locationKey);
+      }
+      std::uniform_int_distribution<std::size_t> labelDistribution(0, sampledLabels.size() - 1);
+      const std::string& faultOperation = sampledLabels[labelDistribution(rng)];
+      const auto outcomeIt = lookup.outcomeByFaultKey.find(RotatedFaultOutcomeKey(location, faultOperation));
+      if (outcomeIt == lookup.outcomeByFaultKey.end()) {
+        throw std::runtime_error(
+            "SampleRotatedKMaxMeanExpectationFromFaultEvents: missing fault outcome for " + locationKey +
+            " " + faultOperation);
+      }
+      ToggleRotatedFaultOutcome(activeDetectors, rawLogicalFlips, *outcomeIt->second);
+    }
+
+    std::vector<Detector> defects;
+    defects.reserve(activeDetectors.size());
+    for (const auto& [detectorKey, detector] : activeDetectors) {
+      (void)(detectorKey);
+      defects.push_back(detector);
+    }
+    const auto decodedByDecoder = decoding.Decode(defects);
+    const auto mwpmIt = decodedByDecoder.find("MWPM");
+    if (mwpmIt == decodedByDecoder.end()) {
+      throw std::runtime_error("SampleRotatedKMaxMeanExpectationFromFaultEvents: MWPM result missing");
+    }
+
+    const bool rawAnticommutes =
+        RotatedLogicalFlipsAnticommuteWithAxis(rawLogicalFlips, logicalQubit, observableAxis);
+    const bool decodedAnticommutes =
+        RotatedLogicalFlipsAnticommuteWithAxis(mwpmIt->second, logicalQubit, observableAxis);
+    if (!(rawAnticommutes ^ decodedAnticommutes)) {
+      ++idealSamples;
+    }
+  }
+
+  return static_cast<double>(idealSamples) / static_cast<double>(sampleCount);
+}
+
+static PauliEigenstate BuildRotatedMemoryInitialization(
+    const std::string& memoryArgs) {
+  auto [inputState, projectionState] = SplitStringFirstDelimiter(memoryArgs, '|');
+  (void)(projectionState);
+  PauliEigenstate initialization;
+  const char axis = inputState[1];
+  const bool positiveSign = inputState[0] == '+';
+  if (inputState != "+Z") {
+    initialization[{0, 0}] = {axis, positiveSign};
+  }
+  return initialization;
+}
+
+static PauliOperator BuildRotatedMemoryObservable(
+    const std::string& memoryArgs) {
+  auto [inputState, projectionState] = SplitStringFirstDelimiter(memoryArgs, '|');
+  if (projectionState.empty()) {
+    projectionState = inputState;
+  }
+  PauliOperator observable{projectionState[0] == '-', {}};
+  observable.second[{0, 0}] = projectionState[1];
+  return observable;
+}
+
+static double IdealRotatedMemoryProjectorExpectation(
+    const std::string& memoryArgs) {
+  auto [inputState, projectionState] = SplitStringFirstDelimiter(memoryArgs, '|');
+  if (projectionState.empty()) {
+    projectionState = inputState;
+  }
+  if (inputState[1] != projectionState[1]) {
+    return 0.5;
+  }
+  return inputState[0] == projectionState[0] ? 1.0 : 0.0;
+}
+
+static char RotatedMemoryProjectionAxis(
+    const std::string& memoryArgs) {
+  auto [inputState, projectionState] = SplitStringFirstDelimiter(memoryArgs, '|');
+  if (projectionState.empty()) {
+    projectionState = inputState;
+  }
+  return projectionState[1];
+}
+
+static PauliEigenstate BuildRotatedProjectionDecoderInitialization(
+    const char projectionAxis) {
+  return BuildRotatedMemoryInitialization("+" + std::string(1, projectionAxis));
+}
+
+static std::string MemoryEigenstateFromCircuitId(
+    const std::string& circuitId);
+
+static std::string BuildRotatedCircuitLevelProjectionFaultOutcomeDigest() {
+  constexpr double noiseParameter = 1e-3;
+  const std::tuple<double, double, int> fixedNoiseRange{noiseParameter, noiseParameter, 1};
+  const std::vector<std::string> memoryComponents =
+      Memory::GetComponentCircuitConfigurations(MEMORY_WRST);
+
+  std::unordered_map<std::string, CircuitLayout> circuitLayouts;
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
+      initializationObservableConfigs;
+  for (const std::string& circuitId : memoryComponents) {
+    const std::string eigenstate = MemoryEigenstateFromCircuitId(circuitId);
+    const PauliEigenstate initialization = BuildRotatedMemoryInitialization(eigenstate);
+    const PauliOperator observable = BuildRotatedMemoryObservable(eigenstate);
+    circuitLayouts[circuitId] = {{{"I", {{0, 0}}}}};
+    initializationObservableConfigs[initialization].push_back({observable, circuitId});
+  }
+
+  Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+  RotatedValidationAccessor rotatedAccessor("3", "StabilizerState");
+  Noise noise("Depolarizing[CircuitLevel]", fixedNoiseRange);
+  noise.localization().UpdateNoiseParameter(noiseParameter, 1);
+  InitializeRotatedExperiment(
+      encoding,
+      rotatedAccessor,
+      noise,
+      circuitLayouts,
+      initializationObservableConfigs,
+      "StabilizerState");
+
+  std::ostringstream digest;
+  for (const char decoderAxis : {'X', 'Y', 'Z'}) {
+    const std::vector<FaultEvent>& faultEvents =
+        rotatedAccessor.GetFaultOutcomesForInit(
+            noise,
+            "Memory(WRST)",
+            BuildRotatedProjectionDecoderInitialization(decoderAxis));
+    digest << decoderAxis << '\n'
+        << RotatedFaultOutcomesCanonicalDigest(faultEvents);
+  }
+  return digest.str();
+}
+
+static std::string MemoryEigenstateFromCircuitId(
+    const std::string& circuitId) {
+  auto [_, args] = ParseParameterizedIdentifier(circuitId);
+  return args;
+}
+
+static SampledFaultConfiguration BuildFaultConfigurationFromScheduleSite(
+    const Noise& noise,
+    const std::size_t siteIndex,
+    const std::string& faultOperation) {
+  const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
+  if (siteIndex >= schedule.size()) {
+    throw std::out_of_range("BuildFaultConfigurationFromScheduleSite: site index out of range");
+  }
+  const CircuitLocation& circuitLocation = schedule[siteIndex].first;
+  const auto scheduleIndices = noise.localization().GetEncodedLocalizedScheduleIndices(circuitLocation.cycleIndex);
+  int prePostSlot = 1;
+  if (!scheduleIndices.first.empty() &&
+      std::find(scheduleIndices.first.begin(), scheduleIndices.first.end(), siteIndex) != scheduleIndices.first.end()) {
+    prePostSlot = 0;
+  }
+
+  const auto& labelIndexMap = GetSerializedFaultOperationLabelIndexMap();
+  const auto labelIt = labelIndexMap.find(faultOperation);
+  if (labelIt == labelIndexMap.end()) {
+    throw std::runtime_error("BuildFaultConfigurationFromScheduleSite: unknown fault operation " + faultOperation);
+  }
+
+  SampledFaultConfiguration faultConfiguration;
+  auto& cycleFaultConfiguration = faultConfiguration[circuitLocation.cycleIndex];
+  auto& cycleFaults = (prePostSlot == 0) ? cycleFaultConfiguration.first : cycleFaultConfiguration.second;
+  cycleFaults.first.push_back(siteIndex);
+  cycleFaults.second.push_back(labelIt->second);
+  return faultConfiguration;
+}
+
+static void AppendFaultConfiguration(
+    SampledFaultConfiguration& target,
+    const SampledFaultConfiguration& source) {
+  for (const auto& [cycleIndex, cycleFaultConfiguration] : source) {
+    auto& targetCycleFaultConfiguration = target[cycleIndex];
+    targetCycleFaultConfiguration.first.first.insert(
+        targetCycleFaultConfiguration.first.first.end(),
+        cycleFaultConfiguration.first.first.begin(),
+        cycleFaultConfiguration.first.first.end());
+    targetCycleFaultConfiguration.first.second.insert(
+        targetCycleFaultConfiguration.first.second.end(),
+        cycleFaultConfiguration.first.second.begin(),
+        cycleFaultConfiguration.first.second.end());
+    targetCycleFaultConfiguration.second.first.insert(
+        targetCycleFaultConfiguration.second.first.end(),
+        cycleFaultConfiguration.second.first.begin(),
+        cycleFaultConfiguration.second.first.end());
+    targetCycleFaultConfiguration.second.second.insert(
+        targetCycleFaultConfiguration.second.second.end(),
+        cycleFaultConfiguration.second.second.begin(),
+        cycleFaultConfiguration.second.second.end());
+  }
+}
+
+static SampledFaultConfiguration BuildIdleDataFaultConfiguration(
+    const Noise& noise,
+    const int faultCount,
+    const std::string& faultOperation,
+    const char observableAxis,
+    const int distance) {
+  SampledFaultConfiguration faultConfiguration;
+  std::unordered_set<QubitCoordinates> selectedQubits;
+  const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
+  for (std::size_t siteIndex = 0; siteIndex < schedule.size(); ++siteIndex) {
+    if (static_cast<int>(selectedQubits.size()) >= faultCount) {
+      break;
+    }
+    const CircuitLocation& location = schedule[siteIndex].first;
+    if (location.operationType != "I" || location.qubits.size() != 1) {
+      continue;
+    }
+    const QubitCoordinates& qubit = location.qubits.front();
+    if (qubit.empty() || qubit.back() != 0 || selectedQubits.contains(qubit)) {
+      continue;
+    }
+    if (observableAxis == 'X' && qubit.size() > 1 && qubit[1] == static_cast<std::uint16_t>(distance / 2)) {
+      continue;
+    }
+    if (observableAxis == 'Z' && !qubit.empty() && qubit[0] == static_cast<std::uint16_t>(distance / 2)) {
+      continue;
+    }
+    selectedQubits.insert(qubit);
+    AppendFaultConfiguration(
+        faultConfiguration,
+        BuildFaultConfigurationFromScheduleSite(noise, siteIndex, faultOperation));
+  }
+  if (static_cast<int>(selectedQubits.size()) != faultCount) {
+    throw std::runtime_error("BuildIdleDataFaultConfiguration: not enough idle data sites for requested fault count");
+  }
+  return faultConfiguration;
+}
+
+static int RotatedMinimumLogicalWeightByEnumeration(
+    const RotatedPatchGeometry& patch,
+    const std::vector<RotatedStabilizerSpec>& stabilizers,
+    const char errorType,
+    const int maxWeight) {
+  const char detectorType = errorType == 'X' ? 'Z' : 'X';
+  const std::vector<QubitCoordinates>& logicalRepresentative =
+      errorType == 'X' ? patch.logicalZRepresentative : patch.logicalXRepresentative;
+
+  std::vector<std::uint64_t> checkMasks;
+  for (const RotatedStabilizerSpec& stabilizer : stabilizers) {
+    if (stabilizer.pauliType != detectorType) {
+      continue;
+    }
+    std::uint64_t checkMask = 0;
+    for (const QubitCoordinates& supportQubit : stabilizer.support) {
+      const auto dataIt = std::find(patch.dataQubits.begin(), patch.dataQubits.end(), supportQubit);
+      if (dataIt == patch.dataQubits.end()) {
+        throw std::runtime_error("RotatedMinimumLogicalWeightByEnumeration: stabilizer support is not a data qubit");
+      }
+      checkMask ^= (std::uint64_t{1} << static_cast<std::uint64_t>(
+          std::distance(patch.dataQubits.begin(), dataIt)));
+    }
+    checkMasks.push_back(checkMask);
+  }
+
+  std::uint64_t logicalMask = 0;
+  for (const QubitCoordinates& logicalQubit : logicalRepresentative) {
+    const auto dataIt = std::find(patch.dataQubits.begin(), patch.dataQubits.end(), logicalQubit);
+    if (dataIt == patch.dataQubits.end()) {
+      throw std::runtime_error("RotatedMinimumLogicalWeightByEnumeration: logical support is not a data qubit");
+    }
+    logicalMask ^= (std::uint64_t{1} << static_cast<std::uint64_t>(
+        std::distance(patch.dataQubits.begin(), dataIt)));
+  }
+
+  const std::function<int(int, int, std::uint64_t)> search =
+      [&](const int nextIndex, const int remainingWeight, const std::uint64_t mask) -> int {
+        if (remainingWeight == 0) {
+          for (const std::uint64_t checkMask : checkMasks) {
+            if (__builtin_popcountll(mask & checkMask) % 2 != 0) {
+              return 0;
+            }
+          }
+          return (__builtin_popcountll(mask & logicalMask) % 2 != 0) ? 1 : 0;
+        }
+        const int dataCount = static_cast<int>(patch.dataQubits.size());
+        for (int dataIndex = nextIndex; dataIndex <= dataCount - remainingWeight; ++dataIndex) {
+          if (search(dataIndex + 1, remainingWeight - 1, mask | (std::uint64_t{1} << dataIndex))) {
+            return 1;
+          }
+        }
+        return 0;
+      };
+
+  for (int weight = 1; weight <= maxWeight; ++weight) {
+    if (search(0, weight, 0)) {
+      return weight;
+    }
+  }
+  return maxWeight + 1;
+}
+
+class RotatedSurfaceCodeTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    savedLogging_ = LOGGING;
+    LOGGING = Logging::NONE;
+  }
+
+  void TearDown() override {
+    LOGGING = savedLogging_;
+  }
+
+ private:
+  Logging savedLogging_ = Logging::INFO;
+};
+
+TEST_F(RotatedSurfaceCodeTest, ConstructsThroughFactoryAndNormalizesArguments) {
+  EXPECT_NO_THROW({ Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState"); });
+  EXPECT_EQ(Encoding::ConstructEncodingIdentifier("RotatedSurfaceCode"), "RotatedSurfaceCode(3)");
+  EXPECT_EQ(Encoding::ConstructEncodingIdentifier("RotatedSurfaceCode(distance=5)"), "RotatedSurfaceCode(5)");
+  EXPECT_EQ(Encoding::ConstructEncodingIdentifier("RotatedSurfaceCode(qubits=7,depth=9)"), "RotatedSurfaceCode(7)");
+  EXPECT_THROW({ Encoding encoding("RotatedSurfaceCode(2)", "StabilizerState"); }, std::invalid_argument);
+  EXPECT_THROW({ Encoding encoding("RotatedSurfaceCode(1)", "StabilizerState"); }, std::invalid_argument);
+}
+
+TEST_F(RotatedSurfaceCodeTest, BuildsDistanceThreeAndFivePatchGeometry) {
+  for (const auto& encodingName : {std::string("RotatedSurfaceCode(3)"), std::string("RotatedSurfaceCode(5)")}) {
+    Encoding encoding(encodingName, "StabilizerState");
+    Noise noise("Depolarizing[CodeCapacity]", rotatedTestNoiseRange);
+    InitializeRotatedEncoding(
+        encoding,
+        noise,
+        BuildRotatedMemoryBody(),
+        PauliEigenstate{{{0}, {'Z', true}}},
+        PauliOperator{false, {}});
+
+    const RotatedSurfaceCode& rotatedCode = AsRotatedSurfaceCode(encoding);
+    const int distance = rotatedCode.GetDistance();
+    const RotatedPatchGeometry& patch = rotatedCode.GetPatchGeometry(0);
+    const auto& stabilizers = rotatedCode.GetStabilizerSpecs(0);
+
+    EXPECT_EQ(patch.dataQubits.size(), static_cast<std::size_t>(distance * distance));
+    EXPECT_EQ(patch.syndromeQubits.size(), static_cast<std::size_t>(distance * distance - 1));
+    EXPECT_EQ(stabilizers.size(), static_cast<std::size_t>(distance * distance - 1));
+    EXPECT_EQ(patch.logicalXRepresentative.size(), static_cast<std::size_t>(distance));
+    EXPECT_EQ(patch.logicalZRepresentative.size(), static_cast<std::size_t>(distance));
+    ASSERT_FALSE(stabilizers.empty());
+    EXPECT_EQ(stabilizers.front().pauliType, 'Z');
+    EXPECT_FALSE(stabilizers.front().support.empty());
+  }
+}
+
+TEST_F(RotatedSurfaceCodeTest, RotatedPatchStabilizersHaveRequestedCssDistance) {
+  for (const int distance : {3, 5}) {
+    Encoding encoding("RotatedSurfaceCode(" + std::to_string(distance) + ")", "StabilizerState");
+    Noise noise("Depolarizing[CodeCapacity]", rotatedTestNoiseRange);
+    InitializeRotatedEncoding(
+        encoding,
+        noise,
+        BuildRotatedMemoryBody(),
+        PauliEigenstate{{{0}, {'Z', true}}},
+        PauliOperator{false, {}});
+
+    const RotatedSurfaceCode& rotatedCode = AsRotatedSurfaceCode(encoding);
+    const RotatedPatchGeometry& patch = rotatedCode.GetPatchGeometry(0);
+    const auto& stabilizers = rotatedCode.GetStabilizerSpecs(0);
+
+    EXPECT_EQ(
+        std::count_if(
+            stabilizers.begin(),
+            stabilizers.end(),
+            [](const RotatedStabilizerSpec& stabilizer) {
+              return stabilizer.support.size() == 2;
+            }),
+        2 * (distance - 1));
+    EXPECT_EQ(
+        std::count_if(
+            stabilizers.begin(),
+            stabilizers.end(),
+            [](const RotatedStabilizerSpec& stabilizer) {
+              return stabilizer.support.size() == 1;
+            }),
+        0);
+    EXPECT_EQ(
+        RotatedMinimumLogicalWeightByEnumeration(patch, stabilizers, 'X', distance),
+        distance);
+    EXPECT_EQ(
+        RotatedMinimumLogicalWeightByEnumeration(patch, stabilizers, 'Z', distance),
+        distance);
+  }
+}
+
+TEST_F(RotatedSurfaceCodeTest, FaultFreeMemoryProducesUnitFidelityAndNoSkippedWorkflow) {
+  Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+  Noise noise("Depolarizing[CodeCapacity]", rotatedTestNoiseRange);
+  InitializeRotatedEncoding(
+      encoding,
+      noise,
+      BuildRotatedMemoryBody(),
+      PauliEigenstate{{{0}, {'Z', true}}},
+      PauliOperator{false, {}},
+      "Memory(+Z)");
+
+  Decoding decoding({"Native"});
+  const auto results = encoding().Run(noise, decoding);
+  ASSERT_TRUE(results.contains(NATIVE_DECODER_IDENTIFIER));
+  ASSERT_TRUE(results.at(NATIVE_DECODER_IDENTIFIER).contains("Memory(+Z)"));
+  EXPECT_DOUBLE_EQ(results.at(NATIVE_DECODER_IDENTIFIER).at("Memory(+Z)").trialExpectation, 1.0);
+}
+
+TEST_F(RotatedSurfaceCodeTest, SyndromeRoundsContainDataAncillaCouplings) {
+  Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+  Noise noise("Depolarizing[Phenomenological]", rotatedTestNoiseRange);
+  InitializeRotatedEncoding(
+      encoding,
+      noise,
+      BuildRotatedMemoryBody(),
+      PauliEigenstate{{{0}, {'Z', true}}},
+      PauliOperator{false, {}},
+      "SyndromeCouplings");
+
+  std::size_t cnotOperands = 0;
+  std::size_t syndromeMeasurements = 0;
+  for (const auto& encodedCycle : encoding().GetEncodedCircuit()) {
+    for (const CircuitLayout& subcircuit : encodedCycle) {
+      for (const InstructionCycle& instructionCycle : subcircuit) {
+        const auto cnotIt = instructionCycle.find("CNOT");
+        if (cnotIt != instructionCycle.end()) {
+          cnotOperands += cnotIt->second.size();
+        }
+        const auto mxIt = instructionCycle.find("MX");
+        if (mxIt != instructionCycle.end()) {
+          syndromeMeasurements += mxIt->second.size();
+        }
+        const auto mzIt = instructionCycle.find("MZ");
+        if (mzIt != instructionCycle.end()) {
+          syndromeMeasurements += mzIt->second.size();
+        }
+      }
+    }
+  }
+
+  EXPECT_GT(cnotOperands, 0U);
+  EXPECT_EQ(cnotOperands % 2U, 0U);
+  EXPECT_GT(syndromeMeasurements, 0U);
+}
+
+TEST_F(RotatedSurfaceCodeTest, CircuitLevelMemoryComponentsUseEightCycleSyndromeRounds) {
+  const auto memoryComponents = Memory::GetComponentCircuitConfigurations(MEMORY_WRST);
+  ASSERT_EQ(memoryComponents.size(), 36U);
+
+  for (const int distance : {3, 5, 7, 9, 11, 15, 25}) {
+    const std::size_t expectedFaultLocations = ExpectedCircuitLevelMemoryFaultLocations(distance);
+    for (const std::string& componentConfig : memoryComponents) {
+      Memory memory(
+          componentConfig,
+          "Depolarizing[CircuitLevel]",
+          rotatedTestNoiseRange,
+          DEFAULT_PHYSICAL_METRIC,
+          "RotatedSurfaceCode(" + std::to_string(distance) + ")",
+          {"Native"},
+          "StabilizerState",
+          true);
+      EXPECT_EQ(
+          memory.noise.localization().GetEncodedLocalizedSchedule().size(),
+          expectedFaultLocations)
+          << "Unexpected rotated surface-code circuit-level fault count for "
+          << componentConfig << " at d=" << distance;
+    }
+  }
+}
+
+TEST_F(RotatedSurfaceCodeTest, CircuitLevelProjectionFaultOutcomesAreColdCacheDeterministic) {
+  const ScopedRotatedResourcesRoot resourcesRoot(
+      std::filesystem::temp_directory_path() / "FaultSimRotatedProjectionDeterminismTest");
+
+  const std::string firstDigest = BuildRotatedCircuitLevelProjectionFaultOutcomeDigest();
+  std::filesystem::remove_all(RESOURCES_PATH);
+  std::filesystem::create_directories(RESOURCES_PATH);
+  const std::string secondDigest = BuildRotatedCircuitLevelProjectionFaultOutcomeDigest();
+
+  EXPECT_EQ(firstDigest, secondDigest);
+}
+
+TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmMemoryCorrectsFaultCountsThroughT) {
+  constexpr double noiseParameter = 1e-3;
+  const std::tuple<double, double, int> fixedNoiseRange{noiseParameter, noiseParameter, 1};
+  const std::vector<std::string> memoryComponents =
+      Memory::GetComponentCircuitConfigurations(MEMORY_WRST);
+  ASSERT_EQ(memoryComponents.size(), 36U);
+
+  for (const int distance : {3, 5, 7}) {
+    const int maxCorrectableFaultCount = (distance - 1) / 2;
+    std::unordered_map<std::string, CircuitLayout> circuitLayouts;
+    std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
+        initializationObservableConfigs;
+    for (const std::string& circuitId : memoryComponents) {
+      const std::string eigenstate = MemoryEigenstateFromCircuitId(circuitId);
+      const PauliEigenstate initialization = BuildRotatedMemoryInitialization(eigenstate);
+      const PauliOperator observable = BuildRotatedMemoryObservable(eigenstate);
+      circuitLayouts[circuitId] = {{{"I", {{0, 0}}}}};
+      initializationObservableConfigs[initialization].push_back({observable, circuitId});
+    }
+
+    Encoding encoding("RotatedSurfaceCode(" + std::to_string(distance) + ")", "StabilizerState");
+    RotatedValidationAccessor rotatedAccessor(std::to_string(distance), "StabilizerState");
+    Noise noise("Depolarizing[CircuitLevel]", fixedNoiseRange);
+    noise.localization().UpdateNoiseParameter(noiseParameter, 1);
+    InitializeRotatedExperiment(
+        encoding,
+        rotatedAccessor,
+        noise,
+        circuitLayouts,
+        initializationObservableConfigs,
+        "StabilizerState");
+
+    for (const char decoderAxis : {'X', 'Y', 'Z'}) {
+      Decoding decoding({"MWPM"});
+      decoding.Initialize(
+          rotatedAccessor.GetFaultOutcomesForInit(
+              noise,
+              "Memory(WRST)",
+              BuildRotatedProjectionDecoderInitialization(decoderAxis)),
+          noise);
+
+      for (const std::string& circuitId : memoryComponents) {
+        const std::string eigenstate = MemoryEigenstateFromCircuitId(circuitId);
+        const PauliEigenstate initialization = BuildRotatedMemoryInitialization(eigenstate);
+        const PauliOperator observable = BuildRotatedMemoryObservable(eigenstate);
+        const char projectionAxis = RotatedMemoryProjectionAxis(eigenstate);
+        if (projectionAxis != decoderAxis) {
+          continue;
+        }
+        const double idealExpectation = IdealRotatedMemoryProjectorExpectation(eigenstate);
+        const std::string faultOperation = projectionAxis == 'X' ? "Z" : "X";
+        for (int faultCount = 0; faultCount <= maxCorrectableFaultCount; ++faultCount) {
+          const SampledFaultConfiguration faultConfiguration =
+              BuildIdleDataFaultConfiguration(noise, faultCount, faultOperation, projectionAxis, distance);
+          const TrialData trial = rotatedAccessor.RunConfiguredTrial(
+              decoding,
+              initialization,
+              observable,
+              faultConfiguration,
+              "StabilizerState");
+          EXPECT_EQ(CountSampledFaultLocations(trial), static_cast<std::size_t>(faultCount))
+              << circuitId << " at d=" << distance << " did not run with the requested fault count";
+          EXPECT_DOUBLE_EQ(
+              trial.trialExpectation,
+              idealExpectation)
+              << circuitId << " at d=" << distance
+              << " with faultCount=" << faultCount
+              << " should decode circuit-level depolarizing faults through t="
+              << maxCorrectableFaultCount
+              << " faults:" << DescribeSampledFaults(noise, trial);
+        }
+      }
+    }
+  }
+}
+
+TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmAverageMemoryCompositeCorrectsFaultCountsThroughT) {
+  constexpr double noiseParameter = 1e-3;
+  const std::tuple<double, double, int> fixedNoiseRange{noiseParameter, noiseParameter, 1};
+  const std::vector<std::string> memoryComponents =
+      Memory::GetComponentCircuitConfigurations(MEMORY_AVG);
+  ASSERT_EQ(memoryComponents.size(), 6U);
+
+  for (const int distance : {3, 5, 7}) {
+    const int maxCorrectableFaultCount = (distance - 1) / 2;
+    std::unordered_map<std::string, CircuitLayout> circuitLayouts;
+    std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
+        initializationObservableConfigs;
+    for (const std::string& circuitId : memoryComponents) {
+      const std::string eigenstate = MemoryEigenstateFromCircuitId(circuitId);
+      const PauliEigenstate initialization = BuildRotatedMemoryInitialization(eigenstate);
+      const PauliOperator observable = BuildRotatedMemoryObservable(eigenstate);
+      circuitLayouts[circuitId] = {{{"I", {{0, 0}}}}};
+      initializationObservableConfigs[initialization].push_back({observable, circuitId});
+    }
+
+    Encoding encoding("RotatedSurfaceCode(" + std::to_string(distance) + ")", "StabilizerState");
+    RotatedValidationAccessor rotatedAccessor(std::to_string(distance), "StabilizerState");
+    Noise noise("Depolarizing[CircuitLevel]", fixedNoiseRange);
+    noise.localization().UpdateNoiseParameter(noiseParameter, 1);
+    InitializeRotatedExperiment(
+        encoding,
+        rotatedAccessor,
+        noise,
+        circuitLayouts,
+        initializationObservableConfigs,
+        "StabilizerState");
+
+    Decoding decoding({"MWPM"});
+    decoding.Initialize(encoding, noise, "Memory(AVG)");
+
+    for (const std::string& circuitId : memoryComponents) {
+      const std::string eigenstate = MemoryEigenstateFromCircuitId(circuitId);
+      const PauliEigenstate initialization = BuildRotatedMemoryInitialization(eigenstate);
+      const PauliOperator observable = BuildRotatedMemoryObservable(eigenstate);
+      const char projectionAxis = RotatedMemoryProjectionAxis(eigenstate);
+      const double idealExpectation = IdealRotatedMemoryProjectorExpectation(eigenstate);
+      const std::string faultOperation = projectionAxis == 'X' ? "Z" : "X";
+      for (int faultCount = 0; faultCount <= maxCorrectableFaultCount; ++faultCount) {
+        const SampledFaultConfiguration faultConfiguration =
+            BuildIdleDataFaultConfiguration(noise, faultCount, faultOperation, projectionAxis, distance);
+        const TrialData trial = rotatedAccessor.RunConfiguredTrial(
+            decoding,
+            initialization,
+            observable,
+            faultConfiguration,
+            "StabilizerState");
+        EXPECT_EQ(CountSampledFaultLocations(trial), static_cast<std::size_t>(faultCount));
+        EXPECT_DOUBLE_EQ(trial.trialExpectation, idealExpectation)
+            << circuitId << " at d=" << distance
+            << " should decode the AVG composite path with faultCount="
+            << faultCount << ":" << DescribeSampledFaults(noise, trial);
+      }
+    }
+  }
+}
+
+TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmAverageMemoryCorrectsEverySinglePauliFault) {
+  const ScopedRotatedResourcesRoot resourcesRoot(
+      std::filesystem::temp_directory_path() / "FaultSimRotatedAverageMemorySinglePauliDiagnosticTest");
+  constexpr double noiseParameter = 1e-3;
+  const std::tuple<double, double, int> fixedNoiseRange{noiseParameter, noiseParameter, 1};
+  const std::vector<std::string> memoryComponents =
+      Memory::GetComponentCircuitConfigurations(MEMORY_AVG);
+  ASSERT_EQ(memoryComponents.size(), 6U);
+
+  for (const int distance : {3, 5, 7}) {
+    SCOPED_TRACE(::testing::Message() << "distance=" << distance);
+    std::unordered_map<std::string, CircuitLayout> circuitLayouts;
+    std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
+        initializationObservableConfigs;
+    for (const std::string& circuitId : memoryComponents) {
+      const std::string eigenstate = MemoryEigenstateFromCircuitId(circuitId);
+      const PauliEigenstate initialization = BuildRotatedMemoryInitialization(eigenstate);
+      const PauliOperator observable = BuildRotatedMemoryObservable(eigenstate);
+      circuitLayouts[circuitId] = {{{"I", {{0, 0}}}}};
+      initializationObservableConfigs[initialization].push_back({observable, circuitId});
+    }
+
+    Encoding encoding("RotatedSurfaceCode(" + std::to_string(distance) + ")", "StabilizerState");
+    RotatedValidationAccessor rotatedAccessor(std::to_string(distance), "StabilizerState");
+    Noise noise("Depolarizing[CircuitLevel]", fixedNoiseRange);
+    noise.localization().UpdateNoiseParameter(noiseParameter, 1);
+    InitializeRotatedExperiment(
+        encoding,
+        rotatedAccessor,
+        noise,
+        circuitLayouts,
+        initializationObservableConfigs,
+        "StabilizerState");
+
+    Decoding decoding({"MWPM"});
+    decoding.Initialize(encoding, noise, "Memory(AVG)");
+    constexpr std::array<const char*, 3> pauliFaults = {"X", "Y", "Z"};
+    const QubitCoordinates logicalQubit{0, 0};
+
+    for (const char projectionAxis : {'X', 'Y', 'Z'}) {
+      SCOPED_TRACE(::testing::Message() << "projection=" << projectionAxis);
+      const std::string decoderCircuitId = "Memory(+" + std::string(1, projectionAxis) + ")";
+      const std::vector<FaultEvent> faultEvents =
+          rotatedAccessor.GetFaultOutcomesForInit(
+              noise,
+              "Memory",
+              BuildRotatedProjectionDecoderInitialization(projectionAxis));
+      std::size_t checkedFaultOutcomes = 0;
+      std::size_t failedFaultOutcomes = 0;
+      std::unordered_map<std::string, int> rawParityMaskByDetectorSet;
+      std::vector<std::string> failedDetectorSetKeys;
+      std::string firstFailure;
+      for (const FaultEvent& faultEvent : faultEvents) {
+        if (std::find(pauliFaults.begin(), pauliFaults.end(), faultEvent.faultOperationType) ==
+            pauliFaults.end()) {
+          continue;
+        }
+        for (const FaultOutcome& outcome : faultEvent.outcomes) {
+          const std::string detectorSetKey = RotatedDetectorSetKey(outcome.detectors);
+          const auto decodedByDecoder =
+              decoding.DecodeWithContext(rotatedAccessor, noise, decoderCircuitId, outcome.detectors);
+          const auto mwpmIt = decodedByDecoder.find("MWPM");
+          ASSERT_NE(mwpmIt, decodedByDecoder.end());
+          const bool rawAnticommutes = RotatedLogicalFlipsAnticommuteWithAxis(
+              outcome.observables,
+              logicalQubit,
+              projectionAxis);
+          rawParityMaskByDetectorSet[detectorSetKey] |= rawAnticommutes ? 2 : 1;
+          const bool decodedAnticommutes = RotatedLogicalFlipsAnticommuteWithAxis(
+              mwpmIt->second,
+              logicalQubit,
+              projectionAxis);
+          if (rawAnticommutes ^ decodedAnticommutes) {
+            ++failedFaultOutcomes;
+            failedDetectorSetKeys.push_back(detectorSetKey);
+            if (firstFailure.empty()) {
+              std::ostringstream failure;
+              failure << "first failure: projection=" << projectionAxis
+                  << " fault=" << faultEvent.faultOperationType
+                  << " at " << RotatedLocationKey(faultEvent.circuitLocation)
+                  << " detectors=" << outcome.detectors.size()
+                  << " raw=" << rawAnticommutes
+                  << " decoded=" << decodedAnticommutes;
+              firstFailure = failure.str();
+            }
+          }
+          ++checkedFaultOutcomes;
+        }
+      }
+      EXPECT_GT(checkedFaultOutcomes, 0U)
+          << "No Pauli fault outcomes checked for d=" << distance
+          << " projection=" << projectionAxis;
+      std::size_t ambiguousDetectorSets = 0;
+      for (const auto& [detectorSetKey, parityMask] : rawParityMaskByDetectorSet) {
+        (void)detectorSetKey;
+        if (parityMask == 3) {
+          ++ambiguousDetectorSets;
+        }
+      }
+      std::size_t failedUnambiguousFaultOutcomes = 0;
+      for (const std::string& detectorSetKey : failedDetectorSetKeys) {
+        if (rawParityMaskByDetectorSet.at(detectorSetKey) != 3) {
+          ++failedUnambiguousFaultOutcomes;
+        }
+      }
+      EXPECT_EQ(failedUnambiguousFaultOutcomes, 0U)
+          << "Unambiguous single Pauli faults should be correctable for d=" << distance
+          << " projection=" << projectionAxis
+          << "; failed " << failedFaultOutcomes << " of " << checkedFaultOutcomes
+          << "; unambiguous failures=" << failedUnambiguousFaultOutcomes
+          << "; ambiguous detector sets=" << ambiguousDetectorSets
+          << "; " << firstFailure;
+    }
+  }
+}
+
+TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmKMaxMemorySamplesAreNonIdeal) {
+  constexpr double noiseParameter = 1e-3;
+  constexpr int samplesPerComponent = 20;
+  constexpr double randomizedTolerance = 0.351;
+  const std::tuple<double, double, int> fixedNoiseRange{noiseParameter, noiseParameter, 1};
+  const std::vector<std::string> memoryComponents =
+      Memory::GetComponentCircuitConfigurations(MEMORY_WRST);
+  ASSERT_EQ(memoryComponents.size(), 36U);
+
+  for (const int distance : {3, 5, 7, 9}) {
+    std::unordered_map<std::string, CircuitLayout> circuitLayouts;
+    std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
+        initializationObservableConfigs;
+    for (const std::string& circuitId : memoryComponents) {
+      const std::string eigenstate = MemoryEigenstateFromCircuitId(circuitId);
+      const PauliEigenstate initialization = BuildRotatedMemoryInitialization(eigenstate);
+      const PauliOperator observable = BuildRotatedMemoryObservable(eigenstate);
+      circuitLayouts[circuitId] = {{{"I", {{0, 0}}}}};
+      initializationObservableConfigs[initialization].push_back({observable, circuitId});
+    }
+
+    Encoding encoding("RotatedSurfaceCode(" + std::to_string(distance) + ")", "StabilizerState");
+    RotatedValidationAccessor rotatedAccessor(std::to_string(distance), "StabilizerState");
+    Noise noise("Depolarizing[CircuitLevel]", fixedNoiseRange);
+    InitializeRotatedExperiment(
+        encoding,
+        rotatedAccessor,
+        noise,
+        circuitLayouts,
+        initializationObservableConfigs,
+        "StabilizerState");
+
+    const int kMax = noise.localization().GetFaultLocationCount();
+    ASSERT_EQ(kMax, static_cast<int>(ExpectedCircuitLevelMemoryFaultLocations(distance)))
+        << "d=" << distance << " has an unexpected k_max";
+    noise.localization().UpdateNoiseParameter(noiseParameter, kMax);
+
+    std::size_t checkedMemoryComponents = 0;
+    for (const char decoderAxis : {'X', 'Y', 'Z'}) {
+      const std::vector<FaultEvent>& faultOutcomes =
+          rotatedAccessor.GetFaultOutcomesForInit(
+              noise,
+              "Memory(WRST)",
+              BuildRotatedProjectionDecoderInitialization(decoderAxis));
+      Decoding decoding({"MWPM"});
+      decoding.Initialize(faultOutcomes, noise);
+
+      for (std::size_t componentIndex = 0; componentIndex < memoryComponents.size(); ++componentIndex) {
+        const std::string& circuitId = memoryComponents[componentIndex];
+        const std::string eigenstate = MemoryEigenstateFromCircuitId(circuitId);
+        const char projectionAxis = RotatedMemoryProjectionAxis(eigenstate);
+        if (projectionAxis != decoderAxis) {
+          continue;
+        }
+        ++checkedMemoryComponents;
+        const double idealExpectation = IdealRotatedMemoryProjectorExpectation(eigenstate);
+        std::mt19937 rng(
+            0x5eed0000U ^
+            (static_cast<std::uint32_t>(distance) << 16U) ^
+            (static_cast<std::uint32_t>(decoderAxis) << 8U) ^
+            static_cast<std::uint32_t>(componentIndex));
+        const double meanExpectation = SampleRotatedKMaxMeanExpectationFromFaultEvents(
+            decoding,
+            noise,
+            faultOutcomes,
+            decoderAxis,
+            samplesPerComponent,
+            rng);
+
+        if (idealExpectation == 1.0) {
+          EXPECT_LT(meanExpectation, 0.90)
+              << circuitId << " at d=" << distance
+              << " remained too close to the ideal projector expectation at k_max=" << kMax;
+        } else if (idealExpectation == 0.0) {
+          EXPECT_GT(meanExpectation, 0.10)
+              << circuitId << " at d=" << distance
+              << " remained too close to the ideal projector expectation at k_max=" << kMax;
+        }
+        EXPECT_NEAR(meanExpectation, 0.50, randomizedTolerance)
+            << circuitId << " at d=" << distance
+            << " should be randomized at k_max=" << kMax;
+      }
+    }
+    EXPECT_EQ(checkedMemoryComponents, memoryComponents.size())
+        << "d=" << distance << " did not check every Memory(WRST) component at k_max";
+  }
+}
+
+TEST_F(RotatedSurfaceCodeTest, LogicalHadamardMapsZPreparationToXObservable) {
+  Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+  Noise noise("Depolarizing[CodeCapacity]", rotatedTestNoiseRange);
+  InitializeRotatedEncoding(
+      encoding,
+      noise,
+      {{{"H", {{0}}}}},
+      PauliEigenstate{{{0}, {'Z', true}}},
+      PauliOperator{false, {{{0}, 'X'}}},
+      "HMapsZToX");
+
+  Decoding decoding({"Native"});
+  const auto results = encoding().Run(noise, decoding);
+  ASSERT_TRUE(results.contains(NATIVE_DECODER_IDENTIFIER));
+  ASSERT_TRUE(results.at(NATIVE_DECODER_IDENTIFIER).contains("HMapsZToX"));
+  EXPECT_DOUBLE_EQ(results.at(NATIVE_DECODER_IDENTIFIER).at("HMapsZToX").trialExpectation, 1.0);
+}
+
+TEST_F(RotatedSurfaceCodeTest, TransversalPhaseDoesNotImplementLogicalYObservable) {
+  Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+  Noise noise("Depolarizing[CodeCapacity]", rotatedTestNoiseRange);
+  InitializeRotatedEncoding(
+      encoding,
+      noise,
+      {{{"S", {{0}}}}},
+      PauliEigenstate{{{0}, {'X', true}}},
+      PauliOperator{false, {{{0}, 'Y'}}},
+      "SMapsXToY");
+
+  Decoding decoding({"Native"});
+  const auto results = encoding().Run(noise, decoding);
+  ASSERT_TRUE(results.contains(NATIVE_DECODER_IDENTIFIER));
+  ASSERT_TRUE(results.at(NATIVE_DECODER_IDENTIFIER).contains("SMapsXToY"));
+  EXPECT_DOUBLE_EQ(results.at(NATIVE_DECODER_IDENTIFIER).at("SMapsXToY").trialExpectation, 0.5);
+}
+
+TEST_F(RotatedSurfaceCodeTest, CnotCreatesBellStabilizerExpectation) {
+  Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+  Noise noise("Depolarizing[CodeCapacity]", rotatedTestNoiseRange);
+  CircuitLayout body = {
+      {{"H", {{0}}}},
+      {{"CNOT", {{0}, {1}}}}};
+  PauliEigenstate initialization = {{{0}, {'Z', true}}, {{1}, {'Z', true}}};
+  PauliOperator xxObservable = {false, {{{0}, 'X'}, {{1}, 'X'}}};
+  InitializeRotatedEncoding(
+      encoding,
+      noise,
+      body,
+      initialization,
+      xxObservable,
+      "BellXX");
+
+  Decoding decoding({"Native"});
+  const auto results = encoding().Run(noise, decoding);
+  ASSERT_TRUE(results.contains(NATIVE_DECODER_IDENTIFIER));
+  ASSERT_TRUE(results.at(NATIVE_DECODER_IDENTIFIER).contains("BellXX"));
+  EXPECT_DOUBLE_EQ(results.at(NATIVE_DECODER_IDENTIFIER).at("BellXX").trialExpectation, 1.0);
+}
+
+TEST_F(RotatedSurfaceCodeTest, CnotRouteRecordsSpaceTimePathAndRotationFusion) {
+  Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+  Noise noise("Depolarizing[CodeCapacity]", rotatedTestNoiseRange);
+  CircuitLayout body = {
+      {{"H", {{0}}}},
+      {{"CNOT", {{0}, {1}}}}};
+  InitializeRotatedEncoding(
+      encoding,
+      noise,
+      body,
+      PauliEigenstate{{{0}, {'Z', true}}, {{1}, {'Z', true}}},
+      PauliOperator{false, {{{0}, 'X'}, {{1}, 'X'}}},
+      "RouteFusion");
+
+  const RotatedSurfaceCode& rotatedCode = AsRotatedSurfaceCode(encoding);
+  const auto& routes = rotatedCode.GetRouteSchedule();
+  ASSERT_EQ(routes.size(), 1U);
+  EXPECT_EQ(routes.front().sourceBlockId, 0);
+  EXPECT_EQ(routes.front().targetBlockId, 1);
+  EXPECT_GE(routes.front().spaceTimePath.size(), 2U);
+  EXPECT_TRUE(routes.front().rotatesDuringMove);
+}
+
+TEST_F(RotatedSurfaceCodeTest, CircuitLevelMemoryWrsGeneratesFaultOutcomesForPlusX) {
+  const std::tuple<double, double, int> noiseRange{1e-5, 1e-2, 3};
+  Memory memory(
+      "Memory(WRST)",
+      "Depolarizing",
+      noiseRange,
+      DEFAULT_PHYSICAL_METRIC, "RotatedSurfaceCode(3)",
+      {"MWPM"},
+      "StabilizerState",
+      true);
+  Noise noise("Depolarizing", noiseRange);
+  const PauliEigenstate plusX{{{0, 0}, {'X', true}}};
+  const auto& rotatedEncoding = dynamic_cast<const ErrorCorrectionCodeBase&>(memory.encoding());
+  EXPECT_NO_THROW({
+    const std::vector<FaultEvent>& faultEvents =
+        rotatedEncoding.GetFaultOutcomesForInit(noise, "Memory(WRST)", plusX);
+    EXPECT_FALSE(faultEvents.empty());
+  });
+}
+
+TEST_F(RotatedSurfaceCodeTest, DiagnosticMemoryPlusZMinusYUsesInputInitializationCacheContext) {
+  const ScopedRotatedResourcesRoot resourcesRoot(
+      std::filesystem::temp_directory_path() / "FaultSimRotatedMemoryContextDiagnosticTest");
+  constexpr const char* circuitId = "Memory(+Z|-Y)";
+  const std::tuple<double, double, int> noiseRange{1e-5, 1e-5, 1};
+
+  Memory memory(
+      circuitId,
+      "Depolarizing[CircuitLevel]",
+      noiseRange,
+      DEFAULT_PHYSICAL_METRIC, "RotatedSurfaceCode(3)",
+      {"MWPM"},
+      "StabilizerState",
+      true);
+  (void)memory;
+
+  const bool foundInputContextFaultOutcomes = RotatedPathContainingExists(
+      RESOURCES_PATH,
+      {"Memory", "SingleQubitStabilizerFaults", "InitIdeal", "Z",
+       "ObservableIdeal", "PauliFrame", "FaultOutcomes.bin"});
+  EXPECT_TRUE(foundInputContextFaultOutcomes)
+      << "Diagnostic: Memory(+Z|-Y) should store ideal decoder fault outcomes under the "
+      << "input initialization and PauliFrame observable context while sharing Memory.";
+  const bool foundFullCircuitFaultOutcomes = RotatedPathContainingExists(
+      RESOURCES_PATH,
+      {FilesystemPathSanitizer(circuitId), "SingleQubitStabilizerFaults", "FaultOutcomes.bin"});
+  EXPECT_FALSE(foundFullCircuitFaultOutcomes)
+      << "Diagnostic: Memory fault outcomes should not be stored under the full "
+      << "parameterized circuit identity.";
+}
+
+TEST_F(RotatedSurfaceCodeTest, DiagnosticIdealSpamMemoryCacheIdentityIsNotFullCircuitId) {
+  const ScopedRotatedResourcesRoot resourcesRoot(
+      std::filesystem::temp_directory_path() / "FaultSimRotatedMemoryCacheIdentityDiagnosticTest");
+  constexpr const char* circuitId = "Memory(+Z|-Y)";
+  const std::tuple<double, double, int> noiseRange{1e-5, 1e-5, 1};
+
+  Memory memory(
+      circuitId,
+      "Depolarizing[CircuitLevel]",
+      noiseRange,
+      DEFAULT_PHYSICAL_METRIC, "RotatedSurfaceCode(3)",
+      {"MWPM"},
+      "StabilizerState",
+      true);
+  (void)memory;
+
+  const bool foundFullCircuitDecoderPath = RotatedPathContainingExists(
+      RESOURCES_PATH,
+      {FilesystemPathSanitizer(circuitId), "MWPM", "Topology.bin"});
+  EXPECT_FALSE(foundFullCircuitDecoderPath)
+      << "Diagnostic: memory decoding artifacts should not be stored under the full "
+      << "parameterized circuit identity.";
+  const bool foundSharedMemoryDecoderPath = RotatedPathContainingExists(
+      RESOURCES_PATH,
+      {"Memory", "MWPM", "InitIdeal", "Z", "ObservableIdeal", "PauliFrame", "Topology.bin"});
+  EXPECT_TRUE(foundSharedMemoryDecoderPath)
+      << "Ideal-SPAM memory decoding artifacts should be shared under the plain Memory "
+      << "cache identity with explicit init/observable context.";
+  EXPECT_FALSE(RotatedPathContainingExists(RESOURCES_PATH, {"DecoderDerived"}));
+  EXPECT_FALSE(RotatedPathContainingExists(RESOURCES_PATH, {"Weights"}));
+}
+
+TEST_F(RotatedSurfaceCodeTest, DiagnosticWorstCaseAggregationUsesReferencePhysicalMetricPoint) {
+  std::unordered_map<std::string, std::vector<std::vector<double>>> componentResults;
+  constexpr const char* lateSpikeComponent = "Memory(+X)";
+  for (const std::string& componentConfig : Memory::GetComponentCircuitConfigurations(MEMORY_WRST)) {
+    const double lateY = componentConfig == lateSpikeComponent ? 0.90 : 0.01;
+    componentResults[componentConfig] = {
+        {1e-4, 1e-3},
+        {0.01, lateY}};
+  }
+
+  const auto aggregated = Memory::AggregateData(
+      MEMORY_WRST,
+      componentResults,
+      {-1, -1, -1},
+      95.0);
+  ASSERT_GE(aggregated.size(), 2U);
+  ASSERT_EQ(aggregated[1].size(), 2U);
+  EXPECT_GT(aggregated[1][1], 0.35)
+      << "Diagnostic: WRST should select the high-physical-metric reference point when that point "
+      << "contains the first large component spread.";
+}
+
+TEST_F(RotatedSurfaceCodeTest, DiagnosticAverageMemoryFaultOutcomesDeduplicateTrainingContexts) {
+  const ScopedRotatedResourcesRoot resourcesRoot(
+      std::filesystem::temp_directory_path() / "FaultSimRotatedMemoryDuplicateContextDiagnosticTest");
+  const std::tuple<double, double, int> noiseRange{1e-5, 1e-5, 1};
+
+  Memory memory(
+      "Memory(AVG)",
+      "Depolarizing[CircuitLevel]",
+      noiseRange,
+      DEFAULT_PHYSICAL_METRIC, "RotatedSurfaceCode(3)",
+      {"MWPM"},
+      "StabilizerState",
+      true);
+
+  const std::vector<FaultEvent>& faultEvents =
+      memory.encoding().GetFaultOutcomes(memory.noise, "Memory(AVG)");
+  std::unordered_set<std::string> uniqueFaultEventKeys;
+  for (const FaultEvent& faultEvent : faultEvents) {
+    uniqueFaultEventKeys.insert(RotatedDiagnosticFaultEventKey(faultEvent));
+  }
+  EXPECT_EQ(uniqueFaultEventKeys.size(), faultEvents.size())
+      << "AVG decoder training contexts should not duplicate identical physical fault outcomes; "
+      << "duplicates would be interpreted as extra MWPM probability mass.";
+}
+
+TEST_F(RotatedSurfaceCodeTest, MwpmInitializesFromDetectorAndObservableFaultOutcomes) {
+  Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+  Noise noise("Depolarizing[Phenomenological]", rotatedTestNoiseRange);
+  InitializeRotatedEncoding(
+      encoding,
+      noise,
+      BuildRotatedMemoryBody(),
+      PauliEigenstate{{{0}, {'Z', true}}},
+      PauliOperator{false, {}},
+      "MemoryDetector");
+
+  ASSERT_GT(noise.localization().GetEncodedLocalizedSchedule().size(), 0U);
+  const std::vector<FaultEvent>& faultEvents = encoding().GetFaultOutcomes(noise, "MemoryDetector");
+  ASSERT_FALSE(faultEvents.empty());
+
+  std::size_t detectorColumns = 0;
+  std::size_t observableColumns = 0;
+  const FaultOutcome* logicalDetectorOutcome = nullptr;
+  const FaultEvent* logicalDetectorFaultEvent = nullptr;
+  for (const FaultEvent& faultEvent : faultEvents) {
+    for (const FaultOutcome& outcome : faultEvent.outcomes) {
+      if (!outcome.detectors.empty()) {
+        ++detectorColumns;
+      }
+      if (!outcome.observables.empty()) {
+        ++observableColumns;
+      }
+      if (logicalDetectorOutcome == nullptr && !outcome.detectors.empty() && !outcome.observables.empty()) {
+        logicalDetectorOutcome = &outcome;
+        logicalDetectorFaultEvent = &faultEvent;
+      }
+    }
+  }
+  EXPECT_GT(detectorColumns, 0U);
+  EXPECT_GT(observableColumns, 0U);
+  ASSERT_NE(logicalDetectorOutcome, nullptr);
+
+  Decoding decoding({"MWPM"});
+  EXPECT_NO_THROW({ decoding.Initialize(faultEvents, noise); });
+  ASSERT_NE(logicalDetectorFaultEvent, nullptr);
+  FaultEvent isolatedLogicalFaultEvent = *logicalDetectorFaultEvent;
+  isolatedLogicalFaultEvent.outcomes = {*logicalDetectorOutcome};
+  Decoding isolatedDecoding({"MWPM"});
+  isolatedDecoding.Initialize({isolatedLogicalFaultEvent}, noise);
+  const auto decodedCorrections = isolatedDecoding.Decode(logicalDetectorOutcome->detectors);
+  ASSERT_TRUE(decodedCorrections.contains("MWPM"));
+  for (const auto& [logicalQubit, flips] : logicalDetectorOutcome->observables) {
+    ASSERT_TRUE(decodedCorrections.at("MWPM").contains(logicalQubit));
+    EXPECT_EQ(decodedCorrections.at("MWPM").at(logicalQubit), flips);
+  }
+}
+
+TEST_F(RotatedSurfaceCodeTest, DecodeObservablesIncludesMwpmResults) {
+  Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+  Noise noise("Depolarizing[Phenomenological]", rotatedTestNoiseRange);
+  constexpr const char* circuitId = "MemoryMwpmRun";
+  InitializeRotatedEncoding(
+      encoding,
+      noise,
+      BuildRotatedMemoryBody(),
+      PauliEigenstate{{{0}, {'Z', true}}},
+      PauliOperator{false, {}},
+      circuitId);
+
+  Decoding decoding({"Native", "MWPM"});
+  InitializeRotatedDecoding(encoding, noise, decoding, circuitId);
+  const auto results = encoding().Run(noise, decoding);
+
+  EXPECT_TRUE(results.contains(NATIVE_DECODER_IDENTIFIER));
+  EXPECT_TRUE(results.contains("MWPM"));
+  EXPECT_FALSE(results.at("MWPM").empty());
+}

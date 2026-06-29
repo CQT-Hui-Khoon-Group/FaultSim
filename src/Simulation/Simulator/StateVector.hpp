@@ -1,0 +1,210 @@
+////////////////////////////////////////////////////////////
+/// @file StateVector.hpp
+/// @brief Pure statevector quantum simulator backed by QuEST.
+///
+/// Author: Mark Myers II with the aid of Cursor
+/// Tabsize: 2 spaces
+////////////////////////////////////////////////////////////
+
+#ifndef STATE_VECTOR_HPP
+#define STATE_VECTOR_HPP
+
+#include <Simulation/Simulator/SimulatorBase.hpp>
+#include <quest.h>
+#include <Simulation/Utility/Utility.hpp>
+
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <random>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+class Noise;
+
+////////////////////////////////////////////////////////////
+/// @class StateVector
+/// @brief @f$n@f$-qubit pure-state simulator using QuEST statevectors.
+///
+/// Mirrors the circuit-evolution workflow of @c StabilizerState for Clifford gates and
+/// measurements. Construction calls @c initQuESTEnv when needed; the QuEST register is destroyed in
+/// the destructor but the global environment is not finalized.
+///
+/// Direct @c Evolve with @c Noise applies only unitary Kraus factors; non-unitary channels
+/// throw @c std::runtime_error. Fault-template sampling is stabilizer-only; this backend uses
+/// localized channel noise from @c Noise.
+////////////////////////////////////////////////////////////
+class StateVector : public SimulatorBase {
+  public:
+    ////////////////////////////////////////////////////////////
+    /// @brief Constructs an @f$n@f$-qubit zero statevector.
+    ///
+    /// @param numQubits Number of qubits in the QuEST register.
+    /// @param rng Random engine for API parity (measurements use QuEST sampling).
+    ////////////////////////////////////////////////////////////
+    StateVector(
+        uint64_t numQubits = 1,
+        std::mt19937 rng = std::mt19937(std::random_device{}()));
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Copy constructor (independent QuEST register and RNG stream).
+    ///
+    /// @param other State to copy.
+    ////////////////////////////////////////////////////////////
+    StateVector(const StateVector& other);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Copy assignment (clones the QuEST register; does not alias @p other).
+    ///
+    /// @param other State to copy from.
+    /// @return Reference to this object.
+    ////////////////////////////////////////////////////////////
+    StateVector& operator=(const StateVector& other);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Destructor; destroys the QuEST register.
+    ////////////////////////////////////////////////////////////
+    ~StateVector();
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns an owning copy of this statevector backend.
+    ////////////////////////////////////////////////////////////
+    std::unique_ptr<SimulatorBase> Clone() const override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns the number of qubits in the QuEST register.
+    ///
+    /// @return @c qureg.numQubits after construction.
+    ////////////////////////////////////////////////////////////
+    uint64_t GetNumQubits() const override;
+
+    ////////////////////////////////////////////////////////////
+    /// Bring into scope the Evolve method from the base class.
+    ////////////////////////////////////////////////////////////
+    using SimulatorBase::Evolve;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Evolves under instruction cycles and applies localized channel noise.
+    ///
+    /// @param instructionCycleCircuits Circuit layouts to execute.
+    /// @param faultConfiguration Ignored by this direct QuEST backend.
+    /// @param noise Noise model supplying localization and channels.
+    ////////////////////////////////////////////////////////////
+    void Evolve(
+        const std::vector<CircuitLayout>& instructionCycleCircuits,
+        const SampledFaultConfiguration& faultConfiguration,
+        const Noise& noise) override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Applies Hadamard to simulator qubit indices.
+    ////////////////////////////////////////////////////////////
+    void H(const std::vector<std::uint64_t>& qubits) override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Applies S to simulator qubit indices.
+    ////////////////////////////////////////////////////////////
+    void S(const std::vector<std::uint64_t>& qubits) override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Applies CNOT to simulator control-target pairs.
+    ////////////////////////////////////////////////////////////
+    void CNOT(const std::vector<std::uint64_t>& controlTargets) override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Applies controlled-Z to simulator control-target pairs.
+    ////////////////////////////////////////////////////////////
+    void CZ(const std::vector<std::uint64_t>& controlTargets) override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Applies controlled-Y to simulator control-target pairs.
+    ////////////////////////////////////////////////////////////
+    void CY(const std::vector<std::uint64_t>& controlTargets) override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Applies SWAP to simulator qubit pairs.
+    ////////////////////////////////////////////////////////////
+    void SWAP(const std::vector<std::uint64_t>& qubits) override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Applies Pauli-Z to simulator qubit indices.
+    ////////////////////////////////////////////////////////////
+    void Z(const std::vector<std::uint64_t>& qubits) override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Applies Pauli-X to simulator qubit indices.
+    ////////////////////////////////////////////////////////////
+    void X(const std::vector<std::uint64_t>& qubits) override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Applies Pauli-Y to simulator qubit indices.
+    ////////////////////////////////////////////////////////////
+    void Y(const std::vector<std::uint64_t>& qubits) override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Measures simulator qubit indices in the Z basis.
+    ////////////////////////////////////////////////////////////
+    std::vector<std::int8_t> MZ(const std::vector<std::uint64_t>& qubits) override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Non-demolition Pauli eigenvalue probe from @f$\langle\psi|P|\psi\rangle@f$.
+    ///
+    /// Builds @f$P@f$ on the register and evaluates the real expectation.
+    ///
+    /// @param pauli Signed Pauli on registered coordinates.
+    /// @return Real Pauli expectation in @f$[-1, 1]@f$.
+    ////////////////////////////////////////////////////////////
+    double PeekPauliExpectation(const PauliOperator& pauli) const override;
+
+    ////////////////////////////////////////////////////////////
+    /// Bring into scope the AddQubits method from the base class.
+    ////////////////////////////////////////////////////////////
+    using SimulatorBase::AddQubits;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Grows the QuEST statevector register.
+    ////////////////////////////////////////////////////////////
+    void AddQubits(std::uint64_t additionalQubits) override;
+
+  private:
+    ////////////////////////////////////////////////////////////
+    /// @brief Embeds the current statevector in a larger register with new qubits in @f$\ket{0}@f$.
+    ///
+    /// Copies amplitudes at unchanged little-endian indices (new qubit bits zero). Destroys @p qureg
+    /// and replaces it with a register of @p newNumQubits qubits.
+    ///
+    /// @param qureg Register to enlarge (updated in place).
+    /// @param newNumQubits Target qubit count (must exceed the current count).
+    ////////////////////////////////////////////////////////////
+    static void EmbedStateVectorIntoLargerQureg(Qureg& qureg, std::uint64_t newNumQubits);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Applies localized unitary Kraus maps from @p noise for selected localization indices.
+    ///
+    /// @param noise Active noise model.
+    /// @param channelInfidelity Historical parameter name; value is the configured physical noise parameter before per-location weighting.
+    /// @param localizedIndices Localization schedule indices to apply.
+    /// @throws std::runtime_error If @p noise contains non-unitary effects.
+    ////////////////////////////////////////////////////////////
+    void ApplyLocalizedUnitaryChannels(
+        const Noise& noise,
+        double channelInfidelity,
+        const std::vector<std::size_t>& localizedIndices);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Random engine (API parity; measurements use QuEST).
+    ////////////////////////////////////////////////////////////
+    std::mt19937 rng;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief QuEST pure-state register holding @f$|\psi\rangle@f$.
+    ////////////////////////////////////////////////////////////
+    Qureg qureg{};
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Qubit count passed at construction (register size; not coordinate map size).
+    ////////////////////////////////////////////////////////////
+    uint64_t allocatedQubits = 0;
+};
+
+#endif // STATE_VECTOR_HPP

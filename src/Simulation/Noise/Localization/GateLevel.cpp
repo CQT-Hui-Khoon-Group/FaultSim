@@ -1,0 +1,105 @@
+////////////////////////////////////////////////////////////
+/// @file GateLevel.cpp
+/// @brief Implementation of the GateLevel class for gate-level noise localization.
+///
+/// This file contains the implementation of the GateLevel class methods,
+/// which implement a localization strategy that applies noise only to
+/// active gate locations while excluding idle qubit locations.
+///
+/// Author: Mark Myers II with the aid of Cursor
+/// Tabsize: 2 spaces
+////////////////////////////////////////////////////////////
+
+#include "GateLevel.hpp"
+
+#include <Simulation/Noise/Noise.hpp>
+
+GateLevel::GateLevel(
+    const std::string& localizationArgs)
+    : LocalizationBase(ConstructParameterizedIdentifier("GateLevel", NormalizeArgumentFormat(localizationArgs))) {
+  requiresFaultTolerance = true;
+  homogeneous = true;
+
+  const std::string normalizedArgs = NormalizeArgumentFormat(localizationArgs);
+  const auto [useTwoQubitChannelsFlag, strengthMultiplier] = ParseTwoQubitChannelArguments(normalizedArgs);
+  useTwoQubitChannels = useTwoQubitChannelsFlag;
+  twoQubitChannelStrengthMultiplier = strengthMultiplier;
+}
+
+std::string GateLevel::NormalizeArgumentFormat(const std::string& localizationArgs) {
+  return NormalizeTwoQubitChannelArgumentFormat(localizationArgs);
+}
+
+void GateLevel::Initialize(
+    const Encoding& encoding,
+    const Noise& noise) {
+  encodedLocalizedInfo.clear();
+  encodedLocalizedWeights.clear();
+  encodedLocalizedFaultProbabilities.clear();
+
+  proportionalSampling = noise.GetChannel(noise.GetDefaultChannelIndex())().ScalesProportionally();
+
+  const auto& encodedCircuit = encoding().GetEncodedCircuit();
+  if (encodedCircuit.empty()) {
+    throw std::runtime_error("GateLevel::Initialize: encoded circuit is empty.");
+  }
+  std::uint64_t encodedCycleOffset = 0;
+
+  for (const auto& encodedInstructionCycle : encodedCircuit) {
+    size_t maxSubcircuitDepth = 0;
+    for (const auto& encodedSubcircuit : encodedInstructionCycle) {
+      maxSubcircuitDepth = std::max(maxSubcircuitDepth, encodedSubcircuit.size());
+    }
+
+    for (size_t cycle = 0; cycle < maxSubcircuitDepth; cycle++) {
+      for (const auto& encodedSubcircuit : encodedInstructionCycle) {
+        if (cycle >= encodedSubcircuit.size()) {
+          continue;
+        }
+        for (const auto& [operation, qubits] : encodedSubcircuit[cycle]) {
+          CircuitLocation circuitLocation;
+          circuitLocation.cycleIndex = cycle + encodedCycleOffset;
+          circuitLocation.operationType = operation;
+
+          for (size_t i = 0; i < qubits.size(); i++) {
+            circuitLocation.qubits.clear();
+
+            if (useTwoQubitChannels &&
+                TWO_QUBIT_OPERATIONS.contains(operation)) {
+              circuitLocation.qubits.push_back(qubits[i]);
+              circuitLocation.qubits.push_back(qubits[i + 1]);
+              i++;
+            } else {
+              circuitLocation.qubits.push_back(qubits[i]);
+            }
+
+            if (IsNoisyOperation(circuitLocation)) {
+              encodedLocalizedInfo.push_back({circuitLocation, noise.GetDefaultChannelIndex()});
+              encodedLocalizedWeights.push_back(GetDefaultLocalizedWeight(circuitLocation));
+              encodedLocalizedFaultProbabilities.push_back(1.0);
+            }
+          }
+        }
+      }
+    }
+
+    encodedCycleOffset += maxSubcircuitDepth;
+  }
+}
+
+bool GateLevel::IsNoisyOperation(
+    const CircuitLocation circuitLocation,
+    const std::string& operationLevel) const {
+  (void)(operationLevel);
+  if (!circuitLocation.operationType.empty()) {
+    const char operationPrefix = circuitLocation.operationType[0];
+    if (operationPrefix == 'M' || operationPrefix == 'R') {
+      return false;
+    }
+  }
+  return true;
+}
+
+std::unique_ptr<LocalizationBase> GateLevel::Clone() const {
+  return std::make_unique<GateLevel>(*this);
+}

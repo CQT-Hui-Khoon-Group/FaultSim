@@ -1,0 +1,210 @@
+////////////////////////////////////////////////////////////
+/// @file DensityMatrix.hpp
+/// @brief Density-matrix quantum simulator backed by QuEST.
+///
+/// Author: Mark Myers II with the aid of Cursor
+/// Tabsize: 2 spaces
+////////////////////////////////////////////////////////////
+
+#ifndef DENSITY_MATRIX_HPP
+#define DENSITY_MATRIX_HPP
+
+#include <Simulation/Simulator/SimulatorBase.hpp>
+#include <quest.h>
+#include <Simulation/Utility/Utility.hpp>
+
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <random>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+class Noise;
+
+////////////////////////////////////////////////////////////
+/// @class DensityMatrix
+/// @brief @f$n@f$-qubit density-matrix simulator using QuEST.
+///
+/// Supports the stabilizer-aligned gate set via @c SimulatorBase virtual gates and full CPTP
+/// noise via Kraus maps from @c ChannelBase. Construction calls @c initQuESTEnv when needed; the register
+/// is destroyed in the destructor without finalizing the global QuEST environment.
+////////////////////////////////////////////////////////////
+class DensityMatrix : public SimulatorBase {
+  public:
+    ////////////////////////////////////////////////////////////
+    /// @brief Constructs an @f$n@f$-qubit zero density matrix @f$|0\rangle\langle 0|@f$.
+    ///
+    /// @param numQubits Number of qubits in the QuEST density register.
+    /// @param rng Random engine for API parity (measurements use QuEST sampling).
+    ////////////////////////////////////////////////////////////
+    DensityMatrix(
+        uint64_t numQubits = 1,
+        std::mt19937 rng = std::mt19937(std::random_device{}()));
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Copy constructor (clones QuEST register and bookkeeping).
+    ///
+    /// @param other State to copy.
+    ////////////////////////////////////////////////////////////
+    DensityMatrix(const DensityMatrix& other);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Copy assignment (clones the QuEST register; does not alias @p other).
+    ///
+    /// @param other State to copy from.
+    /// @return Reference to this object.
+    ////////////////////////////////////////////////////////////
+    DensityMatrix& operator=(const DensityMatrix& other);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Destructor; destroys the QuEST density register.
+    ////////////////////////////////////////////////////////////
+    ~DensityMatrix();
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns an owning copy of this density-matrix backend.
+    ////////////////////////////////////////////////////////////
+    std::unique_ptr<SimulatorBase> Clone() const override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns the number of qubits in the QuEST register.
+    ///
+    /// @return @c qureg.numQubits after construction.
+    ////////////////////////////////////////////////////////////
+    uint64_t GetNumQubits() const override;
+
+    ////////////////////////////////////////////////////////////
+    /// Bring into scope the Evolve method from the base class.
+    ////////////////////////////////////////////////////////////
+    using SimulatorBase::Evolve;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Evolves circuits and applies localized channel noise.
+    ///
+    /// @param instructionCycleCircuits Circuit layouts to execute.
+    /// @param faultConfiguration Ignored by this direct QuEST backend.
+    /// @param noise Active noise model (localization schedule + channels).
+    ////////////////////////////////////////////////////////////
+    void Evolve(
+        const std::vector<CircuitLayout>& instructionCycleCircuits,
+        const SampledFaultConfiguration& faultConfiguration,
+        const Noise& noise) override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Applies Hadamard to simulator qubit indices.
+    ////////////////////////////////////////////////////////////
+    void H(const std::vector<std::uint64_t>& qubits) override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Applies S to simulator qubit indices.
+    ////////////////////////////////////////////////////////////
+    void S(const std::vector<std::uint64_t>& qubits) override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Applies CNOT to simulator control-target pairs.
+    ////////////////////////////////////////////////////////////
+    void CNOT(const std::vector<std::uint64_t>& controlTargets) override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Applies controlled-Z to simulator control-target pairs.
+    ////////////////////////////////////////////////////////////
+    void CZ(const std::vector<std::uint64_t>& controlTargets) override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Applies controlled-Y to simulator control-target pairs.
+    ////////////////////////////////////////////////////////////
+    void CY(const std::vector<std::uint64_t>& controlTargets) override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Applies SWAP to simulator qubit pairs.
+    ////////////////////////////////////////////////////////////
+    void SWAP(const std::vector<std::uint64_t>& qubits) override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Applies Pauli-Z to simulator qubit indices.
+    ////////////////////////////////////////////////////////////
+    void Z(const std::vector<std::uint64_t>& qubits) override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Applies Pauli-X to simulator qubit indices.
+    ////////////////////////////////////////////////////////////
+    void X(const std::vector<std::uint64_t>& qubits) override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Applies Pauli-Y to simulator qubit indices.
+    ////////////////////////////////////////////////////////////
+    void Y(const std::vector<std::uint64_t>& qubits) override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Resets simulator qubit indices to the +Z eigenstate.
+    ////////////////////////////////////////////////////////////
+    void RZ(const std::vector<std::uint64_t>& qubits) override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Measures simulator qubit indices in the Z basis.
+    ////////////////////////////////////////////////////////////
+    std::vector<std::int8_t> MZ(const std::vector<std::uint64_t>& qubits) override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Non-demolition Pauli eigenvalue probe from @f$\mathrm{Tr}(\rho P)@f$.
+    ///
+    /// Builds @f$P@f$ on the register and evaluates @f$\mathrm{Tr}(\rho P)@f$.
+    ///
+    /// @param pauli Signed Pauli on registered coordinates.
+    /// @return Real Pauli expectation in @f$[-1, 1]@f$.
+    ////////////////////////////////////////////////////////////
+    double PeekPauliExpectation(const PauliOperator& pauli) const override;
+
+    ////////////////////////////////////////////////////////////
+    /// Bring into scope the AddQubits method from the base class.
+    ////////////////////////////////////////////////////////////
+    using SimulatorBase::AddQubits;
+        
+    ////////////////////////////////////////////////////////////
+    /// @brief Appends zero-initialized qubits to the density register.
+    ///
+    /// Allocates a larger density matrix and copies the existing @f$\rho@f$ block with new
+    /// qubits in @f$\ket{0}@f$.
+    ///
+    /// @param additionalQubits Number of qubits to append.
+    ////////////////////////////////////////////////////////////
+    void AddQubits(std::uint64_t additionalQubits) override;
+
+  private:
+    ////////////////////////////////////////////////////////////
+    /// @brief Embeds the current density matrix in a larger register with new qubits in @f$\ket{0}@f$.
+    ///
+    /// Copies the leading @f$2^n\times 2^n@f$ block (unchanged row/column indices) into the enlarged
+    /// register. Destroys @p qureg and replaces it with a density register of @p newNumQubits qubits.
+    ///
+    /// @param qureg Density register to enlarge (updated in place).
+    /// @param newNumQubits Target qubit count (must exceed the current count).
+    ////////////////////////////////////////////////////////////
+    static void EmbedDensityMatrixIntoLargerQureg(Qureg& qureg, std::uint64_t newNumQubits);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Applies localized CPTP channels from @p noise for selected localization indices.
+    ///
+    /// @param noise Active noise model.
+    /// @param channelInfidelity Historical parameter name; value is the configured physical noise parameter before per-location weighting.
+    /// @param localizedIndices Localization schedule indices to apply.
+    ////////////////////////////////////////////////////////////
+    void ApplyLocalizedChannels(
+        const Noise& noise,
+        double channelInfidelity,
+        const std::vector<std::size_t>& localizedIndices);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Random engine (API parity; measurements use QuEST).
+    ////////////////////////////////////////////////////////////
+    std::mt19937 rng;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief QuEST density-matrix register holding @f$\rho@f$.
+    ////////////////////////////////////////////////////////////
+    Qureg qureg{};
+};
+
+#endif // DENSITY_MATRIX_HPP

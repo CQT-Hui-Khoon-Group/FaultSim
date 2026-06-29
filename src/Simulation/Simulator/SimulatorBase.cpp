@@ -1,0 +1,487 @@
+////////////////////////////////////////////////////////////
+/// @file SimulatorBase.cpp
+/// @brief Shared simulator API and Clifford gate composition logic.
+///
+/// Author: Mark Myers II with the aid of Cursor
+/// Tabsize: 2 spaces
+////////////////////////////////////////////////////////////
+
+#include "SimulatorBase.hpp"
+
+#include <Simulation/Noise/Channel/ChannelCalculations.hpp>
+#include <Simulation/Noise/Noise.hpp>
+
+#include <algorithm>
+#include <stdexcept>
+
+std::uint64_t SimulatorBase::GetCycleIndex() const {
+  return cycleIndex;
+}
+
+void SimulatorBase::SetCycleIndex(const std::uint64_t newCycleIndex) {
+  cycleIndex = newCycleIndex;
+}
+
+const std::map<std::uint64_t, std::unordered_map<QubitCoordinates, std::int8_t>>& SimulatorBase::GetMeasurementRegister() const {
+  return measurementRegister;
+}
+
+std::uint64_t SimulatorBase::GetQubitID(const QubitCoordinates& qubit) {
+  if (!qubitCoordinateToID.contains(qubit)) {
+    const std::uint64_t newId = qubitCoordinateToID.size();
+    qubitCoordinateToID[qubit] = newId;
+    qubitIDToCoordinate[newId] = qubit;
+    if (qubitIDToCoordinate.size() > GetNumQubits()) {
+      AddQubits(GetNumQubits() / 10 + 1);
+    }
+  }
+  return qubitCoordinateToID.at(qubit);
+}
+
+void SimulatorBase::AddQubits(const std::unordered_set<QubitCoordinates>& qubits) {
+  std::uint64_t additionalQubits = 0;
+  for (const auto& qubit : qubits) {
+    if (!qubitCoordinateToID.contains(qubit)) {
+      additionalQubits++;
+      const std::uint64_t newId = qubitCoordinateToID.size();
+      qubitCoordinateToID[qubit] = newId;
+      qubitIDToCoordinate[newId] = qubit;
+    }
+  }
+  AddQubits(additionalQubits);
+}
+
+void SimulatorBase::Evolve(const std::vector<CircuitLayout>& instructionCycleCircuits) {
+  size_t maxDepth = 0;
+  for (const auto& instructionCycleCircuit : instructionCycleCircuits) {
+    maxDepth = std::max(maxDepth, instructionCycleCircuit.size());
+  }
+
+  for (size_t i = 0; i < maxDepth; i++) {
+    for (const auto& instructionCycleCircuit : instructionCycleCircuits) {
+      if (i >= instructionCycleCircuit.size()) {
+        continue;
+      }
+      ApplyInstructionCycle(instructionCycleCircuit[i]);
+    }
+    cycleIndex++;
+  }
+}
+
+void SimulatorBase::ApplyInstructionCycle(const InstructionCycle& instructionCycle) {
+  std::unordered_map<std::uint64_t, std::int8_t> cycleMeasurementRegister;
+  for (const auto& [operation, qubits] : instructionCycle) {
+    std::vector<std::uint64_t> qubitIDs;
+    qubitIDs.reserve(qubits.size());
+    for (const auto& qubit : qubits) {
+      qubitIDs.push_back(GetQubitID(qubit));
+    }
+    ApplyOperation(operation, qubitIDs, cycleMeasurementRegister);
+  }
+
+  for (const auto& [qubitID, measurementOutcome] : cycleMeasurementRegister) {
+    measurementRegister[cycleIndex][qubitIDToCoordinate.at(qubitID)] = measurementOutcome;
+  }
+}
+
+void SimulatorBase::ApplyTemplatedOperation(
+    const CircuitLayout& templateCircuit,
+    const std::uint16_t numQubits,
+    const std::vector<std::uint64_t>& qubits,
+    std::unordered_map<std::uint64_t, std::int8_t>& localMeasurementRegister) {
+  if (numQubits == 0) {
+    throw std::invalid_argument("SimulatorBase::ApplyTemplatedOperation: numQubits must be positive.");
+  }
+  if (qubits.size() % numQubits != 0) {
+    throw std::invalid_argument(
+        "SimulatorBase::ApplyTemplatedOperation: qubit count " + std::to_string(qubits.size()) +
+        " is not divisible by numQubits " + std::to_string(numQubits));
+  }
+
+  for (size_t groupStart = 0; groupStart < qubits.size(); groupStart += numQubits) {
+    for (const auto& templateInstructionCycle : templateCircuit) {
+      for (const auto& [innerOperation, templateTargets] : templateInstructionCycle) {
+        std::vector<std::uint64_t> mappedQubitIDs;
+        mappedQubitIDs.reserve(templateTargets.size());
+        for (const auto& templateQubit : templateTargets) {
+          mappedQubitIDs.push_back(qubits[groupStart + templateQubit.at(0)]);
+        }
+        ApplyOperation(innerOperation, mappedQubitIDs, localMeasurementRegister);
+      }
+    }
+  }
+}
+
+void SimulatorBase::ApplyOperation(
+    const std::string& operation,
+    const std::vector<std::uint64_t>& qubits,
+    std::unordered_map<std::uint64_t, std::int8_t>& localMeasurementRegister) {
+  std::vector<std::int8_t> measurements;
+
+  if (qubits.empty()) {
+    return;
+  }
+
+  for (const auto& qubit : qubits) {
+    if (qubit >= GetNumQubits()) {
+      throw std::invalid_argument("SimulatorBase::ApplyOperation: qubit index out of range: " + std::to_string(qubit));
+    }
+  }
+
+  if (operation == "I") {
+    I(qubits);
+  } else if (operation == "H") {
+    H(qubits);
+  } else if (operation == "S") {
+    S(qubits);
+  } else if (operation == "St") {
+    St(qubits);
+  } else if (operation == "SqrtX") {
+    SqrtX(qubits);
+  } else if (operation == "SqrtXt") {
+    SqrtXt(qubits);
+  } else if (operation == "X") {
+    X(qubits);
+  } else if (operation == "Y") {
+    Y(qubits);
+  } else if (operation == "Z") {
+    Z(qubits);
+  } else if (operation == "RX") {
+    RX(qubits);
+  } else if (operation == "RY") {
+    RY(qubits);
+  } else if (operation == "RZ") {
+    RZ(qubits);
+  } else if (operation == "R_X") {
+    R_X(qubits);
+  } else if (operation == "R_Y") {
+    R_Y(qubits);
+  } else if (operation == "R_Z") {
+    R_Z(qubits);
+  } else if (operation == "V") {
+    V(qubits);
+  } else if (operation == "W") {
+    W(qubits);
+  } else if (operation == "HX") {
+    HX(qubits);
+  } else if (operation == "HY") {
+    HY(qubits);
+  } else if (operation == "HZ") {
+    HZ(qubits);
+  } else if (operation == "VX") {
+    VX(qubits);
+  } else if (operation == "VY") {
+    VY(qubits);
+  } else if (operation == "VZ") {
+    VZ(qubits);
+  } else if (operation == "WX") {
+    WX(qubits);
+  } else if (operation == "WY") {
+    WY(qubits);
+  } else if (operation == "WZ") {
+    WZ(qubits);
+  } else if (operation == "HW") {
+    HW(qubits);
+  } else if (operation == "HWX") {
+    HWX(qubits);
+  } else if (operation == "HWY") {
+    HWY(qubits);
+  } else if (operation == "HWZ") {
+    HWZ(qubits);
+  } else if (operation == "HV") {
+    HV(qubits);
+  } else if (operation == "HVX") {
+    HVX(qubits);
+  } else if (operation == "HVY") {
+    HVY(qubits);
+  } else if (operation == "HVZ") {
+    HVZ(qubits);
+  } else if (operation == "CNOT" || operation == "CX") {
+    CNOT(qubits);
+  } else if (operation == "CZ") {
+    CZ(qubits);
+  } else if (operation == "CY") {
+    CY(qubits);
+  } else if (operation == "XCY") {
+    XCY(qubits);
+  } else if (operation == "SWAP") {
+    SWAP(qubits);
+  } else if (operation == "MZ") {
+    measurements = MZ(qubits);
+  } else if (operation == "MX") {
+    measurements = MX(qubits);
+  } else if (operation == "MY") {
+    measurements = MY(qubits);
+  } else if (operation.size() == 5 && operation[0] == 'R' && operation[1] == 'G' && 
+             operation[2] == 'H' && operation[3] == 'Z') {
+    const std::uint16_t n = static_cast<std::uint16_t>(operation.back() - '0');
+    ApplyTemplatedOperation(GetGhzCircuitLayout(n), n, qubits, localMeasurementRegister);
+  } else {
+    const auto& twoQubitStabilizerCircuits = GetStabilizerChannelCircuitLayouts(2);
+    if (twoQubitStabilizerCircuits.contains(operation)) {
+      ApplyTemplatedOperation(
+          twoQubitStabilizerCircuits.at(operation),
+          2,
+          qubits,
+          localMeasurementRegister);
+    } else {
+      throw std::invalid_argument("SimulatorBase::ApplyOperation: invalid gate name: " + operation);
+    }
+  }
+
+  for (size_t i = 0; i < measurements.size(); ++i) {
+    localMeasurementRegister[qubits[i]] = measurements[i];
+  }
+}
+
+void SimulatorBase::CZ(const std::vector<std::uint64_t>& qubits) {
+  if (qubits.size() % 2 != 0) {
+    throw std::invalid_argument("SimulatorBase::CZ: qubits must be control-target pairs");
+  }
+  std::vector<std::uint64_t> targets;
+  targets.reserve(qubits.size() / 2);
+  for (size_t i = 0; i < qubits.size(); i += 2) {
+    targets.push_back(qubits[i + 1]);
+  }
+  H(targets);
+  CNOT(qubits);
+  H(targets);
+}
+
+void SimulatorBase::CY(const std::vector<std::uint64_t>& qubits) {
+  if (qubits.size() % 2 != 0) {
+    throw std::invalid_argument("SimulatorBase::CY: qubits must be control-target pairs");
+  }
+  std::vector<std::uint64_t> targets;
+  targets.reserve(qubits.size() / 2);
+  for (size_t i = 0; i < qubits.size(); i += 2) {
+    targets.push_back(qubits[i + 1]);
+  }
+  St(targets);
+  CNOT(qubits);
+  S(targets);
+}
+
+void SimulatorBase::XCY(const std::vector<std::uint64_t>& qubits) {
+  if (qubits.size() % 2 != 0) {
+    throw std::invalid_argument("SimulatorBase::XCY: qubits must be control-target pairs");
+  }
+  std::vector<std::uint64_t> controls;
+  std::vector<std::uint64_t> targets;
+  controls.reserve(qubits.size() / 2);
+  targets.reserve(qubits.size() / 2);
+  for (size_t i = 0; i < qubits.size(); i += 2) {
+    controls.push_back(qubits[i]);
+    targets.push_back(qubits[i + 1]);
+  }
+  H(controls);
+  St(targets);
+  CNOT(qubits);
+  S(targets);
+  H(controls);
+}
+
+void SimulatorBase::SWAP(const std::vector<std::uint64_t>& qubits) {
+  if (qubits.size() % 2 != 0) {
+    throw std::invalid_argument("SimulatorBase::SWAP: qubits must be pairs");
+  }
+  std::vector<std::uint64_t> reversedControlTargets;
+  reversedControlTargets.reserve(qubits.size());
+  for (size_t i = 0; i < qubits.size(); i += 2) {
+    reversedControlTargets.push_back(qubits[i + 1]);
+    reversedControlTargets.push_back(qubits[i]);
+  }
+  CNOT(qubits);
+  CNOT(reversedControlTargets);
+  CNOT(qubits);
+}
+
+void SimulatorBase::Z(const std::vector<std::uint64_t>& qubits) {
+  S(qubits);
+  S(qubits);
+}
+
+void SimulatorBase::X(const std::vector<std::uint64_t>& qubits) {
+  H(qubits);
+  Z(qubits);
+  H(qubits);
+}
+
+void SimulatorBase::Y(const std::vector<std::uint64_t>& qubits) {
+  X(qubits);
+  Z(qubits);
+}
+
+std::vector<std::int8_t> SimulatorBase::MX(const std::vector<std::uint64_t>& qubits) {
+  H(qubits);
+  std::vector<std::int8_t> out = MZ(qubits);
+  H(qubits);
+  return out;
+}
+
+std::vector<std::int8_t> SimulatorBase::MY(const std::vector<std::uint64_t>& qubits) {
+  St(qubits);
+  H(qubits);
+  std::vector<std::int8_t> out = MZ(qubits);
+  H(qubits);
+  S(qubits);
+  return out;
+}
+
+void SimulatorBase::RZ(const std::vector<std::uint64_t>& qubits) {
+  const auto outcomes = MZ(qubits);
+  for (size_t i = 0; i < outcomes.size(); i++) {
+    if (outcomes[i] < 0) {
+      X({qubits[i]});
+    }
+  }
+}
+
+void SimulatorBase::R_Z(const std::vector<std::uint64_t>& qubits) {
+  RZ(qubits);
+  X(qubits);
+}
+
+void SimulatorBase::RX(const std::vector<std::uint64_t>& qubits) {
+  RZ(qubits);
+  H(qubits);
+}
+
+void SimulatorBase::R_X(const std::vector<std::uint64_t>& qubits) {
+  RX(qubits);
+  Z(qubits);
+}
+
+void SimulatorBase::RY(const std::vector<std::uint64_t>& qubits) {
+  RZ(qubits);
+  H(qubits);
+  S(qubits);
+}
+
+void SimulatorBase::R_Y(const std::vector<std::uint64_t>& qubits) {
+  RY(qubits);
+  Z(qubits);
+}
+
+void SimulatorBase::St(const std::vector<std::uint64_t>& qubits) {
+  S(qubits);
+  S(qubits);
+  S(qubits);
+}
+
+void SimulatorBase::SqrtX(const std::vector<std::uint64_t>& qubits) {
+  H(qubits);
+  S(qubits);
+  H(qubits);
+}
+
+void SimulatorBase::SqrtXt(const std::vector<std::uint64_t>& qubits) {
+  H(qubits);
+  St(qubits);
+  H(qubits);
+}
+
+void SimulatorBase::V(const std::vector<std::uint64_t>& qubits) {
+  H(qubits);
+  St(qubits);
+}
+
+void SimulatorBase::W(const std::vector<std::uint64_t>& qubits) {
+  V(qubits);
+  V(qubits);
+}
+
+void SimulatorBase::VX(const std::vector<std::uint64_t>& qubits) {
+  X(qubits);
+  V(qubits);
+}
+
+void SimulatorBase::VY(const std::vector<std::uint64_t>& qubits) {
+  Y(qubits);
+  V(qubits);
+}
+
+void SimulatorBase::VZ(const std::vector<std::uint64_t>& qubits) {
+  Z(qubits);
+  V(qubits);
+}
+
+void SimulatorBase::WX(const std::vector<std::uint64_t>& qubits) {
+  X(qubits);
+  W(qubits);
+}
+
+void SimulatorBase::WY(const std::vector<std::uint64_t>& qubits) {
+  Y(qubits);
+  W(qubits);
+}
+
+void SimulatorBase::WZ(const std::vector<std::uint64_t>& qubits) {
+  Z(qubits);
+  W(qubits);
+}
+
+void SimulatorBase::HX(const std::vector<std::uint64_t>& qubits) {
+  X(qubits);
+  H(qubits);
+}
+
+void SimulatorBase::HY(const std::vector<std::uint64_t>& qubits) {
+  Y(qubits);
+  H(qubits);
+}
+
+void SimulatorBase::HZ(const std::vector<std::uint64_t>& qubits) {
+  Z(qubits);
+  H(qubits);
+}
+
+void SimulatorBase::HV(const std::vector<std::uint64_t>& qubits) {
+  V(qubits);
+  H(qubits);
+}
+
+void SimulatorBase::HVX(const std::vector<std::uint64_t>& qubits) {
+  X(qubits);
+  V(qubits);
+  H(qubits);
+}
+
+void SimulatorBase::HVY(const std::vector<std::uint64_t>& qubits) {
+  Y(qubits);
+  V(qubits);
+  H(qubits);
+}
+
+void SimulatorBase::HVZ(const std::vector<std::uint64_t>& qubits) {
+  Z(qubits);
+  V(qubits);
+  H(qubits);
+}
+
+void SimulatorBase::HW(const std::vector<std::uint64_t>& qubits) {
+  W(qubits);
+  H(qubits);
+}
+
+void SimulatorBase::HWX(const std::vector<std::uint64_t>& qubits) {
+  X(qubits);
+  W(qubits);
+  H(qubits);
+}
+
+void SimulatorBase::HWY(const std::vector<std::uint64_t>& qubits) {
+  Y(qubits);
+  W(qubits);
+  H(qubits);
+}
+
+void SimulatorBase::HWZ(const std::vector<std::uint64_t>& qubits) {
+  Z(qubits);
+  W(qubits);
+  H(qubits);
+}
+
+void SimulatorBase::I(const std::vector<std::uint64_t>& qubits) {
+  (void)qubits;
+}

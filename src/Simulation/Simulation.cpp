@@ -1,0 +1,142 @@
+////////////////////////////////////////////////////////////
+/// @file Simulation.cpp
+/// @brief Fault-count and direct physical-noise-parameter simulation drivers.
+///
+/// Author: Mark Myers II with the aid of Cursor
+/// Tabsize: 2 spaces
+////////////////////////////////////////////////////////////
+
+#include "Simulation.hpp"
+
+#include <Simulation/Utility/Utility.hpp>
+
+#include <algorithm>
+
+void FaultSimulation(
+    const std::string& circuitName,
+    const std::string& encodingScheme,
+    const std::string& noiseScheme,
+    const std::tuple<double, double, int>& noiseRange,
+    const std::string& physicalMetric,
+    const std::vector<std::string>& decoderNames,
+    const std::string& simulatorIdentifier,
+    const int batchSize,
+    const double convergenceThreshold,
+    const double confidenceLevel,
+    const std::vector<std::string>& estimators,
+    const bool parallel,
+    const bool quickSimulation,
+    const bool useRejectionSampling,
+    const bool interpolateFaultCounts,
+    const bool useFaultCountRange,
+    const int minFaultCount,
+    const int maxFaultCount) {
+  Experiment experiment(
+      circuitName,
+      noiseScheme,
+      noiseRange,
+      physicalMetric,
+      encodingScheme,
+      decoderNames,
+      simulatorIdentifier,
+      quickSimulation,
+      useRejectionSampling,
+      interpolateFaultCounts,
+      useFaultCountRange,
+      minFaultCount,
+      maxFaultCount,
+      confidenceLevel);
+
+  auto noiseParameters = experiment.GetNoiseParameters();
+  for (const auto& noiseParameter : noiseParameters) {
+    auto faultCounts = experiment.GetRelevantFaultCounts(noiseParameter);
+
+    ProgressBar progressBar(faultCounts.size(), batchSize);
+    do {
+      const auto currentFaultCounts = faultCounts;
+      for (const auto& faultCount : currentFaultCounts) {
+        progressBar.StartTask(ToScientificString(noiseParameter) + " | " + std::to_string(faultCount));
+
+        experiment.UpdateNoiseParameter(noiseParameter, faultCount);
+
+        bool converged = false;
+        ProgressStats convergenceStats;
+        const auto cumulativeTrials = experiment.GetCumulativeTrialCount();
+        if (cumulativeTrials > 0) {
+          std::tie(converged, convergenceStats) = experiment.Converged(convergenceThreshold, confidenceLevel, estimators);
+          progressBar.StartBatch(convergenceStats);
+          progressBar.UpdateBatch(convergenceStats, cumulativeTrials);
+        }
+        do {
+          progressBar.StartBatch(convergenceStats);
+
+          experiment.Run(batchSize, parallel);
+          experiment.Export();
+          std::tie(converged, convergenceStats) = experiment.Converged(convergenceThreshold, confidenceLevel, estimators);
+
+          progressBar.UpdateBatch(convergenceStats, batchSize);
+        } while (!converged);
+
+        faultCounts.erase(faultCount);
+
+        progressBar.EndTask(ToScientificString(noiseParameter));
+      }
+
+      faultCounts = experiment.AdaptiveSamples(confidenceLevel, convergenceThreshold);
+      progressBar.AddTasks(faultCounts.size());
+    } while (!faultCounts.empty());
+
+    progressBar.EndTask(ToScientificString(noiseParameter), true);
+  }
+}
+
+void DirectSimulation(
+    const std::string& circuitName,
+    const std::string& encodingScheme,
+    const std::string& noiseScheme,
+    const std::tuple<double, double, int>& noiseRange,
+    const std::string& physicalMetric,
+    const std::vector<std::string>& decoderNames,
+    const std::string& simulatorIdentifier,
+    const int batchSize,
+    const double convergenceThreshold,
+    const double confidenceLevel,
+    const std::vector<std::string>& estimators,
+    const bool parallel) {
+  Experiment experiment(
+      circuitName,
+      noiseScheme,
+      noiseRange,
+      physicalMetric,
+      encodingScheme,
+      decoderNames,
+      simulatorIdentifier);
+
+  const auto noiseParameters = experiment.GetNoiseParameters();
+  ProgressBar progressBar(noiseParameters.size(), batchSize);
+  for (const auto& noiseParameter : noiseParameters) {
+    experiment.UpdateNoiseParameter(noiseParameter, 0);
+    const auto cumulativeTrials = experiment.GetCumulativeTrialCount();
+
+    progressBar.StartTask(ToScientificString(noiseParameter));
+
+    bool converged = false;
+    ProgressStats convergenceStats;
+    if (cumulativeTrials > 0) {
+      std::tie(converged, convergenceStats) = experiment.Converged(convergenceThreshold, confidenceLevel, estimators);
+      progressBar.StartBatch(convergenceStats);
+      progressBar.UpdateBatch(convergenceStats, cumulativeTrials);
+    }
+    do {
+      progressBar.StartBatch(convergenceStats);
+
+      experiment.Run(batchSize, parallel);
+      experiment.Export();
+      std::tie(converged, convergenceStats) = experiment.Converged(convergenceThreshold, confidenceLevel, estimators);
+
+      progressBar.UpdateBatch(convergenceStats, batchSize);
+    } while (!converged);
+
+    progressBar.EndTask("Direct Simulation");
+  }
+}

@@ -1,0 +1,371 @@
+////////////////////////////////////////////////////////////
+/// @file Statistics.hpp
+/// @brief High-performance statistical analysis and computational tools for quantum error correction simulations.
+///
+/// This file defines comprehensive statistical functions for quantum error correction analysis
+/// including mean, variance, covariance, skewness, kurtosis, confidence intervals, bootstrapping,
+/// importance sampling estimation, and ratio estimation. The functions are optimized for large-scale
+/// Monte Carlo simulations and importance sampling, fully parallelized using C++ STL execution policies
+/// for efficient quantum error correction performance analysis.
+///
+/// Author: Mark Myers II with the aid of Cursor
+/// Tabsize: 2 spaces
+////////////////////////////////////////////////////////////
+
+#ifndef STATISTICS_HPP
+#define STATISTICS_HPP
+
+#include <algorithm>
+#include <cmath>
+#include <complex>
+#include <execution>
+#include <functional>
+#include <iostream>
+#include <numeric>
+#include <random>
+#include <stdexcept>
+#include <string>
+#include <tuple>
+#include <unordered_set>
+#include <utility>
+#include <valarray>
+#include <vector>
+
+////////////////////////////////////////////////////////////
+/// @brief Computes the arithmetic mean (expected value) of a dataset.
+///
+/// This function calculates the mean value of the provided data, optionally using
+/// weights. If no weights are provided, it returns the standard unweighted average.
+///
+/// @param data Input dataset.
+/// @param weights Optional vector of weights for weighted mean.
+/// @return The computed mean value.
+////////////////////////////////////////////////////////////
+double Mean(
+    const std::vector<double>& data,
+    const std::vector<double>& weights = {});
+
+////////////////////////////////////////////////////////////
+/// @brief Generates an evenly-spaced range on a linear or log-10 scale.
+///
+/// Creates exactly @p resolution samples between @p minValue and
+/// @p maxValue (inclusive).  Uses log-spacing when @p logScale is true,
+/// otherwise linear spacing.
+///
+/// * resolution <= 0 → empty vector
+/// * resolution == 1 → { minValue }
+///
+/// @param minValue Range lower bound.
+/// @param maxValue Range upper bound.
+/// @param resolution Number of points to generate (≥1).
+/// @param logScale true: logarithmic spacing (default); false: linear.
+/// @return Sorted vector of generated values.
+////////////////////////////////////////////////////////////
+std::vector<double> GenerateRange(
+    double minValue,
+    double maxValue,
+    int resolution,
+    bool logScale = true);
+
+////////////////////////////////////////////////////////////
+/// @brief Computes the z-score corresponding to a two-sided confidence level under the normal distribution.
+///
+/// This function uses Newton-Raphson iteration on the inverse error function (erf⁻¹)
+/// to compute high-precision quantiles.
+///
+/// @param confidenceLevel Confidence level as percentage (e.g., 95.0 for 95% confidence).
+/// @return z-value corresponding to the provided confidence level.
+////////////////////////////////////////////////////////////
+double NormalDistributionQuantile(
+    double confidenceLevel);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Fits non-increasing binomial isotonic P(A|k) with P(A|0)=1.
+///
+/// Uses weighted pool-adjacent-violators on raw rates successes/trials with weights trials.
+/// The returned predictor is piecewise-constant in k (right-continuous extension).
+///
+/// @param successesByFaultCount Pairs (k, accepted trial count) for sampled strata.
+/// @param trialsByFaultCount Pairs (k, attempt mass Σ(1+numRejections)) for sampled strata.
+/// @return Callable mapping fault count k to fitted P(A|k) in [0,1].
+//////////////////////////////////////////////////////////////////////////////////////////////////
+std::function<double(int)> FitBinomialIsotonic(
+    const std::vector<std::pair<int, double>>& successesByFaultCount,
+    const std::vector<std::pair<int, double>>& trialsByFaultCount);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Builds P(k|A) from P(k) and a fitted per-stratum acceptance predictor.
+///
+/// @param faultDistribution Empirical fault-count distribution P(k).
+/// @param acceptancePredictor Fitted P(A|k) evaluated at integer fault counts.
+/// @return Pairs (k, P(k|A)) normalized over the input support.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+std::vector<std::pair<int, double>> BuildConditionalFaultDistribution(
+    const std::vector<std::pair<int, double>>& faultDistribution,
+    const std::function<double(int)>& acceptancePredictor);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Computes the Binomial Probability Mass Function (PMF).
+///
+/// This function returns the exact PMF of a Binomial distribution B(N, p),
+/// where each of the N independent Bernoulli trials succeeds with probability p.
+/// The result is a vector of probabilities where index k corresponds to P(X = k).
+///
+/// This implementation uses log-factorial computations via the lgamma function
+/// for numerical stability even for large N.
+///
+/// @param numTrials The number of Bernoulli trials (N).
+/// @param successProbability The probability of success on each trial (p).
+/// @return A vector containing binomial PMF values from k = 0 to N.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+std::vector<double> BinomialPMF(
+    int numTrials,
+    double successProbability);
+
+////////////////////////////////////////////////////////////
+/// @brief Computes the Poisson-Binomial Probability Mass Function (PMF) for a set of independent probabilities.
+///
+/// This optimized version reduces space complexity from O(N²) to O(N) using a 1D DP array.
+///
+/// @param probabilities A vector of doubles representing the individual success probabilities.
+/// @return A vector of doubles representing the probability for each value from [0, N].
+////////////////////////////////////////////////////////////
+std::vector<double> PoissonBinomialPMF(
+    const std::vector<double>& probabilities);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Computes the mean and variance of the Normalized Importance Sampling (NIS) estimator.
+///
+/// This function uses the following sufficient statistics:
+/// - totalWeightSum: ∑ w_i
+/// - totalWeightExpectSum: ∑ w_i * f_i
+/// - totalSqrWeightExpectSum: ∑ w_i² * f_i
+/// - totalSqrWeightSqrExpectSum: ∑ w_i² * f_i²
+/// - totalSqrWeightSum: ∑ w_i²
+///
+/// @param totalWeightSum Sum of weights ∑ w_i.
+/// @param totalWeightExpectSum Sum of weighted expectations ∑ w_i * f_i.
+/// @param totalSqrWeightExpectSum Sum ∑ w_i² * f_i.
+/// @param totalSqrWeightSqrExpectSum Sum ∑ w_i² * f_i².
+/// @param totalSqrWeightSum Sum ∑ w_i².
+/// @param confidenceLevel Confidence level used for lower/upper confidence bounds.
+/// @return A tuple: {mean_NIS, variance_NIS, lowerCI, upperCI}
+//////////////////////////////////////////////////////////////////////////////////////////////////
+std::tuple<double, double, double, double> ComputeNISEstimators(
+    double totalWeightSum,
+    double totalWeightExpectSum,
+    double totalSqrWeightExpectSum,
+    double totalSqrWeightSqrExpectSum,
+    double totalSqrWeightSum,
+    double confidenceLevel);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Computes the mean and variance of the standard Importance Sampling (IS) estimator.
+///
+/// This function uses the following sufficient statistics:
+/// - weightMagnitude: A scalar factor applied to all weights (optional normalization)
+/// - totalWeightExpectSum: ∑ w_i * f_i
+/// - totalSqrWeightSqrExpectSum: ∑ w_i² * f_i²
+/// - totalNumTrials: N
+///
+/// @param weightMagnitude A multiplicative scaling factor for all weights.
+/// @param totalWeightExpectSum Sum ∑ w_i * f_i.
+/// @param totalSqrWeightSqrExpectSum Sum ∑ w_i² * f_i².
+/// @param totalNumTrials Number of samples N.
+/// @param confidenceLevel Confidence level used for lower/upper confidence bounds.
+/// @return A tuple: {mean_IS, variance_IS, lowerCI, upperCI}
+//////////////////////////////////////////////////////////////////////////////////////////////////
+std::tuple<double, double, double, double> ComputeISEstimators(
+    double weightMagnitude,
+    double totalWeightExpectSum,
+    double totalSqrWeightSqrExpectSum,
+    int totalNumTrials,
+    double confidenceLevel);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Relative half-width of a two-sided confidence interval about the mean.
+///
+/// Returns @f$\max(|L-\mu|, |U-\mu|) / \max(|\mu|, \mathrm{meanMagnitudeFloor})@f$.
+///
+/// @param mean Estimated mean.
+/// @param lowerCI Lower confidence bound.
+/// @param upperCI Upper confidence bound.
+/// @param meanMagnitudeFloor Minimum denominator magnitude.
+/// @return Relative CI width used for convergence checks.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+double RelativeConfidenceIntervalWidth(
+    double mean,
+    double lowerCI,
+    double upperCI,
+    double meanMagnitudeFloor = 1e-12);
+
+////////////////////////////////////////////////////////////
+/// @brief Samples from the input data with or without replacement.
+///
+/// This function performs sampling on the provided data and returns
+/// the sampled data. If weights are provided, they will be used
+/// for weighted sampling.
+///
+/// @param data A vector of type T representing the input data.
+/// @param numSamples Number of samples to take.
+/// @param withReplacement Boolean flag for sampling with replacement (default: true).
+/// @param weights A vector of doubles for weighted sampling (default: empty).
+/// @param parallel An indicator of whether to run the function in parallel, if supported.
+/// @return The sampled data.
+////////////////////////////////////////////////////////////
+template<typename T>
+std::tuple<std::vector<T>, std::vector<double>> Sample(
+    const std::vector<T>& data,
+    int numSamples,
+    bool withReplacement = true,
+    const std::vector<double>& weights = {},
+    bool parallel = true) {
+  auto MakeThreadLocalRng = []() -> std::mt19937& {
+    thread_local std::mt19937 gen([] {
+      std::random_device rd;
+      return std::mt19937(rd());
+    }());
+    return gen;
+  };
+
+  if (data.empty()) {
+    throw std::invalid_argument("Data cannot be empty.");
+  }
+  if (numSamples < 0) {
+    throw std::invalid_argument("numSamples must be non-negative.");
+  }
+  if (numSamples == 0) {
+    return {{}, {}};
+  }
+  if (!withReplacement && numSamples > (int)(data.size())) {
+    throw std::invalid_argument("Cannot sample more elements than available in the data without replacement.");
+  }
+  if (!weights.empty() && weights.size() != data.size()) {
+    throw std::invalid_argument("The size of weights must match the size of the data.");
+  }
+
+  std::vector<T> sampledData(numSamples);
+  std::vector<double> sampledWeights(numSamples);
+  std::vector<int> sampledIndices(numSamples);
+
+  if (!weights.empty()) {
+    if (withReplacement) {
+      std::discrete_distribution<int> dist(weights.begin(), weights.end());
+      if (parallel) {
+        std::for_each(std::execution::par_unseq, sampledIndices.begin(), sampledIndices.end(), [&](int& index) {
+          std::mt19937& gen = MakeThreadLocalRng();
+          index = dist(gen);
+        });
+      } else {
+        std::mt19937& gen = MakeThreadLocalRng();
+        for (auto& index : sampledIndices) {
+          index = dist(gen);
+        }
+      }
+    } else {
+      // Algorithm branch (not parallel policy): large sample counts relative to the population use a
+      // sort-based partial selection path; smaller counts use rejection sampling below.
+      if (numSamples > 0.2 * data.size()) {
+        std::vector<double> modifiedWeights(weights.size());
+        std::vector<int> indices(data.size());
+        std::iota(indices.begin(), indices.end(), 0);
+
+        if (parallel) {
+          std::transform(std::execution::par_unseq, weights.begin(), weights.end(), modifiedWeights.begin(), [&](double w) {
+            if (w <= 0.0) {
+              return -std::numeric_limits<double>::infinity();
+            }
+            std::mt19937& gen = MakeThreadLocalRng();
+            std::uniform_real_distribution<double> dist(0.0, 1.0);
+            double u = std::max(dist(gen), std::numeric_limits<double>::min());
+            return std::log(u) / w;
+          });
+          std::sort(std::execution::par_unseq, indices.begin(), indices.end(), [&](int i, int j) {
+            return modifiedWeights[i] > modifiedWeights[j];
+          });
+        } else {
+          std::mt19937& gen = MakeThreadLocalRng();
+          std::uniform_real_distribution<double> dist(0.0, 1.0);
+          std::transform(std::execution::seq, weights.begin(), weights.end(), modifiedWeights.begin(), [&](double w) {
+            if (w <= 0.0) {
+              return -std::numeric_limits<double>::infinity();
+            }
+            double u = std::max(dist(gen), std::numeric_limits<double>::min());
+            return std::log(u) / w;
+          });
+          std::sort(std::execution::seq, indices.begin(), indices.end(), [&](int i, int j) {
+            return modifiedWeights[i] > modifiedWeights[j];
+          });
+        }
+
+        sampledIndices = std::vector<int>(indices.begin(), indices.begin() + numSamples);
+      } else {
+        // Rejection sampling
+        std::mt19937& gen = MakeThreadLocalRng();
+        std::discrete_distribution<int> dist(weights.begin(), weights.end());
+        std::vector<char> selected(data.size(), 0);
+
+        int sample = 0;
+        while (sample < numSamples) {
+          int sampledIndex = dist(gen);
+          if (!selected[sampledIndex]) {
+            sampledIndices[sample] = sampledIndex;
+            selected[sampledIndex] = 1;
+            sample++;
+          }
+        }
+      }
+    }
+  } else {
+    if (withReplacement) {
+      int dataSize = data.size();
+      std::uniform_int_distribution<int> dist(0, dataSize - 1);
+      if (parallel) {
+        std::for_each(std::execution::par_unseq, sampledIndices.begin(), sampledIndices.end(), [&](int& index) {
+          std::mt19937& gen = MakeThreadLocalRng();
+          index = dist(gen);
+        });
+      } else {
+        std::mt19937& gen = MakeThreadLocalRng();
+        for (auto& index : sampledIndices) {
+          index = dist(gen);
+        }
+      }
+    } else {
+      std::mt19937& gen = MakeThreadLocalRng();
+      // Uniform without weights: same threshold chooses shuffle-and-prefix vs rejection loop.
+      if (numSamples > 0.2 * data.size()) {
+        std::vector<int> indices(data.size());
+        std::iota(indices.begin(), indices.end(), 0);
+        std::shuffle(indices.begin(), indices.end(), gen);
+        sampledIndices = std::vector<int>(indices.begin(), indices.begin() + numSamples);
+      } else {
+        std::uniform_int_distribution<int> dist(0, data.size() - 1);
+        std::vector<char> selected(data.size(), 0);
+
+        int sample = 0;
+        while (sample < numSamples) {
+          int sampledIndex = dist(gen);
+          if (!selected[sampledIndex]) {
+            sampledIndices[sample] = sampledIndex;
+            selected[sampledIndex] = 1;
+            sample++;
+          }
+        }
+      }
+    }
+  }
+
+  // Now map sampledIndices to data and weights
+  for (int s = 0; s < numSamples; s++) {
+    sampledData[s] = data[sampledIndices[s]];
+    if (weights.empty()) {
+      sampledWeights[s] = 1.0;
+    } else {
+      sampledWeights[s] = weights[sampledIndices[s]];
+    }
+  }
+  return {sampledData, sampledWeights};
+}
+
+#endif  // STATISTICS_HPP

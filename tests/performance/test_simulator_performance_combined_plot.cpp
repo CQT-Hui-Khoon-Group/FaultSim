@@ -1,0 +1,75 @@
+////////////////////////////////////////////////////////////
+/// @file test_simulator_performance_combined_plot.cpp
+/// @brief Overlay of per-simulator performance plot data (runs last in the suite).
+///
+/// Linked last in `FaultSimTests` so this runs after simulator perf benchmarks write
+/// `CollatedData/Performance/*/Plot_Data.txt`.
+////////////////////////////////////////////////////////////
+
+#include <gtest/gtest.h>
+#include <Simulation/Configurator/Configurator.hpp>
+#include <Simulation/Visualization/VisualizationHelpers.hpp>
+#include <simulator_performance_combined_plot.hpp>
+
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+CombinedPlotResult TryGenerateSimulatorPerformanceCombinedPlot() {
+  const std::filesystem::path perfRoot = RESULTS_PATH / "CollatedData" / "Performance";
+  const std::filesystem::path outDir = RESULTS_PATH / "Visualizations" / "Performance" / "Combined";
+  std::filesystem::create_directories(outDir);
+
+  const std::vector<std::string> backends = {"StabilizerState", "StateVector", "DensityMatrix"};
+  std::stringstream plotCmd;
+  plotCmd << "set terminal pngcairo size 1920,1080\n";
+  plotCmd << "set output '" << (outDir / "Runtime_vs_QubitCount.png").string() << "'\n";
+  plotCmd << "set title 'Simulator runtime vs qubit count'\n";
+  plotCmd << "set xlabel 'Qubit count'\n";
+  plotCmd << "set ylabel 'Mean runtime (s)'\n";
+  plotCmd << "set logscale xy\n";
+  plotCmd << "set key outside right\n";
+
+  bool firstSeries = true;
+  int colorIndex = 0;
+  for (const auto& backend : backends) {
+    const std::filesystem::path plotData = perfRoot / backend / "Plot_Data.txt";
+    if (!std::filesystem::exists(plotData)) {
+      continue;
+    }
+    std::ifstream in(plotData);
+    if (!in.is_open()) {
+      continue;
+    }
+    double q = 0.0;
+    double mean = 0.0;
+    double lower = 0.0;
+    double upper = 0.0;
+    bool hasPoint = false;
+    while (in >> q >> mean >> lower >> upper) {
+      hasPoint = true;
+    }
+    if (!hasPoint) {
+      continue;
+    }
+    plotCmd << (firstSeries ? "plot " : ", ");
+    firstSeries = false;
+    plotCmd << "'" << plotData.string() << "' using 1:2 with lines lw 2 lc rgb '"
+            << COLORS.at(colorIndex % COLORS.size()) << "' title '" << backend << "'";
+    ++colorIndex;
+  }
+
+  if (firstSeries) {
+    return CombinedPlotResult::skippedNoData;
+  }
+
+  ExecuteGnuplotCommand(plotCmd.str());
+  return CombinedPlotResult::generated;
+}
+
+TEST(SimulatorPerformanceCombinedPlot, OverlayAvailableBackends) {
+  const CombinedPlotResult result = TryGenerateSimulatorPerformanceCombinedPlot();
+  if (result == CombinedPlotResult::skippedNoData) {
+    GTEST_SKIP() << "No performance Plot_Data.txt files found; run simulator perf benchmarks first.";
+  }
+}

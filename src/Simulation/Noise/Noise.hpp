@@ -1,0 +1,220 @@
+////////////////////////////////////////////////////////////
+/// @file Noise.hpp
+/// @brief Defines the Noise class for applying noise to quantum error correction circuits.
+///
+/// This file contains the definition of the Noise class, which manages various noise models
+/// and applies them to quantum error correction circuits during simulation.
+///
+/// Author: Mark Myers II with the aid of Cursor
+/// Tabsize: 2 spaces
+////////////////////////////////////////////////////////////
+
+#ifndef NOISE_HPP
+#define NOISE_HPP
+
+#include <Simulation/Encoding/Encoding.hpp>
+
+#include <algorithm>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <regex>
+#include <stdexcept>
+#include <string>
+#include <tuple>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+#include "Channel/Channel.hpp"
+#include "Localization/Localization.hpp"
+///******************************************///
+/// ^^^Include additional noise models here ///
+///******************************************///
+
+/////////////////////////////////////////////////////////////
+/// Default directory for noise configuration files.
+/////////////////////////////////////////////////////////////
+inline std::filesystem::path NOISE_CONFIG_DIR = "Configs/Noise/";
+
+/////////////////////////////////////////////////////////////
+/// Channel type identifiers that evolve as unitary Kraus maps only.
+/////////////////////////////////////////////////////////////
+inline const std::unordered_set<std::string> UNITARY_CHANNELS = {
+    "Unitary",
+};
+
+////////////////////////////////////////////////////////////
+/// @class Noise
+/// @brief Manages various noise models for quantum error correction circuits.
+///
+/// The `Noise` class holds different noise models (e.g., depolarizing, Pauli noise),
+/// applies them to a quantum circuit during simulation, and provides methods to
+/// add new noise models or retrieve applied noise statistics.
+////////////////////////////////////////////////////////////
+class Noise {
+  public:
+    ////////////////////////////////////////////////////////////
+    /// @brief Constructs a Noise object with the specified noise scheme.
+    ///
+    /// This constructor parses the noise scheme, checks if it refers to a
+    /// file, and if not, parses it as an inline configuration.
+    ///
+    /// @param noiseScheme A string representing the noise model.
+    /// @param noiseRange A tuple containing the min, max, and resolution of the configured noise parameter.
+    /// @param physicalMetric Physical metric represented by values in @p noiseRange.
+    ////////////////////////////////////////////////////////////
+    Noise(
+        const std::string& noiseScheme,
+        const std::tuple<double, double, int>& noiseRange,
+        const std::string& physicalMetric = "ChannelInfidelity(WRST)");
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Retrieves the identifier for the noise scheme.
+    ///
+    /// This function returns a string representing the type of noise
+    /// applied to the circuit.
+    ///
+    /// @return A string representing the noise scheme identifier.
+    ////////////////////////////////////////////////////////////
+    std::string GetNoiseIdentifier(bool filesystemSafe = false) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Retrieves the configured physical metric identifier.
+    ///
+    /// @param filesystemSafe Whether to sanitize the identifier for a path segment.
+    /// @return Canonical physical metric identifier.
+    ////////////////////////////////////////////////////////////
+    std::string GetPhysicalMetric(bool filesystemSafe = false) const;
+
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    /// @brief Constructs a unique identifier string for a given noise channel or scheme.
+    ///
+    /// Converts a noise name or configuration into a standardized identifier string used for
+    /// file naming, directory structure, and plotting. The returned identifier is unique for each
+    /// noise scheme and consistent across the simulation pipeline.
+    ///
+    /// @param noiseScheme Name or configuration of the noise scheme.
+    /// @param filesystemSafe Whether to sanitize the identifier for path usage.
+    /// @return Unique noise identifier string.
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    static std::string ConstructNoiseIdentifier(
+        const std::string& noiseScheme,
+        bool filesystemSafe = false);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns the channel associated with a registry index.
+    ///
+    /// @param channelIndex Index into the unified channel registry.
+    /// @return Const reference to the requested channel.
+    ////////////////////////////////////////////////////////////
+    const Channel& GetChannel(
+        uint8_t channelIndex) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns the registry index for a channel identifier.
+    ///
+    /// @param channelIdentifier The normalized channel identifier.
+    /// @return The registry index for the requested channel.
+    ////////////////////////////////////////////////////////////
+    uint8_t GetChannelIndex(
+        const std::string& channelIdentifier) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns the default channel index for single-channel callers.
+    ///
+    /// @return The default channel index.
+    ////////////////////////////////////////////////////////////
+    uint8_t GetDefaultChannelIndex() const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Indicates whether configured per-location noise weights are relative.
+    ///
+    /// @return True if configured per-location weights scale the global noise parameter.
+    ////////////////////////////////////////////////////////////
+    bool RelativeChannelInfidelity() const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Indicates whether two-qubit channels are enabled.
+    ///
+    /// @return True if two-qubit channels are enabled.
+    ////////////////////////////////////////////////////////////
+    bool UseTwoQubitChannels() const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns the configured noise-parameter range used across the noise object.
+    ///
+    /// The method name is historical; the returned tuple is in the configured
+    /// physical metric, not necessarily WRST channel infidelity.
+    ///
+    /// @return The configured noise-parameter range tuple.
+    ////////////////////////////////////////////////////////////
+    std::tuple<double, double, int> GetChannelInfidelityRange() const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns the number of channels in the registry.
+    ///
+    /// @return Number of configured channels.
+    ////////////////////////////////////////////////////////////
+    size_t GetChannelCount() const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns whether any configured channel is non-unitary (CPTP beyond unitaries).
+    ////////////////////////////////////////////////////////////
+    bool ContainsNonunitaryEffects() const;
+
+  private:
+    ////////////////////////////////////////////////////////////
+    /// @brief Parses the noise scheme from a configuration file.
+    ///
+    /// This function reads a noise configuration file and sets up the
+    /// noise model based on the contents of the file, initializing the
+    /// appropriate noise channel and localization schemes.
+    ///
+    /// @param configPath The path to the configuration file specifying
+    ///                   the noise model.
+    /// @throws std::runtime_error If the configuration file cannot be opened.
+    ////////////////////////////////////////////////////////////
+    void ParseNoiseSchemeFile(
+        const std::filesystem::path& configPath);
+
+    ///////////////////////////////////////////
+    /// Identifier for the noise scheme.
+    ///////////////////////////////////////////
+    std::string noiseIdentifier;
+
+    ///////////////////////////////////////////
+    /// Unified registry of channel identifiers.
+    ///////////////////////////////////////////
+    std::vector<std::string> channelLabels;
+
+    ///////////////////////////////////////////
+    /// Unified registry of channel implementations.
+    ///////////////////////////////////////////
+    std::vector<Channel> channels;
+
+    ///////////////////////////////////////////
+    /// Mapping from channel identifier to registry index.
+    ///////////////////////////////////////////
+    std::unordered_map<std::string, uint8_t> channelLabelToIndex;
+
+    ///////////////////////////////////////////
+    /// Common range and resolution of configured physical noise parameters.
+    ///////////////////////////////////////////
+    std::tuple<double, double, int> noiseRange;
+
+    ///////////////////////////////////////////
+    /// Canonical physical metric for values in noiseRange and localization caches.
+    ///////////////////////////////////////////
+    std::string physicalMetric;
+
+  public:
+    ///////////////////////////////////////////
+    /// Selected localization strategy defining noise homogeneity.
+    ///////////////////////////////////////////
+    Localization localization;
+};
+
+#endif  // NOISE_HPP

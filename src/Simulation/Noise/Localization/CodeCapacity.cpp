@@ -1,0 +1,160 @@
+////////////////////////////////////////////////////////////
+/// @file CodeCapacity.cpp
+/// @brief Implementation of the CodeCapacity class for noise localization in a code capacity model.
+///
+/// This file contains the implementation of the CodeCapacity class methods,
+/// which implements the CodeCapacity localization strategy where noise
+/// is only applied at the initialization stage without time-dependent evolution.
+///
+/// Author: Mark Myers II with the aid of Cursor
+/// Tabsize: 2 spaces
+////////////////////////////////////////////////////////////
+
+#include "CodeCapacity.hpp"
+
+#include <Simulation/Noise/Noise.hpp>
+
+CodeCapacity::CodeCapacity(
+    const std::string& localizationArgs)
+    : LocalizationBase(ConstructParameterizedIdentifier("CodeCapacity", NormalizeArgumentFormat(localizationArgs))) {
+  requiresFaultTolerance = false;
+}
+
+std::string CodeCapacity::NormalizeArgumentFormat(const std::string& localizationArgs) {
+  std::string normalizedArgs = localizationArgs;
+
+  if (!normalizedArgs.empty()) {
+    throw std::invalid_argument("CodeCapacity::NormalizeArgumentFormat : does not accept any arguments.");
+  }
+  // Optional: Normalize/format new localization scheme args here.
+  return normalizedArgs;
+}
+
+void CodeCapacity::Initialize(
+    const Encoding& encoding,
+    const Noise& noise) {
+  encodedLocalizedInfo.clear();
+  encodedLocalizedWeights.clear();
+  encodedLocalizedFaultProbabilities.clear();
+
+  proportionalSampling = noise.GetChannel(noise.GetDefaultChannelIndex())().ScalesProportionally();
+
+  const auto& encodedCircuit = encoding().GetEncodedCircuit();
+  if (encodedCircuit.empty()) {
+    throw std::runtime_error("CodeCapacity::Initialize: encoded circuit is empty.");
+  }
+  std::uint64_t encodedCycleOffset = 0;
+
+  std::unordered_set<QubitCoordinates> allEncodedQubits = {};
+  for (const auto& encodedInstructionCycle : encodedCircuit) {
+    for (const auto& encodedSubcircuit : encodedInstructionCycle) {
+      auto qubits = GetQubitCoordinates(encodedSubcircuit);
+      allEncodedQubits.insert(qubits.begin(), qubits.end());
+    }
+  }
+
+  for (const auto& encodedInstructionCycle : encodedCircuit) {
+    std::unordered_set<QubitCoordinates> measuredQubits;
+    for (const auto& encodedSubcircuit : encodedInstructionCycle) {
+      for (const auto& instructionCycle : encodedSubcircuit) {
+        for (const auto& [operation, qubits] : instructionCycle) {
+          for (const auto& qubit : qubits) {
+            if (!operation.empty() && operation[0] == 'M') {
+              measuredQubits.insert(qubit);
+            }
+          }
+        }
+      }
+    }
+
+    size_t maxSubcircuitDepth = 0;
+    for (const auto& encodedSubcircuit : encodedInstructionCycle) {
+      maxSubcircuitDepth = std::max(maxSubcircuitDepth, encodedSubcircuit.size());
+    }
+
+    for (size_t cycle = 0; cycle < 1; cycle++) {
+      std::unordered_set<QubitCoordinates> idleQubits = allEncodedQubits;
+      for (const auto& qubit : measuredQubits) {
+        idleQubits.erase(qubit);
+      }
+
+      for (const auto& encodedSubcircuit : encodedInstructionCycle) {
+        if (cycle >= encodedSubcircuit.size()) {
+          continue;
+        }
+        for (const auto& [operation, qubits] : encodedSubcircuit[cycle]) {
+          CircuitLocation circuitLocation;
+          circuitLocation.cycleIndex = cycle + encodedCycleOffset;
+          circuitLocation.operationType = operation;
+
+          for (const auto& qubit : qubits) {
+            idleQubits.erase(qubit);
+          }
+
+          // Skip if any of the qubits are measured
+          bool invalid = false;
+          for (const auto& qubit : qubits) {
+            if (measuredQubits.contains(qubit)) {
+              invalid = true;
+              break;
+            }
+            idleQubits.erase(qubit);
+          }
+          if (invalid) {
+            continue;
+          }
+
+          for (size_t i = 0; i < qubits.size(); i++) {
+            circuitLocation.qubits.clear();
+
+            if (useTwoQubitChannels &&
+                TWO_QUBIT_OPERATIONS.contains(operation)) {
+              circuitLocation.qubits.push_back(qubits[i]);
+              circuitLocation.qubits.push_back(qubits[i + 1]);
+              i++;
+            } else {
+              circuitLocation.qubits.push_back(qubits[i]);
+            }
+
+            if (IsNoisyOperation(circuitLocation)) {
+              encodedLocalizedInfo.push_back({circuitLocation, noise.GetDefaultChannelIndex()});
+              encodedLocalizedWeights.push_back(GetDefaultLocalizedWeight(circuitLocation));
+              encodedLocalizedFaultProbabilities.push_back(1.0);
+            }
+          }
+        }
+      }
+
+      // Handle noise on idle qubits
+      for (const auto& qubit : idleQubits) {
+        CircuitLocation circuitLocation;
+        circuitLocation.cycleIndex = cycle + encodedCycleOffset;
+        circuitLocation.operationType = "I";
+        circuitLocation.qubits.push_back(qubit);
+        if (IsNoisyOperation(circuitLocation)) {
+          encodedLocalizedInfo.push_back({circuitLocation, noise.GetDefaultChannelIndex()});
+          encodedLocalizedWeights.push_back(GetDefaultLocalizedWeight(circuitLocation));
+          encodedLocalizedFaultProbabilities.push_back(1.0);
+        }
+      }
+    }
+
+    encodedCycleOffset += maxSubcircuitDepth;
+  }
+}
+
+bool CodeCapacity::IsNoisyOperation(
+    const CircuitLocation circuitLocation,
+    const std::string& operationLevel) const {
+  if (operationLevel == "Logical") {
+    if (circuitLocation.operationType[0] == 'M' ||
+        circuitLocation.operationType[0] == 'R') {
+      return false;
+    }
+  }
+  return true;
+}
+
+std::unique_ptr<LocalizationBase> CodeCapacity::Clone() const {
+  return std::make_unique<CodeCapacity>(*this);
+}

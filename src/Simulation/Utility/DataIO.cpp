@@ -1,0 +1,461 @@
+////////////////////////////////////////////////////////////
+/// @file DataIO.cpp
+/// @brief Circuit-layout, tabular data, interpolation, and tuple file I/O helpers.
+///
+/// Author: Mark Myers II with the aid of Cursor
+/// Tabsize: 2 spaces
+////////////////////////////////////////////////////////////
+
+#include <Simulation/Utility/DataIO.hpp>
+#include <Simulation/Numerics/Statistics.hpp>
+#include <Simulation/Utility/Numeric.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <fstream>
+#include <iomanip>
+#include <limits>
+#include <map>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+
+void SaveCircuitLayout(
+    const CircuitLayout& circuitLayout,
+    const std::filesystem::path& filePath) {
+  std::filesystem::create_directories(filePath.parent_path());
+  std::ofstream file(filePath, std::ios::binary);
+  if (!file.is_open()) {
+    throw std::runtime_error("SaveCircuitLayout : Failed to open circuit file for writing.");
+  }
+
+  size_t circuitDepth = circuitLayout.size();
+  file.write(reinterpret_cast<const char*>(&circuitDepth), sizeof(size_t));
+
+  for (const auto& instructionCycle : circuitLayout) {
+    size_t numOperationTypes = instructionCycle.size();
+    file.write(reinterpret_cast<const char*>(&numOperationTypes), sizeof(size_t));
+
+    for (const auto& [operationType, qubits] : instructionCycle) {
+      size_t operationTypeLength = operationType.size();
+      file.write(reinterpret_cast<const char*>(&operationTypeLength), sizeof(size_t));
+      file.write(operationType.data(), operationTypeLength);
+
+      size_t numQubits = qubits.size();
+      file.write(reinterpret_cast<const char*>(&numQubits), sizeof(size_t));
+
+      for (const auto& qubit : qubits) {
+        size_t qubitDimension = qubit.size();
+        file.write(reinterpret_cast<const char*>(&qubitDimension), sizeof(size_t));
+        for (std::uint16_t cord : qubit) {
+          file.write(reinterpret_cast<const char*>(&cord), sizeof(std::uint16_t));
+        }
+      }
+    }
+  }
+}
+
+CircuitLayout LoadCircuitLayout(const std::filesystem::path& filePath) {
+  std::ifstream file(filePath, std::ios::binary);
+  if (!file.is_open()) {
+    throw std::runtime_error("LoadCircuitLayout : Failed to open circuit file for reading.");
+  }
+
+  size_t circuitDepth;
+  file.read(reinterpret_cast<char*>(&circuitDepth), sizeof(size_t));
+  CircuitLayout circuitLayout(circuitDepth);
+
+  for (size_t cycle = 0; cycle < circuitDepth; cycle++) {
+    size_t numOperationTypes;
+    file.read(reinterpret_cast<char*>(&numOperationTypes), sizeof(size_t));
+
+    for (size_t operationIndex = 0; operationIndex < numOperationTypes; operationIndex++) {
+      size_t operationTypeLength;
+      file.read(reinterpret_cast<char*>(&operationTypeLength), sizeof(size_t));
+
+      std::string operationType(operationTypeLength, ' ');
+      file.read(&operationType[0], operationTypeLength);
+
+      size_t numQubits;
+      file.read(reinterpret_cast<char*>(&numQubits), sizeof(size_t));
+
+      circuitLayout[cycle][operationType].resize(numQubits);
+      for (size_t qubitIndex = 0; qubitIndex < numQubits; qubitIndex++) {
+        size_t qubitDimension;
+        file.read(reinterpret_cast<char*>(&qubitDimension), sizeof(size_t));
+        QubitCoordinates qubit(qubitDimension);
+        for (size_t cord = 0; cord < qubitDimension; cord++) {
+          file.read(reinterpret_cast<char*>(&qubit[cord]), sizeof(std::uint16_t));
+        }
+        circuitLayout[cycle][operationType][qubitIndex] = qubit;
+      }
+    }
+  }
+  return circuitLayout;
+}
+
+void WriteData(
+    const std::filesystem::path& filename,
+    const std::vector<std::vector<double>>& columns) {
+  if (columns.empty()) {
+    return;
+  }
+
+  size_t rowCount = columns[0].size();
+  for (const auto& col : columns) {
+    if (col.size() != rowCount) {
+      throw std::runtime_error("WriteData: All columns must have the same number of rows.");
+    }
+  }
+
+  std::filesystem::create_directories(filename.parent_path());
+  std::ofstream out(filename);
+  if (!out.is_open()) {
+    throw std::runtime_error("WriteData: Failed to open file for writing: " + filename.string());
+  }
+
+  for (size_t row = 0; row < rowCount; row++) {
+    for (size_t col = 0; col < columns.size(); col++) {
+      out << ToScientificString(columns[col][row]);
+      if (col + 1 < columns.size()) {
+        out << "\t";
+      }
+    }
+    out << "\n";
+  }
+}
+
+std::string FormatLogGroupedPointColumns(
+    const std::vector<double>& points,
+    int precision) {
+  if (points.empty()) {
+    return "";
+  }
+
+  constexpr int nonPositiveColumn = std::numeric_limits<int>::min();
+  std::vector<double> sortedPoints = points;
+  std::sort(sortedPoints.begin(), sortedPoints.end());
+
+  std::map<int, std::vector<std::string>> formattedColumns;
+  std::size_t longestCell = 0;
+  for (const double point : sortedPoints) {
+    int decade = nonPositiveColumn;
+    if (point > 0.0) {
+      decade = static_cast<int>(std::floor(std::log10(point)));
+      const double normalized = point / std::pow(10.0, decade);
+      if (std::abs(normalized - 10.0) <= 1e-12) {
+        ++decade;
+      } else if (std::abs(normalized - 1.0) <= 1e-12) {
+        // Keep exact powers of ten in their natural decade.
+      } else if (normalized < 1.0) {
+        --decade;
+      }
+    }
+
+    std::string formattedPoint = ToScientificString(point, precision);
+    longestCell = std::max(longestCell, formattedPoint.size());
+    formattedColumns[decade].push_back(std::move(formattedPoint));
+  }
+
+  std::vector<std::vector<std::string>> columns;
+  columns.reserve(formattedColumns.size());
+  std::size_t rowCount = 0;
+  for (auto& [decade, column] : formattedColumns) {
+    (void)decade;
+    rowCount = std::max(rowCount, column.size());
+    columns.push_back(std::move(column));
+  }
+
+  const std::size_t cellWidth = longestCell + 4;
+  std::ostringstream out;
+  for (std::size_t row = 0; row < rowCount; ++row) {
+    std::size_t lastNonEmptyColumn = 0;
+    bool hasNonEmptyCell = false;
+    for (std::size_t col = 0; col < columns.size(); ++col) {
+      if (row < columns[col].size()) {
+        lastNonEmptyColumn = col;
+        hasNonEmptyCell = true;
+      }
+    }
+    if (!hasNonEmptyCell) {
+      continue;
+    }
+
+    out << "  ";
+    for (std::size_t col = 0; col <= lastNonEmptyColumn; ++col) {
+      const std::string cell = row < columns[col].size() ? columns[col][row] : "";
+      if (col < lastNonEmptyColumn) {
+        out << std::left << std::setw(static_cast<int>(cellWidth)) << cell;
+      } else {
+        out << cell;
+      }
+    }
+    if (row + 1 < rowCount) {
+      out << "\n";
+    }
+  }
+
+  return out.str();
+}
+
+std::vector<std::vector<double>> ReadData(const std::filesystem::path& filename) {
+  std::ifstream in(filename);
+  if (!in.is_open()) {
+    throw std::runtime_error("ReadData: Failed to open file for reading: " + filename.string());
+  }
+
+  std::vector<std::vector<double>> columns;
+  std::string line;
+  size_t expectedCols = 0;
+
+  while (std::getline(in, line)) {
+    std::istringstream iss(line);
+    double value;
+    size_t colIndex = 0;
+
+    while (iss >> value) {
+      if (colIndex >= columns.size()) {
+        columns.emplace_back();
+      }
+      columns[colIndex].push_back(value);
+      ++colIndex;
+    }
+
+    if (expectedCols == 0) {
+      expectedCols = colIndex;
+    } else if (colIndex != expectedCols) {
+      throw std::runtime_error("ReadData: Inconsistent number of columns in rows.");
+    }
+  }
+
+  return columns;
+}
+
+std::tuple<double, double, double> InterpolateFromFile(
+    const std::filesystem::path& filename,
+    double targetX,
+    std::size_t xCol,
+    std::size_t yCol,
+    std::size_t yLowerCol,
+    std::size_t yUpperCol) {
+  std::ifstream file(filename);
+  if (!file.is_open()) {
+    throw std::runtime_error("InterpolateFromFile: Could not open file: " + filename.string());
+  }
+
+  const std::size_t maxRelColumn = std::max({xCol, yCol, yLowerCol, yUpperCol});
+
+  double prevX = std::numeric_limits<double>::quiet_NaN();
+  double prevY = 0.0,
+         prevLower = 0.0,
+         prevUpper = 0.0;
+
+  std::string line;
+  while (std::getline(file, line)) {
+    std::istringstream ss(line);
+    std::vector<double> row;
+    double val;
+    while (ss >> val) {
+      row.push_back(val);
+    }
+
+    if (row.size() <= maxRelColumn) {
+      throw std::runtime_error("InterpolateFromFile: Inconsistent number of columns in rows.");
+    }
+
+    double curX = row[xCol];
+    double curY = row[yCol];
+    double curLower = row[yLowerCol];
+    double curUpper = row[yUpperCol];
+
+    if (curX == targetX) {
+      return {curY, curLower, curUpper};  // exact match
+    }
+
+    if (!std::isnan(prevX) &&
+        ((prevX < targetX && curX > targetX) ||
+            (prevX > targetX && curX < targetX))) {
+      double t = (targetX - prevX) / (curX - prevX);
+      auto lerp = [t](double a, double b) { return a + t * (b - a); };
+
+      return {
+          lerp(prevY, curY),
+          lerp(prevLower, curLower),
+          lerp(prevUpper, curUpper)};
+    }
+
+    prevX = curX;
+    prevY = curY;
+    prevLower = curLower;
+    prevUpper = curUpper;
+  }
+
+  throw std::runtime_error("InterpolateFromFile: targetX not bracketed in file: " + filename.string());
+}
+
+std::unordered_map<std::string, std::vector<std::vector<double>>> RestrictComponentResultsToCommonXGrid(
+    const std::unordered_map<std::string, std::vector<std::vector<double>>>& componentResults,
+    const std::string& context) {
+  if (componentResults.empty()) {
+    throw std::invalid_argument(context + ": empty component data.");
+  }
+
+  std::unordered_map<std::string, std::map<std::int64_t, std::size_t>> indexByComponentLane;
+  std::set<std::int64_t> commonLanes;
+  bool hasReferenceGrid = false;
+
+  for (const auto& [componentName, componentData] : componentResults) {
+    if (componentData.size() < 2) {
+      throw std::invalid_argument(context + ": component '" + componentName + "' must have at least x and y columns.");
+    }
+    const std::size_t rowCount = componentData[0].size();
+    if (rowCount == 0) {
+      throw std::invalid_argument(context + ": component '" + componentName + "' has no x-values.");
+    }
+    for (const auto& column : componentData) {
+      if (column.size() != rowCount) {
+        throw std::invalid_argument(context + ": component '" + componentName + "' has inconsistent column sizes.");
+      }
+    }
+
+    std::map<std::int64_t, std::size_t> componentLaneIndex;
+    for (std::size_t rowIndex = 0; rowIndex < rowCount; ++rowIndex) {
+      const auto lane = QuantizeDouble(componentData[0][rowIndex]);
+      if (componentLaneIndex.contains(lane)) {
+        throw std::invalid_argument(context + ": component '" + componentName + "' has duplicate x-values.");
+      }
+      componentLaneIndex[lane] = rowIndex;
+    }
+
+    std::set<std::int64_t> componentLanes;
+    for (const auto& [lane, rowIndex] : componentLaneIndex) {
+      (void)rowIndex;
+      componentLanes.insert(lane);
+    }
+
+    if (!hasReferenceGrid) {
+      commonLanes = std::move(componentLanes);
+      hasReferenceGrid = true;
+    } else {
+      std::set<std::int64_t> intersection;
+      std::set_intersection(
+          commonLanes.begin(),
+          commonLanes.end(),
+          componentLanes.begin(),
+          componentLanes.end(),
+          std::inserter(intersection, intersection.begin()));
+      commonLanes = std::move(intersection);
+    }
+
+    indexByComponentLane[componentName] = std::move(componentLaneIndex);
+  }
+
+  if (commonLanes.empty()) {
+    throw std::invalid_argument(context + ": no common x-values across component data.");
+  }
+
+  std::unordered_map<std::string, std::vector<std::vector<double>>> restrictedResults;
+  for (const auto& [componentName, componentData] : componentResults) {
+    std::vector<std::vector<double>> restrictedData(componentData.size());
+    for (const auto lane : commonLanes) {
+      const auto rowIndex = indexByComponentLane.at(componentName).at(lane);
+      for (std::size_t columnIndex = 0; columnIndex < componentData.size(); ++columnIndex) {
+        restrictedData[columnIndex].push_back(componentData[columnIndex][rowIndex]);
+      }
+    }
+    restrictedResults[componentName] = std::move(restrictedData);
+  }
+
+  return restrictedResults;
+}
+
+void ValidateUncertaintyColumn(
+    const int column,
+    const std::size_t numDataVectors,
+    const std::string& label,
+    const std::string& context) {
+  if (column < -1) {
+    throw std::invalid_argument(context + ": invalid " + label + " column index");
+  }
+  if (column >= 0 && (column < 2 || static_cast<std::size_t>(column) >= numDataVectors)) {
+    throw std::invalid_argument(context + ": " + label + " column index is out of range");
+  }
+}
+
+std::vector<std::vector<double>> UniformAverageKeyedDataVectors(
+    const std::unordered_map<std::string, std::vector<std::vector<double>>>& perKeyData,
+    std::tuple<int, int, int> uncertaintyColumns,
+    double confidenceLevel) {
+  if (perKeyData.empty()) {
+    throw std::invalid_argument("UniformAverageKeyedDataVectors: empty input map");
+  }
+  if (perKeyData.size() == 1) {
+    return perKeyData.begin()->second;
+  }
+  const auto alignedPerKeyData =
+      RestrictComponentResultsToCommonXGrid(perKeyData, "UniformAverageKeyedDataVectors");
+  const double w = 1.0 / alignedPerKeyData.size();
+  const size_t numDataVectors = alignedPerKeyData.begin()->second.size();
+  if (numDataVectors == 0) {
+    throw std::invalid_argument("UniformAverageKeyedDataVectors: empty component matrix");
+  }
+  const size_t numDataPoints = alignedPerKeyData.begin()->second[0].size();
+  const auto [varianceCol, lowerCICol, upperCICol] = uncertaintyColumns;
+  const bool hasVariance = varianceCol >= 0;
+  const bool hasLowerCI = lowerCICol >= 0;
+  const bool hasUpperCI = upperCICol >= 0;
+  if (hasLowerCI != hasUpperCI) {
+    throw std::invalid_argument("UniformAverageKeyedDataVectors: lower and upper CI columns must both be present or absent");
+  }
+  ValidateUncertaintyColumn(varianceCol, numDataVectors, "variance", "UniformAverageKeyedDataVectors");
+  ValidateUncertaintyColumn(lowerCICol, numDataVectors, "lower CI", "UniformAverageKeyedDataVectors");
+  ValidateUncertaintyColumn(upperCICol, numDataVectors, "upper CI", "UniformAverageKeyedDataVectors");
+  const double zScore = (!hasVariance && hasLowerCI) || (hasVariance && hasLowerCI)
+      ? NormalDistributionQuantile(confidenceLevel)
+      : 0.0;
+
+  std::vector<std::vector<double>> out(numDataVectors, std::vector<double>(numDataPoints, 0.0));
+  for (const auto& [key, rows] : alignedPerKeyData) {
+    (void)(key);
+    if (rows.size() != numDataVectors) {
+      throw std::invalid_argument("UniformAverageKeyedDataVectors: inconsistent matrix shapes");
+    }
+    for (const auto& row : rows) {
+      if (row.size() != numDataPoints) {
+        throw std::invalid_argument("UniformAverageKeyedDataVectors: inconsistent matrix shapes");
+      }
+    }
+    for (size_t i = 0; i < numDataVectors; i++) {
+      for (size_t k = 0; k < numDataPoints; k++) {
+        out[i][k] += rows[i][k] * w;
+      }
+    }
+  }
+  if (hasVariance || hasLowerCI) {
+    for (size_t k = 0; k < numDataPoints; k++) {
+      double aggregateVariance = 0.0;
+      for (const auto& [key, rows] : alignedPerKeyData) {
+        (void)(key);
+        double componentVariance = 0.0;
+        if (hasVariance) {
+          componentVariance = rows[varianceCol][k];
+        } else {
+          const double componentHalfCI =
+              0.5 * std::fabs(rows[upperCICol][k] - rows[lowerCICol][k]);
+          componentVariance = (componentHalfCI / zScore) * (componentHalfCI / zScore);
+        }
+        aggregateVariance += w * w * std::max(0.0, componentVariance);
+      }
+      if (hasVariance) {
+        out[varianceCol][k] = aggregateVariance;
+      }
+      if (hasLowerCI) {
+        const double aggregateHalfCI = zScore * std::sqrt(std::max(0.0, aggregateVariance));
+        out[lowerCICol][k] = std::clamp(out[1][k] - aggregateHalfCI, 0.0, 1.0);
+        out[upperCICol][k] = std::clamp(out[1][k] + aggregateHalfCI, 0.0, 1.0);
+      }
+    }
+  }
+  return out;
+}

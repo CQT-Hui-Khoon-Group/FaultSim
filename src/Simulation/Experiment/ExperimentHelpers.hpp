@@ -1,0 +1,362 @@
+////////////////////////////////////////////////////////////
+/// @file ExperimentHelpers.hpp
+/// @brief Internal helper routines used by Experiment implementation.
+///
+/// Author: Mark Myers II with the aid of Cursor
+/// Tabsize: 2 spaces
+////////////////////////////////////////////////////////////
+
+#ifndef EXPERIMENT_HELPERS_HPP
+#define EXPERIMENT_HELPERS_HPP
+
+#include <Simulation/Utility/Utility.hpp>
+
+#include <Eigen/Dense>
+#include <alglib/ap.h>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <set>
+#include <string>
+#include <tuple>
+#include <vector>
+
+class LocalizationBase;
+class Noise;
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Experiment statistics used by simulation batches and imported/reweighted results.
+///
+/// Slot order:
+/// - totalWeightSum
+/// - totalSqrWeightSum
+/// - totalWeightExpectSum
+/// - totalSqrWeightExpectSum
+/// - totalSqrWeightSqrExpectSum
+/// - totalNumTrials
+/// - totalExpectationSum
+/// - totalAttemptMass
+//////////////////////////////////////////////////////////////////////////////////////////////////
+using ExperimentStats = std::tuple<double, double, double, double, double, double, double, double>;
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Accumulates one trial into experiment statistics.
+///
+/// @param stats Statistics tuple updated in place.
+/// @param trialWeight Importance weight for the trial.
+/// @param trialExpectation Observable expectation recorded for the trial.
+/// @param trialCountContribution Increment for the trial-count slot.
+/// @param attemptMassContribution Increment for protocol-rejection attempt mass.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+void AccumulateExperimentStats(
+    ExperimentStats& stats,
+    double trialWeight,
+    double trialExpectation,
+    double trialCountContribution = 1.0,
+    double attemptMassContribution = 0.0);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Writes experiment statistics to a binary file.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+void WriteExperimentStatsToFile(
+    const std::filesystem::path& path,
+    const ExperimentStats& data);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Reads experiment statistics from a binary file.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+ExperimentStats ReadExperimentStatsFromFile(
+    const std::filesystem::path& path);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Sums a vector of experiment statistics elementwise.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+ExperimentStats SumExperimentStats(
+    const std::vector<ExperimentStats>& stats);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Writes stratified rejection sampling results to a binary file.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+void WriteStratifiedRejectionResults(
+    const std::filesystem::path& filename,
+    const std::map<std::int64_t, std::map<int, ExperimentStats>>& allResults);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Returns whether a stratified result file matches a candidate stats record width.
+///
+/// This lightweight probe walks the binary file layout without deserializing the
+/// records and succeeds only when the final read position exactly matches the
+/// file size.
+///
+/// @param filename Stratified rejection result file to inspect.
+/// @param statsValueCount Number of double values expected in each stats record.
+/// @return True when the file layout matches @p statsValueCount.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+bool StratifiedResultsFileMatchesStatsValueCount(
+    const std::filesystem::path& filename,
+    std::size_t statsValueCount);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Detects the stats record width stored in a stratified result file.
+///
+/// Current files store eight double values per `ExperimentStats` record, while
+/// legacy imports may store seven values without the attempt-mass slot.
+///
+/// @param filename Stratified rejection result file to inspect.
+/// @return Supported stats value count, either `8` or legacy `7`.
+/// @throws std::runtime_error if the file does not match a supported layout.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+std::size_t StratifiedResultsStatsValueCount(
+    const std::filesystem::path& filename);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Reads stratified rejection sampling results from a binary file.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+std::map<std::int64_t, std::map<int, ExperimentStats>> ReadStratifiedRejectionResults(
+    const std::filesystem::path& filename);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Four-parameter logistic callback with fixed lower and upper asymptotes.
+///
+/// @param coeffs Model coefficients in the order `{B, C, G}`.
+/// @param abscissa One-dimensional input `x`.
+/// @param ordinate Output value filled by the callback.
+/// @param context Pointer to two doubles `{A, D}` for lower and upper asymptotes.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+void LogisticFixedAsymptotes(
+    const alglib::real_1d_array& coeffs,
+    const alglib::real_1d_array& abscissa,
+    double& ordinate,
+    void* context);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Verifies a model confidence band is finite, ordered, and contains its mean.
+///
+/// @param context Caller label used in the error message.
+/// @param faultCount Fault count associated with the model row.
+/// @param mean Point estimate.
+/// @param lowerCI Lower confidence bound.
+/// @param upperCI Upper confidence bound.
+/// @throws std::runtime_error if the band is malformed.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+void ValidateConfidenceBandContainsMean(
+    const std::string& context,
+    int faultCount,
+    double mean,
+    double lowerCI,
+    double upperCI);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Inverts a logistic-fit information matrix with small diagonal ridge retries.
+///
+/// @param information Fisher/information matrix.
+/// @param covariance Output covariance estimate when inversion succeeds.
+/// @return True when a regularized inversion succeeds.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+bool InvertInformationMatrix(
+    const Eigen::Matrix3d& information,
+    Eigen::Matrix3d& covariance);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Returns a finite fitted parameter clamped to a lower bound.
+///
+/// @param value Candidate parameter value.
+/// @param lowerBound Minimum allowed value.
+/// @return @p value clamped to @p lowerBound, or @p lowerBound when @p value is not finite.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+double LowerBoundedFiniteParameter(
+    double value,
+    double lowerBound);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Classifies a fault-count stratum from mean and variance of logical success.
+///
+/// Return codes: `0` informative, `1` pinned near 0 or 1, `2` low-variance plateau,
+/// and `3` high variance. In canonical-endpoint mode, return codes `1` and `2`
+/// are emitted only for low-variance means within @c ANCHOR_MEAN_MATCH_TOLERANCE
+/// of `0`/`1` and `0.5`, respectively; every other endpoint returns `3` so the
+/// caller can assume an endpoint mean of `0.5`.
+///
+/// @param mean Sample mean of the Pauli-projector observable in `[0,1]`.
+/// @param variance Sample variance of the observable.
+/// @param idealLogicalSuccess Noise-free logical success for the circuit.
+/// @param canonicalEndpointOnly Whether to classify only canonical max-k endpoints.
+/// @return Stratum classification code.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+int ClassifyFaultStratum(
+    double mean,
+    double variance,
+    double idealLogicalSuccess,
+    bool canonicalEndpointOnly = false);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Weighted mean of predictor values over an empirical fault distribution `P(k)`.
+///
+/// @param predictor Maps fault count to `{mean, variance}`.
+/// @param faultDistribution Empirical fault-count probabilities.
+/// @return Stratified mean estimate.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+double StratifiedMean(
+    const std::function<std::tuple<double, double>(int)>& predictor,
+    const std::vector<std::pair<int, double>>& faultDistribution);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Returns whether a stratum mean matches the adaptive high-fault anchor.
+///
+/// @param mean Stratum mean in `[0,1]`.
+/// @param variance Estimator variance for @p mean.
+/// @param anchorMean Converged mean at the high-fault anchor.
+/// @param anchorVariance Estimator variance for @p anchorMean.
+/// @param confidenceLevel Two-sided confidence level for uncertainty overlap.
+/// @param convergenceThreshold Relative difference accepted as no substantial change.
+/// @param anchorAssumedHalf If true, matches only when this stratum's CI contains @c 0.5.
+/// @return True when the mean is within the configured anchor tolerance.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+bool MeanMatchesAnchor(
+    double mean,
+    double variance,
+    double anchorMean,
+    double anchorVariance,
+    double confidenceLevel,
+    double convergenceThreshold,
+    bool anchorAssumedHalf = false);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Finds the largest sampled fault count below the high endpoint that differs from anchor.
+///
+/// @param faultData Converged per-fault-count means and variances.
+/// @param sampledFaultCounts Fault counts already simulated.
+/// @param highFaultCount Upper search endpoint.
+/// @param anchorMean Mean at the high-fault endpoint.
+/// @param anchorVariance Estimator variance for @p anchorMean.
+/// @param confidenceLevel Two-sided confidence level for uncertainty overlap.
+/// @param convergenceThreshold Relative difference accepted as no substantial change.
+/// @param anchorAssumedHalf If true, matches only when the candidate's CI contains @c 0.5.
+/// @return Largest non-matching fault count, or `-1` when none exists.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+int LargestNonMatchingFaultCountBelowHigh(
+    const std::map<int, std::tuple<double, double>>& faultData,
+    const std::set<int>& sampledFaultCounts,
+    int highFaultCount,
+    double anchorMean,
+    double anchorVariance,
+    double confidenceLevel,
+    double convergenceThreshold,
+    bool anchorAssumedHalf = false);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Finds the smallest sampled fault count below the high endpoint that matches anchor.
+///
+/// @param faultData Converged per-fault-count means and variances.
+/// @param sampledFaultCounts Fault counts already simulated.
+/// @param highFaultCount Upper search endpoint.
+/// @param anchorMean Mean at the high-fault endpoint.
+/// @param anchorVariance Estimator variance for @p anchorMean.
+/// @param confidenceLevel Two-sided confidence level for uncertainty overlap.
+/// @param convergenceThreshold Relative difference accepted as no substantial change.
+/// @param anchorAssumedHalf If true, matches only when the candidate's CI contains @c 0.5.
+/// @return Smallest matching fault count, or `-1` when none exists.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+int SmallestMatchingFaultCountBelowHigh(
+    const std::map<int, std::tuple<double, double>>& faultData,
+    const std::set<int>& sampledFaultCounts,
+    int highFaultCount,
+    double anchorMean,
+    double anchorVariance,
+    double confidenceLevel,
+    double convergenceThreshold,
+    bool anchorAssumedHalf = false);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Accumulates one trial into experiment statistics.
+///
+/// @param stats Statistics tuple updated in place.
+/// @param trialWeight Importance weight for the trial.
+/// @param trialExpectation Observable expectation recorded for the trial.
+/// @param trialCountContribution Increment for the trial-count slot.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+void AccumulateTrialStats(
+    ExperimentStats& stats,
+    double trialWeight,
+    double trialExpectation,
+    double trialCountContribution = 1.0);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Appends imported trials and fills per-row probability buffers.
+///
+/// Reuses per-parameter all-identity products when computing event probabilities
+/// for import rejection targets.
+///
+/// @param trialBatch Pending trials read from disk, cleared after processing.
+/// @param hasRejectTargets Whether any target requires importance-ratio rejection.
+/// @param usesProtocolRejection Whether rejection attempt mass should be recorded.
+/// @param rejectCount Number of rejection targets.
+/// @param rejectTargets Noise parameters used as rejection targets.
+/// @param referanceNoiseParameter Reference noise parameter at which trials were simulated.
+/// @param localization Localization model for event probabilities.
+/// @param noise Noise model providing channel sampling distributions.
+/// @param trialWeight Per-trial importance weights.
+/// @param trialExpectation Per-trial observable expectations.
+/// @param trialAttemptMass Per-trial attempt mass for protocol rejection.
+/// @param referenceEventProbability Per-trial reference event probabilities.
+/// @param targetEventProbabilityFlat Row-major `trial x rejectCount` target probabilities.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+void AppendImportTrialBatch(
+    std::vector<TrialData>& trialBatch,
+    bool hasRejectTargets,
+    bool usesProtocolRejection,
+    std::size_t rejectCount,
+    const std::vector<double>& rejectTargets,
+    const double& referanceNoiseParameter,
+    const LocalizationBase& localization,
+    const Noise& noise,
+    std::vector<double>& trialWeight,
+    std::vector<double>& trialExpectation,
+    std::vector<double>& trialAttemptMass,
+    std::vector<double>& referenceEventProbability,
+    std::vector<double>& targetEventProbabilityFlat);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Computes per-target log importance-weight cutoffs for import rejection sampling.
+///
+/// @param rowCount Number of loaded reference trials.
+/// @param rejectCount Number of reject targets.
+/// @param massCoverage Target cumulative mass in `(0,1]`.
+/// @param referenceEventProbability Per-trial reference event probabilities.
+/// @param targetEventProbabilityFlat Row-major `trial x rejectCount` target probabilities.
+/// @return Per-target log cutoffs; non-finite entries mean no valid weights for that target.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+std::vector<double> ComputeImportRejectionCutoffs(
+    std::size_t rowCount,
+    std::size_t rejectCount,
+    double massCoverage,
+    const std::vector<double>& referenceEventProbability,
+    const std::vector<double>& targetEventProbabilityFlat);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Stochastically accepts trials and accumulates import stats per reject target.
+///
+/// @param rowCount Number of loaded reference trials.
+/// @param rejectCount Number of reject targets.
+/// @param logImportRejectionCutoffs Per-target log cutoffs from ComputeImportRejectionCutoffs().
+/// @param referenceEventProbability Per-trial reference event probabilities.
+/// @param targetEventProbabilityFlat Row-major `trial x rejectCount` target probabilities.
+/// @param trialWeight Per-trial importance weights at the reference noise parameter.
+/// @param trialExpectation Per-trial observable expectations.
+/// @param trialAttemptMass Per-trial attempt mass for protocol rejection.
+/// @return Per-target seven-slot sufficient statistics for collation.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+std::vector<ExperimentStats> AccumulateImportRejectionStats(
+    std::size_t rowCount,
+    std::size_t rejectCount,
+    const std::vector<double>& logImportRejectionCutoffs,
+    const std::vector<double>& referenceEventProbability,
+    const std::vector<double>& targetEventProbabilityFlat,
+    const std::vector<double>& trialWeight,
+    const std::vector<double>& trialExpectation,
+    const std::vector<double>& trialAttemptMass);
+
+#endif  // EXPERIMENT_HELPERS_HPP

@@ -1,0 +1,843 @@
+////////////////////////////////////////////////////////////
+/// @file test_channel_base.cpp
+/// @brief Comprehensive test suite for ChannelBase class in FaultSim
+///
+/// This test file validates the ChannelBase class functionality including:
+/// - Channel construction and identifier management
+/// - Kraus operator generation per channel (isolates failures by channel type)
+/// - PTM computation per channel (ditto)
+/// - Distribution calculations (exact and sampling)
+/// - Channel strength optimization
+/// - File-based caching and retrieval
+/// - Proportional scaling analysis per channel (after Kraus/PTM/distributions)
+///
+/// The tests are designed to ensure robust quantum channel simulation for quantum error correction
+/// research, covering both theoretical correctness and practical implementation details.
+///
+/// Author: Mark Myers II with the aid of Cursor
+/// Tabsize: 2 spaces
+////////////////////////////////////////////////////////////
+
+#include <gtest/gtest.h>
+#include <Simulation/Noise/Channel/ChannelBase.hpp>
+#include <Simulation/Noise/Channel/Depolarizing.hpp>
+#include <Simulation/Noise/Channel/AmplitudeDamping.hpp>
+#include <Simulation/Noise/Channel/Unitary.hpp>
+#include <Simulation/Noise/Channel/Nonunitary.hpp>
+#include <Simulation/Noise/Channel/ChannelCalculations.hpp>
+#include <Simulation/Logging/Logging.hpp>
+#include <Simulation/Utility/Utility.hpp>
+#include <Eigen/Dense>
+#include <complex>
+#include <vector>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+///////////////////////////////////////////
+/// @brief Test fixture for ChannelBase tests
+///
+/// This fixture provides a controlled testing environment with:
+/// - Temporary directory creation for test files
+/// - Standardized test channels and parameters
+/// - Proper cleanup to prevent test interference
+///
+/// The fixture ensures each test starts with a clean state and has access
+/// to consistent test data, making tests reproducible and isolated.
+///////////////////////////////////////////
+class ChannelBaseTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        // Create temporary test directory
+        testDir = std::filesystem::temp_directory_path() / "FaultSimChannelBaseTest";
+        std::filesystem::create_directories(testDir);
+        
+        // Create test channels
+        CreateTestChannels();
+    }
+    
+    void TearDown() override {
+        // Clean up test directory
+        std::filesystem::remove_all(testDir);
+    }
+    
+    ///////////////////////////////////////////
+    /// @brief Creates standardized test channels for validation
+    ///
+    /// This method generates various test channels including:
+    /// - Depolarizing channels with different parameters
+    /// - Amplitude damping channels
+    /// - Unitary channels
+    /// - Nonunitary channels
+    ///////////////////////////////////////////
+    void CreateTestChannels() {
+        // Create test noise range
+        testNoiseRange = {0.001, 0.1, 10};
+        
+        // Create depolarizing channel
+        depolarizingChannel = std::make_unique<Depolarizing>("X:1|Y:1|Z:1", testNoiseRange);
+        
+        // Create amplitude damping channel
+        amplitudeDampingChannel = std::make_unique<AmplitudeDamping>("", testNoiseRange);
+        
+        // Create unitary channel
+        unitaryChannel = std::make_unique<Unitary>("X", testNoiseRange);
+        
+        // Create nonunitary channel
+        nonunitaryChannel = std::make_unique<Nonunitary>("2|0", testNoiseRange);
+    }
+    
+    // Test channels
+    std::unique_ptr<ChannelBase> depolarizingChannel;
+    std::unique_ptr<ChannelBase> amplitudeDampingChannel;
+    std::unique_ptr<ChannelBase> unitaryChannel;
+    std::unique_ptr<ChannelBase> nonunitaryChannel;
+    
+    // Test parameters
+    std::tuple<double, double, int> testNoiseRange;
+    std::filesystem::path testDir;
+    
+    // Helper function to check if two matrices are approximately equal
+    bool MatricesApproximatelyEqual(const Eigen::MatrixXcd& A, const Eigen::MatrixXcd& B, double tolerance = 1e-10) {
+        return A.isApprox(B, tolerance);
+    }
+    
+    bool MatricesApproximatelyEqual(const Eigen::MatrixXd& A, const Eigen::MatrixXd& B, double tolerance = 1e-10) {
+        return A.isApprox(B, tolerance);
+    }
+    
+    // Helper function to check if two vectors of matrices are approximately equal
+    bool KrausOperatorsApproximatelyEqual(const std::vector<Eigen::MatrixXcd>& A, const std::vector<Eigen::MatrixXcd>& B, double tolerance = 1e-10) {
+        if (A.size() != B.size()) return false;
+        for (size_t i = 0; i < A.size(); ++i) {
+            if (!A[i].isApprox(B[i], tolerance)) return false;
+        }
+        return true;
+    }
+};
+
+std::filesystem::path ResolvedWorstInfidelityCachePath(
+    const ChannelBase& channel,
+    const std::string& physicalMetric) {
+    return GetChannelDir() / channel.GetChannelIdentifier(true) /
+        "PhysicalMetrics" /
+        FilesystemPathSanitizer(physicalMetric) /
+        "resolved_worst_channel_infidelity.bin";
+}
+
+class ScopedLoggingLevel {
+public:
+    explicit ScopedLoggingLevel(Logging level)
+        : savedLevel_(LOGGING) {
+        LOGGING = level;
+    }
+
+    ~ScopedLoggingLevel() {
+        LOGGING = savedLevel_;
+    }
+
+private:
+    Logging savedLevel_;
+};
+
+class ScopedCoutCapture {
+public:
+    ScopedCoutCapture()
+        : oldCout_(std::cout.rdbuf(coutSink_.rdbuf())) {}
+
+    ~ScopedCoutCapture() {
+        std::cout.rdbuf(oldCout_);
+    }
+
+    std::string Output() const {
+        return coutSink_.str();
+    }
+
+private:
+    std::ostringstream coutSink_;
+    std::streambuf* oldCout_;
+};
+
+///////////////////////////////////////////
+/// @brief Test for channel construction and identifier management
+///
+/// This test validates that channels are constructed correctly and
+/// that identifiers are managed properly.
+///////////////////////////////////////////
+TEST_F(ChannelBaseTest, ChannelConstructionAndIdentifier) {
+    // Test depolarizing channel construction
+    EXPECT_NE(depolarizingChannel, nullptr) << "Depolarizing channel should be constructed";
+    EXPECT_EQ(depolarizingChannel->GetChannelIdentifier(), "Depolarizing(X:1|Y:1|Z:1)") 
+        << "Channel identifier should match constructor argument";
+    
+    // Test amplitude damping channel construction
+    EXPECT_NE(amplitudeDampingChannel, nullptr) << "Amplitude damping channel should be constructed";
+    EXPECT_EQ(amplitudeDampingChannel->GetChannelIdentifier(), "AmplitudeDamping") 
+        << "Channel identifier should match constructor argument";
+    
+    // Test unitary channel construction
+    EXPECT_NE(unitaryChannel, nullptr) << "Unitary channel should be constructed";
+    EXPECT_EQ(unitaryChannel->GetChannelIdentifier(), "Unitary(X)") 
+        << "Channel identifier should match constructor argument";
+    
+    // Test nonunitary channel construction
+    EXPECT_NE(nonunitaryChannel, nullptr) << "Nonunitary channel should be constructed";
+    EXPECT_EQ(nonunitaryChannel->GetChannelIdentifier(), "Nonunitary(2|0)") 
+        << "Channel identifier should match constructor argument";
+}
+
+///////////////////////////////////////////
+/// @brief Test for channel infidelity range retrieval
+///
+/// This test validates that the channel infidelity range is retrieved correctly
+/// and matches the constructor parameters.
+///////////////////////////////////////////
+TEST_F(ChannelBaseTest, ChannelInfidelityRange) {
+    // Test depolarizing channel range
+    auto [min, max, resolution] = depolarizingChannel->GetChannelInfidelityRange();
+    EXPECT_EQ(min, std::get<0>(testNoiseRange)) << "Minimum infidelity should match constructor";
+    EXPECT_EQ(max, std::get<1>(testNoiseRange)) << "Maximum infidelity should match constructor";
+    EXPECT_EQ(resolution, std::get<2>(testNoiseRange)) << "Resolution should match constructor";
+    
+    // Test amplitude damping channel range
+    auto [min2, max2, resolution2] = amplitudeDampingChannel->GetChannelInfidelityRange();
+    EXPECT_EQ(min2, std::get<0>(testNoiseRange)) << "Minimum infidelity should match constructor";
+    EXPECT_EQ(max2, std::get<1>(testNoiseRange)) << "Maximum infidelity should match constructor";
+    EXPECT_EQ(resolution2, std::get<2>(testNoiseRange)) << "Resolution should match constructor";
+}
+
+///////////////////////////////////////////
+/// @brief Per-channel Kraus generation (isolates failures by channel identifier).
+///
+/// Run before proportional scaling and distribution tests so solver failures identify the channel.
+///////////////////////////////////////////
+TEST_F(ChannelBaseTest, KrausGenerationDepolarizing) {
+    constexpr double testInfidelity = 0.05;
+    constexpr int numQubits = 1;
+    auto krausOps = depolarizingChannel->GetKrausOperators(testInfidelity, numQubits);
+    EXPECT_FALSE(krausOps.empty()) << "Depolarizing: Kraus operators should not be empty";
+    for (const auto& op : krausOps) {
+        EXPECT_EQ(op.rows(), 2) << "Depolarizing: Kraus should be 2x2";
+        EXPECT_EQ(op.cols(), 2) << "Depolarizing: Kraus should be 2x2";
+    }
+    auto krausOps2 = depolarizingChannel->GetKrausOperators(testInfidelity, numQubits);
+    EXPECT_TRUE(KrausOperatorsApproximatelyEqual(krausOps, krausOps2))
+        << "Depolarizing: cached Kraus operators should match";
+}
+
+TEST_F(ChannelBaseTest, KrausGenerationAmplitudeDamping) {
+    constexpr double testInfidelity = 0.05;
+    constexpr int numQubits = 1;
+    auto krausOps = amplitudeDampingChannel->GetKrausOperators(testInfidelity, numQubits);
+    EXPECT_FALSE(krausOps.empty()) << "Amplitude damping: Kraus operators should not be empty";
+    for (const auto& op : krausOps) {
+        EXPECT_EQ(op.rows(), 2) << "Amplitude damping: Kraus should be 2x2";
+        EXPECT_EQ(op.cols(), 2) << "Amplitude damping: Kraus should be 2x2";
+    }
+}
+
+TEST_F(ChannelBaseTest, KrausGenerationUnitary) {
+    constexpr double testInfidelity = 0.05;
+    constexpr int numQubits = 1;
+    auto krausOps = unitaryChannel->GetKrausOperators(testInfidelity, numQubits);
+    EXPECT_FALSE(krausOps.empty()) << "Unitary: Kraus operators should not be empty";
+    for (const auto& op : krausOps) {
+        EXPECT_EQ(op.rows(), 2) << "Unitary: Kraus should be 2x2";
+        EXPECT_EQ(op.cols(), 2) << "Unitary: Kraus should be 2x2";
+    }
+}
+
+TEST_F(ChannelBaseTest, KrausGenerationNonunitary) {
+    constexpr double testInfidelity = 0.05;
+    constexpr int numQubits = 1;
+    auto krausOps = nonunitaryChannel->GetKrausOperators(testInfidelity, numQubits);
+    EXPECT_FALSE(krausOps.empty()) << "Nonunitary: Kraus operators should not be empty";
+    for (const auto& op : krausOps) {
+        EXPECT_EQ(op.rows(), 2) << "Nonunitary: Kraus should be 2x2";
+        EXPECT_EQ(op.cols(), 2) << "Nonunitary: Kraus should be 2x2";
+    }
+}
+
+///////////////////////////////////////////
+/// @brief Per-channel PTM computation (isolates failures by channel identifier).
+///
+/// Depends on Kraus path via GetPauliTransferMatrix; ordered after Kraus_* tests.
+///////////////////////////////////////////
+TEST_F(ChannelBaseTest, PTMComputationDepolarizing) {
+    constexpr double testInfidelity = 0.05;
+    constexpr int numQubits = 1;
+    auto ptm = depolarizingChannel->GetPauliTransferMatrix(testInfidelity, numQubits);
+    EXPECT_EQ(ptm.rows(), 4) << "Depolarizing: PTM should be 4x4";
+    EXPECT_EQ(ptm.cols(), 4) << "Depolarizing: PTM should be 4x4";
+    for (int i = 0; i < ptm.rows(); ++i) {
+        for (int j = 0; j < ptm.cols(); ++j) {
+            EXPECT_TRUE(std::isfinite(ptm(i, j))) << "Depolarizing: PTM entries should be finite";
+        }
+    }
+    auto ptm2 = depolarizingChannel->GetPauliTransferMatrix(testInfidelity, numQubits);
+    EXPECT_TRUE(MatricesApproximatelyEqual(ptm, ptm2)) << "Depolarizing: cached PTM should match";
+}
+
+TEST_F(ChannelBaseTest, PTMComputationAmplitudeDamping) {
+    constexpr double testInfidelity = 0.05;
+    constexpr int numQubits = 1;
+    auto ptm = amplitudeDampingChannel->GetPauliTransferMatrix(testInfidelity, numQubits);
+    EXPECT_EQ(ptm.rows(), 4) << "Amplitude damping: PTM should be 4x4";
+    EXPECT_EQ(ptm.cols(), 4) << "Amplitude damping: PTM should be 4x4";
+    for (int i = 0; i < ptm.rows(); ++i) {
+        for (int j = 0; j < ptm.cols(); ++j) {
+            EXPECT_TRUE(std::isfinite(ptm(i, j))) << "Amplitude damping: PTM entries should be finite";
+        }
+    }
+}
+
+TEST_F(ChannelBaseTest, PTMComputationUnitary) {
+    constexpr double testInfidelity = 0.05;
+    constexpr int numQubits = 1;
+    auto ptm = unitaryChannel->GetPauliTransferMatrix(testInfidelity, numQubits);
+    EXPECT_EQ(ptm.rows(), 4) << "Unitary: PTM should be 4x4";
+    EXPECT_EQ(ptm.cols(), 4) << "Unitary: PTM should be 4x4";
+    for (int i = 0; i < ptm.rows(); ++i) {
+        for (int j = 0; j < ptm.cols(); ++j) {
+            EXPECT_TRUE(std::isfinite(ptm(i, j))) << "Unitary: PTM entries should be finite";
+        }
+    }
+}
+
+TEST_F(ChannelBaseTest, PTMComputationNonunitary) {
+    constexpr double testInfidelity = 0.05;
+    constexpr int numQubits = 1;
+    auto ptm = nonunitaryChannel->GetPauliTransferMatrix(testInfidelity, numQubits);
+    EXPECT_EQ(ptm.rows(), 4) << "Nonunitary: PTM should be 4x4";
+    EXPECT_EQ(ptm.cols(), 4) << "Nonunitary: PTM should be 4x4";
+    for (int i = 0; i < ptm.rows(); ++i) {
+        for (int j = 0; j < ptm.cols(); ++j) {
+            EXPECT_TRUE(std::isfinite(ptm(i, j))) << "Nonunitary: PTM entries should be finite";
+        }
+    }
+}
+
+///////////////////////////////////////////
+/// @brief Test for exact distribution calculation
+///
+/// This test validates that exact distributions are calculated correctly
+/// for different channel types.
+///////////////////////////////////////////
+TEST_F(ChannelBaseTest, ExactDistributionCalculation) {
+    double testInfidelity = 0.05;
+    int numQubits = 1;
+    
+    // Test depolarizing channel exact distribution
+    auto exactDist = depolarizingChannel->GetExactDistribution(testInfidelity, numQubits);
+    EXPECT_FALSE(exactDist.empty()) << "Exact distribution should not be empty";
+    
+    // Check that distribution sums to 1
+    double sum = 0.0;
+    for (const auto& [operation, weight] : exactDist) {
+        sum += weight;
+    }
+    EXPECT_NEAR(sum, 1.0, 1e-10) << "Exact distribution should sum to 1";
+    
+    // Test amplitude damping channel exact distribution
+    auto amplitudeExactDist = amplitudeDampingChannel->GetExactDistribution(testInfidelity, numQubits);
+    EXPECT_FALSE(amplitudeExactDist.empty()) << "Amplitude damping exact distribution should not be empty";
+    
+    // Check that distribution sums to 1
+    sum = 0.0;
+    for (const auto& [operation, weight] : amplitudeExactDist) {
+        sum += weight;
+    }
+    EXPECT_NEAR(sum, 1.0, 1e-10) << "Amplitude damping exact distribution should sum to 1";
+    
+    // Test unitary channel exact distribution
+    auto unitaryExactDist = unitaryChannel->GetExactDistribution(testInfidelity, numQubits);
+    EXPECT_FALSE(unitaryExactDist.empty()) << "Unitary exact distribution should not be empty";
+    
+    // Test nonunitary channel exact distribution
+    auto nonunitaryExactDist = nonunitaryChannel->GetExactDistribution(testInfidelity, numQubits);
+    EXPECT_FALSE(nonunitaryExactDist.empty()) << "Nonunitary exact distribution should not be empty";
+}
+
+///////////////////////////////////////////
+/// @brief Test for sampling distribution calculation
+///
+/// This test validates that sampling distributions are calculated correctly
+/// for different channel types.
+///////////////////////////////////////////
+TEST_F(ChannelBaseTest, SamplingDistributionCalculation) {
+    double testInfidelity = 0.05;
+    int numQubits = 1;
+    
+    // Test depolarizing channel sampling distribution
+    const auto& samplingDist = depolarizingChannel->GetSamplingDistribution(testInfidelity, numQubits);
+    EXPECT_FALSE(samplingDist.empty()) << "Sampling distribution should not be empty";
+    
+    // Check that distribution sums to 1
+    double sum = 0.0;
+    for (const auto& [operation, weight] : samplingDist) {
+        sum += weight;
+    }
+    EXPECT_NEAR(sum, 1.0, 1e-10) << "Sampling distribution should sum to 1";
+    
+    // Test amplitude damping channel sampling distribution
+    const auto& amplitudeSamplingDist = amplitudeDampingChannel->GetSamplingDistribution(testInfidelity, numQubits);
+    EXPECT_FALSE(amplitudeSamplingDist.empty()) << "Amplitude damping sampling distribution should not be empty";
+    
+    // Check that distribution sums to 1
+    sum = 0.0;
+    for (const auto& [operation, weight] : amplitudeSamplingDist) {
+        sum += weight;
+    }
+    EXPECT_NEAR(sum, 1.0, 1e-10) << "Amplitude damping sampling distribution should sum to 1";
+    
+    // Test unitary channel sampling distribution
+    const auto& unitarySamplingDist = unitaryChannel->GetSamplingDistribution(testInfidelity, numQubits);
+    EXPECT_FALSE(unitarySamplingDist.empty()) << "Unitary sampling distribution should not be empty";
+    
+    // Test nonunitary channel sampling distribution
+    const auto& nonunitarySamplingDist = nonunitaryChannel->GetSamplingDistribution(testInfidelity, numQubits);
+    EXPECT_FALSE(nonunitarySamplingDist.empty()) << "Nonunitary sampling distribution should not be empty";
+}
+
+///////////////////////////////////////////
+/// @brief Test for channel strength optimization
+///
+/// This test validates that channel strength is optimized correctly
+/// to achieve target infidelity values.
+///////////////////////////////////////////
+TEST_F(ChannelBaseTest, ChannelStrengthOptimization) {
+    double targetInfidelity = 0.05;
+    int numQubits = 1;
+    
+    // Test depolarizing channel strength optimization
+    auto strength = depolarizingChannel->GetStrength(targetInfidelity, numQubits);
+    EXPECT_GT(strength, 0.0) << "Channel strength should be positive";
+    EXPECT_LT(strength, 1.0) << "Channel strength should be less than 1";
+    
+    // Test that the same call returns the same result (caching)
+    auto strength2 = depolarizingChannel->GetStrength(targetInfidelity, numQubits);
+    EXPECT_NEAR(strength, strength2, 1e-10) << "Cached channel strength should be identical";
+    
+    // Test amplitude damping channel strength optimization
+    auto amplitudeStrength = amplitudeDampingChannel->GetStrength(targetInfidelity, numQubits);
+    EXPECT_GT(amplitudeStrength, 0.0) << "Amplitude damping channel strength should be positive";
+    EXPECT_LT(amplitudeStrength, 1.0) << "Amplitude damping channel strength should be less than 1";
+    
+    // Test unitary channel strength optimization
+    auto unitaryStrength = unitaryChannel->GetStrength(targetInfidelity, numQubits);
+    EXPECT_GT(unitaryStrength, 0.0) << "Unitary channel strength should be positive";
+    EXPECT_LT(unitaryStrength, 1.0) << "Unitary channel strength should be less than 1";
+    
+    // Test nonunitary channel strength optimization
+    auto nonunitaryStrength = nonunitaryChannel->GetStrength(targetInfidelity, numQubits);
+    EXPECT_GT(nonunitaryStrength, 0.0) << "Nonunitary channel strength should be positive";
+    EXPECT_LT(nonunitaryStrength, 1.0) << "Nonunitary channel strength should be less than 1";
+}
+
+TEST_F(ChannelBaseTest, ResolveChannelInfidelityWorstCaseReturnsInput) {
+    const double noiseParameter = 1e-4;
+
+    EXPECT_DOUBLE_EQ(
+        amplitudeDampingChannel->ResolveChannelInfidelity(
+            noiseParameter,
+            1,
+            "ChannelInfidelity(WRST)"),
+        noiseParameter);
+    EXPECT_DOUBLE_EQ(
+        amplitudeDampingChannel->ResolveChannelInfidelity(
+            noiseParameter,
+            1,
+            "ChannelInfidelity"),
+        noiseParameter);
+}
+
+TEST_F(ChannelBaseTest, ResolveChannelInfidelityRejectsNonExactPhysicalMetricForms) {
+    EXPECT_THROW(
+        amplitudeDampingChannel->ResolveChannelInfidelity(
+            1e-4,
+            1,
+            "ChannelInfidelity()"),
+        std::invalid_argument);
+    EXPECT_THROW(
+        amplitudeDampingChannel->ResolveChannelInfidelity(
+            1e-4,
+            1,
+            "ChannelInfidelity( WRST )"),
+        std::invalid_argument);
+}
+
+TEST_F(ChannelBaseTest, ResolveChannelInfidelityAverageMatchesTarget) {
+    const std::string uniqueChannelArgs = "X:13|Y:7|Z:5";
+    const std::string physicalMetric = "ChannelInfidelity(AVG)";
+    const std::string uniqueChannelIdentifier = ConstructParameterizedIdentifier(
+        "Depolarizing",
+        Depolarizing::NormalizeArgumentFormat(uniqueChannelArgs));
+    const std::filesystem::path channelCacheDir =
+        GetChannelDir() / FilesystemPathSanitizer(uniqueChannelIdentifier);
+    std::filesystem::remove_all(channelCacheDir);
+
+    Depolarizing channel(uniqueChannelArgs, testNoiseRange);
+    const double targetAverageInfidelity = 1e-4;
+    const double resolvedWorstCaseInfidelity =
+        channel.ResolveChannelInfidelity(
+            targetAverageInfidelity,
+            1,
+            physicalMetric);
+    const auto krausOperators = channel.GetKrausOperators(resolvedWorstCaseInfidelity, 1);
+
+    EXPECT_GT(resolvedWorstCaseInfidelity, 0.0);
+    EXPECT_NEAR(
+        CalculateAverageChannelInfidelity(krausOperators),
+        targetAverageInfidelity,
+        targetAverageInfidelity * 1e-3);
+
+    std::filesystem::remove_all(channelCacheDir);
+}
+
+TEST_F(ChannelBaseTest, ResolveChannelInfidelityAverageCachesResolvedWorstCaseValue) {
+    const std::string uniqueChannelArgs = "X:17|Y:11|Z:3";
+    const std::string physicalMetric = "ChannelInfidelity(AVG)";
+    const std::string uniqueChannelIdentifier = ConstructParameterizedIdentifier(
+        "Depolarizing",
+        Depolarizing::NormalizeArgumentFormat(uniqueChannelArgs));
+    const std::filesystem::path channelCacheDir =
+        GetChannelDir() / FilesystemPathSanitizer(uniqueChannelIdentifier);
+    std::filesystem::remove_all(channelCacheDir);
+
+    const double targetAverageInfidelity = 1e-4;
+    Depolarizing channel(uniqueChannelArgs, testNoiseRange);
+    const std::filesystem::path cacheFilePath =
+        ResolvedWorstInfidelityCachePath(channel, physicalMetric);
+
+    const double resolvedWorstCaseInfidelity =
+        channel.ResolveChannelInfidelity(targetAverageInfidelity, 1, physicalMetric);
+    ASSERT_TRUE(std::filesystem::exists(cacheFilePath));
+    const auto cacheSizeAfterFirstResolve = std::filesystem::file_size(cacheFilePath);
+
+    const double resolvedAgain =
+        channel.ResolveChannelInfidelity(targetAverageInfidelity, 1, physicalMetric);
+    EXPECT_DOUBLE_EQ(resolvedAgain, resolvedWorstCaseInfidelity);
+    EXPECT_EQ(std::filesystem::file_size(cacheFilePath), cacheSizeAfterFirstResolve);
+
+    Depolarizing freshChannel(uniqueChannelArgs, testNoiseRange);
+    const double resolvedFromFile =
+        freshChannel.ResolveChannelInfidelity(targetAverageInfidelity, 1, physicalMetric);
+    EXPECT_DOUBLE_EQ(resolvedFromFile, resolvedWorstCaseInfidelity);
+    EXPECT_EQ(std::filesystem::file_size(cacheFilePath), cacheSizeAfterFirstResolve);
+
+    std::filesystem::remove_all(channelCacheDir);
+}
+
+TEST_F(ChannelBaseTest, ResolveChannelInfidelityWorstCaseDoesNotCreatePhysicalMetricCache) {
+    const std::string uniqueChannelArgs = "X:19|Y:13|Z:7";
+    const std::string uniqueChannelIdentifier = ConstructParameterizedIdentifier(
+        "Depolarizing",
+        Depolarizing::NormalizeArgumentFormat(uniqueChannelArgs));
+    const std::filesystem::path channelCacheDir =
+        GetChannelDir() / FilesystemPathSanitizer(uniqueChannelIdentifier);
+    std::filesystem::remove_all(channelCacheDir);
+
+    Depolarizing channel(uniqueChannelArgs, testNoiseRange);
+    const double noiseParameter = 1e-4;
+    EXPECT_DOUBLE_EQ(
+        channel.ResolveChannelInfidelity(noiseParameter, 1, "ChannelInfidelity"),
+        noiseParameter);
+    EXPECT_DOUBLE_EQ(
+        channel.ResolveChannelInfidelity(noiseParameter, 1, "ChannelInfidelity(WRST)"),
+        noiseParameter);
+    EXPECT_FALSE(std::filesystem::exists(channelCacheDir / "PhysicalMetrics"));
+
+    std::filesystem::remove_all(channelCacheDir);
+}
+
+TEST_F(ChannelBaseTest, UnitaryZStrengthTracksSingleQubitChannelInfidelity) {
+    const std::filesystem::path channelCacheDir =
+        GetChannelDir() / FilesystemPathSanitizer("Unitary(Z)");
+    std::filesystem::remove(channelCacheDir / "channel_strength_cache.bin");
+
+    const std::tuple<double, double, int> zNoiseRange = {1e-8, 2e-1, 6};
+    auto unitaryZ = std::make_unique<Unitary>("Z", zNoiseRange);
+    const ChannelBase& channel = *unitaryZ;
+
+    const std::vector<double> targetInfidelities = {
+        1e-8,
+        1e-6,
+        1e-4,
+        1e-2,
+        1e-1,
+        2e-1};
+
+    for (const double targetInfidelity : targetInfidelities) {
+        const double expectedTheta = 2.0 * std::asin(std::sqrt(targetInfidelity));
+        const double strength = channel.GetStrength(targetInfidelity, 1);
+        const double analyticInfidelity = std::pow(std::sin(strength / 2.0), 2.0);
+
+        EXPECT_NEAR(strength, expectedTheta, std::max(1e-8, expectedTheta * 5e-3))
+            << "Unitary(Z) strength should be the RZ angle for target infidelity "
+            << targetInfidelity;
+        EXPECT_NEAR(analyticInfidelity, targetInfidelity, std::max(1e-10, targetInfidelity * 1e-2))
+            << "Unitary(Z) strength should round-trip through sin^2(theta/2)";
+    }
+}
+
+///////////////////////////////////////////
+/// @brief Per-channel proportional scaling (isolates CLP/distribution failures by channel).
+///
+/// Runs after Kraus/PTM/exact/sampling tests so regressions identify which pipeline stage broke.
+///////////////////////////////////////////
+TEST_F(ChannelBaseTest, ProportionalScalingAnalysisDepolarizing) {
+    auto scaling = depolarizingChannel->ScalesProportionally();
+    EXPECT_GE(scaling, 0.0) << "Depolarizing: proportional scaling index should be non-negative";
+    EXPECT_LE(scaling, 2.0) << "Depolarizing: proportional scaling index should be at most 2";
+}
+
+TEST_F(ChannelBaseTest, VerboseProportionalScalingLabelsWorstCaseChannelInfidelity) {
+    const ScopedLoggingLevel verboseLogging(Logging::VERBOSE);
+    std::string output;
+    {
+        ScopedCoutCapture capture;
+        EXPECT_NO_THROW(depolarizingChannel->CheckProportionalScaling());
+        output = capture.Output();
+    }
+
+    EXPECT_NE(output.find("Worst-Case Channel Infidelity:"), std::string::npos);
+    EXPECT_EQ(output.find("\tChannel Infidelity:"), std::string::npos);
+}
+
+TEST_F(ChannelBaseTest, ProportionalScalingAnalysisAmplitudeDamping) {
+    auto scaling = amplitudeDampingChannel->ScalesProportionally();
+    EXPECT_GE(scaling, 0.0) << "Amplitude damping: proportional scaling index should be non-negative";
+    EXPECT_LE(scaling, 2.0) << "Amplitude damping: proportional scaling index should be at most 2";
+}
+
+TEST_F(ChannelBaseTest, ProportionalScalingAnalysisUnitary) {
+    auto scaling = unitaryChannel->ScalesProportionally();
+    EXPECT_GE(scaling, 0.0) << "Unitary: proportional scaling index should be non-negative";
+    EXPECT_LE(scaling, 2.0) << "Unitary: proportional scaling index should be at most 2";
+}
+
+TEST_F(ChannelBaseTest, ProportionalScalingAnalysisNonunitary) {
+    auto scaling = nonunitaryChannel->ScalesProportionally();
+    EXPECT_GE(scaling, 0.0) << "Nonunitary: proportional scaling index should be non-negative";
+    EXPECT_LE(scaling, 2.0) << "Nonunitary: proportional scaling index should be at most 2";
+}
+
+///////////////////////////////////////////
+/// @brief Test for channel cloning
+///
+/// This test validates that channels can be cloned correctly
+/// and that cloned channels behave identically.
+///////////////////////////////////////////
+TEST_F(ChannelBaseTest, ChannelCloning) {
+    double testInfidelity = 0.05;
+    int numQubits = 1;
+    
+    // Test depolarizing channel cloning
+    auto clonedDepolarizing = depolarizingChannel->Clone();
+    EXPECT_NE(clonedDepolarizing, nullptr) << "Cloned channel should not be null";
+    EXPECT_EQ(clonedDepolarizing->GetChannelIdentifier(), depolarizingChannel->GetChannelIdentifier()) 
+        << "Cloned channel should have same identifier";
+    
+    // Test that cloned channel produces same Kraus operators
+    auto originalKraus = depolarizingChannel->GetKrausOperators(testInfidelity, numQubits);
+    auto clonedKraus = clonedDepolarizing->GetKrausOperators(testInfidelity, numQubits);
+    EXPECT_TRUE(KrausOperatorsApproximatelyEqual(originalKraus, clonedKraus)) 
+        << "Cloned channel should produce same Kraus operators";
+    
+    // Test that cloned channel produces same PTM
+    auto originalPTM = depolarizingChannel->GetPauliTransferMatrix(testInfidelity, numQubits);
+    auto clonedPTM = clonedDepolarizing->GetPauliTransferMatrix(testInfidelity, numQubits);
+    EXPECT_TRUE(MatricesApproximatelyEqual(originalPTM, clonedPTM)) 
+        << "Cloned channel should produce same PTM";
+    
+    // Test amplitude damping channel cloning
+    auto clonedAmplitude = amplitudeDampingChannel->Clone();
+    EXPECT_NE(clonedAmplitude, nullptr) << "Cloned amplitude damping channel should not be null";
+    EXPECT_EQ(clonedAmplitude->GetChannelIdentifier(), amplitudeDampingChannel->GetChannelIdentifier()) 
+        << "Cloned amplitude damping channel should have same identifier";
+    
+    // Test unitary channel cloning
+    auto clonedUnitary = unitaryChannel->Clone();
+    EXPECT_NE(clonedUnitary, nullptr) << "Cloned unitary channel should not be null";
+    EXPECT_EQ(clonedUnitary->GetChannelIdentifier(), unitaryChannel->GetChannelIdentifier()) 
+        << "Cloned unitary channel should have same identifier";
+    
+    // Test nonunitary channel cloning
+    auto clonedNonunitary = nonunitaryChannel->Clone();
+    EXPECT_NE(clonedNonunitary, nullptr) << "Cloned nonunitary channel should not be null";
+    EXPECT_EQ(clonedNonunitary->GetChannelIdentifier(), nonunitaryChannel->GetChannelIdentifier()) 
+        << "Cloned nonunitary channel should have same identifier";
+}
+
+///////////////////////////////////////////
+/// @brief Test for multi-qubit channel operations
+///
+/// This test validates that channels work correctly for multi-qubit systems.
+///////////////////////////////////////////
+TEST_F(ChannelBaseTest, MultiQubitChannelOperations) {
+    double testInfidelity = 0.05;
+    int numQubits = 2;
+    
+    // Test depolarizing channel for 2 qubits
+    auto krausOps = depolarizingChannel->GetKrausOperators(testInfidelity, numQubits);
+    EXPECT_FALSE(krausOps.empty()) << "2-qubit Kraus operators should not be empty";
+    
+    // Check that all Kraus operators are 4x4 for 2 qubits
+    for (const auto& op : krausOps) {
+        EXPECT_EQ(op.rows(), 4) << "2-qubit Kraus operators should be 4x4";
+        EXPECT_EQ(op.cols(), 4) << "2-qubit Kraus operators should be 4x4";
+    }
+    
+    // Test PTM for 2 qubits
+    auto ptm = depolarizingChannel->GetPauliTransferMatrix(testInfidelity, numQubits);
+    EXPECT_EQ(ptm.rows(), 16) << "2-qubit PTM should be 16x16";
+    EXPECT_EQ(ptm.cols(), 16) << "2-qubit PTM should be 16x16";
+    
+    // Test exact distribution for 2 qubits
+    auto exactDist = depolarizingChannel->GetExactDistribution(testInfidelity, numQubits);
+    EXPECT_FALSE(exactDist.empty()) << "2-qubit exact distribution should not be empty";
+    
+    // Check that distribution sums to 1
+    double sum = 0.0;
+    for (const auto& [operation, weight] : exactDist) {
+        sum += weight;
+    }
+    EXPECT_NEAR(sum, 1.0, 1e-10) << "2-qubit exact distribution should sum to 1";
+    
+    // Test sampling distribution for 2 qubits
+    const auto& samplingDist = depolarizingChannel->GetSamplingDistribution(testInfidelity, numQubits);
+    EXPECT_FALSE(samplingDist.empty()) << "2-qubit sampling distribution should not be empty";
+    
+    // Check that distribution sums to 1
+    sum = 0.0;
+    for (const auto& [operation, weight] : samplingDist) {
+        sum += weight;
+    }
+    EXPECT_NEAR(sum, 1.0, 1e-10) << "2-qubit sampling distribution should sum to 1";
+}
+
+///////////////////////////////////////////
+/// @brief Test for numerical stability
+///
+/// This test validates that the functions are numerically stable
+/// for various input ranges and edge cases.
+///////////////////////////////////////////
+TEST_F(ChannelBaseTest, NumericalStability) {
+    // Test with very small infidelity values
+    double smallInfidelity = 1e-6;
+    auto smallKraus = depolarizingChannel->GetKrausOperators(smallInfidelity, 1);
+    EXPECT_FALSE(smallKraus.empty()) << "Should handle very small infidelity values";
+    
+    // Test with very large infidelity values (within range)
+    double largeInfidelity = 0.099; // Just under the maximum
+    auto largeKraus = depolarizingChannel->GetKrausOperators(largeInfidelity, 1);
+    EXPECT_FALSE(largeKraus.empty()) << "Should handle large infidelity values";
+    
+    // Test that all Kraus operators are finite
+    for (const auto& op : smallKraus) {
+        EXPECT_TRUE(op.allFinite()) << "Kraus operators should be finite for small infidelity";
+    }
+    
+    for (const auto& op : largeKraus) {
+        EXPECT_TRUE(op.allFinite()) << "Kraus operators should be finite for large infidelity";
+    }
+    
+    // Test PTM numerical stability
+    auto smallPTM = depolarizingChannel->GetPauliTransferMatrix(smallInfidelity, 1);
+    auto largePTM = depolarizingChannel->GetPauliTransferMatrix(largeInfidelity, 1);
+    
+    EXPECT_TRUE(smallPTM.allFinite()) << "PTM should be finite for small infidelity";
+    EXPECT_TRUE(largePTM.allFinite()) << "PTM should be finite for large infidelity";
+}
+
+///////////////////////////////////////////
+/// @brief Cache reset should selectively invalidate known channel cache artifacts.
+///////////////////////////////////////////
+TEST_F(ChannelBaseTest, ConstructorInvalidatesCacheOnResetFlag) {
+    const std::string uniqueChannelArgs = "X:7|Y:5|Z:3";
+    const std::string uniqueChannelIdentifier = ConstructParameterizedIdentifier(
+        "Depolarizing",
+        Depolarizing::NormalizeArgumentFormat(uniqueChannelArgs));
+    const std::filesystem::path channelCacheDir =
+        GetChannelDir() / FilesystemPathSanitizer(uniqueChannelIdentifier);
+
+    if (std::filesystem::exists(channelCacheDir)) {
+        std::filesystem::remove_all(channelCacheDir);
+    }
+    std::filesystem::create_directories(channelCacheDir);
+
+    // Write both known + unknown cache artifacts.
+    const std::filesystem::path knownCacheFile = channelCacheDir / "kraus_cache.bin";
+    {
+        std::ofstream cacheFile(knownCacheFile, std::ios::binary);
+        cacheFile << "known-stale";
+    }
+    const std::filesystem::path physicalMetricsDir =
+        channelCacheDir / "PhysicalMetrics" / "ChannelInfidelity_AVG_";
+    std::filesystem::create_directories(physicalMetricsDir);
+    const std::filesystem::path resolvedInfidelityCacheFile =
+        physicalMetricsDir / "resolved_worst_channel_infidelity.bin";
+    {
+        std::ofstream cacheFile(resolvedInfidelityCacheFile, std::ios::binary);
+        cacheFile << "resolved-stale";
+    }
+    const std::filesystem::path sentinelFile = channelCacheDir / "stale_cache.bin";
+    {
+        std::ofstream cacheFile(sentinelFile, std::ios::binary);
+        cacheFile << "stale";
+    }
+    ASSERT_TRUE(std::filesystem::exists(knownCacheFile));
+    ASSERT_TRUE(std::filesystem::exists(resolvedInfidelityCacheFile));
+    ASSERT_TRUE(std::filesystem::exists(sentinelFile));
+
+    const bool priorResetCache = RESET_CACHE;
+    RESET_CACHE = true;
+    // Constructor should remove known cache artifacts and preserve unknown files.
+    Depolarizing channel(uniqueChannelArgs, testNoiseRange);
+    RESET_CACHE = priorResetCache;
+    (void)channel;
+
+    EXPECT_FALSE(std::filesystem::exists(knownCacheFile));
+    EXPECT_FALSE(std::filesystem::exists(channelCacheDir / "PhysicalMetrics"));
+    EXPECT_TRUE(std::filesystem::exists(sentinelFile));
+}
+
+///////////////////////////////////////////
+/// @brief Test for consistency between different channel representations
+///
+/// This test validates that different channel representations (Kraus, PTM, distributions)
+/// are consistent with each other.
+///////////////////////////////////////////
+TEST_F(ChannelBaseTest, ChannelRepresentationConsistency) {
+    double testInfidelity = 0.05;
+    int numQubits = 1;
+    
+    // Get all representations
+    auto krausOps = depolarizingChannel->GetKrausOperators(testInfidelity, numQubits);
+    auto ptm = depolarizingChannel->GetPauliTransferMatrix(testInfidelity, numQubits);
+    auto exactDist = depolarizingChannel->GetExactDistribution(testInfidelity, numQubits);
+    const auto& samplingDist = depolarizingChannel->GetSamplingDistribution(testInfidelity, numQubits);
+    
+    // Test that PTM can be computed from Kraus operators
+    auto ptmFromKraus = ComputePauliTransferMatrix(krausOps);
+    EXPECT_TRUE(MatricesApproximatelyEqual(ptm, ptmFromKraus)) 
+        << "PTM from GetPauliTransferMatrix should match PTM from Kraus operators";
+    
+    // Test that distributions are consistent
+    EXPECT_FALSE(exactDist.empty()) << "Exact distribution should not be empty";
+    EXPECT_FALSE(samplingDist.empty()) << "Sampling distribution should not be empty";
+    
+    // Test that both distributions sum to 1
+    double exactSum = 0.0;
+    for (const auto& [operation, weight] : exactDist) {
+        exactSum += weight;
+    }
+    EXPECT_NEAR(exactSum, 1.0, 1e-10) << "Exact distribution should sum to 1";
+    
+    double samplingSum = 0.0;
+    for (const auto& [operation, weight] : samplingDist) {
+        samplingSum += weight;
+    }
+    EXPECT_NEAR(samplingSum, 1.0, 1e-10) << "Sampling distribution should sum to 1";
+}

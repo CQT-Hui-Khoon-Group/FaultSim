@@ -1,0 +1,259 @@
+////////////////////////////////////////////////////////////
+/// @file Types.cpp
+/// @brief Shared circuit, fault, Pauli, and trial data type implementations.
+///
+/// Author: Mark Myers II with the aid of Cursor
+/// Tabsize: 2 spaces
+////////////////////////////////////////////////////////////
+
+#include <Simulation/Utility/Types.hpp>
+#include <Simulation/Utility/Serialization.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+QubitCoordinates EncodeFlatQubitIndex(std::uint64_t flatIndex) {
+  if (flatIndex == 0U) {
+    return QubitCoordinates{0};
+  }
+  QubitCoordinates coords;
+  std::uint64_t remaining = flatIndex;
+  while (remaining > 0U) {
+    coords.push_back(static_cast<std::uint16_t>(remaining & 0xFFFFu));
+    remaining >>= 16U;
+  }
+  return coords;
+}
+
+std::uint64_t DecodeFlatQubitIndex(const QubitCoordinates& coords) {
+  std::uint64_t flat = 0;
+  for (std::size_t i = 0; i < coords.size(); ++i) {
+    flat |= static_cast<std::uint64_t>(coords[i]) << (16U * i);
+  }
+  return flat;
+}
+
+
+std::size_t std::hash<PauliEigenstate>::operator()(const PauliEigenstate& m) const noexcept {
+  std::size_t seed = m.size();
+  for (const auto& [q, axisPlus] : m) {
+    seed ^= std::hash<QubitCoordinates>{}(q) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+    seed ^= std::hash<char>{}(axisPlus.first) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+    seed ^= std::hash<bool>{}(axisPlus.second) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+  }
+  return seed;
+}
+
+std::size_t std::hash<PauliOperator>::operator()(const PauliOperator& p) const noexcept {
+  std::size_t seed = std::hash<bool>{}(p.first);
+  seed ^= std::hash<std::size_t>{}(p.second.size()) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+  for (const auto& [q, ch] : p.second) {
+    seed ^= std::hash<QubitCoordinates>{}(q) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+    seed ^= std::hash<char>{}(ch) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+  }
+  return seed;
+}
+
+bool CircuitLocation::operator==(const CircuitLocation& rhs) const {
+  return cycleIndex == rhs.cycleIndex &&
+      operationType == rhs.operationType &&
+      qubits == rhs.qubits;
+}
+
+bool CircuitLocation::operator<(const CircuitLocation& rhs) const {
+  return cycleIndex < rhs.cycleIndex;
+}
+
+bool CircuitLocation::operator>(const CircuitLocation& rhs) const {
+  return cycleIndex > rhs.cycleIndex;
+}
+
+std::size_t std::hash<CircuitLocation>::operator()(const CircuitLocation& loc) const {
+  std::size_t h = std::hash<std::uint64_t>()(loc.cycleIndex);
+  h ^= std::hash<std::string>()(loc.operationType) + 0x9e3779b9 + (h << 6) + (h >> 2);
+  for (const auto& qubit : loc.qubits) {
+    for (const auto& cord : qubit) {
+      h ^= std::hash<std::uint16_t>()(cord) + 0x9e3779b9 + (h << 6) + (h >> 2);
+    }
+  }
+  return h;
+}
+
+void TrialData::SetFaultConfiguration(const SampledFaultConfiguration& faultConfiguration) {
+  trialFaultConfiguration.clear();
+  trialFaultConfiguration.push_back(faultConfiguration);
+}
+
+double TrialData::GetNumConfigs() const {
+  double total = 1.0;
+  for (const auto& faultConfiguration : trialFaultConfiguration) {
+    std::size_t faultCount = 0;
+    for (const auto& [cycleIndex, cycleFaultConfiguration] : faultConfiguration) {
+      (void)(cycleIndex);
+      faultCount += cycleFaultConfiguration.first.first.size();
+      faultCount += cycleFaultConfiguration.second.first.size();
+    }
+    total *= static_cast<double>(std::max<std::size_t>(faultCount, 1));
+  }
+  return total;
+}
+
+std::ostream& TrialData::Write(std::ostream& out) const {
+  out.write(reinterpret_cast<const char*>(&trialWeight), sizeof(trialWeight));
+  out.write(reinterpret_cast<const char*>(&trialExpectation), sizeof(trialExpectation));
+  WriteVarUint(out, numRejections);
+  WriteVarUint(out, trialFaultConfiguration.size());
+  for (const auto& faultConfiguration : trialFaultConfiguration) {
+    WriteVarUint(out, faultConfiguration.size());
+    for (const auto& [cycleIndex, cycleFaultConfiguration] : faultConfiguration) {
+      WriteVarUint(out, cycleIndex);
+      const auto writeCycleFaults = [&](const std::pair<std::vector<std::size_t>, std::vector<std::uint16_t>>& cycleFaults) {
+        WriteVarUint(out, cycleFaults.first.size());
+        for (const std::size_t scheduleIndex : cycleFaults.first) {
+          WriteVarUint(out, scheduleIndex);
+        }
+        for (const std::uint16_t labelIndex : cycleFaults.second) {
+          WriteVarUint(out, labelIndex);
+        }
+      };
+      writeCycleFaults(cycleFaultConfiguration.first);
+      writeCycleFaults(cycleFaultConfiguration.second);
+    }
+  }
+  return out;
+}
+
+std::istream& TrialData::Read(std::istream& in) {
+  trialFaultConfiguration.clear();
+  if (in.peek() == std::char_traits<char>::eof()) {
+    in.setstate(std::ios::eofbit | std::ios::failbit);
+    return in;
+  }
+  in.read(reinterpret_cast<char*>(&trialWeight), sizeof(trialWeight));
+  in.read(reinterpret_cast<char*>(&trialExpectation), sizeof(trialExpectation));
+  numRejections = 0;
+  if (!ReadVarUint(in, numRejections)) {
+    return in;
+  }
+  std::uint64_t outerSize = 0;
+  if (!ReadVarUint(in, outerSize)) {
+    return in;
+  }
+  trialFaultConfiguration.resize(outerSize);
+  for (auto& faultConfiguration : trialFaultConfiguration) {
+    std::uint64_t numCycles = 0;
+    if (!ReadVarUint(in, numCycles)) {
+      return in;
+    }
+    for (std::uint64_t cycleFaultConfigurationIndex = 0; cycleFaultConfigurationIndex < numCycles;
+         ++cycleFaultConfigurationIndex) {
+      std::uint64_t cycleIndex = 0;
+      if (!ReadVarUint(in, cycleIndex)) {
+        return in;
+      }
+      std::pair<std::vector<std::size_t>, std::vector<std::uint16_t>> preCycleFaults;
+      std::pair<std::vector<std::size_t>, std::vector<std::uint16_t>> postCycleFaults;
+      const auto readCycleFaults =
+          [&](std::pair<std::vector<std::size_t>, std::vector<std::uint16_t>>& cycleFaults) -> bool {
+        std::uint64_t faultCount = 0;
+        if (!ReadVarUint(in, faultCount)) {
+          return false;
+        }
+        cycleFaults.first.resize(faultCount);
+        cycleFaults.second.resize(faultCount);
+        for (std::uint64_t faultIndex = 0; faultIndex < faultCount; ++faultIndex) {
+          std::uint64_t scheduleIndex = 0;
+          if (!ReadVarUint(in, scheduleIndex)) {
+            return false;
+          }
+          cycleFaults.first[faultIndex] = static_cast<std::size_t>(scheduleIndex);
+        }
+        for (std::uint64_t faultIndex = 0; faultIndex < faultCount; ++faultIndex) {
+          std::uint64_t labelIndex = 0;
+          if (!ReadVarUint(in, labelIndex)) {
+            return false;
+          }
+          if (labelIndex > std::numeric_limits<std::uint16_t>::max()) {
+            in.setstate(std::ios::failbit);
+            return false;
+          }
+          cycleFaults.second[faultIndex] = static_cast<std::uint16_t>(labelIndex);
+        }
+        return true;
+      };
+      if (!readCycleFaults(preCycleFaults) || !readCycleFaults(postCycleFaults)) {
+        return in;
+      }
+      faultConfiguration.emplace(
+          cycleIndex,
+          std::make_pair(std::move(preCycleFaults), std::move(postCycleFaults)));
+    }
+  }
+  return in;
+}
+
+FaultEdgeData::operator double() const {
+  double product = 1.0;
+  for (const auto& faultEntry : faultEntries) {
+    product *= (1.0 - faultEntry.faultWeight);
+  }
+  double pTotal = 1.0 - product;
+  if (pTotal <= 0.0) {
+    return 1e9;
+  }
+  return -std::log(pTotal);
+}
+
+bool FaultEdgeData::operator<(const FaultEdgeData& other) const {
+  const double lhs = *this;
+  const double rhs = other;
+  return lhs < rhs;
+}
+
+bool FaultEdgeData::operator==(const FaultEdgeData& other) const {
+  const double lhs = *this;
+  const double rhs = other;
+  return lhs == rhs;
+}
+
+bool FaultEdgeData::operator>(const FaultEdgeData& other) const {
+  return other < *this;
+}
+
+std::size_t std::hash<std::tuple<std::uint64_t, std::string, std::vector<std::uint16_t>, std::vector<std::uint16_t>>>::operator()(
+    const std::tuple<std::uint64_t, std::string, std::vector<std::uint16_t>, std::vector<std::uint16_t>>& t) const {
+  const auto& [cycleIndex, opType, qubitA, qubitB] = t;
+  std::size_t h1 = std::hash<std::uint64_t>()(cycleIndex);
+  std::size_t h2 = std::hash<std::string>()(opType);
+  std::size_t h3 = std::hash<std::vector<std::uint16_t>>()(qubitA);
+  std::size_t h4 = std::hash<std::vector<std::uint16_t>>()(qubitB);
+  std::size_t seed = h1;
+  seed ^= h2 + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+  seed ^= h3 + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+  seed ^= h4 + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+  return seed;
+}
+
+std::size_t std::hash<Stabilizer>::operator()(const Stabilizer& stab) const {
+  const auto& [ancillaryQubits, dataQubits, opScheduleCandidates] = stab;
+  std::size_t seed = 0;
+  for (const auto& qubit : ancillaryQubits) {
+    seed ^= std::hash<std::vector<std::uint16_t>>()(qubit) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+  }
+  for (const auto& qubit : dataQubits) {
+    seed ^= std::hash<std::vector<std::uint16_t>>()(qubit) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+  }
+  for (const auto& candidate : opScheduleCandidates) {
+    for (const auto& gate : candidate) {
+      const auto& [cycleIndex, operationType, controlQubits, targetQubits] = gate;
+      seed ^= std::hash<std::uint64_t>()(cycleIndex) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+      seed ^= std::hash<char>()(operationType) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+      seed ^= std::hash<std::vector<QubitCoordinates>>()(controlQubits) +
+          0x9e3779b9 + (seed << 6) + (seed >> 2);
+      seed ^= std::hash<std::vector<QubitCoordinates>>()(targetQubits) +
+          0x9e3779b9 + (seed << 6) + (seed >> 2);
+    }
+  }
+  return seed;
+}

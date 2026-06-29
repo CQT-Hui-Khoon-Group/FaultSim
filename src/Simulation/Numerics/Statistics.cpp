@@ -1,0 +1,289 @@
+////////////////////////////////////////////////////////////
+/// @file Statistics.cpp
+/// @brief Implementation of high-performance statistical analysis and computational tools for quantum error correction simulations.
+///
+/// This file contains the implementation of statistical functions for quantum error correction analysis
+/// including mean, variance, covariance, skewness, kurtosis, confidence intervals, bootstrapping,
+/// importance sampling estimation, and ratio estimation. The functions are optimized for large-scale
+/// Monte Carlo simulations and importance sampling, fully parallelized using C++ STL execution policies
+/// for efficient quantum error correction performance analysis.
+///
+/// Author: Mark Myers II with the aid of Cursor
+/// Tabsize: 2 spaces
+////////////////////////////////////////////////////////////
+
+#include "Statistics.hpp"
+
+#include <algorithm>
+#include <map>
+
+double Mean(
+    const std::vector<double>& data,
+    const std::vector<double>& weights) {
+  if (data.empty()) {
+    throw std::invalid_argument("Data cannot be empty.");
+  }
+
+  if (weights.empty()) {
+    // Simple mean
+    return std::reduce(std::execution::par_unseq, data.begin(), data.end(), 0.0) / data.size();
+  } else {
+    // Weighted mean
+    if (weights.size() != data.size()) {
+      throw std::invalid_argument("Weights size must match the data size.");
+    }
+    double weightedSum = std::transform_reduce(std::execution::par_unseq, data.begin(), data.end(), weights.begin(), 0.0);
+    double weightSum = std::reduce(std::execution::par_unseq, weights.begin(), weights.end(), 0.0);
+    return weightedSum / weightSum;
+  }
+}
+
+std::vector<double> GenerateRange(
+    double minValue,
+    double maxValue,
+    int resolution,
+    bool logScale) {
+  std::vector<double> values;
+  if (resolution <= 0) {
+    return values;
+  }
+  if (resolution == 1 || minValue == maxValue) {
+    values.push_back(minValue);
+    return values;
+  }
+
+  if (logScale) {
+    double logMin = std::log10(minValue);
+    double logMax = std::log10(maxValue);
+    double step = (logMax - logMin) / (resolution - 1);
+    for (int i = 0; i < resolution; i++) {
+      values.push_back(std::pow(10.0, logMin + i * step));
+    }
+  } else {
+    double step = (maxValue - minValue) / (resolution - 1);
+    for (int i = 0; i < resolution; i++) {
+      values.push_back(minValue + i * step);
+    }
+  }
+
+  std::sort(values.begin(), values.end());
+  return values;
+}
+
+double NormalDistributionQuantile(
+    double confidenceLevel) {
+  if (confidenceLevel <= 0.0 || confidenceLevel >= 100.0) {
+    throw std::invalid_argument("Confidence level must be between 0 and 100.");
+  }
+
+  confidenceLevel /= 100.0;
+  confidenceLevel = 1 - ((1 - confidenceLevel) / 2);
+
+  // Initial guess using a rough approximation
+  int maxIterations = 1000;
+  double tolerance = 1e-10;
+  double erfInv = (2 * confidenceLevel - 1) * 0.7071067811865476;  // sqrt(2) / 2 for a good initial guess
+  for (int i = 0; i < maxIterations; ++i) {
+    double error = std::erf(erfInv) - (2 * confidenceLevel - 1);
+    if (std::fabs(error) < tolerance) {
+      break;  // Converged
+    }
+    double deltaErfInv = error / (2.0 / std::sqrt(M_PI) * std::exp(-erfInv * erfInv));
+    erfInv -= deltaErfInv;  // Update x using Newton's method
+  }
+
+  // Compute the z-score using erfInv
+  return std::sqrt(2.0) * erfInv;
+}
+
+std::vector<double> BinomialPMF(
+    int numTrials,
+    double successProbability) {
+  std::vector<double> pmf(numTrials + 1);
+  const double logP = std::log(successProbability);
+  const double log1mP = std::log(1.0 - successProbability);
+
+  for (int k = 0; k <= numTrials; ++k) {
+    const double logChoose =
+        std::lgamma(numTrials + 1) - std::lgamma(k + 1) - std::lgamma(numTrials - k + 1);
+    const double logProb = logChoose + k * logP + (numTrials - k) * log1mP;
+    pmf[k] = std::exp(logProb);
+  }
+
+  return pmf;
+}
+
+std::vector<double> PoissonBinomialPMF(
+    const std::vector<double>& probabilities) {
+  int N = probabilities.size();  // Number of events
+
+  std::vector<double> dp(N + 1, 0.0);
+  dp[0] = 1.0;
+
+  for (size_t k = 0; k < probabilities.size(); k++) {
+    double p_k = probabilities[k];
+    for (int n = k + 1; n > 0; --n) {
+      dp[n] = dp[n] * (1 - p_k) + dp[n - 1] * p_k;
+    }
+    dp[0] *= (1 - p_k);
+  }
+
+  return dp;
+}
+
+std::tuple<double, double, double, double> ComputeNISEstimators(
+    double totalWeightSum,
+    double totalWeightExpectSum,
+    double totalSqrWeightExpectSum,
+    double totalSqrWeightSqrExpectSum,
+    double totalSqrWeightSum,
+    double confidenceLevel) {
+  if (totalWeightSum == 0.0) {
+    throw std::runtime_error("ComputeNISEstimators: totalWeightSum is zero.");
+  }
+
+  double zScore = NormalDistributionQuantile(confidenceLevel);
+  double mean = totalWeightExpectSum / totalWeightSum;
+  double variance = totalSqrWeightSqrExpectSum;
+  variance -= 2.0 * mean * totalSqrWeightExpectSum;
+  variance += (mean * mean) * totalSqrWeightSum;
+  variance /= (totalWeightSum * totalWeightSum);
+  double halfCI = zScore * std::sqrt(std::fabs(variance));
+  double lowerCI = mean - halfCI;
+  double upperCI = mean + halfCI;
+
+  return {mean, variance, lowerCI, upperCI};
+}
+
+std::tuple<double, double, double, double> ComputeISEstimators(
+    double weightMagnitude,
+    double totalWeightExpectSum,
+    double totalSqrWeightSqrExpectSum,
+    int totalNumTrials,
+    double confidenceLevel) {
+  if (totalNumTrials <= 0) {
+    throw std::runtime_error("ComputeISEstimators: totalNumTrials must be > 0.");
+  }
+
+  double zScore = NormalDistributionQuantile(confidenceLevel);
+  double mean = weightMagnitude * totalWeightExpectSum / totalNumTrials;
+  double variance = ((weightMagnitude * weightMagnitude) * totalSqrWeightSqrExpectSum / totalNumTrials) - (mean * mean);
+  variance /= totalNumTrials;
+  double halfCI = zScore * std::sqrt(std::fabs(variance));
+  double lowerCI = mean - halfCI;
+  double upperCI = mean + halfCI;
+
+  return {mean, variance, lowerCI, upperCI};
+}
+
+double RelativeConfidenceIntervalWidth(
+    double mean,
+    double lowerCI,
+    double upperCI,
+    double meanMagnitudeFloor) {
+  const double meanDenominator = std::max(std::fabs(mean), meanMagnitudeFloor);
+  const double relativeLower = std::fabs(lowerCI - mean) / meanDenominator;
+  const double relativeUpper = std::fabs(upperCI - mean) / meanDenominator;
+  return std::max(relativeLower, relativeUpper);
+}
+
+std::function<double(int)> FitBinomialIsotonic(
+    const std::vector<std::pair<int, double>>& successesByFaultCount,
+    const std::vector<std::pair<int, double>>& trialsByFaultCount) {
+  std::map<int, std::pair<double, double>> aggregated;
+  for (const auto& [faultCount, successes] : successesByFaultCount) {
+    aggregated[faultCount].first += successes;
+  }
+  for (const auto& [faultCount, trials] : trialsByFaultCount) {
+    aggregated[faultCount].second += trials;
+  }
+
+  struct IsotonicBlock {
+    int kMin = 0;
+    int kMax = 0;
+    double successes = 0.0;
+    double trials = 0.0;
+
+    double Rate() const {
+      if (!(trials > 0.0)) {
+        return 0.0;
+      }
+      return successes / trials;
+    }
+  };
+
+  std::vector<IsotonicBlock> blocks;
+  blocks.reserve(aggregated.size() + 1);
+  blocks.push_back({0, 0, 1.0, 1.0});
+
+  for (const auto& [faultCount, mass] : aggregated) {
+    if (faultCount <= 0 || !(mass.second > 0.0)) {
+      continue;
+    }
+    blocks.push_back({faultCount, faultCount, mass.first, mass.second});
+  }
+
+  std::sort(blocks.begin() + 1, blocks.end(), [](const IsotonicBlock& a, const IsotonicBlock& b) {
+    return a.kMin < b.kMin;
+  });
+
+  bool merged = true;
+  while (merged && blocks.size() > 1) {
+    merged = false;
+    for (size_t index = 0; index + 1 < blocks.size(); ++index) {
+      if (blocks[index].Rate() >= blocks[index + 1].Rate()) {
+        continue;
+      }
+      IsotonicBlock pooled;
+      pooled.kMin = blocks[index].kMin;
+      pooled.kMax = blocks[index + 1].kMax;
+      pooled.successes = blocks[index].successes + blocks[index + 1].successes;
+      pooled.trials = blocks[index].trials + blocks[index + 1].trials;
+      blocks[index] = pooled;
+      blocks.erase(blocks.begin() + static_cast<std::ptrdiff_t>(index + 1));
+      merged = true;
+      break;
+    }
+  }
+
+  if (!blocks.empty()) {
+    blocks.front().successes = 1.0;
+    blocks.front().trials = 1.0;
+    blocks.front().kMin = 0;
+    blocks.front().kMax = 0;
+  }
+
+  const std::vector<IsotonicBlock> fittedBlocks = blocks;
+  return [fittedBlocks](int faultCount) -> double {
+    if (faultCount < 0) {
+      return 0.0;
+    }
+    double fittedRate = fittedBlocks.front().Rate();
+    for (const auto& block : fittedBlocks) {
+      if (block.kMin <= faultCount) {
+        fittedRate = block.Rate();
+      }
+    }
+    return std::clamp(fittedRate, 0.0, 1.0);
+  };
+}
+
+std::vector<std::pair<int, double>> BuildConditionalFaultDistribution(
+    const std::vector<std::pair<int, double>>& faultDistribution,
+    const std::function<double(int)>& acceptancePredictor) {
+  double normalizationMass = 0.0;
+  std::vector<std::pair<int, double>> conditionalDistribution;
+  conditionalDistribution.reserve(faultDistribution.size());
+  for (const auto& [faultCount, faultProbability] : faultDistribution) {
+    const double acceptanceProbability = acceptancePredictor(faultCount);
+    normalizationMass += faultProbability * acceptanceProbability;
+    conditionalDistribution.emplace_back(faultCount, faultProbability * acceptanceProbability);
+  }
+  if (normalizationMass > 0.0) {
+    for (auto& [faultCount, conditionalProbability] : conditionalDistribution) {
+      (void)(faultCount);
+      conditionalProbability /= normalizationMass;
+    }
+  }
+  return conditionalDistribution;
+}

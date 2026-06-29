@@ -1,0 +1,1849 @@
+////////////////////////////////////////////////////////////
+/// @file test_channel_implementations.cpp
+/// @brief Comprehensive test suite for specific channel implementations in FaultSim
+///
+/// This test file validates the specific channel implementations including:
+/// - Depolarizing channel with various parameter configurations
+/// - Amplitude damping channel
+/// - Unitary channel with different rotation axes
+/// - Nonunitary channel with different parameters
+/// - NonunitaryWithFixedRatios channel
+/// - Channel parameter parsing and validation
+/// - Channel-specific mathematical properties
+///
+/// The tests are designed to ensure robust quantum channel simulation for quantum error correction
+/// research, covering both theoretical correctness and practical implementation details.
+///
+/// Author: Mark Myers II with the aid of Cursor
+/// Tabsize: 2 spaces
+////////////////////////////////////////////////////////////
+
+#include <gtest/gtest.h>
+#include <Simulation/Noise/Channel/Depolarizing.hpp>
+#include <Simulation/Noise/Channel/AmplitudeDamping.hpp>
+#include <Simulation/Noise/Channel/Channel.hpp>
+#include <Simulation/Noise/Channel/Unitary.hpp>
+#include <Simulation/Noise/Channel/Nonunitary.hpp>
+#include <Simulation/Noise/Channel/NonunitaryWithFixedRatios.hpp>
+#include <Simulation/Noise/Channel/PauliTwirling.hpp>
+#include <Simulation/Noise/Channel/ChannelBase.hpp>
+#include <Simulation/Noise/Channel/ChannelCalculations.hpp>
+#include <Simulation/Utility/Utility.hpp>
+#include <Eigen/Dense>
+#include <complex>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+#include <cmath>
+
+namespace {
+
+class ScopedResourcesPath {
+ public:
+    explicit ScopedResourcesPath(
+        std::filesystem::path resourcesPath)
+        : priorResourcesPath(RESOURCES_PATH),
+          resourcesPath(std::move(resourcesPath)) {
+        std::error_code ec;
+        std::filesystem::remove_all(this->resourcesPath, ec);
+        std::filesystem::create_directories(this->resourcesPath);
+        RESOURCES_PATH = this->resourcesPath;
+    }
+
+    ~ScopedResourcesPath() {
+        RESOURCES_PATH = priorResourcesPath;
+        std::error_code ec;
+        std::filesystem::remove_all(resourcesPath, ec);
+    }
+
+ private:
+    std::filesystem::path priorResourcesPath;
+    std::filesystem::path resourcesPath;
+};
+
+std::unordered_map<std::string, double> ReadNonidentityRatios(
+    const std::filesystem::path& filePath) {
+    std::ifstream file(filePath, std::ios::binary);
+    if (!file.is_open()) {
+        throw std::runtime_error("Failed to open ratio file: " + filePath.string());
+    }
+
+    std::unordered_map<std::string, double> ratios;
+    file.seekg(0, std::ios::end);
+    const std::streamsize fileSize = file.tellg();
+    file.seekg(0, std::ios::beg);
+
+    std::streamsize bytesRead = 0;
+    while (bytesRead < fileSize) {
+        std::size_t keyLength = 0;
+        file.read(reinterpret_cast<char*>(&keyLength), sizeof(keyLength));
+        bytesRead += sizeof(keyLength);
+
+        std::string key(keyLength, '\0');
+        file.read(key.data(), static_cast<std::streamsize>(keyLength));
+        bytesRead += static_cast<std::streamsize>(keyLength);
+
+        double value = 0.0;
+        file.read(reinterpret_cast<char*>(&value), sizeof(value));
+        bytesRead += sizeof(value);
+
+        ratios.emplace(std::move(key), value);
+    }
+    return ratios;
+}
+
+std::unordered_map<std::string, std::string> ReadTwoQubitCorrelatedLabels(
+    const std::filesystem::path& filePath) {
+    std::ifstream file(filePath, std::ios::binary);
+    if (!file.is_open()) {
+        throw std::runtime_error("Failed to open correlated-label file: " + filePath.string());
+    }
+
+    std::unordered_map<std::string, std::string> labels;
+    file.seekg(0, std::ios::end);
+    const std::streamsize fileSize = file.tellg();
+    file.seekg(0, std::ios::beg);
+
+    std::streamsize bytesRead = 0;
+    while (bytesRead < fileSize) {
+        std::size_t keyLength = 0;
+        file.read(reinterpret_cast<char*>(&keyLength), sizeof(keyLength));
+        bytesRead += sizeof(keyLength);
+
+        std::string key(keyLength, '\0');
+        file.read(key.data(), static_cast<std::streamsize>(keyLength));
+        bytesRead += static_cast<std::streamsize>(keyLength);
+
+        std::size_t valueLength = 0;
+        file.read(reinterpret_cast<char*>(&valueLength), sizeof(valueLength));
+        bytesRead += sizeof(valueLength);
+
+        std::string value(valueLength, '\0');
+        file.read(value.data(), static_cast<std::streamsize>(valueLength));
+        bytesRead += static_cast<std::streamsize>(valueLength);
+
+        labels.emplace(std::move(key), std::move(value));
+    }
+    return labels;
+}
+
+std::vector<char> ReadBinaryFile(
+    const std::filesystem::path& filePath) {
+    std::ifstream file(filePath, std::ios::binary);
+    if (!file.is_open()) {
+        throw std::runtime_error("Failed to open binary file: " + filePath.string());
+    }
+    file.seekg(0, std::ios::end);
+    const std::streamsize fileSize = file.tellg();
+    file.seekg(0, std::ios::beg);
+    std::vector<char> bytes(static_cast<size_t>(fileSize));
+    file.read(bytes.data(), fileSize);
+    return bytes;
+}
+
+struct RatioSummary {
+    int negativeCount = 0;
+    int positiveCount = 0;
+    double sum = 0.0;
+    double negativeMass = 0.0;
+};
+
+RatioSummary SummarizeRatios(
+    const std::unordered_map<std::string, double>& ratios) {
+    RatioSummary summary;
+    for (const auto& [_, value] : ratios) {
+        summary.sum += value;
+        if (value < 0.0) {
+            summary.negativeCount++;
+            summary.negativeMass += std::abs(value);
+        } else if (value > 0.0) {
+            summary.positiveCount++;
+        }
+    }
+    return summary;
+}
+
+std::unordered_map<std::string, double> GenerateFreshFixedRatios(
+    const std::string& channelArgs,
+    const std::filesystem::path& resourcesPath) {
+    ScopedResourcesPath scopedResources(resourcesPath);
+    const std::tuple<double, double, int> noiseRange = {0.001, 0.1, 3};
+    NonunitaryWithFixedRatios channel(channelArgs, noiseRange);
+    const std::filesystem::path ratioFile =
+        GetChannelDir() / channel.GetChannelIdentifier(true) / "NonidentityRatios.bin";
+    return ReadNonidentityRatios(ratioFile);
+}
+
+}  // namespace
+
+///////////////////////////////////////////
+/// @brief Test fixture for channel implementation tests
+///
+/// This fixture provides a controlled testing environment with:
+/// - Standardized test parameters and ranges
+/// - Helper functions for channel validation
+/// - Proper cleanup to prevent test interference
+///
+/// The fixture ensures each test starts with a clean state and has access
+/// to consistent test data, making tests reproducible and isolated.
+///////////////////////////////////////////
+class ChannelImplementationsTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        // Create test noise range
+        testNoiseRange = {0.001, 0.1, 10};
+        
+        // Create test channels with different parameters
+        CreateTestChannels();
+    }
+    
+    void TearDown() override {
+        // Clean up any test resources
+    }
+    
+    ///////////////////////////////////////////
+    /// @brief Creates standardized test channels for validation
+    ///
+    /// This method generates various test channels including:
+    /// - Depolarizing channels with different parameter configurations
+    /// - Amplitude damping channels
+    /// - Unitary channels with different rotation axes
+    /// - Nonunitary channels with different parameters
+    ///////////////////////////////////////////
+    void CreateTestChannels() {
+        // Depolarizing channels with different parameter configurations
+        balancedDepolarizing = std::make_unique<Depolarizing>("X:1|Y:1|Z:1", testNoiseRange);
+        unbalancedDepolarizing = std::make_unique<Depolarizing>("X:2|Y:1|Z:1", testNoiseRange);
+        xOnlyDepolarizing = std::make_unique<Depolarizing>("X:1", testNoiseRange);
+        yOnlyDepolarizing = std::make_unique<Depolarizing>("Y:1", testNoiseRange);
+        zOnlyDepolarizing = std::make_unique<Depolarizing>("Z:1", testNoiseRange);
+        defaultDepolarizing = std::make_unique<Depolarizing>("", testNoiseRange);
+        
+        // Amplitude damping channel
+        amplitudeDamping = std::make_unique<AmplitudeDamping>("", testNoiseRange);
+        
+        // Unitary channels with different rotation axes (numeric identifier selects axis encoding / seed as elsewhere)
+        xRotation = std::make_unique<Unitary>("X", testNoiseRange);
+        yRotation = std::make_unique<Unitary>("Y", testNoiseRange);
+        zRotation = std::make_unique<Unitary>("Z", testNoiseRange);
+        numericAxisUnitary = std::make_unique<Unitary>("0", testNoiseRange);
+        
+        // Nonunitary channels with different parameters (using integer identifiers)
+        nonunitary2 = std::make_unique<Nonunitary>("2|0", testNoiseRange);
+        nonunitary5 = std::make_unique<Nonunitary>("5|1", testNoiseRange);
+        
+        // NonunitaryWithFixedRatios channels (using integer identifiers)
+        fixedRatios10 = std::make_unique<NonunitaryWithFixedRatios>("10|0", testNoiseRange);
+        fixedRatios3 = std::make_unique<NonunitaryWithFixedRatios>("3|1", testNoiseRange);
+    }
+    
+    // Test channels
+    std::unique_ptr<Depolarizing> balancedDepolarizing;
+    std::unique_ptr<Depolarizing> unbalancedDepolarizing;
+    std::unique_ptr<Depolarizing> xOnlyDepolarizing;
+    std::unique_ptr<Depolarizing> yOnlyDepolarizing;
+    std::unique_ptr<Depolarizing> zOnlyDepolarizing;
+    std::unique_ptr<Depolarizing> defaultDepolarizing;
+    
+    std::unique_ptr<AmplitudeDamping> amplitudeDamping;
+    
+    std::unique_ptr<Unitary> xRotation;
+    std::unique_ptr<Unitary> yRotation;
+    std::unique_ptr<Unitary> zRotation;
+    std::unique_ptr<Unitary> numericAxisUnitary;
+    
+    std::unique_ptr<Nonunitary> nonunitary2;
+    std::unique_ptr<Nonunitary> nonunitary5;
+    
+    std::unique_ptr<NonunitaryWithFixedRatios> fixedRatios3;
+    std::unique_ptr<NonunitaryWithFixedRatios> fixedRatios10;
+    
+    // Test parameters
+    std::tuple<double, double, int> testNoiseRange;
+    
+    // Helper function to check if two matrices are approximately equal
+    bool MatricesApproximatelyEqual(const Eigen::MatrixXcd& A, const Eigen::MatrixXcd& B, double tolerance = 1e-10) {
+        return A.isApprox(B, tolerance);
+    }
+    
+    bool MatricesApproximatelyEqual(const Eigen::MatrixXd& A, const Eigen::MatrixXd& B, double tolerance = 1e-10) {
+        return A.isApprox(B, tolerance);
+    }
+    
+    // Helper function to check if two vectors of matrices are approximately equal
+    bool KrausOperatorsApproximatelyEqual(const std::vector<Eigen::MatrixXcd>& A, const std::vector<Eigen::MatrixXcd>& B, double tolerance = 1e-10) {
+        if (A.size() != B.size()) return false;
+        for (size_t i = 0; i < A.size(); ++i) {
+            if (!A[i].isApprox(B[i], tolerance)) return false;
+        }
+        return true;
+    }
+
+    ///////////////////////////////////////////
+    /// @brief Computes @f$\sum_i K_i^\dagger K_i@f$ for a Kraus list (identity for trace-preserving maps).
+    ///////////////////////////////////////////
+    Eigen::MatrixXcd SumKrausConjugateProducts(
+        const std::vector<Eigen::MatrixXcd>& krausOperators) const {
+        if (krausOperators.empty()) {
+            return Eigen::MatrixXcd();
+        }
+        const int dim = krausOperators[0].rows();
+        Eigen::MatrixXcd sum = Eigen::MatrixXcd::Zero(dim, dim);
+        for (const auto& K : krausOperators) {
+            sum += K.adjoint() * K;
+        }
+        return sum;
+    }
+
+    ///////////////////////////////////////////
+    /// @brief Verifies CPTP trace-preservation completeness @f$\sum_i K_i^\dagger K_i = I@f$.
+    ///////////////////////////////////////////
+    void ExpectKrausCompletenessIdentity(
+        const std::vector<Eigen::MatrixXcd>& krausOperators,
+        const std::string& contextLabel,
+        double tolerance) const {
+        ASSERT_FALSE(krausOperators.empty()) << contextLabel << ": Kraus list is empty";
+        const int dim = krausOperators[0].rows();
+        const Eigen::MatrixXcd id = Eigen::MatrixXcd::Identity(dim, dim);
+        const Eigen::MatrixXcd sum = SumKrausConjugateProducts(krausOperators);
+        EXPECT_TRUE(sum.isApprox(id, tolerance))
+            << contextLabel << ": expected sum_i K_i^dag K_i = I_dim, ||sum - I||_max = "
+            << (sum - id).cwiseAbs().maxCoeff();
+    }
+
+    ///////////////////////////////////////////
+    /// @brief Verifies the codebase PTM convention for trace-preserving maps: row 0 is \(e_0^T\) (identity Pauli coefficient preserved).
+    ///////////////////////////////////////////
+    void ExpectTracePreservingPtmFirstRow(
+        const Eigen::MatrixXd& channelPtm,
+        const std::string& contextLabel,
+        double tolerance) const {
+        Eigen::RowVectorXd expected = Eigen::RowVectorXd::Zero(channelPtm.cols());
+        expected(0) = 1.0;
+        EXPECT_TRUE(channelPtm.row(0).isApprox(expected, tolerance))
+            << contextLabel << ": TP map PTM first row should be [1,0,...,0]; row0 = " << channelPtm.row(0);
+    }
+
+    ///////////////////////////////////////////
+    /// @brief Verifies `GetPauliTransferMatrix` matches `ComputePauliTransferMatrix` on the same Kraus list.
+    ///////////////////////////////////////////
+    void ExpectPtmConsistentWithKraus(
+        const Eigen::MatrixXd& channelPtm,
+        const std::vector<Eigen::MatrixXcd>& krausOperators,
+        const std::string& contextLabel,
+        double tolerance) const {
+        const Eigen::MatrixXd fromKraus = ComputePauliTransferMatrix(krausOperators);
+        EXPECT_TRUE(channelPtm.isApprox(fromKraus, tolerance))
+            << contextLabel << ": PTM must match ComputePauliTransferMatrix(Kraus); max |diff| = "
+            << (channelPtm - fromKraus).cwiseAbs().maxCoeff();
+    }
+
+    ///////////////////////////////////////////
+    /// @brief Runs completeness, TP first row, and PTM–Kraus consistency for one channel / qubit count.
+    ///////////////////////////////////////////
+    void ExpectValidKrausAndPtmRepresentations(
+        ChannelBase& channel,
+        const std::string& caseLabel,
+        double channelInfidelity,
+        int numQubits,
+        double krausTol,
+        double ptmTol,
+        double matchTol) const {
+        const std::string prefix = caseLabel + " nQ=" + std::to_string(numQubits);
+        const auto kraus = channel.GetKrausOperators(channelInfidelity, numQubits);
+        const auto ptm = channel.GetPauliTransferMatrix(channelInfidelity, numQubits);
+
+        ASSERT_EQ(ptm.rows(), ptm.cols());
+        ASSERT_EQ(ptm.rows(), (1LL << (2 * numQubits)));
+        for (const auto& K : kraus) {
+            ASSERT_EQ(K.rows(), 1 << numQubits);
+            ASSERT_EQ(K.cols(), 1 << numQubits);
+        }
+
+        ExpectKrausCompletenessIdentity(kraus, prefix, krausTol);
+        ExpectTracePreservingPtmFirstRow(ptm, prefix, ptmTol);
+        ExpectPtmConsistentWithKraus(ptm, kraus, prefix, matchTol);
+    }
+
+    ///////////////////////////////////////////
+    /// @brief Reference single-qubit amplitude-damping Kraus operators at strength @p gamma.
+    ///////////////////////////////////////////
+    std::vector<Eigen::MatrixXcd> BuildReferenceSingleQubitAmplitudeDampingKraus(double gamma) const {
+        if (gamma < 0.0 || gamma > 1.0) {
+            throw std::invalid_argument(
+                "BuildReferenceSingleQubitAmplitudeDampingKraus: gamma must be in [0, 1].");
+        }
+        const double noJumpExcitedAmplitude = std::sqrt(1.0 - gamma);
+        const double jumpAmplitude = std::sqrt(gamma);
+        const Eigen::MatrixXcd K0 = PROJ_00 + noJumpExcitedAmplitude * (I - PROJ_00);
+        const Eigen::MatrixXcd K1 = jumpAmplitude * LOWER_01;
+        return {K0, K1};
+    }
+
+    ///////////////////////////////////////////
+    /// @brief Reference @f$E_\gamma \otimes E_{a\gamma}@f$ Kraus operators (qubit 1 then qubit 2).
+    ///////////////////////////////////////////
+    std::vector<Eigen::MatrixXcd> BuildReferenceTensorTwoQubitAmplitudeDampingKraus(
+        double gamma,
+        double modifier) const {
+        const auto firstQubitKraus = BuildReferenceSingleQubitAmplitudeDampingKraus(gamma);
+        const auto secondQubitKraus =
+            BuildReferenceSingleQubitAmplitudeDampingKraus(modifier * gamma);
+        std::vector<Eigen::MatrixXcd> krausOperators;
+        krausOperators.reserve(firstQubitKraus.size() * secondQubitKraus.size());
+        for (const auto& firstKraus : firstQubitKraus) {
+            for (const auto& secondKraus : secondQubitKraus) {
+                krausOperators.emplace_back(
+                    Eigen::kroneckerProduct(firstKraus, secondKraus).eval());
+            }
+        }
+        return krausOperators;
+    }
+
+    ///////////////////////////////////////////
+    /// @brief Returns true when two Kraus sets induce the same channel (PTM match).
+    ///////////////////////////////////////////
+    bool KrausSetsInduceSameChannel(
+        const std::vector<Eigen::MatrixXcd>& krausA,
+        const std::vector<Eigen::MatrixXcd>& krausB,
+        double tolerance) const {
+        if (krausA.empty() || krausB.empty()) {
+            return false;
+        }
+        const Eigen::MatrixXd ptmA = ComputePauliTransferMatrix(krausA);
+        const Eigen::MatrixXd ptmB = ComputePauliTransferMatrix(krausB);
+        return ptmA.isApprox(ptmB, tolerance);
+    }
+
+    ///////////////////////////////////////////
+    /// @brief Reference general two-qubit amplitude-damping Kraus (mirrors production CPTP checks).
+    ///////////////////////////////////////////
+    std::vector<Eigen::MatrixXcd> BuildReferenceGeneralTwoQubitAmplitudeDampingKraus(
+        double gamma,
+        double rate01to00,
+        double rate10to00,
+        double rate11to10,
+        double rate11to01,
+        double rate11to00) const {
+        const double probability01to00 = gamma * rate01to00;
+        const double probability10to00 = gamma * rate10to00;
+        const double probability11to10 = gamma * rate11to10;
+        const double probability11to01 = gamma * rate11to01;
+        const double probability11to00 = gamma * rate11to00;
+        const double probability11Total =
+            probability11to10 + probability11to01 + probability11to00;
+
+        if (probability01to00 > 1.0 || probability10to00 > 1.0 || probability11Total > 1.0) {
+            throw std::invalid_argument(
+                "BuildReferenceGeneralTwoQubitAmplitudeDampingKraus: "
+                "channel strength violates CPTP bounds for the specified rates.");
+        }
+
+        std::vector<Eigen::MatrixXcd> krausOperators;
+        krausOperators.reserve(6);
+
+        krausOperators.push_back(
+            PROJ_00_2Q +
+            std::sqrt(1.0 - probability01to00) * PROJ_01_2Q +
+            std::sqrt(1.0 - probability10to00) * PROJ_10_2Q +
+            std::sqrt(1.0 - probability11Total) * PROJ_11_2Q);
+
+        if (rate01to00 > 0.0) {
+            krausOperators.push_back(std::sqrt(probability01to00) * JUMP_01_TO_00);
+        }
+        if (rate10to00 > 0.0) {
+            krausOperators.push_back(std::sqrt(probability10to00) * JUMP_10_TO_00);
+        }
+        if (rate11to10 > 0.0) {
+            krausOperators.push_back(std::sqrt(probability11to10) * JUMP_11_TO_10);
+        }
+        if (rate11to01 > 0.0) {
+            krausOperators.push_back(std::sqrt(probability11to01) * JUMP_11_TO_01);
+        }
+        if (rate11to00 > 0.0) {
+            krausOperators.push_back(std::sqrt(probability11to00) * JUMP_11_TO_00);
+        }
+
+        return krausOperators;
+    }
+};
+
+class ChannelImplementationsStandaloneTest : public ChannelImplementationsTest {
+protected:
+    void SetUp() override {}
+};
+
+///////////////////////////////////////////
+/// @brief Test for depolarizing channel parameter parsing
+///
+/// This test validates that depolarizing channel parameters are parsed correctly
+/// from various input formats.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsTest, DepolarizingParameterParsing) {
+    // Test balanced depolarizing channel
+    auto balancedRatios = Depolarizing::ParsePauliRatios("X:1|Y:1|Z:1");
+    EXPECT_EQ(balancedRatios["X"], 1) << "X ratio should be 1 for balanced channel";
+    EXPECT_EQ(balancedRatios["Y"], 1) << "Y ratio should be 1 for balanced channel";
+    EXPECT_EQ(balancedRatios["Z"], 1) << "Z ratio should be 1 for balanced channel";
+    
+    // Test unbalanced depolarizing channel
+    auto unbalancedRatios = Depolarizing::ParsePauliRatios("X:2|Y:1|Z:1");
+    EXPECT_EQ(unbalancedRatios["X"], 2) << "X ratio should be 2 for unbalanced channel";
+    EXPECT_EQ(unbalancedRatios["Y"], 1) << "Y ratio should be 1 for unbalanced channel";
+    EXPECT_EQ(unbalancedRatios["Z"], 1) << "Z ratio should be 1 for unbalanced channel";
+    
+    // Test single parameter channel
+    auto xOnlyRatios = Depolarizing::ParsePauliRatios("X:1");
+    EXPECT_EQ(xOnlyRatios["X"], 1) << "X ratio should be 1 for X-only channel";
+    EXPECT_EQ(xOnlyRatios["Y"], 0) << "Y ratio should be 0 for X-only channel";
+    EXPECT_EQ(xOnlyRatios["Z"], 0) << "Z ratio should be 0 for X-only channel";
+    
+    // Test empty parameter string (should default to balanced)
+    auto defaultRatios = Depolarizing::ParsePauliRatios("");
+    EXPECT_EQ(defaultRatios["X"], 1) << "X ratio should default to 1";
+    EXPECT_EQ(defaultRatios["Y"], 1) << "Y ratio should default to 1";
+    EXPECT_EQ(defaultRatios["Z"], 1) << "Z ratio should default to 1";
+}
+
+///////////////////////////////////////////
+/// @brief Test for depolarizing channel argument normalization
+///
+/// This test validates that depolarizing channel arguments are normalized correctly
+/// to ensure consistent channel identification.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsTest, DepolarizingArgumentNormalization) {
+    // Test normalization of balanced channel
+    auto normalized1 = Depolarizing::NormalizeArgumentFormat("X:1|Y:1|Z:1");
+    EXPECT_EQ(normalized1, "X:1|Y:1|Z:1") << "Already normalized arguments should remain unchanged";
+    
+    // Test normalization with different ordering
+    auto normalized2 = Depolarizing::NormalizeArgumentFormat("Z:1|X:1|Y:1");
+    EXPECT_EQ(normalized2, "X:1|Y:1|Z:1") << "Arguments should be normalized to standard order";
+    
+    // Test normalization with extra whitespace
+    auto normalized3 = Depolarizing::NormalizeArgumentFormat(" X:1 | Y:1 | Z:1 ");
+    EXPECT_EQ(normalized3, "X:1|Y:1|Z:1") << "Whitespace should be removed";
+    
+    // Test normalization with different delimiters
+    auto normalized4 = Depolarizing::NormalizeArgumentFormat("");
+    EXPECT_EQ(normalized4, "X:1|Y:1|Z:1") << "Commas should be converted to pipes";
+    
+    // Test normalization of single parameter
+    auto normalized5 = Depolarizing::NormalizeArgumentFormat("X:1");
+    EXPECT_EQ(normalized5, "X:1") << "Single parameter should be normalized correctly";
+}
+
+///////////////////////////////////////////
+/// @brief Test for depolarizing channel Kraus operator generation
+///
+/// This test validates that depolarizing channels generate correct Kraus operators
+/// for different parameter configurations.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsTest, DepolarizingKrausOperatorGeneration) {
+    double testInfidelity = 0.1;
+    int numQubits = 1;
+    
+    // Test balanced depolarizing channel
+    auto balancedKraus = balancedDepolarizing->GetKrausOperators(testInfidelity, numQubits);
+    auto testStrength = balancedDepolarizing->GetStrength(testInfidelity, numQubits);
+    EXPECT_EQ(balancedKraus.size(), 4) << "Balanced depolarizing should have 4 Kraus operators";
+    
+    // Check that the first operator is the identity component
+    EXPECT_TRUE(MatricesApproximatelyEqual(balancedKraus[0], std::sqrt(1 - testStrength) * I, 1e-4)) 
+        << "First Kraus operator should be identity component";
+    
+    // Check that the other operators are Pauli components
+    EXPECT_TRUE(MatricesApproximatelyEqual(balancedKraus[1], std::sqrt(testStrength/3) * X, 1e-4)) 
+        << "Second Kraus operator should be X component";
+    EXPECT_TRUE(MatricesApproximatelyEqual(balancedKraus[2], std::sqrt(testStrength/3) * Y, 1e-4)) 
+        << "Third Kraus operator should be Y component";
+    EXPECT_TRUE(MatricesApproximatelyEqual(balancedKraus[3], std::sqrt(testStrength/3) * Z, 1e-4)) 
+        << "Fourth Kraus operator should be Z component";
+    
+    // Test unbalanced depolarizing channel
+    auto unbalancedKraus = unbalancedDepolarizing->GetKrausOperators(testInfidelity, numQubits);
+    testStrength = unbalancedDepolarizing->GetStrength(testInfidelity, numQubits);
+    EXPECT_EQ(unbalancedKraus.size(), 4) << "Unbalanced depolarizing should have 4 Kraus operators";
+    
+    // Check that the X component has different weight
+    double totalWeight = 2 + 1 + 1; // X:2, Y:1, Z:1
+    EXPECT_TRUE(MatricesApproximatelyEqual(unbalancedKraus[1], std::sqrt(2*testStrength/totalWeight) * X, 1e-4)) 
+        << "X component should have correct weight for unbalanced channel";
+    
+    // Test X-only depolarizing channel
+    auto xOnlyKraus = xOnlyDepolarizing->GetKrausOperators(testInfidelity, numQubits);
+    testStrength = xOnlyDepolarizing->GetStrength(testInfidelity, numQubits);
+    EXPECT_EQ(xOnlyKraus.size(), 2) << "X-only depolarizing should have 2 Kraus operators";
+    
+    // Check that only X component is present
+    EXPECT_TRUE(MatricesApproximatelyEqual(xOnlyKraus[0], std::sqrt(1 - testStrength) * I, 1e-4)) 
+        << "First Kraus operator should be identity component";
+    EXPECT_TRUE(MatricesApproximatelyEqual(xOnlyKraus[1], std::sqrt(testStrength) * X, 1e-4)) 
+        << "Second Kraus operator should be X component";
+}
+
+///////////////////////////////////////////
+/// @brief Test for amplitude damping channel
+///
+/// This test validates that amplitude damping channels work correctly
+/// and generate appropriate Kraus operators.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsTest, AmplitudeDampingChannel) {
+    double testInfidelity = 0.1;
+    int numQubits = 1;
+    
+    // Test amplitude damping channel Kraus operators
+    auto krausOps = amplitudeDamping->GetKrausOperators(testInfidelity, numQubits);
+    EXPECT_EQ(krausOps.size(), 2) << "Amplitude damping should have 2 Kraus operators";
+    
+    // Check that the first operator is the identity component
+    auto testStrength = amplitudeDamping->GetStrength(testInfidelity, numQubits);
+    Eigen::MatrixXcd expectedE0 = (Eigen::MatrixXcd(2, 2) << 1, 0, 0, std::sqrt(1-testStrength)).finished();
+    EXPECT_TRUE(MatricesApproximatelyEqual(krausOps[0], expectedE0, 1e-4)) 
+        << "First Kraus operator should be identity component";
+    
+    // Check that the second operator is the damping component
+    Eigen::MatrixXcd expectedE1 = (Eigen::MatrixXcd(2, 2) << 0, std::sqrt(testStrength), 0, 0).finished();
+    EXPECT_TRUE(MatricesApproximatelyEqual(krausOps[1], expectedE1, 1e-4)) 
+        << "Second Kraus operator should be damping component";
+    
+    // Test that channel preserves trace
+    Eigen::MatrixXcd testState = (Eigen::MatrixXcd(2, 2) << 0.5, 0.5, 0.5, 0.5).finished();
+    auto result = ApplyChannel(krausOps, testState);
+    EXPECT_NEAR(result.trace().real(), 1.0, 1e-10) << "Amplitude damping should preserve trace";
+}
+
+///////////////////////////////////////////
+/// @brief Normalization and identifier strings for parameterized amplitude damping.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsTest, AmplitudeDampingArgumentNormalization) {
+    EXPECT_EQ(AmplitudeDamping::NormalizeArgumentFormat(""), "");
+    EXPECT_EQ(AmplitudeDamping::NormalizeArgumentFormat("2"), "2");
+    EXPECT_EQ(AmplitudeDamping::NormalizeArgumentFormat("2.0"), "2");
+    EXPECT_EQ(AmplitudeDamping::NormalizeArgumentFormat("2|4|2|4|2"), "0.5|1|0.5|1|0.5");
+
+    EXPECT_EQ(
+        Channel::ConstructChannelIdentifier("AmplitudeDamping(2|4|2|4|2)"),
+        "AmplitudeDamping(0.5|1|0.5|1|0.5)");
+    EXPECT_EQ(
+        Channel::ConstructChannelIdentifier("AmplitudeDamping(2)"),
+        "AmplitudeDamping(2)");
+}
+
+///////////////////////////////////////////
+/// @brief Distinct cache identifiers for each amplitude-damping argument mode.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsTest, AmplitudeDampingDistinctChannelIdentifiers) {
+    AmplitudeDamping defaultChannel("", testNoiseRange);
+    AmplitudeDamping tensorChannel("2", testNoiseRange);
+    AmplitudeDamping generalChannel("1|1|1|1|1", testNoiseRange);
+
+    const std::string defaultId = defaultChannel.GetChannelIdentifier();
+    const std::string tensorId = tensorChannel.GetChannelIdentifier();
+    const std::string generalId = generalChannel.GetChannelIdentifier();
+
+    EXPECT_EQ(defaultId, "AmplitudeDamping");
+    EXPECT_EQ(tensorId, "AmplitudeDamping(2)");
+    EXPECT_EQ(generalId, "AmplitudeDamping(1|1|1|1|1)");
+
+    EXPECT_NE(defaultId, tensorId);
+    EXPECT_NE(defaultId, generalId);
+    EXPECT_NE(tensorId, generalId);
+}
+
+///////////////////////////////////////////
+/// @brief Two-qubit tensor modifier @f$E_\gamma \otimes E_{2\gamma}@f$ matches reference Kraus/PTM.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsTest, AmplitudeDampingTensorModifierTwoQubit) {
+    const double testInfidelity = 0.05;
+    const int numQubits = 2;
+    const double modifier = 2.0;
+
+    AmplitudeDamping tensorChannel("2", testNoiseRange);
+    AmplitudeDamping symmetricChannel("", testNoiseRange);
+
+    const double gamma = tensorChannel.GetStrength(testInfidelity, numQubits);
+    ASSERT_GE(gamma, 0.0);
+    ASSERT_LE(gamma, 1.0);
+    ASSERT_LE(modifier * gamma, 1.0) << "Test requires modifier*gamma in [0,1] for reference builders";
+
+    const auto kraus = tensorChannel.GetKrausOperators(testInfidelity, numQubits);
+    const auto referenceKraus = BuildReferenceTensorTwoQubitAmplitudeDampingKraus(gamma, modifier);
+
+    ASSERT_EQ(kraus.size(), referenceKraus.size()) << "Tensor modifier channel should have 4 Kraus operators";
+    ExpectKrausCompletenessIdentity(kraus, "AmplitudeDamping tensor modifier", 1e-10);
+    EXPECT_TRUE(KrausSetsInduceSameChannel(kraus, referenceKraus, 1e-10))
+        << "Tensor-modifier Kraus should match E_gamma (x) E_{2*gamma}";
+
+    const auto symmetricKraus = symmetricChannel.GetKrausOperators(testInfidelity, numQubits);
+    EXPECT_FALSE(KrausSetsInduceSameChannel(kraus, symmetricKraus, 1e-8))
+        << "Tensor modifier channel should differ from symmetric E_gamma (x) E_gamma";
+
+    ExpectValidKrausAndPtmRepresentations(
+        tensorChannel,
+        "AmplitudeDamping tensor modifier",
+        testInfidelity,
+        numQubits,
+        1e-10,
+        1e-10,
+        1e-10);
+}
+
+///////////////////////////////////////////
+/// @brief General five-rate two-qubit amplitude damping: CPTP, PTM, and |11> population decay.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsTest, AmplitudeDampingGeneralRatesTwoQubit) {
+    const double testInfidelity = 0.04;
+    const int numQubits = 2;
+
+    AmplitudeDamping generalChannel("1|1|1|1|1", testNoiseRange);
+    const double gamma = generalChannel.GetStrength(testInfidelity, numQubits);
+    ASSERT_GE(gamma, 0.0);
+    ASSERT_LE(gamma, 1.0);
+
+    const auto kraus = generalChannel.GetKrausOperators(testInfidelity, numQubits);
+    const auto referenceKraus = BuildReferenceGeneralTwoQubitAmplitudeDampingKraus(
+        gamma, 1.0, 1.0, 1.0, 1.0, 1.0);
+    ASSERT_EQ(kraus.size(), 6u) << "General two-qubit channel has K0 plus five jump operators";
+    ASSERT_EQ(referenceKraus.size(), kraus.size());
+    ExpectKrausCompletenessIdentity(kraus, "AmplitudeDamping general rates", 1e-10);
+    EXPECT_TRUE(KrausSetsInduceSameChannel(kraus, referenceKraus, 1e-10))
+        << "General-rate Kraus should match reference construction at optimized gamma";
+
+    Eigen::MatrixXcd rho11 = Eigen::MatrixXcd::Zero(4, 4);
+    rho11(3, 3) = 1.0;
+    const Eigen::MatrixXcd evolved = ApplyChannel(kraus, rho11);
+    const double expectedSurvival = 1.0 - 3.0 * gamma;
+    EXPECT_NEAR(evolved(3, 3).real(), expectedSurvival, 1e-10)
+        << "|11> survival should be 1 - gamma*(r_11->10 + r_11->01 + r_11->00)";
+    EXPECT_NEAR(evolved(2, 2).real(), gamma, 1e-10) << "|10> population from |11>->|10>";
+    EXPECT_NEAR(evolved(1, 1).real(), gamma, 1e-10) << "|01> population from |11>->|01>";
+    EXPECT_NEAR(evolved(0, 0).real(), gamma, 1e-10) << "|00> population from |11>->|00>";
+    EXPECT_NEAR(evolved.trace().real(), 1.0, 1e-10);
+
+    ExpectValidKrausAndPtmRepresentations(
+        generalChannel,
+        "AmplitudeDamping general rates",
+        testInfidelity,
+        numQubits,
+        1e-10,
+        1e-10,
+        1e-10);
+}
+
+///////////////////////////////////////////
+/// @brief Single-qubit Kraus are unchanged for parameterized two-qubit argument modes.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsTest, AmplitudeDampingOneQubitIgnoresTwoQubitArgumentModes) {
+    const double testInfidelity = 0.08;
+    const int numQubits = 1;
+
+    AmplitudeDamping defaultChannel("", testNoiseRange);
+    AmplitudeDamping tensorChannel("2", testNoiseRange);
+    AmplitudeDamping generalChannel("1|1|1|1|1", testNoiseRange);
+
+    const auto defaultKraus = defaultChannel.GetKrausOperators(testInfidelity, numQubits);
+    const auto tensorKraus = tensorChannel.GetKrausOperators(testInfidelity, numQubits);
+    const auto generalKraus = generalChannel.GetKrausOperators(testInfidelity, numQubits);
+
+    ASSERT_EQ(defaultKraus.size(), 2u);
+    EXPECT_TRUE(KrausSetsInduceSameChannel(defaultKraus, tensorKraus, 1e-12));
+    EXPECT_TRUE(KrausSetsInduceSameChannel(defaultKraus, generalKraus, 1e-12));
+}
+
+///////////////////////////////////////////
+/// @brief Invalid amplitude-damping argument strings and CPTP bounds are rejected.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsTest, AmplitudeDampingInvalidArguments) {
+    EXPECT_THROW(AmplitudeDamping::NormalizeArgumentFormat("1|2|3"), std::invalid_argument);
+    EXPECT_THROW(AmplitudeDamping::NormalizeArgumentFormat("-1"), std::invalid_argument);
+    EXPECT_THROW(AmplitudeDamping::NormalizeArgumentFormat("0|0|0|0|0"), std::invalid_argument);
+    EXPECT_THROW(AmplitudeDamping::NormalizeArgumentFormat("not_a_number"), std::invalid_argument);
+
+    EXPECT_THROW(
+        BuildReferenceGeneralTwoQubitAmplitudeDampingKraus(0.4, 1.0, 1.0, 1.0, 1.0, 1.0),
+        std::invalid_argument)
+        << "Three |11> jumps at gamma=0.4 with unit rates violate CPTP (sum > 1)";
+
+    EXPECT_NO_THROW(
+        BuildReferenceGeneralTwoQubitAmplitudeDampingKraus(0.3, 1.0, 1.0, 1.0, 1.0, 1.0))
+        << "Three |11> jumps at gamma=0.3 with unit rates remain CPTP";
+
+    EXPECT_THROW(
+        BuildReferenceSingleQubitAmplitudeDampingKraus(1.01),
+        std::invalid_argument);
+}
+
+///////////////////////////////////////////
+/// @brief Default amplitude damping extends to three qubits; parameterized modes target two qubits.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsTest, AmplitudeDampingQubitCountBehavior) {
+    const double testInfidelity = 0.05;
+    const int threeQubits = 3;
+    const int twoQubits = 2;
+
+    AmplitudeDamping defaultChannel("", testNoiseRange);
+    AmplitudeDamping tensorChannel("2", testNoiseRange);
+    AmplitudeDamping generalChannel("1|1|1|1|1", testNoiseRange);
+
+    const auto defaultThreeQubitKraus =
+        defaultChannel.GetKrausOperators(testInfidelity, threeQubits);
+    ASSERT_EQ(defaultThreeQubitKraus.size(), 8u)
+        << "Default AD on three qubits is E_gamma^{\\otimes 3} (2^3 Kraus operators)";
+    ExpectKrausCompletenessIdentity(defaultThreeQubitKraus, "default AD nQ=3", 1e-10);
+
+    const auto tensorTwoQubitKraus = tensorChannel.GetKrausOperators(testInfidelity, twoQubits);
+    const auto generalTwoQubitKraus = generalChannel.GetKrausOperators(testInfidelity, twoQubits);
+    ASSERT_EQ(tensorTwoQubitKraus.size(), 4u);
+    ASSERT_EQ(generalTwoQubitKraus.size(), 6u);
+
+    const auto defaultTwoQubitKraus = defaultChannel.GetKrausOperators(testInfidelity, twoQubits);
+    EXPECT_FALSE(KrausSetsInduceSameChannel(defaultTwoQubitKraus, tensorTwoQubitKraus, 1e-8))
+        << "Default symmetric 2q AD should differ from tensor-modifier 2q AD";
+    EXPECT_FALSE(KrausSetsInduceSameChannel(defaultTwoQubitKraus, generalTwoQubitKraus, 1e-8))
+        << "Default symmetric 2q AD should differ from general-rate 2q AD";
+}
+
+///////////////////////////////////////////
+/// @brief Canonicalization for two-qubit-only channel parameters.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsStandaloneTest, TwoQubitChannelArgumentNormalization) {
+    EXPECT_EQ(Unitary::NormalizeArgumentFormat("Z|0|0|1"), "Z");
+    EXPECT_EQ(Unitary::NormalizeArgumentFormat("Z|0|0|2"), "Z");
+    EXPECT_EQ(Unitary::NormalizeArgumentFormat("0|0|0|1"), "0");
+    EXPECT_EQ(Unitary::NormalizeArgumentFormat("Z|1|2|3"), "Z|1|2|3");
+    EXPECT_EQ(Unitary::NormalizeArgumentFormat("Z|2|4|6"), "Z|1|2|3");
+    EXPECT_THROW(Unitary::NormalizeArgumentFormat("Z|1|2"), std::invalid_argument);
+    EXPECT_THROW(Unitary::NormalizeArgumentFormat("Z|1.0|2|3"), std::invalid_argument);
+    EXPECT_THROW(Unitary::NormalizeArgumentFormat("Z|-1|0|1"), std::invalid_argument);
+    EXPECT_THROW(Unitary::NormalizeArgumentFormat("Z|0|0|0"), std::invalid_argument);
+    EXPECT_THROW(Unitary::NormalizeArgumentFormat("Z|nan|0|1"), std::invalid_argument);
+    EXPECT_THROW(Unitary::NormalizeArgumentFormat("Z|inf|0|1"), std::invalid_argument);
+
+    EXPECT_EQ(Nonunitary::NormalizeArgumentFormat("2|0|1|1|1"), "2|0");
+    EXPECT_EQ(Nonunitary::NormalizeArgumentFormat("2|0|2|2|2"), "2|0");
+    EXPECT_EQ(
+        Nonunitary::NormalizeArgumentFormat("2|0|2|1|4"),
+        "2|0|2|1|4");
+    EXPECT_EQ(Nonunitary::NormalizeArgumentFormat("2|0|4|2|8"), "2|0|2|1|4");
+    EXPECT_THROW(Nonunitary::NormalizeArgumentFormat("2|0|2.0|1|4"), std::invalid_argument);
+    EXPECT_THROW(Nonunitary::NormalizeArgumentFormat("2|0|-1|1|1"), std::invalid_argument);
+    EXPECT_THROW(Nonunitary::NormalizeArgumentFormat("2|0|0|0|0"), std::invalid_argument);
+    EXPECT_THROW(Nonunitary::NormalizeArgumentFormat("2|0|nan|1|1"), std::invalid_argument);
+    EXPECT_THROW(Nonunitary::NormalizeArgumentFormat("2|0|inf|1|1"), std::invalid_argument);
+
+    EXPECT_EQ(NonunitaryWithFixedRatios::NormalizeArgumentFormat("3|0|1|1|1"), "3|0");
+    EXPECT_EQ(NonunitaryWithFixedRatios::NormalizeArgumentFormat("3|0|2|2|2"), "3|0");
+    EXPECT_EQ(NonunitaryWithFixedRatios::NormalizeArgumentFormat("3|0|1|2|3"), "3|0|1|2|3");
+    EXPECT_EQ(NonunitaryWithFixedRatios::NormalizeArgumentFormat("3|0|2|4|6"), "3|0|1|2|3");
+    EXPECT_THROW(NonunitaryWithFixedRatios::NormalizeArgumentFormat("3|0|1.0|2|3"), std::invalid_argument);
+    EXPECT_THROW(NonunitaryWithFixedRatios::NormalizeArgumentFormat("3|0|-1|1|1"), std::invalid_argument);
+    EXPECT_THROW(NonunitaryWithFixedRatios::NormalizeArgumentFormat("3|0|0|0|0"), std::invalid_argument);
+    EXPECT_THROW(NonunitaryWithFixedRatios::NormalizeArgumentFormat("3|0|nan|1|1"), std::invalid_argument);
+    EXPECT_THROW(NonunitaryWithFixedRatios::NormalizeArgumentFormat("3|0|inf|1|1"), std::invalid_argument);
+}
+
+///////////////////////////////////////////
+/// @brief Channel factory wiring for parameterized amplitude damping.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsTest, AmplitudeDampingChannelFactoryWiring) {
+    const double testInfidelity = 0.03;
+    const int numQubits = 2;
+
+    Channel tensorWrapped("AmplitudeDamping(2)", testNoiseRange);
+    AmplitudeDamping tensorDirect("2", testNoiseRange);
+
+    const auto wrappedKraus = tensorWrapped().GetKrausOperators(testInfidelity, numQubits);
+    const auto directKraus = tensorDirect.GetKrausOperators(testInfidelity, numQubits);
+
+    EXPECT_EQ(tensorWrapped().GetChannelIdentifier(), tensorDirect.GetChannelIdentifier());
+    EXPECT_TRUE(KrausSetsInduceSameChannel(wrappedKraus, directKraus, 1e-12));
+}
+
+///////////////////////////////////////////
+/// @brief PauliTwirling canonicalizes the wrapped channel through the inner channel normalizer.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsTest, PauliTwirlingArgumentNormalization) {
+    EXPECT_EQ(
+        PauliTwirling::NormalizeArgumentFormat(" AmplitudeDamping(2|4|2|4|2) "),
+        "AmplitudeDamping(0.5|1|0.5|1|0.5)");
+    EXPECT_EQ(
+        Channel::ConstructChannelIdentifier("PauliTwirling(AmplitudeDamping(2))"),
+        "PauliTwirling(AmplitudeDamping(2))");
+    EXPECT_THROW(PauliTwirling::NormalizeArgumentFormat("   "), std::invalid_argument);
+}
+
+///////////////////////////////////////////
+/// @brief PauliTwirling exact distribution matches the closed-form single-qubit AD twirl.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsTest, PauliTwirlingAmplitudeDampingExactDistribution) {
+    const double testInfidelity = 0.04;
+    const int numQubits = 1;
+
+    AmplitudeDamping innerChannel("", testNoiseRange);
+    Channel twirledChannel("PauliTwirling(AmplitudeDamping)", testNoiseRange);
+
+    const double gamma = innerChannel.GetStrength(testInfidelity, numQubits);
+    const double noJumpExcitedAmplitude = std::sqrt(1.0 - gamma);
+    const std::unordered_map<std::string, double> expected = {
+        {"I", std::pow(1.0 + noJumpExcitedAmplitude, 2) / 4.0},
+        {"X", gamma / 4.0},
+        {"Y", gamma / 4.0},
+        {"Z", std::pow(1.0 - noJumpExcitedAmplitude, 2) / 4.0},
+    };
+
+    const auto distribution = twirledChannel().GetExactDistribution(testInfidelity, numQubits);
+    ASSERT_EQ(distribution.size(), expected.size());
+    double probabilitySum = 0.0;
+    for (const auto& [label, expectedProbability] : expected) {
+        ASSERT_TRUE(distribution.contains(label));
+        EXPECT_NEAR(distribution.at(label), expectedProbability, 1e-10);
+        probabilitySum += distribution.at(label);
+    }
+    EXPECT_NEAR(probabilitySum, 1.0, 1e-12);
+}
+
+///////////////////////////////////////////
+/// @brief PauliTwirling Kraus operators are Pauli operators scaled by square-root probabilities.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsTest, PauliTwirlingKrausAndInheritedPtmArePauliDiagonal) {
+    const double testInfidelity = 0.04;
+    const int numQubits = 1;
+
+    Channel twirledChannel("PauliTwirling(AmplitudeDamping)", testNoiseRange);
+    const auto distribution = twirledChannel().GetExactDistribution(testInfidelity, numQubits);
+    const auto krausOperators = twirledChannel().GetKrausOperators(testInfidelity, numQubits);
+
+    ASSERT_EQ(krausOperators.size(), distribution.size());
+    ExpectKrausCompletenessIdentity(krausOperators, "PauliTwirling(AmplitudeDamping)", 1e-10);
+
+    const auto paulis = GetPauliOperators(numQubits);
+    for (const auto& kraus : krausOperators) {
+        bool matchedPauli = false;
+        for (const auto& [label, probability] : distribution) {
+            if (probability <= PAULI_TWIRLING_ZERO_TOLERANCE) {
+                continue;
+            }
+            const Eigen::MatrixXcd expectedKraus = std::sqrt(probability) * paulis.at(label);
+            matchedPauli = matchedPauli || kraus.isApprox(expectedKraus, 1e-10);
+        }
+        EXPECT_TRUE(matchedPauli) << "Each twirled Kraus operator should equal sqrt(p_P) P";
+    }
+
+    const auto ptm = twirledChannel().GetPauliTransferMatrix(testInfidelity, numQubits);
+    EXPECT_TRUE(ptm.isApprox(ComputePauliTransferMatrix(krausOperators), 1e-12));
+    for (Eigen::Index row = 0; row < ptm.rows(); ++row) {
+        for (Eigen::Index col = 0; col < ptm.cols(); ++col) {
+            if (row != col) {
+                EXPECT_NEAR(ptm(row, col), 0.0, 1e-12);
+            }
+        }
+    }
+
+    const auto& samplingDistribution = twirledChannel().GetSamplingDistribution(testInfidelity, numQubits);
+    EXPECT_EQ(samplingDistribution, distribution);
+}
+
+///////////////////////////////////////////
+/// @brief PauliTwirling preserves average infidelity for a raw strength.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsTest, PauliTwirlingReferenceStrengthPreservesAverageInfidelity) {
+    const double referenceStrength = 0.1;
+    const int numQubits = 1;
+    const double averageTolerance = 1e-12;
+
+    Channel trueChannel("Unitary(Z)", testNoiseRange);
+    Channel twirledChannel("PauliTwirling(Unitary(Z))", testNoiseRange);
+
+    const auto trueKraus = trueChannel().GenerateKrausOperators(referenceStrength, numQubits);
+    const auto twirledKraus = twirledChannel().GenerateKrausOperators(referenceStrength, numQubits);
+
+    const double trueAverageInfidelity = CalculateAverageChannelInfidelity(trueKraus);
+    const double twirledAverageInfidelity = CalculateAverageChannelInfidelity(twirledKraus);
+    EXPECT_NEAR(twirledAverageInfidelity, trueAverageInfidelity, averageTolerance)
+        << "Pauli twirling should preserve average channel infidelity at fixed strength";
+}
+
+///////////////////////////////////////////
+/// @brief Test for unitary channel with different rotation axes
+///
+/// This test validates that unitary channels work correctly
+/// for different rotation axes.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsTest, UnitaryChannelRotations) {
+    double testStrength = 0.1;
+    int numQubits = 1;
+    
+    // Test X rotation
+    auto xKraus = xRotation->GetKrausOperators(testStrength, numQubits);
+    EXPECT_EQ(xKraus.size(), 1) << "Unitary channel should have 1 Kraus operator";
+    
+    // Check that the operator is unitary
+    auto xOperator = xKraus[0];
+    auto xProduct = xOperator * xOperator.adjoint();
+    EXPECT_TRUE(MatricesApproximatelyEqual(xProduct, I)) << "X rotation operator should be unitary";
+    
+    // Test Y rotation
+    auto yKraus = yRotation->GetKrausOperators(testStrength, numQubits);
+    EXPECT_EQ(yKraus.size(), 1) << "Unitary channel should have 1 Kraus operator";
+    
+    auto yOperator = yKraus[0];
+    auto yProduct = yOperator * yOperator.adjoint();
+    EXPECT_TRUE(MatricesApproximatelyEqual(yProduct, I)) << "Y rotation operator should be unitary";
+    
+    // Test Z rotation
+    auto zKraus = zRotation->GetKrausOperators(testStrength, numQubits);
+    EXPECT_EQ(zKraus.size(), 1) << "Unitary channel should have 1 Kraus operator";
+    
+    auto zOperator = zKraus[0];
+    auto zProduct = zOperator * zOperator.adjoint();
+    EXPECT_TRUE(MatricesApproximatelyEqual(zProduct, I)) << "Z rotation operator should be unitary";
+    
+    // Test that all operators are different
+    EXPECT_FALSE(MatricesApproximatelyEqual(xOperator, yOperator)) 
+        << "X and Y rotation operators should be different";
+    EXPECT_FALSE(MatricesApproximatelyEqual(xOperator, zOperator)) 
+        << "X and Z rotation operators should be different";
+    EXPECT_FALSE(MatricesApproximatelyEqual(yOperator, zOperator)) 
+        << "Y and Z rotation operators should be different";
+}
+
+///////////////////////////////////////////
+/// @brief Unitary two-qubit defaults use the direct A tensor A generator.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsStandaloneTest, UnitaryTwoQubitDefaultUsesPauliPairGenerator) {
+    const std::tuple<double, double, int> noiseRange = {0.001, 0.1, 10};
+    const double testInfidelity = 0.02;
+    const int numQubits = 2;
+    Unitary zRotation("Z", noiseRange);
+
+    const double strength = zRotation.GetStrength(testInfidelity, numQubits);
+    const auto kraus = zRotation.GetKrausOperators(testInfidelity, numQubits);
+    ASSERT_EQ(kraus.size(), 1u);
+
+    const Eigen::MatrixXcd expected =
+        (-std::complex<double>(0, strength) * Eigen::kroneckerProduct(Z, Z).eval() / 2.0).exp();
+    EXPECT_TRUE(MatricesApproximatelyEqual(kraus.front(), expected, 1e-8))
+        << "Unitary(Z) should default to exp[-i theta/2 Z tensor Z]";
+}
+
+///////////////////////////////////////////
+/// @brief Weighted unitary two-qubit arguments normalize into the requested generator.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsStandaloneTest, UnitaryTwoQubitWeightedGenerator) {
+    const std::tuple<double, double, int> noiseRange = {0.001, 0.1, 10};
+    const double testInfidelity = 0.02;
+    const int numQubits = 2;
+    Unitary zRotation("Z|1|2|3", noiseRange);
+
+    const double strength = zRotation.GetStrength(testInfidelity, numQubits);
+    const auto kraus = zRotation.GetKrausOperators(testInfidelity, numQubits);
+    ASSERT_EQ(kraus.size(), 1u);
+
+    const Eigen::MatrixXcd generator =
+        (1.0 / 6.0) * Eigen::kroneckerProduct(Z, I).eval() +
+        (2.0 / 6.0) * Eigen::kroneckerProduct(I, Z).eval() +
+        (3.0 / 6.0) * Eigen::kroneckerProduct(Z, Z).eval();
+    const Eigen::MatrixXcd expected =
+        (-std::complex<double>(0, strength) * generator / 2.0).exp();
+    EXPECT_TRUE(MatricesApproximatelyEqual(kraus.front(), expected, 1e-8));
+}
+
+///////////////////////////////////////////
+/// @brief Unitary two-qubit parameters leave the single-qubit channel unchanged.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsStandaloneTest, UnitaryOneQubitIgnoresTwoQubitWeights) {
+    const std::tuple<double, double, int> noiseRange = {0.001, 0.1, 10};
+    const double testInfidelity = 0.02;
+    Unitary defaultZ("Z", noiseRange);
+    Unitary weightedZ("Z|1|2|3", noiseRange);
+
+    const auto defaultKraus = defaultZ.GetKrausOperators(testInfidelity, 1);
+    const auto weightedKraus = weightedZ.GetKrausOperators(testInfidelity, 1);
+    ASSERT_EQ(defaultKraus.size(), 1u);
+    ASSERT_EQ(weightedKraus.size(), 1u);
+    EXPECT_TRUE(KrausSetsInduceSameChannel(defaultKraus, weightedKraus, 1e-12));
+}
+
+///////////////////////////////////////////
+/// @brief Two-qubit unitary generators remain Hermitian with spectral norm one.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsStandaloneTest, UnitaryTwoQubitGeneratorIsHermitianAndSpectralNormOne) {
+    const std::filesystem::path resourcesPath =
+        std::filesystem::temp_directory_path() / "faultsim_unitary_two_qubit_generator_norm_test";
+    ScopedResourcesPath scopedResources(resourcesPath);
+
+    const std::tuple<double, double, int> noiseRange = {0.001, 0.1, 10};
+    struct Case {
+        std::string args;
+        const Eigen::MatrixXcd* sigma;
+        double aiWeight;
+        double iaWeight;
+        double aaWeight;
+    };
+    const std::vector<Case> cases = {
+        {"X", &X, 0.0, 0.0, 1.0},
+        {"Y|1|0|1", &Y, 0.5, 0.0, 0.5},
+        {"Z|1|2|3", &Z, 1.0 / 6.0, 2.0 / 6.0, 3.0 / 6.0},
+        {"X|2|1|0", &X, 2.0 / 3.0, 1.0 / 3.0, 0.0},
+    };
+
+    for (const auto& testCase : cases) {
+        const Eigen::MatrixXcd& sigma = *testCase.sigma;
+        ASSERT_TRUE(sigma.isApprox(sigma.adjoint(), 1e-14))
+            << testCase.args << ": single-qubit axis must be Hermitian";
+        const double sigmaFrobeniusPerDim =
+            std::sqrt((sigma.adjoint() * sigma).trace().real() / 2.0);
+        EXPECT_NEAR(sigmaFrobeniusPerDim, 1.0, 1e-14)
+            << testCase.args << ": single-qubit axis should have normalized Frobenius norm one";
+
+        const Eigen::MatrixXcd generator =
+            testCase.aiWeight * Eigen::kroneckerProduct(sigma, I).eval() +
+            testCase.iaWeight * Eigen::kroneckerProduct(I, sigma).eval() +
+            testCase.aaWeight * Eigen::kroneckerProduct(sigma, sigma).eval();
+
+        EXPECT_TRUE(generator.isApprox(generator.adjoint(), 1e-14))
+            << testCase.args << ": two-qubit generator must be Hermitian";
+
+        const double generatorFrobeniusPerDim =
+            std::sqrt((generator.adjoint() * generator).trace().real() / 4.0);
+        const double expectedFrobeniusPerDim =
+            std::sqrt(
+                testCase.aiWeight * testCase.aiWeight +
+                testCase.iaWeight * testCase.iaWeight +
+                testCase.aaWeight * testCase.aaWeight);
+        EXPECT_NEAR(generatorFrobeniusPerDim, expectedFrobeniusPerDim, 1e-14)
+            << testCase.args << ": Pauli-product terms should remain Hilbert-Schmidt orthogonal";
+
+        Eigen::SelfAdjointEigenSolver<Eigen::MatrixXcd> eigensolver(generator);
+        ASSERT_EQ(eigensolver.info(), Eigen::Success)
+            << testCase.args << ": generator eigendecomposition failed";
+        const double spectralNorm = eigensolver.eigenvalues().cwiseAbs().maxCoeff();
+        EXPECT_NEAR(spectralNorm, 1.0, 1e-14)
+            << testCase.args << ": positive normalized weights should give ||G||_2 = 1";
+
+        Unitary unitaryChannel(testCase.args, noiseRange);
+        const auto kraus = unitaryChannel.GetKrausOperators(1.0, 2);
+        ASSERT_EQ(kraus.size(), 1u);
+
+        const Eigen::MatrixXcd expectedUnitary =
+            (-std::complex<double>(0, M_PI) * generator / 2.0).exp();
+        EXPECT_TRUE(kraus.front().isApprox(expectedUnitary, 1e-10))
+            << testCase.args << ": production Kraus operator should equal exp[-i pi G / 2]";
+
+        const Eigen::MatrixXcd id4 = Eigen::MatrixXcd::Identity(4, 4);
+        EXPECT_TRUE((kraus.front().adjoint() * kraus.front()).isApprox(id4, 1e-12))
+            << testCase.args << ": generated Kraus operator must be unitary";
+    }
+}
+
+///////////////////////////////////////////
+/// @brief Test for nonunitary channel
+///
+/// This test validates that nonunitary channels work correctly
+/// and generate appropriate Kraus operators.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsTest, NonunitaryChannel) {
+    double testStrength = 0.1;
+    int numQubits = 1;
+    
+    // Test nonunitary channel with 2 operators
+    auto nonunitary2Kraus = nonunitary2->GetKrausOperators(testStrength, numQubits);
+    EXPECT_EQ(nonunitary2Kraus.size(), 2) << "Nonunitary(2) should have 2 Kraus operators";
+    
+    // Test nonunitary channel with 5 operators
+    auto nonunitary5Kraus = nonunitary5->GetKrausOperators(testStrength, numQubits);
+    EXPECT_EQ(nonunitary5Kraus.size(), 5) << "Nonunitary(5) should have 5 Kraus operators";
+    
+    // Check that all operators are 2x2 for single qubit
+    for (const auto& op : nonunitary2Kraus) {
+        EXPECT_EQ(op.rows(), 2) << "Single qubit Kraus operators should be 2x2";
+        EXPECT_EQ(op.cols(), 2) << "Single qubit Kraus operators should be 2x2";
+    }
+    
+    for (const auto& op : nonunitary5Kraus) {
+        EXPECT_EQ(op.rows(), 2) << "Single qubit Kraus operators should be 2x2";
+        EXPECT_EQ(op.cols(), 2) << "Single qubit Kraus operators should be 2x2";
+    }
+    
+    // Test that channel preserves trace
+    Eigen::MatrixXcd testState = (Eigen::MatrixXcd(2, 2) << 0.5, 0.5, 0.5, 0.5).finished();
+    auto result2 = ApplyChannel(nonunitary2Kraus, testState);
+    auto result5 = ApplyChannel(nonunitary5Kraus, testState);
+    
+    EXPECT_NEAR(result2.trace().real(), 1.0, 1e-10) << "Nonunitary(2) should preserve trace";
+    EXPECT_NEAR(result5.trace().real(), 1.0, 1e-10) << "Nonunitary(5) should preserve trace";
+}
+
+///////////////////////////////////////////
+/// @brief Nonunitary alpha variants share the base single-qubit seed behavior.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsStandaloneTest, NonunitaryOneQubitIgnoresTwoQubitAlphas) {
+    ScopedResourcesPath scopedResources(
+        std::filesystem::temp_directory_path() / "FaultSimNonunitaryAlphaOneQubit");
+    const std::tuple<double, double, int> noiseRange = {0.001, 0.05, 3};
+    Nonunitary baseChannel("2|92001", noiseRange);
+    Nonunitary alphaChannel("2|92001|2|1|4", noiseRange);
+
+    const double testInfidelity = 0.02;
+    const auto baseKraus = baseChannel.GetKrausOperators(testInfidelity, 1);
+    const auto alphaKraus = alphaChannel.GetKrausOperators(testInfidelity, 1);
+    EXPECT_TRUE(KrausSetsInduceSameChannel(baseKraus, alphaKraus, 1e-12))
+        << "Two-qubit alpha parameters must not alter the single-qubit channel";
+}
+
+///////////////////////////////////////////
+/// @brief Nonunitary two-qubit construction includes local, correlated, and completion families.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsStandaloneTest, NonunitaryTwoQubitUsesLocalCorrelatedCompletionFamilies) {
+    ScopedResourcesPath scopedResources(
+        std::filesystem::temp_directory_path() / "FaultSimNonunitaryTwoQubitFamilies");
+    const std::tuple<double, double, int> noiseRange = {0.001, 0.05, 3};
+    const double testInfidelity = 0.02;
+    const std::filesystem::path seedDir =
+        GetChannelDir() / ConstructParameterizedIdentifier("Nonunitary", "2|92003", "()", true);
+    const std::filesystem::path singleQubitSeedPath = seedDir / "KrausSeed.bin";
+    const std::filesystem::path defaultTwoQubitSeedPath =
+        seedDir / "TwoQubitSeeds" / "TwoQubitKrausSeed_1_1_1.bin";
+    const std::filesystem::path weightedTwoQubitSeedPath =
+        seedDir / "TwoQubitSeeds" / "TwoQubitKrausSeed_2_1_4.bin";
+    const std::filesystem::path rightOnlyTwoQubitSeedPath =
+        seedDir / "TwoQubitSeeds" / "TwoQubitKrausSeed_0_1_0.bin";
+
+    Nonunitary baseChannel("2|92003", noiseRange);
+    const auto baseKraus = baseChannel.GetKrausOperators(testInfidelity, 2);
+    ASSERT_EQ(baseKraus.size(), 4u)
+        << "Nonunitary(2|id) should produce K tensor I, I tensor K, C, and completion";
+    ExpectKrausCompletenessIdentity(baseKraus, "Nonunitary default two-qubit", 1e-8);
+    ASSERT_TRUE(std::filesystem::exists(singleQubitSeedPath));
+    ASSERT_TRUE(std::filesystem::exists(defaultTwoQubitSeedPath));
+    const auto singleQubitSeedBytes = ReadBinaryFile(singleQubitSeedPath);
+
+    Nonunitary scaledDefaultChannel("2|92003|2|2|2", noiseRange);
+    const auto scaledDefaultKraus = scaledDefaultChannel.GetKrausOperators(testInfidelity, 2);
+    EXPECT_TRUE(KrausSetsInduceSameChannel(baseKraus, scaledDefaultKraus, 1e-10))
+        << "Equal alpha triples should canonicalize to the same default two-qubit channel";
+    EXPECT_EQ(ReadBinaryFile(singleQubitSeedPath), singleQubitSeedBytes)
+        << "Equal alpha triples should reuse the base single-qubit Kraus seed";
+
+    Nonunitary weightedChannel("2|92003|2|1|4", noiseRange);
+    const auto weightedKraus = weightedChannel.GetKrausOperators(testInfidelity, 2);
+    ExpectKrausCompletenessIdentity(weightedKraus, "Nonunitary weighted two-qubit", 1e-8);
+    ASSERT_TRUE(std::filesystem::exists(weightedTwoQubitSeedPath));
+    EXPECT_NE(defaultTwoQubitSeedPath, weightedTwoQubitSeedPath)
+        << "Different reduced alpha triples should be keyed to different two-qubit seed files";
+    EXPECT_EQ(ReadBinaryFile(singleQubitSeedPath), singleQubitSeedBytes)
+        << "Alpha variants should still share the base single-qubit Kraus seed";
+
+    Nonunitary proportionalWeightedChannel("2|92003|4|2|8", noiseRange);
+    EXPECT_EQ(
+        proportionalWeightedChannel.GetChannelIdentifier(),
+        weightedChannel.GetChannelIdentifier());
+    const auto proportionalWeightedKraus =
+        proportionalWeightedChannel.GetKrausOperators(testInfidelity, 2);
+    EXPECT_TRUE(KrausSetsInduceSameChannel(weightedKraus, proportionalWeightedKraus, 1e-10))
+        << "Proportional alpha triples should reuse the same reduced two-qubit seed";
+
+    Nonunitary rightOnlyChannel("2|92003|0|1|0", noiseRange);
+    const auto rightOnlyKraus = rightOnlyChannel.GetKrausOperators(testInfidelity, 2);
+    ASSERT_EQ(rightOnlyKraus.size(), 2u)
+        << "Zero alphas should omit the corresponding Kraus families and keep completion";
+    ExpectKrausCompletenessIdentity(rightOnlyKraus, "Nonunitary right-only two-qubit", 1e-8);
+    ASSERT_TRUE(std::filesystem::exists(rightOnlyTwoQubitSeedPath));
+    EXPECT_EQ(ReadBinaryFile(singleQubitSeedPath), singleQubitSeedBytes)
+        << "Zero-alpha variants should still share the base single-qubit Kraus seed";
+}
+
+///////////////////////////////////////////
+/// @brief Test for nonunitary with fixed ratios channel
+///
+/// This test validates that nonunitary with fixed ratios channels work correctly
+/// and generate appropriate Kraus operators.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsTest, NonunitaryWithFixedRatiosChannel) {
+    double testInfidelity = 0.1;
+    int numQubits = 1;
+    
+    // Test nonunitary with fixed ratios channel with 3 operators
+    auto samplingDistribution3NIT = fixedRatios3->GetExactDistribution(testInfidelity, numQubits);
+    EXPECT_EQ(samplingDistribution3NIT.size(), 3 + 1) << "NonunitaryWithFixedRatios(3) should have 3 non-identity channels and 1 identity channel in the single qubit decomposition";
+    
+    // Test nonunitary with fixed ratios channel with 10 operators
+    auto samplingDistribution10NIT = fixedRatios10->GetExactDistribution(testInfidelity, numQubits);
+    EXPECT_EQ(samplingDistribution10NIT.size(), 10 + 1) << "NonunitaryWithFixedRatios(10) should have 10 non-identity channels and 1 identity channel in the single qubit decomposition";
+    
+    // Test that channel preserves trace
+    Eigen::MatrixXcd testState = (Eigen::MatrixXcd(2, 2) << 0.5, 0.5, 0.5, 0.5).finished();
+    auto krausOps3 = fixedRatios3->GetKrausOperators(testInfidelity, numQubits);
+    auto krausOps10 = fixedRatios10->GetKrausOperators(testInfidelity, numQubits);
+    auto result3 = ApplyChannel(krausOps3, testState);
+    auto result10 = ApplyChannel(krausOps10, testState);
+    
+    EXPECT_NEAR(result3.trace().real(), 1.0, 1e-3) << "NonunitaryWithFixedRatios(3) should preserve trace";
+    EXPECT_NEAR(result10.trace().real(), 1.0, 1e-3) << "NonunitaryWithFixedRatios(10) should preserve trace";
+}
+
+///////////////////////////////////////////
+/// @brief Fresh fixed-ratio generation should avoid deterministic [-1, 2] ratios.
+///////////////////////////////////////////
+TEST(NonunitaryWithFixedRatiosGenerationTest, TwoTermRatiosHaveBoundedNonzeroNegativity) {
+    const auto ratios = GenerateFreshFixedRatios(
+        "2|90001",
+        std::filesystem::temp_directory_path() / "FaultSimFixedRatiosTwoTermGeneration");
+    const RatioSummary summary = SummarizeRatios(ratios);
+
+    ASSERT_EQ(ratios.size(), 2u);
+    EXPECT_EQ(summary.negativeCount, 1);
+    EXPECT_EQ(summary.positiveCount, 1);
+    EXPECT_NEAR(summary.sum, 1.0, 1e-12);
+    EXPECT_GE(summary.negativeMass, 1e-2 * (1.0 - 1e-12));
+    EXPECT_LE(summary.negativeMass, 0.99 * (1.0 + 1e-12));
+
+    bool hasOldNegativeCoefficient = false;
+    bool hasOldPositiveCoefficient = false;
+    for (const auto& [_, value] : ratios) {
+        hasOldNegativeCoefficient = hasOldNegativeCoefficient || std::abs(value + 1.0) < 1e-12;
+        hasOldPositiveCoefficient = hasOldPositiveCoefficient || std::abs(value - 2.0) < 1e-12;
+    }
+    EXPECT_FALSE(hasOldNegativeCoefficient && hasOldPositiveCoefficient)
+        << "Two-term generation should not be forced to [-1, 2].";
+}
+
+///////////////////////////////////////////
+/// @brief Higher-term fixed-ratio generation should split bounded negativity.
+///////////////////////////////////////////
+TEST(NonunitaryWithFixedRatiosGenerationTest, HigherTermRatiosHaveMixedSignsAndBoundedNegativity) {
+    const auto ratios = GenerateFreshFixedRatios(
+        "5|90002",
+        std::filesystem::temp_directory_path() / "FaultSimFixedRatiosHigherTermGeneration");
+    const RatioSummary summary = SummarizeRatios(ratios);
+
+    ASSERT_EQ(ratios.size(), 5u);
+    EXPECT_GE(summary.negativeCount, 1);
+    EXPECT_GE(summary.positiveCount, 1);
+    EXPECT_NEAR(summary.sum, 1.0, 1e-12);
+    EXPECT_GE(summary.negativeMass, 1e-2 * (1.0 - 1e-12));
+    EXPECT_LE(summary.negativeMass, 0.99 * (1.0 + 1e-12));
+}
+
+///////////////////////////////////////////
+/// @brief Fixed-ratio correlated labels use only selected single-qubit stabilizer labels.
+///////////////////////////////////////////
+TEST(NonunitaryWithFixedRatiosGenerationTest, TwoQubitCorrelatedLabelsRespectSelectedSingleQubitSet) {
+    ScopedResourcesPath scopedResources(
+        std::filesystem::temp_directory_path() / "FaultSimFixedRatiosCorrelatedLabels");
+    const std::tuple<double, double, int> noiseRange = {0.001, 0.05, 3};
+    const double testInfidelity = 0.02;
+    NonunitaryWithFixedRatios channel("3|92002", noiseRange);
+
+    const std::filesystem::path seedDir =
+        GetChannelDir() / channel.GetChannelIdentifier(true);
+    const std::filesystem::path ratioPath = seedDir / "NonidentityRatios.bin";
+    const std::filesystem::path defaultCorrelatedPath =
+        seedDir / "TwoQubitSeeds" / "TwoQubitCorrelatedLabels_1_1_1.bin";
+    const std::filesystem::path weightedCorrelatedPath =
+        seedDir / "TwoQubitSeeds" / "TwoQubitCorrelatedLabels_2_1_5.bin";
+    const auto ratios = ReadNonidentityRatios(ratioPath);
+    const auto correlatedLabels = ReadTwoQubitCorrelatedLabels(defaultCorrelatedPath);
+    ASSERT_EQ(correlatedLabels.size(), ratios.size());
+
+    NonunitaryWithFixedRatios weightedChannel("3|92002|2|1|5", noiseRange);
+    const auto weightedKraus = weightedChannel.GetKrausOperators(testInfidelity, 2);
+    ASSERT_FALSE(weightedKraus.empty());
+    const int weightedKrausDim = weightedKraus[0].rows();
+    Eigen::MatrixXcd weightedKrausSum =
+        Eigen::MatrixXcd::Zero(weightedKrausDim, weightedKrausDim);
+    for (const auto& K : weightedKraus) {
+        weightedKrausSum += K.adjoint() * K;
+    }
+    EXPECT_TRUE(weightedKrausSum.isApprox(
+        Eigen::MatrixXcd::Identity(weightedKrausDim, weightedKrausDim), 1e-8));
+    ASSERT_TRUE(std::filesystem::exists(defaultCorrelatedPath));
+    ASSERT_TRUE(std::filesystem::exists(weightedCorrelatedPath));
+    EXPECT_EQ(ReadNonidentityRatios(ratioPath), ratios)
+        << "Optional fixed-ratio weights should not change the selected S_i set";
+    EXPECT_NE(defaultCorrelatedPath, weightedCorrelatedPath)
+        << "Different reduced fixed-ratio triples should be keyed to different two-qubit D_i files";
+
+    const auto weightedCorrelatedBytes = ReadBinaryFile(weightedCorrelatedPath);
+    NonunitaryWithFixedRatios proportionalWeightedChannel("3|92002|4|2|10", noiseRange);
+    EXPECT_EQ(
+        proportionalWeightedChannel.GetChannelIdentifier(),
+        weightedChannel.GetChannelIdentifier());
+    const auto weightedCorrelatedLabels = ReadTwoQubitCorrelatedLabels(weightedCorrelatedPath);
+    EXPECT_EQ(
+        ReadBinaryFile(weightedCorrelatedPath),
+        weightedCorrelatedBytes)
+        << "Proportional fixed-ratio triples should reuse the same reduced D_i map";
+
+    std::unordered_set<std::string> selectedLabels;
+    for (const auto& [label, _] : ratios) {
+        selectedLabels.insert(label);
+    }
+
+    const auto& layouts = GetStabilizerChannelCircuitLayouts(2);
+    const auto expectAllowedCorrelatedLabels =
+        [&](const std::unordered_map<std::string, std::string>& labels) {
+            ASSERT_EQ(labels.size(), ratios.size());
+            for (const auto& [singleQubitLabel, twoQubitLabel] : labels) {
+                ASSERT_TRUE(ratios.contains(singleQubitLabel));
+                ASSERT_TRUE(layouts.contains(twoQubitLabel));
+
+                bool containsMatchingLabel = false;
+                for (const auto& cycle : layouts.at(twoQubitLabel)) {
+                    for (const auto& [operation, qubits] : cycle) {
+                        (void)(qubits);
+                        if (operation == "I" ||
+                            operation == "CNOT" ||
+                            operation == "iSWAP" ||
+                            operation == "SWAP") {
+                            continue;
+                        }
+                        EXPECT_TRUE(selectedLabels.contains(operation))
+                            << "Two-qubit label " << twoQubitLabel
+                            << " contains operation outside selected S_set: " << operation;
+                        if (operation == singleQubitLabel) {
+                            containsMatchingLabel = true;
+                        }
+                    }
+                }
+                EXPECT_TRUE(containsMatchingLabel)
+                    << "Selected D_i " << twoQubitLabel
+                    << " must contain matching S_i " << singleQubitLabel;
+            }
+        };
+    expectAllowedCorrelatedLabels(correlatedLabels);
+    expectAllowedCorrelatedLabels(weightedCorrelatedLabels);
+}
+
+///////////////////////////////////////////
+/// @brief Fixed-ratio two-qubit exact distribution reconstructs the direct PTM.
+///////////////////////////////////////////
+TEST(NonunitaryWithFixedRatiosGenerationTest, TwoQubitExactDistributionReconstructsGeneratedPtm) {
+    ScopedResourcesPath scopedResources(
+        std::filesystem::temp_directory_path() / "FaultSimFixedRatiosExactDistribution");
+    const std::tuple<double, double, int> noiseRange = {0.001, 0.05, 3};
+    const double testInfidelity = 0.02;
+    NonunitaryWithFixedRatios channel("3|92004|2|1|5", noiseRange);
+
+    const auto distribution = channel.GetExactDistribution(testInfidelity, 2);
+    const auto& stabilizerChannelPTMs = GetStabilizerChannelPTMs(2);
+    Eigen::MatrixXd reconstructedPTM = Eigen::MatrixXd::Zero(16, 16);
+    double probabilitySum = 0.0;
+    for (const auto& [label, probability] : distribution) {
+        ASSERT_TRUE(stabilizerChannelPTMs.contains(label)) << "Missing stabilizer PTM for " << label;
+        reconstructedPTM += probability * stabilizerChannelPTMs.at(label);
+        probabilitySum += probability;
+    }
+
+    EXPECT_NEAR(probabilitySum, 1.0, 1e-8);
+    EXPECT_TRUE(channel.GetPauliTransferMatrix(testInfidelity, 2).isApprox(reconstructedPTM, 1e-8))
+        << "Two-qubit fixed-ratio exact distribution should reconstruct the generated PTM";
+}
+
+///////////////////////////////////////////
+/// @brief Test for channel proportional scaling
+///
+/// This test validates that different channel types have appropriate
+/// proportional scaling behavior.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsTest, ChannelProportionalScaling) {
+    // Test depolarizing channel scaling
+    auto depolarizingScaling = balancedDepolarizing->ScalesProportionally();
+    EXPECT_GE(depolarizingScaling, 0.0) << "Depolarizing scaling should be non-negative";
+    EXPECT_LE(depolarizingScaling, 2.0) << "Depolarizing scaling should be at most 2";
+    
+    // Test amplitude damping channel scaling
+    auto amplitudeScaling = amplitudeDamping->ScalesProportionally();
+    EXPECT_GE(amplitudeScaling, 0.0) << "Amplitude damping scaling should be non-negative";
+    EXPECT_LE(amplitudeScaling, 2.0) << "Amplitude damping scaling should be at most 2";
+    
+    // Test unitary channel scaling
+    auto unitaryScaling = xRotation->ScalesProportionally();
+    EXPECT_GE(unitaryScaling, 0.0) << "Unitary scaling should be non-negative";
+    EXPECT_LE(unitaryScaling, 2.0) << "Unitary scaling should be at most 2";
+    
+    // Test nonunitary channel scaling
+    auto nonunitaryScaling = nonunitary2->ScalesProportionally();
+    EXPECT_GE(nonunitaryScaling, 0.0) << "Nonunitary scaling should be non-negative";
+    EXPECT_LE(nonunitaryScaling, 2.0) << "Nonunitary scaling should be at most 2";
+    
+    // Test nonunitary with fixed ratios channel scaling
+    auto fixedRatiosScaling = fixedRatios3->ScalesProportionally();
+    EXPECT_GE(fixedRatiosScaling, 0.0) << "NonunitaryWithFixedRatios scaling should be non-negative";
+    EXPECT_LE(fixedRatiosScaling, 2.0) << "NonunitaryWithFixedRatios scaling should be at most 2";
+}
+
+///////////////////////////////////////////
+/// @brief Test for channel exact distributions
+///
+/// This test validates that different channel types generate
+/// appropriate exact distributions.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsTest, ChannelExactDistributions) {
+    // Note: GetExactDistribution is protected in derived classes, so we test through
+    // the public interface by testing the Kraus operators and PTM functionality instead
+    
+    double testInfidelity = 0.05;
+    int numQubits = 1;
+    
+    // Test that we can get Kraus operators (which is public)
+    auto balancedKraus = balancedDepolarizing->GetKrausOperators(testInfidelity, numQubits);
+    EXPECT_FALSE(balancedKraus.empty()) << "Should be able to get Kraus operators";
+    
+    auto amplitudeKraus = amplitudeDamping->GetKrausOperators(testInfidelity, numQubits);
+    EXPECT_FALSE(amplitudeKraus.empty()) << "Should be able to get Kraus operators";
+    
+    auto unitaryKraus = xRotation->GetKrausOperators(testInfidelity, numQubits);
+    EXPECT_FALSE(unitaryKraus.empty()) << "Should be able to get Kraus operators";
+    
+    auto nonunitaryKraus = nonunitary2->GetKrausOperators(testInfidelity, numQubits);
+    EXPECT_FALSE(nonunitaryKraus.empty()) << "Should be able to get Kraus operators";
+    
+    // Test that we can get PTM (which is public)
+    auto balancedPTM = balancedDepolarizing->GetPauliTransferMatrix(testInfidelity, numQubits);
+    EXPECT_GT(balancedPTM.rows(), 0) << "Should be able to get PTM";
+    EXPECT_GT(balancedPTM.cols(), 0) << "Should be able to get PTM";
+    
+    auto amplitudePTM = amplitudeDamping->GetPauliTransferMatrix(testInfidelity, numQubits);
+    EXPECT_GT(amplitudePTM.rows(), 0) << "Should be able to get PTM";
+    EXPECT_GT(amplitudePTM.cols(), 0) << "Should be able to get PTM";
+    
+    auto unitaryPTM = xRotation->GetPauliTransferMatrix(testInfidelity, numQubits);
+    EXPECT_GT(unitaryPTM.rows(), 0) << "Should be able to get PTM";
+    EXPECT_GT(unitaryPTM.cols(), 0) << "Should be able to get PTM";
+    
+    auto nonunitaryPTM = nonunitary2->GetPauliTransferMatrix(testInfidelity, numQubits);
+    EXPECT_GT(nonunitaryPTM.rows(), 0) << "Should be able to get PTM";
+    EXPECT_GT(nonunitaryPTM.cols(), 0) << "Should be able to get PTM";
+}
+
+///////////////////////////////////////////
+/// @brief Test for channel sampling distributions
+///
+/// This test validates that different channel types generate
+/// appropriate sampling distributions.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsTest, ChannelSamplingDistributions) {
+    double testInfidelity = 0.05;
+    int numQubits = 1;
+    
+    // Test depolarizing channel sampling distribution
+    const auto& depolarizingSampling = balancedDepolarizing->GetSamplingDistribution(testInfidelity, numQubits);
+    EXPECT_FALSE(depolarizingSampling.empty()) << "Depolarizing sampling distribution should not be empty";
+    
+    // Check that distribution sums to 1
+    double sum = 0.0;
+    for (const auto& [operation, weight] : depolarizingSampling) {
+        sum += weight;
+    }
+    EXPECT_NEAR(sum, 1.0, 1e-10) << "Depolarizing sampling distribution should sum to 1";
+    
+    // Test amplitude damping channel sampling distribution
+    const auto& amplitudeSampling = amplitudeDamping->GetSamplingDistribution(testInfidelity, numQubits);
+    EXPECT_FALSE(amplitudeSampling.empty()) << "Amplitude damping sampling distribution should not be empty";
+    
+    sum = 0.0;
+    for (const auto& [operation, weight] : amplitudeSampling) {
+        sum += weight;
+    }
+    EXPECT_NEAR(sum, 1.0, 1e-10) << "Amplitude damping sampling distribution should sum to 1";
+    
+    // Test unitary channel sampling distribution
+    const auto& unitarySampling = xRotation->GetSamplingDistribution(testInfidelity, numQubits);
+    EXPECT_FALSE(unitarySampling.empty()) << "Unitary sampling distribution should not be empty";
+    
+    sum = 0.0;
+    for (const auto& [operation, weight] : unitarySampling) {
+        sum += weight;
+    }
+    EXPECT_NEAR(sum, 1.0, 1e-10) << "Unitary sampling distribution should sum to 1";
+    
+    // Test nonunitary channel sampling distribution
+    const auto& nonunitarySampling = nonunitary2->GetSamplingDistribution(testInfidelity, numQubits);
+    EXPECT_FALSE(nonunitarySampling.empty()) << "Nonunitary sampling distribution should not be empty";
+    
+    sum = 0.0;
+    for (const auto& [operation, weight] : nonunitarySampling) {
+        sum += weight;
+    }
+    EXPECT_NEAR(sum, 1.0, 1e-10) << "Nonunitary sampling distribution should sum to 1";
+}
+
+///////////////////////////////////////////
+/// @brief Test for multi-qubit channel operations
+///
+/// This test validates that channels work correctly for multi-qubit systems.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsTest, MultiQubitChannelOperations) {
+    double testStrength = 0.1;
+    int numQubits = 2;
+    
+    // Test depolarizing channel for 2 qubits
+    auto depolarizingKraus = balancedDepolarizing->GetKrausOperators(testStrength, numQubits);
+    EXPECT_FALSE(depolarizingKraus.empty()) << "2-qubit depolarizing Kraus operators should not be empty";
+    
+    // Check that all Kraus operators are 4x4 for 2 qubits
+    for (const auto& op : depolarizingKraus) {
+        EXPECT_EQ(op.rows(), 4) << "2-qubit Kraus operators should be 4x4";
+        EXPECT_EQ(op.cols(), 4) << "2-qubit Kraus operators should be 4x4";
+    }
+    
+    // Test amplitude damping channel for 2 qubits
+    auto amplitudeKraus = amplitudeDamping->GetKrausOperators(testStrength, numQubits);
+    EXPECT_FALSE(amplitudeKraus.empty()) << "2-qubit amplitude damping Kraus operators should not be empty";
+    
+    // Check that all Kraus operators are 4x4 for 2 qubits
+    for (const auto& op : amplitudeKraus) {
+        EXPECT_EQ(op.rows(), 4) << "2-qubit Kraus operators should be 4x4";
+        EXPECT_EQ(op.cols(), 4) << "2-qubit Kraus operators should be 4x4";
+    }
+    
+    // Test unitary channel for 2 qubits
+    auto unitaryKraus = xRotation->GetKrausOperators(testStrength, numQubits);
+    EXPECT_FALSE(unitaryKraus.empty()) << "2-qubit unitary Kraus operators should not be empty";
+    
+    // Check that all Kraus operators are 4x4 for 2 qubits
+    for (const auto& op : unitaryKraus) {
+        EXPECT_EQ(op.rows(), 4) << "2-qubit Kraus operators should be 4x4";
+        EXPECT_EQ(op.cols(), 4) << "2-qubit Kraus operators should be 4x4";
+    }
+    
+    // Test nonunitary channel for 2 qubits
+    auto nonunitaryKraus = nonunitary2->GetKrausOperators(testStrength, numQubits);
+    EXPECT_FALSE(nonunitaryKraus.empty()) << "2-qubit nonunitary Kraus operators should not be empty";
+    
+    // Check that all Kraus operators are 4x4 for 2 qubits
+    for (const auto& op : nonunitaryKraus) {
+        EXPECT_EQ(op.rows(), 4) << "2-qubit Kraus operators should be 4x4";
+        EXPECT_EQ(op.cols(), 4) << "2-qubit Kraus operators should be 4x4";
+    }
+}
+
+///////////////////////////////////////////
+/// @brief Test for channel strength optimization
+///
+/// This test validates that channel strength is optimized correctly
+/// for different channel types.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsTest, ChannelStrengthOptimization) {
+    double targetInfidelity = 0.05;
+    int numQubits = 1;
+    
+    // Test depolarizing channel strength optimization
+    auto depolarizingStrength = balancedDepolarizing->GetStrength(targetInfidelity, numQubits);
+    EXPECT_GT(depolarizingStrength, 0.0) << "Depolarizing channel strength should be positive";
+    EXPECT_LT(depolarizingStrength, 1.0) << "Depolarizing channel strength should be less than 1";
+    
+    // Test amplitude damping channel strength optimization
+    auto amplitudeStrength = amplitudeDamping->GetStrength(targetInfidelity, numQubits);
+    EXPECT_GT(amplitudeStrength, 0.0) << "Amplitude damping channel strength should be positive";
+    EXPECT_LT(amplitudeStrength, 1.0) << "Amplitude damping channel strength should be less than 1";
+    
+    // Test unitary channel strength optimization
+    auto unitaryStrength = xRotation->GetStrength(targetInfidelity, numQubits);
+    EXPECT_GT(unitaryStrength, 0.0) << "Unitary channel strength should be positive";
+    EXPECT_LT(unitaryStrength, 1.0) << "Unitary channel strength should be less than 1";
+    
+    // Test nonunitary channel strength optimization
+    auto nonunitaryStrength = nonunitary2->GetStrength(targetInfidelity, numQubits);
+    EXPECT_GT(nonunitaryStrength, 0.0) << "Nonunitary channel strength should be positive";
+    EXPECT_LT(nonunitaryStrength, 1.0) << "Nonunitary channel strength should be less than 1";
+    
+    // Test nonunitary with fixed ratios channel strength optimization
+    auto fixedRatiosStrength = fixedRatios3->GetStrength(targetInfidelity, numQubits);
+    EXPECT_GT(fixedRatiosStrength, 0.0) << "NonunitaryWithFixedRatios channel strength should be positive";
+    EXPECT_LT(fixedRatiosStrength, 1.0) << "NonunitaryWithFixedRatios channel strength should be less than 1";
+}
+
+///////////////////////////////////////////
+/// @brief Test for zero-target infidelity optimization stability.
+///
+/// This test validates that optimization-based channels can evaluate
+/// strength at zero target infidelity without division-by-zero behavior.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsTest, ZeroTargetInfidelityOptimizationStability) {
+    const int numQubits = 1;
+    const double zeroTargetInfidelity = 0.0;
+
+    const double nonunitaryStrength = nonunitary2->GetStrength(zeroTargetInfidelity, numQubits);
+    EXPECT_TRUE(std::isfinite(nonunitaryStrength))
+        << "Nonunitary zero-target strength should be finite";
+
+    const double fixedRatiosStrength = fixedRatios3->GetStrength(zeroTargetInfidelity, numQubits);
+    EXPECT_TRUE(std::isfinite(fixedRatiosStrength))
+        << "NonunitaryWithFixedRatios zero-target strength should be finite";
+}
+
+///////////////////////////////////////////
+/// @brief Test boundary validation for nonunitary argument normalization.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsTest, NonunitaryNormalizationRejectsSingleOperator) {
+    EXPECT_THROW(
+        Nonunitary::NormalizeArgumentFormat("1|0"),
+        std::invalid_argument);
+    EXPECT_THROW(
+        NonunitaryWithFixedRatios::NormalizeArgumentFormat("1|0"),
+        std::invalid_argument);
+}
+
+///////////////////////////////////////////
+/// @brief Test for numerical stability
+///
+/// This test validates that the functions are numerically stable
+/// for various input ranges and edge cases.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsTest, NumericalStability) {
+    // Test with very small strength values
+    double smallStrength = 1e-10;
+    auto smallKraus = balancedDepolarizing->GetKrausOperators(smallStrength, 1);
+    EXPECT_FALSE(smallKraus.empty()) << "Should handle very small strength values";
+    
+    // Test that all Kraus operators are finite
+    for (const auto& op : smallKraus) {
+        EXPECT_TRUE(op.allFinite()) << "Kraus operators should be finite for small strength";
+    }
+    
+    // Test with very large strength values (within range)
+    double largeStrength = 0.99;
+    auto largeKraus = balancedDepolarizing->GetKrausOperators(largeStrength, 1);
+    EXPECT_FALSE(largeKraus.empty()) << "Should handle large strength values";
+    
+    // Test that all Kraus operators are finite
+    for (const auto& op : largeKraus) {
+        EXPECT_TRUE(op.allFinite()) << "Kraus operators should be finite for large strength";
+    }
+    
+    // Test that channel preserves trace for extreme values
+    Eigen::MatrixXcd testState = (Eigen::MatrixXcd(2, 2) << 0.5, 0.5, 0.5, 0.5).finished();
+    auto smallResult = ApplyChannel(smallKraus, testState);
+    auto largeResult = ApplyChannel(largeKraus, testState);
+    
+    EXPECT_NEAR(smallResult.trace().real(), 1.0, 1e-10) << "Channel should preserve trace for small strength";
+    EXPECT_NEAR(largeResult.trace().real(), 1.0, 1e-10) << "Channel should preserve trace for large strength";
+}
+
+///////////////////////////////////////////
+/// @brief Single-qubit Kraus completeness, TP PTM first row, and PTM vs Kraus for every concrete channel fixture.
+///
+/// Uses a moderate target infidelity; tolerances are tighter for analytic Kraus channels than for Kraus-from-Choi paths.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsTest, ChannelConstructionValiditySingleQubitAllTypes) {
+    // Values chosen to reduce collisions with stale on-disk Kraus/PTM caches from older builds.
+    const double infidelity = 0.047293847291;
+    const int numQubits = 1;
+
+    const std::vector<std::pair<std::string, ChannelBase*>> cases = {
+        {"Depolarizing_balanced_X1Y1Z1", balancedDepolarizing.get()},
+        {"Depolarizing_unbalanced_X2Y1Z1", unbalancedDepolarizing.get()},
+        {"Depolarizing_X_only", xOnlyDepolarizing.get()},
+        {"Depolarizing_Y_only", yOnlyDepolarizing.get()},
+        {"Depolarizing_Z_only", zOnlyDepolarizing.get()},
+        {"Depolarizing_default", defaultDepolarizing.get()},
+        {"AmplitudeDamping", amplitudeDamping.get()},
+        {"Unitary_X", xRotation.get()},
+        {"Unitary_Y", yRotation.get()},
+        {"Unitary_Z", zRotation.get()},
+        {"Unitary_0", numericAxisUnitary.get()},
+        {"Nonunitary_2_0", nonunitary2.get()},
+        {"Nonunitary_5_1", nonunitary5.get()},
+        {"NonunitaryWithFixedRatios_3_1", fixedRatios3.get()},
+        {"NonunitaryWithFixedRatios_10_0", fixedRatios10.get()},
+    };
+
+    for (const auto& [label, ptr] : cases) {
+        ExpectValidKrausAndPtmRepresentations(
+            *ptr,
+            label,
+            infidelity,
+            numQubits,
+            /*krausTol*/ 5e-9,
+            /*ptmTol*/ 2e-9,
+            /*matchTol*/ 1e-10);
+    }
+}
+
+///////////////////////////////////////////
+/// @brief Same structural checks as `ChannelConstructionValiditySingleQubitAllTypes` on two qubits (tensor-extended channels).
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsTest, ChannelConstructionValidityTwoQubitsAllTypes) {
+    const double infidelity = 0.047293847291;
+    const int numQubits = 2;
+
+    const std::vector<std::pair<std::string, ChannelBase*>> cases = {
+        {"Depolarizing_balanced_X1Y1Z1", balancedDepolarizing.get()},
+        {"Depolarizing_unbalanced_X2Y1Z1", unbalancedDepolarizing.get()},
+        {"Depolarizing_X_only", xOnlyDepolarizing.get()},
+        {"Depolarizing_Y_only", yOnlyDepolarizing.get()},
+        {"Depolarizing_Z_only", zOnlyDepolarizing.get()},
+        {"Depolarizing_default", defaultDepolarizing.get()},
+        {"AmplitudeDamping", amplitudeDamping.get()},
+        {"Unitary_X", xRotation.get()},
+        {"Unitary_Y", yRotation.get()},
+        {"Unitary_Z", zRotation.get()},
+        {"Unitary_0", numericAxisUnitary.get()},
+        {"Nonunitary_2_0", nonunitary2.get()},
+        {"Nonunitary_5_1", nonunitary5.get()},
+        {"NonunitaryWithFixedRatios_3_1", fixedRatios3.get()},
+        {"NonunitaryWithFixedRatios_10_0", fixedRatios10.get()},
+    };
+
+    for (const auto& [label, ptr] : cases) {
+        ExpectValidKrausAndPtmRepresentations(
+            *ptr,
+            label,
+            infidelity,
+            numQubits,
+            /*krausTol*/ 2e-8,
+            /*ptmTol*/ 2e-8,
+            /*matchTol*/ 5e-9);
+    }
+}
+
+///////////////////////////////////////////
+/// @brief Diagnostic: for fixed single-qubit Kraus/PTM, Kronecker-extended PTM must match PTM rebuilt from tensor-extended Kraus.
+///
+/// If this fails, `ExtendChannel` for PTMs disagrees with tensor products of Kraus operators under `ComputePauliTransferMatrix`.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsTest, TensorExtensionPtmVsKrausPtmDiagnosticTwoQubits) {
+    const double dampingStrength = 0.07;
+    Eigen::MatrixXcd K0(2, 2), K1(2, 2);
+    K0 << 1.0, 0.0,
+        0.0, std::sqrt(1.0 - dampingStrength);
+    K1 << 0.0, std::sqrt(dampingStrength),
+        0.0, 0.0;
+    const std::vector<Eigen::MatrixXcd> ampOneQ = {K0, K1};
+    const Eigen::MatrixXd ptmAmp1 = ComputePauliTransferMatrix(ampOneQ);
+    const Eigen::MatrixXd ptmAmpKron = ExtendChannel(ptmAmp1, 2);
+    const std::vector<Eigen::MatrixXcd> ampTwoQ = ExtendChannel(ampOneQ, 2);
+    const Eigen::MatrixXd ptmAmpFromKraus = ComputePauliTransferMatrix(ampTwoQ);
+    EXPECT_TRUE(ptmAmpKron.isApprox(ptmAmpFromKraus, 1e-10))
+        << "Amplitude damping: ExtendChannel(PTM)^⊗2 should match ComputePauliTransferMatrix(ExtendChannel(Kraus))";
+
+    const double p = 0.08;
+    const std::vector<Eigen::MatrixXcd> depOneQ = {
+        std::sqrt(1 - p) * I,
+        std::sqrt(p / 3.0) * X,
+        std::sqrt(p / 3.0) * Y,
+        std::sqrt(p / 3.0) * Z};
+    const Eigen::MatrixXd ptmDep1 = ComputePauliTransferMatrix(depOneQ);
+    const Eigen::MatrixXd ptmDepKron = ExtendChannel(ptmDep1, 2);
+    const std::vector<Eigen::MatrixXcd> depTwoQ = ExtendChannel(depOneQ, 2);
+    const Eigen::MatrixXd ptmDepFromKraus = ComputePauliTransferMatrix(depTwoQ);
+    EXPECT_TRUE(ptmDepKron.isApprox(ptmDepFromKraus, 1e-10))
+        << "Balanced depolarizing tensor check: Kronecker PTM vs Kraus-derived PTM";
+
+    const Eigen::MatrixXcd phaseGate =
+        (-std::complex<double>(0, 1) * Z / 4.0).exp();
+    const std::vector<Eigen::MatrixXcd> uniOneQ = {phaseGate};
+    const Eigen::MatrixXd ptmUni1 = ComputePauliTransferMatrix(uniOneQ);
+    const Eigen::MatrixXd ptmUniKron = ExtendChannel(ptmUni1, 2);
+    const std::vector<Eigen::MatrixXcd> uniTwoQ = ExtendChannel(uniOneQ, 2);
+    const Eigen::MatrixXd ptmUniFromKraus = ComputePauliTransferMatrix(uniTwoQ);
+    EXPECT_TRUE(ptmUniKron.isApprox(ptmUniFromKraus, 1e-10))
+        << "Unitary tensor check: Kronecker PTM vs Kraus-derived PTM";
+}

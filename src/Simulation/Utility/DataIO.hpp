@@ -1,0 +1,105 @@
+////////////////////////////////////////////////////////////
+/// @file DataIO.hpp
+/// @brief Circuit-layout, tabular data, interpolation, and tuple file I/O helpers.
+///
+/// Author: Mark Myers II with the aid of Cursor
+/// Tabsize: 2 spaces
+////////////////////////////////////////////////////////////
+
+#ifndef DATA_IO_HPP
+#define DATA_IO_HPP
+
+#include <Simulation/Utility/Types.hpp>
+
+#include <cstddef>
+#include <filesystem>
+#include <string>
+#include <tuple>
+#include <unordered_map>
+#include <vector>
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Saves the circuit layout to a binary file.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+void SaveCircuitLayout(
+    const CircuitLayout& circuitLayout,
+    const std::filesystem::path& filePath);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Loads a previously saved circuit layout from file.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+CircuitLayout LoadCircuitLayout(const std::filesystem::path& filePath);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Writes columnar data to a text file.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+void WriteData(
+    const std::filesystem::path& filename,
+    const std::vector<std::vector<double>>& columns);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Formats sorted numeric points as decade-grouped terminal columns.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+std::string FormatLogGroupedPointColumns(
+    const std::vector<double>& points,
+    int precision = 3);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Reads columnar data from a text file.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+std::vector<std::vector<double>> ReadData(const std::filesystem::path& filename);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Interpolates data from a file to find values at a target x-coordinate.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+std::tuple<double, double, double> InterpolateFromFile(
+    const std::filesystem::path& filename,
+    double targetX,
+    std::size_t xCol = 0,
+    std::size_t yCol = 1,
+    std::size_t yLowerCol = 2,
+    std::size_t yUpperCol = 3);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Restricts component matrices to the common quantized x-grid before aggregation.
+///
+/// @param componentResults Component id to columnar data matrix.
+/// @param context Context prefix for validation errors.
+/// @return Component matrices filtered to sorted shared x-values.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+std::unordered_map<std::string, std::vector<std::vector<double>>> RestrictComponentResultsToCommonXGrid(
+    const std::unordered_map<std::string, std::vector<std::vector<double>>>& componentResults,
+    const std::string& context);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Validates an optional uncertainty-column index for x/mean data tables.
+///
+/// @param column Column index to validate, or -1 when absent.
+/// @param numDataVectors Number of columns in the data matrix.
+/// @param label Human-readable column label used in error messages.
+/// @param context Caller label used as the error-message prefix.
+/// @throws std::invalid_argument if @p column is less than -1, points at x/mean columns,
+///         or is outside the available column range.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+void ValidateUncertaintyColumn(
+    int column,
+    std::size_t numDataVectors,
+    const std::string& label,
+    const std::string& context);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Unweighted average of identically shaped data matrices keyed by string.
+///
+/// @param perKeyData Data matrices keyed by component identifier.
+/// @param uncertaintyColumns Tuple of {variance column, lower-CI column, upper-CI column}.
+///        Use -1 for any absent entry. Column 0 is assumed to be x and column 1 the mean
+///        when uncertainty propagation is requested.
+/// @param confidenceLevel Confidence level used to decompose CI-only inputs and reconstruct
+///        aggregate confidence intervals.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+std::vector<std::vector<double>> UniformAverageKeyedDataVectors(
+    const std::unordered_map<std::string, std::vector<std::vector<double>>>& perKeyData,
+    std::tuple<int, int, int> uncertaintyColumns = std::tuple<int, int, int>{-1, -1, -1},
+    double confidenceLevel = 95.0);
+
+#endif  // DATA_IO_HPP

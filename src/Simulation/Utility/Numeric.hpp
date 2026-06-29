@@ -1,0 +1,137 @@
+////////////////////////////////////////////////////////////
+/// @file Numeric.hpp
+/// @brief Numeric formatting, quantization, hashing templates, and matrix-column helpers.
+///
+/// Author: Mark Myers II with the aid of Cursor
+/// Tabsize: 2 spaces
+////////////////////////////////////////////////////////////
+
+#ifndef NUMERIC_HPP
+#define NUMERIC_HPP
+
+#include <cstdint>
+#include <functional>
+#include <queue>
+#include <string>
+#include <tuple>
+#include <vector>
+
+////////////////////////////////////////////////////////////
+/// @brief Hash specialization for std::pair.
+////////////////////////////////////////////////////////////
+template <typename T, typename U>
+struct std::hash<std::pair<T, U>> {
+  std::size_t operator()(const std::pair<T, U>& p) const {
+    std::size_t h1 = std::hash<T>{}(p.first);
+    std::size_t h2 = std::hash<U>{}(p.second);
+    return h1 ^ (h2 << 1);
+  }
+};
+
+////////////////////////////////////////////////////////////
+/// @brief Hash specialization for std::vector.
+////////////////////////////////////////////////////////////
+template <typename T>
+struct std::hash<std::vector<T>> {
+  std::size_t operator()(const std::vector<T>& v) const noexcept {
+    std::size_t seed = v.size();
+    for (auto i : v) {
+      seed ^= std::hash<T>()(i) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+    }
+    return seed;
+  }
+};
+
+////////////////////////////////////////////////////////////
+/// @brief Overload the < operator for comparing two different vector element types.
+////////////////////////////////////////////////////////////
+template <typename T1, typename T2>
+inline bool operator<(
+    const std::vector<T1>& v1, const std::vector<T2>& v2) {
+  std::size_t minSize = std::min(v1.size(), v2.size());
+  for (std::size_t i = 0; i < minSize; ++i) {
+    if (v1[i] < v2[i]) {
+      return true;
+    }
+    if (v1[i] > v2[i]) {
+      return false;
+    }
+  }
+  return v1.size() < v2.size();
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Overload the > operator for comparing two different vector element types.
+////////////////////////////////////////////////////////////
+template <typename T1, typename T2>
+inline bool operator>(
+    const std::vector<T1>& v1, const std::vector<T2>& v2) {
+  std::size_t minSize = std::min(v1.size(), v2.size());
+  for (std::size_t i = 0; i < minSize; ++i) {
+    if (v1[i] > v2[i]) {
+      return true;
+    }
+    if (v1[i] < v2[i]) {
+      return false;
+    }
+  }
+  return v1.size() > v2.size();
+}
+
+////////////////////////////////////////////
+/// @brief Absolute spacing used when mapping IEEE-754 doubles to stable integer cache keys.
+////////////////////////////////////////////
+inline constexpr double doubleCacheQuantum = 1e-15;
+
+////////////////////////////////////////////
+/// @brief Maps a double to a discrete lane suitable as an unordered_map / unordered_set key.
+///
+/// @param value Finite scalar.
+/// @return Signed lane index.
+////////////////////////////////////////////
+std::int64_t QuantizeDouble(double value);
+
+////////////////////////////////////////////
+/// @brief Canonical double aligned to the quantization grid for a lane.
+///
+/// @param lane Index returned by QuantizeDouble.
+/// @return Representative scalar for the lane.
+////////////////////////////////////////////
+double RepresentativeDouble(std::int64_t lane);
+
+////////////////////////////////////////////////////////////
+/// @brief Min-priority queue helper type.
+////////////////////////////////////////////////////////////
+template <typename T>
+using min_priority_queue = std::priority_queue<T, std::vector<T>, std::greater<T>>;
+
+////////////////////////////////////////////////////////////
+/// @brief Converts a double value to scientific notation text.
+///
+/// @param value The double value to convert.
+/// @param precision Number of decimal places.
+/// @return Scientific notation string.
+////////////////////////////////////////////////////////////
+std::string ToScientificString(double value, int precision = 3);
+
+////////////////////////////////////////////////////////////
+/// @brief Formats a double in fixed-point notation.
+///
+/// @param value The value to format.
+/// @param precision Number of fraction digits.
+/// @return Fixed-point string.
+////////////////////////////////////////////////////////////
+std::string ToFixedPrecisionString(double value, int precision = 1);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Extracts selected columns from aligned columnar data.
+///
+/// @param columns Input aligned columnar matrix.
+/// @param columnIndices Zero-based indices of columns to extract.
+/// @return Projected column matrix.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+std::vector<std::vector<double>> ExtractColumns(
+    const std::vector<std::vector<double>>& columns,
+    const std::vector<std::size_t>& columnIndices);
+
+#endif  // NUMERIC_HPP

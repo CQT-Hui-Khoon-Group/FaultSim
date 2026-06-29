@@ -1,0 +1,329 @@
+/////////////////////////////////////////////////////////////////////////////////////////
+/// @file Collation.hpp
+/// @brief Statistical analysis and data processing functions for quantum error correction results.
+///
+/// This file contains the declaration of Collation functions, which handle comprehensive
+/// statistical analysis and data processing of quantum error correction simulation results.
+/// The functions perform importance sampling estimation, confidence interval computation,
+/// Hill function fitting, and data aggregation across multiple circuit configurations,
+/// providing processed results for visualization and further analysis.
+///
+/// Author: Mark Myers II with the aid of Cursor
+/// Tabsize: 2 spaces
+////////////////////////////////////////////////////////////
+
+#ifndef COLLATION_HPP
+#define COLLATION_HPP
+
+#include <Simulation/Experiment/ExperimentHelpers.hpp>
+
+#include <alglib/ap.h>
+#include <functional>
+#include <map>
+#include <string>
+#include <tuple>
+#include <unordered_map>
+#include <vector>
+
+class Experiment;
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Runs collation process for a circuit or set of component circuits.
+///
+/// If the circuit is a composite of multiple component circuits, this function gathers
+/// results for each component, aggregates them using Circuit::AggregateData, and saves
+/// the final interpolated logical infidelity curve.
+///
+/// @param circuitConfig The top-level circuit configuration string (may represent a composition).
+/// @param encodingScheme The quantum information encoding method.
+/// @param noiseScheme The noise model applied during simulation.
+/// @param noiseRange A tuple (min, max, resolution) specifying the configured physical metric range.
+/// @param physicalMetric Physical metric represented by values in @p noiseRange.
+/// @param simulatorIdentifier Quantum simulator backend used for the underlying experiment data.
+/// @param decoderName The decoder used for syndrome decoding.
+/// @param confidenceLevel The confidence level for statistical confidence intervals.
+/// @param quickSimulation Whether to shortcut some computations based on known symmetries.
+/// @param curveFittingMode Collated curve model (@c Hill or @c None).
+/// @param estimators Fault-count estimators to compute (@c IS, @c NIS, or both).
+/// @param plotExtension The file extension to use when generating visualizations.
+/// @param batchSize Optional batch size hint for regeneration (0 uses config default).
+/// @param useRejectionSampling Forwarded to @c Experiment (sparse references vs full grid).
+/// @param interpolateFaultCounts Forwarded to @c Experiment (interpolate vs mass seeding).
+/// @param useFaultCountRange Forwarded to @c Experiment (fixed fault-count range).
+/// @param minFaultCount Inclusive minimum fault count when range mode is enabled.
+/// @param maxFaultCount Inclusive maximum fault count when range mode is enabled.
+/// @param forceCollation If true, ignore timestamp freshness and regenerate collated data.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+void Collation(
+    const std::string& circuitConfig,
+    const std::string& encodingScheme,
+    const std::string& noiseScheme,
+    const std::tuple<double, double, int>& noiseRange,
+    const std::string& physicalMetric,
+    const std::string& simulatorIdentifier,
+    const std::string& decoderName,
+    const double& confidenceLevel,
+    const bool quickSimulation,
+    const std::string& curveFittingMode,
+    const std::vector<std::string>& estimators,
+    const std::string& plotExtension,
+    int batchSize = 0,
+    bool useRejectionSampling = true,
+    bool interpolateFaultCounts = true,
+    bool useFaultCountRange = false,
+    int minFaultCount = 1,
+    int maxFaultCount = 100,
+    bool forceCollation = false);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Loads or triggers collation of data for a specific circuit configuration.
+///
+/// If the existing collated data is outdated, this function will regenerate the data.
+/// Otherwise, it returns the precomputed fitted data.
+///
+/// @param circuitConfig The circuit configuration string.
+/// @param encodingScheme The quantum encoding used in the simulation.
+/// @param noiseScheme The noise model string.
+/// @param noiseRange Tuple specifying the configured physical metric range.
+/// @param physicalMetric Physical metric represented by values in @p noiseRange.
+/// @param simulatorIdentifier Quantum simulator backend for the experiment path.
+/// @param decoderName The name of the decoder used.
+/// @param confidenceLevel Confidence level for interval bounds.
+/// @param quickSimulation Whether to use simulation shortcuts.
+/// @param curveFittingMode Collated curve model (@c Hill or @c None).
+/// @param estimators Fault-count estimators to load or compute.
+/// @param plotExtension The file extension for plotting output.
+/// @param batchSize Optional batch size hint when collation must be regenerated.
+/// @param useRejectionSampling Forwarded to @c Experiment when data are regenerated.
+/// @param interpolateFaultCounts Controls fault-count fit abscissae (dense grid vs sampled keys).
+/// @param useFaultCountRange Forwarded to @c Experiment for range-mode abscissae bounds.
+/// @param minFaultCount Inclusive minimum fault count when range mode is enabled.
+/// @param maxFaultCount Inclusive maximum fault count when range mode is enabled.
+/// @param forceCollation If true, ignore timestamp freshness and regenerate collated data.
+///
+/// @return The fitted data for the experiment configuration.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+std::vector<std::vector<double>> GetCollatedData(
+    const std::string& circuitConfig,
+    const std::string& encodingScheme,
+    const std::string& noiseScheme,
+    const std::tuple<double, double, int>& noiseRange,
+    const std::string& physicalMetric,
+    const std::string& simulatorIdentifier,
+    const std::string& decoderName,
+    const double& confidenceLevel,
+    const bool quickSimulation,
+    const std::string& curveFittingMode,
+    const std::vector<std::string>& estimators,
+    const std::string& plotExtension,
+    int batchSize = 0,
+    bool useRejectionSampling = true,
+    bool interpolateFaultCounts = true,
+    bool useFaultCountRange = false,
+    int minFaultCount = 1,
+    int maxFaultCount = 100,
+    bool forceCollation = false);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Computes collated and fitted results from raw simulation data.
+///
+/// For each configured noise parameter, this function computes raw IS/NIS
+/// estimators, generates interpolated fits, stratified estimators, and applies a Hill-function
+/// model to fit logical infidelity. Data and plots are exported to the results directory.
+///
+/// @param experiment The experiment instance holding simulation context.
+/// @param circuitConfig The configuration string for the circuit.
+/// @param encodingScheme The encoding method used.
+/// @param noiseScheme The noise model name.
+/// @param noiseRange Range of physical metric values to evaluate.
+/// @param decoderName The decoder to use.
+/// @param confidenceLevel The desired statistical confidence level.
+/// @param curveFittingMode Curve model used for collated fits.
+/// @param estimators Fault-count estimators to compute.
+/// @param plotExtension Extension used for plot output files.
+/// @param batchSize Optional batch size hint for regeneration (0 uses config default).
+//////////////////////////////////////////////////////////////////////////////////////////////////
+void CollateData(
+    const Experiment& experiment,
+    const std::string& circuitConfig,
+    const std::string& encodingScheme,
+    const std::string& noiseScheme,
+    const std::tuple<double, double, int>& noiseRange,
+    const std::string& decoderName,
+    const double& confidenceLevel,
+    const std::string& curveFittingMode,
+    const std::vector<std::string>& estimators,
+    const std::string& plotExtension,
+    int batchSize);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Applies a statistical predictor to input values and computes confidence intervals.
+///
+/// Given a mean and variance predictor, this function returns vectors of the mean, variance,
+/// and confidence intervals over the input values.
+///
+/// @param predictor A function mapping input to (mean, variance).
+/// @param inputValues The x-values to evaluate the predictor on.
+/// @param confidenceLevel Confidence level to compute CI bounds.
+///
+/// @return A tuple of vectors: (mean, variance, lower CI, upper CI).
+//////////////////////////////////////////////////////////////////////////////////////////////////
+std::tuple<std::vector<double>, std::vector<double>, std::vector<double>, std::vector<double>> ApplyPredictor(
+    const std::function<std::tuple<double, double>(double)>& predictor,
+    const std::vector<double> inputValues,
+    const double& confidenceLevel);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Applies a fault-count predictor at integer @c k.
+///
+/// The predictor's second return value is a Monte Carlo half-width for the confidence band
+/// (as produced by @c Experiment::ModelData), not a variance; lower/upper bounds are
+/// @c mean ± half-width.
+///
+/// @param predictor Maps fault count @c k to @c {mean, mcHalfWidth}.
+/// @param inputFaultCounts Discrete fault counts @c k to evaluate.
+/// @param confidenceLevel Unused (CI width is already encoded in the predictor).
+//////////////////////////////////////////////////////////////////////////////////////////////////
+std::tuple<std::vector<double>, std::vector<double>, std::vector<double>, std::vector<double>> ApplyPredictor(
+    const std::function<std::tuple<double, double>(int)>& predictor,
+    const std::vector<int>& inputFaultCounts,
+    const double& confidenceLevel);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Computes the stratified estimator for logical error based on fault distribution.
+///
+/// Uses the provided per-fault-count predictor and the empirical fault distribution to
+/// compute a weighted average of the mean, variance, and confidence interval bounds.
+///
+/// @param strataPredictor A function mapping fault count to (mean, variance).
+/// @param faultDistribution A map from fault count to empirical probability.
+/// @param confidenceLevel The confidence level for CI estimation.
+///
+/// @return A tuple: (mean, variance, lower CI, upper CI).
+//////////////////////////////////////////////////////////////////////////////////////////////////
+std::tuple<double, double, double, double> ComputeStratifiedEstimator(
+    const std::function<std::tuple<double, double>(double)>& strataPredictor,
+    const std::vector<std::pair<int, double>>& faultDistribution,
+    const double& confidenceLevel);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Stratified estimator using a per-@c k predictor; delegates to the @c double overload.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+std::tuple<double, double, double, double> ComputeStratifiedEstimator(
+    const std::function<std::tuple<double, double>(int)>& strataPredictor,
+    const std::vector<std::pair<int, double>>& faultDistribution,
+    const double& confidenceLevel);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Computes importance sampling estimators for each fault count value.
+///
+/// Given raw IS statistics from simulation and weight magnitude normalization, this function
+/// returns a per-fault-count map of (mean, variance) and a vector of values for export.
+///
+/// @param experiment The experiment used to compute weight magnitudes.
+/// @param channelInfidelity Canonical WRST channel infidelity used for estimator weights.
+/// @param faultData A map of faultCount → IS statistics tuple (6 values).
+/// @param confidenceLevel The confidence level for CI estimation.
+///
+/// @return A tuple:
+///   - map from fault count to (mean, variance)
+///   - matrix of vectors: {faultCount, mean, variance, lowerCI, upperCI}
+//////////////////////////////////////////////////////////////////////////////////////////////////
+std::tuple<
+    std::map<int, std::tuple<double, double>>,
+    std::vector<std::vector<double>>>
+ComputeISEstimators(
+    const Experiment& experiment,
+    double channelInfidelity,
+    const std::map<int, ExperimentStats>& faultData,
+    const double confidenceLevel);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Computes normalized importance sampling (NIS) estimators for each fault count.
+///
+/// Computes mean and variance from raw NIS statistics. Returns structured output for both
+/// programmatic use and visualization.
+///
+/// @param faultData A map of fault count → NIS statistics tuple (6 values).
+/// @param confidenceLevel The confidence level for CI estimation.
+///
+/// @return A tuple:
+///   - map from fault count to (mean, variance)
+///   - matrix of vectors: {faultCount, mean, variance, lowerCI, upperCI}
+//////////////////////////////////////////////////////////////////////////////////////////////////
+std::tuple<
+    std::map<int, std::tuple<double, double>>,
+    std::vector<std::vector<double>>>
+ComputeNISEstimators(
+    const std::map<int, ExperimentStats>& faultData,
+    const double confidenceLevel);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Computes direct-simulation mean and estimator variance from fault-count-zero stats.
+///
+/// Direct statevector/density-matrix runs store exact per-trial expectations with unit trial
+/// weights. This estimator uses @c totalExpectationSum and @c totalSqrWeightSqrExpectSum as
+/// @f$\sum E_i@f$ and @f$\sum E_i^2@f$, then returns variance of the sample mean.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+std::tuple<double, double, double, double> ComputeDirectEstimator(
+    const ExperimentStats& stats,
+    double confidenceLevel);
+
+////////////////////////////////////////////////////////////
+/// @brief ALGLIB callback: computes
+///        y = A*(x/B)^C * [1 + (x/B)^(1/D)]^(‐C*D)
+///
+/// @param coeffs  array of length 4: [A,B,C,D]
+/// @param abscissa input vector (length 1) whose [0] is x
+/// @param ordinate output y
+/// The ALGLIB context pointer is unused.
+////////////////////////////////////////////////////////////
+void HillFunction(
+    const alglib::real_1d_array& coeffs,
+    const alglib::real_1d_array& abscissa,
+    double& ordinate,
+    void*);
+
+////////////////////////////////////////////////////////////
+/// @brief Fit a 4-parameter “Hill” curve
+///        y = A*(x/B)^C * [1+(x/B)^(1/D)]^(–C*D)
+///        to weighted data via ALGLIB nonlinear least squares.
+/// @param xData            vector of x_i
+/// @param yData            vector of mean y_i
+/// @param variances        vector of Var[y_i]
+/// @return A pair:
+///   1) A function f(x)→(y_fit, half_CI)
+///   2) A length-4 vector of (param, half_CI) for A,B,C,D
+////////////////////////////////////////////////////////////
+std::tuple<
+    std::function<std::tuple<double, double>(double)>,
+    std::vector<std::tuple<double, double>>>
+FitHill(
+    const std::vector<double>& xData,
+    const std::vector<double>& yData,
+    const std::vector<double>& variances);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Finds direct-simulation noise-parameter folders with non-empty @c 0_data.bin files.
+///
+/// @param circuitConfig Circuit configuration string.
+/// @param encodingScheme Encoding identifier.
+/// @param noiseScheme Noise identifier.
+/// @param physicalMetric Physical metric path segment for the stored data.
+/// @param simulatorIdentifier Direct simulator backend identifier.
+/// @param decoderName Decoder identifier.
+/// @param lowerBound Inclusive lower noise-parameter bound.
+/// @param upperBound Inclusive upper noise-parameter bound.
+/// @return Sorted noise parameters with data on disk.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+std::vector<double> DiscoverDirectChannelInfidelitiesWithDataOnDisk(
+    const std::string& circuitConfig,
+    const std::string& encodingScheme,
+    const std::string& noiseScheme,
+    const std::string& physicalMetric,
+    const std::string& simulatorIdentifier,
+    const std::string& decoderName,
+    double lowerBound,
+    double upperBound);
+
+#endif  // COLLATION_HPP

@@ -1,0 +1,556 @@
+////////////////////////////////////////////////////////////
+/// @file test_encoding_none.cpp
+/// @brief Comprehensive test suite for the None (no-encoding) scheme in FaultSim
+///
+/// This test file validates the None encoding integration and behavior through the
+/// public interfaces, including:
+/// - Construction via the public Encoding API
+/// - Initialization with logical circuit layouts and init/observable configurations
+/// - Encoding via EncodeCircuits and running via Run under simple noise models
+/// - Helper utilities: Clone and NormalizeArgumentFormat (argument validation)
+///
+/// The tests are designed to ensure the trivial, pass-through None encoding behaves
+/// consistently with expectations for a raw logical circuit (no redundancy), and that
+/// its behavior is robust across localization policies that influence noisy init/obs
+/// handling.
+///
+/// Author: Mark Myers II with the aid of Cursor
+/// Tabsize: 2 spaces
+////////////////////////////////////////////////////////////
+
+#include <gtest/gtest.h>
+#include <Simulation/Encoding/Encoding.hpp>
+#include <Simulation/Encoding/None.hpp>
+#include <Simulation/Circuit/Circuit.hpp>
+#include <Simulation/Circuit/Random.hpp>
+#include <Simulation/Noise/Noise.hpp>
+#include <Simulation/Utility/Utility.hpp>
+#include <Simulation/Visualization/VisualizationHelpers.hpp>
+#include <Simulation/Configurator/Configurator.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <fstream>
+#include <iomanip>
+#include <sstream>
+
+////////////////////////////////////////////////////////////
+/// @brief One point on a fault-count versus expectation sweep for None-encoding plots.
+///
+/// Same layout as CliNR sweep helpers: stores aggregate statistics over trials at one fault count.
+////////////////////////////////////////////////////////////
+struct FaultSweepPoint {
+  /// @brief Number of faults injected per trial at this sweep coordinate.
+  int faultCount = 0;
+  /// @brief Sample mean of the observed expectation over trials.
+  double mean = 0.0;
+  /// @brief Unbiased sample variance of the expectation across trials.
+  double variance = 0.0;
+  /// @brief Lower error-bar endpoint (mean minus one standard deviation, clamped to `[0,1]`).
+  double lower = 0.0;
+  /// @brief Upper error-bar endpoint (mean plus one standard deviation, clamped to `[0,1]`).
+  double upper = 0.0;
+};
+
+namespace {
+
+////////////////////////////////////////////////////////////
+/// @brief Helper: Construct a minimal logical Memory(+X) circuit body.
+///
+/// The layout omits explicit initialization and measurement cycles. Those are
+/// specified via the initialization/observable configuration map in Initialize.
+////////////////////////////////////////////////////////////
+static CircuitLayout BuildTrivialMemoryPlusX() {
+  CircuitLayout layout;
+  // Identity body (single cycle) to keep the test minimal yet valid
+  layout.push_back({ {"I", {{0}} } });
+  return layout;
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Multi-cycle register-wide identity body for deterministic +Z readout tests.
+///
+/// Random Clifford bodies are not fixed points of Z measurement from |0...0⟩; identity
+/// layers keep the encoded ideal +Z state aligned with the native observable check.
+////////////////////////////////////////////////////////////
+static CircuitLayout BuildRegisterWideIdentityBody(int numQubits, int depth) {
+  std::vector<QubitCoordinates> reg;
+  reg.reserve(numQubits);
+  for (int i = 0; i < numQubits; ++i) {
+    reg.push_back({{static_cast<unsigned short>(i)}});
+  }
+  CircuitLayout layout;
+  layout.reserve(depth);
+  for (int d = 0; d < depth; ++d) {
+    layout.push_back({{"I", reg}});
+  }
+  return layout;
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Helper: Build inputs for `EncodingBase::Initialize`
+///
+/// Populates:
+/// - circuitLayouts: maps component identifier to logical circuit layout
+/// - initObs: maps `PauliEigenstate` to `(PauliOperator observable, component id)` rows
+/// - logicalQubits: maps component identifier to logical qubit coordinates
+/// - circuitInfo: maps component identifier to the logical qubit count
+////////////////////////////////////////////////////////////
+static void BuildInitializeInputs(
+    std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
+    std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>& initObs,
+    std::unordered_map<std::string, std::vector<QubitCoordinates>>& logicalQubits,
+    std::unordered_map<std::string, int>& circuitInfo) {
+  circuitLayouts.clear();
+  initObs.clear();
+  logicalQubits.clear();
+  circuitInfo.clear();
+
+  circuitLayouts["Memory(+X)"] = BuildTrivialMemoryPlusX();
+  const std::vector<QubitCoordinates> logicalRegister = {{0}};
+  initObs[PauliEigenstate{{{0}, {'X', true}}}] = {
+      {PauliOperator{false, {{{0}, 'X'}}}, "Memory(+X)"}};
+  logicalQubits["Memory(+X)"] = logicalRegister;
+  circuitInfo["Memory(+X)"] = 1;
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Run one None-encoding shot and return expectation for one circuit.
+////////////////////////////////////////////////////////////
+double RunSingleNoneShot(
+    Encoding& enc,
+    Noise& noise,
+    const std::string& circuitConfig,
+    const std::string& simulatorIdentifier = "StabilizerState") {
+  Decoding decoding({NATIVE_DECODER_IDENTIFIER});
+  const auto results = enc().Run(noise, decoding, simulatorIdentifier);
+  if (!results.contains(NATIVE_DECODER_IDENTIFIER)) {
+    throw std::runtime_error("RunSingleNoneShot: missing native decoder key");
+  }
+  const auto& byCircuit = results.at(NATIVE_DECODER_IDENTIFIER);
+  if (!byCircuit.contains(circuitConfig)) {
+    throw std::runtime_error("RunSingleNoneShot: missing circuit result for config: " + circuitConfig);
+  }
+  return byCircuit.at(circuitConfig).trialExpectation;
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Returns whether `gnuplot` appears on `PATH` for optional visualization tests.
+///
+/// @return True if `command -v gnuplot` succeeds (Unix/macOS shell probe).
+////////////////////////////////////////////////////////////
+bool GnuplotAvailableForTests() {
+  return std::system("command -v gnuplot >/dev/null 2>&1") == 0;
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Aggregates mean, variance, and ±1σ-style error bars for one fault-count bucket.
+///
+/// @param faultCount Fault-count label stored in the returned struct.
+/// @param samples Per-trial expectation values at this fault count (may be empty).
+/// @return Populated `FaultSweepPoint`; mean and variance are zero when `samples` is empty.
+////////////////////////////////////////////////////////////
+FaultSweepPoint ComputeFaultSweepPoint(
+    int faultCount,
+    const std::vector<double>& samples) {
+  FaultSweepPoint point;
+  point.faultCount = faultCount;
+  if (samples.empty()) {
+    return point;
+  }
+  for (double value : samples) {
+    point.mean += value;
+  }
+  point.mean /= static_cast<double>(samples.size());
+  if (samples.size() > 1) {
+    for (double value : samples) {
+      const double delta = value - point.mean;
+      point.variance += delta * delta;
+    }
+    point.variance /= static_cast<double>(samples.size() - 1);
+  }
+  const double stddev = std::sqrt(std::max(0.0, point.variance));
+  point.lower = std::max(0.0, point.mean - stddev);
+  point.upper = std::min(1.0, point.mean + stddev);
+  return point;
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Writes fault-sweep data and, when gnuplot is available, renders a PNG under `RESULTS_PATH`.
+///
+/// Output lives under `Visualizations/TestSweeps/<testName>/` (no per-encoding subfolder for None).
+///
+/// @param testName Subdirectory name grouping related sweep plots.
+/// @param points Ordered sweep coordinates with statistics per fault count.
+/// @throws std::runtime_error If the data file cannot be opened for write.
+////////////////////////////////////////////////////////////
+void ExportFaultSweepArtifacts(
+    const std::string& testName,
+    const std::vector<FaultSweepPoint>& points) {
+  const std::filesystem::path outputDir = RESULTS_PATH / "Visualizations" / "TestSweeps" / testName;
+  std::filesystem::create_directories(outputDir);
+
+  const std::filesystem::path dataFile = outputDir / "FaultCount_vs_Expectation.txt";
+  std::ofstream stream(dataFile);
+  if (!stream.is_open()) {
+    throw std::runtime_error("Failed to open sweep output data file: " + dataFile.string());
+  }
+
+  stream << "# FaultCount MeanExpectation Variance LowerErrorBar UpperErrorBar\n";
+  stream << std::scientific << std::setprecision(15);
+  for (const auto& point : points) {
+    stream << point.faultCount << " "
+           << point.mean << " "
+           << point.variance << " "
+           << point.lower << " "
+           << point.upper << "\n";
+  }
+  stream.close();
+
+  if (!GnuplotAvailableForTests() || points.empty()) {
+    return;
+  }
+
+  const std::filesystem::path imageFile = outputDir / "FaultCount_vs_Expectation.png";
+  const double xMin = static_cast<double>(points.front().faultCount);
+  const double xMax = static_cast<double>(points.back().faultCount);
+  std::string safeSubtitle = testName;
+  std::replace(safeSubtitle.begin(), safeSubtitle.end(), '\'', '_');
+
+  std::stringstream gnuplotCmd;
+  gnuplotCmd << "set terminal pngcairo enhanced font 'Arial,32' size 3240,1440\n";
+  gnuplotCmd << "set output '" << imageFile.string() << "'\n";
+  gnuplotCmd << "set title 'Expectation Value vs Fault Count\\n" << safeSubtitle << "'\n";
+  gnuplotCmd << "set xlabel 'Fault Count'\n";
+  gnuplotCmd << "set ylabel 'Expectation Value'\n";
+  gnuplotCmd << "set format x '%.0f'\n";
+  gnuplotCmd << "set format y '%.2f'\n";
+  gnuplotCmd << "set xrange [" << xMin << ":" << xMax << "]\n";
+  gnuplotCmd << "set yrange [0:1]\n";
+  gnuplotCmd << "set grid xtics ytics mxtics mytics lt 1 lw 1 lc rgb '#B0B0B0', lt 1 lw 0.5 lc rgb '#C0C0C0' front\n";
+  gnuplotCmd << "set key outside right font 'Arial,20' box spacing 1.5 sample 2\n";
+  gnuplotCmd << "plot '" << dataFile.string() << "' using 1:2:4:5 with yerrorbars lc rgb '" << COLORS.at(1)
+             << "' pt 7 ps 1.2 lw 2 title 'Mean +/- 1 sigma', \\\n";
+  gnuplotCmd << "     '" << dataFile.string() << "' using 1:2 with lines lw 2 lc rgb '" << COLORS.at(0)
+             << "' title 'Mean expectation'\n";
+
+  ExecuteGnuplotCommand(gnuplotCmd.str());
+}
+
+}  // namespace
+
+///////////////////////////////////////////
+/// @brief None: initialize/encode/run with non-noisy init/obs
+///
+/// Validates end-to-end flow when logical-level resets/measurements are treated
+/// as non-noisy by the localization policy (e.g., CircuitLevel at the logical level).
+/// Ensures:
+/// - Initialize succeeds and sets flags to non-noisy
+/// - EncodeCircuits runs without error
+/// - Run returns a result for the configured circuit with fidelity = 1.0 under zero noise
+///////////////////////////////////////////
+TEST(NoneEncoding, InitializeEncodeRun_NoNoiseOnInitOrObs) {
+  std::tuple<double,double,int> noiseRange{0.0, 0.0, 1};
+  Noise noise("Depolarizing", noiseRange);
+
+  Encoding enc("None");
+
+  std::unordered_map<std::string, CircuitLayout> circuitLayouts;
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs;
+  std::unordered_map<std::string, std::vector<QubitCoordinates>> logicalQubits;
+  std::unordered_map<std::string, int> circuitInfo;
+  BuildInitializeInputs(circuitLayouts, initObs, logicalQubits, circuitInfo);
+
+  // Initialize through public API
+  EXPECT_NO_THROW({ enc().Initialize(circuitLayouts, initObs, noise, false, false); });
+
+  // Expect non-noisy init/obs flags
+  EXPECT_FALSE(enc().HasNoisyInitalization());
+  EXPECT_FALSE(enc().HasNoisyObservables());
+
+  // Explicitly encode and then run
+  EXPECT_NO_THROW({ enc().EncodeCircuits(noise); });
+
+  Decoding decoding({"MWPM"});
+  auto results = enc().Run(noise, decoding);
+
+  // Validate result shape and expected configuration label
+  ASSERT_TRUE(results.contains(NATIVE_DECODER_IDENTIFIER));
+  const auto& byCircuit = results.at(NATIVE_DECODER_IDENTIFIER);
+  ASSERT_FALSE(byCircuit.empty());
+  ASSERT_TRUE(byCircuit.contains("Memory(+X)"));
+  const TrialData& trial = byCircuit.at("Memory(+X)");
+
+  // With no physical noise and +X -> MX, expect sample fidelity 1
+  EXPECT_DOUBLE_EQ(trial.trialExpectation, 1.0);
+}
+
+///////////////////////////////////////////
+/// @brief None: robustness with localization-dependent noisy flags
+///
+/// Uses an alternate noise scheme to exercise code paths where localization may
+/// mark initialization and/or observables as noisy. Ensures:
+/// - Initialize/EncodeCircuits do not throw
+/// - Run executes regardless of noisy flag combination
+///
+/// Note: This test does not assert specific flag values as they are determined
+/// by localization policies; the goal is behavioral robustness.
+///////////////////////////////////////////
+TEST(NoneEncoding, InitializeWithNoisyInitAndObservable) {
+  std::tuple<double,double,int> noiseRange{0.0, 0.0, 1};
+  Noise noise("AmplitudeDamping", noiseRange);
+
+  Encoding enc("None");
+
+  std::unordered_map<std::string, CircuitLayout> circuitLayouts;
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs;
+  std::unordered_map<std::string, std::vector<QubitCoordinates>> logicalQubits;
+  std::unordered_map<std::string, int> circuitInfo;
+  BuildInitializeInputs(circuitLayouts, initObs, logicalQubits, circuitInfo);
+
+  enc().Initialize(circuitLayouts, initObs, noise, false, false);
+
+  // Flags are implementation-derived; just ensure paths execute without throwing
+  EXPECT_NO_THROW({ enc().EncodeCircuits(noise); });
+
+  Decoding decoding({"MWPM"});
+  EXPECT_NO_THROW({ (void)enc().Run(noise, decoding); });
+}
+
+///////////////////////////////////////////
+/// @brief In an ideal (noiseless) setup, None expectation should always be 1.
+///////////////////////////////////////////
+TEST(NoneEncoding, IdealCaseAlwaysUnityExpectation) {
+  std::tuple<double,double,int> noiseRange{0.0, 0.0, 1};
+  Noise noise("Depolarizing", noiseRange);
+  noise.localization().UpdateNoiseParameter(0.0, 0);
+
+  Encoding enc("None");
+  constexpr std::string_view circuitConfig = "RandomUniformClifford";
+  const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
+    {std::string(circuitConfig), BuildRegisterWideIdentityBody(5, 12)}
+  };
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+      {PauliEigenstate{}, {{PauliOperator{}, std::string(circuitConfig)}}}};
+
+  EXPECT_NO_THROW({ enc().Initialize(circuitLayouts, initObs, noise, false, false); });
+  EXPECT_NO_THROW({ noise.localization().Initialize(enc, noise); });
+  EXPECT_NO_THROW({ noise.localization().ConstructNoiseMap(enc, noise); });
+
+  for (int shot = 0; shot < 50; ++shot) {
+    const double expectation = RunSingleNoneShot(enc, noise, std::string(circuitConfig));
+    EXPECT_DOUBLE_EQ(expectation, 1.0);
+  }
+}
+
+///////////////////////////////////////////
+/// @brief In a noisy setup with faultCount=0, expectation remains ideal.
+///////////////////////////////////////////
+TEST(NoneEncoding, NoFaultCountCaseStaysIdeal) {
+  std::tuple<double,double,int> noiseRange{1e-2, 1e-2, 1};
+  Noise noise("Depolarizing", noiseRange);
+  // Explicit no-fault-count case under a non-zero noise model.
+  noise.localization().UpdateNoiseParameter(1e-2, 0);
+
+  Encoding enc("None");
+  constexpr std::string_view circuitConfig = "RandomUniformClifford";
+  const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
+    {std::string(circuitConfig), BuildRegisterWideIdentityBody(5, 12)}
+  };
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+      {PauliEigenstate{}, {{PauliOperator{}, std::string(circuitConfig)}}}};
+
+  EXPECT_NO_THROW({ enc().Initialize(circuitLayouts, initObs, noise, false, false); });
+  EXPECT_NO_THROW({ noise.localization().Initialize(enc, noise); });
+  EXPECT_NO_THROW({ noise.localization().ConstructNoiseMap(enc, noise); });
+  for (int shot = 0; shot < 100; ++shot) {
+    const double expectation = RunSingleNoneShot(enc, noise, std::string(circuitConfig));
+    EXPECT_DOUBLE_EQ(expectation, 1.0);
+  }
+}
+
+///////////////////////////////////////////
+/// @brief Sweep fault count and ensure runs do not throw across the range.
+///////////////////////////////////////////
+TEST(NoneEncoding, FaultCountSweepNoBreaks) {
+  std::tuple<double,double,int> noiseRange{1e-3, 1e-3, 1};
+  Noise noise("Depolarizing", noiseRange);
+  Encoding enc("None");
+
+  constexpr std::string_view circuitConfig = "RandomUniformClifford";
+  const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
+    {std::string(circuitConfig), Random::GenerateRandomUniformCliffordCircuit(5, 12, true)}
+  };
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+      {PauliEigenstate{}, {{PauliOperator{}, std::string(circuitConfig)}}}};
+
+  EXPECT_NO_THROW({ enc().Initialize(circuitLayouts, initObs, noise, false, false); });
+  EXPECT_NO_THROW({ noise.localization().Initialize(enc, noise); });
+  EXPECT_NO_THROW({ noise.localization().ConstructNoiseMap(enc, noise); });
+
+  const int maxFaultCount = noise.localization().GetFaultLocationCount();
+  ASSERT_GE(maxFaultCount, 0);
+
+  for (int faultCount = 0; faultCount <= maxFaultCount; ++faultCount) {
+    SCOPED_TRACE("faultCount=" + std::to_string(faultCount));
+    noise.localization().UpdateNoiseParameter(1e-3, faultCount);
+    EXPECT_NO_THROW({ noise.localization().ConstructNoiseMap(enc, noise); });
+
+    for (int shot = 0; shot < 10; ++shot) {
+      SCOPED_TRACE("shot=" + std::to_string(shot));
+      EXPECT_NO_THROW({ (void)RunSingleNoneShot(enc, noise, std::string(circuitConfig)); });
+    }
+  }
+}
+
+///////////////////////////////////////////
+/// @brief Sweep fault count and check expectation trend as faults increase.
+///////////////////////////////////////////
+TEST(NoneEncoding, FaultCountSweepTracksExpectationWithIncreasingFaults) {
+  std::tuple<double,double,int> noiseRange{1e-3, 1e-3, 1};
+  Noise noise("Depolarizing", noiseRange);
+  Encoding enc("None");
+
+  constexpr std::string_view circuitConfig = "RandomUniformClifford";
+  const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
+    {std::string(circuitConfig), Random::GenerateRandomUniformCliffordCircuit(5, 12, true)}
+  };
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+      {PauliEigenstate{}, {{PauliOperator{}, std::string(circuitConfig)}}}};
+
+  EXPECT_NO_THROW({ enc().Initialize(circuitLayouts, initObs, noise, false, false); });
+  EXPECT_NO_THROW({ noise.localization().Initialize(enc, noise); });
+  EXPECT_NO_THROW({ noise.localization().ConstructNoiseMap(enc, noise); });
+
+  const int maxFaultCount = noise.localization().GetFaultLocationCount();
+  ASSERT_GE(maxFaultCount, 0);
+  if (maxFaultCount == 0) {
+    GTEST_SKIP() << "No non-zero fault count to compare against.";
+  }
+
+  constexpr int numFaultSteps = 10;
+  constexpr int shotsPerFaultCount = 100;
+  std::vector<int> sampledFaultCounts;
+  sampledFaultCounts.reserve(numFaultSteps + 10);
+  // Always include low-fault regime details (1..10) in addition to coarse sweep points.
+  for (int faultCount = 1; faultCount <= 10; ++faultCount) {
+    if (faultCount <= maxFaultCount) {
+      sampledFaultCounts.push_back(faultCount);
+    }
+  }
+  for (int step = 0; step < numFaultSteps; ++step) {
+    const int faultCount = (step * maxFaultCount + (numFaultSteps - 1) / 2) / (numFaultSteps - 1);
+    if (std::find(sampledFaultCounts.begin(), sampledFaultCounts.end(), faultCount) == sampledFaultCounts.end()) {
+      sampledFaultCounts.push_back(faultCount);
+    }
+  }
+  std::sort(sampledFaultCounts.begin(), sampledFaultCounts.end());
+
+  std::vector<FaultSweepPoint> sweepPoints;
+  sweepPoints.reserve(sampledFaultCounts.size());
+  for (size_t sampleIndex = 0; sampleIndex < sampledFaultCounts.size(); ++sampleIndex) {
+    const int faultCount = sampledFaultCounts[sampleIndex];
+    SCOPED_TRACE("faultCount=" + std::to_string(faultCount));
+    noise.localization().UpdateNoiseParameter(1e-3, faultCount);
+    EXPECT_NO_THROW({ noise.localization().ConstructNoiseMap(enc, noise); });
+
+    std::vector<double> shotExpectations;
+    shotExpectations.reserve(shotsPerFaultCount);
+    for (int shot = 0; shot < shotsPerFaultCount; ++shot) {
+      SCOPED_TRACE("shot=" + std::to_string(shot));
+      const double expectation = RunSingleNoneShot(enc, noise, std::string(circuitConfig));
+      EXPECT_GE(expectation, 0.0);
+      EXPECT_LE(expectation, 1.0);
+      shotExpectations.push_back(expectation);
+    }
+    sweepPoints.push_back(ComputeFaultSweepPoint(faultCount, shotExpectations));
+  }
+
+  ASSERT_FALSE(sweepPoints.empty());
+  EXPECT_NO_THROW({
+    ExportFaultSweepArtifacts(
+        "NoneEncoding_FaultCountSweepTracksExpectationWithIncreasingFaults",
+        sweepPoints);
+  });
+
+  std::vector<double> averageExpectations;
+  averageExpectations.reserve(sweepPoints.size());
+  for (const auto& point : sweepPoints) {
+    averageExpectations.push_back(point.mean);
+  }
+
+  const double baseline = averageExpectations.front();
+  const double finalValue = averageExpectations.back();
+  EXPECT_GE(baseline, 0.0);
+  EXPECT_LE(baseline, 1.0);
+  EXPECT_GE(finalValue, 0.0);
+  EXPECT_LE(finalValue, 1.0);
+  // Same trend check style as CliNR: higher-fault average should not exceed baseline by much.
+  EXPECT_LE(finalValue, baseline + 0.05);
+
+  for (const double avgExpectation : averageExpectations) {
+    EXPECT_GE(avgExpectation, 0.0);
+    EXPECT_LE(avgExpectation, 1.0);
+  }
+}
+
+///////////////////////////////////////////
+/// @brief None: helper utilities (Clone and NormalizeArgumentFormat)
+///
+/// Validates:
+/// - Clone returns a non-null deep copy
+/// - NormalizeArgumentFormat enforces no-argument policy for None
+///////////////////////////////////////////
+TEST(NoneEncoding, CloneAndArgNormalization) {
+  None none("");
+  // Clone
+  std::unique_ptr<EncodingBase> cloned = none.Clone();
+  ASSERT_NE(cloned, nullptr);
+
+  // NormalizeArgumentFormat accepts no args and returns empty string
+  EXPECT_EQ(None::NormalizeArgumentFormat(""), "");
+  // Passing any arg should throw
+  EXPECT_THROW({ (void)None::NormalizeArgumentFormat("default"); }, std::invalid_argument);
+}
+
+class NoneSimulatorBackendTest : public ::testing::TestWithParam<std::string> {};
+
+TEST_P(NoneSimulatorBackendTest, SmallRegisterZReadoutAllBackends) {
+  const std::string& simulatorIdentifier = GetParam();
+  constexpr int numQubits = 3;
+  const std::string circuitId = "Memory(+Z)";
+  const std::string noiseScheme = "Unitary(Z)[GateLevel]";
+
+  std::unordered_map<std::string, CircuitLayout> circuitLayouts;
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs;
+  std::unordered_map<std::string, std::vector<QubitCoordinates>> logicalQubits;
+  std::unordered_map<std::string, int> circuitInfo;
+
+  circuitLayouts[circuitId] = BuildRegisterWideIdentityBody(numQubits, 2);
+  PauliEigenstate init;
+  for (int q = 0; q < numQubits; ++q) {
+    init[{static_cast<unsigned short>(q)}] = {'Z', true};
+  }
+  initObs[init] = {{PauliOperator{false, {}}, circuitId}};
+  logicalQubits[circuitId] = {};
+  for (int q = 0; q < numQubits; ++q) {
+    logicalQubits[circuitId].push_back({{static_cast<unsigned short>(q)}});
+  }
+  circuitInfo[circuitId] = numQubits;
+
+  Encoding encoding("None", simulatorIdentifier);
+  Noise noise(noiseScheme, {1e-3, 1e-3, 1});
+  encoding().Initialize(circuitLayouts, initObs, noise, false, false, simulatorIdentifier);
+  noise.localization().Initialize(encoding, noise);
+  noise.localization().UpdateNoiseParameter(1e-3, 0);
+
+  const double expectation = RunSingleNoneShot(encoding, noise, circuitId, simulatorIdentifier);
+  EXPECT_GE(expectation, 0.0);
+  EXPECT_LE(expectation, 1.0);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    AllSimulatorBackends,
+    NoneSimulatorBackendTest,
+    ::testing::Values("StabilizerState", "StateVector", "DensityMatrix"));

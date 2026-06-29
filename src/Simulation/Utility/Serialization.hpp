@@ -1,0 +1,211 @@
+////////////////////////////////////////////////////////////
+/// @file Serialization.hpp
+/// @brief Binary varint and operation-label table serialization helpers.
+///
+/// Author: Mark Myers II with the aid of Cursor
+/// Tabsize: 2 spaces
+////////////////////////////////////////////////////////////
+
+#ifndef SERIALIZATION_HPP
+#define SERIALIZATION_HPP
+
+#include <Simulation/Utility/Types.hpp>
+
+#include <cstdint>
+#include <filesystem>
+#include <istream>
+#include <ostream>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+#include <unordered_map>
+#include <vector>
+
+////////////////////////////////////////////////////////////
+/// @brief Writes a trivially copyable value to a binary stream.
+///
+/// This helper is intended for stable cache fields with explicitly chosen
+/// fixed-width types.  Higher-level serializers should prefer named helpers
+/// below for compound FaultSim types.
+///
+/// @tparam T Trivially copyable field type.
+/// @param out Output stream.
+/// @param value Value to write.
+////////////////////////////////////////////////////////////
+template <typename T>
+void WriteBinaryPod(
+    std::ostream& out,
+    const T& value) {
+  static_assert(std::is_trivially_copyable_v<T>, "WriteBinaryPod requires a trivially copyable type.");
+  out.write(reinterpret_cast<const char*>(&value), sizeof(T));
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Reads a trivially copyable value from a binary stream.
+///
+/// @tparam T Trivially copyable field type.
+/// @param in Input stream.
+/// @param path File path used in corruption/truncation diagnostics.
+/// @return Read value.
+/// @throws std::runtime_error If the stream is truncated or corrupt.
+////////////////////////////////////////////////////////////
+template <typename T>
+T ReadBinaryPod(
+    std::istream& in,
+    const std::filesystem::path& path) {
+  static_assert(std::is_trivially_copyable_v<T>, "ReadBinaryPod requires a trivially copyable type.");
+  T value{};
+  in.read(reinterpret_cast<char*>(&value), sizeof(T));
+  if (!in) {
+    throw std::runtime_error("Binary cache is corrupt or truncated: " + path.string());
+  }
+  return value;
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Writes an unsigned integer using variable-length encoding.
+///
+/// @param out Output stream.
+/// @param value Value to write.
+////////////////////////////////////////////////////////////
+void WriteVarUint(std::ostream& out, std::uint64_t value);
+
+////////////////////////////////////////////////////////////
+/// @brief Reads an unsigned integer written with WriteVarUint.
+///
+/// @param in Input stream.
+/// @param value Output value.
+/// @return True when a value was read.
+////////////////////////////////////////////////////////////
+bool ReadVarUint(std::istream& in, std::uint64_t& value);
+
+////////////////////////////////////////////////////////////
+/// @brief Writes a length-prefixed string to a binary stream.
+///
+/// @param out Output stream.
+/// @param value String payload to write.
+////////////////////////////////////////////////////////////
+void WriteBinaryString(
+    std::ostream& out,
+    const std::string& value);
+
+////////////////////////////////////////////////////////////
+/// @brief Reads a length-prefixed string from a binary stream.
+///
+/// @param in Input stream.
+/// @param path File path used in corruption/truncation diagnostics.
+/// @return String payload.
+/// @throws std::runtime_error If the stream is truncated or corrupt.
+////////////////////////////////////////////////////////////
+std::string ReadBinaryString(
+    std::istream& in,
+    const std::filesystem::path& path);
+
+////////////////////////////////////////////////////////////
+/// @brief Writes qubit coordinates to a binary stream.
+///
+/// @param out Output stream.
+/// @param qubit Coordinate vector to write.
+////////////////////////////////////////////////////////////
+void WriteBinaryQubitCoordinates(
+    std::ostream& out,
+    const QubitCoordinates& qubit);
+
+////////////////////////////////////////////////////////////
+/// @brief Reads qubit coordinates from a binary stream.
+///
+/// @param in Input stream.
+/// @param path File path used in corruption/truncation diagnostics.
+/// @return Coordinate vector.
+////////////////////////////////////////////////////////////
+QubitCoordinates ReadBinaryQubitCoordinates(
+    std::istream& in,
+    const std::filesystem::path& path);
+
+////////////////////////////////////////////////////////////
+/// @brief Writes a circuit location to a binary stream.
+///
+/// @param out Output stream.
+/// @param location Circuit location to write.
+////////////////////////////////////////////////////////////
+void WriteBinaryCircuitLocation(
+    std::ostream& out,
+    const CircuitLocation& location);
+
+////////////////////////////////////////////////////////////
+/// @brief Reads a circuit location from a binary stream.
+///
+/// @param in Input stream.
+/// @param path File path used in corruption/truncation diagnostics.
+/// @return Circuit location.
+////////////////////////////////////////////////////////////
+CircuitLocation ReadBinaryCircuitLocation(
+    std::istream& in,
+    const std::filesystem::path& path);
+
+////////////////////////////////////////////////////////////
+/// @brief Writes a detector identity to a binary stream.
+///
+/// Detector entries and cycle vectors are sorted before writing so equivalent
+/// unordered maps serialize deterministically.
+///
+/// @param out Output stream.
+/// @param detector Detector identity to write.
+////////////////////////////////////////////////////////////
+void WriteBinaryDetector(
+    std::ostream& out,
+    const Detector& detector);
+
+////////////////////////////////////////////////////////////
+/// @brief Reads a detector identity from a binary stream.
+///
+/// @param in Input stream.
+/// @param path File path used in corruption/truncation diagnostics.
+/// @return Detector identity.
+////////////////////////////////////////////////////////////
+Detector ReadBinaryDetector(
+    std::istream& in,
+    const std::filesystem::path& path);
+
+////////////////////////////////////////////////////////////
+/// @brief Throws if a binary output stream failed.
+///
+/// @param out Output stream to inspect.
+/// @param path File path used in write-failure diagnostics.
+/// @throws std::runtime_error If @p out is in a failed state.
+////////////////////////////////////////////////////////////
+void EnsureGoodBinaryWrite(
+    const std::ostream& out,
+    const std::filesystem::path& path);
+
+////////////////////////////////////////////////////////////
+/// @brief Builds the deterministic serialized lookup table for sampled fault-operation labels.
+///
+/// @return Serialized fault-operation label table.
+////////////////////////////////////////////////////////////
+std::vector<std::string> BuildSerializedFaultOperationLabelTable();
+
+////////////////////////////////////////////////////////////
+/// @brief Returns the deterministic serialized fault-operation lookup table.
+///
+/// @return Process-lifetime label table.
+////////////////////////////////////////////////////////////
+const std::vector<std::string>& GetSerializedFaultOperationLabelTable();
+
+////////////////////////////////////////////////////////////
+/// @brief Builds a reverse lookup map for a deterministic string table.
+///
+/// @param labels Label table.
+/// @return Label-to-index map.
+////////////////////////////////////////////////////////////
+std::unordered_map<std::string, std::uint16_t> BuildSerializedStringIndexMap(
+    const std::vector<std::string>& labels);
+
+////////////////////////////////////////////////////////////
+/// @brief Returns the reverse lookup map for serialized fault-operation labels.
+///
+/// @return Label-to-index map.
+////////////////////////////////////////////////////////////
+const std::unordered_map<std::string, std::uint16_t>& GetSerializedFaultOperationLabelIndexMap();
+
+#endif  // SERIALIZATION_HPP

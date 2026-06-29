@@ -1,0 +1,12 @@
+#pragma once
+
+#include <filesystem>
+
+////////////////////////////////////////////////////////////
+/// @brief Root directory where circuit visualization tests write .tex/.pdf artifacts.
+///
+/// Populated by CMake as ${CMAKE_BINARY_DIR}/Testing/Results/Visualizations/Testing (run tests from build/ or use ctest).
+////////////////////////////////////////////////////////////
+inline std::filesystem::path FaultSimCircuitVizTestArtifactDir() {
+  return std::filesystem::path(R"(@FAULTSIM_CIRCUIT_VIZ_ARTIFACT_DIR@)");
+}

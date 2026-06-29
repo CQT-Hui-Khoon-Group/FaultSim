@@ -1,0 +1,310 @@
+////////////////////////////////////////////////////////////
+/// @file CircuitLayout.cpp
+/// @brief Circuit layout transformation and inspection helpers.
+///
+/// Author: Mark Myers II with the aid of Cursor
+/// Tabsize: 2 spaces
+////////////////////////////////////////////////////////////
+
+#include <Simulation/Utility/CircuitLayout.hpp>
+#include <Simulation/Utility/Operations.hpp>
+
+#include <algorithm>
+#include <numeric>
+#include <stdexcept>
+#include <unordered_set>
+
+CircuitLayout ConstructInverseCircuit(const CircuitLayout& circuitLayout) {
+  CircuitLayout inverseCircuitLayout;
+  
+  for (const auto& instructionCycle : circuitLayout) {
+    InstructionCycle inverseInstructionCycle;
+    for (const auto& [operation, qubits] : instructionCycle) {
+      if (!INVERSE_CLIFFORD_OPERATIONS.contains(operation)) {
+        throw std::invalid_argument("ConstructInverseCircuit: Invalid operation: " + operation);
+      }
+      auto inverseOperation = INVERSE_CLIFFORD_OPERATIONS.at(operation);
+      inverseInstructionCycle[inverseOperation] = qubits;
+    }
+    inverseCircuitLayout.push_back(inverseInstructionCycle);
+  }
+
+  std::reverse(inverseCircuitLayout.begin(), inverseCircuitLayout.end());
+  return inverseCircuitLayout;
+}
+
+CircuitLayout ExpandCliffordOperationToPrimitiveExecutionLayout(
+    const std::string& operation,
+    const std::vector<QubitCoordinates>& qubits) {
+  const auto ExtractPairControls = [&qubits]() {
+    if (qubits.size() % 2 != 0) {
+      throw std::invalid_argument(
+          "ExpandCliffordOperationToPrimitiveExecutionLayout: two-qubit operation requires pairs");
+    }
+    std::vector<QubitCoordinates> controls;
+    controls.reserve(qubits.size() / 2);
+    for (std::size_t index = 0; index < qubits.size(); index += 2) {
+      controls.push_back(qubits[index]);
+    }
+    return controls;
+  };
+  const auto ExtractPairTargets = [&qubits]() {
+    if (qubits.size() % 2 != 0) {
+      throw std::invalid_argument(
+          "ExpandCliffordOperationToPrimitiveExecutionLayout: two-qubit operation requires pairs");
+    }
+    std::vector<QubitCoordinates> targets;
+    targets.reserve(qubits.size() / 2);
+    for (std::size_t index = 0; index < qubits.size(); index += 2) {
+      targets.push_back(qubits[index + 1]);
+    }
+    return targets;
+  };
+  const auto ReversePairs = [&qubits]() {
+    if (qubits.size() % 2 != 0) {
+      throw std::invalid_argument(
+          "ExpandCliffordOperationToPrimitiveExecutionLayout: SWAP requires pairs");
+    }
+    std::vector<QubitCoordinates> reversed;
+    reversed.reserve(qubits.size());
+    for (std::size_t index = 0; index < qubits.size(); index += 2) {
+      reversed.push_back(qubits[index + 1]);
+      reversed.push_back(qubits[index]);
+    }
+    return reversed;
+  };
+
+  CircuitLayout expandedLayout;
+
+  const auto allQubitExpansionIt =
+      CLIFFORD_PRIMITIVE_EXECUTION_EXPANSIONS_ALL_QUBITS.find(operation);
+  if (allQubitExpansionIt != CLIFFORD_PRIMITIVE_EXECUTION_EXPANSIONS_ALL_QUBITS.end()) {
+    for (const std::string& primitiveOperation : allQubitExpansionIt->second) {
+      if (!qubits.empty()) {
+        expandedLayout.push_back(InstructionCycle{{primitiveOperation, qubits}});
+      }
+    }
+    return expandedLayout;
+  }
+
+  if (qubits.size() % 2 != 0) {
+    throw std::invalid_argument(
+        "ExpandCliffordOperationToPrimitiveExecutionLayout: two-qubit operation requires pairs");
+  }
+
+  if (operation == "CNOT" || operation == "CX") {
+    if (!qubits.empty()) {
+      expandedLayout.push_back(InstructionCycle{{"CNOT", qubits}});
+    }
+    return expandedLayout;
+  }
+  if (operation == "CZ") {
+    const std::vector<QubitCoordinates> targets = ExtractPairTargets();
+    if (!targets.empty()) {
+      expandedLayout.push_back(InstructionCycle{{"H", targets}});
+      expandedLayout.push_back(InstructionCycle{{"CNOT", qubits}});
+      expandedLayout.push_back(InstructionCycle{{"H", targets}});
+    }
+    return expandedLayout;
+  }
+  if (operation == "CY") {
+    const std::vector<QubitCoordinates> targets = ExtractPairTargets();
+    if (!targets.empty()) {
+      expandedLayout.push_back(InstructionCycle{{"St", targets}});
+      expandedLayout.push_back(InstructionCycle{{"CNOT", qubits}});
+      expandedLayout.push_back(InstructionCycle{{"S", targets}});
+    }
+    return expandedLayout;
+  }
+  if (operation == "XCY") {
+    const std::vector<QubitCoordinates> controls = ExtractPairControls();
+    const std::vector<QubitCoordinates> targets = ExtractPairTargets();
+    if (!controls.empty()) {
+      expandedLayout.push_back(InstructionCycle{{"H", controls}});
+      expandedLayout.push_back(InstructionCycle{{"St", targets}});
+      expandedLayout.push_back(InstructionCycle{{"CNOT", qubits}});
+      expandedLayout.push_back(InstructionCycle{{"S", targets}});
+      expandedLayout.push_back(InstructionCycle{{"H", controls}});
+    }
+    return expandedLayout;
+  }
+  if (operation == "SWAP") {
+    const std::vector<QubitCoordinates> reversedPairs = ReversePairs();
+    if (!reversedPairs.empty()) {
+      expandedLayout.push_back(InstructionCycle{{"CNOT", qubits}});
+      expandedLayout.push_back(InstructionCycle{{"CNOT", reversedPairs}});
+      expandedLayout.push_back(InstructionCycle{{"CNOT", qubits}});
+    }
+    return expandedLayout;
+  }
+
+  throw std::invalid_argument(
+      "ExpandCliffordOperationToPrimitiveExecutionLayout: unsupported Clifford operation: " +
+      operation);
+}
+
+CircuitLayout ExpandCliffordCircuitToPrimitiveExecutionLayout(
+    const CircuitLayout& circuitLayout) {
+  CircuitLayout expandedLayout;
+  for (const InstructionCycle& instructionCycle : circuitLayout) {
+    for (const auto& [operation, qubits] : instructionCycle) {
+      CircuitLayout expandedOperation =
+          ExpandCliffordOperationToPrimitiveExecutionLayout(operation, qubits);
+      expandedLayout.insert(
+          expandedLayout.end(),
+          expandedOperation.begin(),
+          expandedOperation.end());
+    }
+  }
+  return expandedLayout;
+}
+
+std::size_t CountLeadingRegisterWidePauliResets(
+    const CircuitLayout& layout,
+    const std::vector<QubitCoordinates>& orderedQubits) {
+  static const std::vector<std::string> prep = {"RZ", "RX", "RY", "R_Z", "R_X", "R_Y"};
+  std::size_t index = 0;
+  while (index < layout.size()) {
+    const InstructionCycle& cycle = layout[index];
+    bool matched = false;
+    if (cycle.size() == 1) {
+      const auto& [operation, qubits] = *cycle.begin();
+      if (qubits.size() == orderedQubits.size()) {
+        bool targetsMatch = true;
+        for (std::size_t i = 0; i < orderedQubits.size(); ++i) {
+          if (qubits[i] != orderedQubits[i]) {
+            targetsMatch = false;
+            break;
+          }
+        }
+        if (targetsMatch) {
+          for (const auto& op : prep) {
+            if (operation == op) {
+              matched = true;
+              break;
+            }
+          }
+        }
+      }
+    }
+    if (!matched) {
+      break;
+    }
+    ++index;
+  }
+  return index;
+}
+
+CircuitLayout ConstructInterleavedCircuit(const std::vector<CircuitLayout>& circuits) {
+  size_t maxDepth = 0;
+  for (const auto& circuit : circuits) {
+    maxDepth = std::max(maxDepth, circuit.size());
+  }
+
+  CircuitLayout interleavedCircuit;
+  interleavedCircuit.resize(maxDepth);
+
+  for (const auto& circuit : circuits) {
+    for (size_t cycle = 0; cycle < maxDepth; cycle++) {
+      if (circuit.size() <= cycle) {
+        continue;
+      }
+      const auto& instructionCycle = circuit[cycle];
+      for (const auto& [operation, qubits] : instructionCycle) {
+        auto& operationQubits = interleavedCircuit[cycle][operation];
+        operationQubits.insert(operationQubits.end(), qubits.begin(), qubits.end());
+      }
+    }
+  }
+
+  return interleavedCircuit;
+}
+
+std::set<QubitCoordinates> GetQubitCoordinates(const CircuitLayout& circuitLayout) {
+  std::set<QubitCoordinates> uniqueQubitCoordinates; 
+  for (const auto& instructionCycle : circuitLayout) {
+    for (const auto& [operation, qubits] : instructionCycle) {
+      for (const auto& qubit : qubits) {
+        uniqueQubitCoordinates.insert(qubit);
+      }
+    }
+  }
+  return uniqueQubitCoordinates;
+}
+
+std::vector<CircuitLayout> SplitCircuitIntoSubcircuits(
+    const CircuitLayout& circuitLayout,
+    int numSubcircuits,
+    bool splitByDepth) {
+  if (numSubcircuits <= 0) {
+    throw std::invalid_argument("Number of subcircuits must be positive");
+  }
+  
+  if (circuitLayout.empty()) {
+    return std::vector<CircuitLayout>(numSubcircuits);
+  }
+  
+  std::vector<CircuitLayout> subcircuits(numSubcircuits);
+  
+  if (!splitByDepth) {
+    // Count non-identity operations in each instruction cycle
+    std::vector<int> operationCounts;
+    for (const auto& instructionCycle : circuitLayout) {
+      int cycleCount = 0;
+      for (const auto& [operation, qubits] : instructionCycle) {
+        if (operation != "I" && !operation.empty()) {  // Non-identity operation
+          cycleCount += qubits.size();
+        }
+      }
+      operationCounts.push_back(cycleCount);
+    }
+    
+    // Calculate total operations and operations per subcircuit
+    int totalOperations = std::accumulate(operationCounts.begin(), operationCounts.end(), 0);
+    int operationsPerSubcircuit = totalOperations / numSubcircuits;
+    int remainder = totalOperations % numSubcircuits;
+    
+    int currentSubcircuit = 0;
+    int currentOperationCount = 0;
+    
+    for (size_t i = 0; i < circuitLayout.size(); i++) {
+      subcircuits[currentSubcircuit].push_back(circuitLayout[i]);
+      currentOperationCount += operationCounts[i];
+      
+      // Check if we should move to the next subcircuit
+      int targetOperations = operationsPerSubcircuit + (currentSubcircuit < remainder ? 1 : 0);
+      if (currentOperationCount >= targetOperations && currentSubcircuit < numSubcircuits - 1) {
+        currentSubcircuit++;
+        currentOperationCount = 0;
+      }
+    }
+  } else {
+    // Split by instruction-cycle depth
+    int subcircuitSize = circuitLayout.size() / numSubcircuits;
+    int remainder = circuitLayout.size() % numSubcircuits;
+    int circuitIndex = 0;
+    
+    for (int t = 0; t < numSubcircuits; t++) {
+      int currentSubcircuitSize = subcircuitSize + (t < remainder ? 1 : 0);
+      for (int i = 0; i < currentSubcircuitSize; i++) {
+        subcircuits[t].push_back(circuitLayout[circuitIndex++]);
+      }
+    }
+  }
+  
+  return subcircuits;
+}
+
+CircuitLayout AppendQubitCoordinate(
+    const CircuitLayout& circuitLayout,
+    std::uint16_t value) {
+  CircuitLayout newCircuitLayout = circuitLayout;
+  for (auto& instructionCycle : newCircuitLayout) {
+    for (auto& [operation, qubits] : instructionCycle) {
+      for (auto& qubit : qubits) {
+        qubit.push_back(value);
+      }
+    }
+  }
+  return newCircuitLayout;
+}

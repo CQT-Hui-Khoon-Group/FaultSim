@@ -1,0 +1,200 @@
+////////////////////////////////////////////////////////////
+/// @file test_state_vector.cpp
+/// @brief Unit tests for the QuEST-backed StateVector simulator.
+///
+/// Author: Mark Myers II with the aid of Cursor
+/// Tabsize: 2 spaces
+////////////////////////////////////////////////////////////
+
+#include <gtest/gtest.h>
+#include <Simulation/Circuit/Random.hpp>
+#include <Simulation/Encoding/Encoding.hpp>
+#include <Simulation/Noise/Noise.hpp>
+#include <Simulation/Simulator/StateVector.hpp>
+#include <Simulation/Simulator/StabilizerState.hpp>
+#include <Simulation/Utility/Utility.hpp>
+
+#include <cmath>
+#include <random>
+#include <vector>
+
+class StateVectorTest : public ::testing::Test {
+protected:
+  std::mt19937 rng{42};
+};
+
+/// @brief Builds a one-cycle Z-basis measurement layout on @p qubit.
+static CircuitLayout BuildStateVectorMzMeasurementLayout(
+    const QubitCoordinates& qubit) {
+  CircuitLayout measurementLayout;
+  measurementLayout.push_back({{"MZ", {qubit}}});
+  return measurementLayout;
+}
+
+/// @brief Initializes unitary X measurement noise for the provided one-qubit layout.
+static void InitializeStateVectorMeasurementNoise(
+    Noise& noise,
+    Encoding& encoding,
+    const CircuitLayout& measurementLayout) {
+  std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
+      {"MeasuredCircuit", measurementLayout}};
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+      {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "MeasuredCircuit"}}}};
+  encoding().Initialize(circuitLayouts, initObs, noise, false, true, "StateVector");
+  noise.localization().Initialize(encoding, noise);
+  noise.localization().UpdateNoiseParameter(1.0, 0);
+  noise.localization().ConstructNoiseMap(encoding, noise);
+}
+
+TEST_F(StateVectorTest, Construction) {
+  StateVector state(1, rng);
+  EXPECT_EQ(state.GetNumQubits(), 1u);
+}
+
+class StateVectorNQubitsTest : public StateVectorTest,
+                               public ::testing::WithParamInterface<int> {};
+
+TEST_P(StateVectorNQubitsTest, SingleQubitCliffordGates) {
+  const int numQubits = GetParam();
+  StateVector state(numQubits, rng);
+  std::unordered_map<std::uint64_t, std::int8_t> meas;
+  EXPECT_NO_THROW(state.ApplyOperation("H", {0}, meas));
+  EXPECT_NO_THROW(state.ApplyOperation("S", {0}, meas));
+  EXPECT_NO_THROW(state.ApplyOperation("X", {0}, meas));
+  EXPECT_NO_THROW(state.ApplyOperation("Z", {0}, meas));
+  EXPECT_NO_THROW(state.ApplyOperation("MZ", {0}, meas));
+}
+
+TEST_P(StateVectorNQubitsTest, TwoQubitGates) {
+  if (GetParam() < 2) {
+    return;
+  }
+  StateVector state(static_cast<uint64_t>(GetParam()), rng);
+  std::unordered_map<std::uint64_t, std::int8_t> meas;
+  EXPECT_NO_THROW(state.ApplyOperation("CNOT", {0, 1}, meas));
+  EXPECT_NO_THROW(state.ApplyOperation("CZ", {0, 1}, meas));
+}
+
+TEST_P(StateVectorNQubitsTest, RandomCliffordEvolve) {
+  const int n = GetParam();
+  CircuitLayout layout;
+  try {
+    layout = Random::GenerateRandomCliffordUnitaryCircuit(n);
+  } catch (const std::exception& e) {
+    GTEST_SKIP() << "Random Clifford unitary generation unavailable (Qiskit/Python): " << e.what();
+  }
+  StateVector state(n, rng);
+  EXPECT_NO_THROW(state.Evolve({layout}));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    N1Through7,
+    StateVectorNQubitsTest,
+    ::testing::Values(1, 2, 3, 4, 5, 6, 7));
+
+TEST_F(StateVectorTest, IdentityBodyThenMzReadout) {
+  if (!isQuESTEnvInit()) {
+    initQuESTEnv();
+  }
+  constexpr int numQubits = 3;
+  std::vector<QubitCoordinates> registerQubits;
+  registerQubits.reserve(numQubits);
+  for (int q = 0; q < numQubits; ++q) {
+    registerQubits.push_back({{static_cast<unsigned short>(q)}});
+  }
+  CircuitLayout body;
+  body.push_back({{"I", registerQubits}});
+  body.push_back({{"I", registerQubits}});
+  CircuitLayout observable = ConstructInverseCircuit(body);
+  InstructionCycle measurementCycle;
+  for (const auto& qubit : registerQubits) {
+    measurementCycle["MZ"].push_back(qubit);
+  }
+  observable.push_back(measurementCycle);
+
+  StateVector state(numQubits, rng);
+  state.Evolve({body});
+  StateVector copy(state);
+  EXPECT_NO_THROW(copy.Evolve({observable}));
+  const auto& measurementHistory = copy.GetMeasurementRegister();
+  ASSERT_FALSE(measurementHistory.empty());
+  const auto& outcomes = measurementHistory.rbegin()->second;
+  for (const auto& qubit : registerQubits) {
+    ASSERT_TRUE(outcomes.contains(qubit));
+    EXPECT_EQ(outcomes.at(qubit), 1);
+  }
+}
+
+TEST_F(StateVectorTest, BellStateMzOutcomesValid) {
+  auto expectCorrelatedPauliOutcomes = [](const std::vector<std::int8_t>& outcomes) {
+    ASSERT_EQ(outcomes.size(), 2u);
+    for (const std::int8_t outcome : outcomes) {
+      EXPECT_TRUE(outcome == 1 || outcome == -1 || outcome == 2 || outcome == -2);
+    }
+    const std::int8_t sign0 = outcomes[0] < 0 ? static_cast<std::int8_t>(-1) : static_cast<std::int8_t>(1);
+    const std::int8_t sign1 = outcomes[1] < 0 ? static_cast<std::int8_t>(-1) : static_cast<std::int8_t>(1);
+    EXPECT_EQ(sign0, sign1);
+  };
+
+  StabilizerState stab(2, rng);
+  stab.H({0});
+  stab.CNOT({0, 1});
+  expectCorrelatedPauliOutcomes(stab.MZ({0, 1}));
+
+  StateVector sv(2, rng);
+  std::unordered_map<std::uint64_t, std::int8_t> meas;
+  sv.ApplyOperation("H", {0}, meas);
+  sv.ApplyOperation("CNOT", {0, 1}, meas);
+  sv.ApplyOperation("MZ", {0, 1}, meas);
+  expectCorrelatedPauliOutcomes(std::vector<std::int8_t>{meas.at(0), meas.at(1)});
+}
+
+TEST_F(StateVectorTest, BellStatePeekPauliExpectations) {
+  StateVector state(2, rng);
+  std::unordered_map<std::uint64_t, std::int8_t> meas;
+  state.ApplyOperation("H", {0}, meas);
+  state.ApplyOperation("CNOT", {0, 1}, meas);
+
+  const PauliOperator identity{false, {}};
+  const PauliOperator xx{false, {{{0}, 'X'}, {{1}, 'X'}}};
+  const PauliOperator yy{false, {{{0}, 'Y'}, {{1}, 'Y'}}};
+  const PauliOperator zz{false, {{{0}, 'Z'}, {{1}, 'Z'}}};
+  const PauliOperator z0{false, {{{0}, 'Z'}}};
+
+  EXPECT_NEAR(state.PeekPauliExpectation(identity), 1.0, 1e-12);
+  EXPECT_NEAR(state.PeekPauliExpectation(xx), 1.0, 1e-12);
+  EXPECT_NEAR(state.PeekPauliExpectation(yy), -1.0, 1e-12);
+  EXPECT_NEAR(state.PeekPauliExpectation(zz), 1.0, 1e-12);
+  EXPECT_NEAR(state.PeekPauliExpectation(z0), 0.0, 1e-12);
+}
+
+TEST_F(StateVectorTest, PeekPauliExpectationUsesBackendQubitIds) {
+  StateVector state(2, rng);
+  std::unordered_map<std::uint64_t, std::int8_t> meas;
+  state.ApplyOperation("X", {1}, meas);
+
+  const PauliOperator z0{false, {{{0}, 'Z'}}};
+  const PauliOperator z1{false, {{{1}, 'Z'}}};
+
+  EXPECT_NEAR(state.PeekPauliExpectation(z0), 1.0, 1e-12);
+  EXPECT_NEAR(state.PeekPauliExpectation(z1), -1.0, 1e-12);
+}
+
+TEST_F(StateVectorTest, AppliesMeasurementNoiseBeforeIdealMeasurement) {
+  if (!isQuESTEnvInit()) {
+    initQuESTEnv();
+  }
+  const QubitCoordinates qubit{{0}};
+  const CircuitLayout measurementLayout = BuildStateVectorMzMeasurementLayout(qubit);
+  Noise noise("Unitary(X)[CircuitLevel]", {1.0, 1.0, 1});
+  Encoding encoding("None", "StateVector");
+  InitializeStateVectorMeasurementNoise(noise, encoding, measurementLayout);
+
+  StateVector state(1, rng);
+  EXPECT_NO_THROW(state.Evolve({measurementLayout}, SampledFaultConfiguration{}, noise));
+  const auto& measurementHistory = state.GetMeasurementRegister();
+  ASSERT_FALSE(measurementHistory.empty());
+  const auto& outcomes = measurementHistory.rbegin()->second;
+  ASSERT_TRUE(outcomes.contains(qubit));
+  EXPECT_EQ(outcomes.at(qubit), -1);
+}

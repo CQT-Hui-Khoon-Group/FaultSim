@@ -1,0 +1,128 @@
+////////////////////////////////////////////////////////////
+/// @file PauliTwirling.hpp
+/// @brief Defines a channel wrapper that converts an inner channel to its Pauli-twirled channel.
+///
+/// Author: Mark Myers II with the aid of Cursor
+/// Tabsize: 2 spaces
+////////////////////////////////////////////////////////////
+
+#ifndef PAULI_TWIRLING_HPP
+#define PAULI_TWIRLING_HPP
+
+#include "Channel.hpp"
+
+#include <memory>
+#include <string>
+#include <tuple>
+#include <unordered_map>
+#include <vector>
+
+////////////////////////////////////////////////////////////
+/// @brief Tolerance below which Pauli-twirled probabilities are treated as zero.
+////////////////////////////////////////////////////////////
+inline constexpr double PAULI_TWIRLING_ZERO_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Tolerance for renormalizing numerically drifted Pauli-twirled distributions.
+////////////////////////////////////////////////////////////
+inline constexpr double PAULI_TWIRLING_NORMALIZATION_TOLERANCE = 1e-10;
+
+////////////////////////////////////////////////////////////
+/// @class PauliTwirling
+/// @brief Wraps any channel and exposes the Pauli-twirled version of its Kraus representation.
+///
+/// The requested WRST channel infidelity is resolved by the inner channel first.
+/// The resulting Kraus operators are expanded in the Pauli basis and converted
+/// to a Pauli channel by discarding interference terms.
+////////////////////////////////////////////////////////////
+class PauliTwirling : public ChannelBase {
+  public:
+    ////////////////////////////////////////////////////////////
+    /// @brief Constructor for PauliTwirling.
+    ///
+    /// @param channelArgs Wrapped channel identifier inside the PauliTwirling parentheses.
+    /// @param noiseRange Configured physical noise-parameter range used by channel-strength solvers.
+    ////////////////////////////////////////////////////////////
+    PauliTwirling(
+        const std::string& channelArgs,
+        const std::tuple<double, double, int>& noiseRange);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Normalizes the wrapped channel identifier.
+    ///
+    /// @param channelArgs Wrapped channel identifier.
+    /// @return Canonical wrapped channel identifier.
+    ////////////////////////////////////////////////////////////
+    static std::string NormalizeArgumentFormat(
+        const std::string& channelArgs);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Retrieves the Pauli-twirled Kraus operators for the inner channel at the requested WRST infidelity.
+    ///
+    /// @param channelInfidelity Canonical WRST channel infidelity for the inner channel.
+    /// @param numQubits Number of qubits in the channel.
+    /// @return Kraus operators of the twirled Pauli channel.
+    ////////////////////////////////////////////////////////////
+    std::vector<Eigen::MatrixXcd> GetKrausOperators(
+        double channelInfidelity,
+        int numQubits) const override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Retrieves the exact Pauli distribution of the twirled inner channel.
+    ///
+    /// @param channelInfidelity Canonical WRST channel infidelity for the inner channel.
+    /// @param numQubits Number of qubits in the channel.
+    /// @return Pauli operation probabilities.
+    ////////////////////////////////////////////////////////////
+    std::unordered_map<std::string, double> GetExactDistribution(
+        double channelInfidelity,
+        int numQubits) const override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Generates Pauli-twirled Kraus operators for an inner channel strength.
+    ///
+    /// @param channelStrength Inner channel strength parameter.
+    /// @param numQubits Number of qubits in the channel.
+    /// @return Kraus operators of the twirled Pauli channel.
+    ////////////////////////////////////////////////////////////
+    std::vector<Eigen::MatrixXcd> GenerateKrausOperators(
+        double channelStrength,
+        int numQubits) const override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Creates a copy of the current PauliTwirling object.
+    ///
+    /// @return A unique pointer to the cloned PauliTwirling object.
+    ////////////////////////////////////////////////////////////
+    std::unique_ptr<ChannelBase> Clone() const override;
+
+  private:
+    ////////////////////////////////////////////////////////////
+    /// @brief Calculates Pauli probabilities from Kraus operators.
+    ///
+    /// @param krausOperators Kraus operators to Pauli-twirl.
+    /// @param numQubits Number of qubits in the channel.
+    /// @return Pauli operation probabilities.
+    ////////////////////////////////////////////////////////////
+    std::unordered_map<std::string, double> CalculateTwirledPauliDistribution(
+        const std::vector<Eigen::MatrixXcd>& krausOperators,
+        int numQubits) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Builds Kraus operators from a Pauli probability distribution.
+    ///
+    /// @param distribution Pauli operation probabilities.
+    /// @param numQubits Number of qubits in the channel.
+    /// @return Kraus operators sqrt(p_P) P for positive probabilities.
+    ////////////////////////////////////////////////////////////
+    std::vector<Eigen::MatrixXcd> BuildTwirledKrausOperators(
+        const std::unordered_map<std::string, double>& distribution,
+        int numQubits) const;
+
+    ///////////////////////////////////////////
+    /// Wrapped channel whose concrete channel model is Pauli-twirled.
+    ///////////////////////////////////////////
+    Channel innerChannel;
+};
+
+#endif  // PAULI_TWIRLING_HPP

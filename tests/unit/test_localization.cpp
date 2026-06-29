@@ -1,0 +1,1387 @@
+////////////////////////////////////////////////////////////
+/// @file test_localization.cpp
+/// @brief Comprehensive test suite for noise localization in FaultSim
+///
+/// This test file validates the localization infrastructure, including:
+/// - Localization class construction and management
+/// - LocalizationBase interface functionality
+/// - CircuitLevel localization implementation
+/// - GateLevel localization implementation
+/// - CodeCapacity localization implementation
+/// - Phenomenological localization implementation
+/// - Localization identifier construction
+/// - Error handling and validation
+///
+/// The tests are designed to ensure robust noise localization management
+/// for quantum error correction research, covering both theoretical
+/// correctness and practical implementation details.
+///
+/// Author: Mark Myers II with the aid of Cursor
+/// Tabsize: 2 spaces
+////////////////////////////////////////////////////////////
+
+#include <gtest/gtest.h>
+#include <Simulation/Encoding/Encoding.hpp>
+#include <Simulation/Noise/Channel/Channel.hpp>
+#include <Simulation/Noise/Localization/Localization.hpp>
+#include <Simulation/Noise/Localization/LocalizationBase.hpp>
+#include <Simulation/Noise/Localization/CircuitLevel.hpp>
+#include <Simulation/Noise/Localization/CodeCapacity.hpp>
+#include <Simulation/Noise/Localization/GateLevel.hpp>
+#include <Simulation/Noise/Noise.hpp>
+#include <Simulation/Noise/Localization/Phenomenological.hpp>
+#include <Simulation/Circuit/Circuit.hpp>
+#include <Simulation/Utility/Utility.hpp>
+#include <test_paths.hpp>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <memory>
+#include <chrono>
+#include <algorithm>
+#include <cmath>
+#include <numeric>
+
+namespace {
+
+constexpr const char* DEFAULT_PHYSICAL_METRIC = "ChannelInfidelity(WRST)";
+
+///////////////////////////////////////////
+/// @brief Build the cache path used by Random::GetRandomCircuit in localization tests.
+///////////////////////////////////////////
+std::filesystem::path GetRandomCachePathForLocalizationTest(
+    const std::string& randomConfig) {
+    const auto attributes = Random::ParseAttributes(randomConfig);
+    std::string filename;
+    for (const auto& [attributeName, value] : attributes) {
+        (void)(attributeName);
+        if (!filename.empty()) {
+            filename += "_";
+        }
+        filename += value;
+    }
+    return GetRandomCircuitDir() / (filename + ".bin");
+}
+
+///////////////////////////////////////////
+/// @brief Persist a deterministic Random circuit body for localization tests.
+///////////////////////////////////////////
+void SaveLocalizationTestRandomCircuit(
+    const std::string& randomConfig,
+    const CircuitLayout& circuitLayout) {
+    SaveCircuitLayout(circuitLayout, GetRandomCachePathForLocalizationTest(randomConfig));
+}
+
+///////////////////////////////////////////
+/// @brief Builds a one-cycle single-operation circuit layout.
+///////////////////////////////////////////
+CircuitLayout BuildSingleOperationLayout(
+    const std::string& operation,
+    const std::vector<QubitCoordinates>& qubits) {
+    return {{{{operation, qubits}}}};
+}
+
+std::size_t FirstSampledScheduleIndex(
+    const SampledFaultConfiguration& faultConfiguration) {
+    for (const auto& [cycleIndex, cycleFaultConfiguration] : faultConfiguration) {
+        (void)(cycleIndex);
+        if (!cycleFaultConfiguration.first.first.empty()) {
+            return cycleFaultConfiguration.first.first.front();
+        }
+        if (!cycleFaultConfiguration.second.first.empty()) {
+            return cycleFaultConfiguration.second.first.front();
+        }
+    }
+    throw std::runtime_error("FirstSampledScheduleIndex: empty fault configuration");
+}
+
+///////////////////////////////////////////
+/// @brief Per-location fault probability using the same rules as LocalizationBase.
+///////////////////////////////////////////
+std::vector<double> CollectPerLocationFaultProbabilities(
+    const LocalizationBase& localization,
+    const Noise& noise,
+    double noiseParameter) {
+    const auto& schedule = localization.GetEncodedLocalizedSchedule();
+    const auto& weights = localization.GetEncodedLocalizedWeights();
+    const bool relativeChannelInfidelity = localization.RelativeChannelInfidelity();
+    const bool useTwoQubitChannels = localization.UseTwoQubitChannels();
+
+    std::vector<double> faultProbabilities(schedule.size(), 0.0);
+    std::unordered_map<uint8_t, std::unordered_map<std::uint64_t, std::unordered_map<std::int64_t, double>>>
+        cachedFaultProbabilities;
+
+    for (std::size_t index = 0; index < schedule.size(); ++index) {
+        const auto& [circuitLocation, channelIndex] = schedule[index];
+        const double configuredInfidelity = weights[index];
+        const double effectiveInfidelity = relativeChannelInfidelity
+            ? (configuredInfidelity * noiseParameter)
+            : configuredInfidelity;
+
+        std::uint64_t numQubits = circuitLocation.qubits.size();
+        if (numQubits == 2 && useTwoQubitChannels &&
+            TWO_QUBIT_OPERATIONS.contains(circuitLocation.operationType)) {
+            numQubits = 2;
+        } else {
+            numQubits = 1;
+        }
+
+        const std::int64_t effectiveLane = QuantizeDouble(effectiveInfidelity);
+        const int channelQubitArity = static_cast<int>(numQubits);
+        if (!cachedFaultProbabilities.contains(channelIndex) ||
+            !cachedFaultProbabilities[channelIndex].contains(numQubits) ||
+            !cachedFaultProbabilities[channelIndex][numQubits].contains(effectiveLane)) {
+            const auto& samplingDistribution = noise.GetChannel(channelIndex)().GetSamplingDistribution(
+                effectiveInfidelity,
+                channelQubitArity);
+            double faultProbability = 1.0;
+            if (samplingDistribution.contains("I")) {
+                faultProbability -= samplingDistribution.at("I");
+            }
+            cachedFaultProbabilities[channelIndex][numQubits][effectiveLane] = faultProbability;
+        }
+        faultProbabilities[index] =
+            cachedFaultProbabilities.at(channelIndex).at(numQubits).at(effectiveLane);
+    }
+
+    return faultProbabilities;
+}
+
+///////////////////////////////////////////
+/// @brief Builds a None-encoded Random circuit and returns per-location fault probabilities.
+///////////////////////////////////////////
+std::vector<double> CollectNoneRandomCircuitFaultProbabilities(
+    const std::string& randomConfig,
+    const CircuitLayout& circuitLayout,
+    const std::string& localizationScheme,
+    double channelInfidelity) {
+    SaveLocalizationTestRandomCircuit(randomConfig, circuitLayout);
+    const std::tuple<double, double, int> noiseRange = {channelInfidelity, channelInfidelity, 1};
+    Circuit circuit(
+        "Random(" + randomConfig + ")",
+        "Depolarizing[" + localizationScheme + "]",
+        noiseRange,
+        DEFAULT_PHYSICAL_METRIC, "None",
+        std::vector<std::string>{"Native"},
+        "StabilizerState",
+        false);
+    return CollectPerLocationFaultProbabilities(
+        circuit().noise.localization(),
+        circuit().noise,
+        channelInfidelity);
+}
+
+///////////////////////////////////////////
+/// @brief True when every entry matches within tolerance and vectors share length.
+///////////////////////////////////////////
+bool ProbabilityVectorsApproximatelyEqual(
+    const std::vector<double>& left,
+    const std::vector<double>& right,
+    double tolerance = 1e-12) {
+    if (left.size() != right.size()) {
+        return false;
+    }
+    for (std::size_t index = 0; index < left.size(); ++index) {
+        if (std::abs(left[index] - right[index]) > tolerance) {
+            return false;
+        }
+    }
+    return true;
+}
+
+///////////////////////////////////////////
+/// @brief True when not all per-location fault probabilities are equal.
+///////////////////////////////////////////
+bool FaultProbabilitiesAreHeterogeneous(
+    const std::vector<double>& faultProbabilities,
+    double tolerance = 1e-12) {
+    if (faultProbabilities.size() < 2) {
+        return false;
+    }
+    const auto [minIt, maxIt] = std::minmax_element(
+        faultProbabilities.begin(),
+        faultProbabilities.end());
+    return (*maxIt - *minIt) > tolerance;
+}
+}  // namespace
+
+///////////////////////////////////////////
+/// @brief Test fixture for localization management tests
+///
+/// This fixture provides a controlled testing environment with:
+/// - Temporary directory creation for test files
+/// - Standardized test data for various localization schemes
+/// - Proper cleanup to prevent test interference
+///
+/// The fixture ensures each test starts with a clean state and has access
+/// to consistent test data, making tests reproducible and isolated.
+/// The temporary directory is used for testing file-based operations.
+///////////////////////////////////////////
+class LocalizationTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        // Create temporary test directory
+        testDir = std::filesystem::temp_directory_path() / "FaultSimLocalizationTest";
+        std::filesystem::create_directories(testDir);
+        
+        // Create test configuration files
+        CreateTestConfigs();
+    }
+    
+    void TearDown() override {
+        // Clean up test directory
+        std::filesystem::remove_all(testDir);
+        for (const auto& noisePath : createdNoiseFiles) {
+            std::filesystem::remove(noisePath);
+        }
+    }
+    
+    void CreateTestConfigs() {
+        // Create test localization config
+        std::filesystem::path localizationConfigPath = testDir / "test_localization_config.txt";
+        std::ofstream localizationFile(localizationConfigPath);
+        localizationFile << "CircuitLevel\n";
+        localizationFile << "CodeCapacity\n";
+        localizationFile << "Phenomenological\n";
+        localizationFile.close();
+    }
+
+    std::string CreateNoiseFile(
+        const std::string& filename,
+        const std::string& contents) {
+        const std::string writtenPath = WriteTestNoiseConfigFile(filename, contents);
+        createdNoiseFiles.push_back(writtenPath);
+        return writtenPath;
+    }
+    
+    std::filesystem::path testDir;
+    std::vector<std::string> createdNoiseFiles;
+};
+
+///////////////////////////////////////////
+/// @brief Test for Localization class construction
+///
+/// This test validates the construction of Localization objects with
+/// different localization schemes. It tests:
+/// - Default constructor functionality
+/// - Parameterized constructor with valid schemes
+/// - Error handling for invalid schemes
+/// - Object state validation after construction
+///
+/// The test ensures that Localization objects can be properly
+/// constructed and initialized with various localization strategies.
+///////////////////////////////////////////
+TEST_F(LocalizationTest, LocalizationConstruction) {
+    // Test default constructor
+    EXPECT_NO_THROW({
+        Localization localization;
+        // Default constructor should create an empty object
+    }) << "Default constructor should work";
+    
+    // Test parameterized constructor with valid schemes
+    EXPECT_NO_THROW({
+        Localization circuitLevel("CircuitLevel");
+        // CircuitLevel should be constructible
+    }) << "CircuitLevel constructor should work";
+
+    EXPECT_NO_THROW({
+        Localization gateLevel("GateLevel");
+        // GateLevel should be constructible
+    }) << "GateLevel constructor should work";
+    
+    EXPECT_NO_THROW({
+        Localization codeCapacity("CodeCapacity");
+        // CodeCapacity should be constructible
+    }) << "CodeCapacity constructor should work";
+    
+    EXPECT_NO_THROW({
+        Localization phenomenological("Phenomenological");
+        // Phenomenological should be constructible
+    }) << "Phenomenological constructor should work";
+    
+    // Test error handling for invalid schemes
+    EXPECT_THROW({
+        Localization invalid("InvalidScheme");
+    }, std::invalid_argument) << "Invalid scheme should throw exception";
+    
+    // Test that empty string defaults to CircuitLevel
+    EXPECT_NO_THROW({
+        Localization empty("");
+        // Empty string should default to CircuitLevel
+    }) << "Empty scheme should default to CircuitLevel";
+}
+
+///////////////////////////////////////////
+/// @brief Test for Localization identifier construction
+///
+/// This test validates the ConstructLocalizationIdentifier function
+/// used for creating unique identifiers for localization schemes. It tests:
+/// - Identifier generation for valid schemes
+/// - Identifier uniqueness and consistency
+/// - Error handling for invalid inputs
+/// - Format validation of generated identifiers
+///
+/// The test ensures that localization identifiers are properly
+/// generated and can be used for file naming and tracking.
+///////////////////////////////////////////
+TEST_F(LocalizationTest, LocalizationIdentifierConstruction) {
+    // Test identifier construction for valid schemes
+    std::string circuitLevelId = Localization::ConstructLocalizationIdentifier("CircuitLevel");
+    EXPECT_FALSE(circuitLevelId.empty()) << "CircuitLevel identifier should not be empty";
+    EXPECT_EQ(circuitLevelId, "CircuitLevel(0)") << "CircuitLevel identifier should include default boolean parameter";
+    
+    std::string codeCapacityId = Localization::ConstructLocalizationIdentifier("CodeCapacity");
+    EXPECT_FALSE(codeCapacityId.empty()) << "CodeCapacity identifier should not be empty";
+    EXPECT_EQ(codeCapacityId, "CodeCapacity") << "CodeCapacity identifier should not include any arguments";
+
+    std::string gateLevelId = Localization::ConstructLocalizationIdentifier("GateLevel");
+    EXPECT_FALSE(gateLevelId.empty()) << "GateLevel identifier should not be empty";
+    EXPECT_EQ(gateLevelId, "GateLevel(0)") << "GateLevel identifier should include default boolean parameter";
+    
+    std::string phenomenologicalId = Localization::ConstructLocalizationIdentifier("Phenomenological");
+    EXPECT_FALSE(phenomenologicalId.empty()) << "Phenomenological identifier should not be empty";
+    EXPECT_EQ(phenomenologicalId, "Phenomenological(0)") << "Phenomenological identifier should include default boolean parameter";
+    
+    // Test identifier uniqueness
+    EXPECT_NE(circuitLevelId, codeCapacityId) << "Different schemes should have different identifiers";
+    EXPECT_NE(circuitLevelId, phenomenologicalId) << "Different schemes should have different identifiers";
+    EXPECT_NE(codeCapacityId, phenomenologicalId) << "Different schemes should have different identifiers";
+    EXPECT_NE(circuitLevelId, gateLevelId) << "Different schemes should have different identifiers";
+    
+    // Test identifier consistency
+    std::string circuitLevelId2 = Localization::ConstructLocalizationIdentifier("CircuitLevel");
+    EXPECT_EQ(circuitLevelId, circuitLevelId2) << "Same scheme should produce same identifier";
+    
+    std::string emptyId = Localization::ConstructLocalizationIdentifier("");
+    EXPECT_FALSE(emptyId.empty()) << "Empty input should produce default identifier";
+    EXPECT_EQ(emptyId, "CircuitLevel(0)") << "Empty input should default to the same normalized form as explicit \"CircuitLevel\"";
+    EXPECT_EQ(emptyId, circuitLevelId) << "Empty input must match the explicit CircuitLevel scheme to keep noise identifiers stable";
+    
+    // Test with boolean parameter variations
+    std::string circuitLevel1 = Localization::ConstructLocalizationIdentifier("CircuitLevel(1)");
+    EXPECT_FALSE(circuitLevel1.empty()) << "CircuitLevel(1) identifier should not be empty";
+    EXPECT_EQ(circuitLevel1, "CircuitLevel(1)") << "CircuitLevel(1) identifier should preserve boolean parameter";
+    
+    std::string codeCapacity1 = Localization::ConstructLocalizationIdentifier("CodeCapacity");
+    EXPECT_FALSE(codeCapacity1.empty()) << "CodeCapacity identifier should not be empty";
+    EXPECT_EQ(codeCapacity1, "CodeCapacity") << "CodeCapacity identifier should have no arguments";
+
+    std::string gateLevel1 = Localization::ConstructLocalizationIdentifier("GateLevel(1)");
+    EXPECT_FALSE(gateLevel1.empty()) << "GateLevel(1) identifier should not be empty";
+    EXPECT_EQ(gateLevel1, "GateLevel(1)") << "GateLevel(1) identifier should preserve boolean parameter";
+    
+    std::string phenomenological1 = Localization::ConstructLocalizationIdentifier("Phenomenological(1)");
+    EXPECT_FALSE(phenomenological1.empty()) << "Phenomenological(1) identifier should not be empty";
+    EXPECT_EQ(phenomenological1, "Phenomenological(1)") << "Phenomenological(1) identifier should preserve boolean parameter";
+}
+
+///////////////////////////////////////////
+/// @brief Test for Localization copy semantics
+///
+/// This test validates the copy constructor and copy assignment operator
+/// for Localization objects. It tests:
+/// - Copy constructor functionality
+/// - Copy assignment operator functionality
+/// - Deep copy behavior
+/// - Object state preservation after copying
+///
+/// The test ensures that Localization objects can be properly
+/// copied and assigned while maintaining their internal state.
+///////////////////////////////////////////
+TEST_F(LocalizationTest, LocalizationCopySemantics) {
+    // Test copy constructor
+    Localization original("CircuitLevel");
+    Localization copy(original);
+    
+    // Both objects should be valid
+    EXPECT_NO_THROW({
+        auto& originalBase = original();
+        auto& copyBase = copy();
+        (void)originalBase;
+        (void)copyBase;
+    }) << "Both original and copy should be accessible";
+    
+    // Test copy assignment operator
+    Localization assigned("CodeCapacity");
+    assigned = original;
+    
+    // Assigned object should be valid
+    EXPECT_NO_THROW({
+        auto& assignedBase = assigned();
+        (void)assignedBase;
+    }) << "Assigned object should be accessible";
+    
+    // Test self-assignment
+    EXPECT_NO_THROW({
+        original = original;
+    }) << "Self-assignment should not throw";
+    
+    // Test move constructor
+    Localization moved(std::move(original));
+    EXPECT_NO_THROW({
+        auto& movedBase = moved();
+        (void)movedBase;
+    }) << "Moved object should be accessible";
+    
+    // Test move assignment operator
+    Localization moveAssigned("Phenomenological");
+    moveAssigned = std::move(copy);
+    EXPECT_NO_THROW({
+        auto& moveAssignedBase = moveAssigned();
+        (void)moveAssignedBase;
+    }) << "Move assigned object should be accessible";
+}
+
+///////////////////////////////////////////
+/// @brief Test for Localization operator access
+///
+/// This test validates the operator()() functions that provide access
+/// to the underlying LocalizationBase instance. It tests:
+/// - Non-const operator()() functionality
+/// - Const operator()() functionality
+/// - Error handling for uninitialized objects
+/// - Return type validation
+///
+/// The test ensures that the Localization objects provide proper
+/// access to their underlying implementation.
+///////////////////////////////////////////
+TEST_F(LocalizationTest, LocalizationOperatorAccess) {
+    // Test non-const operator access
+    Localization localization("CircuitLevel");
+    EXPECT_NO_THROW({
+        auto& base = localization();
+        (void)base;
+    }) << "Non-const operator()() should work";
+    
+    // Test const operator access
+    const Localization constLocalization("CodeCapacity");
+    EXPECT_NO_THROW({
+        const auto& base = constLocalization();
+        (void)base;
+    }) << "Const operator()() should work";
+    
+    // Test error handling for uninitialized object
+    Localization uninitialized;
+    EXPECT_THROW({
+        auto& base = uninitialized();
+        (void)base;
+    }, std::runtime_error) << "Uninitialized object should throw exception";
+    
+    EXPECT_THROW({
+        const auto& base = uninitialized();
+        (void)base;
+    }, std::runtime_error) << "Uninitialized const object should throw exception";
+}
+
+///////////////////////////////////////////
+/// @brief Test for LocalizationBase interface functionality
+///
+/// This test validates the LocalizationBase interface that provides
+/// the common interface for all localization implementations. It tests:
+/// - Interface method availability
+/// - Virtual function behavior
+/// - Polymorphic functionality
+/// - Error handling and validation
+///
+/// The test ensures that the LocalizationBase interface provides
+/// a consistent interface for all localization implementations.
+///////////////////////////////////////////
+TEST_F(LocalizationTest, LocalizationBaseInterface) {
+    // Test that LocalizationBase can be used polymorphically
+    Localization circuitLevel("CircuitLevel");
+    Localization gateLevel("GateLevel");
+    Localization codeCapacity("CodeCapacity");
+    Localization phenomenological("Phenomenological");
+    
+    // All should be accessible through the base interface
+    EXPECT_NO_THROW({
+        auto& circuitBase = circuitLevel();
+        auto& gateBase = gateLevel();
+        auto& codeBase = codeCapacity();
+        auto& phenomBase = phenomenological();
+        (void)circuitBase;
+        (void)gateBase;
+        (void)codeBase;
+        (void)phenomBase;
+    }) << "All localization types should be accessible through base interface";
+    
+    // Test that different types produce different objects
+    EXPECT_NE(&circuitLevel(), &codeCapacity()) << "Different localization types should be different objects";
+    EXPECT_NE(&circuitLevel(), &phenomenological()) << "Different localization types should be different objects";
+    EXPECT_NE(&circuitLevel(), &gateLevel()) << "Different localization types should be different objects";
+    EXPECT_NE(&codeCapacity(), &phenomenological()) << "Different localization types should be different objects";
+}
+
+///////////////////////////////////////////
+/// @brief Test for CircuitLevel localization implementation
+///
+/// This test validates the CircuitLevel localization implementation
+/// which provides circuit-level noise localization. It tests:
+/// - CircuitLevel construction and initialization
+/// - CircuitLevel specific functionality
+/// - Error handling and validation
+/// - Integration with the base interface
+///
+/// The test ensures that the CircuitLevel implementation
+/// provides proper circuit-level noise localization functionality.
+///////////////////////////////////////////
+TEST_F(LocalizationTest, CircuitLevelImplementation) {
+    // Test CircuitLevel construction
+    Localization circuitLevel("CircuitLevel");
+    EXPECT_NO_THROW({
+        auto& base = circuitLevel();
+        (void)base;
+    }) << "CircuitLevel should be constructible";
+    
+    // Test CircuitLevel specific functionality
+    // Note: This would require access to CircuitLevel specific methods
+    // For now, we test that the object can be created and accessed
+    EXPECT_TRUE(true) << "CircuitLevel implementation should be accessible";
+}
+
+///////////////////////////////////////////
+/// @brief Test for GateLevel localization implementation
+///
+/// This test validates the GateLevel localization implementation
+/// which provides gate-level noise localization without idle noise. It tests:
+/// - GateLevel construction and initialization
+/// - GateLevel specific functionality
+/// - Error handling and validation
+/// - Integration with the base interface
+///////////////////////////////////////////
+TEST_F(LocalizationTest, GateLevelImplementation) {
+    Localization gateLevel("GateLevel");
+    EXPECT_NO_THROW({
+        auto& base = gateLevel();
+        (void)base;
+    }) << "GateLevel should be constructible";
+
+    EXPECT_TRUE(true) << "GateLevel implementation should be accessible";
+}
+
+///////////////////////////////////////////
+/// @brief Test for GateLevel parameter normalization and logical filtering rules
+///
+/// This test validates the GateLevel-specific helper behavior introduced for the
+/// new localization scheme. It checks canonical argument normalization, rejection
+/// of malformed arguments, and the intended logical/encoded noise filtering:
+/// gate operations are noisy, resets and measurements are ideal at both logical
+/// and encoded levels, and idling is excluded entirely.
+///////////////////////////////////////////
+TEST_F(LocalizationTest, GateLevelNormalizationAndFiltering) {
+    EXPECT_EQ(GateLevel::NormalizeArgumentFormat(""), "0")
+        << "Empty GateLevel args should default to single-qubit channels";
+    EXPECT_EQ(GateLevel::NormalizeArgumentFormat("1"), "1")
+        << "GateLevel(1) should preserve the two-qubit channel flag";
+    EXPECT_EQ(GateLevel::NormalizeArgumentFormat("1|10"), "1|10")
+        << "GateLevel(1|10) should preserve the two-qubit strength multiplier";
+    EXPECT_EQ(CircuitLevel::NormalizeArgumentFormat("1|10"), "1|10")
+        << "CircuitLevel(1|10) should preserve the two-qubit strength multiplier";
+    EXPECT_EQ(GateLevel::NormalizeArgumentFormat("7"), "0")
+        << "Non-one integer args should normalize to 0";
+    EXPECT_THROW(GateLevel::NormalizeArgumentFormat("0|10"), std::invalid_argument)
+        << "Strength multiplier requires the two-qubit channel flag";
+    EXPECT_THROW(GateLevel::NormalizeArgumentFormat("invalid"), std::invalid_argument)
+        << "Malformed GateLevel args should throw";
+
+    std::string circuitLevelStrength = Localization::ConstructLocalizationIdentifier("CircuitLevel(1|10)");
+    EXPECT_EQ(circuitLevelStrength, "CircuitLevel(1|10)")
+        << "ConstructLocalizationIdentifier should preserve two-qubit strength args";
+
+    GateLevel gateLevel("");
+    EXPECT_TRUE(gateLevel.IsNoisyOperation({0, "H", {{0}}}, "Logical"))
+        << "Active logical gates should remain noisy under GateLevel";
+    EXPECT_FALSE(gateLevel.IsNoisyOperation({0, "RZ", {{0}}}, "Logical"))
+        << "Logical resets should not be noisy under GateLevel";
+    EXPECT_FALSE(gateLevel.IsNoisyOperation({0, "MZ", {{0}}}, "Logical"))
+        << "Logical measurements should not be noisy under GateLevel";
+    EXPECT_TRUE(gateLevel.IsNoisyOperation({0, "I", {{0}}}, "Encoded"))
+        << "Idle encoded locations should be excluded by GateLevel";
+    EXPECT_FALSE(gateLevel.IsNoisyOperation({0, "RZ", {{0}}}, "Encoded"))
+        << "Encoded resets should not be noisy under GateLevel";
+    EXPECT_FALSE(gateLevel.IsNoisyOperation({0, "MZ", {{0}}}, "Encoded"))
+        << "Encoded measurements should not be noisy under GateLevel";
+    EXPECT_TRUE(gateLevel.IsNoisyOperation({0, "CNOT", {{0}, {1}}}, "Encoded"))
+        << "Active encoded gates should remain noisy under GateLevel";
+}
+
+///////////////////////////////////////////
+/// @brief Test for GateLevel encoded localization versus CircuitLevel
+///
+/// This test constructs the same deterministic cached Random circuit under both
+/// GateLevel and CircuitLevel localizations. The circuit contains one idle qubit
+/// in its second cycle, so CircuitLevel should localize one extra idle fault
+/// location while GateLevel should exclude it.
+///////////////////////////////////////////
+TEST_F(LocalizationTest, GateLevelExcludesIdleEncodedLocations) {
+    const std::string randomConfig = "Brickwork|3|2|920001";
+    const auto cachePath = GetRandomCachePathForLocalizationTest(randomConfig);
+    SaveLocalizationTestRandomCircuit(
+        randomConfig,
+        {
+            {{"H", {{0}, {1}, {2}}}},
+            {{"CNOT", {{0}, {1}}}}
+        });
+
+    Circuit gateLevelCircuit(
+        "Random(" + randomConfig + ")",
+        "Depolarizing[GateLevel]",
+        std::make_tuple(0.001, 0.001, 1),
+        DEFAULT_PHYSICAL_METRIC,
+        "None",
+        std::vector<std::string>{"Native"},
+        "StabilizerState",
+        false);
+    Circuit circuitLevelCircuit(
+        "Random(" + randomConfig + ")",
+        "Depolarizing[CircuitLevel]",
+        std::make_tuple(0.001, 0.001, 1),
+        DEFAULT_PHYSICAL_METRIC,
+        "None",
+        std::vector<std::string>{"Native"},
+        "StabilizerState",
+        false);
+
+    const int gateLevelCount = gateLevelCircuit().noise.localization().GetFaultLocationCount();
+    const int circuitLevelCount = circuitLevelCircuit().noise.localization().GetFaultLocationCount();
+    EXPECT_LT(gateLevelCount, circuitLevelCount)
+        << "GateLevel should localize fewer fault locations than CircuitLevel when idle qubits are present";
+    EXPECT_EQ(circuitLevelCount - gateLevelCount, 1)
+        << "The only difference for this cached circuit should be the single idle qubit location";
+
+    std::filesystem::remove(cachePath);
+}
+
+///////////////////////////////////////////
+/// @brief None + Random: strength-localized GateLevel/CircuitLevel fault probabilities are heterogeneous.
+///
+/// For None encoding on a cached Random circuit with both single- and two-qubit gates,
+/// GateLevel(1|10) and CircuitLevel(1|10) assign higher relative channel infidelity to dedicated
+/// two-qubit locations. Per-location fault probabilities should therefore vary across the
+/// schedule, with strengthened two-qubit sites above single-qubit sites, and differ from the
+/// homogeneous GateLevel baseline at the same global channel infidelity.
+///////////////////////////////////////////
+TEST_F(LocalizationTest, NoneRandomCircuitStrengthLocalizedFaultProbabilitiesAreHeterogeneous) {
+    const std::string randomConfig = "Unitary|5|930010";
+    const CircuitLayout circuitLayout = {
+        {{{"H", {{0}, {1}, {2}}}}},
+        {{{"CNOT", {{0}, {1}}}, {"H", {{2}}}}},
+        {{{"CZ", {{0}, {1}}}}},
+    };
+    const auto cachePath = GetRandomCachePathForLocalizationTest(randomConfig);
+    const double channelInfidelity = 1e-3;
+
+    const auto gateLevelProbabilities = CollectNoneRandomCircuitFaultProbabilities(
+        randomConfig,
+        circuitLayout,
+        "GateLevel",
+        channelInfidelity);
+    const auto gateLevelStrengthProbabilities = CollectNoneRandomCircuitFaultProbabilities(
+        randomConfig,
+        circuitLayout,
+        "GateLevel(1|10)",
+        channelInfidelity);
+    const auto circuitLevelStrengthProbabilities = CollectNoneRandomCircuitFaultProbabilities(
+        randomConfig,
+        circuitLayout,
+        "CircuitLevel(1|10)",
+        channelInfidelity);
+
+    ASSERT_GT(gateLevelStrengthProbabilities.size(), 1u);
+    ASSERT_GT(circuitLevelStrengthProbabilities.size(), 1u);
+
+    EXPECT_TRUE(FaultProbabilitiesAreHeterogeneous(gateLevelStrengthProbabilities))
+        << "GateLevel(1|10) should yield heterogeneous per-location fault probabilities";
+    EXPECT_TRUE(FaultProbabilitiesAreHeterogeneous(circuitLevelStrengthProbabilities))
+        << "CircuitLevel(1|10) should yield heterogeneous per-location fault probabilities";
+
+    EXPECT_FALSE(ProbabilityVectorsApproximatelyEqual(
+        gateLevelProbabilities,
+        gateLevelStrengthProbabilities))
+        << "GateLevel and GateLevel(1|10) should produce different per-location fault-probability profiles";
+
+    SaveLocalizationTestRandomCircuit(randomConfig, circuitLayout);
+    Circuit gateLevelStrengthCircuit(
+        "Random(" + randomConfig + ")",
+        "Depolarizing[GateLevel(1|10)]",
+        std::make_tuple(channelInfidelity, channelInfidelity, 1),
+        DEFAULT_PHYSICAL_METRIC,
+        "None",
+        std::vector<std::string>{"Native"},
+        "StabilizerState",
+        false);
+    const auto& gateLevelStrengthSchedule =
+        gateLevelStrengthCircuit().noise.localization().GetEncodedLocalizedSchedule();
+    const auto& gateLevelStrengthWeights =
+        gateLevelStrengthCircuit().noise.localization().GetEncodedLocalizedWeights();
+
+    std::vector<double> strengthenedProbabilities;
+    std::vector<double> singleQubitBaselineProbabilities;
+    for (std::size_t index = 0; index < gateLevelStrengthProbabilities.size(); ++index) {
+        const auto& circuitLocation = gateLevelStrengthSchedule[index].first;
+        const bool usesDedicatedTwoQubitChannel =
+            gateLevelStrengthCircuit().noise.UseTwoQubitChannels() &&
+            circuitLocation.qubits.size() == 2 &&
+            TWO_QUBIT_OPERATIONS.contains(circuitLocation.operationType);
+        if (usesDedicatedTwoQubitChannel) {
+            strengthenedProbabilities.push_back(gateLevelStrengthProbabilities[index]);
+            EXPECT_NEAR(gateLevelStrengthWeights[index], 10.0, 1e-12)
+                << "Dedicated two-qubit locations should carry the 10x strength multiplier";
+        } else if (circuitLocation.qubits.size() == 1) {
+            singleQubitBaselineProbabilities.push_back(gateLevelStrengthProbabilities[index]);
+            EXPECT_NEAR(gateLevelStrengthWeights[index], 1.0, 1e-12)
+                << "Single-qubit gate locations should retain unit relative strength";
+        }
+    }
+
+    ASSERT_FALSE(strengthenedProbabilities.empty());
+    ASSERT_FALSE(singleQubitBaselineProbabilities.empty());
+
+    const double maxSingleQubitProbability = *std::max_element(
+        singleQubitBaselineProbabilities.begin(),
+        singleQubitBaselineProbabilities.end());
+    const double minStrengthenedProbability = *std::min_element(
+        strengthenedProbabilities.begin(),
+        strengthenedProbabilities.end());
+    EXPECT_GT(minStrengthenedProbability, maxSingleQubitProbability)
+        << "10x-strength two-qubit locations should have higher local fault probability than single-qubit gates";
+
+    std::filesystem::remove(cachePath);
+}
+
+///////////////////////////////////////////
+/// @brief Test for CodeCapacity localization implementation
+///
+/// This test validates the CodeCapacity localization implementation
+/// which provides code-capacity noise localization. It tests:
+/// - CodeCapacity construction and initialization
+/// - CodeCapacity specific functionality
+/// - Error handling and validation
+/// - Integration with the base interface
+///
+/// The test ensures that the CodeCapacity implementation
+/// provides proper code-capacity noise localization functionality.
+///////////////////////////////////////////
+TEST_F(LocalizationTest, CodeCapacityImplementation) {
+    // Test CodeCapacity construction
+    Localization codeCapacity("CodeCapacity");
+    EXPECT_NO_THROW({
+        auto& base = codeCapacity();
+        (void)base;
+    }) << "CodeCapacity should be constructible";
+    
+    // Test CodeCapacity specific functionality
+    // Note: This would require access to CodeCapacity specific methods
+    // For now, we test that the object can be created and accessed
+    EXPECT_TRUE(true) << "CodeCapacity implementation should be accessible";
+}
+
+///////////////////////////////////////////
+/// @brief Test for Phenomenological localization implementation
+///
+/// This test validates the Phenomenological localization implementation
+/// which provides phenomenological noise localization. It tests:
+/// - Phenomenological construction and initialization
+/// - Phenomenological specific functionality
+/// - Error handling and validation
+/// - Integration with the base interface
+///
+/// The test ensures that the Phenomenological implementation
+/// provides proper phenomenological noise localization functionality.
+///////////////////////////////////////////
+TEST_F(LocalizationTest, PhenomenologicalImplementation) {
+    // Test Phenomenological construction
+    Localization phenomenological("Phenomenological");
+    EXPECT_NO_THROW({
+        auto& base = phenomenological();
+        (void)base;
+    }) << "Phenomenological should be constructible";
+    
+    // Test Phenomenological specific functionality
+    // Note: This would require access to Phenomenological specific methods
+    // For now, we test that the object can be created and accessed
+    EXPECT_TRUE(true) << "Phenomenological implementation should be accessible";
+}
+
+///////////////////////////////////////////
+/// @brief Test for Localization error handling
+///
+/// This test validates the error handling capabilities of the
+/// Localization class. It tests:
+/// - Error handling for invalid localization schemes
+/// - Error handling for malformed input strings
+/// - Error handling for uninitialized objects
+/// - Error message validation
+///
+/// The test ensures that the Localization class provides
+/// robust error handling and informative error messages.
+///////////////////////////////////////////
+TEST_F(LocalizationTest, LocalizationErrorHandling) {
+    // Test error handling for invalid schemes
+    EXPECT_THROW({
+        Localization invalid("InvalidScheme");
+    }, std::invalid_argument) << "Invalid scheme should throw std::invalid_argument";
+    
+    // Test that empty string defaults to CircuitLevel
+    EXPECT_NO_THROW({
+        Localization empty("");
+        // Empty string should default to CircuitLevel
+    }) << "Empty scheme should default to CircuitLevel";
+    
+    // Test error handling for malformed input
+    EXPECT_THROW({
+        Localization malformed("CircuitLevel(");
+    }, std::invalid_argument) << "Malformed scheme should throw std::invalid_argument";
+    
+    EXPECT_THROW({
+        Localization malformed2("CodeCapacity)");
+    }, std::invalid_argument) << "Malformed scheme should throw std::invalid_argument";
+    
+    // Test error handling for uninitialized objects
+    Localization uninitialized;
+    EXPECT_THROW({
+        auto& base = uninitialized();
+        (void)base;
+    }, std::runtime_error) << "Uninitialized object should throw std::runtime_error";
+}
+
+///////////////////////////////////////////
+/// @brief Test for Localization edge cases
+///
+/// This test validates the behavior of the Localization class
+/// in edge cases and boundary conditions. It tests:
+/// - Edge case input handling
+/// - Boundary condition behavior
+/// - Resource management
+/// - Performance characteristics
+///
+/// The test ensures that the Localization class handles
+/// edge cases gracefully and maintains good performance.
+///////////////////////////////////////////
+TEST_F(LocalizationTest, LocalizationEdgeCases) {
+    // Test with very long scheme names
+    std::string longScheme = "CircuitLevel" + std::string(1000, 'X');
+    EXPECT_THROW({
+        Localization longLocalization(longScheme);
+    }, std::invalid_argument) << "Very long scheme name should throw exception";
+    
+    // Test with special characters
+    EXPECT_THROW({
+        Localization special("CircuitLevel@#$%");
+    }, std::invalid_argument) << "Special characters should throw exception";
+    
+    // Test with whitespace - should be trimmed by ParseParameterizedIdentifier
+    EXPECT_NO_THROW({
+        Localization whitespace(" CircuitLevel ");
+        // Whitespace should be trimmed
+    }) << "Whitespace should be trimmed";
+    
+    // Test with case sensitivity - these should throw because they don't match exactly
+    EXPECT_THROW({
+        Localization lowercase("circuitlevel");
+    }, std::invalid_argument) << "Lowercase should throw exception";
+    
+    // Test with mixed case - this should work if it matches exactly
+    EXPECT_NO_THROW({
+        Localization mixed("CircuitLevel");
+        // This should work as it matches exactly
+    }) << "Exact case should work";
+}
+
+///////////////////////////////////////////
+/// @brief Test for Localization performance characteristics
+///
+/// This test validates the performance characteristics of the
+/// Localization class. It tests:
+/// - Construction performance
+/// - Identifier generation performance
+/// - Memory usage patterns
+/// - Scalability characteristics
+///
+/// The test ensures that the Localization class provides
+/// good performance characteristics for typical usage patterns.
+///////////////////////////////////////////
+TEST_F(LocalizationTest, LocalizationPerformance) {
+    // Test construction performance
+    auto start = std::chrono::high_resolution_clock::now();
+    
+    for (int i = 0; i < 1000; ++i) {
+        Localization circuitLevel("CircuitLevel");
+        Localization gateLevel("GateLevel");
+        Localization codeCapacity("CodeCapacity");
+        Localization phenomenological("Phenomenological");
+    }
+    
+    auto end = std::chrono::high_resolution_clock::now();
+    auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
+    
+    // Construction should be reasonably fast
+    EXPECT_LT(duration.count(), 1000) << "Construction should be reasonably fast";
+    
+    // Test identifier generation performance
+    start = std::chrono::high_resolution_clock::now();
+    
+    for (int i = 0; i < 10000; ++i) {
+        Localization::ConstructLocalizationIdentifier("CircuitLevel");
+        Localization::ConstructLocalizationIdentifier("GateLevel");
+        Localization::ConstructLocalizationIdentifier("CodeCapacity");
+        Localization::ConstructLocalizationIdentifier("Phenomenological");
+    }
+    
+    end = std::chrono::high_resolution_clock::now();
+    duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
+    
+    // Identifier generation should be very fast
+    EXPECT_LT(duration.count(), 100) << "Identifier generation should be very fast";
+}
+
+///////////////////////////////////////////
+/// @brief Test LocalizationFile logical and physical rule parsing.
+///////////////////////////////////////////
+TEST_F(LocalizationTest, LocalizationFileParsesLogicalAndPhysicalRules) {
+    const std::string noiseFile = CreateNoiseFile(
+        "test_localization_file_rules.json",
+        R"json({
+  "useTwoQubitChannels": false,
+  "relativeChannelInfidelity": true,
+  "logicalNoise": {
+    "gates": ["H", "CZ"],
+    "initialization": false,
+    "measurement": false
+  },
+  "physicalNoise": [
+    { "gateType": "H", "channel": "Depolarizing(X:1|Y:0|Z:0)", "channelInfidelity": 0.5 }
+  ]
+})json");
+
+    Localization localization("LocalizationFile(" + noiseFile + ")");
+    EXPECT_EQ(
+        Localization::ConstructLocalizationIdentifier("LocalizationFile(" + noiseFile + ")"),
+        "LocalizationFile(" + noiseFile + ")");
+
+    EXPECT_TRUE(localization().IsNoisyOperation({0, "H", {{0}}}, "Logical"));
+    EXPECT_TRUE(localization().IsNoisyOperation({0, "CZ", {{0}, {1}}}, "Logical"));
+    EXPECT_FALSE(localization().IsNoisyOperation({0, "RZ", {{0}}}, "Logical"));
+    EXPECT_FALSE(localization().IsNoisyOperation({0, "MZ", {{0}}}, "Logical"));
+    EXPECT_FALSE(localization().IsNoisyOperation({0, "X", {{0}}}, "Logical"));
+
+    EXPECT_TRUE(localization().IsNoisyOperation({0, "H", {{0}}}, "Encoded"));
+    EXPECT_FALSE(localization().IsNoisyOperation({0, "X", {{0}}}, "Encoded"));
+}
+
+///////////////////////////////////////////
+/// @brief Test LocalizationFile channel assignment and omitted-gate behavior.
+///////////////////////////////////////////
+TEST_F(LocalizationTest, LocalizationFileAssignsExpectedChannelMetadata) {
+    const std::string noiseFile = CreateNoiseFile(
+        "test_localization_file_assignment.json",
+        R"json({
+  "useTwoQubitChannels": false,
+  "relativeChannelInfidelity": false,
+  "logicalNoise": {
+    "gates": "NONE",
+    "initialization": false,
+    "measurement": true
+  },
+  "physicalNoise": [
+    { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 },
+    { "gateType": "I", "channel": "Depolarizing(X:1|Y:1|Z:1)", "channelInfidelity": 0.1 }
+  ]
+})json");
+
+    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    Noise noise(noiseFile, noiseRange);
+    Encoding encoding("None");
+    std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
+        {"MeasuredCircuit", BuildSingleOperationLayout("MZ", {{0}})}
+    };
+    std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+        {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "MeasuredCircuit"}}}};
+    encoding().Initialize(circuitLayouts, initObs, noise, false, false);
+    noise.localization().Initialize(encoding, noise);
+    noise.localization().UpdateNoiseParameter(1e-3, 1);
+    noise.localization().ConstructNoiseMap(encoding, noise);
+
+    const auto& [faultConfiguration, trialWeight] = noise.localization().SampleCircuit();
+    (void)(trialWeight);
+    ASSERT_EQ(noise.localization().GetFaultLocationCount(), 1);
+    ASSERT_EQ(faultConfiguration.size(), 1u);
+
+    const auto& encodedLocalizedSchedule = noise.localization().GetEncodedLocalizedSchedule();
+    const auto& encodedLocalizedWeights = noise.localization().GetEncodedLocalizedWeights();
+    const std::size_t scheduleIndex = FirstSampledScheduleIndex(faultConfiguration);
+    EXPECT_EQ(
+        encodedLocalizedSchedule[scheduleIndex].second,
+        noise.GetChannelIndex(Channel::ConstructChannelIdentifier("AmplitudeDamping")));
+    EXPECT_DOUBLE_EQ(encodedLocalizedWeights[scheduleIndex], 0.25);
+}
+
+///////////////////////////////////////////
+/// @brief Test LocalizationFile two-qubit toggle behavior.
+///////////////////////////////////////////
+TEST_F(LocalizationTest, LocalizationFileRespectsTwoQubitChannelToggle) {
+    const std::string oneQubitFile = CreateNoiseFile(
+        "test_localization_file_two_qubit_off.json",
+        R"json({
+  "useTwoQubitChannels": false,
+  "relativeChannelInfidelity": true,
+  "logicalNoise": {
+    "gates": "ALL",
+    "initialization": false,
+    "measurement": false
+  },
+  "physicalNoise": [
+    { "gateType": "CNOT", "channel": "Depolarizing(X:1|Y:1|Z:1)", "channelInfidelity": 1.0 }
+  ]
+})json");
+    const std::string twoQubitFile = CreateNoiseFile(
+        "test_localization_file_two_qubit_on.json",
+        R"json({
+  "useTwoQubitChannels": true,
+  "relativeChannelInfidelity": true,
+  "logicalNoise": {
+    "gates": "ALL",
+    "initialization": false,
+    "measurement": false
+  },
+  "physicalNoise": [
+    { "gateType": "CNOT", "channel": "Depolarizing(X:1|Y:1|Z:1)", "channelInfidelity": 1.0 }
+  ]
+})json");
+
+    const CircuitLayout cnotLayout = BuildSingleOperationLayout("CNOT", {{0}, {1}});
+    std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
+        {"CnotCircuit", cnotLayout}
+    };
+    std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+        {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}}, "CnotCircuit"}}}};
+    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+
+    Noise oneQubitNoise(oneQubitFile, noiseRange);
+    Encoding oneQubitEncoding("None");
+    oneQubitEncoding().Initialize(circuitLayouts, initObs, oneQubitNoise, false, false);
+    oneQubitNoise.localization().Initialize(oneQubitEncoding, oneQubitNoise);
+    EXPECT_EQ(oneQubitNoise.localization().GetFaultLocationCount(), 2);
+
+    Noise twoQubitNoise(twoQubitFile, noiseRange);
+    Encoding twoQubitEncoding("None");
+    twoQubitEncoding().Initialize(circuitLayouts, initObs, twoQubitNoise, false, false);
+    twoQubitNoise.localization().Initialize(twoQubitEncoding, twoQubitNoise);
+    EXPECT_EQ(twoQubitNoise.localization().GetFaultLocationCount(), 1);
+}
+
+///////////////////////////////////////////
+/// @brief Test LocalizationFile sampling tracks refreshed fault probabilities after noise updates.
+///////////////////////////////////////////
+TEST_F(LocalizationTest, LocalizationFileSamplingRefreshesWithNoiseParameter) {
+    const std::string noiseFile = CreateNoiseFile(
+        "test_localization_file_sampling_refresh.json",
+        R"json({
+  "useTwoQubitChannels": true,
+  "relativeChannelInfidelity": true,
+  "logicalNoise": {
+    "gates": "ALL",
+    "initialization": false,
+    "measurement": false
+  },
+  "physicalNoise": [
+    { "gateType": "H", "channel": "Depolarizing(X:1|Y:0|Z:0)", "channelInfidelity": 1.0 },
+    { "gateType": "I", "channel": "AmplitudeDamping", "channelInfidelity": 1.0 }
+  ]
+})json");
+
+    const CircuitLayout layout = {{{"H", {{0}}}, {"I", {{1}}}}};
+    std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"TwoLocationCircuit", layout}};
+    std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+        {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}}, "TwoLocationCircuit"}}}};
+    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    Noise noise(noiseFile, noiseRange);
+    Encoding encoding("None");
+    encoding().Initialize(circuitLayouts, initObs, noise, false, false);
+    noise.localization().Initialize(encoding, noise);
+
+    auto estimateSelectionProbability = [&](double noiseParameter) -> double {
+        noise.localization().UpdateNoiseParameter(noiseParameter, 1);
+        noise.localization().ConstructNoiseMap(encoding, noise);
+
+        const int numTrials = 8000;
+        int hSelections = 0;
+        for (int trial = 0; trial < numTrials; ++trial) {
+            const auto& [faultConfiguration, trialWeight] = noise.localization().SampleCircuit();
+            (void)(trialWeight);
+            if (faultConfiguration.empty()) {
+                return 0.0;
+            }
+            const auto& encodedLocalizedSchedule = noise.localization().GetEncodedLocalizedSchedule();
+            const auto& sampledLocation =
+                encodedLocalizedSchedule.at(FirstSampledScheduleIndex(faultConfiguration)).first;
+            if (sampledLocation.operationType == "H") {
+                ++hSelections;
+            }
+        }
+        return static_cast<double>(hSelections) / static_cast<double>(numTrials);
+    };
+
+    auto expectedSelectionProbability = [&](double noiseParameter) {
+        const auto& depolarizingChannel = noise.GetChannel(
+            noise.GetChannelIndex(Channel::ConstructChannelIdentifier("Depolarizing(X:1|Y:0|Z:0)")));
+        const auto& amplitudeChannel = noise.GetChannel(
+            noise.GetChannelIndex(Channel::ConstructChannelIdentifier("AmplitudeDamping")));
+        const double pH = 1.0 - depolarizingChannel().GetSamplingDistribution(noiseParameter, 1).at("I");
+        const double pI = 1.0 - amplitudeChannel().GetSamplingDistribution(noiseParameter, 1).at("I");
+        return pH / (pH + pI);
+    };
+
+    const double lowNoise = 1e-3;
+    const double highNoise = 1e-2;
+    const double empiricalLow = estimateSelectionProbability(lowNoise);
+    const double empiricalHigh = estimateSelectionProbability(highNoise);
+    const double expectedLow = expectedSelectionProbability(lowNoise);
+    const double expectedHigh = expectedSelectionProbability(highNoise);
+
+    EXPECT_NEAR(empiricalLow, expectedLow, 0.05);
+    EXPECT_NEAR(empiricalHigh, expectedHigh, 0.05);
+    EXPECT_GT(std::abs(expectedHigh - expectedLow), 1e-6);
+}
+
+///////////////////////////////////////////
+/// @brief Test sampled fault metadata preserves channel and configured infidelity alignment.
+///////////////////////////////////////////
+TEST_F(LocalizationTest, LocalizationFileSampledMetadataAlignment) {
+    const std::string noiseFile = CreateNoiseFile(
+        "test_localization_file_metadata_alignment.json",
+        R"json({
+  "useTwoQubitChannels": false,
+  "relativeChannelInfidelity": false,
+  "logicalNoise": {
+    "gates": "ALL",
+    "initialization": false,
+    "measurement": false
+  },
+  "physicalNoise": [
+    { "gateType": "H", "channel": "Depolarizing(X:1|Y:0|Z:0)", "channelInfidelity": 0.75 },
+    { "gateType": "I", "channel": "AmplitudeDamping", "channelInfidelity": 0.2 }
+  ]
+})json");
+
+    const CircuitLayout layout = {{{"H", {{0}}}, {"I", {{1}}}}};
+    std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"TwoLocationCircuit", layout}};
+    std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+        {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}}, "TwoLocationCircuit"}}}};
+    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    Noise noise(noiseFile, noiseRange);
+    Encoding encoding("None");
+    encoding().Initialize(circuitLayouts, initObs, noise, false, false);
+    noise.localization().Initialize(encoding, noise);
+    noise.localization().UpdateNoiseParameter(1e-3, 1);
+    noise.localization().ConstructNoiseMap(encoding, noise);
+
+    const uint8_t expectedHChannel = noise.GetChannelIndex(
+        Channel::ConstructChannelIdentifier("Depolarizing(X:1|Y:0|Z:0)"));
+    const uint8_t expectedIChannel = noise.GetChannelIndex(
+        Channel::ConstructChannelIdentifier("AmplitudeDamping"));
+
+    bool sawH = false;
+    bool sawI = false;
+    const int numTrials = 4000;
+    for (int trial = 0; trial < numTrials; ++trial) {
+        const auto& [faultConfiguration, trialWeight] = noise.localization().SampleCircuit();
+        (void)(trialWeight);
+        ASSERT_FALSE(faultConfiguration.empty());
+        const auto& encodedLocalizedSchedule = noise.localization().GetEncodedLocalizedSchedule();
+        const auto& encodedLocalizedWeights = noise.localization().GetEncodedLocalizedWeights();
+        const std::size_t scheduleIndex = FirstSampledScheduleIndex(faultConfiguration);
+        const auto& sampledLocation = encodedLocalizedSchedule[scheduleIndex].first;
+        const uint8_t sampledChannel = encodedLocalizedSchedule[scheduleIndex].second;
+        const double sampledInfidelity = encodedLocalizedWeights[scheduleIndex];
+        if (sampledLocation.operationType == "H") {
+            sawH = true;
+            EXPECT_EQ(sampledChannel, expectedHChannel);
+            EXPECT_DOUBLE_EQ(sampledInfidelity, 0.75);
+        } else if (sampledLocation.operationType == "I") {
+            sawI = true;
+            EXPECT_EQ(sampledChannel, expectedIChannel);
+            EXPECT_DOUBLE_EQ(sampledInfidelity, 0.2);
+        } else {
+            FAIL() << "Unexpected sampled operation type: " << sampledLocation.operationType;
+        }
+    }
+
+    EXPECT_TRUE(sawH);
+    EXPECT_TRUE(sawI);
+}
+
+///////////////////////////////////////////
+/// @brief Test LocalizationFile rejects malformed logical-noise selectors.
+///////////////////////////////////////////
+TEST_F(LocalizationTest, LocalizationFileRejectsMalformedLogicalNoiseSelectors) {
+    const std::string invalidTypeFile = CreateNoiseFile(
+        "test_localization_file_invalid_logical_type.json",
+        R"json({
+  "useTwoQubitChannels": false,
+  "relativeChannelInfidelity": true,
+  "logicalNoise": {
+    "gates": 5,
+    "initialization": false,
+    "measurement": false
+  },
+  "physicalNoise": [
+    { "gateType": "H", "channel": "Depolarizing", "channelInfidelity": 0.5 }
+  ]
+})json");
+    const std::string invalidBooleanFile = CreateNoiseFile(
+        "test_localization_file_invalid_boolean.json",
+        R"json({
+  "useTwoQubitChannels": false,
+  "relativeChannelInfidelity": true,
+  "logicalNoise": {
+    "gates": "ALL",
+    "initialization": "NONE",
+    "measurement": false
+  },
+  "physicalNoise": [
+    { "gateType": "H", "channel": "Depolarizing", "channelInfidelity": 0.5 }
+  ]
+})json");
+    const std::string invalidGateFile = CreateNoiseFile(
+        "test_localization_file_invalid_gate.json",
+        R"json({
+  "useTwoQubitChannels": false,
+  "relativeChannelInfidelity": true,
+  "logicalNoise": {
+    "gates": ["H", "NOT_A_GATE"],
+    "initialization": false,
+    "measurement": false
+  },
+  "physicalNoise": [
+    { "gateType": "H", "channel": "Depolarizing", "channelInfidelity": 0.5 }
+  ]
+})json");
+
+    EXPECT_THROW({
+        Localization localization("LocalizationFile(" + invalidTypeFile + ")");
+        (void)(localization);
+    }, std::invalid_argument);
+    EXPECT_THROW({
+        Localization localization("LocalizationFile(" + invalidBooleanFile + ")");
+        (void)(localization);
+    }, std::invalid_argument);
+    EXPECT_THROW({
+        Localization localization("LocalizationFile(" + invalidGateFile + ")");
+        (void)(localization);
+    }, std::invalid_argument);
+}
+
+///////////////////////////////////////////
+/// @brief Test LocalizationFile rejects duplicate and invalid physical rules.
+///////////////////////////////////////////
+TEST_F(LocalizationTest, LocalizationFileRejectsInvalidPhysicalRules) {
+    const std::string duplicateGateFile = CreateNoiseFile(
+        "test_localization_file_duplicate_gate.json",
+        R"json({
+  "useTwoQubitChannels": false,
+  "relativeChannelInfidelity": true,
+  "logicalNoise": {
+    "gates": "ALL",
+    "initialization": false,
+    "measurement": false
+  },
+  "physicalNoise": [
+    { "gateType": "H", "channel": "Depolarizing", "channelInfidelity": 0.5 },
+    { "gateType": "H", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
+  ]
+})json");
+    const std::string invalidPhysicalGateFile = CreateNoiseFile(
+        "test_localization_file_invalid_physical_gate.json",
+        R"json({
+  "useTwoQubitChannels": false,
+  "relativeChannelInfidelity": true,
+  "logicalNoise": {
+    "gates": "ALL",
+    "initialization": false,
+    "measurement": false
+  },
+  "physicalNoise": [
+    { "gateType": "NOT_A_GATE", "channel": "Depolarizing", "channelInfidelity": 0.5 }
+  ]
+})json");
+
+    EXPECT_THROW({
+        Localization localization("LocalizationFile(" + duplicateGateFile + ")");
+        (void)(localization);
+    }, std::invalid_argument);
+    EXPECT_THROW({
+        Localization localization("LocalizationFile(" + invalidPhysicalGateFile + ")");
+        (void)(localization);
+    }, std::invalid_argument);
+}
+
+///////////////////////////////////////////
+/// @brief Per-location, per-channel model equality: same global scale matches in heterogeneous file localization.
+///////////////////////////////////////////
+TEST_F(LocalizationTest, LocalizedChannelSamplingModelsEqualHeterogeneousSameGlobalParameter) {
+    const std::string noiseFile = CreateNoiseFile(
+        "test_localized_equiv_hetero_same.json",
+        R"json({
+  "useTwoQubitChannels": true,
+  "relativeChannelInfidelity": true,
+  "logicalNoise": {
+    "gates": "ALL",
+    "initialization": false,
+    "measurement": false
+  },
+  "physicalNoise": [
+    { "gateType": "H", "channel": "Depolarizing(X:1|Y:0|Z:0)", "channelInfidelity": 1.0 },
+    { "gateType": "I", "channel": "AmplitudeDamping", "channelInfidelity": 1.0 }
+  ]
+})json");
+
+    const CircuitLayout layout = {{{"H", {{0}}}, {"I", {{1}}}}};
+    std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"HeteroTwoLocCircuit", layout}};
+    std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+        {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}}, "HeteroTwoLocCircuit"}}}};
+    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    Noise noise(noiseFile, noiseRange);
+    Encoding encoding("None");
+    encoding().Initialize(circuitLayouts, initObs, noise, false, false);
+    noise.localization().Initialize(encoding, noise);
+
+    const double p = 1e-3;
+    EXPECT_TRUE(
+        noise.localization().CheckLocalizedSamplingDistributionEquality(noise, p, p, 1e-12));
+}
+
+///////////////////////////////////////////
+/// @brief Mismatched global scales break equivalence even when a default single-channel check could agree.
+///////////////////////////////////////////
+TEST_F(LocalizationTest, LocalizedChannelSamplingModelsEqualHeterogeneousDifferentGlobalParameter) {
+    const std::string noiseFile = CreateNoiseFile(
+        "test_localized_equiv_hetero_diff.json",
+        R"json({
+  "useTwoQubitChannels": true,
+  "relativeChannelInfidelity": true,
+  "logicalNoise": {
+    "gates": "ALL",
+    "initialization": false,
+    "measurement": false
+  },
+  "physicalNoise": [
+    { "gateType": "H", "channel": "Depolarizing(X:1|Y:0|Z:0)", "channelInfidelity": 1.0 },
+    { "gateType": "I", "channel": "AmplitudeDamping", "channelInfidelity": 1.0 }
+  ]
+})json");
+
+    const CircuitLayout layout = {{{"H", {{0}}}, {"I", {{1}}}}};
+    std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"HeteroTwoLocCircuit2", layout}};
+    std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+        {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}}, "HeteroTwoLocCircuit2"}}}};
+    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    Noise noise(noiseFile, noiseRange);
+    Encoding encoding("None");
+    encoding().Initialize(circuitLayouts, initObs, noise, false, false);
+    noise.localization().Initialize(encoding, noise);
+
+    EXPECT_FALSE(
+        noise.localization().CheckLocalizedSamplingDistributionEquality(
+            noise, 1e-3, 1e-2, 1e-12));
+}

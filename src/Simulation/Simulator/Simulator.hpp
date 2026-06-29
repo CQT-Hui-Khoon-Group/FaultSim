@@ -1,0 +1,130 @@
+////////////////////////////////////////////////////////////
+/// @file Simulator.hpp
+/// @brief Runtime façade over stabilizer, statevector, and density-matrix backends.
+///
+/// Author: Mark Myers II with the aid of Cursor
+/// Tabsize: 2 spaces
+////////////////////////////////////////////////////////////
+
+#ifndef SIMULATOR_HPP
+#define SIMULATOR_HPP
+
+#include <Simulation/Simulator/SimulatorBase.hpp>
+#include <Simulation/Utility/Utility.hpp>
+
+#include <cstdint>
+#include <memory>
+#include <random>
+#include <string>
+
+////////////////////////////////////////////////////////////
+/// @class Simulator
+/// @brief Selects and owns one @c SimulatorBase backend via @c std::unique_ptr.
+///
+/// Use @c operator() to access the active backend without façade passthrough methods.
+/// Copy and copy-assignment deep-clone the backend through @c SimulatorBase::Clone().
+/// Default construction and move-from leave the façade without a backend until copy-assigned
+/// or constructed with an identifier; @c operator() throws in that state.
+////////////////////////////////////////////////////////////
+class Simulator {
+  public:
+    ////////////////////////////////////////////////////////////
+    /// @brief Constructs an empty façade (no backend; use copy-assignment to populate).
+    ////////////////////////////////////////////////////////////
+    Simulator() noexcept = default;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Constructs a simulator backend from a configuration identifier.
+    ///
+    /// @param simulatorIdentifier @c StabilizerState, @c StateVector, or @c DensityMatrix.
+    /// @param numQubits Number of qubits for the register.
+    /// @param rng Random engine forwarded to the constructed backend.
+    /// @throws std::invalid_argument If @p simulatorIdentifier is not recognized.
+    ////////////////////////////////////////////////////////////
+    Simulator(
+        const std::string& simulatorIdentifier,
+        uint64_t numQubits,
+        std::mt19937 rng = std::mt19937(std::random_device{}()));
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Copy constructor (clones the active backend).
+    ///
+    /// @param other Simulator whose backend is cloned.
+    ////////////////////////////////////////////////////////////
+    Simulator(const Simulator& other);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Copy-assigns by cloning the other simulator's backend.
+    ///
+    /// @param other Simulator to copy from.
+    /// @return Reference to this simulator.
+    ////////////////////////////////////////////////////////////
+    Simulator& operator=(const Simulator& other);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Move constructor (transfers backend ownership and identifier).
+    ////////////////////////////////////////////////////////////
+    Simulator(Simulator&&) noexcept = default;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Move-assigns backend ownership and identifier from another simulator.
+    ///
+    /// @return Reference to this simulator.
+    ////////////////////////////////////////////////////////////
+    Simulator& operator=(Simulator&&) noexcept = default;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns whether a backend is owned (false after default construction or move-from).
+    ////////////////////////////////////////////////////////////
+    bool HasBackend() const noexcept;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns a mutable reference to the active backend.
+    ///
+    /// @throws std::logic_error If no backend is owned.
+    ////////////////////////////////////////////////////////////
+    SimulatorBase& operator()();
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns a const reference to the active backend.
+    ///
+    /// @throws std::logic_error If no backend is owned.
+    ////////////////////////////////////////////////////////////
+    const SimulatorBase& operator()() const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns the backend identifier string.
+    ///
+    /// @return @c StabilizerState, @c StateVector, or @c DensityMatrix.
+    ////////////////////////////////////////////////////////////
+    const std::string& GetSimulatorIdentifier() const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Normalizes a simulator backend id for paths and display.
+    ///
+    /// @param simulatorIdentifier Backend id (@c StabilizerState, @c StateVector, @c DensityMatrix).
+    /// @param filesystemSafe If true, replace characters unsafe for directory names.
+    /// @return Canonical simulator identifier string.
+    ////////////////////////////////////////////////////////////
+    static std::string ConstructSimulatorIdentifier(
+        const std::string& simulatorIdentifier,
+        bool filesystemSafe = false);
+
+  private:
+    ////////////////////////////////////////////////////////////
+    /// @brief Throws if @c backend is null.
+    ////////////////////////////////////////////////////////////
+    void EnsureHasBackend() const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Configuration identifier selecting the active backend type.
+    ////////////////////////////////////////////////////////////
+    std::string simulatorIdentifier;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Active quantum simulator backend.
+    ////////////////////////////////////////////////////////////
+    std::unique_ptr<SimulatorBase> backend;
+};
+
+#endif // SIMULATOR_HPP

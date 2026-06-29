@@ -1,0 +1,220 @@
+////////////////////////////////////////////////////////////
+/// @file NonunitaryWithFixedRatios.hpp
+/// @brief Defines the Nonunitary class, implementing a customizable
+///        non-unitary noise model as a derived class of ChannelBase.
+///
+/// The Nonunitary class generates a random non-unitary noise model with
+/// a specified number of Kraus operators and an identifier for loading/saving.
+///
+/// Author: Mark Myers II with the aid of Cursor
+/// Tabsize: 2 spaces
+////////////////////////////////////////////////////////////
+
+#ifndef NONUNITARY_WITH_FIXED_RATIOS_HPP
+#define NONUNITARY_WITH_FIXED_RATIOS_HPP
+
+#include <chrono>
+
+#include "ChannelBase.hpp"
+
+////////////////////////////////////////////////////////////
+/// @class NonunitaryWithFixedRatios
+/// @brief Implements a customizable non-unitary noise model as a derived
+///        class of ChannelBase.
+///
+/// The NonunitaryWithFixedRatios class generates a non-unitary noise model who's non-identity
+/// terms in the decomosition have a fixed ratio across differing channle infidelities.
+////////////////////////////////////////////////////////////
+class NonunitaryWithFixedRatios : public ChannelBase {
+  public:
+    ////////////////////////////////////////////////////////////
+    /// @brief Constructor for NonunitaryWithFixedRatios.
+    ///
+    /// @param channelArgs Normalized argument string inside the channel parentheses.
+    /// @param noiseRange Configured physical noise-parameter range used by channel-strength solvers.
+    ////////////////////////////////////////////////////////////
+    NonunitaryWithFixedRatios(
+        const std::string& channelArgs,
+        const std::tuple<double, double, int>& noiseRange);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Normalizes the argument format for NonunitaryWithFixedRatios encoding.
+    ///
+    /// @param encodingArgs The encoding arguments to normalize.
+    /// @return The normalized encoding arguments.
+    ////////////////////////////////////////////////////////////
+    static std::string NormalizeArgumentFormat(const std::string& encodingArgs);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Generates the exact distribution for the canonical WRST channel infidelity.
+    ///
+    /// @param channelInfidelity Canonical WRST channel infidelity.
+    /// @param numQubits The number of qubits in the channel.
+    /// @return The exact distribution for the channel.
+    ////////////////////////////////////////////////////////////
+    std::unordered_map<std::string, double> GetExactDistribution(
+        double channelInfidelity,
+        int numQubits) const override;
+
+  private:
+    ////////////////////////////////////////////////////////////
+    /// @brief Parses the `args` string to extract the number of non-identity
+    ///        terms and a unique identifier.
+    ///
+    /// @param args The input argument string in the format "a|b".
+    ////////////////////////////////////////////////////////////
+    void ParseArgs(
+        const std::string& args);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Generates or loads ratios between non-identity terms based on the numNonidentityTerms and identifier.
+    ////////////////////////////////////////////////////////////
+    void SetNonidentityRatios();
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Generates random non-identity ratios and validates the channel.
+    ///
+    /// This function randomly selects `numNonidentityTerms` stabilizer matrices
+    /// and assigns them random weights `a_i`. It then constructs the PTM,
+    /// converts it to the Choi matrix, and checks if the Choi matrix is
+    /// positive semi-definite across multiple channel strengths.
+    ///
+    /// If any strength results in an invalid Choi matrix, it regenerates
+    /// the `a_i` values and retries.
+    ///
+    /// For each test infidelity it also verifies two-qubit Kraus completeness
+    /// @f$\sum_i K_i^\dagger K_i = I@f$ using the same strength search as runtime
+    /// (`ComputeChannelStrengthAtTargetInfidelity` with `numQubits == 2`).
+    ///
+    /// @note This ensures that the resulting channel is a valid quantum channel.
+    ///
+    /// @throws std::runtime_error If the function fails to generate a valid channel.
+    ////////////////////////////////////////////////////////////
+    void GenerateRandomNonidentityRatios();
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Generates a set of Kraus operators for a quantum channel
+    ///        from a given noise strength parameter.
+    ///
+    /// This function constructs the Pauli Transfer Matrix (PTM) representation of the channel:
+    /// \f[
+    ///   \text{channelPTM} = (1 - \gamma) I + \gamma \sum_i a_i S_i
+    /// \f]
+    /// where:
+    ///   - \f$\gamma\f$ is the noise strength (`channelStrength`).
+    ///   - \f$ I \f$ is the identity matrix.
+    ///   - \f$ S_i \f$ are the stabilizer channel matrices, mapped by `SINGLE_QUBIT_STABILIZER_CHANNEL_PTMS`.
+    ///   - \f$ a_i \f$ are coefficients from `nonidentityRatios`.
+    ///
+    /// The function then:
+    ///   1) Constructs the PTM matrix with dimension d^2 x d^2.
+    ///   2) Converts the PTM to the corresponding Choi matrix.
+    ///   3) Extracts the Kraus representation from the Choi matrix.
+    ///
+    /// @param channelStrength The noise strength parameter (\f$\gamma\f$) in the range [0,1].
+    /// @param numQubits The number of qubits in the channel.
+    /// @return A vector of Kraus operators with dimension d x d representing the quantum channel.
+    ////////////////////////////////////////////////////////////
+    std::vector<Eigen::MatrixXcd> GenerateKrausOperators(
+        double channelStrength,
+        int numQubits) const override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Saves the non-identity ratios to a binary file.
+    ///
+    /// @param filePath The file path where the non-identity ratios will be saved.
+    ////////////////////////////////////////////////////////////
+    void SaveNonidentityRatiosToFile(
+        const std::filesystem::path& filePath) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Saves the chosen two-qubit correlated labels.
+    ////////////////////////////////////////////////////////////
+    void SaveTwoQubitCorrelatedLabelsToFile(
+        const std::filesystem::path& filePath) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Loads the non-identity ratios from a binary file.
+    ///
+    /// @param filePath The file path where the non-identity ratios are saved.
+    ////////////////////////////////////////////////////////////
+    void LoadNonidentityRatiosFromFile(
+        const std::filesystem::path& filePath) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Loads the chosen two-qubit correlated labels.
+    ////////////////////////////////////////////////////////////
+    void LoadTwoQubitCorrelatedLabelsFromFile(
+        const std::filesystem::path& filePath) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Samples one allowed two-qubit stabilizer channel for each selected single-qubit label.
+    ////////////////////////////////////////////////////////////
+    void GenerateTwoQubitCorrelatedLabels(
+        std::mt19937& gen) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Loads or generates the ratio-keyed two-qubit correlated labels.
+    ////////////////////////////////////////////////////////////
+    void EnsureTwoQubitCorrelatedLabels() const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Validates the current two-qubit correlated-label map across representative infidelities.
+    ////////////////////////////////////////////////////////////
+    bool ValidateTwoQubitCorrelatedLabels() const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Creates a copy of the current NonunitaryWithFixedRatios object.
+    ///
+    /// This function overrides the Clone method in ChannelBase, enabling
+    /// the creation of a deep copy of the current NonunitaryWithFixedRatios channel object.
+    ///
+    /// @return A unique pointer to the cloned NonunitaryWithFixedRatios object.
+    ////////////////////////////////////////////////////////////
+    std::unique_ptr<ChannelBase> Clone() const override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Generates the Pauli Transfer Matrix (PTM) for the channel.
+    ///
+    /// @param channelStrength The noise strength parameter (\f$\gamma\f$) in the range [0,1].
+    /// @param numQubits The number of qubits in the channel.
+    /// @return The Pauli Transfer Matrix (PTM) for the channel.
+    ////////////////////////////////////////////////////////////
+    Eigen::MatrixXd GenerateChannelPTM(
+        double channelStrength,
+        int numQubits) const;
+
+    ///////////////////////////////////////////
+    /// Number of non-identity terms in the decomposition.
+    ///////////////////////////////////////////
+    int numNonidentityTerms;
+
+    ///////////////////////////////////////////
+    /// Identifier for saving/loading.
+    ///////////////////////////////////////////
+    int identifier;
+
+    ///////////////////////////////////////////
+    /// Normalized two-qubit weights for S_i tensor I, I tensor S_i, and D_i.
+    ///////////////////////////////////////////
+    double localLeftWeight = 1.0 / 3.0;
+    double localRightWeight = 1.0 / 3.0;
+    double correlatedWeight = 1.0 / 3.0;
+
+    ///////////////////////////////////////////
+    /// Reduced integer-ratio key for two-qubit correlated label storage.
+    ///////////////////////////////////////////
+    std::string twoQubitSeedKey = "1_1_1";
+
+    ///////////////////////////////////////////
+    /// Mapping between stabilizer channels and their weights in the ratios.
+    ///////////////////////////////////////////
+    mutable std::unordered_map<std::string, double> nonidentityRatios;
+
+    ///////////////////////////////////////////
+    /// Mapping from each selected single-qubit label S_i to a selected two-qubit label D_i.
+    ///////////////////////////////////////////
+    mutable std::unordered_map<std::string, std::string> twoQubitCorrelatedLabels;
+};
+
+#endif  // NONUNITARY_WITH_FIXED_RATIOS_HPP

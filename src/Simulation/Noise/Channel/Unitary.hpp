@@ -1,0 +1,118 @@
+////////////////////////////////////////////////////////////
+/// @file Unitary.hpp
+/// @brief Defines the Unitary class, implementing a customizable
+///        unitary noise model as a derived class of ChannelBase.
+///
+/// The Unitary class introduces rotation noise along a specified axis
+/// or a random rotation based on saved or generated angles.
+///
+/// Author: Mark Myers II with the aid of Cursor
+/// Tabsize: 2 spaces
+////////////////////////////////////////////////////////////
+
+#ifndef UNITARY_HPP
+#define UNITARY_HPP
+
+#include "ChannelBase.hpp"
+
+////////////////////////////////////////////////////////////
+/// @class Unitary
+/// @brief Implements a customizable unitary noise model as a derived
+///        class of ChannelBase.
+///
+/// The Unitary class allows for fixed or random rotations based on
+/// specified arguments. If a random rotation is specified, it is saved
+/// for future reuse to maintain consistency across simulations.
+////////////////////////////////////////////////////////////
+class Unitary : public ChannelBase {
+  public:
+    ////////////////////////////////////////////////////////////
+    /// @brief Constructor for Unitary.
+    ///
+    /// @param channelArgs Normalized argument string inside the channel parentheses.
+    /// @param noiseRange Configured physical noise-parameter range used by channel-strength solvers.
+    ////////////////////////////////////////////////////////////
+    Unitary(
+        const std::string& channelArgs,
+        const std::tuple<double, double, int>& noiseRange);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Normalizes the argument format for Unitary encoding.
+    ///
+    /// @param encodingArgs The encoding arguments to normalize.
+    /// @return The normalized encoding arguments.
+    ////////////////////////////////////////////////////////////
+    static std::string NormalizeArgumentFormat(const std::string& encodingArgs);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns true because this channel produces a single unitary Kraus operator.
+    ////////////////////////////////////////////////////////////
+    bool IsUnitary() const override;
+
+  private:
+    ///////////////////////////////////////////
+    /// Rotation angles (theta, phi) for random unitary channels.
+    ///////////////////////////////////////////
+    double theta, phi;
+
+    ///////////////////////////////////////////
+    /// Base rotation argument used for random-axis seed files.
+    ///////////////////////////////////////////
+    std::string rotationSeedArgs;
+
+    ///////////////////////////////////////////
+    /// Normalized two-qubit generator weights for A tensor I, I tensor A, and A tensor A.
+    ///////////////////////////////////////////
+    double twoQubitAIWeight = 0.0;
+    double twoQubitIAWeight = 0.0;
+    double twoQubitAAWeight = 1.0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Parses the `channelArgs` string to determine if a
+    ///        fixed or random rotation axis is specified.
+    ///
+    /// @param args The input argument string specifying 'X', 'Y', 'Z'
+    ///             or an integer for random rotation.
+    ////////////////////////////////////////////////////////////
+    void ParseRotation(
+        const std::string& args);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Loads or generates random angles for rotation,
+    ///        ensuring angles are saved for future reuse.
+    ////////////////////////////////////////////////////////////
+    void SetRandomRotation();
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Generates valid random rotation angles for the unitary
+    ///        noise model, ensuring the angles meet specific criteria.
+    ////////////////////////////////////////////////////////////
+    void GenerateRandomRotation();
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Generates Kraus operators for a unitary channel.
+    ///
+    /// Creates Kraus operators for a unitary rotation about the
+    /// specified axis or random unitary axis.
+    ///
+    /// @param channelStrength The rotation strength parameter, controlling
+    ///                        the angle of rotation.
+    /// @param numQubits The number of qubits in the channel.
+    /// @return A vector of Kraus operators as complex matrices with dimension d x d.
+    ////////////////////////////////////////////////////////////
+    std::vector<Eigen::MatrixXcd> GenerateKrausOperators(
+        double channelStrength,
+        int numQubits) const override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Creates a copy of the current Unitary object.
+    ///
+    /// This function overrides the Clone method in ChannelBase, enabling
+    /// the creation of a deep copy of the current Unitary channel object.
+    ///
+    /// @return A unique pointer to the cloned Unitary object.
+    ////////////////////////////////////////////////////////////
+    std::unique_ptr<ChannelBase> Clone() const override;
+};
+
+#endif  // UNITARY_HPP

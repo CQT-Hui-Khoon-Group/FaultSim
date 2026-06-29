@@ -1,0 +1,495 @@
+# Contributing to FaultSim
+
+Thank you for your interest in contributing to FaultSim! This document outlines the coding standards, documentation requirements, and contribution process that align with the project's established patterns and conventions.
+
+## 📋 Table of Contents
+
+- [Code Style and Standards](#code-style-and-standards)
+- [Documentation Standards](#documentation-standards)
+- [Naming Conventions](#naming-conventions)
+- [File Organization](#file-organization)
+- [Testing Requirements](#testing-requirements)
+- [Pull Request Process](#pull-request-process)
+- [Development Workflow](#development-workflow)
+
+## 🎨 Code Style and Standards
+
+### General Formatting
+
+- **Indentation**: Use **2 spaces** (not tabs)
+- **Line Endings**: Unix-style (LF)
+
+### C++ Standards
+
+- **C++ Standard**: C++23
+- **Compiler**: GCC 14+, Clang 16+, or MSVC 2022
+- **Build System**: CMake 3.16+
+
+### Code Structure
+
+#### Header Files (.hpp)
+
+```cpp
+////////////////////////////////////////////////////////////
+/// @file MyComponent.hpp
+/// @brief Brief description of the component.
+///
+/// Detailed description explaining the purpose, functionality,
+/// and usage of this component. Include any important design
+/// decisions or architectural considerations.
+///
+/// Author: Your Name
+/// Date: Month Year
+/// Tabsize: 2 spaces
+////////////////////////////////////////////////////////////
+
+#ifndef MY_COMPONENT_HPP
+#define MY_COMPONENT_HPP
+
+#include <Simulation/Relevant/Header.hpp>
+
+#include <unordered_map>
+#include <filesystem>
+#include <algorithm>
+#include <stdexcept>
+#include <iostream>
+#include <fstream>
+#include <sstream>
+#include <utility>
+#include <memory>
+#include <string>
+#include <vector>
+#include <tuple>
+#include <regex>
+#include <map>
+
+////////////////////////////////////////////////////////////
+/// @brief Number of iterations to run of the circuit.
+///
+/// Optional detailed description. 
+////////////////////////////////////////////////////////////
+const int NUM_ITERATIONS = 100000;
+
+////////////////////////////////////////////////////////////
+/// @class MyComponent
+/// @brief Brief description of the class.
+///
+/// Detailed description of the class, its responsibilities,
+/// and how it fits into the overall architecture.
+////////////////////////////////////////////////////////////
+class MyComponent : public MyBaseComponent {
+  public:
+    ////////////////////////////////////////////////////////////
+    /// @brief Brief description of the method.
+    ///
+    /// Detailed description of what the method does, including
+    /// any important implementation details or side effects.
+    ///
+    /// @param paramName Description of the parameter.
+    /// @return Description of the return value.
+    /// @throws std::runtime_error Description of when this exception is thrown.
+    ////////////////////////////////////////////////////////////
+    ReturnType MethodName(
+        const ParamType& paramName);
+
+  private:
+    ////////////////////////////////////////////////////////////
+    /// @brief Brief description of the member variable.
+    ////////////////////////////////////////////////////////////
+    MemberType memberVariable; 
+};
+
+#endif // MY_COMPONENT_HPP
+```
+
+#### Source Files (.cpp)
+
+```cpp
+////////////////////////////////////////////////////////////
+/// @file MyComponent.cpp
+/// @brief Implementation of the MyComponent class.
+///
+/// This file contains the implementation of the MyComponent class,
+/// including all method definitions and internal helper functions.
+///
+/// Author: Your Name
+/// Date: Month Year
+/// Tabsize: 2 spaces
+////////////////////////////////////////////////////////////
+
+#include "MyComponent.hpp"
+
+ReturnType MyComponent::MethodName(
+    const ParamType& paramName) 
+    : MyBaseComponent(paramName) {
+  // Implementation here
+  return returnValue;
+}
+```
+
+### Braces and Spacing
+
+```cpp
+// Function definitions
+void FunctionName(
+    const std::string& parameter) {
+  // Function body
+}
+
+// Class definitions
+class MyClass {
+  public:
+    // Public members
+  private:
+    // Private members
+};
+
+// Control structures
+if (condition) {
+  // Code block
+} else {
+  // Alternative code block
+}
+
+for (const auto& item : container) {
+  // Loop body
+}
+
+// Lambda expressions
+auto lambda = [](const auto& param) {
+  return param * 2;
+};
+```
+
+### Comments
+
+- Use `///` for documentation (Doxygen)
+- Use `//` for inline comments
+- Always explain **why**, not just **what**
+
+## 📚 Documentation Standards
+
+### Required Documentation Tags
+
+Every public interface must include:
+
+#### For Files
+```cpp
+////////////////////////////////////////////////////////////
+/// @file MyComponent.cpp
+/// @brief Implementation of the MyComponent class.
+///
+/// This file contains the implementation of the MyComponent class,
+/// including all method definitions and internal helper functions.
+///
+/// Author: Your Name
+/// Date: Month Year
+/// Tabsize: 2 spaces
+////////////////////////////////////////////////////////////
+```
+
+#### For Classes
+```cpp
+////////////////////////////////////////////////////////////
+/// @class ClassName
+/// @brief Brief description of the class.
+///
+/// Detailed description of the class, its responsibilities,
+/// and how it fits into the overall architecture.
+////////////////////////////////////////////////////////////
+```
+
+### For class members
+
+```cpp
+  private:
+    /// @brief description of member variable aMember
+    int aMember;
+```
+
+#### For Functions/Methods
+```cpp
+////////////////////////////////////////////////////////////
+/// @brief Brief description of what the function does.
+///
+/// Detailed description of the function's behavior, including
+/// any important implementation details, side effects, or
+/// performance characteristics.
+///
+/// @param paramName Description of the parameter, including type and purpose.
+/// @return Description of the return value and its meaning.
+/// @throws std::exception_type Description of when and why this exception is thrown. [only include manually thrown exceptions]
+/// @note Important notes about usage, limitations, or implementation details. [Not required]
+////////////////////////////////////////////////////////////
+```
+
+#### For Enums
+```cpp
+////////////////////////////////////////////////////////////
+/// @enum EnumName
+/// @brief Brief description of the enumeration.
+///
+/// Detailed description of the enumeration's purpose and usage.
+////////////////////////////////////////////////////////////
+```
+
+### Documentation Examples
+
+#### Good Documentation
+```cpp
+////////////////////////////////////////////////////////////
+/// @brief Computes the fidelity between two quantum states.
+///
+/// This function calculates the fidelity F(ρ,σ) = Tr(√ρ σ √ρ)
+/// between two quantum states represented as density matrices.
+/// The computation uses the matrix square root and is optimized
+/// for Hermitian matrices.
+///
+/// @param rho First density matrix (must be Hermitian and positive semidefinite).
+/// @param sigma Second density matrix (must be Hermitian and positive semidefinite).
+/// @return Fidelity value in the range [0,1], where 1 indicates identical states.
+/// @throws std::invalid_argument if matrices have different dimensions.
+/// @throws std::runtime_error if matrix operations fail (e.g., non-positive eigenvalues).
+/// @note This function is computationally expensive for large matrices.
+////////////////////////////////////////////////////////////
+double ComputeFidelity(
+    const Eigen::MatrixXcd& rho, 
+    const Eigen::MatrixXcd& sigma);
+```
+
+#### Poor Documentation
+```cpp
+/// Computes fidelity
+double ComputeFidelity(const Eigen::MatrixXcd& rho, const Eigen::MatrixXcd& sigma);
+```
+
+## 🏷️ Naming Conventions
+
+### Classes and Structs
+- **PascalCase**: `RotatedSurfaceCode`, `SteaneCode`, `AmplitudeDamping`
+- **Descriptive**: Names should clearly indicate the purpose
+- **Consistent**: Use established patterns in the codebase
+
+### Functions and Methods
+- **PascalCase**: `Setup()`, `EncodeCircuit()`, `GetNoiseParameters()`
+- **Verbs**: Start with action words (Get, Set, Compute, Initialize, Check, etc.)
+- **Clear purpose**: Function names should indicate what they do
+
+### Variables
+- **camelCase**: `circuitLayout`, `noiseParameter`, `batchSize`
+- **Descriptive**: Avoid abbreviations unless very common
+- **Constants**:
+  - **`UPPER_SNAKE_CASE`** for traditional module-level globals and macros (e.g. `MAX_ITERATIONS`, `DEFAULT_CONFIG_FILE`)
+  - **`camelCase`** for `constexpr`, `const`, and file- or function-scope immutable values (e.g. `doubleCacheQuantum`, `shotsPerCase`)
+  - **Do not** use a leading `k` + `PascalCase` prefix (Chromium/Google style such as `kSkippedNoData`); name them in `camelCase` instead (`skippedNoData`)
+  - **Enum enumerators** follow the same `camelCase` rule when they are project-defined (e.g. `CombinedPlotResult::skippedNoData`)
+
+### Files
+- **PascalCase**: `RotatedSurfaceCode.hpp`, `MinimumWeightPerfectMatching.cpp`
+- **Consistent**: Match the primary class/function name in the file or describe the purpose of the file (e.g. Utility.hpp)
+
+### Examples
+
+```cpp
+// Classes
+class RotatedSurfaceCode : public EncodingBase { };
+class AmplitudeDamping : public ChannelBase { };
+
+// Functions
+void Setup();
+void EncodeCircuit(
+    const Noise& noise);
+std::vector<double> GetNoiseParameters() const;
+
+// Variables
+std::string circuitIdentifier;
+int batchSize;
+double convergenceThreshold;
+
+// Constants (module-level globals)
+const std::string DEFAULT_CONFIG_FILE = "Configs/Default.ini";
+const int MAX_ITERATIONS = 1000;
+
+// Constants (constexpr / file-scope immutable)
+inline constexpr double doubleCacheQuantum = 1e-15;
+constexpr int shotsPerCase = 3;
+
+// Files
+RotatedSurfaceCode.hpp
+AmplitudeDamping.hpp
+```
+
+## 📁 File Organization
+
+### Directory Structure
+Follow the established pattern:
+
+```
+src/Simulation/
+├── ComponentType/
+│   ├── ComponentBase.hpp      # Abstract base class
+│   ├── SpecificComponent.hpp  # Concrete implementation
+│   └── AnotherComponent.hpp   # Another implementation
+```
+
+### Include Guards
+Use the pattern: `COMPONENT_NAME_HPP`
+
+```cpp
+#ifndef ROTATED_SURFACE_CODE_HPP
+#define ROTATED_SURFACE_CODE_HPP
+// ... content ...
+#endif // ROTATED_SURFACE_CODE_HPP
+```
+
+### Include Order
+1. Project headers
+2. Third-party library headers
+3. Standard library headers
+
+```cpp
+#include "EncodingBase.hpp"
+
+#include <alglib/interpolation.h>
+#include <Eigen/Dense>
+
+#include <unordered_map>
+#include <filesystem>
+#include <algorithm>
+#include <stdexcept>
+#include <iostream>
+#include <fstream>
+#include <sstream>
+#include <utility>
+#include <memory>
+#include <string>
+#include <vector>
+#include <tuple>
+#include <regex>
+#include <map>
+```
+
+## 🔄 Pull Request Process
+
+### Before Submitting
+
+1. **Code Review**: Review your own code for:
+   - Adherence to style guidelines
+   - Complete documentation
+   - Proper error handling
+   - Performance considerations
+
+2. **Documentation**: Update relevant documentation
+   - README.md if adding new features
+   - Code comments for new interfaces
+   - Configuration examples if needed
+
+### Pull Request (PR) Template
+
+```markdown
+## Description
+Brief description of the changes and their purpose.
+
+## Type of Change
+- [ ] Bug fix (non-breaking change which fixes an issue)
+- [ ] New feature (non-breaking change which adds functionality)
+- [ ] Breaking change (fix or feature that would cause existing functionality to not work as expected)
+- [ ] Documentation update
+
+## Testing
+- [ ] Manual testing completed
+
+## Documentation
+- [ ] Code documentation updated
+- [ ] README updated (if applicable)
+- [ ] Configuration examples updated (if applicable)
+
+## Checklist
+- [ ] Code follows the established style guidelines
+- [ ] All public interfaces are properly documented
+- [ ] Error handling is implemented where appropriate
+- [ ] Performance considerations have been addressed
+- [ ] No compiler warnings
+- [ ] No memory leaks (checked with valgrind/sanitizers)
+
+## Related Issues
+Closes #(issue number)
+```
+
+### Review Process
+
+1. **Manual Review**: At least one maintainer reviews:
+   - Code quality and style
+   - Documentation completeness
+   - Architectural consistency
+   - Performance implications
+
+2. **Approval**: PR requires approval from at least one maintainer
+
+## 🚀 Development Workflow
+
+### Setting Up Development Environment
+
+1. **Fork the repository**
+2. **Clone your fork**
+   ```bash
+   git clone https://github.com/your-username/FaultSim.git
+   cd FaultSim
+   ```
+
+3. **Set up build environment**
+   ```bash
+   mkdir build && cd build
+   cmake ..
+   make -j$(nproc)
+   ```
+
+4. **Create a feature branch**
+   ```bash
+   git checkout -b feature/your-feature-name
+   ```
+
+### Development Guidelines
+
+1. **Small, Focused Changes**: Keep commits and PRs focused on a single feature or fix
+
+2. **Regular Commits**: Commit frequently with descriptive messages
+   ```bash
+   git commit -m "Add RotatedSurfaceCode encoding implementation
+
+   - Implements logical-to-physical qubit mapping
+   - Adds syndrome extraction circuits
+   - Includes comprehensive error handling
+   - Updates documentation with usage examples"
+   ```
+
+3. **Rebase Before PR**: Keep your branch up to date
+   ```bash
+   git fetch origin
+   git rebase origin/main
+   ```
+
+4. **Test Locally**: Always test your changes before submitting
+
+### Code Review Checklist
+
+Before submitting for review, ensure:
+
+- [ ] Code compiles without warnings
+- [ ] Documentation is complete and accurate
+- [ ] Error handling is appropriate
+- [ ] Performance is acceptable
+- [ ] Code follows established patterns
+- [ ] No hardcoded values or magic numbers
+- [ ] No memory leaks or resource leaks
+
+## 🤝 Getting Help
+
+If you have questions about contributing:
+
+1. **Check existing documentation**: README.md, code comments, and this file
+2. **Contact maintainers**: Email [mbmyersii@u.nus.edu](mailto:mbmyersii@u.nus.edu)
+
+---
+
+Thank you for contributing to FaultSim! Your contributions help advance quantum computing research and make the framework more robust and feature-rich.

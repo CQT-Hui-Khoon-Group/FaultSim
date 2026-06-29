@@ -1,0 +1,227 @@
+////////////////////////////////////////////////////////////
+/// @file None.cpp
+/// @brief Trivial pass-through encoding implementation.
+////////////////////////////////////////////////////////////
+
+#include <Simulation/Configurator/Configurator.hpp>
+#include <Simulation/Decoding/Decoding.hpp>
+#include <Simulation/Logging/Logging.hpp>
+#include <Simulation/Noise/Noise.hpp>
+#include <Simulation/Simulator/Simulator.hpp>
+#include <Simulation/Simulator/StabilizerState.hpp>
+#include <Simulation/Utility/Utility.hpp>
+#include <Simulation/Visualization/CircuitVisualization.hpp>
+
+#include "None.hpp"
+
+#include <chrono>
+#include <filesystem>
+#include <stdexcept>
+
+None::None(
+    const std::string& encodingArgs,
+    const std::string& simulatorIdentifier)
+    : EncodingBase("None", simulatorIdentifier) {
+  (void)None::NormalizeArgumentFormat(encodingArgs);
+}
+
+std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> None::Run(
+    Noise& noise,
+    Decoding& decoding,
+    const std::string& simulatorIdentifier) {
+  (void)(decoding);
+  if (uninitialized) {
+    throw std::runtime_error("None must be initialized before running");
+  }
+
+  std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> results;
+
+  const auto& encodedCircuitRef = encodedCircuit;
+  const bool isStabilizerSimulation = (simulatorIdentifier == "StabilizerState");
+  SampledFaultConfiguration faultConfiguration;
+  double trialWeight = 1.0;
+  if (isStabilizerSimulation) {
+    std::tie(faultConfiguration, trialWeight) = noise.localization().SampleCircuit();
+  }
+
+  TrialData trialData;
+  trialData.trialWeight = trialWeight;
+  trialData.SetFaultConfiguration(faultConfiguration);
+
+  if (Verbose()) {
+    std::filesystem::path faultTex = LOGGING_PATH / "CircuitDiagrams" / GetEncodingIdentifier(true) /
+        noise.GetNoiseIdentifier(true) /
+        noise.GetPhysicalMetric(true) /
+        ("fault_trial_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tex");
+    std::filesystem::create_directories(faultTex.parent_path());
+    CircuitDiagramExportParams faultParams;
+    faultParams.outputTex = std::move(faultTex);
+    faultParams.mode = CircuitDiagramMode::FaultTrial;
+    faultParams.encodedCircuit = &encodedCircuitRef;
+    faultParams.evolveBatches =
+        BuildEvolveBatchesNone(encodedCircuitRef, noisyInitalization, noisyObservables);
+    faultParams.faultConfiguration = &faultConfiguration;
+    faultParams.encodedLocalizedSchedule = &noise.localization().GetEncodedLocalizedSchedule();
+    ExportCircuitDiagram(faultParams);
+  }
+
+  for (const auto& [initialization, observableConfigs] : circuitConfigurations) {
+    const int numEncodedQubits = encodedQubitCount;
+    Simulator state(simulatorIdentifier, numEncodedQubits);
+
+    size_t startingIndex = 0;
+    size_t endingIndex = encodedCircuitRef.size();
+    if (!noisyInitalization) {
+      state = encodedIdealInitalizationStates.at(initialization);
+    } else {
+      state().Evolve({encodedCircuitRef[0][0]}, faultConfiguration, noise);
+      startingIndex++;
+    }
+
+    if (noisyObservables) {
+      endingIndex--;
+    }
+
+    for (size_t subcircuitIndex = startingIndex; subcircuitIndex < endingIndex; subcircuitIndex++) {
+      const auto& mainCircuitLayout = encodedCircuitRef[subcircuitIndex][0];
+      state().Evolve({mainCircuitLayout}, faultConfiguration, noise);
+    }
+
+    for (const auto& [observable, circuitConfig] : observableConfigs) {
+      double trialSample = 1.0;
+
+      if (noisyObservables) {
+        auto& measurmentCircuit = encodedCircuitRef.back()[0];
+        state().Evolve({measurmentCircuit}, faultConfiguration, noise);
+        const auto& measurementRegister = state().GetMeasurementRegister().rbegin()->second;
+        if (observable.second.empty()) {
+          trialSample = ComputeSampleFidelity(initialization, logicalQubits, measurementRegister);
+        } else {
+          trialSample = ComputeSampleObservableExpectation(observable, measurementRegister);
+          const int eigenspaceSign = observable.first ? -1 : 1;
+          trialSample = std::abs(1.0 + (eigenspaceSign * trialSample)) / 2.0;
+        }
+      } else if (observable.second.empty()) {
+        const auto& encodedObservableCircuit = encodedIdealObservableCircuits.at({initialization, observable});
+        Simulator idealObservableState = state;
+        idealObservableState().Evolve(encodedObservableCircuit[0]);
+        const auto& measurementRegister = idealObservableState().GetMeasurementRegister().rbegin()->second;
+        trialSample = ComputeSampleFidelity(initialization, logicalQubits, measurementRegister);
+      } else {
+        const double pauliExpectation = state().PeekPauliExpectation(observable);
+        const int eigenspaceSign = observable.first ? -1 : 1;
+        trialSample = std::abs(1.0 + eigenspaceSign * pauliExpectation) / 2.0;
+      }
+
+      trialData.trialExpectation = trialSample;
+      results[NATIVE_DECODER_IDENTIFIER][circuitConfig] = trialData;
+    }
+  }
+
+  return results;
+}
+
+void None::EncodeCircuit(
+    Noise& noise) {
+  (void)(noise);
+  const auto& logicalCircuitRef = logicalCircuit;
+  const auto& logicalQubitsRef = logicalQubits;
+
+  CircuitLayout bodyCircuitLayout = logicalCircuitRef;
+  CircuitLayout initializationCircuitLayout;
+  CircuitLayout observableCircuitLayout;
+  if (noisyInitalization) {
+    initializationCircuitLayout = {logicalCircuitRef.front()};
+    bodyCircuitLayout.erase(bodyCircuitLayout.begin());
+  }
+  if (noisyObservables) {
+    observableCircuitLayout = {logicalCircuitRef.back()};
+    bodyCircuitLayout.pop_back();
+  }
+
+  std::vector<std::vector<CircuitLayout>> encodedCircuitLocal;
+  if (noisyInitalization) {
+    std::vector<CircuitLayout> initializationSubcircuit = {initializationCircuitLayout};
+    encodedCircuitLocal.push_back(initializationSubcircuit);
+  }
+
+  std::vector<CircuitLayout> bodySubcircuits = {bodyCircuitLayout};
+  encodedCircuitLocal.push_back(bodySubcircuits);
+
+  if (noisyObservables) {
+    std::vector<CircuitLayout> observableSubcircuit = {observableCircuitLayout};
+    encodedCircuitLocal.push_back(observableSubcircuit);
+  } else {
+    for (const auto& [initialization, observableConfigs] : circuitConfigurations) {
+      for (const auto& [observable, circuitConfig] : observableConfigs) {
+        (void)(circuitConfig);
+        if (encodedIdealObservableCircuits.contains({initialization, observable})) {
+          continue;
+        }
+
+        CircuitLayout observableLayout;
+        if (observable.second.empty()) {
+          observableLayout = ConstructInverseCircuit(bodyCircuitLayout);
+          InstructionCycle measurementCycle;
+          for (const auto& logicalQubit : logicalQubitsRef) {
+            char axis = 'Z';
+            const auto initIt = initialization.find(logicalQubit);
+            if (initIt != initialization.end()) {
+              axis = initIt->second.first;
+            }
+            const std::string measurementOperation = SINGLE_QUBIT_BASIS_TO_MEASUREMENT_PRIMITIVE.at(axis);
+            measurementCycle[measurementOperation].push_back(logicalQubit);
+          }
+          observableLayout.push_back(measurementCycle);
+        }
+
+        encodedIdealObservableCircuits[{initialization, observable}] = {{observableLayout}};
+      }
+    }
+  }
+
+  encodedCircuit = std::move(encodedCircuitLocal);
+  encodedQubitCount = logicalQubitCount;
+}
+
+Simulator None::EncodeState(
+    const PauliEigenstate& initializationState,
+    Noise& noise,
+    const std::string& simulatorIdentifier) {
+  (void)(noise);
+  const size_t numLogicalQubits = logicalQubits.size();
+  Simulator encodedState(simulatorIdentifier, numLogicalQubits);
+
+  for (const auto& logicalQubit : logicalQubits) {
+    char axis = 'Z';
+    bool plusEigen = true;
+    const auto initIt = initializationState.find(logicalQubit);
+    if (initIt != initializationState.end()) {
+      axis = initIt->second.first;
+      plusEigen = initIt->second.second;
+    }
+    if (axis == 'Z' && plusEigen) {
+      continue;
+    }
+    const std::string label = (plusEigen ? std::string("+") : std::string("-")) + std::string(1, axis);
+    const std::string resetOperation = INITIALIZATION_OPERATIONS.at(label);
+    const CircuitLayout initializationCircuit = {{{resetOperation, std::vector<QubitCoordinates>{logicalQubit}}}};
+    encodedState().Evolve({initializationCircuit});
+  }
+
+  encodedState().SetCycleIndex(0);
+
+  return encodedState;
+}
+
+std::unique_ptr<EncodingBase> None::Clone() const {
+  return std::make_unique<None>(*this);
+}
+
+std::string None::NormalizeArgumentFormat(
+    const std::string& encodingArgs) {
+  if (!encodingArgs.empty()) {
+    throw std::invalid_argument("None: Invalid encoding arguments : " + encodingArgs);
+  }
+  return encodingArgs;
+}

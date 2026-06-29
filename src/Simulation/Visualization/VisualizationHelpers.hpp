@@ -1,0 +1,555 @@
+////////////////////////////////////////////////////////////
+/// @file VisualizationHelpers.hpp
+/// @brief Internal plotting helpers for visualization implementations and focused tests.
+///
+/// These declarations are not part of the main visualization API. They are kept
+/// separate from Visualization.hpp so ordinary call sites only include the public
+/// plotting entry points.
+///
+/// Author: Mark Myers II with the aid of Cursor
+/// Tabsize: 2 spaces
+////////////////////////////////////////////////////////////
+
+#ifndef VISUALIZATION_HELPERS_HPP
+#define VISUALIZATION_HELPERS_HPP
+
+#include <Simulation/Visualization/Visualization.hpp>
+
+#include <filesystem>
+#include <string>
+#include <tuple>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+////////////////////////////////////////////
+/// Maps file-extension to GNUplot terminal keyword.
+////////////////////////////////////////////
+inline const std::unordered_map<std::string, std::string> PLOT_EXTENSIONS{
+    {"png", "pngcairo"},
+    {"pdf", "pdfcairo"},
+    {"svg", "svg"}};
+
+////////////////////////////////////////////
+/// Default color palette cycled for successive data series.
+////////////////////////////////////////////
+inline const std::vector<std::string> COLORS = {
+    "#FF0000", "#0000FF", "#FFA500", "#FF00FF", "#00FFFF", "#00FFA5", "#A500FF", "#00FF00", "#00A5FF"};
+
+////////////////////////////////////////////
+/// Dash-pattern codes cycled when extra line styles are required.
+////////////////////////////////////////////
+inline const std::vector<int> DASH_TYPES = {1, 2, 3, 4, 5, 6};
+
+////////////////////////////////////////////
+/// Default number of histogram bins.
+////////////////////////////////////////////
+constexpr int BINS = 50;
+
+////////////////////////////////////////////////////////////
+/// @struct LogTic
+/// @brief Intermediate GNUplot log-scale tic description.
+////////////////////////////////////////////////////////////
+struct LogTic {
+    ///////////////////////////////////////////
+    /// Numeric tic value.
+    ///////////////////////////////////////////
+    double value;
+
+    ///////////////////////////////////////////
+    /// Optional tic label.
+    ///////////////////////////////////////////
+    std::string label;
+
+    ///////////////////////////////////////////
+    /// GNUplot tic level, where 0 is a major tic.
+    ///////////////////////////////////////////
+    int level;
+};
+
+////////////////////////////////////////////////////////////
+/// @brief Complements a fault-count expectation series in place.
+///
+/// This maps the mean column to `1 - mean` and, when present, flips the
+/// lower/upper confidence interval columns consistently.
+///
+/// @param[in,out] series Columnar fault-count series to complement.
+////////////////////////////////////////////////////////////
+void ComplementFaultCountExpectationSpace(
+    std::vector<std::vector<double>>& series);
+
+////////////////////////////////////////////////////////////
+/// @brief Validates fault-count expectation plot columns and confidence bands.
+///
+/// @param plotSeries Columns `{faultCount, mean, lowerCI, upperCI}`.
+/// @param context Caller label used in error messages.
+/// @throws std::invalid_argument if column shape is invalid.
+/// @throws std::runtime_error if a confidence band is malformed.
+////////////////////////////////////////////////////////////
+void ValidateFaultCountExpectationPlotSeries(
+    const std::vector<std::vector<double>>& plotSeries,
+    const std::string& context);
+
+////////////////////////////////////////////////////////////
+/// @brief Extracts integer fault-count coordinates from a collated series.
+///
+/// @param collatedSeries Collated columns with fault count in column 0.
+/// @return Rounded integer fault-count grid.
+////////////////////////////////////////////////////////////
+std::vector<int> FaultCountGrid(
+    const std::vector<std::vector<double>>& collatedSeries);
+
+////////////////////////////////////////////////////////////
+/// @brief Returns whether all component plot series share the same fault-count grid.
+///
+/// @param seriesByComponent Plot series keyed by component circuit.
+/// @param componentsWithData Components expected to provide data.
+/// @return True when every available component has the same non-empty grid.
+////////////////////////////////////////////////////////////
+bool ComponentFaultCountGridsAlign(
+    const std::unordered_map<std::string, std::vector<std::vector<double>>>& seriesByComponent,
+    const std::vector<std::string>& componentsWithData);
+
+////////////////////////////////////////////////////////////
+/// @brief Returns whether two floating-point values are equal at plotting tolerance.
+///
+/// @param lhs Left-hand value.
+/// @param rhs Right-hand value.
+/// @return True when the relative difference is within tolerance.
+////////////////////////////////////////////////////////////
+bool ApproximatelyEqual(
+    double lhs,
+    double rhs);
+
+////////////////////////////////////////////////////////////
+/// @brief Returns whether a value falls within a bounded axis range at plotting tolerance.
+///
+/// @param value Candidate axis value.
+/// @param axisMin Lower axis bound.
+/// @param axisMax Upper axis bound.
+/// @return True when the value is inside the tolerated range.
+////////////////////////////////////////////////////////////
+bool InRange(
+    double value,
+    double axisMin,
+    double axisMax);
+
+////////////////////////////////////////////////////////////
+/// @brief Formats a numeric value for a GNUplot command.
+///
+/// @param value Numeric value to format.
+/// @return String formatted with enough precision for plotting.
+////////////////////////////////////////////////////////////
+std::string FormatGnuplotValue(
+    double value);
+
+////////////////////////////////////////////////////////////
+/// @brief Formats a log-scale tic label using a printf-style format.
+///
+/// @param value Numeric tic value.
+/// @param labelFormat printf-style format, or empty for `%g`.
+/// @return Formatted tic label.
+////////////////////////////////////////////////////////////
+std::string FormatTicLabel(
+    double value,
+    const std::string& labelFormat);
+
+////////////////////////////////////////////////////////////
+/// @brief Adds or merges a log-scale tic into a tic collection.
+///
+/// @param tics Tic collection to update.
+/// @param value Numeric tic value.
+/// @param label Optional tic label.
+/// @param level GNUplot tic level, where 0 is major.
+/// @param axisMin Lower axis bound.
+/// @param axisMax Upper axis bound.
+////////////////////////////////////////////////////////////
+void AddLogTic(
+    std::vector<LogTic>& tics,
+    double value,
+    const std::string& label,
+    int level,
+    double axisMin,
+    double axisMax);
+
+////////////////////////////////////////////////////////////
+/// @brief Builds an explicit GNUplot tic list for a bounded log-scale axis.
+///
+/// @param axisMin Positive finite lower axis bound.
+/// @param axisMax Positive finite upper axis bound.
+/// @param labelFormat printf-style format used for labeled major tics.
+/// @return Parenthesized GNUplot tic specification, or empty when bounds are invalid.
+////////////////////////////////////////////////////////////
+std::string BuildLogScaleTics(
+    double axisMin,
+    double axisMax,
+    const std::string& labelFormat);
+
+////////////////////////////////////////////////////////////
+/// @brief Maps collated infidelity statistics to sweep-plot fidelity or infidelity axes.
+///
+/// @param plotInfidelity If true, leave infidelity unchanged; if false, convert to fidelity.
+/// @param[in,out] mean Point estimate.
+/// @param[in,out] lowerCi Lower credibility bound.
+/// @param[in,out] upperCi Upper credibility bound.
+////////////////////////////////////////////////////////////
+void MapCollatedInfidelityToSweepPlotMetric(
+    bool plotInfidelity,
+    double& mean,
+    double& lowerCi,
+    double& upperCi);
+
+////////////////////////////////////////////////////////////
+/// @brief Produces fault-count expectation and variance plots per component and composite lane.
+///
+/// @param cfg Fully-initialized configurator.
+/// @param sweepFactorAttribute Optional `FaultCount(...)` sweep attribute.
+////////////////////////////////////////////////////////////
+void VisualizeFaultCountInternal(
+    const Configurator& cfg,
+    const std::string& sweepFactorAttribute = "");
+
+////////////////////////////////////////////////////////////
+/// @brief Loads collated fault-count series for all components at one reference noise parameter.
+///
+/// @param inputDir Directory containing collated data files.
+/// @param componentCircuitConfigs Component circuit names to inspect.
+/// @param encoding Encoding name.
+/// @param noise Noise name.
+/// @param physicalMetric Physical metric used by the stored run.
+/// @param decoder Decoder name.
+/// @param referenceNoiseParameter Reference noise parameter.
+/// @param estimators Estimators to load.
+/// @param exactByEstimator Output exact series keyed by estimator and circuit.
+/// @param fitByEstimator Output fit series keyed by estimator and circuit.
+////////////////////////////////////////////////////////////
+void LoadFaultCountCollatedMaps(
+    const std::filesystem::path& inputDir,
+    const std::vector<std::string>& componentCircuitConfigs,
+    const std::string& encoding,
+    const std::string& noise,
+    const std::string& physicalMetric,
+    const std::string& decoder,
+    double referenceNoiseParameter,
+    const std::vector<std::string>& estimators,
+    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
+    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& fitByEstimator);
+
+////////////////////////////////////////////////////////////
+/// @brief Appends per-stratum trial counts to exact collated series when missing from disk.
+///
+/// @param componentCircuit Component circuit name.
+/// @param componentEncoding Component encoding name.
+/// @param noise Noise name.
+/// @param physicalMetric Physical metric used by the stored run.
+/// @param decoder Decoder name.
+/// @param referenceNoiseParameter Reference noise parameter.
+/// @param exactByEstimator Exact collated series to augment.
+////////////////////////////////////////////////////////////
+void AugmentFaultCountCollatedMapsWithTrialCounts(
+    const std::string& componentCircuit,
+    const std::string& componentEncoding,
+    const std::string& noise,
+    const std::string& physicalMetric,
+    const std::string& decoder,
+    double referenceNoiseParameter,
+    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator);
+
+////////////////////////////////////////////////////////////
+/// @brief Returns whether composite fault-count plots may be averaged across components.
+///
+/// @param exactByEstimator Collated exact series keyed by estimator then circuit.
+/// @param componentsWithData Component circuits that have exact collated data.
+/// @param estimators Estimators to inspect.
+/// @return True when multiple components share the same max fault count.
+////////////////////////////////////////////////////////////
+bool CanAggregateFaultCountAcrossComponents(
+    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
+    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& fitByEstimator,
+    const std::vector<std::string>& componentsWithData,
+    const std::vector<std::string>& estimators);
+
+////////////////////////////////////////////////////////////
+/// @brief Aggregates component fault-count maps into the parent composite circuit key.
+///
+/// @param circuitConfig Parent circuit key.
+/// @param estimators Estimators to aggregate.
+/// @param confidenceLevel Confidence level used to reconstruct aggregate CIs.
+/// @param exactByEstimator Exact maps to update.
+/// @param fitByEstimator Fit maps to update.
+////////////////////////////////////////////////////////////
+void AggregateCompositeFaultCountMaps(
+    const std::string& circuitConfig,
+    const std::vector<std::string>& estimators,
+    double confidenceLevel,
+    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
+    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& fitByEstimator);
+
+////////////////////////////////////////////////////////////
+/// @brief Writes data files and renders expectation and variance gnuplot images for one circuit target.
+///
+/// @param cfg Full visualization configuration.
+/// @param targetCircuit Circuit key to plot.
+/// @param targetChannelDir Output directory for channel-specific data.
+/// @param expectationImageStem Filename stem for expectation plot.
+/// @param varianceImageStem Filename stem for variance plot.
+/// @param probabilitySeries Fault-count probability series.
+/// @param probabilityDataFile Path where probability data should be written.
+/// @param exactByEstimator Exact collated data.
+/// @param fitByEstimator Fit collated data.
+/// @param trialCountSourceCircuits Circuits supplying trial-count labels.
+/// @param varianceLookupEstimator Estimator used to find variance data.
+/// @param referenceNoiseParameter Reference noise parameter.
+/// @param coverageTarget Target cumulative mass coverage.
+/// @param sweepFactorAttribute Optional `FaultCount(...)` sweep attribute.
+/// @param zeroVarianceTolerance Variance threshold for assumed strata.
+/// @param probabilitySeriesLabel Label for the probability series.
+////////////////////////////////////////////////////////////
+void PlotFaultCountForTarget(
+    const Configurator& cfg,
+    const std::string& targetCircuit,
+    const std::filesystem::path& targetChannelDir,
+    const std::string& expectationImageStem,
+    const std::string& varianceImageStem,
+    const std::vector<std::vector<double>>& probabilitySeries,
+    const std::filesystem::path& probabilityDataFile,
+    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
+    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& fitByEstimator,
+    const std::vector<std::string>& trialCountSourceCircuits,
+    const std::string& varianceLookupEstimator,
+    double referenceNoiseParameter,
+    double coverageTarget,
+    const std::string& sweepFactorAttribute,
+    double zeroVarianceTolerance,
+    const std::string& probabilitySeriesLabel = "P(k)");
+
+////////////////////////////////////////////////////////////
+/// @brief Builds gnuplot labels for exact-estimator sample counts by fault count.
+///
+/// @param exactByEstimator Collated exact series keyed by estimator then circuit.
+/// @param estimator Estimator whose trial-count column is used.
+/// @param sourceCircuits Component circuits to include.
+/// @param xMin Lower gnuplot x bound.
+/// @param xMax Upper gnuplot x bound.
+/// @return `(k, label)` pairs with integer sample-count text.
+////////////////////////////////////////////////////////////
+std::vector<std::pair<int, std::string>> BuildFaultCountTrialCountLabels(
+    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
+    const std::string& estimator,
+    const std::vector<std::string>& sourceCircuits,
+    double xMin,
+    double xMax);
+
+////////////////////////////////////////////////////////////
+/// @brief Removes entries whose x-value is negative from all aligned columns.
+///
+/// @param inSeries Input aligned columnar series.
+/// @return Filtered series containing only rows with `x >= 0`.
+////////////////////////////////////////////////////////////
+std::vector<std::vector<double>> FilterNonNegativeXSeries(
+    const std::vector<std::vector<double>>& inSeries);
+
+////////////////////////////////////////////////////////////
+/// @brief Sorts `{k, P(k)}` columns by integer fault count and merges duplicate `k`.
+///
+/// @param probabilitySeries Input aligned columns `{k, P(k)}`.
+/// @return Sorted series with one row per integer `k`.
+////////////////////////////////////////////////////////////
+std::vector<std::vector<double>> SortProbabilitySeriesByFaultCount(
+    const std::vector<std::vector<double>>& probabilitySeries);
+
+////////////////////////////////////////////////////////////
+/// @brief Restricts `{k, P(k)}` to an x-range for fault-count bar plots.
+///
+/// @param probabilitySeries Input aligned columns `{k, P(k)}`.
+/// @param xMin Lower gnuplot x bound.
+/// @param xMax Upper gnuplot x bound.
+/// @return Filtered series sorted by `k`.
+////////////////////////////////////////////////////////////
+std::vector<std::vector<double>> FilterProbabilitySeriesToXRange(
+    const std::vector<std::vector<double>>& probabilitySeries,
+    double xMin,
+    double xMax);
+
+////////////////////////////////////////////////////////////
+/// @brief Restricts collated fault-count columns to the plotted x-range.
+///
+/// @param collatedSeries Collated columns with fault count in column 0.
+/// @param xMin Lower gnuplot x bound.
+/// @param xMax Upper gnuplot x bound.
+/// @return Filtered columns sorted by integer fault count.
+////////////////////////////////////////////////////////////
+std::vector<std::vector<double>> FilterCollatedSeriesToFaultCountRange(
+    const std::vector<std::vector<double>>& collatedSeries,
+    double xMin,
+    double xMax);
+
+////////////////////////////////////////////////////////////
+/// @brief Computes fault-count x-axis bounds for gnuplot.
+///
+/// @param probabilitySeries Probability columns `{k, P(k)}`.
+/// @param varianceByFaultCount Exact variance indexed by fault count.
+/// @param expectationByFaultCount Exact mean indexed by fault count (ideal-stratum detection).
+/// @param coverageTarget Target mass coverage in `(0, 1]` for auto mode.
+/// @param faultCountRangeAttribute Optional `FaultCount(...)` sweep attribute.
+/// @param zeroVarianceTolerance Strata at or below this variance are excluded.
+/// @return Inclusive plotting range with half-step padding.
+/// @throws std::invalid_argument if `faultCountRangeAttribute` is malformed.
+////////////////////////////////////////////////////////////
+std::pair<double, double> ComputeSignificantFaultCountRange(
+    const std::vector<std::vector<double>>& probabilitySeries,
+    const std::unordered_map<int, double>& varianceByFaultCount,
+    const std::unordered_map<int, double>& expectationByFaultCount,
+    double coverageTarget,
+    const std::string& faultCountRangeAttribute = "",
+    double zeroVarianceTolerance = 1e-12);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Build a pipe-separated subtitle listing the active mono factors.
+///
+/// @param monoCircuit Whether to include the circuit.
+/// @param circuit Circuit layout name.
+/// @param monoDecoder Whether to include the decoder.
+/// @param decoder Decoder name.
+/// @param monoNoise Whether to include the noise family.
+/// @param noise Noise family name.
+/// @param monoEncoding Whether to include the encoding.
+/// @param encoding Encoding scheme name.
+/// @return Formatted subtitle string.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+std::string MakeMonoSubtitle(
+    bool monoCircuit,
+    const std::string& circuit,
+    bool monoDecoder,
+    const std::string& decoder,
+    bool monoNoise,
+    const std::string& noise,
+    bool monoEncoding,
+    const std::string& encoding);
+
+////////////////////////////////////////////////////////////
+/// @brief Builds a GNUplot command for rejection ranges bar chart visualization.
+///
+/// @param filename Output plot filename.
+/// @param dataFile Data file path for single scheme plot.
+/// @param title Plot title.
+/// @param schemeLabels Y-axis position and label for each scheme.
+/// @param plotExtension File format extension.
+/// @param xAxisLabel X-axis label.
+/// @param minNoiseParameter Minimum displayed noise parameter.
+/// @param maxNoiseParameter Maximum displayed noise parameter.
+/// @return GNUplot command string ready for execution.
+////////////////////////////////////////////////////////////
+std::string BuildRejectionRangesGnuplotCommand(
+    const std::string& filename,
+    const std::string& dataFile,
+    const std::string& title,
+    std::unordered_map<int, std::string> schemeLabels,
+    const std::string& plotExtension,
+    const std::string& xAxisLabel,
+    double minNoiseParameter,
+    double maxNoiseParameter);
+
+////////////////////////////////////////////////////////////
+/// @brief Returns a timestamp string suitable for filenames.
+///
+/// @return Timestamp string in `MM-DD-YYYY-HH-MM-SS-ms` form.
+////////////////////////////////////////////////////////////
+std::string GetTimestamp();
+
+////////////////////////////////////////////////////////////
+/// @brief Converts a HEX color string to an RGB tuple.
+///
+/// @param hexColor HEX color string.
+/// @return RGB tuple of integer values.
+////////////////////////////////////////////////////////////
+std::tuple<int, int, int> HEXtoRGB(
+    const std::string& hexColor);
+
+////////////////////////////////////////////////////////////
+/// @brief Converts an RGB tuple to HEX string.
+///
+/// @param rgb Tuple of `(R, G, B)`.
+/// @return HEX color string.
+////////////////////////////////////////////////////////////
+std::string RGBtoHEX(
+    const std::tuple<int, int, int>& rgb);
+
+////////////////////////////////////////////////////////////
+/// @brief Converts RGB to HSV color space.
+///
+/// @param rgb Tuple of `(R, G, B)`.
+/// @return HSV tuple of `(H, S, V)`.
+////////////////////////////////////////////////////////////
+std::tuple<double, double, double> RGBtoHSV(
+    const std::tuple<int, int, int>& rgb);
+
+////////////////////////////////////////////////////////////
+/// @brief Converts HSV to RGB color space.
+///
+/// @param hsv Tuple of `(H, S, V)`.
+/// @return RGB tuple of `(R, G, B)`.
+////////////////////////////////////////////////////////////
+std::tuple<int, int, int> HSVtoRGB(
+    const std::tuple<double, double, double>& hsv);
+
+////////////////////////////////////////////////////////////
+/// @brief Generates lighter and darker shades based on a base HEX color.
+///
+/// @param hexColor Base color in HEX.
+/// @param numShades Total number of shades to generate.
+/// @return Vector of HEX color strings.
+////////////////////////////////////////////////////////////
+std::vector<std::string> GetColorShades(
+    const std::string& hexColor,
+    int numShades);
+
+////////////////////////////////////////////////////////////
+/// @brief Builds a fault-count-to-variance map from collated columns.
+///
+/// @param collatedSeries Columnar collated data.
+/// @return Variance indexed by integer fault count.
+////////////////////////////////////////////////////////////
+std::unordered_map<int, double> BuildVarianceByFaultCountFromCollatedData(
+    const std::vector<std::vector<double>>& collatedSeries);
+
+////////////////////////////////////////////////////////////
+/// @brief Returns whether a fault-count stratum has zero or negligible variance.
+///
+/// @param faultCount Integer fault count.
+/// @param varianceByFaultCount Variance by fault count.
+/// @param zeroVarianceTolerance Variance threshold.
+/// @return True when variance is known and at or below the tolerance.
+////////////////////////////////////////////////////////////
+bool IsZeroVarianceStratum(
+    int faultCount,
+    const std::unordered_map<int, double>& varianceByFaultCount,
+    double zeroVarianceTolerance);
+
+////////////////////////////////////////////////////////////
+/// @brief Returns gnuplot x bounds spanning all fault counts in a probability series.
+///
+/// @param probabilitySeries Probability columns `{k, P(k)}`.
+/// @return `{min(k) - 0.5, max(k) + 0.5}`, or `{0, 0}` when empty.
+////////////////////////////////////////////////////////////
+std::pair<double, double> ProbabilitySeriesFullBounds(
+    const std::vector<std::vector<double>>& probabilitySeries);
+
+////////////////////////////////////////////////////////////
+/// @brief Splits P(k) mass into eligible strata and excluded zero-variance mass.
+///
+/// @param probabilitySeries Probability columns `{k, P(k)}`.
+/// @param varianceByFaultCount Exact variance by fault count.
+/// @param expectationByFaultCount Exact mean by fault count for ideal-stratum detection.
+/// @param zeroVarianceTolerance Variance exclusion threshold.
+/// @param excludedMassOut Sum of P(k) over excluded ideal / zero-variance strata.
+/// @return Pairs `(k, P(k))` for non-excluded positive probability strata.
+////////////////////////////////////////////////////////////
+std::vector<std::pair<int, double>> CollectNonExcludedProbabilityMass(
+    const std::vector<std::vector<double>>& probabilitySeries,
+    const std::unordered_map<int, double>& varianceByFaultCount,
+    const std::unordered_map<int, double>& expectationByFaultCount,
+    double zeroVarianceTolerance,
+    double& excludedMassOut);
+
+#endif  // VISUALIZATION_HELPERS_HPP

@@ -1,0 +1,410 @@
+////////////////////////////////////////////////////////////
+/// @file CircuitFile.hpp
+/// @brief File-backed quantum circuit loader for Stim and OpenQASM inputs.
+////////////////////////////////////////////////////////////
+
+#ifndef CIRCUITFILE_HPP
+#define CIRCUITFILE_HPP
+
+#include "CircuitBase.hpp"
+
+#include <set>
+#include <string>
+#include <tuple>
+#include <unordered_set>
+#include <utility>
+
+////////////////////////////////////////////
+/// Stim/QASM logical reset primitive names used when inferring initialization labels from a layout.
+////////////////////////////////////////////
+inline const std::unordered_set<std::string> CIRCUIT_FILE_LOGICAL_PREP_PRIMITIVE_NAMES = {
+    "RZ",
+    "RX",
+    "RY",
+    "R_Z",
+    "R_X",
+    "R_Y",
+};
+
+////////////////////////////////////////////
+/// Stim/QASM single-qubit measurement primitive names used when inferring observable labels from a layout.
+////////////////////////////////////////////
+inline const std::unordered_set<std::string> CIRCUIT_FILE_LOGICAL_MEASUREMENT_PRIMITIVE_NAMES = {
+    "MZ",
+    "MX",
+    "MY",
+};
+
+////////////////////////////////////////////
+/// Directory path for file-backed circuit inputs.
+////////////////////////////////////////////
+inline std::filesystem::path GetCircuitFileDir() {
+  return GetCircuitsPath() / "CircuitFiles";
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Filesystem path to the repository root inferred from this translation unit's source location.
+///
+/// Used to resolve user-supplied circuit paths relative to the project when loading files.
+///
+/// @return Absolute `std::filesystem::path` to the project root directory.
+////////////////////////////////////////////////////////////
+std::filesystem::path GetProjectRootPath();
+
+////////////////////////////////////////////////////////////
+/// @brief Removes leading and trailing ASCII whitespace from a string.
+///
+/// @param input Input string that may contain spaces, tabs, or newlines at the ends.
+/// @return Trimmed copy, or an empty string if `input` contains only whitespace.
+////////////////////////////////////////////////////////////
+std::string Trim(
+    const std::string& input);
+
+////////////////////////////////////////////////////////////
+/// @brief Returns a copy of `value` with all characters converted to uppercase.
+///
+/// @param value String to transform (copied).
+/// @return Uppercase copy of `value`.
+////////////////////////////////////////////////////////////
+std::string ToUpperCopy(
+    std::string value);
+
+////////////////////////////////////////////////////////////
+/// @brief If `value` is wrapped in a matching pair of single or double quotes, removes them.
+///
+/// @param value Possibly quoted string (e.g. `"path"` or `'path'`).
+/// @return Inner content without the outer quotes, or `value` unchanged.
+////////////////////////////////////////////////////////////
+std::string StripMatchingQuotes(
+    const std::string& value);
+
+////////////////////////////////////////////////////////////
+/// @brief Splits a comma-separated list into trimmed substrings.
+///
+/// Empty segments produce empty strings in the result vector.
+///
+/// @param value Comma-separated text (no nested comma escaping).
+/// @return Vector of trimmed fields.
+////////////////////////////////////////////////////////////
+std::vector<std::string> SplitCommaSeparated(
+    const std::string& value);
+
+////////////////////////////////////////////////////////////
+/// @brief Converts Stim numeric target tokens into encoded qubit coordinates.
+///
+/// Rejects `rec[...]`, `sweep[...]`, and negated variants because FaultSim does not support
+/// classical control in parsed circuits.
+///
+/// @param tokens Whitespace-split operand tokens after the gate name on one Stim line.
+/// @param rawInstruction Full original instruction text (for error messages).
+/// @return One `QubitCoordinates` per numeric token.
+////////////////////////////////////////////////////////////
+std::vector<QubitCoordinates> ParseStimTargets(
+    const std::vector<std::string>& tokens,
+    const std::string& rawInstruction);
+
+////////////////////////////////////////////////////////////
+/// @brief Returns whether `gateName` names a Stim gate treated as non-Clifford by FaultSim.
+///
+/// @param gateName Uppercase Stim gate identifier.
+/// @return True if the gate is known non-Clifford.
+////////////////////////////////////////////////////////////
+bool IsKnownNonCliffordStimGate(
+    const std::string& gateName);
+
+////////////////////////////////////////////////////////////
+/// @brief Maps a Stim gate name to the internal FaultSim operation string.
+///
+/// Validates arity (including paired targets for two-qubit gates) and rejects unsupported or
+/// non-Clifford gates with `std::invalid_argument`.
+///
+/// @param gateName Uppercase Stim gate identifier.
+/// @param numTargets Number of target indices listed on the instruction line.
+/// @return Internal gate label (e.g. `"CNOT"`, `"MZ"`).
+////////////////////////////////////////////////////////////
+std::string MapStimGate(
+    const std::string& gateName,
+    std::size_t numTargets);
+
+////////////////////////////////////////////////////////////
+/// @brief Parses a `.stim` file into a `CircuitLayout` using `TICK` as cycle boundaries.
+///
+/// @param filePath Path to an existing Stim circuit file.
+/// @return Parsed layout; throws if the file is missing, empty of operations, or invalid.
+////////////////////////////////////////////////////////////
+CircuitLayout ParseStimCircuit(
+    const std::filesystem::path& filePath);
+
+using RegisterSizes = std::unordered_map<std::string, int>;
+using RegisterOffsets = std::unordered_map<std::string, int>;
+
+////////////////////////////////////////////////////////////
+/// @brief Returns whether `gateName` names an OpenQASM gate treated as non-Clifford by FaultSim.
+///
+/// @param gateName Uppercase OpenQASM gate identifier.
+/// @return True if the gate is known non-Clifford.
+////////////////////////////////////////////////////////////
+bool IsKnownNonCliffordQasmGate(
+    const std::string& gateName);
+
+////////////////////////////////////////////////////////////
+/// @brief Resolves a single QASM qubit operand to one or more flat qubit indices.
+///
+/// Supports indexed registers (`q[0]`) and whole-register operands that expand to every qubit
+/// in that register.
+///
+/// @param operand Operand token from a gate or measurement statement.
+/// @param qubitRegisters Map of register name to qubit count.
+/// @param qubitRegisterOffsets Base flat index for each qubit register name.
+/// @return Encoded coordinates for each resolved qubit.
+////////////////////////////////////////////////////////////
+std::vector<QubitCoordinates> ResolveQasmOperand(
+    const std::string& operand,
+    const RegisterSizes& qubitRegisters,
+    const RegisterOffsets& qubitRegisterOffsets);
+
+////////////////////////////////////////////////////////////
+/// @brief Combines resolved operands into a flat target list according to gate arity.
+///
+/// Unary gates concatenate all resolved qubits. Binary gates support register broadcasting when
+/// operand groups match in size, or pairwise singleton operands.
+///
+/// @param rawOperands Comma-split operands from the QASM statement (after the gate name).
+/// @param qubitRegisters Map of register name to qubit count.
+/// @param qubitRegisterOffsets Base flat index for each qubit register name.
+/// @param gateArity Number of operands per gate application (`1` or `2`).
+/// @param statement Full original statement (for error messages).
+/// @return Ordered target qubits for one layout cycle entry.
+////////////////////////////////////////////////////////////
+std::vector<QubitCoordinates> ResolveQasmOperationTargets(
+    const std::vector<std::string>& rawOperands,
+    const RegisterSizes& qubitRegisters,
+    const RegisterOffsets& qubitRegisterOffsets,
+    const int gateArity,
+    const std::string& statement);
+
+////////////////////////////////////////////////////////////
+/// @brief Parses an OpenQASM 2/3 subset into a `CircuitLayout`.
+///
+/// Supports declared registers, Clifford gates from the internal map, measurement, and reset.
+/// Classical control and parameterized rotations throw `std::invalid_argument`.
+///
+/// @param filePath Path to an existing `.qasm` file.
+/// @return Parsed layout; throws if the file is invalid or contains no supported operations.
+////////////////////////////////////////////////////////////
+CircuitLayout ParseQasmCircuit(
+    const std::filesystem::path& filePath);
+
+////////////////////////////////////////////////////////////
+/// @class CircuitFile
+/// @brief Loads a logical circuit layout from a supported circuit file.
+////////////////////////////////////////////////////////////
+class CircuitFile : public CircuitBase {
+  public:
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    /// @brief Builds a file-backed circuit: loads the layout from disk and wires encoding/noise/decoding.
+    ///
+    /// Expects `circuitIdentifier` to be a `CircuitFile(...)` parameterized string; the inner argument is
+    /// treated as a filesystem path and resolved via `ResolveCircuitFilePath`, then parsed with
+    /// `LoadCircuitFile`. Initialization and observable rows for `Setup` are derived from the **file** layout
+    /// using `InitializationAndObservableLabelsFromLogicalLayout` (implicit `+Z` when no register-wide leading
+    /// reset; empty observable when there is no register-wide terminal Pauli measurement, otherwise inferred
+    /// `+Z`/`+X`/`+Y`). Mixed leading prep primitives or mixed terminal measurement primitives throw.
+    ///
+    /// Before `Setup`, the layout may be adjusted: register-wide leading resets are removed when logical
+    /// initialization is not noisy; when the observable is empty (no file readout / fidelity mode) but the
+    /// synthetic terminal measurement at cycle `layout.size()+1` would be noisy, the logical core is extended
+    /// with `ConstructInverseCircuit(core)` and a register-wide readout in the initialization basis.
+    ///
+    /// @param circuitIdentifier Full `CircuitFile(<path>)` configuration string (see `ParseParameterizedIdentifier`).
+    /// @param noiseScheme Noise model name forwarded to `CircuitBase`.
+    /// @param noiseRange `(min physical metric, max physical metric, resolution)` tuple forwarded to `CircuitBase`.
+    /// @param physicalMetric Physical metric represented by values in @p noiseRange.
+    /// @param encodingScheme Encoding scheme name forwarded to `CircuitBase`.
+    /// @param decoderNames Decoder list forwarded to `CircuitBase`.
+    /// @param simulatorIdentifier Quantum simulator backend forwarded to `CircuitBase`.
+    /// @param quickSimulation Quick-simulation flag forwarded to `CircuitBase`.
+    /// @throws std::invalid_argument From identifier parsing, missing/unsupported circuit file, layout inference,
+    ///                                or `Setup` validation failures.
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    CircuitFile(
+        const std::string& circuitIdentifier,
+        const std::string& noiseScheme,
+        const std::tuple<double, double, int>& noiseRange,
+        const std::string& physicalMetric,
+        const std::string& encodingScheme,
+        const std::vector<std::string>& decoderNames,
+        const std::string& simulatorIdentifier,
+        const bool quickSimulation);
+
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    /// @brief Returns a canonical string form of the resolved circuit file path.
+    ///
+    /// Applies `ResolveCircuitFilePath` to `circuitArgs`, then `lexically_normal().generic_string()` so that
+    /// equivalent paths on disk collapse to one form. Used when building stable `CircuitFile(...)` component
+    /// identifiers (e.g. `GetComponentCircuitConfigurations`).
+    ///
+    /// @param circuitArgs Raw path token from the `CircuitFile(...)` argument (same convention as `ResolveCircuitFilePath`).
+    /// @return Normalized path as a portable string (forward slashes, no redundant `.` / `..` segments where possible).
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    static std::string NormalizeArgumentFormat(
+        const std::string& circuitArgs);
+
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    /// @brief Resolves a user-supplied relative or absolute circuit file path to an existing path.
+    ///
+    /// Trims ASCII whitespace and strips a single pair of matching outer quotes from `circuitArgs`, then
+    /// tests, in order: the path as given, relative to the current working directory, under `GetCircuitsPath()`,
+    /// under `GetCircuitFileDir()`, under the project root, and project-root-qualified variants of the circuit
+    /// directories. Returns the first candidate that exists on the filesystem; if none exist, returns the
+    /// trimmed path as given (so missing-file errors surface in `LoadCircuitFile`).
+    ///
+    /// @param circuitArgs Raw path token from the `CircuitFile(...)` argument (file path only).
+    /// @return Resolved `std::filesystem::path` to an existing file, or the trimmed path if no candidate exists.
+    /// @throws std::invalid_argument If the trimmed path is empty.
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    static std::filesystem::path ResolveCircuitFilePath(
+        const std::string& circuitArgs);
+
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    /// @brief Loads and parses a Stim or OpenQASM circuit file into a `CircuitLayout`.
+    ///
+    /// Requires that `filePath` refer to an existing file with extension `.stim` / `.STIM` or `.qasm` / `.QASM`
+    /// (comparison is case-insensitive on the extension). Dispatches to `ParseStimCircuit` or `ParseQasmCircuit`.
+    ///
+    /// @param filePath Absolute or resolved path to the circuit file.
+    /// @return Parsed layout for the full file contents.
+    /// @throws std::invalid_argument If the file does not exist or the extension is not supported.
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    static CircuitLayout LoadCircuitFile(
+        const std::filesystem::path& filePath);
+
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    /// @brief Infers `(initialization, observable)` Pauli eigenstate labels from a parsed logical layout.
+    ///
+    /// Initialization is inferred from consecutive leading unary `RZ`/`RX`/`RY`/`R_*` cycles. Each touched logical
+    /// qubit is assigned a `(axis, plusEigenvalue)` entry in `PauliEigenstate`; omitted coordinates remain implicit
+    /// `+Z`. Conflicting assignments to the same qubit throw. When the union of assigned qubits equals the full logical
+    /// register, prep inference stops; partial prep without full coverage before the first non-prep cycle throws.
+    ///
+    /// The observable is inferred from consecutive trailing unary `MZ`/`MX`/`MY` cycles read from the end of the
+    /// layout. Each measured qubit becomes a `PauliOperator.second` entry; coordinates omitted from that map are
+    /// implicit identity on those qubits (partial terminal measurements are allowed). Conflicting Pauli letters on the
+    /// same qubit throw. When no such terminal suffix exists, the observable is `PauliOperator{}` (fidelity).
+    ///
+    /// @param layout Logical `CircuitLayout` produced by `LoadCircuitFile` / `ParseStimCircuit` /
+    ///               `ParseQasmCircuit`.
+    /// @return `(PauliEigenstate initialization, PauliOperator observable)`.
+    /// @throws std::invalid_argument If the layout is empty, leading preparation is inconsistent, or terminal
+    ///                                inference finds conflicting letters on the same qubit.
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    static std::pair<PauliEigenstate, PauliOperator> InitializationAndObservableLabelsFromLogicalLayout(
+        const CircuitLayout& layout);
+
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    /// @brief Lists the single composite circuit identifier for this file-backed circuit type.
+    ///
+    /// `CircuitFile` is not decomposed into multiple sub-circuits; the returned vector has one entry:
+    /// `ConstructParameterizedIdentifier("CircuitFile", NormalizeArgumentFormat(circuitArgs))`, i.e. the
+    /// same canonical `CircuitFile(...)` string the rest of the pipeline uses as the component key.
+    ///
+    /// @param circuitArgs Argument string inside `CircuitFile(...)`, i.e. the path passed to `ParseParameterizedIdentifier`.
+    /// @return One-element vector containing the normalized parameterized identifier.
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    static std::vector<std::string> GetComponentCircuitConfigurations(
+        const std::string& circuitArgs);
+
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    /// @brief True if any logical prep or Pauli measurement site in the loaded layout is noisy under localization.
+    ///
+    /// Loads the file, applies the same layout preparation as the `CircuitFile` constructor (strip ideal prep,
+    /// optional inverse+terminal for noisy implicit readout), then returns whether any logical prep or Pauli
+    /// measurement site in the **prepared** layout is noisy under localization.
+    ///
+    /// @param circuitArgs Argument string inside `CircuitFile(...)`.
+    /// @param noise Noise model for localization queries.
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    static bool HasSPAMErrors(
+        const std::string& circuitArgs,
+        Noise& noise);
+
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    /// @brief Merge hint for CircuitFile composites: current implementation always returns false.
+    ///
+    /// @param circuitArgs Argument string inside `CircuitFile(...)`.
+    /// @param noise Unused by the current implementation; kept for a uniform API with other circuit types.
+    /// @return Always `false` so multi-component `CircuitFile` handling keeps per-component resolution when SPAM passes.
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    static bool ComponentsShareCircuitBody(
+        const std::string& circuitArgs,
+        Noise& noise);
+
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    /// @brief Passes through the simulation result table for the lone `CircuitFile` component.
+    ///
+    /// `componentResults` must contain exactly one entry (the single `CircuitFile` component); its value
+    /// (rows of per-run or per-setting doubles) is returned unchanged. The `circuitArgs` parameter is unused
+    /// but kept for a uniform aggregate signature across `CircuitBase` implementations.
+    ///
+    /// @param circuitArgs Unused; present for API consistency with other circuit types.
+    /// @param componentResults Per-component result vectors keyed by parameterized circuit identifier.
+    /// @param uncertaintyColumns Unused pass-through aggregation metadata.
+    /// @param confidenceLevel Unused pass-through confidence level.
+    /// @return Copy of the sole component's `std::vector<std::vector<double>>`.
+    /// @throws std::invalid_argument If `componentResults` does not contain exactly one key.
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    static std::vector<std::vector<double>> AggregateData(
+        const std::string& circuitArgs,
+        const std::unordered_map<std::string, std::vector<std::vector<double>>>& componentResults,
+        std::tuple<int, int, int> uncertaintyColumns = std::tuple<int, int, int>{-1, -1, -1},
+        double confidenceLevel = 95.0);
+
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    /// @brief Deep-copies this `CircuitFile` instance via `std::make_unique<CircuitFile>(*this)`.
+    ///
+    /// @return New `CircuitBase` owning a copy of the current object (dynamic type `CircuitFile`).
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    std::unique_ptr<CircuitBase> Clone() const override;
+
+  private:
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    /// @brief True when `cycle` is exactly one unary operation whose name appears in `allowedOperations`.
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    static bool TryExtractSingleCycleUnaryOperation(
+        const InstructionCycle& cycle,
+        const std::unordered_set<std::string>& allowedOperations,
+        std::string& outOperationName);
+
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    /// @brief Leading unary Pauli reset inference: returns `(PauliEigenstate, prep cycle count)`.
+    ///
+    /// The eigenstate map lists every logical coordinate touched by the peeled leading reset cycles; an empty map
+    /// means implicit `+Z` on the full register with `0` prep cycles consumed. The cycle count is the number of
+    /// leading layout cycles consumed as prep when inference completes with full-register coverage.
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    static std::pair<PauliEigenstate, std::size_t> PauliEigenstateAndLeadingPrepCycleCount(
+        const CircuitLayout& layout,
+        const std::set<QubitCoordinates>& orderedLogicalQubits);
+
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    /// @brief Scans `layout` for logical prep and Pauli measurement primitives and queries localization noise.
+    ///
+    /// @return `{noisyLogicalInitialization, noisyLogicalObservables}` where each is true if any matching site
+    ///         is noisy at its cycle index.
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    static std::pair<bool, bool> LogicalSpamNoiseFlagsFromLayout(
+        const CircuitLayout& layout,
+        Noise& noise);
+
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    /// @brief Applies `CircuitFile` layout rules: strip ideal leading prep, append inverse+meas when needed.
+    ///
+    /// Uses `InitializationAndObservableLabelsFromLogicalLayout` on the loaded layout for labels, then
+    /// produces the `CircuitLayout` and SPAM flags passed to `Setup`.
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    static std::tuple<CircuitLayout, bool, bool> PrepareCircuitFileLayoutForSetup(
+        CircuitLayout loadedLayout,
+        Noise& noise);
+};
+
+#endif  // CIRCUITFILE_HPP

@@ -1,0 +1,599 @@
+////////////////////////////////////////////////////////////
+/// @file LocalizationBase.hpp
+/// @brief Foundational abstract base class for noise localization strategies and spatial-temporal noise distribution.
+///
+/// This file defines the LocalizationBase class, which serves as the foundational abstract base class for all
+/// noise localization strategies used within FaultSim. LocalizationBase provides comprehensive infrastructure
+/// for managing noise homogeneity across qubits, time, space, and quantum gates, enabling precise control
+/// over noise application patterns for comprehensive error analysis in quantum circuit simulations.
+///
+/// Author: Mark Myers II with the aid of Cursor
+/// Tabsize: 2 spaces
+////////////////////////////////////////////////////////////
+
+#ifndef LOCALIZATION_BASE_HPP
+#define LOCALIZATION_BASE_HPP
+
+#include <Simulation/Encoding/Encoding.hpp>
+#include <Simulation/Numerics/Statistics.hpp>
+#include <Simulation/Utility/Utility.hpp>
+
+#include <algorithm>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <mutex>
+#include <ranges>
+#include <regex>
+#include <stdexcept>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+////////////////////////////////////////////////////////////
+/// Destination where localization calculations are saved
+////////////////////////////////////////////////////////////
+inline std::filesystem::path GetLocalizationDir() {
+  return RESOURCES_PATH / "Noise/Localization";
+}
+
+//////////////////////////////////////////////////////////
+/// @brief Flag indicating whether two-qubit operations have a two qubit channel applied,
+///        or if they have a single-qubit channel applied to each qubit.
+//////////////////////////////////////////////////////////
+inline const bool USE_TWO_QUBIT_CHANNELS = false;
+
+class Noise;
+
+////////////////////////////////////////////////////////////
+/// @class LocalizationBase
+/// @brief Abstract base class for localization strategies within
+///        quantum error correction circuits.
+///
+/// The LocalizationBase class defines the interface for specifying
+/// localization strategies that determine the scope of noise application.
+/// Derived classes should implement the specific localization mechanisms.
+////////////////////////////////////////////////////////////
+class LocalizationBase {
+  public:
+    ////////////////////////////////////////////////////////////
+    /// @brief Constructs a LocalizationBase object with a given scheme.
+    ///
+    /// This constructor initializes the localization strategy with a
+    /// user-defined scheme name and optional parameters.
+    ///
+    /// @param localizationIdentifier The unique identifier for the localization scheme.
+    ////////////////////////////////////////////////////////////
+    LocalizationBase(
+        const std::string& localizationIdentifier);
+
+    ////////////////////////////////////////////////////////////////
+    /// @brief Virtual destructor for proper cleanup of derived classes.
+    ///
+    /// Ensures that when deleting derived objects via base class pointers,
+    /// destructors in derived classes are also executed properly.
+    ////////////////////////////////////////////////////////////////
+    virtual ~LocalizationBase() = default;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Initializes the localization based on the provided encoding and noise object.
+    ///
+    /// This function sets up the noise map according to the specific localization strategy.
+    ///
+    /// @param encoding The Encoding object representing the circuit layout.
+    /// @param noise The noise object to be used within the localization.
+    ////////////////////////////////////////////////////////////
+    virtual void Initialize(
+        const Encoding& encoding,
+        const Noise& noise) = 0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Determines if fault tolerance is required for the localization scheme.
+    ///
+    /// This function returns the value of the `requiresFaultTolerance` member variable,
+    /// which is set based on the specific localization scheme.
+    ///
+    /// @return True if fault tolerance is required, false otherwise.
+    ////////////////////////////////////////////////////////////
+    bool RequiresFaultTolerance() const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Determines if an operation is noisy based on the localization scheme.
+    ///
+    /// This function checks if a given operation is considered noisy
+    /// according to the specific localization scheme.
+    ///
+    /// @param circuitLocation The circuit location of the operation.
+    /// @param operationLevel The level of the operation (Logical or Encoded).
+    ////////////////////////////////////////////////////////////
+    virtual bool IsNoisyOperation(
+        const CircuitLocation circuitLocation,
+        const std::string& operationLevel = "Encoded") const = 0;
+    
+    ////////////////////////////////////////////////////////////
+    /// @brief Constructs a noise map based on the encoding and noise object.
+    ///
+    /// This function, implemented in derived classes, defines where and how
+    /// noise will be applied within the circuit.
+    ///
+    /// @param encoding The Encoding object representing the circuit's layout.
+    /// @param noise The noise object to apply within the localization.
+    ////////////////////////////////////////////////////////////
+    virtual void ConstructNoiseMap(
+        const Encoding& encoding,
+        const Noise& noise);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Samples noise from the constructed noise map.
+    ///
+    /// Applies noise to the localized circuit locations using the cached
+    /// sampling distributions and returns the sampled event with its weight.
+    ///
+    /// @return A pair containing:
+    ///         - A map from circuit location to noise operation string.
+    ///         - The weight of the sampled configuration.
+    ////////////////////////////////////////////////////////////
+    virtual std::pair<SampledFaultConfiguration, double> SampleCircuit() const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Recomputes per-location fault probabilities used by SampleCircuit.
+    ///
+    /// This refreshes `encodedLocalizedFaultProbabilities` from current
+    /// localization data and the active noise parameter.
+    ///
+    /// @param noise The active noise object.
+    ////////////////////////////////////////////////////////////
+    void UpdateLocalizedFaultProbabilities(
+        const Noise& noise);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns a unique identifier for the localization scheme.
+    ///
+    /// This function formats the localization scheme identifier along with
+    /// any specific parameters.
+    ///
+    /// @return A formatted string representing the localization identifier.
+    ////////////////////////////////////////////////////////////
+    std::string GetLocalizationIdentifier(bool filesystemSafe = false) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Calculates the fault-count distribution for the localized layout.
+    ///
+    /// This function computes the probability of each fault count for the
+    /// currently localized circuit layout at the specified noise parameter.
+    ///
+    /// @param noise The noise object used to compute sampling distributions.
+    /// @param noiseParameter The configured physical noise-parameter value.
+    ///
+    /// @return An vector where indices correspond to fault counts and values are their
+    ///         corresponding probabilities.
+    ////////////////////////////////////////////////////////////
+    std::vector<std::pair<int, double>> CalculateFaultDistribution(
+        const Noise& noise,
+        double noiseParameter) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Retrieves the fault distribution for a circuit.
+    ///
+    /// This function checks if the fault distribution is already cached
+    /// in a file within the appropriate localization scheme directory.
+    /// If the file exists, it loads the data. Otherwise, it computes the
+    /// distribution, saves it to a file, and returns it.
+    ///
+    /// @param circuitIdentifier The already-formatted circuit identifier for the current layout.
+    /// @param noise The noise object used to compute sampling distributions.
+    /// @param encoding The Encoding object representing the circuit's layout.
+    /// @param noiseParameter The configured physical noise-parameter value.
+    /// @return A vector of `(faultCount, probability)` pairs.
+    ////////////////////////////////////////////////////////////
+    std::vector<std::pair<int, double>> GetFaultDistribution(
+        const std::string& circuitIdentifier,
+        const Noise& noise,
+        const Encoding& encoding,
+        double noiseParameter) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Computes noise parameters for the given channel and encoding.
+    ///
+    /// This function generates a list of possible noise strengths based on
+    /// the encoding scheme and noise channel properties. It selects a subset
+    /// of noise parameters that optimally cover the configured physical metric range.
+    ///
+    /// @param noise The noise object being used.
+    /// @return A vector of doubles representing the computed noise parameters.
+    ////////////////////////////////////////////////////////////
+    std::vector<double> CalculateNoiseParameters(
+        const Noise& noise) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Retrieves the noise parameters for the circuit.
+    ///
+    /// This function generates a vector of doubles representing noise strengths or fault counts.
+    /// If cached results exist, it loads them from a file; otherwise, it computes, saves, and returns them.
+    /// Only the most relevant noise parameters are selected based on a probability threshold.
+    ///
+    /// @param noise The noise object used in the simulation.
+    /// @return A vector of doubles representing selected noise parameters.
+    ////////////////////////////////////////////////////////////
+    std::vector<double> GetNoiseParameters(
+        const Noise& noise) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Retrieves the noise parameter, if applicable.
+    ///
+    /// This function provides a default implementation that returns
+    /// the localization parameters as the noise parameter string,
+    /// though derived classes may override if they have specific logic.
+    ///
+    /// @return A string representing the noise parameter.
+    ////////////////////////////////////////////////////////////
+    virtual std::tuple<double, int> GetNoiseParameter() const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Retrieves the number of fault locations in the circuit.
+    ///
+    /// This function retrieves the number of possible fault locations in the circuit
+    ///
+    /// @return An integar number of fault locatiosn in the circuit.
+    ////////////////////////////////////////////////////////////
+    virtual int GetFaultLocationCount() const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Sets the noise parameter, fault count, and fault probability.
+    ///
+    /// This function directly updates the corresponding member variables.
+    ///
+    /// @param noiseParameter The new configured physical noise-parameter value.
+    /// @param faultCount The number of faults to be considered in the simulation.
+    ////////////////////////////////////////////////////////////
+    void UpdateNoiseParameter(
+        double noiseParameter,
+        int faultCount);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Retrieves the covered range of physical metric values for a given noise parameter.
+    ///
+    /// This function checks whether the given noise parameter is in the `coveredRangeMap`.
+    /// If it is, the function returns the corresponding range. Otherwise, it returns a
+    /// default range where both the lower and upper bounds are equal to the noise parameter.
+    ///
+    /// @param noiseParameter The noise parameter for which the covered range is retrieved.
+    /// @return A pair of doubles representing the lower and upper bounds of the covered range.
+    ////////////////////////////////////////////////////////////
+    std::tuple<double, double> GetCoveredRange(
+        double noiseParameter) const;
+
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    /// @brief Computes the absolute event probability for a given TrialData instance.
+    ///
+    /// Uses the fault-type probability at recorded fault locations and the
+    /// identity probability at all other localized locations. A non-negative
+    /// `allIdentityProbability` reuses the product from `GetAllIdentityProbability`.
+    ///
+    /// @param noise The quantum noise model used in the simulation.
+    /// @param noiseParameter The value in the configured physical metric.
+    /// @param trialData The fault event data from a single Monte Carlo trial.
+    /// @param allIdentityProbability Optional product of positive identity probabilities.
+    ///
+    /// @return The probability of the fault event occurring under the given noise parameter.
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    double GetEventProbability(
+        const Noise& noise,
+        const double& noiseParameter,
+        const TrialData& trialData,
+        double allIdentityProbability = -1.0) const;
+
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    /// @brief Computes the reusable product of positive identity probabilities.
+    ///
+    /// Walks all encoded localized locations and multiplies identity probabilities
+    /// that are greater than zero. Locations with zero identity probability are
+    /// handled through their recorded fault type in `GetEventProbability`.
+    ///
+    /// @param noise The quantum noise model used in the simulation.
+    /// @param noiseParameter The value in the configured physical metric.
+    ///
+    /// @return Product of positive identity probabilities across encoded locations.
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    double GetAllIdentityProbability(
+        const Noise& noise,
+        const double& noiseParameter) const;
+
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    /// @brief Whether localized per-fault, per-channel sampling models match at two global scales.
+    ///
+    /// Walks all encoded fault locations, applies the same effective noise-parameter and channel-index
+    /// resolution as `GetEventProbability`, resolves that configured metric value for channel sampling,
+    /// and compares normalized non-identity sampling distributions. Used for rejection-sampling and
+    /// collation shortcuts in heterogeneous settings.
+    ///
+    /// @return True iff every location channel agrees within @p relativeTolerance on the relative weights.
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    bool CheckLocalizedSamplingDistributionEquality(
+        const Noise& noise,
+        double referenceNoiseParameter,
+        double targetNoiseParameter,
+        double relativeTolerance) const;
+
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    /// @brief Preloads channel sampling distributions for parallel importance sampling.
+    ///
+    /// For each noise parameter in @p noiseParameters, touches every encoded localized site using the
+    /// same configured metric-to-channel sampling resolution as `GetEventProbability`, so subsequent
+    /// `GetSamplingDistribution` calls hit the channel cache and are safe under `par_unseq`.
+    ///
+    /// @param noise The noise model providing channel instances.
+    /// @param noiseParameters Global noise scales to warm (reference and reject targets).
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    void WarmSamplingDistributionsForNoiseParameters(
+        const Noise& noise,
+        const std::vector<double>& noiseParameters) const;
+
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    /// @brief Denormalization factor for stored trial importance weights.
+    ///
+    /// Trial weights written during sampling are divided by a global @c maxImportanceWeight
+    /// in @c ConstructNoiseMap. Stored weight @f$w_{\mathrm{stored}}@f$ relates to the true
+    /// importance weight by @f$w_{\mathrm{true}} = w_{\mathrm{stored}} \times
+    /// \mathrm{GetTrialWeightDenormalizationFactor}(k)@f$ for @f$k@f$ faults.
+    ///
+    /// @param faultCount Number of localized faults in the trial stratum.
+    /// @return @c 1.0 when @p faultCount <= 0; otherwise @c pow(maxImportanceWeight, faultCount).
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    double GetTrialWeightDenormalizationFactor(int faultCount) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns the required channel identifiers for this localization.
+    ///
+    /// File-backed localizations can override this to report the deduplicated
+    /// set of channel configurations they need the owning Noise object to build.
+    ///
+    /// @return A vector of channel identifier strings.
+    ////////////////////////////////////////////////////////////
+    virtual std::vector<std::string> GetRequiredChannelIdentifiers() const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Indicates whether configured per-location weights are relative.
+    ///
+    /// @return True if configured per-location weights scale the global noise parameter.
+    ////////////////////////////////////////////////////////////
+    bool RelativeChannelInfidelity() const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Indicates whether two-qubit channels are enabled for two-qubit gates.
+    ///
+    /// @return True if two-qubit channels are enabled.
+    ////////////////////////////////////////////////////////////
+    bool UseTwoQubitChannels() const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Indicates if the noise distribution is homogeneous.
+    ///
+    /// This function calls the Homogeneous method of the localization
+    /// member to determine if the noise is applied uniformly across
+    /// all regions of the circuit.
+    ///
+    /// @return True if the noise is homogeneous; false otherwise.
+    ////////////////////////////////////////////////////////////
+    bool Homogeneous() const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Read-only view of encoded localized fault sites (cycle, op, qubits) and channel index.
+    ///
+    /// @return Reference to the internal schedule built by Initialize.
+    ////////////////////////////////////////////////////////////
+    const std::vector<std::pair<CircuitLocation, uint8_t>>& GetEncodedLocalizedSchedule() const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Read-only view of configured localized noise weights.
+    ///
+    /// Entries align by index with GetEncodedLocalizedSchedule().
+    ///
+    /// @return Reference to the per-location configured noise weights.
+    ////////////////////////////////////////////////////////////
+    const std::vector<double>& GetEncodedLocalizedWeights() const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Retrieves pre- and post-ideal localized schedule indices for a noisy cycle.
+    ///
+    /// Measurement locations are returned in the pre-ideal slot so measurement
+    /// noise is applied before the ideal measurement. All other locations are
+    /// returned in the post-ideal slot.
+    ///
+    /// @param noisyCycleIndex Noisy cycle index to query.
+    /// @return Pair of vectors: pre-ideal indices, then post-ideal indices.
+    ////////////////////////////////////////////////////////////
+    const std::pair<std::vector<std::size_t>, std::vector<std::size_t>>& GetEncodedLocalizedScheduleIndices(
+        std::uint64_t noisyCycleIndex) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Creates a copy of the derived LocalizationBase object.
+    ///
+    /// This function enables polymorphic cloning of localization
+    /// objects, allowing derived classes to be duplicated as base
+    /// class pointers.
+    ///
+    /// @return A unique pointer to the cloned LocalizationBase object.
+    ////////////////////////////////////////////////////////////
+    virtual std::unique_ptr<LocalizationBase> Clone() const = 0;
+
+  protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Normalizes two-qubit channel localization arguments.
+    ///
+    /// Supported forms: empty or `0` (single-qubit channels on two-qubit gates),
+    /// `1` (dedicated two-qubit channels at unit relative strength), and
+    /// `1|<strength>` (dedicated two-qubit channels scaled relative to single-qubit channels).
+    ///
+    /// @param localizationArgs Raw localization argument string.
+    /// @return Canonical argument string.
+    ////////////////////////////////////////////////////////////
+    static std::string NormalizeTwoQubitChannelArgumentFormat(
+        const std::string& localizationArgs);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Parses normalized two-qubit channel localization arguments.
+    ///
+    /// @param normalizedArgs Canonical string from NormalizeTwoQubitChannelArgumentFormat.
+    /// @return Pair of (use dedicated two-qubit channels, relative strength multiplier).
+    ////////////////////////////////////////////////////////////
+    static std::pair<bool, double> ParseTwoQubitChannelArguments(
+        const std::string& normalizedArgs);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns the default configured noise weight for a circuit location.
+    ///
+    /// @param circuitLocation Encoded circuit location.
+    /// @return Relative noise-parameter multiplier for the location.
+    ////////////////////////////////////////////////////////////
+    double GetDefaultLocalizedWeight(
+        const CircuitLocation& circuitLocation) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Loads fault distribution from a binary file.
+    ///
+    /// This function reads a previously saved fault distribution from a binary file
+    /// and reconstructs it as a vector of `(faultCount, probability)` pairs.
+    ///
+    /// @param filename The name of the binary file containing the fault distribution.
+    /// @return The stored fault distribution.
+    ////////////////////////////////////////////////////////////
+    std::vector<std::pair<int, double>> LoadFaultDistribution(
+        const std::string& filename) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Saves fault distribution to a binary file.
+    ///
+    /// This function saves a fault distribution to a binary file. Each entry in the map
+    /// is written as a pair of integers and doubles in binary format.
+    ///
+    /// @param filename The name of the binary file to save the distribution.
+    /// @param faultDistribution The fault distribution vector to save.
+    ////////////////////////////////////////////////////////////
+    void SaveFaultDistribution(
+        const std::string& filename,
+        const std::vector<std::pair<int, double>>& faultDistribution) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Loads noise parameters from a cached file.
+    ///
+    /// Reads a list of noise parameters from a file and returns them as a vector.
+    ///
+    /// @param filename The path to the file containing stored noise parameters.
+    /// @return A vector of doubles representing noise parameters.
+    ////////////////////////////////////////////////////////////
+    std::vector<double> LoadNoiseParameters(
+        const std::string& filename) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Saves noise parameters to a file for caching.
+    ///
+    /// Writes a list of noise parameters to a file for future retrieval.
+    ///
+    /// @param filename The path to the file where noise parameters will be saved.
+    /// @param data A vector of noise parameters to be written to the file.
+    ////////////////////////////////////////////////////////////
+    void SaveNoiseParameters(
+        const std::string& filename,
+        const std::vector<double>& data) const;
+
+    ///////////////////////////////////////////
+    /// Name of the localization scheme.
+    ///////////////////////////////////////////
+    std::string localizationIdentifier;
+
+    ///////////////////////////////////////////
+    /// Whether the scheme requires fault tolerance assumptions.
+    ///////////////////////////////////////////
+    bool requiresFaultTolerance = false;
+    
+    ///////////////////////////////////////////
+    /// Indicates whether the localization is homogeneous across qubits/time.
+    ///////////////////////////////////////////
+    bool homogeneous = false;
+
+    ///////////////////////////////////////////
+    /// Proportional sampling factor used by some schemes.
+    ///////////////////////////////////////////
+    double proportionalSampling = 0.0;
+
+    ///////////////////////////////////////////
+    /// Current value in the configured physical metric.
+    ///////////////////////////////////////////
+    double noiseParameter = 0.0;
+
+    ///////////////////////////////////////////
+    /// Number of faults to sample/apply in the current configuration.
+    ///////////////////////////////////////////
+    int faultCount = 0;
+
+    ///////////////////////////////////////////
+    /// True if non-identity event probabilities are equal across locations.
+    ///////////////////////////////////////////
+    bool equalProbabilities = false;
+
+    ///////////////////////////////////////////
+    /// Covered physical-metric ranges keyed by reference parameter.
+    ///////////////////////////////////////////
+    mutable std::unordered_map<std::int64_t, std::tuple<double, double>> coveredRanges = {};
+
+    ///////////////////////////////////////////
+    /// Localized circuit locations and their channel index at encoded level.
+    ///////////////////////////////////////////
+    std::vector<std::pair<CircuitLocation, uint8_t>> encodedLocalizedInfo = {};
+
+    ///////////////////////////////////////////
+    /// Configured per-location noise weights / relative multipliers.
+    ///////////////////////////////////////////
+    std::vector<double> encodedLocalizedWeights = {};
+
+    ///////////////////////////////////////////
+    /// Localized schedule indices grouped by noisy cycle and pre/post slot.
+    ///////////////////////////////////////////
+    std::unordered_map<std::uint64_t, std::pair<std::vector<std::size_t>, std::vector<std::size_t>>> encodedLocalizedScheduleIndices = {};
+
+    ///////////////////////////////////////////
+    /// Cached per-location fault probabilities used for weighted location sampling.
+    ///////////////////////////////////////////
+    std::vector<double> encodedLocalizedFaultProbabilities = {};
+
+    ///////////////////////////////////////////
+    /// Cached sampling distributions grouped by channel, qubit count, and effective noise-parameter lane.
+    ///////////////////////////////////////////
+    std::unordered_map<uint8_t, std::unordered_map<std::uint64_t, std::unordered_map<std::int64_t, std::pair<std::vector<std::string>, std::vector<double>>>>> vectorizedSampleChannelDistributions = {};
+
+    ///////////////////////////////////////////
+    /// Exact-to-sampling weight ratios by channel, qubit count, effective noise-parameter lane, and operation.
+    ///////////////////////////////////////////
+    std::unordered_map<uint8_t, std::unordered_map<std::uint64_t, std::unordered_map<std::int64_t, std::unordered_map<std::string, double>>>> operationWeights = {};
+
+    ///////////////////////////////////////////
+    /// Exact operation distributions by channel, qubit count, and effective noise-parameter lane.
+    ///////////////////////////////////////////
+    std::unordered_map<uint8_t, std::unordered_map<std::uint64_t, std::unordered_map<std::int64_t, std::unordered_map<std::string, double>>>> exactChannelDistributions = {};
+
+    ///////////////////////////////////////////
+    /// Flag indicating whether to use two-qubit channels for two-qubit gates.
+    /// If true, applies a single two-qubit channel to two-qubit gates.
+    /// If false, independently applies two single-qubit channels (one per qubit) to two-qubit gates.
+    ///////////////////////////////////////////
+    bool useTwoQubitChannels = USE_TWO_QUBIT_CHANNELS;
+
+    ///////////////////////////////////////////
+    /// Relative strength multiplier for dedicated two-qubit channel locations.
+    ///////////////////////////////////////////
+    double twoQubitChannelStrengthMultiplier = 1.0;
+
+    ///////////////////////////////////////////
+    /// Whether configured per-location noise weights are relative multipliers.
+    ///////////////////////////////////////////
+    bool relativeChannelInfidelity = true;
+
+    ///////////////////////////////////////////
+    /// Global maximum exact/sampling importance ratio before per-operation normalization.
+    ///////////////////////////////////////////
+    double maxImportanceWeight = 1.0;
+};
+
+#endif  // LOCALIZATION_BASE_HPP

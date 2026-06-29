@@ -1,0 +1,1621 @@
+////////////////////////////////////////////////////////////
+/// @file RotatedSurfaceCode.cpp
+/// @brief Implementation of the rotated surface-code workflow.
+///
+/// Author: Mark Myers II with the aid of Cursor
+/// Tabsize: 2 spaces
+////////////////////////////////////////////////////////////
+
+#include "RotatedSurfaceCode.hpp"
+
+#include <Simulation/Decoding/Decoding.hpp>
+#include <Simulation/Noise/Noise.hpp>
+#include <Simulation/Simulator/Simulator.hpp>
+#include <Simulation/Utility/Utility.hpp>
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <random>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+
+RotatedSurfaceCode::RotatedSurfaceCode(
+    const std::string& encodingArgs,
+    const std::string& simulatorIdentifier)
+    : ErrorCorrectionCodeBase("RotatedSurfaceCode(" + NormalizeArgumentFormat(encodingArgs) + ")", simulatorIdentifier) {
+  distance = std::stoi(NormalizeArgumentFormat(encodingArgs));
+  codeDistances = {
+      {'X', static_cast<std::uint16_t>(distance)},
+      {'Z', static_cast<std::uint16_t>(distance)}};
+  supportedDecoderIdentifiers.insert("MWPM");
+}
+
+std::string RotatedSurfaceCode::NormalizeArgumentFormat(
+    const std::string& encodingArgs) {
+  const int normalizedDistance = ExtractRotatedDistanceValue(encodingArgs);
+  if (normalizedDistance < 3) {
+    throw std::invalid_argument("RotatedSurfaceCode::NormalizeArgumentFormat: distance must be at least 3");
+  }
+  if (normalizedDistance % 2 == 0) {
+    throw std::invalid_argument("RotatedSurfaceCode::NormalizeArgumentFormat: distance must be odd");
+  }
+  return std::to_string(normalizedDistance);
+}
+
+std::unique_ptr<EncodingBase> RotatedSurfaceCode::Clone() const {
+  return std::make_unique<RotatedSurfaceCode>(*this);
+}
+
+int RotatedSurfaceCode::GetDistance() const {
+  return distance;
+}
+
+const RotatedPatchGeometry& RotatedSurfaceCode::GetPatchGeometry(
+    const int logicalBlockId) const {
+  const auto patchIt = patchGeometries.find(logicalBlockId);
+  if (patchIt == patchGeometries.end()) {
+    throw std::out_of_range("RotatedSurfaceCode::GetPatchGeometry: unknown logical block");
+  }
+  return patchIt->second;
+}
+
+const std::vector<RotatedStabilizerSpec>& RotatedSurfaceCode::GetStabilizerSpecs(
+    const int logicalBlockId) const {
+  const auto stabilizerIt = stabilizerSpecsByBlock.find(logicalBlockId);
+  if (stabilizerIt == stabilizerSpecsByBlock.end()) {
+    throw std::out_of_range("RotatedSurfaceCode::GetStabilizerSpecs: unknown logical block");
+  }
+  return stabilizerIt->second;
+}
+
+const std::vector<RotatedPatchRouteStep>& RotatedSurfaceCode::GetRouteSchedule() const {
+  return routeSchedule;
+}
+
+void RotatedSurfaceCode::BuildPatches() {
+  patchGeometries.clear();
+  stabilizerSpecsByBlock.clear();
+  logicalFrames.clear();
+  for (const QubitCoordinates& logicalQubit : logicalQubits) {
+    const int blockId = static_cast<int>(logicalQubitID.at(logicalQubit));
+    RotatedPatchGeometry patchGeometry = BuildPatchGeometry(blockId);
+    stabilizerSpecsByBlock[blockId] = BuildStabilizerSpecs(patchGeometry);
+    patchGeometries.emplace(blockId, std::move(patchGeometry));
+    logicalFrames[blockId] = {};
+  }
+}
+
+RotatedPatchGeometry RotatedSurfaceCode::BuildPatchGeometry(
+    const int logicalBlockId) const {
+  RotatedPatchGeometry patchGeometry;
+  patchGeometry.logicalBlockId = logicalBlockId;
+  patchGeometry.distance = distance;
+  patchGeometry.latticeCell = {static_cast<std::uint16_t>(logicalBlockId), 0};
+
+  patchGeometry.dataQubits.reserve(static_cast<std::size_t>(distance * distance));
+  for (int row = 0; row < distance; ++row) {
+    for (int col = 0; col < distance; ++col) {
+      QubitCoordinates dataQubit = {
+          static_cast<std::uint16_t>(col),
+          static_cast<std::uint16_t>(row),
+          static_cast<std::uint16_t>(logicalBlockId),
+          0};
+      patchGeometry.dataQubits.push_back(dataQubit);
+      if (row == distance / 2) {
+        patchGeometry.logicalXRepresentative.push_back(dataQubit);
+      }
+      if (col == distance / 2) {
+        patchGeometry.logicalZRepresentative.push_back(dataQubit);
+      }
+    }
+  }
+
+  patchGeometry.syndromeQubits.reserve(static_cast<std::size_t>(distance * distance - 1));
+  const auto appendSyndromeQubit =
+      [&patchGeometry, logicalBlockId](
+          const int x,
+          const int y) {
+        patchGeometry.syndromeQubits.push_back({
+            static_cast<std::uint16_t>(x),
+            static_cast<std::uint16_t>(y),
+            static_cast<std::uint16_t>(logicalBlockId),
+            1});
+      };
+  for (int row = 0; row < distance - 1; ++row) {
+    for (int col = 0; col < distance - 1; ++col) {
+      appendSyndromeQubit((2 * col) + 1, (2 * row) + 1);
+    }
+  }
+  for (int col = 1; col < distance - 1; col += 2) {
+    appendSyndromeQubit((2 * col) + 1, 0);
+  }
+  for (int col = 0; col < distance - 1; col += 2) {
+    appendSyndromeQubit((2 * col) + 1, 2 * (distance - 1));
+  }
+  for (int row = 0; row < distance - 1; row += 2) {
+    appendSyndromeQubit(0, (2 * row) + 1);
+  }
+  for (int row = 1; row < distance - 1; row += 2) {
+    appendSyndromeQubit(2 * (distance - 1), (2 * row) + 1);
+  }
+  return patchGeometry;
+}
+
+std::vector<RotatedStabilizerSpec> RotatedSurfaceCode::BuildStabilizerSpecs(
+    const RotatedPatchGeometry& patchGeometry) const {
+  std::vector<RotatedStabilizerSpec> specs;
+  specs.reserve(patchGeometry.syndromeQubits.size());
+  int stabilizerId = 0;
+  const auto appendSpec =
+      [&specs, &patchGeometry, &stabilizerId, this](
+          const char pauliType,
+          const std::vector<std::pair<int, int>>& supportCells,
+          const std::vector<int>& scheduleOrder) {
+        if (supportCells.size() != scheduleOrder.size()) {
+          throw std::invalid_argument("RotatedSurfaceCode::BuildStabilizerSpecs: support/schedule size mismatch.");
+        }
+        RotatedStabilizerSpec spec;
+        spec.stabilizerId = stabilizerId;
+        spec.pauliType = pauliType;
+        spec.ancilla = patchGeometry.syndromeQubits.at(static_cast<std::size_t>(stabilizerId));
+        for (std::size_t supportIndex = 0; supportIndex < supportCells.size(); ++supportIndex) {
+          const auto& [supportRow, supportCol] = supportCells[supportIndex];
+          const std::size_t dataIndex = static_cast<std::size_t>(supportRow * distance + supportCol);
+          spec.support.push_back(patchGeometry.dataQubits.at(dataIndex));
+          spec.scheduleOrder.push_back(scheduleOrder[supportIndex]);
+        }
+        specs.push_back(std::move(spec));
+        ++stabilizerId;
+      };
+
+  for (int row = 0; row < distance - 1; ++row) {
+    for (int col = 0; col < distance - 1; ++col) {
+      appendSpec(
+          ((row + col) % 2 == 0) ? 'Z' : 'X',
+          {{row, col}, {row, col + 1}, {row + 1, col}, {row + 1, col + 1}},
+          {0, 1, 2, 3});
+    }
+  }
+  for (int col = 1; col < distance - 1; col += 2) {
+    appendSpec('Z', {{0, col}, {0, col + 1}}, {2, 3});
+  }
+  for (int col = 0; col < distance - 1; col += 2) {
+    appendSpec('Z', {{distance - 1, col}, {distance - 1, col + 1}}, {0, 1});
+  }
+  for (int row = 0; row < distance - 1; row += 2) {
+    appendSpec('X', {{row, 0}, {row + 1, 0}}, {1, 3});
+  }
+  for (int row = 1; row < distance - 1; row += 2) {
+    appendSpec('X', {{row, distance - 1}, {row + 1, distance - 1}}, {0, 2});
+  }
+  if (static_cast<std::size_t>(stabilizerId) != patchGeometry.syndromeQubits.size()) {
+    throw std::runtime_error("RotatedSurfaceCode::BuildStabilizerSpecs: stabilizer/syndrome count mismatch.");
+  }
+  return specs;
+}
+
+const std::vector<QubitCoordinates>& RotatedSurfaceCode::GetDataQubits(
+    const int logicalBlockId) const {
+  return GetPatchGeometry(logicalBlockId).dataQubits;
+}
+
+std::vector<QubitCoordinates> RotatedSurfaceCode::GetLogicalRepresentative(
+    const int logicalBlockId,
+    const char axis) const {
+  const RotatedPatchGeometry& patchGeometry = GetPatchGeometry(logicalBlockId);
+  const auto frameIt = logicalFrames.find(logicalBlockId);
+  const bool representativesSwapped =
+      frameIt != logicalFrames.end() && frameIt->second.representativesSwapped;
+  if (axis == 'X') {
+    return representativesSwapped ? patchGeometry.logicalZRepresentative : patchGeometry.logicalXRepresentative;
+  }
+  if (axis == 'Z') {
+    return representativesSwapped ? patchGeometry.logicalXRepresentative : patchGeometry.logicalZRepresentative;
+  }
+  return representativesSwapped ? patchGeometry.logicalZRepresentative : patchGeometry.logicalXRepresentative;
+}
+
+PauliOperator RotatedSurfaceCode::BuildLogicalPauliOperator(
+    const int logicalBlockId,
+    const char axis) const {
+  if (axis != 'X' && axis != 'Y' && axis != 'Z') {
+    throw std::invalid_argument("RotatedSurfaceCode::BuildLogicalPauliOperator: unsupported Pauli axis");
+  }
+  if (axis == 'Y') {
+    return MultiplyPauliOperators(
+        BuildLogicalPauliOperator(logicalBlockId, 'Z'),
+        BuildLogicalPauliOperator(logicalBlockId, 'X'));
+  }
+  PauliOperator blockPauli{false, {}};
+  for (const QubitCoordinates& supportQubit : GetLogicalRepresentative(logicalBlockId, axis)) {
+    blockPauli.second[supportQubit] = axis;
+  }
+  return blockPauli;
+}
+
+void RotatedSurfaceCode::ApplyLogicalPauliOperation(
+    Simulator& state,
+    const int logicalBlockId,
+    const char axis) const {
+  InstructionCycle correctionCycle;
+  for (const auto& [qubit, letter] : BuildLogicalPauliOperator(logicalBlockId, axis).second) {
+    correctionCycle[std::string(1, letter)].push_back(qubit);
+  }
+  if (!correctionCycle.empty()) {
+    state().Evolve({CircuitLayout{correctionCycle}});
+  }
+}
+
+std::int8_t RotatedSurfaceCode::MeasureLogicalPauliSign(
+    Simulator& state,
+    const int logicalBlockId,
+    const PauliOperator& pauli) const {
+  const RotatedPatchGeometry& patchGeometry = GetPatchGeometry(logicalBlockId);
+  if (patchGeometry.syndromeQubits.empty()) {
+    throw std::runtime_error("RotatedSurfaceCode::MeasureLogicalPauliSign: no syndrome ancilla available");
+  }
+  const QubitCoordinates& ancilla = patchGeometry.syndromeQubits.front();
+
+  CircuitLayout measurementCircuit;
+  measurementCircuit.push_back({{"RZ", {ancilla}}});
+
+  InstructionCycle yPreBasisCycle;
+  InstructionCycle xAndYPreBasisCycle;
+  for (const auto& [qubit, letter] : pauli.second) {
+    if (letter == 'Y') {
+      yPreBasisCycle["St"].push_back(qubit);
+    }
+    if (letter == 'X' || letter == 'Y') {
+      xAndYPreBasisCycle["H"].push_back(qubit);
+    }
+  }
+  if (!yPreBasisCycle.empty()) {
+    measurementCircuit.push_back(std::move(yPreBasisCycle));
+  }
+  if (!xAndYPreBasisCycle.empty()) {
+    measurementCircuit.push_back(std::move(xAndYPreBasisCycle));
+  }
+
+  for (const auto& [qubit, letter] : pauli.second) {
+    (void)(letter);
+    InstructionCycle parityCycle;
+    parityCycle["CNOT"].push_back(qubit);
+    parityCycle["CNOT"].push_back(ancilla);
+    measurementCircuit.push_back(std::move(parityCycle));
+  }
+
+  InstructionCycle xAndYPostBasisCycle;
+  InstructionCycle yPostBasisCycle;
+  for (const auto& [qubit, letter] : pauli.second) {
+    if (letter == 'X' || letter == 'Y') {
+      xAndYPostBasisCycle["H"].push_back(qubit);
+    }
+    if (letter == 'Y') {
+      yPostBasisCycle["S"].push_back(qubit);
+    }
+  }
+  if (!xAndYPostBasisCycle.empty()) {
+    measurementCircuit.push_back(std::move(xAndYPostBasisCycle));
+  }
+  if (!yPostBasisCycle.empty()) {
+    measurementCircuit.push_back(std::move(yPostBasisCycle));
+  }
+
+  measurementCircuit.push_back({{"MZ", {ancilla}}});
+  state().Evolve({measurementCircuit});
+
+  const auto& measurementRegister = state().GetMeasurementRegister();
+  if (measurementRegister.empty()) {
+    throw std::runtime_error("RotatedSurfaceCode::MeasureLogicalPauliSign: measurement register is empty");
+  }
+  const auto latestMeasurementIt = measurementRegister.rbegin()->second.find(ancilla);
+  if (latestMeasurementIt == measurementRegister.rbegin()->second.end()) {
+    throw std::runtime_error("RotatedSurfaceCode::MeasureLogicalPauliSign: missing ancilla measurement");
+  }
+
+  std::int8_t sign = RotatedMeasurementSign(latestMeasurementIt->second);
+  if (pauli.first) {
+    sign = static_cast<std::int8_t>(-sign);
+  }
+  return sign;
+}
+
+CircuitLayout RotatedSurfaceCode::BuildSyndromeMeasurementCircuit(
+    const int logicalBlockId,
+    const Noise& noise,
+    int rounds,
+    const bool registerDetectors) {
+  (void)(noise);
+  if (rounds < 1) {
+    rounds = 1;
+  }
+  const auto& specs = GetStabilizerSpecs(logicalBlockId);
+  CircuitLayout syndromeCircuit;
+  syndromeCircuit.reserve(static_cast<std::size_t>(rounds * 8));
+  for (int round = 0; round < rounds; ++round) {
+    syndromeCircuit.emplace_back();
+    for (const RotatedStabilizerSpec& spec : specs) {
+      syndromeCircuit.back()["RZ"].push_back(spec.ancilla);
+    }
+
+    syndromeCircuit.emplace_back();
+    for (const RotatedStabilizerSpec& spec : specs) {
+      if (spec.pauliType == 'X') {
+        syndromeCircuit.back()["H"].push_back(spec.ancilla);
+      }
+    }
+
+    constexpr std::size_t rotatedSyndromeCnotCycles = 4;
+    for (std::size_t scheduleIndex = 0; scheduleIndex < rotatedSyndromeCnotCycles; ++scheduleIndex) {
+      syndromeCircuit.emplace_back();
+      for (const RotatedStabilizerSpec& spec : specs) {
+        for (std::size_t supportIndex = 0; supportIndex < spec.support.size(); ++supportIndex) {
+          if (spec.scheduleOrder[supportIndex] != static_cast<int>(scheduleIndex)) {
+            continue;
+          }
+          if (spec.pauliType == 'X') {
+            syndromeCircuit.back()["CNOT"].push_back(spec.ancilla);
+            syndromeCircuit.back()["CNOT"].push_back(spec.support[supportIndex]);
+          } else {
+            syndromeCircuit.back()["CNOT"].push_back(spec.support[supportIndex]);
+            syndromeCircuit.back()["CNOT"].push_back(spec.ancilla);
+          }
+        }
+      }
+    }
+
+    syndromeCircuit.emplace_back();
+    for (const RotatedStabilizerSpec& spec : specs) {
+      if (spec.pauliType == 'X') {
+        syndromeCircuit.back()["H"].push_back(spec.ancilla);
+      }
+    }
+
+    syndromeCircuit.emplace_back();
+    const std::uint64_t measurementCycleIndex = encodedLayoutStepCounter + syndromeCircuit.size() - 1;
+    for (const RotatedStabilizerSpec& spec : specs) {
+      syndromeCircuit.back()["MZ"].push_back(spec.ancilla);
+      if (!registerDetectors) {
+        continue;
+      }
+      RotatedMeasurementRecord record;
+      record.logicalBlockId = logicalBlockId;
+      record.stabilizerId = spec.stabilizerId;
+      record.roundIndex = round;
+      record.measurementCycleIndex = measurementCycleIndex;
+      record.ancilla = spec.ancilla;
+      record.predictedSign = spec.expectedSign;
+      record.detectorIdentity[spec.ancilla] = {static_cast<std::uint64_t>(record.roundIndex)};
+      measurementRecords.push_back(record);
+      detectors.push_back(record.detectorIdentity);
+    }
+  }
+  encodedLayoutStepCounter += syndromeCircuit.size();
+  return syndromeCircuit;
+}
+
+CircuitLayout RotatedSurfaceCode::EncodeSingleQubitGate(
+    const std::string& logicalOperation,
+    const int logicalBlockId) {
+  if (logicalOperation == "I") {
+    return {};
+  }
+
+  CircuitLayout gateCircuit(1);
+  gateCircuit.back()[logicalOperation] = GetDataQubits(logicalBlockId);
+  if (logicalOperation == "H" || logicalOperation == "HX" || logicalOperation == "HZ") {
+    logicalFrames[logicalBlockId].representativesSwapped = !logicalFrames[logicalBlockId].representativesSwapped;
+  }
+  return gateCircuit;
+}
+
+RotatedPatchRouteStep RotatedSurfaceCode::BuildRouteStep(
+    const int sourceBlockId,
+    const int targetBlockId,
+    const int logicalCycleIndex) const {
+  const RotatedPatchGeometry& sourcePatch = GetPatchGeometry(sourceBlockId);
+  const RotatedPatchGeometry& targetPatch = GetPatchGeometry(targetBlockId);
+
+  RotatedPatchRouteStep routeStep;
+  routeStep.logicalCycleIndex = logicalCycleIndex;
+  routeStep.sourceBlockId = sourceBlockId;
+  routeStep.targetBlockId = targetBlockId;
+  routeStep.sourceCell = sourcePatch.latticeCell;
+  routeStep.targetCell = targetPatch.latticeCell;
+
+  const bool sourceSwapped = logicalFrames.contains(sourceBlockId) && logicalFrames.at(sourceBlockId).representativesSwapped;
+  const bool targetSwapped = logicalFrames.contains(targetBlockId) && logicalFrames.at(targetBlockId).representativesSwapped;
+  routeStep.rotatesDuringMove = sourceSwapped != targetSwapped;
+
+  int currentX = sourcePatch.latticeCell.empty() ? 0 : sourcePatch.latticeCell[0];
+  int currentY = sourcePatch.latticeCell.size() < 2 ? 0 : sourcePatch.latticeCell[1];
+  const int targetX = targetPatch.latticeCell.empty() ? currentX : targetPatch.latticeCell[0];
+  const int targetY = targetPatch.latticeCell.size() < 2 ? currentY : targetPatch.latticeCell[1];
+  int codeBeat = logicalCycleIndex;
+
+  routeStep.spaceTimePath.push_back({
+      static_cast<std::uint16_t>(currentX),
+      static_cast<std::uint16_t>(currentY),
+      static_cast<std::uint16_t>(codeBeat)});
+  while (currentX != targetX) {
+    currentX += currentX < targetX ? 1 : -1;
+    ++codeBeat;
+    routeStep.spaceTimePath.push_back({
+        static_cast<std::uint16_t>(currentX),
+        static_cast<std::uint16_t>(currentY),
+        static_cast<std::uint16_t>(codeBeat)});
+  }
+  while (currentY != targetY) {
+    currentY += currentY < targetY ? 1 : -1;
+    ++codeBeat;
+    routeStep.spaceTimePath.push_back({
+        static_cast<std::uint16_t>(currentX),
+        static_cast<std::uint16_t>(currentY),
+        static_cast<std::uint16_t>(codeBeat)});
+  }
+  return routeStep;
+}
+
+CircuitLayout RotatedSurfaceCode::EncodeTwoQubitGate(
+    const std::string& logicalOperation,
+    const int controlBlockId,
+    const int targetBlockId) {
+  if (logicalOperation == "CNOT") {
+    logicalFrames[targetBlockId].representativesSwapped = logicalFrames[controlBlockId].representativesSwapped;
+  }
+  const std::vector<QubitCoordinates>& controlData = GetDataQubits(controlBlockId);
+  const std::vector<QubitCoordinates>& targetData = GetDataQubits(targetBlockId);
+  CircuitLayout gateCircuit(1);
+  for (std::size_t dataIndex = 0; dataIndex < controlData.size(); ++dataIndex) {
+    gateCircuit.back()[logicalOperation].push_back(controlData[dataIndex]);
+    gateCircuit.back()[logicalOperation].push_back(targetData[dataIndex]);
+  }
+  return gateCircuit;
+}
+
+CircuitLayout RotatedSurfaceCode::EncodeReset(
+    const std::string& resetOperation,
+    const int logicalBlockId,
+    const Noise& noise) {
+  CircuitLayout resetCircuit(1);
+  resetCircuit.back()[resetOperation] = GetDataQubits(logicalBlockId);
+  AppendRotatedCircuitLayouts(
+      resetCircuit,
+      BuildSyndromeMeasurementCircuit(
+          logicalBlockId,
+          noise,
+          GetRotatedRoundCount(noise, distance),
+          true));
+  return resetCircuit;
+}
+
+CircuitLayout RotatedSurfaceCode::EncodeMeasurement(
+    const std::string& measurementOperation,
+    const int logicalBlockId) const {
+  const char axis = measurementOperation.empty() ? 'Z' : measurementOperation.back();
+  CircuitLayout measurementCircuit(1);
+  const PauliOperator readoutPauli = BuildLogicalPauliOperator(logicalBlockId, axis);
+  for (const auto& [qubit, letter] : readoutPauli.second) {
+    measurementCircuit.back()["M" + std::string(1, letter)].push_back(qubit);
+  }
+  return measurementCircuit;
+}
+
+std::vector<CircuitLayout> RotatedSurfaceCode::EncodeLogicalOperation(
+    const std::string& logicalOperation,
+    const std::vector<QubitCoordinates>& logicalOperationQubits,
+    const int logicalCycleIndex,
+    const Noise& noise) {
+  std::vector<CircuitLayout> encodedOperationCircuits;
+  std::vector<int> blockIds;
+  blockIds.reserve(logicalOperationQubits.size());
+  for (const QubitCoordinates& logicalQubit : logicalOperationQubits) {
+    blockIds.push_back(static_cast<int>(logicalQubitID.at(logicalQubit)));
+  }
+
+  if (logicalOperation.empty()) {
+    return encodedOperationCircuits;
+  }
+  if (logicalOperation[0] == 'M') {
+    for (const int blockId : blockIds) {
+      encodedOperationCircuits.push_back(EncodeMeasurement(logicalOperation, blockId));
+    }
+    return encodedOperationCircuits;
+  }
+  if (logicalOperation[0] == 'R') {
+    for (const int blockId : blockIds) {
+      encodedOperationCircuits.push_back(EncodeReset(logicalOperation, blockId, noise));
+    }
+    return encodedOperationCircuits;
+  }
+  if (TWO_QUBIT_OPERATIONS.contains(logicalOperation)) {
+    if (blockIds.size() % 2 != 0) {
+      throw std::invalid_argument("RotatedSurfaceCode::EncodeLogicalOperation: two-qubit operation requires pairs");
+    }
+    for (std::size_t blockIndex = 0; blockIndex < blockIds.size(); blockIndex += 2) {
+      routeSchedule.push_back(BuildRouteStep(
+          blockIds[blockIndex],
+          blockIds[blockIndex + 1],
+          logicalCycleIndex));
+      CircuitLayout gateCircuit = EncodeTwoQubitGate(
+          logicalOperation,
+          blockIds[blockIndex],
+          blockIds[blockIndex + 1]);
+      if (logicalCycleIndex > 0 && noise.localization().RequiresFaultTolerance()) {
+        CircuitLayout controlSyndrome = BuildSyndromeMeasurementCircuit(
+            blockIds[blockIndex],
+            noise,
+            GetRotatedRoundCount(noise, distance),
+            true);
+        CircuitLayout targetSyndrome = BuildSyndromeMeasurementCircuit(
+            blockIds[blockIndex + 1],
+            noise,
+            GetRotatedRoundCount(noise, distance),
+            true);
+        AppendRotatedCircuitLayouts(gateCircuit, ConstructInterleavedCircuit({controlSyndrome, targetSyndrome}));
+      }
+      encodedOperationCircuits.push_back(std::move(gateCircuit));
+    }
+    return encodedOperationCircuits;
+  }
+  if (SINGLE_QUBIT_OPERATIONS.contains(logicalOperation)) {
+    for (const int blockId : blockIds) {
+      CircuitLayout gateCircuit = EncodeSingleQubitGate(logicalOperation, blockId);
+      if (logicalCycleIndex > 0 && noise.localization().RequiresFaultTolerance()) {
+        AppendRotatedCircuitLayouts(
+            gateCircuit,
+            BuildSyndromeMeasurementCircuit(
+                blockId,
+                noise,
+                GetRotatedRoundCount(noise, distance),
+                true));
+      }
+      encodedOperationCircuits.push_back(std::move(gateCircuit));
+    }
+    return encodedOperationCircuits;
+  }
+  throw std::invalid_argument("RotatedSurfaceCode::EncodeLogicalOperation: unsupported operation: " + logicalOperation);
+}
+
+CircuitLayout RotatedSurfaceCode::BuildLogicalReadoutCircuit(
+    const QubitCoordinates& logicalQubit,
+    const char axis) const {
+  const int blockId = static_cast<int>(logicalQubitID.at(logicalQubit));
+  CircuitLayout readoutCircuit(1);
+  const PauliOperator readoutPauli = BuildLogicalPauliOperator(blockId, axis);
+  for (const auto& [qubit, letter] : readoutPauli.second) {
+    const std::string measurementOperation = SINGLE_QUBIT_BASIS_TO_MEASUREMENT_PRIMITIVE.at(letter);
+    readoutCircuit.back()[measurementOperation].push_back(qubit);
+  }
+  return readoutCircuit;
+}
+
+void RotatedSurfaceCode::EncodeCircuit(
+    Noise& noise) {
+  syndromeCycleBindingComplete = false;
+  measurementRecords.clear();
+  detectors.clear();
+  cleanDetectorBaselineByInitKey.clear();
+  routeSchedule.clear();
+  encodedCircuit.clear();
+  encodedIdealObservableCircuits.clear();
+  encodedLayoutStepCounter = 0;
+  BuildPatches();
+
+  std::unordered_set<QubitCoordinates> encodedQubits;
+  for (const auto& [blockId, patchGeometry] : patchGeometries) {
+    (void)(blockId);
+    encodedQubits.insert(patchGeometry.dataQubits.begin(), patchGeometry.dataQubits.end());
+    encodedQubits.insert(patchGeometry.syndromeQubits.begin(), patchGeometry.syndromeQubits.end());
+  }
+
+  int logicalCycleIndex = noisyInitalization ? 0 : 1;
+  for (const InstructionCycle& logicalInstructionCycle : logicalCircuit) {
+    encodedCircuit.emplace_back();
+    for (const auto& [logicalOperation, logicalOperationQubits] : logicalInstructionCycle) {
+      const std::vector<CircuitLayout> operationCircuits = EncodeLogicalOperation(
+          logicalOperation,
+          logicalOperationQubits,
+          logicalCycleIndex,
+          noise);
+      for (const CircuitLayout& operationCircuit : operationCircuits) {
+        encodedCircuit.back().push_back(operationCircuit);
+        const auto operationQubits = GetQubitCoordinates(operationCircuit);
+        encodedQubits.insert(operationQubits.begin(), operationQubits.end());
+      }
+    }
+    ++logicalCycleIndex;
+  }
+
+  encodedQubitCount = static_cast<int>(encodedQubits.size());
+  if (encodedQubitCount == 0) {
+    encodedQubitCount = static_cast<int>(logicalQubits.size() * (2 * distance * distance - 1));
+  }
+
+  if (!noisyObservables) {
+    CircuitLayout bodyLogical = logicalCircuit;
+    if (noisyInitalization && !bodyLogical.empty()) {
+      bodyLogical.erase(bodyLogical.begin());
+    }
+    for (const auto& [initialization, observableConfigs] : circuitConfigurations) {
+      for (const auto& [observable, circuitId] : observableConfigs) {
+        (void)(circuitId);
+        const std::pair<PauliEigenstate, PauliOperator> observableKey = {initialization, observable};
+        if (encodedIdealObservableCircuits.contains(observableKey)) {
+          continue;
+        }
+
+        CircuitLayout observableLayout;
+        if (observable.second.empty()) {
+          observableLayout = ConstructInverseCircuit(bodyLogical);
+          for (const QubitCoordinates& logicalQubit : logicalQubits) {
+            char axis = 'Z';
+            const auto initIt = initialization.find(logicalQubit);
+            if (initIt != initialization.end()) {
+              axis = initIt->second.first;
+            }
+            AppendRotatedCircuitLayouts(observableLayout, BuildLogicalReadoutCircuit(logicalQubit, axis));
+          }
+        } else {
+          observableLayout = {};
+        }
+        encodedIdealObservableCircuits.emplace(observableKey, std::vector<std::vector<CircuitLayout>>{{observableLayout}});
+      }
+    }
+  }
+}
+
+std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> RotatedSurfaceCode::Run(
+    Noise& noise,
+    Decoding& decoding,
+    const std::string& simulatorIdentifier) {
+  const Noise* previousActiveDecodeNoise = activeDecodeNoise;
+  activeDecodeNoise = &noise;
+  try {
+    auto results = ErrorCorrectionCodeBase::Run(noise, decoding, simulatorIdentifier);
+    activeDecodeNoise = previousActiveDecodeNoise;
+    return results;
+  } catch (...) {
+    activeDecodeNoise = previousActiveDecodeNoise;
+    throw;
+  }
+}
+
+Simulator RotatedSurfaceCode::EncodeState(
+    const PauliEigenstate& initializationState,
+    Noise& noise,
+    const std::string& simulatorIdentifier) {
+  BuildPatches();
+  const int numEncodedQubits = std::max(
+      encodedQubitCount,
+      static_cast<int>(logicalQubits.size() * (2 * distance * distance - 1)));
+  Simulator encodedState(
+      simulatorIdentifier,
+      static_cast<std::uint64_t>(numEncodedQubits),
+      std::mt19937(RotatedInitializationSeed(initializationState, distance)));
+  for (const QubitCoordinates& logicalQubit : logicalQubits) {
+    char axis = 'Z';
+    bool plusEigen = true;
+    const auto initIt = initializationState.find(logicalQubit);
+    if (initIt != initializationState.end()) {
+      axis = initIt->second.first;
+      plusEigen = initIt->second.second;
+    }
+    const char resetAxis = axis == 'Y' ? 'Z' : axis;
+    const bool resetPlusEigen = axis == 'Y' ? true : plusEigen;
+    const std::string label =
+        (resetPlusEigen ? std::string("+") : std::string("-")) + std::string(1, resetAxis);
+    const std::string resetOperation = INITIALIZATION_OPERATIONS.at(label);
+    const int blockId = static_cast<int>(logicalQubitID.at(logicalQubit));
+    CircuitLayout resetCircuit(1);
+    resetCircuit.back()[resetOperation] = GetDataQubits(blockId);
+    encodedState().Evolve({resetCircuit});
+    CircuitLayout idealProjectionRound = BuildSyndromeMeasurementCircuit(
+        blockId,
+        noise,
+        1,
+        false);
+    encodedState().Evolve({idealProjectionRound});
+    const std::int8_t expectedSign = plusEigen ? static_cast<std::int8_t>(1) : static_cast<std::int8_t>(-1);
+    const PauliOperator logicalPauli = BuildLogicalPauliOperator(blockId, axis);
+    if (axis == 'Y') {
+      const std::int8_t measuredSign = MeasureLogicalPauliSign(encodedState, blockId, logicalPauli);
+      if (measuredSign != expectedSign) {
+        ApplyLogicalPauliOperation(encodedState, blockId, 'X');
+      }
+      continue;
+    }
+    const double preparedSign = encodedState().PeekPauliExpectation(logicalPauli);
+    constexpr double deterministicTolerance = 1e-6;
+    if (std::abs(preparedSign) >= 1.0 - deterministicTolerance &&
+        (preparedSign > 0.0 ? 1 : -1) != expectedSign) {
+      const char correctionAxis = axis == 'X' ? 'Z' : 'X';
+      ApplyLogicalPauliOperation(encodedState, blockId, correctionAxis);
+    }
+  }
+  AdvanceRotatedSimulatorCycleIndexPastMeasurements(encodedState);
+  return encodedState;
+}
+
+void RotatedSurfaceCode::EnsureSyndromeMeasurementCyclesBound(
+    const Simulator& state) const {
+  const auto& measurementRegister = state().GetMeasurementRegister();
+  std::unordered_map<QubitCoordinates, std::vector<std::uint64_t>> cyclesByAncilla;
+  for (const auto& [cycleIndex, measurementRound] : measurementRegister) {
+    for (const auto& [measuredQubit, sign] : measurementRound) {
+      (void)(sign);
+      cyclesByAncilla[measuredQubit].push_back(cycleIndex);
+    }
+  }
+  for (auto& [ancilla, cycles] : cyclesByAncilla) {
+    (void)(ancilla);
+    std::sort(cycles.begin(), cycles.end());
+  }
+
+  RotatedSurfaceCode* mutableThis = const_cast<RotatedSurfaceCode*>(this);
+  std::unordered_map<QubitCoordinates, std::size_t> recordCountByAncilla;
+  for (const RotatedMeasurementRecord& record : measurementRecords) {
+    ++recordCountByAncilla[record.ancilla];
+  }
+
+  std::unordered_map<QubitCoordinates, std::size_t> nextCycleByAncilla;
+  if (!syndromeCycleBindingComplete) {
+    mutableThis->detectors.clear();
+  }
+  std::unordered_map<std::string, int> maxRoundByStabilizer;
+  for (const RotatedMeasurementRecord& record : measurementRecords) {
+    const std::string recordKey =
+        std::to_string(record.logicalBlockId) + ":" + std::to_string(record.stabilizerId);
+    maxRoundByStabilizer[recordKey] =
+        std::max(maxRoundByStabilizer[recordKey], record.roundIndex);
+  }
+  for (RotatedMeasurementRecord& record : mutableThis->measurementRecords) {
+    const auto cyclesIt = cyclesByAncilla.find(record.ancilla);
+    if (cyclesIt == cyclesByAncilla.end() || cyclesIt->second.empty()) {
+      if (!syndromeCycleBindingComplete) {
+        record.detectorIdentity.clear();
+      }
+      continue;
+    }
+    const std::vector<std::uint64_t>& cycles = cyclesIt->second;
+    const std::size_t recordCount = recordCountByAncilla[record.ancilla];
+    const std::size_t preBodyCycleCount = cycles.size() > recordCount ?
+        cycles.size() - recordCount :
+        0;
+    std::size_t& nextCycleIndex = nextCycleByAncilla[record.ancilla];
+    const std::size_t cycleIndex = preBodyCycleCount + nextCycleIndex;
+    if (cycleIndex < cycles.size()) {
+      record.simulatorMeasurementCycle = cycles[cycleIndex];
+      record.hasReferenceSimulatorMeasurementCycle = cycleIndex > 0;
+      if (record.hasReferenceSimulatorMeasurementCycle) {
+        record.referenceSimulatorMeasurementCycle = cycles[cycleIndex - 1];
+      }
+      if (!syndromeCycleBindingComplete) {
+        record.detectorIdentity.clear();
+        record.detectorIdentity[record.ancilla] = {static_cast<std::uint64_t>(record.roundIndex)};
+        mutableThis->detectors.push_back(record.detectorIdentity);
+      }
+      ++nextCycleIndex;
+    } else if (!syndromeCycleBindingComplete) {
+      record.detectorIdentity.clear();
+    }
+  }
+  if (!syndromeCycleBindingComplete) {
+    for (const RotatedMeasurementRecord& record : measurementRecords) {
+      const std::string recordKey =
+          std::to_string(record.logicalBlockId) + ":" + std::to_string(record.stabilizerId);
+      const auto maxRoundIt = maxRoundByStabilizer.find(recordKey);
+      if (maxRoundIt == maxRoundByStabilizer.end() || record.roundIndex != maxRoundIt->second) {
+        continue;
+      }
+      Detector terminalDetector;
+      terminalDetector[record.ancilla] = {static_cast<std::uint64_t>(record.roundIndex + 1)};
+      mutableThis->detectors.push_back(std::move(terminalDetector));
+    }
+  }
+  mutableThis->syndromeCycleBindingComplete = true;
+}
+
+std::int8_t RotatedSurfaceCode::ReadSyndromeSign(
+    const Simulator& state,
+    const RotatedMeasurementRecord& record) const {
+  const auto& measurementRegister = state().GetMeasurementRegister();
+  const auto cycleIt = measurementRegister.find(record.simulatorMeasurementCycle);
+  if (cycleIt == measurementRegister.end()) {
+    return record.predictedSign;
+  }
+  const auto outcomeIt = cycleIt->second.find(record.ancilla);
+  if (outcomeIt == cycleIt->second.end()) {
+    return record.predictedSign;
+  }
+  return RotatedMeasurementSign(outcomeIt->second);
+}
+
+std::int8_t RotatedSurfaceCode::ReadTerminalSyndromeSign(
+    const Simulator& state,
+    const RotatedStabilizerSpec& spec) const {
+  PauliOperator stabilizer{false, {}};
+  for (const QubitCoordinates& dataQubit : spec.support) {
+    stabilizer.second[dataQubit] = spec.pauliType;
+  }
+  const double expectation = state().PeekPauliExpectation(stabilizer);
+  return expectation < 0.0 ? static_cast<std::int8_t>(-1) : static_cast<std::int8_t>(1);
+}
+
+std::vector<Detector> RotatedSurfaceCode::ExtractDetectorFlips(
+    const Simulator& state) const {
+  EnsureSyndromeMeasurementCyclesBound(state);
+  std::vector<Detector> flippedDetectors;
+  std::unordered_map<std::string, std::int8_t> previousSyndromeSigns;
+  std::unordered_map<std::string, const RotatedMeasurementRecord*> lastRecordByStabilizer;
+  for (const RotatedMeasurementRecord& record : measurementRecords) {
+    if (record.detectorIdentity.empty()) {
+      continue;
+    }
+    const std::int8_t measuredSign = ReadSyndromeSign(state, record);
+    const std::string recordKey =
+        std::to_string(record.logicalBlockId) + ":" + std::to_string(record.stabilizerId);
+    const auto previousIt = previousSyndromeSigns.find(recordKey);
+    std::int8_t referenceSign = record.predictedSign;
+    if (previousIt != previousSyndromeSigns.end()) {
+      referenceSign = previousIt->second;
+    } else if (record.hasReferenceSimulatorMeasurementCycle) {
+      RotatedMeasurementRecord referenceRecord = record;
+      referenceRecord.simulatorMeasurementCycle = record.referenceSimulatorMeasurementCycle;
+      referenceSign = ReadSyndromeSign(state, referenceRecord);
+    }
+    if (measuredSign != referenceSign) {
+      flippedDetectors.push_back(record.detectorIdentity);
+    }
+    previousSyndromeSigns[recordKey] = measuredSign;
+    lastRecordByStabilizer[recordKey] = &record;
+  }
+  for (const auto& [recordKey, record] : lastRecordByStabilizer) {
+    const auto specsIt = stabilizerSpecsByBlock.find(record->logicalBlockId);
+    if (specsIt == stabilizerSpecsByBlock.end()) {
+      continue;
+    }
+    const auto& specs = specsIt->second;
+    if (record->stabilizerId < 0 ||
+        static_cast<std::size_t>(record->stabilizerId) >= specs.size()) {
+      continue;
+    }
+    const std::int8_t terminalSign =
+        ReadTerminalSyndromeSign(state, specs[static_cast<std::size_t>(record->stabilizerId)]);
+    const auto previousIt = previousSyndromeSigns.find(recordKey);
+    const std::int8_t referenceSign =
+        previousIt != previousSyndromeSigns.end() ? previousIt->second : record->predictedSign;
+    if (terminalSign != referenceSign) {
+      Detector terminalDetector;
+      terminalDetector[record->ancilla] = {static_cast<std::uint64_t>(record->roundIndex + 1)};
+      flippedDetectors.push_back(std::move(terminalDetector));
+    }
+  }
+  return flippedDetectors;
+}
+
+std::vector<Detector> RotatedSurfaceCode::CleanDetectorBaseline(
+    const PauliEigenstate& referenceInitialization) const {
+  const std::string baselineKey = BuildInitializationCacheKey(referenceInitialization);
+  const auto cachedBaselineIt = cleanDetectorBaselineByInitKey.find(baselineKey);
+  if (cachedBaselineIt != cleanDetectorBaselineByInitKey.end()) {
+    return cachedBaselineIt->second;
+  }
+
+  const auto initializationIt = encodedIdealInitalizationStates.find(referenceInitialization);
+  if (initializationIt == encodedIdealInitalizationStates.end()) {
+    cleanDetectorBaselineByInitKey[baselineKey] = {};
+    return {};
+  }
+
+  Simulator cleanState(initializationIt->second);
+  const auto& priorMeasurements = cleanState().GetMeasurementRegister();
+  if (!priorMeasurements.empty()) {
+    cleanState().SetCycleIndex(priorMeasurements.rbegin()->first + 1);
+  }
+
+  std::size_t endingCycleIndex = encodedCircuit.size();
+  if (noisyObservables && endingCycleIndex > 0) {
+    --endingCycleIndex;
+  }
+  for (std::size_t cycle = 0; cycle < endingCycleIndex; ++cycle) {
+    cleanState().Evolve(encodedCircuit[cycle]);
+  }
+
+  std::vector<Detector> baseline = ExtractDetectorFlips(cleanState);
+  cleanDetectorBaselineByInitKey[baselineKey] = baseline;
+  return baseline;
+}
+
+std::vector<Detector> RotatedSurfaceCode::ExtractDecoderDetectorFlips(
+    const Simulator& state,
+    const PauliEigenstate& referenceInitialization) const {
+  const std::vector<Detector> rawDefects = ExtractDetectorFlips(state);
+  const std::vector<Detector> cleanBaseline = CleanDetectorBaseline(referenceInitialization);
+  return SymmetricDifferenceRotatedDetectors(rawDefects, cleanBaseline);
+}
+
+PauliOperator RotatedSurfaceCode::EncodeObservable(
+    const PauliOperator& observable) const {
+  PauliOperator jointPauli{false, {}};
+  for (const auto& [logicalQubit, letter] : observable.second) {
+    const int blockId = static_cast<int>(logicalQubitID.at(logicalQubit));
+    jointPauli = MultiplyPauliOperators(jointPauli, BuildLogicalPauliOperator(blockId, letter));
+  }
+  return jointPauli;
+}
+
+std::int8_t RotatedSurfaceCode::ReadLogicalSign(
+    const Simulator& state,
+    const QubitCoordinates& logicalQubit,
+    const char axis) const {
+  const auto& measurementRegister = state().GetMeasurementRegister();
+  if (measurementRegister.empty()) {
+    throw std::runtime_error("RotatedSurfaceCode::ReadLogicalSign: measurement register is empty");
+  }
+  const int blockId = static_cast<int>(logicalQubitID.at(logicalQubit));
+  const PauliOperator logicalPauli = BuildLogicalPauliOperator(blockId, axis);
+  std::vector<QubitCoordinates> representative;
+  representative.reserve(logicalPauli.second.size());
+  for (const auto& [qubit, letter] : logicalPauli.second) {
+    (void)(letter);
+    representative.push_back(qubit);
+  }
+  for (auto roundIt = measurementRegister.rbegin(); roundIt != measurementRegister.rend(); ++roundIt) {
+    if (RotatedRoundContainsSupport(roundIt->second, representative)) {
+      std::int8_t logicalSign = ProductRotatedMeasurementSigns(roundIt->second, representative);
+      if (logicalPauli.first) {
+        logicalSign = static_cast<std::int8_t>(-logicalSign);
+      }
+      return logicalSign;
+    }
+  }
+  const double expectation = state().PeekPauliExpectation(logicalPauli);
+  constexpr double deterministicTolerance = 1e-6;
+  if (expectation >= 1.0 - deterministicTolerance) {
+    return 1;
+  }
+  if (expectation <= -1.0 + deterministicTolerance) {
+    return -1;
+  }
+  return 0;
+}
+
+char RotatedSurfaceCode::InferReadoutAxis(
+    const Simulator& state,
+    const QubitCoordinates& logicalQubit,
+    const PauliOperator& observable) const {
+  if (!observable.second.empty()) {
+    const auto letterIt = observable.second.find(logicalQubit);
+    if (letterIt != observable.second.end()) {
+      return letterIt->second;
+    }
+  }
+  const auto& measurementRegister = state().GetMeasurementRegister();
+  if (measurementRegister.empty()) {
+    return 'Z';
+  }
+  const int blockId = static_cast<int>(logicalQubitID.at(logicalQubit));
+  const auto& latestRound = measurementRegister.rbegin()->second;
+  for (const char axis : {'X', 'Y', 'Z'}) {
+    const PauliOperator logicalPauli = BuildLogicalPauliOperator(blockId, axis);
+    std::vector<QubitCoordinates> representative;
+    representative.reserve(logicalPauli.second.size());
+    for (const auto& [qubit, letter] : logicalPauli.second) {
+      (void)(letter);
+      representative.push_back(qubit);
+    }
+    if (RotatedRoundContainsSupport(latestRound, representative)) {
+      return axis;
+    }
+  }
+  return 'Z';
+}
+
+std::unordered_map<QubitCoordinates, std::vector<char>> RotatedSurfaceCode::ExtractObservableFlips(
+    const Simulator& state,
+    const PauliEigenstate& referenceInitialization) const {
+  std::unordered_map<QubitCoordinates, std::vector<char>> observableFlips;
+  for (const QubitCoordinates& logicalQubit : logicalQubits) {
+    char axis = 'Z';
+    const auto initIt = referenceInitialization.find(logicalQubit);
+    if (initIt != referenceInitialization.end()) {
+      axis = initIt->second.first;
+    }
+    const std::int8_t measuredSign = ReadLogicalSign(state, logicalQubit, axis);
+    const std::int8_t expectedSign = RotatedExpectedSign(referenceInitialization, logicalQubit);
+    if (measuredSign != expectedSign) {
+      observableFlips[logicalQubit] = RotatedCorrectionLettersForAxis(axis);
+    }
+  }
+  return observableFlips;
+}
+
+std::unordered_map<QubitCoordinates, std::vector<char>> RotatedSurfaceCode::Decode(
+    const std::vector<Detector>& defects,
+    const Simulator& state) const {
+  (void)(state);
+  std::unordered_map<QubitCoordinates, std::vector<char>> logicalFlips;
+  if (defects.empty()) {
+    return logicalFlips;
+  }
+  return logicalFlips;
+}
+
+void RotatedSurfaceCode::ApplyLogicalCorrections(
+    std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>>& registers,
+    const std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>>& decodedFlipsByDecoder,
+    const PauliOperator& observable) const {
+  for (const auto& [decoderIdentifier, decodedFlips] : decodedFlipsByDecoder) {
+    auto registerIt = registers.find(decoderIdentifier);
+    if (registerIt == registers.end()) {
+      continue;
+    }
+    for (const auto& [logicalQubit, pauliLetters] : decodedFlips) {
+      char observableAxis = 'Z';
+      const auto observableIt = observable.second.find(logicalQubit);
+      if (observableIt != observable.second.end()) {
+        observableAxis = observableIt->second;
+      }
+      for (const char pauliLetter : pauliLetters) {
+        const bool anticommutes =
+            (observableAxis == 'X' && pauliLetter == 'Z') ||
+            (observableAxis == 'Z' && pauliLetter == 'X') ||
+            (observableAxis == 'Y' && (pauliLetter == 'X' || pauliLetter == 'Z'));
+        if (anticommutes && registerIt->second.contains(logicalQubit)) {
+          registerIt->second[logicalQubit] = static_cast<std::int8_t>(-registerIt->second[logicalQubit]);
+        }
+      }
+    }
+  }
+}
+
+std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>> RotatedSurfaceCode::DecodeLogicalRegisters(
+    Decoding& decoding,
+    const Simulator& state,
+    const PauliOperator& observable) {
+  const std::vector<Detector> defects = ExtractDetectorFlips(state);
+
+  std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>> decodedFlipsByDecoder;
+  decodedFlipsByDecoder[NATIVE_DECODER_IDENTIFIER] = Decode(defects, state);
+  for (const auto& [decoderIdentifier, correctionFlips] : decoding.Decode(defects)) {
+    decodedFlipsByDecoder[decoderIdentifier] = correctionFlips;
+  }
+
+  std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>> registers;
+  for (const auto& [decoderIdentifier, decodedFlips] : decodedFlipsByDecoder) {
+    (void)(decodedFlips);
+    for (const QubitCoordinates& logicalQubit : logicalQubits) {
+      const char axis = InferReadoutAxis(state, logicalQubit, observable);
+      registers[decoderIdentifier][logicalQubit] = ReadLogicalSign(state, logicalQubit, axis);
+    }
+  }
+  ApplyLogicalCorrections(registers, decodedFlipsByDecoder, observable);
+  return registers;
+}
+
+std::unordered_map<std::string, double> RotatedSurfaceCode::DecodeObservableExpectations(
+    Decoding& decoding,
+    const Simulator& state,
+    const PauliEigenstate& initialization,
+    const PauliOperator& observable) {
+  const std::vector<Detector> defects = ExtractDecoderDetectorFlips(state, initialization);
+
+  std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>> decodedFlipsByDecoder;
+  decodedFlipsByDecoder[NATIVE_DECODER_IDENTIFIER] = Decode(defects, state);
+  const std::string decoderCircuitIdentifier = FindDecoderCircuitIdentifier(initialization, observable);
+  if (activeDecodeNoise != nullptr && !decoderCircuitIdentifier.empty()) {
+    for (const auto& [decoderIdentifier, correctionFlips] :
+        decoding.DecodeWithContext(*this, *activeDecodeNoise, decoderCircuitIdentifier, defects)) {
+      decodedFlipsByDecoder[decoderIdentifier] = correctionFlips;
+    }
+  } else {
+    for (const auto& [decoderIdentifier, correctionFlips] : decoding.Decode(defects)) {
+      decodedFlipsByDecoder[decoderIdentifier] = correctionFlips;
+    }
+  }
+
+  Simulator workState(state);
+  const auto& observableMeasurmentCircuits =
+      encodedIdealObservableCircuits.at({initialization, observable});
+  for (const auto& observableMeasurmentCircuit : observableMeasurmentCircuits) {
+    workState().Evolve(observableMeasurmentCircuit);
+  }
+
+  const double pauliExpectation =
+      workState().PeekPauliExpectation(EncodeObservable(observable));
+  std::unordered_map<std::string, double> expectationsByDecoder;
+  for (const auto& [decoderIdentifier, decodedFlips] : decodedFlipsByDecoder) {
+    double correctedExpectation = pauliExpectation;
+    for (const auto& [logicalQubit, pauliLetters] : decodedFlips) {
+      const auto observableIt = observable.second.find(logicalQubit);
+      if (observableIt == observable.second.end()) {
+        continue;
+      }
+      const char observableAxis = observableIt->second;
+      for (const char pauliLetter : pauliLetters) {
+        const bool anticommutes =
+            (observableAxis == 'X' && pauliLetter == 'Z') ||
+            (observableAxis == 'Z' && pauliLetter == 'X') ||
+            (observableAxis == 'Y' && (pauliLetter == 'X' || pauliLetter == 'Z'));
+        if (anticommutes) {
+          correctedExpectation = -correctedExpectation;
+        }
+      }
+    }
+    expectationsByDecoder[decoderIdentifier] = correctedExpectation;
+  }
+  return expectationsByDecoder;
+}
+
+const std::vector<FaultEvent>& RotatedSurfaceCode::GetFaultOutcomes(
+    const Noise& noise,
+    const std::string& circuitIdentifier) const {
+  const auto contexts = ResolveFaultOutcomeCacheContexts(*this, circuitIdentifier);
+  if (contexts.empty()) {
+    return ErrorCorrectionCodeBase::GetFaultOutcomes(noise, circuitIdentifier);
+  }
+
+  std::vector<FaultEvent> combinedFaultOutcomes;
+  std::unordered_set<RotatedFaultEventFingerprint, RotatedFaultEventFingerprintHash>
+      combinedFaultOutcomeKeys;
+  for (const auto& [initialization, observable, configuredCircuitIdentifier] : contexts) {
+    EnsureDecoderTrainingInitialization(noise, initialization);
+    const std::vector<FaultEvent>& contextFaultOutcomes =
+        GetFaultOutcomesForContext(noise, configuredCircuitIdentifier, initialization, observable);
+    for (const FaultEvent& contextFaultOutcome : contextFaultOutcomes) {
+      const RotatedFaultEventFingerprint contextFaultOutcomeFingerprint =
+          BuildRotatedFaultEventFingerprint(contextFaultOutcome);
+      if (combinedFaultOutcomeKeys.insert(contextFaultOutcomeFingerprint).second) {
+        combinedFaultOutcomes.push_back(contextFaultOutcome);
+      }
+    }
+  }
+
+  faultOutcomes = std::move(combinedFaultOutcomes);
+  return faultOutcomes;
+}
+
+std::string RotatedSurfaceCode::BuildFaultOutcomeCircuitCacheKey(
+    const std::string& circuitIdentifier) const {
+  if (noisyInitalization || noisyObservables) {
+    return circuitIdentifier;
+  }
+
+  if (circuitIdentifier == "Memory" || circuitIdentifier.rfind("Memory(", 0) == 0) {
+    return "Memory";
+  }
+  return circuitIdentifier;
+}
+
+std::vector<PauliEigenstate> RotatedSurfaceCode::BuildDecoderTrainingInitializations(
+    const std::string& circuitIdentifier) const {
+  std::map<std::string, PauliEigenstate> initializationByKey;
+  for (const auto& [inputInitialization, observableConfigs] : circuitConfigurations) {
+    for (const auto& [observable, circuitConfig] : observableConfigs) {
+      if (!circuitIdentifier.empty() && circuitConfig != circuitIdentifier) {
+        continue;
+      }
+      PauliEigenstate decoderInitialization;
+      if (observable.second.empty()) {
+        decoderInitialization = inputInitialization;
+      } else {
+        for (const auto& [logicalQubit, axis] : observable.second) {
+          if (axis != 'Z') {
+            decoderInitialization[logicalQubit] = {axis, true};
+          }
+        }
+      }
+      initializationByKey.emplace(
+          BuildInitializationCacheKey(decoderInitialization),
+          std::move(decoderInitialization));
+    }
+  }
+
+  if (initializationByKey.empty() && !circuitIdentifier.empty()) {
+    return BuildDecoderTrainingInitializations("");
+  }
+
+  std::vector<PauliEigenstate> decoderInitializations;
+  decoderInitializations.reserve(initializationByKey.size());
+  for (auto& [initializationKey, initialization] : initializationByKey) {
+    (void)initializationKey;
+    decoderInitializations.push_back(std::move(initialization));
+  }
+  return decoderInitializations;
+}
+
+std::string RotatedSurfaceCode::FindDecoderCircuitIdentifier(
+    const PauliEigenstate& initialization,
+    const PauliOperator& observable) const {
+  const auto exactInitializationIt = circuitConfigurations.find(initialization);
+  if (exactInitializationIt != circuitConfigurations.end()) {
+    for (const auto& [configuredObservable, circuitConfig] : exactInitializationIt->second) {
+      if (configuredObservable == observable) {
+        return circuitConfig;
+      }
+    }
+  }
+
+  for (const auto& [configuredInitialization, observableConfigs] : circuitConfigurations) {
+    if (configuredInitialization != initialization) {
+      continue;
+    }
+    for (const auto& [configuredObservable, circuitConfig] : observableConfigs) {
+      if (configuredObservable == observable) {
+        return circuitConfig;
+      }
+    }
+  }
+  return {};
+}
+
+void RotatedSurfaceCode::EnsureDecoderTrainingInitialization(
+    const Noise& noise,
+    const PauliEigenstate& initialization) const {
+  if (noisyInitalization || encodedIdealInitalizationStates.contains(initialization)) {
+    return;
+  }
+
+  auto* mutableThis = const_cast<RotatedSurfaceCode*>(this);
+  Noise& mutableNoise = const_cast<Noise&>(noise);
+  mutableThis->encodedIdealInitalizationStates.emplace(
+      initialization,
+      mutableThis->EncodeState(initialization, mutableNoise, "StabilizerState"));
+}
+
+void AppendRotatedCircuitLayouts(
+    CircuitLayout& destination,
+    const CircuitLayout& source) {
+  destination.insert(destination.end(), source.begin(), source.end());
+}
+
+std::int8_t RotatedMeasurementSign(
+    const std::int8_t measurement) {
+  return measurement < 0 ? static_cast<std::int8_t>(-1) : static_cast<std::int8_t>(1);
+}
+
+std::uint32_t RotatedInitializationSeed(
+    const PauliEigenstate& initializationState,
+    const int distance) {
+  std::uint32_t seed = 0x5eed5eedU ^ static_cast<std::uint32_t>(distance * 0x9e37U);
+  std::vector<QubitCoordinates> sortedQubits;
+  sortedQubits.reserve(initializationState.size());
+  for (const auto& [logicalQubit, axisPlus] : initializationState) {
+    (void)axisPlus;
+    sortedQubits.push_back(logicalQubit);
+  }
+  std::sort(sortedQubits.begin(), sortedQubits.end());
+
+  for (const QubitCoordinates& logicalQubit : sortedQubits) {
+    for (const std::uint16_t coordinate : logicalQubit) {
+      seed = (seed * 16777619U) ^ static_cast<std::uint32_t>(coordinate);
+    }
+    const auto& [axis, plusEigen] = initializationState.at(logicalQubit);
+    seed = (seed * 16777619U) ^ static_cast<std::uint32_t>(axis);
+    seed = (seed * 16777619U) ^ static_cast<std::uint32_t>(plusEigen ? 1U : 0U);
+  }
+  return seed;
+}
+
+void ToggleRotatedDetector(
+    std::unordered_map<std::string, Detector>& activeDetectors,
+    const Detector& detector) {
+  const std::string key = FaultOutcomeDetectorKey(detector);
+  const auto detectorIt = activeDetectors.find(key);
+  if (detectorIt != activeDetectors.end()) {
+    activeDetectors.erase(detectorIt);
+    return;
+  }
+  activeDetectors[key] = detector;
+}
+
+std::vector<Detector> SymmetricDifferenceRotatedDetectors(
+    const std::vector<Detector>& first,
+    const std::vector<Detector>& second) {
+  std::unordered_map<std::string, Detector> activeDetectors;
+  for (const Detector& detector : first) {
+    ToggleRotatedDetector(activeDetectors, detector);
+  }
+  for (const Detector& detector : second) {
+    ToggleRotatedDetector(activeDetectors, detector);
+  }
+
+  std::vector<std::pair<std::string, Detector>> orderedDetectors(
+      activeDetectors.begin(),
+      activeDetectors.end());
+  std::sort(
+      orderedDetectors.begin(),
+      orderedDetectors.end(),
+      [](const auto& lhs, const auto& rhs) {
+        return lhs.first < rhs.first;
+      });
+
+  std::vector<Detector> defects;
+  defects.reserve(orderedDetectors.size());
+  for (auto& [detectorKey, detector] : orderedDetectors) {
+    (void)(detectorKey);
+    defects.push_back(std::move(detector));
+  }
+  return defects;
+}
+
+std::string TrimRotatedArgument(
+    const std::string& value) {
+  std::size_t first = 0;
+  while (first < value.size() && std::isspace(static_cast<unsigned char>(value[first]))) {
+    ++first;
+  }
+  std::size_t last = value.size();
+  while (last > first && std::isspace(static_cast<unsigned char>(value[last - 1]))) {
+    --last;
+  }
+  return value.substr(first, last - first);
+}
+
+bool IsRotatedIntegerString(
+    const std::string& value) {
+  if (value.empty()) {
+    return false;
+  }
+  for (const char character : value) {
+    if (!std::isdigit(static_cast<unsigned char>(character))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+int ParseRotatedPositiveInteger(
+    const std::string& value,
+    const std::string& source) {
+  const std::string trimmedValue = TrimRotatedArgument(value);
+  if (!IsRotatedIntegerString(trimmedValue)) {
+    throw std::invalid_argument("RotatedSurfaceCode::NormalizeArgumentFormat: invalid distance in " + source);
+  }
+  return std::stoi(trimmedValue);
+}
+
+int ExtractRotatedDistanceValue(
+    const std::string& encodingArgs) {
+  const std::string trimmedArgs = TrimRotatedArgument(encodingArgs);
+  if (trimmedArgs.empty() || trimmedArgs == "default") {
+    return 3;
+  }
+  if (IsRotatedIntegerString(trimmedArgs)) {
+    return std::stoi(trimmedArgs);
+  }
+
+  const auto extractNamedValue = [&trimmedArgs](const std::string& key) -> std::string {
+    const std::size_t keyPosition = trimmedArgs.find(key);
+    if (keyPosition == std::string::npos) {
+      return {};
+    }
+    const std::size_t valueBegin = keyPosition + key.size();
+    std::size_t valueEnd = trimmedArgs.find_first_of(",|", valueBegin);
+    if (valueEnd == std::string::npos) {
+      valueEnd = trimmedArgs.size();
+    }
+    return trimmedArgs.substr(valueBegin, valueEnd - valueBegin);
+  };
+
+  std::string distanceValue = extractNamedValue("distance=");
+  if (distanceValue.empty()) {
+    distanceValue = extractNamedValue("qubits=");
+  }
+  if (!distanceValue.empty()) {
+    return ParseRotatedPositiveInteger(distanceValue, trimmedArgs);
+  }
+
+  if (trimmedArgs.find(':') != std::string::npos) {
+    const std::size_t delimiter = trimmedArgs.find(':');
+    std::size_t valueEnd = trimmedArgs.find('|', delimiter + 1);
+    if (valueEnd == std::string::npos) {
+      valueEnd = trimmedArgs.size();
+    }
+    return ParseRotatedPositiveInteger(
+        trimmedArgs.substr(delimiter + 1, valueEnd - delimiter - 1),
+        trimmedArgs);
+  }
+
+  throw std::invalid_argument("RotatedSurfaceCode::NormalizeArgumentFormat: invalid argument format: " + encodingArgs);
+}
+
+int GetRotatedRoundCount(
+    const Noise& noise,
+    const int distance) {
+  return noise.localization().RequiresFaultTolerance() ? distance : 1;
+}
+
+std::int8_t ProductRotatedMeasurementSigns(
+    const std::unordered_map<QubitCoordinates, std::int8_t>& measurementRound,
+    const std::vector<QubitCoordinates>& support) {
+  std::int8_t sign = 1;
+  for (const QubitCoordinates& qubit : support) {
+    const auto outcomeIt = measurementRound.find(qubit);
+    if (outcomeIt == measurementRound.end()) {
+      throw std::runtime_error("RotatedSurfaceCode: missing logical readout measurement");
+    }
+    sign = static_cast<std::int8_t>(sign * RotatedMeasurementSign(outcomeIt->second));
+  }
+  return sign;
+}
+
+bool RotatedRoundContainsSupport(
+    const std::unordered_map<QubitCoordinates, std::int8_t>& measurementRound,
+    const std::vector<QubitCoordinates>& support) {
+  for (const QubitCoordinates& qubit : support) {
+    if (!measurementRound.contains(qubit)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+std::int8_t RotatedExpectedSign(
+    const PauliEigenstate& initializationState,
+    const QubitCoordinates& logicalQubit) {
+  const auto initIt = initializationState.find(logicalQubit);
+  if (initIt == initializationState.end()) {
+    return 1;
+  }
+  return initIt->second.second ? static_cast<std::int8_t>(1) : static_cast<std::int8_t>(-1);
+}
+
+std::vector<char> RotatedCorrectionLettersForAxis(
+    const char axis) {
+  if (axis == 'X') {
+    return {'Z'};
+  }
+  if (axis == 'Z') {
+    return {'X'};
+  }
+  return {'X'};
+}
+
+void AdvanceRotatedSimulatorCycleIndexPastMeasurements(
+    Simulator& simulator) {
+  const auto& measurementRegister = simulator().GetMeasurementRegister();
+  if (measurementRegister.empty()) {
+    simulator().SetCycleIndex(0);
+    return;
+  }
+  simulator().SetCycleIndex(measurementRegister.rbegin()->first + 1);
+}
+
+bool RotatedFaultEventFingerprint::operator==(
+    const RotatedFaultEventFingerprint& rhs) const {
+  return first == rhs.first && second == rhs.second;
+}
+
+std::size_t RotatedFaultEventFingerprintHash::operator()(
+    const RotatedFaultEventFingerprint& fingerprint) const {
+  return static_cast<std::size_t>(
+      fingerprint.first ^ (fingerprint.second + 0x9e3779b97f4a7c15ULL +
+          (fingerprint.first << 6) + (fingerprint.first >> 2)));
+}
+
+void MixRotatedFingerprint(
+    RotatedFaultEventFingerprint& fingerprint,
+    std::uint64_t value) {
+  fingerprint.first ^= value;
+  fingerprint.first *= 1099511628211ULL;
+  fingerprint.second ^= value + 0x9e3779b97f4a7c15ULL +
+      (fingerprint.second << 6) + (fingerprint.second >> 2);
+  fingerprint.second *= 14029467366897019727ULL;
+}
+
+void MixRotatedFingerprint(
+    RotatedFaultEventFingerprint& fingerprint,
+    const std::string& value) {
+  MixRotatedFingerprint(fingerprint, static_cast<std::uint64_t>(value.size()));
+  for (const unsigned char character : value) {
+    MixRotatedFingerprint(fingerprint, static_cast<std::uint64_t>(character));
+  }
+}
+
+void MixRotatedFingerprint(
+    RotatedFaultEventFingerprint& fingerprint,
+    const QubitCoordinates& qubit) {
+  MixRotatedFingerprint(fingerprint, static_cast<std::uint64_t>(qubit.size()));
+  for (const std::uint16_t coordinate : qubit) {
+    MixRotatedFingerprint(fingerprint, static_cast<std::uint64_t>(coordinate));
+  }
+}
+
+RotatedFaultEventFingerprint BuildRotatedDetectorFingerprint(
+    const Detector& detector) {
+  RotatedFaultEventFingerprint fingerprint;
+  std::vector<QubitCoordinates> qubits;
+  qubits.reserve(detector.size());
+  for (const auto& [qubit, cycles] : detector) {
+    (void)cycles;
+    qubits.push_back(qubit);
+  }
+  std::sort(qubits.begin(), qubits.end());
+  for (const QubitCoordinates& qubit : qubits) {
+    MixRotatedFingerprint(fingerprint, qubit);
+    std::vector<std::uint64_t> cycles = detector.at(qubit);
+    std::sort(cycles.begin(), cycles.end());
+    MixRotatedFingerprint(fingerprint, static_cast<std::uint64_t>(cycles.size()));
+    for (const std::uint64_t cycle : cycles) {
+      MixRotatedFingerprint(fingerprint, cycle);
+    }
+  }
+  return fingerprint;
+}
+
+RotatedFaultEventFingerprint BuildRotatedFaultEventFingerprint(
+    const FaultEvent& faultEvent) {
+  RotatedFaultEventFingerprint fingerprint;
+  MixRotatedFingerprint(fingerprint, faultEvent.circuitLocation.cycleIndex);
+  MixRotatedFingerprint(fingerprint, faultEvent.circuitLocation.operationType);
+  MixRotatedFingerprint(fingerprint, faultEvent.faultOperationType);
+
+  std::vector<QubitCoordinates> locationQubits = faultEvent.circuitLocation.qubits;
+  std::sort(locationQubits.begin(), locationQubits.end());
+  for (const QubitCoordinates& qubit : locationQubits) {
+    MixRotatedFingerprint(fingerprint, qubit);
+  }
+
+  std::vector<RotatedFaultEventFingerprint> outcomeFingerprints;
+  outcomeFingerprints.reserve(faultEvent.outcomes.size());
+  for (const FaultOutcome& outcome : faultEvent.outcomes) {
+    RotatedFaultEventFingerprint outcomeFingerprint;
+    MixRotatedFingerprint(
+        outcomeFingerprint,
+        static_cast<std::uint64_t>(std::hash<double>{}(outcome.probability)));
+
+    std::vector<RotatedFaultEventFingerprint> detectorFingerprints;
+    detectorFingerprints.reserve(outcome.detectors.size());
+    for (const Detector& detector : outcome.detectors) {
+      detectorFingerprints.push_back(BuildRotatedDetectorFingerprint(detector));
+    }
+    std::sort(
+        detectorFingerprints.begin(),
+        detectorFingerprints.end(),
+        [](const auto& lhs, const auto& rhs) {
+          return std::tie(lhs.first, lhs.second) < std::tie(rhs.first, rhs.second);
+        });
+    for (const RotatedFaultEventFingerprint& detectorFingerprint : detectorFingerprints) {
+      MixRotatedFingerprint(outcomeFingerprint, detectorFingerprint.first);
+      MixRotatedFingerprint(outcomeFingerprint, detectorFingerprint.second);
+    }
+
+    std::vector<QubitCoordinates> observableQubits;
+    observableQubits.reserve(outcome.observables.size());
+    for (const auto& [qubit, observables] : outcome.observables) {
+      (void)observables;
+      observableQubits.push_back(qubit);
+    }
+    std::sort(observableQubits.begin(), observableQubits.end());
+    for (const QubitCoordinates& qubit : observableQubits) {
+      MixRotatedFingerprint(outcomeFingerprint, qubit);
+      std::vector<char> observables = outcome.observables.at(qubit);
+      std::sort(observables.begin(), observables.end());
+      MixRotatedFingerprint(outcomeFingerprint, static_cast<std::uint64_t>(observables.size()));
+      for (const char observable : observables) {
+        MixRotatedFingerprint(outcomeFingerprint, static_cast<std::uint64_t>(observable));
+      }
+    }
+    outcomeFingerprints.push_back(outcomeFingerprint);
+  }
+  std::sort(
+      outcomeFingerprints.begin(),
+      outcomeFingerprints.end(),
+      [](const auto& lhs, const auto& rhs) {
+        return std::tie(lhs.first, lhs.second) < std::tie(rhs.first, rhs.second);
+      });
+  for (const RotatedFaultEventFingerprint& outcomeFingerprint : outcomeFingerprints) {
+    MixRotatedFingerprint(fingerprint, outcomeFingerprint.first);
+    MixRotatedFingerprint(fingerprint, outcomeFingerprint.second);
+  }
+  return fingerprint;
+}

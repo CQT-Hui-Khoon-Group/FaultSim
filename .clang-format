@@ -1,0 +1,77 @@
+BasedOnStyle: Google
+Language: Cpp
+
+
+# Indentation
+IndentWidth: 2
+ContinuationIndentWidth: 4
+TabWidth: 2
+UseTab: Never
+AlignOperands: DontAlign
+IndentAccessModifiers: true
+NamespaceIndentation: All
+IndentPPDirectives: None
+IndentCaseBlocks: true
+IndentCaseLabels: true
+
+# Braces & declarations
+BreakBeforeBraces: Attach
+AlwaysBreakTemplateDeclarations: Yes
+AlwaysBreakAfterReturnType: None
+PenaltyReturnTypeOnItsOwnLine: 0
+InsertBraces: true
+RemoveParentheses: MultipleParentheses
+
+# Keep short things expanded (no single-line funcs/ifs/loops)
+AllowShortFunctionsOnASingleLine: None
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortBlocksOnASingleLine: Never
+
+# Parameters & call arguments → one per line when wrapping
+BinPackParameters: false
+BinPackArguments: false
+AlignAfterOpenBracket: DontAlign     # fixed continuation indent instead of lining up under '('
+PenaltyBreakBeforeFirstCallParameter: 1
+
+# Constructor initializer lists
+BreakConstructorInitializers: BeforeColon
+ConstructorInitializerAllOnOneLineOrOnePerLine: true
+BreakFunctionDefinitionParameters: true
+
+# Expressions & literals
+BreakStringLiterals: true
+Cpp11BracedListStyle: true
+
+# Pointers / references / parens
+DerivePointerAlignment: false
+PointerAlignment: Left               # e.g., const std::string& x
+ReferenceAlignment: Left
+QualifierAlignment: Left
+SpaceBeforeParens: ControlStatements # if (x) but f(x)
+SpacesInParentheses: false
+SpacesInAngles: false
+SpaceInEmptyParentheses: false
+SpaceBeforeAssignmentOperators: true
+EmptyLineBeforeAccessModifier: Always
+SpaceBeforeRangeBasedForLoopColon: true
+
+# Comments & wrapping
+ReflowComments: false                # keep your /// banners untouched
+AlignTrailingComments: false
+KeepEmptyLinesAtTheStartOfBlocks: false
+MaxEmptyLinesToKeep: 1
+ColumnLimit: 0                       # don’t hard-wrap long lines/comments
+
+# ----- Include sorting -----
+SortIncludes: true
+IncludeBlocks: Regroup
+IncludeCategories:
+  - Regex: '^<Simulation/.*>$'
+    Priority: 1
+  - Regex: '^"gtest/.*"$'
+    Priority: 2
+  - Regex: '^<.*>$'
+    Priority: 3
+  - Regex: '^".*"$'
+    Priority: 4

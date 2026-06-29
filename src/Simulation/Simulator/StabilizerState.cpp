@@ -1,0 +1,631 @@
+////////////////////////////////////////////////////////////
+/// @file StabilizerState.cpp
+/// @brief Quantum state representation and stabilizer formalism implementation for quantum simulation.
+///
+/// This file contains the implementation of the StabilizerState class, which implements quantum
+/// state representation using the stabilizer formalism for efficient quantum simulation.
+/// The class provides comprehensive support for Clifford group operations, measurement
+/// operations, and quantum state manipulation, enabling scalable simulation of quantum
+/// circuits and error correction protocols within the FaultSim framework.
+///
+/// Author: Mark Myers II with the aid of Cursor
+/// Tabsize: 2 spaces
+////////////////////////////////////////////////////////////
+
+#include "StabilizerState.hpp"
+
+#include <Simulation/Noise/Noise.hpp>
+
+#include <stim/circuit/circuit_instruction.h>
+#include <stim/circuit/gate_target.h>
+#include <stim/gates/gates.h>
+#include <stim/mem/span_ref.h>
+#include <stim/simulators/tableau_simulator.h>
+#include <stim/stabilizers/tableau.h>
+
+#include <array>
+#include <cmath>
+#include <algorithm>
+#include <unordered_set>
+
+StabilizerState::StabilizerState(uint64_t numQubits, std::mt19937 rng)
+    : rng(std::move(rng)),
+      state(std::mt19937_64((static_cast<uint64_t>(this->rng()) << 32) | static_cast<uint64_t>(this->rng())), numQubits) {}
+
+StabilizerState::StabilizerState(const StabilizerState& other)
+    : SimulatorBase(other),
+      rng(other.rng),
+      state(other.state, std::mt19937_64{other.state.rng}),
+      noisyCycleIndex(other.noisyCycleIndex) {}
+
+std::unique_ptr<SimulatorBase> StabilizerState::Clone() const {
+  return std::make_unique<StabilizerState>(*this);
+}
+
+uint64_t StabilizerState::GetNumQubits() const {
+  return state.inv_state.num_qubits;
+}
+
+std::vector<PauliOperator> StabilizerState::GetStabilizerGenerators(
+    const std::set<QubitCoordinates>& qubits) const {
+  std::vector<PauliOperator> stabilizerGenerators;
+
+  const_cast<StabilizerState*>(this)->state.ensure_large_enough_for_qubits(GetNumQubits());
+  std::vector<stim::PauliString<stim::MAX_BITWORD_WIDTH>> gens = state.canonical_stabilizers();
+
+  std::set<QubitCoordinates> supportingQubits = qubits;
+  if (supportingQubits.empty()) {
+    for (const auto& [qubitCord, qubitID] : qubitCoordinateToID) {
+      supportingQubits.insert(qubitCord);
+    }
+  }
+
+  const uint64_t n = GetNumQubits();
+  for (const auto& ps : gens) {
+    const bool isNegative = ps.sign;
+    std::map<QubitCoordinates, char> pauliMap;
+    bool validStabilizer = true;
+
+    for (uint64_t j = 0; j < n; j++) {
+      const bool hasX = ps.xs[j];
+      const bool hasZ = ps.zs[j];
+
+      if (!qubitIDToCoordinate.contains(j) ||
+          (qubitIDToCoordinate.contains(j) &&
+              !supportingQubits.contains(qubitIDToCoordinate.at(j)))) {
+        if (hasX || hasZ) {
+          validStabilizer = false;
+          break;
+        }
+        continue;
+      }
+
+      char pauli;
+      if (hasX && hasZ) {
+        pauli = 'Y';
+      } else if (hasX) {
+        pauli = 'X';
+      } else if (hasZ) {
+        pauli = 'Z';
+      } else {
+        pauli = 'I';
+      }
+
+      if (pauli != 'I') {
+        pauliMap[qubitIDToCoordinate.at(j)] = pauli;
+      }
+    }
+
+    if (validStabilizer && !pauliMap.empty()) {
+      stabilizerGenerators.emplace_back(isNegative, pauliMap);
+    }
+  }
+
+  return stabilizerGenerators;
+}
+
+std::vector<PauliOperator> StabilizerState::ConjugatePauliOperators(
+    const std::vector<PauliOperator>& pauliOperators,
+    const CircuitLayout& circuitLayout,
+    const bool useInverseConjugation) {
+  StabilizerState scratch(0);
+
+  std::unordered_set<QubitCoordinates> coordinates;
+  for (const auto& pauliOperator : pauliOperators) {
+    for (const auto& [qubit, pauliLetter] : pauliOperator.second) {
+      (void)pauliLetter;
+      coordinates.insert(qubit);
+    }
+  }
+  for (const auto& instructionCycle : circuitLayout) {
+    for (const auto& [operation, qubits] : instructionCycle) {
+      (void)operation;
+      for (const auto& qubit : qubits) {
+        coordinates.insert(qubit);
+      }
+    }
+  }
+  scratch.AddQubits(coordinates);
+  scratch.Evolve({circuitLayout});
+  return scratch.ConjugatePauliOperatorsByTableau(pauliOperators, useInverseConjugation);
+}
+
+std::vector<PauliOperator> StabilizerState::ConjugatePauliOperatorsByTableau(
+    const std::vector<PauliOperator>& pauliOperators,
+    const bool useInverseConjugation) const {
+  const_cast<StabilizerState*>(this)->state.ensure_large_enough_for_qubits(GetNumQubits());
+
+  const StimTableau& inverseTableau = state.inv_state;
+  const StimTableau forwardTableau = inverseTableau.inverse();
+
+  std::vector<PauliOperator> conjugatedPauliOperators;
+  conjugatedPauliOperators.reserve(pauliOperators.size());
+  for (const auto& pauliOperator : pauliOperators) {
+    const StimPauliString stimPauli = ToStimPauliString(pauliOperator);
+    const StimPauliString conjugatedStimPauli = useInverseConjugation ? inverseTableau(stimPauli) : forwardTableau(stimPauli);
+    conjugatedPauliOperators.push_back(FromStimPauliString(conjugatedStimPauli));
+  }
+  return conjugatedPauliOperators;
+}
+
+StimPauliString StabilizerState::ToStimPauliString(const PauliOperator& pauli) const {
+  const uint64_t numQubits = GetNumQubits();
+  StimPauliString stimPauli(numQubits);
+  stimPauli.sign = pauli.first;
+
+  for (const auto& [qubitCoordinates, pauliLetter] : pauli.second) {
+    if (!qubitCoordinateToID.contains(qubitCoordinates)) {
+      throw std::invalid_argument(
+          "StabilizerState::ToStimPauliString: unregistered qubit coordinates");
+    }
+    const uint64_t qubitIndex = qubitCoordinateToID.at(qubitCoordinates);
+    if (qubitIndex >= numQubits) {
+      throw std::invalid_argument(
+          "StabilizerState::ToStimPauliString: qubit index out of range");
+    }
+    switch (pauliLetter) {
+      case 'I':
+        break;
+      case 'X':
+        stimPauli.xs[qubitIndex] = true;
+        break;
+      case 'Z':
+        stimPauli.zs[qubitIndex] = true;
+        break;
+      case 'Y':
+        stimPauli.xs[qubitIndex] = true;
+        stimPauli.zs[qubitIndex] = true;
+        break;
+      default:
+        throw std::invalid_argument(
+            "StabilizerState::ToStimPauliString: invalid Pauli letter");
+    }
+  }
+  return stimPauli;
+}
+
+PauliOperator StabilizerState::FromStimPauliString(const StimPauliString& pauliString) const {
+  const uint64_t numQubits = GetNumQubits();
+  std::map<QubitCoordinates, char> pauliMap;
+
+  for (uint64_t qubitIndex = 0; qubitIndex < numQubits; ++qubitIndex) {
+    if (!qubitIDToCoordinate.contains(qubitIndex)) {
+      if (pauliString.xs[qubitIndex] || pauliString.zs[qubitIndex]) {
+        throw std::invalid_argument(
+            "StabilizerState::FromStimPauliString: Pauli acts on unregistered qubit index");
+      }
+      continue;
+    }
+
+    const bool hasX = pauliString.xs[qubitIndex];
+    const bool hasZ = pauliString.zs[qubitIndex];
+    char pauliLetter;
+    if (hasX && hasZ) {
+      pauliLetter = 'Y';
+    } else if (hasX) {
+      pauliLetter = 'X';
+    } else if (hasZ) {
+      pauliLetter = 'Z';
+    } else {
+      pauliLetter = 'I';
+    }
+
+    if (pauliLetter != 'I') {
+      pauliMap[qubitIDToCoordinate.at(qubitIndex)] = pauliLetter;
+    }
+  }
+
+  return {pauliString.sign, std::move(pauliMap)};
+}
+
+double StabilizerState::InnerProduct(const StabilizerState& other) const {
+  const uint64_t n = GetNumQubits();
+  if (n != other.GetNumQubits()) {
+    return 0.0;
+  }
+
+  const_cast<StabilizerState*>(this)->state.ensure_large_enough_for_qubits(n);
+  const_cast<StabilizerState&>(other).state.ensure_large_enough_for_qubits(other.GetNumQubits());
+
+  std::vector<stim::PauliString<stim::MAX_BITWORD_WIDTH>> stateA = state.canonical_stabilizers();
+  std::vector<stim::PauliString<stim::MAX_BITWORD_WIDTH>> stateB = other.state.canonical_stabilizers();
+
+  if (stateA.size() != n || stateB.size() != n) {
+    return 0.0;
+  }
+
+  for (uint64_t i = 0; i < n; i++) {
+    bool same_xz = true;
+    for (uint64_t j = 0; j < n; j++) {
+      if (stateA[i].xs[j] != stateB[i].xs[j] || stateA[i].zs[j] != stateB[i].zs[j]) {
+        same_xz = false;
+        break;
+      }
+    }
+    if (same_xz && stateA[i].sign != stateB[i].sign) {
+      return 0.0;
+    }
+  }
+
+  uint64_t differentCount = 0;
+  for (uint64_t i = 0; i < n; i++) {
+    bool any_diff = false;
+    for (uint64_t j = 0; j < n; j++) {
+      if (stateA[i].xs[j] != stateB[i].xs[j] || stateA[i].zs[j] != stateB[i].zs[j]) {
+        any_diff = true;
+        break;
+      }
+    }
+    if (any_diff) {
+      differentCount++;
+    }
+  }
+
+  return std::pow(2.0, - (differentCount / 2.0));
+}
+
+void StabilizerState::Evolve(
+    const std::vector<CircuitLayout>& instructionCycleCircuits,
+    const SampledFaultConfiguration& faultConfiguration,
+    const Noise& noise) {
+  (void)noise;
+  const auto& encodedLocalizedSchedule = noise.localization().GetEncodedLocalizedSchedule();
+  const auto& labelTable = GetSerializedFaultOperationLabelTable();
+
+  size_t maxDepth = 0;
+  for (const auto& instructionCycleCircuit : instructionCycleCircuits) {
+    maxDepth = std::max(maxDepth, instructionCycleCircuit.size());
+  }
+
+  for (size_t i = 0; i < maxDepth; i++) {
+    const auto cycleFaultConfigurationIt = faultConfiguration.find(noisyCycleIndex);
+    if (cycleFaultConfigurationIt != faultConfiguration.end()) {
+      const auto& cycleFaults = cycleFaultConfigurationIt->second.first;
+      for (std::size_t faultIndex = 0; faultIndex < cycleFaults.first.size(); ++faultIndex) {
+        const std::size_t scheduleIndex = cycleFaults.first[faultIndex];
+        const auto& circuitLocation = encodedLocalizedSchedule[scheduleIndex].first;
+        ApplyTemplateInstructionCycles(circuitLocation, labelTable[cycleFaults.second[faultIndex]]);
+      }
+    }
+
+    for (const auto& instructionCycleCircuit : instructionCycleCircuits) {
+      if (i >= instructionCycleCircuit.size()) {
+        continue;
+      }
+      const auto& instructionCycle = instructionCycleCircuit[i];
+
+      ApplyInstructionCycle(instructionCycle);
+    }
+
+    if (cycleFaultConfigurationIt != faultConfiguration.end()) {
+      const auto& cycleFaults = cycleFaultConfigurationIt->second.second;
+      for (std::size_t faultIndex = 0; faultIndex < cycleFaults.first.size(); ++faultIndex) {
+        const std::size_t scheduleIndex = cycleFaults.first[faultIndex];
+        const auto& circuitLocation = encodedLocalizedSchedule[scheduleIndex].first;
+        ApplyTemplateInstructionCycles(circuitLocation, labelTable[cycleFaults.second[faultIndex]]);
+      }
+    }
+
+    cycleIndex++;
+    noisyCycleIndex++;
+  }
+}
+
+void StabilizerState::ApplyTemplateInstructionCycles(
+    const CircuitLocation& circuitLocation,
+    const std::string& stabilizerOperation) {
+  auto& [cycleIndex, _, qubits] = circuitLocation;
+
+  const int numQubitOperation = qubits.size();
+  const auto& templateCircuitLayout = GetStabilizerChannelCircuitLayouts(numQubitOperation).at(stabilizerOperation);
+
+  for (const auto& templateInstructionCycle : templateCircuitLayout) {
+    std::unordered_map<std::uint64_t, std::int8_t> cycleMeasurementRegister;
+    for (const auto& [operation, qubitIndices] : templateInstructionCycle) {
+      std::vector<std::uint64_t> qubitIDs;
+
+      for (const auto& qubitIndex : qubitIndices) {
+        const auto& qubitCoordinates = qubits[qubitIndex[0]];
+        if (!qubitCoordinateToID.contains(qubitCoordinates)) {
+          const std::uint64_t newId = qubitCoordinateToID.size();
+          qubitCoordinateToID[qubitCoordinates] = newId;
+          qubitIDToCoordinate[newId] = qubitCoordinates;
+          if (qubitIDToCoordinate.size() > GetNumQubits()) {
+            throw std::invalid_argument(
+                "StabilizerState::Evolve : Circuit asking for more qubits than the state contains : " +
+                std::to_string(qubitIDToCoordinate.size()) + " not in [0, " + std::to_string(GetNumQubits()) + "]");
+          }
+        }
+        qubitIDs.push_back(qubitCoordinateToID.at(qubitCoordinates));
+      }
+
+      ApplyOperation(operation, qubitIDs, cycleMeasurementRegister);
+    }
+  }
+}
+
+void StabilizerState::AddQubits(const std::uint64_t additionalQubits) {
+  if (additionalQubits == 0) {
+    return;
+  }
+  const size_t newCount = state.inv_state.num_qubits + additionalQubits;
+  state.ensure_large_enough_for_qubits(newCount);
+}
+
+void StabilizerState::H(const std::vector<std::uint64_t>& qubits) {
+  ApplyStimSingleQubitGate(stim::GateType::H, qubits);
+}
+
+void StabilizerState::S(const std::vector<std::uint64_t>& qubits) {
+  ApplyStimSingleQubitGate(stim::GateType::S, qubits);
+}
+
+void StabilizerState::CNOT(const std::vector<std::uint64_t>& qubits) {
+  ApplyStimTwoQubitGate(stim::GateType::CX, qubits, "CNOT");
+}
+
+void StabilizerState::CZ(const std::vector<std::uint64_t>& qubits) {
+  ApplyStimTwoQubitGate(stim::GateType::CZ, qubits, "CZ");
+}
+
+void StabilizerState::CY(const std::vector<std::uint64_t>& qubits) {
+  ApplyStimTwoQubitGate(stim::GateType::CY, qubits, "CY");
+}
+
+void StabilizerState::XCY(const std::vector<std::uint64_t>& qubits) {
+  ApplyStimTwoQubitGate(stim::GateType::XCY, qubits, "XCY");
+}
+
+std::vector<std::int8_t> StabilizerState::MZ(const std::vector<std::uint64_t>& qubits) {
+  return ApplyStimMeasurement(stim::GateType::M, qubits);
+}
+
+void StabilizerState::SWAP(const std::vector<std::uint64_t>& qubits) {
+  ApplyStimTwoQubitGate(stim::GateType::SWAP, qubits, "SWAP");
+}
+
+std::vector<std::int8_t> StabilizerState::MX(const std::vector<std::uint64_t>& qubits) {
+  return ApplyStimMeasurement(stim::GateType::MX, qubits);
+}
+
+std::vector<std::int8_t> StabilizerState::MY(const std::vector<std::uint64_t>& qubits) {
+  return ApplyStimMeasurement(stim::GateType::MY, qubits);
+}
+
+double StabilizerState::PeekPauliExpectation(const PauliOperator& pauli) const {
+  const PauliOperator unsignedPauli{false, pauli.second};
+  return static_cast<double>(state.peek_observable_expectation(ToStimPauliString(unsignedPauli)));
+}
+
+void StabilizerState::Z(const std::vector<std::uint64_t>& qubits) {
+  ApplyStimSingleQubitGate(stim::GateType::Z, qubits);
+}
+
+void StabilizerState::X(const std::vector<std::uint64_t>& qubits) {
+  ApplyStimSingleQubitGate(stim::GateType::X, qubits);
+}
+
+void StabilizerState::Y(const std::vector<std::uint64_t>& qubits) {
+  ApplyStimSingleQubitGate(stim::GateType::Y, qubits);
+}
+
+void StabilizerState::RZ(const std::vector<std::uint64_t>& qubits) {
+  ApplyStimSingleQubitGate(stim::GateType::R, qubits);
+}
+
+void StabilizerState::RX(const std::vector<std::uint64_t>& qubits) {
+  ApplyStimSingleQubitGate(stim::GateType::RX, qubits);
+}
+
+void StabilizerState::RY(const std::vector<std::uint64_t>& qubits) {
+  ApplyStimSingleQubitGate(stim::GateType::RY, qubits);
+}
+
+void StabilizerState::St(const std::vector<std::uint64_t>& qubits) {
+  ApplyStimSingleQubitGate(stim::GateType::S_DAG, qubits);
+}
+
+void StabilizerState::SqrtX(const std::vector<std::uint64_t>& qubits) {
+  ApplyStimSingleQubitGate(stim::GateType::SQRT_X, qubits);
+}
+
+void StabilizerState::SqrtXt(const std::vector<std::uint64_t>& qubits) {
+  ApplyStimSingleQubitGate(stim::GateType::SQRT_X_DAG, qubits);
+}
+
+void StabilizerState::V(const std::vector<std::uint64_t>& qubits) {
+  ApplyStimSingleQubitGate(stim::GateType::C_ZNYX, qubits);
+}
+
+void StabilizerState::W(const std::vector<std::uint64_t>& qubits) {
+  ApplyStimSingleQubitGate(stim::GateType::C_XNYZ, qubits);
+}
+
+void StabilizerState::VX(const std::vector<std::uint64_t>& qubits) {
+  ApplyStimSingleQubitGate(stim::GateType::C_ZYX, qubits);
+}
+
+void StabilizerState::VY(const std::vector<std::uint64_t>& qubits) {
+  ApplyStimSingleQubitGate(stim::GateType::C_ZYNX, qubits);
+}
+
+void StabilizerState::VZ(const std::vector<std::uint64_t>& qubits) {
+  ApplyStimSingleQubitGate(stim::GateType::C_NZYX, qubits);
+}
+
+void StabilizerState::WX(const std::vector<std::uint64_t>& qubits) {
+  ApplyStimSingleQubitGate(stim::GateType::C_NXYZ, qubits);
+}
+
+void StabilizerState::WY(const std::vector<std::uint64_t>& qubits) {
+  ApplyStimSingleQubitGate(stim::GateType::C_XYNZ, qubits);
+}
+
+void StabilizerState::WZ(const std::vector<std::uint64_t>& qubits) {
+  ApplyStimSingleQubitGate(stim::GateType::C_XYZ, qubits);
+}
+
+void StabilizerState::HX(const std::vector<std::uint64_t>& qubits) {
+  ApplyStimSingleQubitGate(stim::GateType::SQRT_Y_DAG, qubits);
+}
+
+void StabilizerState::HY(const std::vector<std::uint64_t>& qubits) {
+  ApplyStimSingleQubitGate(stim::GateType::H_NXZ, qubits);
+}
+
+void StabilizerState::HZ(const std::vector<std::uint64_t>& qubits) {
+  ApplyStimSingleQubitGate(stim::GateType::SQRT_Y, qubits);
+}
+
+void StabilizerState::HV(const std::vector<std::uint64_t>& qubits) {
+  ApplyStimSingleQubitGate(stim::GateType::SQRT_X_DAG, qubits);
+}
+
+void StabilizerState::HVX(const std::vector<std::uint64_t>& qubits) {
+  ApplyStimSingleQubitGate(stim::GateType::SQRT_X, qubits);
+}
+
+void StabilizerState::HVY(const std::vector<std::uint64_t>& qubits) {
+  ApplyStimSingleQubitGate(stim::GateType::H_NYZ, qubits);
+}
+
+void StabilizerState::HVZ(const std::vector<std::uint64_t>& qubits) {
+  ApplyStimSingleQubitGate(stim::GateType::H_YZ, qubits);
+}
+
+void StabilizerState::HW(const std::vector<std::uint64_t>& qubits) {
+  ApplyStimSingleQubitGate(stim::GateType::S, qubits);
+}
+
+void StabilizerState::HWX(const std::vector<std::uint64_t>& qubits) {
+  ApplyStimSingleQubitGate(stim::GateType::H_XY, qubits);
+}
+
+void StabilizerState::HWY(const std::vector<std::uint64_t>& qubits) {
+  ApplyStimSingleQubitGate(stim::GateType::H_NXY, qubits);
+}
+
+void StabilizerState::HWZ(const std::vector<std::uint64_t>& qubits) {
+  ApplyStimSingleQubitGate(stim::GateType::S_DAG, qubits);
+}
+
+std::ostream& operator<<(std::ostream& os, const StabilizerState& stab) {
+  const std::string text = stab;
+  return os << text;
+}
+
+StabilizerState::operator std::string() const {
+  const uint64_t n = GetNumQubits();
+  auto& mut = const_cast<StabilizerState&>(*this);
+  mut.state.ensure_large_enough_for_qubits(n);
+  const stim::Tableau<stim::MAX_BITWORD_WIDTH> fwd = mut.state.inv_state.inverse();
+  std::stringstream ss;
+  ss << "Tableau (Stabilizer Representation) for " << n << " qubits:\n";
+  for (uint64_t row = 0; row < 2 * n + 1; row++) {
+    if (row == 2 * n) {
+      for (uint64_t col = 0; col < n; ++col) {
+        ss << "0 ";
+      }
+      ss << "| ";
+      for (uint64_t col = 0; col < n; ++col) {
+        ss << "0 ";
+      }
+      ss << "| 0\n";
+    } else {
+      const stim::PauliStringRef<stim::MAX_BITWORD_WIDTH> pref = row < n ? fwd.xs[row] : fwd.zs[row - n];
+      for (uint64_t col = 0; col < n; ++col) {
+        ss << (pref.xs[col] ? "1" : "0") << " ";
+      }
+      ss << "| ";
+      for (uint64_t col = 0; col < n; ++col) {
+        ss << (pref.zs[col] ? "1" : "0") << " ";
+      }
+      ss << "| " << (pref.sign ? 2 : 0) << "\n";
+    }
+    if (row == n - 1 || row == 2 * n - 1) {
+      for (uint64_t k = 0; k < 2 * n + 3; k++) {
+        ss << "--";
+      }
+      ss << "\n";
+    }
+  }
+  return ss.str();
+}
+
+void StabilizerState::ApplyStimSingleQubitGate(
+    stim::GateType gate,
+    const std::vector<std::uint64_t>& qubits) {
+  for (std::uint64_t q : qubits) {
+    stim::GateTarget t{static_cast<uint32_t>(q)};
+    state.do_gate({gate, {}, &t, ""});
+  }
+}
+
+void StabilizerState::ApplyStimTwoQubitGate(
+    stim::GateType gate,
+    const std::vector<std::uint64_t>& qubits,
+    const char* operationLabel) {
+  if (qubits.size() % 2 != 0) {
+    throw std::invalid_argument(
+        std::string(operationLabel) +
+        " : Qubits list must contain an even number of elements (control-target pairs).");
+  }
+  for (size_t i = 0; i < qubits.size(); i += 2) {
+    std::array<stim::GateTarget, 2> ts = {
+        stim::GateTarget{static_cast<uint32_t>(qubits[i])},
+        stim::GateTarget{static_cast<uint32_t>(qubits[i + 1])},
+    };
+    state.do_gate({gate, {}, ts, ""});
+  }
+}
+
+std::vector<std::int8_t> StabilizerState::ApplyStimMeasurement(
+    stim::GateType gate,
+    const std::vector<std::uint64_t>& qubits) {
+  std::vector<std::int8_t> outcomes;
+  outcomes.reserve(qubits.size());
+
+  for (std::uint64_t qubit : qubits) {
+    const std::uint32_t target = static_cast<std::uint32_t>(qubit);
+    std::int8_t peekOutcome = 0;
+    switch (gate) {
+      case stim::GateType::M:
+        peekOutcome = state.peek_z(target);
+        break;
+      case stim::GateType::MX:
+        peekOutcome = state.peek_x(target);
+        break;
+      case stim::GateType::MY:
+        peekOutcome = state.peek_y(target);
+        break;
+      default:
+        throw std::invalid_argument(
+            "StabilizerState::ApplyStimMeasurement : unsupported Stim measurement gate");
+    }
+
+    const std::array<stim::GateTarget, 1> singleTarget = {stim::GateTarget{target}};
+    const stim::CircuitInstruction instruction{gate, {}, singleTarget, ""};
+    switch (gate) {
+      case stim::GateType::M:
+        state.do_MZ(instruction);
+        break;
+      case stim::GateType::MX:
+        state.do_MX(instruction);
+        break;
+      case stim::GateType::MY:
+        state.do_MY(instruction);
+        break;
+      default:
+        throw std::invalid_argument(
+            "StabilizerState::ApplyStimMeasurement : unsupported Stim measurement gate");
+    }
+
+    const bool measuredOne = state.measurement_record.lookback(1);
+    if (peekOutcome == 0) {
+      outcomes.push_back(measuredOne ? static_cast<std::int8_t>(-2) : static_cast<std::int8_t>(2));
+    } else {
+      outcomes.push_back(measuredOne ? static_cast<std::int8_t>(-1) : static_cast<std::int8_t>(1));
+    }
+  }
+  return outcomes;
+}

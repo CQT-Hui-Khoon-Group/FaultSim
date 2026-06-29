@@ -1,0 +1,53 @@
+Running main() from /Users/markmyersii/Desktop/University/Research/Simulations/FaultSim/build/_deps/googletest-src/googletest/src/gtest_main.cc
+Note: Google Test filter = QuestEncodingNoise*
+[==========] Running 20 tests from 2 test suites.
+[----------] Global test environment set-up.
+[----------] 1 test from QuestEncodingNoiseCrossSimulator
+[ RUN      ] QuestEncodingNoiseCrossSimulator.NoneBrickworkUnitaryNoiseRunsOnBothQuestBackends
+[       OK ] QuestEncodingNoiseCrossSimulator.NoneBrickworkUnitaryNoiseRunsOnBothQuestBackends (8 ms)
+[----------] 1 test from QuestEncodingNoiseCrossSimulator (8 ms total)
+
+[----------] 19 tests from QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest
+[ RUN      ] QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest.BrickworkEncodingRunCompletesWithValidExpectation/None__StateVector__Unitary_Z__GateLevel___n11__d4
+[       OK ] QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest.BrickworkEncodingRunCompletesWithValidExpectation/None__StateVector__Unitary_Z__GateLevel___n11__d4 (5 ms)
+[ RUN      ] QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest.BrickworkEncodingRunCompletesWithValidExpectation/None__StateVector__Unitary_X__GateLevel___n11__d4
+[       OK ] QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest.BrickworkEncodingRunCompletesWithValidExpectation/None__StateVector__Unitary_X__GateLevel___n11__d4 (5 ms)
+[ RUN      ] QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest.BrickworkEncodingRunCompletesWithValidExpectation/None__DensityMatrix__Unitary_Z__GateLevel___n8__d4
+[       OK ] QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest.BrickworkEncodingRunCompletesWithValidExpectation/None__DensityMatrix__Unitary_Z__GateLevel___n8__d4 (60 ms)
+[ RUN      ] QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest.BrickworkEncodingRunCompletesWithValidExpectation/None__DensityMatrix__Depolarizing_X_1_Y_1_Z_1__GateLevel___n8__d4
+[       OK ] QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest.BrickworkEncodingRunCompletesWithValidExpectation/None__DensityMatrix__Depolarizing_X_1_Y_1_Z_1__GateLevel___n8__d4 (63 ms)
+[ RUN      ] QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest.BrickworkEncodingRunCompletesWithValidExpectation/None__DensityMatrix__AmplitudeDamping_GateLevel___n8__d4
+[       OK ] QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest.BrickworkEncodingRunCompletesWithValidExpectation/None__DensityMatrix__AmplitudeDamping_GateLevel___n8__d4 (62 ms)
+[ RUN      ] QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest.BrickworkEncodingRunCompletesWithValidExpectation/CliNR_2_0_1___StateVector__Unitary_Z__GateLevel___n1__d3
+[       OK ] QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest.BrickworkEncodingRunCompletesWithValidExpectation/CliNR_2_0_1___StateVector__Unitary_Z__GateLevel___n1__d3 (1 ms)
+[ RUN      ] QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest.BrickworkEncodingRunCompletesWithValidExpectation/CliNR_2_0_1___StateVector__Unitary_X__GateLevel___n1__d3
+[       OK ] QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest.BrickworkEncodingRunCompletesWithValidExpectation/CliNR_2_0_1___StateVector__Unitary_X__GateLevel___n1__d3 (1 ms)
+[ RUN      ] QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest.BrickworkEncodingRunCompletesWithValidExpectation/CliNR_2_0_1___StateVector__Unitary_Z__GateLevel___n2__d3
+[       OK ] QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest.BrickworkEncodingRunCompletesWithValidExpectation/CliNR_2_0_1___StateVector__Unitary_Z__GateLevel___n2__d3 (2 ms)
+[ RUN      ] QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest.BrickworkEncodingRunCompletesWithValidExpectation/CliNR_2_0_1___StateVector__Unitary_X__GateLevel___n2__d3
+[       OK ] QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest.BrickworkEncodingRunCompletesWithValidExpectation/CliNR_2_0_1___StateVector__Unitary_X__GateLevel___n2__d3 (2 ms)
+[ RUN      ] QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest.BrickworkEncodingRunCompletesWithValidExpectation/CliNR_2_0_1___StateVector__Unitary_Z__GateLevel___n3__d3
+[       OK ] QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest.BrickworkEncodingRunCompletesWithValidExpectation/CliNR_2_0_1___StateVector__Unitary_Z__GateLevel___n3__d3 (6 ms)
+[ RUN      ] QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest.BrickworkEncodingRunCompletesWithValidExpectation/CliNR_2_0_1___StateVector__Unitary_X__GateLevel___n3__d3
+[       OK ] QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest.BrickworkEncodingRunCompletesWithValidExpectation/CliNR_2_0_1___StateVector__Unitary_X__GateLevel___n3__d3 (3 ms)
+[ RUN      ] QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest.BrickworkEncodingRunCompletesWithValidExpectation/CliNR_2_0_1___StateVector__Unitary_Z__GateLevel___n4__d3
+[       OK ] QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest.BrickworkEncodingRunCompletesWithValidExpectation/CliNR_2_0_1___StateVector__Unitary_Z__GateLevel___n4__d3 (10 ms)
+[ RUN      ] QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest.BrickworkEncodingRunCompletesWithValidExpectation/CliNR_2_0_1___StateVector__Unitary_X__GateLevel___n4__d3
+[       OK ] QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest.BrickworkEncodingRunCompletesWithValidExpectation/CliNR_2_0_1___StateVector__Unitary_X__GateLevel___n4__d3 (9 ms)
+[ RUN      ] QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest.BrickworkEncodingRunCompletesWithValidExpectation/CliNR_2_0_1___DensityMatrix__Unitary_Z__GateLevel___n1__d3
+[       OK ] QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest.BrickworkEncodingRunCompletesWithValidExpectation/CliNR_2_0_1___DensityMatrix__Unitary_Z__GateLevel___n1__d3 (2 ms)
+[ RUN      ] QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest.BrickworkEncodingRunCompletesWithValidExpectation/CliNR_2_0_1___DensityMatrix__Depolarizing_X_1_Y_1_Z_1__GateLevel___n1__d3
+[       OK ] QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest.BrickworkEncodingRunCompletesWithValidExpectation/CliNR_2_0_1___DensityMatrix__Depolarizing_X_1_Y_1_Z_1__GateLevel___n1__d3 (2 ms)
+[ RUN      ] QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest.BrickworkEncodingRunCompletesWithValidExpectation/CliNR_2_0_1___DensityMatrix__AmplitudeDamping_GateLevel___n1__d3
+[       OK ] QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest.BrickworkEncodingRunCompletesWithValidExpectation/CliNR_2_0_1___DensityMatrix__AmplitudeDamping_GateLevel___n1__d3 (2 ms)
+[ RUN      ] QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest.BrickworkEncodingRunCompletesWithValidExpectation/CliNR_2_0_1___DensityMatrix__Unitary_Z__GateLevel___n2__d3
+[       OK ] QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest.BrickworkEncodingRunCompletesWithValidExpectation/CliNR_2_0_1___DensityMatrix__Unitary_Z__GateLevel___n2__d3 (8 ms)
+[ RUN      ] QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest.BrickworkEncodingRunCompletesWithValidExpectation/CliNR_2_0_1___DensityMatrix__Depolarizing_X_1_Y_1_Z_1__GateLevel___n2__d3
+[       OK ] QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest.BrickworkEncodingRunCompletesWithValidExpectation/CliNR_2_0_1___DensityMatrix__Depolarizing_X_1_Y_1_Z_1__GateLevel___n2__d3 (12 ms)
+[ RUN      ] QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest.BrickworkEncodingRunCompletesWithValidExpectation/CliNR_2_0_1___DensityMatrix__AmplitudeDamping_GateLevel___n2__d3
+[       OK ] QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest.BrickworkEncodingRunCompletesWithValidExpectation/CliNR_2_0_1___DensityMatrix__AmplitudeDamping_GateLevel___n2__d3 (9 ms)
+[----------] 19 tests from QuestEncodingNoiseMatrix/QuestEncodingNoiseIntegrationTest (273 ms total)
+
+[----------] Global test environment tear-down
+[==========] 20 tests from 2 test suites ran. (282 ms total)
+[  PASSED  ] 20 tests.

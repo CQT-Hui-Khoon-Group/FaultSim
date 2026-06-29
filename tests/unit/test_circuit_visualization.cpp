@@ -1,0 +1,722 @@
+////////////////////////////////////////////////////////////
+/// @file test_circuit_visualization.cpp
+/// @brief Tests for ExportCircuitDiagram (filesystem + content checks).
+///
+/// Artifacts persist under ${CMAKE_BINARY_DIR}/Testing/Results/Visualizations/Testing/
+/// so you can open .tex / .pdf after running FaultSimTests from the build directory.
+////////////////////////////////////////////////////////////
+
+#include <TestCircuitVizArtifactDir.hpp>
+#include <Simulation/Circuit/Random.hpp>
+#include <Simulation/Decoding/Decoding.hpp>
+#include <Simulation/Encoding/Encoding.hpp>
+#include <Simulation/Logging/Logging.hpp>
+#include <Simulation/Noise/Noise.hpp>
+#include <Simulation/Utility/Utility.hpp>
+#include <Simulation/Visualization/CircuitVisualization.hpp>
+
+#include <cstdint>
+#include <cstdlib>
+
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <random>
+#include <sstream>
+#include <string>
+
+#include <gtest/gtest.h>
+
+namespace {
+
+////////////////////////////////////////////////////////////
+/// @class ScopedStreamSilencer
+/// @brief RAII redirect of `std::cout` and `std::cerr` to string sinks.
+///
+/// Keeps `LOGGING::VERBOSE` diagram export readable while silencing unrelated localization and
+/// channel chatter during circuit visualization tests.
+////////////////////////////////////////////////////////////
+class ScopedStreamSilencer {
+public:
+  ScopedStreamSilencer()
+      : oldCout_(std::cout.rdbuf(coutSink_.rdbuf())),
+        oldCerr_(std::cerr.rdbuf(cerrSink_.rdbuf())) {}
+
+  ~ScopedStreamSilencer() {
+    std::cout.rdbuf(oldCout_);
+    std::cerr.rdbuf(oldCerr_);
+  }
+
+private:
+  std::ostringstream coutSink_;
+  std::ostringstream cerrSink_;
+  std::streambuf* oldCout_;
+  std::streambuf* oldCerr_;
+};
+
+////////////////////////////////////////////////////////////
+/// @brief Builds the path for a circuit-visualization `.tex` artifact under the test artifact root.
+///
+/// Creates the parent directory if needed.
+///
+/// @param stem Filename stem (without extension) for the output TeX file.
+/// @return Absolute path `FaultSimCircuitVizTestArtifactDir() / (stem + ".tex")`.
+////////////////////////////////////////////////////////////
+std::filesystem::path ArtifactTexPath(
+    const std::string& stem) {
+  const auto root = FaultSimCircuitVizTestArtifactDir();
+  std::filesystem::create_directories(root);
+  return root / (stem + ".tex");
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Returns the PDF path produced alongside a given TeX path (same stem and parent).
+///
+/// @param texPath Path to a `.tex` file.
+/// @return Sibling path with `.pdf` extension.
+////////////////////////////////////////////////////////////
+std::filesystem::path PdfSibling(
+    const std::filesystem::path& texPath) {
+  return texPath.parent_path() / (texPath.stem().string() + ".pdf");
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Heuristic probe for whether an executable exists and responds to a version flag.
+///
+/// Tries `cmd --version` or `cmd -version` via `std::system`; intended for optional tools
+/// (e.g. LaTeX, PDF engines) in visualization tests.
+///
+/// @param cmd Executable basename or path as passed to the shell.
+/// @return True if the probe command exits with status zero.
+////////////////////////////////////////////////////////////
+bool CommandExists(
+    const char* cmd) {
+  std::string full =
+      std::string(cmd) + " --version >/dev/null 2>&1 || " + cmd + " -version >/dev/null 2>&1";
+  return std::system(full.c_str()) == 0;
+}
+
+}  // namespace
+
+TEST(CircuitVisualization, ConceptualWritesNonEmptyTex) {
+  const std::filesystem::path outTex = ArtifactTexPath("conceptual");
+
+  InstructionCycle c0;
+  c0["H"].push_back({0, 0});
+  c0["I"].push_back({1, 0});
+  InstructionCycle c1;
+  c1["CNOT"].push_back({0, 0});
+  c1["CNOT"].push_back({1, 0});
+
+  const CircuitLayout layout = {c0, c1};
+  const std::vector<std::vector<CircuitLayout>> encoded = {{layout}};
+
+  std::vector<std::pair<CircuitLocation, std::string>> sites;
+  sites.push_back({CircuitLocation{0, "H", {{0, 0}}}, "\\mathcal{N}_{D}"});
+
+  CircuitDiagramExportParams p;
+  p.outputTex = outTex;
+  p.mode = CircuitDiagramMode::Conceptual;
+  p.encodedCircuit = &encoded;
+  p.conceptualNoiseSites = std::move(sites);
+  p.evolveBatches.clear();
+  p.tryCompilePdf = false;
+
+  ExportCircuitDiagram(p);
+
+  ASSERT_TRUE(std::filesystem::exists(outTex));
+  EXPECT_GT(std::filesystem::file_size(outTex), 0u);
+  std::ifstream in(outTex);
+  std::stringstream buf;
+  buf << in.rdbuf();
+  const std::string tex = buf.str();
+  EXPECT_NE(tex.find("\\documentclass"), std::string::npos);
+  EXPECT_NE(tex.find("quantikz"), std::string::npos);
+  EXPECT_NE(tex.find("\\begin{document}"), std::string::npos);
+  EXPECT_NE(tex.find("\\slice{"), std::string::npos)
+      << "Multi-timestep conceptual export should use Quantikz \\slice timestep dividers.";
+  EXPECT_EQ(tex.find("\\mathrm{t}="), std::string::npos)
+      << "Slice dividers should be unlabeled (no explicit t=... text).";
+  EXPECT_NE(tex.find("zigzag"), std::string::npos)
+      << "Conceptual noise should use TikZ zigzag decoration on the channel box.";
+  const size_t lstickPos = tex.find("\\lstick{");
+  ASSERT_NE(lstickPos, std::string::npos);
+  EXPECT_LT(tex.find("} & ", lstickPos), tex.find("\\gate", lstickPos))
+      << "\\lstick should occupy its own first column (closing brace, ampersand, then gate columns).";
+  const size_t qzBegin = tex.find("\\begin{quantikz}");
+  ASSERT_NE(qzBegin, std::string::npos);
+  EXPECT_LT(tex.find("\\Fsglabel{H}", qzBegin), tex.find("\\Fsglabel{\\mathcal{N}", qzBegin))
+      << "Non-measurement noise should appear after ideal gates in conceptual mode.";
+
+}
+
+TEST(CircuitVisualization, WireOrderGroupsByCoordinateDimensionDescending) {
+  const std::filesystem::path outTex = ArtifactTexPath("wire_order_dimension_groups");
+
+  InstructionCycle c0;
+  c0["H"].push_back({0, 0});
+  c0["H"].push_back({0});
+  const CircuitLayout layout = {c0};
+  const std::vector<std::vector<CircuitLayout>> encoded = {{layout}};
+
+  CircuitDiagramExportParams p;
+  p.outputTex = outTex;
+  p.mode = CircuitDiagramMode::Conceptual;
+  p.encodedCircuit = &encoded;
+  p.evolveBatches.clear();
+  p.tryCompilePdf = false;
+
+  ExportCircuitDiagram(p);
+
+  ASSERT_TRUE(std::filesystem::exists(outTex));
+  std::ifstream in(outTex);
+  std::stringstream buf;
+  buf << in.rdbuf();
+  const std::string tex = buf.str();
+
+  const size_t pos2d = tex.find("\\lstick{$0,0$}");
+  const size_t pos1d = tex.find("\\lstick{$0$}");
+  ASSERT_NE(pos2d, std::string::npos);
+  ASSERT_NE(pos1d, std::string::npos);
+  EXPECT_LT(pos2d, pos1d)
+      << "Two-coordinate wires should appear above one-coordinate wires.";
+}
+
+TEST(CircuitVisualization, FaultTrialWritesTexWithFaultStyle) {
+  const Logging saved = LOGGING;
+  LOGGING = Logging::INFO;
+
+  const std::filesystem::path outTex = ArtifactTexPath("fault_trial");
+
+  InstructionCycle c0;
+  c0["H"].push_back({0, 0});
+  c0["I"].push_back({1, 0});
+  const CircuitLayout layout = {c0};
+  const std::vector<std::vector<CircuitLayout>> encoded = {{layout}};
+
+  SampledFaultConfiguration faults;
+  CircuitLocation loc{0, "H", {{0, 0}}};
+  const std::vector<std::pair<CircuitLocation, uint8_t>> encodedLocalizedSchedule = {{loc, 0}};
+  const auto& labelIndexMap = GetSerializedFaultOperationLabelIndexMap();
+  faults[0].second.first = {0};
+  faults[0].second.second = {labelIndexMap.at("X")};
+
+  CircuitDiagramExportParams p;
+  p.outputTex = outTex;
+  p.mode = CircuitDiagramMode::FaultTrial;
+  p.encodedCircuit = &encoded;
+  p.evolveBatches = BuildEvolveBatchesErrorCorrectionCodeBase(encoded, false);
+  p.faultConfiguration = &faults;
+  p.encodedLocalizedSchedule = &encodedLocalizedSchedule;
+  p.tryCompilePdf = CommandExists("pdflatex");
+
+  ExportCircuitDiagram(p);
+  LOGGING = saved;
+
+  ASSERT_TRUE(std::filesystem::exists(outTex));
+  EXPECT_GT(std::filesystem::file_size(outTex), 0u);
+  std::ifstream in(outTex);
+  std::stringstream buf;
+  buf << in.rdbuf();
+  const std::string tex = buf.str();
+  EXPECT_NE(tex.find("faultgate"), std::string::npos);
+  EXPECT_NE(tex.find("fill=red"), std::string::npos);
+
+  if (p.tryCompilePdf) {
+    const auto pdfPath = PdfSibling(outTex);
+    ASSERT_TRUE(std::filesystem::exists(pdfPath))
+        << "Expected PDF next to " << outTex.string();
+    EXPECT_GT(std::filesystem::file_size(pdfPath), 0u);
+  }
+}
+
+TEST(CircuitVisualization, ConceptualMeasurementNoisePrecedesMeasurementGate) {
+  const std::filesystem::path outTex = ArtifactTexPath("conceptual_measurement_order");
+
+  InstructionCycle c0;
+  c0["MZ"].push_back({0, 0});
+  const CircuitLayout layout = {c0};
+  const std::vector<std::vector<CircuitLayout>> encoded = {{layout}};
+
+  std::vector<std::pair<CircuitLocation, std::string>> sites;
+  sites.push_back({CircuitLocation{0, "MZ", {{0, 0}}}, "\\mathcal{N}_{m}"});
+
+  CircuitDiagramExportParams p;
+  p.outputTex = outTex;
+  p.mode = CircuitDiagramMode::Conceptual;
+  p.encodedCircuit = &encoded;
+  p.conceptualNoiseSites = std::move(sites);
+  p.evolveBatches.clear();
+  p.tryCompilePdf = false;
+
+  ExportCircuitDiagram(p);
+
+  ASSERT_TRUE(std::filesystem::exists(outTex));
+  std::ifstream in(outTex);
+  std::stringstream buf;
+  buf << in.rdbuf();
+  const std::string tex = buf.str();
+  EXPECT_LT(tex.find(",style=fsnoisechannel"), tex.find("\\mathrm{MZ}"))
+      << "Noisy measurement should appear in a separate pre-noise column before the measurement gate.";
+}
+
+TEST(CircuitVisualization, ConceptualThreeWiresTimestepDividersAndPdf) {
+  const std::filesystem::path outTex = ArtifactTexPath("conceptual_three_wire");
+
+  InstructionCycle c0;
+  c0["H"].push_back({0, 0});
+  c0["H"].push_back({1, 0});
+  c0["H"].push_back({2, 0});
+  InstructionCycle c1;
+  c1["X"].push_back({0, 0});
+  c1["X"].push_back({1, 0});
+  c1["X"].push_back({2, 0});
+  const CircuitLayout layout = {c0, c1};
+  const std::vector<std::vector<CircuitLayout>> encoded = {{layout}};
+
+  std::vector<std::pair<CircuitLocation, std::string>> sites;
+  sites.push_back({CircuitLocation{0, "H", {{0, 0}}}, "\\mathcal{N}_{0}"});
+
+  CircuitDiagramExportParams p;
+  p.outputTex = outTex;
+  p.mode = CircuitDiagramMode::Conceptual;
+  p.encodedCircuit = &encoded;
+  p.conceptualNoiseSites = std::move(sites);
+  p.evolveBatches.clear();
+  p.tryCompilePdf = false;
+
+  ExportCircuitDiagram(p);
+
+  ASSERT_TRUE(std::filesystem::exists(outTex));
+  std::ifstream in(outTex);
+  std::stringstream buf;
+  buf << in.rdbuf();
+  const std::string tex = buf.str();
+  EXPECT_NE(tex.find("\\slice{"), std::string::npos)
+      << "Multi-timestep three-qubit export should include Quantikz \\slice dividers.";
+
+}
+
+TEST(CircuitVisualization, FaultTrialWritesWhenNotVerbose) {
+  const Logging saved = LOGGING;
+  LOGGING = Logging::INFO;
+
+  const std::filesystem::path outTex = ArtifactTexPath("fault_trial_not_verbose");
+
+  InstructionCycle c0;
+  c0["H"].push_back({0, 0});
+  const CircuitLayout layout = {c0};
+  const std::vector<std::vector<CircuitLayout>> encoded = {{layout}};
+  SampledFaultConfiguration faults;
+
+  CircuitDiagramExportParams p;
+  p.outputTex = outTex;
+  p.mode = CircuitDiagramMode::FaultTrial;
+  p.encodedCircuit = &encoded;
+  p.evolveBatches = BuildEvolveBatchesErrorCorrectionCodeBase(encoded, false);
+  p.faultConfiguration = &faults;
+  p.tryCompilePdf = false;
+
+  ExportCircuitDiagram(p);
+  LOGGING = saved;
+
+  ASSERT_TRUE(std::filesystem::exists(outTex));
+  EXPECT_GT(std::filesystem::file_size(outTex), 0u);
+  std::ifstream in(outTex);
+  std::stringstream buf;
+  buf << in.rdbuf();
+  const std::string tex = buf.str();
+  EXPECT_EQ(tex.find("\\midstick"), std::string::npos);
+}
+
+TEST(CircuitVisualization, FaultTrialUsesSliceForTimestepBoundaries) {
+  const std::filesystem::path outTex = ArtifactTexPath("fault_trial_slice");
+
+  InstructionCycle c0;
+  c0["H"].push_back({0, 0});
+  InstructionCycle c1;
+  c1["MZ"].push_back({0, 0});
+  const CircuitLayout layout = {c0, c1};
+  const std::vector<std::vector<CircuitLayout>> encoded = {{layout}};
+  SampledFaultConfiguration faults;
+
+  CircuitDiagramExportParams p;
+  p.outputTex = outTex;
+  p.mode = CircuitDiagramMode::FaultTrial;
+  p.encodedCircuit = &encoded;
+  p.evolveBatches = BuildEvolveBatchesErrorCorrectionCodeBase(encoded, false);
+  p.faultConfiguration = &faults;
+  p.tryCompilePdf = false;
+
+  ExportCircuitDiagram(p);
+
+  ASSERT_TRUE(std::filesystem::exists(outTex));
+  std::ifstream in(outTex);
+  std::stringstream buf;
+  buf << in.rdbuf();
+  const std::string tex = buf.str();
+  EXPECT_NE(tex.find("\\slice{"), std::string::npos);
+  EXPECT_EQ(tex.find("\\midstick"), std::string::npos);
+}
+
+TEST(CircuitVisualization, FaultTrialPostGateFaultRemainsBeforeSliceBoundary) {
+  const std::filesystem::path outTex = ArtifactTexPath("fault_trial_post_fault_before_slice");
+
+  InstructionCycle c0;
+  c0["H"].push_back({0, 0});
+  InstructionCycle c1;
+  c1["X"].push_back({0, 0});
+  const CircuitLayout layout = {c0, c1};
+  const std::vector<std::vector<CircuitLayout>> encoded = {{layout}};
+
+  SampledFaultConfiguration faults;
+  CircuitLocation loc{0, "H", {{0, 0}}};
+  const std::vector<std::pair<CircuitLocation, uint8_t>> encodedLocalizedSchedule = {{loc, 0}};
+  const auto& labelIndexMap = GetSerializedFaultOperationLabelIndexMap();
+  faults[0].second.first = {0};
+  faults[0].second.second = {labelIndexMap.at("Z")};
+
+  CircuitDiagramExportParams p;
+  p.outputTex = outTex;
+  p.mode = CircuitDiagramMode::FaultTrial;
+  p.encodedCircuit = &encoded;
+  p.evolveBatches = BuildEvolveBatchesErrorCorrectionCodeBase(encoded, false);
+  p.faultConfiguration = &faults;
+  p.encodedLocalizedSchedule = &encodedLocalizedSchedule;
+  p.tryCompilePdf = false;
+
+  ExportCircuitDiagram(p);
+
+  ASSERT_TRUE(std::filesystem::exists(outTex));
+  std::ifstream in(outTex);
+  std::stringstream buf;
+  buf << in.rdbuf();
+  const std::string tex = buf.str();
+  const size_t idealPos = tex.find("\\Fsglabel{H}");
+  const size_t postFaultPos = tex.find("style=faultgate");
+  const size_t slicePos = tex.find("\\slice{}");
+  ASSERT_NE(idealPos, std::string::npos);
+  ASSERT_NE(postFaultPos, std::string::npos);
+  ASSERT_NE(slicePos, std::string::npos);
+  EXPECT_LT(idealPos, postFaultPos)
+      << "Post-gate faults must appear after the ideal gate column.";
+  EXPECT_LT(postFaultPos, slicePos)
+      << "Slice boundary should be attached after the post-gate fault column.";
+}
+
+TEST(CircuitVisualization, FaultTrialUnderLoggingPathProducesPdf) {
+  const Logging savedLog = LOGGING;
+  const std::filesystem::path savedLoggingPath = LOGGING_PATH;
+  const std::filesystem::path mirrorRoot = "Testing" / LOGGING_PATH;
+  LOGGING_PATH = mirrorRoot;
+  LOGGING = Logging::INFO;
+
+  std::filesystem::path faultTex = LOGGING_PATH / "CircuitDiagrams" / "TestEncoding" / "TestNoise" /
+      ("fault_under_logging_path.tex");
+  std::filesystem::create_directories(faultTex.parent_path());
+
+  InstructionCycle c0;
+  c0["H"].push_back({0, 0});
+  const CircuitLayout layout = {c0};
+  const std::vector<std::vector<CircuitLayout>> encoded = {{layout}};
+  SampledFaultConfiguration faults;
+  CircuitLocation loc{0, "H", {{0, 0}}};
+  const std::vector<std::pair<CircuitLocation, uint8_t>> encodedLocalizedSchedule = {{loc, 0}};
+  const auto& labelIndexMap = GetSerializedFaultOperationLabelIndexMap();
+  faults[0].second.first = {0};
+  faults[0].second.second = {labelIndexMap.at("Z")};
+
+  CircuitDiagramExportParams p;
+  p.outputTex = faultTex;
+  p.mode = CircuitDiagramMode::FaultTrial;
+  p.encodedCircuit = &encoded;
+  p.evolveBatches = BuildEvolveBatchesErrorCorrectionCodeBase(encoded, false);
+  p.faultConfiguration = &faults;
+  p.encodedLocalizedSchedule = &encodedLocalizedSchedule;
+  p.tryCompilePdf = CommandExists("pdflatex");
+
+  ExportCircuitDiagram(p);
+
+  LOGGING = savedLog;
+  LOGGING_PATH = savedLoggingPath;
+
+  ASSERT_TRUE(std::filesystem::exists(faultTex));
+  EXPECT_GT(std::filesystem::file_size(faultTex), 0u);
+  if (p.tryCompilePdf) {
+    const auto pdfPath = PdfSibling(faultTex);
+    ASSERT_TRUE(std::filesystem::exists(pdfPath))
+        << "PDF should appear next to .tex under mirrored LOGGING_PATH: " << pdfPath.string();
+    EXPECT_GT(std::filesystem::file_size(pdfPath), 0u);
+  }
+}
+
+TEST(CircuitVisualization, PacksOverlappingCnotSpansIntoSeparateColumns) {
+  const std::filesystem::path outTex = ArtifactTexPath("cnot_overlap_split");
+
+  InstructionCycle c0;
+  c0["CNOT"].push_back({0, 0});
+  c0["CNOT"].push_back({3, 0});
+  c0["CNOT"].push_back({1, 0});
+  c0["CNOT"].push_back({2, 0});
+  const CircuitLayout layout = {c0};
+  const std::vector<std::vector<CircuitLayout>> encoded = {{layout}};
+
+  CircuitDiagramExportParams p;
+  p.outputTex = outTex;
+  p.mode = CircuitDiagramMode::Conceptual;
+  p.encodedCircuit = &encoded;
+  p.evolveBatches = BuildEvolveBatchesErrorCorrectionCodeBase(encoded, false);
+  p.tryCompilePdf = false;
+
+  ExportCircuitDiagram(p);
+
+  ASSERT_TRUE(std::filesystem::exists(outTex));
+  std::ifstream in(outTex);
+  std::stringstream buf;
+  buf << in.rdbuf();
+  const std::string tex = buf.str();
+  EXPECT_NE(tex.find("\\lstick{$0,0$} & \\ctrl{3}  & \\qw"), std::string::npos);
+  EXPECT_NE(tex.find("\\lstick{$1,0$} & \\qw  & \\ctrl{1}"), std::string::npos);
+}
+
+TEST(CircuitVisualization, PacksCnotAndSingleQubitSpanConflictsIntoSeparateColumns) {
+  const std::filesystem::path outTex = ArtifactTexPath("cnot_single_span_split");
+
+  InstructionCycle c0;
+  c0["CNOT"].push_back({0, 0});
+  c0["CNOT"].push_back({3, 0});
+  c0["H"].push_back({2, 0});
+  const CircuitLayout layout = {c0};
+  const std::vector<std::vector<CircuitLayout>> encoded = {{layout}};
+
+  CircuitDiagramExportParams p;
+  p.outputTex = outTex;
+  p.mode = CircuitDiagramMode::Conceptual;
+  p.encodedCircuit = &encoded;
+  p.evolveBatches = BuildEvolveBatchesErrorCorrectionCodeBase(encoded, false);
+  p.tryCompilePdf = false;
+
+  ExportCircuitDiagram(p);
+
+  ASSERT_TRUE(std::filesystem::exists(outTex));
+  std::ifstream in(outTex);
+  std::stringstream buf;
+  buf << in.rdbuf();
+  const std::string tex = buf.str();
+  const std::string rowPrefix = "\\lstick{$2,0$} & \\qw  & ";
+  const size_t rowPos = tex.find(rowPrefix);
+  ASSERT_NE(rowPos, std::string::npos)
+      << "Qubit {2,0} should have an idle first ideal column before its H gate.";
+  const size_t gatePos = tex.find("\\gate[disable auto height", rowPos);
+  ASSERT_NE(gatePos, std::string::npos)
+      << "Expected an ideal gate in the follow-up column for qubit {2,0}.";
+  EXPECT_NE(tex.find("{\\Fsglabel{H}}", gatePos), std::string::npos)
+      << "Expected the follow-up gate on qubit {2,0} to be H.";
+}
+
+TEST(CircuitVisualization, SwapUsesQuantikzSwapAndTargetX) {
+  const std::filesystem::path outTex = ArtifactTexPath("swap_quantikz");
+
+  InstructionCycle c0;
+  c0["SWAP"].push_back({0, 0});
+  c0["SWAP"].push_back({1, 0});
+  const CircuitLayout layout = {c0};
+  const std::vector<std::vector<CircuitLayout>> encoded = {{layout}};
+
+  CircuitDiagramExportParams p;
+  p.outputTex = outTex;
+  p.mode = CircuitDiagramMode::Conceptual;
+  p.encodedCircuit = &encoded;
+  p.evolveBatches = BuildEvolveBatchesErrorCorrectionCodeBase(encoded, false);
+  p.tryCompilePdf = false;
+
+  ExportCircuitDiagram(p);
+
+  ASSERT_TRUE(std::filesystem::exists(outTex));
+  std::ifstream in(outTex);
+  std::stringstream buf;
+  buf << in.rdbuf();
+  const std::string tex = buf.str();
+  EXPECT_NE(tex.find("\\swap{1}"), std::string::npos);
+  EXPECT_NE(tex.find("\\targX{}"), std::string::npos);
+  EXPECT_EQ(tex.find("\\Fsglabel{\\mathrm{SWAP}}"), std::string::npos)
+      << "SWAP should use \\swap/\\targX lines, not boxed SWAP labels.";
+}
+
+TEST(CircuitVisualization, PacksOverlappingSwapSpansIntoSeparateColumns) {
+  const std::filesystem::path outTex = ArtifactTexPath("swap_overlap_split");
+
+  InstructionCycle c0;
+  c0["SWAP"].push_back({0, 0});
+  c0["SWAP"].push_back({3, 0});
+  c0["SWAP"].push_back({1, 0});
+  c0["SWAP"].push_back({2, 0});
+  const CircuitLayout layout = {c0};
+  const std::vector<std::vector<CircuitLayout>> encoded = {{layout}};
+
+  CircuitDiagramExportParams p;
+  p.outputTex = outTex;
+  p.mode = CircuitDiagramMode::Conceptual;
+  p.encodedCircuit = &encoded;
+  p.evolveBatches = BuildEvolveBatchesErrorCorrectionCodeBase(encoded, false);
+  p.tryCompilePdf = false;
+
+  ExportCircuitDiagram(p);
+
+  ASSERT_TRUE(std::filesystem::exists(outTex));
+  std::ifstream in(outTex);
+  std::stringstream buf;
+  buf << in.rdbuf();
+  const std::string tex = buf.str();
+  EXPECT_NE(tex.find("\\lstick{$0,0$} & \\swap{3}  & \\qw"), std::string::npos);
+  EXPECT_NE(tex.find("\\lstick{$1,0$} & \\qw  & \\swap{1}"), std::string::npos);
+}
+
+TEST(CircuitVisualization, ControlledGateRenderingForCxCyCz) {
+  const std::filesystem::path outTex = ArtifactTexPath("controlled_gate_rendering");
+
+  InstructionCycle c0;
+  c0["CX"].push_back({0, 0});
+  c0["CX"].push_back({1, 0});
+  c0["CY"].push_back({2, 0});
+  c0["CY"].push_back({3, 0});
+  c0["CZ"].push_back({4, 0});
+  c0["CZ"].push_back({5, 0});
+  const CircuitLayout layout = {c0};
+  const std::vector<std::vector<CircuitLayout>> encoded = {{layout}};
+
+  CircuitDiagramExportParams p;
+  p.outputTex = outTex;
+  p.mode = CircuitDiagramMode::Conceptual;
+  p.encodedCircuit = &encoded;
+  p.evolveBatches = BuildEvolveBatchesErrorCorrectionCodeBase(encoded, false);
+  p.tryCompilePdf = false;
+
+  ExportCircuitDiagram(p);
+
+  ASSERT_TRUE(std::filesystem::exists(outTex));
+  std::ifstream in(outTex);
+  std::stringstream buf;
+  buf << in.rdbuf();
+  const std::string tex = buf.str();
+  EXPECT_NE(tex.find("\\ctrl{1}"), std::string::npos);
+  EXPECT_NE(tex.find("\\targ{}"), std::string::npos);
+  EXPECT_NE(tex.find("\\Fsglabel{Y}"), std::string::npos);
+  EXPECT_NE(tex.find("\\Fsglabel{Z}"), std::string::npos);
+  EXPECT_EQ(tex.find("\\Fsglabel{\\mathrm{CX}}"), std::string::npos)
+      << "CX should render with control-target CNOT symbology, not boxed CX labels.";
+}
+
+TEST(CircuitVisualization, RandomizedSmallScheduleRoundTripFile) {
+  std::mt19937 rng(42);
+  std::uniform_int_distribution<std::uint16_t> dQ(0, 2);
+
+  InstructionCycle c0;
+  for (std::uint16_t i = 0; i < 3; ++i) {
+    c0["H"].push_back({dQ(rng), i});
+  }
+  const CircuitLayout layout = {c0};
+  const std::vector<std::vector<CircuitLayout>> encoded = {{layout}};
+
+  const std::filesystem::path outTex = ArtifactTexPath("random");
+
+  CircuitDiagramExportParams p;
+  p.outputTex = outTex;
+  p.mode = CircuitDiagramMode::Conceptual;
+  p.encodedCircuit = &encoded;
+  p.evolveBatches.clear();
+  p.tryCompilePdf = CommandExists("pdflatex");
+
+  ExportCircuitDiagram(p);
+
+  ASSERT_TRUE(std::filesystem::exists(outTex));
+  EXPECT_GT(std::filesystem::file_size(outTex), 0u);
+
+  if (p.tryCompilePdf) {
+    const auto pdfPath = PdfSibling(outTex);
+    ASSERT_TRUE(std::filesystem::exists(pdfPath))
+        << "Expected PDF next to " << outTex.string();
+    EXPECT_GT(std::filesystem::file_size(pdfPath), 0u);
+  }
+}
+
+TEST(CircuitVisualization, DISABLED_VerboseEncodingRunsExportFaultTrialDiagramsForNoneAndCliNR) {
+  const Logging savedLog = LOGGING;
+  const std::filesystem::path savedLoggingPath = LOGGING_PATH;
+  const std::filesystem::path testLoggingPath = "Testing" / LOGGING_PATH;
+  std::filesystem::remove_all(testLoggingPath);
+  std::filesystem::create_directories(testLoggingPath);
+  LOGGING_PATH = testLoggingPath;
+  LOGGING = Logging::VERBOSE;
+
+  std::mt19937 rng(1337);
+  const std::vector<std::string> encodingSchemes = {
+      "None",
+      "CliNR(2.0|1)",
+      "CliNR(4.0|1)"};
+  constexpr int trialsPerScheme = 5;
+  constexpr int circuitsPerTrial = 1;
+
+  for (const std::string& scheme : encodingSchemes) {
+    for (int trial = 0; trial < trialsPerScheme; ++trial) {
+      for (int circuitIdx = 0; circuitIdx < circuitsPerTrial; ++circuitIdx) {
+        ScopedStreamSilencer silenceEncodingIteration;
+        std::unordered_map<std::string, CircuitLayout> circuitLayouts;
+        const int qubits = 3 + static_cast<int>(rng() % 2);
+        const int depth = 5 + static_cast<int>(rng() % 3);
+        const std::string name =
+            "RandomTrial_" + FilesystemPathSanitizer(scheme) + "_" + std::to_string(trial) + "_" +
+            std::to_string(circuitIdx);
+        circuitLayouts[name] = Random::GenerateRandomUniformCliffordCircuit(qubits, depth, true);
+
+        std::tuple<double, double, int> noiseRange{1e-3, 1e-3, 1};
+        Noise noise("Depolarizing", noiseRange);
+        Encoding enc(scheme);
+        std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs;
+        std::vector<QubitCoordinates> reg;
+        reg.reserve(qubits);
+        for (int i = 0; i < qubits; ++i) {
+          reg.push_back({{static_cast<std::uint16_t>(i)}});
+        }
+        PauliOperator registerWideZ{false, {}};
+        for (const auto& q : reg) {
+          registerWideZ.second[q] = 'Z';
+        }
+        initObs[PauliEigenstate{}] = {{std::move(registerWideZ), name}};
+        ASSERT_NO_THROW(enc().Initialize(circuitLayouts, initObs, noise, false, false));
+        ASSERT_NO_THROW(noise.localization().Initialize(enc, noise));
+        noise.localization().UpdateNoiseParameter(1e-3, 1);
+        ASSERT_NO_THROW(noise.localization().ConstructNoiseMap(enc, noise));
+        Decoding decoding({NATIVE_DECODER_IDENTIFIER});
+        ASSERT_NO_THROW((void)enc().Run(noise, decoding));
+      }
+    }
+  }
+
+  LOGGING = savedLog;
+  LOGGING_PATH = savedLoggingPath;
+
+  const std::filesystem::path diagramRoot = testLoggingPath / "CircuitDiagrams";
+  ASSERT_TRUE(std::filesystem::exists(diagramRoot));
+
+  size_t texCount = 0;
+  size_t redFaultGateCount = 0;
+  for (const auto& entry : std::filesystem::recursive_directory_iterator(diagramRoot)) {
+    if (!entry.is_regular_file() || entry.path().extension() != ".tex") {
+      continue;
+    }
+    ++texCount;
+    std::ifstream in(entry.path());
+    std::stringstream buf;
+    buf << in.rdbuf();
+    const std::string tex = buf.str();
+    if (tex.find("style=faultgate") != std::string::npos && tex.find("fill=red") != std::string::npos) {
+      ++redFaultGateCount;
+    }
+  }
+
+  EXPECT_GE(texCount, static_cast<size_t>(encodingSchemes.size() * trialsPerScheme * circuitsPerTrial))
+      << "Expected at least one fault-trial .tex per scheme/trial under LOGGING_PATH/CircuitDiagrams.";
+  EXPECT_GE(redFaultGateCount, static_cast<size_t>(encodingSchemes.size() * trialsPerScheme * circuitsPerTrial))
+      << "Expected generated fault-trial diagrams to contain red fault gate styling and fault usage.";
+}

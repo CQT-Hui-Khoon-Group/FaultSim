@@ -1,0 +1,259 @@
+////////////////////////////////////////////////////////////
+/// @file Decoding.cpp
+/// @brief Implementation of the Decoding class for managing quantum error correction decoders.
+///
+/// Author: Mark Myers II with the aid of Cursor
+/// Tabsize: 2 spaces
+////////////////////////////////////////////////////////////
+
+#include <Simulation/Decoding/Decoding.hpp>
+
+#include <Simulation/Encoding/Encoding.hpp>
+#include <Simulation/Encoding/EncodingBase.hpp>
+#include <Simulation/Noise/Noise.hpp>
+#include <Simulation/Utility/Utility.hpp>
+
+#include <algorithm>
+#include <cctype>
+#include <stdexcept>
+
+Decoding::Decoding(
+    const std::vector<std::string>& decoderNames) {
+  decoderIdentifiers = ConstructDecoderIdentifiers(decoderNames);
+}
+
+void Decoding::Initialize(
+    const std::vector<FaultEvent>& faultEvents,
+    const Noise& noise) {
+  decoders.clear();
+  contextDecoders.clear();
+  for (const auto& decoderIdentifier : decoderIdentifiers) {
+    auto [decoderType, decoderArgs] = ParseParameterizedIdentifier(decoderIdentifier);
+    (void)decoderArgs;
+    if (decoderType == NATIVE_DECODER_IDENTIFIER) {
+      continue;
+    } else if (decoderType == "MWPM") {
+      decoders[decoderIdentifier] = std::make_unique<MWPM>(faultEvents, noise);
+    }
+    ///************************************///
+    ///  Add more decoder types as needed  ///
+    ///************************************///
+    /// else if (decoderType == "OtherDecoder") {
+    ///   decoders[decoderIdentifier] = std::make_unique<OtherDecoder>(decodingGraph);
+    /// }
+    ///************************************///
+    else {
+      throw std::invalid_argument(
+          "The specified decoder '" + decoderIdentifier +
+          "' has not been implemented or integrated properly.\n"
+          "Please check src/Simulation/Quantum/Decoding/ for the decoder implementation. And check \n"
+          "src/Simulation/Quantum/Decoding/Decoding.hpp to ensure the specified decoder has been integrated properly.\n");
+    }
+  }
+}
+
+void Decoding::Initialize(
+    const Encoding& encoding,
+    const Noise& noise,
+    const std::string& circuitIdentifier) {
+  decoders.clear();
+  contextDecoders.clear();
+  for (const auto& decoderIdentifier : decoderIdentifiers) {
+    auto [decoderType, decoderArgs] = ParseParameterizedIdentifier(decoderIdentifier);
+    (void)decoderArgs;
+    if (decoderType == NATIVE_DECODER_IDENTIFIER) {
+      continue;
+    } else if (decoderType == "MWPM") {
+      if (ShouldDeferContextDecoder(encoding(), circuitIdentifier)) {
+        continue;
+      }
+      decoders[decoderIdentifier] = std::make_unique<MWPM>(encoding, noise, circuitIdentifier);
+    }
+    ///************************************///
+    ///  Add more decoder types as needed  ///
+    ///************************************///
+    else {
+      throw std::invalid_argument(
+          "The specified decoder '" + decoderIdentifier +
+          "' has not been implemented or integrated properly.\n"
+          "Please check src/Simulation/Quantum/Decoding/ for the decoder implementation. And check \n"
+          "src/Simulation/Quantum/Decoding/Decoding.hpp to ensure the specified decoder has been integrated properly.\n");
+    }
+  }
+}
+
+Decoding::Decoding(
+    const Decoding& other)
+    : decoderIdentifiers(other.decoderIdentifiers) {
+  for (const auto& [decoderIdentifier, decoder] : other.decoders) {
+    decoders[decoderIdentifier] = decoder->Clone();
+  }
+  for (const auto& [contextKey, contextDecoderMap] : other.contextDecoders) {
+    for (const auto& [decoderIdentifier, decoder] : contextDecoderMap) {
+      contextDecoders[contextKey][decoderIdentifier] = decoder->Clone();
+    }
+  }
+}
+
+Decoding& Decoding::operator=(
+    const Decoding& other) {
+  if (this != &other) {
+    decoderIdentifiers = other.decoderIdentifiers;
+    decoders.clear();
+    contextDecoders.clear();
+    for (const auto& [decoderIdentifier, decoder] : other.decoders) {
+      decoders[decoderIdentifier] = decoder->Clone();
+    }
+    for (const auto& [contextKey, contextDecoderMap] : other.contextDecoders) {
+      for (const auto& [decoderIdentifier, decoder] : contextDecoderMap) {
+        contextDecoders[contextKey][decoderIdentifier] = decoder->Clone();
+      }
+    }
+  }
+  return *this;
+}
+
+std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>> Decoding::Decode(
+    const std::vector<Detector>& defects) {
+  std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>> corrections;
+  for (const auto& [decoderIdentifier, decoder] : decoders) {
+    corrections[decoderIdentifier] = decoder->Decode(defects);
+  }
+  return corrections;
+}
+
+std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>> Decoding::DecodeWithContext(
+    const EncodingBase& encoding,
+    const Noise& noise,
+    const std::string& circuitIdentifier,
+    const std::vector<Detector>& defects) {
+  std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>> corrections;
+  auto& contextDecoderMap = contextDecoders[BuildContextDecoderKey(encoding, circuitIdentifier)];
+  for (const auto& decoderIdentifier : decoderIdentifiers) {
+    auto [decoderType, decoderArgs] = ParseParameterizedIdentifier(decoderIdentifier);
+    (void)decoderArgs;
+    if (decoderType == NATIVE_DECODER_IDENTIFIER) {
+      continue;
+    }
+    auto decoderIt = contextDecoderMap.find(decoderIdentifier);
+    if (decoderIt == contextDecoderMap.end()) {
+      decoderIt = contextDecoderMap.emplace(
+          decoderIdentifier,
+          BuildDecoderForContext(decoderIdentifier, encoding, noise, circuitIdentifier)).first;
+    }
+    corrections[decoderIdentifier] = decoderIt->second->Decode(defects);
+  }
+  return corrections;
+}
+
+void Decoding::RefreshDecoderWeights(
+    const Noise& noise) {
+  for (const auto& [decoderIdentifier, decoder] : decoders) {
+    (void)decoderIdentifier;
+    decoder->RefreshDecoderWeights(noise);
+  }
+  for (const auto& [contextKey, contextDecoderMap] : contextDecoders) {
+    (void)contextKey;
+    for (const auto& [decoderIdentifier, decoder] : contextDecoderMap) {
+      (void)decoderIdentifier;
+      decoder->RefreshDecoderWeights(noise);
+    }
+  }
+}
+
+std::vector<std::string> Decoding::GetDecoderIdentifiers(
+    bool includeNative) const {
+  if (!includeNative) {
+    return decoderIdentifiers;
+  }
+  std::vector<std::string> decoderIdentifiersWithNative = decoderIdentifiers;
+  if (std::find(
+          decoderIdentifiersWithNative.begin(),
+          decoderIdentifiersWithNative.end(),
+          NATIVE_DECODER_IDENTIFIER) == decoderIdentifiersWithNative.end()) {
+    decoderIdentifiersWithNative.push_back(NATIVE_DECODER_IDENTIFIER);
+  }
+  return decoderIdentifiersWithNative;
+}
+
+std::string Decoding::ConstructDecoderIdentifier(
+    const std::string& decoderName,
+    bool filesystemSafe) {
+  std::string decoderIdentifier = decoderName;
+  std::string normalizedDecoderName = decoderName;
+  std::transform(
+      normalizedDecoderName.begin(),
+      normalizedDecoderName.end(),
+      normalizedDecoderName.begin(),
+      [](unsigned char character) { return std::tolower(character); });
+  if (normalizedDecoderName == "none" || normalizedDecoderName == "native") {
+    decoderIdentifier = NATIVE_DECODER_IDENTIFIER;
+  }
+
+  if (filesystemSafe) {
+    decoderIdentifier = FilesystemPathSanitizer(decoderIdentifier);
+  }
+  return decoderIdentifier;
+}
+
+std::vector<std::string> Decoding::ConstructDecoderIdentifiers(
+    const std::vector<std::string>& decoderNames,
+    bool filesystemSafe) {
+  std::vector<std::string> constructedDecoderIdentifiers;
+  for (const auto& decoder : decoderNames) {
+    constructedDecoderIdentifiers.push_back(ConstructDecoderIdentifier(decoder, filesystemSafe));
+  }
+  return constructedDecoderIdentifiers;
+}
+
+bool Decoding::ShouldDeferContextDecoder(
+    const EncodingBase& encoding,
+    const std::string& circuitIdentifier) {
+  if (encoding.HasNoisyInitalization() || encoding.HasNoisyObservables()) {
+    return false;
+  }
+  return circuitIdentifier == "Memory(AVG)" || circuitIdentifier == "Memory(WRST)";
+}
+
+std::string Decoding::BuildContextDecoderKey(
+    const EncodingBase& encoding,
+    const std::string& circuitIdentifier) {
+  if (encoding.HasNoisyInitalization() || encoding.HasNoisyObservables() ||
+      circuitIdentifier.rfind("Memory(", 0) != 0) {
+    return FilesystemPathSanitizer(circuitIdentifier);
+  }
+
+  const std::size_t openParen = circuitIdentifier.find('(');
+  const std::size_t closeParen = circuitIdentifier.rfind(')');
+  if (openParen == std::string::npos || closeParen == std::string::npos || closeParen <= openParen) {
+    return "Memory";
+  }
+
+  const std::string args = circuitIdentifier.substr(openParen + 1, closeParen - openParen - 1);
+  const std::size_t readoutSeparator = args.find('|');
+  const std::string readoutArgs =
+      readoutSeparator == std::string::npos ? args : args.substr(readoutSeparator + 1);
+  for (const char character : readoutArgs) {
+    if (character == 'X' || character == 'Y' || character == 'Z') {
+      return std::string("Memory(") + character + ")";
+    }
+  }
+  return "Memory";
+}
+
+std::unique_ptr<DecoderBase> Decoding::BuildDecoderForContext(
+    const std::string& decoderIdentifier,
+    const EncodingBase& encoding,
+    const Noise& noise,
+    const std::string& circuitIdentifier) {
+  auto [decoderType, decoderArgs] = ParseParameterizedIdentifier(decoderIdentifier);
+  (void)decoderArgs;
+  if (decoderType == "MWPM") {
+    return std::make_unique<MWPM>(encoding, noise, circuitIdentifier);
+  }
+  throw std::invalid_argument(
+      "The specified decoder '" + decoderIdentifier +
+      "' has not been implemented or integrated properly.\n"
+      "Please check src/Simulation/Quantum/Decoding/ for the decoder implementation. And check \n"
+      "src/Simulation/Quantum/Decoding/Decoding.hpp to ensure the specified decoder has been integrated properly.\n");
+}

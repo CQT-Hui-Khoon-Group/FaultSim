@@ -1,0 +1,125 @@
+////////////////////////////////////////////////////////////
+/// @file test_densitymatrix_performance.cpp
+/// @brief Performance benchmark for the QuEST density-matrix simulator (collated data only).
+////////////////////////////////////////////////////////////
+
+#include <gtest/gtest.h>
+#include <Simulation/Circuit/Random.hpp>
+#include <Simulation/Numerics/Statistics.hpp>
+#include <Simulation/Simulator/DensityMatrix.hpp>
+#include <Simulation/Configurator/Configurator.hpp>
+
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <execution>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
+#include <numeric>
+#include <vector>
+
+namespace {
+
+struct MeanAndCI {
+  double mean = 0.0;
+  double lower = 0.0;
+  double upper = 0.0;
+  double sampleVariance = 0.0;
+};
+
+MeanAndCI ComputeMeanAndCI(
+    const std::vector<double>& samples,
+    double zScore) {
+  MeanAndCI out;
+  if (samples.empty()) {
+    return out;
+  }
+  out.mean = Mean(samples);
+  for (double x : samples) {
+    out.sampleVariance += (x - out.mean) * (x - out.mean);
+  }
+  if (samples.size() > 1) {
+    out.sampleVariance /= static_cast<double>(samples.size() - 1);
+  }
+  const double halfCI = zScore * std::sqrt(out.sampleVariance / static_cast<double>(samples.size()));
+  out.lower = out.mean - halfCI;
+  out.upper = out.mean + halfCI;
+  return out;
+}
+
+}  // namespace
+
+TEST(DensityMatrixPerformance, BenchmarkRandomCliffordCircuits) {
+  // Sweep qubit counts until mean runtime reaches ~0.01 s (upper band 0.1 s = 10x).
+  constexpr double targetRuntimeLowSeconds = 0.01;
+  constexpr int maxQubitCount = 10;
+  const int numCircuitsPerQubitCount = 2;
+  const int numRunsPerCircuit = 10;
+  const double confidenceLevel = 99.0;
+  const double zScore = NormalDistributionQuantile(confidenceLevel);
+
+  const std::filesystem::path dataDir =
+      RESULTS_PATH / "CollatedData" / "Performance" / "DensityMatrix";
+  std::filesystem::create_directories(dataDir);
+
+  std::ofstream dataStream(dataDir / "Runtime_Data.txt");
+  ASSERT_TRUE(dataStream.is_open());
+  dataStream << "# QubitCount MeanRuntime(s) Variance LowerCI UpperCI\n";
+  dataStream << std::scientific << std::setprecision(15);
+
+  std::ofstream plotStream(dataDir / "Plot_Data.txt");
+  ASSERT_TRUE(plotStream.is_open());
+  plotStream << std::scientific << std::setprecision(15);
+
+  bool wroteAnyData = false;
+  for (int numQubits = 1; numQubits <= maxQubitCount; ++numQubits) {
+    std::vector<double> allRuntimes;
+    for (int circuitIdx = 0; circuitIdx < numCircuitsPerQubitCount; ++circuitIdx) {
+      CircuitLayout circuit;
+      try {
+        circuit = Random::GenerateRandomCliffordUnitaryCircuit(numQubits);
+      } catch (const std::exception&) {
+        continue;
+      }
+      circuit.emplace_back();
+      for (int q = 0; q < numQubits; ++q) {
+        circuit.back()["MZ"].push_back(EncodeFlatQubitIndex(q));
+      }
+
+      std::vector<double> runsForCircuit(numRunsPerCircuit);
+      std::vector<int> runIndices(numRunsPerCircuit);
+      std::iota(runIndices.begin(), runIndices.end(), 0);
+      std::for_each(
+          runIndices.begin(),
+          runIndices.end(),
+          [&](int runIdx) {
+            (void)runIdx;
+            DensityMatrix state(numQubits);
+            const auto start = std::chrono::high_resolution_clock::now();
+            state.Evolve({circuit});
+            const auto end = std::chrono::high_resolution_clock::now();
+            runsForCircuit[runIdx] =
+                std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count() / 1e9;
+          });
+      allRuntimes.insert(allRuntimes.end(), runsForCircuit.begin(), runsForCircuit.end());
+    }
+
+    if (allRuntimes.empty()) {
+      continue;
+    }
+    wroteAnyData = true;
+    const MeanAndCI aggregate = ComputeMeanAndCI(allRuntimes, zScore);
+    dataStream << numQubits << " " << aggregate.mean << " " << aggregate.sampleVariance << " "
+               << aggregate.lower << " " << aggregate.upper << "\n";
+    plotStream << numQubits << " " << aggregate.mean << " " << aggregate.lower << " "
+               << aggregate.upper << "\n";
+
+    if (aggregate.mean >= targetRuntimeLowSeconds) {
+      break;
+    }
+  }
+  if (!wroteAnyData) {
+    GTEST_SKIP() << "Random Clifford unitary generation unavailable (Qiskit/Python).";
+  }
+}
