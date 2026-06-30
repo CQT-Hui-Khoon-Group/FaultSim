@@ -86,11 +86,12 @@ protected:
 ///////////////////////////////////////////
 /// @brief Test V and W gate definitions
 ///
-/// This test validates that V and W gates are defined correctly
-/// according to the Qiskit conventions.
+/// This test checks that V and W gates are defined correctly
+/// according to the current FaultSim Clifford convention.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateDebugTest, VAndWGateDefinitions) {
-    // Test V = HSH equivalence step by step
+    // Test V = (HS)^2 equivalence step by step. The calls below execute as
+    // S, H, S, H, which corresponds to product notation (HS)^2.
     StabilizerState state1(1, rng);
     StabilizerState state2(1, rng);
     StabilizerState state3(1, rng);
@@ -103,7 +104,7 @@ TEST_F(StabilizerStateDebugTest, VAndWGateDefinitions) {
     state1.V({0});
     PrintStateInfo(state1, "After V");
     
-    // Apply HSHS sequence
+    // Apply the (HS)^2 sequence.
     state2.S({0});
     PrintStateInfo(state2, "After S");
     state2.H({0});
@@ -111,15 +112,15 @@ TEST_F(StabilizerStateDebugTest, VAndWGateDefinitions) {
     state2.S({0});
     PrintStateInfo(state2, "After SHS");
     state2.H({0});
-    PrintStateInfo(state2, "After HSHS");
+    PrintStateInfo(state2, "After (HS)^2");
     
     // Check equivalence
     bool equivalent = StatesAreEquivalent(state1, state2);
-    EXPECT_TRUE(equivalent) << "V should be equivalent to HSH";
+    EXPECT_TRUE(equivalent) << "V should be equivalent to (HS)^2";
     
     if (!equivalent) {
         if (TestDebugOutputEnabled()) {
-            std::cout << "V and HSH are not equivalent!" << std::endl;
+            std::cout << "V and (HS)^2 are not equivalent!" << std::endl;
             std::cout << "Inner product: " << state1.InnerProduct(state2) << std::endl;
         }
     }
@@ -143,7 +144,7 @@ TEST_F(StabilizerStateDebugTest, VAndWGateDefinitions) {
         }
     }
     
-    // Test W = (HSHS)² equivalence
+    // Test W = V^2 = ((HS)^2)^2 equivalence.
     StabilizerState state5(1, rng);
     StabilizerState state6(1, rng);
     
@@ -153,20 +154,20 @@ TEST_F(StabilizerStateDebugTest, VAndWGateDefinitions) {
     state6.S({0});
     state6.H({0});
     state6.S({0});
-    state6.H({0}); // HSHS
-    PrintStateInfo(state6, "After HSHS");
+    state6.H({0}); // (HS)^2
+    PrintStateInfo(state6, "After (HS)^2");
     state6.S({0});
     state6.H({0});
     state6.S({0});
-    state6.H({0}); // (HSHS)²
-    PrintStateInfo(state6, "After (HSHS)²");
+    state6.H({0}); // ((HS)^2)^2
+    PrintStateInfo(state6, "After ((HS)^2)^2");
     
     equivalent = StatesAreEquivalent(state5, state6);
-    EXPECT_TRUE(equivalent) << "W should be equivalent to (HSHS)²";
+    EXPECT_TRUE(equivalent) << "W should be equivalent to ((HS)^2)^2";
     
     if (!equivalent) {
         if (TestDebugOutputEnabled()) {
-            std::cout << "W and (HSHS)² are not equivalent!" << std::endl;
+            std::cout << "W and ((HS)^2)^2 are not equivalent!" << std::endl;
             std::cout << "Inner product: " << state5.InnerProduct(state6) << std::endl;
         }
     }
@@ -175,7 +176,7 @@ TEST_F(StabilizerStateDebugTest, VAndWGateDefinitions) {
 ///////////////////////////////////////////
 /// @brief Test S gate properties
 ///
-/// This test validates that S gate satisfies expected properties
+/// This test checks that S gate satisfies expected properties
 /// like S⁴ = I and S†S = I.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateDebugTest, SGateProperties) {
@@ -231,7 +232,7 @@ TEST_F(StabilizerStateDebugTest, SGateProperties) {
 ///////////////////////////////////////////
 /// @brief Test complex gate sequences
 ///
-/// This test validates that complex gate sequences work correctly
+/// This test checks that complex gate sequences match expected behavior
 /// and produce expected results.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateDebugTest, ComplexGateSequences) {
@@ -291,7 +292,7 @@ TEST_F(StabilizerStateDebugTest, ComplexGateSequences) {
 ///////////////////////////////////////////
 /// @brief Test basic gate properties
 ///
-/// This test validates that basic gates satisfy their expected properties.
+/// This test checks that basic gates satisfy their expected properties.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateDebugTest, BasicGateProperties) {
     // Test H² = I
@@ -374,7 +375,7 @@ TEST_F(StabilizerStateDebugTest, BasicGateProperties) {
 ///////////////////////////////////////////
 /// @brief Test measurement consistency
 ///
-/// This test validates that measurements are consistent and return
+/// This test checks that measurements are consistent and return
 /// valid results.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateDebugTest, MeasurementConsistency) {

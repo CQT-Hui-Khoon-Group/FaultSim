@@ -1,16 +1,16 @@
 ////////////////////////////////////////////////////////////
 /// @file test_noise.cpp
-/// @brief Comprehensive test suite for noise models and quantum channels in FaultSim
+/// @brief Tests for noise models and quantum channels in FaultSim.
 ///
-/// This test file validates the noise simulation infrastructure, including:
+/// This test file checks the noise simulation infrastructure, including:
 /// - Noise class construction and parameter validation
 /// - Channel implementations (Depolarizing, AmplitudeDamping, Unitary, Nonunitary)
 /// - Noise range generation and mathematical properties
 /// - Parameter parsing and identifier generation
 /// - Edge cases and boundary conditions
 ///
-/// The tests are designed to ensure robust noise simulation for quantum error correction
-/// research, covering both theoretical correctness and practical implementation details.
+/// The tests check construction, cache paths, distribution generation, and selected
+/// channel/localization interactions through public APIs.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -39,6 +39,9 @@ namespace {
 
 ///////////////////////////////////////////
 /// @brief Build the channel cache directory segment matching ChannelBase storage.
+///
+/// @param channelScheme Channel scheme string normalized by `Channel::ConstructChannelIdentifier`.
+/// @return Cache directory for the normalized channel identifier.
 ///////////////////////////////////////////
 std::filesystem::path GetChannelCacheDirectory(
     const std::string& channelScheme) {
@@ -47,6 +50,11 @@ std::filesystem::path GetChannelCacheDirectory(
 
 ///////////////////////////////////////////
 /// @brief Build the cached Kraus file path for a channel/infidelity/qubit count.
+///
+/// @param channelScheme Channel scheme string used to select the cache directory.
+/// @param channelInfidelity Channel infidelity encoded into the cache filename.
+/// @param numQubits Channel arity encoded into the cache filename.
+/// @return Expected Kraus cache file path.
 ///////////////////////////////////////////
 std::filesystem::path GetKrausCachePath(
     const std::string& channelScheme,
@@ -58,6 +66,11 @@ std::filesystem::path GetKrausCachePath(
 
 ///////////////////////////////////////////
 /// @brief Build the cached PTM file path for a channel/infidelity/qubit count.
+///
+/// @param channelScheme Channel scheme string used to select the cache directory.
+/// @param channelInfidelity Channel infidelity encoded into the cache filename.
+/// @param numQubits Channel arity encoded into the cache filename.
+/// @return Expected PTM cache file path.
 ///////////////////////////////////////////
 std::filesystem::path GetPTMCachePath(
     const std::string& channelScheme,
@@ -69,6 +82,11 @@ std::filesystem::path GetPTMCachePath(
 
 ///////////////////////////////////////////
 /// @brief Build the cached exact-distribution path for a channel/infidelity/qubit count.
+///
+/// @param channelScheme Channel scheme string used to select the cache directory.
+/// @param channelInfidelity Channel infidelity encoded into the cache filename.
+/// @param numQubits Channel arity encoded into the cache filename.
+/// @return Expected exact-distribution cache file path.
 ///////////////////////////////////////////
 std::filesystem::path GetExactDistributionCachePath(
     const std::string& channelScheme,
@@ -80,6 +98,11 @@ std::filesystem::path GetExactDistributionCachePath(
 
 ///////////////////////////////////////////
 /// @brief Build the cached sampling-distribution path for a channel/infidelity/qubit count.
+///
+/// @param channelScheme Channel scheme string used to select the cache directory.
+/// @param channelInfidelity Channel infidelity encoded into the cache filename.
+/// @param numQubits Channel arity encoded into the cache filename.
+/// @return Expected sampling-distribution cache file path.
 ///////////////////////////////////////////
 std::filesystem::path GetSamplingDistributionCachePath(
     const std::string& channelScheme,
@@ -91,6 +114,10 @@ std::filesystem::path GetSamplingDistributionCachePath(
 
 ///////////////////////////////////////////
 /// @brief Builds a one-cycle single-operation circuit layout.
+///
+/// @param operation Operation name stored in the generated cycle.
+/// @param qubits Qubits assigned to @p operation.
+/// @return Circuit layout containing one instruction cycle.
 ///////////////////////////////////////////
 CircuitLayout BuildSingleOperationLayout(
     const std::string& operation,
@@ -98,6 +125,12 @@ CircuitLayout BuildSingleOperationLayout(
     return {{{{operation, qubits}}}};
 }
 
+///////////////////////////////////////////
+/// @brief Returns the first sampled schedule index in a sampled fault configuration.
+///
+/// @param faultConfiguration Sampled fault configuration returned by localization.
+/// @return First encoded schedule index listed in the sampled fault configuration.
+///////////////////////////////////////////
 std::size_t FirstSampledScheduleIndex(
     const SampledFaultConfiguration& faultConfiguration) {
     for (const auto& [cycleIndex, cycleFaultConfiguration] : faultConfiguration) {
@@ -112,6 +145,14 @@ std::size_t FirstSampledScheduleIndex(
     throw std::runtime_error("FirstSampledScheduleIndex: empty fault configuration");
 }
 
+///////////////////////////////////////////
+/// @brief Appends one encoded schedule index to a sampled fault configuration.
+///
+/// @param faultConfiguration Sampled fault configuration updated in place.
+/// @param scheduleIndex Encoded localized-schedule index to append.
+/// @param labelIndex Sampled channel-outcome label index to store beside @p scheduleIndex.
+/// @param encodedLocalizedSchedule Schedule used to recover the cycle and operation type.
+///////////////////////////////////////////
 void AppendSampledFault(
     SampledFaultConfiguration& faultConfiguration,
     std::size_t scheduleIndex,
@@ -184,17 +225,17 @@ protected:
 };
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for Noise class construction and core functionality
+/// @brief Test for Noise class construction and core functionality
 ///
-/// This test validates that the Noise class can be constructed with various
+/// This test checks that the Noise class can be constructed with various
 /// noise schemes and parameter ranges. It tests:
 /// - Multiple noise types (Depolarizing, AmplitudeDamping, Unitary, Nonunitary)
 /// - Various parameter ranges from very small (0.001) to full range (0.0-1.0)
-/// - Different resolution values to ensure scalability
+/// - Different resolution values to check scalability
 /// - Parameter validation and bounds checking
 ///
 /// The test structure uses nested loops to systematically cover the parameter
-/// space, ensuring comprehensive coverage of construction scenarios.
+/// space, checking coverage of construction scenarios.
 ///////////////////////////////////////////
 TEST_F(NoiseTest, NoiseClassConstructionComprehensive) {
     // Test various noise schemes with different ranges
@@ -215,7 +256,7 @@ TEST_F(NoiseTest, NoiseClassConstructionComprehensive) {
         {0.001, 0.01, 5},      // Small range, low resolution - typical for high-fidelity gates
         {0.01, 0.1, 10},       // Medium range, medium resolution - common experimental range
         {0.1, 1.0, 20},        // Large range, high resolution - stress testing scenarios
-        {0.0, 1.0, 100}        // Full range, very high resolution - comprehensive analysis
+        {0.0, 1.0, 100}        // Full range, high resolution
     };
     
     for (const auto& scheme : noiseSchemes) {
@@ -237,9 +278,9 @@ TEST_F(NoiseTest, NoiseClassConstructionComprehensive) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for noise identifier generation and uniqueness
+/// @brief Test for noise identifier generation and uniqueness
 ///
-/// This test ensures that different noise schemes produce distinct and consistent
+/// This test checks that different noise schemes produce distinct and consistent
 /// identifiers. It validates:
 /// - Identifier generation for all supported noise types
 /// - Uniqueness across different schemes (with tolerance for normalization)
@@ -303,17 +344,17 @@ TEST_F(NoiseTest, NoiseIdentifierGenerationComprehensive) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for Channel class construction and functionality
+/// @brief Test for Channel class construction and functionality
 ///
-/// This test validates the Channel class hierarchy and ensures proper
+/// This test checks the Channel class hierarchy and ensures expected
 /// channel type handling. It tests:
 /// - Construction of all supported channel types
 /// - Parameter validation and bounds checking
 /// - Error handling for invalid channel types
 /// - Identifier construction consistency
 ///
-/// The test structure separates valid and invalid channel types to ensure
-/// both successful construction and proper error handling are tested.
+/// The test structure separates valid and invalid channel types to check
+/// both successful construction and expected error handling are tested.
 ///////////////////////////////////////////
 TEST_F(NoiseTest, ChannelClassConstructionComprehensive) {
     std::tuple<double, double, int> noiseRange = {0.001, 0.1, 10};
@@ -337,7 +378,7 @@ TEST_F(NoiseTest, ChannelClassConstructionComprehensive) {
         {0.001, 0.01, 5},      // Small range - typical for high-fidelity scenarios
         {0.01, 0.1, 10},       // Medium range - common experimental conditions
         {0.1, 0.5, 20},        // Large range - stress testing
-        {0.5, 1.0, 50}         // Full range - comprehensive analysis
+        {0.5, 1.0, 50}         // Upper-half range
     };
     
     for (const auto& channelType : channelTypes) {
@@ -357,7 +398,7 @@ TEST_F(NoiseTest, ChannelClassConstructionComprehensive) {
         }
     }
     
-    // Test invalid channel types to ensure proper error handling
+    // Test invalid channel types to check expected error handling
     std::vector<std::string> invalidChannelTypes = {
         "NonExistentChannel",
         "InvalidChannel(1|2|3)",
@@ -374,13 +415,13 @@ TEST_F(NoiseTest, ChannelClassConstructionComprehensive) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for channel identifier construction and parsing
+/// @brief Test for channel identifier construction and parsing
 ///
-/// This test validates the channel identifier system, ensuring that:
-/// - Basic channel names generate proper identifiers
+/// This test checks the channel identifier system, checking that:
+/// - Basic channel names generate expected identifiers
 /// - Parameterized channels include their arguments in identifiers
 /// - Identifiers are consistent across multiple calls
-/// - Argument parsing works correctly for all channel types
+/// - Argument parsing matches expected behavior for all channel types
 ///
 /// The test structure separates basic channels from parameterized ones to
 /// test different parsing scenarios systematically.
@@ -443,17 +484,17 @@ TEST_F(NoiseTest, ChannelIdentifierConstructionComprehensive) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for noise range validation and edge cases
+/// @brief Test for noise range validation and edge cases
 ///
-/// This test ensures that noise ranges are properly validated and that
+/// This test checks that noise ranges are validated and that
 /// edge cases are handled correctly. It tests:
 /// - Valid ranges across different scales
 /// - Boundary conditions (0.0, 1.0, single points)
 /// - High-resolution scenarios
 /// - Very small ranges for precision testing
 ///
-/// The test structure separates valid ranges from edge cases to ensure
-/// comprehensive coverage of boundary conditions and normal operation.
+/// The test structure separates valid ranges from edge cases to check
+/// coverage of boundary conditions and normal operation.
 ///////////////////////////////////////////
 TEST_F(NoiseTest, NoiseRangeValidationComprehensive) {
     // Test valid ranges across different scales
@@ -461,7 +502,7 @@ TEST_F(NoiseTest, NoiseRangeValidationComprehensive) {
         {0.001, 0.01, 5},      // Small range - typical for high-fidelity gates
         {0.01, 0.1, 10},       // Medium range - common experimental conditions
         {0.1, 1.0, 20},        // Large range - stress testing
-        {0.0, 1.0, 100},       // Full range - comprehensive analysis
+        {0.0, 1.0, 100},       // Full range
         {1e-6, 1e-3, 10}       // Very small range - precision testing
     };
     
@@ -481,7 +522,7 @@ TEST_F(NoiseTest, NoiseRangeValidationComprehensive) {
         ) << "Should not throw for valid range: " << min << " to " << max << " with resolution " << resolution;
     }
     
-    // Test edge cases to ensure robust boundary handling
+    // Test edge cases to check boundary handling
     std::vector<std::tuple<double, double, int>> edgeRanges = {
         {0.0, 0.1, 1},      // Single point at minimum boundary
         {0.1, 0.1, 1},      // Single point in middle
@@ -507,9 +548,9 @@ TEST_F(NoiseTest, NoiseRangeValidationComprehensive) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for channel parameter parsing and validation
+/// @brief Test for channel parameter parsing and validation
 ///
-/// This test validates the parameter parsing system for different channel types.
+/// This test checks the parameter parsing system for different channel types.
 /// It tests:
 /// - Depolarizing channels with various parameter formats
 /// - Unitary channels with different rotation axes
@@ -517,7 +558,7 @@ TEST_F(NoiseTest, NoiseRangeValidationComprehensive) {
 /// - Parameter format validation and error handling
 ///
 /// The test structure groups channels by type to test parsing logic
-/// systematically and ensure robust parameter handling.
+/// systematically and ensure parameter handling.
 ///////////////////////////////////////////
 TEST_F(NoiseTest, ChannelParameterParsingComprehensive) {
     // Test Depolarizing with various parameter formats
@@ -641,16 +682,16 @@ TEST_F(NoiseTest, ChannelParameterParsingComprehensive) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for noise range mathematical properties and generation
+/// @brief Test for noise range mathematical properties and generation
 ///
-/// This test validates the mathematical properties of noise ranges and ensures
+/// This test checks the mathematical properties of noise ranges and ensures
 /// that noise parameters can be generated correctly. It tests:
 /// - Range validation and bounds checking
 /// - Parameter generation for different resolutions
 /// - Mathematical consistency of generated parameters
 /// - Edge cases and boundary conditions
 ///
-/// The test structure uses multiple range configurations to ensure robust
+/// The test structure uses multiple range configurations to check
 /// mathematical validation across different scenarios.
 ///////////////////////////////////////////
 TEST_F(NoiseTest, NoiseRangeMathematicalPropertiesComprehensive) {
@@ -659,7 +700,7 @@ TEST_F(NoiseTest, NoiseRangeMathematicalPropertiesComprehensive) {
         {0.001, 0.01, 5},      // Small range, low resolution - typical for high-fidelity gates
         {0.01, 0.1, 10},       // Medium range, medium resolution - common experimental range
         {0.1, 1.0, 20},        // Large range, high resolution - stress testing scenarios
-        {0.0, 1.0, 100},       // Full range, very high resolution - comprehensive analysis
+        {0.0, 1.0, 100},       // Full range, high resolution
         {1e-6, 1e-3, 10},      // Very small range - precision testing
         {0.5, 0.5, 1},         // Single point - boundary case
         {0.0, 0.1, 1},         // Single point at minimum boundary
@@ -708,7 +749,7 @@ TEST_F(NoiseTest, NoiseRangeMathematicalPropertiesComprehensive) {
 ///////////////////////////////////////////
 /// @brief Test for channel conversion sequence: Kraus to PTM to Choi to Kraus to Choi to PTM to Choi
 ///
-/// This test validates the complete channel conversion sequence as requested by the user.
+/// This test checks the complete channel conversion sequence as requested by the user.
 /// The PTM matrices should be the same and the Choi matrices should be the same.
 /// The Kraus operators will likely be different since they don't uniquely define a channel.
 ///////////////////////////////////////////
@@ -765,17 +806,17 @@ TEST_F(NoiseTest, ChannelConversionSequence) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for noise resolution functionality and parameter generation
+/// @brief Test for noise resolution functionality and parameter generation
 ///
-/// This test validates that noise resolution settings work correctly and that
+/// This test checks that noise resolution settings match expected behavior and that
 /// the correct number of parameters are generated. It tests:
 /// - Different resolution values from 1 to 1000
 /// - Parameter generation consistency
 /// - Step size calculations
 /// - Boundary condition handling
 ///
-/// The test structure systematically tests resolution values to ensure
-/// robust parameter generation across different scales.
+/// The test structure systematically tests resolution values to check
+/// parameter generation across different scales.
 ///////////////////////////////////////////
 TEST_F(NoiseTest, NoiseResolutionFunctionalityComprehensive) {
     // Test various resolution values with actual noise generation
@@ -852,16 +893,16 @@ TEST_F(NoiseTest, NoiseResolutionFunctionalityComprehensive) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for noise range bounds functionality and boundary conditions
+/// @brief Test for noise range bounds functionality and boundary conditions
 ///
-/// This test validates that noise range bounds are handled correctly and that
+/// This test checks that noise range bounds are handled correctly and that
 /// boundary conditions work as expected. It tests:
 /// - Minimum and maximum boundary values (0.0, 1.0)
 /// - Near-boundary values for precision testing
 /// - Single-point ranges at various positions
 /// - Parameter generation at boundaries
 ///
-/// The test structure focuses on boundary conditions to ensure robust
+/// The test structure focuses on boundary conditions to check
 /// handling of edge cases in noise parameter generation.
 ///////////////////////////////////////////
 TEST_F(NoiseTest, NoiseRangeBoundsFunctionalityComprehensive) {
@@ -869,7 +910,7 @@ TEST_F(NoiseTest, NoiseRangeBoundsFunctionalityComprehensive) {
     std::vector<std::tuple<double, double, int>> testBounds = {
         {0.0, 0.1, 5},      // Min at 0.0 - minimum boundary
         {0.1, 1.0, 5},      // Max at 1.0 - maximum boundary
-        {0.0, 1.0, 10},     // Full range - complete boundary coverage
+        {0.0, 1.0, 10},     // Full range including both boundaries
         {0.001, 0.999, 20}, // Near bounds - precision testing
         {1e-9, 1.0, 100},   // Very small min - extreme boundary
         {0.0, 1.0 - 1e-9, 100}, // Very close to max - extreme boundary
@@ -922,9 +963,9 @@ TEST_F(NoiseTest, NoiseRangeBoundsFunctionalityComprehensive) {
 ///////////////////////////////////////////
 /// @brief Test for two-qubit amplitude damping Kraus/PTM generation and caching
 ///
-/// This test validates the exact two-qubit operator path through `Channel` and
+/// This test checks the exact two-qubit operator path through `Channel` and
 /// `ChannelBase` using amplitude damping as a representative non-Pauli channel.
-/// It ensures that:
+/// It checks:
 /// - `GetKrausOperators(..., 2)` returns valid 4x4 Kraus operators
 /// - the two-qubit Kraus set is trace preserving
 /// - `GetPauliTransferMatrix(..., 2)` returns a 16x16 PTM consistent with the Kraus set
@@ -983,9 +1024,9 @@ TEST_F(NoiseTest, TwoQubitAmplitudeDampingKrausAndPTMAreCached) {
 ///////////////////////////////////////////
 /// @brief Test for two-qubit depolarizing distributions and caching
 ///
-/// This test validates the distribution/caching path for two-qubit channels
+/// This test checks the distribution/caching path for two-qubit channels
 /// using the equal-ratio depolarizing channel, which has a simple closed-form
-/// exact distribution over the 16 two-qubit Pauli operators. It ensures that:
+/// exact distribution over the 16 two-qubit Pauli operators. It checks:
 /// - the exact distribution contains one identity term plus 15 non-identity terms
 /// - non-identity probabilities are uniform for the equal-ratio two-qubit channel
 /// - the sampling distribution is normalized and keyed consistently
@@ -1152,14 +1193,14 @@ TEST_F(NoiseTest, EventProbabilityUsesRecordedChannelIdentity) {
     trialData.SetFaultConfiguration(faultConfiguration);
 
     const double noiseParameter = 1e-3;
-    const auto absoluteProbability = [&](uint8_t channelIndex) {
+    const auto AbsoluteProbability = [&](uint8_t channelIndex) {
         const auto& distribution = noise.GetChannel(channelIndex)().GetSamplingDistribution(noiseParameter, 1);
         return distribution.at("X");
     };
 
     const double expectedProbability =
-        absoluteProbability(hadamardChannelIndex) *
-        absoluteProbability(idleChannelIndex);
+        AbsoluteProbability(hadamardChannelIndex) *
+        AbsoluteProbability(idleChannelIndex);
     const double allIdentityProbability =
         noise.localization().GetAllIdentityProbability(noise, noiseParameter);
     EXPECT_NEAR(
@@ -1221,19 +1262,19 @@ TEST_F(NoiseTest, EventProbabilityIncludesNoFaultSitesForHeterogeneousTrials) {
 
     const double noiseParameter = 1e-3;
     const uint8_t channelIndex = noise.GetChannelIndex(Channel::ConstructChannelIdentifier("Depolarizing(X:1|Y:0|Z:0)"));
-    const auto absoluteX = [&](double configuredInfidelity) {
+    const auto AbsoluteX = [&](double configuredInfidelity) {
         const double effectiveInfidelity = configuredInfidelity * noiseParameter;
         const auto& distribution = noise.GetChannel(channelIndex)().GetSamplingDistribution(effectiveInfidelity, 1);
         return distribution.at("X");
     };
-    const auto identityFactor = [&](double configuredInfidelity) {
+    const auto IdentityFactor = [&](double configuredInfidelity) {
         const double effectiveInfidelity = configuredInfidelity * noiseParameter;
         const auto& distribution = noise.GetChannel(channelIndex)().GetSamplingDistribution(effectiveInfidelity, 1);
         return distribution.at("I");
     };
 
     const auto& weights = noise.localization().GetEncodedLocalizedWeights();
-    const double expectedProbability = absoluteX(weights[0]) * absoluteX(weights[1]) * identityFactor(weights[2]);
+    const double expectedProbability = AbsoluteX(weights[0]) * AbsoluteX(weights[1]) * IdentityFactor(weights[2]);
     const double allIdentityProbability =
         noise.localization().GetAllIdentityProbability(noise, noiseParameter);
 
@@ -1422,7 +1463,7 @@ TEST_F(NoiseTest, LocalizationSamplingRespondsToNoiseParameterUpdates) {
     encoding().Initialize(circuitLayouts, initObs, noise, false, false);
     noise.localization().Initialize(encoding, noise);
 
-    auto estimateHSelectionRate = [&](double noiseParameter) -> double {
+    auto EstimateHSelectionRate = [&](double noiseParameter) -> double {
         noise.localization().UpdateNoiseParameter(noiseParameter, 1);
         noise.localization().ConstructNoiseMap(encoding, noise);
 
@@ -1444,7 +1485,7 @@ TEST_F(NoiseTest, LocalizationSamplingRespondsToNoiseParameterUpdates) {
         return static_cast<double>(hSelections) / static_cast<double>(numTrials);
     };
 
-    auto expectedHSelectionRate = [&](double noiseParameter) {
+    auto ExpectedHSelectionRate = [&](double noiseParameter) {
         const auto& depolarizingChannel = noise.GetChannel(
             noise.GetChannelIndex(Channel::ConstructChannelIdentifier("Depolarizing(X:1|Y:0|Z:0)")));
         const auto& amplitudeChannel = noise.GetChannel(
@@ -1457,10 +1498,10 @@ TEST_F(NoiseTest, LocalizationSamplingRespondsToNoiseParameterUpdates) {
     const double lowNoise = 1e-3;
     const double highNoise = 1e-2;
 
-    const double empiricalLow = estimateHSelectionRate(lowNoise);
-    const double empiricalHigh = estimateHSelectionRate(highNoise);
-    const double expectedLow = expectedHSelectionRate(lowNoise);
-    const double expectedHigh = expectedHSelectionRate(highNoise);
+    const double empiricalLow = EstimateHSelectionRate(lowNoise);
+    const double empiricalHigh = EstimateHSelectionRate(highNoise);
+    const double expectedLow = ExpectedHSelectionRate(lowNoise);
+    const double expectedHigh = ExpectedHSelectionRate(highNoise);
 
     EXPECT_NEAR(empiricalLow, expectedLow, 0.05);
     EXPECT_NEAR(empiricalHigh, expectedHigh, 0.05);

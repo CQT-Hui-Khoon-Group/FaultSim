@@ -1,8 +1,8 @@
 ////////////////////////////////////////////////////////////
 /// @file test_channel_implementations.cpp
-/// @brief Comprehensive test suite for specific channel implementations in FaultSim
+/// @brief Tests for concrete noise channel implementations in FaultSim.
 ///
-/// This test file validates the specific channel implementations including:
+/// This test file checks the specific channel implementations including:
 /// - Depolarizing channel with various parameter configurations
 /// - Amplitude damping channel
 /// - Unitary channel with different rotation axes
@@ -11,8 +11,8 @@
 /// - Channel parameter parsing and validation
 /// - Channel-specific mathematical properties
 ///
-/// The tests are designed to ensure robust quantum channel simulation for quantum error correction
-/// research, covering both theoretical correctness and practical implementation details.
+/// The tests check parsing, Kraus/PTM construction, distribution generation, and selected
+/// numerical properties through the public channel APIs.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -285,6 +285,9 @@ protected:
 
     ///////////////////////////////////////////
     /// @brief Computes @f$\sum_i K_i^\dagger K_i@f$ for a Kraus list (identity for trace-preserving maps).
+    ///
+    /// @param krausOperators Kraus operators whose conjugate products are summed.
+    /// @return Matrix sum @f$\sum_i K_i^\dagger K_i@f$; empty matrix for an empty input list.
     ///////////////////////////////////////////
     Eigen::MatrixXcd SumKrausConjugateProducts(
         const std::vector<Eigen::MatrixXcd>& krausOperators) const {
@@ -301,6 +304,10 @@ protected:
 
     ///////////////////////////////////////////
     /// @brief Verifies CPTP trace-preservation completeness @f$\sum_i K_i^\dagger K_i = I@f$.
+    ///
+    /// @param krausOperators Kraus operators checked for trace preservation.
+    /// @param contextLabel Label included in assertion output.
+    /// @param tolerance Absolute matrix-comparison tolerance.
     ///////////////////////////////////////////
     void ExpectKrausCompletenessIdentity(
         const std::vector<Eigen::MatrixXcd>& krausOperators,
@@ -317,6 +324,10 @@ protected:
 
     ///////////////////////////////////////////
     /// @brief Verifies the codebase PTM convention for trace-preserving maps: row 0 is \(e_0^T\) (identity Pauli coefficient preserved).
+    ///
+    /// @param channelPtm Pauli transfer matrix checked for the trace-preserving first-row convention.
+    /// @param contextLabel Label included in assertion output.
+    /// @param tolerance Absolute row-comparison tolerance.
     ///////////////////////////////////////////
     void ExpectTracePreservingPtmFirstRow(
         const Eigen::MatrixXd& channelPtm,
@@ -330,6 +341,11 @@ protected:
 
     ///////////////////////////////////////////
     /// @brief Verifies `GetPauliTransferMatrix` matches `ComputePauliTransferMatrix` on the same Kraus list.
+    ///
+    /// @param channelPtm PTM returned by the channel implementation.
+    /// @param krausOperators Kraus operators used to recompute the reference PTM.
+    /// @param contextLabel Label included in assertion output.
+    /// @param tolerance Absolute matrix-comparison tolerance.
     ///////////////////////////////////////////
     void ExpectPtmConsistentWithKraus(
         const Eigen::MatrixXd& channelPtm,
@@ -344,6 +360,14 @@ protected:
 
     ///////////////////////////////////////////
     /// @brief Runs completeness, TP first row, and PTM–Kraus consistency for one channel / qubit count.
+    ///
+    /// @param channel Channel implementation queried for Kraus operators and PTMs.
+    /// @param caseLabel Label included in assertion output.
+    /// @param channelInfidelity Channel infidelity passed to the channel.
+    /// @param numQubits Channel arity passed to the channel.
+    /// @param krausTol Tolerance for Kraus trace-preservation checks.
+    /// @param ptmTol Tolerance for PTM first-row checks.
+    /// @param matchTol Tolerance for PTM-vs-Kraus consistency checks.
     ///////////////////////////////////////////
     void ExpectValidKrausAndPtmRepresentations(
         ChannelBase& channel,
@@ -371,6 +395,9 @@ protected:
 
     ///////////////////////////////////////////
     /// @brief Reference single-qubit amplitude-damping Kraus operators at strength @p gamma.
+    ///
+    /// @param gamma Damping probability in `[0, 1]`.
+    /// @return Reference Kraus operators for one-qubit amplitude damping.
     ///////////////////////////////////////////
     std::vector<Eigen::MatrixXcd> BuildReferenceSingleQubitAmplitudeDampingKraus(double gamma) const {
         if (gamma < 0.0 || gamma > 1.0) {
@@ -386,6 +413,10 @@ protected:
 
     ///////////////////////////////////////////
     /// @brief Reference @f$E_\gamma \otimes E_{a\gamma}@f$ Kraus operators (qubit 1 then qubit 2).
+    ///
+    /// @param gamma Base damping probability for the first qubit.
+    /// @param modifier Multiplier applied to @p gamma for the second qubit.
+    /// @return Tensor-product two-qubit amplitude-damping Kraus operators.
     ///////////////////////////////////////////
     std::vector<Eigen::MatrixXcd> BuildReferenceTensorTwoQubitAmplitudeDampingKraus(
         double gamma,
@@ -406,6 +437,11 @@ protected:
 
     ///////////////////////////////////////////
     /// @brief Returns true when two Kraus sets induce the same channel (PTM match).
+    ///
+    /// @param krausA First Kraus set.
+    /// @param krausB Second Kraus set.
+    /// @param tolerance Absolute PTM-comparison tolerance.
+    /// @return True if both non-empty Kraus sets produce approximately equal PTMs.
     ///////////////////////////////////////////
     bool KrausSetsInduceSameChannel(
         const std::vector<Eigen::MatrixXcd>& krausA,
@@ -421,6 +457,14 @@ protected:
 
     ///////////////////////////////////////////
     /// @brief Reference general two-qubit amplitude-damping Kraus (mirrors production CPTP checks).
+    ///
+    /// @param gamma Base damping probability applied to each listed transition rate.
+    /// @param rate01to00 Relative rate for @f$|01\rangle \to |00\rangle@f$.
+    /// @param rate10to00 Relative rate for @f$|10\rangle \to |00\rangle@f$.
+    /// @param rate11to10 Relative rate for @f$|11\rangle \to |10\rangle@f$.
+    /// @param rate11to01 Relative rate for @f$|11\rangle \to |01\rangle@f$.
+    /// @param rate11to00 Relative rate for @f$|11\rangle \to |00\rangle@f$.
+    /// @return Reference Kraus operators for the configured two-qubit damping process.
     ///////////////////////////////////////////
     std::vector<Eigen::MatrixXcd> BuildReferenceGeneralTwoQubitAmplitudeDampingKraus(
         double gamma,
@@ -480,7 +524,7 @@ protected:
 ///////////////////////////////////////////
 /// @brief Test for depolarizing channel parameter parsing
 ///
-/// This test validates that depolarizing channel parameters are parsed correctly
+/// This test checks that depolarizing channel parameters are parsed correctly
 /// from various input formats.
 ///////////////////////////////////////////
 TEST_F(ChannelImplementationsTest, DepolarizingParameterParsing) {
@@ -512,8 +556,8 @@ TEST_F(ChannelImplementationsTest, DepolarizingParameterParsing) {
 ///////////////////////////////////////////
 /// @brief Test for depolarizing channel argument normalization
 ///
-/// This test validates that depolarizing channel arguments are normalized correctly
-/// to ensure consistent channel identification.
+/// This test checks that depolarizing channel arguments are normalized correctly
+/// to check consistent channel identification.
 ///////////////////////////////////////////
 TEST_F(ChannelImplementationsTest, DepolarizingArgumentNormalization) {
     // Test normalization of balanced channel
@@ -540,7 +584,7 @@ TEST_F(ChannelImplementationsTest, DepolarizingArgumentNormalization) {
 ///////////////////////////////////////////
 /// @brief Test for depolarizing channel Kraus operator generation
 ///
-/// This test validates that depolarizing channels generate correct Kraus operators
+/// This test checks that depolarizing channels generate correct Kraus operators
 /// for different parameter configurations.
 ///////////////////////////////////////////
 TEST_F(ChannelImplementationsTest, DepolarizingKrausOperatorGeneration) {
@@ -589,7 +633,7 @@ TEST_F(ChannelImplementationsTest, DepolarizingKrausOperatorGeneration) {
 ///////////////////////////////////////////
 /// @brief Test for amplitude damping channel
 ///
-/// This test validates that amplitude damping channels work correctly
+/// This test checks that amplitude damping channels match expected behavior
 /// and generate appropriate Kraus operators.
 ///////////////////////////////////////////
 TEST_F(ChannelImplementationsTest, AmplitudeDampingChannel) {
@@ -971,7 +1015,7 @@ TEST_F(ChannelImplementationsTest, PauliTwirlingReferenceStrengthPreservesAverag
 ///////////////////////////////////////////
 /// @brief Test for unitary channel with different rotation axes
 ///
-/// This test validates that unitary channels work correctly
+/// This test checks that unitary channels match expected behavior
 /// for different rotation axes.
 ///////////////////////////////////////////
 TEST_F(ChannelImplementationsTest, UnitaryChannelRotations) {
@@ -1144,7 +1188,7 @@ TEST_F(ChannelImplementationsStandaloneTest, UnitaryTwoQubitGeneratorIsHermitian
 ///////////////////////////////////////////
 /// @brief Test for nonunitary channel
 ///
-/// This test validates that nonunitary channels work correctly
+/// This test checks that nonunitary channels match expected behavior
 /// and generate appropriate Kraus operators.
 ///////////////////////////////////////////
 TEST_F(ChannelImplementationsTest, NonunitaryChannel) {
@@ -1261,7 +1305,7 @@ TEST_F(ChannelImplementationsStandaloneTest, NonunitaryTwoQubitUsesLocalCorrelat
 ///////////////////////////////////////////
 /// @brief Test for nonunitary with fixed ratios channel
 ///
-/// This test validates that nonunitary with fixed ratios channels work correctly
+/// This test checks that nonunitary with fixed ratios channels match expected behavior
 /// and generate appropriate Kraus operators.
 ///////////////////////////////////////////
 TEST_F(ChannelImplementationsTest, NonunitaryWithFixedRatiosChannel) {
@@ -1386,7 +1430,7 @@ TEST(NonunitaryWithFixedRatiosGenerationTest, TwoQubitCorrelatedLabelsRespectSel
     }
 
     const auto& layouts = GetStabilizerChannelCircuitLayouts(2);
-    const auto expectAllowedCorrelatedLabels =
+    const auto ExpectAllowedCorrelatedLabels =
         [&](const std::unordered_map<std::string, std::string>& labels) {
             ASSERT_EQ(labels.size(), ratios.size());
             for (const auto& [singleQubitLabel, twoQubitLabel] : labels) {
@@ -1416,8 +1460,8 @@ TEST(NonunitaryWithFixedRatiosGenerationTest, TwoQubitCorrelatedLabelsRespectSel
                     << " must contain matching S_i " << singleQubitLabel;
             }
         };
-    expectAllowedCorrelatedLabels(correlatedLabels);
-    expectAllowedCorrelatedLabels(weightedCorrelatedLabels);
+    ExpectAllowedCorrelatedLabels(correlatedLabels);
+    ExpectAllowedCorrelatedLabels(weightedCorrelatedLabels);
 }
 
 ///////////////////////////////////////////
@@ -1448,7 +1492,7 @@ TEST(NonunitaryWithFixedRatiosGenerationTest, TwoQubitExactDistributionReconstru
 ///////////////////////////////////////////
 /// @brief Test for channel proportional scaling
 ///
-/// This test validates that different channel types have appropriate
+/// This test checks that different channel types have appropriate
 /// proportional scaling behavior.
 ///////////////////////////////////////////
 TEST_F(ChannelImplementationsTest, ChannelProportionalScaling) {
@@ -1481,7 +1525,7 @@ TEST_F(ChannelImplementationsTest, ChannelProportionalScaling) {
 ///////////////////////////////////////////
 /// @brief Test for channel exact distributions
 ///
-/// This test validates that different channel types generate
+/// This test checks that different channel types generate
 /// appropriate exact distributions.
 ///////////////////////////////////////////
 TEST_F(ChannelImplementationsTest, ChannelExactDistributions) {
@@ -1525,7 +1569,7 @@ TEST_F(ChannelImplementationsTest, ChannelExactDistributions) {
 ///////////////////////////////////////////
 /// @brief Test for channel sampling distributions
 ///
-/// This test validates that different channel types generate
+/// This test checks that different channel types generate
 /// appropriate sampling distributions.
 ///////////////////////////////////////////
 TEST_F(ChannelImplementationsTest, ChannelSamplingDistributions) {
@@ -1577,7 +1621,7 @@ TEST_F(ChannelImplementationsTest, ChannelSamplingDistributions) {
 ///////////////////////////////////////////
 /// @brief Test for multi-qubit channel operations
 ///
-/// This test validates that channels work correctly for multi-qubit systems.
+/// This test checks that channels match expected behavior for multi-qubit systems.
 ///////////////////////////////////////////
 TEST_F(ChannelImplementationsTest, MultiQubitChannelOperations) {
     double testStrength = 0.1;
@@ -1627,7 +1671,7 @@ TEST_F(ChannelImplementationsTest, MultiQubitChannelOperations) {
 ///////////////////////////////////////////
 /// @brief Test for channel strength optimization
 ///
-/// This test validates that channel strength is optimized correctly
+/// This test checks that channel strength is optimized correctly
 /// for different channel types.
 ///////////////////////////////////////////
 TEST_F(ChannelImplementationsTest, ChannelStrengthOptimization) {
@@ -1663,7 +1707,7 @@ TEST_F(ChannelImplementationsTest, ChannelStrengthOptimization) {
 ///////////////////////////////////////////
 /// @brief Test for zero-target infidelity optimization stability.
 ///
-/// This test validates that optimization-based channels can evaluate
+/// This test checks that optimization-based channels can evaluate
 /// strength at zero target infidelity without division-by-zero behavior.
 ///////////////////////////////////////////
 TEST_F(ChannelImplementationsTest, ZeroTargetInfidelityOptimizationStability) {
@@ -1694,7 +1738,7 @@ TEST_F(ChannelImplementationsTest, NonunitaryNormalizationRejectsSingleOperator)
 ///////////////////////////////////////////
 /// @brief Test for numerical stability
 ///
-/// This test validates that the functions are numerically stable
+/// This test checks that the functions are numerically stable
 /// for various input ranges and edge cases.
 ///////////////////////////////////////////
 TEST_F(ChannelImplementationsTest, NumericalStability) {

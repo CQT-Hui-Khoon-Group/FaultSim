@@ -49,8 +49,8 @@ Channel::Channel(
     throw std::invalid_argument(
         "The specified channel '" + channelScheme +
         "' is not implemented.\n"
-        "Please check the file src/Simulation/Quantum/Noise/Channel/Channel.hpp to ensure\n"
-        "the specified channel is integrated properly.\n");
+        "Please check the file src/Simulation/Noise/Channel/Channel.hpp to ensure\n"
+        "the specified channel is registered.\n");
   }
 }
 

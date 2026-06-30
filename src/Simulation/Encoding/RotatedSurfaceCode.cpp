@@ -118,7 +118,7 @@ RotatedPatchGeometry RotatedSurfaceCode::BuildPatchGeometry(
   }
 
   patchGeometry.syndromeQubits.reserve(static_cast<std::size_t>(distance * distance - 1));
-  const auto appendSyndromeQubit =
+  const auto AppendSyndromeQubit =
       [&patchGeometry, logicalBlockId](
           const int x,
           const int y) {
@@ -130,20 +130,20 @@ RotatedPatchGeometry RotatedSurfaceCode::BuildPatchGeometry(
       };
   for (int row = 0; row < distance - 1; ++row) {
     for (int col = 0; col < distance - 1; ++col) {
-      appendSyndromeQubit((2 * col) + 1, (2 * row) + 1);
+      AppendSyndromeQubit((2 * col) + 1, (2 * row) + 1);
     }
   }
   for (int col = 1; col < distance - 1; col += 2) {
-    appendSyndromeQubit((2 * col) + 1, 0);
+    AppendSyndromeQubit((2 * col) + 1, 0);
   }
   for (int col = 0; col < distance - 1; col += 2) {
-    appendSyndromeQubit((2 * col) + 1, 2 * (distance - 1));
+    AppendSyndromeQubit((2 * col) + 1, 2 * (distance - 1));
   }
   for (int row = 0; row < distance - 1; row += 2) {
-    appendSyndromeQubit(0, (2 * row) + 1);
+    AppendSyndromeQubit(0, (2 * row) + 1);
   }
   for (int row = 1; row < distance - 1; row += 2) {
-    appendSyndromeQubit(2 * (distance - 1), (2 * row) + 1);
+    AppendSyndromeQubit(2 * (distance - 1), (2 * row) + 1);
   }
   return patchGeometry;
 }
@@ -153,7 +153,7 @@ std::vector<RotatedStabilizerSpec> RotatedSurfaceCode::BuildStabilizerSpecs(
   std::vector<RotatedStabilizerSpec> specs;
   specs.reserve(patchGeometry.syndromeQubits.size());
   int stabilizerId = 0;
-  const auto appendSpec =
+  const auto AppendSpec =
       [&specs, &patchGeometry, &stabilizerId, this](
           const char pauliType,
           const std::vector<std::pair<int, int>>& supportCells,
@@ -177,23 +177,23 @@ std::vector<RotatedStabilizerSpec> RotatedSurfaceCode::BuildStabilizerSpecs(
 
   for (int row = 0; row < distance - 1; ++row) {
     for (int col = 0; col < distance - 1; ++col) {
-      appendSpec(
+      AppendSpec(
           ((row + col) % 2 == 0) ? 'Z' : 'X',
           {{row, col}, {row, col + 1}, {row + 1, col}, {row + 1, col + 1}},
           {0, 1, 2, 3});
     }
   }
   for (int col = 1; col < distance - 1; col += 2) {
-    appendSpec('Z', {{0, col}, {0, col + 1}}, {2, 3});
+    AppendSpec('Z', {{0, col}, {0, col + 1}}, {2, 3});
   }
   for (int col = 0; col < distance - 1; col += 2) {
-    appendSpec('Z', {{distance - 1, col}, {distance - 1, col + 1}}, {0, 1});
+    AppendSpec('Z', {{distance - 1, col}, {distance - 1, col + 1}}, {0, 1});
   }
   for (int row = 0; row < distance - 1; row += 2) {
-    appendSpec('X', {{row, 0}, {row + 1, 0}}, {1, 3});
+    AppendSpec('X', {{row, 0}, {row + 1, 0}}, {1, 3});
   }
   for (int row = 1; row < distance - 1; row += 2) {
-    appendSpec('X', {{row, distance - 1}, {row + 1, distance - 1}}, {0, 2});
+    AppendSpec('X', {{row, distance - 1}, {row + 1, distance - 1}}, {0, 2});
   }
   if (static_cast<std::size_t>(stabilizerId) != patchGeometry.syndromeQubits.size()) {
     throw std::runtime_error("RotatedSurfaceCode::BuildStabilizerSpecs: stabilizer/syndrome count mismatch.");
@@ -1393,7 +1393,7 @@ int ExtractRotatedDistanceValue(
     return std::stoi(trimmedArgs);
   }
 
-  const auto extractNamedValue = [&trimmedArgs](const std::string& key) -> std::string {
+  const auto ExtractNamedValue = [&trimmedArgs](const std::string& key) -> std::string {
     const std::size_t keyPosition = trimmedArgs.find(key);
     if (keyPosition == std::string::npos) {
       return {};
@@ -1406,9 +1406,9 @@ int ExtractRotatedDistanceValue(
     return trimmedArgs.substr(valueBegin, valueEnd - valueBegin);
   };
 
-  std::string distanceValue = extractNamedValue("distance=");
+  std::string distanceValue = ExtractNamedValue("distance=");
   if (distanceValue.empty()) {
-    distanceValue = extractNamedValue("qubits=");
+    distanceValue = ExtractNamedValue("qubits=");
   }
   if (!distanceValue.empty()) {
     return ParseRotatedPositiveInteger(distanceValue, trimmedArgs);

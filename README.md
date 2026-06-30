@@ -1,17 +1,17 @@
 # FaultSim: A Modular Quantum Simulation Framework
 
 [![C++ Standard](https://img.shields.io/badge/C%2B%2B-23-blue)](https://isocpp.org/std/the-standard)
-[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![License](https://img.shields.io/badge/license-MIT-green)](https://opensource.org/license/mit)
 
-FaultSim is a comprehensive, modular quantum error correction (QEC) simulation framework designed for research in fault-tolerant quantum computing. It provides a flexible architecture for simulating various quantum error correction codes, noise models, and decoding algorithms with high performance and extensibility.
+FaultSim is a modular quantum error correction (QEC) simulation framework designed for research in fault-tolerant quantum computing. It provides a flexible architecture for simulating quantum error correction codes, noise models, and decoding algorithms with high performance and extensibility.
 
 ## 🎯 Overview
 
 FaultSim enables researchers to:
 - **Simulate diverse QEC codes** including surface codes, stabilizer codes, and custom encodings
 - **Model realistic noise** with customizable quantum channels and localization strategies
-- **Compare decoding algorithms** including MWPM, UF, and custom decoders
-- **Analyze fault tolerance** through comprehensive statistical analysis and visualization
+- **Compare decoding algorithms** including MWPM and custom decoders
+- **Analyze fault tolerance** through statistical analysis and visualization
 - **Extend functionality** through a well-designed modular architecture
 
 ## 🏗️ Architecture & Design Philosophy
@@ -43,10 +43,12 @@ FaultSim/
 │       ├── Circuit/              # Quantum circuit implementations
 │       │   ├── CircuitBase.hpp   # Abstract circuit interface
 │       │   ├── Memory.hpp        # Memory state preparation
-│       │   ├── BellPair.hpp      # Bell pair generation
-│       │   └── Random.hpp        # Random Clifford circuits
+│       │   ├── Random.hpp        # Random Clifford circuits
+│       │   └── CircuitFile.hpp   # File-backed circuit layouts
 │       ├── Encoding/             # Quantum error correction codes
 │       │   ├── EncodingBase.hpp  # Abstract encoding interface
+│       │   ├── ErrorCorrectionCodeBase.hpp
+│       │   ├── CliNR.hpp
 │       │   ├── RotatedSurfaceCode.hpp
 │       │   ├── SteaneCode.hpp    # Steane code implementation
 │       │   └── None.hpp          # No encoding (logical=physical)
@@ -55,17 +57,25 @@ FaultSim/
 │       │   │   ├── ChannelBase.hpp
 │       │   │   ├── Depolarizing.hpp
 │       │   │   ├── AmplitudeDamping.hpp
+│       │   │   ├── PauliTwirling.hpp
+│       │   │   ├── Nonunitary.hpp
 │       │   │   └── Unitary.hpp
 │       │   └── Localization/     # Noise localization strategies
 │       │       ├── LocalizationBase.hpp
 │       │       ├── CircuitLevel.hpp
 │       │       ├── CodeCapacity.hpp
+│       │       ├── GateLevel.hpp
+│       │       ├── LocalizationFile.hpp
 │       │       └── Phenomenological.hpp
 │       ├── Decoding/             # Error correction decoders
 │       │   ├── DecoderBase.hpp   # Abstract decoder interface
 │       │   └── MWPM.hpp          # Minimum Weight Perfect Matching
-│       ├── Formalism/            # Quantum state representation
-│       │   └── StabilizerState.hpp
+│       ├── Simulator/            # Quantum state simulators
+│       │   ├── SimulatorBase.hpp
+│       │   ├── StateVector.hpp
+│       │   ├── DensityMatrix.hpp
+│       │   ├── StabilizerState.hpp
+│       │   └── PauliFrame.hpp
 │       ├── Experiment/           # Experiment orchestration
 │       ├── Collation/            # Data aggregation and analysis
 │       ├── Visualization/        # Plotting and visualization
@@ -73,13 +83,13 @@ FaultSim/
 │       ├── Logging/              # Logging and progress tracking
 │       ├── Progress/             # Progress reporting
 │       ├── Numerics/             # Statistical and numerical utilities
-│       ├── Graph/                # Graph data structures
 │       └── Utility/              # Common utilities and types
-├── include/                      # Third-party headers
+├── cmake/                        # CMake support files
 ├── Configs/                      # Configuration files
 ├── Resources/                    # Circuit and noise model resources
 ├── Data/                         # Simulation output data
 ├── Results/                      # Analysis and visualization results
+├── tests/                        # Unit, integration, and performance tests
 └── docs/                         # Generated documentation
 ```
 
@@ -91,8 +101,8 @@ The circuit system provides a flexible framework for defining quantum circuits:
 
 - **`CircuitBase`**: Abstract interface for all circuit types
 - **`Memory`**: State preparation and memory experiments
-- **`BellPair`**: Bell pair generation and entanglement experiments
 - **`Random`**: Random Clifford circuit generation
+- **`CircuitFile`**: File-backed circuit layout loading
 
 **Extensibility**: Add new circuit types by inheriting from `CircuitBase` and implementing the required interface.
 
@@ -101,6 +111,8 @@ The circuit system provides a flexible framework for defining quantum circuits:
 The encoding system implements quantum error correction codes:
 
 - **`EncodingBase`**: Abstract interface for all encoding schemes
+- **`ErrorCorrectionCodeBase`**: Shared base for QEC code implementations
+- **`CliNR`**: CliNR code implementation
 - **`RotatedSurfaceCode`**: Rotated surface code with configurable distances
 - **`SteaneCode`**: 7-qubit Steane code implementation
 - **`None`**: Identity encoding (no error correction)
@@ -119,12 +131,16 @@ The noise system models quantum noise with two components:
 - **`ChannelBase`**: Abstract quantum channel interface
 - **`Depolarizing`**: Pauli noise with configurable ratios
 - **`AmplitudeDamping`**: Energy relaxation noise
+- **`PauliTwirling`**: Pauli-twirled channel approximations
+- **`Nonunitary`** and **`NonunitaryWithFixedRatios`**: General nonunitary channel models
 - **`Unitary`**: Unitary error channels
 
 #### Localization (`src/Simulation/Noise/Localization/`)
 - **`LocalizationBase`**: Abstract noise localization interface
 - **`CircuitLevel`**: Realistic circuit-level noise
 - **`CodeCapacity`**: Ideal code capacity noise
+- **`GateLevel`**: Gate-localized noise models
+- **`LocalizationFile`**: File-backed localization data
 - **`Phenomenological`**: Phenomenological noise models
 
 **Extensibility**: Add new noise models by:
@@ -136,18 +152,22 @@ The noise system models quantum noise with two components:
 The decoding system implements error correction algorithms:
 
 - **`DecoderBase`**: Abstract decoder interface
-- **`MWPM`**: Minimum Weight Perfect Matching using PyMatching
+- **`MWPM`**: Minimum Weight Perfect Matching backed by PyMatching/libstim
 
 **Extensibility**: Implement new decoders by inheriting from `DecoderBase` and providing:
 - Decoder graph construction
 - Syndrome decoding logic
 - Error correction output
 
-### 5. Formalism (`src/Simulation/Formalism/`)
+### 5. Simulator System (`src/Simulation/Simulator/`)
 
-The formalism system provides quantum state representation:
+The simulator system provides interchangeable quantum state representations:
 
+- **`SimulatorBase`**: Shared simulator interface
+- **`StateVector`**: Dense state-vector simulation
+- **`DensityMatrix`**: Density-matrix simulation
 - **`StabilizerState`**: Efficient stabilizer state simulation
+- **`PauliFrame`**: Pauli-frame tracking for Clifford-style workflows
 - Supports all Clifford operations and measurements
 - Optimized for large-scale simulations
 
@@ -156,13 +176,24 @@ The formalism system provides quantum state representation:
 ### Prerequisites
 
 - **C++23** compatible compiler (GCC 14+, Clang 16+, MSVC 2022)
-- **CMake** 3.16 or higher
-- **Python 3.8+** with PyMatching
+- **CMake** 4.1 or higher
+- **Python 3** development components and **Qiskit**; Qiskit is the only Python package dependency
 - **Eigen3** (linear algebra)
+- **TBB** (parallel runtime)
+- **pkg-config** (native package discovery)
 - **GLPK** (linear programming)
-- **COIN-OR** (optimization)
+- **COIN-OR CLP** and **CoinUtils** (linear optimization)
 - **NLopt** (nonlinear optimization)
-- **Doxygen** (documentation generation)
+- **argparse**, **inipp**, and **nlohmann_json** (configuration and structured data)
+- **ALGLIB**, **SCS**, **SCIP**, **QuEST**, **PyMatching/libstim**, and **pybind11**
+- **GoogleTest** for the test suite
+- **GNUplot** for visualization output
+
+Optional documentation tools:
+
+- **Doxygen** for generated API documentation
+- **Graphviz** (`dot`) for Doxygen diagrams
+- **LaTeX** (`pdflatex`) and **makeindex** for PDF documentation
 
 ### Installation
 
@@ -171,16 +202,17 @@ The formalism system provides quantum state representation:
 git clone https://github.com/your-repo/FaultSim.git
 cd FaultSim
 
-# Install Python dependencies
-pip install pymatching
+# Install the Python dependency (Qiskit)
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
 
 # Build the project
-mkdir build && cd build
-cmake ..
-make -j$(nproc)
+cmake -S . -B build
+cmake --build build -j
 
 # Generate documentation (optional)
-make docs
+cmake --build build --target docs
 ```
 
 ### Basic Usage
@@ -202,7 +234,7 @@ FaultSim uses INI-style configuration files. Key sections:
 
 ```ini
 [CodeInit]
-CircuitLayouts = Memory(Z)
+CircuitLayouts = Memory(+Z)
 LogicalMetric = Infidelity
 PhysicalMetric = ChannelInfidelity(WRST)
 Encodings = RotatedSurfaceCode(3), RotatedSurfaceCode(5)
@@ -312,7 +344,7 @@ else if (decoderName == "MyDecoder") {
 
 ## 📊 Performance Features
 
-- **Parallel Processing**: Full parallelization using C++17 execution policies
+- **Parallel Processing**: C++23 implementation with TBB-backed parallel runtime support
 - **Memory Optimization**: Efficient data structures and caching mechanisms
 - **Lazy Evaluation**: On-demand computation of expensive operations
 - **Caching System**: Persistent storage of computed results
@@ -330,7 +362,7 @@ FaultSim is designed for research in:
 
 ## 📈 Output and Analysis
 
-FaultSim generates comprehensive outputs:
+FaultSim generates simulation outputs:
 - **Raw simulation data** in binary format
 - **Statistical analysis** with confidence intervals
 - **Automated visualization** using GNUplot
@@ -348,9 +380,11 @@ We welcome contributions! Please see our [Contributing Guidelines](CONTRIBUTING.
 
 - **ALGLIB** for numerical optimization
 - **Eigen3** for linear algebra operations
-- **PyMatching** for MWPM decoding
+- **TBB** for parallel runtime support
+- **PyMatching/libstim** for MWPM decoding
+- **QuEST** for quantum simulation support
+- **SCIP**, **SCS**, **GLPK**, **NLopt**, and **COIN-OR CLP/CoinUtils** for optimization routines
 - **GNUplot** for visualization
-- **COIN-OR** for optimization algorithms
 
 ## 📞 Support
 For questions, issues, or contributions, please contact:

@@ -108,7 +108,7 @@ std::ostream& TrialData::Write(std::ostream& out) const {
     WriteVarUint(out, faultConfiguration.size());
     for (const auto& [cycleIndex, cycleFaultConfiguration] : faultConfiguration) {
       WriteVarUint(out, cycleIndex);
-      const auto writeCycleFaults = [&](const std::pair<std::vector<std::size_t>, std::vector<std::uint16_t>>& cycleFaults) {
+      const auto WriteCycleFaults = [&](const std::pair<std::vector<std::size_t>, std::vector<std::uint16_t>>& cycleFaults) {
         WriteVarUint(out, cycleFaults.first.size());
         for (const std::size_t scheduleIndex : cycleFaults.first) {
           WriteVarUint(out, scheduleIndex);
@@ -117,8 +117,8 @@ std::ostream& TrialData::Write(std::ostream& out) const {
           WriteVarUint(out, labelIndex);
         }
       };
-      writeCycleFaults(cycleFaultConfiguration.first);
-      writeCycleFaults(cycleFaultConfiguration.second);
+      WriteCycleFaults(cycleFaultConfiguration.first);
+      WriteCycleFaults(cycleFaultConfiguration.second);
     }
   }
   return out;
@@ -154,7 +154,7 @@ std::istream& TrialData::Read(std::istream& in) {
       }
       std::pair<std::vector<std::size_t>, std::vector<std::uint16_t>> preCycleFaults;
       std::pair<std::vector<std::size_t>, std::vector<std::uint16_t>> postCycleFaults;
-      const auto readCycleFaults =
+      const auto ReadCycleFaults =
           [&](std::pair<std::vector<std::size_t>, std::vector<std::uint16_t>>& cycleFaults) -> bool {
         std::uint64_t faultCount = 0;
         if (!ReadVarUint(in, faultCount)) {
@@ -182,7 +182,7 @@ std::istream& TrialData::Read(std::istream& in) {
         }
         return true;
       };
-      if (!readCycleFaults(preCycleFaults) || !readCycleFaults(postCycleFaults)) {
+      if (!ReadCycleFaults(preCycleFaults) || !ReadCycleFaults(postCycleFaults)) {
         return in;
       }
       faultConfiguration.emplace(

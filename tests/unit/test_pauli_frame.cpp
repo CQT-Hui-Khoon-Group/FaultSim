@@ -2,7 +2,7 @@
 /// @file test_pauli_frame.cpp
 /// @brief Unit tests for the PauliFrame class.
 ///
-/// This file contains a comprehensive test suite for `PauliFrame` that validates:
+/// This file contains a test suite for `PauliFrame` that validates:
 /// - Construction and qubit count management
 /// - Coordinate→ID mapping and dynamic growth
 /// - Packed bit addressing and out-of-bounds checks
@@ -28,6 +28,10 @@ namespace {
   /// @brief Helper: derive Pauli label from frame's X/Z bits.
   ///
   /// Avoids relying on string formatting by using the public bit accessors.
+  ///
+  /// @param frame Pauli frame to inspect.
+  /// @param qubit Coordinate whose X/Z bits are read.
+  /// @return `I`, `X`, `Y`, or `Z` for the stored Pauli on @p qubit.
   /////////////////////////////////////////////////////////////
   char GetPauliAt(const PauliFrame& frame, const QubitCoordinates& qubit) {
     bool x = frame.GetXBit(qubit);
@@ -42,6 +46,10 @@ namespace {
   /// @brief Helper: set a specific Pauli on a given qubit.
   ///
   /// Applies X/Z to produce the requested letter from I.
+  ///
+  /// @param frame Pauli frame modified in place.
+  /// @param qubitID Integer qubit coordinate used for the target frame entry.
+  /// @param pauli Pauli letter to assign (`I`, `X`, `Y`, or `Z`).
   /////////////////////////////////////////////////////////////
   void SetPauli(PauliFrame& frame, std::uint64_t qubitID, char pauli) {
     const std::uint16_t q = static_cast<std::uint16_t>(qubitID);
@@ -296,5 +304,4 @@ TEST(PauliFrame, Rghz3TwoGroups) {
   PauliFrame f(6);
   EXPECT_NO_THROW(f.ApplyOperation("RGHZ3", {{0}, {1}, {2}, {3}, {4}, {5}}));
 }
-
 

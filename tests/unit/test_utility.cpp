@@ -1,15 +1,15 @@
 ////////////////////////////////////////////////////////////
 /// @file test_utility.cpp
-/// @brief Comprehensive test suite for utility functions and data structures in FaultSim
+/// @brief Tests for utility functions and data structures in FaultSim
 ///
-/// This test file validates the utility infrastructure, including:
+/// This test file checks the utility infrastructure, including:
 /// - CircuitLocation data structure for tracking quantum operations
 /// - TrialData structure for fault injection and analysis
 /// - Parameter parsing and validation utilities
 /// - File I/O and configuration utilities
 /// - Mathematical and statistical utility functions
 ///
-/// The tests are designed to ensure robust utility functions that support
+/// The tests are designed to check utility functions that support
 /// the main simulation infrastructure, covering both data structure
 /// correctness and utility function reliability.
 ///
@@ -57,9 +57,9 @@ protected:
 };
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for CircuitLocation data structure construction
+/// @brief Test for CircuitLocation data structure construction
 ///
-/// This test validates the CircuitLocation struct that tracks quantum
+/// This test checks the CircuitLocation struct that tracks quantum
 /// operations within quantum circuits. It tests:
 /// - Constructor functionality with different operation types
 /// - Qubit coordinate storage and access
@@ -88,17 +88,17 @@ TEST_F(UtilityTest, CircuitLocationConstruction) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for CircuitLocation equality and comparison operations
+/// @brief Test for CircuitLocation equality and comparison operations
 ///
-/// This test validates the equality and inequality operators for
+/// This test checks the equality and inequality operators for
 /// CircuitLocation objects. It tests:
 /// - Equality comparison for identical locations
 /// - Inequality detection for different cycle indices
 /// - Inequality detection for different operation types
 /// - Consistent comparison behavior across different scenarios
 ///
-/// The test structure ensures that CircuitLocation objects can be
-/// reliably compared for equality, which is essential for fault
+/// The test checks that CircuitLocation objects can be
+/// as expected compared for equality, which is essential for fault
 /// injection analysis, circuit optimization, and debugging.
 /// Proper equality comparison allows efficient lookup and matching
 /// of quantum operations in complex circuits.
@@ -115,17 +115,17 @@ TEST_F(UtilityTest, CircuitLocationEquality) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for CircuitLocation ordering and comparison operations
+/// @brief Test for CircuitLocation ordering and comparison operations
 ///
-/// This test validates the ordering operators (<, >, <=, >=) for
+/// This test checks the ordering operators (<, >, <=, >=) for
 /// CircuitLocation objects. It tests:
 /// - Temporal ordering based on cycle indices
 /// - Consistent comparison behavior across different operation types
 /// - Transitive property validation for ordering
 /// - Comparison operator consistency
 ///
-/// The test structure ensures that CircuitLocation objects can be
-/// reliably ordered, which is essential for circuit analysis,
+/// The test checks that CircuitLocation objects can be
+/// as expected ordered, which is essential for circuit analysis,
 /// fault injection scheduling, and circuit optimization. Proper
 /// ordering allows efficient sorting and temporal analysis of
 /// quantum operations in complex circuits.
@@ -142,17 +142,17 @@ TEST_F(UtilityTest, CircuitLocationComparison) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for CircuitLocation hashing functionality
+/// @brief Test for CircuitLocation hashing functionality
 ///
-/// This test validates the hash function for CircuitLocation objects,
-/// ensuring they can be used in hash-based containers. It tests:
+/// This test checks the hash function for CircuitLocation objects,
+/// checking they can be used in hash-based containers. It tests:
 /// - Hash consistency for identical locations
 /// - Hash uniqueness for different locations
 /// - Hash function stability across multiple calls
 /// - Hash collision avoidance for common scenarios
 ///
-/// The test structure ensures that CircuitLocation objects can be
-/// reliably used in hash tables, sets, and other hash-based data
+/// The test checks that CircuitLocation objects can be
+/// as expected used in hash tables, sets, and other hash-based data
 /// structures. This is essential for efficient fault injection
 /// analysis, circuit optimization, and debugging where fast
 /// lookup and deduplication of quantum operations is required.
@@ -168,9 +168,9 @@ TEST_F(UtilityTest, CircuitLocationHash) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for TrialData data structure construction
+/// @brief Test for TrialData data structure construction
 ///
-/// This test validates the TrialData struct that stores information
+/// This test checks the TrialData struct that stores information
 /// about individual simulation trials. It tests:
 /// - Constructor functionality and member initialization
 /// - Trial weight and expectation value storage
@@ -201,17 +201,17 @@ TEST_F(UtilityTest, TrialDataConstruction) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for TrialData configuration counting functionality
+/// @brief Test for TrialData configuration counting functionality
 ///
-/// This test validates the GetNumConfigs method that calculates
+/// This test checks the GetNumConfigs method that calculates
 /// the number of fault configurations in a trial. It tests:
 /// - Empty configuration handling (default value)
 /// - Single fault configuration counting
 /// - Multiple fault configuration counting
 /// - Configuration count consistency
 ///
-/// The test structure ensures that the configuration counting
-/// works correctly for different trial scenarios. This method
+/// The test checks that the configuration counting
+/// matches expected behavior for different trial scenarios. This method
 /// is essential for statistical analysis and fault injection
 /// studies where the number of possible fault configurations
 /// affects the analysis results and confidence intervals.
@@ -237,16 +237,16 @@ TEST_F(UtilityTest, TrialDataGetNumConfigs) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for TrialData serialization and deserialization
+/// @brief Test for TrialData serialization and deserialization
 ///
-/// This test validates the serialization system that allows TrialData
+/// This test checks the serialization system that allows TrialData
 /// objects to be saved to and loaded from streams. It tests:
 /// - Write method functionality and stream output
 /// - Read method functionality and stream input
 /// - Data integrity preservation through serialization
 /// - Round-trip serialization consistency
 ///
-/// The test structure ensures that TrialData objects can be reliably
+/// The test checks that TrialData objects can be
 /// serialized for storage, transmission, or analysis. This is critical
 /// for fault injection studies where large amounts of trial data
 /// need to be saved and analyzed across different simulation runs.
@@ -293,9 +293,9 @@ TEST_F(UtilityTest, ShouldInvalidateCacheFollowsResetFlag) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for FaultEntry data structure construction
+/// @brief Test for FaultEntry data structure construction
 ///
-/// This test validates the FaultEntry struct that represents individual
+/// This test checks the FaultEntry struct that represents individual
 /// fault events in quantum circuits. It tests:
 /// - Constructor functionality and member initialization
 /// - Cycle index and operation type storage
@@ -318,9 +318,9 @@ TEST_F(UtilityTest, FaultEntryConstruction) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for FaultEdgeData data structure construction
+/// @brief Test for FaultEdgeData data structure construction
 ///
-/// This test validates the FaultEdgeData struct that aggregates
+/// This test checks the FaultEdgeData struct that aggregates
 /// multiple fault entries for graph-based fault analysis. It tests:
 /// - Constructor functionality and member initialization
 /// - Fault entry collection and storage
@@ -343,16 +343,16 @@ TEST_F(UtilityTest, FaultEdgeDataConstruction) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for FaultEdgeData conversion to numerical weight
+/// @brief Test for FaultEdgeData conversion to numerical weight
 ///
-/// This test validates the conversion operator that converts
+/// This test checks the conversion operator that converts
 /// FaultEdgeData to a numerical weight for graph algorithms. It tests:
 /// - Conversion operator functionality
 /// - Weight value range validation
 /// - Consistent conversion behavior
 /// - Numerical representation accuracy
 ///
-/// The test structure ensures that FaultEdgeData can be reliably
+/// The test checks that FaultEdgeData can be
 /// converted to numerical weights for use in graph algorithms.
 /// This conversion is essential for fault analysis algorithms
 /// that need to compare and rank different fault configurations.
@@ -368,17 +368,17 @@ TEST_F(UtilityTest, FaultEdgeDataConversion) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for FaultEdgeData comparison operations
+/// @brief Test for FaultEdgeData comparison operations
 ///
-/// This test validates the comparison operators for FaultEdgeData
+/// This test checks the comparison operators for FaultEdgeData
 /// objects based on their fault weights. It tests:
 /// - Comparison operator functionality
 /// - Weight-based ordering consistency
 /// - Mathematical relationship validation
 /// - Comparison operator consistency
 ///
-/// The test structure ensures that FaultEdgeData objects can be
-/// reliably compared and ordered based on their fault weights.
+/// The test checks that FaultEdgeData objects can be
+/// as expected compared and ordered based on their fault weights.
 /// This ordering is essential for fault analysis algorithms that
 /// need to prioritize or rank different fault configurations
 /// based on their likelihood or impact.
@@ -401,9 +401,9 @@ TEST_F(UtilityTest, FaultEdgeDataComparison) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for ParseParameterizedIdentifier basic functionality
+/// @brief Test for ParseParameterizedIdentifier basic functionality
 ///
-/// This test validates the basic parameter parsing functionality
+/// This test checks the basic parameter parsing functionality
 /// for quantum circuit and component identifiers. It tests:
 /// - Basic identifier parsing with parameters
 /// - Type and argument separation
@@ -423,19 +423,19 @@ TEST_F(UtilityTest, ParseParameterizedIdentifierBasic) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for ParseParameterizedIdentifier with no arguments
+/// @brief Test for ParseParameterizedIdentifier with no arguments
 ///
-/// This test validates the parameter parsing functionality
+/// This test checks the parameter parsing functionality
 /// for identifiers without parameters. It tests:
 /// - Identifier parsing without parameters
 /// - Empty argument handling
 /// - Type extraction accuracy
 /// - Edge case handling
 ///
-/// The test structure ensures that the parser correctly handles
+/// The test checks that the parser correctly handles
 /// identifiers that don't have parameters, which is common
 /// for basic quantum components and default configurations.
-/// This edge case handling is important for robust parsing
+/// This edge case handling is important for parsing
 /// of various configuration formats.
 ///////////////////////////////////////////
 TEST_F(UtilityTest, ParseParameterizedIdentifierNoArgs) {
@@ -547,20 +547,20 @@ TEST_F(UtilityTest, FormatLogGroupedPointColumnsKeepsNonPositiveValuesInLeadingC
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for ParseParameterizedIdentifier with complex arguments
+/// @brief Test for ParseParameterizedIdentifier with complex arguments
 ///
-/// This test validates the parameter parsing functionality
+/// This test checks the parameter parsing functionality
 /// for identifiers with complex, multi-parameter arguments. It tests:
 /// - Complex argument parsing with multiple parameters
 /// - Whitespace handling and removal
 /// - Parameter format consistency
 /// - Multi-parameter extraction accuracy
 ///
-/// The test structure ensures that the parser can handle
+/// The test checks that the parser can handle
 /// complex parameter formats commonly used in quantum
 /// circuit configurations. This includes parameters with
 /// key-value pairs and multiple comma-separated values.
-/// Robust parsing of complex arguments is essential for
+/// Parsing of complex arguments is essential for
 /// flexible configuration systems.
 ///////////////////////////////////////////
 TEST_F(UtilityTest, ParseParameterizedIdentifierComplexArgs) {
@@ -573,7 +573,7 @@ TEST_F(UtilityTest, ParseParameterizedIdentifierComplexArgs) {
 ///////////////////////////////////////////
 /// @brief Parse Parameterized Identifier Custom Brackets
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies Parse Parameterized Identifier Custom Brackets using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(UtilityTest, ParseParameterizedIdentifierCustomBrackets) {
     auto result = ParseParameterizedIdentifier("Array[0,1,2]", "[]");
@@ -584,7 +584,7 @@ TEST_F(UtilityTest, ParseParameterizedIdentifierCustomBrackets) {
 ///////////////////////////////////////////
 /// @brief Parse Parameterized Identifier Whitespace
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies Parse Parameterized Identifier Whitespace using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(UtilityTest, ParseParameterizedIdentifierWhitespace) {
     auto result = ParseParameterizedIdentifier("Memory( +X )");
@@ -595,7 +595,7 @@ TEST_F(UtilityTest, ParseParameterizedIdentifierWhitespace) {
 ///////////////////////////////////////////
 /// @brief Parse Parameterized Identifier Invalid Brackets
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies Parse Parameterized Identifier Invalid Brackets using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(UtilityTest, ParseParameterizedIdentifierInvalidBrackets) {
     EXPECT_THROW(ParseParameterizedIdentifier("Memory(+X", "("), std::invalid_argument);
@@ -605,16 +605,16 @@ TEST_F(UtilityTest, ParseParameterizedIdentifierInvalidBrackets) {
 ///////////////////////////////////////////
 /// @brief Parse Parameterized Identifier Invalid Bracket Type
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies Parse Parameterized Identifier Invalid Bracket Type using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(UtilityTest, ParseParameterizedIdentifierInvalidBracketType) {
     EXPECT_THROW(ParseParameterizedIdentifier("Memory(+X", "("), std::invalid_argument);
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for SplitStringEveryDelimiter basic functionality
+/// @brief Test for SplitStringEveryDelimiter basic functionality
 ///
-/// This test validates the string splitting functionality
+/// This test checks the string splitting functionality
 /// that splits strings at every occurrence of a delimiter. It tests:
 /// - Basic string splitting with comma delimiter
 /// - Multiple delimiter handling
@@ -640,7 +640,7 @@ TEST_F(UtilityTest, SplitStringEveryDelimiterBasic) {
 ///////////////////////////////////////////
 /// @brief Split String Every Delimiter With Whitespace
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies Split String Every Delimiter With Whitespace using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(UtilityTest, SplitStringEveryDelimiterWithWhitespace) {
     std::string input = " a , b , c ";
@@ -655,7 +655,7 @@ TEST_F(UtilityTest, SplitStringEveryDelimiterWithWhitespace) {
 ///////////////////////////////////////////
 /// @brief Split String Every Delimiter Empty
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies Split String Every Delimiter Empty using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(UtilityTest, SplitStringEveryDelimiterEmpty) {
     std::string input = "";
@@ -668,7 +668,7 @@ TEST_F(UtilityTest, SplitStringEveryDelimiterEmpty) {
 ///////////////////////////////////////////
 /// @brief Split String Every Delimiter No Delimiter
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies Split String Every Delimiter No Delimiter using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(UtilityTest, SplitStringEveryDelimiterNoDelimiter) {
     std::string input = "hello world";
@@ -679,9 +679,9 @@ TEST_F(UtilityTest, SplitStringEveryDelimiterNoDelimiter) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for SplitStringFirstDelimiter basic functionality
+/// @brief Test for SplitStringFirstDelimiter basic functionality
 ///
-/// This test validates the string splitting functionality
+/// This test checks the string splitting functionality
 /// that splits strings at the first occurrence of a delimiter. It tests:
 /// - Basic string splitting with equals delimiter
 /// - Key-value pair extraction
@@ -704,7 +704,7 @@ TEST_F(UtilityTest, SplitStringFirstDelimiterBasic) {
 ///////////////////////////////////////////
 /// @brief Split String First Delimiter With Whitespace
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies Split String First Delimiter With Whitespace using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(UtilityTest, SplitStringFirstDelimiterWithWhitespace) {
     std::string input = " key = value ";
@@ -717,7 +717,7 @@ TEST_F(UtilityTest, SplitStringFirstDelimiterWithWhitespace) {
 ///////////////////////////////////////////
 /// @brief Split String First Delimiter No Delimiter
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies Split String First Delimiter No Delimiter using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(UtilityTest, SplitStringFirstDelimiterNoDelimiter) {
     std::string input = "hello world";
@@ -730,7 +730,7 @@ TEST_F(UtilityTest, SplitStringFirstDelimiterNoDelimiter) {
 ///////////////////////////////////////////
 /// @brief Split String First Delimiter Multiple Delimiters
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies Split String First Delimiter Multiple Delimiters using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(UtilityTest, SplitStringFirstDelimiterMultipleDelimiters) {
     std::string input = "a=b=c";
@@ -741,17 +741,17 @@ TEST_F(UtilityTest, SplitStringFirstDelimiterMultipleDelimiters) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for pair hash function functionality
+/// @brief Test for pair hash function functionality
 ///
-/// This test validates the hash function for std::pair objects,
-/// ensuring they can be used in hash-based containers. It tests:
+/// This test checks the hash function for std::pair objects,
+/// checking they can be used in hash-based containers. It tests:
 /// - Hash consistency for identical pairs
 /// - Hash uniqueness for different pairs
 /// - Hash function stability across multiple calls
 /// - Hash collision avoidance for common scenarios
 ///
-/// The test structure ensures that std::pair objects can be
-/// reliably used in hash tables, sets, and other hash-based
+/// The test checks that std::pair objects can be
+/// as expected used in hash tables, sets, and other hash-based
 /// data structures. This is essential for efficient lookup
 /// and deduplication of paired data in quantum circuit analysis.
 ///////////////////////////////////////////
@@ -766,17 +766,17 @@ TEST_F(UtilityTest, PairHash) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for vector hash function functionality
+/// @brief Test for vector hash function functionality
 ///
-/// This test validates the hash function for std::vector objects,
-/// ensuring they can be used in hash-based containers. It tests:
+/// This test checks the hash function for std::vector objects,
+/// checking they can be used in hash-based containers. It tests:
 /// - Hash consistency for identical vectors
 /// - Hash uniqueness for different vectors
 /// - Hash function stability across multiple calls
 /// - Hash collision avoidance for common scenarios
 ///
-/// The test structure ensures that std::vector objects can be
-/// reliably used in hash tables, sets, and other hash-based
+/// The test checks that std::vector objects can be
+/// as expected used in hash tables, sets, and other hash-based
 /// data structures. This is essential for efficient lookup
 /// and deduplication of vector data in quantum circuit analysis,
 /// particularly for qubit coordinate vectors and operation sequences.
@@ -792,17 +792,17 @@ TEST_F(UtilityTest, VectorHash) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for tuple hash function functionality
+/// @brief Test for tuple hash function functionality
 ///
-/// This test validates the hash function for std::tuple objects,
-/// ensuring they can be used in hash-based containers. It tests:
+/// This test checks the hash function for std::tuple objects,
+/// checking they can be used in hash-based containers. It tests:
 /// - Hash consistency for identical tuples
 /// - Hash uniqueness for different tuples
 /// - Hash function stability across multiple calls
 /// - Hash collision avoidance for complex nested structures
 ///
-/// The test structure ensures that std::tuple objects can be
-/// reliably used in hash tables, sets, and other hash-based
+/// The test checks that std::tuple objects can be
+/// as expected used in hash tables, sets, and other hash-based
 /// data structures. This is essential for efficient lookup
 /// and deduplication of complex data structures in quantum
 /// circuit analysis, particularly for multi-parameter configurations.
@@ -818,17 +818,17 @@ TEST_F(UtilityTest, TupleHash) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for Stabilizer hash function functionality
+/// @brief Test for Stabilizer hash function functionality
 ///
-/// This test validates the hash function for Stabilizer objects,
-/// ensuring they can be used in hash-based containers. It tests:
+/// This test checks the hash function for Stabilizer objects,
+/// checking they can be used in hash-based containers. It tests:
 /// - Hash consistency for identical stabilizer objects
 /// - Hash uniqueness for different stabilizer objects
 /// - Hash function stability across multiple calls
 /// - Hash collision avoidance for stabilizer structures
 ///
-/// The test structure ensures that Stabilizer objects can be
-/// reliably used in hash tables, sets, and other hash-based
+/// The test checks that Stabilizer objects can be
+/// as expected used in hash tables, sets, and other hash-based
 /// data structures. This is essential for efficient lookup
 /// and deduplication of stabilizer data in quantum error
 /// correction analysis, particularly for stabilizer state tracking.
@@ -847,17 +847,17 @@ TEST_F(UtilityTest, StabilizerHash) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for vector comparison operator functionality
+/// @brief Test for vector comparison operator functionality
 ///
-/// This test validates the comparison operators for std::vector objects,
-/// ensuring they can be reliably ordered and compared. It tests:
+/// This test checks the comparison operators for std::vector objects,
+/// checking they can be ordered and compared. It tests:
 /// - Equality comparison for identical vectors
 /// - Inequality detection for different vectors
 /// - Lexicographic ordering consistency
 /// - Comparison operator consistency across different scenarios
 ///
-/// The test structure ensures that std::vector objects can be
-/// reliably compared and ordered, which is essential for
+/// The test checks that std::vector objects can be
+/// as expected compared and ordered, which is essential for
 /// sorting, searching, and organizing vector data in quantum
 /// circuit analysis. Proper vector comparison is critical for
 /// deterministic behavior in algorithms that depend on ordering.
@@ -877,17 +877,17 @@ TEST_F(UtilityTest, VectorComparison) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for ToScientificString function functionality
+/// @brief Test for ToScientificString function functionality
 ///
-/// This test validates the scientific notation string conversion
+/// This test checks the scientific notation string conversion
 /// function that formats floating-point numbers. It tests:
 /// - Basic scientific notation conversion
 /// - Precision control and formatting
 /// - Exponential notation accuracy
 /// - String output consistency
 ///
-/// The test structure ensures that floating-point numbers can be
-/// reliably converted to scientific notation strings. This function
+/// The test checks that floating-point numbers can be
+/// as expected converted to scientific notation strings. This function
 /// is essential for generating human-readable output in scientific
 /// reports and for maintaining precision in numerical data display.
 /// Scientific notation is particularly important for quantum error
@@ -904,7 +904,7 @@ TEST_F(UtilityTest, ToScientificString) {
 ///////////////////////////////////////////
 /// @brief To Scientific String Precision
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies To Scientific String Precision using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(UtilityTest, ToScientificStringPrecision) {
     double value = 1.23456e-5;
@@ -943,19 +943,19 @@ TEST_F(UtilityTest, ToScientificStringNonNearUnityBelowOneRemainsCompact) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for file I/O data functions
+/// @brief Test for file I/O data functions
 ///
-/// This test validates the file I/O functions that handle
+/// This test checks the file I/O functions that handle
 /// numerical data storage and retrieval. It tests:
 /// - WriteData function for saving numerical data to files
 /// - ReadData function for loading numerical data from files
 /// - Data integrity preservation through file I/O
 /// - Round-trip I/O consistency and accuracy
 ///
-/// The test structure ensures that numerical data can be
-/// reliably saved to and loaded from files. This functionality
+/// The test checks that numerical data can be
+/// as expected saved to and loaded from files. This functionality
 /// is essential for storing simulation results, configuration
-/// data, and analysis outputs. Robust file I/O is critical
+/// data, and analysis outputs. File I/O behavior is part of the
 /// for long-running quantum simulations and result persistence.
 ///////////////////////////////////////////
 TEST_F(UtilityTest, WriteDataAndReadData) {
@@ -986,7 +986,7 @@ TEST_F(UtilityTest, WriteDataAndReadData) {
 ///////////////////////////////////////////
 /// @brief Write Data Empty Columns
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies Write Data Empty Columns using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(UtilityTest, WriteDataEmptyColumns) {
     std::vector<std::vector<double>> empty;
@@ -1000,7 +1000,7 @@ TEST_F(UtilityTest, WriteDataEmptyColumns) {
 ///////////////////////////////////////////
 /// @brief Write Data Mismatched Columns
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies Write Data Mismatched Columns using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(UtilityTest, WriteDataMismatchedColumns) {
     std::vector<std::vector<double>> mismatched = {
@@ -1015,7 +1015,7 @@ TEST_F(UtilityTest, WriteDataMismatchedColumns) {
 ///////////////////////////////////////////
 /// @brief Read Data Nonexistent File
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies Read Data Nonexistent File using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(UtilityTest, ReadDataNonexistentFile) {
     std::filesystem::path filename = testDir / "nonexistent.txt";
@@ -1023,17 +1023,17 @@ TEST_F(UtilityTest, ReadDataNonexistentFile) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for InterpolateFromFile function functionality
+/// @brief Test for InterpolateFromFile function functionality
 ///
-/// This test validates the file-based interpolation function
+/// This test checks the file-based interpolation function
 /// that performs numerical interpolation from data files. It tests:
 /// - Exact match interpolation for existing data points
 /// - Linear interpolation between data points
 /// - Multi-column data handling
 /// - Interpolation accuracy and consistency
 ///
-/// The test structure ensures that numerical interpolation
-/// can be reliably performed from file data. This function
+/// The test checks that numerical interpolation
+/// can be performed from file data. This function
 /// is essential for analyzing experimental data, performing
 /// parameter sweeps, and generating continuous functions
 /// from discrete data points in quantum error correction research.
@@ -1063,7 +1063,7 @@ TEST_F(UtilityTest, InterpolateFromFile) {
 ///////////////////////////////////////////
 /// @brief Interpolate From File Out Of Range
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies Interpolate From File Out Of Range using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(UtilityTest, InterpolateFromFileOutOfRange) {
     std::filesystem::path filename = testDir / "interpolation_data.txt";
@@ -1077,17 +1077,17 @@ TEST_F(UtilityTest, InterpolateFromFileOutOfRange) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for file timestamp functionality
+/// @brief Test for file timestamp functionality
 ///
-/// This test validates the file timestamp system that tracks
+/// This test checks the file timestamp system that tracks
 /// file modifications for caching and dependency checking. It tests:
 /// - WriteFileTimestamp function for creating timestamp files
 /// - FileTimestampMatches function for dependency checking
 /// - Timestamp update detection after file modifications
 /// - File system integration and consistency
 ///
-/// The test structure ensures that file timestamps can be
-/// reliably created and checked. This functionality is essential
+/// The test checks that file timestamps can be
+/// as expected created and checked. This functionality is essential
 /// for build systems, caching mechanisms, and dependency
 /// tracking in quantum simulation workflows. Proper timestamp
 /// handling prevents unnecessary recomputation and ensures
@@ -1119,7 +1119,7 @@ TEST_F(UtilityTest, FileTimestampFunctions) {
 ///////////////////////////////////////////
 /// @brief File Timestamp Nonexistent Files
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies File Timestamp Nonexistent Files using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(UtilityTest, FileTimestampNonexistentFiles) {
     std::filesystem::path refFile = testDir / "nonexistent.txt";
@@ -1130,17 +1130,17 @@ TEST_F(UtilityTest, FileTimestampNonexistentFiles) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for stratified rejection sampling I/O functions
+/// @brief Test for stratified rejection sampling I/O functions
 ///
-/// This test validates the file I/O functions for stratified
+/// This test checks the file I/O functions for stratified
 /// rejection sampling results. It tests:
 /// - WriteStratifiedRejectionResults function for saving results
 /// - ReadStratifiedRejectionResults function for loading results
 /// - Complex nested data structure I/O handling
 /// - Data integrity preservation through file I/O
 ///
-/// The test structure ensures that complex statistical data
-/// can be reliably saved to and loaded from files. This
+/// The test checks that complex statistical data
+/// can be saved to and loaded from files. This
 /// functionality is essential for storing and analyzing
 /// stratified rejection sampling results in quantum error
 /// correction research, particularly for fault injection
@@ -1172,17 +1172,17 @@ TEST_F(UtilityTest, WriteAndReadStratifiedRejectionResults) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for tuple file I/O functions
+/// @brief Test for tuple file I/O functions
 ///
-/// This test validates the file I/O functions for std::tuple
+/// This test checks the file I/O functions for std::tuple
 /// objects that store numerical data. It tests:
 /// - WriteToFile function for saving tuple data
 /// - ReadFromFile function for loading tuple data
 /// - Tuple data integrity preservation through file I/O
 /// - Round-trip I/O consistency and accuracy
 ///
-/// The test structure ensures that tuple data can be
-/// reliably saved to and loaded from files. This functionality
+/// The test checks that tuple data can be
+/// as expected saved to and loaded from files. This functionality
 /// is essential for storing and retrieving structured
 /// numerical data in quantum error correction research,
 /// particularly for parameter sets and result vectors.
@@ -1225,17 +1225,17 @@ TEST_F(UtilityTest, ReadLegacySevenValueExperimentStatsMapsAttemptMass) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for SumTuples function functionality
+/// @brief Test for SumTuples function functionality
 ///
-/// This test validates the tuple summation function that
+/// This test checks the tuple summation function that
 /// aggregates multiple tuples by element-wise addition. It tests:
 /// - Element-wise tuple addition across multiple tuples
 /// - Summation accuracy and consistency
 /// - Multi-dimensional data aggregation
 /// - Result tuple validation and correctness
 ///
-/// The test structure ensures that multiple tuples can be
-/// reliably summed together. This function is essential for
+/// The test checks that multiple tuples can be
+/// as expected summed together. This function is essential for
 /// aggregating statistical data, combining results from
 /// multiple simulation runs, and performing ensemble analysis
 /// in quantum error correction research.
@@ -1259,16 +1259,16 @@ TEST_F(UtilityTest, SumTuples) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for constant sets and vectors
+/// @brief Test for constant sets and vectors
 ///
-/// This test validates the predefined constant sets and vectors
+/// This test checks the predefined constant sets and vectors
 /// that define valid quantum operations. It tests:
 /// - Pauli operation set validation
 /// - Clifford operation set validation
 /// - Single-qubit operation set validation
 /// - Two-qubit operation set validation
 ///
-/// The test structure ensures that the constant sets correctly
+/// The test checks that the constant sets correctly
 /// define valid quantum operations. These constants are essential
 /// for operation validation, circuit parsing, and error checking
 /// in quantum error correction simulations. Proper operation
@@ -1460,16 +1460,16 @@ TEST_F(UtilityTest, TwoQubitCliffordPrimitiveExpansionMatchesStabilizerConjugati
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for type alias functionality
+/// @brief Test for type alias functionality
 ///
-/// This test validates the type aliases that provide
+/// This test checks the type aliases that provide
 /// convenient names for complex data structures. It tests:
 /// - QubitCoordinates type alias functionality
 /// - InstructionCycle type alias functionality
 /// - CircuitLayout type alias functionality
 /// - Type alias consistency and behavior
 ///
-/// The test structure ensures that the type aliases work
+/// The test checks that the type aliases work
 /// correctly and provide the expected functionality. These
 /// type aliases are essential for code readability and
 /// maintainability in quantum circuit analysis. They provide
@@ -1496,16 +1496,16 @@ TEST_F(UtilityTest, TypeAliases) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for min_priority_queue alias functionality
+/// @brief Test for min_priority_queue alias functionality
 ///
-/// This test validates the min_priority_queue type alias that
+/// This test checks the min_priority_queue type alias that
 /// provides a minimum-heap priority queue implementation. It tests:
 /// - Priority queue construction and initialization
 /// - Element insertion and ordering
 /// - Minimum element extraction
 /// - Priority queue behavior consistency
 ///
-/// The test structure ensures that the min_priority_queue
+/// The test checks that the min_priority_queue
 /// alias provides the expected minimum-heap behavior. This
 /// data structure is essential for graph algorithms used
 /// in quantum error correction, particularly for minimum

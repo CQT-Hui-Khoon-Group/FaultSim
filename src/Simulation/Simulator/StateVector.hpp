@@ -69,6 +69,8 @@ class StateVector : public SimulatorBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns an owning copy of this statevector backend.
+    ///
+    /// @return New statevector backend with copied state and bookkeeping.
     ////////////////////////////////////////////////////////////
     std::unique_ptr<SimulatorBase> Clone() const override;
 
@@ -80,7 +82,9 @@ class StateVector : public SimulatorBase {
     uint64_t GetNumQubits() const override;
 
     ////////////////////////////////////////////////////////////
-    /// Bring into scope the Evolve method from the base class.
+    /// @brief Bring into scope the Evolve method from the base class.
+    ///
+    /// @param instructionCycleCircuits Ordered logical instruction-cycle layouts to apply.
     ////////////////////////////////////////////////////////////
     using SimulatorBase::Evolve;
 
@@ -98,51 +102,72 @@ class StateVector : public SimulatorBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Applies Hadamard to simulator qubit indices.
+    ///
+    /// @param qubits Backend qubit IDs to operate on.
     ////////////////////////////////////////////////////////////
     void H(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Applies S to simulator qubit indices.
+    ///
+    /// @param qubits Backend qubit IDs to operate on.
     ////////////////////////////////////////////////////////////
     void S(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Applies CNOT to simulator control-target pairs.
+    ///
+    /// @param controlTargets Flattened backend control-target qubit pairs.
     ////////////////////////////////////////////////////////////
     void CNOT(const std::vector<std::uint64_t>& controlTargets) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Applies controlled-Z to simulator control-target pairs.
+    ///
+    /// @param controlTargets Flattened backend control-target qubit pairs.
     ////////////////////////////////////////////////////////////
     void CZ(const std::vector<std::uint64_t>& controlTargets) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Applies controlled-Y to simulator control-target pairs.
+    ///
+    /// @param controlTargets Flattened backend control-target qubit pairs.
     ////////////////////////////////////////////////////////////
     void CY(const std::vector<std::uint64_t>& controlTargets) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Applies SWAP to simulator qubit pairs.
+    ///
+    /// @param qubits Flattened backend qubit pairs to swap.
     ////////////////////////////////////////////////////////////
     void SWAP(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Applies Pauli-Z to simulator qubit indices.
+    ///
+    /// @param qubits Backend qubit IDs to operate on.
     ////////////////////////////////////////////////////////////
     void Z(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Applies Pauli-X to simulator qubit indices.
+    ///
+    /// @param qubits Backend qubit IDs to operate on.
     ////////////////////////////////////////////////////////////
     void X(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Applies Pauli-Y to simulator qubit indices.
+    ///
+    /// @param qubits Backend qubit IDs to operate on.
     ////////////////////////////////////////////////////////////
     void Y(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Measures simulator qubit indices in the Z basis.
+    ///
+    /// @param qubits Backend qubit IDs to measure.
+    /// @return Measurement outcomes in the same order as @p qubits.
     ////////////////////////////////////////////////////////////
     std::vector<std::int8_t> MZ(const std::vector<std::uint64_t>& qubits) override;
 
@@ -157,18 +182,22 @@ class StateVector : public SimulatorBase {
     double PeekPauliExpectation(const PauliOperator& pauli) const override;
 
     ////////////////////////////////////////////////////////////
-    /// Bring into scope the AddQubits method from the base class.
+    /// @brief Bring into scope the AddQubits method from the base class.
+    ///
+    /// @param qubits Logical coordinates that should be available in the backend.
     ////////////////////////////////////////////////////////////
     using SimulatorBase::AddQubits;
 
     ////////////////////////////////////////////////////////////
     /// @brief Grows the QuEST statevector register.
+    ///
+    /// @param additionalQubits Number of backend qubits to append.
     ////////////////////////////////////////////////////////////
     void AddQubits(std::uint64_t additionalQubits) override;
 
   private:
     ////////////////////////////////////////////////////////////
-    /// @brief Embeds the current statevector in a larger register with new qubits in @f$\ket{0}@f$.
+    /// @brief Embeds the current statevector in a larger register with new qubits in @f$|0\rangle@f$.
     ///
     /// Copies amplitudes at unchanged little-endian indices (new qubit bits zero). Destroys @p qureg
     /// and replaces it with a register of @p newNumQubits qubits.

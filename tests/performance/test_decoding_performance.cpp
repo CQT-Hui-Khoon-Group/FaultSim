@@ -17,6 +17,7 @@
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Utility/Utility.hpp>
 #include <Simulation/Visualization/Visualization.hpp>
+#include <test_paths.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -160,6 +161,8 @@ std::vector<Detector> SampleMWPMLatticeDefects(
 /// activation, writes timing data, and renders a runtime plot.
 ////////////////////////////////////////////////////////////
 TEST(DecodingPerformance, BenchmarkMWPM3DLatticeScaling) {
+  ApplyTestPathRedirects();
+
   const bool verbose =
       (std::getenv("FAULTSIM_TEST_DEBUG") != nullptr) ||
       (std::getenv("FAULTSIM_PERF_VERBOSE") != nullptr);

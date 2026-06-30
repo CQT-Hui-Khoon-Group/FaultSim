@@ -43,9 +43,9 @@ Circuit::Circuit(
   else {
     throw std::invalid_argument(
         "The specified circuit '" + circuitType +
-        "' has not been implemented or integrated properly. \n"
-        "Please check src/Simulation/Quantum/Circuit/ for the encoding implementation. And check \n"
-        "src/Simulation/Circuit/Circuit.hpp to ensure the specified circuit has been integrated properly.\n");
+        "' has not been implemented or registered in the circuit factory. \n"
+        "Please check src/Simulation/Circuit/ for the circuit implementation. And check \n"
+        "src/Simulation/Circuit/Circuit.hpp to confirm the specified circuit is registered.\n");
   }
 }
 

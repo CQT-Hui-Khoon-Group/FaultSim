@@ -2,7 +2,7 @@
 /// @file test_stabilizer_state_gate_equivalences.cpp
 /// @brief Test suite for StabilizerState gate equivalences
 ///
-/// This test file specifically validates that gate combinations are equivalent
+/// This test file checks that gate combinations are equivalent
 /// to single gates, following quantum circuit identities and Qiskit conventions.
 /// Tests verify that composite gates behave identically to their constituent
 /// operations.
@@ -52,8 +52,7 @@ protected:
 
     // Helper function to check if two states are equivalent
     bool StatesAreEquivalent(const StabilizerState& state1, const StabilizerState& state2) {
-        // For now, we'll use a simple approach - check if inner product is close to 1
-        // In a full implementation, we'd need more sophisticated state comparison
+        // The inner product is sufficient for these pure stabilizer-state equivalence checks.
         double innerProduct = state1.InnerProduct(state2);
         return std::abs(innerProduct - 1.0) < 1e-10;
     }
@@ -120,7 +119,7 @@ protected:
 ///////////////////////////////////////////
 /// @brief Test basic Pauli gate equivalences
 ///
-/// This test validates that certain gate combinations are equivalent
+/// This test checks that certain gate combinations are equivalent
 /// to single Pauli gates, following quantum circuit identities.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateGateEquivalenceTest, PauliGateEquivalences) {
@@ -215,7 +214,7 @@ TEST_F(StabilizerStateGateEquivalenceTest, VAndWGateEquivalences) {
 ///////////////////////////////////////////
 /// @brief Test composite gate equivalences
 ///
-/// This test validates that composite gates are equivalent to their
+/// This test checks that composite gates are equivalent to their
 /// constituent operations applied in sequence.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateGateEquivalenceTest, CompositeGateEquivalences) {
@@ -261,7 +260,7 @@ TEST_F(StabilizerStateGateEquivalenceTest, CompositeGateEquivalences) {
 ///////////////////////////////////////////
 /// @brief Test square root gate equivalences
 ///
-/// This test validates that square root gates satisfy their expected
+/// This test checks that square root gates satisfy their expected
 /// properties, such as SqrtX² = X.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateGateEquivalenceTest, SquareRootGateEquivalences) {
@@ -302,7 +301,7 @@ TEST_F(StabilizerStateGateEquivalenceTest, SquareRootGateEquivalences) {
 ///////////////////////////////////////////
 /// @brief Test S gate equivalences
 ///
-/// This test validates that S gate combinations work correctly,
+/// This test checks that S gate combinations match expected behavior,
 /// such as S⁴ = I and S†S = I.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateGateEquivalenceTest, SGateEquivalences) {
@@ -357,7 +356,7 @@ TEST_F(StabilizerStateGateEquivalenceTest, SGateEquivalences) {
 ///////////////////////////////////////////
 /// @brief Test two-qubit gate equivalences
 ///
-/// This test validates that two-qubit gate combinations work correctly
+/// This test checks that two-qubit gate combinations match expected behavior
 /// and satisfy expected properties.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateGateEquivalenceTest, TwoQubitGateEquivalences) {
@@ -398,7 +397,7 @@ TEST_F(StabilizerStateGateEquivalenceTest, TwoQubitGateEquivalences) {
 ///////////////////////////////////////////
 /// @brief Test state preparation equivalences
 ///
-/// This test validates that different gate sequences can prepare
+/// This test checks that different gate sequences can prepare
 /// the same quantum states.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateGateEquivalenceTest, StatePreparationEquivalences) {
@@ -442,7 +441,7 @@ TEST_F(StabilizerStateGateEquivalenceTest, StatePreparationEquivalences) {
 ///////////////////////////////////////////
 /// @brief Test Bell state preparation equivalences
 ///
-/// This test validates that different gate sequences can prepare
+/// This test checks that different gate sequences can prepare
 /// the same Bell states.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateGateEquivalenceTest, BellStatePreparationEquivalences) {
@@ -477,7 +476,7 @@ TEST_F(StabilizerStateGateEquivalenceTest, BellStatePreparationEquivalences) {
 ///////////////////////////////////////////
 /// @brief Test measurement equivalences
 ///
-/// This test validates that different measurement bases give consistent
+/// This test checks that different measurement bases give consistent
 /// results when applied to the same state.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateGateEquivalenceTest, MeasurementEquivalences) {
@@ -557,7 +556,7 @@ TEST_F(StabilizerStateGateEquivalenceTest, MeasurementEquivalences) {
 ///////////////////////////////////////////
 /// @brief Test complex gate sequences
 ///
-/// This test validates that complex gate sequences work correctly
+/// This test checks that complex gate sequences match expected behavior
 /// and produce expected results.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateGateEquivalenceTest, ComplexGateSequences) {

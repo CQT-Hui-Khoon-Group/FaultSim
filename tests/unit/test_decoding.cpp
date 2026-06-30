@@ -77,7 +77,7 @@ std::vector<FaultEvent> BuildLatticeFaultEvents(
   const std::uint64_t nodeCount = latticeSize * latticeSize * latticeSize;
   faultEvents.reserve(3 * nodeCount + 6 * latticeSize * latticeSize);
 
-  auto makeEvent = [](
+  auto MakeEvent = [](
       const std::string& label,
       const Detector& firstDetector,
       const std::vector<Detector>& detectors) {
@@ -94,19 +94,19 @@ std::vector<FaultEvent> BuildLatticeFaultEvents(
         const Detector detector = MakeLatticeDetector(x, y, z);
         if (x + 1 < latticeSize) {
           const Detector neighbor = MakeLatticeDetector(x + 1, y, z);
-          faultEvents.push_back(makeEvent("LatticeX", detector, {detector, neighbor}));
+          faultEvents.push_back(MakeEvent("LatticeX", detector, {detector, neighbor}));
         }
         if (y + 1 < latticeSize) {
           const Detector neighbor = MakeLatticeDetector(x, y + 1, z);
-          faultEvents.push_back(makeEvent("LatticeY", detector, {detector, neighbor}));
+          faultEvents.push_back(MakeEvent("LatticeY", detector, {detector, neighbor}));
         }
         if (z + 1 < latticeSize) {
           const Detector neighbor = MakeLatticeDetector(x, y, z + 1);
-          faultEvents.push_back(makeEvent("LatticeZ", detector, {detector, neighbor}));
+          faultEvents.push_back(MakeEvent("LatticeZ", detector, {detector, neighbor}));
         }
         if (x == 0 || y == 0 || z == 0 ||
             x + 1 == latticeSize || y + 1 == latticeSize || z + 1 == latticeSize) {
-          faultEvents.push_back(makeEvent("Boundary", detector, {detector}));
+          faultEvents.push_back(MakeEvent("Boundary", detector, {detector}));
         }
       }
     }
@@ -241,18 +241,19 @@ bool FindFirstCacheFile(
 }
 
 ///////////////////////////////////////////
-/// @brief actual Decoding class functionality
+/// @brief Decoder name parsing and noise-range validation
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies that public decoder identifiers parse cleanly and that configured
+/// noise ranges satisfy the numeric bounds expected by decoder setup.
 ///////////////////////////////////////////
 TEST_F(DecodingTest, DecodingClassFunctionality) {
-    // Test that we can create actual decoding parameters
-    std::vector<std::string> decoderNames = {"MWPM", "UnionFind", "PyMatching"};
+    // Test that we can create supported decoding parameters
+    std::vector<std::string> decoderNames = {"MWPM", "Native"};
     std::tuple<double, double, int> noiseRange = {0.001, 0.1, 10};
     
     // Test that decoder names are valid for actual use
     EXPECT_FALSE(decoderNames.empty());
-    EXPECT_EQ(decoderNames.size(), 3);
+    EXPECT_EQ(decoderNames.size(), 2);
     
     // Test that we can parse decoder names
     for (const auto& decoder : decoderNames) {
@@ -270,16 +271,15 @@ TEST_F(DecodingTest, DecodingClassFunctionality) {
 }
 
 ///////////////////////////////////////////
-/// @brief actual decoder name parsing and validation
+/// @brief Decoder name parsing and validation
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies decoder name parsing and validation using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(DecodingTest, DecoderNameParsingFunctionality) {
-    // Test that we can parse actual decoder names
+    // Test that we can parse supported decoder names
     std::vector<std::string> validDecoderNames = {
         "MWPM",
-        "UnionFind",
-        "PyMatching"
+        "Native"
     };
     
     for (const auto& name : validDecoderNames) {
@@ -303,9 +303,9 @@ TEST_F(DecodingTest, DecoderNameParsingFunctionality) {
 }
 
 ///////////////////////////////////////////
-/// @brief actual noise range functionality
+/// @brief Noise range validation
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies noise range functionality using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(DecodingTest, NoiseRangeFunctionality) {
     // Test that noise ranges work with actual Noise class
@@ -332,16 +332,16 @@ TEST_F(DecodingTest, NoiseRangeFunctionality) {
 }
 
 ///////////////////////////////////////////
-/// @brief actual decoder combinations
+/// @brief Decoder combination validation
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies decoder combinations using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(DecodingTest, DecoderCombinationFunctionality) {
     // Test various decoder combinations
     std::vector<std::vector<std::string>> decoderCombinations = {
         {"MWPM"},
-        {"MWPM", "UnionFind"},
-        {"PyMatching", "MWPM"}
+        {"Native"},
+        {"MWPM", "Native"}
     };
     
     for (const auto& combination : decoderCombinations) {
@@ -360,9 +360,9 @@ TEST_F(DecodingTest, DecoderCombinationFunctionality) {
 }
 
 ///////////////////////////////////////////
-/// @brief actual noise parameter generation
+/// @brief Noise parameter generation
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies noise parameter generation using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(DecodingTest, NoiseParameterGenerationFunctionality) {
     // Test various noise ranges and resolutions
@@ -396,13 +396,13 @@ TEST_F(DecodingTest, NoiseParameterGenerationFunctionality) {
 }
 
 ///////////////////////////////////////////
-/// @brief actual decoder name uniqueness
+/// @brief Decoder name uniqueness
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies decoder name uniqueness using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(DecodingTest, DecoderNameUniquenessFunctionality) {
     // Test that different decoder names are unique
-    std::vector<std::string> decoderNames = {"MWPM", "UnionFind", "PyMatching"};
+    std::vector<std::string> decoderNames = {"MWPM", "Native"};
     
     for (size_t i = 0; i < decoderNames.size(); ++i) {
         for (size_t j = i + 1; j < decoderNames.size(); ++j) {
@@ -420,9 +420,9 @@ TEST_F(DecodingTest, DecoderNameUniquenessFunctionality) {
 }
 
 ///////////////////////////////////////////
-/// @brief actual noise range mathematical properties
+/// @brief Noise range mathematical properties
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies noise range mathematical properties using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(DecodingTest, NoiseRangeMathematicalProperties) {
     // Test that noise ranges are mathematically valid
@@ -452,16 +452,15 @@ TEST_F(DecodingTest, NoiseRangeMathematicalProperties) {
 }
 
 ///////////////////////////////////////////
-/// @brief actual decoder name validation patterns
+/// @brief Decoder name validation patterns
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies decoder name validation patterns using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(DecodingTest, DecoderNameValidationPatterns) {
     // Test valid naming patterns
     std::vector<std::string> validPatterns = {
         "MWPM",
-        "UnionFind",
-        "PyMatching",
+        "Native",
         "CustomDecoder",
         "HybridDecoder"
     };
@@ -470,9 +469,8 @@ TEST_F(DecodingTest, DecoderNameValidationPatterns) {
         EXPECT_FALSE(pattern.empty());
         
         // Check for common naming conventions
-        bool hasValidFormat = (pattern == "MWPM" || 
-                              pattern == "UnionFind" || 
-                              pattern == "PyMatching" ||
+        bool hasValidFormat = (pattern == "MWPM" ||
+                              pattern == "Native" ||
                               pattern.find("Decoder") != std::string::npos);
         EXPECT_TRUE(hasValidFormat);
         

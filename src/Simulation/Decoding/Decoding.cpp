@@ -45,9 +45,9 @@ void Decoding::Initialize(
     else {
       throw std::invalid_argument(
           "The specified decoder '" + decoderIdentifier +
-          "' has not been implemented or integrated properly.\n"
-          "Please check src/Simulation/Quantum/Decoding/ for the decoder implementation. And check \n"
-          "src/Simulation/Quantum/Decoding/Decoding.hpp to ensure the specified decoder has been integrated properly.\n");
+          "' has not been implemented or registered in the decoder factory.\n"
+          "Please check src/Simulation/Decoding/ for the decoder implementation. And check \n"
+          "src/Simulation/Decoding/Decoding.hpp to confirm the specified decoder is registered.\n");
     }
   }
 }
@@ -75,9 +75,9 @@ void Decoding::Initialize(
     else {
       throw std::invalid_argument(
           "The specified decoder '" + decoderIdentifier +
-          "' has not been implemented or integrated properly.\n"
-          "Please check src/Simulation/Quantum/Decoding/ for the decoder implementation. And check \n"
-          "src/Simulation/Quantum/Decoding/Decoding.hpp to ensure the specified decoder has been integrated properly.\n");
+          "' has not been implemented or registered in the decoder factory.\n"
+          "Please check src/Simulation/Decoding/ for the decoder implementation. And check \n"
+          "src/Simulation/Decoding/Decoding.hpp to confirm the specified decoder is registered.\n");
     }
   }
 }
@@ -253,7 +253,7 @@ std::unique_ptr<DecoderBase> Decoding::BuildDecoderForContext(
   }
   throw std::invalid_argument(
       "The specified decoder '" + decoderIdentifier +
-      "' has not been implemented or integrated properly.\n"
-      "Please check src/Simulation/Quantum/Decoding/ for the decoder implementation. And check \n"
-      "src/Simulation/Quantum/Decoding/Decoding.hpp to ensure the specified decoder has been integrated properly.\n");
+      "' has not been implemented or registered in the decoder factory.\n"
+      "Please check src/Simulation/Decoding/ for the decoder implementation. And check \n"
+      "src/Simulation/Decoding/Decoding.hpp to confirm the specified decoder is registered.\n");
 }

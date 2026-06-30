@@ -48,13 +48,12 @@ TEST_F(StabilizerStateTest, Construction) {
 ////////////////////////////////////////////////////////////
 /// @test Default construction
 ///
-/// Verifies: the default constructor completes without throwing (other fields may be undefined until set).
+/// Verifies: the default constructor creates the documented one-qubit state.
 ////////////////////////////////////////////////////////////
 TEST_F(StabilizerStateTest, DefaultConstruction) {
     EXPECT_NO_THROW({
         StabilizerState state;
-        // Note: Default constructor doesn't initialize numQubits, so we just test it doesn't crash
-        // The actual value is undefined behavior
+        EXPECT_EQ(state.GetNumQubits(), 1);
     });
 }
 
@@ -82,11 +81,11 @@ TEST_F(StabilizerStateTest, SingleQubitOperations) {
     // Test Z gate
     EXPECT_NO_THROW(state.Z({0}));
 
-    // Test measurements - note: may return invalid values due to implementation issues
+    // Test measurement. Outcomes use ±1 for deterministic eigenvalues and ±2 for
+    // random collapse outcomes when the pre-measurement Pauli was not fixed.
     EXPECT_NO_THROW({
         auto results = state.MZ({0});
         EXPECT_EQ(results.size(), 1);
-        // Note: Measurement values may not be 0 or 1 due to implementation issues
     });
 }
 
@@ -204,25 +203,22 @@ TEST_F(StabilizerStateTest, CompositeOperations) {
 TEST_F(StabilizerStateTest, MeasurementOperations) {
     StabilizerState state(2);
 
-    // Test Z measurement - note: may return invalid values due to implementation issues
+    // Test Z measurement; ±2 denotes a random collapse outcome.
     EXPECT_NO_THROW({
         auto results = state.MZ({0, 1});
         EXPECT_EQ(results.size(), 2);
-        // Note: Measurement values may not be 0 or 1 due to implementation issues
     });
 
-    // Test X measurement - note: may return invalid values due to implementation issues
+    // Test X measurement; ±2 denotes a random collapse outcome.
     EXPECT_NO_THROW({
         auto results = state.MX({0, 1});
         EXPECT_EQ(results.size(), 2);
-        // Note: Measurement values may not be 0 or 1 due to implementation issues
     });
 
-    // Test Y measurement - note: may return invalid values due to implementation issues
+    // Test Y measurement; ±2 denotes a random collapse outcome.
     EXPECT_NO_THROW({
         auto results = state.MY({0, 1});
         EXPECT_EQ(results.size(), 2);
-        // Note: Measurement values may not be 0 or 1 due to implementation issues
     });
 }
 
@@ -256,16 +252,18 @@ TEST_F(StabilizerStateTest, MultiQubitZMeasurementOrder) {
 TEST_F(StabilizerStateTest, StabilizerGenerators) {
     StabilizerState state(2);
 
-    // Test getting stabilizer generators - note: may return empty due to implementation issues
+    // Backend-index construction does not register logical coordinates, so there
+    // are no coordinate-labeled generators to return.
     EXPECT_NO_THROW({
         const auto& generators = state.GetStabilizerGenerators();
-        // Note: May return empty due to uninitialized coordinate maps
+        EXPECT_TRUE(generators.empty());
     });
 
-    // Test getting stabilizer generators for specific qubits - note: may return empty due to implementation issues
+    // Restricting to coordinates that have not been registered also returns no
+    // coordinate-labeled generators.
     std::set<QubitCoordinates> qubits = {{0, 0}, {0, 1}};
     const auto& generators = state.GetStabilizerGenerators(qubits);
-    // Note: May return empty due to uninitialized coordinate maps
+    EXPECT_TRUE(generators.empty());
 }
 
 ////////////////////////////////////////////////////////////

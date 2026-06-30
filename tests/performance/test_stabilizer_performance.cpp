@@ -16,6 +16,7 @@
 #include <Simulation/Numerics/Statistics.hpp>
 #include <Simulation/Visualization/Visualization.hpp>
 #include <Simulation/Configurator/Configurator.hpp>
+#include <test_paths.hpp>
 
 #include <chrono>
 #include <cmath>
@@ -147,6 +148,8 @@ MeanAndCI ComputeMeanAndCI(
 ///   - Generates plot using gnuplot
 ////////////////////////////////////////////////////////////
 TEST(StabilizerPerformance, BenchmarkRandomCliffordCircuits) {
+  ApplyTestPathRedirects();
+
   const bool verbose =
       (std::getenv("FAULTSIM_TEST_DEBUG") != nullptr) ||
       (std::getenv("FAULTSIM_PERF_VERBOSE") != nullptr);
@@ -381,5 +384,4 @@ TEST(StabilizerPerformance, BenchmarkRandomCliffordCircuits) {
     std::cout << "Data saved to: " << dataFile << std::endl;
   }
 }
-
 

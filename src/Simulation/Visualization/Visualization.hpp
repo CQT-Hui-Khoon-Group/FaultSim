@@ -33,192 +33,192 @@ class Noise;
 ////////////////////////////////////////////////////////////
 struct PlotCommandConfig {
     ///////////////////////////////////////////
-    /// Output format key; determines GNUplot terminal.
+    /// @brief Output format key; determines GNUplot terminal.
     ///////////////////////////////////////////
     std::string plotExtension = "png";
 
     ///////////////////////////////////////////
-    /// Font spec "Family,Size" passed to GNUplot's *enhanced* terminal.
+    /// @brief Font spec "Family,Size" passed to GNUplot's enhanced terminal.
     ///////////////////////////////////////////
     std::string plotFont = "Arial,32";
 
     ///////////////////////////////////////////
-    /// Canvas size in pixels "W,H" (accepted by most Cairo terminals).
+    /// @brief Canvas size in pixels "W,H" accepted by most Cairo terminals.
     ///////////////////////////////////////////
     std::string plotSize = "3240,1440";
 
     ///////////////////////////////////////////
-    /// Destination filename, including extension.
+    /// @brief Destination filename, including extension.
     ///////////////////////////////////////////
     std::string imageFilename;
 
     ///////////////////////////////////////////
-    /// Title first half + y-axis label.
+    /// @brief Title first half and y-axis label.
     ///////////////////////////////////////////
     std::string dependentVariable = "Logical Fidelity";
 
     ///////////////////////////////////////////
-    /// Title second half + x-axis label.
+    /// @brief Title second half and x-axis label.
     ///////////////////////////////////////////
     std::string independentVariable;
 
     ///////////////////////////////////////////
-    /// Optional second-line title ("Encoding: … | Noise: …" etc.).
+    /// @brief Optional second-line title.
     ///////////////////////////////////////////
     std::string subtitle;
 
     ///////////////////////////////////////////
-    /// *printf*-style y-axis tic label format; empty → GNUplot default.
+    /// @brief `printf`-style y-axis tic label format; empty uses the GNUplot default.
     ///////////////////////////////////////////
     std::string yLabelFormat = "%1.1e";
 
     ///////////////////////////////////////////
-    /// *printf*-style x-axis tic label format.
+    /// @brief `printf`-style x-axis tic label format.
     ///////////////////////////////////////////
     std::string xLabelFormat = "%1.1e";
 
     ///////////////////////////////////////////
-    /// Explicit x-tic specification; empty ⇒ *set xtics auto*.
+    /// @brief Explicit x-tic specification; empty means `set xtics auto`.
     ///////////////////////////////////////////
     std::string xTics;
 
     ///////////////////////////////////////////
-    /// Explicit y-tic specification; empty ⇒ *set ytics auto*.
+    /// @brief Explicit y-tic specification; empty means `set ytics auto`.
     ///////////////////////////////////////////
     std::string yTics;
 
     ///////////////////////////////////////////
-    /// Minor x-tics definition; empty ⇒ none.
+    /// @brief Minor x-tics definition; empty means none.
     ///////////////////////////////////////////
     std::string xMinorTics;
 
     ///////////////////////////////////////////
-    /// Minor y-tics definition; empty ⇒ none.
+    /// @brief Minor y-tics definition; empty means none.
     ///////////////////////////////////////////
     std::string yMinorTics;
 
     ///////////////////////////////////////////
-    /// Enable log-scale on y axis.
+    /// @brief Whether to enable log scale on the y-axis.
     ///////////////////////////////////////////
     bool yLogScale = true;
 
     ///////////////////////////////////////////
-    /// Enable log-scale on x axis.
+    /// @brief Whether to enable log scale on the x-axis.
     ///////////////////////////////////////////
     bool xLogScale = true;
 
     ///////////////////////////////////////////
-    /// Explicit x-range minimum (NaN ⇒ automatic).
+    /// @brief Explicit x-range minimum; NaN means automatic.
     ///////////////////////////////////////////
     double xMin = std::numeric_limits<double>::quiet_NaN();
 
     ///////////////////////////////////////////
-    /// Explicit x-range maximum.
+    /// @brief Explicit x-range maximum.
     ///////////////////////////////////////////
     double xMax = std::numeric_limits<double>::quiet_NaN();
 
     ///////////////////////////////////////////
-    /// Explicit y-range minimum.
+    /// @brief Explicit y-range minimum.
     ///////////////////////////////////////////
     double yMin = std::numeric_limits<double>::quiet_NaN();
 
     ///////////////////////////////////////////
-    /// Explicit y-range maximum.
+    /// @brief Explicit y-range maximum.
     ///////////////////////////////////////////
     double yMax = std::numeric_limits<double>::quiet_NaN();
 
     ///////////////////////////////////////////
-    /// Font for the legend/key (outside right by default).
+    /// @brief Font for the legend/key.
     ///////////////////////////////////////////
     std::string keyFont = "Arial,20";
 
     ///////////////////////////////////////////
-    /// Render confidence intervals as y-error bars instead of filled regions.
+    /// @brief Whether confidence intervals render as y-error bars.
     ///////////////////////////////////////////
     bool useErrorBarsForUncertainty = false;
 
     ///////////////////////////////////////////
-    /// Draw an unlabeled black dashed y=x reference line.
+    /// @brief Whether to draw an unlabeled black dashed y=x reference line.
     ///////////////////////////////////////////
     bool displayLinearReference = false;
 
     ///////////////////////////////////////////
-    /// Enables a secondary y-axis (y2) for mixed-scale overlays.
+    /// @brief Whether to enable a secondary y-axis for mixed-scale overlays.
     ///////////////////////////////////////////
     bool enableY2Axis = false;
 
     ///////////////////////////////////////////
-    /// Label for the secondary y-axis.
+    /// @brief Label for the secondary y-axis.
     ///////////////////////////////////////////
     std::string y2Label = "Fault Probability";
 
     ///////////////////////////////////////////
-    /// *printf*-style y2-axis tic label format.
+    /// @brief `printf`-style y2-axis tic label format.
     ///////////////////////////////////////////
     std::string y2LabelFormat = "%1.1e";
 
     ///////////////////////////////////////////
-    /// Explicit y2-tics specification; empty => auto.
+    /// @brief Explicit y2-tics specification; empty means automatic.
     ///////////////////////////////////////////
     std::string y2Tics;
 
     ///////////////////////////////////////////
-    /// Enable log-scale on y2 axis.
+    /// @brief Whether to enable log scale on the y2-axis.
     ///////////////////////////////////////////
     bool y2LogScale = false;
 
     ///////////////////////////////////////////
-    /// Explicit y2-range minimum (NaN => automatic).
+    /// @brief Explicit y2-range minimum; NaN means automatic.
     ///////////////////////////////////////////
     double y2Min = std::numeric_limits<double>::quiet_NaN();
 
     ///////////////////////////////////////////
-    /// Explicit y2-range maximum.
+    /// @brief Explicit y2-range maximum.
     ///////////////////////////////////////////
     double y2Max = std::numeric_limits<double>::quiet_NaN();
 
     ///////////////////////////////////////////
-    /// Fill pattern index for bar-based uncertainty/probability overlays.
+    /// @brief Fill pattern index for bar-based uncertainty or probability overlays.
     ///////////////////////////////////////////
     int barFillPattern = 6;
 
     ///////////////////////////////////////////
-    /// Width for box/bar plots. When @ref barBoxWidthIsRelative is true, width is a
+    /// @brief Width for box/bar plots. When @ref barBoxWidthIsRelative is true, width is a
     /// fraction of adjacent x spacing; otherwise width is in x-axis data units.
     ///////////////////////////////////////////
     double barBoxWidth = 0.8;
 
     ///////////////////////////////////////////
-    /// If true, @ref barBoxWidth is interpreted as gnuplot `boxwidth … relative`.
+    /// @brief Whether @ref barBoxWidth is interpreted as relative gnuplot box width.
     ///////////////////////////////////////////
     bool barBoxWidthIsRelative = true;
 
     ///////////////////////////////////////////
-    /// Per-series style override map keyed by series index.
+    /// @brief Per-series style override map keyed by series index.
     /// Supported values: lines, points, linespoints, yerrorbars, boxes, filledcurves.
     ///////////////////////////////////////////
     std::unordered_map<std::size_t, std::string> dataSeriesStyles;
 
     ///////////////////////////////////////////
-    /// Per-series axis override map keyed by series index.
+    /// @brief Per-series axis override map keyed by series index.
     /// Supported values: x1y1, x1y2.
     ///////////////////////////////////////////
     std::unordered_map<std::size_t, std::string> dataSeriesAxes;
 
     ///////////////////////////////////////////
-    /// Optional sample-count labels above fault-count columns `(k, text)`.
+    /// @brief Optional sample-count labels above fault-count columns.
     ///////////////////////////////////////////
     std::vector<std::pair<int, std::string>> faultCountTrialCountLabels;
 
     ///////////////////////////////////////////
-    /// Data for each plot to add to the visualization.
+    /// @brief Data series descriptors to add to the visualization.
     ///////////////////////////////////////////
     std::vector<std::tuple<
         std::string,  // data file path
         std::string,  // column specification (e.g. "1:2" for columns 1 and 2)
-        std::string,  // legend label (empty ⇒ notitle)
+        std::string,  // legend label (empty means notitle)
         std::string,  // color HEX
-        int  // gnuplot dashtype (non-negative; -1 ⇒ omit `dt`, solid line)
+        int  // gnuplot dashtype (non-negative; -1 means omit `dt`, solid line)
         >>
         dataFileInfo;
 };

@@ -1,4 +1,4 @@
-// ////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @file SteaneCode.cpp
 /// @brief Implementation of the SteaneCode class for the [[7,1,3]] Steane quantum error correction code.
 ///
@@ -1633,7 +1633,7 @@ std::vector<std::pair<double, PauliOperator>> SteaneCode::BuildTerminalRecoveryA
     }
 
     coefficient /= 64.0;
-    if (std::abs(coefficient) <= steaneExactExpectationTolerance) {
+    if (std::abs(coefficient) <= STEANE_EXACT_EXPECTATION_TOLERANCE) {
       continue;
     }
 
@@ -2513,10 +2513,10 @@ double ClampNear(
     const double value,
     const double lower,
     const double upper) {
-  if (value < lower && value >= lower - steaneExactExpectationTolerance) {
+  if (value < lower && value >= lower - STEANE_EXACT_EXPECTATION_TOLERANCE) {
     return lower;
   }
-  if (value > upper && value <= upper + steaneExactExpectationTolerance) {
+  if (value > upper && value <= upper + STEANE_EXACT_EXPECTATION_TOLERANCE) {
     return upper;
   }
   return value;

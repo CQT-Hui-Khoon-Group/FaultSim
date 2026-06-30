@@ -1,18 +1,17 @@
 ////////////////////////////////////////////////////////////
 /// @file test_circuit.cpp
-/// @brief Comprehensive test suite for quantum circuit functionality in FaultSim
+/// @brief Tests for quantum circuit construction, parsing, and file-backed layouts in FaultSim.
 ///
-/// This test file validates the circuit infrastructure, including:
+/// This test file checks the circuit infrastructure, including:
 /// - Circuit construction and parameter parsing
 /// - Memory circuit operations and configurations
-/// - BellPair circuit functionality
+/// - Random and file-backed circuit functionality
 /// - Circuit parameter validation and error handling
 /// - Integration with noise models and encoding schemes
 /// - Circuit file I/O operations and configuration management
 ///
-/// The tests are designed to ensure robust quantum circuit simulation
-/// for quantum error correction research, covering both theoretical
-/// correctness and practical implementation details.
+/// The tests check public circuit APIs, supported file formats, parameter validation,
+/// and interactions with noise and encoding setup.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -37,6 +36,10 @@ namespace {
 constexpr const char* DEFAULT_PHYSICAL_METRIC = "ChannelInfidelity(WRST)";
 ///////////////////////////////////////////
 /// @brief Write a text fixture file and return its path.
+///
+/// @param filePath Path to create and write.
+/// @param contents Text written to @p filePath.
+/// @return The same path passed in @p filePath.
 ///////////////////////////////////////////
 std::filesystem::path WriteTextFile(
     const std::filesystem::path& filePath,
@@ -50,7 +53,7 @@ std::filesystem::path WriteTextFile(
 ///////////////////////////////////////////
 /// @brief Standard OpenQASM 2 header and two-qubit register used by paired Stim/QASM layout tests.
 ///////////////////////////////////////////
-const char* qasm2DeclTwoQubitTwoCreg =
+const char* QASM2_DECL_TWO_QUBIT_TWO_CREG =
     "OPENQASM 2.0;\n"
     "include \"qelib1.inc\";\n\n"
     "qreg q[2];\n"
@@ -59,14 +62,20 @@ const char* qasm2DeclTwoQubitTwoCreg =
 ///////////////////////////////////////////
 /// @brief Writes matching `.stim` and `.qasm` fixtures (same logical content where the QASM subset allows).
 ///
-/// `qasmBodyAfterDecl` is appended after `qasm2DeclTwoQubitTwoCreg` (gates, resets, measures, no version header).
+/// `qasmBodyAfterDecl` is appended after `QASM2_DECL_TWO_QUBIT_TWO_CREG` (gates, resets, measures, no version header).
+///
+/// @param testDir Directory receiving both fixture files.
+/// @param baseName Basename used for `.stim` and `.qasm` files.
+/// @param stimContents Full contents written to the `.stim` file.
+/// @param qasmBodyAfterDecl QASM statements appended after the shared declaration header.
+/// @return Paths to the written Stim and QASM fixtures, in that order.
 ///////////////////////////////////////////
 std::vector<std::filesystem::path> WriteStimAndQasm(
     const std::filesystem::path& testDir,
     const std::string& baseName,
     const std::string& stimContents,
     const std::string& qasmBodyAfterDecl) {
-    const std::string qasmFull = std::string(qasm2DeclTwoQubitTwoCreg) + qasmBodyAfterDecl;
+    const std::string qasmFull = std::string(QASM2_DECL_TWO_QUBIT_TWO_CREG) + qasmBodyAfterDecl;
     return {
         WriteTextFile(testDir / (baseName + ".stim"), stimContents),
         WriteTextFile(testDir / (baseName + ".qasm"), qasmFull),
@@ -76,7 +85,7 @@ std::vector<std::filesystem::path> WriteStimAndQasm(
 ///////////////////////////////////////////
 /// @brief OpenQASM 2 header with three-qubit register (paired with three-index Stim fixtures).
 ///////////////////////////////////////////
-const char* qasm2DeclThreeQubitThreeCreg =
+const char* QASM2_DECL_THREE_QUBIT_THREE_CREG =
     "OPENQASM 2.0;\n"
     "include \"qelib1.inc\";\n\n"
     "qreg q[3];\n"
@@ -84,13 +93,19 @@ const char* qasm2DeclThreeQubitThreeCreg =
 
 ///////////////////////////////////////////
 /// @brief Same as `WriteStimAndQasm` for a three-qubit `qreg q[3]` / Stim targets `0,1,2`.
+///
+/// @param testDir Directory receiving both fixture files.
+/// @param baseName Basename used for `.stim` and `.qasm` files.
+/// @param stimContents Full contents written to the `.stim` file.
+/// @param qasmBodyAfterDecl QASM statements appended after the three-qubit declaration header.
+/// @return Paths to the written Stim and QASM fixtures, in that order.
 ///////////////////////////////////////////
 std::vector<std::filesystem::path> WriteStimAndQasmThree(
     const std::filesystem::path& testDir,
     const std::string& baseName,
     const std::string& stimContents,
     const std::string& qasmBodyAfterDecl) {
-    const std::string qasmFull = std::string(qasm2DeclThreeQubitThreeCreg) + qasmBodyAfterDecl;
+    const std::string qasmFull = std::string(QASM2_DECL_THREE_QUBIT_THREE_CREG) + qasmBodyAfterDecl;
     return {
         WriteTextFile(testDir / (baseName + ".stim"), stimContents),
         WriteTextFile(testDir / (baseName + ".qasm"), qasmFull),
@@ -100,6 +115,11 @@ std::vector<std::filesystem::path> WriteStimAndQasmThree(
 ///////////////////////////////////////////
 /// @brief True when `cycle` is exactly one `expectedOp` on `orderedQubits` in order (test-only; mirrors the layout
 ///        check used inside `CountLeadingRegisterWidePauliResets` in `Utility.hpp`).
+///
+/// @param cycle Instruction cycle to inspect.
+/// @param expectedOp Operation name expected in the single cycle entry.
+/// @param orderedQubits Exact qubit order expected for @p expectedOp.
+/// @return True when @p cycle contains exactly the expected operation/qubit tuple.
 ///////////////////////////////////////////
 bool ExpectSingleUnaryOpOnOrderedQubits(
     const InstructionCycle& cycle,
@@ -182,6 +202,10 @@ protected:
     ///////////////////////////////////////////
     /// @brief Writes a noise JSON under `Testing/Configs/Noise/` and registers it for teardown.
     ///        Returns the basename to pass to `Noise(basename, noiseRange)`.
+    ///
+    /// @param basename Noise JSON basename written under the test noise config directory.
+    /// @param jsonContents Full JSON document body.
+    /// @return Basename to pass to `Noise`.
     ///////////////////////////////////////////
     std::string RegisterCircuitFileNoiseJson(
         const std::string& basename,
@@ -333,7 +357,7 @@ TEST_F(CircuitTest, CircuitFileConstructionAndCopySemanticsWork) {
 /// @brief Shared JSON tail for LocalizationFile-backed noise used in CircuitFile preparation tests.
 ///////////////////////////////////////////
 namespace {
-const char* circuitFileTestNoisePhysicalI = R"json(
+const char* CIRCUIT_FILE_TEST_NOISE_PHYSICAL_I = R"json(
   "physicalNoise": [
     { "gateType": "I", "channel": "Depolarizing(X:1|Y:1|Z:1)", "channelInfidelity": 0.1 }
   ]
@@ -355,7 +379,7 @@ std::string NoiseJsonLogical(
         std::string(noisyMeas ? "true" : "false") + R"json(
   },
 )json" +
-        circuitFileTestNoisePhysicalI;
+        CIRCUIT_FILE_TEST_NOISE_PHYSICAL_I;
 }
 }  // namespace
 
@@ -1130,7 +1154,7 @@ TEST_F(CircuitTest, CircuitFileRejectsClassicallyControlledQasmOperations) {
 ///////////////////////////////////////////
 /// @brief Test for basic circuit construction and initialization
 ///
-/// This test validates that circuit objects can be constructed successfully
+/// This test checks that circuit objects can be constructed successfully
 /// with valid parameter combinations. It ensures the basic construction
 /// mechanism works for the Circuit class with various component integrations:
 /// - Memory circuit configuration
@@ -1139,7 +1163,7 @@ TEST_F(CircuitTest, CircuitFileRejectsClassicallyControlledQasmOperations) {
 /// - Native decoder
 ///
 /// The test verifies that no exceptions are thrown during construction,
-/// indicating that the circuit can be properly initialized with standard
+/// indicating that the circuit can be initialized with standard
 /// parameters and component configurations.
 ///////////////////////////////////////////
 TEST_F(CircuitTest, CircuitConstruction) {
@@ -1162,15 +1186,15 @@ TEST_F(CircuitTest, CircuitConstruction) {
 ///////////////////////////////////////////
 /// @brief Test for circuit parameter parsing and validation
 ///
-/// This test validates the parameter parsing functionality for different
+/// This test checks the parameter parsing functionality for different
 /// circuit types. It tests the ParseParameterizedIdentifier function
 /// with various circuit configurations including:
 /// - Memory circuits with different operations (+X, +Y, +Z)
-/// - BellPair circuits without parameters
+/// - Random Clifford circuit configurations
 /// - Circuit parameter extraction and validation
 ///
-/// The test ensures that the parameter parsing correctly extracts circuit
-/// types and arguments, which is crucial for proper circuit initialization
+/// The test checks that the parameter parsing correctly extracts circuit
+/// types and arguments, which is crucial for expected circuit initialization
 /// and configuration in the simulation framework.
 ///////////////////////////////////////////
 TEST_F(CircuitTest, CircuitParameterParsing) {
@@ -1180,17 +1204,17 @@ TEST_F(CircuitTest, CircuitParameterParsing) {
     EXPECT_EQ(circuitType, "Memory");
     EXPECT_EQ(circuitArgs, "+X");
     
-    // Test BellPair circuit parameter parsing
-    std::string bellConfig = "BellPair";
-    auto [bellType, bellArgs] = ParseParameterizedIdentifier(bellConfig);
-    EXPECT_EQ(bellType, "BellPair");
-    EXPECT_TRUE(bellArgs.empty());
+    // Test Random circuit parameter parsing
+    std::string randomConfig = "Random(Unitary|2|1)";
+    auto [randomType, randomArgs] = ParseParameterizedIdentifier(randomConfig);
+    EXPECT_EQ(randomType, "Random");
+    EXPECT_EQ(randomArgs, "Unitary|2|1");
 }
 
 ///////////////////////////////////////////
 /// @brief circuit configuration validation
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies circuit configuration validation using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(CircuitTest, CircuitConfigurationValidation) {
     // Test valid Memory circuit configurations
@@ -1210,31 +1234,31 @@ TEST_F(CircuitTest, CircuitConfigurationValidation) {
         EXPECT_TRUE(args == "+X" || args == "-X" || args == "+Y" || args == "-Y" || args == "+Z" || args == "-Z");
     }
     
-    // Test valid BellPair circuit configurations
-    std::vector<std::string> validBellCircuits = {
-        "BellPair",
-        "BellPair(default)"
+    // Test valid Random circuit configurations
+    std::vector<std::string> validRandomCircuits = {
+        "Random(Unitary|2|1)",
+        "Random(Uniform|2|4|1|1)"
     };
     
-    for (const auto& circuit : validBellCircuits) {
+    for (const auto& circuit : validRandomCircuits) {
         auto [type, args] = ParseParameterizedIdentifier(circuit);
-        EXPECT_EQ(type, "BellPair");
-        EXPECT_TRUE(args.empty() || args == "default");
+        EXPECT_EQ(type, "Random");
+        EXPECT_FALSE(args.empty());
     }
 }
 
 ///////////////////////////////////////////
 /// @brief Test for error handling with invalid circuit configurations
 ///
-/// This test validates that the circuit system properly handles invalid
+/// This test checks that the circuit system handles invalid
 /// configurations and provides appropriate error detection. It tests:
 /// - Invalid Memory circuit states (InvalidState, +W, -W)
 /// - Unrecognized circuit types
 /// - Malformed circuit parameter specifications
 ///
-/// The test ensures that the circuit system gracefully handles malformed
+/// The test checks that the circuit system reports malformed
 /// input and can distinguish between valid and invalid configurations.
-/// This is important for robust error handling in the simulation framework.
+/// This is important for error handling in the simulation framework.
 ///////////////////////////////////////////
 TEST_F(CircuitTest, ErrorHandlingInvalidCircuitConfigurations) {
     // Test invalid Memory circuit configurations
@@ -1273,16 +1297,16 @@ TEST_F(CircuitTest, ErrorHandlingInvalidCircuitConfigurations) {
 ///////////////////////////////////////////
 /// @brief Test for circuit parameter extraction and parsing
 ///
-/// This test validates the detailed parameter extraction functionality for
+/// This test checks the detailed parameter extraction functionality for
 /// circuit configurations. It tests the ability to extract specific parameters
 /// from circuit configuration strings, including:
 /// - Memory circuit parameter extraction (+X, +Y, +Z operations)
-/// - BellPair circuit parameter handling (no parameters)
+/// - Random circuit parameter handling
 /// - Parameter validation and type checking
 ///
-/// The test ensures that the circuit system can correctly parse and extract
+/// The test checks that the circuit system can correctly parse and extract
 /// individual parameters from circuit configuration strings, which is essential
-/// for proper circuit initialization and configuration.
+/// for expected circuit initialization and configuration.
 ///////////////////////////////////////////
 TEST_F(CircuitTest, CircuitParameterExtraction) {
     // Test Memory circuit parameter extraction
@@ -1292,24 +1316,24 @@ TEST_F(CircuitTest, CircuitParameterExtraction) {
     EXPECT_EQ(memoryType, "Memory");
     EXPECT_EQ(memoryArgs, "+X");
     
-    // Test BellPair circuit parameter extraction
-    std::string bellConfig = "BellPair";
-    auto [bellType, bellArgs] = ParseParameterizedIdentifier(bellConfig);
+    // Test Random circuit parameter extraction
+    std::string randomConfig = "Random(Unitary|2|1)";
+    auto [randomType, randomArgs] = ParseParameterizedIdentifier(randomConfig);
     
-    EXPECT_EQ(bellType, "BellPair");
-    EXPECT_TRUE(bellArgs.empty());
+    EXPECT_EQ(randomType, "Random");
+    EXPECT_EQ(randomArgs, "Unitary|2|1");
 }
 
 ///////////////////////////////////////////
 /// @brief Test for circuit parameter validation
 ///
-/// This test validates the parameter validation functionality for different
+/// This test checks the parameter validation functionality for different
 /// circuit types. It tests the validation of various circuit configurations:
 /// - Memory circuit parameter validation (+X, -Y, +Z operations)
-/// - BellPair circuit parameter validation (no parameters)
+/// - Random circuit parameter validation
 /// - Parameter format and value validation
 ///
-/// The test ensures that the circuit system can properly validate parameters
+/// The test checks that the circuit system can validate parameters
 /// and distinguish between valid and invalid circuit configurations.
 /// This is crucial for maintaining circuit integrity in the simulation framework.
 ///////////////////////////////////////////
@@ -1328,30 +1352,30 @@ TEST_F(CircuitTest, CircuitParameterValidation) {
         EXPECT_TRUE(args == "+X" || args == "-X" || args == "+Y" || args == "-Y" || args == "+Z" || args == "-Z");
     }
     
-    // Test BellPair circuit parameter validation
-    std::vector<std::string> bellConfigs = {
-        "BellPair",
-        "BellPair(default)"
+    // Test Random circuit parameter validation
+    std::vector<std::string> randomConfigs = {
+        "Random(Unitary|2|1)",
+        "Random(Brickwork|2|4|1)"
     };
     
-    for (const auto& config : bellConfigs) {
+    for (const auto& config : randomConfigs) {
         auto [type, args] = ParseParameterizedIdentifier(config);
-        EXPECT_EQ(type, "BellPair");
-        EXPECT_TRUE(args.empty() || args == "default");
+        EXPECT_EQ(type, "Random");
+        EXPECT_FALSE(args.empty());
     }
 }
 
 ///////////////////////////////////////////
 /// @brief Test for circuit parameter combination validation
 ///
-/// This test validates that different circuit parameter combinations work
+/// This test checks that different circuit parameter combinations work
 /// together correctly. It tests the interaction between various circuit
-/// types and their parameters to ensure:
+/// types and their parameters to check:
 /// - Multiple circuit types can be parsed in sequence
 /// - Parameter combinations are handled consistently
 /// - No conflicts arise between different circuit types
 ///
-/// The test ensures that the circuit system can handle mixed configurations
+/// The test checks that the circuit system can handle mixed configurations
 /// and maintains consistency across different circuit types.
 /// This is important for simulation scenarios that may use multiple circuit
 /// types or switch between them dynamically.
@@ -1362,7 +1386,7 @@ TEST_F(CircuitTest, CircuitParameterCombinationValidation) {
         "Memory(+X)",
         "Memory(-Y)",
         "Memory(+Z)",
-        "BellPair"
+        "Random(Unitary|2|1)"
     };
     
     for (const auto& circuit : circuitConfigs) {
@@ -1373,8 +1397,8 @@ TEST_F(CircuitTest, CircuitParameterCombinationValidation) {
         if (type == "Memory") {
             EXPECT_FALSE(args.empty());
             EXPECT_TRUE(args == "+X" || args == "-X" || args == "+Y" || args == "-Y" || args == "+Z" || args == "-Z");
-        } else if (type == "BellPair") {
-            EXPECT_TRUE(args.empty() || args == "default");
+        } else if (type == "Random") {
+            EXPECT_FALSE(args.empty());
         }
     }
 }
@@ -1382,15 +1406,15 @@ TEST_F(CircuitTest, CircuitParameterCombinationValidation) {
 ///////////////////////////////////////////
 /// @brief Test for circuit parameter edge cases and boundary conditions
 ///
-/// This test validates the circuit system's behavior with edge case
+/// This test checks the circuit system's behavior with edge case
 /// parameter values and boundary conditions. It tests:
 /// - All valid Memory circuit operations (+X, -X, +Y, -Y, +Z, -Z)
-/// - BellPair circuit edge cases
+/// - Random circuit edge cases
 /// - Parameter validation across the full parameter space
 ///
-/// The test ensures that the circuit system can handle all valid parameter
+/// The test checks that the circuit system can handle all valid parameter
 /// values without failing and maintains consistent behavior across the
-/// parameter space. This is important for robust simulation across
+/// parameter space. This is important for simulation across
 /// different quantum circuit scenarios.
 ///////////////////////////////////////////
 TEST_F(CircuitTest, CircuitParameterEdgeCases) {
@@ -1411,31 +1435,31 @@ TEST_F(CircuitTest, CircuitParameterEdgeCases) {
         EXPECT_TRUE(args == "+X" || args == "-X" || args == "+Y" || args == "-Y" || args == "+Z" || args == "-Z");
     }
     
-    // Test edge case BellPair circuit configurations
-    std::vector<std::string> edgeCaseBellCircuits = {
-        "BellPair",
-        "BellPair(default)"
+    // Test edge case Random circuit configurations
+    std::vector<std::string> edgeCaseRandomCircuits = {
+        "Random(Unitary|2|1)",
+        "Random(Brickwork|2|4|1)"
     };
     
-    for (const auto& circuit : edgeCaseBellCircuits) {
+    for (const auto& circuit : edgeCaseRandomCircuits) {
         auto [type, args] = ParseParameterizedIdentifier(circuit);
-        EXPECT_EQ(type, "BellPair");
-        EXPECT_TRUE(args.empty() || args == "default");
+        EXPECT_EQ(type, "Random");
+        EXPECT_FALSE(args.empty());
     }
 }
 
 ///////////////////////////////////////////
 /// @brief Test for circuit parameter parsing edge cases
 ///
-/// This test validates the circuit system's ability to handle edge cases
+/// This test checks the circuit system's ability to handle edge cases
 /// in parameter parsing, including:
 /// - Extra whitespace in configuration strings
 /// - Extra parentheses in parameter specifications
 /// - Empty argument lists
 /// - Malformed but parseable configurations
 ///
-/// The test ensures that the circuit system is robust to common formatting
-/// variations and can handle edge cases gracefully without failing.
+/// The test checks that the circuit system is tolerant of common formatting
+/// variations and can report edge cases without failing.
 /// This is important for user-friendly configuration handling.
 ///////////////////////////////////////////
 TEST_F(CircuitTest, CircuitParameterParsingEdgeCases) {
@@ -1451,23 +1475,23 @@ TEST_F(CircuitTest, CircuitParameterParsingEdgeCases) {
     EXPECT_EQ(type2, "Memory");
     EXPECT_EQ(args2, "(+X)");
     
-    // Test parsing with no arguments
-    std::string circuitNoArgs = "BellPair()";
+    // Test parsing with an empty argument list
+    std::string circuitNoArgs = "Memory()";
     auto [type3, args3] = ParseParameterizedIdentifier(circuitNoArgs);
-    EXPECT_EQ(type3, "BellPair");
+    EXPECT_EQ(type3, "Memory");
     EXPECT_TRUE(args3.empty());
 }
 
 ///////////////////////////////////////////
 /// @brief Test for circuit parameter validation edge cases
 ///
-/// This test validates the circuit system's parameter validation with
+/// This test checks the circuit system's parameter validation with
 /// edge case values, including:
 /// - All valid Pauli operator combinations (+X, -X, +Y, -Y, +Z, -Z)
-/// - BellPair circuit edge cases
+/// - Random circuit edge cases
 /// - Boundary conditions for parameter validation
 ///
-/// The test ensures that the circuit system can properly validate
+/// The test checks that the circuit system can validate
 /// parameters across the full range of possible values and provides
 /// appropriate feedback for invalid configurations.
 ///////////////////////////////////////////
@@ -1489,31 +1513,31 @@ TEST_F(CircuitTest, CircuitParameterValidationEdgeCases) {
         EXPECT_TRUE(args == "+X" || args == "-X" || args == "+Y" || args == "-Y" || args == "+Z" || args == "-Z");
     }
     
-    // Test validation with edge case BellPair configurations
-    std::vector<std::string> edgeCaseBellCircuits = {
-        "BellPair",
-        "BellPair(default)"
+    // Test validation with edge case Random configurations
+    std::vector<std::string> edgeCaseRandomCircuits = {
+        "Random(Unitary|2|1)",
+        "Random(Uniform|2|4|1|1)"
     };
     
-    for (const auto& circuit : edgeCaseBellCircuits) {
+    for (const auto& circuit : edgeCaseRandomCircuits) {
         auto [type, args] = ParseParameterizedIdentifier(circuit);
-        EXPECT_EQ(type, "BellPair");
-        EXPECT_TRUE(args.empty() || args == "default");
+        EXPECT_EQ(type, "Random");
+        EXPECT_FALSE(args.empty());
     }
 }
 
 ///////////////////////////////////////////
 /// @brief Test for circuit parameter error handling
 ///
-/// This test validates the circuit system's error handling capabilities
+/// This test checks the circuit system's error handling capabilities
 /// for invalid parameter values, including:
 /// - Invalid Pauli operators (+W, -W, +A, -A)
 /// - Unrecognized circuit types
 /// - Error detection and reporting mechanisms
 ///
-/// The test ensures that the circuit system can detect and handle
-/// invalid parameter values gracefully, providing appropriate error
-/// feedback without crashing or producing undefined behavior.
+/// The test checks that the circuit system can detect and handle
+/// invalid parameter values with documented errors, providing appropriate error
+/// feedback by producing the documented error result.
 ///////////////////////////////////////////
 TEST_F(CircuitTest, CircuitParameterErrorHandling) {
     // Test error handling for invalid Pauli operators
@@ -1553,13 +1577,13 @@ TEST_F(CircuitTest, CircuitParameterErrorHandling) {
 ///////////////////////////////////////////
 /// @brief Test for circuit parameter parsing performance
 ///
-/// This test validates the performance characteristics of circuit parameter
+/// This test checks the performance characteristics of circuit parameter
 /// parsing operations. It tests:
 /// - Parsing speed with large numbers of configurations
 /// - Memory usage during parsing operations
 /// - Performance consistency across different circuit types
 ///
-/// The test ensures that the circuit system can handle high-volume
+/// The test checks that the circuit system can handle high-volume
 /// parsing operations efficiently without significant performance degradation.
 /// This is important for simulation scenarios that require processing
 /// many circuit configurations.
@@ -1586,7 +1610,7 @@ TEST_F(CircuitTest, CircuitParameterParsingPerformance) {
 ///////////////////////////////////////////
 /// @brief circuit parameter validation performance
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies circuit parameter validation performance using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(CircuitTest, CircuitParameterValidationPerformance) {
     // Test that validation is fast
@@ -1597,7 +1621,7 @@ TEST_F(CircuitTest, CircuitParameterValidationPerformance) {
         "Memory(+X)",
         "Memory(-Y)",
         "Memory(+Z)",
-        "BellPair"
+        "Random(Unitary|2|1)"
     };
     
     for (int i = 0; i < 1000; ++i) {
@@ -1618,14 +1642,14 @@ TEST_F(CircuitTest, CircuitParameterValidationPerformance) {
 ///////////////////////////////////////////
 /// @brief Test for Circuit::ConstructCircuitIdentifier static method
 ///
-/// This test validates the static method that constructs unique circuit identifiers
-/// for different circuit configurations. It ensures that:
+/// This test checks the static method that constructs unique circuit identifiers
+/// for different circuit configurations. It checks:
 /// - Identifiers are generated correctly for various circuit types
 /// - Identifiers are consistent and unique
-/// - Special characters are handled properly
+/// - Special characters are handled
 ///
-/// The test covers Memory, BellPair, and Random circuit types to ensure
-/// comprehensive identifier generation functionality.
+/// The test covers Memory and Random circuit types to check
+/// representative identifier generation functionality.
 ///////////////////////////////////////////
 TEST_F(CircuitTest, CircuitIdentifierConstruction) {
     // Test Memory circuit identifier construction
@@ -1664,13 +1688,13 @@ TEST_F(CircuitTest, CircuitFileIdentifierFilesystemSafeKeepsFileNameAndRemovesSe
 ///////////////////////////////////////////
 /// @brief Test for Circuit::GetComponentCircuitConfigurations static method
 ///
-/// This test validates the static method that extracts component circuit configurations
-/// from composite circuit configurations. It ensures that:
+/// This test checks the static method that extracts component circuit configurations
+/// from composite circuit configurations. It checks:
 /// - Single circuit configurations return themselves
-/// - Composite configurations are properly parsed
+/// - Composite configurations are parsed
 /// - Special cases like "WORST" and "AVG" are handled
 ///
-/// The test covers various circuit types to ensure comprehensive component
+/// The test covers various circuit types to check component
 /// extraction functionality.
 ///////////////////////////////////////////
 TEST_F(CircuitTest, ComponentCircuitConfigurations) {
@@ -1690,13 +1714,13 @@ TEST_F(CircuitTest, ComponentCircuitConfigurations) {
 ///////////////////////////////////////////
 /// @brief Test for Circuit::AggregateData static method
 ///
-/// This test validates the static method that aggregates data from multiple
-/// component circuits into a single interpolated curve. It ensures that:
+/// This test checks the static method that aggregates data from multiple
+/// component circuits into a single interpolated curve. It checks:
 /// - Single component data is returned as-is
-/// - Multiple component data is properly aggregated
+/// - Multiple component data is aggregated
 /// - Error handling works for invalid configurations
 ///
-/// The test covers various aggregation scenarios to ensure comprehensive
+/// The test covers various aggregation scenarios to check 
 /// data aggregation functionality.
 ///////////////////////////////////////////
 TEST_F(CircuitTest, CircuitDataAggregation) {
@@ -1752,14 +1776,14 @@ TEST_F(CircuitTest, CircuitDataAggregation) {
 ///////////////////////////////////////////
 /// @brief Test for Circuit::GetRelevantCircuitInfo static method
 ///
-/// This test validates the static method that extracts sweep-factor information
-/// for circuit layouts. It ensures that:
-/// - Circuit attributes are properly extracted
+/// This test checks the static method that extracts sweep-factor information
+/// for circuit layouts. It checks:
+/// - Circuit attributes are extracted
 /// - Formatted attribute names are generated correctly
-/// - Nested maps are constructed properly
+/// - Nested maps are constructed
 ///
-/// The test covers various circuit configurations and attributes to ensure
-/// comprehensive circuit information extraction functionality.
+/// The test covers various circuit configurations and attributes to check
+/// circuit information extraction functionality.
 ///////////////////////////////////////////
 TEST_F(CircuitTest, CircuitInfoExtraction) {
     // Test circuit info extraction for QubitCount attribute
@@ -1773,26 +1797,26 @@ TEST_F(CircuitTest, CircuitInfoExtraction) {
     EXPECT_FALSE(circuitInfo.empty()) << "Circuit info should not be empty";
     EXPECT_EQ(attrName, "Qubit Count") << "Attribute name should be formatted correctly";
     
-    // Test that Memory circuits throw exception (not supported)
+    // Memory does not expose QubitCount sweep-factor extraction through this helper.
     std::vector<std::string> memoryConfigs = {
         "Memory(+X)",
         "Memory(-Y)"
     };
     
     EXPECT_THROW(Circuit::GetRelevantCircuitInfo(memoryConfigs, "QubitCount"), std::invalid_argument) 
-        << "Memory circuits should throw exception for GetRelevantCircuitInfo";
+        << "Memory should throw for QubitCount extraction via GetRelevantCircuitInfo";
 }
 
 ///////////////////////////////////////////
 /// @brief Test for Circuit copy constructor and assignment operator
 ///
-/// This test validates the copy semantics of the Circuit class. It ensures that:
-/// - Copy constructor creates a proper deep copy
-/// - Copy assignment operator works correctly
+/// This test checks the copy semantics of the Circuit class. It checks:
+/// - Copy constructor creates an independent wrapper copy
+/// - Copy assignment operator matches expected behavior
 /// - Both copies can be used independently
-/// - Move constructor and assignment work correctly
+/// - Move constructor and assignment match expected behavior
 ///
-/// The test covers various circuit types to ensure comprehensive copy
+/// The test covers various circuit types to check copy
 /// functionality across different circuit implementations.
 ///////////////////////////////////////////
 TEST_F(CircuitTest, CircuitCopySemantics) {
@@ -1843,13 +1867,13 @@ TEST_F(CircuitTest, CircuitCopySemantics) {
 ///////////////////////////////////////////
 /// @brief Test for Circuit operator()() methods
 ///
-/// This test validates the operator()() methods that provide access to the
-/// underlying CircuitBase instance. It ensures that:
+/// This test checks the operator()() methods that provide access to the
+/// underlying CircuitBase instance. It checks:
 /// - Non-const operator()() returns a reference to CircuitBase
 /// - Const operator()() returns a const reference to CircuitBase
-/// - Both operators work correctly for different circuit types
+/// - Both operators match expected behavior for different circuit types
 ///
-/// The test covers various circuit types to ensure comprehensive operator
+/// The test covers various circuit types to check operator
 /// functionality across different circuit implementations.
 ///////////////////////////////////////////
 TEST_F(CircuitTest, CircuitOperatorAccess) {
@@ -1890,15 +1914,15 @@ TEST_F(CircuitTest, CircuitOperatorAccess) {
 ///////////////////////////////////////////
 /// @brief Test for Memory::NormalizeArgumentFormat static method
 ///
-/// This test validates the static method that normalizes Memory circuit arguments
-/// into canonical form. It ensures that:
+/// This test checks the static method that normalizes Memory circuit arguments
+/// into canonical form. It checks:
 /// - Valid state specifications are normalized correctly
 /// - Invalid formats throw appropriate exceptions
-/// - Case sensitivity is handled properly
+/// - Case sensitivity is handled
 /// - Both single states and state pairs are supported
 ///
-/// The test covers various valid and invalid input formats to ensure
-/// comprehensive argument normalization functionality.
+/// The test covers various valid and invalid input formats to check
+/// argument normalization functionality.
 ///////////////////////////////////////////
 TEST_F(CircuitTest, MemoryArgumentNormalization) {
     // Test valid single state normalization
@@ -1933,14 +1957,14 @@ TEST_F(CircuitTest, MemoryArgumentNormalization) {
 ///////////////////////////////////////////
 /// @brief Test for Memory::GetComponentCircuitConfigurations static method
 ///
-/// This test validates the static method that returns component circuit configurations
-/// for Memory composite configurations. It ensures that:
+/// This test checks the static method that returns component circuit configurations
+/// for Memory composite configurations. It checks:
 /// - Single state configurations return themselves
 /// - Special cases like "WORST" and "AVG" are handled correctly
 /// - All 36 state combinations are generated for "WORST"
 /// - All 6 single states are generated for "AVG"
 ///
-/// The test covers various composite configurations to ensure comprehensive
+/// The test covers various composite configurations to check 
 /// component extraction functionality.
 ///////////////////////////////////////////
 TEST_F(CircuitTest, MemoryComponentConfigurations) {
@@ -1984,14 +2008,14 @@ TEST_F(CircuitTest, MemoryComponentConfigurations) {
 ///////////////////////////////////////////
 /// @brief Test for Memory::AggregateData static method
 ///
-/// This test validates the static method that aggregates Memory circuit results
-/// into a single interpolated curve. It ensures that:
+/// This test checks the static method that aggregates Memory circuit results
+/// into a single interpolated curve. It checks:
 /// - Single component data is returned as-is
-/// - Multiple component data is properly aggregated
+/// - Multiple component data is aggregated
 /// - WORST aggregation uses worst-case weighting
 /// - AVG aggregation uses uniform averaging
 ///
-/// The test covers various aggregation scenarios to ensure comprehensive
+/// The test covers various aggregation scenarios to check 
 /// data aggregation functionality.
 ///////////////////////////////////////////
 TEST_F(CircuitTest, MemoryDataAggregation) {
@@ -2187,15 +2211,15 @@ TEST_F(CircuitTest, MemoryWorstDataAggregationPropagatesVarianceWithSquaredCoeff
 ///////////////////////////////////////////
 /// @brief Test for Random::NormalizeArgumentFormat static method
 ///
-/// This test validates the static method that normalizes Random circuit arguments
-/// into canonical form. It ensures that:
+/// This test checks the static method that normalizes Random circuit arguments
+/// into canonical form. It checks:
 /// - Valid generator configurations are normalized correctly
 /// - Invalid formats throw appropriate exceptions
-/// - Different generator types are handled properly
-/// - Parameter validation works correctly
+/// - Different generator types are handled
+/// - Parameter validation matches expected behavior
 ///
-/// The test covers various valid and invalid input formats to ensure
-/// comprehensive argument normalization functionality.
+/// The test covers various valid and invalid input formats to check
+/// argument normalization functionality.
 ///////////////////////////////////////////
 TEST_F(CircuitTest, RandomArgumentNormalization) {
     // Test Uniform generator normalization
@@ -2229,14 +2253,14 @@ TEST_F(CircuitTest, RandomArgumentNormalization) {
 ///////////////////////////////////////////
 /// @brief Test for Random::GetComponentCircuitConfigurations static method
 ///
-/// This test validates the static method that returns component circuit configurations
-/// for Random composite configurations. It ensures that:
+/// This test checks the static method that returns component circuit configurations
+/// for Random composite configurations. It checks:
 /// - Single circuit configurations return themselves
-/// - Range specifications are properly expanded
+/// - Range specifications are expanded
 /// - Different generator types are handled correctly
-/// - Edge cases are handled properly
+/// - Edge cases are handled
 ///
-/// The test covers various composite configurations to ensure comprehensive
+/// The test covers various composite configurations to check 
 /// component extraction functionality.
 ///////////////////////////////////////////
 TEST_F(CircuitTest, RandomComponentConfigurations) {
@@ -2265,15 +2289,15 @@ TEST_F(CircuitTest, RandomComponentConfigurations) {
 ///////////////////////////////////////////
 /// @brief Test for Random::ExtractAttribute static method
 ///
-/// This test validates the static method that extracts sweep-factor attributes
-/// from Random circuit configurations. It ensures that:
+/// This test checks the static method that extracts sweep-factor attributes
+/// from Random circuit configurations. It checks:
 /// - QubitCount attribute is extracted correctly
 /// - Depth attribute is extracted correctly
 /// - Invalid attributes throw appropriate exceptions
-/// - Different generator types are handled properly
+/// - Different generator types are handled
 ///
-/// The test covers various circuit configurations and attributes to ensure
-/// comprehensive attribute extraction functionality.
+/// The test covers various circuit configurations and attributes to check
+/// attribute extraction functionality.
 ///////////////////////////////////////////
 TEST_F(CircuitTest, RandomAttributeExtraction) {
     const std::string uniformConfig = "Uniform|5|10|1|42";
@@ -2290,14 +2314,14 @@ TEST_F(CircuitTest, RandomAttributeExtraction) {
 ///////////////////////////////////////////
 /// @brief Test for Random::AggregateData static method
 ///
-/// This test validates the static method that aggregates Random circuit results
-/// into a single interpolated curve. It ensures that:
+/// This test checks the static method that aggregates Random circuit results
+/// into a single interpolated curve. It checks:
 /// - Single component data is returned as-is
-/// - Multiple component data is properly aggregated
+/// - Multiple component data is aggregated
 /// - AVG aggregation uses uniform averaging
 /// - Different generator types are handled correctly
 ///
-/// The test covers various aggregation scenarios to ensure comprehensive
+/// The test covers various aggregation scenarios to check 
 /// data aggregation functionality.
 ///////////////////////////////////////////
 TEST_F(CircuitTest, RandomDataAggregation) {

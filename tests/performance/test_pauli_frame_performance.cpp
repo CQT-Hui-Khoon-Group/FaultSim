@@ -23,6 +23,7 @@
 #include <Simulation/Simulator/PauliFrame.hpp>
 #include <Simulation/Simulator/StabilizerState.hpp>
 #include <Simulation/Visualization/Visualization.hpp>
+#include <test_paths.hpp>
 
 #include <chrono>
 #include <cmath>
@@ -209,6 +210,8 @@ std::vector<std::vector<FaultLocation>> BucketFaultsByCycle(
 /// after the first row where either simulator's mean runtime reaches 0.1 s.
 ////////////////////////////////////////////////////////////
 TEST(PauliFramePerformance, BenchmarkVsTableauWithPauliErrors) {
+  ApplyTestPathRedirects();
+
   const bool verbose =
       (std::getenv("FAULTSIM_TEST_DEBUG") != nullptr) ||
       (std::getenv("FAULTSIM_PERF_VERBOSE") != nullptr);

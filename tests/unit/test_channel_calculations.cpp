@@ -1,8 +1,8 @@
 ////////////////////////////////////////////////////////////
 /// @file test_channel_calculations.cpp
-/// @brief Comprehensive test suite for quantum channel calculations in FaultSim
+/// @brief Tests for quantum channel calculations in FaultSim
 ///
-/// This test file validates the channel calculation functions including:
+/// This test file checks the channel calculation functions including:
 /// - Channel conversion functions (Kraus to PTM to Choi to Kraus to Choi to PTM to Choi)
 /// - Pauli basis generation and manipulation
 /// - Channel application and fidelity calculations
@@ -10,7 +10,7 @@
 /// - Channel distribution calculations
 /// - Channel extension and infidelity calculations
 ///
-/// The tests are designed to ensure robust quantum channel simulation for quantum error correction
+/// The tests are designed to check quantum channel behavior for quantum error correction
 /// research, covering both theoretical correctness and practical implementation details.
 ///
 /// Author: Mark Myers II with the aid of Cursor
@@ -215,9 +215,9 @@ class ChannelCalculationsTest : public ::testing::Test {
 ///////////////////////////////////////////
 /// @brief Test for Pauli basis generation
 ///
-/// This test validates that the Pauli basis is generated correctly
-/// for different numbers of qubits, ensuring the basis is complete
-/// and properly normalized.
+/// This test checks that the Pauli basis is generated correctly
+/// for different numbers of qubits, checking the basis is complete
+/// and as expected normalized.
 ///////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, PauliBasisGeneration) {
     // Test single qubit basis
@@ -346,14 +346,14 @@ TEST_F(ChannelCalculationsTest, CliffordOperatorDecompositionPrefersExistingDict
 }
 
 TEST_F(ChannelCalculationsTest, KrausOperatorWeightsFromDecompositionSumToUnity) {
-    auto sumPauliWeights = [](const std::vector<Eigen::MatrixXcd>& krausOperators) {
+    auto SumPauliWeights = [](const std::vector<Eigen::MatrixXcd>& krausOperators) {
         double total = 0.0;
         for (const auto& krausOperator : krausOperators) {
             total += DecomposeOperatorInPauliBasis(krausOperator).second;
         }
         return total;
     };
-    auto sumCliffordWeights = [](const std::vector<Eigen::MatrixXcd>& krausOperators) {
+    auto SumCliffordWeights = [](const std::vector<Eigen::MatrixXcd>& krausOperators) {
         double total = 0.0;
         for (const auto& krausOperator : krausOperators) {
             total += DecomposeOperatorInCliffordBasis(krausOperator, 1e-10, 1e-8).second;
@@ -361,15 +361,15 @@ TEST_F(ChannelCalculationsTest, KrausOperatorWeightsFromDecompositionSumToUnity)
         return total;
     };
 
-    EXPECT_NEAR(sumPauliWeights(identityKraus), 1.0, 1e-12);
-    EXPECT_NEAR(sumPauliWeights(depolarizingKraus), 1.0, 1e-12);
-    EXPECT_NEAR(sumPauliWeights(amplitudeDampingKraus), 1.0, 1e-12);
-    EXPECT_NEAR(sumPauliWeights(customKraus), 1.0, 1e-12);
+    EXPECT_NEAR(SumPauliWeights(identityKraus), 1.0, 1e-12);
+    EXPECT_NEAR(SumPauliWeights(depolarizingKraus), 1.0, 1e-12);
+    EXPECT_NEAR(SumPauliWeights(amplitudeDampingKraus), 1.0, 1e-12);
+    EXPECT_NEAR(SumPauliWeights(customKraus), 1.0, 1e-12);
 
-    EXPECT_NEAR(sumCliffordWeights(identityKraus), 1.0, 1e-8);
-    EXPECT_NEAR(sumCliffordWeights(depolarizingKraus), 1.0, 1e-7);
-    EXPECT_NEAR(sumCliffordWeights(amplitudeDampingKraus), 1.0, 1e-7);
-    EXPECT_NEAR(sumCliffordWeights(customKraus), 1.0, 1e-7);
+    EXPECT_NEAR(SumCliffordWeights(identityKraus), 1.0, 1e-8);
+    EXPECT_NEAR(SumCliffordWeights(depolarizingKraus), 1.0, 1e-7);
+    EXPECT_NEAR(SumCliffordWeights(amplitudeDampingKraus), 1.0, 1e-7);
+    EXPECT_NEAR(SumCliffordWeights(customKraus), 1.0, 1e-7);
 }
 
 TEST_F(ChannelCalculationsTest, KrausOperatorDecompositionNormalizesAndPreservesOrder) {
@@ -433,7 +433,7 @@ TEST_F(ChannelCalculationsTest, KrausOperatorDecompositionRejectsInvalidBasisTyp
 ///////////////////////////////////////////
 /// @brief Test for channel application consistency between Kraus and PTM
 ///
-/// This test validates that channels applied using Kraus operators and PTMs
+/// This test checks that channels applied using Kraus operators and PTMs
 /// produce identical results for various input states and channel types.
 /// Tests both single-qubit and two-qubit cases.
 ///////////////////////////////////////////
@@ -550,7 +550,7 @@ TEST_F(ChannelCalculationsTest, ChannelApplicationConsistency) {
 ///////////////////////////////////////////
 /// @brief Test for channel extension
 ///
-/// This test validates that single-qubit channels are extended correctly
+/// This test checks that single-qubit channels are extended correctly
 /// to multi-qubit channels using tensor products.
 ///////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, ChannelExtension) {
@@ -596,8 +596,8 @@ TEST_F(ChannelCalculationsTest, ChannelExtension) {
 ///////////////////////////////////////////
 /// @brief Test for PTM computation from Kraus operators
 ///
-/// This test validates that Pauli Transfer Matrices are computed
-/// correctly from Kraus operators, ensuring the conversion is accurate.
+/// This test checks that Pauli Transfer Matrices are computed
+/// correctly from Kraus operators, checking the conversion is accurate.
 ///////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, PTMComputationFromKraus) {
     // Test identity channel PTM
@@ -626,8 +626,8 @@ TEST_F(ChannelCalculationsTest, PTMComputationFromKraus) {
 ///////////////////////////////////////////
 /// @brief Test for Choi matrix construction from Kraus operators
 ///
-/// This test validates that Choi matrices are constructed correctly
-/// from Kraus operators, ensuring the conversion is accurate.
+/// This test checks that Choi matrices are constructed correctly
+/// from Kraus operators, checking the conversion is accurate.
 ///////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, ChoiConstructionFromKraus) {
     // Test identity channel Choi matrix
@@ -663,8 +663,8 @@ TEST_F(ChannelCalculationsTest, ChoiConstructionFromKraus) {
 ///////////////////////////////////////////
 /// @brief Test for Choi matrix construction from PTM
 ///
-/// This test validates that Choi matrices are constructed correctly
-/// from Pauli Transfer Matrices, ensuring the conversion is accurate.
+/// This test checks that Choi matrices are constructed correctly
+/// from Pauli Transfer Matrices, checking the conversion is accurate.
 ///////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, ChoiConstructionFromPTM) {
     // Test identity channel
@@ -695,8 +695,8 @@ TEST_F(ChannelCalculationsTest, ChoiConstructionFromPTM) {
 ///////////////////////////////////////////
 /// @brief Test for PTM construction from Choi matrix
 ///
-/// This test validates that Pauli Transfer Matrices are constructed correctly
-/// from Choi matrices, ensuring the conversion is accurate.
+/// This test checks that Pauli Transfer Matrices are constructed correctly
+/// from Choi matrices, checking the conversion is accurate.
 ///////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, PTMConstructionFromChoi) {
     // Test identity channel
@@ -719,8 +719,8 @@ TEST_F(ChannelCalculationsTest, PTMConstructionFromChoi) {
 ///////////////////////////////////////////
 /// @brief Test for Kraus operator reconstruction from Choi matrix
 ///
-/// This test validates that Kraus operators are reconstructed correctly
-/// from Choi matrices, ensuring the conversion is accurate.
+/// This test checks that Kraus operators are reconstructed correctly
+/// from Choi matrices, checking the conversion is accurate.
 ///////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, KrausReconstructionFromChoi) {
     // Test identity channel
@@ -755,7 +755,7 @@ TEST_F(ChannelCalculationsTest, KrausReconstructionFromChoi) {
 ///////////////////////////////////////////
 /// @brief Test for channel conversion sequence: Kraus to PTM to Choi to Kraus to Choi to PTM to Choi
 ///
-/// This test validates the complete channel conversion sequence as requested by the user.
+/// This test checks the complete channel conversion sequence as requested by the user.
 /// The PTM matrices should be the same and the Choi matrices should be the same.
 /// The Kraus operators will likely be different since they don't uniquely define a channel.
 ///////////////////////////////////////////
@@ -807,7 +807,7 @@ TEST_F(ChannelCalculationsTest, ChannelConversionSequence) {
 ///////////////////////////////////////////
 /// @brief Test for stabilizer channel PTM generation
 ///
-/// This test validates that stabilizer channel PTMs are generated correctly
+/// This test checks that stabilizer channel PTMs are generated correctly
 /// for both single and two-qubit channels.
 ///////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, StabilizerChannelPTMGeneration) {
@@ -844,7 +844,7 @@ TEST_F(ChannelCalculationsTest, StabilizerChannelPTMGeneration) {
 ///////////////////////////////////////////
 /// @brief Test for channel infidelity calculations
 ///
-/// This test validates that channel infidelity is calculated correctly
+/// This test checks that channel infidelity is calculated correctly
 /// for both PTM and Kraus operator representations.
 ///////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, ChannelInfidelityCalculations) {
@@ -893,13 +893,13 @@ TEST_F(ChannelCalculationsTest, AverageChannelInfidelityMatchesKrausTraceFormula
 ///////////////////////////////////////////
 /// @brief Test for channel distribution calculations
 ///
-/// This test validates that channel distributions are calculated correctly
+/// This test checks that channel distributions are calculated correctly
 /// for both exact and sampling distributions.
 ///////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, ChannelDistributionCalculations) {
     const auto& stabilizerPTMs1Q = GetStabilizerChannelPTMs(1);
     const auto& stabilizerPTMs2Q = GetStabilizerChannelPTMs(2);
-    auto reconstructPtmFromDistribution =
+    auto ReconstructPtmFromDistribution =
         [&](const Eigen::MatrixXd& expectedShape, const std::unordered_map<std::string, double>& dist,
             const std::unordered_map<std::string, Eigen::MatrixXd>& stabilizerPtms) -> Eigen::MatrixXd {
             Eigen::MatrixXd out = Eigen::MatrixXd::Zero(expectedShape.rows(), expectedShape.cols());
@@ -919,7 +919,7 @@ TEST_F(ChannelCalculationsTest, ChannelDistributionCalculations) {
     }
     EXPECT_NEAR(identitySum, 1.0, 1e-10) << "Identity-channel distribution should sum to 1";
     EXPECT_TRUE(MatricesApproximatelyEqual(
-        identityPTM, reconstructPtmFromDistribution(identityPTM, distribution, stabilizerPTMs1Q), 1e-8))
+        identityPTM, ReconstructPtmFromDistribution(identityPTM, distribution, stabilizerPTMs1Q), 1e-8))
         << "Reconstructed PTM from stabilizer distribution should match identity channel PTM";
     
     // Test with depolarizing channel
@@ -934,7 +934,7 @@ TEST_F(ChannelCalculationsTest, ChannelDistributionCalculations) {
     }
     EXPECT_NEAR(sum, 1.0, 1e-10) << "Distribution should sum to 1";
     EXPECT_TRUE(MatricesApproximatelyEqual(
-        depolarizingPTM, reconstructPtmFromDistribution(depolarizingPTM, depolarizingDistribution, stabilizerPTMs1Q),
+        depolarizingPTM, ReconstructPtmFromDistribution(depolarizingPTM, depolarizingDistribution, stabilizerPTMs1Q),
         1e-8))
         << "Reconstructed PTM from stabilizer distribution should match depolarizing channel PTM";
     
@@ -960,7 +960,7 @@ TEST_F(ChannelCalculationsTest, ChannelDistributionCalculations) {
     }
     EXPECT_NEAR(sum, 1.0, 1e-10) << "Two-qubit amplitude damping distribution should sum to 1";
     EXPECT_TRUE(MatricesApproximatelyEqual(amplitudeDamping2QubitPTM,
-        reconstructPtmFromDistribution(
+        ReconstructPtmFromDistribution(
             amplitudeDamping2QubitPTM, amplitudeDamping2QubitDistribution, stabilizerPTMs2Q),
         1e-6))
         << "Reconstructed 2-qubit PTM from stabilizer distribution should match extended amplitude damping PTM";
@@ -1088,7 +1088,7 @@ TEST_F(ChannelCalculationsTest, SparseChannelDistributionUsesProxyL1Bound) {
 ///////////////////////////////////////////
 /// @brief Test for numerical stability
 ///
-/// This test validates that the functions are numerically stable
+/// This test checks that the functions are numerically stable
 /// for various input ranges and edge cases.
 ///////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, NumericalStability) {
@@ -1205,7 +1205,7 @@ TEST_F(ChannelCalculationsTest, NumericalStability) {
 ///////////////////////////////////////////
 /// @brief Test for stabilizer circuit layout construction sizes (1q/2q)
 ///
-/// Validates that the constructed circuit-layout maps contain the expected
+/// Checks that the constructed circuit-layout maps contain the expected
 /// number of stabilizer operations:
 /// - Single-qubit: 24 Clifford + 6 reset = 30 entries
 /// - Two-qubit: 11520 Clifford + 30 reset = 11550 entries
@@ -1242,7 +1242,7 @@ TEST_F(ChannelCalculationsTest, SerializedFaultOperationLabelsCoverStabilizerCir
 ///////////////////////////////////////////
 /// @brief Test for GetStabilizerChannelCircuitLayouts() basic retrieval
 ///
-/// Ensures retrieval works for representative operations and that returned
+/// Checks retrieval for representative operations and verifies that returned
 /// layouts have expected instruction keys and qubit coordinates where applicable.
 ///////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, GetStabilizerChannelCircuitLayoutsBasics) {
@@ -1362,7 +1362,7 @@ TEST_F(ChannelCalculationsTest, GetGhzCircuitLayoutStructure) {
 ///////////////////////////////////////////
 /// @brief Test for CheckChannelsFormBasis function
 ///
-/// This test validates that the CheckChannelsFormBasis function correctly
+/// This test checks that the CheckChannelsFormBasis function correctly
 /// determines whether a set of channels forms a basis for trace-preserving maps.
 ///////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, CheckChannelsFormBasis) {

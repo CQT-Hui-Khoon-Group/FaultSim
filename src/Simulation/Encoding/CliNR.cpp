@@ -815,7 +815,7 @@ std::vector<PauliOperator> CliNR::GetRandomStabilizers(
       return postEntangledRandomStabilizers.at(subcircuitIndex);
     }
   } catch (const std::exception& e) {
-    // corrupt cache — fall through to regenerate
+    // Corrupt cache; fall through to regenerate.
   }
   const auto randomStabilizers = GenerateRandomStabilizers(subcircuitIndex);
   WriteStabilizersToFile(stabilizerFilePath, randomStabilizers);

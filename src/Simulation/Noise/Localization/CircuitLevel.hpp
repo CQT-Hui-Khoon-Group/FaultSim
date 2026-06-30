@@ -18,6 +18,9 @@
 /// @class CircuitLevel
 /// @brief Implements circuit-level noise localization, applying
 ///        noise at each cycle, qubit, and gate level.
+///
+/// Includes active operations and idle locations, making it the broadest
+/// localization strategy for circuit-wide noise schedules.
 ////////////////////////////////////////////////////////////
 class CircuitLevel : public LocalizationBase {
   public:
@@ -63,6 +66,7 @@ class CircuitLevel : public LocalizationBase {
     ///
     /// @param circuitLocation The circuit location of the operation.
     /// @param operationLevel The level of the operation (Logical or Encoded).
+    /// @return True if the circuit-level localization marks the operation noisy.
     ////////////////////////////////////////////////////////////
     bool IsNoisyOperation(
         const CircuitLocation circuitLocation,

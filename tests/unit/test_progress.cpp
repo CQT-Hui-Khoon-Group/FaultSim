@@ -119,7 +119,7 @@ protected:
 ///////////////////////////////////////////
 /// @brief Test basic construction
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies basic construction using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(ProgressBarTest, Construction) {
     // Test with task-only mode
@@ -143,7 +143,7 @@ TEST_F(ProgressBarTest, Construction) {
 ///////////////////////////////////////////
 /// @brief Test task management
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies task management using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(ProgressBarTest, TaskManagement) {
     ProgressBar progress(3);
@@ -166,7 +166,7 @@ TEST_F(ProgressBarTest, TaskManagement) {
 ///////////////////////////////////////////
 /// @brief Test batch operations
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies batch operations using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(ProgressBarTest, BatchOperations) {
     ProgressBar progress(2, 50);  // 2 tasks, 50 operations per batch
@@ -197,7 +197,7 @@ TEST_F(ProgressBarTest, BatchOperations) {
 ///////////////////////////////////////////
 /// @brief Test AddTasks functionality
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies AddTasks functionality using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(ProgressBarTest, AddTasks) {
     ProgressBar progress(2);
@@ -221,7 +221,7 @@ TEST_F(ProgressBarTest, AddTasks) {
 ///////////////////////////////////////////
 /// @brief Test timing functionality
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies timing functionality using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(ProgressBarTest, TimingFunctionality) {
     ProgressBar progress(2);
@@ -229,7 +229,7 @@ TEST_F(ProgressBarTest, TimingFunctionality) {
     // Test that timing is initialized
     EXPECT_NO_THROW(progress.StartTask("Task1"));
     
-    // Small delay to ensure measurable time difference
+    // Small delay to check measurable time difference
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
     
     progress.EndTask("Task1");
@@ -248,7 +248,7 @@ TEST_F(ProgressBarTest, TimingFunctionality) {
 ///////////////////////////////////////////
 /// @brief Test statistics handling
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies statistics handling using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(ProgressBarTest, StatisticsHandling) {
     ProgressBar progress(1, 20);
@@ -284,7 +284,7 @@ TEST_F(ProgressBarTest, StatisticsHandling) {
 ///////////////////////////////////////////
 /// @brief Test edge cases
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies edge cases using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(ProgressBarTest, EdgeCases) {
     // Test with single task
@@ -315,7 +315,7 @@ TEST_F(ProgressBarTest, EdgeCases) {
 ///////////////////////////////////////////
 /// @brief Test quiet mode behavior
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies quiet mode behavior using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(ProgressBarTest, QuietModeBehavior) {
     // Set quiet mode
@@ -340,7 +340,7 @@ TEST_F(ProgressBarTest, QuietModeBehavior) {
 ///////////////////////////////////////////
 /// @brief Test verbose mode behavior
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies verbose mode behavior using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(ProgressBarTest, VerboseModeBehavior) {
     ScopedLoggingLevel verboseLevel(Logging::VERBOSE);
@@ -361,7 +361,7 @@ TEST_F(ProgressBarTest, VerboseModeBehavior) {
 ///////////////////////////////////////////
 /// @brief Test batch completion scenarios
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies batch completion scenarios using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(ProgressBarTest, BatchCompletionScenarios) {
     ProgressBar progress(1, 100);
@@ -428,7 +428,7 @@ TEST_F(ProgressBarTest, BatchTableUsesEncounteredStatKeysForColumns) {
         {"DecoderA", {{"CircuitA", {{"Status", 1.0}, {"Phase Error", 1e-3}, {"Wide Metric", 1e12}}}}},
     };
     std::vector<std::string> expectedHeadings = {"<Status>", "<Decoder>", "<Circuit>"};
-    const auto addExpectedHeading = [&](const std::string& key) {
+    const auto AddExpectedHeading = [&](const std::string& key) {
         const std::string heading = "<" + key + ">";
         if (std::find(expectedHeadings.begin(), expectedHeadings.end(), heading) == expectedHeadings.end()) {
             expectedHeadings.push_back(heading);
@@ -437,13 +437,13 @@ TEST_F(ProgressBarTest, BatchTableUsesEncounteredStatKeysForColumns) {
     for (const auto& [key, value] : stats.at("DecoderA").at("CircuitA")) {
         (void)(value);
         if (key != "Status") {
-            addExpectedHeading(key);
+            AddExpectedHeading(key);
         }
     }
     for (const auto& [key, value] : stats.at("DecoderB").at("CircuitB")) {
         (void)(value);
         if (key != "Status") {
-            addExpectedHeading(key);
+            AddExpectedHeading(key);
         }
     }
 
@@ -517,7 +517,7 @@ TEST_F(ProgressBarTest, BatchSizeZeroDoesNotPrintBatchBlock) {
 ///////////////////////////////////////////
 /// @brief Test progress bar display
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies progress bar display using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(ProgressBarTest, ProgressBarDisplay) {
     // Test with different progress values
@@ -541,7 +541,7 @@ TEST_F(ProgressBarTest, ProgressBarDisplay) {
 ///////////////////////////////////////////
 /// @brief Test performance with many operations
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies performance with many operations using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(ProgressBarTest, PerformanceManyOperations) {
     ProgressBar progress(1, 1000);
@@ -568,7 +568,7 @@ TEST_F(ProgressBarTest, PerformanceManyOperations) {
 ///////////////////////////////////////////
 /// @brief Test memory usage
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies memory usage using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(ProgressBarTest, MemoryUsage) {
     // Test that ProgressBar objects don't leak memory
@@ -597,7 +597,7 @@ TEST_F(ProgressBarTest, MemoryUsage) {
 ///////////////////////////////////////////
 /// @brief Test concurrent access (basic thread safety)
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies concurrent access (basic thread safety) using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(ProgressBarTest, BasicThreadSafety) {
     ProgressBar progress(10, 100);
@@ -619,7 +619,7 @@ TEST_F(ProgressBarTest, BasicThreadSafety) {
 ///////////////////////////////////////////
 /// @brief Test integration with logging system
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies integration with logging system using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(ProgressBarTest, LoggingIntegration) {
     const std::string quietOutput = CaptureStdout([&] {

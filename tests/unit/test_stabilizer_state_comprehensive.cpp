@@ -1,6 +1,6 @@
 ////////////////////////////////////////////////////////////
-/// @file test_stabilizer_state_comprehensive.cpp
-/// @brief Comprehensive test suite for StabilizerState class
+/// @file test_stabilizer_state_.cpp
+/// @brief Tests for StabilizerState class
 ///
 /// This test file provides thorough validation of the StabilizerState class,
 /// including all single-qubit and two-qubit operations, gate equivalences,
@@ -32,6 +32,8 @@ namespace {
 ///
 /// This is controlled through the `FAULTSIM_TEST_DEBUG` environment variable so
 /// developers can opt into extra diagnostics without changing test code.
+///
+/// @return True when debug output should be printed by this test file.
 ///////////////////////////////////////////
 bool TestDebugOutputEnabled() {
     return std::getenv("FAULTSIM_TEST_DEBUG") != nullptr;
@@ -39,7 +41,7 @@ bool TestDebugOutputEnabled() {
 }  // namespace
 
 ///////////////////////////////////////////
-/// @brief Test fixture for comprehensive StabilizerState tests
+/// @brief Test fixture for  StabilizerState tests
 ///
 /// This fixture provides a controlled testing environment with:
 /// - Standardized test parameters for various quantum states
@@ -82,8 +84,7 @@ protected:
     /// @return True if the states are equivalent within numerical tolerance.
     ///////////////////////////////////////////
     bool StatesAreEquivalent(const StabilizerState& state1, const StabilizerState& state2) {
-        // For now, we'll use a simple approach - check if inner product is close to 1
-        // In a full implementation, we'd need more sophisticated state comparison
+        // The inner product is sufficient for these pure stabilizer-state equivalence checks.
         double innerProduct = state1.InnerProduct(state2);
         return std::abs(innerProduct - 1.0) < 1e-10;
     }
@@ -156,7 +157,7 @@ protected:
 ///////////////////////////////////////////
 /// @brief Test basic construction and initialization
 ///
-/// This test validates that StabilizerState objects can be constructed
+/// This test checks that StabilizerState objects can be constructed
 /// correctly with different numbers of qubits and that basic properties
 /// are set correctly.
 ///////////////////////////////////////////
@@ -178,14 +179,14 @@ TEST_F(StabilizerStateComprehensiveTest, BasicConstruction) {
     // Test default construction
     EXPECT_NO_THROW({
         StabilizerState state;
-        // Default constructor behavior is implementation-dependent
+        EXPECT_EQ(state.GetNumQubits(), 1);
     });
 }
 
 ///////////////////////////////////////////
 /// @brief Test Pauli gate operations and their properties
 ///
-/// This test validates that Pauli gates (X, Y, Z) work correctly and
+/// This test checks that Pauli gates (X, Y, Z) match expected behavior and
 /// satisfy expected properties like X² = Y² = Z² = I.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateComprehensiveTest, PauliGates) {
@@ -221,7 +222,7 @@ TEST_F(StabilizerStateComprehensiveTest, PauliGates) {
 ///////////////////////////////////////////
 /// @brief Test Hadamard gate and its properties
 ///
-/// This test validates that the Hadamard gate works correctly and
+/// This test checks that the Hadamard gate matches expected behavior and
 /// satisfies H² = I.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateComprehensiveTest, HadamardGate) {
@@ -243,7 +244,7 @@ TEST_F(StabilizerStateComprehensiveTest, HadamardGate) {
 ///////////////////////////////////////////
 /// @brief Test S gate and its properties
 ///
-/// This test validates that the S gate works correctly and
+/// This test checks that the S gate matches expected behavior and
 /// satisfies S⁴ = I.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateComprehensiveTest, SGate) {
@@ -269,36 +270,36 @@ TEST_F(StabilizerStateComprehensiveTest, SGate) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test V and W gates according to Qiskit conventions
+/// @brief Test V and W gates under the FaultSim Clifford convention.
 ///
-/// This test validates that V = HSH and W = V² gates work correctly
-/// according to the Qiskit Clifford group conventions.
+/// This test checks the current FaultSim convention: V is equivalent to
+/// applying H then St, and W is equivalent to applying V twice.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateComprehensiveTest, VAndWGates) {
     StabilizerState state(1, rng);
     
-    // Test V gate (V = HSH)
+    // Test native V and W gates.
     EXPECT_NO_THROW(state.V({0}));
     
-    // Test W gate (W = V²)
     EXPECT_NO_THROW(state.W({0}));
     
-    // Test equivalence: V should be equivalent to HSH
+    // Test equivalence: V should match H followed by St.
     StabilizerState state1(1, rng);
     StabilizerState state2(1, rng);
     
     state1.V({0});
     state2.H({0});
-    state2.S({0});
-    state2.H({0});
+    state2.St({0});
+    EXPECT_TRUE(StatesAreEquivalent(state1, state2)) << "V should be equivalent to H followed by St";
     
-    // Test equivalence: W should be equivalent to VV
+    // Test equivalence: W should be equivalent to V followed by V.
     StabilizerState state3(1, rng);
     StabilizerState state4(1, rng);
     
     state3.W({0});
     state4.V({0});
     state4.V({0});
+    EXPECT_TRUE(StatesAreEquivalent(state3, state4)) << "W should be equivalent to V followed by V";
     
     // Test multiple qubits
     StabilizerState state5(3, rng);
@@ -309,7 +310,7 @@ TEST_F(StabilizerStateComprehensiveTest, VAndWGates) {
 ///////////////////////////////////////////
 /// @brief Test square root gates
 ///
-/// This test validates that SqrtX and SqrtXt gates work correctly.
+/// This test checks that SqrtX and SqrtXt gates match expected behavior.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateComprehensiveTest, SquareRootGates) {
     StabilizerState state(1, rng);
@@ -338,7 +339,7 @@ TEST_F(StabilizerStateComprehensiveTest, SquareRootGates) {
 ///////////////////////////////////////////
 /// @brief Test composite gates (VX, VY, VZ, etc.)
 ///
-/// This test validates that composite gates work correctly and
+/// This test checks that composite gates match expected behavior and
 /// are equivalent to their constituent operations.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateComprehensiveTest, CompositeGates) {
@@ -405,7 +406,7 @@ TEST_F(StabilizerStateComprehensiveTest, CompositeGates) {
 ///////////////////////////////////////////
 /// @brief Test two-qubit gates
 ///
-/// This test validates that two-qubit gates (CNOT, CZ, XCY) work correctly.
+/// This test checks that two-qubit gates (CNOT, CZ, XCY) match expected behavior.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateComprehensiveTest, TwoQubitGates) {
     StabilizerState state(2, rng);
@@ -429,7 +430,7 @@ TEST_F(StabilizerStateComprehensiveTest, TwoQubitGates) {
 ///////////////////////////////////////////
 /// @brief Test reset operations
 ///
-/// This test validates that reset operations (RX, RY, RZ, etc.) work correctly.
+/// This test checks that reset operations (RX, RY, RZ, etc.) match expected behavior.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateComprehensiveTest, ResetOperations) {
     StabilizerState state(1, rng);
@@ -462,7 +463,7 @@ TEST_F(StabilizerStateComprehensiveTest, ResetOperations) {
 ///////////////////////////////////////////
 /// @brief Test measurement operations
 ///
-/// This test validates that measurement operations (MX, MY, MZ) work correctly
+/// This test checks that measurement operations (MX, MY, MZ) match expected behavior
 /// and return valid measurement outcomes.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateComprehensiveTest, MeasurementOperations) {
@@ -511,7 +512,7 @@ TEST_F(StabilizerStateComprehensiveTest, MeasurementOperations) {
 ///////////////////////////////////////////
 /// @brief Test Bell state construction
 ///
-/// This test validates that we can construct Bell states correctly
+/// This test checks that we can construct Bell states correctly
 /// using the standard circuit: H on first qubit, then CNOT.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateComprehensiveTest, BellStateConstruction) {
@@ -533,7 +534,7 @@ TEST_F(StabilizerStateComprehensiveTest, BellStateConstruction) {
             results[0] < 0 ? static_cast<std::int8_t>(-1) : static_cast<std::int8_t>(1),
             results[1] < 0 ? static_cast<std::int8_t>(-1) : static_cast<std::int8_t>(1))
             << "Bell state qubits should have same measurement sign";
-        // Results should be +1 or -1
+        // Results may be deterministic (+/-1) or random-collapse encoded (+/-2).
         EXPECT_TRUE(std::abs(results[0]) == 1 || std::abs(results[0]) == 2)
             << "Bell state measurement should be ±1 or ±2";
     });
@@ -555,38 +556,38 @@ TEST_F(StabilizerStateComprehensiveTest, BellStateConstruction) {
 ///////////////////////////////////////////
 /// @brief Test stabilizer generators
 ///
-/// This test validates that stabilizer generators can be retrieved
-/// and are in the expected format.
+/// This test checks the no-throw API path for direct backend-index states.
+/// Coordinate-labeled generator content is covered by the dedicated registered-coordinate tests.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateComprehensiveTest, StabilizerGenerators) {
     StabilizerState state(2, rng);
     
-    // Test getting all stabilizer generators
+    // Direct backend-index construction does not register logical coordinates.
     EXPECT_NO_THROW({
         const auto& generators = state.GetStabilizerGenerators();
-        // Generators should be returned (may be empty for uninitialized state)
+        EXPECT_TRUE(generators.empty());
     });
     
-    // Test getting stabilizer generators for specific qubits
+    // Restricting to unregistered coordinates should also produce no coordinate-labeled output.
     std::set<QubitCoordinates> qubits = {{0, 0}, {0, 1}};
     EXPECT_NO_THROW({
         const auto& generators = state.GetStabilizerGenerators(qubits);
-        // Generators should be returned (may be empty for uninitialized state)
+        EXPECT_TRUE(generators.empty());
     });
     
-    // Test with Bell state
+    // Directly prepared Bell state still uses backend indices rather than registered coordinates.
     StabilizerState bellState = CreateBellState();
     EXPECT_NO_THROW({
         const auto& generators = bellState.GetStabilizerGenerators();
-        // Bell state should have stabilizer generators
+        EXPECT_TRUE(generators.empty());
     });
 }
 
 ///////////////////////////////////////////
 /// @brief Test measurement register
 ///
-/// This test validates that the measurement register works correctly
-/// and stores measurement results properly.
+/// This test checks that the measurement register matches expected behavior
+/// and stores measurement results as expected.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateComprehensiveTest, MeasurementRegister) {
     StabilizerState state(2, rng);
@@ -613,7 +614,7 @@ TEST_F(StabilizerStateComprehensiveTest, MeasurementRegister) {
 ///////////////////////////////////////////
 /// @brief Test inner product calculation
 ///
-/// This test validates that inner product calculations work correctly
+/// This test checks that inner product calculations match expected behavior
 /// and return values in the expected range [0, 1].
 ///////////////////////////////////////////
 TEST_F(StabilizerStateComprehensiveTest, InnerProduct) {
@@ -646,7 +647,7 @@ TEST_F(StabilizerStateComprehensiveTest, InnerProduct) {
 ///////////////////////////////////////////
 /// @brief Test string conversion and output
 ///
-/// This test validates that string conversion and stream output work correctly.
+/// This test checks that string conversion and stream output match expected behavior.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateComprehensiveTest, StringConversion) {
     StabilizerState state(1, rng);
@@ -675,16 +676,13 @@ TEST_F(StabilizerStateComprehensiveTest, StringConversion) {
 ///////////////////////////////////////////
 /// @brief Test circuit evolution
 ///
-/// This test validates that the Evolve method works correctly
-/// with circuit layouts.
+/// This test checks that an empty circuit-layout batch is accepted as a no-op.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateComprehensiveTest, CircuitEvolution) {
     StabilizerState state(2, rng);
     
-    // Create a simple circuit layout
+    // Empty layout exercises the no-op Evolve path.
     CircuitLayout layout;
-    // Note: This would need to be properly constructed based on the CircuitLayout structure
-    // For now, we'll just test that the method can be called
     
     // Test evolution without faults
     EXPECT_NO_THROW({
@@ -702,7 +700,7 @@ TEST_F(StabilizerStateComprehensiveTest, CircuitEvolution) {
 ///////////////////////////////////////////
 /// @brief Test gate equivalences
 ///
-/// This test validates that certain gate combinations are equivalent
+/// This test checks that certain gate combinations are equivalent
 /// to single gates, following quantum circuit identities.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateComprehensiveTest, GateEquivalences) {
@@ -713,6 +711,7 @@ TEST_F(StabilizerStateComprehensiveTest, GateEquivalences) {
     state1.Z({0});
     state2.S({0});
     state2.S({0}); // SS = Z
+    EXPECT_TRUE(StatesAreEquivalent(state1, state2)) << "Z should be equivalent to SS";
     
     // Test HXH = Z equivalence  
     StabilizerState state3(1, rng);
@@ -723,6 +722,7 @@ TEST_F(StabilizerStateComprehensiveTest, GateEquivalences) {
     state3.H({0}); // HXH = Z
     
     state4.Z({0});
+    EXPECT_TRUE(StatesAreEquivalent(state3, state4)) << "HXH should be equivalent to Z";
     
     // Test HZH = X equivalence
     StabilizerState state5(1, rng);
@@ -733,15 +733,13 @@ TEST_F(StabilizerStateComprehensiveTest, GateEquivalences) {
     state5.H({0}); // HZH = X
     
     state6.X({0});
-    
-    // Note: Full equivalence testing would require state comparison
-    // which depends on the specific implementation details
+    EXPECT_TRUE(StatesAreEquivalent(state5, state6)) << "HZH should be equivalent to X";
 }
 
 ///////////////////////////////////////////
 /// @brief Test error handling and edge cases
 ///
-/// This test validates that the class handles edge cases and errors gracefully.
+/// This test checks that the class reports invalid input.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateComprehensiveTest, ErrorHandling) {
     // Test operations on empty state
@@ -760,14 +758,14 @@ TEST_F(StabilizerStateComprehensiveTest, ErrorHandling) {
     // These should either work or throw appropriate exceptions
     EXPECT_NO_THROW({
         state2.H({0}); // Valid
-        // state2.H({1}); // Invalid - should throw or handle gracefully
+        // state2.H({1}); // Invalid - should throw for invalid input
     });
 }
 
 ///////////////////////////////////////////
 /// @brief Test statistical functions integration
 ///
-/// This test validates that statistical functions work correctly
+/// This test checks that statistical functions match expected behavior
 /// when used with StabilizerState.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateComprehensiveTest, StatisticalFunctionsIntegration) {
@@ -793,7 +791,7 @@ TEST_F(StabilizerStateComprehensiveTest, StatisticalFunctionsIntegration) {
 ///////////////////////////////////////////
 /// @brief Test complex circuit construction
 ///
-/// This test validates that complex quantum circuits can be constructed
+/// This test checks that complex quantum circuits can be constructed
 /// and executed correctly.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateComprehensiveTest, ComplexCircuitConstruction) {
@@ -816,16 +814,15 @@ TEST_F(StabilizerStateComprehensiveTest, ComplexCircuitConstruction) {
             results[1] < 0 ? static_cast<std::int8_t>(-1) : static_cast<std::int8_t>(1))
             << "First two qubits should have same measurement sign";
         EXPECT_EQ(results[1], results[2]) << "Last two qubits should have same measurement";
-        // Results should be +1 or -1
+        // Results may be deterministic (+/-1) or random-collapse encoded (+/-2).
         EXPECT_TRUE(std::abs(results[0]) == 1 || std::abs(results[0]) == 2)
             << "GHZ state measurement should be ±1 or ±2";
     });
     
-    // Test W state construction: |001⟩ + |010⟩ + |100⟩
+    // Exercise a short three-qubit Clifford sequence. This is not a W-state
+    // preparation check; W states are non-stabilizer states.
     StabilizerState wState(3, rng);
     
-    // This is a more complex construction that would require specific gates
-    // For now, we'll just test that we can apply various operations
     EXPECT_NO_THROW(wState.H({0}));
     EXPECT_NO_THROW(wState.H({1}));
     EXPECT_NO_THROW(wState.H({2}));
@@ -836,7 +833,7 @@ TEST_F(StabilizerStateComprehensiveTest, ComplexCircuitConstruction) {
 ///////////////////////////////////////////
 /// @brief Test performance with larger systems
 ///
-/// This test validates that the StabilizerState can handle larger
+/// This test checks that the StabilizerState can handle larger
 /// quantum systems efficiently.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateComprehensiveTest, PerformanceWithLargerSystems) {
@@ -869,7 +866,7 @@ TEST_F(StabilizerStateComprehensiveTest, PerformanceWithLargerSystems) {
 ///////////////////////////////////////////
 /// @brief Test AddQubit function equivalence
 ///
-/// This test validates that the AddQubit function works correctly by
+/// This test checks that the AddQubit function matches expected behavior by
 /// comparing two equivalent states: one initialized with N qubits and
 /// another initialized with N/2 qubits, then expanded to N qubits.
 /// The inner product should be 1, indicating the states are equivalent.
@@ -971,7 +968,7 @@ TEST_F(StabilizerStateComprehensiveTest, AddQubitEquivalence) {
     EXPECT_NO_THROW(stateHalf2.AddQubits(0));
     EXPECT_EQ(stateHalf2.GetNumQubits(), qubitsBefore) << "Adding 0 qubits should not change count";
     
-    // Test that the AddQubit function works correctly by checking the qubit count
+    // Test that the AddQubit function matches expected behavior by checking the qubit count
     EXPECT_EQ(stateHalf.GetNumQubits(), N) << "After adding qubits, state should have correct number of qubits";
     EXPECT_EQ(stateHalf2.GetNumQubits(), N) << "After adding qubits, state should have correct number of qubits";
 }

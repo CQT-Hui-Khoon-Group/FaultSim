@@ -1,8 +1,8 @@
 ////////////////////////////////////////////////////////////
 /// @file test_collation.cpp
-/// @brief Comprehensive test suite for data collation functionality in FaultSim
+/// @brief Tests for data collation functionality in FaultSim
 ///
-/// This test file validates the collation infrastructure, including:
+/// This test file checks the collation infrastructure, including:
 /// - Data collation and aggregation operations
 /// - Statistical data processing and analysis
 /// - File I/O operations for collated data
@@ -10,7 +10,7 @@
 /// - Integration with simulation results
 /// - Performance characteristics of collation operations
 ///
-/// The tests are designed to ensure robust data collation for quantum
+/// The tests are designed to check data collation for quantum
 /// error correction research, covering both theoretical correctness and
 /// practical implementation details for statistical analysis.
 ///
@@ -166,13 +166,13 @@ protected:
 ///////////////////////////////////////////
 /// @brief Test for HillFunction mathematical callback
 ///
-/// This test validates the HillFunction mathematical callback used in
+/// This test checks the HillFunction mathematical callback used in
 /// curve fitting operations. It tests:
 /// - Correct computation of the Hill function formula
 /// - Parameter handling and coefficient processing
 /// - Mathematical accuracy with known test values
 ///
-/// The test ensures that the HillFunction correctly implements the
+/// The test checks that the HillFunction correctly implements the
 /// mathematical formula: y = A*(x/B)^C * [1 + (x/B)^(1/D)]^(-C*D)
 /// which is used for fitting error correction performance curves.
 ///////////////////////////////////////////
@@ -200,14 +200,14 @@ TEST_F(CollationTest, HillFunction) {
 ///////////////////////////////////////////
 /// @brief Test for FitHill curve fitting function
 ///
-/// This test validates the FitHill function used for fitting Hill curves
+/// This test checks the FitHill function used for fitting Hill curves
 /// to experimental data. It tests:
 /// - Curve fitting with known data points
 /// - Parameter estimation accuracy
 /// - Error handling for invalid input data
 /// - Convergence of the fitting algorithm
 ///
-/// The test ensures that the FitHill function can accurately fit
+/// The test checks that the FitHill function can accurately fit
 /// Hill curves to experimental data, which is crucial for analyzing
 /// error correction performance characteristics.
 ///////////////////////////////////////////
@@ -293,7 +293,6 @@ TEST_F(CollationTest, DiscoverDirectChannelInfidelitiesFindsOffGridDataFiles) {
 TEST_F(CollationTest, DirectCollationUsesAvailableOffGridDataFiles) {
     ApplyTestPathRedirects();
     std::filesystem::remove_all(DATA_PATH);
-    std::filesystem::remove_all(RESULTS_PATH);
     std::filesystem::create_directories(DATA_PATH);
     std::filesystem::create_directories(RESULTS_PATH);
 
@@ -303,6 +302,14 @@ TEST_F(CollationTest, DirectCollationUsesAvailableOffGridDataFiles) {
     const std::string simulatorIdentifier = "StateVector";
     const std::string decoderName = "NATIVE";
     const std::tuple<double, double, int> noiseRange = {1e-5, 4e-5, 4};
+    const auto experimentPath = Experiment::GetExperimentPath(
+        circuitConfig,
+        encodingScheme,
+        noiseFile,
+        DEFAULT_PHYSICAL_METRIC,
+        simulatorIdentifier,
+        decoderName);
+    std::filesystem::remove_all(RESULTS_PATH / "CollatedData" / experimentPath);
     Experiment experiment(
         circuitConfig,
         noiseFile,
@@ -312,13 +319,6 @@ TEST_F(CollationTest, DirectCollationUsesAvailableOffGridDataFiles) {
         {decoderName},
         simulatorIdentifier,
         false);
-    const auto experimentPath = Experiment::GetExperimentPath(
-        circuitConfig,
-        encodingScheme,
-        noiseFile,
-        DEFAULT_PHYSICAL_METRIC,
-        simulatorIdentifier,
-        decoderName);
     const auto experimentDir = DATA_PATH / experimentPath;
 
     WriteDirectTrialFile(experimentDir / "2.000e-05" / "0_data.bin", {0.9990, 0.9988});
@@ -348,24 +348,24 @@ TEST_F(CollationTest, DirectCollationUsesAvailableOffGridDataFiles) {
 ///////////////////////////////////////////
 /// @brief Test for ApplyPredictor function
 ///
-/// This test validates the ApplyPredictor function used for applying
+/// This test checks the ApplyPredictor function used for applying
 /// predictive models to input data. It tests:
 /// - Predictor function application to multiple input values
-/// - Confidence interval calculation with proper confidence levels
+/// - Confidence interval calculation with expected confidence levels
 /// - Variance estimation and propagation
 /// - Output validation and range checking
 ///
-/// The test ensures that the ApplyPredictor function can correctly
+/// The test checks that the ApplyPredictor function can correctly
 /// apply predictive models and generate appropriate confidence intervals
 /// for statistical analysis of simulation results.
 ///////////////////////////////////////////
 TEST_F(CollationTest, ApplyPredictorFaultCountMonteCarloHalfWidth) {
-    std::function<std::tuple<double, double>(int)> predictor = [](int faultCount) -> std::tuple<double, double> {
+    std::function<std::tuple<double, double>(int)> Predictor = [](int faultCount) -> std::tuple<double, double> {
         return {1.0 - 0.1 * faultCount, 0.05 + 0.01 * faultCount};
     };
 
     const auto [means, variances, lowerCI, upperCI] =
-        ApplyPredictor(predictor, std::vector<int>{0, 1, 2}, 99.0);
+        ApplyPredictor(Predictor, std::vector<int>{0, 1, 2}, 99.0);
 
     ASSERT_EQ(means.size(), 3u);
     EXPECT_NEAR(means[1], 0.9, 1e-12);
@@ -375,7 +375,7 @@ TEST_F(CollationTest, ApplyPredictorFaultCountMonteCarloHalfWidth) {
 }
 
 TEST_F(CollationTest, ApplyPredictor) {
-    std::function<std::tuple<double, double>(double)> predictor = [](double x) -> std::tuple<double, double> {
+    std::function<std::tuple<double, double>(double)> Predictor = [](double x) -> std::tuple<double, double> {
         // Use a predictor that produces values in [0, 1] range for logical error rates
         // y = 0.1 + 0.2*x, variance = 0.01 + 0.005*x
         return {0.1 + 0.2 * x, 0.01 + 0.005 * x};
@@ -384,7 +384,7 @@ TEST_F(CollationTest, ApplyPredictor) {
     std::vector<double> inputValues = {0.0, 1.0, 2.0};
     double confidenceLevel = 95.0;  // Confidence levels are given as 99.0, not 0.99
     
-    auto result = ApplyPredictor(predictor, inputValues, confidenceLevel);
+    auto result = ApplyPredictor(Predictor, inputValues, confidenceLevel);
     
     auto means = std::get<0>(result);
     auto variances = std::get<1>(result);
@@ -420,19 +420,19 @@ TEST_F(CollationTest, ApplyPredictor) {
 ///////////////////////////////////////////
 /// @brief Test for ComputeStratifiedEstimator function
 ///
-/// This test validates the ComputeStratifiedEstimator function used for
+/// This test checks the ComputeStratifiedEstimator function used for
 /// computing stratified statistical estimators. It tests:
 /// - Stratified estimation with multiple strata
 /// - Weight calculation and normalization
 /// - Variance estimation across strata
 /// - Confidence interval computation
 ///
-/// The test ensures that the ComputeStratifiedEstimator function can
+/// The test checks that the ComputeStratifiedEstimator function can
 /// correctly compute stratified estimators, which are important for
 /// analyzing simulation results with different sampling strategies.
 ///////////////////////////////////////////
 TEST_F(CollationTest, ComputeStratifiedEstimator) {
-    std::function<std::tuple<double, double>(double)> strataPredictor = [](double faultCount) -> std::tuple<double, double> {
+    std::function<std::tuple<double, double>(double)> StrataPredictor = [](double faultCount) -> std::tuple<double, double> {
         return {faultCount * 0.1, faultCount * 0.01};  // mean = 0.1*faultCount, variance = 0.01*faultCount
     };
     
@@ -444,7 +444,7 @@ TEST_F(CollationTest, ComputeStratifiedEstimator) {
     
     double confidenceLevel = 95.0;  // Confidence levels are given as 99.0, not 0.99
     
-    auto result = ComputeStratifiedEstimator(strataPredictor, faultDistribution, confidenceLevel);
+    auto result = ComputeStratifiedEstimator(StrataPredictor, faultDistribution, confidenceLevel);
     
     double mean = std::get<0>(result);
     double variance = std::get<1>(result);
@@ -475,13 +475,13 @@ TEST_F(CollationTest, ComputeStratifiedEstimator) {
 ///////////////////////////////////////////
 /// @brief Test for ComputeISEstimators function (version 1)
 ///
-/// This test validates the ComputeISEstimators function used for computing
+/// This test checks the ComputeISEstimators function used for computing
 /// importance sampling estimators. It tests:
 /// - Data structure validation for fault data
 /// - Basic error handling and input validation
 /// - Integration with Experiment objects
 ///
-/// The test ensures that the ComputeISEstimators function can handle
+/// The test checks that the ComputeISEstimators function can handle
 /// the required data structures and provides appropriate error handling
 /// for complex integration scenarios.
 ///////////////////////////////////////////
@@ -503,13 +503,13 @@ TEST_F(CollationTest, ComputeISEstimatorsVersion1) {
 ///////////////////////////////////////////
 /// @brief Test for ComputeNISEstimators function (version 1)
 ///
-/// This test validates the ComputeNISEstimators function used for computing
+/// This test checks the ComputeNISEstimators function used for computing
 /// non-importance sampling estimators. It tests:
 /// - Data structure validation for fault data
 /// - Basic error handling and input validation
 /// - Integration with confidence level parameters
 ///
-/// The test ensures that the ComputeNISEstimators function can handle
+/// The test checks that the ComputeNISEstimators function can handle
 /// the required data structures and provides appropriate error handling
 /// for statistical analysis scenarios.
 ///////////////////////////////////////////
@@ -590,13 +590,13 @@ TEST_F(CollationTest, ComputeDirectEstimatorUsesExactExpectationMoments) {
 ///////////////////////////////////////////
 /// @brief Test for ComputeISEstimators function (version 2)
 ///
-/// This test validates the second overloaded version of the ComputeISEstimators
+/// This test checks the second overloaded version of the ComputeISEstimators
 /// function used for computing importance sampling estimators. It tests:
 /// - Data structure validation for fault data
 /// - Basic error handling and input validation
 /// - Integration with Experiment objects
 ///
-/// The test ensures that the ComputeISEstimators function can handle
+/// The test checks that the ComputeISEstimators function can handle
 /// the required data structures and provides appropriate error handling
 /// for complex integration scenarios with different parameter sets.
 ///////////////////////////////////////////
@@ -618,13 +618,13 @@ TEST_F(CollationTest, ComputeISEstimatorsVersion2) {
 ///////////////////////////////////////////
 /// @brief Test for ComputeNISEstimators function (version 2)
 ///
-/// This test validates the second overloaded version of the ComputeNISEstimators
+/// This test checks the second overloaded version of the ComputeNISEstimators
 /// function used for computing non-importance sampling estimators. It tests:
 /// - Data structure validation for fault data
 /// - Basic error handling and input validation
 /// - Integration with Experiment objects
 ///
-/// The test ensures that the ComputeNISEstimators function can handle
+/// The test checks that the ComputeNISEstimators function can handle
 /// the required data structures and provides appropriate error handling
 /// for complex integration scenarios with different parameter sets.
 ///////////////////////////////////////////
@@ -643,14 +643,14 @@ TEST_F(CollationTest, ComputeNISEstimatorsVersion2) {
 ///////////////////////////////////////////
 /// @brief Test for fault distribution analysis
 ///
-/// This test validates the fault distribution analysis functionality used
+/// This test checks the fault distribution analysis functionality used
 /// for analyzing different fault count distributions. It tests:
 /// - Single fault count distributions
 /// - Multiple fault count distributions
 /// - Weighted fault count distributions
 /// - Statistical analysis accuracy
 ///
-/// The test ensures that the fault distribution analysis can correctly
+/// The test checks that the fault distribution analysis can correctly
 /// handle various distribution patterns and provide accurate statistical
 /// estimates for different fault scenarios.
 ///////////////////////////////////////////
@@ -660,36 +660,36 @@ TEST_F(CollationTest, FaultDistributionAnalysis) {
     std::vector<std::pair<int, double>> distribution2 = {{1, 0.5}, {2, 0.5}};  // Two fault counts
     std::vector<std::pair<int, double>> distribution3 = {{1, 0.25}, {2, 0.5}, {3, 0.25}};  // Three fault counts
     
-    std::function<std::tuple<double, double>(double)> strataPredictor = [](double faultCount) -> std::tuple<double, double> {
+    std::function<std::tuple<double, double>(double)> StrataPredictor = [](double faultCount) -> std::tuple<double, double> {
         return {faultCount * 0.1, faultCount * 0.01};
     };
     
     double confidenceLevel = 95.0;  // Confidence levels are given as 99.0, not 0.99
     
     // Test single fault count
-    auto result1 = ComputeStratifiedEstimator(strataPredictor, distribution1, confidenceLevel);
+    auto result1 = ComputeStratifiedEstimator(StrataPredictor, distribution1, confidenceLevel);
     EXPECT_NEAR(std::get<0>(result1), 0.1, 0.01);  // mean = 1 * 0.1
     
     // Test two fault counts
-    auto result2 = ComputeStratifiedEstimator(strataPredictor, distribution2, confidenceLevel);
+    auto result2 = ComputeStratifiedEstimator(StrataPredictor, distribution2, confidenceLevel);
     EXPECT_NEAR(std::get<0>(result2), 0.15, 0.01);  // mean = 0.5*0.1 + 0.5*0.2 = 0.15
     
     // Test three fault counts
-    auto result3 = ComputeStratifiedEstimator(strataPredictor, distribution3, confidenceLevel);
+    auto result3 = ComputeStratifiedEstimator(StrataPredictor, distribution3, confidenceLevel);
     EXPECT_NEAR(std::get<0>(result3), 0.2, 0.01);  // mean = 0.25*0.1 + 0.5*0.2 + 0.25*0.3 = 0.2
 }
 
 ///////////////////////////////////////////
 /// @brief Test for confidence interval calculations
 ///
-/// This test validates the confidence interval calculation functionality
+/// This test checks the confidence interval calculation functionality
 /// used for statistical analysis. It tests:
 /// - Different confidence levels (90%, 95%, 99%)
 /// - Confidence interval accuracy and symmetry
 /// - Variance propagation in confidence intervals
 /// - Edge cases and boundary conditions
 ///
-/// The test ensures that the confidence interval calculations are
+/// The test checks that the confidence interval calculations are
 /// mathematically correct and provide appropriate statistical coverage
 /// for simulation results analysis.
 ///////////////////////////////////////////
@@ -697,14 +697,14 @@ TEST_F(CollationTest, ConfidenceIntervalCalculations) {
     // Test with different confidence levels (given as 99.0, not 0.99)
     std::vector<double> confidenceLevels = {90.0, 95.0, 99.0};
     
-    std::function<std::tuple<double, double>(double)> predictor = [](double x) -> std::tuple<double, double> {
+    std::function<std::tuple<double, double>(double)> Predictor = [](double x) -> std::tuple<double, double> {
         return {x, 0.1};  // mean = x, variance = 0.1
     };
     
     std::vector<double> inputValues = {1.0};
     
     for (double cl : confidenceLevels) {
-        auto result = ApplyPredictor(predictor, inputValues, cl);
+        auto result = ApplyPredictor(Predictor, inputValues, cl);
         
         auto means = std::get<0>(result);
         auto lowerCI = std::get<2>(result);
@@ -733,16 +733,16 @@ TEST_F(CollationTest, ConfidenceIntervalCalculations) {
 ///////////////////////////////////////////
 /// @brief Test for edge cases and error handling
 ///
-/// This test validates the collation system's behavior with edge cases
+/// This test checks the collation system's behavior with edge cases
 /// and error conditions. It tests:
 /// - Empty data sets
 /// - Single data point scenarios
 /// - Mismatched data sizes
 /// - Invalid input parameters
 ///
-/// The test ensures that the collation system gracefully handles
+/// The test checks that the collation system reports
 /// edge cases and provides appropriate error messages without
-/// crashing or producing undefined behavior.
+/// producing undocumented behavior.
 ///////////////////////////////////////////
 TEST_F(CollationTest, EdgeCases) {
     // Test with empty data
@@ -761,20 +761,20 @@ TEST_F(CollationTest, EdgeCases) {
 ///////////////////////////////////////////
 /// @brief Test for statistical properties and validation
 ///
-/// This test validates the statistical properties of the collation system
+/// This test checks the statistical properties of the collation system
 /// and ensures mathematical correctness. It tests:
 /// - Variance positivity constraints
 /// - Confidence interval ordering and validity
 /// - Statistical consistency across different scenarios
 /// - Mathematical properties preservation
 ///
-/// The test ensures that the collation system maintains proper
+/// The test checks that the collation system maintains expected
 /// statistical properties and produces mathematically valid results
 /// for all supported operations.
 ///////////////////////////////////////////
 TEST_F(CollationTest, StatisticalProperties) {
     // Test that variance is always positive
-    std::function<std::tuple<double, double>(double)> predictor = [](double x) -> std::tuple<double, double> {
+    std::function<std::tuple<double, double>(double)> Predictor = [](double x) -> std::tuple<double, double> {
         return {x, std::abs(x) + 0.1};  // Ensure positive variance
     };
     
@@ -782,14 +782,14 @@ TEST_F(CollationTest, StatisticalProperties) {
     std::vector<double> inputValues = {0.1, 0.5, 0.9};
     double confidenceLevel = 95.0;  // Confidence levels are given as 99.0, not 0.99
     
-    auto result = ApplyPredictor(predictor, inputValues, confidenceLevel);
+    auto result = ApplyPredictor(Predictor, inputValues, confidenceLevel);
     auto variances = std::get<1>(result);
     
     for (double var : variances) {
         EXPECT_GT(var, 0.0);
     }
     
-    // Test that confidence intervals are properly ordered
+    // Test that confidence intervals are ordered
     auto means = std::get<0>(result);
     auto lowerCI = std::get<2>(result);
     auto upperCI = std::get<3>(result);
@@ -804,7 +804,7 @@ TEST_F(CollationTest, StatisticalProperties) {
 ///////////////////////////////////////////
 /// @brief Hill function parameter bounds
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies Hill function parameter bounds using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(CollationTest, HillFunctionParameterBounds) {
     // Test with extreme parameter values
@@ -834,17 +834,12 @@ TEST_F(CollationTest, HillFunctionParameterBounds) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for main Collation function
+/// @brief Validate parameter values used by the main Collation entry point.
 ///
-/// This test validates the main Collation function that orchestrates
-/// the entire collation process. It tests:
-/// - Basic collation functionality with valid parameters
-/// - Error handling for invalid circuit configurations
-/// - Integration with encoding and noise schemes
-/// - File I/O operations for collated data
-///
-/// The test ensures that the main Collation function can properly
-/// coordinate the collation process and produce valid results.
+/// This unit test does not invoke `Collation`, because a meaningful call needs
+/// simulation data files. It checks the representative parameters that would be
+/// supplied to the orchestration function so the fixture documents valid ranges
+/// without claiming to exercise file I/O or collation output.
 ///////////////////////////////////////////
 TEST_F(CollationTest, MainCollationFunction) {
     // Test basic collation with valid parameters
@@ -857,9 +852,8 @@ TEST_F(CollationTest, MainCollationFunction) {
     bool quickSimulation = false;
     std::string plotExtension = "png";
     
-    // This test documents the function exists and validates input parameters
-    // The actual Collation function requires data files and is not suitable for unit testing
-    // We test that the function signature exists and parameters are valid
+    // The actual Collation function requires data files; this unit test validates
+    // representative inputs without running the full collation pipeline.
     EXPECT_FALSE(circuitConfig.empty()) << "Circuit config should not be empty";
     EXPECT_FALSE(encodingScheme.empty()) << "Encoding scheme should not be empty";
     EXPECT_FALSE(noiseScheme.empty()) << "Noise scheme should not be empty";
@@ -877,25 +871,14 @@ TEST_F(CollationTest, MainCollationFunction) {
     // Suppress unused variable warnings
     (void)quickSimulation;
     
-    // Test that the function exists by checking if it can be called
-    // In a real environment with proper data, this would work correctly
-    // For unit testing, we just verify the function signature exists
-    EXPECT_TRUE(true) << "Main Collation function signature exists and is callable";
 }
 
 ///////////////////////////////////////////
-/// @brief Test for GetCollatedData function
+/// @brief Validate parameter values used by GetCollatedData.
 ///
-/// This test validates the GetCollatedData function that retrieves
-/// or generates collated data for a specific circuit configuration.
-/// It tests:
-/// - Data retrieval for existing collated data
-/// - Data generation for new configurations
-/// - Error handling for invalid parameters
-/// - Return value validation
-///
-/// The test ensures that GetCollatedData can properly manage
-/// collated data lifecycle and provide consistent results.
+/// This unit test does not retrieve or generate data files. It checks the
+/// representative inputs passed to GetCollatedData so the fixture remains useful
+/// without overclaiming coverage of the file-backed data lifecycle.
 ///////////////////////////////////////////
 TEST_F(CollationTest, GetCollatedDataFunction) {
     // Test data retrieval with valid parameters
@@ -908,9 +891,8 @@ TEST_F(CollationTest, GetCollatedDataFunction) {
     bool quickSimulation = false;
     std::string plotExtension = "png";
     
-    // This test documents the function exists and validates input parameters
-    // The actual GetCollatedData function requires data files and is not suitable for unit testing
-    // We test that the function signature exists and parameters are valid
+    // The actual GetCollatedData path requires data files; this unit test validates
+    // representative inputs without running the file-backed workflow.
     EXPECT_FALSE(circuitConfig.empty()) << "Circuit config should not be empty";
     EXPECT_FALSE(encodingScheme.empty()) << "Encoding scheme should not be empty";
     EXPECT_FALSE(noiseScheme.empty()) << "Noise scheme should not be empty";
@@ -928,10 +910,6 @@ TEST_F(CollationTest, GetCollatedDataFunction) {
     // Suppress unused variable warnings
     (void)quickSimulation;
     
-    // Test that the function exists by checking if it can be called
-    // In a real environment with proper data, this would work correctly
-    // For unit testing, we just verify the function signature exists
-    EXPECT_TRUE(true) << "GetCollatedData function signature exists and is callable";
 }
 
 TEST_F(CollationTest, ForceCollationBypassesFreshnessSkipLogic) {
@@ -946,21 +924,14 @@ TEST_F(CollationTest, ForceCollationBypassesFreshnessSkipLogic) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for CollateData function
+/// @brief Validate parameter values used by CollateData.
 ///
-/// This test validates the CollateData function that performs
-/// the actual data collation and processing. It tests:
-/// - Data collation with valid experiment context
-/// - Statistical processing and analysis
-/// - File output generation
-/// - Error handling for invalid inputs
-///
-/// The test ensures that CollateData can properly process
-/// simulation results and generate collated data files.
+/// This unit test does not perform statistical collation or file output. It
+/// validates representative inputs for CollateData while leaving full data-flow
+/// coverage to integration tests with real experiment artifacts.
 ///////////////////////////////////////////
 TEST_F(CollationTest, CollateDataFunction) {
-    // Test data collation with valid parameters
-    // Note: This requires a valid Experiment object which may not be available in test environment
+    // Test representative parameters without constructing a full Experiment artifact.
     std::string circuitConfig = "Memory(+X)";
     std::string encodingScheme = "CliNR(2)";
     std::string noiseScheme = "Depolarizing";
@@ -969,9 +940,8 @@ TEST_F(CollationTest, CollateDataFunction) {
     double confidenceLevel = 95.0;
     std::string plotExtension = "png";
     
-    // This test documents the function exists and validates input parameters
-    // The actual CollateData function requires data files and is not suitable for unit testing
-    // We test that the function signature exists and parameters are valid
+    // The actual CollateData path requires data files; this unit test validates
+    // representative inputs without running the full collation workflow.
     EXPECT_FALSE(circuitConfig.empty()) << "Circuit config should not be empty";
     EXPECT_FALSE(encodingScheme.empty()) << "Encoding scheme should not be empty";
     EXPECT_FALSE(noiseScheme.empty()) << "Noise scheme should not be empty";
@@ -986,28 +956,23 @@ TEST_F(CollationTest, CollateDataFunction) {
     EXPECT_GT(maxNoise, minNoise) << "Maximum noise should be greater than minimum";
     EXPECT_GT(numSteps, 0) << "Number of steps should be positive";
     
-    // Test that the function exists by checking if it can be called
-    // In a real environment with proper data, this would work correctly
-    // For unit testing, we just verify the function signature exists
-    EXPECT_TRUE(true) << "CollateData function signature exists and is callable";
 }
 
 ///////////////////////////////////////////
-/// @brief Test for Collation function parameter validation
+/// @brief Test representative parameter-validation predicates used before collation.
 ///
-/// This test validates that the Collation function properly validates
-/// its input parameters and handles edge cases. It tests:
+/// This test checks the simple local predicates that guard representative
+/// collation inputs. It does not execute the file-backed collation path. It tests:
 /// - Empty string parameter handling
 /// - Invalid confidence level values
 /// - Malformed circuit configurations
 /// - Invalid noise range parameters
 ///
-/// The test ensures that the Collation function has robust
-/// parameter validation and error handling.
+/// The test keeps these validation assumptions explicit without depending on
+/// external simulation data files.
 ///////////////////////////////////////////
 TEST_F(CollationTest, CollationParameterValidation) {
-    // Test parameter validation logic without calling the actual Collation function
-    // The actual Collation function requires data files and is not suitable for unit testing
+    // Validate parameter predicates without invoking the file-backed collation path.
     
     // Test with empty circuit configuration
     std::string emptyCircuitConfig = "";
@@ -1091,14 +1056,14 @@ TEST_F(CollationTest, CollationParameterValidation) {
 ///////////////////////////////////////////
 /// @brief Test for Collation function integration
 ///
-/// This test validates that the Collation function properly integrates
+/// This test checks that the Collation function integrates
 /// with other system components. It tests:
 /// - Integration with Circuit module
 /// - Integration with Encoding module
 /// - Integration with Noise module
 /// - File system operations
 ///
-/// The test ensures that the Collation function can properly
+/// The test checks that the Collation function can
 /// coordinate with other system components to perform its task.
 ///////////////////////////////////////////
 TEST_F(CollationTest, CollationIntegration) {
@@ -1157,8 +1122,6 @@ TEST_F(CollationTest, CollationIntegration) {
     // Suppress unused variable warnings
     (void)quickSimulation;
     
-    // Test that the function exists by checking if it can be called
-    // In a real environment with proper data, this would work correctly
-    // For unit testing, we just verify the function signature exists
-    EXPECT_TRUE(true) << "Collation integration function signature exists and is callable";
+    // Full collation integration requires experiment data files; this unit test
+    // validates the representative parameter matrix without running that workflow.
 }

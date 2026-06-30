@@ -25,6 +25,9 @@
 /// ^^^Include additional decoder files here ///
 ///******************************************///
 
+////////////////////////////////////////////////////////////
+/// @brief Built-in decoder identifier for native encoding-level correction.
+////////////////////////////////////////////////////////////
 constexpr std::string NATIVE_DECODER_IDENTIFIER = "NATIVE";
 
 class Encoding;
@@ -86,6 +89,8 @@ class Decoding {
     ///
     /// This copy constructor creates a deep copy of the Decoding object,
     /// duplicating each decoder.
+    ///
+    /// @param other Decoding object to copy from.
     ////////////////////////////////////////////////////////////
     Decoding(
         const Decoding& other);
@@ -159,7 +164,7 @@ class Decoding {
     /// entry point for future extensions that might prepend or transform identifiers
     /// based on decoding options or settings.
     ///
-    /// @param decoderName The name of the decoder (e.g., "UF", "MWPM", "PyMatching").
+    /// @param decoderName The name of the decoder (e.g., "MWPM" or "Native").
     /// @param filesystemSafe Whether to sanitize the identifier for path usage.
     /// @return A string representing the unique decoder identifier.
     //////////////////////////////////////////////////////////////////////////////////////////////////

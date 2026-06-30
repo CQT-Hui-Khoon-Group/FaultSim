@@ -24,10 +24,10 @@
 namespace {
 
 constexpr const char* DEFAULT_PHYSICAL_METRIC = "ChannelInfidelity(WRST)";
-constexpr const char* kSimulatorIdentifier = "StabilizerState";
-constexpr const char* kNoFaultNoiseScheme = "Depolarizing[CodeCapacity]";
-constexpr int kRandomCircuitDepth = 4;
-constexpr double kExpectationTolerance = 1e-9;
+constexpr const char* SIMULATOR_IDENTIFIER = "StabilizerState";
+constexpr const char* NO_FAULT_NOISE_SCHEME = "Depolarizing[CodeCapacity]";
+constexpr int RANDOM_CIRCUIT_DEPTH = 4;
+constexpr double EXPECTATION_TOLERANCE = 1e-9;
 
 class IdealExpectationProbeCircuit : public CircuitBase {
  public:
@@ -147,19 +147,19 @@ double ComputeIdealObservableExpectation(
 
   IdealExpectationProbeCircuit probe(
       circuitId,
-      kNoFaultNoiseScheme,
+      NO_FAULT_NOISE_SCHEME,
       std::tuple<double, double, int>{0.0, 0.0, 1},
       DEFAULT_PHYSICAL_METRIC,
       encodingScheme,
       {NATIVE_DECODER_IDENTIFIER},
-      kSimulatorIdentifier,
+      SIMULATOR_IDENTIFIER,
       true);
   probe.Setup(
       circuitLayouts,
       initializationObservableConfigs,
       false,
       false,
-      kSimulatorIdentifier);
+      SIMULATOR_IDENTIFIER);
 
   const auto& idealExpectations = probe.GetIdealCircuitObservableExpectation();
   const auto expectationIt = idealExpectations.find(circuitId);
@@ -177,7 +177,7 @@ void ExpectEncodingMatchesNoneForSeededRandomCircuits(
     const std::string circuitId = CircuitIdFor(pairName, numQubits);
     const CircuitLayout logicalCircuit = GenerateSeededRandomCliffordCircuit(
         numQubits,
-        kRandomCircuitDepth,
+        RANDOM_CIRCUIT_DEPTH,
         baseSeed + static_cast<std::uint32_t>(numQubits));
     const PauliEigenstate initialization = MakePlusZInitialization(numQubits);
     const PauliOperator observable = GenerateSeededPauliProjector(
@@ -201,7 +201,7 @@ void ExpectEncodingMatchesNoneForSeededRandomCircuits(
           initialization,
           observable,
           encodingScheme);
-      EXPECT_NEAR(encodedExpectation, noneExpectation, kExpectationTolerance);
+      EXPECT_NEAR(encodedExpectation, noneExpectation, EXPECTATION_TOLERANCE);
     }
   }
 }

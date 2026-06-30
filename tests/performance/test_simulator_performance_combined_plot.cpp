@@ -1,21 +1,24 @@
 ////////////////////////////////////////////////////////////
 /// @file test_simulator_performance_combined_plot.cpp
-/// @brief Overlay of per-simulator performance plot data (runs last in the suite).
+/// @brief Overlay of per-simulator performance plot data.
 ///
-/// Linked last in `FaultSimTests` so this runs after simulator perf benchmarks write
-/// `CollatedData/Performance/*/Plot_Data.txt`.
+/// The CTest entry for this test depends on the main `FaultSimTests` entry so
+/// performance benchmark data exists before the overlay is generated.
 ////////////////////////////////////////////////////////////
 
 #include <gtest/gtest.h>
 #include <Simulation/Configurator/Configurator.hpp>
 #include <Simulation/Visualization/VisualizationHelpers.hpp>
 #include <simulator_performance_combined_plot.hpp>
+#include <test_paths.hpp>
 
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 
 CombinedPlotResult TryGenerateSimulatorPerformanceCombinedPlot() {
+  ApplyTestPathRedirects();
+
   const std::filesystem::path perfRoot = RESULTS_PATH / "CollatedData" / "Performance";
   const std::filesystem::path outDir = RESULTS_PATH / "Visualizations" / "Performance" / "Combined";
   std::filesystem::create_directories(outDir);

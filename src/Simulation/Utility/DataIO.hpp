@@ -20,6 +20,9 @@
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Saves the circuit layout to a binary file.
+///
+/// @param circuitLayout Circuit layout to serialize.
+/// @param filePath Destination binary file path.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 void SaveCircuitLayout(
     const CircuitLayout& circuitLayout,
@@ -27,11 +30,17 @@ void SaveCircuitLayout(
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Loads a previously saved circuit layout from file.
+///
+/// @param filePath Source binary file path.
+/// @return Deserialized circuit layout.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 CircuitLayout LoadCircuitLayout(const std::filesystem::path& filePath);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Writes columnar data to a text file.
+///
+/// @param filename Destination text file path.
+/// @param columns Column-major data matrix to write.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 void WriteData(
     const std::filesystem::path& filename,
@@ -39,6 +48,10 @@ void WriteData(
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Formats sorted numeric points as decade-grouped terminal columns.
+///
+/// @param points Numeric points to format.
+/// @param precision Digits of precision for formatted values.
+/// @return Multiline string grouped by logarithmic decade.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::string FormatLogGroupedPointColumns(
     const std::vector<double>& points,
@@ -46,11 +59,22 @@ std::string FormatLogGroupedPointColumns(
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Reads columnar data from a text file.
+///
+/// @param filename Source text file path.
+/// @return Column-major data matrix.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::vector<std::vector<double>> ReadData(const std::filesystem::path& filename);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Interpolates data from a file to find values at a target x-coordinate.
+///
+/// @param filename Source text data file.
+/// @param targetX Target x-coordinate.
+/// @param xCol Column index containing x values.
+/// @param yCol Column index containing central y values.
+/// @param yLowerCol Column index containing lower interval values.
+/// @param yUpperCol Column index containing upper interval values.
+/// @return Interpolated `(y, lower, upper)` tuple.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::tuple<double, double, double> InterpolateFromFile(
     const std::filesystem::path& filename,
@@ -96,6 +120,7 @@ void ValidateUncertaintyColumn(
 ///        when uncertainty propagation is requested.
 /// @param confidenceLevel Confidence level used to decompose CI-only inputs and reconstruct
 ///        aggregate confidence intervals.
+/// @return Averaged matrix with propagated uncertainty columns when requested.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::vector<std::vector<double>> UniformAverageKeyedDataVectors(
     const std::unordered_map<std::string, std::vector<std::vector<double>>>& perKeyData,

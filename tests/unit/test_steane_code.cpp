@@ -19,7 +19,7 @@
 
 namespace {
 
-constexpr std::tuple<double, double, int> testNoiseRange = {1e-5, 1e-3, 3};
+constexpr std::tuple<double, double, int> TEST_NOISE_RANGE = {1e-5, 1e-3, 3};
 constexpr const char* DEFAULT_PHYSICAL_METRIC = "ChannelInfidelity(WRST)";
 
 CircuitLayout BuildSingleQubitIdentityBody() {
@@ -231,7 +231,7 @@ TEST_F(SteaneCodeTest, EncodingIdentifierIncludesNormalizedArguments) {
 
 TEST_F(SteaneCodeTest, InitializeEncodedPipeline) {
   Encoding encoding("SteaneCode(1|1)", "StabilizerState");
-  Noise noise("Depolarizing[CodeCapacity]", testNoiseRange);
+  Noise noise("Depolarizing[CodeCapacity]", TEST_NOISE_RANGE);
   EXPECT_NO_THROW({
     InitializeSteaneEncoding(encoding, noise, BuildSingleQubitIdentityBody());
   });
@@ -239,7 +239,7 @@ TEST_F(SteaneCodeTest, InitializeEncodedPipeline) {
 
 TEST_F(SteaneCodeTest, IdealInitializationYieldsUnitFidelity) {
   Encoding encoding("SteaneCode(1|1)", "StabilizerState");
-  Noise noise("Depolarizing[CodeCapacity]", testNoiseRange);
+  Noise noise("Depolarizing[CodeCapacity]", TEST_NOISE_RANGE);
   InitializeSteaneEncoding(encoding, noise, BuildSingleQubitIdentityBody());
 
   Decoding decoding({"Native"});
@@ -259,7 +259,7 @@ TEST_F(SteaneCodeTest, IdealObservableCircuitsAppendMeasurementsOnlyForEmptyObse
   const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
       initObs = {{initialization, {{emptyObservable, circuitId}, {zObservable, circuitId}}}};
 
-  Noise noise("Depolarizing[CodeCapacity]", testNoiseRange);
+  Noise noise("Depolarizing[CodeCapacity]", TEST_NOISE_RANGE);
   SteaneExactObservableAccessor steane("1|1", "StabilizerState");
   steane.Initialize(circuitLayouts, initObs, noise, false, false, "StabilizerState");
 
@@ -285,7 +285,7 @@ TEST_F(SteaneCodeTest, EmptyIdealObservableCorrectsResidualSinglePauliBeforePeek
   const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
       initObs = {{initialization, {{emptyObservable, circuitId}}}};
 
-  Noise noise("Depolarizing[CodeCapacity]", testNoiseRange);
+  Noise noise("Depolarizing[CodeCapacity]", TEST_NOISE_RANGE);
   SteaneExactObservableAccessor steane("1|1", "StabilizerState");
   steane.Initialize(circuitLayouts, initObs, noise, false, false, "StabilizerState");
   Decoding decoding({NATIVE_DECODER_IDENTIFIER});
@@ -310,7 +310,7 @@ TEST_F(SteaneCodeTest, NonemptyIdealObservableCorrectsResidualSinglePauliBeforeP
   const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
       initObs = {{initialization, {{zObservable, circuitId}}}};
 
-  Noise noise("Depolarizing[CodeCapacity]", testNoiseRange);
+  Noise noise("Depolarizing[CodeCapacity]", TEST_NOISE_RANGE);
   SteaneExactObservableAccessor steane("1|1", "StabilizerState");
   steane.Initialize(circuitLayouts, initObs, noise, false, false, "StabilizerState");
   Decoding decoding({NATIVE_DECODER_IDENTIFIER});
@@ -351,7 +351,7 @@ TEST_F(SteaneCodeTest, NoisyObservablePathStillRecordsDestructiveMeasurements) {
   const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
       initObs = {{initialization, {{zObservable, circuitId}}}};
 
-  Noise noise("Depolarizing[CodeCapacity]", testNoiseRange);
+  Noise noise("Depolarizing[CodeCapacity]", TEST_NOISE_RANGE);
   SteaneExactObservableAccessor steane("1|1", "StabilizerState");
   steane.Initialize(circuitLayouts, initObs, noise, false, true, "StabilizerState");
 
@@ -367,7 +367,7 @@ TEST_F(SteaneCodeTest, NativeMeasuredBodyDecodeToleratesMissingInitializationMea
   const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
       initObs = {{initialization, {{observable, circuitId}}}};
 
-  Noise noise("Depolarizing[Phenomenological]", testNoiseRange);
+  Noise noise("Depolarizing[Phenomenological]", TEST_NOISE_RANGE);
   SteaneBodyOnlyDecodeAccessor steane("1|1", "StabilizerState");
   steane.Initialize(circuitLayouts, initObs, noise, false, false, "StabilizerState");
 
@@ -382,7 +382,7 @@ TEST_F(SteaneCodeTest, NativeMeasuredBodyDecodeToleratesMissingInitializationMea
 
 TEST_F(SteaneCodeTest, SyndromeScheduleUsesZThenXOrdering) {
   Encoding encoding("SteaneCode(1|3)", "StabilizerState");
-  Noise noise("Depolarizing[GateLevel]", testNoiseRange);
+  Noise noise("Depolarizing[GateLevel]", TEST_NOISE_RANGE);
   InitializeSteaneEncoding(encoding, noise, {{{"H", {{0}}}}});
 
   const auto& encodedCircuit = encoding().GetEncodedCircuit();
@@ -416,7 +416,7 @@ TEST_F(SteaneCodeTest, GateLevelMemoryPauliComponentsExposeAppendixFaultLocation
     Memory memory(
         "Memory(" + eigenstate + ")",
         "Depolarizing[GateLevel]",
-        testNoiseRange,
+        TEST_NOISE_RANGE,
         DEFAULT_PHYSICAL_METRIC,
         "SteaneCode(1|3)",
         {"Native"},
@@ -429,7 +429,7 @@ TEST_F(SteaneCodeTest, GateLevelMemoryPauliComponentsExposeAppendixFaultLocation
   Memory averagedMemory(
       "Memory(AVG)",
       "Depolarizing[GateLevel]",
-      testNoiseRange,
+      TEST_NOISE_RANGE,
       DEFAULT_PHYSICAL_METRIC,
       "SteaneCode(1|3)",
       {"Native"},
@@ -448,7 +448,7 @@ TEST_F(SteaneCodeTest, GateLevelMemoryPauliComponentsExposeAppendixFaultLocation
 
 TEST_F(SteaneCodeTest, MwpmInitializesFromFaultOutcomes) {
   Encoding encoding("SteaneCode(1|1)", "StabilizerState");
-  Noise noise("Depolarizing[Phenomenological]", testNoiseRange);
+  Noise noise("Depolarizing[Phenomenological]", TEST_NOISE_RANGE);
   InitializeSteaneEncoding(encoding, noise, BuildSingleQubitIdentityBody());
 
   ASSERT_GT(
@@ -470,7 +470,7 @@ TEST_F(SteaneCodeTest, MwpmInitializesFromFaultOutcomes) {
 
 TEST_F(SteaneCodeTest, DecodeObservablesIncludesMwpmDecoder) {
   Encoding encoding("SteaneCode(1|1)", "StabilizerState");
-  Noise noise("Depolarizing[Phenomenological]", testNoiseRange);
+  Noise noise("Depolarizing[Phenomenological]", TEST_NOISE_RANGE);
   InitializeSteaneEncoding(encoding, noise, BuildSingleQubitIdentityBody());
 
   ASSERT_GT(

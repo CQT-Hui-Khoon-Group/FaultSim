@@ -751,7 +751,7 @@ double LocalizationBase::GetEventProbability(
   const std::string physicalMetric = noise.GetPhysicalMetric();
   double eventProbability = allIdentityProbability;
 
-  const auto applyFaultProbability = [&](const std::size_t scheduleIndex, const std::uint16_t labelIndex) {
+  const auto ApplyFaultProbability = [&](const std::size_t scheduleIndex, const std::uint16_t labelIndex) {
     if (scheduleIndex >= encodedLocalizedInfo.size()) {
       throw std::runtime_error(
           "LocalizationBase::GetEventProbability: faulted schedule index is out of range: " +
@@ -793,12 +793,12 @@ double LocalizationBase::GetEventProbability(
     for (const auto& [cycleIndex, cycleFaultConfiguration] : faultConfiguration) {
       (void)(cycleIndex);
       for (std::size_t faultIndex = 0; faultIndex < cycleFaultConfiguration.first.first.size(); ++faultIndex) {
-        applyFaultProbability(
+        ApplyFaultProbability(
             cycleFaultConfiguration.first.first[faultIndex],
             cycleFaultConfiguration.first.second[faultIndex]);
       }
       for (std::size_t faultIndex = 0; faultIndex < cycleFaultConfiguration.second.first.size(); ++faultIndex) {
-        applyFaultProbability(
+        ApplyFaultProbability(
             cycleFaultConfiguration.second.first[faultIndex],
             cycleFaultConfiguration.second.second[faultIndex]);
       }

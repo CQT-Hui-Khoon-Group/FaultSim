@@ -15,7 +15,7 @@
 #include <utility>
 
 ////////////////////////////////////////////
-/// Stim/QASM logical reset primitive names used when inferring initialization labels from a layout.
+/// @brief Stim/QASM logical reset primitive names used to infer initialization labels.
 ////////////////////////////////////////////
 inline const std::unordered_set<std::string> CIRCUIT_FILE_LOGICAL_PREP_PRIMITIVE_NAMES = {
     "RZ",
@@ -27,7 +27,7 @@ inline const std::unordered_set<std::string> CIRCUIT_FILE_LOGICAL_PREP_PRIMITIVE
 };
 
 ////////////////////////////////////////////
-/// Stim/QASM single-qubit measurement primitive names used when inferring observable labels from a layout.
+/// @brief Stim/QASM measurement primitive names used to infer observable labels.
 ////////////////////////////////////////////
 inline const std::unordered_set<std::string> CIRCUIT_FILE_LOGICAL_MEASUREMENT_PRIMITIVE_NAMES = {
     "MZ",
@@ -36,7 +36,9 @@ inline const std::unordered_set<std::string> CIRCUIT_FILE_LOGICAL_MEASUREMENT_PR
 };
 
 ////////////////////////////////////////////
-/// Directory path for file-backed circuit inputs.
+/// @brief Directory path for file-backed circuit inputs.
+///
+/// @return Path to the CircuitFile input directory.
 ////////////////////////////////////////////
 inline std::filesystem::path GetCircuitFileDir() {
   return GetCircuitsPath() / "CircuitFiles";
@@ -135,7 +137,14 @@ std::string MapStimGate(
 CircuitLayout ParseStimCircuit(
     const std::filesystem::path& filePath);
 
+////////////////////////////////////////////////////////////
+/// @brief Map from QASM register name to declared register size.
+////////////////////////////////////////////////////////////
 using RegisterSizes = std::unordered_map<std::string, int>;
+
+////////////////////////////////////////////////////////////
+/// @brief Map from QASM register name to its flat-index offset.
+////////////////////////////////////////////////////////////
 using RegisterOffsets = std::unordered_map<std::string, int>;
 
 ////////////////////////////////////////////////////////////
@@ -198,6 +207,9 @@ CircuitLayout ParseQasmCircuit(
 ////////////////////////////////////////////////////////////
 /// @class CircuitFile
 /// @brief Loads a logical circuit layout from a supported circuit file.
+///
+/// Parses Stim or OpenQASM inputs into FaultSim circuit layouts and integrates
+/// them with the standard circuit, encoding, noise, and decoder pipeline.
 ////////////////////////////////////////////////////////////
 class CircuitFile : public CircuitBase {
   public:
@@ -323,6 +335,7 @@ class CircuitFile : public CircuitBase {
     ///
     /// @param circuitArgs Argument string inside `CircuitFile(...)`.
     /// @param noise Noise model for localization queries.
+    /// @return True if any logical initialization or observable site is noisy.
     //////////////////////////////////////////////////////////////////////////////////////////////////
     static bool HasSPAMErrors(
         const std::string& circuitArgs,
@@ -369,6 +382,11 @@ class CircuitFile : public CircuitBase {
   private:
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief True when `cycle` is exactly one unary operation whose name appears in `allowedOperations`.
+    ///
+    /// @param cycle Instruction cycle to inspect.
+    /// @param allowedOperations Unary operation names that are accepted.
+    /// @param outOperationName Receives the matching operation name when the cycle qualifies.
+    /// @return True if the cycle contains exactly one allowed unary operation.
     //////////////////////////////////////////////////////////////////////////////////////////////////
     static bool TryExtractSingleCycleUnaryOperation(
         const InstructionCycle& cycle,
@@ -381,6 +399,10 @@ class CircuitFile : public CircuitBase {
     /// The eigenstate map lists every logical coordinate touched by the peeled leading reset cycles; an empty map
     /// means implicit `+Z` on the full register with `0` prep cycles consumed. The cycle count is the number of
     /// leading layout cycles consumed as prep when inference completes with full-register coverage.
+    ///
+    /// @param layout Logical layout to inspect from the leading cycles.
+    /// @param orderedLogicalQubits Full logical register used to decide when prep coverage is complete.
+    /// @return Inferred Pauli eigenstate and number of leading prep cycles consumed.
     //////////////////////////////////////////////////////////////////////////////////////////////////
     static std::pair<PauliEigenstate, std::size_t> PauliEigenstateAndLeadingPrepCycleCount(
         const CircuitLayout& layout,
@@ -389,6 +411,8 @@ class CircuitFile : public CircuitBase {
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Scans `layout` for logical prep and Pauli measurement primitives and queries localization noise.
     ///
+    /// @param layout Prepared logical layout to scan.
+    /// @param noise Noise model whose localization decides whether each logical site is noisy.
     /// @return `{noisyLogicalInitialization, noisyLogicalObservables}` where each is true if any matching site
     ///         is noisy at its cycle index.
     //////////////////////////////////////////////////////////////////////////////////////////////////
@@ -401,6 +425,10 @@ class CircuitFile : public CircuitBase {
     ///
     /// Uses `InitializationAndObservableLabelsFromLogicalLayout` on the loaded layout for labels, then
     /// produces the `CircuitLayout` and SPAM flags passed to `Setup`.
+    ///
+    /// @param loadedLayout Parsed layout before CircuitFile setup transformations.
+    /// @param noise Noise model used to decide whether logical initialization/readout is noisy.
+    /// @return Prepared layout plus noisy-initialization and noisy-observable flags.
     //////////////////////////////////////////////////////////////////////////////////////////////////
     static std::tuple<CircuitLayout, bool, bool> PrepareCircuitFileLayoutForSetup(
         CircuitLayout loadedLayout,

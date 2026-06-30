@@ -4,13 +4,13 @@ Thank you for your interest in contributing to FaultSim! This document outlines 
 
 ## 📋 Table of Contents
 
-- [Code Style and Standards](#code-style-and-standards)
-- [Documentation Standards](#documentation-standards)
-- [Naming Conventions](#naming-conventions)
-- [File Organization](#file-organization)
-- [Testing Requirements](#testing-requirements)
-- [Pull Request Process](#pull-request-process)
-- [Development Workflow](#development-workflow)
+- <a href="#code-style-and-standards">Code Style and Standards</a>
+- <a href="#documentation-standards">Documentation Standards</a>
+- <a href="#naming-conventions">Naming Conventions</a>
+- <a href="#file-organization">File Organization</a>
+- <a href="#testing-requirements">Testing Requirements</a>
+- <a href="#pull-request-process">Pull Request Process</a>
+- <a href="#development-workflow">Development Workflow</a>
 
 ## 🎨 Code Style and Standards
 
@@ -23,7 +23,7 @@ Thank you for your interest in contributing to FaultSim! This document outlines 
 
 - **C++ Standard**: C++23
 - **Compiler**: GCC 14+, Clang 16+, or MSVC 2022
-- **Build System**: CMake 3.16+
+- **Build System**: CMake 4.1+
 
 ### Code Structure
 
@@ -155,8 +155,8 @@ for (const auto& item : container) {
   // Loop body
 }
 
-// Lambda expressions
-auto lambda = [](const auto& param) {
+// Named lambda expressions use PascalCase
+auto TransformValue = [](const auto& param) {
   return param * 2;
 };
 ```
@@ -240,7 +240,7 @@ Every public interface must include:
 ////////////////////////////////////////////////////////////
 /// @brief Computes the fidelity between two quantum states.
 ///
-/// This function calculates the fidelity F(ρ,σ) = Tr(√ρ σ √ρ)
+/// This function calculates the fidelity \f$F(\rho,\sigma) = Tr(\sqrt{\rho}\sigma\sqrt{\rho})\f$
 /// between two quantum states represented as density matrices.
 /// The computation uses the matrix square root and is optimized
 /// for Hermitian matrices.
@@ -279,9 +279,9 @@ double ComputeFidelity(const Eigen::MatrixXcd& rho, const Eigen::MatrixXcd& sigm
 - **camelCase**: `circuitLayout`, `noiseParameter`, `batchSize`
 - **Descriptive**: Avoid abbreviations unless very common
 - **Constants**:
-  - **`UPPER_SNAKE_CASE`** for traditional module-level globals and macros (e.g. `MAX_ITERATIONS`, `DEFAULT_CONFIG_FILE`)
-  - **`camelCase`** for `constexpr`, `const`, and file- or function-scope immutable values (e.g. `doubleCacheQuantum`, `shotsPerCase`)
-  - **Do not** use a leading `k` + `PascalCase` prefix (Chromium/Google style such as `kSkippedNoData`); name them in `camelCase` instead (`skippedNoData`)
+  - **`UPPER_SNAKE_CASE`** for global constants, file-scope constants, and macros (e.g. `MAX_ITERATIONS`, `DEFAULT_CONFIG_FILE`, `DOUBLE_CACHE_QUANTUM`)
+  - **`camelCase`** for function-scope immutable values and ordinary local variables (e.g. `convergenceThreshold`, `sampleCount`)
+  - **Do not** use a leading `k` + `PascalCase` prefix (Chromium/Google style such as `kSkippedNoData`); name global constants in `UPPER_SNAKE_CASE` instead (`SKIPPED_NO_DATA`)
   - **Enum enumerators** follow the same `camelCase` rule when they are project-defined (e.g. `CombinedPlotResult::skippedNoData`)
 
 ### Files
@@ -311,8 +311,8 @@ const std::string DEFAULT_CONFIG_FILE = "Configs/Default.ini";
 const int MAX_ITERATIONS = 1000;
 
 // Constants (constexpr / file-scope immutable)
-inline constexpr double doubleCacheQuantum = 1e-15;
-constexpr int shotsPerCase = 3;
+inline constexpr double DOUBLE_CACHE_QUANTUM = 1e-15;
+constexpr int SHOTS_PER_CASE = 3;
 
 // Files
 RotatedSurfaceCode.hpp
@@ -406,7 +406,7 @@ Brief description of the changes and their purpose.
 
 ## Checklist
 - [ ] Code follows the established style guidelines
-- [ ] All public interfaces are properly documented
+- [ ] All public interfaces are documented
 - [ ] Error handling is implemented where appropriate
 - [ ] Performance considerations have been addressed
 - [ ] No compiler warnings
@@ -459,7 +459,7 @@ Closes #(issue number)
 
    - Implements logical-to-physical qubit mapping
    - Adds syndrome extraction circuits
-   - Includes comprehensive error handling
+   - Includes error handling for documented failure modes
    - Updates documentation with usage examples"
    ```
 
@@ -492,4 +492,4 @@ If you have questions about contributing:
 
 ---
 
-Thank you for contributing to FaultSim! Your contributions help advance quantum computing research and make the framework more robust and feature-rich.
+Thank you for contributing to FaultSim! Your contributions help advance quantum computing research and improve the framework.

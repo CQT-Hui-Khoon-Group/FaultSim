@@ -31,7 +31,7 @@ protected:
 ///////////////////////////////////////////
 /// @brief Unweighted mean over a simple increasing sequence
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies Unweighted mean over a simple increasing sequence using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(StatisticsTest, BasicMeanCalculation) {
     double mean = Mean(testData);
@@ -41,7 +41,7 @@ TEST_F(StatisticsTest, BasicMeanCalculation) {
 ///////////////////////////////////////////
 /// @brief Weighted mean with monotone weights
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies Weighted mean with monotone weights using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(StatisticsTest, WeightedMeanCalculation) {
     std::vector<double> weights = {1.0, 2.0, 3.0, 4.0, 5.0};
@@ -52,7 +52,7 @@ TEST_F(StatisticsTest, WeightedMeanCalculation) {
 ///////////////////////////////////////////
 /// @brief Mean rejects an empty sample
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies Mean rejects an empty sample using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(StatisticsTest, MeanWithEmptyData) {
     std::vector<double> emptyData;
@@ -62,7 +62,7 @@ TEST_F(StatisticsTest, MeanWithEmptyData) {
 ///////////////////////////////////////////
 /// @brief Mean of a single-element vector
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies Mean of a single-element vector using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(StatisticsTest, MeanWithSingleValue) {
     std::vector<double> singleValue = {42.0};
@@ -73,7 +73,7 @@ TEST_F(StatisticsTest, MeanWithSingleValue) {
 ///////////////////////////////////////////
 /// @brief Mean over all-negative values
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies Mean over all-negative values using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(StatisticsTest, MeanWithNegativeValues) {
     std::vector<double> negativeData = {-1.0, -2.0, -3.0, -4.0, -5.0};
@@ -84,7 +84,7 @@ TEST_F(StatisticsTest, MeanWithNegativeValues) {
 ///////////////////////////////////////////
 /// @brief Mean over symmetric positive and negative values
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies Mean over symmetric positive and negative values using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(StatisticsTest, MeanWithMixedValues) {
     std::vector<double> mixedData = {-2.0, -1.0, 0.0, 1.0, 2.0};

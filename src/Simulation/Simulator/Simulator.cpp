@@ -1,6 +1,6 @@
 ////////////////////////////////////////////////////////////
 /// @file Simulator.cpp
-/// @brief Runtime façade over stabilizer, statevector, and density-matrix backends.
+/// @brief Runtime facade over stabilizer, statevector, and density-matrix backends.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces

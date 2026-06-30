@@ -1,8 +1,8 @@
 ////////////////////////////////////////////////////////////
 /// @file test_encoding.cpp
-/// @brief Comprehensive test suite for quantum error correction encoding schemes in FaultSim
+/// @brief Tests for quantum error correction encoding schemes in FaultSim
 ///
-/// This test file validates the encoding infrastructure, including:
+/// This test file checks the encoding infrastructure, including:
 /// - RotatedSurfaceCode encoding scheme construction and parameter parsing
 /// - SteaneCode encoding scheme functionality
 /// - None encoding scheme (no error correction)
@@ -10,7 +10,7 @@
 /// - File I/O operations for encoding configurations
 /// - Integration with the broader simulation framework
 ///
-/// The tests are designed to ensure robust quantum error correction encoding
+/// The tests are designed to check quantum error correction encoding
 /// for quantum computing research, covering both theoretical correctness and
 /// practical implementation details for various quantum codes.
 ///
@@ -174,15 +174,15 @@ TEST_F(EncodingTest, SameLogicalCircuitHasSameIdealRandomPauliProjectorAcrossEnc
 ///////////////////////////////////////////
 /// @brief Test for encoding parameter parsing and validation
 ///
-/// This test validates the parameter parsing functionality for different
+/// This test checks the parameter parsing functionality for different
 /// encoding schemes. It tests the ParseParameterizedIdentifier function
 /// with various encoding configurations including:
 /// - RotatedSurfaceCode with parameters
 /// - SteaneCode without parameters
 /// - None encoding scheme
 ///
-/// The test ensures that the parameter parsing correctly extracts encoding
-/// types and arguments, which is crucial for proper encoding scheme
+/// The test checks that the parameter parsing correctly extracts encoding
+/// types and arguments, which is crucial for expected encoding scheme
 /// initialization and configuration.
 ///////////////////////////////////////////
 TEST_F(EncodingTest, EncodingParameterParsing) {
@@ -208,14 +208,14 @@ TEST_F(EncodingTest, EncodingParameterParsing) {
 ///////////////////////////////////////////
 /// @brief Test for encoding configuration validation
 ///
-/// This test validates that various encoding configurations are properly
+/// This test checks that various encoding configurations are as expected
 /// recognized and parsed. It tests multiple valid configurations for each
 /// supported encoding scheme:
 /// - RotatedSurfaceCode with different qubit counts (3, 5, 7)
 /// - SteaneCode without parameters
 /// - None encoding scheme
 ///
-/// The test ensures that the encoding system can handle different valid
+/// The test checks that the encoding system can handle different valid
 /// input formats and correctly identifies the encoding type and parameters.
 /// This is crucial for the simulation framework's flexibility in supporting
 /// different quantum error correction codes.
@@ -260,15 +260,15 @@ TEST_F(EncodingTest, EncodingConfigurationValidation) {
 ///////////////////////////////////////////
 /// @brief Test for error handling with invalid encoding configurations
 ///
-/// This test validates that the encoding system properly handles invalid
+/// This test checks that the encoding system handles invalid
 /// configurations and provides appropriate error detection. It tests:
 /// - Invalid parameter names in RotatedSurfaceCode configurations
 /// - Invalid parameter values (non-numeric values)
 /// - Unrecognized encoding scheme types
 ///
-/// The test ensures that the encoding system gracefully handles malformed
+/// The test checks that the encoding system reports malformed
 /// input and can distinguish between valid and invalid configurations.
-/// This is important for robust error handling in the simulation framework.
+/// This is important for error handling in the simulation framework.
 ///////////////////////////////////////////
 TEST_F(EncodingTest, ErrorHandlingInvalidEncodingConfigurations) {
     // Test invalid RotatedSurfaceCode configurations
@@ -305,16 +305,16 @@ TEST_F(EncodingTest, ErrorHandlingInvalidEncodingConfigurations) {
 ///////////////////////////////////////////
 /// @brief Test for encoding parameter extraction and parsing
 ///
-/// This test validates the detailed parameter extraction functionality for
+/// This test checks the detailed parameter extraction functionality for
 /// encoding schemes. It tests the ability to extract specific parameters
 /// from encoding configuration strings, including:
 /// - RotatedSurfaceCode parameter extraction (qubits, depth)
 /// - Parameter validation and type checking
 /// - Edge cases with different parameter formats
 ///
-/// The test ensures that the encoding system can correctly parse and extract
+/// The test checks that the encoding system can correctly parse and extract
 /// individual parameters from complex configuration strings, which is essential
-/// for proper encoding scheme initialization and configuration.
+/// for expected encoding scheme initialization and configuration.
 ///////////////////////////////////////////
 TEST_F(EncodingTest, EncodingParameterExtraction) {
     // Test RotatedSurfaceCode parameter extraction
@@ -342,7 +342,7 @@ TEST_F(EncodingTest, EncodingParameterExtraction) {
 ///////////////////////////////////////////
 /// @brief encoding parameter validation
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies encoding parameter validation using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(EncodingTest, EncodingParameterValidation) {
     // Test RotatedSurfaceCode parameter validation
@@ -388,14 +388,14 @@ TEST_F(EncodingTest, EncodingParameterValidation) {
 ///////////////////////////////////////////
 /// @brief Test for encoding parameter combination validation
 ///
-/// This test validates that different encoding parameter combinations work
+/// This test checks that different encoding parameter combinations work
 /// together correctly. It tests the interaction between various encoding
-/// schemes and their parameters to ensure:
+/// schemes and their parameters to check:
 /// - Multiple encoding schemes can be parsed in sequence
 /// - Parameter combinations are handled consistently
 /// - No conflicts arise between different encoding types
 ///
-/// The test ensures that the encoding system can handle mixed configurations
+/// The test checks that the encoding system can handle mixed configurations
 /// and maintains consistency across different encoding scheme types.
 /// This is important for simulation scenarios that may use multiple encoding
 /// schemes or switch between them dynamically.
@@ -429,16 +429,16 @@ TEST_F(EncodingTest, EncodingParameterCombinationValidation) {
 ///////////////////////////////////////////
 /// @brief Test for encoding parameter edge cases and boundary conditions
 ///
-/// This test validates the encoding system's behavior with edge case
+/// This test checks the encoding system's behavior with edge case
 /// parameter values and boundary conditions. It tests:
 /// - Minimum parameter values (qubits=1, depth=1)
 /// - Large parameter values (qubits=100, depth=1000)
 /// - Standard parameter values for comparison
 /// - Edge cases for SteaneCode and None encoding schemes
 ///
-/// The test ensures that the encoding system can handle extreme parameter
+/// The test checks that the encoding system can handle extreme parameter
 /// values without failing and maintains consistent behavior across the
-/// parameter space. This is important for robust simulation across
+/// parameter space. This is important for simulation across
 /// different quantum error correction scenarios.
 ///////////////////////////////////////////
 TEST_F(EncodingTest, EncodingParameterEdgeCases) {
@@ -485,15 +485,15 @@ TEST_F(EncodingTest, EncodingParameterEdgeCases) {
 ///////////////////////////////////////////
 /// @brief Test for encoding parameter parsing edge cases
 ///
-/// This test validates the encoding system's ability to handle edge cases
+/// This test checks the encoding system's ability to handle edge cases
 /// in parameter parsing, including:
 /// - Extra whitespace in configuration strings
 /// - Extra parentheses in parameter specifications
 /// - Empty argument lists
 /// - Malformed but parseable configurations
 ///
-/// The test ensures that the encoding system is robust to common formatting
-/// variations and can handle edge cases gracefully without failing.
+/// The test checks that the encoding system is tolerant of common formatting
+/// variations and can report edge cases without failing.
 /// This is important for user-friendly configuration handling.
 ///////////////////////////////////////////
 TEST_F(EncodingTest, EncodingParameterParsingEdgeCases) {
@@ -519,14 +519,14 @@ TEST_F(EncodingTest, EncodingParameterParsingEdgeCases) {
 ///////////////////////////////////////////
 /// @brief Test for encoding parameter validation edge cases
 ///
-/// This test validates the encoding system's parameter validation with
+/// This test checks the encoding system's parameter validation with
 /// edge case values, including:
 /// - Edge case qubit counts (1, 100)
 /// - Edge case depth values (1, 1000)
 /// - Boundary conditions for parameter validation
 /// - Invalid parameter combinations
 ///
-/// The test ensures that the encoding system can properly validate
+/// The test checks that the encoding system can validate
 /// parameters across the full range of possible values and provides
 /// appropriate feedback for invalid configurations.
 ///////////////////////////////////////////
@@ -564,16 +564,16 @@ TEST_F(EncodingTest, EncodingParameterValidationEdgeCases) {
 ///////////////////////////////////////////
 /// @brief Test for encoding parameter error handling
 ///
-/// This test validates the encoding system's error handling capabilities
+/// This test checks the encoding system's error handling capabilities
 /// for invalid parameter values, including:
 /// - Invalid qubit counts (non-numeric, zero, negative)
 /// - Invalid depth values (non-numeric, zero, negative)
 /// - Malformed parameter specifications
 /// - Error detection and reporting mechanisms
 ///
-/// The test ensures that the encoding system can detect and handle
-/// invalid parameter values gracefully, providing appropriate error
-/// feedback without crashing or producing undefined behavior.
+/// The test checks that the encoding system can detect and handle
+/// invalid parameter values with documented errors, providing appropriate error
+/// feedback by producing the documented error result.
 ///////////////////////////////////////////
 TEST_F(EncodingTest, EncodingParameterErrorHandling) {
     // Test error handling for invalid qubit counts
@@ -618,7 +618,7 @@ TEST_F(EncodingTest, EncodingParameterErrorHandling) {
 ///////////////////////////////////////////
 /// @brief encoding parameter parsing performance
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies encoding parameter parsing performance using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(EncodingTest, EncodingParameterParsingPerformance) {
     // Test that parsing is fast
@@ -642,7 +642,7 @@ TEST_F(EncodingTest, EncodingParameterParsingPerformance) {
 ///////////////////////////////////////////
 /// @brief encoding parameter validation performance
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies encoding parameter validation performance using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(EncodingTest, EncodingParameterValidationPerformance) {
     // Test that validation is fast

@@ -25,6 +25,9 @@
 #include <optional>
 #include <tuple>
 
+////////////////////////////////////////////////////////////
+/// @brief Absolute cutoff used when pruning negligible distribution entries.
+////////////////////////////////////////////////////////////
 constexpr double DISTRIBUTION_PRUNE_THRESHOLD = 1e-16;
 
 void PruneDistributionByThreshold(
@@ -57,7 +60,7 @@ Eigen::VectorXd SolveConicProblemWithSCS(
   Eigen::SparseMatrix<double> compressedConstraintMatrix = constraintMatrix;
   compressedConstraintMatrix.makeCompressed();
 
-  const auto toScsInt = [&context](Eigen::Index value) -> scs_int {
+  const auto ToScsInt = [&context](Eigen::Index value) -> scs_int {
     if (value < 0 || value > static_cast<Eigen::Index>(std::numeric_limits<scs_int>::max())) {
       throw std::overflow_error(context + ": value exceeds SCS integer range.");
     }
@@ -75,20 +78,20 @@ Eigen::VectorXd SolveConicProblemWithSCS(
 
     for (Eigen::Index index = 0; index < sparseMatrix.nonZeros(); ++index) {
       matrixValues[index] = sparseMatrix.valuePtr()[index];
-      rowIndices[index] = toScsInt(sparseMatrix.innerIndexPtr()[index]);
+      rowIndices[index] = ToScsInt(sparseMatrix.innerIndexPtr()[index]);
     }
     for (Eigen::Index index = 0; index < sparseMatrix.outerSize(); ++index) {
-      columnPointers[index] = toScsInt(sparseMatrix.outerIndexPtr()[index]);
+      columnPointers[index] = ToScsInt(sparseMatrix.outerIndexPtr()[index]);
     }
-    columnPointers.back() = toScsInt(sparseMatrix.nonZeros());
+    columnPointers.back() = ToScsInt(sparseMatrix.nonZeros());
   }
 
   ScsMatrix scsConstraintMatrix{};
   scsConstraintMatrix.x = matrixValues.empty() ? SCS_NULL : matrixValues.data();
   scsConstraintMatrix.i = rowIndices.empty() ? SCS_NULL : rowIndices.data();
   scsConstraintMatrix.p = columnPointers.data();
-  scsConstraintMatrix.m = toScsInt(compressedConstraintMatrix.rows());
-  scsConstraintMatrix.n = toScsInt(compressedConstraintMatrix.cols());
+  scsConstraintMatrix.m = ToScsInt(compressedConstraintMatrix.rows());
+  scsConstraintMatrix.n = ToScsInt(compressedConstraintMatrix.cols());
 
   std::vector<scs_float> rhs(constraintVector.size());
   std::vector<scs_float> objective(objectiveVector.size());
@@ -100,8 +103,8 @@ Eigen::VectorXd SolveConicProblemWithSCS(
   }
 
   ScsData problemData{};
-  problemData.m = toScsInt(constraintMatrix.rows());
-  problemData.n = toScsInt(constraintMatrix.cols());
+  problemData.m = ToScsInt(constraintMatrix.rows());
+  problemData.n = ToScsInt(constraintMatrix.cols());
   problemData.A = &scsConstraintMatrix;
   problemData.P = SCS_NULL;
   problemData.b = rhs.data();
@@ -111,7 +114,7 @@ Eigen::VectorXd SolveConicProblemWithSCS(
   ScsCone cone{};
   cone.z = zeroConeSize;
   cone.q = socSizes.empty() ? SCS_NULL : socSizes.data();
-  cone.qsize = toScsInt(static_cast<Eigen::Index>(socSizes.size()));
+  cone.qsize = ToScsInt(static_cast<Eigen::Index>(socSizes.size()));
 
   ScsSettings settings{};
   scs_set_default_settings(&settings);
@@ -326,7 +329,7 @@ const std::unordered_map<std::string, Eigen::MatrixXcd>& GetTwoQubitCliffordOper
               operatorMatrix *= CNOT_10;
             }
           } else if (operationLabel == "iSWAP") {
-            operatorMatrix *= iSWAP;
+            operatorMatrix *= I_SWAP;
           } else if (operationLabel == "SWAP") {
             operatorMatrix *= SWAP;
           } else {
@@ -753,7 +756,7 @@ std::pair<std::unordered_map<std::string, std::complex<double>>, double> Decompo
   double operatorWeight = trace / opDim;
   auto normalizedOperator = quantumOperator / std::sqrt(operatorWeight);
 
-  const auto toScsInt = [](Eigen::Index value) -> scs_int {
+  const auto ToScsInt = [](Eigen::Index value) -> scs_int {
     if (value < 0 || value > static_cast<Eigen::Index>(std::numeric_limits<scs_int>::max())) {
       throw std::overflow_error("DecomposeOperatorInCliffordBasis: value exceeds SCS integer range.");
     }
@@ -861,7 +864,7 @@ std::pair<std::unordered_map<std::string, std::complex<double>>, double> Decompo
       constraintMatrix,
       constraintVector,
       objectiveVector,
-      toScsInt(numEqualityConstraints),
+      ToScsInt(numEqualityConstraints),
       secondOrderConeSizes,
       solverTolerance,
       "DecomposeOperatorInCliffordBasis");
@@ -960,12 +963,12 @@ const std::unordered_map<std::string, Eigen::MatrixXd>& GetSingleQubitStabilizer
           ComputePauliTransferMatrix({cliffordOperator});
     }
 
-    ptms["RX"] = ComputePauliTransferMatrix(resetXPlus);
-    ptms["R_X"] = ComputePauliTransferMatrix(resetXMinus);
-    ptms["RY"] = ComputePauliTransferMatrix(resetYPlus);
-    ptms["R_Y"] = ComputePauliTransferMatrix(resetYMinus);
-    ptms["RZ"] = ComputePauliTransferMatrix(resetZPlus);
-    ptms["R_Z"] = ComputePauliTransferMatrix(resetZMinus);
+    ptms["RX"] = ComputePauliTransferMatrix(RESET_X_PLUS);
+    ptms["R_X"] = ComputePauliTransferMatrix(RESET_X_MINUS);
+    ptms["RY"] = ComputePauliTransferMatrix(RESET_Y_PLUS);
+    ptms["R_Y"] = ComputePauliTransferMatrix(RESET_Y_MINUS);
+    ptms["RZ"] = ComputePauliTransferMatrix(RESET_Z_PLUS);
+    ptms["R_Z"] = ComputePauliTransferMatrix(RESET_Z_MINUS);
 
     if (ptms.size() != 24 + 6) {
       throw std::runtime_error("GetSingleQubitStabilizerChannelPTMs: Single qubit stabilizer channel PTMs size is not correct. Expected 24 + 6, got " + std::to_string(ptms.size()));
@@ -1723,7 +1726,7 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
   std::vector<SCIP_VAR*> supportVars;
   std::vector<SCIP_CONS*> constraints;
 
-  const auto releaseScipState = [&]() {
+  const auto ReleaseScipState = [&]() {
     if (scip == nullptr) {
       return;
     }
@@ -1753,7 +1756,7 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
     SCIPfree(&scip);
   };
 
-  const auto requireScipSuccess = [&](SCIP_RETCODE returnCode, const std::string& action) {
+  const auto RequireScipSuccess = [&](SCIP_RETCODE returnCode, const std::string& action) {
     if (returnCode != SCIP_OKAY) {
       throw std::runtime_error(
           "CalculateSparseChannelDistribution: SCIP failed while " + action +
@@ -1762,22 +1765,22 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
   };
 
   try {
-    requireScipSuccess(SCIPcreate(&scip), "creating the solver");
-    requireScipSuccess(SCIPincludeDefaultPlugins(scip), "including default plugins");
-    requireScipSuccess(
+    RequireScipSuccess(SCIPcreate(&scip), "creating the solver");
+    RequireScipSuccess(SCIPincludeDefaultPlugins(scip), "including default plugins");
+    RequireScipSuccess(
         SCIPcreateProbBasic(scip, "sparse_channel_distribution"),
         "creating the MILP problem");
-    requireScipSuccess(
+    RequireScipSuccess(
         SCIPsetObjsense(scip, SCIP_OBJSENSE_MINIMIZE),
         "setting the objective sense");
-    requireScipSuccess(
+    RequireScipSuccess(
         SCIPsetIntParam(scip, "display/verblevel", 0),
         "silencing solver output");
-    requireScipSuccess(
+    RequireScipSuccess(
         SCIPsetRealParam(scip, "numerics/feastol", TOLERANCE / 10.0),
         "setting the feasibility tolerance");
 
-    requireScipSuccess(
+    RequireScipSuccess(
         SCIPcreateVarBasic(
             scip,
             &alphaVar,
@@ -1787,7 +1790,7 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
             0.0,
             SCIP_VARTYPE_CONTINUOUS),
         "creating alpha variable");
-    requireScipSuccess(SCIPaddVar(scip, alphaVar), "adding alpha variable");
+    RequireScipSuccess(SCIPaddVar(scip, alphaVar), "adding alpha variable");
 
     positiveProxyWeightVars.reserve(numOptimizedChannels);
     negativeProxyWeightVars.reserve(numOptimizedChannels);
@@ -1802,7 +1805,7 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
           "negativeProxyWeight" + optimizedChannelLabels[channelIndex];
       const std::string supportName = "support" + optimizedChannelLabels[channelIndex];
 
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPcreateVarBasic(
               scip,
               &positiveProxyWeightVar,
@@ -1812,7 +1815,7 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
               0.0,
               SCIP_VARTYPE_CONTINUOUS),
           "creating positive proxy-weight variable " + positiveProxyWeightName);
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPcreateVarBasic(
               scip,
               &negativeProxyWeightVar,
@@ -1822,7 +1825,7 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
               0.0,
               SCIP_VARTYPE_CONTINUOUS),
           "creating negative proxy-weight variable " + negativeProxyWeightName);
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPcreateVarBasic(
               scip,
               &supportVar,
@@ -1832,13 +1835,13 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
               1.0,
               SCIP_VARTYPE_BINARY),
           "creating support variable " + supportName);
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPaddVar(scip, positiveProxyWeightVar),
           "adding variable " + positiveProxyWeightName);
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPaddVar(scip, negativeProxyWeightVar),
           "adding variable " + negativeProxyWeightName);
-      requireScipSuccess(SCIPaddVar(scip, supportVar), "adding variable " + supportName);
+      RequireScipSuccess(SCIPaddVar(scip, supportVar), "adding variable " + supportName);
       positiveProxyWeightVars.push_back(positiveProxyWeightVar);
       negativeProxyWeightVars.push_back(negativeProxyWeightVar);
       supportVars.push_back(supportVar);
@@ -1847,7 +1850,7 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
     for (int channelIndex = 0; channelIndex < numOptimizedChannels; ++channelIndex) {
       SCIP_CONS* supportLinkConstraint = nullptr;
       const std::string& channelLabel = optimizedChannelLabels[channelIndex];
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPcreateConsBasicLinear(
               scip,
               &supportLinkConstraint,
@@ -1858,24 +1861,24 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
               -SCIPinfinity(scip),
               0.0),
           "creating the support link constraint for " + channelLabel);
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPaddCoefLinear(
               scip,
               supportLinkConstraint,
               positiveProxyWeightVars[channelIndex],
               1.0),
           "adding a positive proxy-weight support-link coefficient");
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPaddCoefLinear(
               scip,
               supportLinkConstraint,
               negativeProxyWeightVars[channelIndex],
               1.0),
           "adding a negative proxy-weight support-link coefficient");
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPaddCoefLinear(scip, supportLinkConstraint, supportVars[channelIndex], -3.0),
           "adding a support coefficient");
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPaddCons(scip, supportLinkConstraint),
           "adding the support link constraint for " + channelLabel);
       constraints.push_back(supportLinkConstraint);
@@ -1883,7 +1886,7 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
 
     {
       SCIP_CONS* proxyL1BoundConstraint = nullptr;
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPcreateConsBasicLinear(
               scip,
               &proxyL1BoundConstraint,
@@ -1895,16 +1898,16 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
               sparseProxyL1UpperBound),
           "creating the proxy L1 bound constraint");
       for (SCIP_VAR* positiveProxyWeightVar : positiveProxyWeightVars) {
-        requireScipSuccess(
+        RequireScipSuccess(
             SCIPaddCoefLinear(scip, proxyL1BoundConstraint, positiveProxyWeightVar, 1.0),
             "adding a positive proxy L1 coefficient");
       }
       for (SCIP_VAR* negativeProxyWeightVar : negativeProxyWeightVars) {
-        requireScipSuccess(
+        RequireScipSuccess(
             SCIPaddCoefLinear(scip, proxyL1BoundConstraint, negativeProxyWeightVar, 1.0),
             "adding a negative proxy L1 coefficient");
       }
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPaddCons(scip, proxyL1BoundConstraint),
           "adding the proxy L1 bound constraint");
       constraints.push_back(proxyL1BoundConstraint);
@@ -1913,7 +1916,7 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
     for (int entryIndex = 0; entryIndex < numPTMEntries; ++entryIndex) {
       SCIP_CONS* reconstructionConstraint = nullptr;
       const double dominantEntry = dominantVector(entryIndex);
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPcreateConsBasicLinear(
               scip,
               &reconstructionConstraint,
@@ -1930,14 +1933,14 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
         if (coefficient == 0.0) {
           continue;
         }
-        requireScipSuccess(
+        RequireScipSuccess(
             SCIPaddCoefLinear(
                 scip,
                 reconstructionConstraint,
                 positiveProxyWeightVars[channelIndex],
                 coefficient),
             "adding positive reconstruction coefficient for " + optimizedChannelLabels[channelIndex]);
-        requireScipSuccess(
+        RequireScipSuccess(
             SCIPaddCoefLinear(
                 scip,
                 reconstructionConstraint,
@@ -1947,12 +1950,12 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
       }
       const double alphaCoefficient = -deltaVector(entryIndex);
       if (alphaCoefficient != 0.0) {
-        requireScipSuccess(
+        RequireScipSuccess(
             SCIPaddCoefLinear(scip, reconstructionConstraint, alphaVar, alphaCoefficient),
             "adding alpha reconstruction coefficient");
       }
 
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPaddCons(scip, reconstructionConstraint),
           "adding reconstruction constraint " + std::to_string(entryIndex));
       constraints.push_back(reconstructionConstraint);
@@ -1960,7 +1963,7 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
 
     {
       SCIP_CONS* normalizationConstraint = nullptr;
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPcreateConsBasicLinear(
               scip,
               &normalizationConstraint,
@@ -1972,14 +1975,14 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
               1.0),
           "creating the normalization constraint");
       for (int channelIndex = 0; channelIndex < numOptimizedChannels; ++channelIndex) {
-        requireScipSuccess(
+        RequireScipSuccess(
             SCIPaddCoefLinear(
                 scip,
                 normalizationConstraint,
                 positiveProxyWeightVars[channelIndex],
                 1.0),
             "adding a positive normalization coefficient");
-        requireScipSuccess(
+        RequireScipSuccess(
             SCIPaddCoefLinear(
                 scip,
                 normalizationConstraint,
@@ -1987,47 +1990,47 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
                 -1.0),
             "adding a negative normalization coefficient");
       }
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPaddCons(scip, normalizationConstraint),
           "adding the normalization constraint");
       constraints.push_back(normalizationConstraint);
     }
 
     SCIP_SOL* warmStartSolution = nullptr;
-    requireScipSuccess(
+    RequireScipSuccess(
         SCIPcreateSol(scip, &warmStartSolution, nullptr),
         "creating the warm-start solution");
-    requireScipSuccess(
+    RequireScipSuccess(
         SCIPsetSolVal(scip, warmStartSolution, alphaVar, standardAlpha),
         "setting a warm-start alpha value");
     for (int channelIndex = 0; channelIndex < numOptimizedChannels; ++channelIndex) {
       const double absProxyWeight =
           standardPositiveProxyWeights[channelIndex] + standardNegativeProxyWeights[channelIndex];
       const double support = absProxyWeight > DISTRIBUTION_PRUNE_THRESHOLD ? 1.0 : 0.0;
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPsetSolVal(
               scip,
               warmStartSolution,
               positiveProxyWeightVars[channelIndex],
               standardPositiveProxyWeights[channelIndex]),
           "setting a warm-start positive proxy-weight value");
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPsetSolVal(
               scip,
               warmStartSolution,
               negativeProxyWeightVars[channelIndex],
               standardNegativeProxyWeights[channelIndex]),
           "setting a warm-start negative proxy-weight value");
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPsetSolVal(scip, warmStartSolution, supportVars[channelIndex], support),
           "setting a warm-start support value");
     }
     SCIP_Bool warmStartStored = FALSE;
-    requireScipSuccess(
+    RequireScipSuccess(
         SCIPaddSolFree(scip, &warmStartSolution, &warmStartStored),
         "adding the warm-start solution");
 
-    requireScipSuccess(SCIPsolve(scip), "solving the MILP");
+    RequireScipSuccess(SCIPsolve(scip), "solving the MILP");
     SCIP_SOL* bestSolution = SCIPgetBestSol(scip);
     if (bestSolution == nullptr) {
       throw std::runtime_error(
@@ -2099,10 +2102,10 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
           ", allowed_threshold=" + ToScientificString(frobeniusTolerance) + ".");
     }
 
-    releaseScipState();
+    ReleaseScipState();
     return distribution;
   } catch (...) {
-    releaseScipState();
+    ReleaseScipState();
     throw;
   }
 }
@@ -2211,7 +2214,7 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
   std::vector<SCIP_VAR*> supportVars;
   std::vector<SCIP_CONS*> constraints;
 
-  const auto releaseScipState = [&]() {
+  const auto ReleaseScipState = [&]() {
     if (scip == nullptr) {
       return;
     }
@@ -2238,7 +2241,7 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
     SCIPfree(&scip);
   };
 
-  const auto requireScipSuccess = [&](SCIP_RETCODE returnCode, const std::string& action) {
+  const auto RequireScipSuccess = [&](SCIP_RETCODE returnCode, const std::string& action) {
     if (returnCode != SCIP_OKAY) {
       throw std::runtime_error(
           "CalculateSparseApproximateChannelDistribution: SCIP failed while " + action +
@@ -2247,21 +2250,21 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
   };
 
   try {
-    requireScipSuccess(SCIPcreate(&scip), "creating the solver");
-    requireScipSuccess(SCIPincludeDefaultPlugins(scip), "including default plugins");
-    requireScipSuccess(
+    RequireScipSuccess(SCIPcreate(&scip), "creating the solver");
+    RequireScipSuccess(SCIPincludeDefaultPlugins(scip), "including default plugins");
+    RequireScipSuccess(
         SCIPcreateProbBasic(scip, "sparse_approximate_channel_distribution"),
         "creating the MILP problem");
-    requireScipSuccess(
+    RequireScipSuccess(
         SCIPsetObjsense(scip, SCIP_OBJSENSE_MINIMIZE),
         "setting the objective sense");
-    requireScipSuccess(
+    RequireScipSuccess(
         SCIPsetIntParam(scip, "display/verblevel", 0),
         "silencing solver output");
-    requireScipSuccess(
+    RequireScipSuccess(
         SCIPsetRealParam(scip, "numerics/feastol", TOLERANCE / 10.0),
         "setting the feasibility tolerance");
-    requireScipSuccess(
+    RequireScipSuccess(
         SCIPsetRealParam(scip, "limits/time", 180.0),
         "setting the solve time limit");
 
@@ -2276,7 +2279,7 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
       const std::string absoluteWeightName = "a_" + channelLabels[channelIndex];
       const std::string supportName = "z_" + channelLabels[channelIndex];
 
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPcreateVarBasic(
               scip,
               &weightVar,
@@ -2286,7 +2289,7 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
               0.0,
               SCIP_VARTYPE_CONTINUOUS),
           "creating weight variable " + weightName);
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPcreateVarBasic(
               scip,
               &absoluteWeightVar,
@@ -2296,7 +2299,7 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
               0.0,
               SCIP_VARTYPE_CONTINUOUS),
           "creating absolute-weight variable " + absoluteWeightName);
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPcreateVarBasic(
               scip,
               &supportVar,
@@ -2306,11 +2309,11 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
               1.0,
               SCIP_VARTYPE_BINARY),
           "creating support variable " + supportName);
-      requireScipSuccess(SCIPaddVar(scip, weightVar), "adding variable " + weightName);
-      requireScipSuccess(
+      RequireScipSuccess(SCIPaddVar(scip, weightVar), "adding variable " + weightName);
+      RequireScipSuccess(
           SCIPaddVar(scip, absoluteWeightVar),
           "adding variable " + absoluteWeightName);
-      requireScipSuccess(SCIPaddVar(scip, supportVar), "adding variable " + supportName);
+      RequireScipSuccess(SCIPaddVar(scip, supportVar), "adding variable " + supportName);
       weightVars.push_back(weightVar);
       absoluteWeightVars.push_back(absoluteWeightVar);
       supportVars.push_back(supportVar);
@@ -2318,7 +2321,7 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
 
     {
       SCIP_CONS* supportBoundConstraint = nullptr;
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPcreateConsBasicLinear(
               scip,
               &supportBoundConstraint,
@@ -2330,11 +2333,11 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
               static_cast<SCIP_Real>(standardSupport)),
           "creating the support bound constraint");
       for (SCIP_VAR* supportVar : supportVars) {
-        requireScipSuccess(
+        RequireScipSuccess(
             SCIPaddCoefLinear(scip, supportBoundConstraint, supportVar, 1.0),
             "adding a support coefficient");
       }
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPaddCons(scip, supportBoundConstraint),
           "adding the support bound constraint");
       constraints.push_back(supportBoundConstraint);
@@ -2347,7 +2350,7 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
       SCIP_CONS* absoluteLowerConstraint = nullptr;
       const std::string channelLabel = channelLabels[channelIndex];
 
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPcreateConsBasicLinear(
               scip,
               &upperLinkConstraint,
@@ -2358,18 +2361,18 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
               -SCIPinfinity(scip),
               0.0),
           "creating the positive linking constraint for " + channelLabel);
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPaddCoefLinear(scip, upperLinkConstraint, weightVars[channelIndex], 1.0),
           "adding a positive linking weight coefficient");
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPaddCoefLinear(scip, upperLinkConstraint, supportVars[channelIndex], -bigM),
           "adding a positive linking support coefficient");
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPaddCons(scip, upperLinkConstraint),
           "adding the positive linking constraint for " + channelLabel);
       constraints.push_back(upperLinkConstraint);
 
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPcreateConsBasicLinear(
               scip,
               &lowerLinkConstraint,
@@ -2380,18 +2383,18 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
               -SCIPinfinity(scip),
               0.0),
           "creating the negative linking constraint for " + channelLabel);
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPaddCoefLinear(scip, lowerLinkConstraint, weightVars[channelIndex], -1.0),
           "adding a negative linking weight coefficient");
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPaddCoefLinear(scip, lowerLinkConstraint, supportVars[channelIndex], -bigM),
           "adding a negative linking support coefficient");
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPaddCons(scip, lowerLinkConstraint),
           "adding the negative linking constraint for " + channelLabel);
       constraints.push_back(lowerLinkConstraint);
 
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPcreateConsBasicLinear(
               scip,
               &absoluteUpperConstraint,
@@ -2402,18 +2405,18 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
               0.0,
               SCIPinfinity(scip)),
           "creating the positive absolute-value constraint for " + channelLabel);
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPaddCoefLinear(scip, absoluteUpperConstraint, absoluteWeightVars[channelIndex], 1.0),
           "adding a positive absolute-value coefficient");
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPaddCoefLinear(scip, absoluteUpperConstraint, weightVars[channelIndex], -1.0),
           "adding a positive absolute-value weight coefficient");
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPaddCons(scip, absoluteUpperConstraint),
           "adding the positive absolute-value constraint for " + channelLabel);
       constraints.push_back(absoluteUpperConstraint);
 
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPcreateConsBasicLinear(
               scip,
               &absoluteLowerConstraint,
@@ -2424,13 +2427,13 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
               0.0,
               SCIPinfinity(scip)),
           "creating the negative absolute-value constraint for " + channelLabel);
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPaddCoefLinear(scip, absoluteLowerConstraint, absoluteWeightVars[channelIndex], 1.0),
           "adding a negative absolute-value coefficient");
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPaddCoefLinear(scip, absoluteLowerConstraint, weightVars[channelIndex], 1.0),
           "adding a negative absolute-value weight coefficient");
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPaddCons(scip, absoluteLowerConstraint),
           "adding the negative absolute-value constraint for " + channelLabel);
       constraints.push_back(absoluteLowerConstraint);
@@ -2438,7 +2441,7 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
 
     {
       SCIP_CONS* l1BoundConstraint = nullptr;
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPcreateConsBasicLinear(
               scip,
               &l1BoundConstraint,
@@ -2450,11 +2453,11 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
               l1UpperBound),
           "creating the L1 bound constraint");
       for (SCIP_VAR* absoluteWeightVar : absoluteWeightVars) {
-        requireScipSuccess(
+        RequireScipSuccess(
             SCIPaddCoefLinear(scip, l1BoundConstraint, absoluteWeightVar, 1.0),
             "adding an L1 coefficient");
       }
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPaddCons(scip, l1BoundConstraint),
           "adding the L1 bound constraint");
       constraints.push_back(l1BoundConstraint);
@@ -2470,7 +2473,7 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
           isExactEntry ? targetEntry : targetEntry - entryAllowance;
       const double upperReconstructionBound =
           isExactEntry ? targetEntry : targetEntry + entryAllowance;
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPcreateConsBasicLinear(
               scip,
               &reconstructionConstraint,
@@ -2487,7 +2490,7 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
         if (coefficient == 0.0) {
           continue;
         }
-        requireScipSuccess(
+        RequireScipSuccess(
             SCIPaddCoefLinear(
                 scip,
                 reconstructionConstraint,
@@ -2496,7 +2499,7 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
             "adding approximate reconstruction coefficient for " + channelLabels[channelIndex]);
       }
 
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPaddCons(scip, reconstructionConstraint),
           "adding approximate reconstruction constraint " + std::to_string(entryIndex));
       constraints.push_back(reconstructionConstraint);
@@ -2504,7 +2507,7 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
 
     {
       SCIP_CONS* normalizationConstraint = nullptr;
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPcreateConsBasicLinear(
               scip,
               &normalizationConstraint,
@@ -2516,18 +2519,18 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
               1.0),
           "creating the normalization constraint");
       for (int channelIndex = 0; channelIndex < numChannels; ++channelIndex) {
-        requireScipSuccess(
+        RequireScipSuccess(
             SCIPaddCoefLinear(scip, normalizationConstraint, weightVars[channelIndex], 1.0),
             "adding a normalization coefficient");
       }
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPaddCons(scip, normalizationConstraint),
           "adding the normalization constraint");
       constraints.push_back(normalizationConstraint);
     }
 
     SCIP_SOL* warmStartSolution = nullptr;
-    requireScipSuccess(
+    RequireScipSuccess(
         SCIPcreateSol(scip, &warmStartSolution, nullptr),
         "creating the warm-start solution");
     for (int channelIndex = 0; channelIndex < numChannels; ++channelIndex) {
@@ -2536,26 +2539,26 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
       const double weight =
           standardWeightIterator == standardDistribution.end() ? 0.0 : standardWeightIterator->second;
       const double support = std::abs(weight) > DISTRIBUTION_PRUNE_THRESHOLD ? 1.0 : 0.0;
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPsetSolVal(scip, warmStartSolution, weightVars[channelIndex], weight),
           "setting a warm-start weight value");
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPsetSolVal(
               scip,
               warmStartSolution,
               absoluteWeightVars[channelIndex],
               std::abs(weight)),
           "setting a warm-start absolute-weight value");
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPsetSolVal(scip, warmStartSolution, supportVars[channelIndex], support),
           "setting a warm-start support value");
     }
     SCIP_Bool warmStartStored = FALSE;
-    requireScipSuccess(
+    RequireScipSuccess(
         SCIPaddSolFree(scip, &warmStartSolution, &warmStartStored),
         "adding the warm-start solution");
 
-    requireScipSuccess(SCIPsolve(scip), "solving the approximate MILP");
+    RequireScipSuccess(SCIPsolve(scip), "solving the approximate MILP");
     SCIP_SOL* bestSolution = SCIPgetBestSol(scip);
     if (bestSolution == nullptr) {
       throw std::runtime_error(
@@ -2612,10 +2615,10 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
           ", allowed_threshold=" + ToScientificString(allowedSquaredFrobeniusError) + ".");
     }
 
-    releaseScipState();
+    ReleaseScipState();
     return distribution;
   } catch (...) {
-    releaseScipState();
+    ReleaseScipState();
     throw;
   }
 }

@@ -2,8 +2,8 @@
 /// @file Collation.hpp
 /// @brief Statistical analysis and data processing functions for quantum error correction results.
 ///
-/// This file contains the declaration of Collation functions, which handle comprehensive
-/// statistical analysis and data processing of quantum error correction simulation results.
+/// This file declares collation functions for statistical analysis and data processing of
+/// quantum error correction simulation results.
 /// The functions perform importance sampling estimation, confidence interval computation,
 /// Hill function fitting, and data aggregation across multiple circuit configurations,
 /// providing processed results for visualization and further analysis.
@@ -178,11 +178,12 @@ std::tuple<std::vector<double>, std::vector<double>, std::vector<double>, std::v
 ///
 /// The predictor's second return value is a Monte Carlo half-width for the confidence band
 /// (as produced by @c Experiment::ModelData), not a variance; lower/upper bounds are
-/// @c mean ± half-width.
+/// @c mean +/- half-width.
 ///
 /// @param predictor Maps fault count @c k to @c {mean, mcHalfWidth}.
 /// @param inputFaultCounts Discrete fault counts @c k to evaluate.
 /// @param confidenceLevel Unused (CI width is already encoded in the predictor).
+/// @return Tuple of vectors: mean, variance placeholder, lower CI, and upper CI.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::tuple<std::vector<double>, std::vector<double>, std::vector<double>, std::vector<double>> ApplyPredictor(
     const std::function<std::tuple<double, double>(int)>& predictor,
@@ -208,6 +209,11 @@ std::tuple<double, double, double, double> ComputeStratifiedEstimator(
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Stratified estimator using a per-@c k predictor; delegates to the @c double overload.
+///
+/// @param strataPredictor Function mapping integer fault count to `(mean, variance)`.
+/// @param faultDistribution Fault-count probabilities used as stratum weights.
+/// @param confidenceLevel Confidence level for CI estimation.
+/// @return A tuple: (mean, variance, lower CI, upper CI).
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::tuple<double, double, double, double> ComputeStratifiedEstimator(
     const std::function<std::tuple<double, double>(int)>& strataPredictor,
@@ -222,7 +228,7 @@ std::tuple<double, double, double, double> ComputeStratifiedEstimator(
 ///
 /// @param experiment The experiment used to compute weight magnitudes.
 /// @param channelInfidelity Canonical WRST channel infidelity used for estimator weights.
-/// @param faultData A map of faultCount → IS statistics tuple (6 values).
+/// @param faultData A map of faultCount to IS statistics tuple (6 values).
 /// @param confidenceLevel The confidence level for CI estimation.
 ///
 /// @return A tuple:
@@ -244,7 +250,7 @@ ComputeISEstimators(
 /// Computes mean and variance from raw NIS statistics. Returns structured output for both
 /// programmatic use and visualization.
 ///
-/// @param faultData A map of fault count → NIS statistics tuple (6 values).
+/// @param faultData A map of fault count to NIS statistics tuple (6 values).
 /// @param confidenceLevel The confidence level for CI estimation.
 ///
 /// @return A tuple:
@@ -264,6 +270,10 @@ ComputeNISEstimators(
 /// Direct statevector/density-matrix runs store exact per-trial expectations with unit trial
 /// weights. This estimator uses @c totalExpectationSum and @c totalSqrWeightSqrExpectSum as
 /// @f$\sum E_i@f$ and @f$\sum E_i^2@f$, then returns variance of the sample mean.
+///
+/// @param stats Fault-count-zero direct simulation statistics.
+/// @param confidenceLevel Confidence level for CI estimation.
+/// @return A tuple: (mean, variance, lower CI, upper CI).
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::tuple<double, double, double, double> ComputeDirectEstimator(
     const ExperimentStats& stats,
@@ -271,28 +281,28 @@ std::tuple<double, double, double, double> ComputeDirectEstimator(
 
 ////////////////////////////////////////////////////////////
 /// @brief ALGLIB callback: computes
-///        y = A*(x/B)^C * [1 + (x/B)^(1/D)]^(‐C*D)
+///        y = A*(x/B)^C * [1 + (x/B)^(1/D)]^(-C*D)
 ///
 /// @param coeffs  array of length 4: [A,B,C,D]
 /// @param abscissa input vector (length 1) whose [0] is x
-/// @param ordinate output y
-/// The ALGLIB context pointer is unused.
+/// @param ordinate Output y value written for ALGLIB.
+/// @param context Unused callback context pointer required by the ALGLIB external API.
 ////////////////////////////////////////////////////////////
 void HillFunction(
     const alglib::real_1d_array& coeffs,
     const alglib::real_1d_array& abscissa,
     double& ordinate,
-    void*);
+    void* context);
 
 ////////////////////////////////////////////////////////////
-/// @brief Fit a 4-parameter “Hill” curve
-///        y = A*(x/B)^C * [1+(x/B)^(1/D)]^(–C*D)
+/// @brief Fit a 4-parameter "Hill" curve
+///        y = A*(x/B)^C * [1+(x/B)^(1/D)]^(-C*D)
 ///        to weighted data via ALGLIB nonlinear least squares.
 /// @param xData            vector of x_i
 /// @param yData            vector of mean y_i
 /// @param variances        vector of Var[y_i]
 /// @return A pair:
-///   1) A function f(x)→(y_fit, half_CI)
+///   1) A function f(x) -> (y_fit, half_CI)
 ///   2) A length-4 vector of (param, half_CI) for A,B,C,D
 ////////////////////////////////////////////////////////////
 std::tuple<

@@ -54,7 +54,7 @@ class Depolarizing : public ChannelBase {
     ///
     /// Converts a depolarizing channel argument string (e.g., with different decimal formats,
     /// extraneous whitespace, or alternate delimiters) into a consistent, canonical format.
-    /// This ensures that depolarizing channel identifiers are unique and comparable across
+    /// This keeps depolarizing channel identifiers unique and comparable across
     /// the simulation pipeline. Extend this function if your depolarizing channel supports
     /// more parameters or requires further normalization.
     ///

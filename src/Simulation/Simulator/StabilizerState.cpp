@@ -4,7 +4,7 @@
 ///
 /// This file contains the implementation of the StabilizerState class, which implements quantum
 /// state representation using the stabilizer formalism for efficient quantum simulation.
-/// The class provides comprehensive support for Clifford group operations, measurement
+/// The class implements Clifford group operations, measurement
 /// operations, and quantum state manipulation, enabling scalable simulation of quantum
 /// circuits and error correction protocols within the FaultSim framework.
 ///
@@ -509,7 +509,16 @@ void StabilizerState::HWZ(const std::vector<std::uint64_t>& qubits) {
   ApplyStimSingleQubitGate(stim::GateType::S_DAG, qubits);
 }
 
-std::ostream& operator<<(std::ostream& os, const StabilizerState& stab) {
+////////////////////////////////////////////////////////////
+/// @brief Streams the text representation of a stabilizer tableau.
+///
+/// @param os Output stream receiving the tableau text.
+/// @param stab Stabilizer state to print.
+/// @return Reference to @p os after writing.
+////////////////////////////////////////////////////////////
+std::ostream& operator<<(
+    std::ostream& os,
+    const StabilizerState& stab) {
   const std::string text = stab;
   return os << text;
 }

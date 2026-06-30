@@ -2,7 +2,7 @@
 /// @file test_experiment.cpp
 /// @brief Unit and integration tests for the Experiment orchestration layer in FaultSim
 ///
-/// Validates experiment construction, configuration wiring, temporary config file handling,
+/// Checks experiment construction, configuration wiring, temporary config file handling,
 /// and error paths against realistic layout inputs used in research workflows.
 ///
 /// Author: Mark Myers II with the aid of Cursor
@@ -292,9 +292,9 @@ TEST_F(ExperimentTest, ExperimentPathIncludesPhysicalMetricSegment) {
 }
 
 ///////////////////////////////////////////
-/// @brief Experiment construction and core functionality comprehensively
+/// @brief Experiment construction and core functionality 
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies Experiment construction and core functionality  using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(ExperimentTest, ExperimentConstructionComprehensive) {
     // Test basic parameter parsing without creating Experiment objects
@@ -328,9 +328,9 @@ TEST_F(ExperimentTest, ExperimentConstructionComprehensive) {
 }
 
 ///////////////////////////////////////////
-/// @brief Experiment noise parameter generation comprehensively
+/// @brief Experiment noise parameter generation 
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies Experiment noise parameter generation  using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(ExperimentTest, NoiseParameterGenerationComprehensive) {
     // Test basic noise range validation without creating Experiment objects
@@ -369,9 +369,9 @@ TEST_F(ExperimentTest, NoiseParameterGenerationComprehensive) {
 }
 
 ///////////////////////////////////////////
-/// @brief Experiment fault distribution analysis comprehensively
+/// @brief Experiment fault distribution analysis 
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies Experiment fault distribution analysis  using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(ExperimentTest, FaultDistributionAnalysisComprehensive) {
     // Test basic fault count validation without creating Experiment objects
@@ -400,9 +400,9 @@ TEST_F(ExperimentTest, FaultDistributionAnalysisComprehensive) {
 }
 
 ///////////////////////////////////////////
-/// @brief Experiment statistical computations comprehensively
+/// @brief Experiment statistical computations 
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies Experiment statistical computations  using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(ExperimentTest, StatisticalComputationsComprehensive) {
     // Test with various data sets without creating Experiment objects
@@ -449,9 +449,9 @@ TEST_F(ExperimentTest, StatisticalComputationsComprehensive) {
 }
 
 ///////////////////////////////////////////
-/// @brief Experiment confidence interval calculations comprehensively
+/// @brief Experiment confidence interval calculations 
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies Experiment confidence interval calculations  using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(ExperimentTest, ConfidenceIntervalCalculationsComprehensive) {
     // Test with various data sets and confidence levels without creating Experiment objects
@@ -484,9 +484,9 @@ TEST_F(ExperimentTest, ConfidenceIntervalCalculationsComprehensive) {
 }
 
 ///////////////////////////////////////////
-/// @brief Experiment batch execution parameters comprehensively
+/// @brief Experiment batch execution parameters 
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies Experiment batch execution parameters  using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(ExperimentTest, BatchExecutionParametersComprehensive) {
     // Test basic batch parameter validation without creating Experiment objects
@@ -529,9 +529,9 @@ TEST_F(ExperimentTest, BatchExecutionParametersComprehensive) {
 }
 
 ///////////////////////////////////////////
-/// @brief Experiment parameter combination validation comprehensively
+/// @brief Experiment parameter combination validation 
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies Experiment parameter combination validation  using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(ExperimentTest, ParameterCombinationValidationComprehensive) {
     // Test that parameter combinations work together
@@ -556,10 +556,8 @@ TEST_F(ExperimentTest, ParameterCombinationValidationComprehensive) {
     
     std::vector<std::vector<std::string>> decoderNameSets = {
         {"MWPM"},
-        {"UnionFind"},
-        {"PyMatching"},
-        {"MWPM", "UnionFind"},
-        {"MWPM", "UnionFind", "PyMatching"}
+        {"Native"},
+        {"MWPM", "Native"}
     };
     
     for (const auto& circuitName : circuitNames) {
@@ -591,7 +589,7 @@ TEST_F(ExperimentTest, ParameterCombinationValidationComprehensive) {
                     // Test that decoder names are valid
                     for (const auto& decoder : decoderNames) {
                         EXPECT_FALSE(decoder.empty());
-                        EXPECT_TRUE(decoder == "MWPM" || decoder == "UnionFind" || decoder == "PyMatching");
+                        EXPECT_TRUE(decoder == "MWPM" || decoder == "Native");
                     }
                 }
             }
@@ -600,9 +598,9 @@ TEST_F(ExperimentTest, ParameterCombinationValidationComprehensive) {
 }
 
 ///////////////////////////////////////////
-/// @brief Experiment edge cases and boundary conditions comprehensively
+/// @brief Experiment edge cases and boundary conditions 
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies Experiment edge cases and boundary conditions  using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(ExperimentTest, EdgeCasesAndBoundaryConditionsComprehensive) {
     // Test edge case parameter values without creating Experiment objects
@@ -784,14 +782,14 @@ TEST_F(ExperimentTest, GetFaultCountsWithDataOnDiskCollectsTrialFiles) {
     std::filesystem::remove_all(dataDir);
     std::filesystem::create_directories(dataDir);
 
-    const auto writeNonEmptyTrialFile = [&](const std::string& filename) {
+    const auto WriteNonEmptyTrialFile = [&](const std::string& filename) {
         std::ofstream out(dataDir / filename);
         out << "trial";
     };
-    writeNonEmptyTrialFile("1_data.bin");
-    writeNonEmptyTrialFile("3_data.bin");
-    writeNonEmptyTrialFile("foo_data.bin");
-    writeNonEmptyTrialFile("2_cumulative_stats.bin");
+    WriteNonEmptyTrialFile("1_data.bin");
+    WriteNonEmptyTrialFile("3_data.bin");
+    WriteNonEmptyTrialFile("foo_data.bin");
+    WriteNonEmptyTrialFile("2_cumulative_stats.bin");
     { std::ofstream emptyFile(dataDir / "0_data.bin"); }
 
     const auto faultCountsOnDisk =
@@ -813,7 +811,7 @@ TEST_F(ExperimentTest, GetFaultCountsWithDataOnDiskCollectsTrialFiles) {
         2,
         2,
         95.0);
-    writeNonEmptyTrialFile("2_data.bin");
+    WriteNonEmptyTrialFile("2_data.bin");
     const auto rangeFaultCounts =
         rangeExperiment.GetFaultCountsWithDataOnDisk(noiseParameter, "Native");
     EXPECT_EQ(rangeFaultCounts, (std::set<int>{2}));
@@ -823,7 +821,6 @@ TEST_F(ExperimentTest, ImportSuppressesInternalProgressWhenDisabled) {
     const ScopedTestResourcesPath scopedResourcesPath;
     ApplyTestPathRedirects();
     std::filesystem::remove_all(DATA_PATH);
-    std::filesystem::remove_all(RESULTS_PATH);
     std::filesystem::create_directories(DATA_PATH);
     std::filesystem::create_directories(RESULTS_PATH);
     const std::string noiseFile = CreateNoiseFile(
@@ -862,6 +859,7 @@ TEST_F(ExperimentTest, ImportSuppressesInternalProgressWhenDisabled) {
         DEFAULT_PHYSICAL_METRIC,
         "StabilizerState",
         "Native");
+    std::filesystem::remove_all(RESULTS_PATH / "CollatedData" / experimentPath);
     WriteTrialDataFile(
         DATA_PATH / experimentPath / ToScientificString(noiseParameter) / "0_data.bin",
         {0.999, 0.998});
@@ -3120,7 +3118,7 @@ TEST_F(ExperimentTest, ModelDataCanonicalizesIntermediateMaxEndpointForFitOnly) 
   EXPECT_NEAR(std::get<1>(predictor(5)), 0.0, 1e-12);
 
   ASSERT_EQ(fitSeries.size(), 5u);
-  const auto assertExactEndpointFit = [&](const int expectedFaultCount) {
+  const auto AssertExactEndpointFit = [&](const int expectedFaultCount) {
     const auto rowIt = std::find_if(
         fitSeries[0].begin(),
         fitSeries[0].end(),
@@ -3134,8 +3132,8 @@ TEST_F(ExperimentTest, ModelDataCanonicalizesIntermediateMaxEndpointForFitOnly) 
     EXPECT_NEAR(fitSeries[3][rowIndex], 0.5, 1e-12) << "k=" << expectedFaultCount;
     EXPECT_NEAR(fitSeries[4][rowIndex], 0.5, 1e-12) << "k=" << expectedFaultCount;
   };
-  assertExactEndpointFit(4);
-  assertExactEndpointFit(5);
+  AssertExactEndpointFit(4);
+  AssertExactEndpointFit(5);
 }
 
 ///////////////////////////////////////////
@@ -3192,7 +3190,7 @@ TEST_F(ExperimentTest, ModelDataParameterUncertaintySmoke) {
   (void)(tightPredictor);
   (void)(loosePredictor);
 
-  const auto parameterUncertaintySum =
+  const auto ParameterUncertaintySum =
       [](const std::vector<std::tuple<double, double>>& parameterCIs) {
         double sum = 0.0;
         for (const auto& [value, halfCi] : parameterCIs) {
@@ -3201,7 +3199,7 @@ TEST_F(ExperimentTest, ModelDataParameterUncertaintySmoke) {
         }
         return sum;
       };
-  const auto fitBandWidthSum = [](const std::vector<std::vector<double>>& fitSeries) {
+  const auto FitBandWidthSum = [](const std::vector<std::vector<double>>& fitSeries) {
     double sum = 0.0;
     for (size_t rowIndex = 0; rowIndex < fitSeries[0].size(); ++rowIndex) {
       sum += fitSeries[4][rowIndex] - fitSeries[3][rowIndex];
@@ -3209,8 +3207,8 @@ TEST_F(ExperimentTest, ModelDataParameterUncertaintySmoke) {
     return sum;
   };
 
-  EXPECT_GE(parameterUncertaintySum(looseParameterCIs), parameterUncertaintySum(tightParameterCIs));
-  EXPECT_GE(fitBandWidthSum(looseFitSeries), fitBandWidthSum(tightFitSeries));
+  EXPECT_GE(ParameterUncertaintySum(looseParameterCIs), ParameterUncertaintySum(tightParameterCIs));
+  EXPECT_GE(FitBandWidthSum(looseFitSeries), FitBandWidthSum(tightFitSeries));
 }
 
 ///////////////////////////////////////////
@@ -3418,7 +3416,7 @@ TEST_F(ExperimentTest, ModelDataFaultMassWeightedFitTracksRelevantKnownPoints) {
   ASSERT_EQ(fitSeries.size(), 5u);
   ASSERT_EQ(fitSeries[0].size(), faultCounts.size());
 
-  const auto assertFitWithinDataCI =
+  const auto AssertFitWithinDataCI =
       [&](const int faultCount, const double dataMean, const double dataVariance) {
         const auto rowIt = std::find_if(
             fitSeries[0].begin(),
@@ -3434,6 +3432,6 @@ TEST_F(ExperimentTest, ModelDataFaultMassWeightedFitTracksRelevantKnownPoints) {
         EXPECT_LE(fitSeries[1][rowIndex], dataMean + halfCI) << "k=" << faultCount;
       };
 
-  assertFitWithinDataCI(1, 0.3378, 1.875e-4);
-  assertFitWithinDataCI(2, 0.1917, 1.422e-4);
+  AssertFitWithinDataCI(1, 0.3378, 1.875e-4);
+  AssertFitWithinDataCI(2, 0.1917, 1.422e-4);
 }

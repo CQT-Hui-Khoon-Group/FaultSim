@@ -438,7 +438,7 @@ CircuitLayout ParseStimCircuit(
   CircuitLayout circuitLayout;
   InstructionCycle currentCycle;
 
-  auto flushCycle = [&]() {
+  auto FlushCycle = [&]() {
     if (!currentCycle.empty()) {
       circuitLayout.push_back(currentCycle);
       currentCycle.clear();
@@ -456,7 +456,7 @@ CircuitLayout ParseStimCircuit(
       continue;
     }
     if (line == "TICK") {
-      flushCycle();
+      FlushCycle();
       continue;
     }
 
@@ -479,7 +479,7 @@ CircuitLayout ParseStimCircuit(
     }
   }
 
-  flushCycle();
+  FlushCycle();
 
   if (circuitLayout.empty()) {
     throw std::invalid_argument("CircuitFile: Stim file '" + filePath.string() + "' did not contain any supported circuit operations");

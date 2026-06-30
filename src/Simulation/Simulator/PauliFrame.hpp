@@ -25,7 +25,8 @@
 #include <vector>
 
 ///////////////////////////////////////////
-/// Class representation of an n-qubit Pauli frame.
+/// @class PauliFrame
+/// @brief Compact representation of an n-qubit Pauli frame.
 ///
 /// The frame stores, for each qubit, two boolean bits (x,z) indicating the
 /// local Pauli correction: I(0,0), X(1,0), Z(0,1), Y(1,1). Global phases are
@@ -34,28 +35,28 @@
 class PauliFrame {
   public:
     ///////////////////////////////////////////
-    /// Construct an empty Pauli frame with a given number of qubits.
+    /// @brief Construct an empty Pauli frame with a given number of qubits.
     ///
     /// @param numQubits Number of tracked qubits (default 1).
     ///////////////////////////////////////////
     PauliFrame(uint64_t numQubits = 1);
 
     ///////////////////////////////////////////
-    /// Get the number of qubits in the frame.
+    /// @brief Get the number of qubits in the frame.
     ///
     /// @return The number of qubits in the frame.
     ///////////////////////////////////////////
     uint64_t GetNumQubits() const;
 
     ///////////////////////////////////////////
-    /// Apply a full instruction cycle expressed with qubit coordinates.
+    /// @brief Apply a full instruction cycle expressed with qubit coordinates.
     ///
     /// @param instructionCycle Mapping from operation label to target qubit coordinates.
     ///////////////////////////////////////////
     void ApplyInstructionCycle(const InstructionCycle& instructionCycle);
 
     ///////////////////////////////////////////
-    /// Apply an operation to the specified qubit coordinates.
+    /// @brief Apply an operation to the specified qubit coordinates.
     ///
     /// Supported operations mirror the Clifford set in StabilizerState:
     /// - Single-qubit: I, X, Y, Z, H, HX, HY, HZ, V, VX, VY, VZ, W, WX, WY, WZ,
@@ -85,7 +86,7 @@ class PauliFrame {
         const std::vector<QubitCoordinates>& qubits);
 
     ///////////////////////////////////////////
-    /// Add additional qubits to the frame by count.
+    /// @brief Add additional qubits to the frame by count.
     ///
     /// @param additionalQubits Number of additional qubits to add.
     ///////////////////////////////////////////
@@ -93,7 +94,7 @@ class PauliFrame {
         std::uint64_t additionalQubits);
 
     ///////////////////////////////////////////
-    /// Add additional qubits to the frame by coordinates (container-constrained).
+    /// @brief Add additional qubits to the frame by coordinates.
     ///
     /// Accepts any standard-like container whose first template parameter is
     /// `QubitCoordinates`, e.g., `std::vector<QubitCoordinates>`,
@@ -120,14 +121,14 @@ class PauliFrame {
         const PauliFrame& frame);
 
     ///////////////////////////////////////////
-    /// Overloaded operator to convert the Pauli frame to a string.
+    /// @brief Overloaded operator to convert the Pauli frame to a string.
     ///
     /// @return The Pauli frame as a string.
     ///////////////////////////////////////////
     operator std::string() const;
 
     ///////////////////////////////////////////
-    /// Returns the X bit for the specified qubit by coordinates.
+    /// @brief Returns the X bit for the specified qubit by coordinates.
     ///
     /// @param qubit Qubit coordinates to inspect.
     /// @return True if X bit is set; false otherwise.
@@ -135,7 +136,7 @@ class PauliFrame {
     bool GetXBit(const QubitCoordinates& qubit) const;
 
     ///////////////////////////////////////////
-    /// Returns the Z bit for the specified qubit by coordinates.
+    /// @brief Returns the Z bit for the specified qubit by coordinates.
     ///
     /// @param qubit Qubit coordinates to inspect.
     /// @return True if Z bit is set; false otherwise.
@@ -143,7 +144,7 @@ class PauliFrame {
     bool GetZBit(const QubitCoordinates& qubit) const;
 
     ///////////////////////////////////////////
-    /// Returns the internal ID for given qubit coordinates, creating one if absent.
+    /// @brief Returns the internal ID for given qubit coordinates, creating one if absent.
     ///
     /// If the coordinate has not been seen before, a new ID is assigned and
     /// storage is expanded as needed to accommodate this qubit.
@@ -154,7 +155,7 @@ class PauliFrame {
     std::uint64_t GetQubitID(const QubitCoordinates& coords);
 
     ///////////////////////////////////////////
-    /// Returns internal IDs for a list of coordinates, creating any missing entries.
+    /// @brief Returns internal IDs for a list of coordinates, creating any missing entries.
     ///
     /// Applies GetQubitID to each coordinate in order and returns the resulting IDs.
     ///
@@ -164,77 +165,92 @@ class PauliFrame {
     std::vector<std::uint64_t> GetQubitIDs(const std::vector<QubitCoordinates>& coordsVec);
 
     ///////////////////////////////////////////
-    /// Toggle the X bit for the specified qubit by coordinates.
+    /// @brief Toggle the X bit for the specified qubit by coordinates.
     ///
     /// @param qubits Qubit coordinates whose X-frame bits are toggled.
     ///////////////////////////////////////////
     void ToggleX(const std::vector<QubitCoordinates>& qubits);
     
     ///////////////////////////////////////////
-    /// Toggle the Z bit for the specified qubit by coordinates.
+    /// @brief Toggle the Z bit for the specified qubit by coordinates.
     ///
     /// @param qubits Qubit coordinates whose Z-frame bits are toggled.
     ///////////////////////////////////////////
     void ToggleZ(const std::vector<QubitCoordinates>& qubits);
     
     ///////////////////////////////////////////
-    /// Toggle the Y bit for the specified qubit by coordinates.
+    /// @brief Applies the Pauli-frame Y update for the specified qubits.
     ///
-    /// @param qubits Qubit coordinates whose X- and Z-frame bits are toggled.
+    /// Replaces each tracked bit pair `(x,z)` with `(!z,!x)`, matching the
+    /// implementation's phase-free Pauli-frame update rule.
+    ///
+    /// @param qubits Qubit coordinates whose frame bits are updated.
     ///////////////////////////////////////////
     void ToggleY(const std::vector<QubitCoordinates>& qubits);
 
     ///////////////////////////////////////////
-    /// Apply identity (I) to qubits (no-op on frame).
+    /// @brief Apply identity (I) to qubits (no-op on frame).
     ///
     /// @param qubitIDs Backend qubit IDs to apply the operation to.
     ///////////////////////////////////////////
     void I(const std::vector<std::uint64_t>& qubitIDs);
     
     ///////////////////////////////////////////
-    /// Apply Pauli-X to qubits (toggle X bit).
+    /// @brief Apply Pauli-X to qubits as a frame no-op.
+    ///
+    /// Conjugating a tracked Pauli frame by a Pauli operation changes only the
+    /// ignored global phase, so the stored `(x,z)` bits are unchanged.
     ///
     /// @param qubitIDs Backend qubit IDs to apply the operation to.
     ///////////////////////////////////////////
     void X(const std::vector<std::uint64_t>& qubitIDs);
 
     ///////////////////////////////////////////
-    /// Apply Pauli-Y to qubits (toggle X and Z bits).
+    /// @brief Apply Pauli-Y to qubits as a frame no-op.
+    ///
+    /// Conjugating a tracked Pauli frame by a Pauli operation changes only the
+    /// ignored global phase, so the stored `(x,z)` bits are unchanged.
     ///
     /// @param qubitIDs Backend qubit IDs to apply the operation to.
     ///////////////////////////////////////////
     void Y(const std::vector<std::uint64_t>& qubitIDs);
 
     ///////////////////////////////////////////
-    /// Apply Pauli-Z to qubits (toggle Z bit).
+    /// @brief Apply Pauli-Z to qubits as a frame no-op.
+    ///
+    /// Conjugating a tracked Pauli frame by a Pauli operation changes only the
+    /// ignored global phase, so the stored `(x,z)` bits are unchanged.
     ///
     /// @param qubitIDs Backend qubit IDs to apply the operation to.
     ///////////////////////////////////////////
     void Z(const std::vector<std::uint64_t>& qubitIDs);
 
     ///////////////////////////////////////////
-    /// Apply Hadamard (H): swaps X and Z bits.
+    /// @brief Apply Hadamard (H): swaps X and Z bits.
     ///
     /// @param qubitIDs Backend qubit IDs to apply the operation to.
     ///////////////////////////////////////////
     void H(const std::vector<std::uint64_t>& qubitIDs);
 
     ///////////////////////////////////////////
-    /// Apply Phase (S): Z ^= X per qubit.
+    /// @brief Apply Phase (S): Z ^= X per qubit.
     ///
     /// @param qubitIDs Backend qubit IDs to apply the operation to.
     ///////////////////////////////////////////
     void S(const std::vector<std::uint64_t>& qubitIDs);
 
     ///////////////////////////////////////////
-    /// Apply inverse Phase (St): X ^= Z per qubit.
+    /// @brief Apply inverse Phase (St): Z ^= X per qubit.
+    ///
+    /// This has the same bit-level effect as `S` because global phase is not
+    /// tracked in the Pauli frame.
     ///
     /// @param qubitIDs Backend qubit IDs to apply the operation to.
     ///////////////////////////////////////////
     void St(const std::vector<std::uint64_t>& qubitIDs);
 
     ///////////////////////////////////////////
-    /// Apply the square-root of X (SqrtX) Clifford.
+    /// @brief Apply the square-root of X (SqrtX) Clifford.
     ///
     /// Bit effect (phase ignored): X ^= Z; Z unchanged.
     ///
@@ -243,7 +259,7 @@ class PauliFrame {
     void SqrtX(const std::vector<std::uint64_t>& qubitIDs);
 
     ///////////////////////////////////////////
-    /// Apply the inverse square-root of X (SqrtXt) Clifford.
+    /// @brief Apply the inverse square-root of X (SqrtXt) Clifford.
     ///
     /// Bit effect (phase ignored): X ^= Z; Z unchanged (same as SqrtX on bits).
     ///
@@ -252,168 +268,168 @@ class PauliFrame {
     void SqrtXt(const std::vector<std::uint64_t>& qubitIDs);
 
     ///////////////////////////////////////////
-    /// Apply V single-qubit Clifford (matches StabilizerState::V mapping).
+    /// @brief Apply V single-qubit Clifford (matches StabilizerState::V mapping).
     ///
     /// @param qubitIDs Backend qubit IDs to apply the operation to.
     ///////////////////////////////////////////
     void V(const std::vector<std::uint64_t>& qubitIDs);
 
     ///////////////////////////////////////////
-    /// Apply W single-qubit Clifford (matches StabilizerState::W mapping).
+    /// @brief Apply W single-qubit Clifford (matches StabilizerState::W mapping).
     ///
     /// @param qubitIDs Backend qubit IDs to apply the operation to.
     ///////////////////////////////////////////
     void W(const std::vector<std::uint64_t>& qubitIDs);
 
     ///////////////////////////////////////////
-    /// Apply HX variant Clifford.  
+    /// @brief Apply HX variant Clifford.
     ///
     /// @param qubitIDs Backend qubit IDs to apply the operation to.
     ///////////////////////////////////////////
     void HX(const std::vector<std::uint64_t>& qubitIDs);
 
     ///////////////////////////////////////////
-    /// Apply HY variant Clifford.
+    /// @brief Apply HY variant Clifford.
     ///
     /// @param qubitIDs Backend qubit IDs to apply the operation to.
     ///////////////////////////////////////////
     void HY(const std::vector<std::uint64_t>& qubitIDs);
 
     ///////////////////////////////////////////
-    /// Apply HZ variant Clifford.
+    /// @brief Apply HZ variant Clifford.
     ///
     /// @param qubitIDs Backend qubit IDs to apply the operation to.
     ///////////////////////////////////////////
     void HZ(const std::vector<std::uint64_t>& qubitIDs);
 
     ///////////////////////////////////////////
-    /// Apply VX variant Clifford.
+    /// @brief Apply VX variant Clifford.
     ///
     /// @param qubitIDs Backend qubit IDs to apply the operation to.
     ///////////////////////////////////////////
     void VX(const std::vector<std::uint64_t>& qubitIDs);
 
     ///////////////////////////////////////////
-    /// Apply VY variant Clifford.  
+    /// @brief Apply VY variant Clifford.
     ///
     /// @param qubitIDs Backend qubit IDs to apply the operation to.
     ///////////////////////////////////////////
     void VY(const std::vector<std::uint64_t>& qubitIDs);
 
     ///////////////////////////////////////////
-    /// Apply VZ variant Clifford.  
+    /// @brief Apply VZ variant Clifford.
     ///
     /// @param qubitIDs Backend qubit IDs to apply the operation to.
     ///////////////////////////////////////////
     void VZ(const std::vector<std::uint64_t>& qubitIDs);
 
     ///////////////////////////////////////////
-    /// Apply WX variant Clifford.
+    /// @brief Apply WX variant Clifford.
     ///
     /// @param qubitIDs Backend qubit IDs to apply the operation to.
     ///////////////////////////////////////////
     void WX(const std::vector<std::uint64_t>& qubitIDs);
 
     ///////////////////////////////////////////
-    /// Apply WY variant Clifford.  
+    /// @brief Apply WY variant Clifford.
     ///
     /// @param qubitIDs Backend qubit IDs to apply the operation to.
     ///////////////////////////////////////////
     void WY(const std::vector<std::uint64_t>& qubitIDs);
 
     ///////////////////////////////////////////
-    /// Apply WZ variant Clifford.
+    /// @brief Apply WZ variant Clifford.
     ///
     /// @param qubitIDs Backend qubit IDs to apply the operation to.
     ///////////////////////////////////////////
     void WZ(const std::vector<std::uint64_t>& qubitIDs);
 
     ///////////////////////////////////////////
-    /// Apply HW variant Clifford.
+    /// @brief Apply HW variant Clifford.
     ///
     /// @param qubitIDs Backend qubit IDs to apply the operation to.
     ///////////////////////////////////////////
     void HW(const std::vector<std::uint64_t>& qubitIDs);
 
     ///////////////////////////////////////////
-    /// Apply HWX variant Clifford.
+    /// @brief Apply HWX variant Clifford.
     ///
     /// @param qubitIDs Backend qubit IDs to apply the operation to.
     ///////////////////////////////////////////
     void HWX(const std::vector<std::uint64_t>& qubitIDs);
 
     ///////////////////////////////////////////
-    /// Apply HWY variant Clifford.
+    /// @brief Apply HWY variant Clifford.
     ///
     /// @param qubitIDs Backend qubit IDs to apply the operation to.
     ///////////////////////////////////////////
     void HWY(const std::vector<std::uint64_t>& qubitIDs);
 
     ///////////////////////////////////////////
-    /// Apply HWZ variant Clifford.
+    /// @brief Apply HWZ variant Clifford.
     ///
     /// @param qubitIDs Backend qubit IDs to apply the operation to.
     ///////////////////////////////////////////
     void HWZ(const std::vector<std::uint64_t>& qubitIDs);
 
     ///////////////////////////////////////////
-    /// Apply HV variant Clifford.
+    /// @brief Apply HV variant Clifford.
     ///
     /// @param qubitIDs Backend qubit IDs to apply the operation to.
     ///////////////////////////////////////////
     void HV(const std::vector<std::uint64_t>& qubitIDs);
 
     ///////////////////////////////////////////
-    /// Apply HVX variant Clifford.
+    /// @brief Apply HVX variant Clifford.
     ///
     /// @param qubitIDs Backend qubit IDs to apply the operation to.
     ///////////////////////////////////////////
     void HVX(const std::vector<std::uint64_t>& qubitIDs);
 
     ///////////////////////////////////////////
-    /// Apply HVY variant Clifford.
+    /// @brief Apply HVY variant Clifford.
     ///
     /// @param qubitIDs Backend qubit IDs to apply the operation to.
     ///////////////////////////////////////////
     void HVY(const std::vector<std::uint64_t>& qubitIDs);
 
     ///////////////////////////////////////////
-    /// Apply HVZ variant Clifford. 
+    /// @brief Apply HVZ variant Clifford.
     ///
     /// @param qubitIDs Backend qubit IDs to apply the operation to.
     ///////////////////////////////////////////
     void HVZ(const std::vector<std::uint64_t>& qubitIDs);
 
     ///////////////////////////////////////////
-    /// Apply CNOT to the specified qubit coordinates.
+    /// @brief Apply CNOT to the specified qubit coordinates.
     ///
     /// @param qubitIDs Backend qubit IDs grouped as control-target pairs.
     ///////////////////////////////////////////
     void CNOT(const std::vector<std::uint64_t>& qubitIDs);
 
     ///////////////////////////////////////////
-    /// Apply CZ to the specified qubit coordinates.
+    /// @brief Apply CZ to the specified qubit coordinates.
     ///
     /// @param qubitIDs Backend qubit IDs grouped as control-target pairs.
     ///////////////////////////////////////////
     void CZ(const std::vector<std::uint64_t>& qubitIDs);
 
     ///////////////////////////////////////////
-    /// Apply CY to the specified qubit coordinates.
+    /// @brief Apply CY to the specified qubit coordinates.
     ///
     /// @param qubitIDs Backend qubit IDs grouped as control-target pairs.
     ///////////////////////////////////////////
     void CY(const std::vector<std::uint64_t>& qubitIDs);
 
     ///////////////////////////////////////////
-    /// Apply XCY to the specified qubit coordinates.
+    /// @brief Apply XCY to the specified qubit coordinates.
     ///
     /// @param qubitIDs Backend qubit IDs grouped as control-target pairs.
     ///////////////////////////////////////////
     void XCY(const std::vector<std::uint64_t>& qubitIDs);
 
     ///////////////////////////////////////////
-    /// Apply SWAP to the specified qubit coordinates.
+    /// @brief Apply SWAP to the specified qubit coordinates.
     ///
     /// @param qubitIDs Backend qubit IDs grouped as swap pairs.
     ///////////////////////////////////////////
@@ -421,7 +437,7 @@ class PauliFrame {
 
   private:
     ///////////////////////////////////////////
-    /// Returns the X bit for the specified qubit.
+    /// @brief Returns the X bit for the specified qubit.
     ///
     /// @param qubit The qubit to get the X bit for.
     /// @return The X bit for the specified qubit.
@@ -429,7 +445,7 @@ class PauliFrame {
     bool GetXBit(std::uint64_t qubit) const;
 
     ///////////////////////////////////////////
-    /// Returns the Z bit for the specified qubit.
+    /// @brief Returns the Z bit for the specified qubit.
     ///
     /// @param qubit The qubit to get the Z bit for.
     /// @return The Z bit for the specified qubit.
@@ -437,7 +453,7 @@ class PauliFrame {
     bool GetZBit(std::uint64_t qubit) const;
 
     ///////////////////////////////////////////
-    /// Returns the packed 64-bit word index for a given qubit ID.
+    /// @brief Returns the packed 64-bit word index for a given qubit ID.
     ///
     /// @param qubitID The linear qubit ID.
     /// @return Index of the packed word containing this qubit's bit.
@@ -445,7 +461,7 @@ class PauliFrame {
     uint64_t GetPackedWordIndex(uint64_t qubitID) const;
 
     ///////////////////////////////////////////
-    /// Sets the X bit for the specified qubit.
+    /// @brief Sets the X bit for the specified qubit.
     ///
     /// @param qubit The qubit to set the X bit for.
     /// @param value The value to set the X bit to.
@@ -453,7 +469,7 @@ class PauliFrame {
     void SetXBit(std::uint64_t qubit, bool value);
 
     ///////////////////////////////////////////
-    /// Sets the Z bit for the specified qubit.
+    /// @brief Sets the Z bit for the specified qubit.
     ///
     /// @param qubit The qubit to set the Z bit for.
     /// @param value The value to set the Z bit to.
@@ -461,32 +477,32 @@ class PauliFrame {
     void SetZBit(std::uint64_t qubit, bool value);
 
     ///////////////////////////////////////////
-    /// The number of qubits in the frame.
+    /// @brief Number of qubits represented by the frame storage.
     ///////////////////////////////////////////
     uint64_t numQubits;
 
     ///////////////////////////////////////////
-    /// The number of packed 64-bit columns in the frame.
+    /// @brief Number of 64-bit words needed to store one X/Z bit plane.
     ///////////////////////////////////////////
     uint64_t packed64Cols;
 
     ///////////////////////////////////////////
-    /// The X bits for the frame.
+    /// @brief Packed X bit plane for all tracked qubits.
     ///////////////////////////////////////////
     std::vector<uint64_t> xBits;
 
     ///////////////////////////////////////////
-    /// The Z bits for the frame.
+    /// @brief Packed Z bit plane for all tracked qubits.
     ///////////////////////////////////////////
     std::vector<uint64_t> zBits;
 
     ///////////////////////////////////////////
-    /// The mapping from qubit coordinates to internal IDs.
+    /// @brief Mapping from qubit coordinates to internal linear IDs.
     ///////////////////////////////////////////
     mutable std::unordered_map<QubitCoordinates, std::uint64_t> qubitCoordinateToID;
 
     ///////////////////////////////////////////
-    /// The mapping from internal IDs to qubit coordinates.
+    /// @brief Reverse mapping from internal linear IDs to qubit coordinates.
     ///////////////////////////////////////////
     mutable std::unordered_map<std::uint64_t, QubitCoordinates> qubitIDToCoordinate;
 };

@@ -412,11 +412,6 @@ enable_testing()
 file(GLOB_RECURSE TEST_SOURCES CONFIGURE_DEPENDS
   ${CMAKE_SOURCE_DIR}/tests/**/*.cpp
 )
-# GTest runs tests in link/registration order; keep combined perf plot TEST last in the suite.
-set(FAULTSIM_SIMULATOR_PERF_COMBINED_PLOT_TEST
-  "${CMAKE_SOURCE_DIR}/tests/performance/test_simulator_performance_combined_plot.cpp")
-list(REMOVE_ITEM TEST_SOURCES "${FAULTSIM_SIMULATOR_PERF_COMBINED_PLOT_TEST}")
-list(APPEND TEST_SOURCES "${FAULTSIM_SIMULATOR_PERF_COMBINED_PLOT_TEST}")
 
 set(FAULTSIM_CIRCUIT_VIZ_ARTIFACT_DIR "${CMAKE_BINARY_DIR}/Testing/Results/Visualizations/Testing")
 configure_file(
@@ -473,9 +468,20 @@ add_custom_target(tests
 
 add_dependencies(FaultSimTests FaultSimLib)
 
-add_test(NAME FaultSimTests COMMAND FaultSimTests)
+set(FAULTSIM_TEST_ENVIRONMENT "PYTHONPATH=${FAULTSIM_PYTHON_PURELIB}")
+
+add_test(
+  NAME FaultSimTests
+  COMMAND FaultSimTests --gtest_filter=-SimulatorPerformanceCombinedPlot.*)
 set_tests_properties(FaultSimTests PROPERTIES
-  ENVIRONMENT "PYTHONPATH=${FAULTSIM_PYTHON_PURELIB}")
+  ENVIRONMENT "${FAULTSIM_TEST_ENVIRONMENT}")
+
+add_test(
+  NAME FaultSimSimulatorPerformanceCombinedPlot
+  COMMAND FaultSimTests --gtest_filter=SimulatorPerformanceCombinedPlot.*)
+set_tests_properties(FaultSimSimulatorPerformanceCombinedPlot PROPERTIES
+  DEPENDS FaultSimTests
+  ENVIRONMENT "${FAULTSIM_TEST_ENVIRONMENT}")
 
 find_package(Doxygen QUIET)
 if(DOXYGEN_FOUND)
@@ -496,6 +502,8 @@ if(DOXYGEN_FOUND)
 
   set(DOXYGEN_INPUT_DIRS
     "${CMAKE_SOURCE_DIR}/src"
+    "${CMAKE_SOURCE_DIR}/README.md"
+    "${CMAKE_SOURCE_DIR}/CONTRIBUTING.md"
   )
 
   set(DOXYGEN_OUTPUT_DIR "${CMAKE_SOURCE_DIR}/docs")
@@ -503,7 +511,7 @@ if(DOXYGEN_FOUND)
   set(DOXYFILE_IN  "${CMAKE_SOURCE_DIR}/Doxyfile.in")
   set(DOXYFILE_OUT "${CMAKE_BINARY_DIR}/Doxyfile")
 
-  string (JOIN " " DOXYGEN_INPUT "${DOXYGEN_INPUT_DIRS}")
+  string(JOIN " " DOXYGEN_INPUT ${DOXYGEN_INPUT_DIRS})
 
   configure_file("${DOXYFILE_IN}" "${DOXYFILE_OUT}" @ONLY)
 

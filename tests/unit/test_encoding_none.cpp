@@ -1,18 +1,16 @@
 ////////////////////////////////////////////////////////////
 /// @file test_encoding_none.cpp
-/// @brief Comprehensive test suite for the None (no-encoding) scheme in FaultSim
+/// @brief Tests for the None (no-encoding) scheme in FaultSim.
 ///
-/// This test file validates the None encoding integration and behavior through the
+/// This test file checks the None encoding integration and behavior through the
 /// public interfaces, including:
 /// - Construction via the public Encoding API
 /// - Initialization with logical circuit layouts and init/observable configurations
 /// - Encoding via EncodeCircuits and running via Run under simple noise models
 /// - Helper utilities: Clone and NormalizeArgumentFormat (argument validation)
 ///
-/// The tests are designed to ensure the trivial, pass-through None encoding behaves
-/// consistently with expectations for a raw logical circuit (no redundancy), and that
-/// its behavior is robust across localization policies that influence noisy init/obs
-/// handling.
+/// The tests check the pass-through None encoding against raw logical-circuit expectations,
+/// including localization policies that influence noisy init/obs handling.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -60,6 +58,8 @@ namespace {
 ///
 /// The layout omits explicit initialization and measurement cycles. Those are
 /// specified via the initialization/observable configuration map in Initialize.
+///
+/// @return One-cycle identity body for `Memory(+X)`.
 ////////////////////////////////////////////////////////////
 static CircuitLayout BuildTrivialMemoryPlusX() {
   CircuitLayout layout;
@@ -73,6 +73,10 @@ static CircuitLayout BuildTrivialMemoryPlusX() {
 ///
 /// Random Clifford bodies are not fixed points of Z measurement from |0...0⟩; identity
 /// layers keep the encoded ideal +Z state aligned with the native observable check.
+///
+/// @param numQubits Number of logical qubit coordinates placed in each identity layer.
+/// @param depth Number of identity cycles to emit.
+/// @return Circuit body containing @p depth register-wide identity cycles.
 ////////////////////////////////////////////////////////////
 static CircuitLayout BuildRegisterWideIdentityBody(int numQubits, int depth) {
   std::vector<QubitCoordinates> reg;
@@ -96,6 +100,11 @@ static CircuitLayout BuildRegisterWideIdentityBody(int numQubits, int depth) {
 /// - initObs: maps `PauliEigenstate` to `(PauliOperator observable, component id)` rows
 /// - logicalQubits: maps component identifier to logical qubit coordinates
 /// - circuitInfo: maps component identifier to the logical qubit count
+///
+/// @param circuitLayouts Output map receiving the logical circuit body.
+/// @param initObs Output map receiving initialization/observable rows.
+/// @param logicalQubits Output map receiving logical qubit coordinates.
+/// @param circuitInfo Output map receiving logical qubit counts.
 ////////////////////////////////////////////////////////////
 static void BuildInitializeInputs(
     std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
@@ -117,6 +126,12 @@ static void BuildInitializeInputs(
 
 ////////////////////////////////////////////////////////////
 /// @brief Run one None-encoding shot and return expectation for one circuit.
+///
+/// @param enc Initialized encoding wrapper.
+/// @param noise Initialized noise model/localization state.
+/// @param circuitConfig Circuit configuration key expected in native results.
+/// @param simulatorIdentifier Simulator backend used for the shot.
+/// @return Trial expectation value for @p circuitConfig.
 ////////////////////////////////////////////////////////////
 double RunSingleNoneShot(
     Encoding& enc,
@@ -243,9 +258,9 @@ void ExportFaultSweepArtifacts(
 ///////////////////////////////////////////
 /// @brief None: initialize/encode/run with non-noisy init/obs
 ///
-/// Validates end-to-end flow when logical-level resets/measurements are treated
+/// Checks end-to-end flow when logical-level resets/measurements are treated
 /// as non-noisy by the localization policy (e.g., CircuitLevel at the logical level).
-/// Ensures:
+/// Checks:
 /// - Initialize succeeds and sets flags to non-noisy
 /// - EncodeCircuits runs without error
 /// - Run returns a result for the configured circuit with fidelity = 1.0 under zero noise
@@ -287,15 +302,15 @@ TEST(NoneEncoding, InitializeEncodeRun_NoNoiseOnInitOrObs) {
 }
 
 ///////////////////////////////////////////
-/// @brief None: robustness with localization-dependent noisy flags
+/// @brief None: localization-dependent noisy init/obs flag paths
 ///
 /// Uses an alternate noise scheme to exercise code paths where localization may
-/// mark initialization and/or observables as noisy. Ensures:
+/// mark initialization and/or observables as noisy. Checks:
 /// - Initialize/EncodeCircuits do not throw
 /// - Run executes regardless of noisy flag combination
 ///
 /// Note: This test does not assert specific flag values as they are determined
-/// by localization policies; the goal is behavioral robustness.
+/// by localization policies; the goal is stable behavior.
 ///////////////////////////////////////////
 TEST(NoneEncoding, InitializeWithNoisyInitAndObservable) {
   std::tuple<double,double,int> noiseRange{0.0, 0.0, 1};

@@ -24,12 +24,39 @@
 #include <limits>
 #include <numeric>
 
+////////////////////////////////////////////////////////////
+/// @brief Number of single-qubit Pauli eigenstates used by Memory composites.
+////////////////////////////////////////////////////////////
 static constexpr int MEMORY_STATE_COUNT = 6;
+
+////////////////////////////////////////////////////////////
+/// @brief Relative tolerance when comparing reference memory noise parameters.
+////////////////////////////////////////////////////////////
 static constexpr double MEMORY_REFERENCE_RELATIVE_TOLERANCE = 0.02;
+
+////////////////////////////////////////////////////////////
+/// @brief SCIP feasibility tolerance for worst-case memory optimization.
+////////////////////////////////////////////////////////////
 static constexpr double MEMORY_SCIP_FEASIBILITY_TOLERANCE = 1e-9;
+
+////////////////////////////////////////////////////////////
+/// @brief SCIP absolute gap target for worst-case memory optimization.
+////////////////////////////////////////////////////////////
 static constexpr double MEMORY_SCIP_ABSOLUTE_GAP = 1e-10;
+
+////////////////////////////////////////////////////////////
+/// @brief Time limit, in seconds, for SCIP worst-case memory optimization.
+////////////////////////////////////////////////////////////
 static constexpr double MEMORY_SCIP_TIME_LIMIT_SECONDS = 180.0;
+
+////////////////////////////////////////////////////////////
+/// @brief Tolerance for accepting a worst-case memory infidelity solution.
+////////////////////////////////////////////////////////////
 static constexpr double MEMORY_WORST_INFIDELITY_TOLERANCE = 1e-8;
+
+////////////////////////////////////////////////////////////
+/// @brief Conservative variance fallback used when optimization cannot bound it.
+////////////////////////////////////////////////////////////
 static constexpr double MEMORY_VARIANCE_BOUND_FALLBACK = 4.0;
 
 Memory::Memory(
@@ -119,7 +146,7 @@ std::string Memory::NormalizeArgumentFormat(
     return circuitArgs;
   }
 
-  auto normalize = [](const std::string& raw) -> std::string {
+  auto Normalize = [](const std::string& raw) -> std::string {
     char sign = '+';
     char axis = '\0';
 
@@ -146,8 +173,8 @@ std::string Memory::NormalizeArgumentFormat(
     projectionState = initalState;
   }
 
-  initalState = normalize(initalState);
-  projectionState = normalize(projectionState);
+  initalState = Normalize(initalState);
+  projectionState = Normalize(projectionState);
   
   if (initalState == projectionState) {
     return initalState;
@@ -536,7 +563,7 @@ Eigen::VectorXd Memory::SolveWorstInfidelityStateWithScip(
   std::vector<SCIP_VAR*> stateVars(MEMORY_STATE_COUNT, nullptr);
   SCIP_VAR* worstInfidelityVar = nullptr;
 
-  const auto cleanup = [&]() {
+  const auto Cleanup = [&]() {
     if (scip == nullptr) {
       return;
     }
@@ -553,7 +580,7 @@ Eigen::VectorXd Memory::SolveWorstInfidelityStateWithScip(
     SCIPfree(&scip);
   };
 
-  const auto requireScipSuccess = [](SCIP_RETCODE returnCode, const std::string& action) {
+  const auto RequireScipSuccess = [](SCIP_RETCODE returnCode, const std::string& action) {
     if (returnCode != SCIP_OKAY) {
       throw std::runtime_error(
           "Memory::SolveWorstInfidelityStateWithScip: SCIP failed while " + action +
@@ -562,27 +589,27 @@ Eigen::VectorXd Memory::SolveWorstInfidelityStateWithScip(
   };
 
   try {
-    requireScipSuccess(SCIPcreate(&scip), "creating the solver");
-    requireScipSuccess(SCIPincludeDefaultPlugins(scip), "including default plugins");
-    requireScipSuccess(SCIPcreateProbBasic(scip, "memory_wrst_state"), "creating the problem");
-    requireScipSuccess(SCIPsetObjsense(scip, SCIP_OBJSENSE_MAXIMIZE), "setting objective sense");
-    requireScipSuccess(SCIPsetIntParam(scip, "display/verblevel", 0), "silencing solver output");
-    requireScipSuccess(
+    RequireScipSuccess(SCIPcreate(&scip), "creating the solver");
+    RequireScipSuccess(SCIPincludeDefaultPlugins(scip), "including default plugins");
+    RequireScipSuccess(SCIPcreateProbBasic(scip, "memory_wrst_state"), "creating the problem");
+    RequireScipSuccess(SCIPsetObjsense(scip, SCIP_OBJSENSE_MAXIMIZE), "setting objective sense");
+    RequireScipSuccess(SCIPsetIntParam(scip, "display/verblevel", 0), "silencing solver output");
+    RequireScipSuccess(
         SCIPsetRealParam(scip, "numerics/feastol", MEMORY_SCIP_FEASIBILITY_TOLERANCE),
         "setting feasibility tolerance");
-    requireScipSuccess(
+    RequireScipSuccess(
         SCIPsetRealParam(scip, "limits/absgap", MEMORY_SCIP_ABSOLUTE_GAP),
         "setting absolute gap limit");
-    requireScipSuccess(
+    RequireScipSuccess(
         SCIPsetRealParam(scip, "limits/time", MEMORY_SCIP_TIME_LIMIT_SECONDS),
         "setting time limit");
 
-    const auto addVariable = [&](SCIP_VAR** variable,
+    const auto AddVariable = [&](SCIP_VAR** variable,
                                  const std::string& name,
                                  double lowerBound,
                                  double upperBound,
                                  double objective) {
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPcreateVarBasic(
               scip,
               variable,
@@ -593,31 +620,31 @@ Eigen::VectorXd Memory::SolveWorstInfidelityStateWithScip(
               SCIP_VARTYPE_CONTINUOUS),
           "creating variable " + name);
       variables.push_back(*variable);
-      requireScipSuccess(SCIPaddVar(scip, *variable), "adding variable " + name);
+      RequireScipSuccess(SCIPaddVar(scip, *variable), "adding variable " + name);
     };
 
     for (int state = 0; state < MEMORY_STATE_COUNT; ++state) {
-      addVariable(
+      AddVariable(
           &stateVars[state],
           "stateCoeff" + std::to_string(state),
           -1.0 / 3.0,
           2.0 / 3.0,
           0.0);
     }
-    addVariable(
+    AddVariable(
         &worstInfidelityVar,
         "worstInfidelity",
         -SCIPinfinity(scip),
         SCIPinfinity(scip),
         1.0);
 
-    const auto addLinearConstraint = [&](const std::string& name,
+    const auto AddLinearConstraint = [&](const std::string& name,
                                          const std::vector<SCIP_VAR*>& vars,
                                          const std::vector<SCIP_Real>& coefs,
                                          double lhs,
                                          double rhs) {
       SCIP_CONS* constraint = nullptr;
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPcreateConsBasicLinear(
               scip,
               &constraint,
@@ -629,10 +656,10 @@ Eigen::VectorXd Memory::SolveWorstInfidelityStateWithScip(
               rhs),
           "creating linear constraint " + name);
       constraints.push_back(constraint);
-      requireScipSuccess(SCIPaddCons(scip, constraint), "adding linear constraint " + name);
+      RequireScipSuccess(SCIPaddCons(scip, constraint), "adding linear constraint " + name);
     };
 
-    const auto addQuadraticConstraint = [&](const std::string& name,
+    const auto AddQuadraticConstraint = [&](const std::string& name,
                                             const std::vector<SCIP_VAR*>& linVars,
                                             const std::vector<SCIP_Real>& linCoefs,
                                             const std::vector<SCIP_VAR*>& quadVars1,
@@ -641,7 +668,7 @@ Eigen::VectorXd Memory::SolveWorstInfidelityStateWithScip(
                                             double lhs,
                                             double rhs) {
       SCIP_CONS* constraint = nullptr;
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPcreateConsBasicQuadraticNonlinear(
               scip,
               &constraint,
@@ -657,12 +684,12 @@ Eigen::VectorXd Memory::SolveWorstInfidelityStateWithScip(
               rhs),
           "creating quadratic constraint " + name);
       constraints.push_back(constraint);
-      requireScipSuccess(SCIPaddCons(scip, constraint), "adding quadratic constraint " + name);
+      RequireScipSuccess(SCIPaddCons(scip, constraint), "adding quadratic constraint " + name);
     };
 
-    addLinearConstraint("pairSumX", {stateVars[0], stateVars[1]}, {1.0, 1.0}, 1.0 / 3.0, 1.0 / 3.0);
-    addLinearConstraint("pairSumY", {stateVars[2], stateVars[3]}, {1.0, 1.0}, 1.0 / 3.0, 1.0 / 3.0);
-    addLinearConstraint("pairSumZ", {stateVars[4], stateVars[5]}, {1.0, 1.0}, 1.0 / 3.0, 1.0 / 3.0);
+    AddLinearConstraint("pairSumX", {stateVars[0], stateVars[1]}, {1.0, 1.0}, 1.0 / 3.0, 1.0 / 3.0);
+    AddLinearConstraint("pairSumY", {stateVars[2], stateVars[3]}, {1.0, 1.0}, 1.0 / 3.0, 1.0 / 3.0);
+    AddLinearConstraint("pairSumZ", {stateVars[4], stateVars[5]}, {1.0, 1.0}, 1.0 / 3.0, 1.0 / 3.0);
 
     std::vector<SCIP_VAR*> pureVars1;
     std::vector<SCIP_VAR*> pureVars2;
@@ -678,7 +705,7 @@ Eigen::VectorXd Memory::SolveWorstInfidelityStateWithScip(
       pureVars2.push_back(stateVars[minusIndex]);
       pureCoefs.push_back(-2.0);
     }
-    addQuadraticConstraint("pureState", {}, {}, pureVars1, pureVars2, pureCoefs, 1.0, 1.0);
+    AddQuadraticConstraint("pureState", {}, {}, pureVars1, pureVars2, pureCoefs, 1.0, 1.0);
 
     std::vector<SCIP_VAR*> infidelityLinVars = {worstInfidelityVar};
     std::vector<SCIP_Real> infidelityLinCoefs = {1.0};
@@ -695,7 +722,7 @@ Eigen::VectorXd Memory::SolveWorstInfidelityStateWithScip(
         infidelityQuadCoefs.push_back(-matrixCoefficient);
       }
     }
-    addQuadraticConstraint(
+    AddQuadraticConstraint(
         "weightedInfidelity",
         infidelityLinVars,
         infidelityLinCoefs,
@@ -705,7 +732,7 @@ Eigen::VectorXd Memory::SolveWorstInfidelityStateWithScip(
         0.0,
         0.0);
 
-    requireScipSuccess(SCIPsolve(scip), "solving the worst infidelity problem");
+    RequireScipSuccess(SCIPsolve(scip), "solving the worst infidelity problem");
     SCIP_SOL* bestSolution = SCIPgetBestSol(scip);
     if (bestSolution == nullptr) {
       throw std::runtime_error("Memory::SolveWorstInfidelityStateWithScip: SCIP returned no solution");
@@ -727,10 +754,10 @@ Eigen::VectorXd Memory::SolveWorstInfidelityStateWithScip(
     for (int state = 0; state < MEMORY_STATE_COUNT; ++state) {
       stateCoefficients[state] = SCIPgetSolVal(scip, bestSolution, stateVars[state]);
     }
-    cleanup();
+    Cleanup();
     return stateCoefficients;
   } catch (...) {
-    cleanup();
+    Cleanup();
     throw;
   }
 }
@@ -760,7 +787,7 @@ Eigen::VectorXd Memory::SolveLowestVarianceWorstStateWithScip(
   SCIP_VAR* selectedInfidelityVar = nullptr;
   SCIP_VAR* referenceVarianceVar = nullptr;
 
-  const auto cleanup = [&]() {
+  const auto Cleanup = [&]() {
     if (scip == nullptr) {
       return;
     }
@@ -777,7 +804,7 @@ Eigen::VectorXd Memory::SolveLowestVarianceWorstStateWithScip(
     SCIPfree(&scip);
   };
 
-  const auto requireScipSuccess = [](SCIP_RETCODE returnCode, const std::string& action) {
+  const auto RequireScipSuccess = [](SCIP_RETCODE returnCode, const std::string& action) {
     if (returnCode != SCIP_OKAY) {
       throw std::runtime_error(
           "Memory::SolveLowestVarianceWorstStateWithScip: SCIP failed while " + action +
@@ -786,27 +813,27 @@ Eigen::VectorXd Memory::SolveLowestVarianceWorstStateWithScip(
   };
 
   try {
-    requireScipSuccess(SCIPcreate(&scip), "creating the solver");
-    requireScipSuccess(SCIPincludeDefaultPlugins(scip), "including default plugins");
-    requireScipSuccess(SCIPcreateProbBasic(scip, "memory_wrst_low_variance_state"), "creating the problem");
-    requireScipSuccess(SCIPsetObjsense(scip, SCIP_OBJSENSE_MINIMIZE), "setting objective sense");
-    requireScipSuccess(SCIPsetIntParam(scip, "display/verblevel", 0), "silencing solver output");
-    requireScipSuccess(
+    RequireScipSuccess(SCIPcreate(&scip), "creating the solver");
+    RequireScipSuccess(SCIPincludeDefaultPlugins(scip), "including default plugins");
+    RequireScipSuccess(SCIPcreateProbBasic(scip, "memory_wrst_low_variance_state"), "creating the problem");
+    RequireScipSuccess(SCIPsetObjsense(scip, SCIP_OBJSENSE_MINIMIZE), "setting objective sense");
+    RequireScipSuccess(SCIPsetIntParam(scip, "display/verblevel", 0), "silencing solver output");
+    RequireScipSuccess(
         SCIPsetRealParam(scip, "numerics/feastol", MEMORY_SCIP_FEASIBILITY_TOLERANCE),
         "setting feasibility tolerance");
-    requireScipSuccess(
+    RequireScipSuccess(
         SCIPsetRealParam(scip, "limits/absgap", MEMORY_SCIP_ABSOLUTE_GAP),
         "setting absolute gap limit");
-    requireScipSuccess(
+    RequireScipSuccess(
         SCIPsetRealParam(scip, "limits/time", MEMORY_SCIP_TIME_LIMIT_SECONDS),
         "setting time limit");
 
-    const auto addVariable = [&](SCIP_VAR** variable,
+    const auto AddVariable = [&](SCIP_VAR** variable,
                                  const std::string& name,
                                  double lowerBound,
                                  double upperBound,
                                  double objective) {
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPcreateVarBasic(
               scip,
               variable,
@@ -817,49 +844,49 @@ Eigen::VectorXd Memory::SolveLowestVarianceWorstStateWithScip(
               SCIP_VARTYPE_CONTINUOUS),
           "creating variable " + name);
       variables.push_back(*variable);
-      requireScipSuccess(SCIPaddVar(scip, *variable), "adding variable " + name);
+      RequireScipSuccess(SCIPaddVar(scip, *variable), "adding variable " + name);
     };
 
     for (int state = 0; state < MEMORY_STATE_COUNT; ++state) {
-      addVariable(
+      AddVariable(
           &stateVars[state],
           "stateCoeff" + std::to_string(state),
           -1.0 / 3.0,
           2.0 / 3.0,
           0.0);
-      addVariable(
+      AddVariable(
           &freeVars[state],
           "freeCoeff" + std::to_string(state),
           -freeBounds[state],
           freeBounds[state],
           0.0);
-      addVariable(
+      AddVariable(
           &squareVars[state],
           "squareCoeff" + std::to_string(state),
           0.0,
           freeBounds[state] * freeBounds[state],
           0.0);
     }
-    addVariable(
+    AddVariable(
         &selectedInfidelityVar,
         "selectedInfidelity",
         -SCIPinfinity(scip),
         SCIPinfinity(scip),
         0.0);
-    addVariable(
+    AddVariable(
         &referenceVarianceVar,
         "referenceVariance",
         0.0,
         SCIPinfinity(scip),
         1.0);
 
-    const auto addLinearConstraint = [&](const std::string& name,
+    const auto AddLinearConstraint = [&](const std::string& name,
                                          const std::vector<SCIP_VAR*>& vars,
                                          const std::vector<SCIP_Real>& coefs,
                                          double lhs,
                                          double rhs) {
       SCIP_CONS* constraint = nullptr;
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPcreateConsBasicLinear(
               scip,
               &constraint,
@@ -871,10 +898,10 @@ Eigen::VectorXd Memory::SolveLowestVarianceWorstStateWithScip(
               rhs),
           "creating linear constraint " + name);
       constraints.push_back(constraint);
-      requireScipSuccess(SCIPaddCons(scip, constraint), "adding linear constraint " + name);
+      RequireScipSuccess(SCIPaddCons(scip, constraint), "adding linear constraint " + name);
     };
 
-    const auto addQuadraticConstraint = [&](const std::string& name,
+    const auto AddQuadraticConstraint = [&](const std::string& name,
                                             const std::vector<SCIP_VAR*>& linVars,
                                             const std::vector<SCIP_Real>& linCoefs,
                                             const std::vector<SCIP_VAR*>& quadVars1,
@@ -883,7 +910,7 @@ Eigen::VectorXd Memory::SolveLowestVarianceWorstStateWithScip(
                                             double lhs,
                                             double rhs) {
       SCIP_CONS* constraint = nullptr;
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPcreateConsBasicQuadraticNonlinear(
               scip,
               &constraint,
@@ -899,37 +926,37 @@ Eigen::VectorXd Memory::SolveLowestVarianceWorstStateWithScip(
               rhs),
           "creating quadratic constraint " + name);
       constraints.push_back(constraint);
-      requireScipSuccess(SCIPaddCons(scip, constraint), "adding quadratic constraint " + name);
+      RequireScipSuccess(SCIPaddCons(scip, constraint), "adding quadratic constraint " + name);
     };
 
-    addLinearConstraint("pairSumX", {stateVars[0], stateVars[1]}, {1.0, 1.0}, 1.0 / 3.0, 1.0 / 3.0);
-    addLinearConstraint("pairSumY", {stateVars[2], stateVars[3]}, {1.0, 1.0}, 1.0 / 3.0, 1.0 / 3.0);
-    addLinearConstraint("pairSumZ", {stateVars[4], stateVars[5]}, {1.0, 1.0}, 1.0 / 3.0, 1.0 / 3.0);
-    addLinearConstraint(
+    AddLinearConstraint("pairSumX", {stateVars[0], stateVars[1]}, {1.0, 1.0}, 1.0 / 3.0, 1.0 / 3.0);
+    AddLinearConstraint("pairSumY", {stateVars[2], stateVars[3]}, {1.0, 1.0}, 1.0 / 3.0, 1.0 / 3.0);
+    AddLinearConstraint("pairSumZ", {stateVars[4], stateVars[5]}, {1.0, 1.0}, 1.0 / 3.0, 1.0 / 3.0);
+    AddLinearConstraint(
         "freeCoeffSum",
         {freeVars[0], freeVars[1], freeVars[2], freeVars[3], freeVars[4], freeVars[5]},
         {1.0, 1.0, 1.0, 1.0, 1.0, 1.0},
         1.0,
         1.0);
-    addLinearConstraint(
+    AddLinearConstraint(
         "sameStateX",
         {freeVars[0], freeVars[1], stateVars[0], stateVars[1]},
         {1.0, -1.0, -1.0, 1.0},
         0.0,
         0.0);
-    addLinearConstraint(
+    AddLinearConstraint(
         "sameStateY",
         {freeVars[2], freeVars[3], stateVars[2], stateVars[3]},
         {1.0, -1.0, -1.0, 1.0},
         0.0,
         0.0);
-    addLinearConstraint(
+    AddLinearConstraint(
         "sameStateZ",
         {freeVars[4], freeVars[5], stateVars[4], stateVars[5]},
         {1.0, -1.0, -1.0, 1.0},
         0.0,
         0.0);
-    addLinearConstraint(
+    AddLinearConstraint(
         "preserveWorstInfidelity",
         {selectedInfidelityVar},
         {1.0},
@@ -950,10 +977,10 @@ Eigen::VectorXd Memory::SolveLowestVarianceWorstStateWithScip(
       pureVars2.push_back(stateVars[minusIndex]);
       pureCoefs.push_back(-2.0);
     }
-    addQuadraticConstraint("pureState", {}, {}, pureVars1, pureVars2, pureCoefs, 1.0, 1.0);
+    AddQuadraticConstraint("pureState", {}, {}, pureVars1, pureVars2, pureCoefs, 1.0, 1.0);
 
     for (int state = 0; state < MEMORY_STATE_COUNT; ++state) {
-      addQuadraticConstraint(
+      AddQuadraticConstraint(
           "squareLift" + std::to_string(state),
           {squareVars[state]},
           {1.0},
@@ -979,7 +1006,7 @@ Eigen::VectorXd Memory::SolveLowestVarianceWorstStateWithScip(
         infidelityQuadCoefs.push_back(-matrixCoefficient);
       }
     }
-    addQuadraticConstraint(
+    AddQuadraticConstraint(
         "selectedInfidelityDefinition",
         infidelityLinVars,
         infidelityLinCoefs,
@@ -1004,7 +1031,7 @@ Eigen::VectorXd Memory::SolveLowestVarianceWorstStateWithScip(
         varianceQuadCoefs.push_back(-matrixCoefficient);
       }
     }
-    addQuadraticConstraint(
+    AddQuadraticConstraint(
         "referenceVarianceDefinition",
         varianceLinVars,
         varianceLinCoefs,
@@ -1014,7 +1041,7 @@ Eigen::VectorXd Memory::SolveLowestVarianceWorstStateWithScip(
         0.0,
         0.0);
 
-    requireScipSuccess(SCIPsolve(scip), "solving the lowest variance worst-state problem");
+    RequireScipSuccess(SCIPsolve(scip), "solving the lowest variance worst-state problem");
     SCIP_SOL* bestSolution = SCIPgetBestSol(scip);
     if (bestSolution == nullptr) {
       throw std::runtime_error("Memory::SolveLowestVarianceWorstStateWithScip: SCIP returned no solution");
@@ -1036,10 +1063,10 @@ Eigen::VectorXd Memory::SolveLowestVarianceWorstStateWithScip(
     for (int state = 0; state < MEMORY_STATE_COUNT; ++state) {
       stateCoefficients[state] = SCIPgetSolVal(scip, bestSolution, stateVars[state]);
     }
-    cleanup();
+    Cleanup();
     return stateCoefficients;
   } catch (...) {
-    cleanup();
+    Cleanup();
     throw;
   }
 }
@@ -1063,7 +1090,7 @@ Eigen::VectorXd Memory::SolveMinimumVarianceDecompositionWithScip(
   std::vector<SCIP_VAR*> squareVars(MEMORY_STATE_COUNT, nullptr);
   SCIP_VAR* pointVarianceVar = nullptr;
 
-  const auto cleanup = [&]() {
+  const auto Cleanup = [&]() {
     if (scip == nullptr) {
       return;
     }
@@ -1080,7 +1107,7 @@ Eigen::VectorXd Memory::SolveMinimumVarianceDecompositionWithScip(
     SCIPfree(&scip);
   };
 
-  const auto requireScipSuccess = [](SCIP_RETCODE returnCode, const std::string& action) {
+  const auto RequireScipSuccess = [](SCIP_RETCODE returnCode, const std::string& action) {
     if (returnCode != SCIP_OKAY) {
       throw std::runtime_error(
           "Memory::SolveMinimumVarianceDecompositionWithScip: SCIP failed while " + action +
@@ -1089,27 +1116,27 @@ Eigen::VectorXd Memory::SolveMinimumVarianceDecompositionWithScip(
   };
 
   try {
-    requireScipSuccess(SCIPcreate(&scip), "creating the solver");
-    requireScipSuccess(SCIPincludeDefaultPlugins(scip), "including default plugins");
-    requireScipSuccess(SCIPcreateProbBasic(scip, "memory_wrst_decomposition"), "creating the problem");
-    requireScipSuccess(SCIPsetObjsense(scip, SCIP_OBJSENSE_MINIMIZE), "setting objective sense");
-    requireScipSuccess(SCIPsetIntParam(scip, "display/verblevel", 0), "silencing solver output");
-    requireScipSuccess(
+    RequireScipSuccess(SCIPcreate(&scip), "creating the solver");
+    RequireScipSuccess(SCIPincludeDefaultPlugins(scip), "including default plugins");
+    RequireScipSuccess(SCIPcreateProbBasic(scip, "memory_wrst_decomposition"), "creating the problem");
+    RequireScipSuccess(SCIPsetObjsense(scip, SCIP_OBJSENSE_MINIMIZE), "setting objective sense");
+    RequireScipSuccess(SCIPsetIntParam(scip, "display/verblevel", 0), "silencing solver output");
+    RequireScipSuccess(
         SCIPsetRealParam(scip, "numerics/feastol", MEMORY_SCIP_FEASIBILITY_TOLERANCE),
         "setting feasibility tolerance");
-    requireScipSuccess(
+    RequireScipSuccess(
         SCIPsetRealParam(scip, "limits/absgap", MEMORY_SCIP_ABSOLUTE_GAP),
         "setting absolute gap limit");
-    requireScipSuccess(
+    RequireScipSuccess(
         SCIPsetRealParam(scip, "limits/time", MEMORY_SCIP_TIME_LIMIT_SECONDS),
         "setting time limit");
 
-    const auto addVariable = [&](SCIP_VAR** variable,
+    const auto AddVariable = [&](SCIP_VAR** variable,
                                  const std::string& name,
                                  double lowerBound,
                                  double upperBound,
                                  double objective) {
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPcreateVarBasic(
               scip,
               variable,
@@ -1120,37 +1147,37 @@ Eigen::VectorXd Memory::SolveMinimumVarianceDecompositionWithScip(
               SCIP_VARTYPE_CONTINUOUS),
           "creating variable " + name);
       variables.push_back(*variable);
-      requireScipSuccess(SCIPaddVar(scip, *variable), "adding variable " + name);
+      RequireScipSuccess(SCIPaddVar(scip, *variable), "adding variable " + name);
     };
 
     for (int state = 0; state < MEMORY_STATE_COUNT; ++state) {
-      addVariable(
+      AddVariable(
           &freeVars[state],
           "freeCoeff" + std::to_string(state),
           -freeBounds[state],
           freeBounds[state],
           0.0);
-      addVariable(
+      AddVariable(
           &squareVars[state],
           "squareCoeff" + std::to_string(state),
           0.0,
           freeBounds[state] * freeBounds[state],
           0.0);
     }
-    addVariable(
+    AddVariable(
         &pointVarianceVar,
         "pointVariance",
         0.0,
         SCIPinfinity(scip),
         1.0);
 
-    const auto addLinearConstraint = [&](const std::string& name,
+    const auto AddLinearConstraint = [&](const std::string& name,
                                          const std::vector<SCIP_VAR*>& vars,
                                          const std::vector<SCIP_Real>& coefs,
                                          double lhs,
                                          double rhs) {
       SCIP_CONS* constraint = nullptr;
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPcreateConsBasicLinear(
               scip,
               &constraint,
@@ -1162,10 +1189,10 @@ Eigen::VectorXd Memory::SolveMinimumVarianceDecompositionWithScip(
               rhs),
           "creating linear constraint " + name);
       constraints.push_back(constraint);
-      requireScipSuccess(SCIPaddCons(scip, constraint), "adding linear constraint " + name);
+      RequireScipSuccess(SCIPaddCons(scip, constraint), "adding linear constraint " + name);
     };
 
-    const auto addQuadraticConstraint = [&](const std::string& name,
+    const auto AddQuadraticConstraint = [&](const std::string& name,
                                             const std::vector<SCIP_VAR*>& linVars,
                                             const std::vector<SCIP_Real>& linCoefs,
                                             const std::vector<SCIP_VAR*>& quadVars1,
@@ -1174,7 +1201,7 @@ Eigen::VectorXd Memory::SolveMinimumVarianceDecompositionWithScip(
                                             double lhs,
                                             double rhs) {
       SCIP_CONS* constraint = nullptr;
-      requireScipSuccess(
+      RequireScipSuccess(
           SCIPcreateConsBasicQuadraticNonlinear(
               scip,
               &constraint,
@@ -1190,28 +1217,28 @@ Eigen::VectorXd Memory::SolveMinimumVarianceDecompositionWithScip(
               rhs),
           "creating quadratic constraint " + name);
       constraints.push_back(constraint);
-      requireScipSuccess(SCIPaddCons(scip, constraint), "adding quadratic constraint " + name);
+      RequireScipSuccess(SCIPaddCons(scip, constraint), "adding quadratic constraint " + name);
     };
 
-    addLinearConstraint(
+    AddLinearConstraint(
         "freeCoeffSum",
         {freeVars[0], freeVars[1], freeVars[2], freeVars[3], freeVars[4], freeVars[5]},
         {1.0, 1.0, 1.0, 1.0, 1.0, 1.0},
         1.0,
         1.0);
-    addLinearConstraint(
+    AddLinearConstraint(
         "fixedStateX",
         {freeVars[0], freeVars[1]},
         {1.0, -1.0},
         selectedStateCoefficients[0] - selectedStateCoefficients[1],
         selectedStateCoefficients[0] - selectedStateCoefficients[1]);
-    addLinearConstraint(
+    AddLinearConstraint(
         "fixedStateY",
         {freeVars[2], freeVars[3]},
         {1.0, -1.0},
         selectedStateCoefficients[2] - selectedStateCoefficients[3],
         selectedStateCoefficients[2] - selectedStateCoefficients[3]);
-    addLinearConstraint(
+    AddLinearConstraint(
         "fixedStateZ",
         {freeVars[4], freeVars[5]},
         {1.0, -1.0},
@@ -1219,7 +1246,7 @@ Eigen::VectorXd Memory::SolveMinimumVarianceDecompositionWithScip(
         selectedStateCoefficients[4] - selectedStateCoefficients[5]);
 
     for (int state = 0; state < MEMORY_STATE_COUNT; ++state) {
-      addQuadraticConstraint(
+      AddQuadraticConstraint(
           "squareLift" + std::to_string(state),
           {squareVars[state]},
           {1.0},
@@ -1245,7 +1272,7 @@ Eigen::VectorXd Memory::SolveMinimumVarianceDecompositionWithScip(
         varianceQuadCoefs.push_back(-matrixCoefficient);
       }
     }
-    addQuadraticConstraint(
+    AddQuadraticConstraint(
         "pointVarianceDefinition",
         varianceLinVars,
         varianceLinCoefs,
@@ -1255,7 +1282,7 @@ Eigen::VectorXd Memory::SolveMinimumVarianceDecompositionWithScip(
         0.0,
         0.0);
 
-    requireScipSuccess(SCIPsolve(scip), "solving the minimum variance decomposition problem");
+    RequireScipSuccess(SCIPsolve(scip), "solving the minimum variance decomposition problem");
     SCIP_SOL* bestSolution = SCIPgetBestSol(scip);
     if (bestSolution == nullptr) {
       throw std::runtime_error("Memory::SolveMinimumVarianceDecompositionWithScip: SCIP returned no solution");
@@ -1277,10 +1304,10 @@ Eigen::VectorXd Memory::SolveMinimumVarianceDecompositionWithScip(
     for (int state = 0; state < MEMORY_STATE_COUNT; ++state) {
       freeCoefficients[state] = SCIPgetSolVal(scip, bestSolution, freeVars[state]);
     }
-    cleanup();
+    Cleanup();
     return freeCoefficients;
   } catch (...) {
-    cleanup();
+    Cleanup();
     throw;
   }
 }

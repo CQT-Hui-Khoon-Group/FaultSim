@@ -6,7 +6,7 @@
 /// for constructing and simulating arbitrary quantum circuits in the FaultSim program. The class
 /// acts as a factory and wrapper that dynamically selects and instantiates specific circuit
 /// implementations based on configuration strings, supporting memory circuits, random Clifford
-/// circuits, Bell pair preparations, and other quantum circuit types.
+/// circuits, file-backed layouts, and other integrated quantum circuit types.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -51,7 +51,7 @@ class Circuit {
     ////////////////////////////////////////////////////////////////
     /// @brief Constructs a Circuit object based on a descriptor string.
     ///
-    /// This constructor parses the `circuitName` argument to determine which specific
+    /// This constructor parses the @p circuitConfig argument to determine which specific
     /// type of circuit to instantiate. The argument can include optional arguments
     /// (e.g. "Random(4|10|42|nn)") and must match a registered circuit type.
     ///
@@ -111,6 +111,7 @@ class Circuit {
     ///
     /// @param componentCircuitConfig Full component identifier (e.g. `Memory(+X|+Z)`).
     /// @param noise Noise model providing localization.
+    /// @return True if the component's logical preparation or measurement sites are noisy.
     //////////////////////////////////////////////////////////////////////////////////////////////////
     static bool HasSPAMErrors(
         const std::string& componentCircuitConfig,
@@ -209,8 +210,10 @@ class Circuit {
     /// @brief Move constructor (noexcept).
     ///
     /// Moves circuit implementation ownership into this wrapper.
+    ///
+    /// @param other Circuit wrapper whose implementation ownership is transferred.
     ////////////////////////////////////////////////////////////
-    Circuit(Circuit&&) noexcept = default;
+    Circuit(Circuit&& other) noexcept = default;
 
     ////////////////////////////////////////////////////////////
     /// @brief Move assignment operator (noexcept).

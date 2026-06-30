@@ -40,7 +40,7 @@ Localization::Localization(
         "The specified localization '" + localizationScheme +
         "' is not implemented.\n"
         "Please check the file src/Simulation/Noise/Localization/Localization.hpp to ensure\n"
-        "the specified localization is integrated properly.\n");
+        "the specified localization is registered.\n");
   }
 }
 

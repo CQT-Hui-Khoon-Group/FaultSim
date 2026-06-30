@@ -118,12 +118,18 @@ class LocalizationFile : public LocalizationBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns whether a gate type is valid for logical gate selection.
+    ///
+    /// @param operationType Operation type to validate.
+    /// @return True if @p operationType is accepted in logical selectors.
     ////////////////////////////////////////////////////////////
     bool IsValidLogicalGateType(
         const std::string& operationType) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns whether a gate type is valid for physical gate rules.
+    ///
+    /// @param operationType Operation type to validate.
+    /// @return True if @p operationType is accepted in physical gate rules.
     ////////////////////////////////////////////////////////////
     bool IsValidPhysicalGateType(
         const std::string& operationType) const;
@@ -174,6 +180,11 @@ class LocalizationFile : public LocalizationBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns whether a logical selector matches an operation.
+    ///
+    /// @param operationType Logical operation type being tested.
+    /// @param allOperations Whether the selector matches every operation.
+    /// @param operations Explicit operation set used when @p allOperations is false.
+    /// @return True if the selector applies to @p operationType.
     ////////////////////////////////////////////////////////////
     bool MatchesLogicalSelector(
         const std::string& operationType,

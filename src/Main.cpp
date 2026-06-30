@@ -3,10 +3,10 @@
 /// @brief Program entry point and orchestration for FaultSim quantum error correction simulation.
 ///
 /// This file contains the main function, which serves as the entry point for the FaultSim
-/// quantum error correction simulation program. The main function orchestrates the complete
+/// quantum error correction simulation program. The main function orchestrates the configured
 /// simulation workflow including configuration initialization, simulation execution,
-/// result collation, data visualization, and program termination with comprehensive
-/// exception handling for robust error management.
+/// result collation, data visualization, and program termination with top-level
+/// exception handling.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -206,8 +206,16 @@ void Conclude() {
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Entry point for the FaultSim command-line application.
+///
+/// @param argc Argument count supplied by the shell.
+/// @param argv Argument vector supplied by the shell.
+/// @return Process exit code.
+////////////////////////////////////////////////////////////
 int main(
-    int argc, char** argv) {
+    int argc,
+    char** argv) {
   try {
     Configurator cfg(argc, argv);
     Welcome(cfg);

@@ -55,9 +55,9 @@ struct TestPathResetListenerRegistrar {
   }
 };
 
-const TestPathResetListenerRegistrar testPathResetListenerRegistrar;
+const TestPathResetListenerRegistrar TEST_PATH_RESET_LISTENER_REGISTRAR;
 
-::testing::Environment* const testPathEnvironment =
+::testing::Environment* const TEST_PATH_ENVIRONMENT =
     ::testing::AddGlobalTestEnvironment(new TestPathEnvironment());
 
 }  // namespace
@@ -84,22 +84,18 @@ protected:
 };
 
 ///////////////////////////////////////////
-/// @brief Main construction and basic functionality
+/// @brief Main test fixture setup
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies that the main-related test fixture creates its temporary workspace.
 ///////////////////////////////////////////
-TEST_F(MainTest, MainConstruction) {
-    // Test that we can create a Main object
-    EXPECT_NO_THROW({
-        // Note: Main class may not have default constructor, testing utility functions instead
-        // Basic construction should work
-    });
+TEST_F(MainTest, MainFixtureSetup) {
+    EXPECT_TRUE(std::filesystem::exists(testDir));
 }
 
 ///////////////////////////////////////////
 /// @brief main function parameter validation
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies main function parameter validation using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(MainTest, MainFunctionParameterValidation) {
     // Test valid parameters for the main function
@@ -108,7 +104,7 @@ TEST_F(MainTest, MainFunctionParameterValidation) {
     std::string noiseScheme = "Depolarizing(X:1|Y:1|Z:1)";
     std::tuple<double, double, int> noiseRange = {0.001, 0.1, 10};
     (void)noiseRange; // Suppress unused variable warning
-    std::vector<std::string> decoderNames = {"MWPM", "UnionFind"};
+    std::vector<std::string> decoderNames = {"MWPM", "Native"};
     int batchSize = 1000;
     double convergenceThreshold = 0.001;
     double confidenceLevel = 95.0;
@@ -145,7 +141,7 @@ TEST_F(MainTest, MainFunctionParameterValidation) {
 ///////////////////////////////////////////
 /// @brief main function noise parameter generation
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies main function noise parameter generation using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(MainTest, MainFunctionNoiseParameterGeneration) {
     // Test various noise ranges
@@ -185,7 +181,7 @@ TEST_F(MainTest, MainFunctionNoiseParameterGeneration) {
 ///////////////////////////////////////////
 /// @brief main function fault distribution analysis
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies main function fault distribution analysis using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(MainTest, MainFunctionFaultDistributionAnalysis) {
     // Test basic fault count validation
@@ -216,7 +212,7 @@ TEST_F(MainTest, MainFunctionFaultDistributionAnalysis) {
 ///////////////////////////////////////////
 /// @brief main function statistical computations
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies main function statistical computations using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(MainTest, MainFunctionStatisticalComputations) {
     // Test with various data sets
@@ -255,7 +251,7 @@ TEST_F(MainTest, MainFunctionStatisticalComputations) {
 ///////////////////////////////////////////
 /// @brief main function confidence interval calculations
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies main function confidence interval calculations using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(MainTest, MainFunctionConfidenceIntervalCalculations) {
     // Test with various data sets and confidence levels
@@ -290,7 +286,7 @@ TEST_F(MainTest, MainFunctionConfidenceIntervalCalculations) {
 ///////////////////////////////////////////
 /// @brief main function batch execution parameters
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies main function batch execution parameters using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(MainTest, MainFunctionBatchExecutionParameters) {
     // Test basic batch parameter validation
@@ -335,7 +331,7 @@ TEST_F(MainTest, MainFunctionBatchExecutionParameters) {
 ///////////////////////////////////////////
 /// @brief main function parameter combination validation
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies main function parameter combination validation using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(MainTest, MainFunctionParameterCombinationValidation) {
     // Test that parameter combinations work together
@@ -360,10 +356,8 @@ TEST_F(MainTest, MainFunctionParameterCombinationValidation) {
     
     std::vector<std::vector<std::string>> decoderNameSets = {
         {"MWPM"},
-        {"UnionFind"},
-        {"PyMatching"},
-        {"MWPM", "UnionFind"},
-        {"MWPM", "UnionFind", "PyMatching"}
+        {"Native"},
+        {"MWPM", "Native"}
     };
     
     for (const auto& circuitName : circuitNames) {
@@ -395,7 +389,7 @@ TEST_F(MainTest, MainFunctionParameterCombinationValidation) {
                     // Test that decoder names are valid
                     for (const auto& decoder : decoderNames) {
                         EXPECT_FALSE(decoder.empty());
-                        EXPECT_TRUE(decoder == "MWPM" || decoder == "UnionFind" || decoder == "PyMatching");
+                        EXPECT_TRUE(decoder == "MWPM" || decoder == "Native");
                     }
                 }
             }
@@ -406,7 +400,7 @@ TEST_F(MainTest, MainFunctionParameterCombinationValidation) {
 ///////////////////////////////////////////
 /// @brief main function edge cases and boundary conditions
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies main function edge cases and boundary conditions using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(MainTest, MainFunctionEdgeCasesAndBoundaryConditions) {
     // Test edge case parameter values
@@ -461,7 +455,7 @@ TEST_F(MainTest, MainFunctionEdgeCasesAndBoundaryConditions) {
 ///////////////////////////////////////////
 /// @brief main function performance characteristics
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies main function performance characteristics using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(MainTest, MainFunctionPerformanceCharacteristics) {
     // Test that parameter parsing is fast
@@ -495,14 +489,14 @@ TEST_F(MainTest, MainFunctionPerformanceCharacteristics) {
 ///////////////////////////////////////////
 /// @brief main function error handling
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies main function error handling using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(MainTest, MainFunctionErrorHandling) {
     // Test with invalid parameters
     std::vector<std::string> invalidCircuits = {
         "InvalidCircuit",
         "Memory(InvalidState)",
-        "BellPair(Invalid)"
+        "Random(Invalid)"
     };
     
     for (const auto& circuit : invalidCircuits) {
@@ -510,6 +504,8 @@ TEST_F(MainTest, MainFunctionErrorHandling) {
         
         if (type == "Memory" && args.find("Invalid") != std::string::npos) {
             EXPECT_TRUE(true); // Invalid state detected
+        } else if (type == "Random" && args.find("Invalid") != std::string::npos) {
+            EXPECT_TRUE(true); // Invalid random circuit argument detected
         } else if (type == "InvalidCircuit") {
             EXPECT_TRUE(true); // Invalid circuit type detected
         }

@@ -2,7 +2,7 @@
 /// @file test_visualization.cpp
 /// @brief Tests for plotting helpers, output paths, and visualization configuration in FaultSim
 ///
-/// Validates plot format maps, script generation, directory handling, and error paths for
+/// Checks plot format maps, script generation, directory handling, and error paths for
 /// visualization utilities used to summarize simulation results.
 ///
 /// Author: Mark Myers II with the aid of Cursor
@@ -57,7 +57,7 @@ static void ExpectSeriesNear(
 ///////////////////////////////////////////
 /// @brief PLOT_EXTENSIONS constant
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies PLOT_EXTENSIONS constant using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, PlotExtensions) {
     EXPECT_EQ(PLOT_EXTENSIONS.at("png"), "pngcairo");
@@ -70,7 +70,7 @@ TEST_F(VisualizationTest, PlotExtensions) {
 ///////////////////////////////////////////
 /// @brief COLORS constant
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies COLORS constant using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, Colors) {
     EXPECT_EQ(COLORS.size(), 9);
@@ -88,7 +88,7 @@ TEST_F(VisualizationTest, Colors) {
 ///////////////////////////////////////////
 /// @brief DASH_TYPES constant
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies DASH_TYPES constant using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, DashTypes) {
     EXPECT_EQ(DASH_TYPES.size(), 6);
@@ -100,7 +100,7 @@ TEST_F(VisualizationTest, DashTypes) {
 ///////////////////////////////////////////
 /// @brief BINS constant
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies BINS constant using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, Bins) {
     EXPECT_EQ(BINS, 50);
@@ -109,7 +109,7 @@ TEST_F(VisualizationTest, Bins) {
 ///////////////////////////////////////////
 /// @brief PlotCommandConfig struct
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies PlotCommandConfig struct using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, PlotCommandConfigDefaultValues) {
     PlotCommandConfig config;
@@ -138,9 +138,9 @@ TEST_F(VisualizationTest, PlotCommandConfigDefaultValues) {
 }
 
 ///////////////////////////////////////////
-/// @brief Plot Command Config Custom Values
+/// @brief PlotCommandConfig custom values
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies PlotCommandConfig custom values using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, PlotCommandConfigCustomValues) {
     PlotCommandConfig config;
@@ -196,9 +196,9 @@ TEST_F(VisualizationTest, PlotCommandConfigCustomValues) {
 }
 
 ///////////////////////////////////////////
-/// @brief Plot Command Config Data File Info
+/// @brief PlotCommandConfig data-file entries
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies PlotCommandConfig data-file entries using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, PlotCommandConfigDataFileInfo) {
     PlotCommandConfig config;
@@ -227,7 +227,7 @@ TEST_F(VisualizationTest, PlotCommandConfigDataFileInfo) {
 ///////////////////////////////////////////
 /// @brief HEXtoRGB function
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies HEXtoRGB function using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, HEXtoRGBBasic) {
     auto rgb = HEXtoRGB("#FF0000");
@@ -247,9 +247,9 @@ TEST_F(VisualizationTest, HEXtoRGBBasic) {
 }
 
 ///////////////////////////////////////////
-/// @brief HE Xto RGB Mixed
+/// @brief HEXtoRGB mixed color values
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies HEXtoRGB mixed color values using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, HEXtoRGBMixed) {
     auto rgb = HEXtoRGB("#FFAA00");
@@ -264,9 +264,9 @@ TEST_F(VisualizationTest, HEXtoRGBMixed) {
 }
 
 ///////////////////////////////////////////
-/// @brief HE Xto RGB Edge Cases
+/// @brief HEXtoRGB edge cases
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies HEXtoRGB edge cases using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, HEXtoRGBEdgeCases) {
     auto rgb = HEXtoRGB("#000000");
@@ -283,7 +283,7 @@ TEST_F(VisualizationTest, HEXtoRGBEdgeCases) {
 ///////////////////////////////////////////
 /// @brief RGBtoHEX function
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies RGBtoHEX function using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, RGBtoHEXBasic) {
     std::tuple<int, int, int> rgb{255, 0, 0};
@@ -300,9 +300,9 @@ TEST_F(VisualizationTest, RGBtoHEXBasic) {
 }
 
 ///////////////////////////////////////////
-/// @brief RG Bto HEX Mixed
+/// @brief RGBtoHEX mixed color values
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies RGBtoHEX mixed color values using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, RGBtoHEXMixed) {
     std::tuple<int, int, int> rgb{255, 170, 0};
@@ -315,9 +315,9 @@ TEST_F(VisualizationTest, RGBtoHEXMixed) {
 }
 
 ///////////////////////////////////////////
-/// @brief RG Bto HEX Edge Cases
+/// @brief RGBtoHEX edge cases
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies RGBtoHEX edge cases using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, RGBtoHEXEdgeCases) {
     std::tuple<int, int, int> rgb{0, 0, 0};
@@ -332,7 +332,7 @@ TEST_F(VisualizationTest, RGBtoHEXEdgeCases) {
 ///////////////////////////////////////////
 /// @brief RGBtoHSV function
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies RGBtoHSV function using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, RGBtoHSVBasic) {
     auto hsv = RGBtoHSV({255, 0, 0});  // Red
@@ -352,9 +352,9 @@ TEST_F(VisualizationTest, RGBtoHSVBasic) {
 }
 
 ///////////////////////////////////////////
-/// @brief RG Bto HSV Mixed
+/// @brief RGBtoHSV mixed color values
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies RGBtoHSV mixed color values using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, RGBtoHSVMixed) {
     auto hsv = RGBtoHSV({255, 255, 0});  // Yellow
@@ -369,9 +369,9 @@ TEST_F(VisualizationTest, RGBtoHSVMixed) {
 }
 
 ///////////////////////////////////////////
-/// @brief RG Bto HSV Edge Cases
+/// @brief RGBtoHSV edge cases
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies RGBtoHSV edge cases using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, RGBtoHSVEdgeCases) {
     auto hsv = RGBtoHSV({0, 0, 0});  // Black
@@ -388,7 +388,7 @@ TEST_F(VisualizationTest, RGBtoHSVEdgeCases) {
 ///////////////////////////////////////////
 /// @brief HSVtoRGB function
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies HSVtoRGB function using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, HSVtoRGBBasic) {
     auto rgb = HSVtoRGB({0.0, 1.0, 1.0});  // Red
@@ -408,9 +408,9 @@ TEST_F(VisualizationTest, HSVtoRGBBasic) {
 }
 
 ///////////////////////////////////////////
-/// @brief HS Vto RGB Mixed
+/// @brief HSVtoRGB mixed color values
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies HSVtoRGB mixed color values using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, HSVtoRGBMixed) {
     auto rgb = HSVtoRGB({60.0, 1.0, 1.0});  // Yellow
@@ -425,9 +425,9 @@ TEST_F(VisualizationTest, HSVtoRGBMixed) {
 }
 
 ///////////////////////////////////////////
-/// @brief HS Vto RGB Edge Cases
+/// @brief HSVtoRGB edge cases
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies HSVtoRGB edge cases using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, HSVtoRGBEdgeCases) {
     auto rgb = HSVtoRGB({0.0, 0.0, 0.0});  // Black
@@ -444,7 +444,7 @@ TEST_F(VisualizationTest, HSVtoRGBEdgeCases) {
 ///////////////////////////////////////////
 /// @brief GetColorShades function
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies GetColorShades function using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, GetColorShades) {
     std::string baseColor = "#FF0000";  // Red
@@ -464,9 +464,9 @@ TEST_F(VisualizationTest, GetColorShades) {
 }
 
 ///////////////////////////////////////////
-/// @brief Get Color Shades Single
+/// @brief GetColorShades single shade
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies GetColorShades single shade using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, GetColorShadesSingle) {
     std::string baseColor = "#00FF00";  // Green
@@ -477,9 +477,9 @@ TEST_F(VisualizationTest, GetColorShadesSingle) {
 }
 
 ///////////////////////////////////////////
-/// @brief Get Color Shades Many
+/// @brief GetColorShades multiple shades
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies GetColorShades multiple shades using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, GetColorShadesMany) {
     std::string baseColor = "#0000FF";  // Blue
@@ -498,7 +498,7 @@ TEST_F(VisualizationTest, GetColorShadesMany) {
 ///////////////////////////////////////////
 /// @brief MakeMonoSubtitle function
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies MakeMonoSubtitle function using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, MakeMonoSubtitleNone) {
     std::string subtitle = MakeMonoSubtitle(false, "Circuit1", false, "Decoder1", 
@@ -507,9 +507,9 @@ TEST_F(VisualizationTest, MakeMonoSubtitleNone) {
 }
 
 ///////////////////////////////////////////
-/// @brief Make Mono Subtitle Single
+/// @brief MakeMonoSubtitle single field
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies MakeMonoSubtitle single field using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, MakeMonoSubtitleSingle) {
     std::string subtitle = MakeMonoSubtitle(true, "Circuit1", false, "Decoder1", 
@@ -518,9 +518,9 @@ TEST_F(VisualizationTest, MakeMonoSubtitleSingle) {
 }
 
 ///////////////////////////////////////////
-/// @brief Make Mono Subtitle Multiple
+/// @brief MakeMonoSubtitle multiple fields
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies MakeMonoSubtitle multiple fields using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, MakeMonoSubtitleMultiple) {
     std::string subtitle = MakeMonoSubtitle(true, "Circuit1", true, "Decoder1", 
@@ -530,9 +530,9 @@ TEST_F(VisualizationTest, MakeMonoSubtitleMultiple) {
 }
 
 ///////////////////////////////////////////
-/// @brief Make Mono Subtitle Partial
+/// @brief MakeMonoSubtitle partial fields
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies MakeMonoSubtitle partial fields using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, MakeMonoSubtitlePartial) {
     std::string subtitle = MakeMonoSubtitle(false, "Circuit1", true, "Decoder1", 
@@ -543,7 +543,7 @@ TEST_F(VisualizationTest, MakeMonoSubtitlePartial) {
 ///////////////////////////////////////////
 /// @brief GetTimestamp function
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies GetTimestamp function using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, GetTimestamp) {
     std::string timestamp1 = GetTimestamp();
@@ -565,7 +565,7 @@ TEST_F(VisualizationTest, GetTimestamp) {
 ///////////////////////////////////////////
 /// @brief BuildGnuplotCommand function
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies BuildGnuplotCommand function using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandBasic) {
     PlotCommandConfig config;
@@ -754,9 +754,9 @@ TEST_F(VisualizationTest, BuildGnuplotCommandGeneratedLogTicsRenderWithGnuplot) 
 }
 
 ///////////////////////////////////////////
-/// @brief Build Gnuplot Command With Boxes
+/// @brief BuildGnuplotCommand with box plots
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies BuildGnuplotCommand with box plots using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandWithBoxes) {
     PlotCommandConfig config;
@@ -771,9 +771,9 @@ TEST_F(VisualizationTest, BuildGnuplotCommandWithBoxes) {
 }
 
 ///////////////////////////////////////////
-/// @brief Build Gnuplot Command Multiple Series
+/// @brief BuildGnuplotCommand with multiple series
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies BuildGnuplotCommand with multiple series using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandMultipleSeries) {
     PlotCommandConfig config;
@@ -853,7 +853,7 @@ TEST_F(VisualizationTest, BuildGnuplotCommandDualAxisBarsAndErrorBars) {
 ///////////////////////////////////////////
 /// @brief ExecuteGnuplotCommand function
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies ExecuteGnuplotCommand function using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, ExecuteGnuplotCommand) {
     // Test with a simple gnuplot command that should not fail.
@@ -878,7 +878,7 @@ TEST_F(VisualizationTest, ExecuteGnuplotCommand) {
 ///////////////////////////////////////////
 /// @brief color conversion round-trip
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies color conversion round-trip using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, ColorConversionRoundTrip) {
     // Test RGB -> HEX -> RGB round trip
@@ -894,7 +894,7 @@ TEST_F(VisualizationTest, ColorConversionRoundTrip) {
 ///////////////////////////////////////////
 /// @brief HSV Conversion Round Trip
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies HSV Conversion Round Trip using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, HSVConversionRoundTrip) {
     // Test RGB -> HSV -> RGB round trip (with some tolerance for rounding)
@@ -911,7 +911,7 @@ TEST_F(VisualizationTest, HSVConversionRoundTrip) {
 ///////////////////////////////////////////
 /// @brief edge cases for color functions
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies edge cases for color functions using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, ColorEdgeCases) {
     // Test with edge case RGB values

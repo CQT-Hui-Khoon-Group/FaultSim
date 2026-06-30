@@ -74,7 +74,7 @@ class CircuitBase {
     ////////////////////////////////////////////////////////////
     /// @brief Virtual destructor for CircuitBase.
     ///
-    /// Ensures derived class destructors are invoked properly
+    /// Ensures derived class destructors are invoked as expected
     /// when deleting via a base class pointer.
     ////////////////////////////////////////////////////////////
     virtual ~CircuitBase() = default;
@@ -115,6 +115,7 @@ class CircuitBase {
     ////////////////////////////////////////////////////////////////
     /// @brief Gets the identifier of the circuit layout.
     ///
+    /// @param filesystemSafe Whether to escape characters that are unsafe in filenames.
     /// @return The name/identifier of the circuit layout.
     ////////////////////////////////////////////////////////////////
     std::string GetCircuitIdentifier(bool filesystemSafe = false) const;
@@ -154,6 +155,8 @@ class CircuitBase {
     /// Empty observables are @c 1.0; otherwise noise-free @c StabilizerState evolution and
     /// @c PeekPauliExpectation, mapped to Pauli-projector success @f$(1 + s\langle P\rangle)/2@f$.
     /// Multiple rows sharing a configuration id are averaged for that key only.
+    ///
+    /// @return Ideal observable success values keyed by circuit configuration id.
     ////////////////////////////////////////////////////////////
     virtual std::unordered_map<std::string, double> CalculateIdealCircuitObservableExpectation() const;
 

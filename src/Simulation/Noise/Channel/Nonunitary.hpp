@@ -89,6 +89,8 @@ class Nonunitary : public ChannelBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Saves the two-qubit correlated Kraus seed matrices.
+    ///
+    /// @param filePath Destination path for the correlated seed data.
     ////////////////////////////////////////////////////////////
     void SaveCorrelatedKrausOperatorSeedToFile(
         const std::filesystem::path& filePath) const;
@@ -103,6 +105,8 @@ class Nonunitary : public ChannelBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Loads the two-qubit correlated Kraus seed matrices.
+    ///
+    /// @param filePath Source path containing the correlated seed data.
     ////////////////////////////////////////////////////////////
     void LoadCorrelatedKrausOperatorSeedFromFile(
         const std::filesystem::path& filePath) const;
@@ -124,35 +128,43 @@ class Nonunitary : public ChannelBase {
 
   private:
     ///////////////////////////////////////////
-    /// Number of Kraus operators.
+    /// @brief Number of Kraus operators.
     ///////////////////////////////////////////
     int numKrausOperators;
 
     ///////////////////////////////////////////
-    /// Identifier for saving/loading.
+    /// @brief Identifier for saving/loading.
     ///////////////////////////////////////////
     int identifier;
 
     ///////////////////////////////////////////
-    /// Relative two-qubit multipliers for K tensor I, I tensor K, and C terms.
+    /// @brief Relative multiplier for @f$K\otimes I@f$ terms.
     ///////////////////////////////////////////
     double alpha1 = 1.0;
+
+    ///////////////////////////////////////////
+    /// @brief Relative multiplier for @f$I\otimes K@f$ terms.
+    ///////////////////////////////////////////
     double alpha2 = 1.0;
+
+    ///////////////////////////////////////////
+    /// @brief Relative multiplier for correlated two-qubit terms.
+    ///////////////////////////////////////////
     double alpha3 = 1.0;
 
     ///////////////////////////////////////////
-    /// Reduced integer-ratio key for two-qubit correlated seed storage.
+    /// @brief Reduced integer-ratio key for two-qubit correlated seed storage.
     ///////////////////////////////////////////
     std::string twoQubitSeedKey = "1_1_1";
 
     ///////////////////////////////////////////
-    /// Vector of random single-qubit matrices (Kraus seed).
+    /// @brief Vector of random single-qubit matrices (Kraus seed).
     /// These are extended to multi-qubit channels using ExtendChannel.
     ///////////////////////////////////////////
     std::vector<Eigen::MatrixXcd> krausSeed;
 
     ///////////////////////////////////////////
-    /// Vector of random two-qubit correlated matrices.
+    /// @brief Vector of random two-qubit correlated matrices.
     ///////////////////////////////////////////
     mutable std::vector<Eigen::MatrixXcd> correlatedKrausSeed;
 };

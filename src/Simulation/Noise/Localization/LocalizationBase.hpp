@@ -3,9 +3,8 @@
 /// @brief Foundational abstract base class for noise localization strategies and spatial-temporal noise distribution.
 ///
 /// This file defines the LocalizationBase class, which serves as the foundational abstract base class for all
-/// noise localization strategies used within FaultSim. LocalizationBase provides comprehensive infrastructure
-/// for managing noise homogeneity across qubits, time, space, and quantum gates, enabling precise control
-/// over noise application patterns for comprehensive error analysis in quantum circuit simulations.
+/// noise localization strategies used within FaultSim. LocalizationBase manages noise homogeneity settings
+/// across qubits, time, space, and quantum gates, and builds localized fault schedules for simulation.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -32,7 +31,9 @@
 #include <vector>
 
 ////////////////////////////////////////////////////////////
-/// Destination where localization calculations are saved
+/// @brief Destination where localization calculations are saved.
+///
+/// @return Path to the localization resource/cache directory.
 ////////////////////////////////////////////////////////////
 inline std::filesystem::path GetLocalizationDir() {
   return RESOURCES_PATH / "Noise/Localization";
@@ -69,10 +70,9 @@ class LocalizationBase {
         const std::string& localizationIdentifier);
 
     ////////////////////////////////////////////////////////////////
-    /// @brief Virtual destructor for proper cleanup of derived classes.
+    /// @brief Virtual destructor for deleting derived localization objects through base pointers.
     ///
-    /// Ensures that when deleting derived objects via base class pointers,
-    /// destructors in derived classes are also executed properly.
+    /// Allows base-pointer deletion to invoke derived destructors.
     ////////////////////////////////////////////////////////////////
     virtual ~LocalizationBase() = default;
 
@@ -106,6 +106,7 @@ class LocalizationBase {
     ///
     /// @param circuitLocation The circuit location of the operation.
     /// @param operationLevel The level of the operation (Logical or Encoded).
+    /// @return True if the operation is localized as noisy.
     ////////////////////////////////////////////////////////////
     virtual bool IsNoisyOperation(
         const CircuitLocation circuitLocation,
@@ -153,6 +154,7 @@ class LocalizationBase {
     /// This function formats the localization scheme identifier along with
     /// any specific parameters.
     ///
+    /// @param filesystemSafe Whether to escape characters that are unsafe in filenames.
     /// @return A formatted string representing the localization identifier.
     ////////////////////////////////////////////////////////////
     std::string GetLocalizationIdentifier(bool filesystemSafe = false) const;
@@ -308,6 +310,10 @@ class LocalizationBase {
     /// and compares normalized non-identity sampling distributions. Used for rejection-sampling and
     /// collation shortcuts in heterogeneous settings.
     ///
+    /// @param noise Noise model providing channel sampling distributions.
+    /// @param referenceNoiseParameter Reference global noise-parameter scale.
+    /// @param targetNoiseParameter Target global noise-parameter scale.
+    /// @param relativeTolerance Allowed relative deviation for normalized weights.
     /// @return True iff every location channel agrees within @p relativeTolerance on the relative weights.
     //////////////////////////////////////////////////////////////////////////////////////////////////
     bool CheckLocalizedSamplingDistributionEquality(
@@ -529,69 +535,69 @@ class LocalizationBase {
     int faultCount = 0;
 
     ///////////////////////////////////////////
-    /// True if non-identity event probabilities are equal across locations.
+    /// @brief Whether non-identity event probabilities are equal across locations.
     ///////////////////////////////////////////
     bool equalProbabilities = false;
 
     ///////////////////////////////////////////
-    /// Covered physical-metric ranges keyed by reference parameter.
+    /// @brief Covered physical-metric ranges keyed by reference parameter.
     ///////////////////////////////////////////
     mutable std::unordered_map<std::int64_t, std::tuple<double, double>> coveredRanges = {};
 
     ///////////////////////////////////////////
-    /// Localized circuit locations and their channel index at encoded level.
+    /// @brief Localized circuit locations and their channel index at encoded level.
     ///////////////////////////////////////////
     std::vector<std::pair<CircuitLocation, uint8_t>> encodedLocalizedInfo = {};
 
     ///////////////////////////////////////////
-    /// Configured per-location noise weights / relative multipliers.
+    /// @brief Configured per-location noise weights or relative multipliers.
     ///////////////////////////////////////////
     std::vector<double> encodedLocalizedWeights = {};
 
     ///////////////////////////////////////////
-    /// Localized schedule indices grouped by noisy cycle and pre/post slot.
+    /// @brief Localized schedule indices grouped by noisy cycle and pre/post slot.
     ///////////////////////////////////////////
     std::unordered_map<std::uint64_t, std::pair<std::vector<std::size_t>, std::vector<std::size_t>>> encodedLocalizedScheduleIndices = {};
 
     ///////////////////////////////////////////
-    /// Cached per-location fault probabilities used for weighted location sampling.
+    /// @brief Cached per-location fault probabilities used for weighted location sampling.
     ///////////////////////////////////////////
     std::vector<double> encodedLocalizedFaultProbabilities = {};
 
     ///////////////////////////////////////////
-    /// Cached sampling distributions grouped by channel, qubit count, and effective noise-parameter lane.
+    /// @brief Cached sampling distributions grouped by channel, qubit count, and effective noise-parameter lane.
     ///////////////////////////////////////////
     std::unordered_map<uint8_t, std::unordered_map<std::uint64_t, std::unordered_map<std::int64_t, std::pair<std::vector<std::string>, std::vector<double>>>>> vectorizedSampleChannelDistributions = {};
 
     ///////////////////////////////////////////
-    /// Exact-to-sampling weight ratios by channel, qubit count, effective noise-parameter lane, and operation.
+    /// @brief Exact-to-sampling weight ratios by channel, qubit count, effective noise-parameter lane, and operation.
     ///////////////////////////////////////////
     std::unordered_map<uint8_t, std::unordered_map<std::uint64_t, std::unordered_map<std::int64_t, std::unordered_map<std::string, double>>>> operationWeights = {};
 
     ///////////////////////////////////////////
-    /// Exact operation distributions by channel, qubit count, and effective noise-parameter lane.
+    /// @brief Exact operation distributions by channel, qubit count, and effective noise-parameter lane.
     ///////////////////////////////////////////
     std::unordered_map<uint8_t, std::unordered_map<std::uint64_t, std::unordered_map<std::int64_t, std::unordered_map<std::string, double>>>> exactChannelDistributions = {};
 
     ///////////////////////////////////////////
-    /// Flag indicating whether to use two-qubit channels for two-qubit gates.
+    /// @brief Whether to use dedicated two-qubit channels for two-qubit gates.
     /// If true, applies a single two-qubit channel to two-qubit gates.
     /// If false, independently applies two single-qubit channels (one per qubit) to two-qubit gates.
     ///////////////////////////////////////////
     bool useTwoQubitChannels = USE_TWO_QUBIT_CHANNELS;
 
     ///////////////////////////////////////////
-    /// Relative strength multiplier for dedicated two-qubit channel locations.
+    /// @brief Relative strength multiplier for dedicated two-qubit channel locations.
     ///////////////////////////////////////////
     double twoQubitChannelStrengthMultiplier = 1.0;
 
     ///////////////////////////////////////////
-    /// Whether configured per-location noise weights are relative multipliers.
+    /// @brief Whether configured per-location noise weights are relative multipliers.
     ///////////////////////////////////////////
     bool relativeChannelInfidelity = true;
 
     ///////////////////////////////////////////
-    /// Global maximum exact/sampling importance ratio before per-operation normalization.
+    /// @brief Global maximum exact/sampling importance ratio before per-operation normalization.
     ///////////////////////////////////////////
     double maxImportanceWeight = 1.0;
 };

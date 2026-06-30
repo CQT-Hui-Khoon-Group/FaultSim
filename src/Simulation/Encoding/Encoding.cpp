@@ -39,9 +39,9 @@ Encoding::Encoding(
   else {
     throw std::invalid_argument(
         "The specified encoding '" + encodingIdentifier +
-        "' has not been implemented or integrated properly. \n"
-        "Please check src/Simulation/Quantum/Encoding/ for the encoding implementation. And check \n"
-        "src/Simulation/Quantum/Encoding/Encoding.hpp to ensure the specified encoding has been integrated properly.\n");
+        "' has not been implemented or registered in the encoding factory. \n"
+        "Please check src/Simulation/Encoding/ for the encoding implementation. And check \n"
+        "src/Simulation/Encoding/Encoding.hpp to confirm the specified encoding is registered.\n");
   }
 }
 

@@ -68,7 +68,7 @@ std::string ConstructParameterizedIdentifier(
     throw std::invalid_argument(
         "ConstructParameterizedIdentifier: bracketType must be exactly two characters: " + bracketType);
   }
-  const auto sanitizeToken = [](std::string token) {
+  const auto SanitizeToken = [](std::string token) {
     std::replace_if(
         token.begin(),
         token.end(),
@@ -77,14 +77,14 @@ std::string ConstructParameterizedIdentifier(
     return token;
   };
   const std::string sanitizedTypeName =
-      filesystemSafe ? sanitizeToken(typeName) : typeName;
+      filesystemSafe ? SanitizeToken(typeName) : typeName;
   const std::string sanitizedParameters =
-      filesystemSafe ? sanitizeToken(parameters) : parameters;
+      filesystemSafe ? SanitizeToken(parameters) : parameters;
   if (parameters.empty()) {
     return sanitizedTypeName;
   }
-  const std::string openBracket = filesystemSafe ? sanitizeToken(std::string(1, bracketType[0])) : std::string(1, bracketType[0]);
-  const std::string closeBracket = filesystemSafe ? sanitizeToken(std::string(1, bracketType[1])) : std::string(1, bracketType[1]);
+  const std::string openBracket = filesystemSafe ? SanitizeToken(std::string(1, bracketType[0])) : std::string(1, bracketType[0]);
+  const std::string closeBracket = filesystemSafe ? SanitizeToken(std::string(1, bracketType[1])) : std::string(1, bracketType[1]);
   return sanitizedTypeName + openBracket + sanitizedParameters + closeBracket;
 }
 

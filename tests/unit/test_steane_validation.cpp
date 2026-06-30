@@ -23,13 +23,13 @@
 
 namespace {
 
-constexpr int brickworkNumQubits = 5;
-constexpr int brickworkDepth = 5;
-constexpr int shotsPerFaultCount = 80;
-constexpr double phenomenologicalNoiseParameter = 1e-3;
-constexpr double expectationUnityTolerance = 1e-9;
-constexpr double singleFaultMeanTolerance = 0.02;
-constexpr double faultSweepDropTolerance = 0.05;
+constexpr int BRICKWORK_NUM_QUBITS = 5;
+constexpr int BRICKWORK_DEPTH = 5;
+constexpr int SHOTS_PER_FAULT_COUNT = 80;
+constexpr double PHENOMENOLOGICAL_NOISE_PARAMETER = 1e-3;
+constexpr double EXPECTATION_UNITY_TOLERANCE = 1e-9;
+constexpr double SINGLE_FAULT_MEAN_TOLERANCE = 0.02;
+constexpr double FAULT_SWEEP_DROP_TOLERANCE = 0.05;
 
 struct SteaneTrialResult {
   double expectation = 0.0;
@@ -234,7 +234,7 @@ int CountInjectedFaultOperations(
   int faultOperationCount = 0;
   for (const auto& [cycleIndex, cycleFaultConfiguration] : faultConfiguration) {
     (void)(cycleIndex);
-    const auto countCycleFaults =
+    const auto CountCycleFaults =
         [&](const std::pair<std::vector<std::size_t>, std::vector<std::uint16_t>>& cycleFaults) {
       for (const std::uint16_t labelIndex : cycleFaults.second) {
         if (labelTable[labelIndex] != "I") {
@@ -242,8 +242,8 @@ int CountInjectedFaultOperations(
         }
       }
     };
-    countCycleFaults(cycleFaultConfiguration.first);
-    countCycleFaults(cycleFaultConfiguration.second);
+    CountCycleFaults(cycleFaultConfiguration.first);
+    CountCycleFaults(cycleFaultConfiguration.second);
   }
   return faultOperationCount;
 }
@@ -328,8 +328,8 @@ TEST_F(SteaneValidationTest, FaultFreeSingleQubitMemory_IdealObservableExpectati
       std::nullopt,
       "StabilizerState");
 
-  EXPECT_NEAR(RunTrialExpectationViaEncoding(encoding, noise, decoding, circuitId), 1.0, expectationUnityTolerance);
-  EXPECT_NEAR(trialResult.expectation, 1.0, expectationUnityTolerance);
+  EXPECT_NEAR(RunTrialExpectationViaEncoding(encoding, noise, decoding, circuitId), 1.0, EXPECTATION_UNITY_TOLERANCE);
+  EXPECT_NEAR(trialResult.expectation, 1.0, EXPECTATION_UNITY_TOLERANCE);
 }
 
 TEST_F(SteaneValidationTest, MemoryIdealSpam_SampledSingleFaultsCorrectedByNativeDecoder) {
@@ -347,9 +347,9 @@ TEST_F(SteaneValidationTest, MemoryIdealSpam_SampledSingleFaultsCorrectedByNativ
 
   Encoding encoding("SteaneCode(1|1)", "StabilizerState");
   SteaneValidationAccessor steaneAccessor("1|1", "StabilizerState");
-  std::tuple<double, double, int> noiseRange{phenomenologicalNoiseParameter, phenomenologicalNoiseParameter, 1};
+  std::tuple<double, double, int> noiseRange{PHENOMENOLOGICAL_NOISE_PARAMETER, PHENOMENOLOGICAL_NOISE_PARAMETER, 1};
   Noise noise("Depolarizing[Phenomenological]", noiseRange);
-  noise.localization().UpdateNoiseParameter(phenomenologicalNoiseParameter, 1);
+  noise.localization().UpdateNoiseParameter(PHENOMENOLOGICAL_NOISE_PARAMETER, 1);
 
   InitializeSteaneExperiment(
       encoding,
@@ -384,7 +384,7 @@ TEST_F(SteaneValidationTest, MemoryIdealSpam_SampledSingleFaultsCorrectedByNativ
         faultConfiguration,
         "StabilizerState");
 
-    if (std::abs(trialResult.expectation - 1.0) <= singleFaultMeanTolerance) {
+    if (std::abs(trialResult.expectation - 1.0) <= SINGLE_FAULT_MEAN_TOLERANCE) {
       ++correctedFaultEvents;
     } else {
       ADD_FAILURE() << "Single-fault trial expectation=" << trialResult.expectation
@@ -413,7 +413,7 @@ TEST_F(SteaneValidationTest, MemoryIdealSpam_FaultCountSweep_CorrectsWeightOneTh
 
   Encoding encoding("SteaneCode(1|1)", "StabilizerState");
   SteaneValidationAccessor steaneAccessor("1|1", "StabilizerState");
-  std::tuple<double, double, int> noiseRange{phenomenologicalNoiseParameter, phenomenologicalNoiseParameter, 1};
+  std::tuple<double, double, int> noiseRange{PHENOMENOLOGICAL_NOISE_PARAMETER, PHENOMENOLOGICAL_NOISE_PARAMETER, 1};
   Noise noise("Depolarizing[Phenomenological]", noiseRange);
 
   InitializeSteaneExperiment(
@@ -453,7 +453,7 @@ TEST_F(SteaneValidationTest, MemoryIdealSpam_FaultCountSweep_CorrectsWeightOneTh
   double previousMean = 1.0;
   for (const int faultCount : sampledFaultCounts) {
     SCOPED_TRACE("faultCount=" + std::to_string(faultCount));
-    noise.localization().UpdateNoiseParameter(phenomenologicalNoiseParameter, faultCount);
+    noise.localization().UpdateNoiseParameter(PHENOMENOLOGICAL_NOISE_PARAMETER, faultCount);
     noise.localization().ConstructNoiseMap(encoding, noise);
 
     int shotIndex = 0;
@@ -469,22 +469,22 @@ TEST_F(SteaneValidationTest, MemoryIdealSpam_FaultCountSweep_CorrectsWeightOneTh
           ++shotIndex;
           return trialResult;
         },
-        shotsPerFaultCount);
+        SHOTS_PER_FAULT_COUNT);
     meanExpectations.push_back(meanExpectation);
 
     EXPECT_GE(meanExpectation, 0.0);
     EXPECT_LE(meanExpectation, 1.0);
 
     if (faultCount == 0) {
-      EXPECT_NEAR(meanExpectation, 1.0, singleFaultMeanTolerance)
+      EXPECT_NEAR(meanExpectation, 1.0, SINGLE_FAULT_MEAN_TOLERANCE)
           << "Zero injected faults should preserve ideal memory readout.";
     }
     if (faultCount == 1) {
-      EXPECT_NEAR(meanExpectation, 1.0, singleFaultMeanTolerance)
+      EXPECT_NEAR(meanExpectation, 1.0, SINGLE_FAULT_MEAN_TOLERANCE)
           << "Steane should correct all weight-1 fault draws on average.";
     }
 
-    if (faultCount > 1 && meanExpectation + faultSweepDropTolerance < previousMean) {
+    if (faultCount > 1 && meanExpectation + FAULT_SWEEP_DROP_TOLERANCE < previousMean) {
       observedDrop = true;
     }
     previousMean = meanExpectation;
@@ -495,7 +495,7 @@ TEST_F(SteaneValidationTest, MemoryIdealSpam_FaultCountSweep_CorrectsWeightOneTh
   }
 
   ASSERT_GE(meanExpectations.size(), 2U);
-  EXPECT_NEAR(meanExpectations.front(), 1.0, singleFaultMeanTolerance);
+  EXPECT_NEAR(meanExpectations.front(), 1.0, SINGLE_FAULT_MEAN_TOLERANCE);
   EXPECT_TRUE(observedDrop)
       << "Average logical +Z expectation should decrease once multiple faults are injected.";
 }
@@ -572,7 +572,7 @@ TEST_F(SteaneValidationTest, GateLevelMemoryPauliComponentsNativeFaultCountsCorr
                 << " shot=" << shot;
           }
         }
-        ASSERT_NEAR(trialResult.expectation, 1.0, expectationUnityTolerance)
+        ASSERT_NEAR(trialResult.expectation, 1.0, EXPECTATION_UNITY_TOLERANCE)
             << circuitId << " native decoder should preserve the ideal observable with "
             << faultCount << " sampled gate-level faults."
             << " shot=" << shot
@@ -603,7 +603,7 @@ TEST_F(SteaneValidationTest, GateLevelMemoryPauliComponentsNativeFaultCountsCorr
           faultConfiguration,
           "StabilizerState");
       twoFaultExpectationSum += trialResult.expectation;
-      if (std::abs(trialResult.expectation - 1.0) > expectationUnityTolerance) {
+      if (std::abs(trialResult.expectation - 1.0) > EXPECTATION_UNITY_TOLERANCE) {
         ++twoFaultDeviationCount;
       }
     }
@@ -620,7 +620,7 @@ TEST_F(SteaneValidationTest, ZZ_FaultFreeSingleQubitBrickwork_NoDetectorFlips) {
   const PauliEigenstate initialization = PauliEigenstate{};
   const PauliOperator observable{false, {}};
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
-      {circuitId, BuildDeterministicBrickworkClifford(1, brickworkDepth)}};
+      {circuitId, BuildDeterministicBrickworkClifford(1, BRICKWORK_DEPTH)}};
   const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
       initializationObservableConfigs = {{initialization, {{observable, circuitId}}}};
 
@@ -644,8 +644,8 @@ TEST_F(SteaneValidationTest, ZZ_FaultFreeSingleQubitBrickwork_NoDetectorFlips) {
       std::nullopt,
       "StabilizerState");
 
-  EXPECT_NEAR(RunTrialExpectationViaEncoding(encoding, noise, decoding, circuitId), 1.0, expectationUnityTolerance);
-  EXPECT_NEAR(trialResult.expectation, 1.0, expectationUnityTolerance);
+  EXPECT_NEAR(RunTrialExpectationViaEncoding(encoding, noise, decoding, circuitId), 1.0, EXPECTATION_UNITY_TOLERANCE);
+  EXPECT_NEAR(trialResult.expectation, 1.0, EXPECTATION_UNITY_TOLERANCE);
   EXPECT_TRUE(trialResult.detectorFlips.empty());
 }
 
@@ -654,7 +654,7 @@ TEST_F(SteaneValidationTest, ZZ_FaultFreeFiveQubitBrickworkClifford_NoDetectorFl
   const PauliEigenstate initialization = PauliEigenstate{};
   const PauliOperator registerFidelityObservable{false, {}};
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
-      {circuitId, BuildDeterministicBrickworkClifford(brickworkNumQubits, brickworkDepth)}};
+      {circuitId, BuildDeterministicBrickworkClifford(BRICKWORK_NUM_QUBITS, BRICKWORK_DEPTH)}};
   const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
       initializationObservableConfigs = {
           {initialization, {{registerFidelityObservable, circuitId}}}};
@@ -682,6 +682,6 @@ TEST_F(SteaneValidationTest, ZZ_FaultFreeFiveQubitBrickworkClifford_NoDetectorFl
 
   RecordProperty("five_qubit_brickwork_detector_flip_count", static_cast<int>(brickworkTrial.detectorFlips.size()));
   RecordProperty("five_qubit_brickwork_expectation", brickworkTrial.expectation);
-  EXPECT_NEAR(brickworkTrial.expectation, 1.0, expectationUnityTolerance);
+  EXPECT_NEAR(brickworkTrial.expectation, 1.0, EXPECTATION_UNITY_TOLERANCE);
   EXPECT_TRUE(brickworkTrial.detectorFlips.empty());
 }

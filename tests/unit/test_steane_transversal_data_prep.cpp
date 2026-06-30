@@ -27,9 +27,9 @@
 
 namespace {
 
-constexpr int steaneBlockId = 0;
-constexpr std::uint64_t steanePhysicalQubitCount = 11;
-constexpr unsigned int steaneTestRngSeed = 42U;
+constexpr int STEANE_BLOCK_ID = 0;
+constexpr std::uint64_t STEANE_PHYSICAL_QUBIT_COUNT = 11;
+constexpr unsigned int STEANE_TEST_RNG_SEED = 42U;
 
 CircuitLayout BuildSingleQubitIdentityBody() {
   return {{{"I", {{0}}}}};
@@ -77,10 +77,10 @@ CircuitLayout ExtractSyndromeSubcircuit(
 std::unordered_set<QubitCoordinates> BuildSteaneBlockQubitSet() {
   std::unordered_set<QubitCoordinates> qubits;
   for (std::uint16_t dataIndex = 0; dataIndex < 7; ++dataIndex) {
-    qubits.insert({dataIndex, static_cast<std::uint16_t>(steaneBlockId)});
+    qubits.insert({dataIndex, static_cast<std::uint16_t>(STEANE_BLOCK_ID)});
   }
   for (std::uint16_t ancillaIndex = 7; ancillaIndex < 11; ++ancillaIndex) {
-    qubits.insert({ancillaIndex, static_cast<std::uint16_t>(steaneBlockId)});
+    qubits.insert({ancillaIndex, static_cast<std::uint16_t>(STEANE_BLOCK_ID)});
   }
   return qubits;
 }
@@ -90,7 +90,7 @@ CircuitLayout BuildTransversalDataPrep(
   const std::string& prepOperation = INITIALIZATION_OPERATIONS.at(prepLabel);
   CircuitLayout preparationLayout(1);
   for (std::uint16_t dataIndex = 0; dataIndex < 7; ++dataIndex) {
-    preparationLayout[0][prepOperation].push_back({dataIndex, static_cast<std::uint16_t>(steaneBlockId)});
+    preparationLayout[0][prepOperation].push_back({dataIndex, static_cast<std::uint16_t>(STEANE_BLOCK_ID)});
   }
   return preparationLayout;
 }
@@ -100,7 +100,7 @@ CircuitLayout BuildTransversalLogicalMeasurement(
   const std::string& measurementOperation = SINGLE_QUBIT_BASIS_TO_MEASUREMENT_PRIMITIVE.at(measurementAxis);
   CircuitLayout measurementLayout(1);
   for (std::uint16_t dataIndex = 0; dataIndex < 7; ++dataIndex) {
-    measurementLayout[0][measurementOperation].push_back({dataIndex, static_cast<std::uint16_t>(steaneBlockId)});
+    measurementLayout[0][measurementOperation].push_back({dataIndex, static_cast<std::uint16_t>(STEANE_BLOCK_ID)});
   }
   return measurementLayout;
 }
@@ -118,7 +118,7 @@ std::int8_t ReadStandaloneLogicalMeasurementOutcome(
     std::array<int, 7> measurementBits{};
     bool hasAllDataMeasurements = true;
     for (std::uint16_t dataIndex = 0; dataIndex < 7; ++dataIndex) {
-      const QubitCoordinates dataQubit = {dataIndex, static_cast<std::uint16_t>(steaneBlockId)};
+      const QubitCoordinates dataQubit = {dataIndex, static_cast<std::uint16_t>(STEANE_BLOCK_ID)};
       const auto measurementIt = cycleIt->second.find(dataQubit);
       if (measurementIt == cycleIt->second.end()) {
         hasAllDataMeasurements = false;
@@ -148,7 +148,7 @@ std::int8_t ReadStandaloneLogicalMeasurementOutcome(
 PauliOperator BuildPauliObservableFromLabel(
     const std::string& pauliLabel) {
   PauliOperator observable{pauliLabel[0] == '-', {}};
-  observable.second[{static_cast<std::uint16_t>(steaneBlockId)}] = pauliLabel[1];
+  observable.second[{static_cast<std::uint16_t>(STEANE_BLOCK_ID)}] = pauliLabel[1];
   return observable;
 }
 
@@ -160,7 +160,7 @@ PauliEigenstate BuildLogicalPrepState(
   }
   const char axis = prepLabel[1];
   const bool plusEigen = (prepLabel[0] == '+');
-  initializationState[{static_cast<std::uint16_t>(steaneBlockId)}] = {axis, plusEigen};
+  initializationState[{static_cast<std::uint16_t>(STEANE_BLOCK_ID)}] = {axis, plusEigen};
   return initializationState;
 }
 
@@ -195,8 +195,8 @@ SteaneTransversalExperimentContext BuildExperimentContext(
 
 Simulator MakeSteaneTestSimulator(
     const std::string& simulatorIdentifier = "StabilizerState",
-    const unsigned int rngSeed = steaneTestRngSeed) {
-  return Simulator(simulatorIdentifier, steanePhysicalQubitCount, std::mt19937(rngSeed));
+    const unsigned int rngSeed = STEANE_TEST_RNG_SEED) {
+  return Simulator(simulatorIdentifier, STEANE_PHYSICAL_QUBIT_COUNT, std::mt19937(rngSeed));
 }
 
 double RunTransversalDataPrepShot(
@@ -260,6 +260,9 @@ double SampleMean(
 ///
 /// The standalone transversal-prep probe does not include the ideal-initialization measurement
 /// cycles recorded by SteaneCode, so it must read the fresh simulator register directly.
+///
+/// @param state Simulator containing the standalone syndrome measurement register.
+/// @return Six raw ancilla-parity signs in Steane syndrome order.
 std::array<std::int8_t, 6> ReadRawStandaloneSyndromeParitySigns(
     const Simulator& state) {
   std::array<std::int8_t, 6> syndromeParitySigns{};
@@ -269,7 +272,7 @@ std::array<std::int8_t, 6> ReadRawStandaloneSyndromeParitySigns(
     std::int8_t paritySign = 1;
     bool hasAllAncillaMeasurements = true;
     for (std::uint16_t ancillaIndex = 7; ancillaIndex < 11; ++ancillaIndex) {
-      const QubitCoordinates ancilla = {ancillaIndex, static_cast<std::uint16_t>(steaneBlockId)};
+      const QubitCoordinates ancilla = {ancillaIndex, static_cast<std::uint16_t>(STEANE_BLOCK_ID)};
       const auto measurementIt = measurementRound.find(ancilla);
       if (measurementIt == measurementRound.end()) {
         hasAllAncillaMeasurements = false;
@@ -296,7 +299,7 @@ std::array<std::int8_t, 6> RunTransversalPrepSyndromeSigns(
     const SteaneTransversalExperimentContext& context,
     const std::string& prepLabel,
     const std::string& simulatorIdentifier = "StabilizerState",
-    const unsigned int rngSeed = steaneTestRngSeed) {
+    const unsigned int rngSeed = STEANE_TEST_RNG_SEED) {
   (void)(context.encodedQubitCount);
   Simulator state = MakeSteaneTestSimulator(simulatorIdentifier, rngSeed);
   state().AddQubits(BuildSteaneBlockQubitSet());
@@ -479,7 +482,7 @@ TEST_F(SteaneTransversalDataPrepTest, SyndromeParities_YTransversalPrep_NotAllPl
   int plusYAllPlusOneShots = 0;
   int minusYAllPlusOneShots = 0;
   for (int shot = 0; shot < numShots; ++shot) {
-    const unsigned int shotSeed = steaneTestRngSeed + static_cast<unsigned int>(shot);
+    const unsigned int shotSeed = STEANE_TEST_RNG_SEED + static_cast<unsigned int>(shot);
     if (AllSyndromeSignsPlusOne(RunTransversalPrepSyndromeSigns(context, "+Y", "StabilizerState", shotSeed))) {
       ++plusYAllPlusOneShots;
     }

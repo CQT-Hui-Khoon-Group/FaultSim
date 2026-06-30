@@ -1,8 +1,8 @@
 ////////////////////////////////////////////////////////////
 /// @file test_channel_base.cpp
-/// @brief Comprehensive test suite for ChannelBase class in FaultSim
+/// @brief Tests for ChannelBase class in FaultSim
 ///
-/// This test file validates the ChannelBase class functionality including:
+/// This test file checks the ChannelBase class functionality including:
 /// - Channel construction and identifier management
 /// - Kraus operator generation per channel (isolates failures by channel type)
 /// - PTM computation per channel (ditto)
@@ -11,7 +11,7 @@
 /// - File-based caching and retrieval
 /// - Proportional scaling analysis per channel (after Kraus/PTM/distributions)
 ///
-/// The tests are designed to ensure robust quantum channel simulation for quantum error correction
+/// The tests are designed to check quantum channel behavior for quantum error correction
 /// research, covering both theoretical correctness and practical implementation details.
 ///
 /// Author: Mark Myers II with the aid of Cursor
@@ -162,8 +162,8 @@ private:
 ///////////////////////////////////////////
 /// @brief Test for channel construction and identifier management
 ///
-/// This test validates that channels are constructed correctly and
-/// that identifiers are managed properly.
+/// This test checks that channels are constructed correctly and
+/// that identifiers are managed as expected.
 ///////////////////////////////////////////
 TEST_F(ChannelBaseTest, ChannelConstructionAndIdentifier) {
     // Test depolarizing channel construction
@@ -190,7 +190,7 @@ TEST_F(ChannelBaseTest, ChannelConstructionAndIdentifier) {
 ///////////////////////////////////////////
 /// @brief Test for channel infidelity range retrieval
 ///
-/// This test validates that the channel infidelity range is retrieved correctly
+/// This test checks that the channel infidelity range is retrieved correctly
 /// and matches the constructor parameters.
 ///////////////////////////////////////////
 TEST_F(ChannelBaseTest, ChannelInfidelityRange) {
@@ -321,7 +321,7 @@ TEST_F(ChannelBaseTest, PTMComputationNonunitary) {
 ///////////////////////////////////////////
 /// @brief Test for exact distribution calculation
 ///
-/// This test validates that exact distributions are calculated correctly
+/// This test checks that exact distributions are calculated correctly
 /// for different channel types.
 ///////////////////////////////////////////
 TEST_F(ChannelBaseTest, ExactDistributionCalculation) {
@@ -362,7 +362,7 @@ TEST_F(ChannelBaseTest, ExactDistributionCalculation) {
 ///////////////////////////////////////////
 /// @brief Test for sampling distribution calculation
 ///
-/// This test validates that sampling distributions are calculated correctly
+/// This test checks that sampling distributions are calculated correctly
 /// for different channel types.
 ///////////////////////////////////////////
 TEST_F(ChannelBaseTest, SamplingDistributionCalculation) {
@@ -403,7 +403,7 @@ TEST_F(ChannelBaseTest, SamplingDistributionCalculation) {
 ///////////////////////////////////////////
 /// @brief Test for channel strength optimization
 ///
-/// This test validates that channel strength is optimized correctly
+/// This test checks that channel strength is optimized correctly
 /// to achieve target infidelity values.
 ///////////////////////////////////////////
 TEST_F(ChannelBaseTest, ChannelStrengthOptimization) {
@@ -626,7 +626,7 @@ TEST_F(ChannelBaseTest, ProportionalScalingAnalysisNonunitary) {
 ///////////////////////////////////////////
 /// @brief Test for channel cloning
 ///
-/// This test validates that channels can be cloned correctly
+/// This test checks that channels can be cloned correctly
 /// and that cloned channels behave identically.
 ///////////////////////////////////////////
 TEST_F(ChannelBaseTest, ChannelCloning) {
@@ -673,7 +673,7 @@ TEST_F(ChannelBaseTest, ChannelCloning) {
 ///////////////////////////////////////////
 /// @brief Test for multi-qubit channel operations
 ///
-/// This test validates that channels work correctly for multi-qubit systems.
+/// This test checks that channels match expected behavior for multi-qubit systems.
 ///////////////////////////////////////////
 TEST_F(ChannelBaseTest, MultiQubitChannelOperations) {
     double testInfidelity = 0.05;
@@ -720,7 +720,7 @@ TEST_F(ChannelBaseTest, MultiQubitChannelOperations) {
 ///////////////////////////////////////////
 /// @brief Test for numerical stability
 ///
-/// This test validates that the functions are numerically stable
+/// This test checks that the functions are numerically stable
 /// for various input ranges and edge cases.
 ///////////////////////////////////////////
 TEST_F(ChannelBaseTest, NumericalStability) {
@@ -806,7 +806,7 @@ TEST_F(ChannelBaseTest, ConstructorInvalidatesCacheOnResetFlag) {
 ///////////////////////////////////////////
 /// @brief Test for consistency between different channel representations
 ///
-/// This test validates that different channel representations (Kraus, PTM, distributions)
+/// This test checks that different channel representations (Kraus, PTM, distributions)
 /// are consistent with each other.
 ///////////////////////////////////////////
 TEST_F(ChannelBaseTest, ChannelRepresentationConsistency) {

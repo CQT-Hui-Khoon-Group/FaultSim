@@ -2,11 +2,10 @@
 /// @file Statistics.hpp
 /// @brief High-performance statistical analysis and computational tools for quantum error correction simulations.
 ///
-/// This file defines comprehensive statistical functions for quantum error correction analysis
+/// This file defines statistical functions for quantum error correction analysis,
 /// including mean, variance, covariance, skewness, kurtosis, confidence intervals, bootstrapping,
 /// importance sampling estimation, and ratio estimation. The functions are optimized for large-scale
-/// Monte Carlo simulations and importance sampling, fully parallelized using C++ STL execution policies
-/// for efficient quantum error correction performance analysis.
+/// Monte Carlo simulations and importance sampling using C++ STL execution policies where applicable.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -52,12 +51,12 @@ double Mean(
 /// @p maxValue (inclusive).  Uses log-spacing when @p logScale is true,
 /// otherwise linear spacing.
 ///
-/// * resolution <= 0 → empty vector
-/// * resolution == 1 → { minValue }
+/// * resolution <= 0 returns an empty vector
+/// * resolution == 1 returns { minValue }
 ///
 /// @param minValue Range lower bound.
 /// @param maxValue Range upper bound.
-/// @param resolution Number of points to generate (≥1).
+/// @param resolution Number of points to generate (at least 1).
 /// @param logScale true: logarithmic spacing (default); false: linear.
 /// @return Sorted vector of generated values.
 ////////////////////////////////////////////////////////////
@@ -70,7 +69,7 @@ std::vector<double> GenerateRange(
 ////////////////////////////////////////////////////////////
 /// @brief Computes the z-score corresponding to a two-sided confidence level under the normal distribution.
 ///
-/// This function uses Newton-Raphson iteration on the inverse error function (erf⁻¹)
+/// This function uses Newton-Raphson iteration on the inverse error function (erf^-1)
 /// to compute high-precision quantiles.
 ///
 /// @param confidenceLevel Confidence level as percentage (e.g., 95.0 for 95% confidence).
@@ -86,7 +85,7 @@ double NormalDistributionQuantile(
 /// The returned predictor is piecewise-constant in k (right-continuous extension).
 ///
 /// @param successesByFaultCount Pairs (k, accepted trial count) for sampled strata.
-/// @param trialsByFaultCount Pairs (k, attempt mass Σ(1+numRejections)) for sampled strata.
+/// @param trialsByFaultCount Pairs (k, attempt mass sum(1+numRejections)) for sampled strata.
 /// @return Callable mapping fault count k to fitted P(A|k) in [0,1].
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::function<double(int)> FitBinomialIsotonic(
@@ -125,7 +124,7 @@ std::vector<double> BinomialPMF(
 ////////////////////////////////////////////////////////////
 /// @brief Computes the Poisson-Binomial Probability Mass Function (PMF) for a set of independent probabilities.
 ///
-/// This optimized version reduces space complexity from O(N²) to O(N) using a 1D DP array.
+/// This optimized version reduces space complexity from O(N^2) to O(N) using a 1D DP array.
 ///
 /// @param probabilities A vector of doubles representing the individual success probabilities.
 /// @return A vector of doubles representing the probability for each value from [0, N].
@@ -137,17 +136,17 @@ std::vector<double> PoissonBinomialPMF(
 /// @brief Computes the mean and variance of the Normalized Importance Sampling (NIS) estimator.
 ///
 /// This function uses the following sufficient statistics:
-/// - totalWeightSum: ∑ w_i
-/// - totalWeightExpectSum: ∑ w_i * f_i
-/// - totalSqrWeightExpectSum: ∑ w_i² * f_i
-/// - totalSqrWeightSqrExpectSum: ∑ w_i² * f_i²
-/// - totalSqrWeightSum: ∑ w_i²
+/// - totalWeightSum: \f$\sum_i w_i\f$
+/// - totalWeightExpectSum: \f$\sum_i w_i f_i\f$
+/// - totalSqrWeightExpectSum: \f$\sum_i w_i^2 f_i\f$
+/// - totalSqrWeightSqrExpectSum: \f$\sum_i w_i^2 f_i^2\f$
+/// - totalSqrWeightSum: \f$\sum_i w_i^2\f$
 ///
-/// @param totalWeightSum Sum of weights ∑ w_i.
-/// @param totalWeightExpectSum Sum of weighted expectations ∑ w_i * f_i.
-/// @param totalSqrWeightExpectSum Sum ∑ w_i² * f_i.
-/// @param totalSqrWeightSqrExpectSum Sum ∑ w_i² * f_i².
-/// @param totalSqrWeightSum Sum ∑ w_i².
+/// @param totalWeightSum Sum of weights, \f$\sum_i w_i\f$.
+/// @param totalWeightExpectSum Sum of weighted expectations, \f$\sum_i w_i f_i\f$.
+/// @param totalSqrWeightExpectSum Sum \f$\sum_i w_i^2 f_i\f$.
+/// @param totalSqrWeightSqrExpectSum Sum \f$\sum_i w_i^2 f_i^2\f$.
+/// @param totalSqrWeightSum Sum \f$\sum_i w_i^2\f$.
 /// @param confidenceLevel Confidence level used for lower/upper confidence bounds.
 /// @return A tuple: {mean_NIS, variance_NIS, lowerCI, upperCI}
 //////////////////////////////////////////////////////////////////////////////////////////////////
@@ -164,13 +163,13 @@ std::tuple<double, double, double, double> ComputeNISEstimators(
 ///
 /// This function uses the following sufficient statistics:
 /// - weightMagnitude: A scalar factor applied to all weights (optional normalization)
-/// - totalWeightExpectSum: ∑ w_i * f_i
-/// - totalSqrWeightSqrExpectSum: ∑ w_i² * f_i²
+/// - totalWeightExpectSum: \f$\sum_i w_i f_i\f$
+/// - totalSqrWeightSqrExpectSum: \f$\sum_i w_i^2 f_i^2\f$
 /// - totalNumTrials: N
 ///
 /// @param weightMagnitude A multiplicative scaling factor for all weights.
-/// @param totalWeightExpectSum Sum ∑ w_i * f_i.
-/// @param totalSqrWeightSqrExpectSum Sum ∑ w_i² * f_i².
+/// @param totalWeightExpectSum Sum \f$\sum_i w_i f_i\f$.
+/// @param totalSqrWeightSqrExpectSum Sum \f$\sum_i w_i^2 f_i^2\f$.
 /// @param totalNumTrials Number of samples N.
 /// @param confidenceLevel Confidence level used for lower/upper confidence bounds.
 /// @return A tuple: {mean_IS, variance_IS, lowerCI, upperCI}

@@ -277,12 +277,12 @@ std::tuple<double, double, double> InterpolateFromFile(
         ((prevX < targetX && curX > targetX) ||
             (prevX > targetX && curX < targetX))) {
       double t = (targetX - prevX) / (curX - prevX);
-      auto lerp = [t](double a, double b) { return a + t * (b - a); };
+      auto InterpolateBetweenBracketValues = [t](double a, double b) { return a + t * (b - a); };
 
       return {
-          lerp(prevY, curY),
-          lerp(prevLower, curLower),
-          lerp(prevUpper, curUpper)};
+          InterpolateBetweenBracketValues(prevY, curY),
+          InterpolateBetweenBracketValues(prevLower, curLower),
+          InterpolateBetweenBracketValues(prevUpper, curUpper)};
     }
 
     prevX = curX;

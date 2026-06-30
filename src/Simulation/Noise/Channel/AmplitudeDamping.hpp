@@ -16,47 +16,47 @@
 
 #include "ChannelBase.hpp"
 
-/// Single-qubit lowering operator |0><1|.
+/// @brief Single-qubit lowering operator @f$|0\rangle\langle 1|@f$.
 inline const Eigen::MatrixXcd LOWER_01 =
     (Eigen::Matrix<std::complex<double>, 2, 2>() << 0, 1, 0, 0).finished();
 
-/// Single-qubit projector |0><0|.
+/// @brief Single-qubit projector @f$|0\rangle\langle 0|@f$.
 inline const Eigen::MatrixXcd PROJ_00 =
     (Eigen::Matrix<std::complex<double>, 2, 2>() << 1, 0, 0, 0).finished();
 
-/// Two-qubit projector |00><00| (computational indices 0–3).
+/// @brief Two-qubit projector @f$|00\rangle\langle 00|@f$.
 inline const Eigen::MatrixXcd PROJ_00_2Q =
     (Eigen::Matrix<std::complex<double>, 4, 4>() << 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0).finished();
 
-/// Two-qubit projector |01><01|.
+/// @brief Two-qubit projector @f$|01\rangle\langle 01|@f$.
 inline const Eigen::MatrixXcd PROJ_01_2Q =
     (Eigen::Matrix<std::complex<double>, 4, 4>() << 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0).finished();
 
-/// Two-qubit projector |10><10|.
+/// @brief Two-qubit projector @f$|10\rangle\langle 10|@f$.
 inline const Eigen::MatrixXcd PROJ_10_2Q =
     (Eigen::Matrix<std::complex<double>, 4, 4>() << 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0).finished();
 
-/// Two-qubit projector |11><11|.
+/// @brief Two-qubit projector @f$|11\rangle\langle 11|@f$.
 inline const Eigen::MatrixXcd PROJ_11_2Q =
     (Eigen::Matrix<std::complex<double>, 4, 4>() << 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1).finished();
 
-/// Two-qubit jump |00><01|.
+/// @brief Two-qubit jump operator @f$|00\rangle\langle 01|@f$.
 inline const Eigen::MatrixXcd JUMP_01_TO_00 =
     (Eigen::Matrix<std::complex<double>, 4, 4>() << 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0).finished();
 
-/// Two-qubit jump |00><10|.
+/// @brief Two-qubit jump operator @f$|00\rangle\langle 10|@f$.
 inline const Eigen::MatrixXcd JUMP_10_TO_00 =
     (Eigen::Matrix<std::complex<double>, 4, 4>() << 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0).finished();
 
-/// Two-qubit jump |10><11|.
+/// @brief Two-qubit jump operator @f$|10\rangle\langle 11|@f$.
 inline const Eigen::MatrixXcd JUMP_11_TO_10 =
     (Eigen::Matrix<std::complex<double>, 4, 4>() << 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0).finished();
 
-/// Two-qubit jump |01><11|.
+/// @brief Two-qubit jump operator @f$|01\rangle\langle 11|@f$.
 inline const Eigen::MatrixXcd JUMP_11_TO_01 =
     (Eigen::Matrix<std::complex<double>, 4, 4>() << 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0).finished();
 
-/// Two-qubit jump |00><11|.
+/// @brief Two-qubit jump operator @f$|00\rangle\langle 11|@f$.
 inline const Eigen::MatrixXcd JUMP_11_TO_00 =
     (Eigen::Matrix<std::complex<double>, 4, 4>() << 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0).finished();
 
@@ -150,11 +150,18 @@ class AmplitudeDamping : public ChannelBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Formats a rate value as a minimal decimal string.
+    ///
+    /// @param value Rate value to format.
+    /// @return Minimal decimal representation used in identifiers.
     ////////////////////////////////////////////////////////////
     static std::string FormatRate(double value);
 
     ////////////////////////////////////////////////////////////
     /// @brief Parses a non-negative floating-point token.
+    ///
+    /// @param token Text token to parse.
+    /// @param context Human-readable context for error messages.
+    /// @return Parsed non-negative value.
     ////////////////////////////////////////////////////////////
     static double ParseNonNegativeDouble(
         const std::string& token,
@@ -162,11 +169,18 @@ class AmplitudeDamping : public ChannelBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Builds single-qubit amplitude-damping Kraus operators at strength @p gamma.
+    ///
+    /// @param gamma Amplitude-damping probability.
+    /// @return Kraus operators for the single-qubit channel.
     ////////////////////////////////////////////////////////////
     static std::vector<Eigen::MatrixXcd> BuildSingleQubitAmplitudeDampingKraus(double gamma);
 
     ////////////////////////////////////////////////////////////
     /// @brief Builds two-qubit Kraus operators @f$E_\gamma \otimes E_{a\gamma}@f$.
+    ///
+    /// @param gamma Base amplitude-damping probability.
+    /// @param modifier Multiplier applied to the second-qubit damping rate.
+    /// @return Tensor-product two-qubit Kraus operators.
     ////////////////////////////////////////////////////////////
     static std::vector<Eigen::MatrixXcd> BuildTensorTwoQubitAmplitudeDampingKraus(
         double gamma,
@@ -174,6 +188,14 @@ class AmplitudeDamping : public ChannelBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Builds general first-order two-qubit amplitude-damping Kraus operators.
+    ///
+    /// @param gamma Global channel-strength scale.
+    /// @param rate01to00 Relative rate for @c |01> to @c |00>.
+    /// @param rate10to00 Relative rate for @c |10> to @c |00>.
+    /// @param rate11to10 Relative rate for @c |11> to @c |10>.
+    /// @param rate11to01 Relative rate for @c |11> to @c |01>.
+    /// @param rate11to00 Relative rate for @c |11> to @c |00>.
+    /// @return General two-qubit amplitude-damping Kraus operators.
     ////////////////////////////////////////////////////////////
     static std::vector<Eigen::MatrixXcd> BuildGeneralTwoQubitAmplitudeDampingKraus(
         double gamma,
@@ -183,12 +205,39 @@ class AmplitudeDamping : public ChannelBase {
         double rate11to01,
         double rate11to00);
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Parsed optional-argument mode for this channel instance.
+    ////////////////////////////////////////////////////////////
     AmplitudeDampingArgMode argMode = AmplitudeDampingArgMode::none;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Multiplier applied to the second-qubit rate in tensor mode.
+    ////////////////////////////////////////////////////////////
     double tensorModifier = 1.0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Relative rate for @f$|01\rangle\to|00\rangle@f$ in general mode.
+    ////////////////////////////////////////////////////////////
     double r01to00 = 0.0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Relative rate for @f$|10\rangle\to|00\rangle@f$ in general mode.
+    ////////////////////////////////////////////////////////////
     double r10to00 = 0.0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Relative rate for @f$|11\rangle\to|10\rangle@f$ in general mode.
+    ////////////////////////////////////////////////////////////
     double r11to10 = 0.0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Relative rate for @f$|11\rangle\to|01\rangle@f$ in general mode.
+    ////////////////////////////////////////////////////////////
     double r11to01 = 0.0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Relative rate for @f$|11\rangle\to|00\rangle@f$ in general mode.
+    ////////////////////////////////////////////////////////////
     double r11to00 = 0.0;
 };
 

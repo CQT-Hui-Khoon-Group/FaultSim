@@ -121,6 +121,19 @@ void WriteChannelInfidelityFitData(
        {mean + 0.02, mean + 0.03}});
 }
 
+void RemoveChannelInfidelityFitData(
+    const std::string& circuitConfig,
+    const std::string& simulatorIdentifier = "StabilizerState") {
+  const auto experimentPath = Experiment::GetExperimentPath(
+      circuitConfig,
+      "None",
+      "Depolarizing",
+      DEFAULT_PHYSICAL_METRIC,
+      simulatorIdentifier,
+      "NATIVE");
+  std::filesystem::remove_all(RESULTS_PATH / "CollatedData" / experimentPath);
+}
+
 TEST(VisualizationValidationTest, InvalidPhysicalSweepFactorFormsThrow) {
   ApplyTestPathRedirects();
   const std::filesystem::path testRoot =
@@ -128,7 +141,7 @@ TEST(VisualizationValidationTest, InvalidPhysicalSweepFactorFormsThrow) {
   std::filesystem::remove_all(testRoot);
   std::filesystem::create_directories(testRoot);
 
-  const auto writeConfig = [&](const std::string& sweepFactor) {
+  const auto WriteConfig = [&](const std::string& sweepFactor) {
     const std::filesystem::path configPath =
         testRoot / ("invalid_" + FilesystemPathSanitizer(sweepFactor) + ".ini");
     std::ofstream cfg(configPath);
@@ -174,7 +187,7 @@ TEST(VisualizationValidationTest, InvalidPhysicalSweepFactorFormsThrow) {
            "ChannelInfidelity()",
            "ChannelInfidelity( WRST )",
            "FaultProbability(AVERAGE)"}) {
-    const std::filesystem::path configPath = writeConfig(sweepFactor);
+    const std::filesystem::path configPath = WriteConfig(sweepFactor);
     EXPECT_THROW(
         ([&] {
           std::vector<std::string> args = {"FaultSim", configPath.string()};
@@ -554,10 +567,10 @@ TEST_F(VisualizationPipelineTest, ChannelInfidelityAveragePlotUsesConfiguredPhys
       std::filesystem::temp_directory_path() / "FaultSimChannelInfidelityAverageViewBoundsViz";
   std::filesystem::remove_all(testRoot);
   std::filesystem::create_directories(testRoot);
-  std::filesystem::remove_all(RESULTS_PATH / "CollatedData");
   std::filesystem::remove_all(RESULTS_PATH / "Visualizations" / "ChannelInfidelity");
 
   const std::string circuitConfig = "Memory(+X)";
+  RemoveChannelInfidelityFitData(circuitConfig);
   WriteChannelInfidelityFitData(circuitConfig, 0.10);
 
   const std::filesystem::path configPath = testRoot / "channel_infidelity_avg_view.ini";
@@ -635,10 +648,10 @@ TEST_F(VisualizationPipelineTest, ChannelInfidelitySingleSimulatorSubtitleInclud
       std::filesystem::temp_directory_path() / "FaultSimChannelInfidelitySingleSimulatorViz";
   std::filesystem::remove_all(testRoot);
   std::filesystem::create_directories(testRoot);
-  std::filesystem::remove_all(RESULTS_PATH / "CollatedData");
   std::filesystem::remove_all(RESULTS_PATH / "Visualizations" / "ChannelInfidelity");
 
   const std::string circuitConfig = "Memory(+Z)";
+  RemoveChannelInfidelityFitData(circuitConfig, "StabilizerState");
   WriteChannelInfidelityFitData(circuitConfig, 0.10, "StabilizerState");
 
   const std::filesystem::path configPath = testRoot / "channel_infidelity_single_simulator.ini";
@@ -712,10 +725,11 @@ TEST_F(VisualizationPipelineTest, ChannelInfidelityMissingSimulatorPrintsOneSumm
       std::filesystem::temp_directory_path() / "FaultSimChannelInfidelityMissingSimulatorViz";
   std::filesystem::remove_all(testRoot);
   std::filesystem::create_directories(testRoot);
-  std::filesystem::remove_all(RESULTS_PATH / "CollatedData");
   std::filesystem::remove_all(RESULTS_PATH / "Visualizations" / "ChannelInfidelity");
 
   const std::string circuitConfig = "Memory(+Z)";
+  RemoveChannelInfidelityFitData(circuitConfig, "StateVector");
+  RemoveChannelInfidelityFitData(circuitConfig, "DensityMatrix");
   WriteChannelInfidelityFitData(circuitConfig, 0.10, "StateVector");
 
   const std::filesystem::path configPath = testRoot / "channel_infidelity_missing_simulator.ini";

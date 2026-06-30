@@ -40,22 +40,33 @@ enum class ConceptualNoiseSiteFilter {
 
 ////////////////////////////////////////////////////////////
 /// @brief Parameters for ExportCircuitDiagram; callers supply output path(s).
+///
+/// Bundles the circuit data, export mode, optional fault sample, and conceptual
+/// noise labels needed to render a standalone Quantikz diagram.
 ////////////////////////////////////////////////////////////
 struct CircuitDiagramExportParams {
-  /// Destination .tex file (caller creates parent directories as needed).
+  /// @brief Destination `.tex` file.
   std::filesystem::path outputTex;
+
+  /// @brief Diagram rendering mode.
   CircuitDiagramMode mode = CircuitDiagramMode::Conceptual;
-  /// When true, run pdflatex from C++ after writing .tex (same directory, same stem .pdf). Defaults on so simulations produce PDFs when TeX is installed.
+
+  /// @brief Whether to run `pdflatex` after writing the `.tex` file.
   bool tryCompilePdf = true;
-  /// Encoded circuit layout (same structure as EncodingBase::encodedCircuits value).
+
+  /// @brief Encoded circuit layout, matching `EncodingBase::encodedCircuits`.
   const std::vector<std::vector<CircuitLayout>>* encodedCircuit = nullptr;
-  /// Ordered Evolve first-argument batches (required for FaultTrial; may be empty for Conceptual).
+
+  /// @brief Ordered first arguments passed to successive simulator `Evolve` calls.
   std::vector<std::vector<CircuitLayout>> evolveBatches;
-  /// Fault map for fault-trial mode (indexing follows StabilizerState::Evolve).
+
+  /// @brief Fault map used when rendering one sampled trial.
   const SampledFaultConfiguration* faultConfiguration = nullptr;
-  /// Encoded localization schedule (required for fault-trial diagram labels).
+
+  /// @brief Encoded localization schedule used for fault-trial labels.
   const std::vector<std::pair<CircuitLocation, uint8_t>>* encodedLocalizedSchedule = nullptr;
-  /// Optional conceptual noise labels keyed by circuit location (cycle index matches structural timeline).
+
+  /// @brief Optional conceptual noise labels keyed by circuit location.
   std::vector<std::pair<CircuitLocation, std::string>> conceptualNoiseSites;
 };
 
@@ -119,8 +130,18 @@ using Column = std::vector<std::string>;
 ////////////////////////////////////////////////////////////
 /// @brief Strict weak ordering for diagram wire rows: higher-dimensional coordinates first,
 ///        then reverse lexicographic order within the same dimension (rightmost index most significant).
+///
+/// Used as the ordering predicate for the wire map so diagram exports remain
+/// deterministic across runs.
 ////////////////////////////////////////////////////////////
 struct QubitWireOrderLess {
+  ////////////////////////////////////////////////////////////
+  /// @brief Compares two qubit coordinates for wire-row ordering.
+  ///
+  /// @param a Left-hand coordinate.
+  /// @param b Right-hand coordinate.
+  /// @return True if @p a should appear before @p b.
+  ////////////////////////////////////////////////////////////
   bool operator()(
       const QubitCoordinates& a,
       const QubitCoordinates& b) const {
@@ -145,11 +166,22 @@ struct QubitWireOrderLess {
 /// packing to detect crossing controls/targets.
 ////////////////////////////////////////////////////////////
 struct IdealPlacedOperation {
+  /// @brief Operation label to render in the cell.
   std::string op;
+
+  /// @brief First wire row occupied by the operation.
   int rowA = -1;
+
+  /// @brief Second wire row for two-qubit operations, or `rowA` for one-qubit operations.
   int rowB = -1;
+
+  /// @brief Minimum occupied wire row in the operation's vertical span.
   int spanMin = -1;
+
+  /// @brief Maximum occupied wire row in the operation's vertical span.
   int spanMax = -1;
+
+  /// @brief Whether the operation spans two qubits.
   bool isTwoQubit = false;
 };
 
@@ -349,7 +381,7 @@ bool IsMeasurementOperationType(
     const std::string& op);
 
 ////////////////////////////////////////////////////////////
-/// @brief Builds one column with conceptual noise as zig-zag–outlined operator gates,
+/// @brief Builds one column with conceptual noise as zig-zag-outlined operator gates,
 ///        optionally filtered by op type.
 ///
 /// @param globalTime Diagram timestep being rendered (matches `CircuitLocation::cycleIndex`).

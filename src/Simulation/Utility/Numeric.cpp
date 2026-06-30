@@ -15,11 +15,11 @@
 #include <stdexcept>
 
 std::int64_t QuantizeDouble(double value) {
-  return static_cast<std::int64_t>(std::llround(value / doubleCacheQuantum));
+  return static_cast<std::int64_t>(std::llround(value / DOUBLE_CACHE_QUANTUM));
 }
 
 double RepresentativeDouble(std::int64_t lane) {
-  return lane * doubleCacheQuantum;
+  return lane * DOUBLE_CACHE_QUANTUM;
 }
 
 std::string ToScientificString(double value, int precision) {

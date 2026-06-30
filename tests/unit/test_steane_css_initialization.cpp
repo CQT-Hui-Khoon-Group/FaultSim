@@ -19,8 +19,8 @@
 
 namespace {
 
-constexpr int steaneBlockId = 0;
-constexpr std::uint64_t steanePhysicalQubitCount = 11;
+constexpr int STEANE_BLOCK_ID = 0;
+constexpr std::uint64_t STEANE_PHYSICAL_QUBIT_COUNT = 11;
 
 CircuitLayout BuildSingleQubitIdentityBody() {
   return {{{"I", {{0}}}}};
@@ -48,14 +48,14 @@ PauliEigenstate BuildLogicalPrepState(
   }
   const char axis = prepLabel[1];
   const bool plusEigen = (prepLabel[0] == '+');
-  initializationState[{static_cast<std::uint16_t>(steaneBlockId)}] = {axis, plusEigen};
+  initializationState[{static_cast<std::uint16_t>(STEANE_BLOCK_ID)}] = {axis, plusEigen};
   return initializationState;
 }
 
 PauliOperator BuildPauliObservableFromLabel(
     const std::string& pauliLabel) {
   PauliOperator observable{pauliLabel[0] == '-', {}};
-  observable.second[{static_cast<std::uint16_t>(steaneBlockId)}] = pauliLabel[1];
+  observable.second[{static_cast<std::uint16_t>(STEANE_BLOCK_ID)}] = pauliLabel[1];
   return observable;
 }
 

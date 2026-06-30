@@ -13,6 +13,7 @@
 #include <Simulation/Simulator/DensityMatrix.hpp>
 #include <Simulation/Simulator/StateVector.hpp>
 #include <Simulation/Utility/Utility.hpp>
+#include <test_paths.hpp>
 
 #include <quest.h>
 
@@ -97,6 +98,8 @@ void InitializeNoneEncodingForProfiling(
 }  // namespace
 
 TEST(QuestKrausConversionPerformance, MicroAndIntegrationProfile) {
+  ApplyTestPathRedirects();
+
   constexpr int warmup = 3;
   constexpr int integrationSamples = 15;
   constexpr int numQubitsIntegration = 7;

@@ -46,25 +46,40 @@ class Unitary : public ChannelBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns true because this channel produces a single unitary Kraus operator.
+    ///
+    /// @return True.
     ////////////////////////////////////////////////////////////
     bool IsUnitary() const override;
 
   private:
     ///////////////////////////////////////////
-    /// Rotation angles (theta, phi) for random unitary channels.
+    /// @brief Polar rotation angle for random unitary channels.
     ///////////////////////////////////////////
-    double theta, phi;
+    double theta;
 
     ///////////////////////////////////////////
-    /// Base rotation argument used for random-axis seed files.
+    /// @brief Azimuthal rotation angle for random unitary channels.
+    ///////////////////////////////////////////
+    double phi;
+
+    ///////////////////////////////////////////
+    /// @brief Base rotation argument used for random-axis seed files.
     ///////////////////////////////////////////
     std::string rotationSeedArgs;
 
     ///////////////////////////////////////////
-    /// Normalized two-qubit generator weights for A tensor I, I tensor A, and A tensor A.
+    /// @brief Normalized weight for @f$A\otimes I@f$ generator terms.
     ///////////////////////////////////////////
     double twoQubitAIWeight = 0.0;
+
+    ///////////////////////////////////////////
+    /// @brief Normalized weight for @f$I\otimes A@f$ generator terms.
+    ///////////////////////////////////////////
     double twoQubitIAWeight = 0.0;
+
+    ///////////////////////////////////////////
+    /// @brief Normalized weight for @f$A\otimes A@f$ generator terms.
+    ///////////////////////////////////////////
     double twoQubitAAWeight = 1.0;
 
     ////////////////////////////////////////////////////////////

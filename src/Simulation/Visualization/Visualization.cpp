@@ -1,12 +1,12 @@
 ////////////////////////////////////////////////////////////
 /// @file Visualization.cpp
-/// @brief Comprehensive plotting and data visualization implementation for quantum error correction analysis.
+/// @brief Plotting and data visualization implementation for quantum error correction analysis.
 ///
-/// This file implements visualization functions that generate comprehensive plots and data
+/// This file implements visualization functions that generate plots and data
 /// visualizations for quantum error correction analysis in FaultSim. The functions support
 /// various plot types including physical-metric sweeps, fault fidelity distributions, confidence
 /// bands, and comparative analysis plots, utilizing GNUplot for automated report generation
-/// and publication-quality figure creation.
+/// and figure creation.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -191,7 +191,7 @@ void VisualizeChannelInfidelitySweepCurves(
   const bool displayLinearReference = cfg.displayLinearReference && plotInfidelity;
   const std::string physicalAxisLabel = PhysicalMetricDisplayLabel(requestedPhysicalMetric);
   const std::string visualizationProgressLabel = "Visualization | Channel Infidelity | " + physicalAxisLabel;
-  auto appendPlotTerm = [](std::string base, const std::string& term) {
+  auto AppendPlotTerm = [](std::string base, const std::string& term) {
     if (term.empty()) {
       return base;
     }
@@ -216,7 +216,7 @@ void VisualizeChannelInfidelitySweepCurves(
   combinedPlotCommandConfig.subtitle = MakeMonoSubtitle(monoCircuit, cfg.circuitConfigs[0], monoDecoder, cfg.decoders[0], monoNoise, cfg.noises[0], monoEncoding, cfg.encodings[0]);
   if (monoSimulator) {
     combinedPlotCommandConfig.subtitle =
-        appendPlotTerm(combinedPlotCommandConfig.subtitle, "Simulator: " + cfg.simulators.front());
+        AppendPlotTerm(combinedPlotCommandConfig.subtitle, "Simulator: " + cfg.simulators.front());
   }
 
   double combinedXMax = 0.0;
@@ -237,7 +237,7 @@ void VisualizeChannelInfidelitySweepCurves(
   std::size_t skippedMissingDataTerms = 0;
   std::size_t skippedMalformedDataTerms = 0;
 
-  auto renderChannelInfidelityPlot = [&](
+  auto RenderChannelInfidelityPlot = [&](
       const std::string& targetCircuitConfig,
       const std::string& decoder,
       const std::string& noise,
@@ -320,7 +320,7 @@ void VisualizeChannelInfidelitySweepCurves(
     plotCommandConfig.imageFilename = imageFilename.string();
     plotCommandConfig.dependentVariable = dependentVariable;
     plotCommandConfig.independentVariable = physicalAxisLabel;
-    plotCommandConfig.subtitle = appendPlotTerm(
+    plotCommandConfig.subtitle = AppendPlotTerm(
         MakeMonoSubtitle(true, targetCircuitConfig, true, decoder, true, noise, true, encoding),
         "Simulator: " + simulatorIdentifier);
     plotCommandConfig.xMax = xMax;
@@ -355,7 +355,7 @@ void VisualizeChannelInfidelitySweepCurves(
           -1);
       std::string monoPlotLabel = MakeMonoSubtitle(!monoCircuit, targetCircuitConfig, !monoDecoder, decoder, !monoNoise, noise, !monoEncoding, encoding);
       if (!monoSimulator) {
-        monoPlotLabel = appendPlotTerm(monoPlotLabel, "Simulator: " + simulatorIdentifier);
+        monoPlotLabel = AppendPlotTerm(monoPlotLabel, "Simulator: " + simulatorIdentifier);
       }
       combinedPlotCommandConfig.dataFileInfo.emplace_back(plotDataFilename.string(), "1:2", monoPlotLabel, color, dashType);
     }
@@ -381,7 +381,7 @@ void VisualizeChannelInfidelitySweepCurves(
                 ? simulatorIndex * cfg.decoders.size() + decoderIndex
                 : decoderIndex;
             const int dashType = DASH_TYPES[dashLane % DASH_TYPES.size()];
-            renderChannelInfidelityPlot(
+            RenderChannelInfidelityPlot(
                 circuitConfig,
                 decoder,
                 noise,
@@ -392,7 +392,7 @@ void VisualizeChannelInfidelitySweepCurves(
                 true);
             if (hasCompositeComponents) {
               for (const auto& componentCircuitConfig : componentCircuitConfigs) {
-                renderChannelInfidelityPlot(
+                RenderChannelInfidelityPlot(
                     componentCircuitConfig,
                     decoder,
                     noise,
@@ -1092,7 +1092,7 @@ void VisualizeStratifiedTrialWeight(
       }
     }
 
-    // Compute w_k = (1 + 2ν)^k for k = 0, 1, 2, ... until w_k >= THRESHOLD
+    // Compute w_k = (1 + 2 * nu)^k for k = 0, 1, 2, ... until w_k >= THRESHOLD.
     std::vector<double> faultCounts;
     std::vector<double> trialWeights;
     int maxFaultIndex = -1;

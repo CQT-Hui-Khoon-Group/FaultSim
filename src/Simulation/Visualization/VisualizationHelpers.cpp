@@ -481,7 +481,7 @@ void VisualizeFaultCountInternal(
                       componentsWithData,
                       cfg.estimators);
 
-              auto buildProbabilitySeriesForCircuit = [&](const std::string& circuitForDistribution) {
+              auto BuildProbabilitySeriesForCircuit = [&](const std::string& circuitForDistribution) {
                 Experiment distributionExperiment(
                     circuitForDistribution,
                     noise,
@@ -510,7 +510,7 @@ void VisualizeFaultCountInternal(
                 if (Encoding::CheckRejectionSupport(componentEncoding) && std::filesystem::exists(acceptanceDataFile)) {
                   const auto acceptanceData = ReadData(acceptanceDataFile);
                   if (acceptanceData.size() >= 3 && acceptanceData[0].size() == acceptanceData[2].size()) {
-                    const auto acceptancePredictor = [&acceptanceData](int faultCount) -> double {
+                    const auto AcceptancePredictor = [&acceptanceData](int faultCount) -> double {
                       double fittedRate = 1.0;
                       for (size_t index = 0; index < acceptanceData[0].size(); ++index) {
                         if (static_cast<int>(acceptanceData[0][index]) <= faultCount) {
@@ -519,7 +519,7 @@ void VisualizeFaultCountInternal(
                       }
                       return std::clamp(fittedRate, 0.0, 1.0);
                     };
-                    faultDistribution = BuildConditionalFaultDistribution(faultDistribution, acceptancePredictor);
+                    faultDistribution = BuildConditionalFaultDistribution(faultDistribution, AcceptancePredictor);
                     probabilityLabel = "P(k|A)";
                   }
                 }
@@ -542,12 +542,12 @@ void VisualizeFaultCountInternal(
 
               const auto [singleCircuitProbabilitySeries, singleCircuitProbabilityLabel] =
                   hasComposite ? std::make_pair(std::vector<std::vector<double>>{}, std::string{})
-                               : buildProbabilitySeriesForCircuit(circuitConfig);
+                               : BuildProbabilitySeriesForCircuit(circuitConfig);
 
               std::unordered_map<std::string, std::filesystem::path> probabilityFileByCircuit;
               for (const auto& componentCircuit : componentsWithData) {
                 const auto [componentProbabilitySeries, componentProbabilityLabel] = hasComposite
-                    ? buildProbabilitySeriesForCircuit(componentCircuit)
+                    ? BuildProbabilitySeriesForCircuit(componentCircuit)
                     : std::make_pair(singleCircuitProbabilitySeries, singleCircuitProbabilityLabel);
                 std::filesystem::path targetOutputDir = comboDir;
                 if (hasComposite && componentCircuit != circuitConfig) {
@@ -588,7 +588,7 @@ void VisualizeFaultCountInternal(
 
               if (canAggregateCompositeFaultCounts) {
                 const auto [compositeProbabilitySeries, compositeProbabilityLabel] =
-                    buildProbabilitySeriesForCircuit(circuitConfig);
+                    BuildProbabilitySeriesForCircuit(circuitConfig);
                 const std::filesystem::path compositeProbabilityDataFile =
                     comboNoiseParameterDir / "FaultProbability_Data.txt";
                 WriteData(compositeProbabilityDataFile, compositeProbabilitySeries);
@@ -630,7 +630,7 @@ std::string MakeMonoSubtitle(
     bool monoCircuit, const std::string& circuit, bool monoDecoder, const std::string& decoder, bool monoNoise, const std::string& noise, bool monoEncoding, const std::string& encoding) {
   std::string subtitle;
 
-  auto add = [&](bool active, const std::string& text) {
+  auto Add = [&](bool active, const std::string& text) {
     if (!active) {
       return;
     }
@@ -640,10 +640,10 @@ std::string MakeMonoSubtitle(
     subtitle += text;
   };
 
-  add(monoEncoding, "Encoding: " + encoding);
-  add(monoDecoder, "Decoder: " + decoder);
-  add(monoNoise, "Noise: " + noise);
-  add(monoCircuit, "Circuit: " + circuit);
+  Add(monoEncoding, "Encoding: " + encoding);
+  Add(monoDecoder, "Decoder: " + decoder);
+  Add(monoNoise, "Noise: " + noise);
+  Add(monoCircuit, "Circuit: " + circuit);
 
   return subtitle;
 }
@@ -879,6 +879,15 @@ void LoadFaultCountCollatedMaps(
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Returns whether composite fault-count plots may be averaged across components.
+///
+/// @param exactByEstimator Collated exact series keyed by estimator then circuit.
+/// @param fitByEstimator Collated fit series keyed by estimator then circuit.
+/// @param componentsWithData Component circuits that have exact collated data.
+/// @param estimators Estimators to inspect.
+/// @return True when multiple components share the same max fault count.
+////////////////////////////////////////////////////////////
 bool CanAggregateFaultCountAcrossComponents(
     const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
     const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& fitByEstimator,
@@ -1138,7 +1147,7 @@ void PlotFaultCountForTarget(
       sweepFactorAttribute,
       zeroVarianceTolerance);
 
-  auto minPositiveProbabilityInRange = [](const std::vector<std::vector<double>>& series, double xMin, double xMax) {
+  auto MinPositiveProbabilityInRange = [](const std::vector<std::vector<double>>& series, double xMin, double xMax) {
     if (series.size() < 2) {
       return 1.0;
     }
@@ -1203,7 +1212,7 @@ void PlotFaultCountForTarget(
       targetChannelDir / (safeTargetCircuit + "_FaultProbability_PlotData.txt");
   WriteData(plotProbabilityDataFile, plotProbabilitySeries);
   const double minProbability =
-      minPositiveProbabilityInRange(plotProbabilitySeries, xRange.first, xRange.second);
+      MinPositiveProbabilityInRange(plotProbabilitySeries, xRange.first, xRange.second);
   if (!sweepFactorAttribute.empty() &&
       sweepFactorAttribute.find(':') == std::string::npos &&
       !IsInteger(sweepFactorAttribute) &&

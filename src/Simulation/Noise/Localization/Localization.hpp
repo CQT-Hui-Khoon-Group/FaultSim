@@ -5,8 +5,8 @@
 /// This file contains the definition of the Localization class, which provides a dynamic interface
 /// for managing noise localization strategies in FaultSim simulations. The class acts as a factory
 /// that dynamically selects and instantiates specific localization implementations including
-/// circuit-level, code-capacity, and phenomenological models, enabling precise control over
-/// noise homogeneity across qubits, time, space, and quantum gates for comprehensive error analysis.
+/// circuit-level, code-capacity, and phenomenological models, enabling control over
+/// noise homogeneity across qubits, time, space, and quantum gates.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -43,7 +43,7 @@
 class Localization {
   public:
     ////////////////////////////////////////////////////////////
-    /// @brief Default constructor.
+    /// @brief Constructs an empty localization wrapper with no selected strategy.
     ////////////////////////////////////////////////////////////
     Localization() = default;
 
@@ -106,8 +106,10 @@ class Localization {
     /// @brief Move constructor.
     ///
     /// Moves localization implementation ownership into this wrapper.
+    ///
+    /// @param other Localization wrapper whose implementation ownership is transferred.
     ////////////////////////////////////////////////////////////
-    Localization(Localization&&) noexcept = default;
+    Localization(Localization&& other) noexcept = default;
 
     ////////////////////////////////////////////////////////////
     /// @brief Move assignment operator.

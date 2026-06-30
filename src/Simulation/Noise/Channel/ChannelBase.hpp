@@ -3,7 +3,7 @@
 /// @brief Foundational abstract base class for quantum noise channel implementations and precise noise description.
 ///
 /// This file defines the ChannelBase class, which serves as the foundational abstract base class for all quantum
-/// noise channel implementations used within FaultSim. ChannelBase provides comprehensive infrastructure for
+/// noise channel implementations used within FaultSim. ChannelBase manages
 /// caching, file-based storage, infidelity computations, Kraus operator management, Pauli Transfer Matrix (PTM)
 /// generation, stabilizer decomposition via convex and mixed-integer programming, and optimized sampling
 /// distribution construction for precise quantum noise description and analysis.
@@ -48,18 +48,26 @@
 #include <unordered_set>
 #include <vector>
 
-// Destination where channel calculations are saved
+////////////////////////////////////////////////////////////
+/// @brief Destination where channel calculations are saved.
+///
+/// @return Path to the channel resource/cache directory.
+////////////////////////////////////////////////////////////
+/// @brief Directory path for persisted channel cache resources.
+///
+/// @return Path to the channel resource directory.
+////////////////////////////////////////////////////////////
 inline std::filesystem::path GetChannelDir() {
   return RESOURCES_PATH / "Noise/Channels";
 }
 
 ////////////////////////////////////////////////////////////
 /// @class ChannelBase
-/// @brief Base class for quantum noise channels, including
-///        caching, file-based storage, and retrieval of Kraus
-///        operators and infidelity values. Supports both single-qubit
-///        and multi-qubit channels with separate caching for each
-///        qubit count.
+/// @brief Base class for quantum noise channels.
+///
+/// Provides shared logic for channel-strength resolution, Kraus/PTM generation,
+/// file-backed caches, QuEST payload ownership, and sampling distributions across
+/// single- and multi-qubit channel implementations.
 ////////////////////////////////////////////////////////////
 class ChannelBase {
   public:
@@ -147,18 +155,14 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Indicates if the noise distribution scales proportionally.
     ///
-    /// This function returns a boolean indicating whether the noise channel's
-    /// error type ratios remain constant across different noise strengths. If
-    /// true, it implies that the distribution of errors (e.g., X, Y, Z) is
-    /// proportional, allowing for simplified sampling independent of the exact
-    /// infidelity value. If false, the error distribution ratios vary with the
-    /// infidelity, requiring recalculated distributions at each noise strength.
+    /// Returns the cached proportional-scaling classification for the channel's
+    /// non-identity sampling weights across representative noise strengths.
     ///
-    /// @return The indicator for the level of proportiaonl scaling within the channel
+    /// @return Indicator for the level of proportional scaling within the channel:
     ///         - 0: The ratios between the non-identity terms are not 1:...:1
     ///         - 1: The ratios between the non-identity terms are 1:...:1, but the
     ///              magnitude of the weights differs between different infidelity values.
-    ///         - 2: The ratios are 1:...:1 and the weight magnitudes ae the same for differing infidelities.
+    ///         - 2: The ratios are 1:...:1 and the weight magnitudes are the same for differing infidelities.
     ////////////////////////////////////////////////////////////
     virtual double ScalesProportionally() const;
 
@@ -175,6 +179,8 @@ class ChannelBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns whether this channel is represented by a single unitary Kraus operator.
+    ///
+    /// @return True if the channel is unitary.
     ////////////////////////////////////////////////////////////
     virtual bool IsUnitary() const;
 
@@ -219,6 +225,7 @@ class ChannelBase {
     /// This function provides a unique identifier for the noise channel,
     /// typically used for file naming or logging purposes.
     ///
+    /// @param filesystemSafe Whether to escape characters that are unsafe in filenames.
     /// @return A string representing the unique identifier for the channel.
     ////////////////////////////////////////////////////////////
     std::string GetChannelIdentifier(bool filesystemSafe = false) const;
@@ -307,18 +314,14 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Indicates if the noise distribution scales proportionally.
     ///
-    /// This function returns a boolean indicating whether the noise channel's
-    /// error type ratios remain constant across different noise strengths. If
-    /// true, it implies that the distribution of errors (e.g., X, Y, Z) is
-    /// proportional, allowing for simplified sampling independent of the exact
-    /// infidelity value. If false, the error distribution ratios vary with the
-    /// infidelity, requiring recalculated distributions at each noise strength.
+    /// Samples representative one-qubit channel distributions and classifies how
+    /// their non-identity weights change across noise strengths.
     ///
-    /// @return The indicator for the level of proportiaonl scaling within the channel
+    /// @return Indicator for the level of proportional scaling within the channel:
     ///         - 0: The ratios between the non-identity terms are not 1:...:1
     ///         - 1: The ratios between the non-identity terms are 1:...:1, but the
     ///              magnitude of the weights differs between different infidelity values.
-    ///         - 2: The ratios are 1:...:1 and the weight magnitudes ae the same for differing infidelities.
+    ///         - 2: The ratios are 1:...:1 and the weight magnitudes are the same for differing infidelities.
     ////////////////////////////////////////////////////////////
     virtual double CheckProportionalScaling() const;
 
@@ -470,77 +473,77 @@ class ChannelBase {
     using QuestCompMatrPtr = std::shared_ptr<CompMatr>;
 
     ///////////////////////////////////////////
-    /// Channel identifier. Uniquely identifies each channel and args.
+    /// @brief Channel identifier including normalized channel arguments.
     ///////////////////////////////////////////
     std::string channelIdentifier;
 
     ///////////////////////////////////////////
-    /// Configured range used when searching channel strengths.
+    /// @brief Configured range used when searching channel strengths.
     /// Low-level channel cache methods still take canonical WRST channel infidelity keys.
     ///////////////////////////////////////////
     std::tuple<double, double, int> channelInfidelityRange;
 
     ///////////////////////////////////////////
-    /// Cached proportional scaling indicator (computed on demand).
+    /// @brief Cached proportional scaling indicator (computed on demand).
     ///////////////////////////////////////////
     mutable double scaling;
 
     ///////////////////////////////////////////
-    /// Cached infidelity values for which Kraus operators were saved.
+    /// @brief Cached infidelity values for which Kraus operators were saved.
     /// Maps qubit count to set of infidelity values that have been cached.
     ///////////////////////////////////////////
     mutable std::unordered_map<int, std::unordered_set<std::int64_t>> cachedKraus;
 
     ///////////////////////////////////////////
-    /// Cached Kraus operator payloads.
+    /// @brief Cached Kraus operator payloads.
     /// Maps qubit count -> infidelity lane -> Kraus operators.
     ///////////////////////////////////////////
     mutable std::unordered_map<int, std::unordered_map<std::int64_t, std::vector<Eigen::MatrixXcd>>> cachedKrausOperators;
 
     ///////////////////////////////////////////
-    /// Cached QuEST KrausMap payloads.
+    /// @brief Cached QuEST KrausMap payloads.
     /// Maps qubit count -> infidelity lane -> owned QuEST KrausMap.
     ///////////////////////////////////////////
     mutable std::unordered_map<int, std::unordered_map<std::int64_t, QuestKrausMapPtr>> cachedQuestKrausMaps;
 
     ///////////////////////////////////////////
-    /// Cached QuEST CompMatr payloads for unitary channels.
+    /// @brief Cached QuEST CompMatr payloads for unitary channels.
     /// Maps qubit count -> infidelity lane -> owned QuEST CompMatr.
     ///////////////////////////////////////////
     mutable std::unordered_map<int, std::unordered_map<std::int64_t, QuestCompMatrPtr>> cachedQuestCompMatrs;
 
     ///////////////////////////////////////////
-    /// Cached infidelity values for which PTMs were saved.
+    /// @brief Cached infidelity values for which PTMs were saved.
     /// Maps qubit count to set of infidelity values that have been cached.
     ///////////////////////////////////////////
     mutable std::unordered_map<int, std::unordered_set<std::int64_t>> cachedPTM;
 
     ///////////////////////////////////////////
-    /// Cached infidelity values for which exact distributions were saved.
+    /// @brief Cached infidelity values for which exact distributions were saved.
     /// Maps qubit count to set of infidelity values that have been cached.
     ///////////////////////////////////////////
     mutable std::unordered_map<int, std::unordered_set<std::int64_t>> cachedExactDist;
 
     ///////////////////////////////////////////
-    /// Cached infidelity values for which sampling distributions were saved.
+    /// @brief Cached infidelity values for which sampling distributions were saved.
     /// Maps qubit count to set of infidelity values that have been cached.
     ///////////////////////////////////////////
     mutable std::unordered_map<int, std::unordered_set<std::int64_t>> cachedSamplingDist;
 
     ///////////////////////////////////////////
-    /// Cached sampling-distribution payloads.
+    /// @brief Cached sampling-distribution payloads.
     /// Maps qubit count -> infidelity lane -> operation probabilities.
     ///////////////////////////////////////////
     mutable std::unordered_map<int, std::unordered_map<std::int64_t, std::unordered_map<std::string, double>>> cachedSamplingDistributions;
 
     ///////////////////////////////////////////
-    /// Cached channel strength values mapped to their corresponding infidelity values.
+    /// @brief Cached channel strength values mapped to their corresponding infidelity values.
     /// Maps qubit count to map of infidelity lanes to channel strength values.
     ///////////////////////////////////////////
     mutable std::unordered_map<int, std::unordered_map<std::int64_t, double>> cachedChannelStrengths;
 
     ///////////////////////////////////////////
-    /// Cached physical metric values resolved to canonical WRST channel infidelities.
+    /// @brief Cached physical metric values resolved to canonical WRST channel infidelities.
     /// Maps physical metric -> qubit count -> metric-value lane -> WRST channel infidelity.
     ///////////////////////////////////////////
     mutable std::unordered_map<std::string, std::unordered_map<int, std::unordered_map<std::int64_t, double>>> cachedResolvedChannelInfidelities;

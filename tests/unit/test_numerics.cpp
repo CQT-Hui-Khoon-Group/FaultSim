@@ -39,7 +39,7 @@ protected:
 ///////////////////////////////////////////
 /// @brief Numerics construction and basic functionality
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies Numerics construction and basic functionality using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(NumericsTest, NumericsConstruction) {
     // Note: Numerics class doesn't exist, testing Statistics functions instead
@@ -52,7 +52,7 @@ TEST_F(NumericsTest, NumericsConstruction) {
 ///////////////////////////////////////////
 /// @brief statistical functions
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies statistical functions using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(NumericsTest, StatisticalFunctions) {
     // Test mean calculation using available functions
@@ -75,7 +75,7 @@ TEST_F(NumericsTest, StatisticalFunctions) {
 ///////////////////////////////////////////
 /// @brief weighted statistical functions
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies weighted statistical functions using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(NumericsTest, WeightedStatisticalFunctions) {
     // Test weighted mean calculation
@@ -93,7 +93,7 @@ TEST_F(NumericsTest, WeightedStatisticalFunctions) {
 ///////////////////////////////////////////
 /// @brief statistical functions edge cases
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies statistical functions edge cases using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(NumericsTest, StatisticalFunctionsEdgeCases) {
     // Test with identical values
@@ -115,7 +115,7 @@ TEST_F(NumericsTest, StatisticalFunctionsEdgeCases) {
 ///////////////////////////////////////////
 /// @brief statistical functions error handling
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies statistical functions error handling using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(NumericsTest, StatisticalFunctionsErrorHandling) {
     // Test with empty data
@@ -131,7 +131,7 @@ TEST_F(NumericsTest, StatisticalFunctionsErrorHandling) {
 ///////////////////////////////////////////
 /// @brief statistical function performance
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies statistical function performance using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(NumericsTest, StatisticalFunctionPerformance) {
     // Test with large dataset
@@ -152,7 +152,7 @@ TEST_F(NumericsTest, StatisticalFunctionPerformance) {
 ///////////////////////////////////////////
 /// @brief statistical function consistency
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies statistical function consistency using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(NumericsTest, StatisticalFunctionConsistency) {
     std::vector<double> data = {1.0, 2.0, 3.0, 4.0, 5.0};
@@ -174,7 +174,7 @@ TEST_F(NumericsTest, StatisticalFunctionConsistency) {
 ///////////////////////////////////////////
 /// @brief statistical function mathematical properties
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies statistical function mathematical properties using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(NumericsTest, StatisticalFunctionMathematicalProperties) {
     std::vector<double> data = {1.0, 2.0, 3.0, 4.0, 5.0};
@@ -196,7 +196,7 @@ TEST_F(NumericsTest, StatisticalFunctionMathematicalProperties) {
 ///////////////////////////////////////////
 /// @brief statistical function parameter validation
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies statistical function parameter validation using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(NumericsTest, StatisticalFunctionParameterValidation) {
     std::vector<double> data = {1.0, 2.0, 3.0, 4.0, 5.0};
@@ -212,7 +212,7 @@ TEST_F(NumericsTest, StatisticalFunctionParameterValidation) {
 ///////////////////////////////////////////
 /// @brief statistical function integration
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies statistical function integration using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(NumericsTest, StatisticalFunctionIntegration) {
     // Test integration of multiple statistical functions

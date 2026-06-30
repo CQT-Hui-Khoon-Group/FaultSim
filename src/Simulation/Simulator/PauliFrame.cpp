@@ -450,7 +450,16 @@ void PauliFrame::SWAP(const std::vector<std::uint64_t>& qubitIDs) {
   }
 }
 
-std::ostream& operator<<(std::ostream& os, const PauliFrame& frame) {
+////////////////////////////////////////////////////////////
+/// @brief Streams the stored Pauli frame as one Pauli label per qubit.
+///
+/// @param os Output stream receiving the frame text.
+/// @param frame Pauli frame to print.
+/// @return Reference to @p os after writing.
+////////////////////////////////////////////////////////////
+std::ostream& operator<<(
+    std::ostream& os,
+    const PauliFrame& frame) {
   os << "PauliFrame for " << frame.numQubits << " qubits:\n";
   for (uint64_t q = 0; q < frame.numQubits; ++q) {
     char p = 'I';

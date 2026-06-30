@@ -30,6 +30,9 @@ protected:
 };
 
 /// @brief Line register @f$|0\rangle^{\otimes n}@f$ with coordinates @f$(0),\ldots,(n-1)@f$.
+///
+/// @param numQubits Number of consecutive qubit coordinates to build.
+/// @return Vector containing coordinates `{0}` through `{numQubits - 1}`.
 static std::vector<QubitCoordinates> BuildLineRegister(const int numQubits) {
   std::vector<QubitCoordinates> registerQubits;
   registerQubits.reserve(numQubits);
@@ -40,6 +43,10 @@ static std::vector<QubitCoordinates> BuildLineRegister(const int numQubits) {
 }
 
 /// @brief Inverse of @p body followed by register-wide @c MZ.
+///
+/// @param body Circuit body whose inverse is prepended before measurement.
+/// @param registerQubits Qubits measured by the appended `MZ` cycle.
+/// @return Circuit layout containing `ConstructInverseCircuit(body)` and final Z readout.
 static CircuitLayout BuildInverseBodyWithMzReadout(
     const CircuitLayout& body,
     const std::vector<QubitCoordinates>& registerQubits) {
@@ -53,6 +60,9 @@ static CircuitLayout BuildInverseBodyWithMzReadout(
 }
 
 /// @brief Expects the latest measurement cycle to record @f$+1@f$ on every listed qubit.
+///
+/// @param simulator Simulator whose latest measurement register entry is checked.
+/// @param registerQubits Qubits expected to have `+1` Z-basis outcomes.
 static void ExpectRegisterWideMzPlusOne(
     const SimulatorBase& simulator,
     const std::vector<QubitCoordinates>& registerQubits) {
@@ -66,6 +76,10 @@ static void ExpectRegisterWideMzPlusOne(
 }
 
 /// @brief Evolves @p body, copies, applies inverse+@c MZ, and checks @f$+1@f$ readout.
+///
+/// @param state Density-matrix simulator evolved by @p body before copying.
+/// @param body Clifford body applied before inverse readout.
+/// @param registerQubits Register measured after inverse evolution.
 static void RunBodyCopyInverseMzReadout(
     DensityMatrix& state,
     const CircuitLayout& body,
@@ -78,6 +92,9 @@ static void RunBodyCopyInverseMzReadout(
 }
 
 /// @brief Builds a one-cycle Z-basis measurement layout on @p qubit.
+///
+/// @param qubit Coordinate measured by the generated `MZ` operation.
+/// @return Circuit layout containing one measurement cycle.
 static CircuitLayout BuildDensityMatrixMzMeasurementLayout(
     const QubitCoordinates& qubit) {
   CircuitLayout measurementLayout;
@@ -86,6 +103,10 @@ static CircuitLayout BuildDensityMatrixMzMeasurementLayout(
 }
 
 /// @brief Initializes unitary X measurement noise for the provided one-qubit layout.
+///
+/// @param noise Noise object initialized against @p encoding and @p measurementLayout.
+/// @param encoding Encoding wrapper used to provide circuit/observable context.
+/// @param measurementLayout Circuit layout used as the measured test circuit.
 static void InitializeDensityMatrixMeasurementNoise(
     Noise& noise,
     Encoding& encoding,
@@ -101,6 +122,9 @@ static void InitializeDensityMatrixMeasurementNoise(
 }
 
 /// @brief Hand-built Clifford body (no Qiskit): @c H, optional @c CNOT, optional @c S.
+///
+/// @param registerQubits Register coordinates used by the generated gates.
+/// @return Circuit body containing a small deterministic Clifford sequence.
 static CircuitLayout BuildManualCliffordBody(
     const std::vector<QubitCoordinates>& registerQubits) {
   CircuitLayout body;
@@ -196,7 +220,7 @@ TEST_F(DensityMatrixTest, CliffordMzReadoutMatchesStateVector) {
 }
 
 TEST_F(DensityMatrixTest, BellStateMzOutcomesValid) {
-  auto expectCorrelatedPauliOutcomes = [](const std::vector<std::int8_t>& outcomes) {
+  auto ExpectCorrelatedPauliOutcomes = [](const std::vector<std::int8_t>& outcomes) {
     ASSERT_EQ(outcomes.size(), 2u);
     for (const std::int8_t outcome : outcomes) {
       EXPECT_TRUE(outcome == 1 || outcome == -1 || outcome == 2 || outcome == -2);
@@ -211,7 +235,7 @@ TEST_F(DensityMatrixTest, BellStateMzOutcomesValid) {
   dm.ApplyOperation("H", {0}, meas);
   dm.ApplyOperation("CNOT", {0, 1}, meas);
   dm.ApplyOperation("MZ", {0, 1}, meas);
-  expectCorrelatedPauliOutcomes(std::vector<std::int8_t>{meas.at(0), meas.at(1)});
+  ExpectCorrelatedPauliOutcomes(std::vector<std::int8_t>{meas.at(0), meas.at(1)});
 }
 
 TEST_F(DensityMatrixTest, BellStatePeekPauliExpectations) {

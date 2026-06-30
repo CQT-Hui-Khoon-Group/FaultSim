@@ -1,6 +1,6 @@
 ////////////////////////////////////////////////////////////
 /// @file Simulator.hpp
-/// @brief Runtime façade over stabilizer, statevector, and density-matrix backends.
+/// @brief Runtime facade over stabilizer, statevector, and density-matrix backends.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -21,15 +21,15 @@
 /// @class Simulator
 /// @brief Selects and owns one @c SimulatorBase backend via @c std::unique_ptr.
 ///
-/// Use @c operator() to access the active backend without façade passthrough methods.
+/// Use @c operator() to access the active backend without facade passthrough methods.
 /// Copy and copy-assignment deep-clone the backend through @c SimulatorBase::Clone().
-/// Default construction and move-from leave the façade without a backend until copy-assigned
+/// Default construction and move-from leave the facade without a backend until copy-assigned
 /// or constructed with an identifier; @c operator() throws in that state.
 ////////////////////////////////////////////////////////////
 class Simulator {
   public:
     ////////////////////////////////////////////////////////////
-    /// @brief Constructs an empty façade (no backend; use copy-assignment to populate).
+    /// @brief Constructs an empty facade (no backend; use copy-assignment to populate).
     ////////////////////////////////////////////////////////////
     Simulator() noexcept = default;
 
@@ -63,8 +63,10 @@ class Simulator {
 
     ////////////////////////////////////////////////////////////
     /// @brief Move constructor (transfers backend ownership and identifier).
+    ///
+    /// @param other Simulator wrapper whose backend ownership is transferred.
     ////////////////////////////////////////////////////////////
-    Simulator(Simulator&&) noexcept = default;
+    Simulator(Simulator&& other) noexcept = default;
 
     ////////////////////////////////////////////////////////////
     /// @brief Move-assigns backend ownership and identifier from another simulator.
@@ -75,12 +77,15 @@ class Simulator {
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns whether a backend is owned (false after default construction or move-from).
+    ///
+    /// @return True if this wrapper currently owns a backend.
     ////////////////////////////////////////////////////////////
     bool HasBackend() const noexcept;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns a mutable reference to the active backend.
     ///
+    /// @return Mutable reference to the active simulator backend.
     /// @throws std::logic_error If no backend is owned.
     ////////////////////////////////////////////////////////////
     SimulatorBase& operator()();
@@ -88,6 +93,7 @@ class Simulator {
     ////////////////////////////////////////////////////////////
     /// @brief Returns a const reference to the active backend.
     ///
+    /// @return Const reference to the active simulator backend.
     /// @throws std::logic_error If no backend is owned.
     ////////////////////////////////////////////////////////////
     const SimulatorBase& operator()() const;

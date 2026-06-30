@@ -163,8 +163,10 @@ class Encoding {
     /// @brief Move constructor (noexcept).
     ///
     /// Moves encoding implementation ownership into this wrapper.
+    ///
+    /// @param other Encoding wrapper whose implementation ownership is transferred.
     ////////////////////////////////////////////////////////////
-    Encoding(Encoding&&) noexcept = default;
+    Encoding(Encoding&& other) noexcept = default;
 
     ////////////////////////////////////////////////////////////
     /// @brief Move assignment operator (noexcept).

@@ -47,8 +47,8 @@ class EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Constructor for the EncodingBase class.
     ///
-    /// This constructor takes a logical circuit layout and stores it in the class,
-    /// making it available to other member functions.
+    /// This constructor stores the encoding identifier and simulator backend used
+    /// when derived encodings materialize initialization and logical operations.
     ///
     /// @param encodingIdentifier The identifier for the encoding scheme.
     /// @param simulatorIdentifier Quantum simulator backend for encode/init materialization (@c StabilizerState, @c StateVector, @c DensityMatrix).
@@ -189,31 +189,43 @@ class EncodingBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Augmented logical circuit used by localization and encoding (single pipeline per experiment).
+    ///
+    /// @return Logical circuit layout after circuit-level augmentation.
     ////////////////////////////////////////////////////////////
     const CircuitLayout& GetLogicalCircuit() const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Ordered logical register coordinates for the logical circuit.
+    ///
+    /// @return Logical qubit coordinates in canonical order.
     ////////////////////////////////////////////////////////////
     const std::vector<QubitCoordinates>& GetLogicalQubits() const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Number of logical qubits in the logical register.
+    ///
+    /// @return Count of logical qubits in the active register.
     ////////////////////////////////////////////////////////////
     int GetLogicalQubitCount() const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Encoded circuit as a stack of sub-circuit batches (single pipeline).
+    ///
+    /// @return Encoded circuit batches in execution order.
     ////////////////////////////////////////////////////////////
     const std::vector<std::vector<CircuitLayout>>& GetEncodedCircuit() const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Encoded qubit count for the encoded register.
+    ///
+    /// @return Number of physical/encoded qubits used by the encoding.
     ////////////////////////////////////////////////////////////
     int GetEncodedQubitCount() const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Initialization label to list of `(observable, component circuit id)` pairs.
+    ///
+    /// @return Circuit configuration rows grouped by logical initialization.
     ////////////////////////////////////////////////////////////
     const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>& GetCircuitConfigurations() const;
 
@@ -223,6 +235,7 @@ class EncodingBase {
     /// Returns a filesystem-safe name for the encoding scheme,
     /// including type and any arguments.
     ///
+    /// @param filesystemSafe Whether to escape characters that are unsafe in filenames.
     /// @return A string representing the encoding scheme identifier.
     ////////////////////////////////////////////////////////////
     std::string GetEncodingIdentifier(bool filesystemSafe = false) const;
@@ -256,7 +269,7 @@ class EncodingBase {
     ///
     /// @param initialization Prepared logical eigenstate signs.
     /// @param qubitsToCheck Logical qubits whose measurement outcomes are required.
-    /// @param measurementRegister Measured eigenvalue samples keyed by qubit coordinates (@c ±1 deterministic, @c ±2 random).
+    /// @param measurementRegister Measured eigenvalue samples keyed by qubit coordinates (@c +/-1 deterministic, @c +/-2 random).
     /// @return Product of per-qubit factors: @c 1.0 on deterministic match, @c 0.0 on mismatch, @c 0.5 when @c abs(outcome)==2.
     /// @throws std::runtime_error if a qubit in @p qubitsToCheck is missing from @p measurementRegister.
     ////////////////////////////////////////////////////////////
@@ -270,7 +283,7 @@ class EncodingBase {
     ///
     /// @param observable Pauli operator whose support defines the sampled product.
     /// @param measurementRegister Measured eigenvalue samples keyed by qubit coordinates
-    ///        (sample sign used; @c ±2 randomness magnitude ignored).
+    ///        (sample sign used; @c +/-2 randomness magnitude ignored).
     /// @return Product of support outcome signs, @c +1.0 or @c -1.0, as a
     ///         single-shot estimator of the Pauli observable expectation.
     /// @throws std::runtime_error if a support qubit is missing from @p measurementRegister.
@@ -281,27 +294,27 @@ class EncodingBase {
 
   protected:
     ///////////////////////////////////////////
-    /// The identifier for the encoding scheme.
+    /// @brief Identifier for the encoding scheme.
     ///////////////////////////////////////////
     std::string encodingIdentifier;
 
     ///////////////////////////////////////////
-    /// Flag indicating whether the encoding is uninitialized.
+    /// @brief Whether the encoding has not completed initialization.
     ///////////////////////////////////////////
     bool uninitialized = true;
 
     ///////////////////////////////////////////
-    /// Flag indicating whether the encoding has noisy initialization.
+    /// @brief Whether the encoding treats initialization as noisy.
     ///////////////////////////////////////////
     bool noisyInitalization = false;
 
     ///////////////////////////////////////////
-    /// Flag indicating whether the encoding has noisy observables.
+    /// @brief Whether the encoding treats observable readout as noisy.
     ///////////////////////////////////////////
     bool noisyObservables = false;
 
     ///////////////////////////////////////////
-    /// Map from initialization state names to encoded states.
+    /// @brief Map from initialization state names to encoded states.
     ///
     /// Stores the ideal encoded states for each initialization configuration
     /// when initialization is not noisy.
@@ -309,47 +322,47 @@ class EncodingBase {
     std::unordered_map<PauliEigenstate, Simulator> encodedIdealInitalizationStates;
 
     ///////////////////////////////////////////
-    /// Augmented logical layout shared by all component rows after `Initialize`.
+    /// @brief Augmented logical layout shared by all component rows after `Initialize`.
     ///////////////////////////////////////////
     CircuitLayout logicalCircuit;
 
     ///////////////////////////////////////////
-    /// Logical register ordering inferred from `logicalCircuit`.
+    /// @brief Logical register ordering inferred from `logicalCircuit`.
     ///////////////////////////////////////////
     std::vector<QubitCoordinates> logicalQubits;
 
     ///////////////////////////////////////////
-    /// Map from logical qubit coordinates to their ID.
+    /// @brief Map from logical qubit coordinates to their backend ID.
     ///////////////////////////////////////////
     std::unordered_map<QubitCoordinates, uint64_t> logicalQubitID;
 
     ///////////////////////////////////////////
-    /// Number of logical qubits (`logicalQubits.size()` cached for convenience).
+    /// @brief Number of logical qubits (`logicalQubits.size()` cached for convenience).
     ///////////////////////////////////////////
     int logicalQubitCount = 0;
 
     ///////////////////////////////////////////
-    /// Single encoded circuit pipeline (sub-circuit batches).
+    /// @brief Single encoded circuit pipeline (sub-circuit batches).
     ///////////////////////////////////////////
     std::vector<std::vector<CircuitLayout>> encodedCircuit;
 
     ///////////////////////////////////////////
-    /// Encoded ideal observable circuits keyed by user observable label (ideal readout path).
+    /// @brief Encoded ideal observable circuits keyed by user observable label.
     ///////////////////////////////////////////
     std::unordered_map<std::pair<PauliEigenstate, PauliOperator>, std::vector<std::vector<CircuitLayout>>> encodedIdealObservableCircuits;
 
     ///////////////////////////////////////////
-    /// Encoded Hilbert space dimension (qubit count).
+    /// @brief Encoded Hilbert space dimension (qubit count).
     ///////////////////////////////////////////
     int encodedQubitCount = 0;
 
     ///////////////////////////////////////////
-    /// Initialization label to `(observable, component circuit id)` list.
+    /// @brief Initialization label to `(observable, component circuit id)` list.
     ///////////////////////////////////////////
     std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> circuitConfigurations;
 
     ///////////////////////////////////////////
-    /// Canonical decoder identifiers supported by this encoding.
+    /// @brief Canonical decoder identifiers supported by this encoding.
     ///////////////////////////////////////////
     std::unordered_set<std::string> supportedDecoderIdentifiers = {NATIVE_DECODER_IDENTIFIER};
 };

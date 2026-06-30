@@ -1,8 +1,8 @@
 ////////////////////////////////////////////////////////////
 /// @file test_localization.cpp
-/// @brief Comprehensive test suite for noise localization in FaultSim
+/// @brief Tests for noise localization in FaultSim
 ///
-/// This test file validates the localization infrastructure, including:
+/// This test file checks the localization infrastructure, including:
 /// - Localization class construction and management
 /// - LocalizationBase interface functionality
 /// - CircuitLevel localization implementation
@@ -12,7 +12,7 @@
 /// - Localization identifier construction
 /// - Error handling and validation
 ///
-/// The tests are designed to ensure robust noise localization management
+/// The tests are designed to check noise localization management
 /// for quantum error correction research, covering both theoretical
 /// correctness and practical implementation details.
 ///
@@ -48,6 +48,9 @@ constexpr const char* DEFAULT_PHYSICAL_METRIC = "ChannelInfidelity(WRST)";
 
 ///////////////////////////////////////////
 /// @brief Build the cache path used by Random::GetRandomCircuit in localization tests.
+///
+/// @param randomConfig Random-circuit argument string whose parsed fields form the cache filename.
+/// @return Path to the binary random-circuit cache file.
 ///////////////////////////////////////////
 std::filesystem::path GetRandomCachePathForLocalizationTest(
     const std::string& randomConfig) {
@@ -65,6 +68,9 @@ std::filesystem::path GetRandomCachePathForLocalizationTest(
 
 ///////////////////////////////////////////
 /// @brief Persist a deterministic Random circuit body for localization tests.
+///
+/// @param randomConfig Random-circuit argument string used to derive the cache path.
+/// @param circuitLayout Circuit body written to the derived cache path.
 ///////////////////////////////////////////
 void SaveLocalizationTestRandomCircuit(
     const std::string& randomConfig,
@@ -74,6 +80,10 @@ void SaveLocalizationTestRandomCircuit(
 
 ///////////////////////////////////////////
 /// @brief Builds a one-cycle single-operation circuit layout.
+///
+/// @param operation Operation name stored in the generated cycle.
+/// @param qubits Qubits assigned to @p operation.
+/// @return Circuit layout containing one instruction cycle.
 ///////////////////////////////////////////
 CircuitLayout BuildSingleOperationLayout(
     const std::string& operation,
@@ -81,6 +91,12 @@ CircuitLayout BuildSingleOperationLayout(
     return {{{{operation, qubits}}}};
 }
 
+///////////////////////////////////////////
+/// @brief Returns the first sampled schedule index in a sampled fault configuration.
+///
+/// @param faultConfiguration Sampled fault configuration returned by localization.
+/// @return First encoded schedule index listed in the sampled fault configuration.
+///////////////////////////////////////////
 std::size_t FirstSampledScheduleIndex(
     const SampledFaultConfiguration& faultConfiguration) {
     for (const auto& [cycleIndex, cycleFaultConfiguration] : faultConfiguration) {
@@ -97,6 +113,11 @@ std::size_t FirstSampledScheduleIndex(
 
 ///////////////////////////////////////////
 /// @brief Per-location fault probability using the same rules as LocalizationBase.
+///
+/// @param localization Initialized localization object whose schedule and weights are inspected.
+/// @param noise Noise object that owns the channel distributions referenced by the schedule.
+/// @param noiseParameter Global noise parameter used when weights are relative.
+/// @return Per-schedule-location probability of drawing a non-identity channel outcome.
 ///////////////////////////////////////////
 std::vector<double> CollectPerLocationFaultProbabilities(
     const LocalizationBase& localization,
@@ -149,6 +170,12 @@ std::vector<double> CollectPerLocationFaultProbabilities(
 
 ///////////////////////////////////////////
 /// @brief Builds a None-encoded Random circuit and returns per-location fault probabilities.
+///
+/// @param randomConfig Random-circuit argument string used for the circuit cache and Circuit config.
+/// @param circuitLayout Deterministic random-circuit body saved before construction.
+/// @param localizationScheme Localization scheme placed in the noise identifier.
+/// @param channelInfidelity Fixed channel infidelity used for the one-point noise range.
+/// @return Per-location non-identity fault probabilities for the constructed circuit.
 ///////////////////////////////////////////
 std::vector<double> CollectNoneRandomCircuitFaultProbabilities(
     const std::string& randomConfig,
@@ -173,6 +200,11 @@ std::vector<double> CollectNoneRandomCircuitFaultProbabilities(
 
 ///////////////////////////////////////////
 /// @brief True when every entry matches within tolerance and vectors share length.
+///
+/// @param left First probability vector.
+/// @param right Second probability vector.
+/// @param tolerance Maximum allowed absolute difference per entry.
+/// @return True if vectors have equal length and all paired entries match within @p tolerance.
 ///////////////////////////////////////////
 bool ProbabilityVectorsApproximatelyEqual(
     const std::vector<double>& left,
@@ -191,6 +223,10 @@ bool ProbabilityVectorsApproximatelyEqual(
 
 ///////////////////////////////////////////
 /// @brief True when not all per-location fault probabilities are equal.
+///
+/// @param faultProbabilities Per-location probabilities to compare.
+/// @param tolerance Minimum max-min spread treated as heterogeneous.
+/// @return True if at least two probabilities differ by more than @p tolerance.
 ///////////////////////////////////////////
 bool FaultProbabilitiesAreHeterogeneous(
     const std::vector<double>& faultProbabilities,
@@ -261,14 +297,14 @@ protected:
 ///////////////////////////////////////////
 /// @brief Test for Localization class construction
 ///
-/// This test validates the construction of Localization objects with
+/// This test checks the construction of Localization objects with
 /// different localization schemes. It tests:
 /// - Default constructor functionality
 /// - Parameterized constructor with valid schemes
 /// - Error handling for invalid schemes
 /// - Object state validation after construction
 ///
-/// The test ensures that Localization objects can be properly
+/// The test checks that Localization objects can be as expected
 /// constructed and initialized with various localization strategies.
 ///////////////////////////////////////////
 TEST_F(LocalizationTest, LocalizationConstruction) {
@@ -314,14 +350,14 @@ TEST_F(LocalizationTest, LocalizationConstruction) {
 ///////////////////////////////////////////
 /// @brief Test for Localization identifier construction
 ///
-/// This test validates the ConstructLocalizationIdentifier function
+/// This test checks the ConstructLocalizationIdentifier function
 /// used for creating unique identifiers for localization schemes. It tests:
 /// - Identifier generation for valid schemes
 /// - Identifier uniqueness and consistency
 /// - Error handling for invalid inputs
 /// - Format validation of generated identifiers
 ///
-/// The test ensures that localization identifiers are properly
+/// The test checks that localization identifiers are as expected
 /// generated and can be used for file naming and tracking.
 ///////////////////////////////////////////
 TEST_F(LocalizationTest, LocalizationIdentifierConstruction) {
@@ -378,14 +414,14 @@ TEST_F(LocalizationTest, LocalizationIdentifierConstruction) {
 ///////////////////////////////////////////
 /// @brief Test for Localization copy semantics
 ///
-/// This test validates the copy constructor and copy assignment operator
+/// This test checks the copy constructor and copy assignment operator
 /// for Localization objects. It tests:
 /// - Copy constructor functionality
 /// - Copy assignment operator functionality
 /// - Deep copy behavior
 /// - Object state preservation after copying
 ///
-/// The test ensures that Localization objects can be properly
+/// The test checks that Localization objects can be as expected
 /// copied and assigned while maintaining their internal state.
 ///////////////////////////////////////////
 TEST_F(LocalizationTest, LocalizationCopySemantics) {
@@ -435,14 +471,14 @@ TEST_F(LocalizationTest, LocalizationCopySemantics) {
 ///////////////////////////////////////////
 /// @brief Test for Localization operator access
 ///
-/// This test validates the operator()() functions that provide access
+/// This test checks the operator()() functions that provide access
 /// to the underlying LocalizationBase instance. It tests:
 /// - Non-const operator()() functionality
 /// - Const operator()() functionality
 /// - Error handling for uninitialized objects
 /// - Return type validation
 ///
-/// The test ensures that the Localization objects provide proper
+/// The test checks that the Localization objects provide expected
 /// access to their underlying implementation.
 ///////////////////////////////////////////
 TEST_F(LocalizationTest, LocalizationOperatorAccess) {
@@ -476,14 +512,14 @@ TEST_F(LocalizationTest, LocalizationOperatorAccess) {
 ///////////////////////////////////////////
 /// @brief Test for LocalizationBase interface functionality
 ///
-/// This test validates the LocalizationBase interface that provides
+/// This test checks the LocalizationBase interface that provides
 /// the common interface for all localization implementations. It tests:
 /// - Interface method availability
 /// - Virtual function behavior
 /// - Polymorphic functionality
 /// - Error handling and validation
 ///
-/// The test ensures that the LocalizationBase interface provides
+/// The test checks that the LocalizationBase interface provides
 /// a consistent interface for all localization implementations.
 ///////////////////////////////////////////
 TEST_F(LocalizationTest, LocalizationBaseInterface) {
@@ -515,15 +551,15 @@ TEST_F(LocalizationTest, LocalizationBaseInterface) {
 ///////////////////////////////////////////
 /// @brief Test for CircuitLevel localization implementation
 ///
-/// This test validates the CircuitLevel localization implementation
+/// This test checks the CircuitLevel localization implementation
 /// which provides circuit-level noise localization. It tests:
 /// - CircuitLevel construction and initialization
 /// - CircuitLevel specific functionality
 /// - Error handling and validation
 /// - Integration with the base interface
 ///
-/// The test ensures that the CircuitLevel implementation
-/// provides proper circuit-level noise localization functionality.
+/// The test checks that the CircuitLevel implementation
+/// provides expected circuit-level noise localization functionality.
 ///////////////////////////////////////////
 TEST_F(LocalizationTest, CircuitLevelImplementation) {
     // Test CircuitLevel construction
@@ -542,7 +578,7 @@ TEST_F(LocalizationTest, CircuitLevelImplementation) {
 ///////////////////////////////////////////
 /// @brief Test for GateLevel localization implementation
 ///
-/// This test validates the GateLevel localization implementation
+/// This test checks the GateLevel localization implementation
 /// which provides gate-level noise localization without idle noise. It tests:
 /// - GateLevel construction and initialization
 /// - GateLevel specific functionality
@@ -562,7 +598,7 @@ TEST_F(LocalizationTest, GateLevelImplementation) {
 ///////////////////////////////////////////
 /// @brief Test for GateLevel parameter normalization and logical filtering rules
 ///
-/// This test validates the GateLevel-specific helper behavior introduced for the
+/// This test checks the GateLevel-specific helper behavior introduced for the
 /// new localization scheme. It checks canonical argument normalization, rejection
 /// of malformed arguments, and the intended logical/encoded noise filtering:
 /// gate operations are noisy, resets and measurements are ideal at both logical
@@ -752,15 +788,15 @@ TEST_F(LocalizationTest, NoneRandomCircuitStrengthLocalizedFaultProbabilitiesAre
 ///////////////////////////////////////////
 /// @brief Test for CodeCapacity localization implementation
 ///
-/// This test validates the CodeCapacity localization implementation
+/// This test checks the CodeCapacity localization implementation
 /// which provides code-capacity noise localization. It tests:
 /// - CodeCapacity construction and initialization
 /// - CodeCapacity specific functionality
 /// - Error handling and validation
 /// - Integration with the base interface
 ///
-/// The test ensures that the CodeCapacity implementation
-/// provides proper code-capacity noise localization functionality.
+/// The test checks that the CodeCapacity implementation
+/// provides expected code-capacity noise localization functionality.
 ///////////////////////////////////////////
 TEST_F(LocalizationTest, CodeCapacityImplementation) {
     // Test CodeCapacity construction
@@ -779,15 +815,15 @@ TEST_F(LocalizationTest, CodeCapacityImplementation) {
 ///////////////////////////////////////////
 /// @brief Test for Phenomenological localization implementation
 ///
-/// This test validates the Phenomenological localization implementation
+/// This test checks the Phenomenological localization implementation
 /// which provides phenomenological noise localization. It tests:
 /// - Phenomenological construction and initialization
 /// - Phenomenological specific functionality
 /// - Error handling and validation
 /// - Integration with the base interface
 ///
-/// The test ensures that the Phenomenological implementation
-/// provides proper phenomenological noise localization functionality.
+/// The test checks that the Phenomenological implementation
+/// provides expected phenomenological noise localization functionality.
 ///////////////////////////////////////////
 TEST_F(LocalizationTest, PhenomenologicalImplementation) {
     // Test Phenomenological construction
@@ -806,15 +842,15 @@ TEST_F(LocalizationTest, PhenomenologicalImplementation) {
 ///////////////////////////////////////////
 /// @brief Test for Localization error handling
 ///
-/// This test validates the error handling capabilities of the
+/// This test checks the error handling capabilities of the
 /// Localization class. It tests:
 /// - Error handling for invalid localization schemes
 /// - Error handling for malformed input strings
 /// - Error handling for uninitialized objects
 /// - Error message validation
 ///
-/// The test ensures that the Localization class provides
-/// robust error handling and informative error messages.
+/// The test checks that the Localization class provides
+/// error handling and informative error messages.
 ///////////////////////////////////////////
 TEST_F(LocalizationTest, LocalizationErrorHandling) {
     // Test error handling for invalid schemes
@@ -848,15 +884,14 @@ TEST_F(LocalizationTest, LocalizationErrorHandling) {
 ///////////////////////////////////////////
 /// @brief Test for Localization edge cases
 ///
-/// This test validates the behavior of the Localization class
+/// This test checks the behavior of the Localization class
 /// in edge cases and boundary conditions. It tests:
 /// - Edge case input handling
 /// - Boundary condition behavior
 /// - Resource management
 /// - Performance characteristics
 ///
-/// The test ensures that the Localization class handles
-/// edge cases gracefully and maintains good performance.
+/// The test checks long-name rejection and repeated construction/access paths.
 ///////////////////////////////////////////
 TEST_F(LocalizationTest, LocalizationEdgeCases) {
     // Test with very long scheme names
@@ -891,14 +926,14 @@ TEST_F(LocalizationTest, LocalizationEdgeCases) {
 ///////////////////////////////////////////
 /// @brief Test for Localization performance characteristics
 ///
-/// This test validates the performance characteristics of the
+/// This test checks the performance characteristics of the
 /// Localization class. It tests:
 /// - Construction performance
 /// - Identifier generation performance
 /// - Memory usage patterns
 /// - Scalability characteristics
 ///
-/// The test ensures that the Localization class provides
+/// The test checks that the Localization class provides
 /// good performance characteristics for typical usage patterns.
 ///////////////////////////////////////////
 TEST_F(LocalizationTest, LocalizationPerformance) {
@@ -1100,7 +1135,7 @@ TEST_F(LocalizationTest, LocalizationFileSamplingRefreshesWithNoiseParameter) {
     encoding().Initialize(circuitLayouts, initObs, noise, false, false);
     noise.localization().Initialize(encoding, noise);
 
-    auto estimateSelectionProbability = [&](double noiseParameter) -> double {
+    auto EstimateSelectionProbability = [&](double noiseParameter) -> double {
         noise.localization().UpdateNoiseParameter(noiseParameter, 1);
         noise.localization().ConstructNoiseMap(encoding, noise);
 
@@ -1122,7 +1157,7 @@ TEST_F(LocalizationTest, LocalizationFileSamplingRefreshesWithNoiseParameter) {
         return static_cast<double>(hSelections) / static_cast<double>(numTrials);
     };
 
-    auto expectedSelectionProbability = [&](double noiseParameter) {
+    auto ExpectedSelectionProbability = [&](double noiseParameter) {
         const auto& depolarizingChannel = noise.GetChannel(
             noise.GetChannelIndex(Channel::ConstructChannelIdentifier("Depolarizing(X:1|Y:0|Z:0)")));
         const auto& amplitudeChannel = noise.GetChannel(
@@ -1134,10 +1169,10 @@ TEST_F(LocalizationTest, LocalizationFileSamplingRefreshesWithNoiseParameter) {
 
     const double lowNoise = 1e-3;
     const double highNoise = 1e-2;
-    const double empiricalLow = estimateSelectionProbability(lowNoise);
-    const double empiricalHigh = estimateSelectionProbability(highNoise);
-    const double expectedLow = expectedSelectionProbability(lowNoise);
-    const double expectedHigh = expectedSelectionProbability(highNoise);
+    const double empiricalLow = EstimateSelectionProbability(lowNoise);
+    const double empiricalHigh = EstimateSelectionProbability(highNoise);
+    const double expectedLow = ExpectedSelectionProbability(lowNoise);
+    const double expectedHigh = ExpectedSelectionProbability(highNoise);
 
     EXPECT_NEAR(empiricalLow, expectedLow, 0.05);
     EXPECT_NEAR(empiricalHigh, expectedHigh, 0.05);

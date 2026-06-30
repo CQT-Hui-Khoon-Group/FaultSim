@@ -86,7 +86,7 @@ class NonunitaryWithFixedRatios : public ChannelBase {
     /// @f$\sum_i K_i^\dagger K_i = I@f$ using the same strength search as runtime
     /// (`ComputeChannelStrengthAtTargetInfidelity` with `numQubits == 2`).
     ///
-    /// @note This ensures that the resulting channel is a valid quantum channel.
+    /// @note This check verifies that the generated channel satisfies the required quantum-channel constraints.
     ///
     /// @throws std::runtime_error If the function fails to generate a valid channel.
     ////////////////////////////////////////////////////////////
@@ -98,7 +98,7 @@ class NonunitaryWithFixedRatios : public ChannelBase {
     ///
     /// This function constructs the Pauli Transfer Matrix (PTM) representation of the channel:
     /// \f[
-    ///   \text{channelPTM} = (1 - \gamma) I + \gamma \sum_i a_i S_i
+    ///   \mathrm{channelPTM} = (1 - \gamma) I + \gamma \sum_i a_i S_i
     /// \f]
     /// where:
     ///   - \f$\gamma\f$ is the noise strength (`channelStrength`).
@@ -129,6 +129,8 @@ class NonunitaryWithFixedRatios : public ChannelBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Saves the chosen two-qubit correlated labels.
+    ///
+    /// @param filePath Destination path for the correlated labels.
     ////////////////////////////////////////////////////////////
     void SaveTwoQubitCorrelatedLabelsToFile(
         const std::filesystem::path& filePath) const;
@@ -143,12 +145,16 @@ class NonunitaryWithFixedRatios : public ChannelBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Loads the chosen two-qubit correlated labels.
+    ///
+    /// @param filePath Source path containing the correlated labels.
     ////////////////////////////////////////////////////////////
     void LoadTwoQubitCorrelatedLabelsFromFile(
         const std::filesystem::path& filePath) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Samples one allowed two-qubit stabilizer channel for each selected single-qubit label.
+    ///
+    /// @param gen Random generator used for label sampling.
     ////////////////////////////////////////////////////////////
     void GenerateTwoQubitCorrelatedLabels(
         std::mt19937& gen) const;
@@ -160,6 +166,8 @@ class NonunitaryWithFixedRatios : public ChannelBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Validates the current two-qubit correlated-label map across representative infidelities.
+    ///
+    /// @return True if the correlated labels match the requested ratio model.
     ////////////////////////////////////////////////////////////
     bool ValidateTwoQubitCorrelatedLabels() const;
 
@@ -185,34 +193,42 @@ class NonunitaryWithFixedRatios : public ChannelBase {
         int numQubits) const;
 
     ///////////////////////////////////////////
-    /// Number of non-identity terms in the decomposition.
+    /// @brief Number of non-identity terms in the decomposition.
     ///////////////////////////////////////////
     int numNonidentityTerms;
 
     ///////////////////////////////////////////
-    /// Identifier for saving/loading.
+    /// @brief Identifier for saving/loading.
     ///////////////////////////////////////////
     int identifier;
 
     ///////////////////////////////////////////
-    /// Normalized two-qubit weights for S_i tensor I, I tensor S_i, and D_i.
+    /// @brief Normalized weight for @f$S_i\otimes I@f$ terms.
     ///////////////////////////////////////////
     double localLeftWeight = 1.0 / 3.0;
+
+    ///////////////////////////////////////////
+    /// @brief Normalized weight for @f$I\otimes S_i@f$ terms.
+    ///////////////////////////////////////////
     double localRightWeight = 1.0 / 3.0;
+
+    ///////////////////////////////////////////
+    /// @brief Normalized weight for correlated @f$D_i@f$ terms.
+    ///////////////////////////////////////////
     double correlatedWeight = 1.0 / 3.0;
 
     ///////////////////////////////////////////
-    /// Reduced integer-ratio key for two-qubit correlated label storage.
+    /// @brief Reduced integer-ratio key for two-qubit correlated label storage.
     ///////////////////////////////////////////
     std::string twoQubitSeedKey = "1_1_1";
 
     ///////////////////////////////////////////
-    /// Mapping between stabilizer channels and their weights in the ratios.
+    /// @brief Mapping between stabilizer channels and their weights in the ratios.
     ///////////////////////////////////////////
     mutable std::unordered_map<std::string, double> nonidentityRatios;
 
     ///////////////////////////////////////////
-    /// Mapping from each selected single-qubit label S_i to a selected two-qubit label D_i.
+    /// @brief Mapping from each selected single-qubit label @f$S_i@f$ to a correlated two-qubit label @f$D_i@f$.
     ///////////////////////////////////////////
     mutable std::unordered_map<std::string, std::string> twoQubitCorrelatedLabels;
 };

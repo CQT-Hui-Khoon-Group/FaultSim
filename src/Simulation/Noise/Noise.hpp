@@ -77,6 +77,7 @@ class Noise {
     /// This function returns a string representing the type of noise
     /// applied to the circuit.
     ///
+    /// @param filesystemSafe Whether to escape characters that are unsafe in filenames.
     /// @return A string representing the noise scheme identifier.
     ////////////////////////////////////////////////////////////
     std::string GetNoiseIdentifier(bool filesystemSafe = false) const;
@@ -162,6 +163,8 @@ class Noise {
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns whether any configured channel is non-unitary (CPTP beyond unitaries).
+    ///
+    /// @return True if any channel in the registry is non-unitary.
     ////////////////////////////////////////////////////////////
     bool ContainsNonunitaryEffects() const;
 

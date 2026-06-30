@@ -37,7 +37,7 @@
 class Channel {
   public:
     ////////////////////////////////////////////////////////////
-    /// @brief Default constructor.
+    /// @brief Constructs an empty channel wrapper with no selected implementation.
     ////////////////////////////////////////////////////////////
     Channel() = default;
 
@@ -60,8 +60,8 @@ class Channel {
     /// @brief Constructs a unique identifier string for a quantum noise channel.
     ///
     /// Converts a channel name or configuration into a standardized string suitable for use
-    /// in filenames, directories, and plotting. Ensures that each channel type receives
-    /// a unique and consistent identifier across the simulation workflow.
+    /// in filenames, directories, and plotting. Each channel type receives a
+    /// unique and consistent identifier across the simulation workflow.
     ///
     /// @param channelName Name or configuration string of the noise channel.
     /// @param filesystemSafe Whether to sanitize the identifier for path usage.
@@ -96,8 +96,10 @@ class Channel {
     /// @brief Move constructor.
     ///
     /// Moves channel ownership into this wrapper.
+    ///
+    /// @param other Channel wrapper whose implementation ownership is transferred.
     ////////////////////////////////////////////////////////////
-    Channel(Channel&&) noexcept = default;
+    Channel(Channel&& other) noexcept = default;
 
     ////////////////////////////////////////////////////////////
     /// @brief Move assignment operator.

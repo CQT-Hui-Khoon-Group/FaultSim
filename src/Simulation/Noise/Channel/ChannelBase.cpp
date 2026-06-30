@@ -3,8 +3,8 @@
 /// @brief Implementation of the ChannelBase class for quantum noise channel implementations.
 ///
 /// This file contains the implementation of the ChannelBase class, which serves as the 
-/// foundational abstract base class for all quantum noise channel implementations used 
-/// within FaultSim. ChannelBase provides comprehensive infrastructure for caching, 
+/// foundational abstract base class for all quantum noise channel implementations used
+/// within FaultSim. ChannelBase manages caching,
 /// file-based storage, infidelity computations, Kraus operator management, and 
 /// optimized sampling distribution construction.
 ///
@@ -612,9 +612,7 @@ double ChannelBase::CheckProportionalScaling() const {
     }
   }
 
-  // Check that the magnitudes of the weights don't change with channel infidelity.
-  // if not, return 1, indicating proportiaonlity between weight ratios (1:...:1) at each infidleity,
-  // but the weights chagne with differeing infidlity values.
+  // Return 1 when non-identity ratios remain 1:...:1, but weight magnitudes vary with infidelity.
   for (size_t i = 1; i < weightMagnitudes.size(); i++) {
     if (std::abs((weightMagnitudes[i - 1] - weightMagnitudes[i]) / weightMagnitudes[i - 1]) > tolerance) {
       return 1;

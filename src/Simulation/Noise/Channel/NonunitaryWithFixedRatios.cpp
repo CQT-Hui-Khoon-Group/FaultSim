@@ -114,7 +114,7 @@ std::unordered_map<std::string, double> NonunitaryWithFixedRatios::GetExactDistr
     EnsureTwoQubitCorrelatedLabels();
     auto channelStrength = GetStrength(channelInfidelity, numQubits);
     distribution["I"] = (1.0 - channelStrength);
-    const auto localLabel = [](const std::string& label, bool left) {
+    const auto LocalLabel = [](const std::string& label, bool left) {
       if (!label.empty() && label[0] == 'R') {
         const char axis = label.back();
         const bool minus = label.size() > 1 && label[1] == '_';
@@ -126,8 +126,8 @@ std::unordered_map<std::string, double> NonunitaryWithFixedRatios::GetExactDistr
       return left ? label + "|I" : "I|" + label;
     };
     for (const auto& [Si, ai] : nonidentityRatios) {
-      distribution[localLabel(Si, true)] += channelStrength * ai * localLeftWeight;
-      distribution[localLabel(Si, false)] += channelStrength * ai * localRightWeight;
+      distribution[LocalLabel(Si, true)] += channelStrength * ai * localLeftWeight;
+      distribution[LocalLabel(Si, false)] += channelStrength * ai * localRightWeight;
       distribution[twoQubitCorrelatedLabels.at(Si)] += channelStrength * ai * correlatedWeight;
     }
   } else {
@@ -204,7 +204,7 @@ void NonunitaryWithFixedRatios::GenerateRandomNonidentityRatios() {
   std::random_device rd;
   std::mt19937 gen(rd());
 
-  // Define the range of channel strengths γ to test
+  // Define the range of channel strengths gamma to test.
   int resolution = 9;
   double upperBound = 1e-1;
   double lowerBound = 1e-9;
@@ -242,7 +242,7 @@ void NonunitaryWithFixedRatios::GenerateRandomNonidentityRatios() {
       const double totalNegativity = std::pow(10.0, negativityExponent);
 
       std::exponential_distribution<double> simplexDist(1.0);
-      auto sampleSimplex = [&](int count) {
+      auto SampleSimplex = [&](int count) {
         std::vector<double> weights(count);
         double total = 0.0;
         for (double& weight : weights) {
@@ -255,8 +255,8 @@ void NonunitaryWithFixedRatios::GenerateRandomNonidentityRatios() {
         return weights;
       };
 
-      const auto negativeWeights = sampleSimplex(negativeCount);
-      const auto positiveWeights = sampleSimplex(positiveCount);
+      const auto negativeWeights = SampleSimplex(negativeCount);
+      const auto positiveWeights = SampleSimplex(positiveCount);
 
       double coefficientSum = 0.0;
       for (int i = 0; i < negativeCount; ++i) {

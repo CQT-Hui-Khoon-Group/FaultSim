@@ -364,7 +364,7 @@ void MWPM::ComputeWeights(
   const MWPMFaultProbabilityContext probabilityContext = BuildFaultProbabilityContext(noise);
   effectiveColumnProbabilities.assign(columnDescriptors.size(), 0.0);
 
-  auto resolveColumn = [&](const std::size_t column) {
+  auto ResolveColumn = [&](const std::size_t column) {
     effectiveColumnProbabilities[column] =
         ResolveColumnProbability(columnDescriptors[column], noise, probabilityContext);
   };
@@ -374,12 +374,12 @@ void MWPM::ComputeWeights(
         tbb::blocked_range<std::size_t>(0, columnDescriptors.size()),
         [&](const tbb::blocked_range<std::size_t>& range) {
           for (std::size_t column = range.begin(); column != range.end(); ++column) {
-            resolveColumn(column);
+            ResolveColumn(column);
           }
         });
   } else {
     for (std::size_t column = 0; column < columnDescriptors.size(); ++column) {
-      resolveColumn(column);
+      ResolveColumn(column);
     }
   }
 

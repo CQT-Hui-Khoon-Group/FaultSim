@@ -19,11 +19,15 @@ extern std::filesystem::path RESOURCES_PATH;
 
 ////////////////////////////////////////////
 /// @brief Root directory for cached circuit data.
+///
+/// @return Path to the circuit resource/cache root.
 ////////////////////////////////////////////
 std::filesystem::path GetCircuitsPath();
 
 ////////////////////////////////////////////
 /// @brief Root directory for encoding resources and caches.
+///
+/// @return Path to the encoding resource/cache root.
 ////////////////////////////////////////////
 std::filesystem::path GetEncodingsPath();
 

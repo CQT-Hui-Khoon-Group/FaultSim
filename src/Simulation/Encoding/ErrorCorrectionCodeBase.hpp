@@ -240,6 +240,7 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     ///
     /// @param noise The noise object (localization must already be initialized).
     /// @param initialization Logical preparation label for ideal-state setup.
+    /// @param observable Logical observable used when extracting detector and logical flips.
     /// @return Fault hypergraph columns for decoder initialization.
     /// @note Encoding must have completed @c EncodeCircuit before calling this function.
     ////////////////////////////////////////////////////////////
@@ -271,6 +272,12 @@ class ErrorCorrectionCodeBase : public EncodingBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves fault outcomes for a fully normalized cache context.
+    ///
+    /// @param noise Noise model with initialized localization.
+    /// @param circuitIdentifier Circuit identifier used for cache namespacing.
+    /// @param initialization Logical preparation context for fault-outcome extraction.
+    /// @param observable Logical observable context for detector/logical flip extraction.
+    /// @return Cached or newly generated fault events for the context.
     ////////////////////////////////////////////////////////////
     const std::vector<FaultEvent>& GetFaultOutcomesForContext(
         const Noise& noise,
@@ -312,6 +319,7 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @param noise Noise identifier segment in the cache path.
     /// @param circuitIdentifier Circuit id segment (may be empty).
     /// @param initialization Initialization used for per-init subdirectories.
+    /// @param observable Logical observable used for the cached fault-outcome context.
     /// @return Absolute path under @c GetEncodingsPath().
     ////////////////////////////////////////////////////////////
     std::filesystem::path GetFaultOutcomesPath(

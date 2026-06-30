@@ -2,8 +2,8 @@
 /// @file Configurator.hpp
 /// @brief Parameter management and configuration interface for FaultSim simulations.
 ///
-/// This file defines the Configurator class and related utilities, which provide comprehensive
-/// parameter management for FaultSim simulations. The class handles command-line argument parsing,
+/// This file defines the Configurator class and related utilities for FaultSim simulation
+/// parameter management. The class handles command-line argument parsing,
 /// INI configuration file processing, runtime parameter validation, and unified access to all
 /// simulation configuration settings including circuit parameters, noise models, and execution options.
 ///
@@ -90,229 +90,229 @@ const std::string SECTION_CODE_INIT = "CodeInit";
 class Configurator {
   public:
     ///////////////////////////////////////////
-    /// Path to the configuration file.
+    /// @brief Path to the configuration file.
     ///////////////////////////////////////////
     std::string configFile;
 
     ///////////////////////////////////////////
-    /// Flag indicating if simulation is enabled.
+    /// @brief Whether simulation is enabled.
     ///////////////////////////////////////////
     bool simulate;
 
     ///////////////////////////////////////////
-    /// Flag indicating if collation of results is enabled.
+    /// @brief Whether collation of results is enabled.
     ///////////////////////////////////////////
     bool collate;
 
     ///////////////////////////////////////////
-    /// Flag indicating if collation freshness timestamps should be ignored.
+    /// @brief Whether collation freshness timestamps should be ignored.
     ///////////////////////////////////////////
     bool forceCollation;
 
     ///////////////////////////////////////////
-    /// Flag indicating if graphing of results is enabled.
+    /// @brief Whether graphing of results is enabled.
     ///////////////////////////////////////////
     bool visualize;
 
     ///////////////////////////////////////////
-    /// Flag indicating if quiet mode is enabled.
+    /// @brief Whether quiet mode is enabled.
     ///////////////////////////////////////////
     bool quiet;
 
     ///////////////////////////////////////////
-    /// Flag indicating if verbose mode is enabled.
+    /// @brief Whether verbose mode is enabled.
     ///////////////////////////////////////////
     bool verbose;
 
     ///////////////////////////////////////////
-    /// Flag indicating if averaging of data states is enabled.
+    /// @brief Whether averaging of data states is enabled.
     ///////////////////////////////////////////
     bool avgDataStates;
 
     ///////////////////////////////////////////
-    /// Flag indicating if worst-case state simulation is enabled.
+    /// @brief Whether worst-case state simulation is enabled.
     ///////////////////////////////////////////
     bool worstCaseState;
 
     ///////////////////////////////////////////
-    /// Flag indicating if quick simulation mode is enabled.
+    /// @brief Whether quick simulation mode is enabled.
     ///////////////////////////////////////////
     bool quickSimulation;
 
     ///////////////////////////////////////////
-    /// Flag indicating if parallel processing is enabled.
+    /// @brief Whether parallel processing is enabled.
     ///////////////////////////////////////////
     bool parallel;
 
     ///////////////////////////////////////////
-    /// Batch size for simulation.
+    /// @brief Batch size for simulation.
     ///////////////////////////////////////////
     int batchSize;
 
     ///////////////////////////////////////////
-    /// Maximum configured physical noise parameter to simulate.
+    /// @brief Maximum configured physical noise parameter to simulate.
     ///////////////////////////////////////////
     double maxPhysicalMetric;
 
     ///////////////////////////////////////////
-    /// Minimum configured physical noise parameter to simulate.
+    /// @brief Minimum configured physical noise parameter to simulate.
     ///////////////////////////////////////////
     double minPhysicalMetric;
 
     ///////////////////////////////////////////
-    /// Number of points to sample within min to max physical metric.
+    /// @brief Number of points to sample within the physical-metric range.
     ///////////////////////////////////////////
     int resolution;
 
     ///////////////////////////////////////////
-    /// If true, sparse reference noise parameters plus Import rejection sampling
+    /// @brief If true, sparse reference noise parameters plus Import rejection sampling
     /// (see @c UseRejectionSampling in @c [CodeSim]); if false, simulate each grid point.
     ///////////////////////////////////////////
     bool useRejectionSampling;
 
     ///////////////////////////////////////////
-    /// If true, endpoint/bisection adaptive fault-count search (@c InterpolateFaultCounts);
+    /// @brief If true, endpoint/bisection adaptive fault-count search (@c InterpolateFaultCounts);
     /// if false, seed fault counts from @c P(k) mass at @c ConfidenceLevel / 100.
     ///////////////////////////////////////////
     bool interpolateFaultCounts;
 
     ///////////////////////////////////////////
-    /// If true (@c UseFaultCountRange), bound fault counts to @c [minFaultCount, maxFaultCount]:
+    /// @brief If true (@c UseFaultCountRange), bound fault counts to @c [minFaultCount, maxFaultCount]:
     /// full grid when @c interpolateFaultCounts is false; clamped adaptive search when true.
     ///////////////////////////////////////////
     bool useFaultCountRange;
 
     ///////////////////////////////////////////
-    /// Inclusive minimum fault count when @c useFaultCountRange is true (@c MinFaultCount).
+    /// @brief Inclusive minimum fault count when @c useFaultCountRange is true.
     ///////////////////////////////////////////
     int minFaultCount;
 
     ///////////////////////////////////////////
-    /// Inclusive maximum fault count when @c useFaultCountRange is true (@c MaxFaultCount).
+    /// @brief Inclusive maximum fault count when @c useFaultCountRange is true.
     ///////////////////////////////////////////
     int maxFaultCount;
 
     ///////////////////////////////////////////
-    /// Convergence threshold for simulation.
+    /// @brief Convergence threshold for simulation.
     ///////////////////////////////////////////
     double convergenceThreshold;
 
     ///////////////////////////////////////////
-    /// Confidence level for simulation.
+    /// @brief Confidence level for simulation.
     ///////////////////////////////////////////
     double confidenceLevel;
 
     ///////////////////////////////////////////
-    /// Maximum logical metric value to visualize.
+    /// @brief Maximum logical metric value to visualize.
     ///////////////////////////////////////////
     double maxLogicalView;
 
     ///////////////////////////////////////////
-    /// Minimum logical metric value to visualize.
+    /// @brief Minimum logical metric value to visualize.
     ///////////////////////////////////////////
     double minLogicalView;
 
     ///////////////////////////////////////////
-    /// Maximum physical/swept-axis metric value to visualize.
+    /// @brief Maximum physical/swept-axis metric value to visualize.
     ///////////////////////////////////////////
     double maxPhysicalView;
 
     ///////////////////////////////////////////
-    /// Minimum physical/swept-axis metric value to visualize.
+    /// @brief Minimum physical/swept-axis metric value to visualize.
     ///////////////////////////////////////////
     double minPhysicalView;
 
     ///////////////////////////////////////////
-    /// If true, GNUplot uses log scale for the metric axis (logical infidelity or fidelity).
+    /// @brief Whether GNUplot uses log scale for the metric axis.
     ///////////////////////////////////////////
     bool metricAxisLogScale;
 
     ///////////////////////////////////////////
-    /// If true, GNUplot uses log scale for the swept quantity on the other axis
+    /// @brief If true, GNUplot uses log scale for the swept quantity on the other axis
     /// (e.g. physical metric, qubit count, encoding size), for any sweep
     /// listed in SweepFactors.
     ///////////////////////////////////////////
     bool sweptAxisLogScale;
 
     ///////////////////////////////////////////
-    /// If true, visualize uncertainty as a shaded filled region; otherwise use error bars.
+    /// @brief Whether uncertainty is shown as a shaded region instead of error bars.
     ///////////////////////////////////////////
     bool displayShadedUncertainty;
 
     ///////////////////////////////////////////
-    /// If true, ChannelInfidelity plots include an unlabeled black dashed y=x reference line.
+    /// @brief Whether ChannelInfidelity plots include a y=x reference line.
     ///////////////////////////////////////////
     bool displayLinearReference;
 
     ///////////////////////////////////////////
-    /// Vector containing error correction codes to simulate.
+    /// @brief Error correction code identifiers to simulate.
     ///////////////////////////////////////////
     std::vector<std::string> encodings;
 
     ///////////////////////////////////////////
-    /// Vector containing the noise information for the simulations.
+    /// @brief Noise model identifiers for the simulations.
     ///////////////////////////////////////////
     std::vector<std::string> noises;
 
     ///////////////////////////////////////////
-    /// Vector containing circuit configurations to simulate.
+    /// @brief Circuit configuration identifiers to simulate.
     ///////////////////////////////////////////
     std::vector<std::string> circuitConfigs;
 
     ///////////////////////////////////////////
-    /// Logical quantity for sweep-factor curves (CodeInit LogicalMetric): "Fidelity" or "Infidelity".
-    /// Collated Fit_Data stores logical infidelity; Fidelity plots use 1 − I with swapped CIs.
+    /// @brief Logical quantity for sweep-factor curves (CodeInit LogicalMetric): "Fidelity" or "Infidelity".
+    /// Collated Fit_Data stores logical infidelity; Fidelity plots use 1 - I with swapped CIs.
     ///////////////////////////////////////////
     std::string logicalMetric;
 
     ///////////////////////////////////////////
-    /// Configured physical sweep metric, canonicalized to ChannelInfidelity(WRST) or ChannelInfidelity(AVG).
+    /// @brief Configured physical sweep metric identifier.
     ///////////////////////////////////////////
     std::string physicalMetric;
 
     ///////////////////////////////////////////
-    /// Vector containing decoders for simulation.
+    /// @brief Decoder identifiers to use during simulation.
     ///////////////////////////////////////////
     std::vector<std::string> decoders;
 
     ///////////////////////////////////////////
-    /// Quantum simulators to use (StabilizerState, StateVector, DensityMatrix).
+    /// @brief Quantum simulator backends to use.
     ///////////////////////////////////////////
     std::vector<std::string> simulators;
 
     ///////////////////////////////////////////
-    /// Vector containing the factors to sweep over for visualization.
+    /// @brief Factors to sweep over for visualization.
     ///////////////////////////////////////////
     std::vector<std::string> sweepFactors;
 
     ///////////////////////////////////////////
-    /// Directory path for data files.
+    /// @brief Directory path for data files.
     ///////////////////////////////////////////
     std::string dataDir;
 
     ///////////////////////////////////////////
-    /// Directory path for results output.
+    /// @brief Directory path for results output.
     ///////////////////////////////////////////
     std::string resultsDir;
 
     ///////////////////////////////////////////
-    /// Directory path for logging output.
+    /// @brief Directory path for logging output.
     ///////////////////////////////////////////
     std::string loggingDir;
 
     ///////////////////////////////////////////
-    /// The format/extension of the plots generated during visualization.
+    /// @brief File extension for plots generated during visualization.
     ///////////////////////////////////////////
     std::string plotExtension;
 
     ///////////////////////////////////////////
-    /// Curve fitting mode for collated physical-metric output.
+    /// @brief Curve fitting mode for collated physical-metric output.
     /// Supported values: "Hill", "None".
     ///////////////////////////////////////////
     std::string curveFittingMode;
 
     ///////////////////////////////////////////
-    /// Estimators to compute/visualize for fault-count analysis.
+    /// @brief Estimators to compute/visualize for fault-count analysis.
     /// Supported values: "IS", "NIS" (one or both).
     ///////////////////////////////////////////
     std::vector<std::string> estimators;

@@ -18,6 +18,7 @@
 #include <Simulation/Utility/Paths.hpp>
 #include <Simulation/Utility/Utility.hpp>
 #include <Simulation/Visualization/Visualization.hpp>
+#include <test_paths.hpp>
 
 #include <chrono>
 #include <cstddef>
@@ -176,6 +177,8 @@ RotatedDecoderInitializationTiming MeasureRotatedDecoderInitialization(
 /// @brief Benchmarks rotated fault-outcome generation and MWPM initialization.
 ////////////////////////////////////////////////////////////
 TEST(DecodingPerformance, BenchmarkRotatedSurfaceCodeDecoderInitializationScaling) {
+  ApplyTestPathRedirects();
+
   const bool verbose =
       (std::getenv("FAULTSIM_TEST_DEBUG") != nullptr) ||
       (std::getenv("FAULTSIM_PERF_VERBOSE") != nullptr);

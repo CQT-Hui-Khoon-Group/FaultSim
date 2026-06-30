@@ -2,7 +2,7 @@
 /// @file test_encoding_utils.cpp
 /// @brief Tests for Encoding utilities and interface behavior in FaultSim
 ///
-/// This test file validates the dynamic Encoding interface and utilities, including:
+/// This test file checks the dynamic Encoding interface and utilities, including:
 /// - ConstructEncodingIdentifier normalization and error paths for unknown types
 /// - Copy constructor and copy assignment deep-copy semantics via Clone
 /// - operator()() accessors (const and non-const) and error handling for uninitialized state

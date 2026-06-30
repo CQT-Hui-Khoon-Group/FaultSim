@@ -12,6 +12,7 @@
 #include <Simulation/Numerics/Statistics.hpp>
 #include <Simulation/Simulator/StateVector.hpp>
 #include <Simulation/Configurator/Configurator.hpp>
+#include <test_paths.hpp>
 
 #include <chrono>
 #include <cmath>
@@ -55,6 +56,8 @@ MeanAndCI ComputeMeanAndCI(
 }  // namespace
 
 TEST(StateVectorPerformance, BenchmarkRandomCliffordCircuits) {
+  ApplyTestPathRedirects();
+
   // Sweep qubit counts until mean runtime reaches ~0.01 s (upper band 0.1 s = 10x).
   constexpr double targetRuntimeLowSeconds = 0.01;
   constexpr int maxQubitCount = 24;

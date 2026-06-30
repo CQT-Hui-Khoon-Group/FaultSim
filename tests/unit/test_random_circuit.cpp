@@ -1,8 +1,8 @@
 ////////////////////////////////////////////////////////////
 /// @file test_random_circuit.cpp
-/// @brief Comprehensive test suite for Random Clifford circuit generation in FaultSim
+/// @brief Tests for Random Clifford circuit generation in FaultSim
 ///
-/// This test file validates the Random circuit generator API, including:
+/// This test file checks the Random circuit generator API, including:
 /// - Parsing and normalization utilities (ParseAttributes, NormalizeArgumentFormat)
 /// - Component extraction and attribute extraction helpers
 /// - Random circuit generation strategies (Uniform, Brickwork)

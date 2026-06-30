@@ -15,6 +15,7 @@
 #include <Simulation/Numerics/Statistics.hpp>
 #include <Simulation/Visualization/Visualization.hpp>
 #include <Simulation/Configurator/Configurator.hpp>
+#include <test_paths.hpp>
 
 #include <array>
 #include <chrono>
@@ -100,6 +101,8 @@ double BenchmarkOneMode(
 }  // namespace
 
 TEST(SamplingPerformance, BenchmarkSampleScaling) {
+  ApplyTestPathRedirects();
+
   const bool verbose =
       (std::getenv("FAULTSIM_TEST_DEBUG") != nullptr) ||
       (std::getenv("FAULTSIM_PERF_VERBOSE") != nullptr);
@@ -189,4 +192,3 @@ TEST(SamplingPerformance, BenchmarkSampleScaling) {
     std::cout << "Plot saved to: " << plotFile << std::endl;
   }
 }
-

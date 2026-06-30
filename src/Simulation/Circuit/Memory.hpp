@@ -25,7 +25,14 @@
 
 #include "CircuitBase.hpp"
 
+////////////////////////////////////////////////////////////
+/// @brief Memory composite mode that selects the worst component curve.
+////////////////////////////////////////////////////////////
 const std::string MEMORY_WRST = "WRST";
+
+////////////////////////////////////////////////////////////
+/// @brief Memory composite mode that averages component curves.
+////////////////////////////////////////////////////////////
 const std::string MEMORY_AVG = "AVG";
 
 ////////////////////////////////////////////////////////////
@@ -100,6 +107,7 @@ class Memory : public CircuitBase {
     ///
     /// @param circuitArgs Argument string inside `Memory(...)`.
     /// @param noise Noise model for localization queries.
+    /// @return True if logical initialization or terminal measurement is noisy.
     //////////////////////////////////////////////////////////////////////////////////////////////////
     static bool HasSPAMErrors(
         const std::string& circuitArgs,
@@ -129,7 +137,7 @@ class Memory : public CircuitBase {
     ///
     /// @param circuitArgs Argument string indicating composite behavior ("WRST", "AVG").
     /// @param componentResults A map from circuit config strings to matrices
-    ///                         (each matrix contains [x, y, y+, y−, ...]).
+    ///                         (each matrix contains [x, y, y+, y-, ...]).
     /// @param uncertaintyColumns Tuple of {variance column, lower-CI column, upper-CI column};
     ///        use -1 for absent columns. Variance is propagated with squared aggregation weights.
     /// @param confidenceLevel Confidence level used to decompose CI-only inputs and reconstruct CIs.
@@ -148,6 +156,10 @@ class Memory : public CircuitBase {
     /// Scans from the largest physical metric value downward and returns the first index where
     /// the spread of component logical infidelities exceeds @p relativeTolerance. If no point
     /// exceeds the tolerance, the largest physical metric point is returned.
+    ///
+    /// @param alignedComponentResults Component result matrices already restricted to a common x-grid.
+    /// @param relativeTolerance Minimum relative spread required to select a nontrivial reference point.
+    /// @return Index of the selected physical metric row.
     //////////////////////////////////////////////////////////////////////////////////////////////////
     static std::size_t SelectWorstCaseReferencePhysicalMetricIndex(
         const std::unordered_map<std::string, std::vector<std::vector<double>>>& alignedComponentResults,
@@ -155,6 +167,11 @@ class Memory : public CircuitBase {
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Builds a 6x6 Memory pair matrix at one physical metric index from a fixed data column.
+    ///
+    /// @param alignedComponentResults Component result matrices keyed by Memory state-pair configuration.
+    /// @param physicalMetricIndex Row index in each aligned component matrix.
+    /// @param valueColumn Column containing the value to place in the matrix.
+    /// @return Matrix indexed by input-state row and projection-state column.
     //////////////////////////////////////////////////////////////////////////////////////////////////
     static Eigen::MatrixXd BuildMemoryPairMatrixAtPhysicalMetricIndex(
         const std::unordered_map<std::string, std::vector<std::vector<double>>>& alignedComponentResults,
@@ -163,6 +180,10 @@ class Memory : public CircuitBase {
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Computes finite signed decomposition coefficient bounds for variance minimization.
+    ///
+    /// @param feasibleCoefficients Coefficients of a feasible signed decomposition.
+    /// @param varianceMatrix Pairwise variance matrix used by the quadratic objective.
+    /// @return Per-coefficient finite bounds large enough to contain the feasible point.
     //////////////////////////////////////////////////////////////////////////////////////////////////
     static Eigen::VectorXd ComputeVarianceCoefficientBounds(
         const Eigen::VectorXd& feasibleCoefficients,
@@ -170,12 +191,20 @@ class Memory : public CircuitBase {
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Solves for the pure state with worst logical infidelity at a reference point.
+    ///
+    /// @param infidelityMatrix Memory pair matrix of logical infidelities.
+    /// @return Bloch-vector coefficients for the worst-case pure state.
     //////////////////////////////////////////////////////////////////////////////////////////////////
     static Eigen::VectorXd SolveWorstInfidelityStateWithScip(
         const Eigen::MatrixXd& infidelityMatrix);
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Chooses the minimum-variance state among all states preserving the worst infidelity.
+    ///
+    /// @param referenceInfidelityMatrix Memory pair infidelity matrix at the reference point.
+    /// @param referenceVarianceMatrix Memory pair variance matrix at the reference point.
+    /// @param worstInfidelity Target worst-case infidelity that must be preserved.
+    /// @return Bloch-vector coefficients for the selected minimum-variance worst-case state.
     //////////////////////////////////////////////////////////////////////////////////////////////////
     static Eigen::VectorXd SolveLowestVarianceWorstStateWithScip(
         const Eigen::MatrixXd& referenceInfidelityMatrix,
@@ -184,6 +213,10 @@ class Memory : public CircuitBase {
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Chooses the minimum-variance decomposition of an already selected pure state.
+    ///
+    /// @param selectedStateCoefficients Bloch-vector coefficients of the chosen worst-case state.
+    /// @param varianceMatrix Memory pair variance matrix used by the decomposition objective.
+    /// @return Signed decomposition coefficients over the six Pauli eigenstate projectors.
     //////////////////////////////////////////////////////////////////////////////////////////////////
     static Eigen::VectorXd SolveMinimumVarianceDecompositionWithScip(
         const Eigen::VectorXd& selectedStateCoefficients,

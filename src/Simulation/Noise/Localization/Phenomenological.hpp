@@ -20,6 +20,9 @@
 /// @brief Implements phenomenological noise localization, applying
 ///        noise at the syndrome measurement level in each error
 ///        correction round.
+///
+/// Localizes faults to measurement-round syndrome data rather than every
+/// physical gate in the encoded circuit.
 ////////////////////////////////////////////////////////////
 class Phenomenological : public LocalizationBase {
   public:
@@ -62,6 +65,7 @@ class Phenomenological : public LocalizationBase {
     ///
     /// @param circuitLocation The circuit location of the operation.
     /// @param operationLevel The level of the operation (Logical or Encoded).
+    /// @return True if the phenomenological localization marks the operation noisy.
     ////////////////////////////////////////////////////////////
     bool IsNoisyOperation(
         const CircuitLocation circuitLocation,

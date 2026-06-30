@@ -2,8 +2,8 @@
 /// @file Collation.cpp
 /// @brief Statistical analysis and data processing implementation for quantum error correction results.
 ///
-/// This file contains the implementation of Collation functions, which handle comprehensive
-/// statistical analysis and data processing of quantum error correction simulation results.
+/// This file implements collation functions for statistical analysis and data processing of
+/// quantum error correction simulation results.
 /// The functions perform importance sampling estimation, confidence interval computation,
 /// Hill function fitting, and data aggregation across multiple circuit configurations,
 /// providing processed results for visualization and further analysis.
@@ -566,10 +566,10 @@ std::tuple<double, double, double, double> ComputeStratifiedEstimator(
     const std::function<std::tuple<double, double>(int)>& strataPredictor,
     const std::vector<std::pair<int, double>>& faultDistribution,
     const double& confidenceLevel) {
-  std::function<std::tuple<double, double>(double)> doublePredictor = [&strataPredictor](const double faultCount) {
+  std::function<std::tuple<double, double>(double)> DoublePredictor = [&strataPredictor](const double faultCount) {
     return strataPredictor(static_cast<int>(faultCount));
   };
-  return ComputeStratifiedEstimator(doublePredictor, faultDistribution, confidenceLevel);
+  return ComputeStratifiedEstimator(DoublePredictor, faultDistribution, confidenceLevel);
 }
 
 std::tuple<
@@ -668,7 +668,8 @@ void HillFunction(
     const alglib::real_1d_array& coeffs,
     const alglib::real_1d_array& abscissa,
     double& ordinate,
-    void*) {
+    void* context) {
+  (void)context;
   const double a = coeffs[0],
                b = coeffs[1],
                c = coeffs[2],
@@ -744,8 +745,8 @@ FitHill(
     parameterCIs[i] = {coeffs[i], report.covpar[i][i]};
   }
 
-  // build predictor λ x → (y_fit, half_CI) via delta method
-  auto predictor = [coeffs, report](double x) -> std::tuple<double, double> {
+  // Build predictor x -> (y_fit, half_CI) via delta method.
+  auto Predictor = [coeffs, report](double x) -> std::tuple<double, double> {
     const double a = coeffs[0],
                  b = coeffs[1],
                  c = coeffs[2],
@@ -761,20 +762,20 @@ FitHill(
     double l = std::log(x / b);
     double log1pw = std::log1p(w);
 
-    // ∂ log y / ∂θ
+    // Partial derivatives of log y with respect to theta.
     double dlogyDA = 1.0 / a;
     double dlogyDB = -(c / (1 + w)) / b;
     double dlogyDC = l - d * log1pw;
     double dlogyDD = -c * log1pw + c * w * l / (d * (1.0 + w));
 
-    // ∇y = y * ∇ log y
+    // grad y = y * grad log y.
     double grad[4] = {
         mean * dlogyDA,
         mean * dlogyDB,
         mean * dlogyDC,
         mean * dlogyDD};
 
-    // delta‐method variance
+    // Delta-method variance.
     double varPred = 0.0;
     for (int i = 0; i < 4; ++i) {
       for (int j = 0; j < 4; ++j) {
@@ -785,7 +786,7 @@ FitHill(
     return {mean, std::max(0.0, varPred)};
   };
 
-  return {predictor, parameterCIs};
+  return {Predictor, parameterCIs};
 }
 
 std::vector<double> DiscoverDirectChannelInfidelitiesWithDataOnDisk(

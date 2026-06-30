@@ -2,7 +2,7 @@
 /// @file test_encoding_clinr.cpp
 /// @brief Tests for the CliNR (Clifford Noise Reduction) encoding scheme in FaultSim
 ///
-/// This test file validates the CliNR encoding scheme integration and behavior, including:
+/// This test file checks the CliNR encoding scheme integration and behavior, including:
 /// - Construction via the public Encoding API with parameter parsing
 /// - Initialization with logical circuit layouts and init/observable configs
 /// - Encoding via EncodeCircuits and running via Run under a simple noise model
@@ -63,6 +63,10 @@ struct FaultSweepPoint {
 
 ////////////////////////////////////////////////////////////
 /// @brief Register-wide identity Clifford body for deterministic +Z native readout tests.
+///
+/// @param numQubits Number of logical qubit coordinates placed in each identity layer.
+/// @param depth Number of identity cycles to emit.
+/// @return Circuit body containing @p depth register-wide identity cycles.
 ////////////////////////////////////////////////////////////
 static CircuitLayout BuildRegisterWideIdentityBody(int numQubits, int depth) {
   std::vector<QubitCoordinates> reg;
@@ -84,6 +88,7 @@ static CircuitLayout BuildRegisterWideIdentityBody(int numQubits, int depth) {
 /// @param enc The initialized encoding wrapper.
 /// @param noise The initialized noise model/localization state.
 /// @param circuitConfig The circuit configuration key expected in native results.
+/// @param simulatorIdentifier Simulator backend used for the shot.
 /// @return The trial expectation value for the requested circuit.
 ///////////////////////////////////////////
 double RunSingleCliNRShot(
@@ -112,6 +117,8 @@ double RunSingleCliNRShot(
 ///
 /// The values span several gate-overhead thresholds so integration tests cover
 /// more than one normalized CliNR configuration.
+///
+/// @return Static list of CliNR encoding identifiers used by this file.
 ///////////////////////////////////////////
 const std::vector<std::string>& CliNREncodingSchemes() {
   static const std::vector<std::string> schemes = {"CliNR(2.0|1)", "CliNR(4.0|1)", "CliNR(6.0|1)"};
@@ -120,6 +127,10 @@ const std::vector<std::string>& CliNREncodingSchemes() {
 
 ///////////////////////////////////////////
 /// @brief Test-local anticommutation check for Pauli operators.
+///
+/// @param left First Pauli operator.
+/// @param right Second Pauli operator.
+/// @return True when the two operators overlap on an odd number of anticommuting Pauli pairs.
 ///////////////////////////////////////////
 bool TestPaulisHaveOddOverlap(
     const PauliOperator& left,
@@ -224,6 +235,9 @@ void RemoveCliNRStabilizerCacheForEncodingAndCircuitName(
 ///////////////////////////////////////////
 /// @brief Same as @ref RemoveCliNRStabilizerCacheForEncodingAndCircuitName for each
 ///        encoding in `encodingSchemes`.
+///
+/// @param encodingSchemes Encoding identifiers whose cache directories are removed.
+/// @param circuitConfigName Logical-circuit key used in each cache path.
 ///////////////////////////////////////////
 void RemoveCliNRStabilizerCacheForSchemesAndCircuitName(
     const std::vector<std::string>& encodingSchemes,
@@ -893,6 +907,9 @@ namespace {
 
 ///////////////////////////////////////////
 /// @brief Returns subcircuit indices that have encoded random stabilizers after @c EncodeCircuit.
+///
+/// @param clinr CliNR encoding instance to inspect.
+/// @return Consecutive subcircuit indices with stored post-entangling random stabilizers.
 ///////////////////////////////////////////
 std::vector<int> CollectCliNRSubcircuitIndices(const CliNR& clinr) {
   std::vector<int> indices;
@@ -909,6 +926,11 @@ std::vector<int> CollectCliNRSubcircuitIndices(const CliNR& clinr) {
 
 ///////////////////////////////////////////
 /// @brief Returns the encoded CliNR body split count for a deterministic circuit.
+///
+/// @param encodingScheme CliNR encoding identifier to initialize.
+/// @param circuitId Circuit-layout key used during encoding initialization.
+/// @param circuitLayout Logical circuit body encoded by CliNR.
+/// @return Number of encoded CliNR subcircuits produced for @p circuitLayout.
 ///////////////////////////////////////////
 int CountCliNRSubcircuits(
     const std::string& encodingScheme,
@@ -929,6 +951,10 @@ int CountCliNRSubcircuits(
 
 ///////////////////////////////////////////
 /// @brief Maps stabilizer-check measurement register entries to @f$\pm 1@f$ signs (index order).
+///
+/// @param state Simulator whose measurement register contains stabilizer-check outcomes.
+/// @param numStabilizers Number of trailing stabilizer measurements to read.
+/// @return Sign vector in stabilizer-index order.
 ///////////////////////////////////////////
 std::vector<std::int8_t> ExtractStabilizerCheckSigns(
     const Simulator& state,
@@ -965,6 +991,13 @@ std::vector<std::int8_t> ExtractStabilizerCheckSigns(
 
 ///////////////////////////////////////////
 /// @brief Pre-check resource state: ideal block 0, bell prep, block-2 Clifford body.
+///
+/// @param idealBlock0State Source simulator containing the ideal first block.
+/// @param bellPrepCircuit Bell-preparation circuit appended to the copied state.
+/// @param cliffordCircuit Clifford body appended after Bell preparation.
+/// @param encodedQubitCount Number of encoded qubits allocated for the simulator.
+/// @param simulatorIdentifier Simulator backend used for the returned state.
+/// @return Simulator state after Bell preparation and Clifford evolution.
 ///////////////////////////////////////////
 Simulator PreparePreCheckState(
     const Simulator& idealBlock0State,
@@ -981,6 +1014,10 @@ Simulator PreparePreCheckState(
 
 ///////////////////////////////////////////
 /// @brief Single-cycle layout applying one Pauli on one encoded coordinate.
+///
+/// @param qubitCoord Encoded coordinate targeted by the Pauli operation.
+/// @param pauliLetter Pauli letter used as the operation name.
+/// @return One-cycle circuit containing the requested Pauli injection.
 ///////////////////////////////////////////
 CircuitLayout BuildSinglePauliInjectionCircuit(
     const QubitCoordinates& qubitCoord,
@@ -990,6 +1027,10 @@ CircuitLayout BuildSinglePauliInjectionCircuit(
 
 ///////////////////////////////////////////
 /// @brief Pauli operator for classical anticommutation checks.
+///
+/// @param qubitCoord Encoded coordinate assigned in the operator.
+/// @param pauliLetter Pauli letter stored at @p qubitCoord.
+/// @return Single-site Pauli operator used by helper checks.
 ///////////////////////////////////////////
 PauliOperator BuildInjectedPauliOperator(
     const QubitCoordinates& qubitCoord,

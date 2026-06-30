@@ -65,6 +65,8 @@ class DensityMatrix : public SimulatorBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns an owning copy of this density-matrix backend.
+    ///
+    /// @return New density-matrix backend with copied state and bookkeeping.
     ////////////////////////////////////////////////////////////
     std::unique_ptr<SimulatorBase> Clone() const override;
 
@@ -76,7 +78,9 @@ class DensityMatrix : public SimulatorBase {
     uint64_t GetNumQubits() const override;
 
     ////////////////////////////////////////////////////////////
-    /// Bring into scope the Evolve method from the base class.
+    /// @brief Bring into scope the Evolve method from the base class.
+    ///
+    /// @param instructionCycleCircuits Ordered logical instruction-cycle layouts to apply.
     ////////////////////////////////////////////////////////////
     using SimulatorBase::Evolve;
 
@@ -94,56 +98,79 @@ class DensityMatrix : public SimulatorBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Applies Hadamard to simulator qubit indices.
+    ///
+    /// @param qubits Backend qubit IDs to operate on.
     ////////////////////////////////////////////////////////////
     void H(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Applies S to simulator qubit indices.
+    ///
+    /// @param qubits Backend qubit IDs to operate on.
     ////////////////////////////////////////////////////////////
     void S(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Applies CNOT to simulator control-target pairs.
+    ///
+    /// @param controlTargets Flattened backend control-target qubit pairs.
     ////////////////////////////////////////////////////////////
     void CNOT(const std::vector<std::uint64_t>& controlTargets) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Applies controlled-Z to simulator control-target pairs.
+    ///
+    /// @param controlTargets Flattened backend control-target qubit pairs.
     ////////////////////////////////////////////////////////////
     void CZ(const std::vector<std::uint64_t>& controlTargets) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Applies controlled-Y to simulator control-target pairs.
+    ///
+    /// @param controlTargets Flattened backend control-target qubit pairs.
     ////////////////////////////////////////////////////////////
     void CY(const std::vector<std::uint64_t>& controlTargets) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Applies SWAP to simulator qubit pairs.
+    ///
+    /// @param qubits Flattened backend qubit pairs to swap.
     ////////////////////////////////////////////////////////////
     void SWAP(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Applies Pauli-Z to simulator qubit indices.
+    ///
+    /// @param qubits Backend qubit IDs to operate on.
     ////////////////////////////////////////////////////////////
     void Z(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Applies Pauli-X to simulator qubit indices.
+    ///
+    /// @param qubits Backend qubit IDs to operate on.
     ////////////////////////////////////////////////////////////
     void X(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Applies Pauli-Y to simulator qubit indices.
+    ///
+    /// @param qubits Backend qubit IDs to operate on.
     ////////////////////////////////////////////////////////////
     void Y(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Resets simulator qubit indices to the +Z eigenstate.
+    ///
+    /// @param qubits Backend qubit IDs to reset.
     ////////////////////////////////////////////////////////////
     void RZ(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Measures simulator qubit indices in the Z basis.
+    ///
+    /// @param qubits Backend qubit IDs to measure.
+    /// @return Measurement outcomes in the same order as @p qubits.
     ////////////////////////////////////////////////////////////
     std::vector<std::int8_t> MZ(const std::vector<std::uint64_t>& qubits) override;
 
@@ -158,7 +185,9 @@ class DensityMatrix : public SimulatorBase {
     double PeekPauliExpectation(const PauliOperator& pauli) const override;
 
     ////////////////////////////////////////////////////////////
-    /// Bring into scope the AddQubits method from the base class.
+    /// @brief Bring into scope the AddQubits method from the base class.
+    ///
+    /// @param qubits Logical coordinates that should be available in the backend.
     ////////////////////////////////////////////////////////////
     using SimulatorBase::AddQubits;
         
@@ -166,7 +195,7 @@ class DensityMatrix : public SimulatorBase {
     /// @brief Appends zero-initialized qubits to the density register.
     ///
     /// Allocates a larger density matrix and copies the existing @f$\rho@f$ block with new
-    /// qubits in @f$\ket{0}@f$.
+    /// qubits in @f$|0\rangle@f$.
     ///
     /// @param additionalQubits Number of qubits to append.
     ////////////////////////////////////////////////////////////
@@ -174,7 +203,7 @@ class DensityMatrix : public SimulatorBase {
 
   private:
     ////////////////////////////////////////////////////////////
-    /// @brief Embeds the current density matrix in a larger register with new qubits in @f$\ket{0}@f$.
+    /// @brief Embeds the current density matrix in a larger register with new qubits in @f$|0\rangle@f$.
     ///
     /// Copies the leading @f$2^n\times 2^n@f$ block (unchanged row/column indices) into the enlarged
     /// register. Destroys @p qureg and replaces it with a density register of @p newNumQubits qubits.

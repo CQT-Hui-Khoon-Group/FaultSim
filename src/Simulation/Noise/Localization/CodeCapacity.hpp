@@ -18,6 +18,9 @@
 /// @class CodeCapacity
 /// @brief Implements code capacity noise localization, applying
 ///        noise only at the initial state of the quantum circuit.
+///
+/// Produces a schedule that models data errors without repeated circuit-time
+/// noise during syndrome extraction.
 ////////////////////////////////////////////////////////////
 class CodeCapacity : public LocalizationBase {
   public:
@@ -60,6 +63,7 @@ class CodeCapacity : public LocalizationBase {
     ///
     /// @param circuitLocation The circuit location of the operation.
     /// @param operationLevel The level of the operation (Logical or Encoded).
+    /// @return True if the code-capacity localization marks the operation noisy.
     ////////////////////////////////////////////////////////////
     bool IsNoisyOperation(
         const CircuitLocation circuitLocation,

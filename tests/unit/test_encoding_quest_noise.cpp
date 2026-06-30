@@ -27,8 +27,8 @@
 
 namespace {
 
-constexpr const char* brickworkCircuitId = "BrickworkLogical";
-constexpr int shotsPerCase = 3;
+constexpr const char* BRICKWORK_CIRCUIT_ID = "BrickworkLogical";
+constexpr int SHOTS_PER_CASE = 3;
 
 struct QuestEncodingNoiseCase {
   std::string encodingScheme;
@@ -86,15 +86,15 @@ void BuildBrickworkInitializeInputs(
   logicalQubits.clear();
   circuitInfo.clear();
 
-  circuitLayouts[brickworkCircuitId] = body;
+  circuitLayouts[BRICKWORK_CIRCUIT_ID] = body;
   const PauliEigenstate init = BuildPlusZRegister(numQubits);
-  initObs[init] = {{PauliOperator{false, {}}, brickworkCircuitId}};
+  initObs[init] = {{PauliOperator{false, {}}, BRICKWORK_CIRCUIT_ID}};
 
-  logicalQubits[brickworkCircuitId].reserve(numQubits);
+  logicalQubits[BRICKWORK_CIRCUIT_ID].reserve(numQubits);
   for (int q = 0; q < numQubits; ++q) {
-    logicalQubits[brickworkCircuitId].push_back({{static_cast<unsigned short>(q)}});
+    logicalQubits[BRICKWORK_CIRCUIT_ID].push_back({{static_cast<unsigned short>(q)}});
   }
-  circuitInfo[brickworkCircuitId] = numQubits;
+  circuitInfo[BRICKWORK_CIRCUIT_ID] = numQubits;
 }
 
 double RunNativeExpectation(
@@ -107,10 +107,10 @@ double RunNativeExpectation(
     throw std::runtime_error("RunNativeExpectation: missing native decoder key");
   }
   const auto& byCircuit = results.at(NATIVE_DECODER_IDENTIFIER);
-  if (!byCircuit.contains(brickworkCircuitId)) {
+  if (!byCircuit.contains(BRICKWORK_CIRCUIT_ID)) {
     throw std::runtime_error("RunNativeExpectation: missing brickwork circuit result");
   }
-  return byCircuit.at(brickworkCircuitId).trialExpectation;
+  return byCircuit.at(BRICKWORK_CIRCUIT_ID).trialExpectation;
 }
 
 void InitializeEncodingRun(
@@ -166,7 +166,7 @@ TEST_P(QuestEncodingNoiseIntegrationTest, BrickworkEncodingRunCompletesWithValid
 
   ASSERT_NO_THROW({ InitializeEncodingRun(encoding, noise, testCase, body); });
 
-  for (int shot = 0; shot < shotsPerCase; ++shot) {
+  for (int shot = 0; shot < SHOTS_PER_CASE; ++shot) {
     SCOPED_TRACE("shot=" + std::to_string(shot));
     double expectation = 0.0;
     ASSERT_NO_THROW({ expectation = RunNativeExpectation(encoding, noise, testCase.simulatorIdentifier); });

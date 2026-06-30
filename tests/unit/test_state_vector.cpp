@@ -24,6 +24,9 @@ protected:
 };
 
 /// @brief Builds a one-cycle Z-basis measurement layout on @p qubit.
+///
+/// @param qubit Coordinate measured by the generated `MZ` operation.
+/// @return Circuit layout containing one measurement cycle.
 static CircuitLayout BuildStateVectorMzMeasurementLayout(
     const QubitCoordinates& qubit) {
   CircuitLayout measurementLayout;
@@ -32,6 +35,10 @@ static CircuitLayout BuildStateVectorMzMeasurementLayout(
 }
 
 /// @brief Initializes unitary X measurement noise for the provided one-qubit layout.
+///
+/// @param noise Noise object initialized against @p encoding and @p measurementLayout.
+/// @param encoding Encoding wrapper used to provide circuit/observable context.
+/// @param measurementLayout Circuit layout used as the measured test circuit.
 static void InitializeStateVectorMeasurementNoise(
     Noise& noise,
     Encoding& encoding,
@@ -126,7 +133,7 @@ TEST_F(StateVectorTest, IdentityBodyThenMzReadout) {
 }
 
 TEST_F(StateVectorTest, BellStateMzOutcomesValid) {
-  auto expectCorrelatedPauliOutcomes = [](const std::vector<std::int8_t>& outcomes) {
+  auto ExpectCorrelatedPauliOutcomes = [](const std::vector<std::int8_t>& outcomes) {
     ASSERT_EQ(outcomes.size(), 2u);
     for (const std::int8_t outcome : outcomes) {
       EXPECT_TRUE(outcome == 1 || outcome == -1 || outcome == 2 || outcome == -2);
@@ -139,14 +146,14 @@ TEST_F(StateVectorTest, BellStateMzOutcomesValid) {
   StabilizerState stab(2, rng);
   stab.H({0});
   stab.CNOT({0, 1});
-  expectCorrelatedPauliOutcomes(stab.MZ({0, 1}));
+  ExpectCorrelatedPauliOutcomes(stab.MZ({0, 1}));
 
   StateVector sv(2, rng);
   std::unordered_map<std::uint64_t, std::int8_t> meas;
   sv.ApplyOperation("H", {0}, meas);
   sv.ApplyOperation("CNOT", {0, 1}, meas);
   sv.ApplyOperation("MZ", {0, 1}, meas);
-  expectCorrelatedPauliOutcomes(std::vector<std::int8_t>{meas.at(0), meas.at(1)});
+  ExpectCorrelatedPauliOutcomes(std::vector<std::int8_t>{meas.at(0), meas.at(1)});
 }
 
 TEST_F(StateVectorTest, BellStatePeekPauliExpectations) {

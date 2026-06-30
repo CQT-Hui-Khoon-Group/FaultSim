@@ -28,7 +28,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-static constexpr std::tuple<double, double, int> rotatedTestNoiseRange = {1e-5, 1e-3, 3};
+static constexpr std::tuple<double, double, int> ROTATED_TEST_NOISE_RANGE = {1e-5, 1e-3, 3};
 static constexpr const char* DEFAULT_PHYSICAL_METRIC = "ChannelInfidelity(WRST)";
 
 static CircuitLayout BuildRotatedMemoryBody() {
@@ -335,7 +335,7 @@ static std::string DescribeSampledFaults(
   const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
   const auto& labelTable = GetSerializedFaultOperationLabelTable();
   std::ostringstream out;
-  auto describeSlot = [&](const auto& slot) {
+  auto DescribeSlot = [&](const auto& slot) {
     for (std::size_t faultIndex = 0; faultIndex < slot.first.size(); ++faultIndex) {
       const std::size_t scheduleIndex = slot.first[faultIndex];
       const std::uint16_t labelIndex = slot.second[faultIndex];
@@ -366,8 +366,8 @@ static std::string DescribeSampledFaults(
   for (const SampledFaultConfiguration& faultConfiguration : trialData.trialFaultConfiguration) {
     for (const auto& [cycleIndex, cycleFaultConfiguration] : faultConfiguration) {
       (void)(cycleIndex);
-      describeSlot(cycleFaultConfiguration.first);
-      describeSlot(cycleFaultConfiguration.second);
+      DescribeSlot(cycleFaultConfiguration.first);
+      DescribeSlot(cycleFaultConfiguration.second);
     }
   }
   return out.str();
@@ -903,7 +903,7 @@ static int RotatedMinimumLogicalWeightByEnumeration(
         std::distance(patch.dataQubits.begin(), dataIt)));
   }
 
-  const std::function<int(int, int, std::uint64_t)> search =
+  const std::function<int(int, int, std::uint64_t)> Search =
       [&](const int nextIndex, const int remainingWeight, const std::uint64_t mask) -> int {
         if (remainingWeight == 0) {
           for (const std::uint64_t checkMask : checkMasks) {
@@ -915,7 +915,7 @@ static int RotatedMinimumLogicalWeightByEnumeration(
         }
         const int dataCount = static_cast<int>(patch.dataQubits.size());
         for (int dataIndex = nextIndex; dataIndex <= dataCount - remainingWeight; ++dataIndex) {
-          if (search(dataIndex + 1, remainingWeight - 1, mask | (std::uint64_t{1} << dataIndex))) {
+          if (Search(dataIndex + 1, remainingWeight - 1, mask | (std::uint64_t{1} << dataIndex))) {
             return 1;
           }
         }
@@ -923,7 +923,7 @@ static int RotatedMinimumLogicalWeightByEnumeration(
       };
 
   for (int weight = 1; weight <= maxWeight; ++weight) {
-    if (search(0, weight, 0)) {
+    if (Search(0, weight, 0)) {
       return weight;
     }
   }
@@ -957,7 +957,7 @@ TEST_F(RotatedSurfaceCodeTest, ConstructsThroughFactoryAndNormalizesArguments) {
 TEST_F(RotatedSurfaceCodeTest, BuildsDistanceThreeAndFivePatchGeometry) {
   for (const auto& encodingName : {std::string("RotatedSurfaceCode(3)"), std::string("RotatedSurfaceCode(5)")}) {
     Encoding encoding(encodingName, "StabilizerState");
-    Noise noise("Depolarizing[CodeCapacity]", rotatedTestNoiseRange);
+    Noise noise("Depolarizing[CodeCapacity]", ROTATED_TEST_NOISE_RANGE);
     InitializeRotatedEncoding(
         encoding,
         noise,
@@ -984,7 +984,7 @@ TEST_F(RotatedSurfaceCodeTest, BuildsDistanceThreeAndFivePatchGeometry) {
 TEST_F(RotatedSurfaceCodeTest, RotatedPatchStabilizersHaveRequestedCssDistance) {
   for (const int distance : {3, 5}) {
     Encoding encoding("RotatedSurfaceCode(" + std::to_string(distance) + ")", "StabilizerState");
-    Noise noise("Depolarizing[CodeCapacity]", rotatedTestNoiseRange);
+    Noise noise("Depolarizing[CodeCapacity]", ROTATED_TEST_NOISE_RANGE);
     InitializeRotatedEncoding(
         encoding,
         noise,
@@ -1023,7 +1023,7 @@ TEST_F(RotatedSurfaceCodeTest, RotatedPatchStabilizersHaveRequestedCssDistance) 
 
 TEST_F(RotatedSurfaceCodeTest, FaultFreeMemoryProducesUnitFidelityAndNoSkippedWorkflow) {
   Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
-  Noise noise("Depolarizing[CodeCapacity]", rotatedTestNoiseRange);
+  Noise noise("Depolarizing[CodeCapacity]", ROTATED_TEST_NOISE_RANGE);
   InitializeRotatedEncoding(
       encoding,
       noise,
@@ -1041,7 +1041,7 @@ TEST_F(RotatedSurfaceCodeTest, FaultFreeMemoryProducesUnitFidelityAndNoSkippedWo
 
 TEST_F(RotatedSurfaceCodeTest, SyndromeRoundsContainDataAncillaCouplings) {
   Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
-  Noise noise("Depolarizing[Phenomenological]", rotatedTestNoiseRange);
+  Noise noise("Depolarizing[Phenomenological]", ROTATED_TEST_NOISE_RANGE);
   InitializeRotatedEncoding(
       encoding,
       noise,
@@ -1086,7 +1086,7 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelMemoryComponentsUseEightCycleSyndrome
       Memory memory(
           componentConfig,
           "Depolarizing[CircuitLevel]",
-          rotatedTestNoiseRange,
+          ROTATED_TEST_NOISE_RANGE,
           DEFAULT_PHYSICAL_METRIC,
           "RotatedSurfaceCode(" + std::to_string(distance) + ")",
           {"Native"},
@@ -1456,7 +1456,7 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmKMaxMemorySamplesAreNonIdeal) {
 
 TEST_F(RotatedSurfaceCodeTest, LogicalHadamardMapsZPreparationToXObservable) {
   Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
-  Noise noise("Depolarizing[CodeCapacity]", rotatedTestNoiseRange);
+  Noise noise("Depolarizing[CodeCapacity]", ROTATED_TEST_NOISE_RANGE);
   InitializeRotatedEncoding(
       encoding,
       noise,
@@ -1474,7 +1474,7 @@ TEST_F(RotatedSurfaceCodeTest, LogicalHadamardMapsZPreparationToXObservable) {
 
 TEST_F(RotatedSurfaceCodeTest, TransversalPhaseDoesNotImplementLogicalYObservable) {
   Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
-  Noise noise("Depolarizing[CodeCapacity]", rotatedTestNoiseRange);
+  Noise noise("Depolarizing[CodeCapacity]", ROTATED_TEST_NOISE_RANGE);
   InitializeRotatedEncoding(
       encoding,
       noise,
@@ -1492,7 +1492,7 @@ TEST_F(RotatedSurfaceCodeTest, TransversalPhaseDoesNotImplementLogicalYObservabl
 
 TEST_F(RotatedSurfaceCodeTest, CnotCreatesBellStabilizerExpectation) {
   Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
-  Noise noise("Depolarizing[CodeCapacity]", rotatedTestNoiseRange);
+  Noise noise("Depolarizing[CodeCapacity]", ROTATED_TEST_NOISE_RANGE);
   CircuitLayout body = {
       {{"H", {{0}}}},
       {{"CNOT", {{0}, {1}}}}};
@@ -1515,7 +1515,7 @@ TEST_F(RotatedSurfaceCodeTest, CnotCreatesBellStabilizerExpectation) {
 
 TEST_F(RotatedSurfaceCodeTest, CnotRouteRecordsSpaceTimePathAndRotationFusion) {
   Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
-  Noise noise("Depolarizing[CodeCapacity]", rotatedTestNoiseRange);
+  Noise noise("Depolarizing[CodeCapacity]", ROTATED_TEST_NOISE_RANGE);
   CircuitLayout body = {
       {{"H", {{0}}}},
       {{"CNOT", {{0}, {1}}}}};
@@ -1668,7 +1668,7 @@ TEST_F(RotatedSurfaceCodeTest, DiagnosticAverageMemoryFaultOutcomesDeduplicateTr
 
 TEST_F(RotatedSurfaceCodeTest, MwpmInitializesFromDetectorAndObservableFaultOutcomes) {
   Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
-  Noise noise("Depolarizing[Phenomenological]", rotatedTestNoiseRange);
+  Noise noise("Depolarizing[Phenomenological]", ROTATED_TEST_NOISE_RANGE);
   InitializeRotatedEncoding(
       encoding,
       noise,
@@ -1720,7 +1720,7 @@ TEST_F(RotatedSurfaceCodeTest, MwpmInitializesFromDetectorAndObservableFaultOutc
 
 TEST_F(RotatedSurfaceCodeTest, DecodeObservablesIncludesMwpmResults) {
   Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
-  Noise noise("Depolarizing[Phenomenological]", rotatedTestNoiseRange);
+  Noise noise("Depolarizing[Phenomenological]", ROTATED_TEST_NOISE_RANGE);
   constexpr const char* circuitId = "MemoryMwpmRun";
   InitializeRotatedEncoding(
       encoding,

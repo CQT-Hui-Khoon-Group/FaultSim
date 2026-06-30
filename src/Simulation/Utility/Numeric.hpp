@@ -18,9 +18,18 @@
 
 ////////////////////////////////////////////////////////////
 /// @brief Hash specialization for std::pair.
+///
+/// Enables common pair keys, such as coordinate/value combinations, to be used
+/// in unordered containers.
 ////////////////////////////////////////////////////////////
 template <typename T, typename U>
 struct std::hash<std::pair<T, U>> {
+  ////////////////////////////////////////////////////////////
+  /// @brief Combines hashes of a pair's elements.
+  ///
+  /// @param p Pair to hash.
+  /// @return Combined hash value.
+  ////////////////////////////////////////////////////////////
   std::size_t operator()(const std::pair<T, U>& p) const {
     std::size_t h1 = std::hash<T>{}(p.first);
     std::size_t h2 = std::hash<U>{}(p.second);
@@ -30,9 +39,18 @@ struct std::hash<std::pair<T, U>> {
 
 ////////////////////////////////////////////////////////////
 /// @brief Hash specialization for std::vector.
+///
+/// Combines element hashes with a standard hash-combine pattern so coordinate
+/// vectors and similar keys can be stored in unordered containers.
 ////////////////////////////////////////////////////////////
 template <typename T>
 struct std::hash<std::vector<T>> {
+  ////////////////////////////////////////////////////////////
+  /// @brief Combines hashes of all vector elements.
+  ///
+  /// @param v Vector to hash.
+  /// @return Combined hash value.
+  ////////////////////////////////////////////////////////////
   std::size_t operator()(const std::vector<T>& v) const noexcept {
     std::size_t seed = v.size();
     for (auto i : v) {
@@ -44,6 +62,10 @@ struct std::hash<std::vector<T>> {
 
 ////////////////////////////////////////////////////////////
 /// @brief Overload the < operator for comparing two different vector element types.
+///
+/// @param v1 Left-hand vector.
+/// @param v2 Right-hand vector.
+/// @return True if @p v1 is lexicographically less than @p v2.
 ////////////////////////////////////////////////////////////
 template <typename T1, typename T2>
 inline bool operator<(
@@ -62,6 +84,10 @@ inline bool operator<(
 
 ////////////////////////////////////////////////////////////
 /// @brief Overload the > operator for comparing two different vector element types.
+///
+/// @param v1 Left-hand vector.
+/// @param v2 Right-hand vector.
+/// @return True if @p v1 is lexicographically greater than @p v2.
 ////////////////////////////////////////////////////////////
 template <typename T1, typename T2>
 inline bool operator>(
@@ -81,7 +107,7 @@ inline bool operator>(
 ////////////////////////////////////////////
 /// @brief Absolute spacing used when mapping IEEE-754 doubles to stable integer cache keys.
 ////////////////////////////////////////////
-inline constexpr double doubleCacheQuantum = 1e-15;
+inline constexpr double DOUBLE_CACHE_QUANTUM = 1e-15;
 
 ////////////////////////////////////////////
 /// @brief Maps a double to a discrete lane suitable as an unordered_map / unordered_set key.

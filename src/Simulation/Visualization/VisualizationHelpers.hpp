@@ -33,36 +33,41 @@ inline const std::unordered_map<std::string, std::string> PLOT_EXTENSIONS{
 ////////////////////////////////////////////
 /// Default color palette cycled for successive data series.
 ////////////////////////////////////////////
+/// @brief Default color palette cycled across generated plot series.
+////////////////////////////////////////////
 inline const std::vector<std::string> COLORS = {
     "#FF0000", "#0000FF", "#FFA500", "#FF00FF", "#00FFFF", "#00FFA5", "#A500FF", "#00FF00", "#00A5FF"};
 
 ////////////////////////////////////////////
-/// Dash-pattern codes cycled when extra line styles are required.
+/// @brief Dash-pattern codes cycled when extra line styles are required.
 ////////////////////////////////////////////
 inline const std::vector<int> DASH_TYPES = {1, 2, 3, 4, 5, 6};
 
 ////////////////////////////////////////////
-/// Default number of histogram bins.
+/// @brief Default number of histogram bins.
 ////////////////////////////////////////////
 constexpr int BINS = 50;
 
 ////////////////////////////////////////////////////////////
 /// @struct LogTic
 /// @brief Intermediate GNUplot log-scale tic description.
+///
+/// Represents one generated tic value, optional label, and major/minor level
+/// before it is formatted into a GNUplot `set tics` command.
 ////////////////////////////////////////////////////////////
 struct LogTic {
     ///////////////////////////////////////////
-    /// Numeric tic value.
+    /// @brief Numeric tic value.
     ///////////////////////////////////////////
     double value;
 
     ///////////////////////////////////////////
-    /// Optional tic label.
+    /// @brief Optional tic label.
     ///////////////////////////////////////////
     std::string label;
 
     ///////////////////////////////////////////
-    /// GNUplot tic level, where 0 is a major tic.
+    /// @brief GNUplot tic level, where 0 is a major tic.
     ///////////////////////////////////////////
     int level;
 };
@@ -259,6 +264,7 @@ void AugmentFaultCountCollatedMapsWithTrialCounts(
 /// @brief Returns whether composite fault-count plots may be averaged across components.
 ///
 /// @param exactByEstimator Collated exact series keyed by estimator then circuit.
+/// @param fitByEstimator Collated fit series keyed by estimator then circuit.
 /// @param componentsWithData Component circuits that have exact collated data.
 /// @param estimators Estimators to inspect.
 /// @return True when multiple components share the same max fault count.

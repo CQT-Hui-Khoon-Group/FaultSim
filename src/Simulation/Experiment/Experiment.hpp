@@ -1,11 +1,11 @@
 ////////////////////////////////////////////////////////////
 /// @file Experiment.hpp
-/// @brief Defines the Experiment class for comprehensive quantum error correction experimental workflows.
+/// @brief Defines the Experiment class for quantum error correction simulation workflows.
 ///
-/// This file contains the definition of the Experiment class, which manages complete quantum
+/// This file contains the definition of the Experiment class, which manages quantum
 /// error correction experimental workflows including circuit execution, statistical analysis,
-/// convergence monitoring, and data management. The class orchestrates the entire experimental
-/// process from parameter setup through result collection and adaptive sampling strategies.
+/// convergence monitoring, and data management from parameter setup through result collection
+/// and adaptive sampling strategies.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -44,9 +44,24 @@
 #include <thread>
 #include <vector>
 
+////////////////////////////////////////////////////////////
+/// @brief Floor used when computing relative convergence against near-zero means.
+////////////////////////////////////////////////////////////
 inline constexpr double CONVERGENCE_RELATIVE_FLOOR = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute CI half-width treated as converged when means are near zero.
+////////////////////////////////////////////////////////////
 inline constexpr double ABSOLUTE_CI_NEAR_ZERO_CEILING = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Variance ceiling above which adaptive endpoint matching gives up.
+////////////////////////////////////////////////////////////
 inline constexpr double VARIANCE_GIVE_UP_CEILING = 1e-4;
+
+////////////////////////////////////////////////////////////
+/// @brief Tolerance for matching adaptive-anchor means across fault counts.
+////////////////////////////////////////////////////////////
 inline constexpr double ANCHOR_MEAN_MATCH_TOLERANCE = 1e-3;
 
 ////////////////////////////////////////////////////////////
@@ -83,7 +98,7 @@ class Experiment {
     ///        endpoint/bisection search clamped to that window when interpolate is true.
     /// @param minFaultCount Inclusive minimum fault count when @p useFaultCountRange is true.
     /// @param maxFaultCount Inclusive maximum fault count when @p useFaultCountRange is true.
-    /// @param confidenceLevel Two-sided confidence level (0–100) for mass thresholds and MC CIs.
+    /// @param confidenceLevel Two-sided confidence level (0-100) for mass thresholds and MC CIs.
     ////////////////////////////////////////////////////////////
     Experiment(
         const std::string& circuitName,
@@ -236,14 +251,14 @@ class Experiment {
     ///
     /// Left asymptote @c A is the circuit ideal for @p circuitConfig; right asymptote @c D is data-driven.
     ///
-    /// @param faultData        faultCount → {mean , variance}.
+    /// @param faultData        faultCount -> {mean , variance}.
     /// @param confidenceLevel  two-sided confidence level (0 < level < 100).
     /// @param circuitConfig    component id selecting the ideal left asymptote.
     /// @param faultCounts      @c k grid for fit export; empty omits the third return value.
     /// @param faultCountFitWeights Optional @c {k, weight} pairs for the fit objective.
     ///
     /// @return
-    ///     - Point predictor: @c k → @c {nominal logistic mean, 0} (adaptive / stratified use).
+    ///     - Point predictor: @c k -> @c {nominal logistic mean, 0} (adaptive / stratified use).
     ///     - Parameter CIs: @c {B,C,G} each as @c {value, half-width} from the fit covariance.
     ///     - Fit series: @c {k, mean, variance, lower, upper} for @c *_Data_Fit.txt (empty if
     ///       @p faultCounts is empty). Bands come from Monte Carlo samples of fitted @c B,C,G
@@ -345,17 +360,21 @@ class Experiment {
     ///
     /// This function retrieves the number of possible fault locations in the circuit
     ///
-    /// @return An integar number of fault locatiosn in the circuit.
+    /// @return Integer number of fault locations in the circuit.
     ////////////////////////////////////////////////////////////
     int GetFaultLocationCount() const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the simulator backend identifier for this experiment.
+    ///
+    /// @return Simulator backend identifier.
     ////////////////////////////////////////////////////////////
     const std::string& GetSimulatorIdentifier() const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the configured physical metric identifier for this experiment.
+    ///
+    /// @return Physical metric identifier used for this experiment.
     ////////////////////////////////////////////////////////////
     const std::string& GetPhysicalMetric() const;
 
@@ -389,7 +408,7 @@ class Experiment {
     ///
     /// Reads raw simulation trial data for each specified fault count at the `referenceNoiseParameter`,
     /// then applies rejection sampling (importance resampling) to reweight those same trials for each
-    /// noise level in `targetNoiseParameters`.  Per-target/fault‐count results are cached on disk
+    /// noise level in `targetNoiseParameters`.  Per-target/fault-count results are cached on disk
     /// (with timestamp files) to skip already-collated data on subsequent calls.
     ///
     /// @param referanceNoiseParameter  Reference noise parameter at which the original trials were simulated.
@@ -398,6 +417,7 @@ class Experiment {
     /// @param decoder                  Identifier of the decoder backend used to locate the raw data files.
     /// @param trialBatchSize           Batch size used when reading or regenerating trial data.
     /// @param confidenceLevel          Confidence level used when reducing imported statistics.
+    /// @param showProgress             Whether to display progress while importing and resampling trials.
     /// @return A map from each target noise parameter to a sub-map from fault count to a tuple of:
     ///         - totalWeightSum,
     ///         - totalSqrWeightSum,
@@ -418,16 +438,54 @@ class Experiment {
   private:
     ////////////////////////////////////////////////////////////
     /// @brief Per-decoder/circuit interpolate-mode search state.
+    ///
+    /// Stores the current endpoint classification and bisection bracket used by
+    /// `AdaptiveSamples` for one decoder/circuit curve.
     ////////////////////////////////////////////////////////////
     struct AdaptiveCurveState {
+      ////////////////////////////////////////////////////////////
+      /// @brief Mean of the current low-fault-count anchor.
+      ////////////////////////////////////////////////////////////
       double anchorMean = -1.0;
+
+      ////////////////////////////////////////////////////////////
+      /// @brief Variance of the current anchor estimate.
+      ////////////////////////////////////////////////////////////
       double anchorVariance = 0.0;
+
+      ////////////////////////////////////////////////////////////
+      /// @brief Whether the high-fault endpoint was canonicalized to one-half.
+      ////////////////////////////////////////////////////////////
       bool assumedHalfEndpoint = false;
+
+      ////////////////////////////////////////////////////////////
+      /// @brief Whether the endpoint appears to sit on a constant plateau.
+      ////////////////////////////////////////////////////////////
       bool constantPlateauEndpoint = false;
+
+      ////////////////////////////////////////////////////////////
+      /// @brief Whether adaptive sampling for this curve has stopped.
+      ////////////////////////////////////////////////////////////
       bool stopped = false;
+
+      ////////////////////////////////////////////////////////////
+      /// @brief Whether the high-fault endpoint has been recorded.
+      ////////////////////////////////////////////////////////////
       bool endpointRecorded = false;
+
+      ////////////////////////////////////////////////////////////
+      /// @brief Next fault count requested but not yet committed.
+      ////////////////////////////////////////////////////////////
       int pendingK = -1;
+
+      ////////////////////////////////////////////////////////////
+      /// @brief Lower endpoint of the active bisection bracket.
+      ////////////////////////////////////////////////////////////
       int bisectLow = -1;
+
+      ////////////////////////////////////////////////////////////
+      /// @brief Upper endpoint of the active bisection bracket.
+      ////////////////////////////////////////////////////////////
       int bisectHigh = -1;
     };
 
@@ -437,11 +495,15 @@ class Experiment {
     /// Returns @c 0 by default. In quick simulation for error-correction
     /// codes, returns @c floor((d - 1) / 2) for the smallest nonzero
     /// correction capacity.
+    ///
+    /// @return Largest fault count that can use ideal deterministic handling.
     ////////////////////////////////////////////////////////////
     int IdealFaultCountUpperBound() const;
 
     ////////////////////////////////////////////////////////////
     /// @brief First fault count that needs stochastic simulation.
+    ///
+    /// @return Minimum fault count that must be simulated non-ideally.
     ////////////////////////////////////////////////////////////
     int MinimumNonIdealFaultCount() const;
 
@@ -484,7 +546,7 @@ class Experiment {
     /// in @c convergedFaultCountResults. Used when a probe batch is committed before the
     /// stratum map already contains that fault count (for example by @c RecordMaxFaultEndpointStratum).
     ///
-    /// @param confidenceLevel Two-sided confidence level (0–100) passed to the estimator helpers.
+    /// @param confidenceLevel Two-sided confidence level (0-100) passed to the estimator helpers.
     ////////////////////////////////////////////////////////////
     void StageActiveStratumFromBatchStatistics(double confidenceLevel);
 
@@ -536,7 +598,7 @@ class Experiment {
     ////////////////////////////////////////////////////////////
     /// @brief Converged per-fault-count results for the current noise parameter.
     ///
-    /// Keyed as [decoderName][circuitConfig] → map{ faultCount → (mean , variance) }.
+    /// Keyed as [decoderName][circuitConfig] -> map{ faultCount -> (mean , variance) }.
     /// Populated in Converged() when convergence is achieved; consumed by
     /// AdaptiveSamples() and exported by Finalize(). Cleared when the
     /// noise parameter changes in UpdateNoiseParameter().
@@ -546,7 +608,7 @@ class Experiment {
     ////////////////////////////////////////////////////////////
     /// @brief Raw trial data collected in the most recent Run() batch.
     ///
-    /// Keyed as [decoderName][circuitConfig] → vector<TrialData>.
+    /// Keyed as [decoderName][circuitConfig] -> vector<TrialData>.
     /// Filled by Run(); consumed by Export() to write per-fault-count data
     /// and to accumulate batch-level statistics.
     ////////////////////////////////////////////////////////////
@@ -555,7 +617,7 @@ class Experiment {
     ////////////////////////////////////////////////////////////
     /// @brief Per-batch statistics accumulators for convergence checks.
     ///
-    /// Keyed as [decoderName][circuitConfig] → vector of tuples,
+    /// Keyed as [decoderName][circuitConfig] -> vector of tuples,
     /// where each tuple packs the batch totals in the order:
     /// ( totalWeightSum,
     ///   totalSqrWeightSum,
@@ -594,7 +656,7 @@ class Experiment {
     int maxFaultCount = 100;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Two-sided confidence level (0–100) for mass thresholds and @c ModelData MC CIs.
+    /// @brief Two-sided confidence level (0-100) for mass thresholds and @c ModelData MC CIs.
     ///
     /// Also forwarded from @c [DataProcessing] @c ConfidenceLevel at construction.
     ////////////////////////////////////////////////////////////
@@ -620,6 +682,9 @@ class Experiment {
     ////////////////////////////////////////////////////////////
     mutable bool maxEndpointProbeCompleted = false;
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Grants the experiment test fixture access to private sampling state.
+    ////////////////////////////////////////////////////////////
     friend class ExperimentTest;
 };
 

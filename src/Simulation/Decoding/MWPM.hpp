@@ -115,6 +115,9 @@ struct MWPMFaultProbabilityContext {
 ////////////////////////////////////////////////////////////
 /// @class MWPM
 /// @brief Implements the Minimum-Weight Perfect Matching decoder.
+///
+/// Owns compact detector/observable topology and noise-dependent edge weights
+/// used to decode detector defects into logical correction predictions.
 ////////////////////////////////////////////////////////////
 class MWPM : public DecoderBase {
   public:
@@ -326,18 +329,28 @@ class MWPM : public DecoderBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Converts logical-observable row ids to logical flip labels.
+    ///
+    /// @param logicalRows Logical-observable row ids to convert.
+    /// @return Logical qubit coordinates mapped to flipped Pauli observables.
     ////////////////////////////////////////////////////////////
     std::unordered_map<QubitCoordinates, std::vector<char>> LogicalRowsToLogicalFlips(
         const std::set<std::uint64_t>& logicalRows) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Looks up the registered row for a detector.
+    ///
+    /// @param detector Structured detector identity.
+    /// @return Registered detector row id.
     ////////////////////////////////////////////////////////////
     std::size_t DetectorRow(
         const Detector& detector) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Looks up the registered row for a logical observable.
+    ///
+    /// @param logicalQubit Logical qubit coordinate.
+    /// @param observable Pauli observable label.
+    /// @return Registered logical-observable row id.
     ////////////////////////////////////////////////////////////
     std::size_t ObservableRow(
         const QubitCoordinates& logicalQubit,
@@ -345,12 +358,17 @@ class MWPM : public DecoderBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Registers a detector identity and assigns its decoder row if new.
+    ///
+    /// @param detector Structured detector identity to register.
     ////////////////////////////////////////////////////////////
     void RegisterDetector(
         const Detector& detector);
 
     ////////////////////////////////////////////////////////////
     /// @brief Registers a logical observable row if new.
+    ///
+    /// @param logicalQubit Logical qubit coordinate.
+    /// @param observable Pauli observable label.
     ////////////////////////////////////////////////////////////
     void RegisterObservable(
         const QubitCoordinates& logicalQubit,
@@ -367,6 +385,10 @@ class MWPM : public DecoderBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Estimates graph distance between two detector rows for pairing.
+    ///
+    /// @param lhsRow First detector row id.
+    /// @param rhsRow Second detector row id.
+    /// @return Distance-like ordering metric used for deterministic pairing.
     ////////////////////////////////////////////////////////////
     std::uint64_t DetectorDistance(
         std::uint64_t lhsRow,
@@ -374,6 +396,10 @@ class MWPM : public DecoderBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Canonicalizes detector-detector or detector-boundary edge ids.
+    ///
+    /// @param firstDetectorNodeID First detector node id.
+    /// @param secondDetectorNodeID Second detector node id or boundary sentinel.
+    /// @return Edge key with endpoint order normalized.
     ////////////////////////////////////////////////////////////
     static std::pair<std::uint64_t, std::uint64_t> EdgeKey(
         std::uint64_t firstDetectorNodeID,
@@ -381,12 +407,20 @@ class MWPM : public DecoderBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Converts a probability into MWPM log-likelihood edge weight.
+    ///
+    /// @param probability Fault probability for an edge or merged edge class.
+    /// @return Log-likelihood weight used by PyMatching.
     ////////////////////////////////////////////////////////////
     static double ProbabilityToWeight(
         double probability);
 
     ////////////////////////////////////////////////////////////
     /// @brief Combines probabilities for decoder columns sharing one edge class.
+    ///
+    /// @param columns Column indices represented by the merged edge.
+    /// @param columnProbabilities Current probability for each decoder column.
+    /// @param descriptors Compact metadata aligned with @p columnProbabilities.
+    /// @return Effective probability for the merged edge class.
     ////////////////////////////////////////////////////////////
     static double MergeEquivalentColumnProbabilities(
         const std::vector<std::size_t>& columns,
@@ -395,12 +429,18 @@ class MWPM : public DecoderBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns a representative detector coordinate/cycle component.
+    ///
+    /// @param detector Structured detector identity.
+    /// @return First coordinate/cycle component used for ordering and distance.
     ////////////////////////////////////////////////////////////
     static std::pair<QubitCoordinates, std::uint64_t> FirstDetectorComponent(
         const Detector& detector);
 
     ////////////////////////////////////////////////////////////
     /// @brief Toggles a sparse binary matrix entry in a set-backed column.
+    ///
+    /// @param columnRows Sparse set representing one binary column.
+    /// @param row Row id to toggle.
     ////////////////////////////////////////////////////////////
     static void ToggleSparseMatrixEntry(
         std::set<std::uint64_t>& columnRows,
@@ -408,12 +448,19 @@ class MWPM : public DecoderBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Builds a deterministic key for a structured detector identity.
+    ///
+    /// @param detector Structured detector identity.
+    /// @return Stable string key for maps and cache serialization.
     ////////////////////////////////////////////////////////////
     static std::string CanonicalDetectorKey(
         const Detector& detector);
 
     ////////////////////////////////////////////////////////////
     /// @brief Builds a deterministic key for a logical observable row.
+    ///
+    /// @param logicalQubit Logical qubit coordinate.
+    /// @param observable Pauli observable label.
+    /// @return Stable string key for logical-observable maps.
     ////////////////////////////////////////////////////////////
     static std::string ObservableKey(
         const QubitCoordinates& logicalQubit,
@@ -421,12 +468,20 @@ class MWPM : public DecoderBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Builds a deterministic key for a sorted detector-row syndrome.
+    ///
+    /// @param detectorRows Detector row ids, expected in canonical order.
+    /// @return Stable string key for exact-syndrome maps.
     ////////////////////////////////////////////////////////////
     static std::string CanonicalDetectorRowSetKey(
         const std::vector<std::uint64_t>& detectorRows);
 
     ////////////////////////////////////////////////////////////
     /// @brief Builds the MWPM topology cache root for this instance.
+    ///
+    /// @param encoding Encoding context that owns the underlying logical/encoded layout.
+    /// @param noise Noise model used to select the decoder cache namespace.
+    /// @param circuitIdentifier Circuit identifier for component-specific caches.
+    /// @return Directory containing MWPM topology and weight caches.
     ////////////////////////////////////////////////////////////
     static std::filesystem::path BuildCacheRoot(
         const EncodingBase& encoding,
@@ -435,6 +490,11 @@ class MWPM : public DecoderBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Builds the topology-cache context key used to reject stale files.
+    ///
+    /// @param encoding Encoding context that owns the underlying logical/encoded layout.
+    /// @param noise Noise model used to identify the localized topology context.
+    /// @param circuitIdentifier Circuit identifier for component-specific caches.
+    /// @return Stable topology context key.
     ////////////////////////////////////////////////////////////
     static std::string BuildTopologyContextKey(
         const EncodingBase& encoding,
@@ -443,6 +503,13 @@ class MWPM : public DecoderBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Lists non-identity operation labels represented at one fault site.
+    ///
+    /// @param noise Noise model that defines channel operations.
+    /// @param circuitLocation Fault site in the encoded circuit.
+    /// @param channelIndex Channel index active at the location.
+    /// @param configuredWeight Configured localization weight for the fault site.
+    /// @param noiseParameter Current scalar noise parameter.
+    /// @return Operation labels that can contribute non-identity decoder columns.
     ////////////////////////////////////////////////////////////
     static std::vector<std::string> FaultOutcomeOperationLabels(
         const Noise& noise,
@@ -453,12 +520,17 @@ class MWPM : public DecoderBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the active scalar noise parameter for cache lane selection.
+    ///
+    /// @param noise Noise model whose active parameter is being cached.
+    /// @return Current noise parameter value.
     ////////////////////////////////////////////////////////////
     static double ActiveNoiseParameter(
         const Noise& noise);
 
     ////////////////////////////////////////////////////////////
     /// @brief Sentinel node id used to represent PyMatching boundary edges.
+    ///
+    /// @return Boundary sentinel node id.
     ////////////////////////////////////////////////////////////
     static constexpr std::uint64_t BoundaryNode() {
       return std::numeric_limits<std::uint64_t>::max();

@@ -24,10 +24,24 @@
 #include <unordered_set>
 #include <vector>
 
+////////////////////////////////////////////////////////////
+/// @brief Sentinel round index used for Steane initialization syndrome data.
+////////////////////////////////////////////////////////////
 constexpr int STEANE_INIT_SYNDROME_ROUND_INDEX = -1;
+
+////////////////////////////////////////////////////////////
+/// @brief Number of data qubits in one Steane code block.
+////////////////////////////////////////////////////////////
 constexpr int STEANE_DATA_QUBIT_COUNT = 7;
+
+////////////////////////////////////////////////////////////
+/// @brief Number of X or Z parity checks in one Steane syndrome round.
+////////////////////////////////////////////////////////////
 constexpr int STEANE_CHECK_COUNT = 3;
 
+////////////////////////////////////////////////////////////
+/// @brief Data-qubit support of each Steane weight-four parity check.
+////////////////////////////////////////////////////////////
 constexpr std::array<std::array<int, 4>, STEANE_CHECK_COUNT> STEANE_CHECK_DATA_INDICES = {{
     {0, 3, 5, 6},
     {1, 3, 4, 6},
@@ -237,6 +251,11 @@ class SteaneCode : public ErrorCorrectionCodeBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Decodes syndrome defects into per-decoder logical measurement registers.
+    ///
+    /// @param decoding Decoder registry used to process extracted defects.
+    /// @param state Simulator state after circuit evolution.
+    /// @param observable Logical observable whose support is being decoded.
+    /// @return Logical measurement registers keyed by decoder id.
     ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>> DecodeLogicalRegisters(
         Decoding& decoding,
@@ -245,6 +264,12 @@ class SteaneCode : public ErrorCorrectionCodeBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Joint Pauli observable expectation per decoder after ideal readout evolution.
+    ///
+    /// @param decoding Decoder registry used to process extracted defects.
+    /// @param state Simulator state after circuit evolution.
+    /// @param initialization Logical preparation used as the expected reference.
+    /// @param observable Logical observable to evaluate.
+    /// @return Observable expectation keyed by decoder id.
     ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, double> DecodeObservableExpectations(
         Decoding& decoding,
@@ -581,7 +606,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
 
     /// @brief Updates the Pauli frame after transversal logical Cliffords.
     ///
-    /// @param logicalOperation Logical gate name (@c H, @c CNOT, …).
+    /// @param logicalOperation Logical gate name (@c H, @c CNOT, ...).
     /// @param logicalBlockIds Block indices acted on by the gate.
     ////////////////////////////////////////////////////////////
     void UpdatePredictedSyndromeFrameForLogicalOperation(
@@ -687,6 +712,12 @@ class SteaneCode : public ErrorCorrectionCodeBase {
         const std::vector<Detector>& defects,
         const Simulator& state) const;
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Decodes body-syndrome measurement rounds recorded in the simulator.
+    ///
+    /// @param state Simulator containing syndrome measurement records.
+    /// @return Data-qubit Pauli corrections inferred from body syndromes.
+    ////////////////////////////////////////////////////////////
     std::unordered_map<QubitCoordinates, std::vector<char>> DecodeFromMeasuredBodySyndromes(
         const Simulator& state) const;
 
@@ -752,6 +783,8 @@ class SteaneCode : public ErrorCorrectionCodeBase {
 
     ///////////////////////////////////////////
     /// @brief First simulator cycle index used by body syndrome measurements.
+    ///
+    /// @return Cycle offset where body syndrome measurements begin.
     ////////////////////////////////////////////////////////////
     std::uint64_t GetBodySyndromeMeasurementCycleOffset() const;
 
@@ -825,10 +858,10 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     /// @brief Builds one encoded logical Pauli in the terminal readout frame.
     ///
-    /// Uses the canonical transversal Steane representatives:
-    /// @c X_L = X^{\otimes 7}, @c Z_L = Z^{\otimes 7}, and
-    /// @c Y_L = -Y^{\otimes 7}. The result is lifted onto the physical data
-    /// coordinates of @p logicalQubit's block.
+    /// Uses the canonical transversal Steane representatives
+    /// @f$X_L = X^{\otimes 7}@f$, @f$Z_L = Z^{\otimes 7}@f$, and
+    /// @f$Y_L = -Y^{\otimes 7}@f$. The result is lifted onto the physical
+    /// data coordinates of @p logicalQubit's block.
     ///
     /// @param logicalQubit Logical qubit coordinate whose block is read out.
     /// @param letter Logical Pauli axis (@c 'X', @c 'Y', or @c 'Z').
@@ -977,7 +1010,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     ///
     /// Scans the simulator measurement register from newest to oldest and returns the first
     /// cycle that contains outcomes for all seven data indices on @p logicalBlockId. Each
-    /// outcome is mapped to a 0/1 bit via @f$\text{sign} < 0 \Rightarrow 1@f$.
+    /// outcome is mapped to a 0/1 bit via @f$\mathrm{sign} < 0 \Rightarrow 1@f$.
     ///
     /// @param state Simulator after destructive logical measurement has been executed.
     /// @param logicalBlockId Logical block index (encoded in qubit coordinate component 1).
@@ -1161,7 +1194,7 @@ std::unordered_map<QubitCoordinates, std::vector<char>> ApplySteaneNativeCorrect
 ////////////////////////////////////////////////////////////
 /// @brief Tolerance used when clamping exact Steane expectation values near bounds.
 ////////////////////////////////////////////////////////////
-inline constexpr double steaneExactExpectationTolerance = 1e-12;
+inline constexpr double STEANE_EXACT_EXPECTATION_TOLERANCE = 1e-12;
 
 ////////////////////////////////////////////////////////////
 /// @brief Converts a three-bit syndrome mask into Steane parity signs.

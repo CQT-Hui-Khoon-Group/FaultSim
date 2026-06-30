@@ -20,7 +20,7 @@
 
 namespace {
 
-constexpr const char* kBellPlusZZCircuitId = "BellPhiPlus_PlusZZ";
+constexpr const char* BELL_PLUS_ZZ_CIRCUIT_ID = "BellPhiPlus_PlusZZ";
 
 CircuitLayout BuildLogicalBellPrepBody() {
   CircuitLayout layout;
@@ -52,10 +52,10 @@ void BuildBellPlusZZInitializeInputs(
   logicalQubits.clear();
   circuitInfo.clear();
 
-  circuitLayouts[kBellPlusZZCircuitId] = body;
-  initObs[PauliEigenstate{}] = {{MakeObservablePlusZZ(), kBellPlusZZCircuitId}};
-  logicalQubits[kBellPlusZZCircuitId] = MakeTwoLogicalQubits();
-  circuitInfo[kBellPlusZZCircuitId] = 2;
+  circuitLayouts[BELL_PLUS_ZZ_CIRCUIT_ID] = body;
+  initObs[PauliEigenstate{}] = {{MakeObservablePlusZZ(), BELL_PLUS_ZZ_CIRCUIT_ID}};
+  logicalQubits[BELL_PLUS_ZZ_CIRCUIT_ID] = MakeTwoLogicalQubits();
+  circuitInfo[BELL_PLUS_ZZ_CIRCUIT_ID] = 2;
 }
 
 Noise MakeNoiselessDepolarizing() {
@@ -110,7 +110,7 @@ TEST(NoneEncodingBellObservable, PhiPlus_PlusZZ_NoiselessExpectationOne) {
 
   for (int shot = 0; shot < 30; ++shot) {
     SCOPED_TRACE("shot=" + std::to_string(shot));
-    const double expectation = RunSingleShot(enc, noise, kBellPlusZZCircuitId);
+    const double expectation = RunSingleShot(enc, noise, BELL_PLUS_ZZ_CIRCUIT_ID);
     EXPECT_DOUBLE_EQ(expectation, 1.0);
   }
 }
@@ -124,10 +124,10 @@ TEST(NoneEncodingBellObservable, PhiPlus_MinusZZ_NoiselessExpectationZero) {
   std::unordered_map<std::string, std::vector<QubitCoordinates>> logicalQubits;
   std::unordered_map<std::string, int> circuitInfo;
 
-  circuitLayouts[kBellPlusZZCircuitId] = BuildLogicalBellPrepBody();
-  initObs[PauliEigenstate{}] = {{MakeObservableMinusZZ(), kBellPlusZZCircuitId}};
-  logicalQubits[kBellPlusZZCircuitId] = MakeTwoLogicalQubits();
-  circuitInfo[kBellPlusZZCircuitId] = 2;
+  circuitLayouts[BELL_PLUS_ZZ_CIRCUIT_ID] = BuildLogicalBellPrepBody();
+  initObs[PauliEigenstate{}] = {{MakeObservableMinusZZ(), BELL_PLUS_ZZ_CIRCUIT_ID}};
+  logicalQubits[BELL_PLUS_ZZ_CIRCUIT_ID] = MakeTwoLogicalQubits();
+  circuitInfo[BELL_PLUS_ZZ_CIRCUIT_ID] = 2;
 
   enc().Initialize(circuitLayouts, initObs, noise, false, false);
   noise.localization().Initialize(enc, noise);
@@ -135,7 +135,7 @@ TEST(NoneEncodingBellObservable, PhiPlus_MinusZZ_NoiselessExpectationZero) {
 
   for (int shot = 0; shot < 10; ++shot) {
     SCOPED_TRACE("shot=" + std::to_string(shot));
-    const double expectation = RunSingleShot(enc, noise, kBellPlusZZCircuitId);
+    const double expectation = RunSingleShot(enc, noise, BELL_PLUS_ZZ_CIRCUIT_ID);
     EXPECT_DOUBLE_EQ(expectation, 0.0);
   }
 }
@@ -145,7 +145,7 @@ class CliNREncodingBellObservableTest : public ::testing::TestWithParam<std::str
 TEST_P(CliNREncodingBellObservableTest, PhiPlus_PlusZZ_NoiselessExpectationOne) {
   const std::string& encodingScheme = GetParam();
   SCOPED_TRACE("encodingScheme=" + encodingScheme);
-  RemoveCliNRStabilizerCache(encodingScheme, kBellPlusZZCircuitId);
+  RemoveCliNRStabilizerCache(encodingScheme, BELL_PLUS_ZZ_CIRCUIT_ID);
 
   Noise noise = MakeNoiselessDepolarizing();
   Encoding enc(encodingScheme);
@@ -163,7 +163,7 @@ TEST_P(CliNREncodingBellObservableTest, PhiPlus_PlusZZ_NoiselessExpectationOne) 
 
   for (int shot = 0; shot < 50; ++shot) {
     SCOPED_TRACE("shot=" + std::to_string(shot));
-    const double expectation = RunSingleShot(enc, noise, kBellPlusZZCircuitId);
+    const double expectation = RunSingleShot(enc, noise, BELL_PLUS_ZZ_CIRCUIT_ID);
     EXPECT_DOUBLE_EQ(expectation, 1.0);
   }
 }

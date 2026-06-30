@@ -75,7 +75,7 @@ void Experiment::Run(
   std::vector<int> workerIndices(static_cast<std::size_t>(threadCount));
   std::iota(workerIndices.begin(), workerIndices.end(), 0);
 
-  auto runTrialsOnWorker = [parallel, &runSimulatorIdentifier](Circuit& worker, int numTasks) {
+  auto RunTrialsOnWorker = [parallel, &runSimulatorIdentifier](Circuit& worker, int numTasks) {
     std::vector<std::unordered_map<std::string, std::unordered_map<std::string, TrialData>>> threadResults(numTasks);
     for (int task = 0; task < numTasks; task++) {
       try {
@@ -111,7 +111,7 @@ void Experiment::Run(
         workerIndices.end(),
         partialResults.begin(),
         [&](int workerIndex) {
-          return runTrialsOnWorker(workers[static_cast<std::size_t>(workerIndex)], taskPerThread[workerIndex]);
+          return RunTrialsOnWorker(workers[static_cast<std::size_t>(workerIndex)], taskPerThread[workerIndex]);
         });
   } else {
     std::transform(
@@ -120,7 +120,7 @@ void Experiment::Run(
         workerIndices.end(),
         partialResults.begin(),
         [&](int workerIndex) {
-          return runTrialsOnWorker(workers[static_cast<std::size_t>(workerIndex)], taskPerThread[workerIndex]);
+          return RunTrialsOnWorker(workers[static_cast<std::size_t>(workerIndex)], taskPerThread[workerIndex]);
         });
   }
 
@@ -198,18 +198,18 @@ std::pair<bool, ProgressStats> Experiment::Converged(
     throw std::invalid_argument("Experiment::Converged - No estimators enabled.");
   }
 
-  const auto relativeCiAgainstMeanAndComplement = [](double mean, double lowerCI, double upperCI) {
-    const double ciHalfWidth = std::max(std::fabs(mean - lowerCI), std::fabs(upperCI - mean));
+  const auto RelativeCiAgainstMeanAndComplement = [](double mean, double lowerCI, double upperCI) {
+    const double CiHalfWidth = std::max(std::fabs(mean - lowerCI), std::fabs(upperCI - mean));
     const double denominator = std::max(
         std::min(std::fabs(mean), std::fabs(1.0 - mean)),
         CONVERGENCE_RELATIVE_FLOOR);
-    return ciHalfWidth / denominator;
+    return CiHalfWidth / denominator;
   };
-  const auto ciHalfWidth = [](double mean, double lowerCI, double upperCI) {
+  const auto CiHalfWidth = [](double mean, double lowerCI, double upperCI) {
     return std::max(std::fabs(mean - lowerCI), std::fabs(upperCI - mean));
   };
 
-  const auto combineStatus = [pendingStatus, convergedStatus, stableStatus, stalledStatus](
+  const auto CombineStatus = [pendingStatus, convergedStatus, stableStatus, stalledStatus](
       double currentStatus,
       double nextStatus) {
     if (currentStatus == pendingStatus || nextStatus == pendingStatus) {
@@ -224,9 +224,9 @@ std::pair<bool, ProgressStats> Experiment::Converged(
     return convergedStatus;
   };
 
-  const auto estimatorStratumStatus = [convergenceThreshold,
-                                          relativeCiAgainstMeanAndComplement,
-                                          ciHalfWidth,
+  const auto EstimatorStratumStatus = [convergenceThreshold,
+                                          RelativeCiAgainstMeanAndComplement,
+                                          CiHalfWidth,
                                           pendingStatus,
                                           convergedStatus,
                                           stableStatus,
@@ -239,9 +239,9 @@ std::pair<bool, ProgressStats> Experiment::Converged(
       double previousMean,
       double previousVariance) {
     const bool relativeCIConverged =
-        relativeCiAgainstMeanAndComplement(mean, lowerCI, upperCI) <= convergenceThreshold;
+        RelativeCiAgainstMeanAndComplement(mean, lowerCI, upperCI) <= convergenceThreshold;
     const bool absoluteCIConverged =
-        ciHalfWidth(mean, lowerCI, upperCI) <= ABSOLUTE_CI_NEAR_ZERO_CEILING;
+        CiHalfWidth(mean, lowerCI, upperCI) <= ABSOLUTE_CI_NEAR_ZERO_CEILING;
 
     const bool unphysicalMean = mean < 0.0 || mean > 1.0;
     const bool highVariance = variance > VARIANCE_GIVE_UP_CEILING;
@@ -362,12 +362,12 @@ std::pair<bool, ProgressStats> Experiment::Converged(
             totalSqrWeightSqrExpectSum, 
             totalSqrWeightSum, 
             confidenceLevel);
-        const double relativeCiNIS = relativeCiAgainstMeanAndComplement(meanNIS, lowerCINIS, upperCINIS);
+        const double relativeCiNIS = RelativeCiAgainstMeanAndComplement(meanNIS, lowerCINIS, upperCINIS);
         stratumProgressStats["Mean NIS"] = meanNIS;
         stratumProgressStats["1 - Mean NIS"] = 1.0 -meanNIS;
-        stratumProgressStats["CI NIS"] = ciHalfWidth(meanNIS, lowerCINIS, upperCINIS);
+        stratumProgressStats["CI NIS"] = CiHalfWidth(meanNIS, lowerCINIS, upperCINIS);
         stratumProgressStats["Relative CI NIS"] = relativeCiNIS;
-        const double nisStatus = estimatorStratumStatus(
+        const double nisStatus = EstimatorStratumStatus(
             meanNIS,
             varianceNIS,
             lowerCINIS,
@@ -375,7 +375,7 @@ std::pair<bool, ProgressStats> Experiment::Converged(
             hasPreviousBatch,
             previousMeanNIS,
             previousVarianceNIS);
-        stratumStatus = hasEstimatorStatus ? combineStatus(stratumStatus, nisStatus) : nisStatus;
+        stratumStatus = hasEstimatorStatus ? CombineStatus(stratumStatus, nisStatus) : nisStatus;
         hasEstimatorStatus = true;
         if (!commitProbeBatch && nisStatus == pendingStatus) {
           stratumConverged = false;
@@ -396,12 +396,12 @@ std::pair<bool, ProgressStats> Experiment::Converged(
             totalSqrWeightSqrExpectSum,
             static_cast<int>(totalNumTrials),
             confidenceLevel);
-        const double relativeCiIS = relativeCiAgainstMeanAndComplement(meanIS, lowerCIIS, upperCIIS);
+        const double relativeCiIS = RelativeCiAgainstMeanAndComplement(meanIS, lowerCIIS, upperCIIS);
         stratumProgressStats["Mean IS"] = meanIS;
         stratumProgressStats["1 - Mean IS"] = 1.0 - meanIS;
-        stratumProgressStats["CI IS"] = ciHalfWidth(meanIS, lowerCIIS, upperCIIS);
+        stratumProgressStats["CI IS"] = CiHalfWidth(meanIS, lowerCIIS, upperCIIS);
         stratumProgressStats["Relative CI IS"] = relativeCiIS;
-        const double isStatus = estimatorStratumStatus(
+        const double isStatus = EstimatorStratumStatus(
             meanIS,
             varianceIS,
             lowerCIIS,
@@ -409,7 +409,7 @@ std::pair<bool, ProgressStats> Experiment::Converged(
             hasPreviousBatch,
             previousMeanIS,
             previousVarianceIS);
-        stratumStatus = hasEstimatorStatus ? combineStatus(stratumStatus, isStatus) : isStatus;
+        stratumStatus = hasEstimatorStatus ? CombineStatus(stratumStatus, isStatus) : isStatus;
         hasEstimatorStatus = true;
         if (!commitProbeBatch && isStatus == pendingStatus) {
           stratumConverged = false;
@@ -656,7 +656,7 @@ Experiment::ModelData(
     }
   }
 
-  const auto normalizedFitWeight = [&](const std::map<int, std::tuple<double, double>>& sourceFaultData) {
+  const auto NormalizedFitWeight = [&](const std::map<int, std::tuple<double, double>>& sourceFaultData) {
     std::unordered_map<int, double> normalizedWeights;
     if (rawFitWeightByFaultCount.empty()) {
       return normalizedWeights;
@@ -706,7 +706,7 @@ Experiment::ModelData(
     alglib::lsfitreport report;
   };
 
-  const auto fitLogisticModel =
+  const auto FitLogisticModel =
       [&](const std::map<int, std::tuple<double, double>>& sourceFaultData) {
         LogisticFitResult fit;
         std::map<int, std::tuple<double, double>> fitSourceFaultData = sourceFaultData;
@@ -732,8 +732,8 @@ Experiment::ModelData(
           }
         }
 
-        const auto normalizedFitWeightByFaultCount = normalizedFitWeight(fitSourceFaultData);
-        const auto fitWeightFactor = [&](const int faultCount) {
+        const auto normalizedFitWeightByFaultCount = NormalizedFitWeight(fitSourceFaultData);
+        const auto FitWeightFactor = [&](const int faultCount) {
           if (normalizedFitWeightByFaultCount.empty()) {
             return 1.0;
           }
@@ -775,7 +775,7 @@ Experiment::ModelData(
           weights[rowIndex] = 0.0;
           if (mean >= 0.0 && mean <= 1.0) {
             responses[rowIndex] = mean;
-            const double objectiveWeight = fitWeightFactor(faultCount);
+            const double objectiveWeight = FitWeightFactor(faultCount);
             weights[rowIndex] = variance > 0.0
                 ? std::sqrt(objectiveWeight / variance)
                 : std::sqrt(objectiveWeight);
@@ -808,7 +808,7 @@ Experiment::ModelData(
           if (mean < 0.0 || mean > 1.0 || variance <= 0.0) {
             continue;
           }
-          const double objectiveWeight = fitWeightFactor(faultCount);
+          const double objectiveWeight = FitWeightFactor(faultCount);
           if (!(objectiveWeight > 0.0)) {
             continue;
           }
@@ -839,7 +839,7 @@ Experiment::ModelData(
         return fit;
       };
 
-  const LogisticFitResult predictorFit = fitLogisticModel(faultData);
+  const LogisticFitResult predictorFit = FitLogisticModel(faultData);
 
   std::vector<std::tuple<double, double>> parameterCIs(3);
   if (predictorFit.succeeded && predictorFit.covarianceAvailable) {
@@ -855,7 +855,7 @@ Experiment::ModelData(
         zScore * std::sqrt(std::max(0.0, predictorFit.covariance(2, 2)))};
   }
 
-  const auto evaluateLogistic = [asymptoteTop,  shiftFaultCountLeft](
+  const auto EvaluateLogistic = [asymptoteTop,  shiftFaultCountLeft](
       const int faultCount,
       const double asymptoteBottom,
       const double sampledB,
@@ -877,8 +877,8 @@ Experiment::ModelData(
   const bool predictorHasEndpointAnchor = predictorFit.hasEndpointAnchor;
   const int predictorEndpointFaultCount = predictorFit.endpointFaultCount;
   const double predictorEndpointMean = predictorFit.endpointMean;
-  auto predictor =
-      [evaluateLogistic,
+  auto Predictor =
+      [EvaluateLogistic,
        asymptoteTop,
        shiftFaultCountLeft,
        predictorAsymptoteBottom,
@@ -895,7 +895,7 @@ Experiment::ModelData(
           return {predictorEndpointMean, 0.0};
         }
         return {
-            evaluateLogistic(
+            EvaluateLogistic(
                 faultCount,
                 predictorAsymptoteBottom,
                 predictorShiftB,
@@ -911,7 +911,7 @@ Experiment::ModelData(
     const double zScore = NormalDistributionQuantile(confidenceLevel);
     const double tailFraction =
         std::clamp((100.0 - confidenceLevel) / 200.0, 0.0, 0.5);
-    const auto covarianceDiagonalIsValid = [&fitForSeries]() {
+    const auto CovarianceDiagonalIsValid = [&fitForSeries]() {
       if (!fitForSeries.succeeded || !fitForSeries.covarianceAvailable ||
           fitForSeries.rowCount < 3 ||
           !std::isfinite(fitForSeries.shiftB) ||
@@ -942,7 +942,7 @@ Experiment::ModelData(
 
     std::vector<std::vector<double>> samplesByFaultIndex(faultCountSize);
     bool curveSamplesAvailable = false;
-    if (covarianceDiagonalIsValid) {
+    if (CovarianceDiagonalIsValid) {
       for (auto& samples : samplesByFaultIndex) {
         samples.reserve(mcSampleCount);
       }
@@ -1000,7 +1000,7 @@ Experiment::ModelData(
                 continue;
               }
               samplesByFaultIndex[faultIndex].push_back(
-                  evaluateLogistic(
+                  EvaluateLogistic(
                       faultCount,
                       fitForSeries.asymptoteBottom,
                       sampledB,
@@ -1039,7 +1039,7 @@ Experiment::ModelData(
         continue;
       }
       double mean = std::clamp(
-          evaluateLogistic(
+          EvaluateLogistic(
               faultCount,
               fitForSeries.asymptoteBottom,
               fitForSeries.shiftB,
@@ -1078,7 +1078,7 @@ Experiment::ModelData(
     fitSeries = {xValues, meanValues, varianceValues, lowerCIValues, upperCIValues};
   }
 
-  return {predictor, parameterCIs, fitSeries};
+  return {Predictor, parameterCIs, fitSeries};
 }
 
 bool Experiment::RecordAdaptiveCurveEndpoint(
@@ -1156,7 +1156,7 @@ std::set<int> Experiment::AdaptiveSamples(
       }
     }
 
-    const auto scheduleNextMissingFaultCount = [&]() {
+    const auto ScheduleNextMissingFaultCount = [&]() {
       for (const auto& [faultCount, probability] : sortedByMass) {
         (void)(probability);
         if (faultCount >= minimumNonIdealFaultCount &&
@@ -1170,7 +1170,7 @@ std::set<int> Experiment::AdaptiveSamples(
     if (sampledFaultCounts.empty() ||
         currentFaultCount < minimumNonIdealFaultCount ||
         !sampledFaultCounts.contains(currentFaultCount)) {
-      scheduleNextMissingFaultCount();
+      ScheduleNextMissingFaultCount();
       return newFaultCounts;
     }
 
@@ -1226,7 +1226,7 @@ std::set<int> Experiment::AdaptiveSamples(
     }
 
     if (!inspectedAnyCircuit || needsMoreSamplesForComparison || meaningfulChangeDetected) {
-      scheduleNextMissingFaultCount();
+      ScheduleNextMissingFaultCount();
     }
     return newFaultCounts;
   }

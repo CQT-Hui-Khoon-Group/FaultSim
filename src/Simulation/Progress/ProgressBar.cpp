@@ -232,7 +232,7 @@ std::vector<std::string> ProgressBar::DisplayBatchStatistics(
   }
 
   std::vector<std::pair<std::string, std::string>> columns;
-  const auto addStatColumn = [&](const std::string& key) {
+  const auto AddStatColumn = [&](const std::string& key) {
     const bool alreadyPresent = std::any_of(columns.begin(), columns.end(), [&](const auto& column) {
       return column.first == key;
     });
@@ -244,7 +244,7 @@ std::vector<std::string> ProgressBar::DisplayBatchStatistics(
     return statistics.at(row.first).at(row.second).contains("Status");
   });
   if (hasStatus) {
-    addStatColumn("Status");
+    AddStatColumn("Status");
   }
   if (!sharedDecoder) {
     columns.emplace_back("Decoder", "<Decoder>");
@@ -252,17 +252,17 @@ std::vector<std::string> ProgressBar::DisplayBatchStatistics(
   if (!sharedCircuit) {
     columns.emplace_back("Circuit", "<Circuit>");
   }
-  const auto addRowStatColumns = [&](const std::pair<std::string, std::string>& row) {
+  const auto AddRowStatColumns = [&](const std::pair<std::string, std::string>& row) {
     for (const auto& [key, value] : statistics.at(row.first).at(row.second)) {
       (void)(value);
       if (key != "Status") {
-        addStatColumn(key);
+        AddStatColumn(key);
       }
     }
   };
-  addRowStatColumns(rowKeys.front());
+  AddRowStatColumns(rowKeys.front());
   for (std::size_t i = 1; i < rowKeys.size(); ++i) {
-    addRowStatColumns(rowKeys[i]);
+    AddRowStatColumns(rowKeys[i]);
   }
 
   std::vector<std::vector<std::string>> rows;

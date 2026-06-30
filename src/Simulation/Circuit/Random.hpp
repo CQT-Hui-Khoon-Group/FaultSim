@@ -32,7 +32,9 @@
 #include "CircuitBase.hpp"
 
 ////////////////////////////////////////////
-/// Directory path for random circuit cache files.
+/// @brief Directory path for random circuit cache files.
+///
+/// @return Path to the Random circuit cache directory.
 ////////////////////////////////////////////
 inline std::filesystem::path GetRandomCircuitDir() {
   return GetCircuitsPath() / "Random";
@@ -55,14 +57,14 @@ class Random : public CircuitBase {
     /// The constructor parses @p randomConfig, chooses (or regenerates) the
     /// requested circuit, caches it on disk. Three generator tags are recognised:
     ///
-    ///   • Uniform  –  "Uniform|N|D|nn|ids" produces a length-D circuit on
+    ///   - Uniform: "Uniform|N|D|nn|ids" produces a length-D circuit on
     ///     N qubits, uniformly sampling Clifford gates each cycle; if
     ///     nn==1, CNOT partners are limited to nearest neighbours.
     ///
-    ///   • Brickwork – "Brickwork|N|D|ids" alternates layers of single-qubit
+    ///   - Brickwork: "Brickwork|N|D|ids" alternates layers of single-qubit
     ///     Clifford gates with brick-pattern CNOTs for D cycles.
     ///
-    ///   • Unitary – "Unitary|N|ids" draws an N-qubit Clifford unitary circuit that has been
+    ///   - Unitary: "Unitary|N|ids" draws an N-qubit Clifford unitary circuit that has been
     ///     compiled into H, S, and CNOT gates.
     ///
     ///   ids can either be a single integer or a range of integers given as start:end (inclusive).
@@ -124,6 +126,7 @@ class Random : public CircuitBase {
     ///
     /// @param randomArgs Argument string inside `Random(...)`.
     /// @param noise Noise model for localization queries.
+    /// @return True if any logical preparation or readout site is noisy.
     //////////////////////////////////////////////////////////////////////////////////////////////////
     static bool HasSPAMErrors(
         const std::string& randomArgs,
@@ -167,7 +170,7 @@ class Random : public CircuitBase {
     ///
     /// @param randomConfig The Random circuit configuration string.
     /// @param componentResults A map from circuit config strings to matrices
-    ///                         (each matrix contains [x, y, y+, y−, ...]).
+    ///                         (each matrix contains [x, y, y+, y-, ...]).
     /// @param uncertaintyColumns Tuple of {variance column, lower-CI column, upper-CI column};
     ///        use -1 for absent columns. Variance is propagated with squared uniform weights.
     /// @param confidenceLevel Confidence level used to decompose CI-only inputs and reconstruct CIs.
@@ -204,18 +207,18 @@ class Random : public CircuitBase {
     ///
     /// Each cycle chooses, per qubit, **either** a single-qubit Clifford gate
     /// (uniform over `SQ_CLIFFORD_OPERATIONS`) **or** a CX involving that qubit
-    /// (probability ½ each).
-    ///   • When a CX is chosen a partner qubit is selected uniformly at random –
+    /// (probability 1/2 each).
+    ///   - When a CX is chosen a partner qubit is selected uniformly at random;
     ///     either from *all* qubits or just nearest neighbours depending on
     ///     `enforceNearestNeighbor`.
-    ///   • Control / target assignment is 50-50.
-    ///   • No qubit participates in more than one gate in the same cycle.
+    ///   - Control / target assignment is 50-50.
+    ///   - No qubit participates in more than one gate in the same cycle.
     ///
     /// @param numQubits              number of qubits
     /// @param circuitDepth           number of instruction cycles to generate
-    /// @param enforceNearestNeighbor restrict CX partners to |i−j| == 1
+    /// @param enforceNearestNeighbor restrict CX partners to |i-j| == 1
     ///
-    /// @return CircuitLayout with cycles 0 … circuitDepth−1.
+    /// @return CircuitLayout with cycles 0 ... circuitDepth-1.
     ////////////////////////////////////////////////////////////////////////////////
     static CircuitLayout GenerateRandomUniformCliffordCircuit(
         std::uint64_t numQubits,
@@ -223,11 +226,11 @@ class Random : public CircuitBase {
         bool enforceNearestNeighbor);
 
     ////////////////////////////////////////////////////////////////////////////////
-    /// @brief Brick-work Clifford circuit:  (SQ layer → CX layer) repeated.
+    /// @brief Brick-work Clifford circuit: (SQ layer -> CX layer) repeated.
     ///
     /// Pattern:
-    ///   • Even CX layers act on pairs (0,1) (2,3) …
-    ///   • Odd  CX layers act on pairs (1,2) (3,4) …
+    ///   - Even CX layers act on pairs (0,1), (2,3), ...
+    ///   - Odd CX layers act on pairs (1,2), (3,4), ...
     /// Between every CX layer a layer of random single-qubit Clifford gates is
     /// applied (one gate per qubit, chosen uniformly).
     ///

@@ -1,3 +1,14 @@
+////////////////////////////////////////////////////////////
+/// @file DecoderBase.cpp
+/// @brief Shared decoder-base hooks and cache-key helper implementations.
+///
+/// Implements the default no-op decoder weight refresh and common helper
+/// routines used by graph-based decoder caches and fault-outcome handling.
+///
+/// Author: Mark Myers II with the aid of Cursor
+/// Tabsize: 2 spaces
+////////////////////////////////////////////////////////////
+
 #include <Simulation/Decoding/DecoderBase.hpp>
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Utility/Operations.hpp>

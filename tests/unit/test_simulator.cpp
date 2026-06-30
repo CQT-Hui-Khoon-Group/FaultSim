@@ -66,7 +66,7 @@ void PrepareStateRandomInResetBasis(
 ///////////////////////////////////////////
 /// @brief Simulator construction and basic functionality
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies Simulator construction and basic functionality using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(SimulatorTest, SimulatorConstruction) {
     EXPECT_NO_THROW(Simulator("StabilizerState", 2));
@@ -173,7 +173,7 @@ TEST_F(SimulatorTest, SimulatorInvalidIdentifier) {
 ///////////////////////////////////////////
 /// @brief simulator parameter validation
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies simulator parameter validation using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(SimulatorTest, SimulatorParameterValidation) {
     // Test StabilizerState parameter validation
@@ -190,7 +190,7 @@ TEST_F(SimulatorTest, SimulatorParameterValidation) {
 ///////////////////////////////////////////
 /// @brief simulator statistical computations
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies simulator statistical computations using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(SimulatorTest, SimulatorStatisticalComputations) {
     // Test statistical functions using available Statistics functions
@@ -217,7 +217,7 @@ TEST_F(SimulatorTest, SimulatorStatisticalComputations) {
 ///////////////////////////////////////////
 /// @brief simulator confidence interval calculations
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies simulator confidence interval calculations using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(SimulatorTest, SimulatorConfidenceIntervalCalculations) {
     // Note: ConfidenceInterval function not available, testing basic statistics instead
@@ -249,7 +249,7 @@ TEST_F(SimulatorTest, SimulatorConfidenceIntervalCalculations) {
 ///////////////////////////////////////////
 /// @brief simulator batch execution parameters
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies simulator batch execution parameters using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(SimulatorTest, SimulatorBatchExecutionParameters) {
     // Test batch size validation
@@ -268,7 +268,7 @@ TEST_F(SimulatorTest, SimulatorBatchExecutionParameters) {
 ///////////////////////////////////////////
 /// @brief simulator convergence threshold validation
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies simulator convergence threshold validation using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(SimulatorTest, SimulatorConvergenceThresholdValidation) {
     // Test convergence threshold validation
@@ -288,7 +288,7 @@ TEST_F(SimulatorTest, SimulatorConvergenceThresholdValidation) {
 ///////////////////////////////////////////
 /// @brief simulator error handling and edge cases
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies simulator error handling and edge cases using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(SimulatorTest, SimulatorErrorHandlingAndEdgeCases) {
     // Test with empty data
@@ -309,7 +309,7 @@ TEST_F(SimulatorTest, SimulatorErrorHandlingAndEdgeCases) {
 ///////////////////////////////////////////
 /// @brief simulator performance and scalability
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies simulator performance and scalability using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(SimulatorTest, SimulatorPerformanceAndScalability) {
     // Test with large dataset
@@ -330,7 +330,7 @@ TEST_F(SimulatorTest, SimulatorPerformanceAndScalability) {
 ///////////////////////////////////////////
 /// @brief simulator integration with other components
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies simulator integration with other components using explicit assertions in this test.
 ///////////////////////////////////////////
 namespace {
 

@@ -1,15 +1,15 @@
 ////////////////////////////////////////////////////////////
 /// @file test_simulation.cpp
-/// @brief Comprehensive test suite for the main Simulation orchestration in FaultSim
+/// @brief Tests for the main Simulation orchestration in FaultSim
 ///
-/// This test file validates the core simulation infrastructure, including:
+/// This test file checks the core simulation infrastructure, including:
 /// - Main Simulation function parameter validation and execution
 /// - Integration between Circuit, Encoding, Noise, and Decoding components
 /// - Parameter parsing and validation across all simulation components
 /// - Edge cases and boundary conditions for simulation parameters
 /// - Performance characteristics and parallel processing capabilities
 ///
-/// The tests are designed to ensure robust simulation orchestration for quantum
+/// The tests are designed to check simulation orchestration for quantum
 /// error correction research, covering both correctness and performance aspects.
 ///
 /// Author: Mark Myers II with the aid of Cursor
@@ -38,6 +38,9 @@ constexpr const char* DEFAULT_PHYSICAL_METRIC = "ChannelInfidelity(WRST)";
 
 ///////////////////////////////////////////
 /// @brief Build the Random cache file path used by simulation helpers.
+///
+/// @param randomConfig Random-circuit argument string whose parsed fields form the cache filename.
+/// @return Path to the binary random-circuit cache file.
 ///////////////////////////////////////////
 std::filesystem::path GetRandomCachePathForSimulationTest(
     const std::string& randomConfig) {
@@ -55,6 +58,9 @@ std::filesystem::path GetRandomCachePathForSimulationTest(
 
 ///////////////////////////////////////////
 /// @brief Persist a deterministic Random circuit body for composite-resolution tests.
+///
+/// @param randomConfig Random-circuit argument string used to derive the cache path.
+/// @param circuitLayout Circuit body written to the derived cache path.
 ///////////////////////////////////////////
 void SaveSimulationTestRandomCircuit(
     const std::string& randomConfig,
@@ -126,9 +132,9 @@ protected:
 };
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for the main Simulation function parameter validation
+/// @brief Test for the main Simulation function parameter validation
 ///
-/// This test validates that the Simulation function can handle various parameter
+/// This test checks that the Simulation function can handle various parameter
 /// combinations correctly. It tests:
 /// - Parameter validation and bounds checking for all simulation parameters
 /// - Parameter parsing functionality for circuit, encoding, and noise schemes
@@ -136,7 +142,7 @@ protected:
 /// - Edge cases and boundary conditions for parameter values
 ///
 /// The test structure validates parameters systematically before attempting
-/// to create components, ensuring robust error handling and parameter validation.
+/// to create components, checking error handling and parameter validation.
 /// This approach prevents test failures due to invalid parameters and provides
 /// clear feedback on which parameters are problematic.
 ///////////////////////////////////////////
@@ -146,7 +152,7 @@ TEST_F(SimulationTest, SimulationFunctionComprehensive) {
     std::string encodingScheme = "RotatedSurfaceCode(qubits=5,depth=10)";
     std::string noiseScheme = "Depolarizing(X:1|Y:1|Z:1)";
     std::tuple<double, double, int> noiseRange = {0.001, 0.1, 10};
-    std::vector<std::string> decoderNames = {"MWPM", "UnionFind"};
+    std::vector<std::string> decoderNames = {"MWPM", "Native"};
     int batchSize = 1000;
     double convergenceThreshold = 0.001;
     double confidenceLevel = 95.0;
@@ -191,9 +197,9 @@ TEST_F(SimulationTest, SimulationFunctionComprehensive) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for Experiment class construction and functionality
+/// @brief Test for Experiment class construction and functionality
 ///
-/// This test validates the Experiment class can handle various parameter combinations
+/// This test checks the Experiment class can handle various parameter combinations
 /// and correctly parse different circuit, noise, and encoding schemes. It tests:
 /// - Parameter validation for all experiment components
 /// - Parameter parsing for complex circuit configurations (e.g., Random circuits)
@@ -201,7 +207,7 @@ TEST_F(SimulationTest, SimulationFunctionComprehensive) {
 /// - Encoding scheme parameter parsing
 ///
 /// The test structure focuses on parameter validation without creating full
-/// Experiment objects, ensuring robust error handling and parameter validation
+/// Experiment objects, checking error handling and parameter validation
 /// before expensive object construction.
 ///////////////////////////////////////////
 TEST_F(SimulationTest, ExperimentClassComprehensive) {
@@ -238,9 +244,9 @@ TEST_F(SimulationTest, ExperimentClassComprehensive) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for Noise class functionality and parameter validation
+/// @brief Test for Noise class functionality and parameter validation
 ///
-/// This test validates the Noise class can handle various noise schemes and ranges.
+/// This test checks the Noise class can handle various noise schemes and ranges.
 /// It tests:
 /// - Multiple noise scheme types (Depolarizing, AmplitudeDamping, Unitary, Nonunitary)
 /// - Noise range validation across different scales and resolutions
@@ -248,7 +254,7 @@ TEST_F(SimulationTest, ExperimentClassComprehensive) {
 /// - Parameter parsing for different noise types
 ///
 /// The test structure systematically covers different noise schemes and ranges
-/// to ensure robust noise model handling for quantum error correction research.
+/// to check noise model handling for quantum error correction research.
 ///////////////////////////////////////////
 TEST_F(SimulationTest, NoiseClassComprehensive) {
     std::tuple<double, double, int> noiseRange = {0.001, 0.1, 10};
@@ -297,9 +303,9 @@ TEST_F(SimulationTest, NoiseClassComprehensive) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for Circuit class functionality and parameter validation
+/// @brief Test for Circuit class functionality and parameter validation
 ///
-/// This test validates the Circuit class can handle various circuit configurations
+/// This test checks the Circuit class can handle various circuit configurations
 /// and correctly parse different circuit types. It tests:
 /// - Memory circuit parameter validation for different Pauli eigenstates
 /// - Circuit type parsing and argument extraction
@@ -307,7 +313,7 @@ TEST_F(SimulationTest, NoiseClassComprehensive) {
 /// - Integration with noise and encoding schemes
 ///
 /// The test structure focuses on parameter validation and parsing without
-/// creating full Circuit objects, ensuring robust error handling and
+/// creating full Circuit objects, checking error handling and
 /// parameter validation before expensive object construction.
 ///////////////////////////////////////////
 TEST_F(SimulationTest, CircuitClassComprehensive) {
@@ -344,7 +350,7 @@ TEST_F(SimulationTest, CircuitClassComprehensive) {
     std::vector<std::string> invalidConfigs = {
         "InvalidCircuit",
         "Memory(InvalidState)",
-        "BellPair(Invalid)"
+        "Random(Invalid)"
     };
     
     for (const auto& invalidConfig : invalidConfigs) {
@@ -352,14 +358,16 @@ TEST_F(SimulationTest, CircuitClassComprehensive) {
         // Test that invalid configs are detected during parsing
         if (circuitType == "Memory" && circuitArgs.find("Invalid") != std::string::npos) {
             EXPECT_TRUE(true); // Invalid state detected
+        } else if (circuitType == "Random" && circuitArgs.find("Invalid") != std::string::npos) {
+            EXPECT_TRUE(true); // Invalid random circuit argument detected
         }
     }
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for parameter parsing and validation across all components
+/// @brief Test for parameter parsing and validation across all components
 ///
-/// This test validates the parameter parsing system works correctly for all
+/// This test checks the parameter parsing system matches expected behavior for all
 /// simulation components. It tests:
 /// - Circuit parameter parsing for different circuit types and configurations
 /// - Encoding scheme parameter parsing and validation
@@ -367,7 +375,7 @@ TEST_F(SimulationTest, CircuitClassComprehensive) {
 /// - Parameter format consistency and error detection
 ///
 /// The test structure systematically tests different parameter formats and
-/// combinations to ensure robust parsing and validation across all components.
+/// combinations to check parsing and validation across all components.
 /// This is critical for preventing runtime errors due to malformed parameters.
 ///////////////////////////////////////////
 TEST_F(SimulationTest, ParameterParsingComprehensive) {
@@ -376,7 +384,7 @@ TEST_F(SimulationTest, ParameterParsingComprehensive) {
         "Memory(+X)",
         "Memory(-Y)",
         "Memory(+Z)",
-        "BellPair"
+        "Random(Unitary|2|1)"
     };
     
     for (const auto& circuit : testCircuits) {
@@ -387,8 +395,8 @@ TEST_F(SimulationTest, ParameterParsingComprehensive) {
             EXPECT_FALSE(args.empty());
             // Test valid Pauli eigenstates
             EXPECT_TRUE(args == "+X" || args == "-X" || args == "+Y" || args == "-Y" || args == "+Z" || args == "-Z");
-        } else if (type == "BellPair") {
-            EXPECT_TRUE(args.empty() || args == "default");
+        } else if (type == "Random") {
+            EXPECT_FALSE(args.empty());
         }
     }
     
@@ -439,17 +447,17 @@ TEST_F(SimulationTest, ParameterParsingComprehensive) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for statistical functionality and confidence interval calculations
+/// @brief Test for statistical functionality and confidence interval calculations
 ///
-/// This test validates the statistical functions used in simulation analysis,
+/// This test checks the statistical functions used in simulation analysis,
 /// particularly confidence interval calculations and convergence testing. It tests:
 /// - Confidence interval calculations across different confidence levels
 /// - Statistical validation with various data sets and scales
 /// - Batch size validation and variance calculations
 /// - Convergence threshold validation and its effect on statistical precision
 ///
-/// The test structure uses multiple data sets and confidence levels to ensure
-/// robust statistical analysis, which is critical for determining simulation
+/// The test structure uses multiple data sets and confidence levels to check
+/// statistical analysis, which is critical for determining simulation
 /// convergence and result reliability in quantum error correction research.
 ///////////////////////////////////////////
 TEST_F(SimulationTest, StatisticalFunctionalityComprehensive) {
@@ -514,9 +522,9 @@ TEST_F(SimulationTest, StatisticalFunctionalityComprehensive) {
 }
 
 ///////////////////////////////////////////
-/// @brief Comprehensive test for decoder functionality and parameter validation
+/// @brief Test for decoder functionality and parameter validation
 ///
-/// This test validates the decoder system can handle various decoder types
+/// This test checks the decoder system can handle various decoder types
 /// and combinations correctly. It tests:
 /// - Valid decoder name validation and parsing
 /// - Decoder combination validation and uniqueness
@@ -524,7 +532,7 @@ TEST_F(SimulationTest, StatisticalFunctionalityComprehensive) {
 /// - Integration with the overall simulation framework
 ///
 /// The test structure focuses on decoder parameter validation and combination
-/// testing to ensure robust error correction algorithm selection and execution.
+/// testing to check error correction algorithm selection and execution.
 /// This is critical for quantum error correction research where multiple
 /// decoding strategies may be compared.
 ///////////////////////////////////////////
@@ -532,8 +540,7 @@ TEST_F(SimulationTest, DecoderFunctionalityComprehensive) {
     // Test valid decoder names
     std::vector<std::string> validDecoders = {
         "MWPM",
-        "UnionFind",
-        "PyMatching"
+        "Native"
     };
     
     for (const auto& decoder : validDecoders) {
@@ -548,9 +555,8 @@ TEST_F(SimulationTest, DecoderFunctionalityComprehensive) {
     // Test decoder combinations
     std::vector<std::vector<std::string>> decoderCombinations = {
         {"MWPM"},
-        {"MWPM", "UnionFind"},
-        {"PyMatching", "MWPM"},
-        {"UnionFind", "PyMatching", "MWPM"}
+        {"MWPM", "Native"},
+        {"Native", "MWPM"}
     };
     
     for (const auto& combination : decoderCombinations) {
@@ -575,7 +581,7 @@ TEST_F(SimulationTest, DecoderFunctionalityComprehensive) {
 ///////////////////////////////////////////
 /// @brief Test for ResolveCompositeCircuitConfigurations on equivalent Memory components
 ///
-/// This test validates that a composite Memory configuration remains grouped when
+/// This test checks that a composite Memory configuration remains grouped when
 /// all of its components have the same logically noisy layout under the chosen
 /// localization scheme. It exercises the "keep composite intact" branch of the
 /// resolver using the deterministic Memory logical-layout helper.
@@ -594,7 +600,7 @@ TEST_F(SimulationTest, ResolveCompositeCircuitConfigurationsKeepsEquivalentMemor
 ///////////////////////////////////////////
 /// @brief Test for ResolveCompositeCircuitConfigurations on distinct Random components
 ///
-/// This test validates that a composite Random configuration is split into its
+/// This test checks that a composite Random configuration is split into its
 /// individual component configs when the cached component layouts differ after
 /// filtering to logically noisy operations. The cached circuits are written
 /// explicitly so the test does not depend on random generation.

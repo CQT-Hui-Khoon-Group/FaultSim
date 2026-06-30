@@ -128,6 +128,8 @@ class CliNR : public EncodingBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Whether this encoding type uses protocol-level trial rejection.
+    ///
+    /// @return True because CliNR rejects trials through stabilizer checks.
     ////////////////////////////////////////////////////////////
     static bool CheckRejectionSupport();
 
@@ -257,12 +259,19 @@ class CliNR : public EncodingBase {
     ///        stabilizer set indices. Bare overhead expands to 1..NUM_RAND_STABILIZER_SETS
     ///        (default sweep). Explicit `|k` or `|a:b` use positive integers with a <= b; there
     ///        is no upper cap tied to NUM_RAND_STABILIZER_SETS.
+    ///
+    /// @param encodingArgs Text inside the `CliNR(...)` identifier.
+    /// @return Gate-overhead value and selected stabilizer-set indices.
     ////////////////////////////////////////////////////////////
     static std::pair<double, std::vector<int>> ParseAttributes(
         const std::string& encodingArgs);
 
     ////////////////////////////////////////////////////////////
     /// @brief Maps block-0 physical measurement outcomes to logical qubit keys.
+    ///
+    /// @param logicalQubits Logical qubit coordinates in pipeline order.
+    /// @param measurementRegister Measurement outcomes keyed by encoded block-0 coordinate.
+    /// @return Logical measurement outcomes keyed by logical coordinate.
     ////////////////////////////////////////////////////////////
     static std::unordered_map<QubitCoordinates, std::int8_t> DecodeLogicalRegister(
         const std::vector<QubitCoordinates>& logicalQubits,
@@ -280,6 +289,9 @@ class CliNR : public EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Random Pauli list by sampling post-entangled stabilizer generators without
     ///        replacement. Used when no cache file exists.
+    ///
+    /// @param subcircuitIndex CliNR body subcircuit index.
+    /// @return Random stabilizer list for the requested subcircuit.
     ////////////////////////////////////////////////////////////
     std::vector<PauliOperator> GenerateRandomStabilizers(
         int subcircuitIndex);

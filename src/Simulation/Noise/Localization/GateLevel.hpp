@@ -19,6 +19,9 @@
 /// @class GateLevel
 /// @brief Implements gate-level noise localization, applying
 ///        noise only to active gate locations.
+///
+/// Excludes idle qubit locations while preserving per-operation channel arity
+/// and optional two-qubit channel scaling.
 ////////////////////////////////////////////////////////////
 class GateLevel : public LocalizationBase {
   public:
@@ -63,6 +66,7 @@ class GateLevel : public LocalizationBase {
     ///
     /// @param circuitLocation The circuit location of the operation.
     /// @param operationLevel The level of the operation (Logical or Encoded).
+    /// @return True if the gate-level localization marks the operation noisy.
     ////////////////////////////////////////////////////////////
     bool IsNoisyOperation(
         const CircuitLocation circuitLocation,

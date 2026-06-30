@@ -54,7 +54,7 @@ protected:
 ///////////////////////////////////////////
 /// @brief Logging enum values
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies Logging enum values using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(LoggingTest, LoggingEnumValues) {
     // Test that enum values are as expected
@@ -70,7 +70,7 @@ TEST_F(LoggingTest, LoggingEnumValues) {
 ///////////////////////////////////////////
 /// @brief Quiet function
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies Quiet function using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(LoggingTest, QuietFunction) {
     // Test with NONE level
@@ -89,7 +89,7 @@ TEST_F(LoggingTest, QuietFunction) {
 ///////////////////////////////////////////
 /// @brief Verbose function
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies Verbose function using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(LoggingTest, VerboseFunction) {
     // Test with NONE level
@@ -108,7 +108,7 @@ TEST_F(LoggingTest, VerboseFunction) {
 ///////////////////////////////////////////
 /// @brief logging level transitions
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies logging level transitions using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(LoggingTest, LoggingLevelTransitions) {
     // Test transition from NONE to INFO
@@ -134,7 +134,7 @@ TEST_F(LoggingTest, LoggingLevelTransitions) {
 ///////////////////////////////////////////
 /// @brief logging path functionality
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies logging path functionality using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(LoggingTest, LoggingPathFunctionality) {
     // Test that LOGGING_PATH is accessible
@@ -158,7 +158,7 @@ TEST_F(LoggingTest, LoggingPathFunctionality) {
 ///////////////////////////////////////////
 /// @brief logging level comparisons
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies logging level comparisons using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(LoggingTest, LoggingLevelComparisons) {
     // Test direct comparisons
@@ -185,7 +185,7 @@ TEST_F(LoggingTest, LoggingLevelComparisons) {
 ///////////////////////////////////////////
 /// @brief logging level assignments
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies logging level assignments using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(LoggingTest, LoggingLevelAssignments) {
     // Test assignment
@@ -207,7 +207,7 @@ TEST_F(LoggingTest, LoggingLevelAssignments) {
 ///////////////////////////////////////////
 /// @brief logging level persistence
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies logging level persistence using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(LoggingTest, LoggingLevelPersistence) {
     // Set logging level
@@ -228,7 +228,7 @@ TEST_F(LoggingTest, LoggingLevelPersistence) {
 ///////////////////////////////////////////
 /// @brief edge cases
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies edge cases using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(LoggingTest, EdgeCases) {
     // Test with extreme enum values
@@ -240,7 +240,7 @@ TEST_F(LoggingTest, EdgeCases) {
     EXPECT_FALSE(Quiet());
     EXPECT_TRUE(Verbose());
     
-    // Test with out-of-bounds values (should handle gracefully)
+    // Test with out-of-bounds values.
     LOGGING = static_cast<Logging>(-1);
     // Behavior is undefined, but should not crash
     
@@ -256,7 +256,7 @@ TEST_F(LoggingTest, EdgeCases) {
 ///////////////////////////////////////////
 /// @brief logging path edge cases
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies logging path edge cases using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(LoggingTest, LoggingPathEdgeCases) {
     // Test with empty path
@@ -287,7 +287,7 @@ TEST_F(LoggingTest, LoggingPathEdgeCases) {
 ///////////////////////////////////////////
 /// @brief logging function performance
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies logging function performance using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(LoggingTest, LoggingFunctionPerformance) {
     // Test that logging functions are fast
@@ -313,7 +313,7 @@ TEST_F(LoggingTest, LoggingFunctionPerformance) {
 ///////////////////////////////////////////
 /// @brief logging level transitions performance
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies logging level transitions performance using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(LoggingTest, LoggingLevelTransitionPerformance) {
     // Test that changing logging levels is fast
@@ -336,7 +336,7 @@ TEST_F(LoggingTest, LoggingLevelTransitionPerformance) {
 ///////////////////////////////////////////
 /// @brief logging with different thread contexts
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies logging with different thread contexts using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(LoggingTest, LoggingThreadContexts) {
     // Test that logging state is accessible from different contexts
@@ -370,10 +370,10 @@ TEST_F(LoggingTest, LoggingThreadContexts) {
 ///////////////////////////////////////////
 /// @brief logging level validation
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies logging level validation using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(LoggingTest, LoggingLevelValidation) {
-    // Test that all valid logging levels work correctly
+    // Test that all valid logging levels match expected behavior
     std::vector<Logging> validLevels = {Logging::NONE, Logging::INFO, Logging::VERBOSE};
     
     for (Logging level : validLevels) {
@@ -393,7 +393,7 @@ TEST_F(LoggingTest, LoggingLevelValidation) {
 ///////////////////////////////////////////
 /// @brief logging path operations
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies logging path operations using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(LoggingTest, LoggingPathOperations) {
     // Test path concatenation
@@ -425,7 +425,7 @@ TEST_F(LoggingTest, LoggingPathOperations) {
 ///////////////////////////////////////////
 /// @brief logging level arithmetic
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies logging level arithmetic using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(LoggingTest, LoggingLevelArithmetic) {
     // Test that logging levels can be used in arithmetic operations
@@ -452,7 +452,7 @@ TEST_F(LoggingTest, LoggingLevelArithmetic) {
 ///////////////////////////////////////////
 /// @brief logging level conversion
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies logging level conversion using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(LoggingTest, LoggingLevelConversion) {
     // Test conversion to int
@@ -477,7 +477,7 @@ TEST_F(LoggingTest, LoggingLevelConversion) {
 ///////////////////////////////////////////
 /// @brief logging level comparison with integers
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies logging level comparison with integers using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(LoggingTest, LoggingLevelComparisonWithIntegers) {
     // Test comparison with integer values
@@ -500,7 +500,7 @@ TEST_F(LoggingTest, LoggingLevelComparisonWithIntegers) {
 ///////////////////////////////////////////
 /// @brief logging level in conditional statements
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies logging level in conditional statements using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(LoggingTest, LoggingLevelConditionals) {
     // Test in if statements
@@ -539,18 +539,18 @@ TEST_F(LoggingTest, LoggingLevelConditionals) {
 ///////////////////////////////////////////
 /// @brief logging level persistence across function calls
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies logging level persistence across function calls using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(LoggingTest, LoggingLevelPersistenceAcrossFunctions) {
     // Set logging level
     LOGGING = Logging::VERBOSE;
     
     // Test that it persists across function calls
-    auto testFunction = []() {
+    auto TestFunction = []() {
         return std::make_pair(Quiet(), Verbose());
     };
     
-    auto [quiet, verbose] = testFunction();
+    auto [quiet, verbose] = TestFunction();
     EXPECT_FALSE(quiet);
     EXPECT_TRUE(verbose);
     
@@ -558,7 +558,7 @@ TEST_F(LoggingTest, LoggingLevelPersistenceAcrossFunctions) {
     LOGGING = Logging::NONE;
     
     // Test again
-    auto [quiet2, verbose2] = testFunction();
+    auto [quiet2, verbose2] = TestFunction();
     EXPECT_TRUE(quiet2);
     EXPECT_FALSE(verbose2);
 }
@@ -566,7 +566,7 @@ TEST_F(LoggingTest, LoggingLevelPersistenceAcrossFunctions) {
 ///////////////////////////////////////////
 /// @brief logging level with const correctness
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies logging level with const correctness using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(LoggingTest, LoggingLevelConstCorrectness) {
     // Test that logging functions work with const contexts

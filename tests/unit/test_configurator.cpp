@@ -1,8 +1,8 @@
 ////////////////////////////////////////////////////////////
 /// @file test_configurator.cpp
-/// @brief Comprehensive test suite for configuration management in FaultSim
+/// @brief Tests for configuration management in FaultSim
 ///
-/// This test file validates the configurator infrastructure, including:
+/// This test file checks the configurator infrastructure, including:
 /// - Configuration file parsing and validation
 /// - Circuit configuration management
 /// - Encoding scheme configuration
@@ -11,7 +11,7 @@
 /// - Configuration file I/O operations
 /// - Error handling and validation
 ///
-/// The tests are designed to ensure robust configuration management
+/// The tests are designed to check configuration management
 /// for quantum error correction research, covering both theoretical
 /// correctness and practical implementation details.
 ///
@@ -89,13 +89,13 @@ protected:
 ///////////////////////////////////////////
 /// @brief Test for configurator construction and basic functionality
 ///
-/// This test validates the basic construction and initialization of the
+/// This test checks the basic construction and initialization of the
 /// configurator system. It tests:
 /// - Parameter parsing functionality
 /// - Configuration identifier parsing
 /// - Basic configuration validation
 ///
-/// The test ensures that the configurator can be properly initialized
+/// The test checks that the configurator can be initialized
 /// and can parse basic configuration parameters without errors.
 /// This is fundamental for the configuration management system.
 ///////////////////////////////////////////
@@ -109,7 +109,7 @@ TEST_F(ConfiguratorTest, ConfiguratorConstruction) {
 }
 
 TEST_F(ConfiguratorTest, LogicalAndPhysicalMetricsParseAndCanonicalize) {
-    const auto writeIni = [this](
+    const auto WriteIni = [this](
                               const std::filesystem::path& iniPath,
                               const std::string& logicalMetric,
                               const std::string& physicalMetric) {
@@ -152,7 +152,7 @@ TEST_F(ConfiguratorTest, LogicalAndPhysicalMetricsParseAndCanonicalize) {
         for (const auto& [physicalMetricInput, expectedPhysicalMetric] : physicalMetrics) {
             const std::filesystem::path iniPath =
                 testDir / ("metrics_" + logicalMetric + "_" + FilesystemPathSanitizer(physicalMetricInput) + ".ini");
-            writeIni(iniPath, logicalMetric, physicalMetricInput);
+            WriteIni(iniPath, logicalMetric, physicalMetricInput);
             const std::string iniPathStr = iniPath.string();
             const char* argv[] = {"FaultSim", iniPathStr.c_str()};
             Configurator cfg(2, const_cast<char**>(argv));
@@ -166,7 +166,7 @@ TEST_F(ConfiguratorTest, LogicalAndPhysicalMetricsParseAndCanonicalize) {
 }
 
 TEST_F(ConfiguratorTest, InvalidMetricFormsThrow) {
-    const auto writeIni = [this](
+    const auto WriteIni = [this](
                               const std::filesystem::path& iniPath,
                               const std::string& logicalMetric,
                               const std::string& physicalMetric) {
@@ -211,7 +211,7 @@ TEST_F(ConfiguratorTest, InvalidMetricFormsThrow) {
     for (size_t index = 0; index < invalidConfigs.size(); ++index) {
         const auto& [logicalMetric, physicalMetric] = invalidConfigs[index];
         const std::filesystem::path iniPath = testDir / ("invalid_metrics_" + std::to_string(index) + ".ini");
-        writeIni(iniPath, logicalMetric, physicalMetric);
+        WriteIni(iniPath, logicalMetric, physicalMetric);
         const std::string iniPathStr = iniPath.string();
         const char* argv[] = {"FaultSim", iniPathStr.c_str()};
         EXPECT_THROW(Configurator(2, const_cast<char**>(argv)), std::invalid_argument);
@@ -219,7 +219,7 @@ TEST_F(ConfiguratorTest, InvalidMetricFormsThrow) {
 }
 
 TEST_F(ConfiguratorTest, LegacyMetricKeysThrow) {
-    const auto writeIni = [this](
+    const auto WriteIni = [this](
                               const std::filesystem::path& iniPath,
                               const std::string& legacyLine) {
         std::ofstream ini(iniPath);
@@ -292,7 +292,7 @@ TEST_F(ConfiguratorTest, LegacyMetricKeysThrow) {
              std::string{"MaxChannelInfidelity = 1e-2\n"}}) {
         const std::filesystem::path iniPath =
             testDir / ("legacy_" + FilesystemPathSanitizer(legacyLine) + ".ini");
-        writeIni(iniPath, legacyLine);
+        WriteIni(iniPath, legacyLine);
         const std::string iniPathStr = iniPath.string();
         const char* argv[] = {"FaultSim", iniPathStr.c_str()};
         EXPECT_THROW(Configurator(2, const_cast<char**>(argv)), std::invalid_argument);
@@ -302,14 +302,14 @@ TEST_F(ConfiguratorTest, LegacyMetricKeysThrow) {
 ///////////////////////////////////////////
 /// @brief Test for configuration file reading operations
 ///
-/// This test validates the configuration file reading functionality
+/// This test checks the configuration file reading functionality
 /// used for loading configuration data from files. It tests:
 /// - File existence validation
 /// - Configuration file accessibility
 /// - File I/O operations
 /// - Configuration data integrity
 ///
-/// The test ensures that the configurator can properly read
+/// The test checks that the configurator can read
 /// configuration files and validate their existence and accessibility.
 /// This is crucial for file-based configuration management.
 ///////////////////////////////////////////
@@ -336,16 +336,16 @@ TEST_F(ConfiguratorTest, ConfigurationFileReading) {
 ///////////////////////////////////////////
 /// @brief Test for parameter parsing functionality
 ///
-/// This test validates the parameter parsing functionality used for
+/// This test checks the parameter parsing functionality used for
 /// extracting configuration parameters from configuration strings. It tests:
 /// - Circuit parameter parsing (Memory operations)
 /// - Encoding parameter parsing (RotatedSurfaceCode parameters)
 /// - Noise parameter parsing (Depolarizing parameters)
 /// - Decoder parameter parsing (MWPM decoder)
 ///
-/// The test ensures that the configurator can correctly parse and extract
+/// The test checks that the configurator can correctly parse and extract
 /// parameters from various configuration strings, which is essential
-/// for proper configuration management and validation.
+/// for expected configuration management and validation.
 ///////////////////////////////////////////
 TEST_F(ConfiguratorTest, ParameterParsingFunctionality) {
     // Test circuit parameter parsing
@@ -376,14 +376,14 @@ TEST_F(ConfiguratorTest, ParameterParsingFunctionality) {
 ///////////////////////////////////////////
 /// @brief Test for configuration validation
 ///
-/// This test validates the configuration validation functionality used
-/// for ensuring configuration correctness and consistency. It tests:
+/// This test checks the configuration validation functionality used
+/// for checking configuration correctness and consistency. It tests:
 /// - Valid circuit configurations (Memory operations)
 /// - Valid encoding configurations (RotatedSurfaceCode parameters)
 /// - Valid noise configurations (Depolarizing parameters)
 /// - Valid decoder configurations (MWPM decoder)
 ///
-/// The test ensures that the configurator can properly validate
+/// The test checks that the configurator can validate
 /// configuration parameters and distinguish between valid and invalid
 /// configurations. This is crucial for maintaining configuration integrity.
 ///////////////////////////////////////////
@@ -448,8 +448,7 @@ TEST_F(ConfiguratorTest, ConfigurationValidation) {
     // Test valid decoder configurations
     std::vector<std::string> validDecoders = {
         "MWPM",
-        "UnionFind",
-        "PyMatching"
+        "Native"
     };
     
     for (const auto& decoder : validDecoders) {
@@ -462,23 +461,23 @@ TEST_F(ConfiguratorTest, ConfigurationValidation) {
 ///////////////////////////////////////////
 /// @brief Test for error handling with invalid configurations
 ///
-/// This test validates the configurator's error handling capabilities
+/// This test checks the configurator's error handling capabilities
 /// for invalid configuration inputs. It tests:
 /// - Invalid circuit configurations (InvalidCircuit, InvalidState)
 /// - Invalid encoding configurations (InvalidEncoding, invalid parameters)
 /// - Invalid noise configurations (InvalidNoise, invalid parameters)
 /// - Invalid decoder configurations (InvalidDecoder)
 ///
-/// The test ensures that the configurator gracefully handles malformed
+/// The test checks that the configurator reports malformed
 /// input and can distinguish between valid and invalid configurations.
-/// This is important for robust error handling in the configuration system.
+/// This is important for error handling in the configuration system.
 ///////////////////////////////////////////
 TEST_F(ConfiguratorTest, ErrorHandlingInvalidConfigurations) {
     // Test invalid circuit configurations
     std::vector<std::string> invalidCircuits = {
         "InvalidCircuit",
         "Memory(InvalidState)",
-        "BellPair(Invalid)"
+        "Random(Invalid)"
     };
     
     for (const auto& circuit : invalidCircuits) {
@@ -486,6 +485,8 @@ TEST_F(ConfiguratorTest, ErrorHandlingInvalidConfigurations) {
         
         if (type == "Memory" && args.find("Invalid") != std::string::npos) {
             EXPECT_TRUE(true); // Invalid state detected
+        } else if (type == "Random" && args.find("Invalid") != std::string::npos) {
+            EXPECT_TRUE(true); // Invalid random circuit argument detected
         } else if (type == "InvalidCircuit") {
             EXPECT_TRUE(true); // Invalid circuit type detected
         }
@@ -531,7 +532,7 @@ TEST_F(ConfiguratorTest, ErrorHandlingInvalidConfigurations) {
     std::vector<std::string> invalidDecoders = {
         "InvalidDecoder",
         "MWPM(Invalid)",
-        "UnionFind(Invalid)"
+        "Native(Invalid)"
     };
     
     for (const auto& decoder : invalidDecoders) {
@@ -548,14 +549,14 @@ TEST_F(ConfiguratorTest, ErrorHandlingInvalidConfigurations) {
 ///////////////////////////////////////////
 /// @brief Test for configuration file format validation
 ///
-/// This test validates the configuration file format validation functionality
-/// used for ensuring configuration files have the correct format. It tests:
+/// This test checks the configuration file format validation functionality
+/// used for checking configuration files have the correct format. It tests:
 /// - Circuit configuration file format validation
 /// - Encoding configuration file format validation
 /// - Noise configuration file format validation
 /// - Decoder configuration file format validation
 ///
-/// The test ensures that the configurator can properly validate
+/// The test checks that the configurator can validate
 /// configuration file formats and detect malformed configuration files.
 /// This is important for maintaining configuration file integrity.
 ///////////////////////////////////////////
@@ -604,16 +605,16 @@ TEST_F(ConfiguratorTest, ConfigurationFileFormatValidation) {
 ///////////////////////////////////////////
 /// @brief Test for configuration parameter extraction
 ///
-/// This test validates the configuration parameter extraction functionality
+/// This test checks the configuration parameter extraction functionality
 /// used for extracting specific parameters from configuration strings. It tests:
 /// - Circuit parameter extraction (Memory operations)
 /// - Encoding parameter extraction (RotatedSurfaceCode parameters)
 /// - Noise parameter extraction (Depolarizing parameters)
 /// - Decoder parameter extraction (MWPM decoder)
 ///
-/// The test ensures that the configurator can correctly extract
+/// The test checks that the configurator can correctly extract
 /// individual parameters from configuration strings, which is essential
-/// for proper configuration processing and validation.
+/// for expected configuration processing and validation.
 ///////////////////////////////////////////
 TEST_F(ConfiguratorTest, ConfigurationParameterExtraction) {
     // Test circuit parameter extraction
@@ -648,14 +649,14 @@ TEST_F(ConfiguratorTest, ConfigurationParameterExtraction) {
 ///////////////////////////////////////////
 /// @brief Test for configuration parameter validation
 ///
-/// This test validates the configuration parameter validation functionality
-/// used for ensuring parameter correctness and consistency. It tests:
+/// This test checks the configuration parameter validation functionality
+/// used for checking parameter correctness and consistency. It tests:
 /// - Circuit parameter validation (Memory operations)
 /// - Encoding parameter validation (RotatedSurfaceCode parameters)
 /// - Noise parameter validation (Depolarizing parameters)
 /// - Decoder parameter validation (MWPM decoder)
 ///
-/// The test ensures that the configurator can properly validate
+/// The test checks that the configurator can validate
 /// configuration parameters and maintain parameter integrity
 /// across different configuration types.
 ///////////////////////////////////////////
@@ -720,8 +721,7 @@ TEST_F(ConfiguratorTest, ConfigurationParameterValidation) {
     // Test decoder parameter validation
     std::vector<std::string> decoderConfigs = {
         "MWPM",
-        "UnionFind",
-        "PyMatching"
+        "Native"
     };
     
     for (const auto& config : decoderConfigs) {
@@ -734,14 +734,14 @@ TEST_F(ConfiguratorTest, ConfigurationParameterValidation) {
 ///////////////////////////////////////////
 /// @brief Test for configuration file reading and parsing integration
 ///
-/// This test validates the integration between configuration file reading
+/// This test checks the integration between configuration file reading
 /// and parsing functionality. It tests:
 /// - Circuit configuration file reading and parsing
 /// - Encoding configuration file reading and parsing
 /// - Noise configuration file reading and parsing
 /// - Decoder configuration file reading and parsing
 ///
-/// The test ensures that the configurator can properly integrate
+/// The test checks that the configurator can integrate
 /// file reading operations with parameter parsing, providing
 /// a complete configuration management workflow.
 ///////////////////////////////////////////
@@ -794,15 +794,15 @@ TEST_F(ConfiguratorTest, ConfigurationFileReadingAndParsingIntegration) {
 ///////////////////////////////////////////
 /// @brief Test for configuration parameter combination validation
 ///
-/// This test validates the configuration parameter combination validation
-/// functionality used for ensuring parameter combinations work together
+/// This test checks the configuration parameter combination validation
+/// functionality used for checking parameter combinations work together
 /// correctly. It tests:
 /// - Circuit parameter combinations (Memory operations)
 /// - Encoding parameter combinations (RotatedSurfaceCode, SteaneCode, None)
 /// - Noise parameter combinations (Depolarizing, AmplitudeDamping, Unitary)
-/// - Decoder parameter combinations (MWPM, UnionFind, PyMatching)
+/// - Decoder parameter combinations (MWPM, Native)
 ///
-/// The test ensures that the configurator can handle complex parameter
+/// The test checks that the configurator can handle complex parameter
 /// combinations and maintain consistency across different configuration
 /// types. This is important for simulation scenarios that require
 /// multiple configuration components.
@@ -832,8 +832,7 @@ TEST_F(ConfiguratorTest, ConfigurationParameterCombinationValidation) {
     
     std::vector<std::string> decoderConfigs = {
         "MWPM",
-        "UnionFind",
-        "PyMatching"
+        "Native"
     };
     
     for (const auto& circuit : circuitConfigs) {
@@ -865,9 +864,8 @@ TEST_F(ConfiguratorTest, ConfigurationParameterCombinationValidation) {
                                noiseType == "Unitary");
                     
                     // Test that decoder type is valid
-                    EXPECT_TRUE(decoderType == "MWPM" || 
-                               decoderType == "UnionFind" || 
-                               decoderType == "PyMatching");
+                    EXPECT_TRUE(decoderType == "MWPM" ||
+                               decoderType == "Native");
                 }
             }
         }
@@ -877,7 +875,7 @@ TEST_F(ConfiguratorTest, ConfigurationParameterCombinationValidation) {
 ///////////////////////////////////////////
 /// @brief configuration file error handling
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies configuration file error handling using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(ConfiguratorTest, ConfigurationFileErrorHandling) {
     // Test handling of non-existent configuration files
@@ -914,7 +912,7 @@ TEST_F(ConfiguratorTest, ConfigurationFileErrorHandling) {
 ///////////////////////////////////////////
 /// @brief configuration parameter edge cases
 ///
-/// Verifies: behavior asserted in the test body.
+/// Verifies configuration parameter edge cases using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(ConfiguratorTest, ConfigurationParameterEdgeCases) {
     // Test edge case circuit configurations
@@ -981,8 +979,7 @@ TEST_F(ConfiguratorTest, ConfigurationParameterEdgeCases) {
     // Test edge case decoder configurations
     std::vector<std::string> edgeCaseDecoders = {
         "MWPM",
-        "UnionFind",
-        "PyMatching"
+        "Native"
     };
     
     for (const auto& decoder : edgeCaseDecoders) {
@@ -1045,7 +1042,7 @@ TEST_F(ConfiguratorTest, SimulatorsIniAndCliParsing) {
 }
 
 TEST_F(ConfiguratorTest, ForceCollationDefaultsIniAndCliParsing) {
-    const auto writeIni = [this](
+    const auto WriteIni = [this](
                               const std::filesystem::path& iniPath,
                               const std::string& forceCollationLine,
                               const std::string& collateLine) {
@@ -1080,7 +1077,7 @@ TEST_F(ConfiguratorTest, ForceCollationDefaultsIniAndCliParsing) {
     };
 
     const std::filesystem::path omittedIniPath = testDir / "force_collation_omitted.ini";
-    writeIni(omittedIniPath, "", "Collate = False\n");
+    WriteIni(omittedIniPath, "", "Collate = False\n");
     const std::string omittedIniPathStr = omittedIniPath.string();
     const char* omittedArgv[] = {"FaultSim", omittedIniPathStr.c_str()};
     Configurator omittedCfg(2, const_cast<char**>(omittedArgv));
@@ -1088,7 +1085,7 @@ TEST_F(ConfiguratorTest, ForceCollationDefaultsIniAndCliParsing) {
     EXPECT_FALSE(omittedCfg.collate);
 
     const std::filesystem::path iniTruePath = testDir / "force_collation_true.ini";
-    writeIni(iniTruePath, "ForceCollation = True\n", "Collate = False\n");
+    WriteIni(iniTruePath, "ForceCollation = True\n", "Collate = False\n");
     const std::string iniTruePathStr = iniTruePath.string();
     const char* iniTrueArgv[] = {"FaultSim", iniTruePathStr.c_str()};
     Configurator iniTrueCfg(2, const_cast<char**>(iniTrueArgv));
@@ -1096,7 +1093,7 @@ TEST_F(ConfiguratorTest, ForceCollationDefaultsIniAndCliParsing) {
     EXPECT_TRUE(iniTrueCfg.collate);
 
     const std::filesystem::path iniFalsePath = testDir / "force_collation_false_collate_true.ini";
-    writeIni(iniFalsePath, "ForceCollation = False\n", "Collate = True\n");
+    WriteIni(iniFalsePath, "ForceCollation = False\n", "Collate = True\n");
     const std::string iniFalsePathStr = iniFalsePath.string();
     const char* iniFalseArgv[] = {"FaultSim", iniFalsePathStr.c_str()};
     Configurator iniFalseCfg(2, const_cast<char**>(iniFalseArgv));
@@ -1104,7 +1101,7 @@ TEST_F(ConfiguratorTest, ForceCollationDefaultsIniAndCliParsing) {
     EXPECT_TRUE(iniFalseCfg.collate);
 
     const std::filesystem::path cliOverridePath = testDir / "force_collation_cli.ini";
-    writeIni(cliOverridePath, "ForceCollation = False\n", "Collate = False\n");
+    WriteIni(cliOverridePath, "ForceCollation = False\n", "Collate = False\n");
     const std::string cliOverridePathStr = cliOverridePath.string();
     const char* cliArgv[] = {"FaultSim", cliOverridePathStr.c_str(), "--force-collation"};
     Configurator cliCfg(3, const_cast<char**>(cliArgv));

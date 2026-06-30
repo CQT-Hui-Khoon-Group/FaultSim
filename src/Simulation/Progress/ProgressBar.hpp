@@ -119,7 +119,9 @@ class ProgressBar {
         const std::string& taskTag = "",
         bool earlyTermination = false);
     
-    // Friend declaration for testing
+    ////////////////////////////////////////////////////////////
+    /// @brief Grants the progress-bar test fixture access to private counters.
+    ////////////////////////////////////////////////////////////
     friend class ProgressBarTest;
 
   private:
@@ -183,6 +185,11 @@ class ProgressBar {
 
     ////////////////////////////////////////////////////////////
     /// @brief Prints batch progress plus per-decoder/circuit statistics.
+    ///
+    /// @param progress Fractional completion of the active batch in [0, 1].
+    /// @param label Short label shown beside the progress bar.
+    /// @param progInfo Additional status text displayed with the bar.
+    /// @param statistics Per-decoder/circuit statistics to include below the bar.
     ////////////////////////////////////////////////////////////
     void DisplayBatchProgress(
         double progress, const std::string& label, const std::string& progInfo, const ProgressStats& statistics);
@@ -191,6 +198,7 @@ class ProgressBar {
     /// @brief Formats per-decoder/circuit statistics as table rows.
     ///
     /// @param statistics Per-decoder/circuit statistics to render.
+    /// @param sharedInfo Shared summary text updated for the rendered statistics block.
     /// @return Formatted table lines. Empty when no statistics are provided.
     ////////////////////////////////////////////////////////////
     std::vector<std::string> DisplayBatchStatistics(
@@ -198,12 +206,19 @@ class ProgressBar {
 
     ////////////////////////////////////////////////////////////
     /// @brief Converts a numeric status code to the status label shown in batch tables.
+    ///
+    /// @param status Numeric status code to render.
+    /// @return Human-readable status label.
     ////////////////////////////////////////////////////////////
     static std::string StatusLabel(
         double status);
 
     ////////////////////////////////////////////////////////////
     /// @brief Formats a stat value for display in a batch table cell.
+    ///
+    /// @param stats Statistic map containing numeric values by key.
+    /// @param key Statistic key to format.
+    /// @return Formatted value, or a placeholder when the key is absent.
     ////////////////////////////////////////////////////////////
     static std::string FormatStatValue(
         const std::unordered_map<std::string, double>& stats,
@@ -211,6 +226,10 @@ class ProgressBar {
 
     ////////////////////////////////////////////////////////////
     /// @brief Appends a left-aligned value padded to a fixed table-column width.
+    ///
+    /// @param stream Output stream to append to.
+    /// @param value Cell value to append.
+    /// @param width Minimum table-column width.
     ////////////////////////////////////////////////////////////
     static void AppendPadded(
         std::ostringstream& stream,

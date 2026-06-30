@@ -25,8 +25,8 @@
 #include <unordered_map>
 #include <vector>
 
-constexpr const char* kSimulatorIdentifier = "StabilizerState";
-constexpr double kExpectationTolerance = 1e-9;
+constexpr const char* SIMULATOR_IDENTIFIER = "StabilizerState";
+constexpr double EXPECTATION_TOLERANCE = 1e-9;
 
 std::string FormatQubit(
     const QubitCoordinates& qubit) {
@@ -207,7 +207,7 @@ double RunEncodingExpectation(
       initializationObservableConfigs = {
           {initialization, {{observable, circuitId}}}};
 
-  Encoding encoding(encodingScheme, kSimulatorIdentifier);
+  Encoding encoding(encodingScheme, SIMULATOR_IDENTIFIER);
   Noise noise("Depolarizing[CodeCapacity]", std::tuple<double, double, int>{0.0, 0.0, 1});
   noise.localization().UpdateNoiseParameter(0.0, 0);
   encoding().Initialize(
@@ -216,12 +216,12 @@ double RunEncodingExpectation(
       noise,
       noisyInitialization,
       noisyObservable,
-      kSimulatorIdentifier);
+      SIMULATOR_IDENTIFIER);
   noise.localization().Initialize(encoding, noise);
   noise.localization().ConstructNoiseMap(encoding, noise);
 
   Decoding decoding({NATIVE_DECODER_IDENTIFIER});
-  const auto results = encoding().Run(noise, decoding, kSimulatorIdentifier);
+  const auto results = encoding().Run(noise, decoding, SIMULATOR_IDENTIFIER);
   return results.at(NATIVE_DECODER_IDENTIFIER).at(circuitId).trialExpectation;
 }
 
@@ -274,7 +274,7 @@ void InitializeSteaneDetectorAccessor(
       noise,
       false,
       false,
-      kSimulatorIdentifier);
+      SIMULATOR_IDENTIFIER);
 }
 
 class SteaneRunLevelRandomCliffordTest : public ::testing::Test {
@@ -332,7 +332,7 @@ TEST_F(SteaneRunLevelRandomCliffordTest, IdealSpamMatchesNoneForPauliEigenstateB
         observable,
         false,
         false);
-    EXPECT_NEAR(steaneExpectation, noneExpectation, kExpectationTolerance);
+    EXPECT_NEAR(steaneExpectation, noneExpectation, EXPECTATION_TOLERANCE);
   }
 }
 
@@ -351,7 +351,7 @@ TEST_F(SteaneRunLevelRandomCliffordTest, RandomCliffordBodyHasNoDefectsWithoutFa
     SCOPED_TRACE("noiseScheme=" + noiseScheme + " body=" + FormatCircuit(body));
     Noise noise(noiseScheme, std::tuple<double, double, int>{0.0, 0.0, 1});
     noise.localization().UpdateNoiseParameter(0.0, 0);
-    SteaneDetectorTestAccessor steane("1|3", kSimulatorIdentifier);
+    SteaneDetectorTestAccessor steane("1|3", SIMULATOR_IDENTIFIER);
     InitializeSteaneDetectorAccessor(steane, noise, circuitId, body, initialization, observable);
 
     const std::vector<Detector> defects = steane.RunBodyAndExtractDefects(noise, initialization);
@@ -374,7 +374,7 @@ TEST_F(SteaneRunLevelRandomCliffordTest, RandomCliffordBodyDetectsInjectedDataEr
     SCOPED_TRACE("noiseScheme=" + noiseScheme + " body=" + FormatCircuit(body));
     Noise noise(noiseScheme, std::tuple<double, double, int>{1e-3, 1e-3, 1});
     noise.localization().UpdateNoiseParameter(1e-3, 1);
-    SteaneDetectorTestAccessor steane("1|3", kSimulatorIdentifier);
+    SteaneDetectorTestAccessor steane("1|3", SIMULATOR_IDENTIFIER);
     InitializeSteaneDetectorAccessor(steane, noise, circuitId, body, initialization, observable);
 
     const std::vector<Detector> defects = steane.RunBodyAndExtractDefects(
@@ -397,7 +397,7 @@ TEST_F(SteaneRunLevelRandomCliffordTest, BodyDetectorExtractionRequiresBodySyndr
 
   Noise noise("Depolarizing[Phenomenological]", std::tuple<double, double, int>{0.0, 0.0, 1});
   noise.localization().UpdateNoiseParameter(0.0, 0);
-  SteaneDetectorTestAccessor steane("1|3", kSimulatorIdentifier);
+  SteaneDetectorTestAccessor steane("1|3", SIMULATOR_IDENTIFIER);
   InitializeSteaneDetectorAccessor(steane, noise, circuitId, body, initialization, observable);
 
   EXPECT_THROW(
@@ -418,7 +418,7 @@ TEST_F(SteaneRunLevelRandomCliffordTest, RandomCliffordPhenomenologicalFaultOutc
       initializationObservableConfigs = {
           {initialization, {{observable, circuitId}}}};
 
-  Encoding encoding("SteaneCode(1|3)", kSimulatorIdentifier);
+  Encoding encoding("SteaneCode(1|3)", SIMULATOR_IDENTIFIER);
   Noise noise("Depolarizing[Phenomenological]", std::tuple<double, double, int>{1e-3, 1e-3, 1});
   encoding().Initialize(
       circuitLayouts,
@@ -426,7 +426,7 @@ TEST_F(SteaneRunLevelRandomCliffordTest, RandomCliffordPhenomenologicalFaultOutc
       noise,
       false,
       false,
-      kSimulatorIdentifier);
+      SIMULATOR_IDENTIFIER);
   noise.localization().Initialize(encoding, noise);
   noise.localization().UpdateNoiseParameter(1e-3, 1);
   noise.localization().ConstructNoiseMap(encoding, noise);
@@ -489,7 +489,7 @@ TEST_F(SteaneRunLevelRandomCliffordTest, NoiselessNoisyInitializationMatchesIdea
         observable,
         true,
         false);
-    EXPECT_NEAR(steaneExpectation, noneExpectation, kExpectationTolerance);
+    EXPECT_NEAR(steaneExpectation, noneExpectation, EXPECTATION_TOLERANCE);
   }
 }
 
@@ -524,7 +524,7 @@ TEST_F(SteaneRunLevelRandomCliffordTest, CompoundCliffordLabelsMatchNoneForObser
       observable,
       false,
       false);
-  EXPECT_NEAR(steaneObservableExpectation, noneObservableExpectation, kExpectationTolerance);
+  EXPECT_NEAR(steaneObservableExpectation, noneObservableExpectation, EXPECTATION_TOLERANCE);
 
   const double noneFidelityExpectation = RunEncodingExpectation(
       "None",
@@ -542,5 +542,5 @@ TEST_F(SteaneRunLevelRandomCliffordTest, CompoundCliffordLabelsMatchNoneForObser
       fidelityObservable,
       false,
       false);
-  EXPECT_NEAR(steaneFidelityExpectation, noneFidelityExpectation, kExpectationTolerance);
+  EXPECT_NEAR(steaneFidelityExpectation, noneFidelityExpectation, EXPECTATION_TOLERANCE);
 }
