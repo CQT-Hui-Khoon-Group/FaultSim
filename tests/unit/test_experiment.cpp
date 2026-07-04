@@ -3253,7 +3253,7 @@ TEST_F(ExperimentTest, ModelDataUsesIdealLogicalSuccessAnchor) {
 }
 
 ///////////////////////////////////////////
-/// @brief ModelData treats non-canonical max-k endpoints as exact 0.5 fit anchors.
+/// @brief ModelData uses non-canonical max-k endpoints as smooth 0.5 asymptote anchors.
 ///////////////////////////////////////////
 TEST_F(ExperimentTest, ModelDataCanonicalizesIntermediateMaxEndpointForFitOnly) {
   const std::string noiseFile = CreateNoiseFile(
@@ -3298,28 +3298,35 @@ TEST_F(ExperimentTest, ModelDataCanonicalizesIntermediateMaxEndpointForFitOnly) 
   (void)(parameterCIs);
 
   EXPECT_DOUBLE_EQ(std::get<0>(faultData.at(4)), 0.72);
-  EXPECT_NEAR(std::get<0>(predictor(4)), 0.5, 1e-12);
-  EXPECT_NEAR(std::get<1>(predictor(4)), 0.0, 1e-12);
-  EXPECT_NEAR(std::get<0>(predictor(5)), 0.5, 1e-12);
-  EXPECT_NEAR(std::get<1>(predictor(5)), 0.0, 1e-12);
+  const auto [meanAt4, varianceAt4] = predictor(4);
+  const auto [meanAt5, varianceAt5] = predictor(5);
+  EXPECT_TRUE(std::isfinite(meanAt4));
+  EXPECT_TRUE(std::isfinite(meanAt5));
+  EXPECT_NEAR(varianceAt4, 0.0, 1e-12);
+  EXPECT_NEAR(varianceAt5, 0.0, 1e-12);
+  EXPECT_GT(meanAt4, 0.5 + 1e-6);
+  EXPECT_GT(meanAt5, 0.5 + 1e-6);
+  EXPECT_LE(meanAt5, meanAt4 + 1e-9);
 
   ASSERT_EQ(fitSeries.size(), 5u);
-  const auto AssertExactEndpointFit = [&](const int expectedFaultCount) {
+  const auto AssertSmoothEndpointFit = [&](const std::size_t expectedFaultCount) {
     const auto rowIt = std::find_if(
         fitSeries[0].begin(),
         fitSeries[0].end(),
         [expectedFaultCount](const double value) {
-          return std::llround(value) == expectedFaultCount;
+          return static_cast<std::size_t>(std::llround(value)) == expectedFaultCount;
         });
     ASSERT_NE(rowIt, fitSeries[0].end());
-    const std::size_t rowIndex = static_cast<std::size_t>(std::distance(fitSeries[0].begin(), rowIt));
-    EXPECT_NEAR(fitSeries[1][rowIndex], 0.5, 1e-12) << "k=" << expectedFaultCount;
-    EXPECT_NEAR(fitSeries[2][rowIndex], 0.0, 1e-12) << "k=" << expectedFaultCount;
-    EXPECT_NEAR(fitSeries[3][rowIndex], 0.5, 1e-12) << "k=" << expectedFaultCount;
-    EXPECT_NEAR(fitSeries[4][rowIndex], 0.5, 1e-12) << "k=" << expectedFaultCount;
+    const std::size_t rowIndex =
+        static_cast<std::size_t>(std::distance(fitSeries[0].begin(), rowIt));
+    EXPECT_TRUE(std::isfinite(fitSeries[1][rowIndex])) << "k=" << expectedFaultCount;
+    EXPECT_GT(fitSeries[1][rowIndex], 0.5 + 1e-6) << "k=" << expectedFaultCount;
+    EXPECT_GT(fitSeries[3][rowIndex], 0.5 + 1e-6) << "k=" << expectedFaultCount;
+    EXPECT_GT(fitSeries[4][rowIndex], 0.5 + 1e-6) << "k=" << expectedFaultCount;
   };
-  AssertExactEndpointFit(4);
-  AssertExactEndpointFit(5);
+  AssertSmoothEndpointFit(4);
+  AssertSmoothEndpointFit(5);
+  EXPECT_LE(fitSeries[1][4], fitSeries[1][3] + 1e-9);
 }
 
 ///////////////////////////////////////////
@@ -3467,6 +3474,287 @@ TEST_F(ExperimentTest, ModelDataFitBandContainsMeanAtSampledK) {
       EXPECT_NEAR(fitUpper, fitMean, 1e-12) << "k=" << faultCount;
     }
   }
+}
+
+///////////////////////////////////////////
+/// @brief Endpoint anchors shape the S curve without hard-flattening the tail.
+///////////////////////////////////////////
+TEST_F(ExperimentTest, ModelDataEndpointAnchorDoesNotHardFlattenTail) {
+  const std::string noiseFile = CreateNoiseFile(
+      "test_experiment_model_data_smooth_endpoint_tail.json",
+      R"json({
+  "useTwoQubitChannels": false,
+  "relativeChannelInfidelity": true,
+  "logicalNoise": {
+    "gates": "ALL",
+    "initialization": true,
+    "measurement": true
+  },
+  "physicalNoise": [
+    { "gateType": "I", "channel": "AmplitudeDamping", "channelInfidelity": 1.0 }
+  ]
+})json");
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
+  Experiment experiment(
+      "Memory(+Z|+Z)",
+      noiseFile,
+      noiseRange,
+      DEFAULT_PHYSICAL_METRIC,
+      "None",
+      {"Native"},
+      "StabilizerState",
+      false);
+
+  const auto circuitIdeals = CircuitIdealObservableExpectation(experiment);
+  ASSERT_FALSE(circuitIdeals.empty());
+  const std::string circuitConfig = circuitIdeals.begin()->first;
+
+  const std::map<std::size_t, std::tuple<double, double>> faultData = {
+      {2, {0.989, 6e-5}},
+      {4, {0.972, 3e-3}},
+      {5, {0.745, 6e-3}},
+      {6, {1.0, 2e-2}},
+      {7, {0.804, 2e-2}},
+      {8, {0.631, 3e-2}},
+      {12, {0.648, 4e-2}},
+  };
+  const std::vector<std::size_t> faultCounts = {0, 2, 4, 8, 11, 12, 13, 20};
+  const auto [predictor, parameterCIs, fitSeries] =
+      experiment.ModelData(faultData, 95.0, circuitConfig, faultCounts);
+  (void)(parameterCIs);
+  ASSERT_EQ(fitSeries.size(), 5u);
+  ASSERT_EQ(fitSeries[0].size(), faultCounts.size());
+
+  const auto [meanAt12, varianceAt12] = predictor(12);
+  const auto [meanAt13, varianceAt13] = predictor(13);
+  const auto [meanAt20, varianceAt20] = predictor(20);
+  (void)(varianceAt12);
+  (void)(varianceAt13);
+  (void)(varianceAt20);
+
+  EXPECT_TRUE(std::isfinite(meanAt12));
+  EXPECT_TRUE(std::isfinite(meanAt13));
+  EXPECT_TRUE(std::isfinite(meanAt20));
+  EXPECT_GT(std::abs(meanAt12 - 0.5), 1e-6);
+  EXPECT_GT(std::abs(meanAt13 - 0.5), 1e-6);
+  EXPECT_GT(std::abs(meanAt20 - 0.5), 1e-6);
+  EXPECT_LE(meanAt13, meanAt12 + 1e-9);
+  EXPECT_LE(meanAt20, meanAt13 + 1e-9);
+
+  std::map<std::size_t, double> fitMeanByFaultCount;
+  for (std::size_t rowIndex = 0; rowIndex < fitSeries[0].size(); ++rowIndex) {
+    fitMeanByFaultCount[static_cast<std::size_t>(std::llround(fitSeries[0][rowIndex]))] =
+        fitSeries[1][rowIndex];
+  }
+  ASSERT_TRUE(fitMeanByFaultCount.contains(12));
+  ASSERT_TRUE(fitMeanByFaultCount.contains(13));
+  ASSERT_TRUE(fitMeanByFaultCount.contains(20));
+  EXPECT_GT(std::abs(fitMeanByFaultCount.at(12) - 0.5), 1e-6);
+  EXPECT_GT(std::abs(fitMeanByFaultCount.at(13) - 0.5), 1e-6);
+  EXPECT_GT(std::abs(fitMeanByFaultCount.at(20) - 0.5), 1e-6);
+  EXPECT_LE(fitMeanByFaultCount.at(13), fitMeanByFaultCount.at(12) + 1e-9);
+  EXPECT_LE(fitMeanByFaultCount.at(20), fitMeanByFaultCount.at(13) + 1e-9);
+}
+
+///////////////////////////////////////////
+/// @brief Explicit fit endpoints keep the last observed row from becoming the asymptote anchor.
+///////////////////////////////////////////
+TEST_F(ExperimentTest, ModelDataUsesExplicitEndpointInsteadOfLastObservedFaultCount) {
+  const std::string noiseFile = CreateNoiseFile(
+      "test_experiment_model_data_explicit_endpoint.json",
+      R"json({
+  "useTwoQubitChannels": false,
+  "relativeChannelInfidelity": true,
+  "logicalNoise": {
+    "gates": "ALL",
+    "initialization": true,
+    "measurement": true
+  },
+  "physicalNoise": [
+    { "gateType": "I", "channel": "AmplitudeDamping", "channelInfidelity": 1.0 }
+  ]
+})json");
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
+  Experiment experiment(
+      "Memory(+Z|+Z)",
+      noiseFile,
+      noiseRange,
+      DEFAULT_PHYSICAL_METRIC,
+      "None",
+      {"Native"},
+      "StabilizerState",
+      false);
+
+  const auto circuitIdeals = CircuitIdealObservableExpectation(experiment);
+  ASSERT_FALSE(circuitIdeals.empty());
+  const std::string circuitConfig = circuitIdeals.begin()->first;
+
+  const std::map<std::size_t, std::tuple<double, double>> faultData = {
+      {2, {0.989, 6e-5}},
+      {4, {0.972, 3e-3}},
+      {8, {0.631, 3e-2}},
+      {12, {0.648, 4e-2}},
+  };
+  const std::vector<std::size_t> faultCounts = {0, 2, 4, 8, 12, 20, 223};
+  const auto [predictor, parameterCIs, fitSeries] =
+      experiment.ModelData(faultData, 95.0, circuitConfig, faultCounts, {}, {223, true});
+  (void)(parameterCIs);
+  ASSERT_EQ(fitSeries.size(), 5u);
+
+  const auto [meanAt12, varianceAt12] = predictor(12);
+  const auto [meanAt20, varianceAt20] = predictor(20);
+  const auto [meanAt223, varianceAt223] = predictor(223);
+  (void)(varianceAt12);
+  (void)(varianceAt20);
+  (void)(varianceAt223);
+
+  EXPECT_TRUE(std::isfinite(meanAt12));
+  EXPECT_TRUE(std::isfinite(meanAt20));
+  EXPECT_TRUE(std::isfinite(meanAt223));
+  EXPECT_GT(meanAt12, 0.5 + 1e-3);
+  EXPECT_GT(meanAt20, 0.5);
+  EXPECT_GE(meanAt223, 0.5);
+  EXPECT_LE(meanAt20, meanAt12 + 1e-9);
+  EXPECT_LE(meanAt223, meanAt20 + 1e-9);
+  EXPECT_LT(meanAt223, 0.55);
+
+  std::map<std::size_t, double> fitMeanByFaultCount;
+  for (std::size_t rowIndex = 0; rowIndex < fitSeries[0].size(); ++rowIndex) {
+    fitMeanByFaultCount[static_cast<std::size_t>(std::llround(fitSeries[0][rowIndex]))] =
+        fitSeries[1][rowIndex];
+  }
+  ASSERT_TRUE(fitMeanByFaultCount.contains(12));
+  ASSERT_TRUE(fitMeanByFaultCount.contains(223));
+  EXPECT_GT(fitMeanByFaultCount.at(12), 0.5 + 1e-3);
+  EXPECT_GE(fitMeanByFaultCount.at(223), 0.5);
+  EXPECT_LT(fitMeanByFaultCount.at(223), 0.55);
+}
+
+///////////////////////////////////////////
+/// @brief High-variance or unphysical explicit endpoints fall back to the half asymptote.
+///////////////////////////////////////////
+TEST_F(ExperimentTest, ModelDataHighVarianceEndpointFallsBackToHalf) {
+  const std::string noiseFile = CreateNoiseFile(
+      "test_experiment_model_data_high_variance_endpoint.json",
+      R"json({
+  "useTwoQubitChannels": false,
+  "relativeChannelInfidelity": true,
+  "logicalNoise": {
+    "gates": "ALL",
+    "initialization": true,
+    "measurement": true
+  },
+  "physicalNoise": [
+    { "gateType": "I", "channel": "AmplitudeDamping", "channelInfidelity": 1.0 }
+  ]
+})json");
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
+  Experiment experiment(
+      "Memory(+Z|+Z)",
+      noiseFile,
+      noiseRange,
+      DEFAULT_PHYSICAL_METRIC,
+      "None",
+      {"Native"},
+      "StabilizerState",
+      false);
+
+  const auto circuitIdeals = CircuitIdealObservableExpectation(experiment);
+  ASSERT_FALSE(circuitIdeals.empty());
+  const std::string circuitConfig = circuitIdeals.begin()->first;
+
+  const std::map<std::size_t, std::tuple<double, double>> faultData = {
+      {2, {0.989, 6e-5}},
+      {4, {0.82, 3e-3}},
+      {12, {0.648, 4e-2}},
+      {223, {1.4, 0.548}},
+  };
+  const std::vector<std::size_t> faultCounts = {0, 2, 4, 12, 20, 223};
+  const auto [predictor, parameterCIs, fitSeries] =
+      experiment.ModelData(faultData, 95.0, circuitConfig, faultCounts, {}, {223, true});
+  (void)(parameterCIs);
+  ASSERT_EQ(fitSeries.size(), 5u);
+
+  const auto [meanAt223, varianceAt223] = predictor(223);
+  (void)(varianceAt223);
+  EXPECT_TRUE(std::isfinite(meanAt223));
+  EXPECT_GE(meanAt223, 0.5);
+  EXPECT_LT(meanAt223, 0.55);
+  EXPECT_LT(meanAt223, 1.0);
+
+  const auto rowIt = std::find_if(
+      fitSeries[0].begin(),
+      fitSeries[0].end(),
+      [](const double value) {
+        return static_cast<std::size_t>(std::llround(value)) == 223;
+      });
+  ASSERT_NE(rowIt, fitSeries[0].end());
+  const std::size_t rowIndex =
+      static_cast<std::size_t>(std::distance(fitSeries[0].begin(), rowIt));
+  EXPECT_GE(fitSeries[1][rowIndex], 0.5);
+  EXPECT_LT(fitSeries[1][rowIndex], 0.55);
+  EXPECT_LT(fitSeries[1][rowIndex], 1.0);
+}
+
+///////////////////////////////////////////
+/// @brief Observed canonical one endpoints keep the fitted right asymptote at one.
+///////////////////////////////////////////
+TEST_F(ExperimentTest, ModelDataObservedCanonicalOneEndpointStaysAtOne) {
+  const std::string noiseFile = CreateNoiseFile(
+      "test_experiment_model_data_canonical_one_endpoint.json",
+      R"json({
+  "useTwoQubitChannels": false,
+  "relativeChannelInfidelity": true,
+  "logicalNoise": {
+    "gates": "ALL",
+    "initialization": true,
+    "measurement": true
+  },
+  "physicalNoise": [
+    { "gateType": "I", "channel": "Unitary(Z)", "channelInfidelity": 1.0 }
+  ]
+})json");
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
+  Experiment experiment(
+      "Memory(+Z|+Z)",
+      noiseFile,
+      noiseRange,
+      DEFAULT_PHYSICAL_METRIC,
+      "None",
+      {"Native"},
+      "StabilizerState",
+      false);
+
+  const auto circuitIdeals = CircuitIdealObservableExpectation(experiment);
+  ASSERT_FALSE(circuitIdeals.empty());
+  const std::string circuitConfig = circuitIdeals.begin()->first;
+
+  const std::map<std::size_t, std::tuple<double, double>> faultData = {
+      {2, {1.0, 0.0}},
+      {3, {1.0, 0.0}},
+      {12, {1.0, 0.0}},
+      {223, {1.0, 0.0}},
+  };
+  const std::vector<std::size_t> faultCounts = {0, 1, 2, 12, 80, 223};
+  const auto [predictor, parameterCIs, fitSeries] =
+      experiment.ModelData(faultData, 95.0, circuitConfig, faultCounts, {}, {223, true});
+  (void)(parameterCIs);
+  ASSERT_EQ(fitSeries.size(), 5u);
+
+  const auto [meanAt80, varianceAt80] = predictor(80);
+  const auto [meanAt223, varianceAt223] = predictor(223);
+  (void)(varianceAt80);
+  (void)(varianceAt223);
+  EXPECT_NEAR(meanAt80, 1.0, 1e-12);
+  EXPECT_NEAR(meanAt223, 1.0, 1e-12);
+
+  std::map<std::size_t, double> fitMeanByFaultCount;
+  for (std::size_t rowIndex = 0; rowIndex < fitSeries[0].size(); ++rowIndex) {
+    fitMeanByFaultCount[static_cast<std::size_t>(std::llround(fitSeries[0][rowIndex]))] =
+        fitSeries[1][rowIndex];
+  }
+  ASSERT_TRUE(fitMeanByFaultCount.contains(223));
+  EXPECT_NEAR(fitMeanByFaultCount.at(223), 1.0, 1e-12);
 }
 
 ///////////////////////////////////////////

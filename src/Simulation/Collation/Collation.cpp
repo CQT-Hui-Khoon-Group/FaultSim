@@ -16,6 +16,7 @@
 
 #include <Simulation/Encoding/Encoding.hpp>
 #include <Simulation/Experiment/Experiment.hpp>
+#include <Simulation/Experiment/ExperimentHelpers.hpp>
 #include <Simulation/Logging/Logging.hpp>
 #include <Simulation/Numerics/Statistics.hpp>
 #include <Simulation/Progress/ProgressBar.hpp>
@@ -23,6 +24,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <filesystem>
 #include <iostream>
 #include <map>
@@ -424,13 +426,20 @@ void CollateData(
             WriteData(realNISDataFile, NISValueVectors);
           }
 
-          std::vector<std::size_t> faultCounts(experiment.GetFaultLocationCount());
+          const std::size_t fitEndpointFaultCount = experiment.GetFaultLocationCount();
+          std::vector<std::size_t> faultCounts(fitEndpointFaultCount + 1);
           std::iota(faultCounts.begin(), faultCounts.end(), std::size_t{0});
 
           if (useIS) {
             std::filesystem::path interpISDataFile = collatedDataDir / channelInfidelityString / "IS_Data_Fit.txt";
             auto [predictorIS, parameterInfoIS, fitSeriesIS] =
-                experiment.ModelData(faultDataIS, confidenceLevel, circuitConfig, faultCounts);
+                experiment.ModelData(
+                    faultDataIS,
+                    confidenceLevel,
+                    circuitConfig,
+                    faultCounts,
+                    {},
+                    {fitEndpointFaultCount, true});
             (void)(parameterInfoIS);
             WriteData(interpISDataFile, fitSeriesIS);
             if (!useNIS) {
@@ -440,8 +449,50 @@ void CollateData(
 
           if (useNIS) {
             std::filesystem::path interpNISDataFile = collatedDataDir / channelInfidelityString / "NIS_Data_Fit.txt";
+            auto faultDataNISForFit = faultDataNIS;
+            if (!faultDataNISForFit.contains(fitEndpointFaultCount)) {
+              const std::filesystem::path referenceEndpointStatsFile =
+                  DATA_PATH / Experiment::GetExperimentPath(
+                      circuitConfig,
+                      encodingScheme,
+                      noiseScheme,
+                      experiment.GetPhysicalMetric(),
+                      experiment.GetSimulatorIdentifier(),
+                      decoderName) /
+                  ToScientificString(noiseParameter) /
+                  (std::to_string(fitEndpointFaultCount) + "_cumulative_stats.bin");
+
+              if (std::filesystem::exists(referenceEndpointStatsFile)) {
+                const auto referenceStats = ReadExperimentStatsFromFile(referenceEndpointStatsFile);
+                const double referenceTrials = std::get<5>(referenceStats);
+                const double referenceExpectationSum = std::get<6>(referenceStats);
+
+                if (referenceTrials > 0.0) {
+                  const double referenceMean =
+                      std::clamp(referenceExpectationSum / referenceTrials, 0.0, 1.0);
+                  const double referenceVariance =
+                      referenceMean * (1.0 - referenceMean) / referenceTrials;
+                  const int endpointKind =
+                      ClassifyFaultStratum(referenceMean, referenceVariance, 1.0, true);
+
+                  if (endpointKind == 1) {
+                    faultDataNISForFit[fitEndpointFaultCount] = {
+                        referenceMean < 0.5 ? 0.0 : 1.0,
+                        0.0};
+                  } else if (endpointKind == 2) {
+                    faultDataNISForFit[fitEndpointFaultCount] = {0.5, 0.0};
+                  }
+                }
+              }
+            }
             auto [predictorNIS, parameterInfoNIS, fitSeriesNIS] =
-                experiment.ModelData(faultDataNIS, confidenceLevel, circuitConfig, faultCounts);
+                experiment.ModelData(
+                    faultDataNISForFit,
+                    confidenceLevel,
+                    circuitConfig,
+                    faultCounts,
+                    {},
+                    {fitEndpointFaultCount, true});
             (void)(parameterInfoNIS);
             WriteData(interpNISDataFile, fitSeriesNIS);
             strataPredictor = predictorNIS;

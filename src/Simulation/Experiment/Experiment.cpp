@@ -657,7 +657,8 @@ Experiment::ModelData(
     const double confidenceLevel,
     const std::string& circuitConfig,
     const std::vector<std::size_t>& faultCounts,
-    std::vector<std::pair<std::size_t, double>> faultCountFitWeights) const {
+    std::vector<std::pair<std::size_t, double>> faultCountFitWeights,
+    const std::pair<std::size_t, bool> explicitEndpointFaultCount) const {
   const std::size_t shiftFaultCountLeft = IdealFaultCountUpperBound();
   const auto& circuitIdeals = circuit().GetIdealCircuitObservableExpectation();
   const auto idealIt = circuitIdeals.find(circuitConfig);
@@ -714,6 +715,7 @@ Experiment::ModelData(
     bool hasEndpointAnchor = false;
     std::size_t endpointFaultCount = 0;
     double endpointMean = 0.5;
+    bool endpointAnchorAssumed = false;
     std::size_t rowCount = 0;
     bool succeeded = false;
     bool covarianceAvailable = false;
@@ -734,21 +736,30 @@ Experiment::ModelData(
             maxSampledFaultCount = faultCount;
           }
         }
-        if (hasMaxSampledFaultCount) {
-          const auto maxIt = fitSourceFaultData.find(maxSampledFaultCount);
-          if (maxIt != fitSourceFaultData.end()) {
-            const auto [maxMean, maxVariance] = maxIt->second;
-            const int stratumKind =
-                ClassifyFaultStratum(maxMean, maxVariance, asymptoteTop, true);
-            fit.endpointMean = 0.5;
-            if (stratumKind == 1) {
-              fit.endpointMean = maxMean < 0.5 ? 0.0 : 1.0;
-            }
-            fit.asymptoteBottom = fit.endpointMean;
-            fit.hasEndpointAnchor = true;
-            fit.endpointFaultCount = maxSampledFaultCount;
-            fitSourceFaultData[maxSampledFaultCount] = {fit.endpointMean, 0.0};
+        const bool hasExplicitEndpoint = explicitEndpointFaultCount.second;
+        const bool hasFitEndpointFaultCount = hasExplicitEndpoint || hasMaxSampledFaultCount;
+        const std::size_t fitEndpointFaultCount =
+            hasExplicitEndpoint ? explicitEndpointFaultCount.first : maxSampledFaultCount;
+        if (hasFitEndpointFaultCount) {
+          const auto endpointIt = fitSourceFaultData.find(fitEndpointFaultCount);
+          const bool endpointWasObserved = endpointIt != fitSourceFaultData.end();
+          int stratumKind = 3;
+          double endpointObservedMean = 0.5;
+          if (endpointWasObserved) {
+            const auto [maxMean, maxVariance] = endpointIt->second;
+            endpointObservedMean = maxMean;
+            stratumKind = ClassifyFaultStratum(maxMean, maxVariance, asymptoteTop, true);
           }
+
+          fit.endpointMean = 0.5;
+          if (stratumKind == 1) {
+            fit.endpointMean = endpointObservedMean < 0.5 ? 0.0 : 1.0;
+          }
+          fit.asymptoteBottom = fit.endpointMean;
+          fit.hasEndpointAnchor = true;
+          fit.endpointFaultCount = fitEndpointFaultCount;
+          fit.endpointAnchorAssumed = !endpointWasObserved || stratumKind == 3;
+          fitSourceFaultData[fitEndpointFaultCount] = {fit.endpointMean, 0.0};
         }
 
         const auto normalizedFitWeightByFaultCount = NormalizedFitWeight(fitSourceFaultData);
@@ -783,6 +794,21 @@ Experiment::ModelData(
         responses[0] = asymptoteTop;
         weights[0] = 1.0;
 
+        double maxObservedFiniteWeight = 1.0;
+        for (const auto& [faultCount, stats] : fitSourceFaultData) {
+          if (faultCount <= shiftFaultCountLeft ||
+              (fit.hasEndpointAnchor && faultCount == fit.endpointFaultCount)) {
+            continue;
+          }
+          const auto [mean, variance] = stats;
+          const double objectiveWeight = FitWeightFactor(faultCount);
+          if (mean >= 0.0 && mean <= 1.0 && variance > 0.0 && objectiveWeight > 0.0) {
+            maxObservedFiniteWeight = std::max(
+                maxObservedFiniteWeight,
+                std::sqrt(objectiveWeight / variance));
+          }
+        }
+
         std::size_t rowIndex = 1;
         for (const auto& [faultCount, stats] : fitSourceFaultData) {
           if (faultCount <= shiftFaultCountLeft) {
@@ -796,9 +822,17 @@ Experiment::ModelData(
           if (mean >= 0.0 && mean <= 1.0) {
             responses[rowIndex] = mean;
             const double objectiveWeight = FitWeightFactor(faultCount);
-            weights[rowIndex] = variance > 0.0
-                ? std::sqrt(objectiveWeight / variance)
-                : std::sqrt(objectiveWeight);
+            const bool assumedEndpointRow =
+                fit.hasEndpointAnchor &&
+                fit.endpointAnchorAssumed &&
+                faultCount == fit.endpointFaultCount;
+            if (assumedEndpointRow) {
+              weights[rowIndex] = maxObservedFiniteWeight;
+            } else {
+              weights[rowIndex] = variance > 0.0
+                  ? std::sqrt(objectiveWeight / variance)
+                  : std::sqrt(objectiveWeight);
+            }
           }
           rowIndex++;
         }
@@ -894,9 +928,6 @@ Experiment::ModelData(
   const double predictorShiftB = predictorFit.shiftB;
   const double predictorScaleC = predictorFit.scaleC;
   const double predictorSteepnessG = predictorFit.steepnessG;
-  const bool predictorHasEndpointAnchor = predictorFit.hasEndpointAnchor;
-  const std::size_t predictorEndpointFaultCount = predictorFit.endpointFaultCount;
-  const double predictorEndpointMean = predictorFit.endpointMean;
   auto Predictor =
       [EvaluateLogistic,
        asymptoteTop,
@@ -904,15 +935,9 @@ Experiment::ModelData(
        predictorAsymptoteBottom,
        predictorShiftB,
        predictorScaleC,
-       predictorSteepnessG,
-       predictorHasEndpointAnchor,
-       predictorEndpointFaultCount,
-       predictorEndpointMean](const std::size_t faultCount) -> std::tuple<double, double> {
+       predictorSteepnessG](const std::size_t faultCount) -> std::tuple<double, double> {
         if (faultCount <= shiftFaultCountLeft) {
           return {std::clamp(asymptoteTop, 0.0, 1.0), 0.0};
-        }
-        if (predictorHasEndpointAnchor && faultCount >= predictorEndpointFaultCount) {
-          return {predictorEndpointMean, 0.0};
         }
         return {
             EvaluateLogistic(
@@ -1013,12 +1038,6 @@ Experiment::ModelData(
             const double sampledG = sampledParameters[2];
             for (std::size_t faultIndex = 0; faultIndex < faultCountSize; ++faultIndex) {
               const std::size_t faultCount = faultCounts[faultIndex];
-              if (fitForSeries.hasEndpointAnchor &&
-                  faultCount > shiftFaultCountLeft &&
-                  faultCount >= fitForSeries.endpointFaultCount) {
-                samplesByFaultIndex[faultIndex].push_back(fitForSeries.endpointMean);
-                continue;
-              }
               samplesByFaultIndex[faultIndex].push_back(
                   EvaluateLogistic(
                       faultCount,
@@ -1048,14 +1067,6 @@ Experiment::ModelData(
         varianceValues.push_back(0.0);
         lowerCIValues.push_back(std::clamp(asymptoteTop, 0.0, 1.0));
         upperCIValues.push_back(std::clamp(asymptoteTop, 0.0, 1.0));
-        continue;
-      }
-      if (fitForSeries.hasEndpointAnchor && faultCount >= fitForSeries.endpointFaultCount) {
-        const double endpointMean = std::clamp(fitForSeries.endpointMean, 0.0, 1.0);
-        meanValues.push_back(endpointMean);
-        varianceValues.push_back(0.0);
-        lowerCIValues.push_back(endpointMean);
-        upperCIValues.push_back(endpointMean);
         continue;
       }
       double mean = std::clamp(

@@ -257,6 +257,9 @@ class Experiment {
     /// @param circuitConfig    component id selecting the ideal left asymptote.
     /// @param faultCounts      @c k grid for fit export; empty omits the third return value.
     /// @param faultCountFitWeights Optional @c {k, weight} pairs for the fit objective.
+    /// @param explicitEndpointFaultCount Optional inclusive right endpoint for the fitted
+    ///        fault-count domain as @c {k, enabled}. When disabled, the largest observed
+    ///        @p faultData key is used.
     ///
     /// @return
     ///     - Point predictor: @c k -> @c {nominal logistic mean, 0} (adaptive / stratified use).
@@ -265,7 +268,7 @@ class Experiment {
     ///       @p faultCounts is empty). Bands come from Monte Carlo samples of fitted @c B,C,G
     ///       clamped to the fit constraints; the variance column is reconstructed from the
     ///       exported CI half-width so downstream component aggregation can combine bands.
-    ///       The maximum sampled @c k endpoint is canonicalized for fitting: only low-variance
+    ///       The endpoint @c k is canonicalized for fitting: only low-variance
     ///       endpoints near `0`, `0.5`, or `1` are retained, while all other endpoints are treated
     ///       as an exact `0.5` anchor. The observed @p faultData values are not modified.
     //////////////////////////////////////////////////////////////////////////////////////////////////
@@ -278,7 +281,8 @@ class Experiment {
         double confidenceLevel,
         const std::string& circuitConfig,
         const std::vector<std::size_t>& faultCounts = {},
-        std::vector<std::pair<std::size_t, double>> faultCountFitWeights = {}) const;
+        std::vector<std::pair<std::size_t, double>> faultCountFitWeights = {},
+        std::pair<std::size_t, bool> explicitEndpointFaultCount = {0, false}) const;
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Returns fault counts that still need simulation for the active noise parameter.
