@@ -136,8 +136,8 @@ TEST_F(NumericsTest, StatisticalFunctionsErrorHandling) {
 TEST_F(NumericsTest, StatisticalFunctionPerformance) {
     // Test with large dataset
     std::vector<double> largeData;
-    for (int i = 0; i < 10000; ++i) {
-        largeData.push_back(static_cast<double>(i));
+    for (std::size_t i = 0; i < 10000; ++i) {
+        largeData.push_back(i);
     }
     
     double largeMean = Mean(largeData);

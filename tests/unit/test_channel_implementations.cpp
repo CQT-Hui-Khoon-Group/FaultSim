@@ -139,8 +139,12 @@ std::vector<char> ReadBinaryFile(
     }
     file.seekg(0, std::ios::end);
     const std::streamsize fileSize = file.tellg();
+    if (fileSize < 0) {
+        throw std::runtime_error("Failed to determine binary file size: " + filePath.string());
+    }
     file.seekg(0, std::ios::beg);
-    std::vector<char> bytes(static_cast<size_t>(fileSize));
+    const std::size_t byteCount = static_cast<std::size_t>(fileSize);
+    std::vector<char> bytes(byteCount);
     file.read(bytes.data(), fileSize);
     return bytes;
 }
@@ -171,7 +175,7 @@ std::unordered_map<std::string, double> GenerateFreshFixedRatios(
     const std::string& channelArgs,
     const std::filesystem::path& resourcesPath) {
     ScopedResourcesPath scopedResources(resourcesPath);
-    const std::tuple<double, double, int> noiseRange = {0.001, 0.1, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 3};
     NonunitaryWithFixedRatios channel(channelArgs, noiseRange);
     const std::filesystem::path ratioFile =
         GetChannelDir() / channel.GetChannelIdentifier(true) / "NonidentityRatios.bin";
@@ -263,7 +267,7 @@ protected:
     std::unique_ptr<NonunitaryWithFixedRatios> fixedRatios10;
     
     // Test parameters
-    std::tuple<double, double, int> testNoiseRange;
+    std::tuple<double, double, std::size_t> testNoiseRange;
     
     // Helper function to check if two matrices are approximately equal
     bool MatricesApproximatelyEqual(const Eigen::MatrixXcd& A, const Eigen::MatrixXcd& B, double tolerance = 1e-10) {
@@ -277,7 +281,7 @@ protected:
     // Helper function to check if two vectors of matrices are approximately equal
     bool KrausOperatorsApproximatelyEqual(const std::vector<Eigen::MatrixXcd>& A, const std::vector<Eigen::MatrixXcd>& B, double tolerance = 1e-10) {
         if (A.size() != B.size()) return false;
-        for (size_t i = 0; i < A.size(); ++i) {
+        for (std::size_t i = 0; i < A.size(); ++i) {
             if (!A[i].isApprox(B[i], tolerance)) return false;
         }
         return true;
@@ -704,7 +708,7 @@ TEST_F(ChannelImplementationsTest, AmplitudeDampingDistinctChannelIdentifiers) {
 ///////////////////////////////////////////
 TEST_F(ChannelImplementationsTest, AmplitudeDampingTensorModifierTwoQubit) {
     const double testInfidelity = 0.05;
-    const int numQubits = 2;
+    const std::size_t numQubits = 2;
     const double modifier = 2.0;
 
     AmplitudeDamping tensorChannel("2", testNoiseRange);
@@ -742,7 +746,7 @@ TEST_F(ChannelImplementationsTest, AmplitudeDampingTensorModifierTwoQubit) {
 ///////////////////////////////////////////
 TEST_F(ChannelImplementationsTest, AmplitudeDampingGeneralRatesTwoQubit) {
     const double testInfidelity = 0.04;
-    const int numQubits = 2;
+    const std::size_t numQubits = 2;
 
     AmplitudeDamping generalChannel("1|1|1|1|1", testNoiseRange);
     const double gamma = generalChannel.GetStrength(testInfidelity, numQubits);
@@ -784,7 +788,7 @@ TEST_F(ChannelImplementationsTest, AmplitudeDampingGeneralRatesTwoQubit) {
 ///////////////////////////////////////////
 TEST_F(ChannelImplementationsTest, AmplitudeDampingOneQubitIgnoresTwoQubitArgumentModes) {
     const double testInfidelity = 0.08;
-    const int numQubits = 1;
+    const std::size_t numQubits = 1;
 
     AmplitudeDamping defaultChannel("", testNoiseRange);
     AmplitudeDamping tensorChannel("2", testNoiseRange);
@@ -896,7 +900,7 @@ TEST_F(ChannelImplementationsStandaloneTest, TwoQubitChannelArgumentNormalizatio
 ///////////////////////////////////////////
 TEST_F(ChannelImplementationsTest, AmplitudeDampingChannelFactoryWiring) {
     const double testInfidelity = 0.03;
-    const int numQubits = 2;
+    const std::size_t numQubits = 2;
 
     Channel tensorWrapped("AmplitudeDamping(2)", testNoiseRange);
     AmplitudeDamping tensorDirect("2", testNoiseRange);
@@ -926,7 +930,7 @@ TEST_F(ChannelImplementationsTest, PauliTwirlingArgumentNormalization) {
 ///////////////////////////////////////////
 TEST_F(ChannelImplementationsTest, PauliTwirlingAmplitudeDampingExactDistribution) {
     const double testInfidelity = 0.04;
-    const int numQubits = 1;
+    const std::size_t numQubits = 1;
 
     AmplitudeDamping innerChannel("", testNoiseRange);
     Channel twirledChannel("PauliTwirling(AmplitudeDamping)", testNoiseRange);
@@ -956,7 +960,7 @@ TEST_F(ChannelImplementationsTest, PauliTwirlingAmplitudeDampingExactDistributio
 ///////////////////////////////////////////
 TEST_F(ChannelImplementationsTest, PauliTwirlingKrausAndInheritedPtmArePauliDiagonal) {
     const double testInfidelity = 0.04;
-    const int numQubits = 1;
+    const std::size_t numQubits = 1;
 
     Channel twirledChannel("PauliTwirling(AmplitudeDamping)", testNoiseRange);
     const auto distribution = twirledChannel().GetExactDistribution(testInfidelity, numQubits);
@@ -997,7 +1001,7 @@ TEST_F(ChannelImplementationsTest, PauliTwirlingKrausAndInheritedPtmArePauliDiag
 ///////////////////////////////////////////
 TEST_F(ChannelImplementationsTest, PauliTwirlingReferenceStrengthPreservesAverageInfidelity) {
     const double referenceStrength = 0.1;
-    const int numQubits = 1;
+    const std::size_t numQubits = 1;
     const double averageTolerance = 1e-12;
 
     Channel trueChannel("Unitary(Z)", testNoiseRange);
@@ -1060,9 +1064,9 @@ TEST_F(ChannelImplementationsTest, UnitaryChannelRotations) {
 /// @brief Unitary two-qubit defaults use the direct A tensor A generator.
 ///////////////////////////////////////////
 TEST_F(ChannelImplementationsStandaloneTest, UnitaryTwoQubitDefaultUsesPauliPairGenerator) {
-    const std::tuple<double, double, int> noiseRange = {0.001, 0.1, 10};
+    const std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
     const double testInfidelity = 0.02;
-    const int numQubits = 2;
+    const std::size_t numQubits = 2;
     Unitary zRotation("Z", noiseRange);
 
     const double strength = zRotation.GetStrength(testInfidelity, numQubits);
@@ -1079,9 +1083,9 @@ TEST_F(ChannelImplementationsStandaloneTest, UnitaryTwoQubitDefaultUsesPauliPair
 /// @brief Weighted unitary two-qubit arguments normalize into the requested generator.
 ///////////////////////////////////////////
 TEST_F(ChannelImplementationsStandaloneTest, UnitaryTwoQubitWeightedGenerator) {
-    const std::tuple<double, double, int> noiseRange = {0.001, 0.1, 10};
+    const std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
     const double testInfidelity = 0.02;
-    const int numQubits = 2;
+    const std::size_t numQubits = 2;
     Unitary zRotation("Z|1|2|3", noiseRange);
 
     const double strength = zRotation.GetStrength(testInfidelity, numQubits);
@@ -1101,7 +1105,7 @@ TEST_F(ChannelImplementationsStandaloneTest, UnitaryTwoQubitWeightedGenerator) {
 /// @brief Unitary two-qubit parameters leave the single-qubit channel unchanged.
 ///////////////////////////////////////////
 TEST_F(ChannelImplementationsStandaloneTest, UnitaryOneQubitIgnoresTwoQubitWeights) {
-    const std::tuple<double, double, int> noiseRange = {0.001, 0.1, 10};
+    const std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
     const double testInfidelity = 0.02;
     Unitary defaultZ("Z", noiseRange);
     Unitary weightedZ("Z|1|2|3", noiseRange);
@@ -1121,7 +1125,7 @@ TEST_F(ChannelImplementationsStandaloneTest, UnitaryTwoQubitGeneratorIsHermitian
         std::filesystem::temp_directory_path() / "faultsim_unitary_two_qubit_generator_norm_test";
     ScopedResourcesPath scopedResources(resourcesPath);
 
-    const std::tuple<double, double, int> noiseRange = {0.001, 0.1, 10};
+    const std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
     struct Case {
         std::string args;
         const Eigen::MatrixXcd* sigma;
@@ -1229,7 +1233,7 @@ TEST_F(ChannelImplementationsTest, NonunitaryChannel) {
 TEST_F(ChannelImplementationsStandaloneTest, NonunitaryOneQubitIgnoresTwoQubitAlphas) {
     ScopedResourcesPath scopedResources(
         std::filesystem::temp_directory_path() / "FaultSimNonunitaryAlphaOneQubit");
-    const std::tuple<double, double, int> noiseRange = {0.001, 0.05, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.05, 3};
     Nonunitary baseChannel("2|92001", noiseRange);
     Nonunitary alphaChannel("2|92001|2|1|4", noiseRange);
 
@@ -1246,7 +1250,7 @@ TEST_F(ChannelImplementationsStandaloneTest, NonunitaryOneQubitIgnoresTwoQubitAl
 TEST_F(ChannelImplementationsStandaloneTest, NonunitaryTwoQubitUsesLocalCorrelatedCompletionFamilies) {
     ScopedResourcesPath scopedResources(
         std::filesystem::temp_directory_path() / "FaultSimNonunitaryTwoQubitFamilies");
-    const std::tuple<double, double, int> noiseRange = {0.001, 0.05, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.05, 3};
     const double testInfidelity = 0.02;
     const std::filesystem::path seedDir =
         GetChannelDir() / ConstructParameterizedIdentifier("Nonunitary", "2|92003", "()", true);
@@ -1380,7 +1384,7 @@ TEST(NonunitaryWithFixedRatiosGenerationTest, HigherTermRatiosHaveMixedSignsAndB
 TEST(NonunitaryWithFixedRatiosGenerationTest, TwoQubitCorrelatedLabelsRespectSelectedSingleQubitSet) {
     ScopedResourcesPath scopedResources(
         std::filesystem::temp_directory_path() / "FaultSimFixedRatiosCorrelatedLabels");
-    const std::tuple<double, double, int> noiseRange = {0.001, 0.05, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.05, 3};
     const double testInfidelity = 0.02;
     NonunitaryWithFixedRatios channel("3|92002", noiseRange);
 
@@ -1470,7 +1474,7 @@ TEST(NonunitaryWithFixedRatiosGenerationTest, TwoQubitCorrelatedLabelsRespectSel
 TEST(NonunitaryWithFixedRatiosGenerationTest, TwoQubitExactDistributionReconstructsGeneratedPtm) {
     ScopedResourcesPath scopedResources(
         std::filesystem::temp_directory_path() / "FaultSimFixedRatiosExactDistribution");
-    const std::tuple<double, double, int> noiseRange = {0.001, 0.05, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.05, 3};
     const double testInfidelity = 0.02;
     NonunitaryWithFixedRatios channel("3|92004|2|1|5", noiseRange);
 
@@ -1711,7 +1715,7 @@ TEST_F(ChannelImplementationsTest, ChannelStrengthOptimization) {
 /// strength at zero target infidelity without division-by-zero behavior.
 ///////////////////////////////////////////
 TEST_F(ChannelImplementationsTest, ZeroTargetInfidelityOptimizationStability) {
-    const int numQubits = 1;
+    const std::size_t numQubits = 1;
     const double zeroTargetInfidelity = 0.0;
 
     const double nonunitaryStrength = nonunitary2->GetStrength(zeroTargetInfidelity, numQubits);
@@ -1779,7 +1783,7 @@ TEST_F(ChannelImplementationsTest, NumericalStability) {
 TEST_F(ChannelImplementationsTest, ChannelConstructionValiditySingleQubitAllTypes) {
     // Values chosen to reduce collisions with stale on-disk Kraus/PTM caches from older builds.
     const double infidelity = 0.047293847291;
-    const int numQubits = 1;
+    const std::size_t numQubits = 1;
 
     const std::vector<std::pair<std::string, ChannelBase*>> cases = {
         {"Depolarizing_balanced_X1Y1Z1", balancedDepolarizing.get()},
@@ -1816,7 +1820,7 @@ TEST_F(ChannelImplementationsTest, ChannelConstructionValiditySingleQubitAllType
 ///////////////////////////////////////////
 TEST_F(ChannelImplementationsTest, ChannelConstructionValidityTwoQubitsAllTypes) {
     const double infidelity = 0.047293847291;
-    const int numQubits = 2;
+    const std::size_t numQubits = 2;
 
     const std::vector<std::pair<std::string, ChannelBase*>> cases = {
         {"Depolarizing_balanced_X1Y1Z1", balancedDepolarizing.get()},

@@ -45,9 +45,9 @@ MeanAndCI ComputeMeanAndCI(
     out.sampleVariance += (x - out.mean) * (x - out.mean);
   }
   if (samples.size() > 1) {
-    out.sampleVariance /= static_cast<double>(samples.size() - 1);
+    out.sampleVariance /= samples.size() - 1;
   }
-  const double halfCI = zScore * std::sqrt(out.sampleVariance / static_cast<double>(samples.size()));
+  const double halfCI = zScore * std::sqrt(out.sampleVariance / samples.size());
   out.lower = out.mean - halfCI;
   out.upper = out.mean + halfCI;
   return out;
@@ -60,9 +60,9 @@ TEST(StateVectorPerformance, BenchmarkRandomCliffordCircuits) {
 
   // Sweep qubit counts until mean runtime reaches ~0.01 s (upper band 0.1 s = 10x).
   constexpr double targetRuntimeLowSeconds = 0.01;
-  constexpr int maxQubitCount = 24;
-  const int numCircuitsPerQubitCount = 3;
-  const int numRunsPerCircuit = 20;
+  constexpr std::size_t maxQubitCount = 24;
+  const std::size_t numCircuitsPerQubitCount = 3;
+  const std::size_t numRunsPerCircuit = 20;
   const double confidenceLevel = 99.0;
   const double zScore = NormalDistributionQuantile(confidenceLevel);
 
@@ -82,9 +82,9 @@ TEST(StateVectorPerformance, BenchmarkRandomCliffordCircuits) {
   plotStream << std::scientific << std::setprecision(15);
 
   bool wroteAnyData = false;
-  for (int numQubits = 1; numQubits <= maxQubitCount; ++numQubits) {
+  for (std::size_t numQubits = 1; numQubits <= maxQubitCount; ++numQubits) {
     std::vector<double> allRuntimes;
-    for (int circuitIdx = 0; circuitIdx < numCircuitsPerQubitCount; ++circuitIdx) {
+    for (std::size_t circuitIdx = 0; circuitIdx < numCircuitsPerQubitCount; ++circuitIdx) {
       CircuitLayout circuit;
       try {
         circuit = Random::GenerateRandomCliffordUnitaryCircuit(numQubits);
@@ -92,17 +92,17 @@ TEST(StateVectorPerformance, BenchmarkRandomCliffordCircuits) {
         continue;
       }
       circuit.emplace_back();
-      for (int q = 0; q < numQubits; ++q) {
+      for (std::size_t q = 0; q < numQubits; ++q) {
         circuit.back()["MZ"].push_back(EncodeFlatQubitIndex(q));
       }
 
       std::vector<double> runsForCircuit(numRunsPerCircuit);
-      std::vector<int> runIndices(numRunsPerCircuit);
-      std::iota(runIndices.begin(), runIndices.end(), 0);
+      std::vector<std::size_t> runIndices(numRunsPerCircuit);
+      std::iota(runIndices.begin(), runIndices.end(), std::size_t{0});
       std::for_each(
           runIndices.begin(),
           runIndices.end(),
-          [&](int runIdx) {
+          [&](std::size_t runIdx) {
             (void)runIdx;
             StateVector state(numQubits);
             const auto start = std::chrono::high_resolution_clock::now();

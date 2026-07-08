@@ -19,7 +19,7 @@
 
 namespace {
 
-constexpr std::tuple<double, double, int> TEST_NOISE_RANGE = {1e-5, 1e-3, 3};
+constexpr std::tuple<double, double, std::size_t> TEST_NOISE_RANGE = {1e-5, 1e-3, 3};
 constexpr const char* DEFAULT_PHYSICAL_METRIC = "ChannelInfidelity(WRST)";
 
 CircuitLayout BuildSingleQubitIdentityBody() {
@@ -65,25 +65,25 @@ void InitializeSteaneDecoding(
   decoding.Initialize(faultEvents, noise);
 }
 
-int CountMzMeasurements(
+std::size_t CountMzMeasurements(
     const CircuitLayout& layout) {
-  int measurementCount = 0;
+  std::size_t measurementCount = 0;
   for (const InstructionCycle& cycle : layout) {
     const auto mzIt = cycle.find("MZ");
     if (mzIt != cycle.end()) {
-      measurementCount += static_cast<int>(mzIt->second.size());
+      measurementCount += mzIt->second.size();
     }
   }
   return measurementCount;
 }
 
-int CountMeasurementOperations(
+std::size_t CountMeasurementOperations(
     const CircuitLayout& layout) {
-  int measurementCount = 0;
+  std::size_t measurementCount = 0;
   for (const InstructionCycle& cycle : layout) {
     for (const auto& [operation, qubits] : cycle) {
       if (!operation.empty() && operation[0] == 'M') {
-        measurementCount += static_cast<int>(qubits.size());
+        measurementCount += qubits.size();
       }
     }
   }
@@ -106,7 +106,7 @@ class SteaneBodyOnlyDecodeAccessor : public SteaneCode {
       const PauliEigenstate& initialization,
       const PauliOperator& observable) {
     (void)(initialization);
-    Simulator state("StabilizerState", static_cast<std::uint64_t>(encodedQubitCount));
+    Simulator state("StabilizerState", encodedQubitCount);
     state().SetCycleIndex(1000);
 
     const SampledFaultConfiguration emptyFaultConfiguration;
@@ -117,7 +117,7 @@ class SteaneBodyOnlyDecodeAccessor : public SteaneCode {
     const int blockId = 0;
     SetDestructiveReadoutBasisForBlock(blockId, 'Z');
     CircuitLayout measurementCircuit(1);
-    for (int dataIndex = 0; dataIndex < STEANE_DATA_QUBIT_COUNT; ++dataIndex) {
+    for (std::size_t dataIndex = 0; dataIndex < STEANE_DATA_QUBIT_COUNT; ++dataIndex) {
       measurementCircuit.back()["MZ"].push_back({
           static_cast<std::uint16_t>(dataIndex),
           static_cast<std::uint16_t>(blockId)});
@@ -390,7 +390,7 @@ TEST_F(SteaneCodeTest, SyndromeScheduleUsesZThenXOrdering) {
   ASSERT_FALSE(encodedCircuit[0].empty());
 
   const CircuitLayout& firstOperation = encodedCircuit[0].front();
-  const int totalMz = CountMzMeasurements(firstOperation);
+  const std::size_t totalMz = CountMzMeasurements(firstOperation);
 
   bool seenZCheck = false;
   bool seenXCheck = false;

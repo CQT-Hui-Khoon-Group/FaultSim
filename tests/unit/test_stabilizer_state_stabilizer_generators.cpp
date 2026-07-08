@@ -47,7 +47,7 @@ std::string SerializePauliOperator(const PauliOperator& p) {
   for (const auto& [coord, ch] : p.second) {
     std::ostringstream key;
     key << '(';
-    for (size_t i = 0; i < coord.size(); ++i) {
+    for (std::size_t i = 0; i < coord.size(); ++i) {
       if (i != 0) {
         key << ',';
       }
@@ -80,7 +80,7 @@ std::multiset<std::string> ToMultiset(const std::vector<PauliOperator>& gens) {
 /// @param numQubits Number of qubits to add to the state.
 /// @param rng Random generator forwarded to the stabilizer-state constructor.
 /// @return Stabilizer state with consecutive registered coordinates.
-StabilizerState MakeRegisteredState(int numQubits, std::mt19937& rng) {
+StabilizerState MakeRegisteredState(std::size_t numQubits, std::mt19937& rng) {
   StabilizerState state(0, rng);
   const std::uint16_t n = numQubits;
   for (std::uint16_t i = 0; i < n; ++i) {
@@ -95,8 +95,8 @@ StabilizerState MakeRegisteredState(int numQubits, std::mt19937& rng) {
 /// @param gens Pauli generators checked pairwise.
 /// @return True if all generator pairs commute under `MultiplyPauliOperators`.
 bool PauliGeneratorsPairwiseCommute(const std::vector<PauliOperator>& gens) {
-  for (size_t i = 0; i < gens.size(); ++i) {
-    for (size_t j = i + 1; j < gens.size(); ++j) {
+  for (std::size_t i = 0; i < gens.size(); ++i) {
+    for (std::size_t j = i + 1; j < gens.size(); ++j) {
       PauliOperator ab = MultiplyPauliOperators(gens[i], gens[j]);
       PauliOperator ba = MultiplyPauliOperators(gens[j], gens[i]);
       if (ab.second != ba.second || ab.first != ba.first) {
@@ -227,7 +227,7 @@ TEST_F(StabilizerGeneratorsMathTest, FilterByCoordinates_KeepsOnlyGeneratorsSupp
 /// support on each row, and pairwise commutation.
 ///////////////////////////////////////////
 TEST_F(StabilizerGeneratorsMathTest, GeneratorCountMatchesQubitCountForPureStabilizerState) {
-  for (int n = 1; n <= 4; ++n) {
+  for (std::size_t n = 1; n <= 4; ++n) {
     StabilizerState state = MakeRegisteredState(n, rng);
     const auto& gens = state.GetStabilizerGenerators();
     EXPECT_EQ(gens.size(), n)

@@ -123,24 +123,24 @@ ExperimentStats SumExperimentStats(
 
 void WriteStratifiedRejectionResults(
     const std::filesystem::path& filename,
-    const std::map<std::int64_t, std::map<int, ExperimentStats>>& allResults) {
+    const std::map<std::int64_t, std::map<std::size_t, ExperimentStats>>& allResults) {
   std::ofstream out(filename, std::ios::binary);
   if (!out.is_open()) {
     throw std::runtime_error("WriteStratifiedRejectionResults: Failed to open file for writing: " + filename.string());
   }
 
-  size_t outerSize = allResults.size();
-  out.write(reinterpret_cast<const char*>(&outerSize), sizeof(size_t));
+  std::size_t outerSize = allResults.size();
+  out.write(reinterpret_cast<const char*>(&outerSize), sizeof(std::size_t));
 
   for (const auto& [lane, faultCountMap] : allResults) {
     const double targetChannelInfidelity = RepresentativeDouble(lane);
     out.write(reinterpret_cast<const char*>(&targetChannelInfidelity), sizeof(double));
 
-    size_t innerSize = faultCountMap.size();
-    out.write(reinterpret_cast<const char*>(&innerSize), sizeof(size_t));
+    std::size_t innerSize = faultCountMap.size();
+    out.write(reinterpret_cast<const char*>(&innerSize), sizeof(std::size_t));
 
     for (const auto& [faultCount, statsTuple] : faultCountMap) {
-      out.write(reinterpret_cast<const char*>(&faultCount), sizeof(int));
+      out.write(reinterpret_cast<const char*>(&faultCount), sizeof(std::size_t));
 
       const auto& [
           totalWeightSum,
@@ -173,22 +173,22 @@ bool StratifiedResultsFileMatchesStatsValueCount(
   }
 
   const auto fileSize = static_cast<std::streamoff>(std::filesystem::file_size(filename));
-  size_t outerSize = 0;
-  probe.read(reinterpret_cast<char*>(&outerSize), sizeof(size_t));
+  std::size_t outerSize = 0;
+  probe.read(reinterpret_cast<char*>(&outerSize), sizeof(std::size_t));
   if (!probe) {
     return false;
   }
 
-  for (size_t i = 0; i < outerSize; ++i) {
+  for (std::size_t i = 0; i < outerSize; ++i) {
     double targetChannelInfidelityFromFile = 0.0;
-    size_t innerSize = 0;
+    std::size_t innerSize = 0;
     probe.read(reinterpret_cast<char*>(&targetChannelInfidelityFromFile), sizeof(double));
-    probe.read(reinterpret_cast<char*>(&innerSize), sizeof(size_t));
+    probe.read(reinterpret_cast<char*>(&innerSize), sizeof(std::size_t));
     if (!probe) {
       return false;
     }
     const auto recordSize = static_cast<std::streamoff>(
-        sizeof(int) + statsValueCount * sizeof(double));
+        sizeof(std::size_t) + statsValueCount * sizeof(double));
     const auto skipSize = static_cast<std::streamoff>(innerSize) * recordSize;
     probe.seekg(skipSize, std::ios::cur);
     if (!probe) {
@@ -210,29 +210,29 @@ std::size_t StratifiedResultsStatsValueCount(
   throw std::runtime_error("ReadStratifiedRejectionResults: Unexpected stats file size: " + filename.string());
 }
 
-std::map<std::int64_t, std::map<int, ExperimentStats>> ReadStratifiedRejectionResults(
+std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> ReadStratifiedRejectionResults(
     const std::filesystem::path& filename) {
   std::ifstream in(filename, std::ios::binary);
   if (!in.is_open()) {
     throw std::runtime_error("ReadStratifiedRejectionResults: Failed to open file " + filename.string());
   }
 
-  std::map<std::int64_t, std::map<int, ExperimentStats>> allResults;
+  std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> allResults;
   const std::size_t statsValueCount = StratifiedResultsStatsValueCount(filename);
 
-  size_t outerSize = 0;
-  in.read(reinterpret_cast<char*>(&outerSize), sizeof(size_t));
+  std::size_t outerSize = 0;
+  in.read(reinterpret_cast<char*>(&outerSize), sizeof(std::size_t));
 
-  for (size_t i = 0; i < outerSize; ++i) {
+  for (std::size_t i = 0; i < outerSize; ++i) {
     double targetChannelInfidelityFromFile = 0.0;
     in.read(reinterpret_cast<char*>(&targetChannelInfidelityFromFile), sizeof(double));
     const std::int64_t lane = QuantizeDouble(targetChannelInfidelityFromFile);
 
-    size_t innerSize = 0;
-    in.read(reinterpret_cast<char*>(&innerSize), sizeof(size_t));
+    std::size_t innerSize = 0;
+    in.read(reinterpret_cast<char*>(&innerSize), sizeof(std::size_t));
 
-    for (size_t j = 0; j < innerSize; ++j) {
-      int faultCount = 0;
+    for (std::size_t j = 0; j < innerSize; ++j) {
+      std::size_t faultCount = 0;
       ExperimentStats stats = {
           0.0,
           0.0,
@@ -243,7 +243,7 @@ std::map<std::int64_t, std::map<int, ExperimentStats>> ReadStratifiedRejectionRe
           0.0,
           0.0};
 
-      in.read(reinterpret_cast<char*>(&faultCount), sizeof(int));
+      in.read(reinterpret_cast<char*>(&faultCount), sizeof(std::size_t));
       in.read(reinterpret_cast<char*>(&std::get<0>(stats)), sizeof(double));
       in.read(reinterpret_cast<char*>(&std::get<1>(stats)), sizeof(double));
       in.read(reinterpret_cast<char*>(&std::get<2>(stats)), sizeof(double));
@@ -284,7 +284,7 @@ void LogisticFixedAsymptotes(
 
 void ValidateConfidenceBandContainsMean(
     const std::string& context,
-    const int faultCount,
+    const std::size_t faultCount,
     const double mean,
     const double lowerCI,
     const double upperCI) {
@@ -307,14 +307,14 @@ bool InvertInformationMatrix(
     const Eigen::Matrix3d& information,
     Eigen::Matrix3d& covariance) {
   double trace = 0.0;
-  for (int i = 0; i < 3; ++i) {
+  for (Eigen::Index i = 0; i < 3; ++i) {
     trace += std::max(0.0, information(i, i));
   }
   const double averageDiagonal = std::max(trace / 3.0, 1.0);
   for (const double ridgeScale : {1e-10, 1e-9, 1e-8, 1e-7, 1e-6}) {
     Eigen::Matrix3d regularized = information;
     const double ridge = ridgeScale * averageDiagonal;
-    for (int i = 0; i < 3; ++i) {
+    for (Eigen::Index i = 0; i < 3; ++i) {
       regularized(i, i) += ridge;
     }
     const Eigen::FullPivLU<Eigen::Matrix3d> decomposition(regularized);
@@ -389,8 +389,8 @@ int ClassifyFaultStratum(
 }
 
 double StratifiedMean(
-    const std::function<std::tuple<double, double>(int)>& predictor,
-    const std::vector<std::pair<int, double>>& faultDistribution) {
+    const std::function<std::tuple<double, double>(std::size_t)>& predictor,
+    const std::vector<std::pair<std::size_t, double>>& faultDistribution) {
   auto sortedFaultDistribution = faultDistribution;
   std::sort(sortedFaultDistribution.begin(), sortedFaultDistribution.end(),
       [](const auto& left, const auto& right) { return left.second > right.second; });
@@ -429,17 +429,18 @@ bool MeanMatchesAnchor(
       absoluteChange / relativeScale <= convergenceThreshold;
 }
 
-int LargestNonMatchingFaultCountBelowHigh(
-    const std::map<int, std::tuple<double, double>>& faultData,
-    const std::set<int>& sampledFaultCounts,
-    const int highFaultCount,
+std::pair<bool, std::size_t> LargestNonMatchingFaultCountBelowHigh(
+    const std::map<std::size_t, std::tuple<double, double>>& faultData,
+    const std::set<std::size_t>& sampledFaultCounts,
+    const std::size_t highFaultCount,
     const double anchorMean,
     const double anchorVariance,
     const double confidenceLevel,
     const double convergenceThreshold,
     const bool anchorAssumedHalf) {
-  int largestNonMatching = -1;
-  for (const int faultCount : sampledFaultCounts) {
+  bool found = false;
+  std::size_t largestNonMatching = 0;
+  for (const std::size_t faultCount : sampledFaultCounts) {
     if (faultCount >= highFaultCount) {
       continue;
     }
@@ -449,24 +450,26 @@ int LargestNonMatchingFaultCountBelowHigh(
     }
     const auto [mean, variance] = faultIt->second;
     if (!MeanMatchesAnchor(mean, variance, anchorMean, anchorVariance, confidenceLevel, convergenceThreshold, anchorAssumedHalf) &&
-        faultCount > largestNonMatching) {
+        (!found || faultCount > largestNonMatching)) {
+      found = true;
       largestNonMatching = faultCount;
     }
   }
-  return largestNonMatching;
+  return {found, largestNonMatching};
 }
 
-int SmallestMatchingFaultCountBelowHigh(
-    const std::map<int, std::tuple<double, double>>& faultData,
-    const std::set<int>& sampledFaultCounts,
-    const int highFaultCount,
+std::pair<bool, std::size_t> SmallestMatchingFaultCountBelowHigh(
+    const std::map<std::size_t, std::tuple<double, double>>& faultData,
+    const std::set<std::size_t>& sampledFaultCounts,
+    const std::size_t highFaultCount,
     const double anchorMean,
     const double anchorVariance,
     const double confidenceLevel,
     const double convergenceThreshold,
     const bool anchorAssumedHalf) {
-  int smallestMatching = -1;
-  for (const int faultCount : sampledFaultCounts) {
+  bool found = false;
+  std::size_t smallestMatching = 0;
+  for (const std::size_t faultCount : sampledFaultCounts) {
     if (faultCount >= highFaultCount) {
       continue;
     }
@@ -476,11 +479,12 @@ int SmallestMatchingFaultCountBelowHigh(
     }
     const auto [mean, variance] = faultIt->second;
     if (MeanMatchesAnchor(mean, variance, anchorMean, anchorVariance, confidenceLevel, convergenceThreshold, anchorAssumedHalf) &&
-        (smallestMatching < 0 || faultCount < smallestMatching)) {
+        (!found || faultCount < smallestMatching)) {
+      found = true;
       smallestMatching = faultCount;
     }
   }
-  return smallestMatching;
+  return {found, smallestMatching};
 }
 
 void AccumulateTrialStats(
@@ -544,7 +548,7 @@ void AppendImportTrialBatch(
     trialWeight[row] = trial.trialWeight;
     trialExpectation[row] = trial.trialExpectation;
     if (usesProtocolRejection) {
-      trialAttemptMass[row] = 1.0 + static_cast<double>(trial.numRejections);
+      trialAttemptMass[row] = 1.0 + trial.numRejections;
     }
     if (!hasRejectTargets) {
       return;

@@ -61,10 +61,7 @@ Eigen::VectorXd SolveConicProblemWithSCS(
   compressedConstraintMatrix.makeCompressed();
 
   const auto ToScsInt = [&context](Eigen::Index value) -> scs_int {
-    if (value < 0 || value > static_cast<Eigen::Index>(std::numeric_limits<scs_int>::max())) {
-      throw std::overflow_error(context + ": value exceeds SCS integer range.");
-    }
-    return static_cast<scs_int>(value);
+    return CheckedIntegerCast<scs_int>(value, context + " SCS integer value");
   };
 
   std::vector<scs_float> matrixValues;
@@ -114,7 +111,9 @@ Eigen::VectorXd SolveConicProblemWithSCS(
   ScsCone cone{};
   cone.z = zeroConeSize;
   cone.q = socSizes.empty() ? SCS_NULL : socSizes.data();
-  cone.qsize = ToScsInt(static_cast<Eigen::Index>(socSizes.size()));
+  cone.qsize = CheckedIntegerCast<scs_int>(
+      socSizes.size(),
+      context + " second-order cone count");
 
   ScsSettings settings{};
   scs_set_default_settings(&settings);
@@ -147,7 +146,7 @@ Eigen::VectorXd SolveConicProblemWithSCS(
 }
 
 const std::unordered_map<std::string, CircuitLayout>& GetStabilizerChannelCircuitLayouts(
-    int numQubits) {
+    std::size_t numQubits) {
   if (numQubits == 1) {
     static const std::unordered_map<std::string, CircuitLayout> singleQubitCircuits =
         ConstructStabilizerChannelCircuitLayouts(1);
@@ -162,7 +161,7 @@ const std::unordered_map<std::string, CircuitLayout>& GetStabilizerChannelCircui
       "GetStabilizerChannelCircuitLayouts: numQubits must be 1 or 2, got " + std::to_string(numQubits));
 }
 
-CircuitLayout ConstructGHZCircuit(int n) {
+CircuitLayout ConstructGHZCircuit(std::size_t n) {
   if (n < 2 || n > 9) {
     throw std::invalid_argument(
         "ConstructGHZCircuit: n must be in [2, 9], got " + std::to_string(n));
@@ -172,15 +171,15 @@ CircuitLayout ConstructGHZCircuit(int n) {
   layout.emplace_back();
   layout.back()["H"] = {QubitCoordinates{0}};
 
-  const int maxRound = static_cast<int>(std::bit_width(static_cast<unsigned>(n - 1)));
-  for (int round = 1; round <= maxRound; ++round) {
-    const int offset = 1 << (round - 1);
-    const int pairCount = 1 << (round - 1);
+  const std::size_t maxRound = std::bit_width(n - 1);
+  for (std::size_t round = 1; round <= maxRound; ++round) {
+    const std::size_t offset = std::size_t{1} << (round - 1);
+    const std::size_t pairCount = std::size_t{1} << (round - 1);
     std::vector<QubitCoordinates> cnotQubits;
-    cnotQubits.reserve(static_cast<size_t>(2 * pairCount));
-    for (int k = 0; k < pairCount; ++k) {
-      const int control = k;
-      const int target = k + offset;
+    cnotQubits.reserve(2 * pairCount);
+    for (std::size_t k = 0; k < pairCount; ++k) {
+      const std::size_t control = k;
+      const std::size_t target = k + offset;
       if (target < n) {
         cnotQubits.push_back(QubitCoordinates{static_cast<std::uint16_t>(control)});
         cnotQubits.push_back(QubitCoordinates{static_cast<std::uint16_t>(target)});
@@ -195,23 +194,23 @@ CircuitLayout ConstructGHZCircuit(int n) {
   return layout;
 }
 
-const CircuitLayout& GetGhzCircuitLayout(int n) {
+const CircuitLayout& GetGhzCircuitLayout(std::size_t n) {
   if (n < 2 || n > 9) {
     throw std::invalid_argument(
         "GetGhzCircuitLayout: n must be in [2, 9], got " + std::to_string(n));
   }
   static const std::array<CircuitLayout, 8> ghzCircuitLayouts = [] {
     std::array<CircuitLayout, 8> layouts{};
-    for (int qubitCount = 2; qubitCount <= 9; ++qubitCount) {
-      layouts[static_cast<size_t>(qubitCount - 2)] = ConstructGHZCircuit(qubitCount);
+    for (std::size_t qubitCount = 2; qubitCount <= 9; ++qubitCount) {
+      layouts[qubitCount - 2] = ConstructGHZCircuit(qubitCount);
     }
     return layouts;
   }();
-  return ghzCircuitLayouts[static_cast<size_t>(n - 2)];
+  return ghzCircuitLayouts[n - 2];
 }
 
 std::vector<std::pair<std::string, Eigen::MatrixXcd>> GetOrderedPauliBasis(
-    int numQubits) {
+    std::size_t numQubits) {
   if (numQubits < 1) {
     throw std::invalid_argument("GetOrderedPauliBasis: numQubits must be at least 1.");
   }
@@ -227,7 +226,7 @@ std::vector<std::pair<std::string, Eigen::MatrixXcd>> GetOrderedPauliBasis(
       {"", Eigen::MatrixXcd::Identity(1, 1)}
   };
 
-  for (int qubitIndex = 0; qubitIndex < numQubits; ++qubitIndex) {
+  for (std::size_t qubitIndex = 0; qubitIndex < numQubits; ++qubitIndex) {
     std::vector<std::pair<std::string, Eigen::MatrixXcd>> currentPaulis = std::move(pauliOperators);
 
     pauliOperators.clear();
@@ -252,7 +251,7 @@ std::vector<std::pair<std::string, Eigen::MatrixXcd>> GetOrderedPauliBasis(
 }
 
 std::unordered_map<std::string, Eigen::MatrixXcd> GetPauliOperators(
-    int numQubits) {
+    std::size_t numQubits) {
   const auto orderedBasis = GetOrderedPauliBasis(numQubits);
   std::unordered_map<std::string, Eigen::MatrixXcd> namedPaulis;
   namedPaulis.reserve(orderedBasis.size());
@@ -364,7 +363,7 @@ const std::unordered_map<std::string, Eigen::MatrixXcd>& GetTwoQubitCliffordOper
 }
 
 const std::unordered_map<std::string, Eigen::MatrixXcd>& GetCliffordOperators(
-    int numQubits) {
+    std::size_t numQubits) {
   if (numQubits == 1) {
     return GetSingleQubitCliffordOperators();
   }
@@ -376,7 +375,7 @@ const std::unordered_map<std::string, Eigen::MatrixXcd>& GetCliffordOperators(
 }
 
 std::unordered_map<std::string, CircuitLayout> ConstructStabilizerChannelCircuitLayouts(
-    int numQubits) {
+    std::size_t numQubits) {
   std::unordered_map<std::string, CircuitLayout> stabilizerChannelCircuitLayouts;
 
   if (numQubits == 1) {
@@ -608,17 +607,17 @@ std::unordered_map<std::string, CircuitLayout> ConstructStabilizerChannelCircuit
 Eigen::MatrixXcd ApplyChannel(
     const Eigen::MatrixXd& channelPTM,
     const Eigen::MatrixXcd& rho) {
-  size_t dimension = rho.rows();
+  std::size_t dimension = rho.rows();
   if (!std::has_single_bit(dimension)) {
     throw std::invalid_argument("ApplyChannel: rho size is not a power of 2.");
   }
-  size_t numQubits = std::countr_zero(dimension);
-  const auto pauliBasis = GetOrderedPauliBasis(static_cast<int>(numQubits));
-  const size_t pauliBasisSize = pauliBasis.size();
+  const std::size_t numQubits = std::countr_zero(dimension);
+  const auto pauliBasis = GetOrderedPauliBasis(numQubits);
+  const std::size_t pauliBasisSize = pauliBasis.size();
 
   Eigen::VectorXd inputPauliVec(pauliBasisSize);
   {
-    size_t i = 0;
+    std::size_t i = 0;
     for (const auto& [_, pauliMatrix] : pauliBasis) {
       inputPauliVec[i] = (1.0 / dimension) * (pauliMatrix * rho).trace().real();
       ++i;
@@ -629,7 +628,7 @@ Eigen::MatrixXcd ApplyChannel(
 
   Eigen::MatrixXcd rhoPrime = Eigen::MatrixXcd::Zero(dimension, dimension);
   {
-    size_t i = 0;
+    std::size_t i = 0;
     for (const auto& [_, pauliMatrix] : pauliBasis) {
       rhoPrime += outputPauliVec[i] * pauliMatrix;
       ++i;
@@ -642,7 +641,7 @@ Eigen::MatrixXcd ApplyChannel(
 Eigen::MatrixXcd ApplyChannel(
     const std::vector<Eigen::MatrixXcd>& krausOperators,
     const Eigen::MatrixXcd& rho) {
-  int dimension = rho.rows();
+  const Eigen::Index dimension = rho.rows();
   Eigen::MatrixXcd result = Eigen::MatrixXcd::Zero(dimension, dimension);
   for (const auto& K : krausOperators) {
     result += K * rho * K.adjoint();
@@ -662,10 +661,13 @@ Eigen::MatrixXd ComputePauliTransferMatrix(
   if (linearDimension <= 0) {
     throw std::invalid_argument("ComputePauliTransferMatrix: operator dimension must be positive.");
   }
-  if (!std::has_single_bit(static_cast<size_t>(linearDimension))) {
+  const std::size_t dimension = CheckedIntegerCast<std::size_t>(
+      linearDimension,
+      "ComputePauliTransferMatrix operator dimension");
+  if (!std::has_single_bit(dimension)) {
     throw std::invalid_argument("ComputePauliTransferMatrix: operator dimension must be a power of 2.");
   }
-  for (size_t index = 0; index < krausOperators.size(); ++index) {
+  for (std::size_t index = 0; index < krausOperators.size(); ++index) {
     const auto& op = krausOperators[index];
     if (op.rows() != linearDimension || op.cols() != linearDimension) {
       throw std::invalid_argument(
@@ -674,16 +676,15 @@ Eigen::MatrixXd ComputePauliTransferMatrix(
     }
   }
 
-  size_t dimension = static_cast<size_t>(linearDimension);
-  size_t numQubits = std::countr_zero(dimension);
-  const auto pauliBasis = GetOrderedPauliBasis(static_cast<int>(numQubits));
-  const size_t pauliBasisSize = pauliBasis.size();
+  const std::size_t numQubits = std::countr_zero(dimension);
+  const auto pauliBasis = GetOrderedPauliBasis(numQubits);
+  const std::size_t pauliBasisSize = pauliBasis.size();
 
   Eigen::MatrixXd channelPTM = Eigen::MatrixXd::Zero(pauliBasisSize, pauliBasisSize);
-  for (size_t col = 0; col < pauliBasisSize; ++col) {
+  for (std::size_t col = 0; col < pauliBasisSize; ++col) {
     const Eigen::MatrixXcd& colMat = pauliBasis[col].second;
     Eigen::MatrixXcd transformed = ApplyChannel(krausOperators, colMat);
-    for (size_t row = 0; row < pauliBasisSize; ++row) {
+    for (std::size_t row = 0; row < pauliBasisSize; ++row) {
       const double elementSum =
           (pauliBasis[row].second * transformed).trace().real() / dimension;
       channelPTM(row, col) = (std::abs(elementSum) < 1e-10 ? 0.0 : elementSum);
@@ -703,15 +704,18 @@ std::pair<std::unordered_map<std::string, std::complex<double>>, double> Decompo
   if (opDim <= 0) {
     throw std::invalid_argument("DecomposeOperatorInPauliBasis: operator dimension must be positive.");
   }
-  if (!std::has_single_bit(static_cast<size_t>(opDim))) {
+  const std::size_t dimension = CheckedIntegerCast<std::size_t>(
+      opDim,
+      "DecomposeOperatorInPauliBasis operator dimension");
+  if (!std::has_single_bit(dimension)) {
     throw std::invalid_argument("DecomposeOperatorInPauliBasis: operator dimension must be a power of 2.");
   }
-  const int numQubits = static_cast<int>(std::countr_zero(static_cast<size_t>(opDim)));
-  const double dimension = quantumOperator.rows();
+  const std::size_t numQubits = std::countr_zero(dimension);
+  const double dimensionScale = quantumOperator.rows();
   const auto pauliOperators = GetPauliOperators(numQubits);
 
   double trace = (quantumOperator.adjoint() * quantumOperator).trace().real();
-  double operatorWeight = trace / dimension;
+  double operatorWeight = trace / dimensionScale;
   auto normalizedOperator = quantumOperator / std::sqrt(operatorWeight);
   
   std::unordered_map<std::string, std::complex<double>> pauliDecomposition;
@@ -747,20 +751,22 @@ std::pair<std::unordered_map<std::string, std::complex<double>>, double> Decompo
   if (opDim <= 0) {
     throw std::invalid_argument("DecomposeOperatorInCliffordBasis: operator dimension must be positive.");
   }
-  if (!std::has_single_bit(static_cast<size_t>(opDim))) {
+  const std::size_t dimensionSize = CheckedIntegerCast<std::size_t>(
+      opDim,
+      "DecomposeOperatorInCliffordBasis operator dimension");
+  if (!std::has_single_bit(dimensionSize)) {
     throw std::invalid_argument("DecomposeOperatorInCliffordBasis: operator dimension must be a power of 2.");
   }
-  const int numQubits = static_cast<int>(std::countr_zero(static_cast<size_t>(opDim)));
+  const std::size_t numQubits = std::countr_zero(dimensionSize);
 
   double trace = (quantumOperator.adjoint() * quantumOperator).trace().real();
   double operatorWeight = trace / opDim;
   auto normalizedOperator = quantumOperator / std::sqrt(operatorWeight);
 
   const auto ToScsInt = [](Eigen::Index value) -> scs_int {
-    if (value < 0 || value > static_cast<Eigen::Index>(std::numeric_limits<scs_int>::max())) {
-      throw std::overflow_error("DecomposeOperatorInCliffordBasis: value exceeds SCS integer range.");
-    }
-    return static_cast<scs_int>(value);
+    return CheckedIntegerCast<scs_int>(
+        value,
+        "DecomposeOperatorInCliffordBasis SCS integer value");
   };
   const std::vector<std::pair<std::string, Eigen::MatrixXcd>>* sortedCliffordOperatorsPtr = nullptr;
   if (numQubits == 1) {
@@ -803,7 +809,9 @@ std::pair<std::unordered_map<std::string, std::complex<double>>, double> Decompo
       *sortedCliffordOperatorsPtr;
   const Eigen::Index dimension = normalizedOperator.rows();
   const Eigen::Index numMatrixEntries = dimension * dimension;
-  const Eigen::Index numCoefficients = static_cast<Eigen::Index>(sortedCliffordOperators.size());
+  const Eigen::Index numCoefficients = CheckedIntegerCast<Eigen::Index>(
+      sortedCliffordOperators.size(),
+      "DecomposeOperatorInCliffordBasis coefficient count");
   const Eigen::Index numVariables = 3 * numCoefficients;
   const Eigen::Index numEqualityConstraints = 2 * numMatrixEntries;
   const Eigen::Index numConstraints = numEqualityConstraints + 3 * numCoefficients;
@@ -909,10 +917,13 @@ std::vector<std::pair<std::unordered_map<std::string, std::complex<double>>, dou
   if (linearDimension <= 0) {
     throw std::invalid_argument("DecomposeKrausOperators: operator dimension must be positive.");
   }
-  if (!std::has_single_bit(static_cast<size_t>(linearDimension))) {
+  const std::size_t dimensionSize = CheckedIntegerCast<std::size_t>(
+      linearDimension,
+      "DecomposeKrausOperators operator dimension");
+  if (!std::has_single_bit(dimensionSize)) {
     throw std::invalid_argument("DecomposeKrausOperators: operator dimension must be a power of 2.");
   }
-  for (size_t index = 0; index < krausOperators.size(); ++index) {
+  for (std::size_t index = 0; index < krausOperators.size(); ++index) {
     const auto& op = krausOperators[index];
     if (op.rows() != linearDimension || op.cols() != linearDimension) {
       throw std::invalid_argument(
@@ -933,7 +944,7 @@ std::vector<std::pair<std::unordered_map<std::string, std::complex<double>>, dou
         "DecomposeKrausOperators: basisType must be either 'Pauli' or 'Clifford'.");
   }
 
-  const double dimension = krausOperators.front().rows();
+  const double dimension = linearDimension;
   std::vector<std::pair<std::unordered_map<std::string, std::complex<double>>, double>> results;
   results.reserve(krausOperators.size());
 
@@ -1047,7 +1058,7 @@ const std::unordered_map<std::string, Eigen::MatrixXd>& GetTwoQubitStabilizerCha
 }
 
 const std::unordered_map<std::string, Eigen::MatrixXd>& GetStabilizerChannelPTMs(
-    int numQubits) {
+    std::size_t numQubits) {
   if (numQubits == 1) {
     return GetSingleQubitStabilizerChannelPTMs();
   } else if (numQubits == 2) {
@@ -1058,37 +1069,37 @@ const std::unordered_map<std::string, Eigen::MatrixXd>& GetStabilizerChannelPTMs
 
 Eigen::MatrixXcd ConstructChoiFromKraus(
     const std::vector<Eigen::MatrixXcd>& krausOperators) {
-  size_t dimension = krausOperators.front().rows();
+  std::size_t dimension = krausOperators.front().rows();
   
-  size_t choiDimension = dimension * dimension;
+  std::size_t choiDimension = dimension * dimension;
   Eigen::MatrixXcd choiMatrix = Eigen::MatrixXcd::Zero(choiDimension, choiDimension);
 
   for (const auto& krausOperator : krausOperators) {
     Eigen::VectorXcd krausVector(choiDimension);
-    for (size_t col = 0; col < dimension; ++col) {
-      for (size_t row = 0; row < dimension; ++row) {
+    for (std::size_t col = 0; col < dimension; ++col) {
+      for (std::size_t row = 0; row < dimension; ++row) {
         krausVector(row + (col * dimension)) = krausOperator(row, col);
       }
     }
     choiMatrix += krausVector * krausVector.adjoint();
   }
-  return choiMatrix / (double)(dimension);
+  return choiMatrix / dimension;
 }
 
 Eigen::MatrixXd ConstructPTMFromChoi(
     const Eigen::MatrixXcd& choi) {
-  size_t choiDimension = choi.rows();
+  std::size_t choiDimension = choi.rows();
   if (!std::has_single_bit(choiDimension)) {
     throw std::invalid_argument("ConstructPTMFromChoi: Choi size is not a power of 2.");
   }
 
-  size_t numQubits = std::countr_zero(choiDimension) / 2;
-  const auto pauliBasis = GetOrderedPauliBasis(static_cast<int>(numQubits));
-  const size_t pauliBasisSize = pauliBasis.size();
+  const std::size_t numQubits = std::countr_zero(choiDimension) / 2;
+  const auto pauliBasis = GetOrderedPauliBasis(numQubits);
+  const std::size_t pauliBasisSize = pauliBasis.size();
 
   Eigen::MatrixXd channelPTM = Eigen::MatrixXd::Zero(pauliBasisSize, pauliBasisSize);
-  for (size_t row = 0; row < pauliBasisSize; ++row) {
-    for (size_t col = 0; col < pauliBasisSize; ++col) {
+  for (std::size_t row = 0; row < pauliBasisSize; ++row) {
+    for (std::size_t col = 0; col < pauliBasisSize; ++col) {
       const Eigen::MatrixXcd product =
           choi * Eigen::kroneckerProduct(pauliBasis[col].second.transpose(), pauliBasis[row].second).eval();
       channelPTM(row, col) = product.trace().real();
@@ -1100,35 +1111,39 @@ Eigen::MatrixXd ConstructPTMFromChoi(
 
 Eigen::MatrixXcd ConstructChoiFromPTM(
     const Eigen::MatrixXd& channelPTM) {
-  size_t PTMDimension = channelPTM.rows();
+  std::size_t PTMDimension = channelPTM.rows();
   if (!std::has_single_bit(PTMDimension)) {
     throw std::invalid_argument("ConstructChoiFromPTM: Channel PTM size is not a power of 2.");
   }
-  size_t numQubits = std::countr_zero(PTMDimension) / 2;
-  size_t dimension = 1 << numQubits;
-  const auto pauliBasis = GetOrderedPauliBasis(static_cast<int>(numQubits));
+  const std::size_t numQubits = std::countr_zero(PTMDimension) / 2;
+  const std::size_t dimension = std::size_t{1} << numQubits;
+  const auto pauliBasis = GetOrderedPauliBasis(numQubits);
 
   Eigen::MatrixXcd choi = Eigen::MatrixXcd::Zero(PTMDimension, PTMDimension);
-  for (size_t row = 0; row < pauliBasis.size(); ++row) {
-    for (size_t col = 0; col < pauliBasis.size(); ++col) {
+  for (std::size_t row = 0; row < pauliBasis.size(); ++row) {
+    for (std::size_t col = 0; col < pauliBasis.size(); ++col) {
       choi += channelPTM(row, col) *
           Eigen::kroneckerProduct(pauliBasis[col].second.transpose(), pauliBasis[row].second).eval();
     }
   }
-  return choi / (double)(dimension * dimension);
+  return choi / (dimension * dimension);
 }
 
 std::vector<Eigen::MatrixXcd> ConstructKrausFromChoi(
     const Eigen::MatrixXcd& choi) {
-  size_t choiDimension = choi.rows();
-  if (choiDimension == 0 || choiDimension != (size_t)choi.cols()) {
+  std::size_t choiDimension = choi.rows();
+  const std::size_t choiColumnCount = choi.cols();
+  if (choiDimension == 0 || choiDimension != choiColumnCount) {
     throw std::invalid_argument("ConstructKrausFromChoi: Choi must be a non-empty square matrix.");
   }
   if (!std::has_single_bit(choiDimension)) {
     throw std::invalid_argument("ConstructKrausFromChoi: Choi size is not a power of 2.");
   }
-  size_t numQubits = std::countr_zero(choiDimension) / 2;
-  int dimension = 1 << numQubits;
+  const std::size_t numQubits = std::countr_zero(choiDimension) / 2;
+  const std::size_t dimensionSize = std::size_t{1} << numQubits;
+  const Eigen::Index dimension = CheckedIntegerCast<Eigen::Index>(
+      dimensionSize,
+      "ConstructKrausFromChoi Kraus operator dimension");
 
   const Eigen::MatrixXcd skewHermitian = choi - choi.adjoint();
   const double skewNorm = skewHermitian.norm();
@@ -1177,8 +1192,8 @@ std::vector<Eigen::MatrixXcd> ConstructKrausFromChoi(
     double sqrtLambda = std::sqrt(lambda);
     Eigen::VectorXcd gamma = eigenVectors.col(i);
     Eigen::MatrixXcd krausOperator = Eigen::MatrixXcd::Zero(dimension, dimension);
-    for (int col = 0; col < dimension; ++col) {
-      for (int row = 0; row < dimension; ++row) {
+    for (Eigen::Index col = 0; col < dimension; ++col) {
+      for (Eigen::Index row = 0; row < dimension; ++row) {
         krausOperator(row, col) = gamma(row + (col * dimension));
       }
     }
@@ -1200,11 +1215,13 @@ bool CheckChannelsFormBasis(
   
   // Get the dimension from the first PTM
   auto firstPTM = basisChannelPTMs.begin()->second;
-  size_t PTMDimension = firstPTM.rows();
-  
-  if ((size_t)(firstPTM.cols()) != PTMDimension) {
+  const Eigen::Index PTMDimensionIndex = firstPTM.rows();
+  if (PTMDimensionIndex <= 0 || firstPTM.cols() != PTMDimensionIndex) {
     throw std::invalid_argument("CheckChannelsFormBasis: Channel PTM must be square.");
   }
+  const std::size_t PTMDimension = CheckedIntegerCast<std::size_t>(
+      PTMDimensionIndex,
+      "CheckChannelsFormBasis PTM dimension");
   if (!std::has_single_bit(PTMDimension) ||
       (std::countr_zero(PTMDimension) % 2 != 0)) {
     throw std::invalid_argument("CheckChannelsFormBasis: Channel PTM size is not a power of 2.");
@@ -1212,7 +1229,8 @@ bool CheckChannelsFormBasis(
   
   // Check that all PTMs have the same dimension and are trace-preserving
   for (const auto& [channelLabel, channelPTM] : basisChannelPTMs) {
-    if ((size_t)(channelPTM.rows()) != PTMDimension || (size_t)(channelPTM.cols()) != PTMDimension) {
+    if (channelPTM.rows() != PTMDimensionIndex ||
+        channelPTM.cols() != PTMDimensionIndex) {
       throw std::invalid_argument("CheckChannelsFormBasis: All PTMs must have the same dimension.");
     }
     
@@ -1221,7 +1239,7 @@ bool CheckChannelsFormBasis(
     if (std::abs(channelPTM(0, 0) - 1.0) > 1e-10) {
       throw std::invalid_argument("CheckChannelsFormBasis: Channel " + channelLabel + " is not trace-preserving (identity coefficient != 1).");
     }
-    for (size_t j = 1; j < PTMDimension; ++j) {
+    for (std::size_t j = 1; j < PTMDimension; ++j) {
       if (std::abs(channelPTM(0, j)) > 1e-10) {
         throw std::invalid_argument("CheckChannelsFormBasis: Channel " + channelLabel + " is not trace-preserving (non-identity coefficients in first row != 0).");
       }
@@ -1231,7 +1249,7 @@ bool CheckChannelsFormBasis(
   // For trace-preserving maps, the affine space has dimension d^2(d^2-1).
   // We flatten full PTMs and correct for the fixed affine offset by subtracting
   // one unit from the measured matrix rank.
-  size_t expectedRank = PTMDimension * (PTMDimension - 1);
+  std::size_t expectedRank = PTMDimension * (PTMDimension - 1);
 
   // If we have fewer channels than the expected rank, they can't span the space
   if (basisChannelPTMs.size() < expectedRank) {
@@ -1241,7 +1259,7 @@ bool CheckChannelsFormBasis(
   // Create a matrix where each column is a flattened full PTM.
   Eigen::MatrixXd basisMatrix(PTMDimension * PTMDimension, basisChannelPTMs.size());
   
-  size_t col = 0;
+  std::size_t col = 0;
   for (const auto& [channelLabel, channelPTM] : basisChannelPTMs) {
     // Flatten full PTM in column-major order.
     Eigen::VectorXd componentVector = channelPTM.reshaped(PTMDimension * PTMDimension, 1);
@@ -1250,7 +1268,7 @@ bool CheckChannelsFormBasis(
   
   // Numerical rank via LU decomposition
   Eigen::FullPivLU<Eigen::MatrixXd> lu(basisMatrix);
-  size_t rank = lu.rank() - 1;
+  std::size_t rank = lu.rank() - 1;
   
   // The channels form a basis if the rank equals the expected dimension
   return rank == expectedRank;
@@ -1277,7 +1295,9 @@ bool CheckChannelsSpanChannel(
   }
 
   const Eigen::Index numFlattenedEntries = PTMDimension * PTMDimension;
-  const Eigen::Index numSpanningPTMs = static_cast<Eigen::Index>(spanningChannelPTMs.size());
+  const Eigen::Index numSpanningPTMs = CheckedIntegerCast<Eigen::Index>(
+      spanningChannelPTMs.size(),
+      "CheckChannelsSpanChannel spanning channel count");
   Eigen::MatrixXd spanningColumnMatrix(numFlattenedEntries, numSpanningPTMs);
   Eigen::Index columnIndex = 0;
   for (const auto& spanningEntry : spanningChannelPTMs) {
@@ -1302,11 +1322,11 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
   const double frobeniusTolerance = std::max(TOLERANCE, 1e-6);
   const double validationTolerance = std::max(TOLERANCE, 1e-12);
   
-  size_t PTMDimension = channelPTM.rows();
+  std::size_t PTMDimension = channelPTM.rows();
   if (!std::has_single_bit(PTMDimension)) {
     throw std::invalid_argument("CalculateChannelDistribution: Channel PTM size is not a power of 2.");
   }
-  size_t numQubits = std::countr_zero(PTMDimension) / 2;
+  std::size_t numQubits = std::countr_zero(PTMDimension) / 2;
   
   if (std::fabs(channelPTM(0, 0) - 1.0) > 1e-12) {
     throw std::invalid_argument(
@@ -1323,15 +1343,21 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
   if (basisChannelPTMs.empty()) {
     relevantBasisChannelPTMsPtr = &GetStabilizerChannelPTMs(numQubits);
   } else {
-    size_t basisPTMDimension = basisChannelPTMs.begin()->second.rows();
+    std::size_t basisPTMDimension = basisChannelPTMs.begin()->second.rows();
     if (basisPTMDimension != PTMDimension) {
       throw std::invalid_argument("CalculateChannelDistribution: Basis channel PTMs dimension is not the same as the channel PTM dimension.");
     }
     relevantBasisChannelPTMsPtr = &basisChannelPTMs;
   }
   const std::unordered_map<std::string, Eigen::MatrixXd>& relevantBasisChannelPTMs = *relevantBasisChannelPTMsPtr;
-  int numChannels = relevantBasisChannelPTMs.size();
-  int numPTMEntries = channelPTM.rows() * channelPTM.cols();
+  const std::size_t numChannels = relevantBasisChannelPTMs.size();
+  const int solverNumChannels = CheckedIntegerCast<int>(
+      numChannels,
+      "CalculateChannelDistribution basis channel count");
+  const Eigen::Index numPTMEntries = channelPTM.rows() * channelPTM.cols();
+  const int solverNumPTMEntries = CheckedIntegerCast<int>(
+      numPTMEntries,
+      "CalculateChannelDistribution PTM entry count");
 
   std::string dominantChannelLabel;
   Eigen::MatrixXd dominantChannelPTM;
@@ -1368,11 +1394,11 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
           dominantChannelPTM,
           nonDominantBasisChannelPTMs,
           TOLERANCE);
-  const int numOptimizedChannels = includeDominantChannel ? numChannels : numChannels - 1;
+  const int numOptimizedChannels = includeDominantChannel ? solverNumChannels : solverNumChannels - 1;
 
-  int numEqConst = numPTMEntries + 1;  // +1 for normalization constraint
-  int numIneqConst = 1;                // one global proxy L1 cap
-  int numVars = 2 * numOptimizedChannels + 1;  // 2 vars per optimized channel + 1 for alpha
+  const int numEqConst = solverNumPTMEntries + 1;  // +1 for normalization constraint
+  const int numIneqConst = 1;                // one global proxy L1 cap
+  const int numVars = 2 * numOptimizedChannels + 1;  // 2 vars per optimized channel + 1 for alpha
 
   // Build equality constraint matrix for LP (including normalization constraint row)
   Eigen::MatrixXd eqA(numEqConst, numVars);
@@ -1417,7 +1443,7 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
   CoinPackedMatrix matrix(false, 0, 0);
   matrix.setDimensions(0, numVars);
   // Append equality constraints
-  for (int i = 0; i < eqA.rows(); ++i) {
+  for (Eigen::Index i = 0; i < eqA.rows(); ++i) {
     CoinPackedVector rowVec;
     for (int j = 0; j < numVars; ++j) {
       double value = eqA(i, j);
@@ -1428,7 +1454,7 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
     matrix.appendRow(rowVec);
   }
   // Append inequality constraints
-  for (int i = 0; i < ineqA.rows(); ++i) {
+  for (Eigen::Index i = 0; i < ineqA.rows(); ++i) {
     CoinPackedVector rowVec;
     for (int j = 0; j < numVars; ++j) {
       double value = ineqA(i, j);
@@ -1529,12 +1555,12 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
   const double frobeniusTolerance = std::max(TOLERANCE, 1e-6);
   const double validationTolerance = std::max(TOLERANCE, 1e-12);
 
-  const size_t PTMDimension = channelPTM.rows();
+  const std::size_t PTMDimension = channelPTM.rows();
   if (!std::has_single_bit(PTMDimension)) {
     throw std::invalid_argument(
         "CalculateSparseChannelDistribution: Channel PTM size is not a power of 2.");
   }
-  const size_t numQubits = std::countr_zero(PTMDimension) / 2;
+  const std::size_t numQubits = std::countr_zero(PTMDimension) / 2;
 
   if (std::fabs(channelPTM(0, 0) - 1.0) > 1e-12) {
     std::cout << "Channel PTM:\n" << channelPTM << "\n";
@@ -1556,7 +1582,7 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
   if (basisChannelPTMs.empty()) {
     relevantBasisChannelPTMsPtr = &GetStabilizerChannelPTMs(numQubits);
   } else {
-    const size_t basisPTMDimension = basisChannelPTMs.begin()->second.rows();
+    const std::size_t basisPTMDimension = basisChannelPTMs.begin()->second.rows();
     if (basisPTMDimension != PTMDimension) {
       throw std::invalid_argument(
           "CalculateSparseChannelDistribution: Basis channel PTMs dimension is not the same "
@@ -1574,7 +1600,10 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
   }
   std::sort(channelLabels.begin(), channelLabels.end());
 
-  const int numPTMEntries = channelPTM.size();
+  const Eigen::Index numPTMEntries = channelPTM.size();
+  const int solverNumPTMEntries = CheckedIntegerCast<int>(
+      numPTMEntries,
+      "ComputeClosestProbabilisticMixture PTM entry count");
   const Eigen::VectorXd targetVector = channelPTM.reshaped(numPTMEntries, 1).eval();
 
   std::string dominantChannelLabel;
@@ -1620,15 +1649,17 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
     }
     optimizedChannelLabels.push_back(channelLabel);
   }
-  const int numOptimizedChannels = static_cast<int>(optimizedChannelLabels.size());
+  const int numOptimizedChannels = CheckedIntegerCast<int>(
+      optimizedChannelLabels.size(),
+      "ComputeClosestProbabilisticMixture optimized channel count");
 
   std::vector<Eigen::VectorXd> optimizedBasisVectors;
-  optimizedBasisVectors.reserve(numOptimizedChannels);
+  optimizedBasisVectors.reserve(optimizedChannelLabels.size());
   for (const std::string& channelLabel : optimizedChannelLabels) {
     optimizedBasisVectors.push_back(relevantBasisChannelPTMs.at(channelLabel).reshaped(numPTMEntries, 1).eval());
   }
 
-  const int standardNumEqConst = numPTMEntries + 1;
+  const int standardNumEqConst = solverNumPTMEntries + 1;
   const int standardNumIneqConst = 1;
   const int standardNumVars = 2 * numOptimizedChannels + 1;
   Eigen::MatrixXd standardEqA(standardNumEqConst, standardNumVars);
@@ -1659,7 +1690,7 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
 
   CoinPackedMatrix standardMatrix(false, 0, 0);
   standardMatrix.setDimensions(0, standardNumVars);
-  for (int rowIndex = 0; rowIndex < standardEqA.rows(); ++rowIndex) {
+  for (Eigen::Index rowIndex = 0; rowIndex < standardEqA.rows(); ++rowIndex) {
     CoinPackedVector rowVector;
     for (int columnIndex = 0; columnIndex < standardNumVars; ++columnIndex) {
       const double value = standardEqA(rowIndex, columnIndex);
@@ -1669,7 +1700,7 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
     }
     standardMatrix.appendRow(rowVector);
   }
-  for (int rowIndex = 0; rowIndex < standardIneqA.rows(); ++rowIndex) {
+  for (Eigen::Index rowIndex = 0; rowIndex < standardIneqA.rows(); ++rowIndex) {
     CoinPackedVector rowVector;
     for (int columnIndex = 0; columnIndex < standardNumVars; ++columnIndex) {
       const double value = standardIneqA(rowIndex, columnIndex);
@@ -2122,16 +2153,19 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
         "CalculateSparseApproximateChannelDistribution: approximationFraction must be non-negative.");
   }
 
-  const size_t PTMDimension = channelPTM.rows();
-  if (channelPTM.cols() != static_cast<Eigen::Index>(PTMDimension)) {
+  const Eigen::Index PTMDimensionIndex = channelPTM.rows();
+  if (channelPTM.cols() != PTMDimensionIndex) {
     throw std::invalid_argument(
         "CalculateSparseApproximateChannelDistribution: Channel PTM must be square.");
   }
+  const std::size_t PTMDimension = CheckedIntegerCast<std::size_t>(
+      PTMDimensionIndex,
+      "CalculateSparseApproximateChannelDistribution PTM dimension");
   if (!std::has_single_bit(PTMDimension)) {
     throw std::invalid_argument(
         "CalculateSparseApproximateChannelDistribution: Channel PTM size is not a power of 2.");
   }
-  const size_t numQubits = std::countr_zero(PTMDimension) / 2;
+  const std::size_t numQubits = std::countr_zero(PTMDimension) / 2;
 
   if (std::fabs(channelPTM(0, 0) - 1.0) > 1e-12) {
     std::cout << "Channel PTM:\n" << channelPTM << "\n";
@@ -2153,8 +2187,8 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
   if (basisChannelPTMs.empty()) {
     relevantBasisChannelPTMsPtr = &GetStabilizerChannelPTMs(numQubits);
   } else {
-    const size_t basisPTMDimension = basisChannelPTMs.begin()->second.rows();
-    if (basisPTMDimension != PTMDimension) {
+    const Eigen::Index basisPTMDimension = basisChannelPTMs.begin()->second.rows();
+    if (basisPTMDimension != PTMDimensionIndex) {
       throw std::invalid_argument(
           "CalculateSparseApproximateChannelDistribution: Basis channel PTMs dimension is not "
           "the same as the channel PTM dimension.");
@@ -2174,8 +2208,14 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
   }
   std::sort(channelLabels.begin(), channelLabels.end());
 
-  const int numChannels = channelLabels.size();
-  const int numPTMEntries = channelPTM.size();
+  const std::size_t numChannels = channelLabels.size();
+  const Eigen::Index numPTMEntries = channelPTM.size();
+  const int solverNumPTMEntries = CheckedIntegerCast<int>(
+      numPTMEntries,
+      "CalculateSparseApproximateChannelDistribution PTM entry count");
+  const int solverPTMDimension = CheckedIntegerCast<int>(
+      PTMDimension,
+      "CalculateSparseApproximateChannelDistribution PTM dimension");
   const Eigen::VectorXd targetVector = channelPTM.reshaped(numPTMEntries, 1).eval();
 
   constexpr double L1_SLACK_FACTOR = 1.02;
@@ -2189,7 +2229,7 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
       standardNegativity += std::abs(weight);
     }
   }
-  int standardSupport = 0;
+  std::size_t standardSupport = 0;
   for (const auto& [_, weight] : standardDistribution) {
     if (std::abs(weight) > DISTRIBUTION_PRUNE_THRESHOLD) {
       ++standardSupport;
@@ -2198,8 +2238,8 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
   const double bigM = std::max(1.0, 2.0 * standardL1Norm + maxStandardWeightMagnitude + 1.0);
   const double l1UpperBound = 1.0 + 2.0 * L1_SLACK_FACTOR * standardNegativity;
   const double targetFrobeniusScale = std::max(1.0, channelPTM.norm());
-  const int numRelaxedEntries = numPTMEntries - static_cast<int>(PTMDimension);
-  const double entryAllowance = std::max(TOLERANCE, approximationFraction * targetFrobeniusScale / std::sqrt(static_cast<double>(std::max(1, numRelaxedEntries))));
+  const int numRelaxedEntries = solverNumPTMEntries - solverPTMDimension;
+  const double entryAllowance = std::max(TOLERANCE, approximationFraction * targetFrobeniusScale / std::sqrt(std::max(1, numRelaxedEntries)));
   const double allowedSquaredFrobeniusError = std::pow(approximationFraction * targetFrobeniusScale, 2) + frobeniusTolerance;
   std::vector<Eigen::VectorXd> basisVectors;
   basisVectors.reserve(numChannels);
@@ -2271,7 +2311,7 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
     weightVars.reserve(numChannels);
     absoluteWeightVars.reserve(numChannels);
     supportVars.reserve(numChannels);
-    for (int channelIndex = 0; channelIndex < numChannels; ++channelIndex) {
+    for (std::size_t channelIndex = 0; channelIndex < numChannels; ++channelIndex) {
       SCIP_VAR* weightVar = nullptr;
       SCIP_VAR* absoluteWeightVar = nullptr;
       SCIP_VAR* supportVar = nullptr;
@@ -2343,7 +2383,7 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
       constraints.push_back(supportBoundConstraint);
     }
 
-    for (int channelIndex = 0; channelIndex < numChannels; ++channelIndex) {
+    for (std::size_t channelIndex = 0; channelIndex < numChannels; ++channelIndex) {
       SCIP_CONS* upperLinkConstraint = nullptr;
       SCIP_CONS* lowerLinkConstraint = nullptr;
       SCIP_CONS* absoluteUpperConstraint = nullptr;
@@ -2463,10 +2503,10 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
       constraints.push_back(l1BoundConstraint);
     }
 
-    for (int entryIndex = 0; entryIndex < numPTMEntries; ++entryIndex) {
+    for (int entryIndex = 0; entryIndex < solverNumPTMEntries; ++entryIndex) {
       SCIP_CONS* reconstructionConstraint = nullptr;
       const double targetEntry = targetVector(entryIndex);
-      const bool isTracePreservationEntry = entryIndex % static_cast<int>(PTMDimension) == 0;
+      const bool isTracePreservationEntry = entryIndex % solverPTMDimension == 0;
       const bool isExactEntry =
           isTracePreservationEntry || std::abs(targetEntry) <= TOLERANCE;
       const double lowerReconstructionBound =
@@ -2485,7 +2525,7 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
               upperReconstructionBound),
           "creating approximate reconstruction constraint " + std::to_string(entryIndex));
 
-      for (int channelIndex = 0; channelIndex < numChannels; ++channelIndex) {
+      for (std::size_t channelIndex = 0; channelIndex < numChannels; ++channelIndex) {
         const double coefficient = basisVectors[channelIndex](entryIndex);
         if (coefficient == 0.0) {
           continue;
@@ -2518,7 +2558,7 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
               1.0,
               1.0),
           "creating the normalization constraint");
-      for (int channelIndex = 0; channelIndex < numChannels; ++channelIndex) {
+      for (std::size_t channelIndex = 0; channelIndex < numChannels; ++channelIndex) {
         RequireScipSuccess(
             SCIPaddCoefLinear(scip, normalizationConstraint, weightVars[channelIndex], 1.0),
             "adding a normalization coefficient");
@@ -2533,7 +2573,7 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
     RequireScipSuccess(
         SCIPcreateSol(scip, &warmStartSolution, nullptr),
         "creating the warm-start solution");
-    for (int channelIndex = 0; channelIndex < numChannels; ++channelIndex) {
+    for (std::size_t channelIndex = 0; channelIndex < numChannels; ++channelIndex) {
       const std::string& channelLabel = channelLabels[channelIndex];
       const auto standardWeightIterator = standardDistribution.find(channelLabel);
       const double weight =
@@ -2568,8 +2608,8 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
 
     std::unordered_map<std::string, double> distribution;
     distribution.reserve(relevantBasisChannelPTMs.size());
-    int activeSupportCount = 0;
-    for (int channelIndex = 0; channelIndex < numChannels; ++channelIndex) {
+    std::size_t activeSupportCount = 0;
+    for (std::size_t channelIndex = 0; channelIndex < numChannels; ++channelIndex) {
       const std::string& channelLabel = channelLabels[channelIndex];
       const double supportValue = SCIPgetSolVal(
           scip,
@@ -2628,20 +2668,20 @@ std::unordered_map<std::string, double> CalculateRestrictedChannelDistribution(
     const double targetInfidelity,
     const std::unordered_map<std::string, double>& initialDistribution, 
     const std::unordered_map<std::string, Eigen::MatrixXd>& basisChannelPTMs) {
-  size_t PTMDimension = channelPTM.rows();
+  std::size_t PTMDimension = channelPTM.rows();
   if (!std::has_single_bit(PTMDimension)) {
     throw std::invalid_argument("CalculateRestrictedChannelDistribution: Channel PTM size is not a power of 2.");
   }
   if (initialDistribution.empty()) {
     throw std::invalid_argument("CalculateRestrictedChannelDistribution: initial distribution is empty.");
   }
-  size_t numQubits = std::countr_zero(PTMDimension) / 2;
+  std::size_t numQubits = std::countr_zero(PTMDimension) / 2;
 
   const std::unordered_map<std::string, Eigen::MatrixXd>* relevantBasisChannelPTMsPtr = nullptr;
   if (basisChannelPTMs.empty()) {
     relevantBasisChannelPTMsPtr = &GetStabilizerChannelPTMs(numQubits);
   } else {
-    size_t basisPTMDimension = basisChannelPTMs.begin()->second.rows();
+    std::size_t basisPTMDimension = basisChannelPTMs.begin()->second.rows();
     if (basisPTMDimension != PTMDimension) {
       throw std::invalid_argument("CalculateChannelDistribution: Basis channel PTMs dimension is not the same as the channel PTM dimension.");
     }
@@ -2706,12 +2746,12 @@ std::unordered_map<std::string, double> CalculateSamplingDistribution(
 
 Eigen::MatrixXd ExtendChannel(
     const Eigen::MatrixXd& singleQubitChannelPTM,
-    int numQubits) {
+    std::size_t numQubits) {
   if (singleQubitChannelPTM.rows() != 4 || singleQubitChannelPTM.cols() != 4) {
     throw std::invalid_argument("ExtendChannel: singleQubitChannelPTM must be 4x4 for single-qubit channel.");
   }
   
-  if (numQubits <= 0) {
+  if (numQubits == 0) {
     throw std::invalid_argument("ExtendChannel: numQubits must be positive.");
   }
   
@@ -2723,7 +2763,7 @@ Eigen::MatrixXd ExtendChannel(
   Eigen::MatrixXd extendedPTM = singleQubitChannelPTM;
   
   // Apply tensor product (numQubits - 1) more times
-  for (int i = 1; i < numQubits; ++i) {
+  for (std::size_t i = 1; i < numQubits; ++i) {
     extendedPTM = Eigen::kroneckerProduct(extendedPTM, singleQubitChannelPTM).eval();
   }
   
@@ -2732,7 +2772,7 @@ Eigen::MatrixXd ExtendChannel(
 
 std::vector<Eigen::MatrixXcd> ExtendChannel(
     const std::vector<Eigen::MatrixXcd>& singleQubitKrausOperators,
-    int numQubits) {
+    std::size_t numQubits) {
   if (singleQubitKrausOperators.empty()) {
     throw std::invalid_argument("ExtendChannel: singleQubitKrausOperators cannot be empty.");
   }
@@ -2741,7 +2781,7 @@ std::vector<Eigen::MatrixXcd> ExtendChannel(
     throw std::invalid_argument("ExtendChannel: singleQubitKrausOperators must be 2x2 for single-qubit channel.");
   }
   
-  if (numQubits <= 0) {
+  if (numQubits == 0) {
     throw std::invalid_argument("ExtendChannel: numQubits must be positive.");
   }
   
@@ -2753,7 +2793,7 @@ std::vector<Eigen::MatrixXcd> ExtendChannel(
   std::vector<Eigen::MatrixXcd> extendedKrausOperators = singleQubitKrausOperators;
   
   // Apply tensor product (numQubits - 1) more times
-  for (int i = 1; i < numQubits; ++i) {
+  for (std::size_t i = 1; i < numQubits; ++i) {
     std::vector<Eigen::MatrixXcd> currentKrausOperators = std::move(extendedKrausOperators);
     extendedKrausOperators.clear();
     extendedKrausOperators.reserve(currentKrausOperators.size() * singleQubitKrausOperators.size());
@@ -2770,7 +2810,7 @@ std::vector<Eigen::MatrixXcd> ExtendChannel(
 
 double CalculateChannelInfidelity(
     const Eigen::MatrixXd& channelPTM) {
-  size_t PTMDimension = channelPTM.rows();
+  std::size_t PTMDimension = channelPTM.rows();
   if (!std::has_single_bit(PTMDimension)) {
     throw std::invalid_argument("CalculateChannelInfidelity: channelPTM size is not a power of 2.");
   }
@@ -2834,22 +2874,22 @@ double CalculateAverageChannelInfidelity(
     throw std::invalid_argument("CalculateAverageChannelInfidelity: krausOperators cannot be empty.");
   }
 
-  const int d = krausOperators.front().rows();
-  if (d <= 0 || krausOperators.front().cols() != d) {
+  const Eigen::Index dimension = krausOperators.front().rows();
+  if (dimension <= 0 || krausOperators.front().cols() != dimension) {
     throw std::invalid_argument("CalculateAverageChannelInfidelity: Kraus matrices must be non-empty and square.");
   }
 
   double traceNormSum = 0.0;
   for (const auto& kraus : krausOperators) {
-    if (kraus.rows() != d || kraus.cols() != d) {
+    if (kraus.rows() != dimension || kraus.cols() != dimension) {
       throw std::invalid_argument("CalculateAverageChannelInfidelity: all Kraus matrices must have the same square dimension.");
     }
     traceNormSum += std::norm(kraus.trace());
   }
 
   const double averageFidelity =
-      (static_cast<double>(d) + traceNormSum) /
-      (static_cast<double>(d) * static_cast<double>(d + 1));
+      (dimension + traceNormSum) /
+      (dimension * (dimension + 1.0));
 
   const double averageInfidelity = 1.0 - averageFidelity;
   if (averageInfidelity < 0.0 && std::abs(averageInfidelity) < 1e-12) {
@@ -2864,14 +2904,14 @@ double ObjectiveChannelFidelityKraus(
     void* data) {
   (void)(grad);  // Gradient is not used
   auto* krausOperators = static_cast<std::vector<Eigen::MatrixXcd>*>(data);
-  int dimension = krausOperators->at(0).rows();
+  const Eigen::Index dimension = krausOperators->at(0).rows();
   
   // Create a hyperspherical density matrix for the given dimension
   Eigen::MatrixXcd rho = Eigen::MatrixXcd::Zero(dimension, dimension);
   Eigen::VectorXcd unitVec = Eigen::VectorXcd::Zero(dimension);
   unitVec(0) = std::cos(angles[0] / 4.0);
   std::complex<double> sinTerms = 1.0;
-  for (int k = 0; k < dimension - 1; k++) {
+  for (Eigen::Index k = 0; k < dimension - 1; k++) {
     sinTerms *= std::sin(angles[k] / 4.0);
     auto phaseTerm = std::exp(std::complex<double>(0, angles[k + (dimension - 1)]));
     std::complex<double> cosTerm = 1.0;
@@ -2893,9 +2933,9 @@ double InfidelityObjective(
     std::vector<double>& grad,
     void* data) {
   (void)(grad);
-  auto* dataPtr = static_cast<std::tuple<double, int, const ChannelBase*>*>(data);
+  auto* dataPtr = static_cast<std::tuple<double, std::size_t, const ChannelBase*>*>(data);
   double targetInfidelity = std::get<0>(*dataPtr);
-  int numQubits = std::get<1>(*dataPtr);
+  const std::size_t numQubits = std::get<1>(*dataPtr);
   auto* channel = std::get<2>(*dataPtr);
   auto krausOps = channel->GenerateKrausOperators(channelStrength[0], numQubits);
   return std::abs(CalculateChannelInfidelity(krausOps) - targetInfidelity);
@@ -2906,9 +2946,9 @@ double AverageInfidelityObjective(
     std::vector<double>& grad,
     void* data) {
   (void)(grad);
-  auto* dataPtr = static_cast<std::tuple<double, int, const ChannelBase*>*>(data);
+  auto* dataPtr = static_cast<std::tuple<double, std::size_t, const ChannelBase*>*>(data);
   double targetInfidelity = std::get<0>(*dataPtr);
-  int numQubits = std::get<1>(*dataPtr);
+  const std::size_t numQubits = std::get<1>(*dataPtr);
   auto* channel = std::get<2>(*dataPtr);
   auto krausOps = channel->GenerateKrausOperators(channelStrength[0], numQubits);
   return std::abs(CalculateAverageChannelInfidelity(krausOps) - targetInfidelity);
@@ -2931,15 +2971,23 @@ CompMatr1 BuildCompMatr1(const Eigen::MatrixXcd& matrix) {
 
 KrausMap ConvertEigenKrausOperatorsToQuestKrausMap(
     const std::vector<Eigen::MatrixXcd>& krausOperators,
-    const int numQubits) {
+    const std::size_t numQubits) {
   if (krausOperators.empty()) {
     throw std::invalid_argument("ConvertEigenKrausOperatorsToQuestKrausMap: no Kraus operators provided.");
   }
-  if (numQubits < 1) {
+  if (numQubits == 0) {
     throw std::invalid_argument("ConvertEigenKrausOperatorsToQuestKrausMap: numQubits must be at least 1.");
   }
 
-  const int matrixDimension = 1 << numQubits;
+  constexpr std::size_t maxShiftQubits = std::numeric_limits<int>::digits;
+  if (numQubits >= maxShiftQubits) {
+    throw std::overflow_error(
+        "ConvertEigenKrausOperatorsToQuestKrausMap: numQubits exceeds QuEST matrix integer range.");
+  }
+  const int questNumQubits = CheckedIntegerCast<int>(
+      numQubits,
+      "ConvertEigenKrausOperatorsToQuestKrausMap qubit count");
+  const int matrixDimension = 1 << questNumQubits;
   const std::size_t numOperators = krausOperators.size();
 
   std::vector<std::vector<std::vector<qcomp>>> questKrausOperators(
@@ -2965,7 +3013,7 @@ KrausMap ConvertEigenKrausOperatorsToQuestKrausMap(
   }
 
   return createInlineKrausMap(
-      numQubits,
+      questNumQubits,
       numOperators,
       questKrausOperators);
 }

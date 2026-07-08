@@ -13,6 +13,7 @@
 #include <Simulation/Utility/Utility.hpp>
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <numeric>
 #include <set>
 #include <stdexcept>
@@ -21,7 +22,7 @@
 Random::Random(
     const std::string& circuitIdentifier,
     const std::string& noiseScheme,
-    const std::tuple<double, double, int>& noiseRange,
+    const std::tuple<double, double, std::size_t>& noiseRange,
     const std::string& physicalMetric,
     const std::string& encodingScheme,
     const std::vector<std::string>& decoderNames,
@@ -113,8 +114,8 @@ std::string Random::NormalizeArgumentFormat(
   }
 
   const std::string& randomType = configArgs[0];
-  int qubitCountIndex = -1;
-  int circuitIDIndex = -1;
+  std::size_t qubitCountIndex = 0;
+  std::size_t circuitIDIndex = 0;
   if (randomType == "Uniform") {
     if (configArgs.size() != 5) {
       throw std::invalid_argument("Random: Invalid circuit configuration : " + randomConfig);
@@ -152,8 +153,8 @@ std::vector<std::string> Random::GetComponentCircuitConfigurations(
   }
 
   const std::string& randomType = configArgs[0];
-  int qubitCountIndex = -1;
-  int circuitIDIndex = -1;
+  std::size_t qubitCountIndex = 0;
+  std::size_t circuitIDIndex = 0;
   if (randomType == "Uniform") {
     if (configArgs.size() != 5) {
       throw std::invalid_argument("Random: Invalid circuit configuration : " + randomConfig);
@@ -179,8 +180,8 @@ std::vector<std::string> Random::GetComponentCircuitConfigurations(
   const auto qubitCounts = ExpandIntegerField(configArgs[qubitCountIndex], "QubitCount", true);
   const auto circuitIDs = ExpandIntegerField(configArgs[circuitIDIndex], "CircuitID", false);
 
-  for (const int qubitCount : qubitCounts) {
-    for (const int circuitID : circuitIDs) {
+  for (const std::uint64_t qubitCount : qubitCounts) {
+    for (const std::uint64_t circuitID : circuitIDs) {
       auto componentConfigArgs = configArgs;
       componentConfigArgs[qubitCountIndex] = std::to_string(qubitCount);
       componentConfigArgs[circuitIDIndex] = std::to_string(circuitID);
@@ -242,7 +243,7 @@ std::pair<std::string, std::uint64_t> Random::ExtractAttribute(
       }
       circuitIdentifierWithoutAttribute += value;
     } else if (skipAttribute) {
-      attributeValue = std::stoull(value);
+      attributeValue = ParseUInt64(value, "Random::RemoveSweepAttribute attribute value");
     }
   }
 
@@ -324,7 +325,7 @@ CircuitLayout Random::GenerateRandomUniformCliffordCircuit(
   std::mt19937 rng(rd());
   std::uniform_real_distribution<double> coin(0.0, 1.0);
   std::vector<std::string> sqGates(SQ_CLIFFORD_OPERATIONS.begin(), SQ_CLIFFORD_OPERATIONS.end());
-  std::uniform_int_distribution<size_t> sqPick(0, sqGates.size() - 1);
+  std::uniform_int_distribution<std::size_t> sqPick(0, sqGates.size() - 1);
 
   CircuitLayout circuitLayout;
 
@@ -380,7 +381,7 @@ CircuitLayout Random::GenerateRandomUniformCliffordCircuit(
           cycle[gate].push_back(EncodeFlatQubitIndex(q));
           occupied[q] = true;
         } else {
-          std::uniform_int_distribution<size_t> partnerPick(0, candidates.size() - 1);
+          std::uniform_int_distribution<std::size_t> partnerPick(0, candidates.size() - 1);
           std::vector<std::uint64_t> vectorizedCandidates(candidates.begin(), candidates.end());
           const std::uint64_t r = vectorizedCandidates[partnerPick(rng)];
           bool qIsControl = coin(rng) < 0.5;
@@ -414,7 +415,7 @@ CircuitLayout Random::GenerateBrickworkCliffordCircuit(
   std::random_device rd;
   std::mt19937 rng(rd());
   std::vector<std::string> sqGates(SQ_CLIFFORD_OPERATIONS.begin(), SQ_CLIFFORD_OPERATIONS.end());
-  std::uniform_int_distribution<size_t> gatePick(0, sqGates.size() - 1);
+  std::uniform_int_distribution<std::size_t> gatePick(0, sqGates.size() - 1);
 
   CircuitLayout circuitLayout;
 
@@ -485,12 +486,7 @@ std::vector<std::pair<std::string, std::string>> Random::ParseAttributes(
 
 std::tuple<CircuitLayout, std::uint64_t, std::uint64_t> Random::GetRandomCircuit(
     const std::vector<std::pair<std::string, std::string>>& attributes) {
-  if (!std::filesystem::exists(GetRandomCircuitDir())) {
-    std::filesystem::create_directories(GetRandomCircuitDir());
-  } else if (ShouldInvalidateCache()) {
-    std::filesystem::remove_all(GetRandomCircuitDir());
-    std::filesystem::create_directories(GetRandomCircuitDir());
-  }
+  std::filesystem::create_directories(GetRandomCircuitDir());
 
   CircuitLayout randomLayout;
   std::uint64_t numQubits = 0;
@@ -506,14 +502,25 @@ std::tuple<CircuitLayout, std::uint64_t, std::uint64_t> Random::GetRandomCircuit
   }
   filename += ".bin";
   std::filesystem::path cacheFile = GetRandomCircuitDir() / filename;
+  std::vector<std::string> randomConfigFields;
+  randomConfigFields.reserve(attributes.size());
+  for (const auto& [name, value] : attributes) {
+    (void)(name);
+    randomConfigFields.push_back(value);
+  }
+  const std::string randomCircuitIdentifier =
+      ConstructParameterizedIdentifier("Random", JoinStrings(randomConfigFields, "|"));
+  if (ShouldInvalidateDataCache("Circuit", randomCircuitIdentifier)) {
+    ClearCachePath(cacheFile);
+  }
 
   const std::string& genType = attributes[0].second;
   if (genType == "Uniform") {
     if (attributes.size() != 5) {
       throw std::invalid_argument("Uniform: needs 5 fields");
     }
-    numQubits = std::stoull(attributes[1].second);
-    depth = std::stoull(attributes[2].second);
+    numQubits = ParseUInt64(attributes[1].second, "Random::GetRandomCircuit qubit count");
+    depth = ParseUInt64(attributes[2].second, "Random::GetRandomCircuit depth");
     restrictNN = (attributes[3].second == "1");
     if (std::filesystem::exists(cacheFile)) {
       randomLayout = LoadCircuitLayout(cacheFile);
@@ -525,8 +532,8 @@ std::tuple<CircuitLayout, std::uint64_t, std::uint64_t> Random::GetRandomCircuit
     if (attributes.size() != 4) {
       throw std::invalid_argument("Brickwork: needs 4 fields");
     }
-    numQubits = std::stoull(attributes[1].second);
-    depth = std::stoull(attributes[2].second);
+    numQubits = ParseUInt64(attributes[1].second, "Random::GetRandomCircuit qubit count");
+    depth = ParseUInt64(attributes[2].second, "Random::GetRandomCircuit depth");
     if (std::filesystem::exists(cacheFile)) {
       randomLayout = LoadCircuitLayout(cacheFile);
     } else {
@@ -537,7 +544,7 @@ std::tuple<CircuitLayout, std::uint64_t, std::uint64_t> Random::GetRandomCircuit
     if (attributes.size() != 3) {
       throw std::invalid_argument("Unitary: needs 3 fields");
     }
-    numQubits = std::stoull(attributes[1].second);
+    numQubits = ParseUInt64(attributes[1].second, "Random::GetRandomCircuit qubit count");
     if (std::filesystem::exists(cacheFile)) {
       randomLayout = LoadCircuitLayout(cacheFile);
     } else {
@@ -556,17 +563,13 @@ std::unique_ptr<CircuitBase> Random::Clone() const {
   return std::make_unique<Random>(*this);
 }
 
-std::vector<int> Random::ExpandIntegerField(
+std::vector<std::uint64_t> Random::ExpandIntegerField(
     const std::string& field,
     const std::string& fieldName,
     bool allowStep) {
   const auto parts = SplitStringEveryDelimiter(field, ':');
   if (parts.size() == 1) {
-    try {
-      return {std::stoi(parts[0])};
-    } catch (const std::exception&) {
-      throw std::invalid_argument("Random: Invalid " + fieldName + " value: " + field);
-    }
+    return {ParseUInt64(parts[0], "Random " + fieldName + " value")};
   }
 
   if (parts.size() != 2 && parts.size() != 3) {
@@ -576,26 +579,23 @@ std::vector<int> Random::ExpandIntegerField(
     throw std::invalid_argument("Random: Invalid " + fieldName + " range (step not supported): " + field);
   }
 
-  int start = 0;
-  int end = 0;
-  int step = 1;
-  try {
-    start = std::stoi(parts[0]);
-    end = std::stoi(parts[1]);
-    if (parts.size() == 3) {
-      step = std::stoi(parts[2]);
-    }
-  } catch (const std::exception&) {
+  const std::uint64_t start = ParseUInt64(parts[0], "Random " + fieldName + " range start");
+  const std::uint64_t end = ParseUInt64(parts[1], "Random " + fieldName + " range end");
+  const std::uint64_t step = (parts.size() == 3)
+      ? ParseUInt64(parts[2], "Random " + fieldName + " range step")
+      : 1;
+
+  if (step == 0 || start > end) {
     throw std::invalid_argument("Random: Invalid " + fieldName + " range: " + field);
   }
 
-  if (step <= 0 || start > end) {
-    throw std::invalid_argument("Random: Invalid " + fieldName + " range: " + field);
-  }
-
-  std::vector<int> values;
-  for (int value = start; value <= end; value += step) {
+  std::vector<std::uint64_t> values;
+  for (std::uint64_t value = start; value <= end;) {
     values.push_back(value);
+    if (end - value < step) {
+      break;
+    }
+    value += step;
   }
   return values;
 }

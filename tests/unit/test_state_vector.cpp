@@ -14,6 +14,7 @@
 #include <Simulation/Simulator/StabilizerState.hpp>
 #include <Simulation/Utility/Utility.hpp>
 
+#include <cstdint>
 #include <cmath>
 #include <random>
 #include <vector>
@@ -62,7 +63,7 @@ class StateVectorNQubitsTest : public StateVectorTest,
                                public ::testing::WithParamInterface<int> {};
 
 TEST_P(StateVectorNQubitsTest, SingleQubitCliffordGates) {
-  const int numQubits = GetParam();
+  const std::size_t numQubits = GetParam();
   StateVector state(numQubits, rng);
   std::unordered_map<std::uint64_t, std::int8_t> meas;
   EXPECT_NO_THROW(state.ApplyOperation("H", {0}, meas));
@@ -76,7 +77,7 @@ TEST_P(StateVectorNQubitsTest, TwoQubitGates) {
   if (GetParam() < 2) {
     return;
   }
-  StateVector state(static_cast<uint64_t>(GetParam()), rng);
+  StateVector state(static_cast<std::uint64_t>(GetParam()), rng);
   std::unordered_map<std::uint64_t, std::int8_t> meas;
   EXPECT_NO_THROW(state.ApplyOperation("CNOT", {0, 1}, meas));
   EXPECT_NO_THROW(state.ApplyOperation("CZ", {0, 1}, meas));
@@ -103,11 +104,11 @@ TEST_F(StateVectorTest, IdentityBodyThenMzReadout) {
   if (!isQuESTEnvInit()) {
     initQuESTEnv();
   }
-  constexpr int numQubits = 3;
+  constexpr std::size_t numQubits = 3;
   std::vector<QubitCoordinates> registerQubits;
   registerQubits.reserve(numQubits);
-  for (int q = 0; q < numQubits; ++q) {
-    registerQubits.push_back({{static_cast<unsigned short>(q)}});
+  for (std::size_t q = 0; q < numQubits; ++q) {
+    registerQubits.push_back({{static_cast<std::uint16_t>(q)}});
   }
   CircuitLayout body;
   body.push_back({{"I", registerQubits}});

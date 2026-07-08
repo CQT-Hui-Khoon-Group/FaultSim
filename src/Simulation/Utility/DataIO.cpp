@@ -30,24 +30,24 @@ void SaveCircuitLayout(
     throw std::runtime_error("SaveCircuitLayout : Failed to open circuit file for writing.");
   }
 
-  size_t circuitDepth = circuitLayout.size();
-  file.write(reinterpret_cast<const char*>(&circuitDepth), sizeof(size_t));
+  std::size_t circuitDepth = circuitLayout.size();
+  file.write(reinterpret_cast<const char*>(&circuitDepth), sizeof(std::size_t));
 
   for (const auto& instructionCycle : circuitLayout) {
-    size_t numOperationTypes = instructionCycle.size();
-    file.write(reinterpret_cast<const char*>(&numOperationTypes), sizeof(size_t));
+    std::size_t numOperationTypes = instructionCycle.size();
+    file.write(reinterpret_cast<const char*>(&numOperationTypes), sizeof(std::size_t));
 
     for (const auto& [operationType, qubits] : instructionCycle) {
-      size_t operationTypeLength = operationType.size();
-      file.write(reinterpret_cast<const char*>(&operationTypeLength), sizeof(size_t));
+      std::size_t operationTypeLength = operationType.size();
+      file.write(reinterpret_cast<const char*>(&operationTypeLength), sizeof(std::size_t));
       file.write(operationType.data(), operationTypeLength);
 
-      size_t numQubits = qubits.size();
-      file.write(reinterpret_cast<const char*>(&numQubits), sizeof(size_t));
+      std::size_t numQubits = qubits.size();
+      file.write(reinterpret_cast<const char*>(&numQubits), sizeof(std::size_t));
 
       for (const auto& qubit : qubits) {
-        size_t qubitDimension = qubit.size();
-        file.write(reinterpret_cast<const char*>(&qubitDimension), sizeof(size_t));
+        std::size_t qubitDimension = qubit.size();
+        file.write(reinterpret_cast<const char*>(&qubitDimension), sizeof(std::size_t));
         for (std::uint16_t cord : qubit) {
           file.write(reinterpret_cast<const char*>(&cord), sizeof(std::uint16_t));
         }
@@ -62,30 +62,30 @@ CircuitLayout LoadCircuitLayout(const std::filesystem::path& filePath) {
     throw std::runtime_error("LoadCircuitLayout : Failed to open circuit file for reading.");
   }
 
-  size_t circuitDepth;
-  file.read(reinterpret_cast<char*>(&circuitDepth), sizeof(size_t));
+  std::size_t circuitDepth;
+  file.read(reinterpret_cast<char*>(&circuitDepth), sizeof(std::size_t));
   CircuitLayout circuitLayout(circuitDepth);
 
-  for (size_t cycle = 0; cycle < circuitDepth; cycle++) {
-    size_t numOperationTypes;
-    file.read(reinterpret_cast<char*>(&numOperationTypes), sizeof(size_t));
+  for (std::size_t cycle = 0; cycle < circuitDepth; cycle++) {
+    std::size_t numOperationTypes;
+    file.read(reinterpret_cast<char*>(&numOperationTypes), sizeof(std::size_t));
 
-    for (size_t operationIndex = 0; operationIndex < numOperationTypes; operationIndex++) {
-      size_t operationTypeLength;
-      file.read(reinterpret_cast<char*>(&operationTypeLength), sizeof(size_t));
+    for (std::size_t operationIndex = 0; operationIndex < numOperationTypes; operationIndex++) {
+      std::size_t operationTypeLength;
+      file.read(reinterpret_cast<char*>(&operationTypeLength), sizeof(std::size_t));
 
       std::string operationType(operationTypeLength, ' ');
       file.read(&operationType[0], operationTypeLength);
 
-      size_t numQubits;
-      file.read(reinterpret_cast<char*>(&numQubits), sizeof(size_t));
+      std::size_t numQubits;
+      file.read(reinterpret_cast<char*>(&numQubits), sizeof(std::size_t));
 
       circuitLayout[cycle][operationType].resize(numQubits);
-      for (size_t qubitIndex = 0; qubitIndex < numQubits; qubitIndex++) {
-        size_t qubitDimension;
-        file.read(reinterpret_cast<char*>(&qubitDimension), sizeof(size_t));
+      for (std::size_t qubitIndex = 0; qubitIndex < numQubits; qubitIndex++) {
+        std::size_t qubitDimension;
+        file.read(reinterpret_cast<char*>(&qubitDimension), sizeof(std::size_t));
         QubitCoordinates qubit(qubitDimension);
-        for (size_t cord = 0; cord < qubitDimension; cord++) {
+        for (std::size_t cord = 0; cord < qubitDimension; cord++) {
           file.read(reinterpret_cast<char*>(&qubit[cord]), sizeof(std::uint16_t));
         }
         circuitLayout[cycle][operationType][qubitIndex] = qubit;
@@ -102,7 +102,7 @@ void WriteData(
     return;
   }
 
-  size_t rowCount = columns[0].size();
+  std::size_t rowCount = columns[0].size();
   for (const auto& col : columns) {
     if (col.size() != rowCount) {
       throw std::runtime_error("WriteData: All columns must have the same number of rows.");
@@ -115,8 +115,8 @@ void WriteData(
     throw std::runtime_error("WriteData: Failed to open file for writing: " + filename.string());
   }
 
-  for (size_t row = 0; row < rowCount; row++) {
-    for (size_t col = 0; col < columns.size(); col++) {
+  for (std::size_t row = 0; row < rowCount; row++) {
+    for (std::size_t col = 0; col < columns.size(); col++) {
       out << ToScientificString(columns[col][row]);
       if (col + 1 < columns.size()) {
         out << "\t";
@@ -142,7 +142,7 @@ std::string FormatLogGroupedPointColumns(
   for (const double point : sortedPoints) {
     int decade = nonPositiveColumn;
     if (point > 0.0) {
-      decade = static_cast<int>(std::floor(std::log10(point)));
+      decade = std::floor(std::log10(point));
       const double normalized = point / std::pow(10.0, decade);
       if (std::abs(normalized - 10.0) <= 1e-12) {
         ++decade;
@@ -186,7 +186,7 @@ std::string FormatLogGroupedPointColumns(
     for (std::size_t col = 0; col <= lastNonEmptyColumn; ++col) {
       const std::string cell = row < columns[col].size() ? columns[col][row] : "";
       if (col < lastNonEmptyColumn) {
-        out << std::left << std::setw(static_cast<int>(cellWidth)) << cell;
+        out << std::left << std::setw(cellWidth) << cell;
       } else {
         out << cell;
       }
@@ -207,12 +207,12 @@ std::vector<std::vector<double>> ReadData(const std::filesystem::path& filename)
 
   std::vector<std::vector<double>> columns;
   std::string line;
-  size_t expectedCols = 0;
+  std::size_t expectedCols = 0;
 
   while (std::getline(in, line)) {
     std::istringstream iss(line);
     double value;
-    size_t colIndex = 0;
+    std::size_t colIndex = 0;
 
     while (iss >> value) {
       if (colIndex >= columns.size()) {
@@ -396,11 +396,11 @@ std::vector<std::vector<double>> UniformAverageKeyedDataVectors(
   const auto alignedPerKeyData =
       RestrictComponentResultsToCommonXGrid(perKeyData, "UniformAverageKeyedDataVectors");
   const double w = 1.0 / alignedPerKeyData.size();
-  const size_t numDataVectors = alignedPerKeyData.begin()->second.size();
+  const std::size_t numDataVectors = alignedPerKeyData.begin()->second.size();
   if (numDataVectors == 0) {
     throw std::invalid_argument("UniformAverageKeyedDataVectors: empty component matrix");
   }
-  const size_t numDataPoints = alignedPerKeyData.begin()->second[0].size();
+  const std::size_t numDataPoints = alignedPerKeyData.begin()->second[0].size();
   const auto [varianceCol, lowerCICol, upperCICol] = uncertaintyColumns;
   const bool hasVariance = varianceCol >= 0;
   const bool hasLowerCI = lowerCICol >= 0;
@@ -426,14 +426,14 @@ std::vector<std::vector<double>> UniformAverageKeyedDataVectors(
         throw std::invalid_argument("UniformAverageKeyedDataVectors: inconsistent matrix shapes");
       }
     }
-    for (size_t i = 0; i < numDataVectors; i++) {
-      for (size_t k = 0; k < numDataPoints; k++) {
+    for (std::size_t i = 0; i < numDataVectors; i++) {
+      for (std::size_t k = 0; k < numDataPoints; k++) {
         out[i][k] += rows[i][k] * w;
       }
     }
   }
   if (hasVariance || hasLowerCI) {
-    for (size_t k = 0; k < numDataPoints; k++) {
+    for (std::size_t k = 0; k < numDataPoints; k++) {
       double aggregateVariance = 0.0;
       for (const auto& [key, rows] : alignedPerKeyData) {
         (void)(key);

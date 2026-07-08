@@ -79,7 +79,7 @@ struct MWPMEdgeSpec {
   ////////////////////////////////////////////////////////////
   /// @brief Logical-observable rows toggled by this graph edge class.
   ////////////////////////////////////////////////////////////
-  std::set<std::uint64_t> logicalRows;
+  std::set<std::size_t> logicalRows;
 
   ////////////////////////////////////////////////////////////
   /// @brief Decoder-column ids represented by this merged graph edge.
@@ -334,7 +334,7 @@ class MWPM : public DecoderBase {
     /// @return Logical qubit coordinates mapped to flipped Pauli observables.
     ////////////////////////////////////////////////////////////
     std::unordered_map<QubitCoordinates, std::vector<char>> LogicalRowsToLogicalFlips(
-        const std::set<std::uint64_t>& logicalRows) const;
+        const std::set<std::size_t>& logicalRows) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Looks up the registered row for a detector.
@@ -564,7 +564,7 @@ class MWPM : public DecoderBase {
     ////////////////////////////////////////////////////////////
     /// @brief Sparse binary logical-observable rows toggled by each column.
     ////////////////////////////////////////////////////////////
-    std::vector<std::set<std::uint64_t>> logicalObservableMatrix;
+    std::vector<std::set<std::size_t>> logicalObservableMatrix;
 
     ////////////////////////////////////////////////////////////
     /// @brief Compact per-column metadata used for later noise reweighting.
@@ -584,7 +584,7 @@ class MWPM : public DecoderBase {
     ////////////////////////////////////////////////////////////
     /// @brief Active exact single-fault corrections with unambiguous logical parity.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, std::set<std::uint64_t>> exactSyndromeLogicalRows;
+    std::unordered_map<std::string, std::set<std::size_t>> exactSyndromeLogicalRows;
 
     ////////////////////////////////////////////////////////////
     /// @brief Current noise-resolved probability for each decoder column.

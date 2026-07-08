@@ -65,14 +65,14 @@ struct SamplingMode {
 double BenchmarkOneMode(
     const std::vector<double>& data,
     const std::vector<double>& weights,
-    int numSamples,
+    std::size_t numSamples,
     const SamplingMode& mode,
-    int repeats) {
+    std::size_t repeats) {
   volatile double sink = 0.0;
   std::vector<double> runtimes;
   runtimes.reserve(repeats);
 
-  for (int repeat = 0; repeat < repeats; ++repeat) {
+  for (std::size_t repeat = 0; repeat < repeats; ++repeat) {
     auto start = std::chrono::high_resolution_clock::now();
     const auto [sampledData, sampledWeights] = Sample(
         data,
@@ -107,15 +107,15 @@ TEST(SamplingPerformance, BenchmarkSampleScaling) {
       (std::getenv("FAULTSIM_TEST_DEBUG") != nullptr) ||
       (std::getenv("FAULTSIM_PERF_VERBOSE") != nullptr);
 
-  const std::vector<int> sampleCounts = {100, 500, 1000, 5000, 10000, 20000, 50000};
-  const int dataSize = 200000;
-  const int repeatsPerPoint = 8;
+  const std::vector<std::size_t> sampleCounts = {100, 500, 1000, 5000, 10000, 20000, 50000};
+  const std::size_t dataSize = 200000;
+  const std::size_t repeatsPerPoint = 8;
 
   std::vector<double> data(dataSize);
   std::vector<double> weights(dataSize);
-  for (int i = 0; i < dataSize; ++i) {
-    data[i] = static_cast<double>(i);
-    weights[i] = 1.0 + static_cast<double>(i % 97);
+  for (std::size_t i = 0; i < dataSize; ++i) {
+    data[i] = i;
+    weights[i] = 1.0 + (i % 97);
   }
 
   const std::array<SamplingMode, 8> modes = {{
@@ -146,7 +146,7 @@ TEST(SamplingPerformance, BenchmarkSampleScaling) {
   dataStream << "\n";
   dataStream << std::scientific << std::setprecision(15);
 
-  for (int numSamples : sampleCounts) {
+  for (std::size_t numSamples : sampleCounts) {
     if (verbose) {
       std::cout << "\nSampling benchmark for n=" << numSamples << std::endl;
     }
@@ -174,8 +174,8 @@ TEST(SamplingPerformance, BenchmarkSampleScaling) {
   plotConfig.plotFont = "Arial,28";
   plotConfig.plotSize = "3240,1440";
 
-  for (size_t i = 0; i < modes.size(); ++i) {
-    const size_t col = i + 2;
+  for (std::size_t i = 0; i < modes.size(); ++i) {
+    const std::size_t col = i + 2;
     plotConfig.dataFileInfo.emplace_back(
         dataFile.string(),
         "1:" + std::to_string(col),

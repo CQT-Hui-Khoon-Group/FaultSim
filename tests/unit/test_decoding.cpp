@@ -249,7 +249,7 @@ bool FindFirstCacheFile(
 TEST_F(DecodingTest, DecodingClassFunctionality) {
     // Test that we can create supported decoding parameters
     std::vector<std::string> decoderNames = {"MWPM", "Native"};
-    std::tuple<double, double, int> noiseRange = {0.001, 0.1, 10};
+    std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
     
     // Test that decoder names are valid for actual use
     EXPECT_FALSE(decoderNames.empty());
@@ -309,7 +309,7 @@ TEST_F(DecodingTest, DecoderNameParsingFunctionality) {
 ///////////////////////////////////////////
 TEST_F(DecodingTest, NoiseRangeFunctionality) {
     // Test that noise ranges work with actual Noise class
-    std::vector<std::tuple<double, double, int>> testRanges = {
+    std::vector<std::tuple<double, double, std::size_t>> testRanges = {
         {0.001, 0.01, 5},
         {0.01, 0.1, 10},
         {0.1, 1.0, 20}
@@ -366,7 +366,7 @@ TEST_F(DecodingTest, DecoderCombinationFunctionality) {
 ///////////////////////////////////////////
 TEST_F(DecodingTest, NoiseParameterGenerationFunctionality) {
     // Test various noise ranges and resolutions
-    std::vector<std::tuple<double, double, int>> testRanges = {
+    std::vector<std::tuple<double, double, std::size_t>> testRanges = {
         {0.001, 0.01, 5},
         {0.01, 0.1, 10},
         {0.1, 1.0, 20}
@@ -379,7 +379,7 @@ TEST_F(DecodingTest, NoiseParameterGenerationFunctionality) {
         std::vector<double> noiseParams;
         double stepSize = (max - min) / (resolution - 1);
         
-        for (int i = 0; i < resolution; ++i) {
+        for (std::size_t i = 0; i < resolution; ++i) {
             double param = min + i * stepSize;
             noiseParams.push_back(param);
         }
@@ -389,7 +389,7 @@ TEST_F(DecodingTest, NoiseParameterGenerationFunctionality) {
         EXPECT_DOUBLE_EQ(noiseParams.back(), max);
         
         // Test that parameters are monotonically increasing
-        for (size_t i = 1; i < noiseParams.size(); ++i) {
+        for (std::size_t i = 1; i < noiseParams.size(); ++i) {
             EXPECT_GE(noiseParams[i], noiseParams[i-1]);
         }
     }
@@ -404,16 +404,16 @@ TEST_F(DecodingTest, DecoderNameUniquenessFunctionality) {
     // Test that different decoder names are unique
     std::vector<std::string> decoderNames = {"MWPM", "Native"};
     
-    for (size_t i = 0; i < decoderNames.size(); ++i) {
-        for (size_t j = i + 1; j < decoderNames.size(); ++j) {
+    for (std::size_t i = 0; i < decoderNames.size(); ++i) {
+        for (std::size_t j = i + 1; j < decoderNames.size(); ++j) {
             EXPECT_NE(decoderNames[i], decoderNames[j]);
         }
     }
     
     // Test case sensitivity
     std::vector<std::string> caseSensitiveNames = {"MWPM", "mwpm", "Mwpm", "mWpM"};
-    for (size_t i = 0; i < caseSensitiveNames.size(); ++i) {
-        for (size_t j = i + 1; j < caseSensitiveNames.size(); ++j) {
+    for (std::size_t i = 0; i < caseSensitiveNames.size(); ++i) {
+        for (std::size_t j = i + 1; j < caseSensitiveNames.size(); ++j) {
             EXPECT_NE(caseSensitiveNames[i], caseSensitiveNames[j]);
         }
     }
@@ -426,7 +426,7 @@ TEST_F(DecodingTest, DecoderNameUniquenessFunctionality) {
 ///////////////////////////////////////////
 TEST_F(DecodingTest, NoiseRangeMathematicalProperties) {
     // Test that noise ranges are mathematically valid
-    std::vector<std::tuple<double, double, int>> testRanges = {
+    std::vector<std::tuple<double, double, std::size_t>> testRanges = {
         {0.001, 0.1, 10},
         {0.01, 0.5, 20},
         {0.1, 0.9, 50}

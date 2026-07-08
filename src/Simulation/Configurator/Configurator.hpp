@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <argparse/argparse.hpp>
+#include <cstddef>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -147,7 +148,7 @@ class Configurator {
     ///////////////////////////////////////////
     /// @brief Batch size for simulation.
     ///////////////////////////////////////////
-    int batchSize;
+    std::size_t batchSize;
 
     ///////////////////////////////////////////
     /// @brief Maximum configured physical noise parameter to simulate.
@@ -162,7 +163,7 @@ class Configurator {
     ///////////////////////////////////////////
     /// @brief Number of points to sample within the physical-metric range.
     ///////////////////////////////////////////
-    int resolution;
+    std::size_t resolution;
 
     ///////////////////////////////////////////
     /// @brief If true, sparse reference noise parameters plus Import rejection sampling
@@ -185,12 +186,12 @@ class Configurator {
     ///////////////////////////////////////////
     /// @brief Inclusive minimum fault count when @c useFaultCountRange is true.
     ///////////////////////////////////////////
-    int minFaultCount;
+    std::size_t minFaultCount;
 
     ///////////////////////////////////////////
     /// @brief Inclusive maximum fault count when @c useFaultCountRange is true.
     ///////////////////////////////////////////
-    int maxFaultCount;
+    std::size_t maxFaultCount;
 
     ///////////////////////////////////////////
     /// @brief Convergence threshold for simulation.

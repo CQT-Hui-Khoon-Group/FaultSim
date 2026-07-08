@@ -15,11 +15,12 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <numeric>
 
 Unitary::Unitary(
     const std::string& channelArgs,
-    const std::tuple<double, double, int>& noiseRange)
+    const std::tuple<double, double, std::size_t>& noiseRange)
     : ChannelBase(ConstructParameterizedIdentifier("Unitary", NormalizeArgumentFormat(channelArgs)), noiseRange) {
   ParseRotation(NormalizeArgumentFormat(channelArgs));
 }
@@ -36,46 +37,33 @@ std::string Unitary::NormalizeArgumentFormat(const std::string& encodingArgs) {
     rotation = std::string(1, static_cast<char>(std::toupper(rotation[0])));
   }
   if (rotation != "X" && rotation != "Y" && rotation != "Z") {
-    try {
-      std::size_t parsed = 0;
-      const int index = std::stoi(rotation, &parsed);
-      if (parsed != rotation.size()) {
-        throw std::invalid_argument("trailing characters");
-      }
-      rotation = std::to_string(index);
-    } catch (const std::exception&) {
-      throw std::invalid_argument("Unitary::NormalizeArgumentFormat: Invalid rotation specification: " + encodingArgs);
-    }
+    const std::uint64_t index = ParseUInt64(
+        rotation,
+        "Unitary::NormalizeArgumentFormat rotation index");
+    rotation = std::to_string(index);
   }
 
   if (tokens.size() == 1) {
     return rotation;
   }
 
-  int weights[3] = {0, 0, 0};
-  int totalWeight = 0;
-  int gcd = 0;
-  try {
-    for (int i = 0; i < 3; ++i) {
-      const std::string& token = tokens[static_cast<size_t>(i + 1)];
-      std::size_t parsed = 0;
-      weights[i] = std::stoi(token, &parsed);
-      if (parsed != token.size() ||
-          weights[i] < 0.0) {
-        throw std::invalid_argument("invalid weight");
-      }
-      totalWeight += weights[i];
-      gcd = std::gcd(gcd, weights[i]);
-    }
-  } catch (const std::exception&) {
-    throw std::invalid_argument("Unitary::NormalizeArgumentFormat: Invalid two-qubit integer weights: " + encodingArgs);
+  std::size_t weights[3] = {0, 0, 0};
+  std::size_t totalWeight = 0;
+  std::size_t gcd = 0;
+  for (std::size_t i = 0; i < 3; ++i) {
+    const std::string& token = tokens[i + 1];
+    weights[i] = ParseSize(
+        token,
+        "Unitary::NormalizeArgumentFormat two-qubit weight");
+    totalWeight += weights[i];
+    gcd = std::gcd(gcd, weights[i]);
   }
-  if (totalWeight <= 0.0) {
+  if (totalWeight == 0) {
     throw std::invalid_argument("Unitary::NormalizeArgumentFormat: two-qubit weights cannot all be zero.");
   }
 
   if (gcd > 1) {
-    for (int& weight : weights) {
+    for (std::size_t& weight : weights) {
       weight /= gcd;
     }
   }
@@ -96,11 +84,13 @@ void Unitary::ParseRotation(
   twoQubitIAWeight = 0.0;
   twoQubitAAWeight = 1.0;
   if (tokens.size() == 4) {
-    const double totalWeight =
-        static_cast<double>(std::stoi(tokens[1]) + std::stoi(tokens[2]) + std::stoi(tokens[3]));
-    twoQubitAIWeight = std::stoi(tokens[1]) / totalWeight;
-    twoQubitIAWeight = std::stoi(tokens[2]) / totalWeight;
-    twoQubitAAWeight = std::stoi(tokens[3]) / totalWeight;
+    const std::size_t aiWeight = ParseSize(tokens[1], "Unitary::ParseRotation AI weight");
+    const std::size_t iaWeight = ParseSize(tokens[2], "Unitary::ParseRotation IA weight");
+    const std::size_t aaWeight = ParseSize(tokens[3], "Unitary::ParseRotation AA weight");
+    const double totalWeight = aiWeight + iaWeight + aaWeight;
+    twoQubitAIWeight = aiWeight / totalWeight;
+    twoQubitIAWeight = iaWeight / totalWeight;
+    twoQubitAAWeight = aaWeight / totalWeight;
   }
 
   if (rotation == "X") {
@@ -119,9 +109,16 @@ void Unitary::ParseRotation(
 
 void Unitary::SetRandomRotation() {
   const std::string seedIdentifier =
+      ConstructParameterizedIdentifier("Unitary", rotationSeedArgs);
+  const std::string seedPathIdentifier =
       ConstructParameterizedIdentifier("Unitary", rotationSeedArgs, "()", true);
-  std::filesystem::path rotationFile = GetChannelDir() / seedIdentifier / "RandomRotationAngles.txt";
+  std::filesystem::path rotationFile = GetChannelDir() / seedPathIdentifier / "RandomRotationAngles.txt";
   std::filesystem::create_directories(rotationFile.parent_path());
+
+  if (ShouldInvalidateDataCache("Channel", GetChannelIdentifier(false)) ||
+      ShouldInvalidateDataCache("Channel", seedIdentifier)) {
+    ClearCachePath(rotationFile);
+  }
 
   if (std::filesystem::exists(rotationFile)) {
     // Load saved angles
@@ -146,7 +143,7 @@ void Unitary::GenerateRandomRotation() {
   std::normal_distribution<double> dist(0.0, 1.0);
 
   // Define the range of infidelities to check
-  int resolution = 9;
+  std::size_t resolution = 9;
   double upperBound = 1e-1;
   double lowerBound = 1e-9;
   const double REFERENCE_INFIDELITY = 1e-3;
@@ -177,7 +174,7 @@ void Unitary::GenerateRandomRotation() {
           valid = false;
           break;
         }
-        const int krausDim = static_cast<int>(krausTwoQubit[0].rows());
+        const Eigen::Index krausDim = krausTwoQubit[0].rows();
         Eigen::MatrixXcd sumKrausConjugateProducts = Eigen::MatrixXcd::Zero(krausDim, krausDim);
         for (const auto& K : krausTwoQubit) {
           sumKrausConjugateProducts += K.adjoint() * K;
@@ -255,7 +252,7 @@ void Unitary::GenerateRandomRotation() {
 
 std::vector<Eigen::MatrixXcd> Unitary::GenerateKrausOperators(
     double channelStrength,
-    int numQubits) const {
+    std::size_t numQubits) const {
   double a = std::sin(theta) * std::cos(phi);
   double b = std::sin(theta) * std::sin(phi);
   double c = std::cos(theta);

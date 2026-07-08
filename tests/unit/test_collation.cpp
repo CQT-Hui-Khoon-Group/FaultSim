@@ -301,7 +301,7 @@ TEST_F(CollationTest, DirectCollationUsesAvailableOffGridDataFiles) {
     const std::string noiseFile = WriteDirectCollationNoiseConfig("test_direct_off_grid_collation.json");
     const std::string simulatorIdentifier = "StateVector";
     const std::string decoderName = "NATIVE";
-    const std::tuple<double, double, int> noiseRange = {1e-5, 4e-5, 4};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-5, 4e-5, 4};
     const auto experimentPath = Experiment::GetExperimentPath(
         circuitConfig,
         encodingScheme,
@@ -360,12 +360,13 @@ TEST_F(CollationTest, DirectCollationUsesAvailableOffGridDataFiles) {
 /// for statistical analysis of simulation results.
 ///////////////////////////////////////////
 TEST_F(CollationTest, ApplyPredictorFaultCountMonteCarloHalfWidth) {
-    std::function<std::tuple<double, double>(int)> Predictor = [](int faultCount) -> std::tuple<double, double> {
+    std::function<std::tuple<double, double>(std::size_t)> Predictor =
+        [](const std::size_t faultCount) -> std::tuple<double, double> {
         return {1.0 - 0.1 * faultCount, 0.05 + 0.01 * faultCount};
     };
 
     const auto [means, variances, lowerCI, upperCI] =
-        ApplyPredictor(Predictor, std::vector<int>{0, 1, 2}, 99.0);
+        ApplyPredictor(Predictor, std::vector<std::size_t>{0, 1, 2}, 99.0);
 
     ASSERT_EQ(means.size(), 3u);
     EXPECT_NEAR(means[1], 0.9, 1e-12);
@@ -407,7 +408,7 @@ TEST_F(CollationTest, ApplyPredictor) {
     EXPECT_DOUBLE_EQ(variances[2], 0.02);   // 0.01 + 0.005 * 2.0
     
     // Check confidence intervals (should be symmetric around mean when not clamped)
-    for (size_t i = 0; i < 3; ++i) {
+    for (std::size_t i = 0; i < 3; ++i) {
         EXPECT_GT(upperCI[i], means[i]);
         EXPECT_LT(lowerCI[i], means[i]);
         // For values well within [0, 1] range, confidence intervals should be symmetric
@@ -432,11 +433,12 @@ TEST_F(CollationTest, ApplyPredictor) {
 /// analyzing simulation results with different sampling strategies.
 ///////////////////////////////////////////
 TEST_F(CollationTest, ComputeStratifiedEstimator) {
-    std::function<std::tuple<double, double>(double)> StrataPredictor = [](double faultCount) -> std::tuple<double, double> {
+    std::function<std::tuple<double, double>(std::size_t)> StrataPredictor =
+        [](const std::size_t faultCount) -> std::tuple<double, double> {
         return {faultCount * 0.1, faultCount * 0.01};  // mean = 0.1*faultCount, variance = 0.01*faultCount
     };
     
-    std::vector<std::pair<int, double>> faultDistribution = {
+    std::vector<std::pair<std::size_t, double>> faultDistribution = {
         {1, 0.5},   // 50% probability of 1 fault
         {2, 0.3},   // 30% probability of 2 faults
         {3, 0.2}    // 20% probability of 3 faults
@@ -489,7 +491,7 @@ TEST_F(CollationTest, ComputeISEstimatorsVersion1) {
     // This function requires an Experiment object, which is complex to mock
     // We'll test the basic structure and error handling
     
-    std::map<int, ExperimentStats> faultData;
+    std::map<std::size_t, ExperimentStats> faultData;
     faultData[1] = {0.1, 0.01, 0.08, 0.12, 0.09, 0.11, 0.07, 0.0};
     faultData[2] = {0.2, 0.04, 0.16, 0.24, 0.18, 0.22, 0.14, 0.0};
     
@@ -514,7 +516,7 @@ TEST_F(CollationTest, ComputeISEstimatorsVersion1) {
 /// for statistical analysis scenarios.
 ///////////////////////////////////////////
 TEST_F(CollationTest, ComputeNISEstimatorsVersion1) {
-    std::map<int, ExperimentStats> faultData;
+    std::map<std::size_t, ExperimentStats> faultData;
     faultData[1] = {0.1, 0.01, 0.08, 0.12, 0.09, 0.11, 0.07, 0.0};
     faultData[2] = {0.2, 0.04, 0.16, 0.24, 0.18, 0.22, 0.14, 0.0};
     
@@ -529,7 +531,7 @@ TEST_F(CollationTest, ComputeNISEstimatorsVersion1) {
 /// @brief Diagnostic probe: zero-trial NIS endpoints must not seed fitted model data.
 ///////////////////////////////////////////
 TEST_F(CollationTest, DiagnosticNISOmitsZeroTrialEndpointFromModelData) {
-    std::map<int, ExperimentStats> faultData;
+    std::map<std::size_t, ExperimentStats> faultData;
     faultData[2] = {10.0, 10.0, 8.0, 8.0, 6.4, 10.0, 8.0, 10.0};
     faultData[100] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
 
@@ -604,7 +606,7 @@ TEST_F(CollationTest, ComputeISEstimatorsVersion2) {
     // This version requires an Experiment object, which is complex to mock
     // We'll test the basic structure and error handling
     
-    std::map<int, ExperimentStats> faultData;
+    std::map<std::size_t, ExperimentStats> faultData;
     faultData[1] = {0.1, 0.01, 0.08, 0.12, 0.09, 0.11, 0.07, 0.0};
     faultData[2] = {0.2, 0.04, 0.16, 0.24, 0.18, 0.22, 0.14, 0.0};
     
@@ -629,7 +631,7 @@ TEST_F(CollationTest, ComputeISEstimatorsVersion2) {
 /// for complex integration scenarios with different parameter sets.
 ///////////////////////////////////////////
 TEST_F(CollationTest, ComputeNISEstimatorsVersion2) {
-    std::map<int, ExperimentStats> faultData;
+    std::map<std::size_t, ExperimentStats> faultData;
     faultData[1] = {0.1, 0.01, 0.08, 0.12, 0.09, 0.11, 0.07, 0.0};
     faultData[2] = {0.2, 0.04, 0.16, 0.24, 0.18, 0.22, 0.14, 0.0};
     
@@ -656,11 +658,12 @@ TEST_F(CollationTest, ComputeNISEstimatorsVersion2) {
 ///////////////////////////////////////////
 TEST_F(CollationTest, FaultDistributionAnalysis) {
     // Test with various fault count distributions
-    std::vector<std::pair<int, double>> distribution1 = {{1, 1.0}};  // Single fault count
-    std::vector<std::pair<int, double>> distribution2 = {{1, 0.5}, {2, 0.5}};  // Two fault counts
-    std::vector<std::pair<int, double>> distribution3 = {{1, 0.25}, {2, 0.5}, {3, 0.25}};  // Three fault counts
+    std::vector<std::pair<std::size_t, double>> distribution1 = {{1, 1.0}};  // Single fault count
+    std::vector<std::pair<std::size_t, double>> distribution2 = {{1, 0.5}, {2, 0.5}};  // Two fault counts
+    std::vector<std::pair<std::size_t, double>> distribution3 = {{1, 0.25}, {2, 0.5}, {3, 0.25}};  // Three fault counts
     
-    std::function<std::tuple<double, double>(double)> StrataPredictor = [](double faultCount) -> std::tuple<double, double> {
+    std::function<std::tuple<double, double>(std::size_t)> StrataPredictor =
+        [](const std::size_t faultCount) -> std::tuple<double, double> {
         return {faultCount * 0.1, faultCount * 0.01};
     };
     
@@ -794,7 +797,7 @@ TEST_F(CollationTest, StatisticalProperties) {
     auto lowerCI = std::get<2>(result);
     auto upperCI = std::get<3>(result);
     
-    for (size_t i = 0; i < means.size(); ++i) {
+    for (std::size_t i = 0; i < means.size(); ++i) {
         EXPECT_LT(lowerCI[i], means[i]);
         EXPECT_GT(upperCI[i], means[i]);
         EXPECT_LT(lowerCI[i], upperCI[i]);
@@ -846,7 +849,7 @@ TEST_F(CollationTest, MainCollationFunction) {
     std::string circuitConfig = "Memory(+X)";
     std::string encodingScheme = "CliNR(2)";
     std::string noiseScheme = "Depolarizing";
-    std::tuple<double, double, int> noiseRange = {0.001, 0.1, 10};
+    std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
     std::string decoderName = "MWPM";
     double confidenceLevel = 95.0;
     bool quickSimulation = false;
@@ -885,7 +888,7 @@ TEST_F(CollationTest, GetCollatedDataFunction) {
     std::string circuitConfig = "Memory(+X)";
     std::string encodingScheme = "CliNR(2)";
     std::string noiseScheme = "Depolarizing";
-    std::tuple<double, double, int> noiseRange = {0.001, 0.1, 10};
+    std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
     std::string decoderName = "MWPM";
     double confidenceLevel = 95.0;
     bool quickSimulation = false;
@@ -935,7 +938,7 @@ TEST_F(CollationTest, CollateDataFunction) {
     std::string circuitConfig = "Memory(+X)";
     std::string encodingScheme = "CliNR(2)";
     std::string noiseScheme = "Depolarizing";
-    std::tuple<double, double, int> noiseRange = {0.001, 0.1, 10};
+    std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
     std::string decoderName = "MWPM";
     double confidenceLevel = 95.0;
     std::string plotExtension = "png";
@@ -985,12 +988,12 @@ TEST_F(CollationTest, CollationParameterValidation) {
     EXPECT_GE(highConfidence, 100.0) << "Confidence level >= 100 should be detected";
     
     // Test with invalid noise range
-    std::tuple<double, double, int> invalidNoiseRange = {0.1, 0.001, 10}; // min > max
+    std::tuple<double, double, std::size_t> invalidNoiseRange = {0.1, 0.001, 10}; // min > max
     auto [minNoise, maxNoise, numSteps] = invalidNoiseRange;
     EXPECT_GT(minNoise, maxNoise) << "Invalid noise range (min > max) should be detected";
     
     // Test with invalid noise range resolution
-    std::tuple<double, double, int> zeroResolutionRange = {0.001, 0.1, 0};
+    std::tuple<double, double, std::size_t> zeroResolutionRange = {0.001, 0.1, 0};
     auto [minNoise2, maxNoise2, numSteps2] = zeroResolutionRange;
     EXPECT_EQ(numSteps2, 0) << "Zero noise range resolution should be detected";
     
@@ -998,7 +1001,7 @@ TEST_F(CollationTest, CollationParameterValidation) {
     std::string validCircuitConfig = "Memory(+X)";
     std::string validEncodingScheme = "CliNR(2)";
     std::string validNoiseScheme = "Depolarizing";
-    std::tuple<double, double, int> validNoiseRange = {0.001, 0.1, 10};
+    std::tuple<double, double, std::size_t> validNoiseRange = {0.001, 0.1, 10};
     std::string validDecoderName = "MWPM";
     double validConfidenceLevel = 95.0;
     bool validQuickSimulation = false;
@@ -1077,7 +1080,7 @@ TEST_F(CollationTest, CollationIntegration) {
     
     std::string encodingScheme = "CliNR(2)";
     std::string noiseScheme = "Depolarizing";
-    std::tuple<double, double, int> noiseRange = {0.001, 0.1, 10};
+    std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
     std::string decoderName = "MWPM";
     double confidenceLevel = 95.0;
     bool quickSimulation = false;

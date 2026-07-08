@@ -14,6 +14,7 @@
 
 #include <Simulation/Noise/Noise.hpp>
 
+#include <limits>
 #include <numeric>
 #include <sstream>
 
@@ -35,16 +36,12 @@ std::string LocalizationBase::NormalizeTwoQubitChannelArgumentFormat(
         "LocalizationBase::NormalizeTwoQubitChannelArgumentFormat: expected at most one '|' separator.");
   }
 
-  int twoQubitChannelFlag = 0;
-  try {
-    twoQubitChannelFlag = std::stoi(tokens[0]);
-  } catch (const std::invalid_argument&) {
-    throw std::invalid_argument(
-        "LocalizationBase::NormalizeTwoQubitChannelArgumentFormat: invalid two-qubit channel flag: " +
-        tokens[0]);
-  }
+  const std::size_t parsedTwoQubitChannelFlag = ParseSize(
+      tokens[0],
+      "LocalizationBase::NormalizeTwoQubitChannelArgumentFormat two-qubit channel flag");
+  const bool useTwoQubitChannel = (parsedTwoQubitChannelFlag == 1);
 
-  if (twoQubitChannelFlag != 1) {
+  if (!useTwoQubitChannel) {
     if (tokens.size() > 1) {
       throw std::invalid_argument(
           "LocalizationBase::NormalizeTwoQubitChannelArgumentFormat: strength multiplier is only valid when the two-qubit channel flag is 1.");
@@ -56,18 +53,9 @@ std::string LocalizationBase::NormalizeTwoQubitChannelArgumentFormat(
     return "1";
   }
 
-  double strengthMultiplier = 0.0;
-  try {
-    strengthMultiplier = std::stod(tokens[1]);
-  } catch (const std::invalid_argument&) {
-    throw std::invalid_argument(
-        "LocalizationBase::NormalizeTwoQubitChannelArgumentFormat: invalid strength multiplier: " +
-        tokens[1]);
-  }
-  if (strengthMultiplier <= 0.0) {
-    throw std::invalid_argument(
-        "LocalizationBase::NormalizeTwoQubitChannelArgumentFormat: strength multiplier must be positive.");
-  }
+  const double strengthMultiplier = ParsePositiveFloatingPoint(
+      tokens[1],
+      "LocalizationBase::NormalizeTwoQubitChannelArgumentFormat strength multiplier");
 
   std::ostringstream strengthStream;
   strengthStream << strengthMultiplier;
@@ -89,7 +77,9 @@ std::pair<bool, double> LocalizationBase::ParseTwoQubitChannelArguments(
   const bool useTwoQubitChannelsFlag = (tokens[0] == "1");
   double strengthMultiplier = 1.0;
   if (tokens.size() == 2) {
-    strengthMultiplier = std::stod(tokens[1]);
+    strengthMultiplier = ParsePositiveFloatingPoint(
+        tokens[1],
+        "LocalizationBase::ParseTwoQubitChannelArguments strength multiplier");
   }
   return {useTwoQubitChannelsFlag, strengthMultiplier};
 }
@@ -135,13 +125,13 @@ void LocalizationBase::ConstructNoiseMap(
   operationWeights.clear();
   exactChannelDistributions.clear();
   encodedLocalizedScheduleIndices.clear();
-  for (size_t channelIndex = 0; channelIndex < noise.GetChannelCount(); channelIndex++) {
-    noise.GetChannel(static_cast<uint8_t>(channelIndex))().ClearKrausCaches();
+  for (std::size_t channelIndex = 0; channelIndex < noise.GetChannelCount(); channelIndex++) {
+    noise.GetChannel(channelIndex)().ClearKrausCaches();
   }
 
   maxImportanceWeight = 0.0;
 
-  for (size_t i = 0; i < encodedLocalizedInfo.size(); i++) {
+  for (std::size_t i = 0; i < encodedLocalizedInfo.size(); i++) {
     const auto& [circuitLocation, channelIndex] = encodedLocalizedInfo[i];
     const auto configuredInfidelity = encodedLocalizedWeights[i];
     const auto effectiveNoiseParameter = relativeChannelInfidelity ? (configuredInfidelity * noiseParameter) : configuredInfidelity;
@@ -154,7 +144,7 @@ void LocalizationBase::ConstructNoiseMap(
     }
 
     // Determine the number of qubits for this operation.
-    std::uint64_t numQubits = circuitLocation.qubits.size();
+    std::size_t numQubits = circuitLocation.qubits.size();
 
     // Check if we need to handle two-qubit channels differently.
     if (numQubits == 2 && useTwoQubitChannels &&
@@ -164,7 +154,7 @@ void LocalizationBase::ConstructNoiseMap(
       numQubits = 1;
     }
 
-    const int channelQubitArity = numQubits;
+    const std::size_t channelQubitArity = numQubits;
     if (!vectorizedSampleChannelDistributions.contains(channelIndex) ||
         !vectorizedSampleChannelDistributions[channelIndex].contains(numQubits) ||
         !vectorizedSampleChannelDistributions[channelIndex][numQubits].contains(noiseParameterLane)) {
@@ -223,14 +213,14 @@ void LocalizationBase::UpdateLocalizedFaultProbabilities(
     const Noise& noise) {
   encodedLocalizedFaultProbabilities.assign(encodedLocalizedInfo.size(), 0.0);
 
-  std::unordered_map<uint8_t, std::unordered_map<std::uint64_t, std::unordered_map<std::int64_t, double>>> cachedFaultProbabilities;
-  for (size_t i = 0; i < encodedLocalizedInfo.size(); ++i) {
+  std::unordered_map<uint8_t, std::unordered_map<std::size_t, std::unordered_map<std::int64_t, double>>> cachedFaultProbabilities;
+  for (std::size_t i = 0; i < encodedLocalizedInfo.size(); ++i) {
     const auto& [circuitLocation, channelIndex] = encodedLocalizedInfo[i];
     const auto configuredInfidelity = encodedLocalizedWeights[i];
     const double effectiveNoiseParameter = relativeChannelInfidelity ? (configuredInfidelity * noiseParameter) : configuredInfidelity;
     const std::int64_t effectiveLane = QuantizeDouble(effectiveNoiseParameter);
 
-    std::uint64_t numQubits = circuitLocation.qubits.size();
+    std::size_t numQubits = circuitLocation.qubits.size();
     if (numQubits == 2 && useTwoQubitChannels &&
         TWO_QUBIT_OPERATIONS.contains(circuitLocation.operationType)) {
       numQubits = 2;
@@ -238,7 +228,7 @@ void LocalizationBase::UpdateLocalizedFaultProbabilities(
       numQubits = 1;
     }
 
-    const int channelQubitArity = numQubits;
+    const std::size_t channelQubitArity = numQubits;
     if (!cachedFaultProbabilities.contains(channelIndex) ||
         !cachedFaultProbabilities[channelIndex].contains(numQubits) ||
         !cachedFaultProbabilities[channelIndex][numQubits].contains(effectiveLane)) {
@@ -268,17 +258,15 @@ std::pair<SampledFaultConfiguration, double> LocalizationBase::SampleCircuit() c
   }
 
   const std::size_t numLocations = encodedLocalizedInfo.size();
-  if (static_cast<std::size_t>(faultCount) > numLocations) {
+  if (faultCount > numLocations) {
     throw std::invalid_argument(
         "LocalizationBase::SampleCircuit: faultCount " + std::to_string(faultCount) +
         " exceeds available fault locations (" + std::to_string(numLocations) +
         "). The fault-count schedule is inconsistent with the current encoded circuit.");
   }
 
-  std::vector<int> locationIndices(encodedLocalizedInfo.size());
-  for (size_t i = 0; i < encodedLocalizedInfo.size(); ++i) {
-    locationIndices[i] = i;
-  }
+  std::vector<std::size_t> locationIndices(encodedLocalizedInfo.size());
+  std::iota(locationIndices.begin(), locationIndices.end(), std::size_t{0});
 
   const auto [sampledLocationIndices, configuredInfidelities] = Sample(
       locationIndices,
@@ -289,7 +277,7 @@ std::pair<SampledFaultConfiguration, double> LocalizationBase::SampleCircuit() c
 
   if (Verbose()) {
     std::cout << "\nSampled Fault Locations: \n";
-    for (size_t i = 0; i < sampledLocationIndices.size(); i++) {
+    for (std::size_t i = 0; i < sampledLocationIndices.size(); i++) {
       const std::size_t sampledIdx = sampledLocationIndices[i];
       const auto& [circuitLocation, channelIndex] = encodedLocalizedInfo[sampledIdx];
       const auto& [cycleIndex, operation, qubits] = circuitLocation;
@@ -311,16 +299,16 @@ std::pair<SampledFaultConfiguration, double> LocalizationBase::SampleCircuit() c
   SampledFaultConfiguration faultConfiguration;
   double sampleWeight = 1.0;
   
-  for (size_t i = 0; i < sampledLocationIndices.size(); i++) {
+  for (std::size_t i = 0; i < sampledLocationIndices.size(); i++) {
     const std::size_t locationIndex = sampledLocationIndices[i];
     const auto& [circuitLocation, channelIndex] = encodedLocalizedInfo[locationIndex];
     const auto& [cycleIndex, operation, qubits] = circuitLocation;
     double configuredInfidelity = encodedLocalizedWeights[locationIndex];
     const double effectiveInfidelity = relativeChannelInfidelity ? (configuredInfidelity * noiseParameter) : configuredInfidelity;
-    int isMeasurement = (operation[0] == 'M' ? 0 : 1); // 0 for measurement, 1 for non-measurement
+    const bool isMeasurement = operation[0] == 'M';
 
     // Determine the number of qubits for this operation
-    std::uint64_t numQubits = qubits.size();
+    std::size_t numQubits = qubits.size();
     
     // Check if we need to handle two-qubit channels differently
     if (numQubits == 2 && useTwoQubitChannels && 
@@ -339,7 +327,7 @@ std::pair<SampledFaultConfiguration, double> LocalizationBase::SampleCircuit() c
       std::cout << "\t" << std::scientific << noiseOperation[0] << " : " << sampleProbability[0] << " : " << std::fixed << sampleWeight << "\n";
     }
     auto& cycleFaultConfiguration = faultConfiguration[cycleIndex];
-    auto& cycleFaults = (isMeasurement == 0) ? cycleFaultConfiguration.first : cycleFaultConfiguration.second;
+    auto& cycleFaults = isMeasurement ? cycleFaultConfiguration.first : cycleFaultConfiguration.second;
     cycleFaults.first.push_back(locationIndex);
     const auto& labelIndexMap = GetSerializedFaultOperationLabelIndexMap();
     const auto labelIt = labelIndexMap.find(noiseOperation[0]);
@@ -361,15 +349,15 @@ std::string LocalizationBase::GetLocalizationIdentifier(
   return FilesystemPathSanitizer(localizationIdentifier);
 }
 
-std::vector<std::pair<int, double>> LocalizationBase::CalculateFaultDistribution(
+std::vector<std::pair<std::size_t, double>> LocalizationBase::CalculateFaultDistribution(
     const Noise& noise,
     double noiseParameter) const {
   std::vector<double> weights(encodedLocalizedInfo.size());
-  std::unordered_map<uint8_t, std::unordered_map<std::uint64_t, std::unordered_map<std::int64_t, double>>> faultProbabilities;
+  std::unordered_map<uint8_t, std::unordered_map<std::size_t, std::unordered_map<std::int64_t, double>>> faultProbabilities;
   std::size_t index = 0;
   for (const auto& [circuitLocation, channelIndex] : encodedLocalizedInfo) {
     const auto configuredInfidelity = encodedLocalizedWeights[index];
-    std::uint64_t numQubits = circuitLocation.qubits.size();
+    std::size_t numQubits = circuitLocation.qubits.size();
     if (numQubits == 2 && useTwoQubitChannels &&
         TWO_QUBIT_OPERATIONS.contains(circuitLocation.operationType)) {
       numQubits = 2;
@@ -378,7 +366,7 @@ std::vector<std::pair<int, double>> LocalizationBase::CalculateFaultDistribution
     }
     const double weightedNoiseParameter = relativeChannelInfidelity ? (configuredInfidelity * noiseParameter) : configuredInfidelity;
     const std::int64_t weightedLane = QuantizeDouble(weightedNoiseParameter);
-    const int channelQubitArity = numQubits;
+    const std::size_t channelQubitArity = numQubits;
     if (!faultProbabilities.contains(channelIndex) ||
         !faultProbabilities[channelIndex].contains(numQubits) ||
         !faultProbabilities[channelIndex][numQubits].contains(weightedLane)) {
@@ -403,9 +391,9 @@ std::vector<std::pair<int, double>> LocalizationBase::CalculateFaultDistribution
   }
 
   // Sort indices based on the probabilities
-  std::vector<int> faultCounts(faultDistribution.size());
-  std::iota(faultCounts.begin(), faultCounts.end(), 0);
-  std::sort(std::execution::par, faultCounts.begin(), faultCounts.end(), [&](int i, int j) {
+  std::vector<std::size_t> faultCounts(faultDistribution.size());
+  std::iota(faultCounts.begin(), faultCounts.end(), std::size_t{0});
+  std::sort(std::execution::par, faultCounts.begin(), faultCounts.end(), [&](std::size_t i, std::size_t j) {
     if (faultDistribution[i] > faultDistribution[j]) {
       return true;
     } else if (faultDistribution[i] == faultDistribution[j]) {
@@ -415,15 +403,15 @@ std::vector<std::pair<int, double>> LocalizationBase::CalculateFaultDistribution
     }
   });
 
-  std::vector<std::pair<int, double>> sortedFaultDistribution;
-  for (int faultCount : faultCounts) {
+  std::vector<std::pair<std::size_t, double>> sortedFaultDistribution;
+  for (const std::size_t faultCount : faultCounts) {
     sortedFaultDistribution.emplace_back(faultCount, faultDistribution[faultCount]);
   }
 
   return sortedFaultDistribution;
 }
 
-std::vector<std::pair<int, double>> LocalizationBase::GetFaultDistribution(
+std::vector<std::pair<std::size_t, double>> LocalizationBase::GetFaultDistribution(
     const std::string& circuitIdentifier,
     const Noise& noise,
     const Encoding& encoding,
@@ -432,15 +420,16 @@ std::vector<std::pair<int, double>> LocalizationBase::GetFaultDistribution(
   std::filesystem::path dir = GetLocalizationDir() / GetLocalizationIdentifier(true) / noise.GetNoiseIdentifier(true) /
       noise.GetPhysicalMetric(true) / encoding().GetEncodingIdentifier(true) / FilesystemPathSanitizer(circuitIdentifier);
   std::filesystem::create_directories(dir);
-  if (ShouldInvalidateCache()) {
-    std::filesystem::remove_all(dir);
+  if (ShouldInvalidateCache() ||
+      ShouldInvalidateDataCache("Localization", GetLocalizationIdentifier(false))) {
+    ClearCachePath(dir);
     std::filesystem::create_directories(dir);
   }
 
   // Construct the filename for the fault distribution
   std::string filename = (dir / ("FaultDistribution_" + ToScientificString(noiseParameter) + ".bin")).string();
 
-  std::vector<std::pair<int, double>> faultDistribution;
+  std::vector<std::pair<std::size_t, double>> faultDistribution;
 
   // Check if the fault distribution file exists
   if (std::filesystem::exists(filename)) {
@@ -457,7 +446,7 @@ std::vector<std::pair<int, double>> LocalizationBase::GetFaultDistribution(
       std::cout << "Fault Distribution :\n"
                 << noise.GetPhysicalMetric() << " " << std::scientific << noiseParameter << " :";
       int counter = 0;
-      for (size_t i = 0; i < faultDistribution.size(); i++) {
+      for (std::size_t i = 0; i < faultDistribution.size(); i++) {
         if (faultDistribution[i].second != 0) {
           if (counter % 5 == 0) {
             std::cout << "\n";
@@ -487,7 +476,7 @@ std::vector<double> LocalizationBase::CalculateNoiseParameters(
 
   double lowerBound = 1e-9;
   double upperBound = 1e-1;
-  int resolution = 1000;
+  std::size_t resolution = 1000;
   std::vector<double> noiseParameters = GenerateRange(lowerBound, upperBound, resolution);
 
   coveredRanges.clear();
@@ -498,8 +487,7 @@ std::vector<double> LocalizationBase::CalculateNoiseParameters(
 
   // Precompute all normalized distributions up front
   std::unordered_map<std::int64_t, std::unordered_map<std::string, double>> normalizedDistributions;
-  const std::uint64_t parameterQubitCount = useTwoQubitChannels ? 2ULL : 1ULL;
-  const int channelQubitArity = static_cast<int>(parameterQubitCount);
+  const std::size_t channelQubitArity = useTwoQubitChannels ? 2U : 1U;
 
   std::vector<std::int64_t> noiseParameterLanes(noiseParameters.size());
   std::vector<double> channelInfidelities(noiseParameters.size());
@@ -610,7 +598,7 @@ std::vector<double> LocalizationBase::CalculateNoiseParameters(
 
   std::sort(sparseNoiseParameters.begin(), sparseNoiseParameters.end());
 
-  for (size_t i = 0; i < sparseNoiseParameters.size(); i++) {
+  for (std::size_t i = 0; i < sparseNoiseParameters.size(); i++) {
     auto [minCovered, maxCovered] = coveredRanges.at(QuantizeDouble(sparseNoiseParameters[i]));
 
     if (i != 0) {
@@ -634,8 +622,9 @@ std::vector<double> LocalizationBase::GetNoiseParameters(
   std::filesystem::path dir = GetLocalizationDir() / GetLocalizationIdentifier(true) / noise.GetNoiseIdentifier(true) /
       noise.GetPhysicalMetric(true);
   std::filesystem::create_directories(dir);
-  if (ShouldInvalidateCache()) {
-    std::filesystem::remove_all(dir);
+  if (ShouldInvalidateCache() ||
+      ShouldInvalidateDataCache("Localization", GetLocalizationIdentifier(false))) {
+    ClearCachePath(dir);
     std::filesystem::create_directories(dir);
   }
 
@@ -679,17 +668,17 @@ std::vector<double> LocalizationBase::GetNoiseParameters(
   return noiseParameters;
 }
 
-std::tuple<double, int> LocalizationBase::GetNoiseParameter() const {
+std::tuple<double, std::size_t> LocalizationBase::GetNoiseParameter() const {
   return {noiseParameter, faultCount};
 }
 
-int LocalizationBase::GetFaultLocationCount() const {
+std::size_t LocalizationBase::GetFaultLocationCount() const {
   return encodedLocalizedInfo.size();
 }
 
 void LocalizationBase::UpdateNoiseParameter(
     double noiseParameter,
-    int faultCount) {
+    std::size_t faultCount) {
   this->noiseParameter = noiseParameter;
   this->faultCount = faultCount;
 }
@@ -714,7 +703,7 @@ double LocalizationBase::GetAllIdentityProbability(
     const double configuredInfidelity = encodedLocalizedWeights[scheduleIndex];
     const double effectiveNoiseParameter = relativeChannelInfidelity ? (configuredInfidelity * noiseParameter) : configuredInfidelity;
 
-    std::uint64_t numQubits = circuitLocation.qubits.size();
+    std::size_t numQubits = circuitLocation.qubits.size();
     if (numQubits == 2 && useTwoQubitChannels &&
         TWO_QUBIT_OPERATIONS.contains(circuitLocation.operationType)) {
       numQubits = 2;
@@ -724,7 +713,7 @@ double LocalizationBase::GetAllIdentityProbability(
 
     const auto& channel = noise.GetChannel(channelIndex);
     const auto& channelBase = channel();
-    const int channelQubitArity = static_cast<int>(numQubits);
+    const std::size_t channelQubitArity = numQubits;
     const double channelInfidelity =
         channelBase.ResolveChannelInfidelity(effectiveNoiseParameter, channelQubitArity, physicalMetric);
     const auto& distribution = channelBase.GetSamplingDistribution(channelInfidelity, channelQubitArity);
@@ -761,7 +750,7 @@ double LocalizationBase::GetEventProbability(
     const double configuredInfidelity = encodedLocalizedWeights[scheduleIndex];
     const double effectiveNoiseParameter = relativeChannelInfidelity ? (configuredInfidelity * noiseParameter) : configuredInfidelity;
 
-    std::uint64_t numQubits = circuitLocation.qubits.size();
+    std::size_t numQubits = circuitLocation.qubits.size();
     if (numQubits == 2 && useTwoQubitChannels &&
         TWO_QUBIT_OPERATIONS.contains(circuitLocation.operationType)) {
       numQubits = 2;
@@ -771,7 +760,7 @@ double LocalizationBase::GetEventProbability(
 
     const auto& channel = noise.GetChannel(channelIndex);
     const auto& channelBase = channel();
-    const int channelQubitArity = static_cast<int>(numQubits);
+    const std::size_t channelQubitArity = numQubits;
     const double channelInfidelity =
         channelBase.ResolveChannelInfidelity(effectiveNoiseParameter, channelQubitArity, physicalMetric);
     const auto& distribution = channelBase.GetSamplingDistribution(channelInfidelity, channelQubitArity);
@@ -813,7 +802,7 @@ bool LocalizationBase::CheckLocalizedSamplingDistributionEquality(
     const double referenceNoiseParameter,
     const double targetNoiseParameter,
     const double relativeTolerance) const {
-  for (size_t index = 0; index < encodedLocalizedInfo.size(); ++index) {
+  for (std::size_t index = 0; index < encodedLocalizedInfo.size(); ++index) {
     const auto& [circuitLocation, channelIndex] = encodedLocalizedInfo[index];
     std::uint64_t qubitCount = circuitLocation.qubits.size();
     if (qubitCount == 2 && useTwoQubitChannels &&
@@ -831,7 +820,7 @@ bool LocalizationBase::CheckLocalizedSamplingDistributionEquality(
         (configuredChannelInfidelity * targetNoiseParameter) :
         configuredChannelInfidelity;
     
-    const int channelQubitArity = qubitCount;
+    const std::size_t channelQubitArity = qubitCount;
     const auto& channel = noise.GetChannel(channelIndex);
     const double referenceChannelInfidelity =
         channel().ResolveChannelInfidelity(referenceEffectiveNoiseParameter, channelQubitArity, noise.GetPhysicalMetric());
@@ -863,9 +852,9 @@ void LocalizationBase::WarmSamplingDistributionsForNoiseParameters(
     const Noise& noise,
     const std::vector<double>& noiseParameters) const {
   for (const double noiseParameter : noiseParameters) {
-    for (size_t index = 0; index < encodedLocalizedInfo.size(); ++index) {
+    for (std::size_t index = 0; index < encodedLocalizedInfo.size(); ++index) {
       const auto& [circuitLocation, channelIndex] = encodedLocalizedInfo[index];
-      std::uint64_t qubitCount = circuitLocation.qubits.size();
+      std::size_t qubitCount = circuitLocation.qubits.size();
       if (qubitCount == 2 && useTwoQubitChannels &&
           TWO_QUBIT_OPERATIONS.contains(circuitLocation.operationType)) {
         qubitCount = 2;
@@ -876,7 +865,7 @@ void LocalizationBase::WarmSamplingDistributionsForNoiseParameters(
       const double effectiveNoiseParameter = relativeChannelInfidelity ?
           (configuredChannelInfidelity * noiseParameter) :
           configuredChannelInfidelity;
-      const int channelQubitArity = static_cast<int>(qubitCount);
+      const std::size_t channelQubitArity = qubitCount;
       const auto& channel = noise.GetChannel(channelIndex);
       const double channelInfidelity =
           channel().ResolveChannelInfidelity(effectiveNoiseParameter, channelQubitArity, noise.GetPhysicalMetric());
@@ -885,8 +874,8 @@ void LocalizationBase::WarmSamplingDistributionsForNoiseParameters(
   }
 }
 
-double LocalizationBase::GetTrialWeightDenormalizationFactor(int faultCount) const {
-  if (faultCount <= 0) {
+double LocalizationBase::GetTrialWeightDenormalizationFactor(std::size_t faultCount) const {
+  if (faultCount == 0) {
     return 1.0;
   }
   return std::pow(maxImportanceWeight, faultCount);
@@ -908,20 +897,20 @@ bool LocalizationBase::Homogeneous() const {
   return homogeneous;
 }
 
-std::vector<std::pair<int, double>> LocalizationBase::LoadFaultDistribution(
+std::vector<std::pair<std::size_t, double>> LocalizationBase::LoadFaultDistribution(
     const std::string& filename) const {
   std::ifstream file(filename, std::ios::binary);
   if (!file.is_open()) {
     throw std::runtime_error("Failed to open file: " + filename);
   }
 
-  size_t faultCounts;
-  file.read(reinterpret_cast<char*>(&faultCounts), sizeof(size_t));
-  std::vector<std::pair<int, double>> faultDistribution(faultCounts);
-  for (size_t i = 0; i < faultCounts; i++) {
-    int faultCount;
+  std::size_t faultCounts;
+  file.read(reinterpret_cast<char*>(&faultCounts), sizeof(std::size_t));
+  std::vector<std::pair<std::size_t, double>> faultDistribution(faultCounts);
+  for (std::size_t i = 0; i < faultCounts; i++) {
+    std::size_t faultCount = 0;
     double probability;
-    file.read(reinterpret_cast<char*>(&faultCount), sizeof(int));
+    file.read(reinterpret_cast<char*>(&faultCount), sizeof(std::size_t));
     file.read(reinterpret_cast<char*>(&probability), sizeof(double));
     faultDistribution[i] = {faultCount, probability};
   }
@@ -932,16 +921,16 @@ std::vector<std::pair<int, double>> LocalizationBase::LoadFaultDistribution(
 
 void LocalizationBase::SaveFaultDistribution(
     const std::string& filename,
-    const std::vector<std::pair<int, double>>& faultDistribution) const {
+    const std::vector<std::pair<std::size_t, double>>& faultDistribution) const {
   std::ofstream file(filename, std::ios::binary);
   if (!file.is_open()) {
     throw std::runtime_error("Failed to create file: " + filename);
   }
 
-  size_t faultCounts = faultDistribution.size();
-  file.write(reinterpret_cast<const char*>(&faultCounts), sizeof(size_t));
+  std::size_t faultCounts = faultDistribution.size();
+  file.write(reinterpret_cast<const char*>(&faultCounts), sizeof(std::size_t));
   for (const auto& [faultCount, probability] : faultDistribution) {
-    file.write(reinterpret_cast<const char*>(&faultCount), sizeof(int));
+    file.write(reinterpret_cast<const char*>(&faultCount), sizeof(std::size_t));
     file.write(reinterpret_cast<const char*>(&probability), sizeof(double));
   }
   file.close();
@@ -956,18 +945,18 @@ std::vector<double> LocalizationBase::LoadNoiseParameters(
     throw std::runtime_error("Failed to open file: " + filename);
   }
 
-  size_t numParameters;
-  file.read(reinterpret_cast<char*>(&numParameters), sizeof(size_t));
-  for (size_t i = 0; i < numParameters; i++) {
+  std::size_t numParameters;
+  file.read(reinterpret_cast<char*>(&numParameters), sizeof(std::size_t));
+  for (std::size_t i = 0; i < numParameters; i++) {
     double parameter;
     file.read(reinterpret_cast<char*>(&parameter), sizeof(double));
     noiseParameters.push_back(parameter);
   }
 
   coveredRanges.clear();
-  size_t rangeSize;
-  file.read(reinterpret_cast<char*>(&rangeSize), sizeof(size_t));
-  for (size_t i = 0; i < rangeSize; i++) {
+  std::size_t rangeSize;
+  file.read(reinterpret_cast<char*>(&rangeSize), sizeof(std::size_t));
+  for (std::size_t i = 0; i < rangeSize; i++) {
     double infidelity, lowerBound, upperBound;
     file.read(reinterpret_cast<char*>(&infidelity), sizeof(double));
     file.read(reinterpret_cast<char*>(&lowerBound), sizeof(double));
@@ -988,15 +977,15 @@ void LocalizationBase::SaveNoiseParameters(
     throw std::runtime_error("Failed to open file: " + filename);
   }
 
-  size_t numParameters = data.size();
-  file.write(reinterpret_cast<const char*>(&numParameters), sizeof(size_t));
-  for (size_t i = 0; i < data.size(); i++) {
+  std::size_t numParameters = data.size();
+  file.write(reinterpret_cast<const char*>(&numParameters), sizeof(std::size_t));
+  for (std::size_t i = 0; i < data.size(); i++) {
     double parameter = data[i];
     file.write(reinterpret_cast<const char*>(&parameter), sizeof(double));
   }
 
-  size_t rangeSize = coveredRanges.size();
-  file.write(reinterpret_cast<const char*>(&rangeSize), sizeof(size_t));
+  std::size_t rangeSize = coveredRanges.size();
+  file.write(reinterpret_cast<const char*>(&rangeSize), sizeof(std::size_t));
   for (const auto& [lane, range] : coveredRanges) {
     const auto& [lowerBound, upperBound] = range;
     const double infidelity = RepresentativeDouble(lane);

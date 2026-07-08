@@ -122,10 +122,10 @@ TEST_F(StatisticsTest, FitBinomialIsotonicPinsZeroAndEnforcesMonotonicity) {
 }
 
 TEST_F(StatisticsTest, BuildConditionalFaultDistributionRenormalizes) {
-    const std::vector<std::pair<int, double>> faultDistribution = {{0, 0.5}, {1, 0.5}};
+    const std::vector<std::pair<std::size_t, double>> faultDistribution = {{0, 0.5}, {1, 0.5}};
     const auto conditional = BuildConditionalFaultDistribution(
         faultDistribution,
-        [](int faultCount) { return faultCount == 0 ? 1.0 : 0.5; });
+        [](const std::size_t faultCount) { return faultCount == 0 ? 1.0 : 0.5; });
     double massSum = 0.0;
     for (const auto& [faultCount, probability] : conditional) {
         (void)(faultCount);

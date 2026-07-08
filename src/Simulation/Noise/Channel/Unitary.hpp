@@ -34,7 +34,7 @@ class Unitary : public ChannelBase {
     ////////////////////////////////////////////////////////////
     Unitary(
         const std::string& channelArgs,
-        const std::tuple<double, double, int>& noiseRange);
+        const std::tuple<double, double, std::size_t>& noiseRange);
 
     ////////////////////////////////////////////////////////////
     /// @brief Normalizes the argument format for Unitary encoding.
@@ -117,7 +117,7 @@ class Unitary : public ChannelBase {
     ////////////////////////////////////////////////////////////
     std::vector<Eigen::MatrixXcd> GenerateKrausOperators(
         double channelStrength,
-        int numQubits) const override;
+        std::size_t numQubits) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Creates a copy of the current Unitary object.

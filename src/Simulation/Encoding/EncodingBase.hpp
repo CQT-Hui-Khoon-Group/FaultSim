@@ -19,6 +19,7 @@
 #include <Simulation/Utility/Utility.hpp>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <execution>
 #include <fstream>
@@ -206,7 +207,7 @@ class EncodingBase {
     ///
     /// @return Count of logical qubits in the active register.
     ////////////////////////////////////////////////////////////
-    int GetLogicalQubitCount() const;
+    std::size_t GetLogicalQubitCount() const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Encoded circuit as a stack of sub-circuit batches (single pipeline).
@@ -220,7 +221,7 @@ class EncodingBase {
     ///
     /// @return Number of physical/encoded qubits used by the encoding.
     ////////////////////////////////////////////////////////////
-    int GetEncodedQubitCount() const;
+    std::uint64_t GetEncodedQubitCount() const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Initialization label to list of `(observable, component circuit id)` pairs.
@@ -334,12 +335,12 @@ class EncodingBase {
     ///////////////////////////////////////////
     /// @brief Map from logical qubit coordinates to their backend ID.
     ///////////////////////////////////////////
-    std::unordered_map<QubitCoordinates, uint64_t> logicalQubitID;
+    std::unordered_map<QubitCoordinates, std::size_t> logicalQubitID;
 
     ///////////////////////////////////////////
     /// @brief Number of logical qubits (`logicalQubits.size()` cached for convenience).
     ///////////////////////////////////////////
-    int logicalQubitCount = 0;
+    std::size_t logicalQubitCount = 0;
 
     ///////////////////////////////////////////
     /// @brief Single encoded circuit pipeline (sub-circuit batches).
@@ -354,7 +355,7 @@ class EncodingBase {
     ///////////////////////////////////////////
     /// @brief Encoded Hilbert space dimension (qubit count).
     ///////////////////////////////////////////
-    int encodedQubitCount = 0;
+    std::uint64_t encodedQubitCount = 0;
 
     ///////////////////////////////////////////
     /// @brief Initialization label to `(observable, component circuit id)` list.

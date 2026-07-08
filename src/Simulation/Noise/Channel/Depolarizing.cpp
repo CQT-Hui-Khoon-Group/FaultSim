@@ -12,29 +12,31 @@
 
 #include "Depolarizing.hpp"
 
+#include <limits>
+
 Depolarizing::Depolarizing(
     const std::string& channelArgs,
-    const std::tuple<double, double, int>& noiseRange)
+    const std::tuple<double, double, std::size_t>& noiseRange)
     : ChannelBase(ConstructParameterizedIdentifier("Depolarizing", NormalizeArgumentFormat(channelArgs)), noiseRange) {
   pauliRatios = ParsePauliRatios(NormalizeArgumentFormat(channelArgs));
 }
 
-std::unordered_map<std::string, int> Depolarizing::ParsePauliRatios(
+std::unordered_map<std::string, std::size_t> Depolarizing::ParsePauliRatios(
     const std::string& channelArgs) {
-  std::unordered_map<std::string, int> pauliRatios = {{"X", 1}, {"Y", 1}, {"Z", 1}};
+  std::unordered_map<std::string, std::size_t> pauliRatios = {{"X", 1}, {"Y", 1}, {"Z", 1}};
 
   const std::string normalizedChannelArgs = RemoveWhitespace(channelArgs);
 
   if (!normalizedChannelArgs.empty()) {
     pauliRatios = {{"X", 0}, {"Y", 0}, {"Z", 0}};
 
-    int theGCD = 0;
+    std::size_t theGCD = 0;
     auto pauliArgs = SplitStringEveryDelimiter(normalizedChannelArgs, '|');
     for (const auto& pauliArg : pauliArgs) {
       auto [pauli, ratio] = SplitStringFirstDelimiter(pauliArg, ':');
-      int ratioValue = 1;
+      std::size_t ratioValue = 1;
       if (!ratio.empty()) {
-        ratioValue = std::max(0, std::stoi(ratio));
+        ratioValue = ParseSize(ratio, "Depolarizing::ParsePauliRatios ratio");
       }
       if (pauliRatios.contains(std::string(1, std::toupper(pauli[0])))) {
         pauliRatios[std::string(1, std::toupper(pauli[0]))] = ratioValue;
@@ -85,7 +87,7 @@ std::string Depolarizing::NormalizeArgumentFormat(
 
 std::vector<Eigen::MatrixXcd> Depolarizing::GenerateKrausOperators(
     double channelStrength,
-    int numQubits) const {
+    std::size_t numQubits) const {
   double probIdentity = 1.0 - channelStrength;  // Probability of no error
 
   // Check if all Pauli ratios are equal (1:1:1 case)
@@ -132,7 +134,7 @@ std::vector<Eigen::MatrixXcd> Depolarizing::GenerateKrausOperators(
 
 std::unordered_map<std::string, double> Depolarizing::GetExactDistribution(
     double channelInfidelity,
-    int numQubits) const {
+    std::size_t numQubits) const {
   const std::int64_t infidelityLane = QuantizeDouble(channelInfidelity);
   if (cachedExactDist[numQubits].contains(infidelityLane)) {
     try {

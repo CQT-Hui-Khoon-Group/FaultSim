@@ -67,12 +67,12 @@ void CodeCapacity::Initialize(
       }
     }
 
-    size_t maxSubcircuitDepth = 0;
+    std::size_t maxSubcircuitDepth = 0;
     for (const auto& encodedSubcircuit : encodedInstructionCycle) {
       maxSubcircuitDepth = std::max(maxSubcircuitDepth, encodedSubcircuit.size());
     }
 
-    for (size_t cycle = 0; cycle < 1; cycle++) {
+    for (std::size_t cycle = 0; cycle < 1; cycle++) {
       std::unordered_set<QubitCoordinates> idleQubits = allEncodedQubits;
       for (const auto& qubit : measuredQubits) {
         idleQubits.erase(qubit);
@@ -104,7 +104,7 @@ void CodeCapacity::Initialize(
             continue;
           }
 
-          for (size_t i = 0; i < qubits.size(); i++) {
+          for (std::size_t i = 0; i < qubits.size(); i++) {
             circuitLocation.qubits.clear();
 
             if (useTwoQubitChannels &&

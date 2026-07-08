@@ -32,14 +32,14 @@ namespace {
 
 double MedianSeconds(
     const std::function<void()>& fn,
-    int warmupIterations,
-    int sampleIterations) {
-  for (int i = 0; i < warmupIterations; ++i) {
+    std::size_t warmupIterations,
+    std::size_t sampleIterations) {
+  for (std::size_t i = 0; i < warmupIterations; ++i) {
     fn();
   }
   std::vector<double> samples;
   samples.reserve(sampleIterations);
-  for (int i = 0; i < sampleIterations; ++i) {
+  for (std::size_t i = 0; i < sampleIterations; ++i) {
     const auto start = std::chrono::high_resolution_clock::now();
     fn();
     const auto end = std::chrono::high_resolution_clock::now();
@@ -51,16 +51,16 @@ double MedianSeconds(
 }
 
 CircuitLayout BuildIdentityCycles(
-    int numQubits,
-    int depth) {
+    std::size_t numQubits,
+    std::size_t depth) {
   std::vector<QubitCoordinates> reg;
   reg.reserve(numQubits);
-  for (int q = 0; q < numQubits; ++q) {
-    reg.push_back({{static_cast<unsigned short>(q)}});
+  for (std::size_t q = 0; q < numQubits; ++q) {
+    reg.push_back({{static_cast<std::uint16_t>(q)}});
   }
   CircuitLayout layout;
   layout.reserve(depth);
-  for (int d = 0; d < depth; ++d) {
+  for (std::size_t d = 0; d < depth; ++d) {
     layout.push_back({{"H", reg}});
   }
   return layout;
@@ -70,23 +70,23 @@ void InitializeNoneEncodingForProfiling(
     Encoding& encoding,
     Noise& noise,
     const std::string& simulatorIdentifier,
-    int numQubits,
-    int circuitDepth) {
+    std::size_t numQubits,
+    std::size_t circuitDepth) {
   const std::string circuitId = "Memory(+Z)";
   std::unordered_map<std::string, CircuitLayout> circuitLayouts;
   std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs;
   std::unordered_map<std::string, std::vector<QubitCoordinates>> logicalQubits;
-  std::unordered_map<std::string, int> circuitInfo;
+  std::unordered_map<std::string, std::size_t> circuitInfo;
 
   circuitLayouts[circuitId] = BuildIdentityCycles(numQubits, circuitDepth);
   PauliEigenstate init;
-  for (int q = 0; q < numQubits; ++q) {
-    init[{static_cast<unsigned short>(q)}] = {'Z', true};
+  for (std::size_t q = 0; q < numQubits; ++q) {
+    init[{static_cast<std::uint16_t>(q)}] = {'Z', true};
   }
   initObs[init] = {{PauliOperator{false, {}}, circuitId}};
   logicalQubits[circuitId] = {};
-  for (int q = 0; q < numQubits; ++q) {
-    logicalQubits[circuitId].push_back({{static_cast<unsigned short>(q)}});
+  for (std::size_t q = 0; q < numQubits; ++q) {
+    logicalQubits[circuitId].push_back({{static_cast<std::uint16_t>(q)}});
   }
   circuitInfo[circuitId] = numQubits;
 
@@ -100,12 +100,12 @@ void InitializeNoneEncodingForProfiling(
 TEST(QuestKrausConversionPerformance, MicroAndIntegrationProfile) {
   ApplyTestPathRedirects();
 
-  constexpr int warmup = 3;
-  constexpr int integrationSamples = 15;
-  constexpr int numQubitsIntegration = 7;
-  constexpr int circuitDepth = 30;
+  constexpr std::size_t warmup = 3;
+  constexpr std::size_t integrationSamples = 15;
+  constexpr std::size_t numQubitsIntegration = 7;
+  constexpr std::size_t circuitDepth = 30;
 
-  const std::tuple<double, double, int> noiseRange{1e-3, 1e-3, 1};
+  const std::tuple<double, double, std::size_t> noiseRange{1e-3, 1e-3, 1};
   Noise gateLevelNoise("Unitary(Z)[GateLevel]", noiseRange);
   Encoding encoding("None", "StateVector");
   InitializeNoneEncodingForProfiling(
@@ -149,7 +149,7 @@ TEST(QuestKrausConversionPerformance, MicroAndIntegrationProfile) {
       std::max(0.0, secondsSvEvolveNoise - secondsSvEvolveGatesOnly);
   const double nsPerLocalizedFromEvolveSv =
       totalLocalizedApplies > 0
-          ? (localizedOverheadSv / static_cast<double>(totalLocalizedApplies)) * 1e9
+          ? (localizedOverheadSv / totalLocalizedApplies) * 1e9
           : 0.0;
 
   const std::filesystem::path outDir =

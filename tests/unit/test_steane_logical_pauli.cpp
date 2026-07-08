@@ -23,7 +23,7 @@ static CircuitLayout BuildSingleQubitIdentityBody() {
 }
 
 static Noise MakeNoiselessDepolarizing() {
-  const std::tuple<double, double, int> noiseRange{0.0, 0.0, 1};
+  const std::tuple<double, double, std::size_t> noiseRange{0.0, 0.0, 1};
   Noise noise("Depolarizing[CodeCapacity]", noiseRange);
   noise.localization().UpdateNoiseParameter(0.0, 0);
   return noise;
@@ -85,12 +85,12 @@ static double RunSteaneMemoryShot(
 static double SampleMeanExpectation(
     const std::string& prepLabel,
     const std::string& obsLabel,
-    int numShots) {
+    std::size_t numShots) {
   double sum = 0.0;
-  for (int shot = 0; shot < numShots; ++shot) {
+  for (std::size_t shot = 0; shot < numShots; ++shot) {
     sum += RunSteaneMemoryShot(prepLabel, obsLabel);
   }
-  return sum / static_cast<double>(numShots);
+  return sum / numShots;
 }
 
 class SteaneLogicalPauliTest : public ::testing::Test {
@@ -102,10 +102,10 @@ class SteaneLogicalPauliTest : public ::testing::Test {
 
 TEST_F(SteaneLogicalPauliTest, SameBasis_AllSixEigenstates_ExpectationOneEveryShot) {
   const std::vector<std::string> pauliLabels = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
-  constexpr int shotsPerState = 25;
+  constexpr std::size_t shotsPerState = 25;
 
   for (const std::string& label : pauliLabels) {
-    for (int shot = 0; shot < shotsPerState; ++shot) {
+    for (std::size_t shot = 0; shot < shotsPerState; ++shot) {
       SCOPED_TRACE("prep=" + label + " obs=" + label + " shot=" + std::to_string(shot));
       const double expectation = RunSteaneMemoryShot(label, label);
       EXPECT_DOUBLE_EQ(expectation, 1.0)
@@ -115,14 +115,14 @@ TEST_F(SteaneLogicalPauliTest, SameBasis_AllSixEigenstates_ExpectationOneEverySh
 }
 
 TEST_F(SteaneLogicalPauliTest, CrossBasis_PlusX_MeasureZ_ExpectationHalfOnAverage) {
-  constexpr int numShots = 400;
+  constexpr std::size_t numShots = 400;
   const double mean = SampleMeanExpectation("+X", "+Z", numShots);
   EXPECT_NEAR(mean, 0.5, 0.08)
       << "Prepared |+X> with logical +Z measurement should yield 0/1 with mean 0.5.";
 }
 
 TEST_F(SteaneLogicalPauliTest, CrossBasis_PlusX_MeasureY_ExpectationHalfOnAverage) {
-  constexpr int numShots = 400;
+  constexpr std::size_t numShots = 400;
   const double mean = SampleMeanExpectation("+X", "+Y", numShots);
   EXPECT_NEAR(mean, 0.5, 0.08)
       << "Prepared |+X> with logical +Y measurement should yield 0/1 with mean 0.5.";
@@ -130,7 +130,7 @@ TEST_F(SteaneLogicalPauliTest, CrossBasis_PlusX_MeasureY_ExpectationHalfOnAverag
 
 TEST_F(SteaneLogicalPauliTest, CrossBasis_OffDiagonalPauliPairs_ExpectationHalfOnAverage) {
   const std::vector<std::string> prepAxes = {"+X", "+Y", "+Z"};
-  constexpr int numShots = 300;
+  constexpr std::size_t numShots = 300;
 
   for (const std::string& prepLabel : prepAxes) {
     const char prepAxis = prepLabel[1];
@@ -148,7 +148,7 @@ TEST_F(SteaneLogicalPauliTest, CrossBasis_OffDiagonalPauliPairs_ExpectationHalfO
 }
 
 TEST_F(SteaneLogicalPauliTest, CrossBasis_PlusZ_MeasureX_ExpectationHalfOnAverage) {
-  constexpr int numShots = 400;
+  constexpr std::size_t numShots = 400;
   const double mean = SampleMeanExpectation("+Z", "+X", numShots);
   EXPECT_NEAR(mean, 0.5, 0.08);
 }

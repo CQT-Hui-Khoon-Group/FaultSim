@@ -219,7 +219,7 @@ TEST_F(LoggingTest, LoggingLevelPersistence) {
     EXPECT_FALSE(Quiet());
     
     // Test multiple calls
-    for (int i = 0; i < 10; ++i) {
+    for (std::size_t i = 0; i < 10; ++i) {
         EXPECT_TRUE(Verbose());
         EXPECT_FALSE(Quiet());
     }
@@ -294,7 +294,7 @@ TEST_F(LoggingTest, LoggingFunctionPerformance) {
     auto start = std::chrono::high_resolution_clock::now();
     
     // Call logging functions many times
-    for (int i = 0; i < 10000; ++i) {
+    for (std::size_t i = 0; i < 10000; ++i) {
         LOGGING = Logging::NONE;
         bool quiet = Quiet();
         LOGGING = Logging::INFO;
@@ -320,7 +320,7 @@ TEST_F(LoggingTest, LoggingLevelTransitionPerformance) {
     auto start = std::chrono::high_resolution_clock::now();
     
     // Change logging levels many times
-    for (int i = 0; i < 1000; ++i) {
+    for (std::size_t i = 0; i < 1000; ++i) {
         LOGGING = Logging::NONE;
         LOGGING = Logging::INFO;
         LOGGING = Logging::VERBOSE;
@@ -347,7 +347,7 @@ TEST_F(LoggingTest, LoggingThreadContexts) {
     EXPECT_TRUE(Verbose());
     
     // Simulate different contexts by calling functions multiple times
-    for (int i = 0; i < 100; ++i) {
+    for (std::size_t i = 0; i < 100; ++i) {
         bool isVerbose = Verbose();
         bool isQuiet = Quiet();
         EXPECT_TRUE(isVerbose);
@@ -359,7 +359,7 @@ TEST_F(LoggingTest, LoggingThreadContexts) {
     EXPECT_TRUE(Quiet());
     
     // Test again
-    for (int i = 0; i < 100; ++i) {
+    for (std::size_t i = 0; i < 100; ++i) {
         bool isVerbose = Verbose();
         bool isQuiet = Quiet();
         EXPECT_FALSE(isVerbose);

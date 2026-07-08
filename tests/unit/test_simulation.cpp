@@ -151,7 +151,7 @@ TEST_F(SimulationTest, SimulationFunctionComprehensive) {
     std::string circuitName = "Memory(+X)";
     std::string encodingScheme = "RotatedSurfaceCode(qubits=5,depth=10)";
     std::string noiseScheme = "Depolarizing(X:1|Y:1|Z:1)";
-    std::tuple<double, double, int> noiseRange = {0.001, 0.1, 10};
+    std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
     std::vector<std::string> decoderNames = {"MWPM", "Native"};
     int batchSize = 1000;
     double convergenceThreshold = 0.001;
@@ -213,7 +213,7 @@ TEST_F(SimulationTest, SimulationFunctionComprehensive) {
 TEST_F(SimulationTest, ExperimentClassComprehensive) {
     std::string circuitName = "Random(Uniform|3|5|1|0)";
     std::string noiseScheme = "Depolarizing";
-    std::tuple<double, double, int> noiseRange = {0.001, 0.1, 10};
+    std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
     std::string encodingScheme = "RotatedSurfaceCode(qubits=3,depth=5)";
     std::vector<std::string> decoderNames = {"MWPM"};
     bool quickSimulation = false;
@@ -257,7 +257,7 @@ TEST_F(SimulationTest, ExperimentClassComprehensive) {
 /// to check noise model handling for quantum error correction research.
 ///////////////////////////////////////////
 TEST_F(SimulationTest, NoiseClassComprehensive) {
-    std::tuple<double, double, int> noiseRange = {0.001, 0.1, 10};
+    std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
     (void)noiseRange;
     
     // Test various noise schemes
@@ -280,7 +280,7 @@ TEST_F(SimulationTest, NoiseClassComprehensive) {
     }
     
     // Test noise range validation
-    std::vector<std::tuple<double, double, int>> testRanges = {
+    std::vector<std::tuple<double, double, std::size_t>> testRanges = {
         {0.001, 0.01, 5},
         {0.01, 0.1, 10},
         {0.1, 1.0, 20},
@@ -317,7 +317,7 @@ TEST_F(SimulationTest, NoiseClassComprehensive) {
 /// parameter validation before expensive object construction.
 ///////////////////////////////////////////
 TEST_F(SimulationTest, CircuitClassComprehensive) {
-    std::tuple<double, double, int> noiseRange = {0.001, 0.1, 10};
+    std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
     (void)noiseRange;
     std::vector<std::string> decoderNames = {"MWPM"};
     std::string encodingScheme = "RotatedSurfaceCode(qubits=5,depth=10)";
@@ -490,10 +490,10 @@ TEST_F(SimulationTest, StatisticalFunctionalityComprehensive) {
     }
     
     // Test batch size validation
-    std::vector<int> validBatchSizes = {2, 10, 100, 1000, 10000}; // Start with 2 to avoid variance issues
+    std::vector<std::size_t> validBatchSizes = {2, 10, 100, 1000, 10000}; // Start with 2 to avoid variance issues
     
-    for (int batchSize : validBatchSizes) {
-        EXPECT_GT(batchSize, 1); // Variance requires at least 2 data points
+    for (std::size_t batchSize : validBatchSizes) {
+        EXPECT_GT(batchSize, 1U); // Variance requires at least 2 data points
         
         // Test that batch size works with statistical functions
         std::vector<double> batchData(batchSize, 1.0);
@@ -644,8 +644,8 @@ TEST_F(SimulationTest, RandomComponentConfigExpansionUsesQubitAndIDCartesianProd
     EXPECT_EQ(uniqueConfigs.size(), 100u)
         << "Each expanded random circuit config should be unique";
 
-    for (int qubitCount = 5; qubitCount <= 50; qubitCount += 5) {
-        for (int circuitID = 1; circuitID <= 10; circuitID++) {
+    for (std::size_t qubitCount = 5; qubitCount <= 50; qubitCount += 5) {
+        for (std::size_t circuitID = 1; circuitID <= 10; circuitID++) {
             const std::string expectedConfig =
                 "Random(Unitary|" + std::to_string(qubitCount) + "|" + std::to_string(circuitID) + ")";
             EXPECT_TRUE(uniqueConfigs.contains(expectedConfig))
@@ -671,8 +671,8 @@ TEST_F(SimulationTest, RandomUniformExpansionUsesQubitAndIDCartesianProduct) {
     EXPECT_EQ(uniqueConfigs.size(), 9u)
         << "Each expanded Uniform config should be unique";
 
-    for (int qubitCount = 3; qubitCount <= 7; qubitCount += 2) {
-        for (int circuitID = 8; circuitID <= 10; circuitID++) {
+    for (std::size_t qubitCount = 3; qubitCount <= 7; qubitCount += 2) {
+        for (std::size_t circuitID = 8; circuitID <= 10; circuitID++) {
             const std::string expectedConfig =
                 "Random(Uniform|" + std::to_string(qubitCount) + "|4|1|" + std::to_string(circuitID) + ")";
             EXPECT_TRUE(uniqueConfigs.contains(expectedConfig))
@@ -695,7 +695,7 @@ TEST_F(SimulationTest, DirectSimulationRunsOneBatchAfterPreloadedConvergenceStat
     const std::string circuitName = "Memory(+Z)";
     const std::string encodingScheme = "None";
     const std::string noiseScheme = "Unitary(Z)";
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-3, 1};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-3, 1};
     const std::vector<std::string> decoderNames = {"Native"};
     const std::string simulatorIdentifier = "StateVector";
     Experiment probe(
@@ -752,8 +752,8 @@ TEST_F(SimulationTest, RandomBrickworkExpansionUsesQubitAndIDCartesianProduct) {
     EXPECT_EQ(uniqueConfigs.size(), 9u)
         << "Each expanded Brickwork config should be unique";
 
-    for (int qubitCount = 4; qubitCount <= 10; qubitCount += 3) {
-        for (int circuitID = 20; circuitID <= 22; circuitID++) {
+    for (std::size_t qubitCount = 4; qubitCount <= 10; qubitCount += 3) {
+        for (std::size_t circuitID = 20; circuitID <= 22; circuitID++) {
             const std::string expectedConfig =
                 "Random(Brickwork|" + std::to_string(qubitCount) + "|6|" + std::to_string(circuitID) + ")";
             EXPECT_TRUE(uniqueConfigs.contains(expectedConfig))

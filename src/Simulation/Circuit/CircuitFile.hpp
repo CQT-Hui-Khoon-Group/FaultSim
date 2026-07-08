@@ -8,6 +8,7 @@
 
 #include "CircuitBase.hpp"
 
+#include <cstddef>
 #include <set>
 #include <string>
 #include <tuple>
@@ -140,12 +141,12 @@ CircuitLayout ParseStimCircuit(
 ////////////////////////////////////////////////////////////
 /// @brief Map from QASM register name to declared register size.
 ////////////////////////////////////////////////////////////
-using RegisterSizes = std::unordered_map<std::string, int>;
+using RegisterSizes = std::unordered_map<std::string, std::size_t>;
 
 ////////////////////////////////////////////////////////////
 /// @brief Map from QASM register name to its flat-index offset.
 ////////////////////////////////////////////////////////////
-using RegisterOffsets = std::unordered_map<std::string, int>;
+using RegisterOffsets = std::unordered_map<std::string, std::size_t>;
 
 ////////////////////////////////////////////////////////////
 /// @brief Returns whether `gateName` names an OpenQASM gate treated as non-Clifford by FaultSim.
@@ -189,7 +190,7 @@ std::vector<QubitCoordinates> ResolveQasmOperationTargets(
     const std::vector<std::string>& rawOperands,
     const RegisterSizes& qubitRegisters,
     const RegisterOffsets& qubitRegisterOffsets,
-    const int gateArity,
+    std::size_t gateArity,
     const std::string& statement);
 
 ////////////////////////////////////////////////////////////
@@ -242,7 +243,7 @@ class CircuitFile : public CircuitBase {
     CircuitFile(
         const std::string& circuitIdentifier,
         const std::string& noiseScheme,
-        const std::tuple<double, double, int>& noiseRange,
+        const std::tuple<double, double, std::size_t>& noiseRange,
         const std::string& physicalMetric,
         const std::string& encodingScheme,
         const std::vector<std::string>& decoderNames,

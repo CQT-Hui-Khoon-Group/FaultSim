@@ -15,6 +15,7 @@
 #include "Statistics.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <map>
 
 double Mean(
@@ -41,10 +42,10 @@ double Mean(
 std::vector<double> GenerateRange(
     double minValue,
     double maxValue,
-    int resolution,
+    std::size_t resolution,
     bool logScale) {
   std::vector<double> values;
-  if (resolution <= 0) {
+  if (resolution == 0) {
     return values;
   }
   if (resolution == 1 || minValue == maxValue) {
@@ -56,12 +57,12 @@ std::vector<double> GenerateRange(
     double logMin = std::log10(minValue);
     double logMax = std::log10(maxValue);
     double step = (logMax - logMin) / (resolution - 1);
-    for (int i = 0; i < resolution; i++) {
+    for (std::size_t i = 0; i < resolution; i++) {
       values.push_back(std::pow(10.0, logMin + i * step));
     }
   } else {
     double step = (maxValue - minValue) / (resolution - 1);
-    for (int i = 0; i < resolution; i++) {
+    for (std::size_t i = 0; i < resolution; i++) {
       values.push_back(minValue + i * step);
     }
   }
@@ -80,10 +81,10 @@ double NormalDistributionQuantile(
   confidenceLevel = 1 - ((1 - confidenceLevel) / 2);
 
   // Initial guess using a rough approximation
-  int maxIterations = 1000;
+  constexpr std::size_t maxIterations = 1000;
   double tolerance = 1e-10;
   double erfInv = (2 * confidenceLevel - 1) * 0.7071067811865476;  // sqrt(2) / 2 for a good initial guess
-  for (int i = 0; i < maxIterations; ++i) {
+  for (std::size_t i = 0; i < maxIterations; ++i) {
     double error = std::erf(erfInv) - (2 * confidenceLevel - 1);
     if (std::fabs(error) < tolerance) {
       break;  // Converged
@@ -97,13 +98,13 @@ double NormalDistributionQuantile(
 }
 
 std::vector<double> BinomialPMF(
-    int numTrials,
+    std::size_t numTrials,
     double successProbability) {
   std::vector<double> pmf(numTrials + 1);
   const double logP = std::log(successProbability);
   const double log1mP = std::log(1.0 - successProbability);
 
-  for (int k = 0; k <= numTrials; ++k) {
+  for (std::size_t k = 0; k <= numTrials; ++k) {
     const double logChoose =
         std::lgamma(numTrials + 1) - std::lgamma(k + 1) - std::lgamma(numTrials - k + 1);
     const double logProb = logChoose + k * logP + (numTrials - k) * log1mP;
@@ -115,14 +116,14 @@ std::vector<double> BinomialPMF(
 
 std::vector<double> PoissonBinomialPMF(
     const std::vector<double>& probabilities) {
-  int N = probabilities.size();  // Number of events
+  const std::size_t N = probabilities.size();
 
   std::vector<double> dp(N + 1, 0.0);
   dp[0] = 1.0;
 
-  for (size_t k = 0; k < probabilities.size(); k++) {
+  for (std::size_t k = 0; k < probabilities.size(); k++) {
     double p_k = probabilities[k];
-    for (int n = k + 1; n > 0; --n) {
+    for (std::size_t n = k + 1; n > 0; --n) {
       dp[n] = dp[n] * (1 - p_k) + dp[n - 1] * p_k;
     }
     dp[0] *= (1 - p_k);
@@ -159,7 +160,7 @@ std::tuple<double, double, double, double> ComputeISEstimators(
     double weightMagnitude,
     double totalWeightExpectSum,
     double totalSqrWeightSqrExpectSum,
-    int totalNumTrials,
+    double totalNumTrials,
     double confidenceLevel) {
   if (totalNumTrials <= 0) {
     throw std::runtime_error("ComputeISEstimators: totalNumTrials must be > 0.");
@@ -187,10 +188,10 @@ double RelativeConfidenceIntervalWidth(
   return std::max(relativeLower, relativeUpper);
 }
 
-std::function<double(int)> FitBinomialIsotonic(
-    const std::vector<std::pair<int, double>>& successesByFaultCount,
-    const std::vector<std::pair<int, double>>& trialsByFaultCount) {
-  std::map<int, std::pair<double, double>> aggregated;
+std::function<double(std::size_t)> FitBinomialIsotonic(
+    const std::vector<std::pair<std::size_t, double>>& successesByFaultCount,
+    const std::vector<std::pair<std::size_t, double>>& trialsByFaultCount) {
+  std::map<std::size_t, std::pair<double, double>> aggregated;
   for (const auto& [faultCount, successes] : successesByFaultCount) {
     aggregated[faultCount].first += successes;
   }
@@ -199,8 +200,8 @@ std::function<double(int)> FitBinomialIsotonic(
   }
 
   struct IsotonicBlock {
-    int kMin = 0;
-    int kMax = 0;
+    std::size_t kMin = 0;
+    std::size_t kMax = 0;
     double successes = 0.0;
     double trials = 0.0;
 
@@ -217,7 +218,7 @@ std::function<double(int)> FitBinomialIsotonic(
   blocks.push_back({0, 0, 1.0, 1.0});
 
   for (const auto& [faultCount, mass] : aggregated) {
-    if (faultCount <= 0 || !(mass.second > 0.0)) {
+    if (faultCount == 0 || !(mass.second > 0.0)) {
       continue;
     }
     blocks.push_back({faultCount, faultCount, mass.first, mass.second});
@@ -230,7 +231,7 @@ std::function<double(int)> FitBinomialIsotonic(
   bool merged = true;
   while (merged && blocks.size() > 1) {
     merged = false;
-    for (size_t index = 0; index + 1 < blocks.size(); ++index) {
+    for (std::size_t index = 0; index + 1 < blocks.size(); ++index) {
       if (blocks[index].Rate() >= blocks[index + 1].Rate()) {
         continue;
       }
@@ -254,10 +255,7 @@ std::function<double(int)> FitBinomialIsotonic(
   }
 
   const std::vector<IsotonicBlock> fittedBlocks = blocks;
-  return [fittedBlocks](int faultCount) -> double {
-    if (faultCount < 0) {
-      return 0.0;
-    }
+  return [fittedBlocks](std::size_t faultCount) -> double {
     double fittedRate = fittedBlocks.front().Rate();
     for (const auto& block : fittedBlocks) {
       if (block.kMin <= faultCount) {
@@ -268,11 +266,11 @@ std::function<double(int)> FitBinomialIsotonic(
   };
 }
 
-std::vector<std::pair<int, double>> BuildConditionalFaultDistribution(
-    const std::vector<std::pair<int, double>>& faultDistribution,
-    const std::function<double(int)>& acceptancePredictor) {
+std::vector<std::pair<std::size_t, double>> BuildConditionalFaultDistribution(
+    const std::vector<std::pair<std::size_t, double>>& faultDistribution,
+    const std::function<double(std::size_t)>& acceptancePredictor) {
   double normalizationMass = 0.0;
-  std::vector<std::pair<int, double>> conditionalDistribution;
+  std::vector<std::pair<std::size_t, double>> conditionalDistribution;
   conditionalDistribution.reserve(faultDistribution.size());
   for (const auto& [faultCount, faultProbability] : faultDistribution) {
     const double acceptanceProbability = acceptancePredictor(faultCount);

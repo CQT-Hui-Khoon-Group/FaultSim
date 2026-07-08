@@ -55,7 +55,7 @@ class SteaneValidationAccessor : public SteaneCode {
         throw std::runtime_error("SteaneValidationAccessor::RunConfiguredTrial: encoding not initialized");
       }
 
-      Simulator state(simulatorIdentifier, static_cast<std::uint64_t>(encodedQubitCount));
+      Simulator state(simulatorIdentifier, encodedQubitCount);
       if (!noisyInitalization) {
         state = encodedIdealInitalizationStates.at(initialization);
       }
@@ -82,7 +82,7 @@ class SteaneValidationAccessor : public SteaneCode {
 
       SteaneTrialResult trialResult;
       if (!logicalQubits.empty()) {
-        const int logicalBlockId = static_cast<int>(logicalQubitID.at(logicalQubits.front()));
+        const std::size_t logicalBlockId = logicalQubitID.at(logicalQubits.front());
         trialResult.latestBodySyndromeSigns = ReadLatestBodySyndromeParitySigns(state, logicalBlockId);
       }
       if (noisyObservables) {
@@ -123,29 +123,32 @@ class SteaneValidationAccessor : public SteaneCode {
 };
 
 CircuitLayout BuildDeterministicBrickworkClifford(
-    const int numQubits,
-    const int depth) {
+    const std::size_t numQubits,
+    const std::size_t depth) {
+  const std::size_t qubitCount = numQubits;
+  const std::size_t circuitDepth = depth;
+
   std::vector<QubitCoordinates> registerQubits;
-  registerQubits.reserve(static_cast<std::size_t>(numQubits));
-  for (int qubitIndex = 0; qubitIndex < numQubits; ++qubitIndex) {
+  registerQubits.reserve(qubitCount);
+  for (std::size_t qubitIndex = 0; qubitIndex < qubitCount; ++qubitIndex) {
     registerQubits.push_back({static_cast<std::uint16_t>(qubitIndex)});
   }
 
   CircuitLayout circuitLayout;
-  circuitLayout.reserve(static_cast<std::size_t>(depth));
-  for (int layer = 0; layer < depth; ++layer) {
+  circuitLayout.reserve(circuitDepth);
+  for (std::size_t layer = 0; layer < circuitDepth; ++layer) {
     if (layer % 2 == 0) {
       circuitLayout.push_back({{"H", registerQubits}});
     } else {
       InstructionCycle cnotCycle;
-      const int startQubit = ((layer / 2) % 2 == 0) ? 0 : 1;
-      for (int qubitIndex = startQubit; qubitIndex < numQubits; qubitIndex += 2) {
-        if (startQubit == 0 && (numQubits % 2 == 1) && qubitIndex == numQubits - 1) {
+      const std::size_t startQubit = ((layer / 2) % 2 == 0) ? 0U : 1U;
+      for (std::size_t qubitIndex = startQubit; qubitIndex < qubitCount; qubitIndex += 2) {
+        if (startQubit == 0 && (qubitCount % 2 == 1) && qubitIndex == qubitCount - 1) {
           continue;
         }
-        const int targetQubit = (qubitIndex + 1) % numQubits;
-        cnotCycle["CNOT"].push_back(registerQubits[static_cast<std::size_t>(qubitIndex)]);
-        cnotCycle["CNOT"].push_back(registerQubits[static_cast<std::size_t>(targetQubit)]);
+        const std::size_t targetQubit = (qubitIndex + 1) % qubitCount;
+        cnotCycle["CNOT"].push_back(registerQubits[qubitIndex]);
+        cnotCycle["CNOT"].push_back(registerQubits[targetQubit]);
       }
       circuitLayout.push_back(std::move(cnotCycle));
     }
@@ -191,13 +194,13 @@ PauliOperator BuildLogicalMemoryObservable(
   return observable;
 }
 
-int CountSampledFaultLocations(
+std::size_t CountSampledFaultLocations(
     const SampledFaultConfiguration& faultConfiguration) {
-  int faultLocationCount = 0;
+  std::size_t faultLocationCount = 0;
   for (const auto& [cycleIndex, cycleFaultConfiguration] : faultConfiguration) {
     (void)(cycleIndex);
-    faultLocationCount += static_cast<int>(cycleFaultConfiguration.first.first.size());
-    faultLocationCount += static_cast<int>(cycleFaultConfiguration.second.first.size());
+    faultLocationCount += cycleFaultConfiguration.first.first.size();
+    faultLocationCount += cycleFaultConfiguration.second.first.size();
   }
   return faultLocationCount;
 }
@@ -228,10 +231,10 @@ void InitializeSteaneExperiment(
   noise.localization().ConstructNoiseMap(encoding, noise);
 }
 
-int CountInjectedFaultOperations(
+std::size_t CountInjectedFaultOperations(
     const SampledFaultConfiguration& faultConfiguration) {
   const auto& labelTable = GetSerializedFaultOperationLabelTable();
-  int faultOperationCount = 0;
+  std::size_t faultOperationCount = 0;
   for (const auto& [cycleIndex, cycleFaultConfiguration] : faultConfiguration) {
     (void)(cycleIndex);
     const auto CountCycleFaults =
@@ -250,16 +253,16 @@ int CountInjectedFaultOperations(
 
 double SampleMeanExpectation(
     const std::function<SteaneTrialResult()>& trialSampler,
-    const int numShots) {
+    const std::size_t numShots) {
   double sum = 0.0;
-  for (int shot = 0; shot < numShots; ++shot) {
+  for (std::size_t shot = 0; shot < numShots; ++shot) {
     sum += trialSampler().expectation;
   }
-  return sum / static_cast<double>(numShots);
+  return sum / numShots;
 }
 
 Noise MakeCodeCapacityNoise() {
-  std::tuple<double, double, int> noiseRange{0.0, 0.0, 1};
+  std::tuple<double, double, std::size_t> noiseRange{0.0, 0.0, 1};
   Noise noise("Depolarizing[CodeCapacity]", noiseRange);
   noise.localization().UpdateNoiseParameter(0.0, 0);
   return noise;
@@ -335,7 +338,7 @@ TEST_F(SteaneValidationTest, FaultFreeSingleQubitMemory_IdealObservableExpectati
 TEST_F(SteaneValidationTest, MemoryIdealSpam_SampledSingleFaultsCorrectedByNativeDecoder) {
   const ScopedQuietLogging quietLogging;
 
-  constexpr int sampledSingleFaultShots = 120;
+  constexpr std::size_t sampledSingleFaultShots = 120;
   const std::string circuitId = "Memory(+Z)";
   const PauliEigenstate initialization = BuildPlusZLogicalInitialization();
   const PauliOperator observable = BuildPlusZLogicalObservable();
@@ -347,7 +350,7 @@ TEST_F(SteaneValidationTest, MemoryIdealSpam_SampledSingleFaultsCorrectedByNativ
 
   Encoding encoding("SteaneCode(1|1)", "StabilizerState");
   SteaneValidationAccessor steaneAccessor("1|1", "StabilizerState");
-  std::tuple<double, double, int> noiseRange{PHENOMENOLOGICAL_NOISE_PARAMETER, PHENOMENOLOGICAL_NOISE_PARAMETER, 1};
+  std::tuple<double, double, std::size_t> noiseRange{PHENOMENOLOGICAL_NOISE_PARAMETER, PHENOMENOLOGICAL_NOISE_PARAMETER, 1};
   Noise noise("Depolarizing[Phenomenological]", noiseRange);
   noise.localization().UpdateNoiseParameter(PHENOMENOLOGICAL_NOISE_PARAMETER, 1);
 
@@ -366,7 +369,7 @@ TEST_F(SteaneValidationTest, MemoryIdealSpam_SampledSingleFaultsCorrectedByNativ
   decoding.Initialize(faultEvents, noise);
 
   std::size_t correctedFaultEvents = 0;
-  for (int shot = 0; shot < sampledSingleFaultShots; ++shot) {
+  for (std::size_t shot = 0; shot < sampledSingleFaultShots; ++shot) {
     const SampledFaultConfiguration faultConfiguration =
         noise.localization().SampleCircuit().first;
     ASSERT_EQ(CountSampledFaultLocations(faultConfiguration), 1)
@@ -396,8 +399,8 @@ TEST_F(SteaneValidationTest, MemoryIdealSpam_SampledSingleFaultsCorrectedByNativ
   RecordProperty(
       "single_fault_correction_rate",
       static_cast<double>(correctedFaultEvents) /
-          static_cast<double>(sampledSingleFaultShots));
-  EXPECT_EQ(correctedFaultEvents, static_cast<std::size_t>(sampledSingleFaultShots))
+          sampledSingleFaultShots);
+  EXPECT_EQ(correctedFaultEvents, sampledSingleFaultShots)
       << "Native Steane decoder should correct sampled single-fault shots on ideal memory.";
 }
 
@@ -413,7 +416,7 @@ TEST_F(SteaneValidationTest, MemoryIdealSpam_FaultCountSweep_CorrectsWeightOneTh
 
   Encoding encoding("SteaneCode(1|1)", "StabilizerState");
   SteaneValidationAccessor steaneAccessor("1|1", "StabilizerState");
-  std::tuple<double, double, int> noiseRange{PHENOMENOLOGICAL_NOISE_PARAMETER, PHENOMENOLOGICAL_NOISE_PARAMETER, 1};
+  std::tuple<double, double, std::size_t> noiseRange{PHENOMENOLOGICAL_NOISE_PARAMETER, PHENOMENOLOGICAL_NOISE_PARAMETER, 1};
   Noise noise("Depolarizing[Phenomenological]", noiseRange);
 
   InitializeSteaneExperiment(
@@ -424,20 +427,20 @@ TEST_F(SteaneValidationTest, MemoryIdealSpam_FaultCountSweep_CorrectsWeightOneTh
       initializationObservableConfigs,
       "StabilizerState");
 
-  const int maxFaultCount = noise.localization().GetFaultLocationCount();
+  const std::size_t maxFaultCount = noise.localization().GetFaultLocationCount();
   ASSERT_GT(maxFaultCount, 0) << "Encoded memory must expose at least one fault location.";
 
   Decoding decoding({NATIVE_DECODER_IDENTIFIER});
   const std::vector<FaultEvent>& faultEvents = encoding().GetFaultOutcomes(noise, circuitId);
   decoding.Initialize(faultEvents, noise);
 
-  std::vector<int> sampledFaultCounts;
+  std::vector<std::size_t> sampledFaultCounts;
   sampledFaultCounts.push_back(0);
-  for (int faultCount = 1; faultCount <= std::min(10, maxFaultCount); ++faultCount) {
+  for (std::size_t faultCount = 1; faultCount <= std::min(std::size_t{10}, maxFaultCount); ++faultCount) {
     sampledFaultCounts.push_back(faultCount);
   }
-  for (int step = 1; step < 8; ++step) {
-    const int faultCount = (step * maxFaultCount) / 8;
+  for (std::size_t step = 1; step < 8; ++step) {
+    const std::size_t faultCount = (step * maxFaultCount) / 8;
     if (faultCount > 0 &&
         std::find(sampledFaultCounts.begin(), sampledFaultCounts.end(), faultCount) ==
             sampledFaultCounts.end()) {
@@ -451,7 +454,7 @@ TEST_F(SteaneValidationTest, MemoryIdealSpam_FaultCountSweep_CorrectsWeightOneTh
 
   bool observedDrop = false;
   double previousMean = 1.0;
-  for (const int faultCount : sampledFaultCounts) {
+  for (const std::size_t faultCount : sampledFaultCounts) {
     SCOPED_TRACE("faultCount=" + std::to_string(faultCount));
     noise.localization().UpdateNoiseParameter(PHENOMENOLOGICAL_NOISE_PARAMETER, faultCount);
     noise.localization().ConstructNoiseMap(encoding, noise);
@@ -506,8 +509,8 @@ TEST_F(SteaneValidationTest, GateLevelMemoryPauliComponentsNativeFaultCountsCorr
   constexpr double gateLevelNoiseParameter = 1e-3;
   constexpr int zeroFaultShots = 4;
   constexpr int oneFaultShots = 120;
-  constexpr int twoFaultShots = 240;
-  const std::tuple<double, double, int> fixedNoiseRange{
+  constexpr std::size_t twoFaultShots = 240;
+  const std::tuple<double, double, std::size_t> fixedNoiseRange{
       gateLevelNoiseParameter,
       gateLevelNoiseParameter,
       1};
@@ -540,12 +543,12 @@ TEST_F(SteaneValidationTest, GateLevelMemoryPauliComponentsNativeFaultCountsCorr
     Decoding decoding({NATIVE_DECODER_IDENTIFIER});
     decoding.Initialize(faultEvents, noise);
 
-    for (const int faultCount : {0, 1}) {
-      const int shots = faultCount == 0 ? zeroFaultShots : oneFaultShots;
+    for (const std::size_t faultCount : {std::size_t{0}, std::size_t{1}}) {
+      const std::size_t shots = faultCount == 0 ? zeroFaultShots : oneFaultShots;
       noise.localization().UpdateNoiseParameter(gateLevelNoiseParameter, faultCount);
       noise.localization().ConstructNoiseMap(encoding, noise);
 
-      for (int shot = 0; shot < shots; ++shot) {
+      for (std::size_t shot = 0; shot < shots; ++shot) {
         const SampledFaultConfiguration faultConfiguration =
             noise.localization().SampleCircuit().first;
         ASSERT_EQ(CountSampledFaultLocations(faultConfiguration), faultCount)
@@ -587,7 +590,7 @@ TEST_F(SteaneValidationTest, GateLevelMemoryPauliComponentsNativeFaultCountsCorr
     noise.localization().ConstructNoiseMap(encoding, noise);
     double twoFaultExpectationSum = 0.0;
     int twoFaultDeviationCount = 0;
-    for (int shot = 0; shot < twoFaultShots; ++shot) {
+    for (std::size_t shot = 0; shot < twoFaultShots; ++shot) {
       const SampledFaultConfiguration faultConfiguration =
           noise.localization().SampleCircuit().first;
       ASSERT_EQ(CountSampledFaultLocations(faultConfiguration), 2)
@@ -607,7 +610,7 @@ TEST_F(SteaneValidationTest, GateLevelMemoryPauliComponentsNativeFaultCountsCorr
         ++twoFaultDeviationCount;
       }
     }
-    const double twoFaultMean = twoFaultExpectationSum / static_cast<double>(twoFaultShots);
+    const double twoFaultMean = twoFaultExpectationSum / twoFaultShots;
     EXPECT_GT(twoFaultDeviationCount, 0)
         << circuitId << " should expose native-decoded two-fault logical deviations over sampled shots.";
     EXPECT_LT(twoFaultMean, 1.0)
@@ -680,7 +683,7 @@ TEST_F(SteaneValidationTest, ZZ_FaultFreeFiveQubitBrickworkClifford_NoDetectorFl
       std::nullopt,
       "StabilizerState");
 
-  RecordProperty("five_qubit_brickwork_detector_flip_count", static_cast<int>(brickworkTrial.detectorFlips.size()));
+  RecordProperty("five_qubit_brickwork_detector_flip_count", std::to_string(brickworkTrial.detectorFlips.size()));
   RecordProperty("five_qubit_brickwork_expectation", brickworkTrial.expectation);
   EXPECT_NEAR(brickworkTrial.expectation, 1.0, EXPECTATION_UNITY_TOLERANCE);
   EXPECT_TRUE(brickworkTrial.detectorFlips.empty());

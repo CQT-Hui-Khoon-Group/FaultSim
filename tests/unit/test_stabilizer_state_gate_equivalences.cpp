@@ -564,11 +564,11 @@ TEST_F(StabilizerStateGateEquivalenceTest, ComplexGateSequences) {
     std::vector<std::string> gates(SQ_CLIFFORD_OPERATIONS.begin(), SQ_CLIFFORD_OPERATIONS.end());
 
     std::unordered_map<std::uint64_t, std::int8_t> cycleMeasurementRegister;
-    for (int i = 0; i < 10; i++) {
+    for (std::size_t i = 0; i < 10; i++) {
       StabilizerState state1(1, rng);
       StabilizerState state2(1, rng);
 
-        for (int k = 0; k < 10; k++) {
+        for (std::size_t k = 0; k < 10; k++) {
           std::string gate = gates[dist(rng)];
           state1.ApplyOperation(gate, {0}, cycleMeasurementRegister);
           state1.ApplyOperation(INVERSE_CLIFFORD_OPERATIONS.at(gate), {0}, cycleMeasurementRegister);

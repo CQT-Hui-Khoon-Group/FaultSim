@@ -9,13 +9,30 @@
 #ifndef PATHS_HPP
 #define PATHS_HPP
 
+#include <array>
 #include <filesystem>
+#include <string>
+#include <unordered_set>
 #include <vector>
 
 ////////////////////////////////////////////
 /// @brief Root directory for shared simulator resources.
 ////////////////////////////////////////////
 extern std::filesystem::path RESOURCES_PATH;
+
+////////////////////////////////////////////
+/// @brief Broad FaultSim modules accepted by the clear-data option.
+////////////////////////////////////////////
+inline const std::array<std::string, 8> FAULTSIM_MODULES = {
+    "Data",
+    "Collation",
+    "Visualization",
+    "Circuit",
+    "Encoding",
+    "Channel",
+    "Localization",
+    "Decoding",
+};
 
 ////////////////////////////////////////////
 /// @brief Root directory for cached circuit data.
@@ -37,11 +54,46 @@ std::filesystem::path GetEncodingsPath();
 extern bool RESET_CACHE;
 
 ////////////////////////////////////////////
+/// @brief Clear-data modules, submodules, and identifiers requested for this run.
+////////////////////////////////////////////
+extern std::unordered_set<std::string> CLEAR_DATA_TARGETS;
+
+////////////////////////////////////////////
 /// @brief Returns whether caches should be invalidated.
 ///
 /// @return True if cache should be invalidated.
 ////////////////////////////////////////////
 bool ShouldInvalidateCache();
+
+////////////////////////////////////////////
+/// @brief Constructs the canonical clear-data target identifier for a user token.
+///
+/// @param token Clear-data token from the CLI or configuration file.
+/// @return Canonical broad module, submodule, or full identifier string.
+/// @throws std::invalid_argument If @p token is not a known clear-data target.
+////////////////////////////////////////////
+std::string ConstructDataCacheClearTargetIdentifier(
+    const std::string& token);
+
+////////////////////////////////////////////
+/// @brief Returns whether data/resource artifacts for a module identifier should be cleared.
+///
+/// @param module Broad FaultSim module name.
+/// @param identifier Canonical identifier within @p module, or empty for broad checks.
+/// @return True when @p module, @p identifier, its submodule, or a nested identifier was requested.
+////////////////////////////////////////////
+bool ShouldInvalidateDataCache(
+    const std::string& module,
+    const std::string& identifier);
+
+////////////////////////////////////////////
+/// @brief Clears a cache path at most once during the current process.
+///
+/// @param path Cache file or directory to clear.
+/// @return True if this call performed the clear, false if this path had already been cleared.
+////////////////////////////////////////////
+bool ClearCachePath(
+    const std::filesystem::path& path);
 
 ////////////////////////////////////////////
 /// @brief Removes selected cache artifacts from a cache directory.

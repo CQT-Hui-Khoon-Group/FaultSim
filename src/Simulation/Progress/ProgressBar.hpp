@@ -17,7 +17,7 @@
 #include <Simulation/Logging/Logging.hpp>
 
 #include <chrono>
-#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <iomanip>
 #include <iostream>
@@ -29,7 +29,7 @@
 ///////////////////////////////////////////
 /// Width of the textual progress bar drawn to stdout.
 ///////////////////////////////////////////
-const int BAR_WIDTH = 30;
+const std::size_t BAR_WIDTH = 30;
 
 ////////////////////////////////////////////////////////////
 /// Progress statistics keyed as decoder -> circuit config -> stat label -> value.
@@ -57,8 +57,8 @@ class ProgressBar {
     /// @param batchSize Number of operations per batch for fine-grained reporting (optional; defaults to 0 for task-only mode).
     ////////////////////////////////////////////////////////////
     ProgressBar(
-        int totalTasks,
-        int batchSize = 0);
+        std::size_t totalTasks,
+        std::uint64_t batchSize = 0);
 
     ////////////////////////////////////////////////////////////
     /// @brief Starts a new task and displays initial task-level progress.
@@ -77,11 +77,10 @@ class ProgressBar {
     /// which is useful for simulations where the number of total tasks may not
     /// be known at initialization.
     ///
-    /// @param numAdditionalTasks The number of additional tasks to add. Must be non-negative.
-    /// @throws std::invalid_argument If @p numAdditionalTasks is negative.
+    /// @param numAdditionalTasks The number of additional tasks to add.
     ////////////////////////////////////////////////////////////
     void AddTasks(
-        int numAdditionalTasks);
+        std::size_t numAdditionalTasks);
 
     ////////////////////////////////////////////////////////////
     /// @brief Starts a new batch within the current task.
@@ -128,17 +127,17 @@ class ProgressBar {
     ///////////////////////////////////////////
     /// Total number of high-level tasks expected.
     ///////////////////////////////////////////
-    int totalTasks;
+    std::size_t totalTasks;
 
     ///////////////////////////////////////////
     /// Number of completed high-level tasks.
     ///////////////////////////////////////////
-    int currentTasksCompleted;
+    std::size_t currentTasksCompleted;
 
     ///////////////////////////////////////////
     /// Number of operations per batch for batch-level reporting.
     ///////////////////////////////////////////
-    int batchSize;
+    std::uint64_t batchSize;
 
     ///////////////////////////////////////////
     /// Number of operations completed in the current batch.
@@ -153,7 +152,7 @@ class ProgressBar {
     ///////////////////////////////////////////
     /// Number of terminal lines occupied by the current batch display block.
     ///////////////////////////////////////////
-    int lastBatchDisplayLineCount = 0;
+    std::size_t lastBatchDisplayLineCount = 0;
 
     ///////////////////////////////////////////
     /// Wall-clock time at which the overall progress started.

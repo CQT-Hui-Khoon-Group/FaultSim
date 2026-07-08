@@ -68,7 +68,7 @@ class Noise {
     ////////////////////////////////////////////////////////////
     Noise(
         const std::string& noiseScheme,
-        const std::tuple<double, double, int>& noiseRange,
+        const std::tuple<double, double, std::size_t>& noiseRange,
         const std::string& physicalMetric = "ChannelInfidelity(WRST)");
 
     ////////////////////////////////////////////////////////////
@@ -112,7 +112,7 @@ class Noise {
     /// @return Const reference to the requested channel.
     ////////////////////////////////////////////////////////////
     const Channel& GetChannel(
-        uint8_t channelIndex) const;
+        std::size_t channelIndex) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the registry index for a channel identifier.
@@ -152,14 +152,14 @@ class Noise {
     ///
     /// @return The configured noise-parameter range tuple.
     ////////////////////////////////////////////////////////////
-    std::tuple<double, double, int> GetChannelInfidelityRange() const;
+    std::tuple<double, double, std::size_t> GetChannelInfidelityRange() const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the number of channels in the registry.
     ///
     /// @return Number of configured channels.
     ////////////////////////////////////////////////////////////
-    size_t GetChannelCount() const;
+    std::size_t GetChannelCount() const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns whether any configured channel is non-unitary (CPTP beyond unitaries).
@@ -206,7 +206,7 @@ class Noise {
     ///////////////////////////////////////////
     /// Common range and resolution of configured physical noise parameters.
     ///////////////////////////////////////////
-    std::tuple<double, double, int> noiseRange;
+    std::tuple<double, double, std::size_t> noiseRange;
 
     ///////////////////////////////////////////
     /// Canonical physical metric for values in noiseRange and localization caches.

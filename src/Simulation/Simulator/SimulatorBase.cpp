@@ -52,12 +52,12 @@ void SimulatorBase::AddQubits(const std::unordered_set<QubitCoordinates>& qubits
 }
 
 void SimulatorBase::Evolve(const std::vector<CircuitLayout>& instructionCycleCircuits) {
-  size_t maxDepth = 0;
+  std::size_t maxDepth = 0;
   for (const auto& instructionCycleCircuit : instructionCycleCircuits) {
     maxDepth = std::max(maxDepth, instructionCycleCircuit.size());
   }
 
-  for (size_t i = 0; i < maxDepth; i++) {
+  for (std::size_t i = 0; i < maxDepth; i++) {
     for (const auto& instructionCycleCircuit : instructionCycleCircuits) {
       if (i >= instructionCycleCircuit.size()) {
         continue;
@@ -98,7 +98,7 @@ void SimulatorBase::ApplyTemplatedOperation(
         " is not divisible by numQubits " + std::to_string(numQubits));
   }
 
-  for (size_t groupStart = 0; groupStart < qubits.size(); groupStart += numQubits) {
+  for (std::size_t groupStart = 0; groupStart < qubits.size(); groupStart += numQubits) {
     for (const auto& templateInstructionCycle : templateCircuit) {
       for (const auto& [innerOperation, templateTargets] : templateInstructionCycle) {
         std::vector<std::uint64_t> mappedQubitIDs;
@@ -229,7 +229,7 @@ void SimulatorBase::ApplyOperation(
     }
   }
 
-  for (size_t i = 0; i < measurements.size(); ++i) {
+  for (std::size_t i = 0; i < measurements.size(); ++i) {
     localMeasurementRegister[qubits[i]] = measurements[i];
   }
 }
@@ -240,7 +240,7 @@ void SimulatorBase::CZ(const std::vector<std::uint64_t>& qubits) {
   }
   std::vector<std::uint64_t> targets;
   targets.reserve(qubits.size() / 2);
-  for (size_t i = 0; i < qubits.size(); i += 2) {
+  for (std::size_t i = 0; i < qubits.size(); i += 2) {
     targets.push_back(qubits[i + 1]);
   }
   H(targets);
@@ -254,7 +254,7 @@ void SimulatorBase::CY(const std::vector<std::uint64_t>& qubits) {
   }
   std::vector<std::uint64_t> targets;
   targets.reserve(qubits.size() / 2);
-  for (size_t i = 0; i < qubits.size(); i += 2) {
+  for (std::size_t i = 0; i < qubits.size(); i += 2) {
     targets.push_back(qubits[i + 1]);
   }
   St(targets);
@@ -270,7 +270,7 @@ void SimulatorBase::XCY(const std::vector<std::uint64_t>& qubits) {
   std::vector<std::uint64_t> targets;
   controls.reserve(qubits.size() / 2);
   targets.reserve(qubits.size() / 2);
-  for (size_t i = 0; i < qubits.size(); i += 2) {
+  for (std::size_t i = 0; i < qubits.size(); i += 2) {
     controls.push_back(qubits[i]);
     targets.push_back(qubits[i + 1]);
   }
@@ -287,7 +287,7 @@ void SimulatorBase::SWAP(const std::vector<std::uint64_t>& qubits) {
   }
   std::vector<std::uint64_t> reversedControlTargets;
   reversedControlTargets.reserve(qubits.size());
-  for (size_t i = 0; i < qubits.size(); i += 2) {
+  for (std::size_t i = 0; i < qubits.size(); i += 2) {
     reversedControlTargets.push_back(qubits[i + 1]);
     reversedControlTargets.push_back(qubits[i]);
   }
@@ -330,7 +330,7 @@ std::vector<std::int8_t> SimulatorBase::MY(const std::vector<std::uint64_t>& qub
 
 void SimulatorBase::RZ(const std::vector<std::uint64_t>& qubits) {
   const auto outcomes = MZ(qubits);
-  for (size_t i = 0; i < outcomes.size(); i++) {
+  for (std::size_t i = 0; i < outcomes.size(); i++) {
     if (outcomes[i] < 0) {
       X({qubits[i]});
     }

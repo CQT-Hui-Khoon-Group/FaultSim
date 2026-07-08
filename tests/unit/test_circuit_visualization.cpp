@@ -139,11 +139,11 @@ TEST(CircuitVisualization, ConceptualWritesNonEmptyTex) {
       << "Slice dividers should be unlabeled (no explicit t=... text).";
   EXPECT_NE(tex.find("zigzag"), std::string::npos)
       << "Conceptual noise should use TikZ zigzag decoration on the channel box.";
-  const size_t lstickPos = tex.find("\\lstick{");
+  const std::size_t lstickPos = tex.find("\\lstick{");
   ASSERT_NE(lstickPos, std::string::npos);
   EXPECT_LT(tex.find("} & ", lstickPos), tex.find("\\gate", lstickPos))
       << "\\lstick should occupy its own first column (closing brace, ampersand, then gate columns).";
-  const size_t qzBegin = tex.find("\\begin{quantikz}");
+  const std::size_t qzBegin = tex.find("\\begin{quantikz}");
   ASSERT_NE(qzBegin, std::string::npos);
   EXPECT_LT(tex.find("\\Fsglabel{H}", qzBegin), tex.find("\\Fsglabel{\\mathcal{N}", qzBegin))
       << "Non-measurement noise should appear after ideal gates in conceptual mode.";
@@ -174,8 +174,8 @@ TEST(CircuitVisualization, WireOrderGroupsByCoordinateDimensionDescending) {
   buf << in.rdbuf();
   const std::string tex = buf.str();
 
-  const size_t pos2d = tex.find("\\lstick{$0,0$}");
-  const size_t pos1d = tex.find("\\lstick{$0$}");
+  const std::size_t pos2d = tex.find("\\lstick{$0,0$}");
+  const std::size_t pos1d = tex.find("\\lstick{$0$}");
   ASSERT_NE(pos2d, std::string::npos);
   ASSERT_NE(pos1d, std::string::npos);
   EXPECT_LT(pos2d, pos1d)
@@ -392,9 +392,9 @@ TEST(CircuitVisualization, FaultTrialPostGateFaultRemainsBeforeSliceBoundary) {
   std::stringstream buf;
   buf << in.rdbuf();
   const std::string tex = buf.str();
-  const size_t idealPos = tex.find("\\Fsglabel{H}");
-  const size_t postFaultPos = tex.find("style=faultgate");
-  const size_t slicePos = tex.find("\\slice{}");
+  const std::size_t idealPos = tex.find("\\Fsglabel{H}");
+  const std::size_t postFaultPos = tex.find("style=faultgate");
+  const std::size_t slicePos = tex.find("\\slice{}");
   ASSERT_NE(idealPos, std::string::npos);
   ASSERT_NE(postFaultPos, std::string::npos);
   ASSERT_NE(slicePos, std::string::npos);
@@ -504,10 +504,10 @@ TEST(CircuitVisualization, PacksCnotAndSingleQubitSpanConflictsIntoSeparateColum
   buf << in.rdbuf();
   const std::string tex = buf.str();
   const std::string rowPrefix = "\\lstick{$2,0$} & \\qw  & ";
-  const size_t rowPos = tex.find(rowPrefix);
+  const std::size_t rowPos = tex.find(rowPrefix);
   ASSERT_NE(rowPos, std::string::npos)
       << "Qubit {2,0} should have an idle first ideal column before its H gate.";
-  const size_t gatePos = tex.find("\\gate[disable auto height", rowPos);
+  const std::size_t gatePos = tex.find("\\gate[disable auto height", rowPos);
   ASSERT_NE(gatePos, std::string::npos)
       << "Expected an ideal gate in the follow-up column for qubit {2,0}.";
   EXPECT_NE(tex.find("{\\Fsglabel{H}}", gatePos), std::string::npos)
@@ -650,32 +650,34 @@ TEST(CircuitVisualization, DISABLED_VerboseEncodingRunsExportFaultTrialDiagramsF
   LOGGING = Logging::VERBOSE;
 
   std::mt19937 rng(1337);
+  std::uniform_int_distribution<int> qubitDistribution(3, 4);
+  std::uniform_int_distribution<int> depthDistribution(5, 7);
   const std::vector<std::string> encodingSchemes = {
       "None",
       "CliNR(2.0|1)",
       "CliNR(4.0|1)"};
-  constexpr int trialsPerScheme = 5;
-  constexpr int circuitsPerTrial = 1;
+  constexpr std::size_t trialsPerScheme = 5;
+  constexpr std::size_t circuitsPerTrial = 1;
 
   for (const std::string& scheme : encodingSchemes) {
-    for (int trial = 0; trial < trialsPerScheme; ++trial) {
-      for (int circuitIdx = 0; circuitIdx < circuitsPerTrial; ++circuitIdx) {
+    for (std::size_t trial = 0; trial < trialsPerScheme; ++trial) {
+      for (std::size_t circuitIdx = 0; circuitIdx < circuitsPerTrial; ++circuitIdx) {
         ScopedStreamSilencer silenceEncodingIteration;
         std::unordered_map<std::string, CircuitLayout> circuitLayouts;
-        const int qubits = 3 + static_cast<int>(rng() % 2);
-        const int depth = 5 + static_cast<int>(rng() % 3);
+        const std::size_t qubits = qubitDistribution(rng);
+        const std::size_t depth = depthDistribution(rng);
         const std::string name =
             "RandomTrial_" + FilesystemPathSanitizer(scheme) + "_" + std::to_string(trial) + "_" +
             std::to_string(circuitIdx);
         circuitLayouts[name] = Random::GenerateRandomUniformCliffordCircuit(qubits, depth, true);
 
-        std::tuple<double, double, int> noiseRange{1e-3, 1e-3, 1};
+        std::tuple<double, double, std::size_t> noiseRange{1e-3, 1e-3, 1};
         Noise noise("Depolarizing", noiseRange);
         Encoding enc(scheme);
         std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs;
         std::vector<QubitCoordinates> reg;
         reg.reserve(qubits);
-        for (int i = 0; i < qubits; ++i) {
+        for (std::size_t i = 0; i < qubits; ++i) {
           reg.push_back({{static_cast<std::uint16_t>(i)}});
         }
         PauliOperator registerWideZ{false, {}};
@@ -699,8 +701,8 @@ TEST(CircuitVisualization, DISABLED_VerboseEncodingRunsExportFaultTrialDiagramsF
   const std::filesystem::path diagramRoot = testLoggingPath / "CircuitDiagrams";
   ASSERT_TRUE(std::filesystem::exists(diagramRoot));
 
-  size_t texCount = 0;
-  size_t redFaultGateCount = 0;
+  std::size_t texCount = 0;
+  std::size_t redFaultGateCount = 0;
   for (const auto& entry : std::filesystem::recursive_directory_iterator(diagramRoot)) {
     if (!entry.is_regular_file() || entry.path().extension() != ".tex") {
       continue;
@@ -715,8 +717,9 @@ TEST(CircuitVisualization, DISABLED_VerboseEncodingRunsExportFaultTrialDiagramsF
     }
   }
 
-  EXPECT_GE(texCount, static_cast<size_t>(encodingSchemes.size() * trialsPerScheme * circuitsPerTrial))
+  const std::size_t expectedCount = encodingSchemes.size() * trialsPerScheme * circuitsPerTrial;
+  EXPECT_GE(texCount, expectedCount)
       << "Expected at least one fault-trial .tex per scheme/trial under LOGGING_PATH/CircuitDiagrams.";
-  EXPECT_GE(redFaultGateCount, static_cast<size_t>(encodingSchemes.size() * trialsPerScheme * circuitsPerTrial))
+  EXPECT_GE(redFaultGateCount, expectedCount)
       << "Expected generated fault-trial diagrams to contain red fault gate styling and fault usage.";
 }

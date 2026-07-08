@@ -16,7 +16,7 @@
 
 ChannelBase::ChannelBase(
     const std::string& channelIdentifier,
-    const std::tuple<double, double, int>& noiseRange)
+    const std::tuple<double, double, std::size_t>& noiseRange)
     : channelIdentifier(channelIdentifier), channelInfidelityRange(noiseRange) {
   scaling = -1.0;
   std::filesystem::path dir = GetChannelDir() / GetChannelIdentifier(true);
@@ -24,24 +24,33 @@ ChannelBase::ChannelBase(
     std::filesystem::create_directories(dir);
     return;
   }
-  if (ShouldInvalidateCache()) {
+  if (ShouldInvalidateCache() ||
+      ShouldInvalidateDataCache("Channel", GetChannelIdentifier(false))) {
     RemoveCacheArtifacts(
         dir,
-        {"kraus_cache.bin", "ptm_cache.bin", "exact_dist_cache.bin", "sampling_dist_cache.bin", "channel_strength_cache.bin"},
+        {
+            "kraus_cache.bin",
+            "ptm_cache.bin",
+            "exact_dist_cache.bin",
+            "sampling_dist_cache.bin",
+            "channel_strength_cache.bin"},
         {"Kraus", "PTM", "ExactDistributions", "SamplingDistributions", "PhysicalMetrics"});
   }
 
-  auto LoadCacheFile = [](const std::filesystem::path& cacheFilePath, std::unordered_map<int, std::unordered_set<std::int64_t>>& cacheMap) {
+  auto LoadCacheFile = [](const std::filesystem::path& cacheFilePath, std::unordered_map<std::size_t, std::unordered_set<std::int64_t>>& cacheMap) {
     if (std::filesystem::exists(cacheFilePath)) {
       std::ifstream cacheFile(cacheFilePath, std::ios::binary);
       if (!cacheFile) {
         throw std::runtime_error("Failed to open cache file for reading: " + cacheFilePath.string());
       }
 
-      int numQubits;
+      std::uint64_t cachedNumQubits = 0;
       double infidelity;
-      while (cacheFile.read(reinterpret_cast<char*>(&numQubits), sizeof(int))) {
+      while (cacheFile.read(reinterpret_cast<char*>(&cachedNumQubits), sizeof(std::uint64_t))) {
         if (cacheFile.read(reinterpret_cast<char*>(&infidelity), sizeof(double))) {
+          const std::size_t numQubits = CheckedIntegerCast<std::size_t>(
+              cachedNumQubits,
+              "Channel cache qubit count");
           cacheMap[numQubits].insert(QuantizeDouble(infidelity));
         }
       }
@@ -61,11 +70,14 @@ ChannelBase::ChannelBase(
       throw std::runtime_error("Failed to open channel strength cache file for reading: " + channelStrengthCachePath.string());
     }
     
-    int numQubits;
+    std::uint64_t cachedNumQubits = 0;
     double infidelity, channelStrength;
-    while (cacheFile.read(reinterpret_cast<char*>(&numQubits), sizeof(int))) {
+    while (cacheFile.read(reinterpret_cast<char*>(&cachedNumQubits), sizeof(std::uint64_t))) {
       cacheFile.read(reinterpret_cast<char*>(&infidelity), sizeof(double));
       cacheFile.read(reinterpret_cast<char*>(&channelStrength), sizeof(double));
+      const std::size_t numQubits = CheckedIntegerCast<std::size_t>(
+          cachedNumQubits,
+          "Channel strength cache qubit count");
       cachedChannelStrengths[numQubits][QuantizeDouble(infidelity)] = channelStrength;
     }
   }
@@ -81,7 +93,7 @@ ChannelBase::ChannelBase(
 
 std::vector<Eigen::MatrixXcd> ChannelBase::GetKrausOperators(
     double channelInfidelity,
-    int numQubits) const {
+    std::size_t numQubits) const {
   const std::int64_t infidelityLane = QuantizeDouble(channelInfidelity);
   auto& cachedOperatorsForQubitCount = cachedKrausOperators[numQubits];
   if (cachedOperatorsForQubitCount.contains(infidelityLane)) {
@@ -114,7 +126,7 @@ bool ChannelBase::IsUnitary() const {
 
 const KrausMap& ChannelBase::GetQuestKrausMap(
     const double channelInfidelity,
-    const int numQubits) const {
+    const std::size_t numQubits) const {
   const std::int64_t infidelityLane = QuantizeDouble(channelInfidelity);
   auto& cachedMapsForQubitCount = cachedQuestKrausMaps[numQubits];
   if (cachedMapsForQubitCount.contains(infidelityLane)) {
@@ -139,7 +151,7 @@ const KrausMap& ChannelBase::GetQuestKrausMap(
 
 const CompMatr& ChannelBase::GetQuestCompMatr(
     const double channelInfidelity,
-    const int numQubits) const {
+    const std::size_t numQubits) const {
   const std::int64_t infidelityLane = QuantizeDouble(channelInfidelity);
   auto& cachedMatricesForQubitCount = cachedQuestCompMatrs[numQubits];
   if (cachedMatricesForQubitCount.contains(infidelityLane)) {
@@ -154,13 +166,20 @@ const CompMatr& ChannelBase::GetQuestCompMatr(
     throw std::runtime_error("ChannelBase::GetQuestCompMatr: unitary channels must provide exactly one Kraus operator");
   }
 
-  const int dimension = 1 << numQubits;
+  constexpr std::size_t maxShiftQubits = std::numeric_limits<int>::digits;
+  if (numQubits == 0 || numQubits >= maxShiftQubits) {
+    throw std::overflow_error("ChannelBase::GetQuestCompMatr: numQubits exceeds QuEST matrix integer range.");
+  }
+  const int questNumQubits = CheckedIntegerCast<int>(
+      numQubits,
+      "ChannelBase::GetQuestCompMatr qubit count");
+  const int dimension = 1 << questNumQubits;
   const Eigen::MatrixXcd& unitary = krausOperators.front();
   if (unitary.rows() != dimension || unitary.cols() != dimension) {
     throw std::invalid_argument("ChannelBase::GetQuestCompMatr: unitary dimension mismatch for " + std::to_string(numQubits) + " qubits");
   }
 
-  CompMatr matrix = createCompMatr(numQubits);
+  CompMatr matrix = createCompMatr(questNumQubits);
   std::vector<std::vector<qcomp>> values(
       dimension,
       std::vector<qcomp>(dimension));
@@ -190,7 +209,7 @@ void ChannelBase::ClearKrausCaches() const {
 
 Eigen::MatrixXd ChannelBase::GetPauliTransferMatrix(
     double channelInfidelity,
-    int numQubits) const {
+    std::size_t numQubits) const {
   const std::int64_t infidelityLane = QuantizeDouble(channelInfidelity);
   // Check if infidelity is already cached
   if (cachedPTM[numQubits].contains(infidelityLane)) {
@@ -215,7 +234,7 @@ Eigen::MatrixXd ChannelBase::GetPauliTransferMatrix(
 
 std::unordered_map<std::string, double> ChannelBase::GetExactDistribution(
     double channelInfidelity,
-    int numQubits) const {
+    std::size_t numQubits) const {
   const std::int64_t infidelityLane = QuantizeDouble(channelInfidelity);
   if (cachedExactDist[numQubits].contains(infidelityLane)) {
     try {
@@ -250,7 +269,7 @@ std::unordered_map<std::string, double> ChannelBase::GetExactDistribution(
 
 const std::unordered_map<std::string, double>& ChannelBase::GetSamplingDistribution(
     double channelInfidelity,
-    int numQubits) const {
+    std::size_t numQubits) const {
   const std::int64_t infidelityLane = QuantizeDouble(channelInfidelity);
   const auto cachedQubitIt = cachedSamplingDistributions.find(numQubits);
   if (cachedQubitIt != cachedSamplingDistributions.end()) {
@@ -299,7 +318,7 @@ double ChannelBase::ScalesProportionally() const {
   return scaling;
 }
 
-std::tuple<double, double, int> ChannelBase::GetChannelInfidelityRange() const {
+std::tuple<double, double, std::size_t> ChannelBase::GetChannelInfidelityRange() const {
   return channelInfidelityRange;
 }
 
@@ -313,14 +332,14 @@ std::string ChannelBase::GetChannelIdentifier(
 
 std::tuple<std::vector<Eigen::MatrixXcd>, double> ChannelBase::ComputeKrausOperators(
     double targetInfidelity,
-    int numQubits) const {
+    std::size_t numQubits) const {
   const double channelStrength = ComputeChannelStrengthAtTargetInfidelity(targetInfidelity, numQubits);
   return {GenerateKrausOperators(channelStrength, numQubits), channelStrength};
 }
 
 double ChannelBase::ComputeChannelStrengthAtTargetInfidelity(
     double targetInfidelity,
-    int numQubits) const {
+    std::size_t numQubits) const {
   if (targetInfidelity < 0.0 || targetInfidelity > 1.0) {
     throw std::invalid_argument("ChannelBase::ComputeChannelStrengthAtTargetInfidelity: target infidelity must be in [0, 1].");
   }
@@ -340,14 +359,14 @@ double ChannelBase::ComputeChannelStrengthAtTargetInfidelity(
       nlopt::GN_ESCH,
       nlopt::GN_ORIG_DIRECT_L};
 
-  const double upperBound = IsUnitary() ? 2.0 * M_PI : 1.0;
+  const double upperBound = IsUnitary() ? M_PI : 1.0;
   double initialChannelStrength = targetInfidelity;
   if (initialChannelStrength <= 0.0) {
     initialChannelStrength = 1e-12;
   } else if (initialChannelStrength > upperBound) {
     initialChannelStrength = upperBound;
   }
-  std::tuple<double, int, const ChannelBase*> data = std::make_tuple(targetInfidelity, numQubits, this);
+  std::tuple<double, std::size_t, const ChannelBase*> data = std::make_tuple(targetInfidelity, numQubits, this);
 
   std::vector<double> lowerBounds(1, 0.0);
   std::vector<double> upperBounds(1, upperBound);
@@ -395,7 +414,7 @@ double ChannelBase::ComputeChannelStrengthAtTargetInfidelity(
 
 double ChannelBase::ComputeChannelStrengthAtTargetAverageInfidelity(
     double targetInfidelity,
-    int numQubits) const {
+    std::size_t numQubits) const {
   if (targetInfidelity < 0.0 || targetInfidelity > 1.0) {
     throw std::invalid_argument("ChannelBase::ComputeChannelStrengthAtTargetAverageInfidelity: target infidelity must be in [0, 1].");
   }
@@ -412,10 +431,11 @@ double ChannelBase::ComputeChannelStrengthAtTargetAverageInfidelity(
       nlopt::GN_ORIG_DIRECT_L};
 
   std::vector<double> channelStrength = {0.5};
-  std::tuple<double, int, const ChannelBase*> data = std::make_tuple(targetInfidelity, numQubits, this);
+  std::tuple<double, std::size_t, const ChannelBase*> data = std::make_tuple(targetInfidelity, numQubits, this);
 
+  const double upperBound = IsUnitary() ? M_PI : 1.0;
   std::vector<double> lowerBounds(channelStrength.size(), 0.0);
-  std::vector<double> upperBounds(channelStrength.size(), IsUnitary() ? 2.0 * M_PI : 1.0);
+  std::vector<double> upperBounds(channelStrength.size(), upperBound);
 
   double minf = std::numeric_limits<double>::infinity();
   double bestNoiseStrength = 0.5;
@@ -459,7 +479,7 @@ double ChannelBase::ComputeChannelStrengthAtTargetAverageInfidelity(
 
 double ChannelBase::ResolveChannelInfidelity(
     double noiseParameter,
-    int numQubits,
+    std::size_t numQubits,
     const std::string& physicalMetric) const {
   if (physicalMetric == "ChannelInfidelity" ||
       physicalMetric == "ChannelInfidelity(WRST)") {
@@ -520,7 +540,7 @@ double ChannelBase::ResolveChannelInfidelity(
 double ChannelBase::CheckProportionalScaling() const {
   // Define the range of infidelities to check
   const double tolerance = 1e-1;
-  int resolution = 2;
+  std::size_t resolution = 2;
   double upperBound = 1e-1;
   double lowerBound = 1e-9;
   auto infidelities = GenerateRange(lowerBound, upperBound, resolution);
@@ -531,7 +551,7 @@ double ChannelBase::CheckProportionalScaling() const {
 
   // Check subsequent distributions to see if they match the initial ratios
   std::vector<double> weightMagnitudes(infidelities.size());
-  for (size_t i = 0; i < infidelities.size(); i++) {
+  for (std::size_t i = 0; i < infidelities.size(); i++) {
     // Get the distribution at the current infidelity
     const auto& exactDistribution = GetExactDistribution(infidelities[i], 1); // Default to 1 qubit for now
     const auto& samplingDistribution = GetSamplingDistribution(infidelities[i], 1); // Default to 1 qubit for now
@@ -539,7 +559,7 @@ double ChannelBase::CheckProportionalScaling() const {
     // Calculate the non-identity sum and ratios
     double nonIdentitySum = 0.0;
     std::unordered_map<std::string, double> currentRatios;
-    int numNonIdentityOps = 0;
+    std::size_t numNonIdentityOps = 0;
     double identityWeight = 0;
     for (const auto& [operation, probability] : samplingDistribution) {
       if (operation != "I") {
@@ -613,7 +633,7 @@ double ChannelBase::CheckProportionalScaling() const {
   }
 
   // Return 1 when non-identity ratios remain 1:...:1, but weight magnitudes vary with infidelity.
-  for (size_t i = 1; i < weightMagnitudes.size(); i++) {
+  for (std::size_t i = 1; i < weightMagnitudes.size(); i++) {
     if (std::abs((weightMagnitudes[i - 1] - weightMagnitudes[i]) / weightMagnitudes[i - 1]) > tolerance) {
       return 1;
     }
@@ -625,7 +645,7 @@ double ChannelBase::CheckProportionalScaling() const {
 
 double ChannelBase::GetStrength(
     double infidelity,
-    int numQubits) const {
+    std::size_t numQubits) const {
   const std::int64_t infidelityLane = QuantizeDouble(infidelity);
   // Check if this infidelity is already cached
   if (cachedChannelStrengths[numQubits].contains(infidelityLane)) {
@@ -648,7 +668,8 @@ double ChannelBase::GetStrength(
   }
   
   // Write numQubits, infidelity, and channel strength
-  cacheFile.write(reinterpret_cast<const char*>(&numQubits), sizeof(int));
+  const std::uint64_t cachedNumQubits = numQubits;
+  cacheFile.write(reinterpret_cast<const char*>(&cachedNumQubits), sizeof(std::uint64_t));
   cacheFile.write(reinterpret_cast<const char*>(&infidelity), sizeof(double));
   cacheFile.write(reinterpret_cast<const char*>(&channelStrength), sizeof(double));
   
@@ -657,7 +678,7 @@ double ChannelBase::GetStrength(
 
 std::vector<Eigen::MatrixXcd> ChannelBase::LoadKrausFromFile(
     double channelInfidelity,
-    int numQubits) const {
+    std::size_t numQubits) const {
   const std::filesystem::path krausDir = GetChannelDir() / GetChannelIdentifier(true) / "Kraus";
   std::filesystem::path filePath =
       krausDir / (std::to_string(numQubits) + "q_" +
@@ -674,11 +695,14 @@ std::vector<Eigen::MatrixXcd> ChannelBase::LoadKrausFromFile(
   }
 
   // Read dimension first
-  int dimension;
-  file.read(reinterpret_cast<char*>(&dimension), sizeof(int));
-  
+  std::uint64_t serializedDimension = 0;
+  file.read(reinterpret_cast<char*>(&serializedDimension), sizeof(std::uint64_t));
+  const Eigen::Index dimension = CheckedIntegerCast<Eigen::Index>(
+      serializedDimension,
+      "ChannelBase::LoadKrausFromFile matrix dimension");
+
   Eigen::MatrixXcd matrix(dimension, dimension);
-  while (file.read(reinterpret_cast<char*>(matrix.data()), sizeof(std::complex<double>) * dimension * dimension)) {
+  while (file.read(reinterpret_cast<char*>(matrix.data()), sizeof(std::complex<double>) * serializedDimension * serializedDimension)) {
     krausOps.push_back(matrix);
   }
   return krausOps;
@@ -686,7 +710,7 @@ std::vector<Eigen::MatrixXcd> ChannelBase::LoadKrausFromFile(
 
 void ChannelBase::SaveKrausToFile(
     double channelInfidelity,
-    int numQubits,
+    std::size_t numQubits,
     const std::vector<Eigen::MatrixXcd>& krausOps) const {
   std::filesystem::path filePath = GetChannelDir() / GetChannelIdentifier(true) / "Kraus" /
       (std::to_string(numQubits) + "q_" + ToScientificString(RepresentativeDouble(QuantizeDouble(channelInfidelity))) + ".bin");
@@ -694,8 +718,10 @@ void ChannelBase::SaveKrausToFile(
 
   std::ofstream file(filePath, std::ios::binary);
   if (!krausOps.empty()) {
-    int dimension = krausOps[0].rows();
-    file.write(reinterpret_cast<const char*>(&dimension), sizeof(int));
+    const std::uint64_t dimension = CheckedIntegerCast<std::uint64_t>(
+        krausOps[0].rows(),
+        "ChannelBase::SaveKrausToFile matrix dimension");
+    file.write(reinterpret_cast<const char*>(&dimension), sizeof(std::uint64_t));
     for (const auto& matrix : krausOps) {
       file.write(reinterpret_cast<const char*>(matrix.data()), sizeof(std::complex<double>) * dimension * dimension);
     }
@@ -707,14 +733,15 @@ void ChannelBase::SaveKrausToFile(
   if (!cacheFile) {
     throw std::runtime_error("Failed to open Kraus cache file for writing: " + cacheFilePath.string());
   }
-  cacheFile.write(reinterpret_cast<const char*>(&numQubits), sizeof(int));
+  const std::uint64_t cachedNumQubits = numQubits;
+  cacheFile.write(reinterpret_cast<const char*>(&cachedNumQubits), sizeof(std::uint64_t));
   cacheFile.write(reinterpret_cast<const char*>(&channelInfidelity), sizeof(double));
   cachedKraus[numQubits].insert(QuantizeDouble(channelInfidelity));
 }
 
 Eigen::MatrixXd ChannelBase::LoadPTMFromFile(
     double channelInfidelity,
-    int numQubits) const {
+    std::size_t numQubits) const {
   const std::filesystem::path ptmDir = GetChannelDir() / GetChannelIdentifier(true) / "PTM";
   std::filesystem::path filePath =
       ptmDir / (std::to_string(numQubits) + "q_" +
@@ -730,25 +757,30 @@ Eigen::MatrixXd ChannelBase::LoadPTMFromFile(
   }
   
   // Read dimension first
-  int dimension;
-  file.read(reinterpret_cast<char*>(&dimension), sizeof(int));
-  
+  std::uint64_t serializedDimension = 0;
+  file.read(reinterpret_cast<char*>(&serializedDimension), sizeof(std::uint64_t));
+  const Eigen::Index dimension = CheckedIntegerCast<Eigen::Index>(
+      serializedDimension,
+      "ChannelBase::LoadPTMFromFile matrix dimension");
+
   Eigen::MatrixXd channelPTM(dimension, dimension);
-  file.read(reinterpret_cast<char*>(channelPTM.data()), sizeof(double) * dimension * dimension);
+  file.read(reinterpret_cast<char*>(channelPTM.data()), sizeof(double) * serializedDimension * serializedDimension);
   return channelPTM;
 }
 
 void ChannelBase::SavePTMToFile(
     double channelInfidelity,
-    int numQubits,
+    std::size_t numQubits,
     const Eigen::MatrixXd& channelPTM) const {
   std::filesystem::path filePath = GetChannelDir() / GetChannelIdentifier(true) / "PTM" /
       (std::to_string(numQubits) + "q_" + ToScientificString(RepresentativeDouble(QuantizeDouble(channelInfidelity))) + ".bin");
   std::filesystem::create_directories(filePath.parent_path());
 
   std::ofstream file(filePath, std::ios::binary);
-  int dimension = channelPTM.rows();
-  file.write(reinterpret_cast<const char*>(&dimension), sizeof(int));
+  const std::uint64_t dimension = CheckedIntegerCast<std::uint64_t>(
+      channelPTM.rows(),
+      "ChannelBase::SavePTMToFile matrix dimension");
+  file.write(reinterpret_cast<const char*>(&dimension), sizeof(std::uint64_t));
   file.write(reinterpret_cast<const char*>(channelPTM.data()), sizeof(double) * dimension * dimension);
 
   // Append numQubits and infidelity to the PTM cache file
@@ -757,14 +789,15 @@ void ChannelBase::SavePTMToFile(
   if (!cacheFile) {
     throw std::runtime_error("Failed to open PTM cache file for writing: " + cacheFilePath.string());
   }
-  cacheFile.write(reinterpret_cast<const char*>(&numQubits), sizeof(int));
+  const std::uint64_t cachedNumQubits = numQubits;
+  cacheFile.write(reinterpret_cast<const char*>(&cachedNumQubits), sizeof(std::uint64_t));
   cacheFile.write(reinterpret_cast<const char*>(&channelInfidelity), sizeof(double));
   cachedPTM[numQubits].insert(QuantizeDouble(channelInfidelity));
 }
 
 std::unordered_map<std::string, double> ChannelBase::LoadExactDistributionFromFile(
     double channelInfidelity,
-    int numQubits) const {
+    std::size_t numQubits) const {
   const std::filesystem::path distDir = GetChannelDir() / GetChannelIdentifier(true) / "ExactDistributions";
   std::filesystem::path filePath =
       distDir / (std::to_string(numQubits) + "q_" +
@@ -780,11 +813,11 @@ std::unordered_map<std::string, double> ChannelBase::LoadExactDistributionFromFi
     throw std::runtime_error("Unable to open exact distribution file.");
   }
 
-  size_t mapSize;
-  file.read(reinterpret_cast<char*>(&mapSize), sizeof(size_t));
-  for (size_t i = 0; i < mapSize; ++i) {
-    size_t nameLength;
-    file.read(reinterpret_cast<char*>(&nameLength), sizeof(size_t));
+  std::size_t mapSize;
+  file.read(reinterpret_cast<char*>(&mapSize), sizeof(std::size_t));
+  for (std::size_t i = 0; i < mapSize; ++i) {
+    std::size_t nameLength;
+    file.read(reinterpret_cast<char*>(&nameLength), sizeof(std::size_t));
     std::string name(nameLength, ' ');
     file.read(&name[0], nameLength);
     double probability;
@@ -796,18 +829,18 @@ std::unordered_map<std::string, double> ChannelBase::LoadExactDistributionFromFi
 
 void ChannelBase::SaveExactDistributionToFile(
     double channelInfidelity,
-    int numQubits,
+    std::size_t numQubits,
     const std::unordered_map<std::string, double>& distribution) const {
   std::filesystem::path filePath = GetChannelDir() / GetChannelIdentifier(true) / "ExactDistributions" /
       (std::to_string(numQubits) + "q_" + ToScientificString(RepresentativeDouble(QuantizeDouble(channelInfidelity))) + ".bin");
   std::filesystem::create_directories(filePath.parent_path());
 
   std::ofstream file(filePath, std::ios::binary);
-  size_t mapSize = distribution.size();
-  file.write(reinterpret_cast<const char*>(&mapSize), sizeof(size_t));
+  std::size_t mapSize = distribution.size();
+  file.write(reinterpret_cast<const char*>(&mapSize), sizeof(std::size_t));
   for (const auto& [name, probability] : distribution) {
-    size_t nameLength = name.size();
-    file.write(reinterpret_cast<const char*>(&nameLength), sizeof(size_t));
+    std::size_t nameLength = name.size();
+    file.write(reinterpret_cast<const char*>(&nameLength), sizeof(std::size_t));
     file.write(name.data(), nameLength);
     file.write(reinterpret_cast<const char*>(&probability), sizeof(double));
   }
@@ -818,14 +851,15 @@ void ChannelBase::SaveExactDistributionToFile(
   if (!cacheFile) {
     throw std::runtime_error("Failed to open exact distribution cache file for writing: " + cacheFilePath.string());
   }
-  cacheFile.write(reinterpret_cast<const char*>(&numQubits), sizeof(int));
+  const std::uint64_t cachedNumQubits = numQubits;
+  cacheFile.write(reinterpret_cast<const char*>(&cachedNumQubits), sizeof(std::uint64_t));
   cacheFile.write(reinterpret_cast<const char*>(&channelInfidelity), sizeof(double));
   cachedExactDist[numQubits].insert(QuantizeDouble(channelInfidelity));
 }
 
 std::unordered_map<std::string, double> ChannelBase::LoadSamplingDistributionFromFile(
     double channelInfidelity,
-    int numQubits) const {
+    std::size_t numQubits) const {
   const std::filesystem::path sampDir = GetChannelDir() / GetChannelIdentifier(true) / "SamplingDistributions";
   std::filesystem::path filePath =
       sampDir / (std::to_string(numQubits) + "q_" +
@@ -841,11 +875,11 @@ std::unordered_map<std::string, double> ChannelBase::LoadSamplingDistributionFro
     throw std::runtime_error("Unable to open sampling distribution file.");
   }
 
-  size_t mapSize;
-  file.read(reinterpret_cast<char*>(&mapSize), sizeof(size_t));
-  for (size_t i = 0; i < mapSize; ++i) {
-    size_t nameLength;
-    file.read(reinterpret_cast<char*>(&nameLength), sizeof(size_t));
+  std::size_t mapSize;
+  file.read(reinterpret_cast<char*>(&mapSize), sizeof(std::size_t));
+  for (std::size_t i = 0; i < mapSize; ++i) {
+    std::size_t nameLength;
+    file.read(reinterpret_cast<char*>(&nameLength), sizeof(std::size_t));
     std::string name(nameLength, ' ');
     file.read(&name[0], nameLength);
     double probability;
@@ -857,18 +891,18 @@ std::unordered_map<std::string, double> ChannelBase::LoadSamplingDistributionFro
 
 void ChannelBase::SaveSamplingDistributionToFile(
     double channelInfidelity,
-    int numQubits,
+    std::size_t numQubits,
     const std::unordered_map<std::string, double>& distribution) const {
   std::filesystem::path filePath = GetChannelDir() / GetChannelIdentifier(true) / "SamplingDistributions" /
       (std::to_string(numQubits) + "q_" + ToScientificString(RepresentativeDouble(QuantizeDouble(channelInfidelity))) + ".bin");
   std::filesystem::create_directories(filePath.parent_path());
 
   std::ofstream file(filePath, std::ios::binary);
-  size_t mapSize = distribution.size();
-  file.write(reinterpret_cast<const char*>(&mapSize), sizeof(size_t));
+  std::size_t mapSize = distribution.size();
+  file.write(reinterpret_cast<const char*>(&mapSize), sizeof(std::size_t));
   for (const auto& [name, probability] : distribution) {
-    size_t nameLength = name.size();
-    file.write(reinterpret_cast<const char*>(&nameLength), sizeof(size_t));
+    std::size_t nameLength = name.size();
+    file.write(reinterpret_cast<const char*>(&nameLength), sizeof(std::size_t));
     file.write(name.data(), nameLength);
     file.write(reinterpret_cast<const char*>(&probability), sizeof(double));
   }
@@ -879,7 +913,8 @@ void ChannelBase::SaveSamplingDistributionToFile(
   if (!cacheFile) {
     throw std::runtime_error("Failed to open sampling distribution cache file for writing: " + cacheFilePath.string());
   }
-  cacheFile.write(reinterpret_cast<const char*>(&numQubits), sizeof(int));
+  const std::uint64_t cachedNumQubits = numQubits;
+  cacheFile.write(reinterpret_cast<const char*>(&cachedNumQubits), sizeof(std::uint64_t));
   cacheFile.write(reinterpret_cast<const char*>(&channelInfidelity), sizeof(double));
   cachedSamplingDist[numQubits].insert(QuantizeDouble(channelInfidelity));
 }
@@ -894,21 +929,24 @@ void ChannelBase::LoadResolvedChannelInfidelityCacheFromFile(
         cacheFilePath.string());
   }
 
-  int cachedNumQubits;
+  std::uint64_t cachedNumQubits = 0;
   double cachedNoiseParameter;
   double cachedResolvedWrstInfidelity;
-  while (cacheFile.read(reinterpret_cast<char*>(&cachedNumQubits), sizeof(int))) {
+  while (cacheFile.read(reinterpret_cast<char*>(&cachedNumQubits), sizeof(std::uint64_t))) {
     cacheFile.read(reinterpret_cast<char*>(&cachedNoiseParameter), sizeof(double));
     cacheFile.read(reinterpret_cast<char*>(&cachedResolvedWrstInfidelity), sizeof(double));
 
-    cachedResolvedChannelInfidelities[physicalMetric][cachedNumQubits]
+    const std::size_t numQubits = CheckedIntegerCast<std::size_t>(
+        cachedNumQubits,
+        "Resolved channel infidelity cache qubit count");
+    cachedResolvedChannelInfidelities[physicalMetric][numQubits]
         [QuantizeDouble(cachedNoiseParameter)] = cachedResolvedWrstInfidelity;
   }
 }
 
 void ChannelBase::SaveResolvedChannelInfidelityCacheEntryToFile(
     const std::filesystem::path& cacheFilePath,
-    int numQubits,
+    std::size_t numQubits,
     double noiseParameter,
     double resolvedWrstInfidelity) const {
   std::filesystem::create_directories(cacheFilePath.parent_path());
@@ -920,7 +958,8 @@ void ChannelBase::SaveResolvedChannelInfidelityCacheEntryToFile(
         cacheFilePath.string());
   }
 
-  cacheFile.write(reinterpret_cast<const char*>(&numQubits), sizeof(int));
+  const std::uint64_t cachedNumQubits = numQubits;
+  cacheFile.write(reinterpret_cast<const char*>(&cachedNumQubits), sizeof(std::uint64_t));
   cacheFile.write(reinterpret_cast<const char*>(&noiseParameter), sizeof(double));
   cacheFile.write(reinterpret_cast<const char*>(&resolvedWrstInfidelity), sizeof(double));
 }

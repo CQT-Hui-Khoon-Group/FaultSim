@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <cstddef>
 #include <execution>
 #include <functional>
 #include <iostream>
@@ -63,7 +64,7 @@ double Mean(
 std::vector<double> GenerateRange(
     double minValue,
     double maxValue,
-    int resolution,
+    std::size_t resolution,
     bool logScale = true);
 
 ////////////////////////////////////////////////////////////
@@ -88,9 +89,9 @@ double NormalDistributionQuantile(
 /// @param trialsByFaultCount Pairs (k, attempt mass sum(1+numRejections)) for sampled strata.
 /// @return Callable mapping fault count k to fitted P(A|k) in [0,1].
 //////////////////////////////////////////////////////////////////////////////////////////////////
-std::function<double(int)> FitBinomialIsotonic(
-    const std::vector<std::pair<int, double>>& successesByFaultCount,
-    const std::vector<std::pair<int, double>>& trialsByFaultCount);
+std::function<double(std::size_t)> FitBinomialIsotonic(
+    const std::vector<std::pair<std::size_t, double>>& successesByFaultCount,
+    const std::vector<std::pair<std::size_t, double>>& trialsByFaultCount);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Builds P(k|A) from P(k) and a fitted per-stratum acceptance predictor.
@@ -99,9 +100,9 @@ std::function<double(int)> FitBinomialIsotonic(
 /// @param acceptancePredictor Fitted P(A|k) evaluated at integer fault counts.
 /// @return Pairs (k, P(k|A)) normalized over the input support.
 //////////////////////////////////////////////////////////////////////////////////////////////////
-std::vector<std::pair<int, double>> BuildConditionalFaultDistribution(
-    const std::vector<std::pair<int, double>>& faultDistribution,
-    const std::function<double(int)>& acceptancePredictor);
+std::vector<std::pair<std::size_t, double>> BuildConditionalFaultDistribution(
+    const std::vector<std::pair<std::size_t, double>>& faultDistribution,
+    const std::function<double(std::size_t)>& acceptancePredictor);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Computes the Binomial Probability Mass Function (PMF).
@@ -118,7 +119,7 @@ std::vector<std::pair<int, double>> BuildConditionalFaultDistribution(
 /// @return A vector containing binomial PMF values from k = 0 to N.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::vector<double> BinomialPMF(
-    int numTrials,
+    std::size_t numTrials,
     double successProbability);
 
 ////////////////////////////////////////////////////////////
@@ -178,7 +179,7 @@ std::tuple<double, double, double, double> ComputeISEstimators(
     double weightMagnitude,
     double totalWeightExpectSum,
     double totalSqrWeightSqrExpectSum,
-    int totalNumTrials,
+    double totalNumTrials,
     double confidenceLevel);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
@@ -215,7 +216,7 @@ double RelativeConfidenceIntervalWidth(
 template<typename T>
 std::tuple<std::vector<T>, std::vector<double>> Sample(
     const std::vector<T>& data,
-    int numSamples,
+    std::size_t numSamples,
     bool withReplacement = true,
     const std::vector<double>& weights = {},
     bool parallel = true) {
@@ -230,13 +231,10 @@ std::tuple<std::vector<T>, std::vector<double>> Sample(
   if (data.empty()) {
     throw std::invalid_argument("Data cannot be empty.");
   }
-  if (numSamples < 0) {
-    throw std::invalid_argument("numSamples must be non-negative.");
-  }
   if (numSamples == 0) {
     return {{}, {}};
   }
-  if (!withReplacement && numSamples > (int)(data.size())) {
+  if (!withReplacement && numSamples > data.size()) {
     throw std::invalid_argument("Cannot sample more elements than available in the data without replacement.");
   }
   if (!weights.empty() && weights.size() != data.size()) {
@@ -245,13 +243,13 @@ std::tuple<std::vector<T>, std::vector<double>> Sample(
 
   std::vector<T> sampledData(numSamples);
   std::vector<double> sampledWeights(numSamples);
-  std::vector<int> sampledIndices(numSamples);
+  std::vector<std::size_t> sampledIndices(numSamples);
 
   if (!weights.empty()) {
     if (withReplacement) {
-      std::discrete_distribution<int> dist(weights.begin(), weights.end());
+      std::discrete_distribution<std::size_t> dist(weights.begin(), weights.end());
       if (parallel) {
-        std::for_each(std::execution::par_unseq, sampledIndices.begin(), sampledIndices.end(), [&](int& index) {
+        std::for_each(std::execution::par_unseq, sampledIndices.begin(), sampledIndices.end(), [&](std::size_t& index) {
           std::mt19937& gen = MakeThreadLocalRng();
           index = dist(gen);
         });
@@ -266,8 +264,8 @@ std::tuple<std::vector<T>, std::vector<double>> Sample(
       // sort-based partial selection path; smaller counts use rejection sampling below.
       if (numSamples > 0.2 * data.size()) {
         std::vector<double> modifiedWeights(weights.size());
-        std::vector<int> indices(data.size());
-        std::iota(indices.begin(), indices.end(), 0);
+        std::vector<std::size_t> indices(data.size());
+        std::iota(indices.begin(), indices.end(), std::size_t{0});
 
         if (parallel) {
           std::transform(std::execution::par_unseq, weights.begin(), weights.end(), modifiedWeights.begin(), [&](double w) {
@@ -279,7 +277,7 @@ std::tuple<std::vector<T>, std::vector<double>> Sample(
             double u = std::max(dist(gen), std::numeric_limits<double>::min());
             return std::log(u) / w;
           });
-          std::sort(std::execution::par_unseq, indices.begin(), indices.end(), [&](int i, int j) {
+          std::sort(std::execution::par_unseq, indices.begin(), indices.end(), [&](std::size_t i, std::size_t j) {
             return modifiedWeights[i] > modifiedWeights[j];
           });
         } else {
@@ -292,21 +290,21 @@ std::tuple<std::vector<T>, std::vector<double>> Sample(
             double u = std::max(dist(gen), std::numeric_limits<double>::min());
             return std::log(u) / w;
           });
-          std::sort(std::execution::seq, indices.begin(), indices.end(), [&](int i, int j) {
+          std::sort(std::execution::seq, indices.begin(), indices.end(), [&](std::size_t i, std::size_t j) {
             return modifiedWeights[i] > modifiedWeights[j];
           });
         }
 
-        sampledIndices = std::vector<int>(indices.begin(), indices.begin() + numSamples);
+        sampledIndices = std::vector<std::size_t>(indices.begin(), indices.begin() + numSamples);
       } else {
         // Rejection sampling
         std::mt19937& gen = MakeThreadLocalRng();
-        std::discrete_distribution<int> dist(weights.begin(), weights.end());
+        std::discrete_distribution<std::size_t> dist(weights.begin(), weights.end());
         std::vector<char> selected(data.size(), 0);
 
-        int sample = 0;
+        std::size_t sample = 0;
         while (sample < numSamples) {
-          int sampledIndex = dist(gen);
+          const std::size_t sampledIndex = dist(gen);
           if (!selected[sampledIndex]) {
             sampledIndices[sample] = sampledIndex;
             selected[sampledIndex] = 1;
@@ -317,10 +315,10 @@ std::tuple<std::vector<T>, std::vector<double>> Sample(
     }
   } else {
     if (withReplacement) {
-      int dataSize = data.size();
-      std::uniform_int_distribution<int> dist(0, dataSize - 1);
+      const std::size_t dataSize = data.size();
+      std::uniform_int_distribution<std::size_t> dist(0, dataSize - 1);
       if (parallel) {
-        std::for_each(std::execution::par_unseq, sampledIndices.begin(), sampledIndices.end(), [&](int& index) {
+        std::for_each(std::execution::par_unseq, sampledIndices.begin(), sampledIndices.end(), [&](std::size_t& index) {
           std::mt19937& gen = MakeThreadLocalRng();
           index = dist(gen);
         });
@@ -334,17 +332,17 @@ std::tuple<std::vector<T>, std::vector<double>> Sample(
       std::mt19937& gen = MakeThreadLocalRng();
       // Uniform without weights: same threshold chooses shuffle-and-prefix vs rejection loop.
       if (numSamples > 0.2 * data.size()) {
-        std::vector<int> indices(data.size());
-        std::iota(indices.begin(), indices.end(), 0);
+        std::vector<std::size_t> indices(data.size());
+        std::iota(indices.begin(), indices.end(), std::size_t{0});
         std::shuffle(indices.begin(), indices.end(), gen);
-        sampledIndices = std::vector<int>(indices.begin(), indices.begin() + numSamples);
+        sampledIndices = std::vector<std::size_t>(indices.begin(), indices.begin() + numSamples);
       } else {
-        std::uniform_int_distribution<int> dist(0, data.size() - 1);
+        std::uniform_int_distribution<std::size_t> dist(0, data.size() - 1);
         std::vector<char> selected(data.size(), 0);
 
-        int sample = 0;
+        std::size_t sample = 0;
         while (sample < numSamples) {
-          int sampledIndex = dist(gen);
+          const std::size_t sampledIndex = dist(gen);
           if (!selected[sampledIndex]) {
             sampledIndices[sample] = sampledIndex;
             selected[sampledIndex] = 1;
@@ -356,7 +354,7 @@ std::tuple<std::vector<T>, std::vector<double>> Sample(
   }
 
   // Now map sampledIndices to data and weights
-  for (int s = 0; s < numSamples; s++) {
+  for (std::size_t s = 0; s < numSamples; s++) {
     sampledData[s] = data[sampledIndices[s]];
     if (weights.empty()) {
       sampledWeights[s] = 1.0;

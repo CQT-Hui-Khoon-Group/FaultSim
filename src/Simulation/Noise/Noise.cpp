@@ -11,9 +11,13 @@
 
 #include "Noise.hpp"
 
+#include <Simulation/Utility/Numeric.hpp>
+
+#include <limits>
+
 Noise::Noise(
     const std::string& noiseScheme,
-    const std::tuple<double, double, int>& noiseRange,
+    const std::tuple<double, double, std::size_t>& noiseRange,
     const std::string& physicalMetric)
     : noiseRange(noiseRange) {
   {
@@ -130,7 +134,9 @@ void Noise::ParseNoiseSchemeFile(
     if (channelLabelToIndex.contains(channelIdentifier)) {
       continue;
     }
-    const uint8_t channelIndex = static_cast<uint8_t>(channels.size());
+    const std::uint8_t channelIndex = CheckedIntegerCast<std::uint8_t>(
+        channels.size(),
+        "Noise::ParseNoiseSchemeFile physical channel index");
     channelLabelToIndex[channelIdentifier] = channelIndex;
     channelLabels.push_back(channelIdentifier);
     try {
@@ -144,7 +150,7 @@ void Noise::ParseNoiseSchemeFile(
 }
 
 const Channel& Noise::GetChannel(
-    uint8_t channelIndex) const {
+    const std::size_t channelIndex) const {
   if (channelIndex >= channels.size()) {
     throw std::out_of_range("Noise::GetChannel: invalid channel index.");
   }
@@ -171,11 +177,11 @@ bool Noise::UseTwoQubitChannels() const {
   return localization().UseTwoQubitChannels();
 }
 
-std::tuple<double, double, int> Noise::GetChannelInfidelityRange() const {
+std::tuple<double, double, std::size_t> Noise::GetChannelInfidelityRange() const {
   return noiseRange;
 }
 
-size_t Noise::GetChannelCount() const {
+std::size_t Noise::GetChannelCount() const {
   return channels.size();
 }
 

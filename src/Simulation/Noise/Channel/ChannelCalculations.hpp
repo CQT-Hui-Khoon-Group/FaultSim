@@ -35,6 +35,7 @@
 #include <chrono>
 #include <cmath>
 #include <complex>
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -152,7 +153,7 @@ void PruneDistributionByThreshold(
 /// @return Reference to the map from stabilizer operation label to circuit layout.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 const std::unordered_map<std::string, CircuitLayout>& GetStabilizerChannelCircuitLayouts(
-    int numQubits);
+    std::size_t numQubits);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Constructs an uncached Clifford circuit layout that prepares an n-qubit GHZ state.
@@ -165,7 +166,7 @@ const std::unordered_map<std::string, CircuitLayout>& GetStabilizerChannelCircui
 /// @throws std::invalid_argument if @p n is outside the supported range.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 CircuitLayout ConstructGHZCircuit(
-    int n);
+    std::size_t n);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Returns the cached Clifford circuit layout that prepares an n-qubit GHZ state.
@@ -176,7 +177,7 @@ CircuitLayout ConstructGHZCircuit(
 /// @param n Number of qubits in the GHZ block (supported range 2-9).
 /// @return Reference to a process-lifetime cached circuit layout.
 //////////////////////////////////////////////////////////////////////////////////////////////////
-const CircuitLayout& GetGhzCircuitLayout(int n);
+const CircuitLayout& GetGhzCircuitLayout(std::size_t n);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Generates the named Pauli operator basis for a given number of qubits.
@@ -187,7 +188,7 @@ const CircuitLayout& GetGhzCircuitLayout(int n);
 /// @param numQubits The number of qubits in the system.
 /// @return A map from Pauli operator label to its d x d matrix, where d = 2^numQubits.
 //////////////////////////////////////////////////////////////////////////////////////////////////
-std::unordered_map<std::string, Eigen::MatrixXcd> GetPauliOperators(int numQubits);
+std::unordered_map<std::string, Eigen::MatrixXcd> GetPauliOperators(std::size_t numQubits);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Generates the ordered Pauli operator basis for deterministic PTM indexing.
@@ -200,7 +201,7 @@ std::unordered_map<std::string, Eigen::MatrixXcd> GetPauliOperators(int numQubit
 /// @return Ordered labels and matrices for the full Pauli basis.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::vector<std::pair<std::string, Eigen::MatrixXcd>> GetOrderedPauliBasis(
-    int numQubits);
+    std::size_t numQubits);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Retrieves the 24 single-qubit Clifford operators as matrices.
@@ -230,7 +231,7 @@ const std::unordered_map<std::string, Eigen::MatrixXcd>& GetTwoQubitCliffordOper
 /// @param numQubits The number of qubits acted on by the operators.
 /// @return Reference to a process-lifetime map from Clifford label to its corresponding unitary matrix.
 //////////////////////////////////////////////////////////////////////////////////////////////////
-const std::unordered_map<std::string, Eigen::MatrixXcd>& GetCliffordOperators(int numQubits);
+const std::unordered_map<std::string, Eigen::MatrixXcd>& GetCliffordOperators(std::size_t numQubits);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Constructs the circuit layouts for the stabilizer channels.
@@ -241,7 +242,7 @@ const std::unordered_map<std::string, Eigen::MatrixXcd>& GetCliffordOperators(in
 /// @return A map of stabilizer channel names to their corresponding circuit layouts.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::unordered_map<std::string, CircuitLayout> ConstructStabilizerChannelCircuitLayouts(
-    int numQubits);
+    std::size_t numQubits);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Applies a quantum channel in Pauli Transfer Matrix (PTM) form to a quantum state.
@@ -410,7 +411,7 @@ const std::unordered_map<std::string, Eigen::MatrixXd>& GetTwoQubitStabilizerCha
 /// @return Reference to a process-lifetime map of stabilizer channel names to their PTM.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 const std::unordered_map<std::string, Eigen::MatrixXd>& GetStabilizerChannelPTMs(
-    int numQubits);
+    std::size_t numQubits);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Construct Choi matrix from Pauli Transfer Matrix.
@@ -629,7 +630,7 @@ std::unordered_map<std::string, double> CalculateSamplingDistribution(
 //////////////////////////////////////////////////////////////////////////////////////////////////
 Eigen::MatrixXd ExtendChannel(
     const Eigen::MatrixXd& singleQubitChannelPTM,
-    int numQubits);
+    std::size_t numQubits);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Extends a single-qubit channel to an n-qubit channel using tensor products.
@@ -644,7 +645,7 @@ Eigen::MatrixXd ExtendChannel(
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::vector<Eigen::MatrixXcd> ExtendChannel(
     const std::vector<Eigen::MatrixXcd>& singleQubitKrausOperators,
-    int numQubits);
+    std::size_t numQubits);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Calculates the channel infidelity for a given channel in pauli transfer matrix form.
@@ -713,7 +714,7 @@ double ObjectiveChannelFidelityKraus(
 ///        influences the Kraus operators.
 /// @param grad Gradient vector for optimization (not used in this function).
 /// @param data A void pointer to a tuple containing target infidelity (double),
-///        qubit count (int), and a pointer to the ChannelBase instance (`const ChannelBase*`).
+///        qubit count (`std::size_t`), and a pointer to the ChannelBase instance (`const ChannelBase*`).
 /// @return The absolute difference between the calculated channel infidelity
 ///         and the target infidelity.
 //////////////////////////////////////////////////////////////////////////////////////////////////
@@ -795,6 +796,6 @@ CompMatr1 BuildCompMatr1(const Eigen::MatrixXcd& matrix);
 //////////////////////////////////////////////////////////////////////////////////////////////////
 KrausMap ConvertEigenKrausOperatorsToQuestKrausMap(
     const std::vector<Eigen::MatrixXcd>& krausOperators,
-    int numQubits);
+    std::size_t numQubits);
 
 #endif  // CHANNEL_CALCULATIONS_HPP

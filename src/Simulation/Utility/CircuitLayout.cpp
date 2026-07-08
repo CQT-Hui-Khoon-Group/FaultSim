@@ -196,7 +196,7 @@ std::size_t CountLeadingRegisterWidePauliResets(
 }
 
 CircuitLayout ConstructInterleavedCircuit(const std::vector<CircuitLayout>& circuits) {
-  size_t maxDepth = 0;
+  std::size_t maxDepth = 0;
   for (const auto& circuit : circuits) {
     maxDepth = std::max(maxDepth, circuit.size());
   }
@@ -205,7 +205,7 @@ CircuitLayout ConstructInterleavedCircuit(const std::vector<CircuitLayout>& circ
   interleavedCircuit.resize(maxDepth);
 
   for (const auto& circuit : circuits) {
-    for (size_t cycle = 0; cycle < maxDepth; cycle++) {
+    for (std::size_t cycle = 0; cycle < maxDepth; cycle++) {
       if (circuit.size() <= cycle) {
         continue;
       }
@@ -234,9 +234,9 @@ std::set<QubitCoordinates> GetQubitCoordinates(const CircuitLayout& circuitLayou
 
 std::vector<CircuitLayout> SplitCircuitIntoSubcircuits(
     const CircuitLayout& circuitLayout,
-    int numSubcircuits,
+    std::size_t numSubcircuits,
     bool splitByDepth) {
-  if (numSubcircuits <= 0) {
+  if (numSubcircuits == 0) {
     throw std::invalid_argument("Number of subcircuits must be positive");
   }
   
@@ -248,9 +248,9 @@ std::vector<CircuitLayout> SplitCircuitIntoSubcircuits(
   
   if (!splitByDepth) {
     // Count non-identity operations in each instruction cycle
-    std::vector<int> operationCounts;
+    std::vector<std::size_t> operationCounts;
     for (const auto& instructionCycle : circuitLayout) {
-      int cycleCount = 0;
+      std::size_t cycleCount = 0;
       for (const auto& [operation, qubits] : instructionCycle) {
         if (operation != "I" && !operation.empty()) {  // Non-identity operation
           cycleCount += qubits.size();
@@ -260,19 +260,19 @@ std::vector<CircuitLayout> SplitCircuitIntoSubcircuits(
     }
     
     // Calculate total operations and operations per subcircuit
-    int totalOperations = std::accumulate(operationCounts.begin(), operationCounts.end(), 0);
-    int operationsPerSubcircuit = totalOperations / numSubcircuits;
-    int remainder = totalOperations % numSubcircuits;
+    const std::size_t totalOperations = std::accumulate(operationCounts.begin(), operationCounts.end(), std::size_t{0});
+    const std::size_t operationsPerSubcircuit = totalOperations / numSubcircuits;
+    const std::size_t remainder = totalOperations % numSubcircuits;
     
-    int currentSubcircuit = 0;
-    int currentOperationCount = 0;
+    std::size_t currentSubcircuit = 0;
+    std::size_t currentOperationCount = 0;
     
-    for (size_t i = 0; i < circuitLayout.size(); i++) {
+    for (std::size_t i = 0; i < circuitLayout.size(); i++) {
       subcircuits[currentSubcircuit].push_back(circuitLayout[i]);
       currentOperationCount += operationCounts[i];
       
       // Check if we should move to the next subcircuit
-      int targetOperations = operationsPerSubcircuit + (currentSubcircuit < remainder ? 1 : 0);
+      const std::size_t targetOperations = operationsPerSubcircuit + (currentSubcircuit < remainder ? 1 : 0);
       if (currentOperationCount >= targetOperations && currentSubcircuit < numSubcircuits - 1) {
         currentSubcircuit++;
         currentOperationCount = 0;
@@ -280,13 +280,13 @@ std::vector<CircuitLayout> SplitCircuitIntoSubcircuits(
     }
   } else {
     // Split by instruction-cycle depth
-    int subcircuitSize = circuitLayout.size() / numSubcircuits;
-    int remainder = circuitLayout.size() % numSubcircuits;
-    int circuitIndex = 0;
+    const std::size_t subcircuitSize = circuitLayout.size() / numSubcircuits;
+    const std::size_t remainder = circuitLayout.size() % numSubcircuits;
+    std::size_t circuitIndex = 0;
     
-    for (int t = 0; t < numSubcircuits; t++) {
-      int currentSubcircuitSize = subcircuitSize + (t < remainder ? 1 : 0);
-      for (int i = 0; i < currentSubcircuitSize; i++) {
+    for (std::size_t t = 0; t < numSubcircuits; t++) {
+      const std::size_t currentSubcircuitSize = subcircuitSize + (t < remainder ? 1 : 0);
+      for (std::size_t i = 0; i < currentSubcircuitSize; i++) {
         subcircuits[t].push_back(circuitLayout[circuitIndex++]);
       }
     }

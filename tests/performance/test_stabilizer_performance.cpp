@@ -125,9 +125,9 @@ MeanAndCI ComputeMeanAndCI(
     out.sampleVariance += (x - out.mean) * (x - out.mean);
   }
   if (samples.size() > 1) {
-    out.sampleVariance /= static_cast<double>(samples.size() - 1);
+    out.sampleVariance /= samples.size() - 1;
   }
-  double stdError = std::sqrt(out.sampleVariance / static_cast<double>(samples.size()));
+  double stdError = std::sqrt(out.sampleVariance / samples.size());
   double halfCI = zScore * stdError;
   out.lower = out.mean - halfCI;
   out.upper = out.mean + halfCI;
@@ -154,11 +154,11 @@ TEST(StabilizerPerformance, BenchmarkRandomCliffordCircuits) {
       (std::getenv("FAULTSIM_TEST_DEBUG") != nullptr) ||
       (std::getenv("FAULTSIM_PERF_VERBOSE") != nullptr);
   // Qubit counts to test (large n: random n-qubit Cliffords produce many gates; memory grows quickly).
-  std::vector<int> qubitCounts = {1, 5, 10, 50, 100};
+  std::vector<std::size_t> qubitCounts = {1, 5, 10, 50, 100};
   
   // Test parameters
-  const int numCircuitsPerQubitCount = 10;
-  const int numRunsPerCircuit = 50;
+  const std::size_t numCircuitsPerQubitCount = 10;
+  const std::size_t numRunsPerCircuit = 50;
   const double confidenceLevel = 99.0;  // 99% confidence
   
   // Output paths
@@ -185,12 +185,12 @@ TEST(StabilizerPerformance, BenchmarkRandomCliffordCircuits) {
   double zScore = NormalDistributionQuantile(confidenceLevel);
   
   // Results storage for plotting
-  std::vector<std::pair<int, double>> meanRuntimes;
-  std::vector<std::pair<int, double>> lowerCIs;
-  std::vector<std::pair<int, double>> upperCIs;
+  std::vector<std::pair<std::size_t, double>> meanRuntimes;
+  std::vector<std::pair<std::size_t, double>> lowerCIs;
+  std::vector<std::pair<std::size_t, double>> upperCIs;
   
   // Process each qubit count
-  for (int numQubits : qubitCounts) {
+  for (std::size_t numQubits : qubitCounts) {
     if (verbose) {
       std::cout << "\nBenchmarking " << numQubits << " qubits..." << std::endl;
     }
@@ -199,9 +199,9 @@ TEST(StabilizerPerformance, BenchmarkRandomCliffordCircuits) {
     allRuntimes.reserve(numCircuitsPerQubitCount * numRunsPerCircuit);
 
     std::size_t maxCircuitBytes = 0;
-    int circuitsGenerated = 0;
+    std::size_t circuitsGenerated = 0;
 
-    for (int circuitIdx = 0; circuitIdx < numCircuitsPerQubitCount; ++circuitIdx) {
+    for (std::size_t circuitIdx = 0; circuitIdx < numCircuitsPerQubitCount; ++circuitIdx) {
       if (verbose) {
         std::cout << "  Circuit " << (circuitIdx + 1) << "/" << numCircuitsPerQubitCount
                   << ": generating..." << std::flush;
@@ -211,7 +211,7 @@ TEST(StabilizerPerformance, BenchmarkRandomCliffordCircuits) {
       try {
         circuit = Random::GenerateRandomCliffordUnitaryCircuit(numQubits);
         circuit.emplace_back();
-        for (int q = 0; q < numQubits; ++q) {
+        for (std::size_t q = 0; q < numQubits; ++q) {
           circuit.back()["MZ"].push_back(EncodeFlatQubitIndex(q));
         }
       } catch (const std::exception& e) {
@@ -231,13 +231,13 @@ TEST(StabilizerPerformance, BenchmarkRandomCliffordCircuits) {
                   << " times in parallel..." << std::endl;
       }
 
-      std::vector<int> runIndices(numRunsPerCircuit);
-      std::iota(runIndices.begin(), runIndices.end(), 0);
+      std::vector<std::size_t> runIndices(numRunsPerCircuit);
+      std::iota(runIndices.begin(), runIndices.end(), std::size_t{0});
 
       std::vector<double> runsForCircuit(numRunsPerCircuit);
 
       std::for_each(std::execution::par_unseq, runIndices.begin(), runIndices.end(),
-        [&](int runIdx) {
+        [&](std::size_t runIdx) {
           StabilizerState state(numQubits);
 
           auto start = std::chrono::high_resolution_clock::now();
@@ -321,8 +321,8 @@ TEST(StabilizerPerformance, BenchmarkRandomCliffordCircuits) {
   }
   
   plotDataStream << std::scientific << std::setprecision(15);
-  for (size_t i = 0; i < meanRuntimes.size(); ++i) {
-    int n = meanRuntimes[i].first;
+  for (std::size_t i = 0; i < meanRuntimes.size(); ++i) {
+    std::size_t n = meanRuntimes[i].first;
     double mean = meanRuntimes[i].second;
     double lower = lowerCIs[i].second;
     double upper = upperCIs[i].second;
@@ -384,4 +384,3 @@ TEST(StabilizerPerformance, BenchmarkRandomCliffordCircuits) {
     std::cout << "Data saved to: " << dataFile << std::endl;
   }
 }
-

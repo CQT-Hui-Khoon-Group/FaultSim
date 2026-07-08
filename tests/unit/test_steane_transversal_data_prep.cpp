@@ -18,6 +18,8 @@
 #include <test_paths.hpp>
 
 #include <array>
+#include <cstddef>
+#include <cstdint>
 #include <iostream>
 #include <random>
 #include <sstream>
@@ -36,7 +38,7 @@ CircuitLayout BuildSingleQubitIdentityBody() {
 }
 
 Noise MakeNoiselessDepolarizing() {
-  const std::tuple<double, double, int> noiseRange{0.0, 0.0, 1};
+  const std::tuple<double, double, std::size_t> noiseRange{0.0, 0.0, 1};
   Noise noise("Depolarizing[CodeCapacity]", noiseRange);
   noise.localization().UpdateNoiseParameter(0.0, 0);
   return noise;
@@ -117,14 +119,16 @@ std::int8_t ReadStandaloneLogicalMeasurementOutcome(
        ++cycleIt) {
     std::array<int, 7> measurementBits{};
     bool hasAllDataMeasurements = true;
-    for (std::uint16_t dataIndex = 0; dataIndex < 7; ++dataIndex) {
-      const QubitCoordinates dataQubit = {dataIndex, static_cast<std::uint16_t>(STEANE_BLOCK_ID)};
+    for (std::size_t dataIndex = 0; dataIndex < 7; ++dataIndex) {
+      const QubitCoordinates dataQubit = {
+          static_cast<std::uint16_t>(dataIndex),
+          static_cast<std::uint16_t>(STEANE_BLOCK_ID)};
       const auto measurementIt = cycleIt->second.find(dataQubit);
       if (measurementIt == cycleIt->second.end()) {
         hasAllDataMeasurements = false;
         break;
       }
-      measurementBits[static_cast<std::size_t>(dataIndex)] = measurementIt->second < 0 ? 1 : 0;
+      measurementBits[dataIndex] = measurementIt->second < 0 ? 1 : 0;
     }
     if (!hasAllDataMeasurements) {
       continue;
@@ -166,7 +170,7 @@ PauliEigenstate BuildLogicalPrepState(
 
 struct SteaneTransversalExperimentContext {
   CircuitLayout syndromeCircuit;
-  int encodedQubitCount = 0;
+  std::uint64_t encodedQubitCount = 0;
 };
 
 SteaneTransversalExperimentContext BuildExperimentContext(
@@ -248,12 +252,12 @@ double RunEncodedLogicalPrepShot(
 
 double SampleMean(
     const std::function<double()>& shotSampler,
-    const int numShots) {
+    const std::size_t numShots) {
   double sum = 0.0;
-  for (int shot = 0; shot < numShots; ++shot) {
+  for (std::size_t shot = 0; shot < numShots; ++shot) {
     sum += shotSampler();
   }
-  return sum / static_cast<double>(numShots);
+  return sum / numShots;
 }
 
 /// @brief Reads raw ancilla-parity signs from a standalone Steane syndrome subcircuit.
@@ -266,7 +270,7 @@ double SampleMean(
 std::array<std::int8_t, 6> ReadRawStandaloneSyndromeParitySigns(
     const Simulator& state) {
   std::array<std::int8_t, 6> syndromeParitySigns{};
-  int syndromeIndex = 0;
+  std::size_t syndromeIndex = 0;
   for (const auto& [cycleIndex, measurementRound] : state().GetMeasurementRegister()) {
     (void)(cycleIndex);
     std::int8_t paritySign = 1;
@@ -283,13 +287,13 @@ std::array<std::int8_t, 6> ReadRawStandaloneSyndromeParitySigns(
     if (!hasAllAncillaMeasurements) {
       continue;
     }
-    if (syndromeIndex >= static_cast<int>(syndromeParitySigns.size())) {
+    if (syndromeIndex >= syndromeParitySigns.size()) {
       throw std::runtime_error("ReadRawStandaloneSyndromeParitySigns: too many syndrome measurement rounds");
     }
-    syndromeParitySigns[static_cast<std::size_t>(syndromeIndex)] = paritySign;
+    syndromeParitySigns[syndromeIndex] = paritySign;
     ++syndromeIndex;
   }
-  if (syndromeIndex != static_cast<int>(syndromeParitySigns.size())) {
+  if (syndromeIndex != syndromeParitySigns.size()) {
     throw std::runtime_error("ReadRawStandaloneSyndromeParitySigns: incomplete syndrome measurement rounds");
   }
   return syndromeParitySigns;
@@ -378,7 +382,7 @@ TEST_F(SteaneTransversalDataPrepTest, SameBasis_TransversalVsEncodedLogicalIniti
   const SteaneTransversalExperimentContext context = BuildExperimentContext(encoding, noise);
 
   const std::vector<std::string> pauliLabels = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
-  constexpr int numShots = 200;
+  constexpr std::size_t numShots = 200;
 
   for (const std::string& prepLabel : pauliLabels) {
     const double transversalMean = SampleMean(
@@ -409,8 +413,8 @@ TEST_F(SteaneTransversalDataPrepTest, SameBasis_TransversalIsGenerallyNotUnitFid
   const SteaneTransversalExperimentContext context = BuildExperimentContext(encoding, noise);
 
   const std::vector<std::string> pauliLabels = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
-  constexpr int numShots = 300;
-  int transversalMatchesLogicalPrep = 0;
+  constexpr std::size_t numShots = 300;
+  std::size_t transversalMatchesLogicalPrep = 0;
 
   for (const std::string& prepLabel : pauliLabels) {
     const double transversalMean = SampleMean(
@@ -426,7 +430,7 @@ TEST_F(SteaneTransversalDataPrepTest, SameBasis_TransversalIsGenerallyNotUnitFid
     }
   }
 
-  EXPECT_LT(transversalMatchesLogicalPrep, static_cast<int>(pauliLabels.size()))
+  EXPECT_LT(transversalMatchesLogicalPrep, pauliLabels.size())
       << "Transversal product Pauli prep on all data qubits should not match encoded logical prep "
          "for every axis; at most a subset may agree by accident.";
 }
@@ -478,10 +482,10 @@ TEST_F(SteaneTransversalDataPrepTest, SyndromeParities_YTransversalPrep_NotAllPl
   EXPECT_FALSE(AllSyndromeSignsPlusOne(plusYSyndromes) && AllSyndromeSignsPlusOne(minusYSyndromes))
       << "At least one of |\\pm Y>^{\\otimes 7} should fail the all-+1 syndrome pattern.";
 
-  constexpr int numShots = 100;
+  constexpr std::size_t numShots = 100;
   int plusYAllPlusOneShots = 0;
   int minusYAllPlusOneShots = 0;
-  for (int shot = 0; shot < numShots; ++shot) {
+  for (std::size_t shot = 0; shot < numShots; ++shot) {
     const unsigned int shotSeed = STEANE_TEST_RNG_SEED + static_cast<unsigned int>(shot);
     if (AllSyndromeSignsPlusOne(RunTransversalPrepSyndromeSigns(context, "+Y", "StabilizerState", shotSeed))) {
       ++plusYAllPlusOneShots;
@@ -492,10 +496,10 @@ TEST_F(SteaneTransversalDataPrepTest, SyndromeParities_YTransversalPrep_NotAllPl
   }
   RecordProperty(
       "plus_y_all_plus_one_fraction",
-      static_cast<double>(plusYAllPlusOneShots) / static_cast<double>(numShots));
+      static_cast<double>(plusYAllPlusOneShots) / numShots);
   RecordProperty(
       "minus_y_all_plus_one_fraction",
-      static_cast<double>(minusYAllPlusOneShots) / static_cast<double>(numShots));
+      static_cast<double>(minusYAllPlusOneShots) / numShots);
 
   EXPECT_LT(plusYAllPlusOneShots, numShots)
       << "|+Y>^{\\otimes 7} is not in the codespace; stabilizer parities need not stay +1.";
@@ -508,7 +512,7 @@ TEST_F(SteaneTransversalDataPrepTest, CrossBasis_TransversalReadoutIsUniform) {
   Noise noise = MakeNoiselessDepolarizing();
   const SteaneTransversalExperimentContext context = BuildExperimentContext(encoding, noise);
 
-  constexpr int numShots = 300;
+  constexpr std::size_t numShots = 300;
   const double transversalMean = SampleMean(
       [&]() { return RunTransversalDataPrepShot(context, "+X", "+Z"); },
       numShots);

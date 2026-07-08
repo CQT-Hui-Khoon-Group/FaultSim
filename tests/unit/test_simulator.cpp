@@ -16,6 +16,7 @@
 #include <Simulation/Utility/Utility.hpp>
 #include <Simulation/Numerics/Statistics.hpp>
 #include <algorithm>
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -102,16 +103,16 @@ TEST_F(SimulatorTest, SingleQubitResetsPrepareRequestedEigenstatesForAllBackends
     };
 
     constexpr std::uint32_t baseSeed = 0xC0FFEEu;
-    constexpr int trials = 64;
+    constexpr std::size_t trials = 64;
     constexpr double tolerance = 1e-9;
 
     for (const auto& simulatorIdentifier : simulatorIdentifiers) {
         for (const auto& resetCase : resetCases) {
-            for (int trial = 0; trial < trials; trial++) {
+            for (std::size_t trial = 0; trial < trials; trial++) {
                 Simulator simulator(
                     simulatorIdentifier,
                     1,
-                    std::mt19937(baseSeed + static_cast<std::uint32_t>(trial)));
+                    std::mt19937(baseSeed + trial));
 
                 PrepareStateRandomInResetBasis(simulator(), resetCase.operation);
                 simulator().ApplyInstructionCycle({{resetCase.operation, {{0}}}});
@@ -182,7 +183,7 @@ TEST_F(SimulatorTest, SimulatorParameterValidation) {
     EXPECT_NO_THROW(StabilizerState(3)); // 3 qubits
     
     // Test that we can create states with different qubit counts
-    for (int numQubits = 1; numQubits <= 5; ++numQubits) {
+    for (std::size_t numQubits = 1; numQubits <= 5; ++numQubits) {
         EXPECT_NO_THROW(StabilizerState state(numQubits));
     }
 }
@@ -253,10 +254,10 @@ TEST_F(SimulatorTest, SimulatorConfidenceIntervalCalculations) {
 ///////////////////////////////////////////
 TEST_F(SimulatorTest, SimulatorBatchExecutionParameters) {
     // Test batch size validation
-    std::vector<int> validBatchSizes = {1, 10, 100, 1000, 10000};
+    std::vector<std::size_t> validBatchSizes = {1, 10, 100, 1000, 10000};
     
-    for (int batchSize : validBatchSizes) {
-        EXPECT_GT(batchSize, 0);
+    for (std::size_t batchSize : validBatchSizes) {
+        EXPECT_GT(batchSize, 0U);
         
         // Test that batch size works with statistical functions
         std::vector<double> batchData(batchSize, 1.0);
@@ -314,8 +315,8 @@ TEST_F(SimulatorTest, SimulatorErrorHandlingAndEdgeCases) {
 TEST_F(SimulatorTest, SimulatorPerformanceAndScalability) {
     // Test with large dataset
     std::vector<double> largeData;
-    for (int i = 0; i < 10000; ++i) {
-        largeData.push_back(static_cast<double>(i));
+    for (std::size_t i = 0; i < 10000; ++i) {
+        largeData.push_back(i);
     }
     
     double largeMean = Mean(largeData);
@@ -342,7 +343,7 @@ std::string SerializePauliOperator(const PauliOperator& p) {
   for (const auto& [coord, ch] : p.second) {
     std::ostringstream key;
     key << '(';
-    for (size_t i = 0; i < coord.size(); ++i) {
+    for (std::size_t i = 0; i < coord.size(); ++i) {
       if (i != 0) {
         key << ',';
       }
@@ -366,10 +367,10 @@ std::multiset<std::string> ToMultiset(const std::vector<PauliOperator>& gens) {
   return out;
 }
 
-StabilizerState MakeRegisteredState(int numQubits, std::mt19937& rng) {
+StabilizerState MakeRegisteredState(std::size_t numQubits, std::mt19937& rng) {
   StabilizerState state(0, rng);
-  for (std::uint16_t i = 0; i < static_cast<std::uint16_t>(numQubits); ++i) {
-    state.AddQubits({QubitCoordinates{i}});
+  for (std::size_t i = 0; i < numQubits; ++i) {
+    state.AddQubits({QubitCoordinates{static_cast<std::uint16_t>(i)}});
   }
   return state;
 }

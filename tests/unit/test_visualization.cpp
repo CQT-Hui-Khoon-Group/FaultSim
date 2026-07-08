@@ -45,9 +45,9 @@ static void ExpectSeriesNear(
     const std::vector<std::vector<double>>& expected,
     double tolerance = 1e-12) {
     ASSERT_EQ(actual.size(), expected.size());
-    for (size_t column = 0; column < expected.size(); ++column) {
+    for (std::size_t column = 0; column < expected.size(); ++column) {
         ASSERT_EQ(actual[column].size(), expected[column].size());
-        for (size_t row = 0; row < expected[column].size(); ++row) {
+        for (std::size_t row = 0; row < expected[column].size(); ++row) {
             EXPECT_NEAR(actual[column][row], expected[column][row], tolerance)
                 << "column=" << column << " row=" << row;
         }
@@ -92,7 +92,7 @@ TEST_F(VisualizationTest, Colors) {
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, DashTypes) {
     EXPECT_EQ(DASH_TYPES.size(), 6);
-    for (int i = 0; i < 6; ++i) {
+    for (std::size_t i = 0; i < 6; ++i) {
         EXPECT_EQ(DASH_TYPES[i], i + 1);
     }
 }
@@ -928,7 +928,7 @@ TEST_F(VisualizationTest, ComputeSignificantFaultCountRangeZeroVarianceExclusion
     const std::vector<std::vector<double>> probabilitySeries = {
         {0.0, 1.0, 2.0, 3.0},
         {0.4, 0.3, 0.2, 0.1}};
-    const std::unordered_map<int, double> varianceByFaultCount = {{0, 0.0}, {1, 0.0}};
+    const std::unordered_map<std::size_t, double> varianceByFaultCount = {{0, 0.0}, {1, 0.0}};
 
     const auto range = ComputeSignificantFaultCountRange(
         probabilitySeries,
@@ -968,8 +968,8 @@ TEST_F(VisualizationTest, AggregateCompositeFaultCountMapsKeepsMemoryWorstFaultC
     const std::vector<std::string> states = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
     std::vector<std::vector<double>> referenceComponentSeries;
     std::string referenceComponentConfig;
-    for (size_t inputStateIndex = 0; inputStateIndex < states.size(); ++inputStateIndex) {
-        for (size_t projectionStateIndex = 0; projectionStateIndex < states.size(); ++projectionStateIndex) {
+    for (std::size_t inputStateIndex = 0; inputStateIndex < states.size(); ++inputStateIndex) {
+        for (std::size_t projectionStateIndex = 0; projectionStateIndex < states.size(); ++projectionStateIndex) {
             const auto& inputState = states[inputStateIndex];
             const auto& projectionState = states[projectionStateIndex];
             const std::string componentConfig =
@@ -1006,7 +1006,7 @@ TEST_F(VisualizationTest, AggregateCompositeFaultCountMapsKeepsMemoryWorstFaultC
     const auto& aggregated = fitByEstimator.at("NIS").at("Memory(WRST)");
     ASSERT_GE(aggregated.size(), 5u);
     ASSERT_EQ(aggregated[0].size(), 1u);
-    for (size_t index = 0; index < aggregated[0].size(); ++index) {
+    for (std::size_t index = 0; index < aggregated[0].size(); ++index) {
         EXPECT_DOUBLE_EQ(aggregated[0][index], 0.0);
         EXPECT_LE(aggregated[3][index], aggregated[1][index] + 1e-12);
         EXPECT_GE(aggregated[4][index], aggregated[1][index] - 1e-12);
@@ -1135,7 +1135,7 @@ TEST_F(VisualizationTest, ComputeSignificantFaultCountRangeFixedTopKAndThreshold
     const std::vector<std::vector<double>> probabilitySeries = {
         {0.0, 1.0, 2.0, 3.0, 4.0},
         {0.5, 0.2, 0.15, 0.1, 0.05}};
-    const std::unordered_map<int, double> varianceByFaultCount = {{0, 0.0}, {1, 0.0}};
+    const std::unordered_map<std::size_t, double> varianceByFaultCount = {{0, 0.0}, {1, 0.0}};
 
     const auto autoRange = ComputeSignificantFaultCountRange(
         probabilitySeries,

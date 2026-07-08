@@ -10,6 +10,7 @@
 
 #include <Simulation/Utility/Utility.hpp>
 
+#include <cstddef>
 #include <filesystem>
 #include <map>
 #include <string>
@@ -108,7 +109,7 @@ std::vector<std::vector<CircuitLayout>> BuildEvolveBatchesNone(
 std::vector<std::vector<CircuitLayout>> BuildEvolveBatchesCliNR(
     const std::vector<std::vector<CircuitLayout>>& encoded,
     bool noisyInitalization,
-    int numSubcircuits,
+    std::size_t numSubcircuits,
     const CircuitLayout& swapCircuit);
 
 ////////////////////////////////////////////////////////////
@@ -148,8 +149,8 @@ struct QubitWireOrderLess {
     if (a.size() != b.size()) {
       return a.size() > b.size();
     }
-    for (size_t k = a.size(); k > 0; --k) {
-      const size_t i = k - 1;
+    for (std::size_t k = a.size(); k > 0; --k) {
+      const std::size_t i = k - 1;
       if (a[i] != b[i]) {
         return a[i] < b[i];
       }
@@ -170,16 +171,16 @@ struct IdealPlacedOperation {
   std::string op;
 
   /// @brief First wire row occupied by the operation.
-  int rowA = -1;
+  std::size_t rowA = 0;
 
   /// @brief Second wire row for two-qubit operations, or `rowA` for one-qubit operations.
-  int rowB = -1;
+  std::size_t rowB = 0;
 
   /// @brief Minimum occupied wire row in the operation's vertical span.
-  int spanMin = -1;
+  std::size_t spanMin = 0;
 
   /// @brief Maximum occupied wire row in the operation's vertical span.
-  int spanMax = -1;
+  std::size_t spanMax = 0;
 
   /// @brief Whether the operation spans two qubits.
   bool isTwoQubit = false;
@@ -218,7 +219,7 @@ std::vector<QubitCoordinates> CollectSortedQubits(
 /// @param sorted Wires in display order.
 /// @return Lookup from qubit coordinates to zero-based diagram row.
 ////////////////////////////////////////////////////////////
-std::map<QubitCoordinates, int> WireRowMap(
+std::map<QubitCoordinates, std::size_t> WireRowMap(
     const std::vector<QubitCoordinates>& sorted);
 
 ////////////////////////////////////////////////////////////
@@ -230,7 +231,7 @@ std::map<QubitCoordinates, int> WireRowMap(
 ////////////////////////////////////////////////////////////
 InstructionCycle MergeAtDepth(
     const std::vector<CircuitLayout>& batch,
-    size_t depth);
+    std::size_t depth);
 
 ////////////////////////////////////////////////////////////
 /// @brief Maximum depth across layouts in a batch.
@@ -238,7 +239,7 @@ InstructionCycle MergeAtDepth(
 /// @param batch Parallel layouts in one Evolve invocation.
 /// @return Largest `layout.size()` across `batch` (0 when empty).
 ////////////////////////////////////////////////////////////
-size_t MaxDepth(
+std::size_t MaxDepth(
     const std::vector<CircuitLayout>& batch);
 
 ////////////////////////////////////////////////////////////
@@ -293,8 +294,8 @@ Column MakeFaultColumn(
     int slot,
     const SampledFaultConfiguration& faults,
     const std::vector<std::pair<CircuitLocation, uint8_t>>& encodedLocalizedSchedule,
-    const std::map<QubitCoordinates, int>& wireRow,
-    int numWires);
+    const std::map<QubitCoordinates, std::size_t>& wireRow,
+    std::size_t numWires);
 
 ////////////////////////////////////////////////////////////
 /// @brief Resolves an `InstructionCycle` into placement-ready `IdealPlacedOperation` records.
@@ -308,7 +309,7 @@ Column MakeFaultColumn(
 ////////////////////////////////////////////////////////////
 std::vector<IdealPlacedOperation> FlattenCycleOperations(
     const InstructionCycle& cycle,
-    const std::map<QubitCoordinates, int>& wireRow);
+    const std::map<QubitCoordinates, std::size_t>& wireRow);
 
 ////////////////////////////////////////////////////////////
 /// @brief True when inclusive ranges `[loA,hiA]` and `[loB,hiB]` overlap.
@@ -320,10 +321,10 @@ std::vector<IdealPlacedOperation> FlattenCycleOperations(
 /// @return True when the two inclusive integer ranges share at least one value.
 ////////////////////////////////////////////////////////////
 bool OverlapsRange(
-    int loA,
-    int hiA,
-    int loB,
-    int hiB);
+    std::size_t loA,
+    std::size_t hiA,
+    std::size_t loB,
+    std::size_t hiB);
 
 ////////////////////////////////////////////////////////////
 /// @brief Determines whether `gate` can be placed in a partially packed column without conflict.
@@ -353,7 +354,7 @@ bool CanPlaceWithoutConflict(
 ////////////////////////////////////////////////////////////
 Column RenderIdealColumn(
     const std::vector<IdealPlacedOperation>& columnOps,
-    int numWires);
+    std::size_t numWires);
 
 ////////////////////////////////////////////////////////////
 /// @brief Greedy-packs the gates of one cycle into one or more matrix columns.
@@ -368,8 +369,8 @@ Column RenderIdealColumn(
 ////////////////////////////////////////////////////////////
 std::vector<Column> MakeIdealColumns(
     const InstructionCycle& cycle,
-    const std::map<QubitCoordinates, int>& wireRow,
-    int numWires);
+    const std::map<QubitCoordinates, std::size_t>& wireRow,
+    std::size_t numWires);
 
 ////////////////////////////////////////////////////////////
 /// @brief True if the operation name denotes a measurement (matches fault slot 0 vs 1 convention).
@@ -394,8 +395,8 @@ bool IsMeasurementOperationType(
 Column MakeConceptualNoiseColumn(
     std::uint64_t globalTime,
     const std::vector<std::pair<CircuitLocation, std::string>>& sites,
-    const std::map<QubitCoordinates, int>& wireRow,
-    int numWires,
+    const std::map<QubitCoordinates, std::size_t>& wireRow,
+    std::size_t numWires,
     const ConceptualNoiseSiteFilter* filter);
 
 ////////////////////////////////////////////////////////////

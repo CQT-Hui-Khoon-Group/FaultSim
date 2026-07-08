@@ -33,6 +33,7 @@
 #include <chrono>
 #include <cmath>
 #include <complex>
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -79,7 +80,7 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     ChannelBase(
         const std::string& channelIdentifier,
-        const std::tuple<double, double, int>& noiseRange);
+        const std::tuple<double, double, std::size_t>& noiseRange);
 
     ////////////////////////////////////////////////////////////
     /// @brief Virtual destructor for ChannelBase.
@@ -101,7 +102,7 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     virtual std::vector<Eigen::MatrixXcd> GetKrausOperators(
         double channelInfidelity,
-        int numQubits) const;
+        std::size_t numQubits) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Computes the Pauli Transfer Matrix (PTM) for a quantum channel.
@@ -117,7 +118,7 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     Eigen::MatrixXd GetPauliTransferMatrix(
         double channelInfidelity,
-        int numQubits) const;
+        std::size_t numQubits) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves the exact distribution for a specified canonical WRST channel infidelity.
@@ -133,7 +134,7 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     virtual std::unordered_map<std::string, double> GetExactDistribution(
         double channelInfidelity,
-        int numQubits) const;
+        std::size_t numQubits) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves the sampling distribution for a specified canonical WRST channel infidelity.
@@ -150,7 +151,7 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     virtual const std::unordered_map<std::string, double>& GetSamplingDistribution(
         double channelInfidelity,
-        int numQubits) const;
+        std::size_t numQubits) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Indicates if the noise distribution scales proportionally.
@@ -175,7 +176,7 @@ class ChannelBase {
     ///
     /// @return Tuple `(min physical metric, max physical metric, resolution)`.
     ////////////////////////////////////////////////////////////
-    virtual std::tuple<double, double, int> GetChannelInfidelityRange() const;
+    virtual std::tuple<double, double, std::size_t> GetChannelInfidelityRange() const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns whether this channel is represented by a single unitary Kraus operator.
@@ -196,7 +197,7 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     const KrausMap& GetQuestKrausMap(
         double channelInfidelity,
-        int numQubits) const;
+        std::size_t numQubits) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves a cached QuEST dense matrix for unitary direct evolution.
@@ -209,7 +210,7 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     const CompMatr& GetQuestCompMatr(
         double channelInfidelity,
-        int numQubits) const;
+        std::size_t numQubits) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Clears in-memory Kraus-derived caches.
@@ -252,7 +253,7 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     virtual std::vector<Eigen::MatrixXcd> GenerateKrausOperators(
         double channelStrength,
-        int numQubits) const = 0;
+        std::size_t numQubits) const = 0;
 
     ////////////////////////////////////////////////////////////
     /// @brief Computes Kraus operators for a specified target channel infidelity.
@@ -271,7 +272,7 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     std::tuple<std::vector<Eigen::MatrixXcd>, double> ComputeKrausOperators(
         double targetInfidelity,
-        int numQubits) const;
+        std::size_t numQubits) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Computes the channel strength at a given target infidelity.
@@ -285,7 +286,7 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     virtual double ComputeChannelStrengthAtTargetInfidelity(
         double targetInfidelity,
-        int numQubits) const;
+        std::size_t numQubits) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Computes the channel strength at a given target average infidelity.
@@ -296,7 +297,7 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     virtual double ComputeChannelStrengthAtTargetAverageInfidelity(
         double targetInfidelity,
-        int numQubits) const;
+        std::size_t numQubits) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Resolves a configured physical noise parameter to the WRST key used by channel caches.
@@ -308,7 +309,7 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     double ResolveChannelInfidelity(
         double noiseParameter,
-        int numQubits,
+        std::size_t numQubits,
         const std::string& physicalMetric) const;
 
     ////////////////////////////////////////////////////////////
@@ -338,7 +339,7 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     double GetStrength(
         double infidelity,
-        int numQubits) const;
+        std::size_t numQubits) const;
 
   protected:
     ////////////////////////////////////////////////////////////
@@ -350,7 +351,7 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     std::vector<Eigen::MatrixXcd> LoadKrausFromFile(
         double channelInfidelity,
-        int numQubits) const;
+        std::size_t numQubits) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Saves Kraus operators to a file for caching.
@@ -361,7 +362,7 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     void SaveKrausToFile(
         double channelInfidelity,
-        int numQubits,
+        std::size_t numQubits,
         const std::vector<Eigen::MatrixXcd>& krausOps) const;
 
     ////////////////////////////////////////////////////////////
@@ -373,7 +374,7 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     Eigen::MatrixXd LoadPTMFromFile(
         double channelInfidelity,
-        int numQubits) const;
+        std::size_t numQubits) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Saves the Pauli Transfer Matrix (PTM) to a file for caching.
@@ -384,7 +385,7 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     void SavePTMToFile(
         double channelInfidelity,
-        int numQubits,
+        std::size_t numQubits,
         const Eigen::MatrixXd& channelPTM) const;
 
     ////////////////////////////////////////////////////////////
@@ -396,7 +397,7 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, double> LoadExactDistributionFromFile(
         double channelInfidelity,
-        int numQubits) const;
+        std::size_t numQubits) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Saves the exact distribution to a file for caching.
@@ -407,7 +408,7 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     void SaveExactDistributionToFile(
         double channelInfidelity,
-        int numQubits,
+        std::size_t numQubits,
         const std::unordered_map<std::string, double>& distribution) const;
 
     ////////////////////////////////////////////////////////////
@@ -419,7 +420,7 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, double> LoadSamplingDistributionFromFile(
         double channelInfidelity,
-        int numQubits) const;
+        std::size_t numQubits) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Saves the sampling distribution to a file for caching.
@@ -430,7 +431,7 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     void SaveSamplingDistributionToFile(
         double channelInfidelity,
-        int numQubits,
+        std::size_t numQubits,
         const std::unordered_map<std::string, double>& distribution) const;
 
     ////////////////////////////////////////////////////////////
@@ -453,7 +454,7 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     void SaveResolvedChannelInfidelityCacheEntryToFile(
         const std::filesystem::path& cacheFilePath,
-        int numQubits,
+        std::size_t numQubits,
         double noiseParameter,
         double resolvedWrstInfidelity) const;
 
@@ -481,7 +482,7 @@ class ChannelBase {
     /// @brief Configured range used when searching channel strengths.
     /// Low-level channel cache methods still take canonical WRST channel infidelity keys.
     ///////////////////////////////////////////
-    std::tuple<double, double, int> channelInfidelityRange;
+    std::tuple<double, double, std::size_t> channelInfidelityRange;
 
     ///////////////////////////////////////////
     /// @brief Cached proportional scaling indicator (computed on demand).
@@ -492,61 +493,61 @@ class ChannelBase {
     /// @brief Cached infidelity values for which Kraus operators were saved.
     /// Maps qubit count to set of infidelity values that have been cached.
     ///////////////////////////////////////////
-    mutable std::unordered_map<int, std::unordered_set<std::int64_t>> cachedKraus;
+    mutable std::unordered_map<std::size_t, std::unordered_set<std::int64_t>> cachedKraus;
 
     ///////////////////////////////////////////
     /// @brief Cached Kraus operator payloads.
     /// Maps qubit count -> infidelity lane -> Kraus operators.
     ///////////////////////////////////////////
-    mutable std::unordered_map<int, std::unordered_map<std::int64_t, std::vector<Eigen::MatrixXcd>>> cachedKrausOperators;
+    mutable std::unordered_map<std::size_t, std::unordered_map<std::int64_t, std::vector<Eigen::MatrixXcd>>> cachedKrausOperators;
 
     ///////////////////////////////////////////
     /// @brief Cached QuEST KrausMap payloads.
     /// Maps qubit count -> infidelity lane -> owned QuEST KrausMap.
     ///////////////////////////////////////////
-    mutable std::unordered_map<int, std::unordered_map<std::int64_t, QuestKrausMapPtr>> cachedQuestKrausMaps;
+    mutable std::unordered_map<std::size_t, std::unordered_map<std::int64_t, QuestKrausMapPtr>> cachedQuestKrausMaps;
 
     ///////////////////////////////////////////
     /// @brief Cached QuEST CompMatr payloads for unitary channels.
     /// Maps qubit count -> infidelity lane -> owned QuEST CompMatr.
     ///////////////////////////////////////////
-    mutable std::unordered_map<int, std::unordered_map<std::int64_t, QuestCompMatrPtr>> cachedQuestCompMatrs;
+    mutable std::unordered_map<std::size_t, std::unordered_map<std::int64_t, QuestCompMatrPtr>> cachedQuestCompMatrs;
 
     ///////////////////////////////////////////
     /// @brief Cached infidelity values for which PTMs were saved.
     /// Maps qubit count to set of infidelity values that have been cached.
     ///////////////////////////////////////////
-    mutable std::unordered_map<int, std::unordered_set<std::int64_t>> cachedPTM;
+    mutable std::unordered_map<std::size_t, std::unordered_set<std::int64_t>> cachedPTM;
 
     ///////////////////////////////////////////
     /// @brief Cached infidelity values for which exact distributions were saved.
     /// Maps qubit count to set of infidelity values that have been cached.
     ///////////////////////////////////////////
-    mutable std::unordered_map<int, std::unordered_set<std::int64_t>> cachedExactDist;
+    mutable std::unordered_map<std::size_t, std::unordered_set<std::int64_t>> cachedExactDist;
 
     ///////////////////////////////////////////
     /// @brief Cached infidelity values for which sampling distributions were saved.
     /// Maps qubit count to set of infidelity values that have been cached.
     ///////////////////////////////////////////
-    mutable std::unordered_map<int, std::unordered_set<std::int64_t>> cachedSamplingDist;
+    mutable std::unordered_map<std::size_t, std::unordered_set<std::int64_t>> cachedSamplingDist;
 
     ///////////////////////////////////////////
     /// @brief Cached sampling-distribution payloads.
     /// Maps qubit count -> infidelity lane -> operation probabilities.
     ///////////////////////////////////////////
-    mutable std::unordered_map<int, std::unordered_map<std::int64_t, std::unordered_map<std::string, double>>> cachedSamplingDistributions;
+    mutable std::unordered_map<std::size_t, std::unordered_map<std::int64_t, std::unordered_map<std::string, double>>> cachedSamplingDistributions;
 
     ///////////////////////////////////////////
     /// @brief Cached channel strength values mapped to their corresponding infidelity values.
     /// Maps qubit count to map of infidelity lanes to channel strength values.
     ///////////////////////////////////////////
-    mutable std::unordered_map<int, std::unordered_map<std::int64_t, double>> cachedChannelStrengths;
+    mutable std::unordered_map<std::size_t, std::unordered_map<std::int64_t, double>> cachedChannelStrengths;
 
     ///////////////////////////////////////////
     /// @brief Cached physical metric values resolved to canonical WRST channel infidelities.
     /// Maps physical metric -> qubit count -> metric-value lane -> WRST channel infidelity.
     ///////////////////////////////////////////
-    mutable std::unordered_map<std::string, std::unordered_map<int, std::unordered_map<std::int64_t, double>>> cachedResolvedChannelInfidelities;
+    mutable std::unordered_map<std::string, std::unordered_map<std::size_t, std::unordered_map<std::int64_t, double>>> cachedResolvedChannelInfidelities;
 };
 
 #endif  // CHANNEL_BASE_HPP

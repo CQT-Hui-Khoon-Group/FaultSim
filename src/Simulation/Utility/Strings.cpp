@@ -10,8 +10,10 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <stdexcept>
+#include <system_error>
 
 std::string RemoveWhitespace(
     std::string input) {
@@ -104,7 +106,7 @@ bool IsInteger(
   if (token.empty()) {
     return false;
   }
-  size_t digitStart = 0;
+  std::size_t digitStart = 0;
   if (token.front() == '+' || token.front() == '-') {
     digitStart = 1;
   }
@@ -140,7 +142,7 @@ double ParseFloatingPoint(
         normalizedToken.find("inf") != std::string::npos) {
       throw std::invalid_argument("non-finite floating-point token");
     }
-    size_t parsedLength = 0;
+    std::size_t parsedLength = 0;
     const double value = std::stod(token, &parsedLength);
     if (parsedLength != token.size() || !std::isfinite(value)) {
       throw std::invalid_argument("invalid floating-point token");
@@ -150,6 +152,100 @@ double ParseFloatingPoint(
     throw std::invalid_argument(
         context + ": expected a finite floating-point value, got '" + token + "'.");
   }
+}
+
+std::size_t ParseSize(
+    const std::string& token,
+    const std::string& context) {
+  if (token.empty() || token.front() == '-') {
+    throw std::invalid_argument(
+        context + ": expected a non-negative integer, got '" + token + "'.");
+  }
+  const char* begin = token.data();
+  const char* end = token.data() + token.size();
+  if (*begin == '+') {
+    ++begin;
+  }
+  if (begin == end) {
+    throw std::invalid_argument(
+        context + ": expected a non-negative integer, got '" + token + "'.");
+  }
+  std::size_t value = 0;
+  const auto [ptr, ec] = std::from_chars(begin, end, value);
+  if (ec != std::errc{} || ptr != end) {
+    throw std::invalid_argument(
+        context + ": expected a non-negative integer, got '" + token + "'.");
+  }
+  return value;
+}
+
+std::size_t ParsePositiveSize(
+    const std::string& token,
+    const std::string& context) {
+  const std::size_t value = ParseSize(token, context);
+  if (value == 0) {
+    throw std::invalid_argument(
+        context + ": expected a positive integer, got '" + token + "'.");
+  }
+  return value;
+}
+
+std::uint64_t ParseUInt64(
+    const std::string& token,
+    const std::string& context) {
+  if (token.empty() || token.front() == '-') {
+    throw std::invalid_argument(
+        context + ": expected a non-negative 64-bit integer, got '" + token + "'.");
+  }
+  const char* begin = token.data();
+  const char* end = token.data() + token.size();
+  if (*begin == '+') {
+    ++begin;
+  }
+  if (begin == end) {
+    throw std::invalid_argument(
+        context + ": expected a non-negative 64-bit integer, got '" + token + "'.");
+  }
+  std::uint64_t value = 0;
+  const auto [ptr, ec] = std::from_chars(begin, end, value);
+  if (ec != std::errc{} || ptr != end) {
+    throw std::invalid_argument(
+        context + ": expected a non-negative 64-bit integer, got '" + token + "'.");
+  }
+  return value;
+}
+
+std::uint64_t ParsePositiveUInt64(
+    const std::string& token,
+    const std::string& context) {
+  const std::uint64_t value = ParseUInt64(token, context);
+  if (value == 0) {
+    throw std::invalid_argument(
+        context + ": expected a positive 64-bit integer, got '" + token + "'.");
+  }
+  return value;
+}
+
+double ParsePositiveFloatingPoint(
+    const std::string& token,
+    const std::string& context) {
+  const double value = ParseFloatingPoint(token, context);
+  if (value <= 0.0) {
+    throw std::invalid_argument(
+        context + ": expected a positive floating-point value, got '" + token + "'.");
+  }
+  return value;
+}
+
+double ParseNonNegativeFloatingPoint(
+    const std::string& token,
+    const std::string& context) {
+  const double value = ParseFloatingPoint(token, context);
+  if (value < 0.0) {
+    throw std::invalid_argument(
+        context + ": expected a non-negative floating-point value, got '" + token + "'.");
+  }
+  return value;
 }
 
 std::vector<std::string> SplitStringEveryDelimiter(
@@ -233,7 +329,7 @@ std::string JoinStrings(
     return strings[0];
   }
   std::string result;
-  for (size_t i = 0; i < strings.size(); ++i) {
+  for (std::size_t i = 0; i < strings.size(); ++i) {
     if (i > 0) {
       result += delimiter;
     }

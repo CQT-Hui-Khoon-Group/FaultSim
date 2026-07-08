@@ -22,6 +22,7 @@
 #include <set>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 class LocalizationBase;
@@ -94,7 +95,7 @@ ExperimentStats SumExperimentStats(
 //////////////////////////////////////////////////////////////////////////////////////////////////
 void WriteStratifiedRejectionResults(
     const std::filesystem::path& filename,
-    const std::map<std::int64_t, std::map<int, ExperimentStats>>& allResults);
+    const std::map<std::int64_t, std::map<std::size_t, ExperimentStats>>& allResults);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Returns whether a stratified result file matches a candidate stats record width.
@@ -130,7 +131,7 @@ std::size_t StratifiedResultsStatsValueCount(
 /// @param filename Input binary file path.
 /// @return Results keyed by target noise parameter and fault count.
 //////////////////////////////////////////////////////////////////////////////////////////////////
-std::map<std::int64_t, std::map<int, ExperimentStats>> ReadStratifiedRejectionResults(
+std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> ReadStratifiedRejectionResults(
     const std::filesystem::path& filename);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
@@ -159,7 +160,7 @@ void LogisticFixedAsymptotes(
 //////////////////////////////////////////////////////////////////////////////////////////////////
 void ValidateConfidenceBandContainsMean(
     const std::string& context,
-    int faultCount,
+    std::size_t faultCount,
     double mean,
     double lowerCI,
     double upperCI);
@@ -215,8 +216,8 @@ int ClassifyFaultStratum(
 /// @return Stratified mean estimate.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 double StratifiedMean(
-    const std::function<std::tuple<double, double>(int)>& predictor,
-    const std::vector<std::pair<int, double>>& faultDistribution);
+    const std::function<std::tuple<double, double>(std::size_t)>& predictor,
+    const std::vector<std::pair<std::size_t, double>>& faultDistribution);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Returns whether a stratum mean matches the adaptive high-fault anchor.
@@ -250,12 +251,12 @@ bool MeanMatchesAnchor(
 /// @param confidenceLevel Two-sided confidence level for uncertainty overlap.
 /// @param convergenceThreshold Relative difference accepted as no substantial change.
 /// @param anchorAssumedHalf If true, matches only when the candidate's CI contains @c 0.5.
-/// @return Largest non-matching fault count, or `-1` when none exists.
+/// @return `{true, faultCount}` when found; `{false, 0}` when none exists.
 //////////////////////////////////////////////////////////////////////////////////////////////////
-int LargestNonMatchingFaultCountBelowHigh(
-    const std::map<int, std::tuple<double, double>>& faultData,
-    const std::set<int>& sampledFaultCounts,
-    int highFaultCount,
+std::pair<bool, std::size_t> LargestNonMatchingFaultCountBelowHigh(
+    const std::map<std::size_t, std::tuple<double, double>>& faultData,
+    const std::set<std::size_t>& sampledFaultCounts,
+    std::size_t highFaultCount,
     double anchorMean,
     double anchorVariance,
     double confidenceLevel,
@@ -273,12 +274,12 @@ int LargestNonMatchingFaultCountBelowHigh(
 /// @param confidenceLevel Two-sided confidence level for uncertainty overlap.
 /// @param convergenceThreshold Relative difference accepted as no substantial change.
 /// @param anchorAssumedHalf If true, matches only when the candidate's CI contains @c 0.5.
-/// @return Smallest matching fault count, or `-1` when none exists.
+/// @return `{true, faultCount}` when found; `{false, 0}` when none exists.
 //////////////////////////////////////////////////////////////////////////////////////////////////
-int SmallestMatchingFaultCountBelowHigh(
-    const std::map<int, std::tuple<double, double>>& faultData,
-    const std::set<int>& sampledFaultCounts,
-    int highFaultCount,
+std::pair<bool, std::size_t> SmallestMatchingFaultCountBelowHigh(
+    const std::map<std::size_t, std::tuple<double, double>>& faultData,
+    const std::set<std::size_t>& sampledFaultCounts,
+    std::size_t highFaultCount,
     double anchorMean,
     double anchorVariance,
     double confidenceLevel,

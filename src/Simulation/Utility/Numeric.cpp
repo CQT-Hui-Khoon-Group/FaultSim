@@ -15,7 +15,7 @@
 #include <stdexcept>
 
 std::int64_t QuantizeDouble(double value) {
-  return static_cast<std::int64_t>(std::llround(value / DOUBLE_CACHE_QUANTUM));
+  return std::llround(value / DOUBLE_CACHE_QUANTUM);
 }
 
 double RepresentativeDouble(std::int64_t lane) {
@@ -29,9 +29,11 @@ std::string ToScientificString(double value, int precision) {
   if (value > 0.0 && value < 1.0) {
     const double deltaFromUnity = 1.0 - value;
     if (deltaFromUnity > unityTolerance && deltaFromUnity < nearUnityThreshold) {
+      const int minimumPrecision =
+          std::ceil(-std::log10(deltaFromUnity)) + precision - 3;
       adjustedPrecision = std::max(
           precision,
-          static_cast<int>(std::ceil(-std::log10(deltaFromUnity))) + precision - 3);
+          minimumPrecision);
     }
   }
   std::ostringstream stream;

@@ -98,7 +98,7 @@ class AmplitudeDamping : public ChannelBase {
     ////////////////////////////////////////////////////////////
     AmplitudeDamping(
         const std::string& channelArgs,
-        const std::tuple<double, double, int>& noiseRange);
+        const std::tuple<double, double, std::size_t>& noiseRange);
 
     ////////////////////////////////////////////////////////////
     /// @brief Normalizes the argument format for AmplitudeDamping encoding.
@@ -122,7 +122,7 @@ class AmplitudeDamping : public ChannelBase {
     ////////////////////////////////////////////////////////////
     std::vector<Eigen::MatrixXcd> GenerateKrausOperators(
         double dampingStrength,
-        int numQubits) const override;
+        std::size_t numQubits) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Creates a copy of the current AmplitudeDamping object.
@@ -155,17 +155,6 @@ class AmplitudeDamping : public ChannelBase {
     /// @return Minimal decimal representation used in identifiers.
     ////////////////////////////////////////////////////////////
     static std::string FormatRate(double value);
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Parses a non-negative floating-point token.
-    ///
-    /// @param token Text token to parse.
-    /// @param context Human-readable context for error messages.
-    /// @return Parsed non-negative value.
-    ////////////////////////////////////////////////////////////
-    static double ParseNonNegativeDouble(
-        const std::string& token,
-        const std::string& context);
 
     ////////////////////////////////////////////////////////////
     /// @brief Builds single-qubit amplitude-damping Kraus operators at strength @p gamma.

@@ -28,7 +28,7 @@
 CircuitBase::CircuitBase(
     const std::string& circuitConfig,
     const std::string& noiseScheme,
-    const std::tuple<double, double, int>& noiseRange,
+    const std::tuple<double, double, std::size_t>& noiseRange,
     const std::string& physicalMetric,
     const std::string& encodingScheme,
     const std::vector<std::string>& decoderNames,
@@ -106,7 +106,7 @@ bool CircuitBase::CheckQuickSimulation() const {
 }
 
 std::unordered_map<std::string, double> CircuitBase::CalculateIdealCircuitObservableExpectation() const {
-  const int logicalQubitCount = encoding().GetLogicalQubitCount();
+  const std::size_t logicalQubitCount = encoding().GetLogicalQubitCount();
   auto logicalCircuit = encoding().GetLogicalCircuit();
   if (encoding().HasNoisyInitalization()) {
     logicalCircuit.erase(logicalCircuit.begin());

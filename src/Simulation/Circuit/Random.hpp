@@ -92,7 +92,7 @@ class Random : public CircuitBase {
     Random(
         const std::string& circuitIdentifier,
         const std::string& noiseScheme,
-        const std::tuple<double, double, int>& noiseRange,
+        const std::tuple<double, double, std::size_t>& noiseRange,
         const std::string& physicalMetric,
         const std::string& encodingScheme,
         const std::vector<std::string>& decoderNames,
@@ -290,9 +290,9 @@ class Random : public CircuitBase {
     /// @param field Raw field text to parse.
     /// @param fieldName Friendly field name for error messages.
     /// @param allowStep Whether "start:end:step" is allowed.
-    /// @return Expanded list of integer values.
+    /// @return Expanded list of non-negative integer values.
     //////////////////////////////////////////////////////////////////////////////////////////////////
-    static std::vector<int> ExpandIntegerField(
+    static std::vector<std::uint64_t> ExpandIntegerField(
         const std::string& field,
         const std::string& fieldName,
         bool allowStep);

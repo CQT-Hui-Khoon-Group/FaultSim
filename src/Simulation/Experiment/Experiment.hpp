@@ -31,6 +31,7 @@
 #include <alglib/interpolation.h>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -103,7 +104,7 @@ class Experiment {
     Experiment(
         const std::string& circuitName,
         const std::string& noiseScheme,
-        const std::tuple<double, double, int>& noiseRange,
+        const std::tuple<double, double, std::size_t>& noiseRange,
         const std::string& physicalMetric,
         const std::string& encodingScheme,
         const std::vector<std::string>& decoderNames,
@@ -112,8 +113,8 @@ class Experiment {
         const bool useRejectionSampling = false,
         const bool interpolateFaultCounts = false,
         const bool useFaultCountRange = false,
-        const int minFaultCount = 1,
-        const int maxFaultCount = 100,
+        const std::size_t minFaultCount = 1,
+        const std::size_t maxFaultCount = 100,
         const double confidenceLevel = 95.0);
 
     ////////////////////////////////////////////////////////////
@@ -126,7 +127,7 @@ class Experiment {
     /// @param parallel Indicator for parallel execution (if true) or serial execution (if false).
     ////////////////////////////////////////////////////////////
     void Run(
-        int batchSize,
+        std::size_t batchSize,
         bool parallel);
 
     ////////////////////////////////////////////////////////////
@@ -148,7 +149,7 @@ class Experiment {
     /// @param noiseParameter The configured physical noise-parameter value.
     /// @return A vector of pairs where each pair consists of a fault count and its associated probability.
     ////////////////////////////////////////////////////////////
-    std::vector<std::pair<int, double>> GetFaultDistribution(
+    std::vector<std::pair<std::size_t, double>> GetFaultDistribution(
         double noiseParameter) const;
 
     ////////////////////////////////////////////////////////////
@@ -162,7 +163,7 @@ class Experiment {
     ////////////////////////////////////////////////////////////
     void UpdateNoiseParameter(
         double noiseParameter,
-        int faultCount);
+        std::size_t faultCount);
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the active cumulative trial count loaded from disk.
@@ -189,7 +190,7 @@ class Experiment {
     /// @param noiseParameter Reference noise parameter for localization / @c P(k).
     /// @return Sorted set of fault counts to run.
     ////////////////////////////////////////////////////////////
-    std::set<int> GetRelevantFaultCounts(double noiseParameter) const;
+    std::set<std::size_t> GetRelevantFaultCounts(double noiseParameter) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Fault counts that have a non-empty @c {k}_data.bin under @c DATA_PATH for this experiment.
@@ -200,7 +201,7 @@ class Experiment {
     /// @param decoderIdentifier Decoder used for the path segment (e.g. @c Native).
     /// @return Sorted set of fault counts with trial data on disk.
     ////////////////////////////////////////////////////////////
-    std::set<int> GetFaultCountsWithDataOnDisk(
+    std::set<std::size_t> GetFaultCountsWithDataOnDisk(
         double referenceNoiseParameter,
         const std::string& decoderIdentifier) const;
 
@@ -269,15 +270,15 @@ class Experiment {
     ///       as an exact `0.5` anchor. The observed @p faultData values are not modified.
     //////////////////////////////////////////////////////////////////////////////////////////////////
     std::tuple<
-        std::function<std::tuple<double, double>(int)>,
+        std::function<std::tuple<double, double>(std::size_t)>,
         std::vector<std::tuple<double, double>>,
         std::vector<std::vector<double>>>
     ModelData(
-        const std::map<int, std::tuple<double, double>>& faultData,
+        const std::map<std::size_t, std::tuple<double, double>>& faultData,
         double confidenceLevel,
         const std::string& circuitConfig,
-        const std::vector<int>& faultCounts = {},
-        std::vector<std::pair<int, double>> faultCountFitWeights = {}) const;
+        const std::vector<std::size_t>& faultCounts = {},
+        std::vector<std::pair<std::size_t, double>> faultCountFitWeights = {}) const;
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Returns fault counts that still need simulation for the active noise parameter.
@@ -299,7 +300,7 @@ class Experiment {
     ///        interpolate-mode anchor checks.
     /// @return Fault counts to simulate next (never includes already-converged strata).
     //////////////////////////////////////////////////////////////////////////////////////////////////
-    std::set<int> AdaptiveSamples(
+    std::set<std::size_t> AdaptiveSamples(
         double confidenceLevel,
         double convergenceThreshold);
 
@@ -362,7 +363,7 @@ class Experiment {
     ///
     /// @return Integer number of fault locations in the circuit.
     ////////////////////////////////////////////////////////////
-    int GetFaultLocationCount() const;
+    std::size_t GetFaultLocationCount() const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the simulator backend identifier for this experiment.
@@ -401,7 +402,7 @@ class Experiment {
     /// @param faultCount Number of faults in the current stratum.
     /// @return @c pow(maxImportanceWeight, faultCount) from the localization noise map.
     //////////////////////////////////////////////////////////////////////////////////////////////////
-    double GetTrialWeightDenormalizationFactor(int faultCount) const;
+    double GetTrialWeightDenormalizationFactor(std::size_t faultCount) const;
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Bulk-imports and importance-resamples trial data for multiple target noise parameters.
@@ -426,12 +427,12 @@ class Experiment {
     ///         - totalSqrWeightSqrExpectSum,
     ///         - totalNumTrials.
     //////////////////////////////////////////////////////////////////////////////////////////////////
-    std::map<std::int64_t, std::map<int, ExperimentStats>> Import(
+    std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Import(
         const double& referanceNoiseParameter,
         const std::vector<double>& targetNoiseParameters,
-        const std::set<int>& relevantFaultCounts,
+        const std::set<std::size_t>& relevantFaultCounts,
         const std::string& decoder,
-        int trialBatchSize,
+        std::size_t trialBatchSize,
         double confidenceLevel,
         bool showProgress = true) const;
 
@@ -476,17 +477,19 @@ class Experiment {
       ////////////////////////////////////////////////////////////
       /// @brief Next fault count requested but not yet committed.
       ////////////////////////////////////////////////////////////
-      int pendingK = -1;
+      bool hasPendingK = false;
+      std::size_t pendingK = 0;
 
       ////////////////////////////////////////////////////////////
       /// @brief Lower endpoint of the active bisection bracket.
       ////////////////////////////////////////////////////////////
-      int bisectLow = -1;
+      bool hasBisectBracket = false;
+      std::size_t bisectLow = 0;
 
       ////////////////////////////////////////////////////////////
       /// @brief Upper endpoint of the active bisection bracket.
       ////////////////////////////////////////////////////////////
-      int bisectHigh = -1;
+      std::size_t bisectHigh = 0;
     };
 
     ////////////////////////////////////////////////////////////
@@ -498,14 +501,14 @@ class Experiment {
     ///
     /// @return Largest fault count that can use ideal deterministic handling.
     ////////////////////////////////////////////////////////////
-    int IdealFaultCountUpperBound() const;
+    std::size_t IdealFaultCountUpperBound() const;
 
     ////////////////////////////////////////////////////////////
     /// @brief First fault count that needs stochastic simulation.
     ///
     /// @return Minimum fault count that must be simulated non-ideally.
     ////////////////////////////////////////////////////////////
-    int MinimumNonIdealFaultCount() const;
+    std::size_t MinimumNonIdealFaultCount() const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Records interpolate-mode endpoint shape after a max-@c k probe commits.
@@ -517,7 +520,7 @@ class Experiment {
     ///
     /// @param faultCount Active fault count (expected to be @c adaptiveHighK).
     ////////////////////////////////////////////////////////////
-    void RecordMaxFaultEndpointStratum(int faultCount);
+    void RecordMaxFaultEndpointStratum(std::size_t faultCount);
 
     ////////////////////////////////////////////////////////////
     /// @brief Records the adaptive curve endpoint state for one decoder/circuit curve.
@@ -534,7 +537,7 @@ class Experiment {
     ////////////////////////////////////////////////////////////
     bool RecordAdaptiveCurveEndpoint(
         const std::string& circuitConfig,
-        const std::map<int, std::tuple<double, double>>& faultData,
+        const std::map<std::size_t, std::tuple<double, double>>& faultData,
         const std::unordered_map<std::string, double>& circuitIdeals,
         AdaptiveCurveState& curveState) const;
 
@@ -603,7 +606,7 @@ class Experiment {
     /// AdaptiveSamples() and exported by Finalize(). Cleared when the
     /// noise parameter changes in UpdateNoiseParameter().
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, std::unordered_map<std::string, std::map<int, std::tuple<double, double>>>> convergedFaultCountResults;
+    std::unordered_map<std::string, std::unordered_map<std::string, std::map<std::size_t, std::tuple<double, double>>>> convergedFaultCountResults;
 
     ////////////////////////////////////////////////////////////
     /// @brief Raw trial data collected in the most recent Run() batch.
@@ -648,12 +651,12 @@ class Experiment {
     ////////////////////////////////////////////////////////////
     /// @brief Mirrors @c [CodeSim] @c MinFaultCount when @c useFaultCountRange is true.
     ////////////////////////////////////////////////////////////
-    int minFaultCount = 1;
+    std::size_t minFaultCount = 1;
 
     ////////////////////////////////////////////////////////////
     /// @brief Mirrors @c [CodeSim] @c MaxFaultCount when @c useFaultCountRange is true.
     ////////////////////////////////////////////////////////////
-    int maxFaultCount = 100;
+    std::size_t maxFaultCount = 100;
 
     ////////////////////////////////////////////////////////////
     /// @brief Two-sided confidence level (0-100) for mass thresholds and @c ModelData MC CIs.
@@ -670,12 +673,12 @@ class Experiment {
     ////////////////////////////////////////////////////////////
     /// @brief Interpolate-mode low search endpoint (initially @c 1).
     ////////////////////////////////////////////////////////////
-    mutable int adaptiveLowK = 1;
+    mutable std::size_t adaptiveLowK = 1;
 
     ////////////////////////////////////////////////////////////
     /// @brief Interpolate-mode high search endpoint (typically @c GetFaultLocationCount()).
     ////////////////////////////////////////////////////////////
-    mutable int adaptiveHighK = 0;
+    mutable std::size_t adaptiveHighK = 0;
 
     ////////////////////////////////////////////////////////////
     /// @brief Whether the one-batch max-@c k endpoint probe has completed.

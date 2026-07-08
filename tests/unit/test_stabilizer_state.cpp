@@ -238,7 +238,7 @@ TEST_F(StabilizerStateTest, MultiQubitZMeasurementOrder) {
     const std::vector<std::int8_t> outcomes = state.MZ({0, 1, 2, 3});
 
     ASSERT_EQ(outcomes.size(), expectedOutcomes.size());
-    for (size_t i = 0; i < expectedOutcomes.size(); ++i) {
+    for (std::size_t i = 0; i < expectedOutcomes.size(); ++i) {
         EXPECT_EQ(outcomes[i], expectedOutcomes[i])
             << "Z measurement on qubit " << i << " should match prepared eigenvalue";
     }

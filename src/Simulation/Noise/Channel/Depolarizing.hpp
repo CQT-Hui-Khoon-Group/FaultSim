@@ -33,7 +33,7 @@ class Depolarizing : public ChannelBase {
     ////////////////////////////////////////////////////////////
     Depolarizing(
         const std::string& channelArgs,
-        const std::tuple<double, double, int>& noiseRange);
+        const std::tuple<double, double, std::size_t>& noiseRange);
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Parses the channel argument string into Pauli operator ratios for the depolarizing model.
@@ -43,10 +43,10 @@ class Depolarizing : public ChannelBase {
     /// is provided, or 0 if any argument is provided explicitly.
     ///
     /// @param channelArgs Input argument string (e.g., "X:2|Z:1").
-    /// @return std::unordered_map<std::string, int> mapping "X", "Y", "Z" to their specified ratios.
+    /// @return std::unordered_map<std::string, std::size_t> mapping "X", "Y", "Z" to their specified ratios.
     /// @throw std::invalid_argument if an unrecognized Pauli key is found.
     //////////////////////////////////////////////////////////////////////////////////////////////////
-    static std::unordered_map<std::string, int> ParsePauliRatios(
+    static std::unordered_map<std::string, std::size_t> ParsePauliRatios(
         const std::string& channelArgs);
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
@@ -77,7 +77,7 @@ class Depolarizing : public ChannelBase {
     ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, double> GetExactDistribution(
         double channelInfidelity,
-        int numQubits) const override;
+        std::size_t numQubits) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Creates a copy of the current Depolarizing object.
@@ -103,12 +103,12 @@ class Depolarizing : public ChannelBase {
     ////////////////////////////////////////////////////////////
     std::vector<Eigen::MatrixXcd> GenerateKrausOperators(
         double channelStrength,
-        int numQubits) const override;
+        std::size_t numQubits) const override;
 
     ///////////////////////////////////////////
     /// Ratios for X, Y, Z error probabilities.
     ///////////////////////////////////////////
-    std::unordered_map<std::string, int> pauliRatios;
+    std::unordered_map<std::string, std::size_t> pauliRatios;
 };
 
 #endif  // DEPOLARIZING_HPP

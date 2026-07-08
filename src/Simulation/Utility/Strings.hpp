@@ -9,6 +9,7 @@
 #ifndef STRINGS_HPP
 #define STRINGS_HPP
 
+#include <cstdint>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -85,6 +86,78 @@ bool IsFloatingPoint(
 /// @throws std::invalid_argument if the token is malformed or non-finite.
 ////////////////////////////////////////////////////////////
 double ParseFloatingPoint(
+    const std::string& token,
+    const std::string& context);
+
+////////////////////////////////////////////////////////////
+/// @brief Parses a non-negative decimal integer as a size value.
+///
+/// @param token String token to parse.
+/// @param context Caller label used in error messages.
+/// @return Parsed non-negative size value.
+/// @throws std::invalid_argument if the token is malformed, negative, or outside std::size_t range.
+////////////////////////////////////////////////////////////
+std::size_t ParseSize(
+    const std::string& token,
+    const std::string& context);
+
+////////////////////////////////////////////////////////////
+/// @brief Parses a positive decimal integer as a size value.
+///
+/// @param token String token to parse.
+/// @param context Caller label used in error messages.
+/// @return Parsed positive size value.
+/// @throws std::invalid_argument if the token is malformed, zero, negative, or outside std::size_t range.
+////////////////////////////////////////////////////////////
+std::size_t ParsePositiveSize(
+    const std::string& token,
+    const std::string& context);
+
+////////////////////////////////////////////////////////////
+/// @brief Parses a non-negative decimal integer as a 64-bit unsigned value.
+///
+/// @param token String token to parse.
+/// @param context Caller label used in error messages.
+/// @return Parsed non-negative 64-bit unsigned value.
+/// @throws std::invalid_argument if the token is malformed, negative, or outside std::uint64_t range.
+////////////////////////////////////////////////////////////
+std::uint64_t ParseUInt64(
+    const std::string& token,
+    const std::string& context);
+
+////////////////////////////////////////////////////////////
+/// @brief Parses a positive decimal integer as a 64-bit unsigned value.
+///
+/// @param token String token to parse.
+/// @param context Caller label used in error messages.
+/// @return Parsed positive 64-bit unsigned value.
+/// @throws std::invalid_argument if the token is malformed, zero, negative, or outside std::uint64_t range.
+////////////////////////////////////////////////////////////
+std::uint64_t ParsePositiveUInt64(
+    const std::string& token,
+    const std::string& context);
+
+////////////////////////////////////////////////////////////
+/// @brief Parses a finite positive floating-point value.
+///
+/// @param token String token to parse.
+/// @param context Caller label used in error messages.
+/// @return Parsed finite value greater than zero.
+/// @throws std::invalid_argument if the token is malformed, non-finite, or not positive.
+////////////////////////////////////////////////////////////
+double ParsePositiveFloatingPoint(
+    const std::string& token,
+    const std::string& context);
+
+////////////////////////////////////////////////////////////
+/// @brief Parses a finite non-negative floating-point value.
+///
+/// @param token String token to parse.
+/// @param context Caller label used in error messages.
+/// @return Parsed finite value greater than or equal to zero.
+/// @throws std::invalid_argument if the token is malformed, non-finite, or negative.
+////////////////////////////////////////////////////////////
+double ParseNonNegativeFloatingPoint(
     const std::string& token,
     const std::string& context);
 

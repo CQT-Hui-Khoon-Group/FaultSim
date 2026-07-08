@@ -56,7 +56,7 @@ void EncodingBase::Initialize(
   logicalQubitID.clear();
   logicalQubits.reserve(logicalQubitSet.size());
   logicalQubitID.reserve(logicalQubitSet.size());
-  uint64_t logicalIndex = 0;
+  std::size_t logicalIndex = 0;
   for (const auto& logicalQubit : logicalQubitSet) {
     logicalQubits.push_back(logicalQubit);
     logicalQubitID.emplace(logicalQubit, logicalIndex++);
@@ -141,7 +141,7 @@ const std::vector<QubitCoordinates>& EncodingBase::GetLogicalQubits() const {
   return logicalQubits;
 }
 
-int EncodingBase::GetLogicalQubitCount() const {
+std::size_t EncodingBase::GetLogicalQubitCount() const {
   return logicalQubitCount;
 }
 
@@ -149,7 +149,7 @@ const std::vector<std::vector<CircuitLayout>>& EncodingBase::GetEncodedCircuit()
   return encodedCircuit;
 }
 
-int EncodingBase::GetEncodedQubitCount() const {
+std::uint64_t EncodingBase::GetEncodedQubitCount() const {
   return encodedQubitCount;
 }
 

@@ -20,6 +20,7 @@
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Utility/Utility.hpp>
 
+#include <cstdint>
 #include <cmath>
 #include <sstream>
 #include <string>
@@ -28,7 +29,7 @@
 namespace {
 
 constexpr const char* BRICKWORK_CIRCUIT_ID = "BrickworkLogical";
-constexpr int SHOTS_PER_CASE = 3;
+constexpr std::size_t SHOTS_PER_CASE = 3;
 
 struct QuestEncodingNoiseCase {
   std::string encodingScheme;
@@ -66,17 +67,17 @@ std::vector<QuestEncodingNoiseCase> BuildQuestEncodingNoiseCases() {
   return cases;
 }
 
-PauliEigenstate BuildPlusZRegister(const int numQubits) {
+PauliEigenstate BuildPlusZRegister(const std::size_t numQubits) {
   PauliEigenstate init;
-  for (int q = 0; q < numQubits; ++q) {
-    init[{static_cast<unsigned short>(q)}] = {'Z', true};
+  for (std::size_t q = 0; q < numQubits; ++q) {
+    init[{static_cast<std::uint16_t>(q)}] = {'Z', true};
   }
   return init;
 }
 
 void BuildBrickworkInitializeInputs(
     const CircuitLayout& body,
-    const int numQubits,
+    const std::size_t numQubits,
     std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
     std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>& initObs,
     std::unordered_map<std::string, std::vector<QubitCoordinates>>& logicalQubits,
@@ -91,8 +92,8 @@ void BuildBrickworkInitializeInputs(
   initObs[init] = {{PauliOperator{false, {}}, BRICKWORK_CIRCUIT_ID}};
 
   logicalQubits[BRICKWORK_CIRCUIT_ID].reserve(numQubits);
-  for (int q = 0; q < numQubits; ++q) {
-    logicalQubits[BRICKWORK_CIRCUIT_ID].push_back({{static_cast<unsigned short>(q)}});
+  for (std::size_t q = 0; q < numQubits; ++q) {
+    logicalQubits[BRICKWORK_CIRCUIT_ID].push_back({{static_cast<std::uint16_t>(q)}});
   }
   circuitInfo[BRICKWORK_CIRCUIT_ID] = numQubits;
 }
@@ -160,13 +161,13 @@ TEST_P(QuestEncodingNoiseIntegrationTest, BrickworkEncodingRunCompletesWithValid
       static_cast<std::uint64_t>(testCase.logicalQubits),
       static_cast<std::uint64_t>(testCase.brickworkDepth));
 
-  const std::tuple<double, double, int> noiseRange = {5e-3, 5e-3, 1};
+  const std::tuple<double, double, std::size_t> noiseRange = {5e-3, 5e-3, 1};
   Noise noise(testCase.noiseScheme, noiseRange);
   Encoding encoding(testCase.encodingScheme, testCase.simulatorIdentifier);
 
   ASSERT_NO_THROW({ InitializeEncodingRun(encoding, noise, testCase, body); });
 
-  for (int shot = 0; shot < SHOTS_PER_CASE; ++shot) {
+  for (std::size_t shot = 0; shot < SHOTS_PER_CASE; ++shot) {
     SCOPED_TRACE("shot=" + std::to_string(shot));
     double expectation = 0.0;
     ASSERT_NO_THROW({ expectation = RunNativeExpectation(encoding, noise, testCase.simulatorIdentifier); });
@@ -189,7 +190,7 @@ TEST(QuestEncodingNoiseCrossSimulator, NoneBrickworkUnitaryNoiseRunsOnBothQuestB
       logicalQubits,
       brickworkDepth);
 
-  const std::tuple<double, double, int> noiseRange = {1e-4, 1e-4, 1};
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-4, 1};
   const std::string noiseScheme = "Unitary(Z)[GateLevel]";
 
   Noise noiseStateVector(noiseScheme, noiseRange);
@@ -205,8 +206,8 @@ TEST(QuestEncodingNoiseCrossSimulator, NoneBrickworkUnitaryNoiseRunsOnBothQuestB
   ASSERT_NO_THROW({ InitializeEncodingRun(encodingStateVector, noiseStateVector, stateVectorCase, body); });
   ASSERT_NO_THROW({ InitializeEncodingRun(encodingDensityMatrix, noiseDensityMatrix, densityMatrixCase, body); });
 
-  constexpr int comparisonShots = 5;
-  for (int shot = 0; shot < comparisonShots; ++shot) {
+  constexpr std::size_t comparisonShots = 5;
+  for (std::size_t shot = 0; shot < comparisonShots; ++shot) {
     SCOPED_TRACE("shot=" + std::to_string(shot));
     const double svExpectation =
         RunNativeExpectation(encodingStateVector, noiseStateVector, "StateVector");

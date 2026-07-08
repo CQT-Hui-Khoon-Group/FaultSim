@@ -116,7 +116,7 @@ BuildRotatedMemoryBenchmarkCircuits() {
 RotatedDecoderInitializationTiming MeasureRotatedDecoderInitialization(
     const int distance) {
   constexpr double noiseParameter = 1e-3;
-  const std::tuple<double, double, int> fixedNoiseRange{noiseParameter, noiseParameter, 1};
+  const std::tuple<double, double, std::size_t> fixedNoiseRange{noiseParameter, noiseParameter, 1};
   const ScopedBenchmarkCacheRoot cacheRoot(
       std::filesystem::path("Testing") / "Resources" / "Performance" / "RotatedDecoderInitialization");
   const auto [circuitLayouts, initializationObservableConfigs] =

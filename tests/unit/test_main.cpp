@@ -102,7 +102,7 @@ TEST_F(MainTest, MainFunctionParameterValidation) {
     std::string circuitName = "Memory(+X)";
     std::string encodingScheme = "RotatedSurfaceCode(qubits=5,depth=10)";
     std::string noiseScheme = "Depolarizing(X:1|Y:1|Z:1)";
-    std::tuple<double, double, int> noiseRange = {0.001, 0.1, 10};
+    std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
     (void)noiseRange; // Suppress unused variable warning
     std::vector<std::string> decoderNames = {"MWPM", "Native"};
     int batchSize = 1000;
@@ -145,7 +145,7 @@ TEST_F(MainTest, MainFunctionParameterValidation) {
 ///////////////////////////////////////////
 TEST_F(MainTest, MainFunctionNoiseParameterGeneration) {
     // Test various noise ranges
-    std::vector<std::tuple<double, double, int>> testRanges = {
+    std::vector<std::tuple<double, double, std::size_t>> testRanges = {
         {0.001, 0.01, 5},
         {0.01, 0.1, 10},
         {0.1, 1.0, 20},
@@ -185,17 +185,16 @@ TEST_F(MainTest, MainFunctionNoiseParameterGeneration) {
 ///////////////////////////////////////////
 TEST_F(MainTest, MainFunctionFaultDistributionAnalysis) {
     // Test basic fault count validation
-    std::vector<int> testFaultCounts = {0, 1, 5, 10, 100, 1000};
+    std::vector<std::size_t> testFaultCounts = {0, 1, 5, 10, 100, 1000};
     
-    for (int faultCount : testFaultCounts) {
+    for (std::size_t faultCount : testFaultCounts) {
         // Test that fault counts are reasonable
-        EXPECT_GE(faultCount, 0);
-        EXPECT_LE(faultCount, 10000); // Reasonable upper bound
+        EXPECT_GE(faultCount, 0U);
+        EXPECT_LE(faultCount, 10000U); // Reasonable upper bound
         
         // Test that we can perform basic operations on fault counts
         if (faultCount > 0) {
             EXPECT_GT(faultCount, 0);
-            EXPECT_TRUE(std::isfinite(static_cast<double>(faultCount)));
         }
     }
     
@@ -290,14 +289,13 @@ TEST_F(MainTest, MainFunctionConfidenceIntervalCalculations) {
 ///////////////////////////////////////////
 TEST_F(MainTest, MainFunctionBatchExecutionParameters) {
     // Test basic batch parameter validation
-    std::vector<int> testBatchSizes = {1, 10, 100, 1000};
+    std::vector<std::size_t> testBatchSizes = {1, 10, 100, 1000};
     
-    for (int batchSize : testBatchSizes) {
-        EXPECT_GT(batchSize, 0);
-        EXPECT_LE(batchSize, 10000); // Reasonable upper bound
+    for (std::size_t batchSize : testBatchSizes) {
+        EXPECT_GT(batchSize, 0U);
+        EXPECT_LE(batchSize, 10000U); // Reasonable upper bound
         
         // Test that we can perform basic operations on batch sizes
-        EXPECT_TRUE(std::isfinite(static_cast<double>(batchSize)));
         
         // Test parallel execution flags
         std::vector<bool> parallelFlags = {false, true};
@@ -417,13 +415,13 @@ TEST_F(MainTest, MainFunctionEdgeCasesAndBoundaryConditions) {
     }
     
     // Test boundary resolution values
-    std::vector<int> boundaryResolutions = {1, 2, 100, 1000};
+    std::vector<std::size_t> boundaryResolutions = {1, 2, 100, 1000};
     
-    for (int resolution : boundaryResolutions) {
+    for (std::size_t resolution : boundaryResolutions) {
         EXPECT_GT(resolution, 0);
         
         // Test that resolution works with basic range generation
-        std::tuple<double, double, int> testRange = {0.001, 0.1, resolution};
+        std::tuple<double, double, std::size_t> testRange = {0.001, 0.1, resolution};
         auto [min, max, res] = testRange;
         EXPECT_EQ(res, resolution);
         
@@ -433,7 +431,7 @@ TEST_F(MainTest, MainFunctionEdgeCasesAndBoundaryConditions) {
             
             // Test that we can generate the correct number of points
             std::vector<double> generatedParams;
-            for (int i = 0; i < resolution; ++i) {
+            for (std::size_t i = 0; i < resolution; ++i) {
                 double param = min + i * stepSize;
                 generatedParams.push_back(param);
             }
@@ -445,7 +443,7 @@ TEST_F(MainTest, MainFunctionEdgeCasesAndBoundaryConditions) {
     }
     
     // Test with minimal valid parameters
-    std::tuple<double, double, int> minimalRange = {0.1, 0.1, 1};
+    std::tuple<double, double, std::size_t> minimalRange = {0.1, 0.1, 1};
     auto [min, max, res] = minimalRange;
     EXPECT_EQ(res, 1);
     EXPECT_DOUBLE_EQ(min, max);
@@ -462,7 +460,7 @@ TEST_F(MainTest, MainFunctionPerformanceCharacteristics) {
     auto start = std::chrono::high_resolution_clock::now();
     
     // Parse many parameter combinations
-    for (int i = 0; i < 1000; ++i) {
+    for (std::size_t i = 0; i < 1000; ++i) {
         std::string circuitName = "Memory(+X)";
         std::string encodingScheme = "RotatedSurfaceCode(qubits=5,depth=10)";
         std::string noiseScheme = "Depolarizing(X:1|Y:1|Z:1)";
@@ -512,7 +510,7 @@ TEST_F(MainTest, MainFunctionErrorHandling) {
     }
     
     // Test with invalid noise ranges
-    std::vector<std::tuple<double, double, int>> invalidRanges = {
+    std::vector<std::tuple<double, double, std::size_t>> invalidRanges = {
         {-0.1, 0.1, 10},  // Negative minimum
         {0.1, 1.1, 10},   // Maximum > 1
         {0.5, 0.1, 10},   // Min > Max

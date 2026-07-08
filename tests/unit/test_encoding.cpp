@@ -99,7 +99,7 @@ TEST_F(EncodingTest, NoneEncodingInitializeAndRun) {
         {PauliEigenstate{}, {{PauliOperator{}, "TrivialCircuit"}}}};
 
     // Build None encoding via top-level Encoding API
-    std::tuple<double, double, int> noiseRange = {0.0, 0.0, 1};
+    std::tuple<double, double, std::size_t> noiseRange = {0.0, 0.0, 1};
     Encoding encoding("None");
     Noise noise("Depolarizing", noiseRange);
     EXPECT_NO_THROW({
@@ -112,7 +112,7 @@ TEST_F(EncodingTest, NoneEncodingInitializeRejectsEmptyInitObsMap) {
     std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"TrivialCircuit", trivialLayout}};
     std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs;
 
-    std::tuple<double, double, int> noiseRange = {0.0, 0.0, 1};
+    std::tuple<double, double, std::size_t> noiseRange = {0.0, 0.0, 1};
     Encoding encoding("None");
     Noise noise("Depolarizing", noiseRange);
     EXPECT_THROW(encoding().Initialize(circuitLayouts, initObs, noise, false, false), std::invalid_argument);
@@ -145,7 +145,7 @@ TEST_F(EncodingTest, SameLogicalCircuitHasSameIdealRandomPauliProjectorAcrossEnc
         "CliNR(100|1)",
         "SteaneCode(1|1)",
         "RotatedSurfaceCode(3)"};
-    const std::tuple<double, double, int> noiseRange = {1e-5, 1e-4, 2};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-5, 1e-4, 2};
 
     std::optional<double> referenceExpectation;
     for (const std::string& encodingName : encodings) {
@@ -625,7 +625,7 @@ TEST_F(EncodingTest, EncodingParameterParsingPerformance) {
     auto start = std::chrono::high_resolution_clock::now();
     
     // Parse many encoding configurations
-    for (int i = 0; i < 1000; ++i) {
+    for (std::size_t i = 0; i < 1000; ++i) {
         std::string encodingConfig = "RotatedSurfaceCode(qubits=5,depth=10)";
         auto [type, args] = ParseParameterizedIdentifier(encodingConfig);
         (void)type;
@@ -656,7 +656,7 @@ TEST_F(EncodingTest, EncodingParameterValidationPerformance) {
         "None"
     };
     
-    for (int i = 0; i < 1000; ++i) {
+    for (std::size_t i = 0; i < 1000; ++i) {
         for (const auto& config : encodingConfigs) {
             auto [type, args] = ParseParameterizedIdentifier(config);
             (void)type;

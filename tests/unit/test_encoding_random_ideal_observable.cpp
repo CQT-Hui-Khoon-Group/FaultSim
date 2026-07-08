@@ -26,7 +26,7 @@ namespace {
 constexpr const char* DEFAULT_PHYSICAL_METRIC = "ChannelInfidelity(WRST)";
 constexpr const char* SIMULATOR_IDENTIFIER = "StabilizerState";
 constexpr const char* NO_FAULT_NOISE_SCHEME = "Depolarizing[CodeCapacity]";
-constexpr int RANDOM_CIRCUIT_DEPTH = 4;
+constexpr std::size_t RANDOM_CIRCUIT_DEPTH = 4;
 constexpr double EXPECTATION_TOLERANCE = 1e-9;
 
 class IdealExpectationProbeCircuit : public CircuitBase {
@@ -39,10 +39,10 @@ class IdealExpectationProbeCircuit : public CircuitBase {
 };
 
 CircuitLayout GenerateSeededRandomCliffordCircuit(
-    int numQubits,
-    int depth,
+    std::size_t numQubits,
+    std::size_t depth,
     std::uint32_t seed) {
-  if (numQubits < 1 || depth < 1) {
+  if (numQubits == 0 || depth == 0) {
     throw std::invalid_argument("GenerateSeededRandomCliffordCircuit: invalid circuit shape");
   }
 
@@ -50,54 +50,56 @@ CircuitLayout GenerateSeededRandomCliffordCircuit(
   std::bernoulli_distribution chooseCnot(0.35);
   std::bernoulli_distribution chooseH(0.5);
   std::bernoulli_distribution controlCoin(0.5);
+  const std::size_t qubitCount = numQubits;
+  const std::size_t circuitDepth = depth;
 
   CircuitLayout layout;
-  layout.reserve(static_cast<std::size_t>(depth));
+  layout.reserve(circuitDepth);
   bool emittedCnot = false;
 
-  for (int cycleIndex = 0; cycleIndex < depth; ++cycleIndex) {
+  for (std::size_t cycleIndex = 0; cycleIndex < circuitDepth; ++cycleIndex) {
     InstructionCycle cycle;
-    std::vector<int> qubitOrder(static_cast<std::size_t>(numQubits));
-    std::iota(qubitOrder.begin(), qubitOrder.end(), 0);
+    std::vector<std::size_t> qubitOrder(qubitCount);
+    std::iota(qubitOrder.begin(), qubitOrder.end(), std::size_t{0});
     std::shuffle(qubitOrder.begin(), qubitOrder.end(), rng);
 
-    std::vector<bool> occupied(static_cast<std::size_t>(numQubits), false);
-    for (const int qubit : qubitOrder) {
-      if (occupied[static_cast<std::size_t>(qubit)]) {
+    std::vector<bool> occupied(qubitCount, false);
+    for (const std::size_t qubit : qubitOrder) {
+      if (occupied[qubit]) {
         continue;
       }
 
-      if (numQubits > 1 && chooseCnot(rng)) {
-        std::vector<int> candidates;
-        candidates.reserve(static_cast<std::size_t>(numQubits - 1));
-        for (int other = 0; other < numQubits; ++other) {
-          if (other != qubit && !occupied[static_cast<std::size_t>(other)]) {
+      if (qubitCount > 1 && chooseCnot(rng)) {
+        std::vector<std::size_t> candidates;
+        candidates.reserve(qubitCount - 1U);
+        for (std::size_t other = 0; other < qubitCount; ++other) {
+          if (other != qubit && !occupied[other]) {
             candidates.push_back(other);
           }
         }
         if (!candidates.empty()) {
           std::uniform_int_distribution<std::size_t> partnerPick(0, candidates.size() - 1);
-          const int partner = candidates[partnerPick(rng)];
+          const std::size_t partner = candidates[partnerPick(rng)];
           const bool qubitIsControl = controlCoin(rng);
           cycle["CNOT"].push_back(EncodeFlatQubitIndex(qubitIsControl ? qubit : partner));
           cycle["CNOT"].push_back(EncodeFlatQubitIndex(qubitIsControl ? partner : qubit));
-          occupied[static_cast<std::size_t>(qubit)] = true;
-          occupied[static_cast<std::size_t>(partner)] = true;
+          occupied[qubit] = true;
+          occupied[partner] = true;
           emittedCnot = true;
           continue;
         }
       }
 
       cycle[chooseH(rng) ? "H" : "I"].push_back(EncodeFlatQubitIndex(qubit));
-      occupied[static_cast<std::size_t>(qubit)] = true;
+      occupied[qubit] = true;
     }
     layout.push_back(std::move(cycle));
   }
 
-  if (numQubits > 1 && !emittedCnot) {
+  if (qubitCount > 1 && !emittedCnot) {
     layout.front().clear();
     layout.front()["CNOT"] = {EncodeFlatQubitIndex(0), EncodeFlatQubitIndex(1)};
-    for (int qubit = 2; qubit < numQubits; ++qubit) {
+    for (std::size_t qubit = 2; qubit < qubitCount; ++qubit) {
       layout.front()["I"].push_back(EncodeFlatQubitIndex(qubit));
     }
   }
@@ -105,23 +107,23 @@ CircuitLayout GenerateSeededRandomCliffordCircuit(
   return layout;
 }
 
-PauliEigenstate MakePlusZInitialization(int numQubits) {
+PauliEigenstate MakePlusZInitialization(std::size_t numQubits) {
   PauliEigenstate initialization;
-  for (int qubit = 0; qubit < numQubits; ++qubit) {
+  for (std::size_t qubit = 0; qubit < numQubits; ++qubit) {
     initialization[EncodeFlatQubitIndex(qubit)] = {'Z', true};
   }
   return initialization;
 }
 
 PauliOperator GenerateSeededPauliProjector(
-    int numQubits,
+    std::size_t numQubits,
     std::uint32_t seed) {
   std::mt19937 rng(seed);
   std::bernoulli_distribution signCoin(0.5);
   std::uniform_int_distribution<int> basisPick(0, 1);
 
   PauliOperator observable{signCoin(rng), {}};
-  for (int qubit = 0; qubit < numQubits; ++qubit) {
+  for (std::size_t qubit = 0; qubit < numQubits; ++qubit) {
     observable.second[EncodeFlatQubitIndex(qubit)] = basisPick(rng) == 0 ? 'X' : 'Z';
   }
   return observable;
@@ -129,7 +131,7 @@ PauliOperator GenerateSeededPauliProjector(
 
 std::string CircuitIdFor(
     const std::string& pairName,
-    int numQubits) {
+    std::size_t numQubits) {
   return pairName + "_RandomN" + std::to_string(numQubits);
 }
 
@@ -148,7 +150,7 @@ double ComputeIdealObservableExpectation(
   IdealExpectationProbeCircuit probe(
       circuitId,
       NO_FAULT_NOISE_SCHEME,
-      std::tuple<double, double, int>{0.0, 0.0, 1},
+      std::tuple<double, double, std::size_t>{0.0, 0.0, 1},
       DEFAULT_PHYSICAL_METRIC,
       encodingScheme,
       {NATIVE_DECODER_IDENTIFIER},
@@ -173,16 +175,16 @@ void ExpectEncodingMatchesNoneForSeededRandomCircuits(
     const std::string& pairName,
     const std::vector<std::string>& encodingSchemes,
     std::uint32_t baseSeed) {
-  for (int numQubits = 2; numQubits <= 4; ++numQubits) {
+  for (std::size_t numQubits = 2; numQubits <= 4; ++numQubits) {
     const std::string circuitId = CircuitIdFor(pairName, numQubits);
     const CircuitLayout logicalCircuit = GenerateSeededRandomCliffordCircuit(
         numQubits,
         RANDOM_CIRCUIT_DEPTH,
-        baseSeed + static_cast<std::uint32_t>(numQubits));
+        baseSeed + numQubits);
     const PauliEigenstate initialization = MakePlusZInitialization(numQubits);
     const PauliOperator observable = GenerateSeededPauliProjector(
         numQubits,
-        baseSeed + 100U + static_cast<std::uint32_t>(numQubits));
+        baseSeed + 100U + numQubits);
 
     const double noneExpectation = ComputeIdealObservableExpectation(
         circuitId,

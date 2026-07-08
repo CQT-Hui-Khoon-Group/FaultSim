@@ -64,7 +64,7 @@ class CircuitBase {
     CircuitBase(
         const std::string& circuitConfig,
         const std::string& noiseScheme,
-        const std::tuple<double, double, int>& noiseRange,
+        const std::tuple<double, double, std::size_t>& noiseRange,
         const std::string& physicalMetric,
         const std::string& encodingScheme,
         const std::vector<std::string>& decoderNames,

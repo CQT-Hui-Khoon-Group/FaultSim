@@ -18,7 +18,7 @@
 
 AmplitudeDamping::AmplitudeDamping(
     const std::string& channelArgs,
-    const std::tuple<double, double, int>& noiseRange)
+    const std::tuple<double, double, std::size_t>& noiseRange)
     : ChannelBase(ConstructParameterizedIdentifier("AmplitudeDamping", NormalizeArgumentFormat(channelArgs)), noiseRange) {
   ParseAndFormatChannelArgs(channelArgs, this);
 }
@@ -29,7 +29,7 @@ std::string AmplitudeDamping::NormalizeArgumentFormat(const std::string& encodin
 
 std::vector<Eigen::MatrixXcd> AmplitudeDamping::GenerateKrausOperators(
     double dampingStrength,
-    int numQubits) const {
+    std::size_t numQubits) const {
   if (numQubits == 1) {
     return BuildSingleQubitAmplitudeDampingKraus(dampingStrength);
   }
@@ -89,11 +89,11 @@ std::string AmplitudeDamping::ParseAndFormatChannelArgs(
           "(01to00|10to00|11to10|11to01|11to00).");
     }
 
-    double rate01to00 = ParseNonNegativeDouble(tokens[0], "AmplitudeDamping");
-    double rate10to00 = ParseNonNegativeDouble(tokens[1], "AmplitudeDamping");
-    double rate11to10 = ParseNonNegativeDouble(tokens[2], "AmplitudeDamping");
-    double rate11to01 = ParseNonNegativeDouble(tokens[3], "AmplitudeDamping");
-    double rate11to00 = ParseNonNegativeDouble(tokens[4], "AmplitudeDamping");
+    double rate01to00 = ParseNonNegativeFloatingPoint(tokens[0], "AmplitudeDamping rate 01to00");
+    double rate10to00 = ParseNonNegativeFloatingPoint(tokens[1], "AmplitudeDamping rate 10to00");
+    double rate11to10 = ParseNonNegativeFloatingPoint(tokens[2], "AmplitudeDamping rate 11to10");
+    double rate11to01 = ParseNonNegativeFloatingPoint(tokens[3], "AmplitudeDamping rate 11to01");
+    double rate11to00 = ParseNonNegativeFloatingPoint(tokens[4], "AmplitudeDamping rate 11to00");
 
     const double maxRate = std::max({
         rate01to00,
@@ -127,7 +127,9 @@ std::string AmplitudeDamping::ParseAndFormatChannelArgs(
         FormatRate(rate11to00);
   }
 
-  const double modifier = ParseNonNegativeDouble(normalizedArgs, "AmplitudeDamping");
+  const double modifier = ParseNonNegativeFloatingPoint(
+      normalizedArgs,
+      "AmplitudeDamping tensor modifier");
   if (channel != nullptr) {
     channel->argMode = AmplitudeDampingArgMode::tensorModifier;
     channel->tensorModifier = modifier;
@@ -153,24 +155,6 @@ std::string AmplitudeDamping::FormatRate(double value) {
     }
   }
   return formatted;
-}
-
-double AmplitudeDamping::ParseNonNegativeDouble(
-    const std::string& token,
-    const std::string& context) {
-  if (token.empty()) {
-    throw std::invalid_argument(context + ": expected a non-negative number.");
-  }
-  double value = 0.0;
-  try {
-    value = std::stod(token);
-  } catch (const std::exception&) {
-    throw std::invalid_argument(context + ": invalid number '" + token + "'.");
-  }
-  if (value < 0.0) {
-    throw std::invalid_argument(context + ": values must be non-negative.");
-  }
-  return value;
 }
 
 std::vector<Eigen::MatrixXcd> AmplitudeDamping::BuildSingleQubitAmplitudeDampingKraus(

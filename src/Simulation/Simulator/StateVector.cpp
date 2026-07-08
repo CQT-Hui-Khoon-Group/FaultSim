@@ -9,8 +9,10 @@
 #include "StateVector.hpp"
 
 #include <Simulation/Noise/Noise.hpp>
+#include <Simulation/Utility/Numeric.hpp>
 
 #include <algorithm>
+#include <limits>
 #include <stdexcept>
 #include <vector>
 
@@ -22,7 +24,8 @@ StateVector::StateVector(
   if (!isQuESTEnvInit()) {
     initQuESTEnv();
   }
-  qureg = createQureg(static_cast<int>(numQubits));
+  const int questNumQubits = CheckedIntegerCast<int>(numQubits, "StateVector numQubits");
+  qureg = createQureg(questNumQubits);
   initZeroState(qureg);
 }
 
@@ -44,12 +47,12 @@ void StateVector::Evolve(
 
   const double channelInfidelity = std::get<0>(noise.localization().GetNoiseParameter());
 
-  size_t maxDepth = 0;
+  std::size_t maxDepth = 0;
   for (const auto& instructionCycleCircuit : instructionCycleCircuits) {
     maxDepth = std::max(maxDepth, instructionCycleCircuit.size());
   }
 
-  for (size_t i = 0; i < maxDepth; i++) {
+  for (std::size_t i = 0; i < maxDepth; i++) {
     const auto& [preNoiseIndices, postNoiseIndices] =
         noise.localization().GetEncodedLocalizedScheduleIndices(noisyCycleIndex);
     ApplyLocalizedUnitaryChannels(noise, channelInfidelity, preNoiseIndices);
@@ -87,13 +90,16 @@ void StateVector::ApplyLocalizedUnitaryChannels(
     std::vector<int> targets;
     targets.reserve(location.qubits.size());
     for (const auto& coord : location.qubits) {
-      targets.push_back(static_cast<int>(qubitCoordinateToID.at(coord)));
+      const std::uint64_t target = qubitCoordinateToID.at(coord);
+      targets.push_back(CheckedIntegerCast<int>(
+          target,
+          "StateVector::ApplyLocalizedUnitaryChannels target qubit"));
     }
     const auto& channel = noise.GetChannel(channelIndex);
     const std::size_t numChannelQubits = targets.size();
     const double channelInfidelity =
-        channel().ResolveChannelInfidelity(effectiveInfidelity, static_cast<int>(numChannelQubits), noise.GetPhysicalMetric());
-    applyCompMatr(qureg, targets, channel().GetQuestCompMatr(channelInfidelity, static_cast<int>(numChannelQubits)));
+        channel().ResolveChannelInfidelity(effectiveInfidelity, numChannelQubits, noise.GetPhysicalMetric());
+    applyCompMatr(qureg, targets, channel().GetQuestCompMatr(channelInfidelity, numChannelQubits));
   }
 }
 
@@ -141,55 +147,63 @@ void StateVector::AddQubits(const std::uint64_t additionalQubits) {
 
 void StateVector::H(const std::vector<std::uint64_t>& qubits) {
   for (const auto q : qubits) {
-    applyHadamard(qureg, (int)(q));
+    applyHadamard(qureg, CheckedIntegerCast<int>(q, "StateVector::H qubit id"));
   }
 }
 
 void StateVector::S(const std::vector<std::uint64_t>& qubits) {
   for (const auto q : qubits) {
-    applyS(qureg, (int)(q));
+    applyS(qureg, CheckedIntegerCast<int>(q, "StateVector::S qubit id"));
   }
 }
 
 void StateVector::CNOT(const std::vector<std::uint64_t>& qubits) {
-  for (size_t i = 0; i < qubits.size(); i += 2) {
-    applyControlledPauliX(qureg, (int)(qubits[i]), (int)(qubits[i + 1]));
+  for (std::size_t i = 0; i < qubits.size(); i += 2) {
+    const int control = CheckedIntegerCast<int>(qubits[i], "StateVector::CNOT control qubit id");
+    const int target = CheckedIntegerCast<int>(qubits[i + 1], "StateVector::CNOT target qubit id");
+    applyControlledPauliX(qureg, control, target);
   }
 }
 
 void StateVector::CZ(const std::vector<std::uint64_t>& qubits) {
-  for (size_t i = 0; i < qubits.size(); i += 2) {
-    applyControlledPauliZ(qureg, (int)(qubits[i]), (int)(qubits[i + 1]));
+  for (std::size_t i = 0; i < qubits.size(); i += 2) {
+    const int control = CheckedIntegerCast<int>(qubits[i], "StateVector::CZ control qubit id");
+    const int target = CheckedIntegerCast<int>(qubits[i + 1], "StateVector::CZ target qubit id");
+    applyControlledPauliZ(qureg, control, target);
   }
 }
 
 void StateVector::CY(const std::vector<std::uint64_t>& qubits) {
-  for (size_t i = 0; i < qubits.size(); i += 2) {
-    applyControlledPauliY(qureg, (int)(qubits[i]), (int)(qubits[i + 1]));
+  for (std::size_t i = 0; i < qubits.size(); i += 2) {
+    const int control = CheckedIntegerCast<int>(qubits[i], "StateVector::CY control qubit id");
+    const int target = CheckedIntegerCast<int>(qubits[i + 1], "StateVector::CY target qubit id");
+    applyControlledPauliY(qureg, control, target);
   }
 }
 
 void StateVector::SWAP(const std::vector<std::uint64_t>& qubits) {
-  for (size_t i = 0; i < qubits.size(); i += 2) {
-    applySwap(qureg, (int)(qubits[i]), (int)(qubits[i + 1]));
+  for (std::size_t i = 0; i < qubits.size(); i += 2) {
+    const int firstQubit = CheckedIntegerCast<int>(qubits[i], "StateVector::SWAP first qubit id");
+    const int secondQubit = CheckedIntegerCast<int>(qubits[i + 1], "StateVector::SWAP second qubit id");
+    applySwap(qureg, firstQubit, secondQubit);
   }
 }
 
 void StateVector::Z(const std::vector<std::uint64_t>& qubits) {
   for (const auto q : qubits) {
-    applyPauliZ(qureg, (int)(q));
+    applyPauliZ(qureg, CheckedIntegerCast<int>(q, "StateVector::Z qubit id"));
   }
 }
 
 void StateVector::X(const std::vector<std::uint64_t>& qubits) {
   for (const auto q : qubits) {
-    applyPauliX(qureg, (int)(q));
+    applyPauliX(qureg, CheckedIntegerCast<int>(q, "StateVector::X qubit id"));
   }
 }
 
 void StateVector::Y(const std::vector<std::uint64_t>& qubits) {
   for (const auto q : qubits) {
-    applyPauliY(qureg, (int)(q));
+    applyPauliY(qureg, CheckedIntegerCast<int>(q, "StateVector::Y qubit id"));
   }
 }
 
@@ -198,8 +212,9 @@ std::vector<std::int8_t> StateVector::MZ(const std::vector<std::uint64_t>& qubit
   outcomes.reserve(qubits.size());
   constexpr qreal deterministicTolerance = 1e-10;
   for (const auto q : qubits) {
+    const int target = CheckedIntegerCast<int>(q, "StateVector::MZ qubit id");
     qreal probability = 0;
-    qreal measurement = applyQubitMeasurementAndGetProb(qureg, (int)(q), &probability);
+    qreal measurement = applyQubitMeasurementAndGetProb(qureg, target, &probability);
     const bool isRandom = probability > deterministicTolerance && probability < 1.0 - deterministicTolerance;
     if (isRandom) {
       outcomes.push_back(measurement ? static_cast<std::int8_t>(-2) : static_cast<std::int8_t>(2));
@@ -220,7 +235,10 @@ double StateVector::PeekPauliExpectation(const PauliOperator& pauli) const {
       continue;
     }
     pauliLetters.push_back(supportLetter);
-    targets.push_back(static_cast<int>(const_cast<StateVector*>(this)->GetQubitID(supportQubit)));
+    const std::uint64_t target = const_cast<StateVector*>(this)->GetQubitID(supportQubit);
+    targets.push_back(CheckedIntegerCast<int>(
+        target,
+        "StateVector::PeekPauliExpectation target qubit"));
   }
   if (pauliLetters.empty()) {
     return 1.0;
@@ -234,8 +252,11 @@ void StateVector::EmbedStateVectorIntoLargerQureg(
   if (newNumQubits <= static_cast<std::uint64_t>(qureg.numQubits)) {
     return;
   }
+  const int questNumQubits = CheckedIntegerCast<int>(
+      newNumQubits,
+      "StateVector::EmbedStateVectorIntoLargerQureg numQubits");
   const qindex oldNumAmps = qureg.numAmps;
-  Qureg enlarged = createQureg(static_cast<int>(newNumQubits));
+  Qureg enlarged = createQureg(questNumQubits);
   initZeroState(enlarged);
   const std::vector<qcomp> preserved = getQuregAmps(qureg, 0, oldNumAmps);
   setQuregAmps(enlarged, 0, preserved);

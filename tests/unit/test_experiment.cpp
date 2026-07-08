@@ -144,7 +144,7 @@ protected:
         Experiment& experiment,
         const std::string& decoder,
         const std::string& circuitConfig,
-        const int kHigh) {
+        const std::size_t kHigh) {
         experiment.convergedFaultCountResults[decoder][circuitConfig] = {
             {1, {0.5, 0.01}},
             {kHigh, {0.0, 9e-5}},
@@ -158,11 +158,11 @@ protected:
         Experiment& experiment,
         const std::string& decoder,
         const std::string& circuitConfig,
-        const std::map<int, std::tuple<double, double>>& faultData,
-        const int kHigh,
+        const std::map<std::size_t, std::tuple<double, double>>& faultData,
+        const std::size_t kHigh,
         const double anchorMean,
         const bool maxEndpointPlateau = true,
-        const int kLow = 1,
+        const std::size_t kLow = 1,
         const bool maxEndpointAssumedHalf = false,
         const bool stopped = false) {
         experiment.convergedFaultCountResults[decoder][circuitConfig] = faultData;
@@ -180,18 +180,20 @@ protected:
         adaptiveState.constantPlateauEndpoint = maxEndpointPlateau;
         adaptiveState.stopped = stopped;
         adaptiveState.endpointRecorded = true;
-        adaptiveState.bisectLow = -1;
-        adaptiveState.bisectHigh = -1;
-        adaptiveState.pendingK = -1;
+        adaptiveState.hasBisectBracket = false;
+        adaptiveState.bisectLow = 0;
+        adaptiveState.bisectHigh = 0;
+        adaptiveState.hasPendingK = false;
+        adaptiveState.pendingK = 0;
     }
 
     void SeedMassModeConvergedFaultCounts(
         Experiment& experiment,
         const std::string& decoder,
         const std::string& circuitConfig,
-        const std::set<int>& faultCounts) {
+        const std::set<std::size_t>& faultCounts) {
         auto& faultData = experiment.convergedFaultCountResults[decoder][circuitConfig];
-        for (const int faultCount : faultCounts) {
+        for (const std::size_t faultCount : faultCounts) {
             faultData[faultCount] = {0.75, 1e-6};
         }
     }
@@ -205,7 +207,7 @@ protected:
         const Experiment& experiment,
         const std::string& decoder,
         const std::string& circuitConfig,
-        const int faultCount) {
+        const std::size_t faultCount) {
         const auto& faultData =
             experiment.convergedFaultCountResults.at(decoder).at(circuitConfig);
         return std::get<1>(faultData.at(faultCount));
@@ -300,7 +302,7 @@ TEST_F(ExperimentTest, ExperimentConstructionComprehensive) {
     // Test basic parameter parsing without creating Experiment objects
     std::string circuitName = "Memory(+X)";
     std::string noiseScheme = "Depolarizing";
-    std::tuple<double, double, int> noiseRange = {0.001, 0.1, 10};
+    std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
     std::string encodingScheme = "RotatedSurfaceCode(qubits=3,depth=5)";
     std::vector<std::string> decoderNames = {"MWPM"};
     
@@ -334,7 +336,7 @@ TEST_F(ExperimentTest, ExperimentConstructionComprehensive) {
 ///////////////////////////////////////////
 TEST_F(ExperimentTest, NoiseParameterGenerationComprehensive) {
     // Test basic noise range validation without creating Experiment objects
-    std::vector<std::tuple<double, double, int>> testRanges = {
+    std::vector<std::tuple<double, double, std::size_t>> testRanges = {
         {0.001, 0.01, 5},
         {0.01, 0.1, 10},
         {0.1, 1.0, 20},
@@ -375,17 +377,15 @@ TEST_F(ExperimentTest, NoiseParameterGenerationComprehensive) {
 ///////////////////////////////////////////
 TEST_F(ExperimentTest, FaultDistributionAnalysisComprehensive) {
     // Test basic fault count validation without creating Experiment objects
-    std::vector<int> testFaultCounts = {0, 1, 5, 10, 100, 1000};
+    std::vector<std::size_t> testFaultCounts = {0, 1, 5, 10, 100, 1000};
     
-    for (int faultCount : testFaultCounts) {
+    for (const std::size_t faultCount : testFaultCounts) {
         // Test that fault counts are reasonable
-        EXPECT_GE(faultCount, 0);
         EXPECT_LE(faultCount, 10000); // Reasonable upper bound
         
         // Test that we can perform basic operations on fault counts
         if (faultCount > 0) {
             EXPECT_GT(faultCount, 0);
-            EXPECT_TRUE(std::isfinite(static_cast<double>(faultCount)));
         }
     }
     
@@ -433,7 +433,7 @@ TEST_F(ExperimentTest, StatisticalComputationsComprehensive) {
                 
                 // Test that weighted mean is different from unweighted mean when weights are not uniform
                 bool weightsUniform = true;
-                for (size_t i = 1; i < weights.size(); ++i) {
+                for (std::size_t i = 1; i < weights.size(); ++i) {
                     if (std::abs(weights[i] - weights[0]) > 1e-10) {
                         weightsUniform = false;
                         break;
@@ -490,14 +490,13 @@ TEST_F(ExperimentTest, ConfidenceIntervalCalculationsComprehensive) {
 ///////////////////////////////////////////
 TEST_F(ExperimentTest, BatchExecutionParametersComprehensive) {
     // Test basic batch parameter validation without creating Experiment objects
-    std::vector<int> testBatchSizes = {1, 10, 100, 1000};
+    std::vector<std::size_t> testBatchSizes = {1, 10, 100, 1000};
     
-    for (int batchSize : testBatchSizes) {
-        EXPECT_GT(batchSize, 0);
-        EXPECT_LE(batchSize, 10000); // Reasonable upper bound
+    for (std::size_t batchSize : testBatchSizes) {
+        EXPECT_GT(batchSize, 0U);
+        EXPECT_LE(batchSize, 10000U); // Reasonable upper bound
         
         // Test that we can perform basic operations on batch sizes
-        EXPECT_TRUE(std::isfinite(static_cast<double>(batchSize)));
         
         // Test parallel execution flags
         std::vector<bool> parallelFlags = {false, true};
@@ -617,13 +616,13 @@ TEST_F(ExperimentTest, EdgeCasesAndBoundaryConditionsComprehensive) {
     }
     
     // Test boundary resolution values
-    std::vector<int> boundaryResolutions = {1, 2, 100, 1000};
+    std::vector<std::size_t> boundaryResolutions = {1, 2, 100, 1000};
     
-    for (int resolution : boundaryResolutions) {
+    for (std::size_t resolution : boundaryResolutions) {
         EXPECT_GT(resolution, 0);
         
         // Test that resolution works with basic range generation
-        std::tuple<double, double, int> testRange = {0.001, 0.1, resolution};
+        std::tuple<double, double, std::size_t> testRange = {0.001, 0.1, resolution};
         auto [min, max, res] = testRange;
         EXPECT_EQ(res, resolution);
         
@@ -633,7 +632,7 @@ TEST_F(ExperimentTest, EdgeCasesAndBoundaryConditionsComprehensive) {
             
             // Test that we can generate the correct number of points
             std::vector<double> generatedParams;
-            for (int i = 0; i < resolution; ++i) {
+            for (std::size_t i = 0; i < resolution; ++i) {
                 double param = min + i * stepSize;
                 generatedParams.push_back(param);
             }
@@ -645,7 +644,7 @@ TEST_F(ExperimentTest, EdgeCasesAndBoundaryConditionsComprehensive) {
     }
     
     // Test with minimal valid parameters
-    std::tuple<double, double, int> minimalRange = {0.1, 0.1, 1};
+    std::tuple<double, double, std::size_t> minimalRange = {0.1, 0.1, 1};
     auto [min, max, res] = minimalRange;
     EXPECT_EQ(res, 1);
     EXPECT_DOUBLE_EQ(min, max);
@@ -673,7 +672,7 @@ TEST_F(ExperimentTest, FileConfiguredMultiChannelNoiseWorksEndToEnd) {
   ]
 })json");
 
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
     Experiment experiment(
         "Memory(+Z|+Z)",
         noiseFile,
@@ -723,7 +722,7 @@ TEST_F(ExperimentTest, ParallelRunTwiceReusesWorkers) {
     { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
   ]
 })json");
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
     Experiment experiment(
         "Memory(+Z|+Z)",
         noiseFile,
@@ -762,7 +761,7 @@ TEST_F(ExperimentTest, GetFaultCountsWithDataOnDiskCollectsTrialFiles) {
     { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
   ]
 })json");
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
     Experiment experiment(
         "Memory(+Z|+Z)",
         noiseFile,
@@ -794,7 +793,7 @@ TEST_F(ExperimentTest, GetFaultCountsWithDataOnDiskCollectsTrialFiles) {
 
     const auto faultCountsOnDisk =
         experiment.GetFaultCountsWithDataOnDisk(noiseParameter, "Native");
-    EXPECT_EQ(faultCountsOnDisk, (std::set<int>{1, 3}));
+    EXPECT_EQ(faultCountsOnDisk, (std::set<std::size_t>{1, 3}));
 
     Experiment rangeExperiment(
         "Memory(+Z|+Z)",
@@ -814,7 +813,7 @@ TEST_F(ExperimentTest, GetFaultCountsWithDataOnDiskCollectsTrialFiles) {
     WriteNonEmptyTrialFile("2_data.bin");
     const auto rangeFaultCounts =
         rangeExperiment.GetFaultCountsWithDataOnDisk(noiseParameter, "Native");
-    EXPECT_EQ(rangeFaultCounts, (std::set<int>{2}));
+    EXPECT_EQ(rangeFaultCounts, (std::set<std::size_t>{2}));
 }
 
 TEST_F(ExperimentTest, ImportSuppressesInternalProgressWhenDisabled) {
@@ -839,7 +838,7 @@ TEST_F(ExperimentTest, ImportSuppressesInternalProgressWhenDisabled) {
     { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
   ]
 })json");
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
     const std::string circuitConfig = "Memory(+Z|+Z)";
     Experiment experiment(
         circuitConfig,
@@ -865,7 +864,7 @@ TEST_F(ExperimentTest, ImportSuppressesInternalProgressWhenDisabled) {
         {0.999, 0.998});
     std::filesystem::create_directories(RESULTS_PATH / "CollatedData" / experimentPath);
 
-    std::map<std::int64_t, std::map<int, ExperimentStats>> importResults;
+    std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> importResults;
     {
         ScopedStreamCapture capture;
         importResults = experiment.Import(
@@ -905,7 +904,7 @@ TEST_F(ExperimentTest, NoneDecoderUsesNativeExperimentPathIdentifier) {
     { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
   ]
 })json");
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
     Experiment experiment(
         "Memory(+Z|+Z)",
         noiseFile,
@@ -970,6 +969,59 @@ TEST_F(ExperimentTest, UpdateNoiseParameterLoadsCumulativeStats) {
     experiment.UpdateNoiseParameter(noiseParameter, 0);
 
     EXPECT_EQ(experiment.GetCumulativeTrialCount(), 123u);
+}
+
+///////////////////////////////////////////
+/// @brief Clear-cache does not suppress cumulative stats because they are data.
+///////////////////////////////////////////
+TEST_F(ExperimentTest, ClearCacheStillLoadsCumulativeStats) {
+    ApplyTestPathRedirects();
+    const bool priorResetCache = RESET_CACHE;
+    std::filesystem::remove_all(DATA_PATH);
+    std::filesystem::create_directories(DATA_PATH);
+    const std::string noiseFile = CreateNoiseFile(
+        "test_experiment_clear_cache_loads_cumulative_stats.json",
+        R"json({
+  "useTwoQubitChannels": false,
+  "relativeChannelInfidelity": true,
+  "logicalNoise": {
+    "gates": "ALL",
+    "initialization": true,
+    "measurement": true
+  },
+  "physicalNoise": [
+    { "gateType": "RZ", "channel": "Depolarizing(X:1|Y:0|Z:0)", "channelInfidelity": 0.5 },
+    { "gateType": "I", "channel": "Depolarizing(X:1|Y:1|Z:1)", "channelInfidelity": 1.0 },
+    { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
+  ]
+})json");
+    Experiment experiment(
+        "Memory(+Z|+Z)",
+        noiseFile,
+        {1e-4, 1e-2, 3},
+        DEFAULT_PHYSICAL_METRIC,
+        "None",
+        {"Native"},
+        "StabilizerState",
+        false);
+    const double noiseParameter = experiment.GetNoiseParameters().front();
+    const auto circuitIdeals = CircuitIdealObservableExpectation(experiment);
+    ASSERT_EQ(circuitIdeals.size(), 1u);
+    const std::string circuitConfig = circuitIdeals.begin()->first;
+    const std::filesystem::path statsFilePath =
+        DATA_PATH / Experiment::GetExperimentPath(
+            circuitConfig, "None", noiseFile, DEFAULT_PHYSICAL_METRIC, "StabilizerState", "Native") /
+        ToScientificString(noiseParameter) / "0_cumulative_stats.bin";
+    std::filesystem::create_directories(statsFilePath.parent_path());
+    WriteExperimentStatsToFile(
+        statsFilePath,
+        {321.0, 321.0, 320.0, 320.0, 318.0, 321.0, 320.0, 0.0});
+
+    RESET_CACHE = true;
+    experiment.UpdateNoiseParameter(noiseParameter, 0);
+    RESET_CACHE = priorResetCache;
+
+    EXPECT_EQ(experiment.GetCumulativeTrialCount(), 321u);
 }
 
 ///////////////////////////////////////////
@@ -1180,6 +1232,129 @@ TEST_F(ExperimentTest, ExportAddsNewBatchToPreloadedCumulativeStatsOnce) {
     EXPECT_DOUBLE_EQ(std::get<5>(stats), 8.0);
 }
 
+///////////////////////////////////////////
+/// @brief Clear-cache does not delete existing trial data during export.
+///////////////////////////////////////////
+TEST_F(ExperimentTest, ClearCacheExportPreservesExistingTrialData) {
+    ApplyTestPathRedirects();
+    const bool priorResetCache = RESET_CACHE;
+    std::filesystem::remove_all(DATA_PATH);
+    std::filesystem::create_directories(DATA_PATH);
+    const std::string noiseFile = CreateNoiseFile(
+        "test_experiment_clear_cache_preserves_data.json",
+        R"json({
+  "useTwoQubitChannels": false,
+  "relativeChannelInfidelity": true,
+  "logicalNoise": {
+    "gates": "ALL",
+    "initialization": true,
+    "measurement": true
+  },
+  "physicalNoise": [
+    { "gateType": "RZ", "channel": "Depolarizing(X:1|Y:0|Z:0)", "channelInfidelity": 0.5 },
+    { "gateType": "I", "channel": "Depolarizing(X:1|Y:1|Z:1)", "channelInfidelity": 1.0 },
+    { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
+  ]
+})json");
+    Experiment experiment(
+        "Memory(+Z|+Z)",
+        noiseFile,
+        {1e-4, 1e-2, 3},
+        DEFAULT_PHYSICAL_METRIC,
+        "None",
+        {"Native"},
+        "StabilizerState",
+        false);
+    const double noiseParameter = experiment.GetNoiseParameters().front();
+    const auto circuitIdeals = CircuitIdealObservableExpectation(experiment);
+    ASSERT_EQ(circuitIdeals.size(), 1u);
+    const std::string circuitConfig = circuitIdeals.begin()->first;
+
+    experiment.UpdateNoiseParameter(noiseParameter, 0);
+    const std::filesystem::path dataFilePath =
+        DATA_PATH / Experiment::GetExperimentPath(
+            circuitConfig, "None", noiseFile, DEFAULT_PHYSICAL_METRIC, "StabilizerState", "Native") /
+        ToScientificString(noiseParameter) / "0_data.bin";
+    std::filesystem::create_directories(dataFilePath.parent_path());
+    const std::string sentinel = "existing-trial-data";
+    {
+        std::ofstream dataFile(dataFilePath, std::ios::binary);
+        dataFile << sentinel;
+    }
+
+    RESET_CACHE = true;
+    experiment.Run(1, false);
+    experiment.Export();
+    RESET_CACHE = priorResetCache;
+
+    std::ifstream dataFile(dataFilePath, std::ios::binary);
+    std::string prefix(sentinel.size(), '\0');
+    dataFile.read(prefix.data(), static_cast<std::streamsize>(prefix.size()));
+    EXPECT_EQ(prefix, sentinel);
+}
+
+///////////////////////////////////////////
+/// @brief Clear-data Data removes existing trial data once before export appends.
+///////////////////////////////////////////
+TEST_F(ExperimentTest, ClearDataExportRemovesExistingTrialData) {
+    ApplyTestPathRedirects();
+    const auto priorTargets = CLEAR_DATA_TARGETS;
+    std::filesystem::remove_all(DATA_PATH);
+    std::filesystem::create_directories(DATA_PATH);
+    const std::string noiseFile = CreateNoiseFile(
+        "test_experiment_clear_data_removes_data.json",
+        R"json({
+  "useTwoQubitChannels": false,
+  "relativeChannelInfidelity": true,
+  "logicalNoise": {
+    "gates": "ALL",
+    "initialization": true,
+    "measurement": true
+  },
+  "physicalNoise": [
+    { "gateType": "RZ", "channel": "Depolarizing(X:1|Y:0|Z:0)", "channelInfidelity": 0.5 },
+    { "gateType": "I", "channel": "Depolarizing(X:1|Y:1|Z:1)", "channelInfidelity": 1.0 },
+    { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
+  ]
+})json");
+    Experiment experiment(
+        "Memory(+Z|+Z)",
+        noiseFile,
+        {1e-4, 1e-2, 3},
+        DEFAULT_PHYSICAL_METRIC,
+        "None",
+        {"Native"},
+        "StabilizerState",
+        false);
+    const double noiseParameter = experiment.GetNoiseParameters().front();
+    const auto circuitIdeals = CircuitIdealObservableExpectation(experiment);
+    ASSERT_EQ(circuitIdeals.size(), 1u);
+    const std::string circuitConfig = circuitIdeals.begin()->first;
+
+    experiment.UpdateNoiseParameter(noiseParameter, 0);
+    const std::filesystem::path dataFilePath =
+        DATA_PATH / Experiment::GetExperimentPath(
+            circuitConfig, "None", noiseFile, DEFAULT_PHYSICAL_METRIC, "StabilizerState", "Native") /
+        ToScientificString(noiseParameter) / "0_data.bin";
+    std::filesystem::create_directories(dataFilePath.parent_path());
+    const std::string sentinel = "existing-trial-data";
+    {
+        std::ofstream dataFile(dataFilePath, std::ios::binary);
+        dataFile << sentinel;
+    }
+
+    CLEAR_DATA_TARGETS.clear();
+    CLEAR_DATA_TARGETS.insert("Data");
+    experiment.Run(1, false);
+    experiment.Export();
+    CLEAR_DATA_TARGETS = priorTargets;
+
+    std::ifstream dataFile(dataFilePath, std::ios::binary);
+    std::string prefix(sentinel.size(), '\0');
+    dataFile.read(prefix.data(), static_cast<std::streamsize>(prefix.size()));
+    EXPECT_NE(prefix, sentinel);
+}
+
 static ExperimentStats MakeNisBatchTotals(
     double totalWeightSum,
     double mean,
@@ -1233,7 +1408,7 @@ TEST_F(ExperimentTest, ConvergedNegativeMeanTinyVariance) {
   ]
 })json");
 
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
     Experiment experiment(
         "Memory(+Z|+Z)",
         noiseFile,
@@ -1297,7 +1472,7 @@ TEST_F(ExperimentTest, ConvergedComplementRelativeCiRejectsUnresolvedInfidelity)
   ]
 })json");
 
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
     Experiment experiment(
         "Memory(+Z|+Z)",
         noiseFile,
@@ -1420,7 +1595,7 @@ TEST_F(ExperimentTest, ConvergedComplementRelativeCiAcceptsResolvedInfidelity) {
   ]
 })json");
 
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
     Experiment experiment(
         "Memory(+Z|+Z)",
         noiseFile,
@@ -1478,7 +1653,7 @@ TEST_F(ExperimentTest, ConvergedComplementRelativeCiAcceptsExactEndpoint) {
   ]
 })json");
 
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
     Experiment experiment(
         "Memory(+Z|+Z)",
         noiseFile,
@@ -1532,7 +1707,7 @@ TEST_F(ExperimentTest, ConvergedCutsOffIncreasingHighVarianceNegativeMean) {
   ]
 })json");
 
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
     Experiment experiment(
         "Memory(+Z|+Z)",
         noiseFile,
@@ -1545,7 +1720,7 @@ TEST_F(ExperimentTest, ConvergedCutsOffIncreasingHighVarianceNegativeMean) {
 
     const auto noiseParameters = experiment.GetNoiseParameters();
     ASSERT_FALSE(noiseParameters.empty());
-    const int faultCount = 3;
+    const std::size_t faultCount = 3;
     experiment.UpdateNoiseParameter(noiseParameters.front(), faultCount);
 
     const auto experimentPaths = experiment.GetExperimentPaths();
@@ -1646,7 +1821,7 @@ TEST_F(ExperimentTest, ConvergedZeroWeightSumNotConverged) {
   ]
 })json");
 
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
     Experiment experiment(
         "Memory(+Z|+Z)",
         noiseFile,
@@ -1691,7 +1866,7 @@ TEST_F(ExperimentTest, ConvergedPinnedMeanStoresEffectiveSampleVarianceFloor) {
   ]
 })json");
 
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
     Experiment experiment(
         "Memory(+Z|+Z)",
         noiseFile,
@@ -1708,7 +1883,7 @@ TEST_F(ExperimentTest, ConvergedPinnedMeanStoresEffectiveSampleVarianceFloor) {
     const auto circuitIdeals = CircuitIdealObservableExpectation(experiment);
     ASSERT_FALSE(circuitIdeals.empty());
     const std::string circuitConfig = circuitIdeals.begin()->first;
-    const int faultCount = experiment.GetFaultLocationCount();
+    const std::size_t faultCount = experiment.GetFaultLocationCount();
     ASSERT_GT(faultCount, 0);
 
     experiment.UpdateNoiseParameter(experiment.GetNoiseParameters().front(), faultCount);
@@ -1733,11 +1908,11 @@ TEST_F(ExperimentTest, ConvergedPinnedMeanStoresEffectiveSampleVarianceFloor) {
 
 namespace {
 
-std::set<int> ExpectedMassThresholdFaultCounts(
-    const std::vector<std::pair<int, double>>& faultDistribution,
-    const int minimumNonIdealFaultCount,
+std::set<std::size_t> ExpectedMassThresholdFaultCounts(
+    const std::vector<std::pair<std::size_t, double>>& faultDistribution,
+    const std::size_t minimumNonIdealFaultCount,
     const double confidenceLevel) {
-  std::set<int> faultCounts;
+  std::set<std::size_t> faultCounts;
   auto sortedByMass = faultDistribution;
   std::sort(sortedByMass.begin(), sortedByMass.end(), [](const auto& left, const auto& right) {
     if (left.second == right.second) {
@@ -1771,9 +1946,9 @@ std::set<int> ExpectedMassThresholdFaultCounts(
 }
 
 double ConditionalMassCoverage(
-    const std::vector<std::pair<int, double>>& faultDistribution,
-    const std::set<int>& faultCounts,
-    const int minimumNonIdealFaultCount) {
+    const std::vector<std::pair<std::size_t, double>>& faultDistribution,
+    const std::set<std::size_t>& faultCounts,
+    const std::size_t minimumNonIdealFaultCount) {
   double nonIdealMass = 0.0;
   double selectedMass = 0.0;
   for (const auto& [faultCount, probability] : faultDistribution) {
@@ -1788,10 +1963,10 @@ double ConditionalMassCoverage(
   return nonIdealMass > 0.0 ? selectedMass / nonIdealMass : 0.0;
 }
 
-int FirstMissingNonIdealFaultCountByMass(
-    const std::vector<std::pair<int, double>>& faultDistribution,
-    const std::set<int>& sampledFaultCounts,
-    const int minimumNonIdealFaultCount) {
+std::pair<bool, std::size_t> FirstMissingNonIdealFaultCountByMass(
+    const std::vector<std::pair<std::size_t, double>>& faultDistribution,
+    const std::set<std::size_t>& sampledFaultCounts,
+    const std::size_t minimumNonIdealFaultCount) {
   auto sortedByMass = faultDistribution;
   std::sort(sortedByMass.begin(), sortedByMass.end(), [](const auto& left, const auto& right) {
     if (left.second == right.second) {
@@ -1803,10 +1978,10 @@ int FirstMissingNonIdealFaultCountByMass(
     (void)(probability);
     if (faultCount >= minimumNonIdealFaultCount &&
         !sampledFaultCounts.contains(faultCount)) {
-      return faultCount;
+      return {true, faultCount};
     }
   }
-  return -1;
+  return {false, 0};
 }
 
 }  // namespace
@@ -1831,7 +2006,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesSkipsHalvingWhenMaxEndpointPinned) {
     { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
   ]
 })json");
-  const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
   Experiment experiment(
       "Memory(+Z|+Z)",
       noiseFile,
@@ -1849,9 +2024,12 @@ TEST_F(ExperimentTest, AdaptiveSamplesSkipsHalvingWhenMaxEndpointPinned) {
   ASSERT_FALSE(circuitIdeals.empty());
   const std::string circuitConfig = circuitIdeals.begin()->first;
 
-  const int kHigh = std::max(experiment.GetFaultLocationCount(), 5);
+  std::size_t kHigh = experiment.GetFaultLocationCount();
+  if (kHigh < 5) {
+    kHigh = 5;
+  }
   ASSERT_GT(kHigh, 2);
-  const int midHigh = (1 + kHigh) / 2;
+  const std::size_t midHigh = (1 + kHigh) / 2;
 
   SeedConvergedEndpointsForHalvingTest(
       experiment, NATIVE_DECODER_IDENTIFIER, circuitConfig, kHigh);
@@ -1880,7 +2058,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesDoublesLowKWhenMaxEndpointPlateau) {
     { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
   ]
 })json");
-  const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
   Experiment experiment(
       "Memory(+Z|+Z)",
       noiseFile,
@@ -1899,9 +2077,12 @@ TEST_F(ExperimentTest, AdaptiveSamplesDoublesLowKWhenMaxEndpointPlateau) {
   const std::string circuitConfig = circuitIdeals.begin()->first;
   const double circuitIdeal = circuitIdeals.at(circuitConfig);
 
-  const int kHigh = std::max(experiment.GetFaultLocationCount(), 5);
+  std::size_t kHigh = experiment.GetFaultLocationCount();
+  if (kHigh < 5) {
+    kHigh = 5;
+  }
   ASSERT_GT(kHigh, 2);
-  const int midHigh = (1 + kHigh) / 2;
+  const std::size_t midHigh = (1 + kHigh) / 2;
 
   SeedInterpolateAdaptiveSearchState(
       experiment,
@@ -1936,7 +2117,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesDoublesLowKWhenHighVarianceEndpointDoesNot
     { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
   ]
 })json");
-  const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
   Experiment experiment(
       "Memory(+Z|+Z)",
       noiseFile,
@@ -1954,8 +2135,8 @@ TEST_F(ExperimentTest, AdaptiveSamplesDoublesLowKWhenHighVarianceEndpointDoesNot
   ASSERT_FALSE(circuitIdeals.empty());
   const std::string circuitConfig = circuitIdeals.begin()->first;
 
-  constexpr int kLow = 2;
-  constexpr int kHigh = 16;
+  constexpr std::size_t kLow = 2;
+  constexpr std::size_t kHigh = 16;
   SeedInterpolateAdaptiveSearchState(
       experiment,
       NATIVE_DECODER_IDENTIFIER,
@@ -1991,7 +2172,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesDoublesWhenInformativeLowKDiffersFromAncho
     { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
   ]
 })json");
-  const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
   Experiment experiment(
       "Memory(+Z|+Z)",
       noiseFile,
@@ -2009,7 +2190,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesDoublesWhenInformativeLowKDiffersFromAncho
   ASSERT_FALSE(circuitIdeals.empty());
   const std::string circuitConfig = circuitIdeals.begin()->first;
 
-  const int kHigh = experiment.GetFaultLocationCount();
+  const std::size_t kHigh = experiment.GetFaultLocationCount();
   ASSERT_GT(kHigh, 2);
 
   SeedInterpolateAdaptiveSearchState(
@@ -2045,7 +2226,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesStopsWhenMeansWithinAnchorUncertainty) {
     { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
   ]
 })json");
-  const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
   Experiment experiment(
       "Memory(+Z|+Z)",
       noiseFile,
@@ -2063,7 +2244,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesStopsWhenMeansWithinAnchorUncertainty) {
   ASSERT_FALSE(circuitIdeals.empty());
   const std::string circuitConfig = circuitIdeals.begin()->first;
 
-  const int kHigh = experiment.GetFaultLocationCount();
+  const std::size_t kHigh = experiment.GetFaultLocationCount();
   ASSERT_GT(kHigh, 2);
 
   SeedInterpolateAdaptiveSearchState(
@@ -2100,7 +2281,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesStopsWhenEndpointPlateauDefined) {
     { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
   ]
 })json");
-  const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
   Experiment experiment(
       "Memory(+Z|+Z)",
       noiseFile,
@@ -2118,7 +2299,10 @@ TEST_F(ExperimentTest, AdaptiveSamplesStopsWhenEndpointPlateauDefined) {
   ASSERT_FALSE(circuitIdeals.empty());
   const std::string circuitConfig = circuitIdeals.begin()->first;
 
-  const int kHigh = std::max(experiment.GetFaultLocationCount(), 5);
+  std::size_t kHigh = experiment.GetFaultLocationCount();
+  if (kHigh < 5) {
+    kHigh = 5;
+  }
   ASSERT_GT(kHigh, 2);
 
   SeedInterpolateAdaptiveSearchState(
@@ -2154,7 +2338,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesBisectsBetweenMatchAndNonMatch) {
     { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
   ]
 })json");
-  const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
   Experiment experiment(
       "Memory(+Z|+Z)",
       noiseFile,
@@ -2191,7 +2375,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesBisectsBetweenMatchAndNonMatch) {
 TEST_F(ExperimentTest, AdaptiveSamplesUnionsHighVarianceRequestWithStoppedCurve) {
   const std::string noiseFile = CreateStandardAdaptiveNoiseFile(
       "test_experiment_adaptive_union_high_variance_stopped.json");
-  const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
   Experiment experiment(
       "Memory(+Z|+Z)",
       noiseFile,
@@ -2230,7 +2414,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesUnionsHighVarianceRequestWithStoppedCurve)
       true);
 
   const auto nextCounts = experiment.AdaptiveSamples(95.0, 0.1);
-  EXPECT_EQ(nextCounts, std::set<int>({4}));
+  EXPECT_EQ(nextCounts, std::set<std::size_t>({4}));
 }
 
 ///////////////////////////////////////////
@@ -2239,7 +2423,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesUnionsHighVarianceRequestWithStoppedCurve)
 TEST_F(ExperimentTest, AdaptiveSamplesContinuesForNonMatchingCurveWhenAnotherMatches) {
   const std::string noiseFile = CreateStandardAdaptiveNoiseFile(
       "test_experiment_adaptive_union_matching_and_nonmatching.json");
-  const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
   Experiment experiment(
       "Memory(+Z|+Z)",
       noiseFile,
@@ -2253,8 +2437,8 @@ TEST_F(ExperimentTest, AdaptiveSamplesContinuesForNonMatchingCurveWhenAnotherMat
       true,
       false);
 
-  constexpr int kLow = 2;
-  constexpr int kHigh = 16;
+  constexpr std::size_t kLow = 2;
+  constexpr std::size_t kHigh = 16;
   SeedInterpolateAdaptiveSearchState(
       experiment,
       NATIVE_DECODER_IDENTIFIER,
@@ -2275,7 +2459,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesContinuesForNonMatchingCurveWhenAnotherMat
       kLow);
 
   const auto nextCounts = experiment.AdaptiveSamples(95.0, 0.1);
-  EXPECT_EQ(nextCounts, std::set<int>({4}));
+  EXPECT_EQ(nextCounts, std::set<std::size_t>({4}));
 }
 
 ///////////////////////////////////////////
@@ -2284,7 +2468,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesContinuesForNonMatchingCurveWhenAnotherMat
 TEST_F(ExperimentTest, AdaptiveSamplesUnionsDifferentCurveRequests) {
   const std::string noiseFile = CreateStandardAdaptiveNoiseFile(
       "test_experiment_adaptive_union_different_requests.json");
-  const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
   Experiment experiment(
       "Memory(+Z|+Z)",
       noiseFile,
@@ -2298,8 +2482,8 @@ TEST_F(ExperimentTest, AdaptiveSamplesUnionsDifferentCurveRequests) {
       true,
       false);
 
-  constexpr int kLow = 2;
-  constexpr int kHigh = 16;
+  constexpr std::size_t kLow = 2;
+  constexpr std::size_t kHigh = 16;
   SeedInterpolateAdaptiveSearchState(
       experiment,
       NATIVE_DECODER_IDENTIFIER,
@@ -2320,7 +2504,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesUnionsDifferentCurveRequests) {
       kLow);
 
   const auto nextCounts = experiment.AdaptiveSamples(95.0, 0.1);
-  EXPECT_EQ(nextCounts, std::set<int>({4, 8}));
+  EXPECT_EQ(nextCounts, std::set<std::size_t>({4, 8}));
 }
 
 ///////////////////////////////////////////
@@ -2343,7 +2527,7 @@ TEST_F(ExperimentTest, FaultCountRangeModeReturnsInclusiveRange) {
     { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
   ]
 })json");
-  const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
   Experiment experiment(
       "Memory(+Z|+Z)",
       noiseFile,
@@ -2360,13 +2544,13 @@ TEST_F(ExperimentTest, FaultCountRangeModeReturnsInclusiveRange) {
       100,
       95.0);
 
-  const int locationCount = experiment.GetFaultLocationCount();
+  const std::size_t locationCount = experiment.GetFaultLocationCount();
   ASSERT_GE(locationCount, 3);
-  const int rangeMax = std::min(4, locationCount);
+  const std::size_t rangeMax = std::min(std::size_t{4}, locationCount);
 
   const double noiseParameter = experiment.GetNoiseParameters().front();
   const auto relevantFaultCounts = experiment.GetRelevantFaultCounts(noiseParameter);
-  for (int faultCount = 2; faultCount <= rangeMax; ++faultCount) {
+  for (std::size_t faultCount = 2; faultCount <= rangeMax; ++faultCount) {
     EXPECT_TRUE(relevantFaultCounts.contains(faultCount)) << "missing k=" << faultCount;
   }
   EXPECT_FALSE(relevantFaultCounts.contains(1));
@@ -2393,7 +2577,7 @@ TEST_F(ExperimentTest, InterpolateFaultCountRangeUsesEndpointsOnly) {
     { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
   ]
 })json");
-  const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
   Experiment experiment(
       "Memory(+Z|+Z)",
       noiseFile,
@@ -2410,10 +2594,10 @@ TEST_F(ExperimentTest, InterpolateFaultCountRangeUsesEndpointsOnly) {
       100,
       95.0);
 
-  const int locationCount = experiment.GetFaultLocationCount();
+  const std::size_t locationCount = experiment.GetFaultLocationCount();
   ASSERT_GE(locationCount, 3);
-  const int kLow = 2;
-  const int kHigh = std::min(100, locationCount);
+  const std::size_t kLow = 2;
+  const std::size_t kHigh = std::min(std::size_t{100}, locationCount);
 
   const double noiseParameter = experiment.GetNoiseParameters().front();
   const auto relevantFaultCounts = experiment.GetRelevantFaultCounts(noiseParameter);
@@ -2446,7 +2630,7 @@ TEST_F(ExperimentTest, InterpolateLowKUsesDistanceOnlyForQuickSimulation) {
     { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
   ]
 })json");
-  const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
   Experiment normalExperiment(
       "Memory(+Z)",
       noiseFile,
@@ -2519,7 +2703,7 @@ TEST_F(ExperimentTest, MassThresholdFaultCountsMatchDistribution) {
     { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
   ]
 })json");
-  const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
   Experiment experiment(
       "Memory(+Z|+Z)",
       noiseFile,
@@ -2567,7 +2751,7 @@ TEST_F(ExperimentTest, MassThresholdQuickErrorCorrectionSkipsCorrectableFaultCou
     { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
   ]
 })json");
-  const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
   Experiment experiment(
       "Memory(+Z)",
       noiseFile,
@@ -2619,7 +2803,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesContinuesAfterSingleMassSeed) {
     { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
   ]
 })json");
-  const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
   Experiment experiment(
       "Memory(+Z|+Z)",
       noiseFile,
@@ -2644,10 +2828,10 @@ TEST_F(ExperimentTest, AdaptiveSamplesContinuesAfterSingleMassSeed) {
   const auto initialFaultCounts = experiment.GetRelevantFaultCounts(noiseParameter);
   ASSERT_FALSE(initialFaultCounts.empty());
   ASSERT_EQ(initialFaultCounts.size(), 1u);
-  const int currentFaultCount = *initialFaultCounts.rbegin();
-  const int expectedNextFaultCount =
+  const std::size_t currentFaultCount = *initialFaultCounts.rbegin();
+  const auto [hasExpectedNextFaultCount, expectedNextFaultCount] =
       FirstMissingNonIdealFaultCountByMass(faultDistribution, initialFaultCounts, 1);
-  ASSERT_GT(expectedNextFaultCount, 0);
+  ASSERT_TRUE(hasExpectedNextFaultCount);
 
   experiment.UpdateNoiseParameter(noiseParameter, currentFaultCount);
   SeedMassModeConvergedFaultCounts(
@@ -2681,7 +2865,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesStopsWhenNewestFaultCountBarelyChangesMean
     { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
   ]
 })json");
-  const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
   Experiment experiment(
       "Memory(+Z|+Z)",
       noiseFile,
@@ -2703,12 +2887,12 @@ TEST_F(ExperimentTest, AdaptiveSamplesStopsWhenNewestFaultCountBarelyChangesMean
   const std::string circuitConfig = circuitIdeals.begin()->first;
   const double noiseParameter = experiment.GetNoiseParameters().front();
   const auto faultDistribution = experiment.GetFaultDistribution(noiseParameter);
-  const int firstFaultCount =
+  const auto [hasFirstFaultCount, firstFaultCount] =
       FirstMissingNonIdealFaultCountByMass(faultDistribution, {}, 1);
-  ASSERT_GT(firstFaultCount, 0);
-  const int secondFaultCount =
+  ASSERT_TRUE(hasFirstFaultCount);
+  const auto [hasSecondFaultCount, secondFaultCount] =
       FirstMissingNonIdealFaultCountByMass(faultDistribution, {firstFaultCount}, 1);
-  ASSERT_GT(secondFaultCount, 0);
+  ASSERT_TRUE(hasSecondFaultCount);
 
   experiment.UpdateNoiseParameter(noiseParameter, secondFaultCount);
   SeedMassModeConvergedFaultCounts(
@@ -2740,7 +2924,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesReturnsNextFaultCountAfterMeaningfulChange
     { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
   ]
 })json");
-  const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
   Experiment experiment(
       "Memory(+Z|+Z)",
       noiseFile,
@@ -2762,15 +2946,15 @@ TEST_F(ExperimentTest, AdaptiveSamplesReturnsNextFaultCountAfterMeaningfulChange
   const std::string circuitConfig = circuitIdeals.begin()->first;
   const double noiseParameter = experiment.GetNoiseParameters().front();
   const auto faultDistribution = experiment.GetFaultDistribution(noiseParameter);
-  const int firstFaultCount =
+  const auto [hasFirstFaultCount, firstFaultCount] =
       FirstMissingNonIdealFaultCountByMass(faultDistribution, {}, 1);
-  ASSERT_GT(firstFaultCount, 0);
-  const int secondFaultCount =
+  ASSERT_TRUE(hasFirstFaultCount);
+  const auto [hasSecondFaultCount, secondFaultCount] =
       FirstMissingNonIdealFaultCountByMass(faultDistribution, {firstFaultCount}, 1);
-  ASSERT_GT(secondFaultCount, 0);
-  const int expectedNextFaultCount =
+  ASSERT_TRUE(hasSecondFaultCount);
+  const auto [hasExpectedNextFaultCount, expectedNextFaultCount] =
       FirstMissingNonIdealFaultCountByMass(faultDistribution, {firstFaultCount, secondFaultCount}, 1);
-  ASSERT_GT(expectedNextFaultCount, 0);
+  ASSERT_TRUE(hasExpectedNextFaultCount);
 
   experiment.UpdateNoiseParameter(noiseParameter, secondFaultCount);
   SeedMassModeConvergedFaultCounts(
@@ -2805,7 +2989,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesQuickErrorCorrectionSkipsCorrectableFaultC
     { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
   ]
 })json");
-  const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
   Experiment experiment(
       "Memory(+Z)",
       noiseFile,
@@ -2827,11 +3011,13 @@ TEST_F(ExperimentTest, AdaptiveSamplesQuickErrorCorrectionSkipsCorrectableFaultC
   const std::string circuitConfig = circuitIdeals.begin()->first;
   const double noiseParameter = experiment.GetNoiseParameters().front();
   const auto faultDistribution = experiment.GetFaultDistribution(noiseParameter);
-  const int firstFaultCount =
+  const auto [hasFirstFaultCount, firstFaultCount] =
       FirstMissingNonIdealFaultCountByMass(faultDistribution, {}, 2);
+  ASSERT_TRUE(hasFirstFaultCount);
   ASSERT_GE(firstFaultCount, 2);
-  const int expectedNextFaultCount =
+  const auto [hasExpectedNextFaultCount, expectedNextFaultCount] =
       FirstMissingNonIdealFaultCountByMass(faultDistribution, {firstFaultCount}, 2);
+  ASSERT_TRUE(hasExpectedNextFaultCount);
   ASSERT_GE(expectedNextFaultCount, 2);
 
   experiment.UpdateNoiseParameter(noiseParameter, firstFaultCount);
@@ -2869,7 +3055,7 @@ TEST_F(ExperimentTest, FaultCountRangeQuickErrorCorrectionStartsAtUncorrectableC
     { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
   ]
 })json");
-  const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
   Experiment experiment(
       "Memory(+Z)",
       noiseFile,
@@ -2886,16 +3072,16 @@ TEST_F(ExperimentTest, FaultCountRangeQuickErrorCorrectionStartsAtUncorrectableC
       4,
       95.0);
 
-  const int locationCount = experiment.GetFaultLocationCount();
+  const std::size_t locationCount = experiment.GetFaultLocationCount();
   ASSERT_GE(locationCount, 2);
-  const int rangeMax = std::min(4, locationCount);
+  const std::size_t rangeMax = std::min(std::size_t{4}, locationCount);
 
   const double noiseParameter = experiment.GetNoiseParameters().front();
   const auto relevantFaultCounts = experiment.GetRelevantFaultCounts(noiseParameter);
 
   EXPECT_FALSE(relevantFaultCounts.contains(0));
   EXPECT_FALSE(relevantFaultCounts.contains(1));
-  for (int faultCount = 2; faultCount <= rangeMax; ++faultCount) {
+  for (std::size_t faultCount = 2; faultCount <= rangeMax; ++faultCount) {
     EXPECT_TRUE(relevantFaultCounts.contains(faultCount)) << "missing k=" << faultCount;
   }
 }
@@ -2921,7 +3107,7 @@ TEST_F(ExperimentTest, ModelDataUsesQuickCorrectableFaultCountIdealAnchor) {
     { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
   ]
 })json");
-  const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
   Experiment experiment(
       "Memory(+Z)",
       noiseFile,
@@ -2943,7 +3129,7 @@ TEST_F(ExperimentTest, ModelDataUsesQuickCorrectableFaultCountIdealAnchor) {
   const std::string circuitConfig = circuitIdeals.begin()->first;
   const double circuitIdeal = circuitIdeals.at(circuitConfig);
 
-  const std::map<int, std::tuple<double, double>> faultData = {
+  const std::map<std::size_t, std::tuple<double, double>> faultData = {
       {2, {0.8, 1e-6}},
       {3, {0.6, 1e-6}},
       {4, {0.5, 1e-6}},
@@ -2979,7 +3165,7 @@ TEST_F(ExperimentTest, RejectionSamplingOffUsesFullGrid) {
     { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
   ]
 })json");
-  const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 5};
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 5};
   Experiment sparseExperiment(
       "Memory(+Z|+Z)",
       noiseFile,
@@ -3027,7 +3213,7 @@ TEST_F(ExperimentTest, ModelDataUsesIdealLogicalSuccessAnchor) {
     { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
   ]
 })json");
-  const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
   Experiment experiment(
       "Memory(+Z|+Z)",
       noiseFile,
@@ -3047,7 +3233,7 @@ TEST_F(ExperimentTest, ModelDataUsesIdealLogicalSuccessAnchor) {
   EXPECT_GE(circuitIdeal, 0.0);
   EXPECT_LE(circuitIdeal, 1.0);
 
-  const std::map<int, std::tuple<double, double>> faultData = {
+  const std::map<std::size_t, std::tuple<double, double>> faultData = {
       {4, {0.35, 0.02}},
       {8, {0.30, 0.02}},
   };
@@ -3086,7 +3272,7 @@ TEST_F(ExperimentTest, ModelDataCanonicalizesIntermediateMaxEndpointForFitOnly) 
     { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
   ]
 })json");
-  const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
   Experiment experiment(
       "Memory(+Z|+Z)",
       noiseFile,
@@ -3097,7 +3283,7 @@ TEST_F(ExperimentTest, ModelDataCanonicalizesIntermediateMaxEndpointForFitOnly) 
       "StabilizerState",
       false);
 
-  std::map<int, std::tuple<double, double>> faultData = {
+  std::map<std::size_t, std::tuple<double, double>> faultData = {
       {1, {0.93, 1e-5}},
       {2, {0.82, 1e-5}},
       {4, {0.72, 1e-6}},
@@ -3106,7 +3292,7 @@ TEST_F(ExperimentTest, ModelDataCanonicalizesIntermediateMaxEndpointForFitOnly) 
   ASSERT_FALSE(circuitIdeals.empty());
   const std::string circuitConfig = circuitIdeals.begin()->first;
 
-  const std::vector<int> faultCounts = {0, 1, 2, 4, 5};
+  const std::vector<std::size_t> faultCounts = {0, 1, 2, 4, 5};
   const auto [predictor, parameterCIs, fitSeries] =
       experiment.ModelData(faultData, 95.0, circuitConfig, faultCounts);
   (void)(parameterCIs);
@@ -3123,10 +3309,10 @@ TEST_F(ExperimentTest, ModelDataCanonicalizesIntermediateMaxEndpointForFitOnly) 
         fitSeries[0].begin(),
         fitSeries[0].end(),
         [expectedFaultCount](const double value) {
-          return static_cast<int>(std::llround(value)) == expectedFaultCount;
+          return std::llround(value) == expectedFaultCount;
         });
     ASSERT_NE(rowIt, fitSeries[0].end());
-    const size_t rowIndex = static_cast<size_t>(std::distance(fitSeries[0].begin(), rowIt));
+    const std::size_t rowIndex = static_cast<std::size_t>(std::distance(fitSeries[0].begin(), rowIt));
     EXPECT_NEAR(fitSeries[1][rowIndex], 0.5, 1e-12) << "k=" << expectedFaultCount;
     EXPECT_NEAR(fitSeries[2][rowIndex], 0.0, 1e-12) << "k=" << expectedFaultCount;
     EXPECT_NEAR(fitSeries[3][rowIndex], 0.5, 1e-12) << "k=" << expectedFaultCount;
@@ -3156,7 +3342,7 @@ TEST_F(ExperimentTest, ModelDataParameterUncertaintySmoke) {
     { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
   ]
 })json");
-  const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
   Experiment experiment(
       "Memory(+Z|+Z)",
       noiseFile,
@@ -3167,12 +3353,12 @@ TEST_F(ExperimentTest, ModelDataParameterUncertaintySmoke) {
       "StabilizerState",
       false);
 
-  const std::map<int, std::tuple<double, double>> tightFaultData = {
+  const std::map<std::size_t, std::tuple<double, double>> tightFaultData = {
       {3, {0.6, 1e-8}},
       {6, {0.4, 1e-8}},
       {9, {0.2, 1e-8}},
   };
-  const std::map<int, std::tuple<double, double>> looseFaultData = {
+  const std::map<std::size_t, std::tuple<double, double>> looseFaultData = {
       {3, {0.6, 1e-6}},
       {6, {0.4, 1e-6}},
       {9, {0.2, 1e-6}},
@@ -3182,7 +3368,7 @@ TEST_F(ExperimentTest, ModelDataParameterUncertaintySmoke) {
   ASSERT_FALSE(circuitIdeals.empty());
   const std::string circuitConfig = circuitIdeals.begin()->first;
 
-  const std::vector<int> fitFaultCounts = {0, 3, 6, 9};
+  const std::vector<std::size_t> fitFaultCounts = {0, 3, 6, 9};
   const auto [tightPredictor, tightParameterCIs, tightFitSeries] =
       experiment.ModelData(tightFaultData, 95.0, circuitConfig, fitFaultCounts);
   const auto [loosePredictor, looseParameterCIs, looseFitSeries] =
@@ -3201,7 +3387,7 @@ TEST_F(ExperimentTest, ModelDataParameterUncertaintySmoke) {
       };
   const auto FitBandWidthSum = [](const std::vector<std::vector<double>>& fitSeries) {
     double sum = 0.0;
-    for (size_t rowIndex = 0; rowIndex < fitSeries[0].size(); ++rowIndex) {
+    for (std::size_t rowIndex = 0; rowIndex < fitSeries[0].size(); ++rowIndex) {
       sum += fitSeries[4][rowIndex] - fitSeries[3][rowIndex];
     }
     return sum;
@@ -3231,7 +3417,7 @@ TEST_F(ExperimentTest, ModelDataFitBandContainsMeanAtSampledK) {
     { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
   ]
 })json");
-  const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
   Experiment experiment(
       "Memory(+Z|+Z)",
       noiseFile,
@@ -3242,7 +3428,7 @@ TEST_F(ExperimentTest, ModelDataFitBandContainsMeanAtSampledK) {
       "StabilizerState",
       false);
 
-  const std::map<int, std::tuple<double, double>> faultData = {
+  const std::map<std::size_t, std::tuple<double, double>> faultData = {
       {1, {0.47, 1e-4}},
       {2, {0.26, 1e-4}},
       {100, {0.01, 1e-8}},
@@ -3251,15 +3437,15 @@ TEST_F(ExperimentTest, ModelDataFitBandContainsMeanAtSampledK) {
   ASSERT_FALSE(circuitIdeals.empty());
   const std::string circuitConfig = circuitIdeals.begin()->first;
 
-  const std::vector<int> faultCounts = {0, 1, 2, 3};
+  const std::vector<std::size_t> faultCounts = {0, 1, 2, 3};
   const auto [predictor, parameterCIs, fitSeries] =
       experiment.ModelData(faultData, 95.0, circuitConfig, faultCounts);
   (void)(predictor);
   (void)(parameterCIs);
   ASSERT_EQ(fitSeries.size(), 5u);
 
-  for (size_t rowIndex = 0; rowIndex < fitSeries[0].size(); ++rowIndex) {
-    const int faultCount = static_cast<int>(std::llround(fitSeries[0][rowIndex]));
+  for (std::size_t rowIndex = 0; rowIndex < fitSeries[0].size(); ++rowIndex) {
+    const int faultCount = std::llround(fitSeries[0][rowIndex]);
     const double fitMean = fitSeries[1][rowIndex];
     const double fitVariance = fitSeries[2][rowIndex];
     const double fitLower = fitSeries[3][rowIndex];
@@ -3303,7 +3489,7 @@ TEST_F(ExperimentTest, ModelDataConstrainedMonteCarloBandsStayMonotoneNearBounds
     { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
   ]
 })json");
-  const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
   Experiment experiment(
       "Memory(+Z|+Z)",
       noiseFile,
@@ -3314,7 +3500,7 @@ TEST_F(ExperimentTest, ModelDataConstrainedMonteCarloBandsStayMonotoneNearBounds
       "StabilizerState",
       false);
 
-  const std::map<int, std::tuple<double, double>> faultData = {
+  const std::map<std::size_t, std::tuple<double, double>> faultData = {
       {1, {0.92, 0.08}},
       {2, {0.72, 0.08}},
       {4, {0.45, 0.08}},
@@ -3325,7 +3511,7 @@ TEST_F(ExperimentTest, ModelDataConstrainedMonteCarloBandsStayMonotoneNearBounds
   ASSERT_FALSE(circuitIdeals.empty());
   const std::string circuitConfig = circuitIdeals.begin()->first;
 
-  const std::vector<int> faultCounts = {0, 1, 2, 3, 4, 6, 8, 12, 16};
+  const std::vector<std::size_t> faultCounts = {0, 1, 2, 3, 4, 6, 8, 12, 16};
   const auto [predictor, parameterCIs, fitSeries] =
       experiment.ModelData(faultData, 95.0, circuitConfig, faultCounts);
   (void)(predictor);
@@ -3333,8 +3519,8 @@ TEST_F(ExperimentTest, ModelDataConstrainedMonteCarloBandsStayMonotoneNearBounds
   ASSERT_EQ(fitSeries.size(), 5u);
   ASSERT_EQ(fitSeries[0].size(), faultCounts.size());
 
-  for (size_t rowIndex = 0; rowIndex < fitSeries[0].size(); ++rowIndex) {
-    const int faultCount = static_cast<int>(std::llround(fitSeries[0][rowIndex]));
+  for (std::size_t rowIndex = 0; rowIndex < fitSeries[0].size(); ++rowIndex) {
+    const int faultCount = std::llround(fitSeries[0][rowIndex]);
     const double fitMean = fitSeries[1][rowIndex];
     const double fitLower = fitSeries[3][rowIndex];
     const double fitUpper = fitSeries[4][rowIndex];
@@ -3347,7 +3533,7 @@ TEST_F(ExperimentTest, ModelDataConstrainedMonteCarloBandsStayMonotoneNearBounds
     EXPECT_LE(fitMean, fitUpper + 1e-9) << "k=" << faultCount;
   }
 
-  for (size_t rowIndex = 1; rowIndex < fitSeries[0].size(); ++rowIndex) {
+  for (std::size_t rowIndex = 1; rowIndex < fitSeries[0].size(); ++rowIndex) {
     EXPECT_LE(fitSeries[1][rowIndex], fitSeries[1][rowIndex - 1] + 1e-9)
         << "mean at row " << rowIndex;
     EXPECT_LE(fitSeries[3][rowIndex], fitSeries[3][rowIndex - 1] + 1e-9)
@@ -3377,7 +3563,7 @@ TEST_F(ExperimentTest, ModelDataFaultMassWeightedFitTracksRelevantKnownPoints) {
     { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
   ]
 })json");
-  const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
   Experiment experiment(
       "Memory(+Z|+Z)",
       noiseFile,
@@ -3388,14 +3574,14 @@ TEST_F(ExperimentTest, ModelDataFaultMassWeightedFitTracksRelevantKnownPoints) {
       "StabilizerState",
       false);
 
-  const std::map<int, std::tuple<double, double>> faultData = {
+  const std::map<std::size_t, std::tuple<double, double>> faultData = {
       {1, {0.3378, 1.875e-4}},
       {2, {0.1917, 1.422e-4}},
       {3, {0.05752, 5.470e-5}},
       {4, {0.01178, 9.803e-6}},
       {100, {0.0, 0.0}},
   };
-  const std::vector<std::pair<int, double>> faultMass = {
+  const std::vector<std::pair<std::size_t, double>> faultMass = {
       {0, 0.9248},
       {1, 0.07059},
       {2, 0.004205},
@@ -3408,7 +3594,7 @@ TEST_F(ExperimentTest, ModelDataFaultMassWeightedFitTracksRelevantKnownPoints) {
   ASSERT_FALSE(circuitIdeals.empty());
   const std::string circuitConfig = circuitIdeals.begin()->first;
 
-  const std::vector<int> faultCounts = {0, 1, 2, 3, 4};
+  const std::vector<std::size_t> faultCounts = {0, 1, 2, 3, 4};
   const auto [predictor, parameterCIs, fitSeries] =
       experiment.ModelData(faultData, 95.0, circuitConfig, faultCounts, faultMass);
   (void)(predictor);
@@ -3422,10 +3608,10 @@ TEST_F(ExperimentTest, ModelDataFaultMassWeightedFitTracksRelevantKnownPoints) {
             fitSeries[0].begin(),
             fitSeries[0].end(),
             [faultCount](const double value) {
-              return static_cast<int>(std::llround(value)) == faultCount;
+              return std::llround(value) == faultCount;
             });
         ASSERT_NE(rowIt, fitSeries[0].end());
-        const size_t rowIndex = static_cast<size_t>(std::distance(fitSeries[0].begin(), rowIt));
+        const std::size_t rowIndex = static_cast<std::size_t>(std::distance(fitSeries[0].begin(), rowIt));
         const double zScore = NormalDistributionQuantile(95.0);
         const double halfCI = zScore * std::sqrt(dataVariance);
         EXPECT_GE(fitSeries[1][rowIndex], dataMean - halfCI) << "k=" << faultCount;

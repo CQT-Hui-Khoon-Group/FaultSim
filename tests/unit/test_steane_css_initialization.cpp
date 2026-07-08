@@ -34,7 +34,7 @@ CircuitLayout BuildLogicalCircuitWithResetAndIdentityBody(
 }
 
 Noise MakeNoiselessDepolarizing() {
-  const std::tuple<double, double, int> noiseRange{0.0, 0.0, 1};
+  const std::tuple<double, double, std::size_t> noiseRange{0.0, 0.0, 1};
   Noise noise("Depolarizing[CodeCapacity]", noiseRange);
   noise.localization().UpdateNoiseParameter(0.0, 0);
   return noise;
@@ -105,14 +105,14 @@ std::array<std::int8_t, 6> SampleIdealCssInitializationSyndromes(
   return GetSteaneEncoding(encoding).ReadIdealInitializationSyndromeParitySigns(initializationState);
 }
 
-int CountOperationApplications(
+std::size_t CountOperationApplications(
     const CircuitLayout& layout,
     const std::string& operation) {
-  int applicationCount = 0;
+  std::size_t applicationCount = 0;
   for (const InstructionCycle& cycle : layout) {
     const auto operationIt = cycle.find(operation);
     if (operationIt != cycle.end()) {
-      applicationCount += static_cast<int>(operationIt->second.size());
+      applicationCount += operationIt->second.size();
     }
   }
   return applicationCount;

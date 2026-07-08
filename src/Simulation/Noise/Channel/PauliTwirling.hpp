@@ -45,7 +45,7 @@ class PauliTwirling : public ChannelBase {
     ////////////////////////////////////////////////////////////
     PauliTwirling(
         const std::string& channelArgs,
-        const std::tuple<double, double, int>& noiseRange);
+        const std::tuple<double, double, std::size_t>& noiseRange);
 
     ////////////////////////////////////////////////////////////
     /// @brief Normalizes the wrapped channel identifier.
@@ -65,7 +65,7 @@ class PauliTwirling : public ChannelBase {
     ////////////////////////////////////////////////////////////
     std::vector<Eigen::MatrixXcd> GetKrausOperators(
         double channelInfidelity,
-        int numQubits) const override;
+        std::size_t numQubits) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves the exact Pauli distribution of the twirled inner channel.
@@ -76,7 +76,7 @@ class PauliTwirling : public ChannelBase {
     ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, double> GetExactDistribution(
         double channelInfidelity,
-        int numQubits) const override;
+        std::size_t numQubits) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Generates Pauli-twirled Kraus operators for an inner channel strength.
@@ -87,7 +87,7 @@ class PauliTwirling : public ChannelBase {
     ////////////////////////////////////////////////////////////
     std::vector<Eigen::MatrixXcd> GenerateKrausOperators(
         double channelStrength,
-        int numQubits) const override;
+        std::size_t numQubits) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Creates a copy of the current PauliTwirling object.
@@ -106,7 +106,7 @@ class PauliTwirling : public ChannelBase {
     ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, double> CalculateTwirledPauliDistribution(
         const std::vector<Eigen::MatrixXcd>& krausOperators,
-        int numQubits) const;
+        std::size_t numQubits) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Builds Kraus operators from a Pauli probability distribution.
@@ -117,7 +117,7 @@ class PauliTwirling : public ChannelBase {
     ////////////////////////////////////////////////////////////
     std::vector<Eigen::MatrixXcd> BuildTwirledKrausOperators(
         const std::unordered_map<std::string, double>& distribution,
-        int numQubits) const;
+        std::size_t numQubits) const;
 
     ///////////////////////////////////////////
     /// Wrapped channel whose concrete channel model is Pauli-twirled.

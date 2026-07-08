@@ -17,6 +17,7 @@
 
 #include <Simulation/Utility/Utility.hpp>
 
+#include <array>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -24,6 +25,18 @@
 #include <utility>
 
 #include "ChannelBase.hpp"
+
+////////////////////////////////////////////////////////////
+/// @brief Channel submodule names accepted by dynamic channel construction.
+////////////////////////////////////////////////////////////
+inline const std::array<std::string, 6> CHANNEL_SUBMODULES = {
+    "Depolarizing",
+    "AmplitudeDamping",
+    "Unitary",
+    "Nonunitary",
+    "NonunitaryWithFixedRatios",
+    "PauliTwirling",
+};
 
 ////////////////////////////////////////////////////////////
 /// @class Channel
@@ -54,7 +67,7 @@ class Channel {
     ////////////////////////////////////////////////////////////
     Channel(
         const std::string& channelScheme,
-        const std::tuple<double, double, int>& noiseRange);
+        const std::tuple<double, double, std::size_t>& noiseRange);
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Constructs a unique identifier string for a quantum noise channel.

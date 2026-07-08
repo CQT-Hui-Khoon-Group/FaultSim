@@ -167,6 +167,13 @@ auto TransformValue = [](const auto& param) {
 - Use `//` for inline comments
 - Always explain **why**, not just **what**
 
+### Dynamic Module Registration
+
+- When adding a circuit, encoding, channel, localization, or decoder implementation, update both the factory dispatch and the matching inline submodule array, such as `CIRCUIT_SUBMODULES`, `ENCODING_SUBMODULES`, or `CHANNEL_SUBMODULES`.
+- `--clear-cache` should only remove regenerable derived caches.
+- `--clear-data` targets exact-case module, submodule, or full identifier strings and is allowed to remove persisted run-defining artifacts only when explicitly requested.
+- Use `ClearCachePath(...)` for clear-cache and clear-data deletion so a regenerated path is not removed again later in the same process.
+
 ## 📚 Documentation Standards
 
 ### Required Documentation Tags
@@ -278,6 +285,12 @@ double ComputeFidelity(const Eigen::MatrixXcd& rho, const Eigen::MatrixXcd& sigm
 ### Variables
 - **camelCase**: `circuitLayout`, `noiseParameter`, `batchSize`
 - **Descriptive**: Avoid abbreviations unless very common
+- **Counts and indexes**: Use `std::size_t` for in-memory counts, container indexes, and loop counters that cannot be negative.
+- **Compact coordinates**: Keep `std::uint16_t` for `QubitCoordinates` storage and use checked conversion when narrowing from a wider runtime value.
+- **Binary schemas**: Prefer explicit fixed-width fields such as `std::uint64_t` for stable owned binary count fields; ordinary transient container sizes that are read back as `std::size_t` may remain `std::size_t`.
+- **External APIs**: Use the API-required type at the boundary, and use `CheckedIntegerCast` before narrowing to `int` or fixed-width integer types.
+- **Parsing**: Use shared string parsers such as `ParseSize`, `ParsePositiveSize`, `ParseUInt64`, and `ParseFloatingPoint`; avoid local standard-library string-to-number parsing.
+- **Signed domains**: Keep `int` for real signed values such as sentinels, measurement signs/outcomes, enum display, signed plotting ranges, and external signed APIs.
 - **Constants**:
   - **`UPPER_SNAKE_CASE`** for global constants, file-scope constants, and macros (e.g. `MAX_ITERATIONS`, `DEFAULT_CONFIG_FILE`, `DOUBLE_CACHE_QUANTUM`)
   - **`camelCase`** for function-scope immutable values and ordinary local variables (e.g. `convergenceThreshold`, `sampleCount`)
@@ -303,16 +316,16 @@ std::vector<double> GetNoiseParameters() const;
 
 // Variables
 std::string circuitIdentifier;
-int batchSize;
+std::size_t batchSize;
 double convergenceThreshold;
 
 // Constants (module-level globals)
 const std::string DEFAULT_CONFIG_FILE = "Configs/Default.ini";
-const int MAX_ITERATIONS = 1000;
+const std::size_t MAX_ITERATIONS = 1000;
 
 // Constants (constexpr / file-scope immutable)
 inline constexpr double DOUBLE_CACHE_QUANTUM = 1e-15;
-constexpr int SHOTS_PER_CASE = 3;
+constexpr std::size_t SHOTS_PER_CASE = 3;
 
 // Files
 RotatedSurfaceCode.hpp

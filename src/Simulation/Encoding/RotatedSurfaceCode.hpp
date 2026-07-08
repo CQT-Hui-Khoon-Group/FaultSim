@@ -34,7 +34,7 @@ struct RotatedStabilizerSpec {
   ///////////////////////////////////////////
   /// @brief Stable index within a patch.
   ///////////////////////////////////////////
-  int stabilizerId = 0;
+  std::size_t stabilizerId = 0;
 
   ///////////////////////////////////////////
   /// @brief Pauli type measured by this stabilizer.
@@ -54,7 +54,7 @@ struct RotatedStabilizerSpec {
   ///////////////////////////////////////////
   /// @brief Deterministic coupling order for the support qubits.
   ///////////////////////////////////////////
-  std::vector<int> scheduleOrder;
+  std::vector<std::size_t> scheduleOrder;
 
   ///////////////////////////////////////////
   /// @brief Expected sign for a clean detector round.
@@ -78,12 +78,12 @@ struct RotatedPatchGeometry {
   ///////////////////////////////////////////
   /// @brief Logical block index.
   ///////////////////////////////////////////
-  int logicalBlockId = 0;
+  std::size_t logicalBlockId = 0;
 
   ///////////////////////////////////////////
   /// @brief Odd rotated-code distance.
   ///////////////////////////////////////////
-  int distance = 3;
+  std::size_t distance = 3;
 
   ///////////////////////////////////////////
   /// @brief Logical cell coordinate assigned by the router.
@@ -122,17 +122,17 @@ struct RotatedMeasurementRecord {
   ///////////////////////////////////////////
   /// @brief Logical block index.
   ///////////////////////////////////////////
-  int logicalBlockId = 0;
+  std::size_t logicalBlockId = 0;
 
   ///////////////////////////////////////////
   /// @brief Stabilizer index within the block.
   ///////////////////////////////////////////
-  int stabilizerId = 0;
+  std::size_t stabilizerId = 0;
 
   ///////////////////////////////////////////
   /// @brief Syndrome round index.
   ///////////////////////////////////////////
-  int roundIndex = 0;
+  std::size_t roundIndex = 0;
 
   ///////////////////////////////////////////
   /// @brief Encoded layout cycle for this measurement.
@@ -215,12 +215,12 @@ struct RotatedPatchRouteStep {
   ///////////////////////////////////////////
   /// @brief Source logical block.
   ///////////////////////////////////////////
-  int sourceBlockId = 0;
+  std::size_t sourceBlockId = 0;
 
   ///////////////////////////////////////////
   /// @brief Target logical block.
   ///////////////////////////////////////////
-  int targetBlockId = 0;
+  std::size_t targetBlockId = 0;
 
   ///////////////////////////////////////////
   /// @brief Source router cell.
@@ -422,7 +422,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @return Rotated patch geometry.
     ////////////////////////////////////////////////////////////
     const RotatedPatchGeometry& GetPatchGeometry(
-        int logicalBlockId) const;
+        std::size_t logicalBlockId) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns generated stabilizer metadata for a logical block.
@@ -431,14 +431,14 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @return Stabilizer specifications.
     ////////////////////////////////////////////////////////////
     const std::vector<RotatedStabilizerSpec>& GetStabilizerSpecs(
-        int logicalBlockId) const;
+        std::size_t logicalBlockId) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the configured code distance.
     ///
     /// @return Odd rotated-code distance.
     ////////////////////////////////////////////////////////////
-    int GetDistance() const;
+    std::size_t GetDistance() const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the route schedule produced for two-patch operations.
@@ -552,7 +552,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @return Generated patch geometry.
     ////////////////////////////////////////////////////////////
     RotatedPatchGeometry BuildPatchGeometry(
-        int logicalBlockId) const;
+        std::size_t logicalBlockId) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Builds stabilizer specifications for a patch.
@@ -570,7 +570,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @return Data qubits.
     ////////////////////////////////////////////////////////////
     const std::vector<QubitCoordinates>& GetDataQubits(
-        int logicalBlockId) const;
+        std::size_t logicalBlockId) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the logical representative for a readout axis.
@@ -580,7 +580,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @return Representative support.
     ////////////////////////////////////////////////////////////
     std::vector<QubitCoordinates> GetLogicalRepresentative(
-        int logicalBlockId,
+        std::size_t logicalBlockId,
         char axis) const;
 
     ////////////////////////////////////////////////////////////
@@ -591,7 +591,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @return Encoded logical Pauli operator.
     ////////////////////////////////////////////////////////////
     PauliOperator BuildLogicalPauliOperator(
-        int logicalBlockId,
+        std::size_t logicalBlockId,
         char axis) const;
 
     ////////////////////////////////////////////////////////////
@@ -603,7 +603,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     void ApplyLogicalPauliOperation(
         Simulator& state,
-        int logicalBlockId,
+        std::size_t logicalBlockId,
         char axis) const;
 
     ////////////////////////////////////////////////////////////
@@ -619,7 +619,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     std::int8_t MeasureLogicalPauliSign(
         Simulator& state,
-        int logicalBlockId,
+        std::size_t logicalBlockId,
         const PauliOperator& pauli) const;
 
     ////////////////////////////////////////////////////////////
@@ -632,9 +632,9 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @return Syndrome circuit.
     ////////////////////////////////////////////////////////////
     CircuitLayout BuildSyndromeMeasurementCircuit(
-        int logicalBlockId,
+        std::size_t logicalBlockId,
         const Noise& noise,
-        int rounds,
+        std::size_t rounds,
         bool registerDetectors);
 
     ////////////////////////////////////////////////////////////
@@ -662,7 +662,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     CircuitLayout EncodeReset(
         const std::string& resetOperation,
-        int logicalBlockId,
+        std::size_t logicalBlockId,
         const Noise& noise);
 
     ////////////////////////////////////////////////////////////
@@ -674,7 +674,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     CircuitLayout EncodeMeasurement(
         const std::string& measurementOperation,
-        int logicalBlockId) const;
+        std::size_t logicalBlockId) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Encodes a transversal single-qubit Clifford.
@@ -685,7 +685,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     CircuitLayout EncodeSingleQubitGate(
         const std::string& logicalOperation,
-        int logicalBlockId);
+        std::size_t logicalBlockId);
 
     ////////////////////////////////////////////////////////////
     /// @brief Encodes a pairwise transversal two-qubit Clifford.
@@ -697,8 +697,8 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     CircuitLayout EncodeTwoQubitGate(
         const std::string& logicalOperation,
-        int controlBlockId,
-        int targetBlockId);
+        std::size_t controlBlockId,
+        std::size_t targetBlockId);
 
     ////////////////////////////////////////////////////////////
     /// @brief Builds a Manhattan route through code-beat space.
@@ -709,8 +709,8 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @return Route metadata.
     ////////////////////////////////////////////////////////////
     RotatedPatchRouteStep BuildRouteStep(
-        int sourceBlockId,
-        int targetBlockId,
+        std::size_t sourceBlockId,
+        std::size_t targetBlockId,
         int logicalCycleIndex) const;
 
     ////////////////////////////////////////////////////////////
@@ -808,22 +808,22 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     ///////////////////////////////////////////
     /// @brief Configured odd code distance.
     ///////////////////////////////////////////
-    int distance = 3;
+    std::size_t distance = 3;
 
     ///////////////////////////////////////////
     /// @brief Patch geometry by logical block id.
     ///////////////////////////////////////////
-    std::unordered_map<int, RotatedPatchGeometry> patchGeometries;
+    std::unordered_map<std::size_t, RotatedPatchGeometry> patchGeometries;
 
     ///////////////////////////////////////////
     /// @brief Stabilizer specifications by logical block id.
     ///////////////////////////////////////////
-    std::unordered_map<int, std::vector<RotatedStabilizerSpec>> stabilizerSpecsByBlock;
+    std::unordered_map<std::size_t, std::vector<RotatedStabilizerSpec>> stabilizerSpecsByBlock;
 
     ///////////////////////////////////////////
     /// @brief Software logical frame by logical block id.
     ///////////////////////////////////////////
-    std::unordered_map<int, RotatedLogicalFrame> logicalFrames;
+    std::unordered_map<std::size_t, RotatedLogicalFrame> logicalFrames;
 
   protected:
     ///////////////////////////////////////////
@@ -888,7 +888,7 @@ std::int8_t RotatedMeasurementSign(
 ////////////////////////////////////////////////////////////
 std::uint32_t RotatedInitializationSeed(
     const PauliEigenstate& initializationState,
-    int distance);
+    std::size_t distance);
 
 ////////////////////////////////////////////////////////////
 /// @brief Toggles one detector in a keyed symmetric-difference map.
@@ -969,27 +969,6 @@ std::string TrimRotatedArgument(
     const std::string& value);
 
 ////////////////////////////////////////////////////////////
-/// @brief Checks whether a string contains only decimal digits.
-///
-/// @param value Candidate integer string.
-/// @return Whether @p value is non-empty and all characters are digits.
-////////////////////////////////////////////////////////////
-bool IsRotatedIntegerString(
-    const std::string& value);
-
-////////////////////////////////////////////////////////////
-/// @brief Parses a positive integer from a rotated-code argument value.
-///
-/// @param value Raw value to trim and parse.
-/// @param source Source argument used in error messages.
-/// @return Parsed integer.
-/// @throws std::invalid_argument if @p value is not decimal digits.
-////////////////////////////////////////////////////////////
-int ParseRotatedPositiveInteger(
-    const std::string& value,
-    const std::string& source);
-
-////////////////////////////////////////////////////////////
 /// @brief Extracts the rotated-code distance from supported argument formats.
 ///
 /// Accepts empty/default, bare integers, @c distance=, @c qubits=, and legacy
@@ -999,7 +978,7 @@ int ParseRotatedPositiveInteger(
 /// @return Parsed distance value, before odd/minimum validation.
 /// @throws std::invalid_argument if no supported distance format is present.
 ////////////////////////////////////////////////////////////
-int ExtractRotatedDistanceValue(
+std::size_t ExtractRotatedDistanceValue(
     const std::string& encodingArgs);
 
 ////////////////////////////////////////////////////////////
@@ -1009,9 +988,9 @@ int ExtractRotatedDistanceValue(
 /// @param distance Rotated patch distance.
 /// @return @p distance for fault-tolerant localization, otherwise @c 1.
 ////////////////////////////////////////////////////////////
-int GetRotatedRoundCount(
+std::size_t GetRotatedRoundCount(
     const Noise& noise,
-    int distance);
+    std::size_t distance);
 
 ////////////////////////////////////////////////////////////
 /// @brief Multiplies measurement signs over a logical readout support.

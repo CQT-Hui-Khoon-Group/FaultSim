@@ -129,7 +129,7 @@ std::vector<double> CollectPerLocationFaultProbabilities(
     const bool useTwoQubitChannels = localization.UseTwoQubitChannels();
 
     std::vector<double> faultProbabilities(schedule.size(), 0.0);
-    std::unordered_map<uint8_t, std::unordered_map<std::uint64_t, std::unordered_map<std::int64_t, double>>>
+    std::unordered_map<uint8_t, std::unordered_map<std::size_t, std::unordered_map<std::int64_t, double>>>
         cachedFaultProbabilities;
 
     for (std::size_t index = 0; index < schedule.size(); ++index) {
@@ -139,7 +139,7 @@ std::vector<double> CollectPerLocationFaultProbabilities(
             ? (configuredInfidelity * noiseParameter)
             : configuredInfidelity;
 
-        std::uint64_t numQubits = circuitLocation.qubits.size();
+        std::size_t numQubits = circuitLocation.qubits.size();
         if (numQubits == 2 && useTwoQubitChannels &&
             TWO_QUBIT_OPERATIONS.contains(circuitLocation.operationType)) {
             numQubits = 2;
@@ -148,7 +148,7 @@ std::vector<double> CollectPerLocationFaultProbabilities(
         }
 
         const std::int64_t effectiveLane = QuantizeDouble(effectiveInfidelity);
-        const int channelQubitArity = static_cast<int>(numQubits);
+        const std::size_t channelQubitArity = numQubits;
         if (!cachedFaultProbabilities.contains(channelIndex) ||
             !cachedFaultProbabilities[channelIndex].contains(numQubits) ||
             !cachedFaultProbabilities[channelIndex][numQubits].contains(effectiveLane)) {
@@ -183,7 +183,7 @@ std::vector<double> CollectNoneRandomCircuitFaultProbabilities(
     const std::string& localizationScheme,
     double channelInfidelity) {
     SaveLocalizationTestRandomCircuit(randomConfig, circuitLayout);
-    const std::tuple<double, double, int> noiseRange = {channelInfidelity, channelInfidelity, 1};
+    const std::tuple<double, double, std::size_t> noiseRange = {channelInfidelity, channelInfidelity, 1};
     Circuit circuit(
         "Random(" + randomConfig + ")",
         "Depolarizing[" + localizationScheme + "]",
@@ -678,11 +678,11 @@ TEST_F(LocalizationTest, GateLevelExcludesIdleEncodedLocations) {
         "StabilizerState",
         false);
 
-    const int gateLevelCount = gateLevelCircuit().noise.localization().GetFaultLocationCount();
-    const int circuitLevelCount = circuitLevelCircuit().noise.localization().GetFaultLocationCount();
+    const std::size_t gateLevelCount = gateLevelCircuit().noise.localization().GetFaultLocationCount();
+    const std::size_t circuitLevelCount = circuitLevelCircuit().noise.localization().GetFaultLocationCount();
     EXPECT_LT(gateLevelCount, circuitLevelCount)
         << "GateLevel should localize fewer fault locations than CircuitLevel when idle qubits are present";
-    EXPECT_EQ(circuitLevelCount - gateLevelCount, 1)
+    EXPECT_EQ(circuitLevelCount - gateLevelCount, 1U)
         << "The only difference for this cached circuit should be the single idle qubit location";
 
     std::filesystem::remove(cachePath);
@@ -940,7 +940,7 @@ TEST_F(LocalizationTest, LocalizationPerformance) {
     // Test construction performance
     auto start = std::chrono::high_resolution_clock::now();
     
-    for (int i = 0; i < 1000; ++i) {
+    for (std::size_t i = 0; i < 1000; ++i) {
         Localization circuitLevel("CircuitLevel");
         Localization gateLevel("GateLevel");
         Localization codeCapacity("CodeCapacity");
@@ -956,7 +956,7 @@ TEST_F(LocalizationTest, LocalizationPerformance) {
     // Test identifier generation performance
     start = std::chrono::high_resolution_clock::now();
     
-    for (int i = 0; i < 10000; ++i) {
+    for (std::size_t i = 0; i < 10000; ++i) {
         Localization::ConstructLocalizationIdentifier("CircuitLevel");
         Localization::ConstructLocalizationIdentifier("GateLevel");
         Localization::ConstructLocalizationIdentifier("CodeCapacity");
@@ -1024,7 +1024,7 @@ TEST_F(LocalizationTest, LocalizationFileAssignsExpectedChannelMetadata) {
   ]
 })json");
 
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
     Noise noise(noiseFile, noiseRange);
     Encoding encoding("None");
     std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
@@ -1090,7 +1090,7 @@ TEST_F(LocalizationTest, LocalizationFileRespectsTwoQubitChannelToggle) {
     };
     std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
         {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}}, "CnotCircuit"}}}};
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
 
     Noise oneQubitNoise(oneQubitFile, noiseRange);
     Encoding oneQubitEncoding("None");
@@ -1129,7 +1129,7 @@ TEST_F(LocalizationTest, LocalizationFileSamplingRefreshesWithNoiseParameter) {
     std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"TwoLocationCircuit", layout}};
     std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
         {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}}, "TwoLocationCircuit"}}}};
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
     Noise noise(noiseFile, noiseRange);
     Encoding encoding("None");
     encoding().Initialize(circuitLayouts, initObs, noise, false, false);
@@ -1139,9 +1139,9 @@ TEST_F(LocalizationTest, LocalizationFileSamplingRefreshesWithNoiseParameter) {
         noise.localization().UpdateNoiseParameter(noiseParameter, 1);
         noise.localization().ConstructNoiseMap(encoding, noise);
 
-        const int numTrials = 8000;
+        const std::size_t numTrials = 8000;
         int hSelections = 0;
-        for (int trial = 0; trial < numTrials; ++trial) {
+        for (std::size_t trial = 0; trial < numTrials; ++trial) {
             const auto& [faultConfiguration, trialWeight] = noise.localization().SampleCircuit();
             (void)(trialWeight);
             if (faultConfiguration.empty()) {
@@ -1154,7 +1154,7 @@ TEST_F(LocalizationTest, LocalizationFileSamplingRefreshesWithNoiseParameter) {
                 ++hSelections;
             }
         }
-        return static_cast<double>(hSelections) / static_cast<double>(numTrials);
+        return static_cast<double>(hSelections) / numTrials;
     };
 
     auto ExpectedSelectionProbability = [&](double noiseParameter) {
@@ -1203,7 +1203,7 @@ TEST_F(LocalizationTest, LocalizationFileSampledMetadataAlignment) {
     std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"TwoLocationCircuit", layout}};
     std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
         {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}}, "TwoLocationCircuit"}}}};
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
     Noise noise(noiseFile, noiseRange);
     Encoding encoding("None");
     encoding().Initialize(circuitLayouts, initObs, noise, false, false);
@@ -1218,8 +1218,8 @@ TEST_F(LocalizationTest, LocalizationFileSampledMetadataAlignment) {
 
     bool sawH = false;
     bool sawI = false;
-    const int numTrials = 4000;
-    for (int trial = 0; trial < numTrials; ++trial) {
+    const std::size_t numTrials = 4000;
+    for (std::size_t trial = 0; trial < numTrials; ++trial) {
         const auto& [faultConfiguration, trialWeight] = noise.localization().SampleCircuit();
         (void)(trialWeight);
         ASSERT_FALSE(faultConfiguration.empty());
@@ -1375,7 +1375,7 @@ TEST_F(LocalizationTest, LocalizedChannelSamplingModelsEqualHeterogeneousSameGlo
     std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"HeteroTwoLocCircuit", layout}};
     std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
         {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}}, "HeteroTwoLocCircuit"}}}};
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
     Noise noise(noiseFile, noiseRange);
     Encoding encoding("None");
     encoding().Initialize(circuitLayouts, initObs, noise, false, false);
@@ -1410,7 +1410,7 @@ TEST_F(LocalizationTest, LocalizedChannelSamplingModelsEqualHeterogeneousDiffere
     std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"HeteroTwoLocCircuit2", layout}};
     std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
         {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}}, "HeteroTwoLocCircuit2"}}}};
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
     Noise noise(noiseFile, noiseRange);
     Encoding encoding("None");
     encoding().Initialize(circuitLayouts, initObs, noise, false, false);

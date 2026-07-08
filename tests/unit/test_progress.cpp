@@ -184,7 +184,7 @@ TEST_F(ProgressBarTest, BatchOperations) {
     EXPECT_NO_THROW(progress.UpdateBatch(MakeProgressStats(stats)));
     
     // Test multiple batch updates
-    for (int i = 0; i < 39; ++i) {
+    for (std::size_t i = 0; i < 39; ++i) {
         progress.UpdateBatch(MakeProgressStats(stats));
     }
     
@@ -207,9 +207,6 @@ TEST_F(ProgressBarTest, AddTasks) {
     
     // Test adding zero tasks
     EXPECT_NO_THROW(progress.AddTasks(0));
-    
-    // Test adding negative tasks (should throw exception)
-    EXPECT_THROW(progress.AddTasks(-1), std::invalid_argument);
     
     // Complete the tasks
     progress.StartTask("Task1");
@@ -369,8 +366,8 @@ TEST_F(ProgressBarTest, BatchCompletionScenarios) {
     
     // Test completing exactly one batch
     progress.StartBatch();
-    for (int i = 0; i < 100; ++i) {
-        progress.UpdateBatch(MakeProgressStats({{"iteration", static_cast<double>(i)}}));
+    for (std::size_t i = 0; i < 100; ++i) {
+        progress.UpdateBatch(MakeProgressStats({{"iteration", i}}));
     }
     
     // Test starting next batch
@@ -391,7 +388,7 @@ TEST_F(ProgressBarTest, UpdateBatchSeedsCumulativeTotalsBeforeNextStartBatch) {
         ProgressBar progress(1, 100);
         progress.StartTask("ResumeTask");
         progress.StartBatch(MakeProgressStats({{"metric", 1.0}}));
-        progress.UpdateBatch(MakeProgressStats({{"metric", 1.0}}), static_cast<std::uint64_t>(200));
+        progress.UpdateBatch(MakeProgressStats({{"metric", 1.0}}), 200ULL);
 
         progress.StartBatch(MakeProgressStats({{"metric", 1.0}}));
     });
@@ -551,7 +548,7 @@ TEST_F(ProgressBarTest, PerformanceManyOperations) {
     
     // Perform many batch operations
     const ProgressStats stats = MakeProgressStats({{"iteration", 1.0}});
-    for (int i = 0; i < 1000; ++i) {
+    for (std::size_t i = 0; i < 1000; ++i) {
         (void)(i);
         progress.UpdateBatch(stats);
     }
@@ -575,7 +572,7 @@ TEST_F(ProgressBarTest, MemoryUsage) {
     std::vector<std::unique_ptr<ProgressBar>> progressBars;
     
     // Create many progress bars
-    for (int i = 0; i < 100; ++i) {
+    for (std::size_t i = 0; i < 100; ++i) {
         progressBars.push_back(std::make_unique<ProgressBar>(i + 1, (i + 1) * 10));
     }
     
@@ -609,8 +606,8 @@ TEST_F(ProgressBarTest, BasicThreadSafety) {
     progress.StartBatch();
     
     // Simulate concurrent updates (though not truly concurrent in this test)
-    for (int i = 0; i < 10; ++i) {
-        progress.UpdateBatch(MakeProgressStats({{"thread", static_cast<double>(i)}}), 10);
+    for (std::size_t i = 0; i < 10; ++i) {
+        progress.UpdateBatch(MakeProgressStats({{"thread", i}}), 10);
     }
     
     progress.EndTask("ThreadTest");

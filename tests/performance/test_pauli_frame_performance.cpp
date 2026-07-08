@@ -22,6 +22,7 @@
 #include <Simulation/Numerics/Statistics.hpp>
 #include <Simulation/Simulator/PauliFrame.hpp>
 #include <Simulation/Simulator/StabilizerState.hpp>
+#include <Simulation/Utility/Numeric.hpp>
 #include <Simulation/Visualization/Visualization.hpp>
 #include <test_paths.hpp>
 
@@ -68,9 +69,9 @@ MeanAndCI ComputeMeanAndCI(
     out.sampleVariance += (x - out.mean) * (x - out.mean);
   }
   if (samples.size() > 1) {
-    out.sampleVariance /= static_cast<double>(samples.size() - 1);
+    out.sampleVariance /= samples.size() - 1;
   }
-  double stdError = std::sqrt(out.sampleVariance / static_cast<double>(samples.size()));
+  double stdError = std::sqrt(out.sampleVariance / samples.size());
   double halfCI = zScore * stdError;
   out.lower = out.mean - halfCI;
   out.upper = out.mean + halfCI;
@@ -111,7 +112,7 @@ double ClampLowerForLogPlot(
 /// One sampled Pauli error: cycle index in the baseline circuit, qubit index, and Pauli letter.
 struct FaultLocation {
   std::size_t cycleIndex = 0;
-  int qubit = 0;
+  std::size_t qubit = 0;
   char pauli = 'I';
 };
 
@@ -131,20 +132,20 @@ struct FaultLocation {
 /////////////////////////////////////////////////////////////
 std::vector<FaultLocation> SampleFaultLocations(
     const CircuitLayout& baseline,
-    int numQubits,
-    int numFaults,
+    std::size_t numQubits,
+    std::size_t numFaults,
     std::uint64_t seed) {
   std::vector<FaultLocation> faults;
-  if (baseline.empty() || numQubits <= 0 || numFaults <= 0) {
+  if (baseline.empty() || numQubits == 0 || numFaults == 0) {
     return faults;
   }
   faults.reserve(numFaults);
   std::mt19937_64 rng(seed);
   std::uniform_int_distribution<std::size_t> cycleDist(0, baseline.size() - 1);
-  std::uniform_int_distribution<int> qubitDist(0, numQubits - 1);
+  std::uniform_int_distribution<std::size_t> qubitDist(0, numQubits - 1);
   std::uniform_int_distribution<int> pauliDist(0, 2);
   static constexpr char pauliLetters[3] = {'X', 'Y', 'Z'};
-  for (int i = 0; i < numFaults; ++i) {
+  for (std::size_t i = 0; i < numFaults; ++i) {
     FaultLocation f;
     f.cycleIndex = cycleDist(rng);
     f.qubit = qubitDist(rng);
@@ -174,7 +175,9 @@ CircuitLayout BuildAugmentedCircuit(
       continue;
     }
     const std::string label(1, fault.pauli);
-    const std::uint16_t qb = fault.qubit;
+    const std::uint16_t qb = CheckedIntegerCast<std::uint16_t>(
+        fault.qubit,
+        "PauliFramePerformance fault qubit coordinate");
     augmented[fault.cycleIndex][label].push_back(QubitCoordinates{qb});
   }
   return augmented;
@@ -216,9 +219,9 @@ TEST(PauliFramePerformance, BenchmarkVsTableauWithPauliErrors) {
       (std::getenv("FAULTSIM_TEST_DEBUG") != nullptr) ||
       (std::getenv("FAULTSIM_PERF_VERBOSE") != nullptr);
 
-  const std::vector<int> qubitCounts =
+  const std::vector<std::size_t> qubitCounts =
       {1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048};
-  const int numTrials = 100;
+  const std::size_t numTrials = 100;
   const double confidenceLevel = 99.0;
   const double stopThresholdSeconds = 0.1;
   const std::uint64_t faultSeed = 0xFA17ULL;
@@ -241,10 +244,10 @@ TEST(PauliFramePerformance, BenchmarkVsTableauWithPauliErrors) {
 
   const double zScore = NormalDistributionQuantile(confidenceLevel);
 
-  std::vector<std::tuple<int, MeanAndCI, MeanAndCI>> rows;
+  std::vector<std::tuple<std::size_t, MeanAndCI, MeanAndCI>> rows;
   rows.reserve(qubitCounts.size());
 
-  for (int numQubits : qubitCounts) {
+  for (std::size_t numQubits : qubitCounts) {
     if (verbose) {
       std::cout << "\nBenchmarking " << numQubits << " qubits..." << std::endl;
     }
@@ -266,12 +269,12 @@ TEST(PauliFramePerformance, BenchmarkVsTableauWithPauliErrors) {
     const std::vector<std::vector<FaultLocation>> faultsByCycle =
         BucketFaultsByCycle(baseline, faults);
 
-    std::vector<int> trialIndices(numTrials);
-    std::iota(trialIndices.begin(), trialIndices.end(), 0);
+    std::vector<std::size_t> trialIndices(numTrials);
+    std::iota(trialIndices.begin(), trialIndices.end(), std::size_t{0});
 
     std::vector<double> tableauRuntimes(numTrials);
     std::for_each(std::execution::par_unseq, trialIndices.begin(), trialIndices.end(),
-      [&](int trialIdx) {
+      [&](std::size_t trialIdx) {
         StabilizerState state(numQubits);
 
         auto start = std::chrono::high_resolution_clock::now();
@@ -286,14 +289,16 @@ TEST(PauliFramePerformance, BenchmarkVsTableauWithPauliErrors) {
 
     std::vector<double> frameRuntimes(numTrials);
     std::for_each(std::execution::par_unseq, trialIndices.begin(), trialIndices.end(),
-      [&](int trialIdx) {
+      [&](std::size_t trialIdx) {
         PauliFrame frame(numQubits);
 
         auto start = std::chrono::high_resolution_clock::now();
 
         for (std::size_t cycleIdx = 0; cycleIdx < baseline.size(); ++cycleIdx) {
           for (const auto& fault : faultsByCycle[cycleIdx]) {
-            const std::uint16_t qb = fault.qubit;
+            const std::uint16_t qb = CheckedIntegerCast<std::uint16_t>(
+                fault.qubit,
+                "PauliFramePerformance fault qubit coordinate");
             const std::vector<QubitCoordinates> target{QubitCoordinates{qb}};
             switch (fault.pauli) {
               case 'X': frame.ToggleX(target); break;

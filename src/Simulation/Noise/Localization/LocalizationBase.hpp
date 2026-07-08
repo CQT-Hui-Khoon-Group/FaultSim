@@ -18,6 +18,7 @@
 #include <Simulation/Utility/Utility.hpp>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -171,7 +172,7 @@ class LocalizationBase {
     /// @return An vector where indices correspond to fault counts and values are their
     ///         corresponding probabilities.
     ////////////////////////////////////////////////////////////
-    std::vector<std::pair<int, double>> CalculateFaultDistribution(
+    std::vector<std::pair<std::size_t, double>> CalculateFaultDistribution(
         const Noise& noise,
         double noiseParameter) const;
 
@@ -189,7 +190,7 @@ class LocalizationBase {
     /// @param noiseParameter The configured physical noise-parameter value.
     /// @return A vector of `(faultCount, probability)` pairs.
     ////////////////////////////////////////////////////////////
-    std::vector<std::pair<int, double>> GetFaultDistribution(
+    std::vector<std::pair<std::size_t, double>> GetFaultDistribution(
         const std::string& circuitIdentifier,
         const Noise& noise,
         const Encoding& encoding,
@@ -230,7 +231,7 @@ class LocalizationBase {
     ///
     /// @return A string representing the noise parameter.
     ////////////////////////////////////////////////////////////
-    virtual std::tuple<double, int> GetNoiseParameter() const;
+    virtual std::tuple<double, std::size_t> GetNoiseParameter() const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves the number of fault locations in the circuit.
@@ -239,7 +240,7 @@ class LocalizationBase {
     ///
     /// @return An integar number of fault locatiosn in the circuit.
     ////////////////////////////////////////////////////////////
-    virtual int GetFaultLocationCount() const;
+    virtual std::size_t GetFaultLocationCount() const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Sets the noise parameter, fault count, and fault probability.
@@ -251,7 +252,7 @@ class LocalizationBase {
     ////////////////////////////////////////////////////////////
     void UpdateNoiseParameter(
         double noiseParameter,
-        int faultCount);
+        std::size_t faultCount);
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves the covered range of physical metric values for a given noise parameter.
@@ -345,9 +346,9 @@ class LocalizationBase {
     /// \mathrm{GetTrialWeightDenormalizationFactor}(k)@f$ for @f$k@f$ faults.
     ///
     /// @param faultCount Number of localized faults in the trial stratum.
-    /// @return @c 1.0 when @p faultCount <= 0; otherwise @c pow(maxImportanceWeight, faultCount).
+    /// @return @c 1.0 when @p faultCount == 0; otherwise @c pow(maxImportanceWeight, faultCount).
     //////////////////////////////////////////////////////////////////////////////////////////////////
-    double GetTrialWeightDenormalizationFactor(int faultCount) const;
+    double GetTrialWeightDenormalizationFactor(std::size_t faultCount) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the required channel identifiers for this localization.
@@ -465,7 +466,7 @@ class LocalizationBase {
     /// @param filename The name of the binary file containing the fault distribution.
     /// @return The stored fault distribution.
     ////////////////////////////////////////////////////////////
-    std::vector<std::pair<int, double>> LoadFaultDistribution(
+    std::vector<std::pair<std::size_t, double>> LoadFaultDistribution(
         const std::string& filename) const;
 
     ////////////////////////////////////////////////////////////
@@ -479,7 +480,7 @@ class LocalizationBase {
     ////////////////////////////////////////////////////////////
     void SaveFaultDistribution(
         const std::string& filename,
-        const std::vector<std::pair<int, double>>& faultDistribution) const;
+        const std::vector<std::pair<std::size_t, double>>& faultDistribution) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Loads noise parameters from a cached file.
@@ -532,7 +533,7 @@ class LocalizationBase {
     ///////////////////////////////////////////
     /// Number of faults to sample/apply in the current configuration.
     ///////////////////////////////////////////
-    int faultCount = 0;
+    std::size_t faultCount = 0;
 
     ///////////////////////////////////////////
     /// @brief Whether non-identity event probabilities are equal across locations.
@@ -567,17 +568,17 @@ class LocalizationBase {
     ///////////////////////////////////////////
     /// @brief Cached sampling distributions grouped by channel, qubit count, and effective noise-parameter lane.
     ///////////////////////////////////////////
-    std::unordered_map<uint8_t, std::unordered_map<std::uint64_t, std::unordered_map<std::int64_t, std::pair<std::vector<std::string>, std::vector<double>>>>> vectorizedSampleChannelDistributions = {};
+    std::unordered_map<uint8_t, std::unordered_map<std::size_t, std::unordered_map<std::int64_t, std::pair<std::vector<std::string>, std::vector<double>>>>> vectorizedSampleChannelDistributions = {};
 
     ///////////////////////////////////////////
     /// @brief Exact-to-sampling weight ratios by channel, qubit count, effective noise-parameter lane, and operation.
     ///////////////////////////////////////////
-    std::unordered_map<uint8_t, std::unordered_map<std::uint64_t, std::unordered_map<std::int64_t, std::unordered_map<std::string, double>>>> operationWeights = {};
+    std::unordered_map<uint8_t, std::unordered_map<std::size_t, std::unordered_map<std::int64_t, std::unordered_map<std::string, double>>>> operationWeights = {};
 
     ///////////////////////////////////////////
     /// @brief Exact operation distributions by channel, qubit count, and effective noise-parameter lane.
     ///////////////////////////////////////////
-    std::unordered_map<uint8_t, std::unordered_map<std::uint64_t, std::unordered_map<std::int64_t, std::unordered_map<std::string, double>>>> exactChannelDistributions = {};
+    std::unordered_map<uint8_t, std::unordered_map<std::size_t, std::unordered_map<std::int64_t, std::unordered_map<std::string, double>>>> exactChannelDistributions = {};
 
     ///////////////////////////////////////////
     /// @brief Whether to use dedicated two-qubit channels for two-qubit gates.

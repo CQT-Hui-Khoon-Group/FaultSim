@@ -258,10 +258,18 @@ SweepFactors = ChannelInfidelity, FaultCount
 Simulate = True
 Collate = True
 Visualize = True
+
+[General]
+ClearCache = False
+ClearData =
 ```
 
 `SweepFactors = FaultCount` generates dual-axis plots per channel infidelity where the selected logical metric
 vs fault count (exact points + fit curve) is overlaid with fault-count probability `P(k)` bars.
+
+`ClearCache = True` clears only regenerable derived caches. `ClearData` accepts exact-case module,
+submodule, or full identifier targets such as `Data`, `Random`, `CliNR`, or `Nonunitary(2|0)`;
+it is intended for explicitly clearing persisted data/resource artifacts that define a run.
 
 ## 🔌 Extensibility Guide
 
@@ -273,17 +281,14 @@ vs fault count (exact points + fit curve) is overlaid with fault-count probabili
 
 class MyCode : public EncodingBase {
 public:
-    MyCode(const CircuitLayout& logicalLayout, 
-           const std::unordered_map<QubitCoordinates, std::vector<int>>& observedQubits,
-           const std::unordered_map<std::string, int>& codeParams,
-           const Noise& noise);
+    MyCode(const std::string& encodingArgs,
+           const std::string& simulatorIdentifier = "StabilizerState");
     
-    void Setup() override;
-    void EncodeCircuit(const Noise& noise) override;
-    CircuitLayout EncodeLogicalOperation(const std::string& logicalOperation,
-                                       const std::vector<QubitCoordinates>& logicalQubits,
-                                       const int logicalCycleIndex,
-                                       const Noise& noise) override;
+    void Setup(Noise& noise) override;
+    void EncodeCircuit(Noise& noise) override;
+    Simulator EncodeState(const PauliEigenstate& initializationState,
+                          Noise& noise,
+                          const std::string& simulatorIdentifier) override;
     // ... implement other required methods
 };
 ```
@@ -291,10 +296,10 @@ public:
 2. **Register in Encoding.hpp**:
 ```cpp
 else if (encodingType == "MyCode") {
-    auto codeParams = parseMyCodeArgs(encodingArgs);
-    encodingBase = std::make_unique<MyCode>(circuitLayout, observedQubits, codeParams, noise);
+    encodingBase = std::make_unique<MyCode>(encodingArgs, simulatorIdentifier);
 }
 ```
+Also add `MyCode` to `ENCODING_SUBMODULES` so `--clear-data MyCode` can target its persisted artifacts.
 
 ### Adding a New Noise Channel
 
@@ -304,11 +309,14 @@ else if (encodingType == "MyCode") {
 
 class MyChannel : public ChannelBase {
 public:
-    MyChannel(const std::tuple<double, double, int>& noiseRange, 
+    MyChannel(const std::tuple<double, double, std::size_t>& noiseRange,
               const std::string& channelArgs);
     
 protected:
-    std::vector<Eigen::Matrix2cd> GenerateKrausOperators(double channelStrength) const override;
+    std::vector<Eigen::MatrixXcd> GenerateKrausOperators(
+        double channelStrength,
+        std::size_t numQubits) const override;
+
     std::unique_ptr<ChannelBase> Clone() const override;
 };
 ```
@@ -319,6 +327,7 @@ else if (channelType == "MyChannel") {
     channelBase = std::make_unique<MyChannel>(noiseRange, channelArgs);
 }
 ```
+Also add `MyChannel` to `CHANNEL_SUBMODULES` so `--clear-data MyChannel` can target channel-owned resources.
 
 ### Adding a New Decoder
 
@@ -328,9 +337,11 @@ else if (channelType == "MyChannel") {
 
 class MyDecoder : public DecoderBase {
 public:
-    MyDecoder(const Graph<int, double>& decodingGraph);
+    MyDecoder(const std::vector<FaultEvent>& faultEvents,
+              const Noise& noise);
     
-    std::vector<std::pair<int, int>> Decode(const std::vector<int>& defects) override;
+    std::unordered_map<QubitCoordinates, std::vector<char>> Decode(
+        const std::vector<Detector>& defects) override;
     std::unique_ptr<DecoderBase> Clone() const override;
 };
 ```
@@ -338,7 +349,7 @@ public:
 2. **Register in Decoding.hpp**:
 ```cpp
 else if (decoderName == "MyDecoder") {
-    decoders[decoderName] = std::make_unique<MyDecoder>(decodingGraph);
+    decoders[decoderIdentifier] = std::make_unique<MyDecoder>(faultEvents, noise);
 }
 ```
 

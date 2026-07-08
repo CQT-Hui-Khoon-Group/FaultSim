@@ -35,7 +35,7 @@ class NonunitaryWithFixedRatios : public ChannelBase {
     ////////////////////////////////////////////////////////////
     NonunitaryWithFixedRatios(
         const std::string& channelArgs,
-        const std::tuple<double, double, int>& noiseRange);
+        const std::tuple<double, double, std::size_t>& noiseRange);
 
     ////////////////////////////////////////////////////////////
     /// @brief Normalizes the argument format for NonunitaryWithFixedRatios encoding.
@@ -54,7 +54,7 @@ class NonunitaryWithFixedRatios : public ChannelBase {
     ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, double> GetExactDistribution(
         double channelInfidelity,
-        int numQubits) const override;
+        std::size_t numQubits) const override;
 
   private:
     ////////////////////////////////////////////////////////////
@@ -117,7 +117,7 @@ class NonunitaryWithFixedRatios : public ChannelBase {
     ////////////////////////////////////////////////////////////
     std::vector<Eigen::MatrixXcd> GenerateKrausOperators(
         double channelStrength,
-        int numQubits) const override;
+        std::size_t numQubits) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Saves the non-identity ratios to a binary file.
@@ -190,17 +190,17 @@ class NonunitaryWithFixedRatios : public ChannelBase {
     ////////////////////////////////////////////////////////////
     Eigen::MatrixXd GenerateChannelPTM(
         double channelStrength,
-        int numQubits) const;
+        std::size_t numQubits) const;
 
     ///////////////////////////////////////////
     /// @brief Number of non-identity terms in the decomposition.
     ///////////////////////////////////////////
-    int numNonidentityTerms;
+    std::size_t numNonidentityTerms;
 
     ///////////////////////////////////////////
     /// @brief Identifier for saving/loading.
     ///////////////////////////////////////////
-    int identifier;
+    std::size_t identifier;
 
     ///////////////////////////////////////////
     /// @brief Normalized weight for @f$S_i\otimes I@f$ terms.

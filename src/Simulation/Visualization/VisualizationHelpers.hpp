@@ -15,6 +15,7 @@
 
 #include <Simulation/Visualization/Visualization.hpp>
 
+#include <cstddef>
 #include <filesystem>
 #include <string>
 #include <tuple>
@@ -101,7 +102,7 @@ void ValidateFaultCountExpectationPlotSeries(
 /// @param collatedSeries Collated columns with fault count in column 0.
 /// @return Rounded integer fault-count grid.
 ////////////////////////////////////////////////////////////
-std::vector<int> FaultCountGrid(
+std::vector<std::size_t> FaultCountGrid(
     const std::vector<std::vector<double>>& collatedSeries);
 
 ////////////////////////////////////////////////////////////
@@ -339,7 +340,7 @@ void PlotFaultCountForTarget(
 /// @param xMax Upper gnuplot x bound.
 /// @return `(k, label)` pairs with integer sample-count text.
 ////////////////////////////////////////////////////////////
-std::vector<std::pair<int, std::string>> BuildFaultCountTrialCountLabels(
+std::vector<std::pair<std::size_t, std::string>> BuildFaultCountTrialCountLabels(
     const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
     const std::string& estimator,
     const std::vector<std::string>& sourceCircuits,
@@ -404,8 +405,8 @@ std::vector<std::vector<double>> FilterCollatedSeriesToFaultCountRange(
 ////////////////////////////////////////////////////////////
 std::pair<double, double> ComputeSignificantFaultCountRange(
     const std::vector<std::vector<double>>& probabilitySeries,
-    const std::unordered_map<int, double>& varianceByFaultCount,
-    const std::unordered_map<int, double>& expectationByFaultCount,
+    const std::unordered_map<std::size_t, double>& varianceByFaultCount,
+    const std::unordered_map<std::size_t, double>& expectationByFaultCount,
     double coverageTarget,
     const std::string& faultCountRangeAttribute = "",
     double zeroVarianceTolerance = 1e-12);
@@ -508,7 +509,7 @@ std::tuple<int, int, int> HSVtoRGB(
 ////////////////////////////////////////////////////////////
 std::vector<std::string> GetColorShades(
     const std::string& hexColor,
-    int numShades);
+    std::size_t numShades);
 
 ////////////////////////////////////////////////////////////
 /// @brief Builds a fault-count-to-variance map from collated columns.
@@ -516,7 +517,7 @@ std::vector<std::string> GetColorShades(
 /// @param collatedSeries Columnar collated data.
 /// @return Variance indexed by integer fault count.
 ////////////////////////////////////////////////////////////
-std::unordered_map<int, double> BuildVarianceByFaultCountFromCollatedData(
+std::unordered_map<std::size_t, double> BuildVarianceByFaultCountFromCollatedData(
     const std::vector<std::vector<double>>& collatedSeries);
 
 ////////////////////////////////////////////////////////////
@@ -528,8 +529,8 @@ std::unordered_map<int, double> BuildVarianceByFaultCountFromCollatedData(
 /// @return True when variance is known and at or below the tolerance.
 ////////////////////////////////////////////////////////////
 bool IsZeroVarianceStratum(
-    int faultCount,
-    const std::unordered_map<int, double>& varianceByFaultCount,
+    std::size_t faultCount,
+    const std::unordered_map<std::size_t, double>& varianceByFaultCount,
     double zeroVarianceTolerance);
 
 ////////////////////////////////////////////////////////////
@@ -551,10 +552,10 @@ std::pair<double, double> ProbabilitySeriesFullBounds(
 /// @param excludedMassOut Sum of P(k) over excluded ideal / zero-variance strata.
 /// @return Pairs `(k, P(k))` for non-excluded positive probability strata.
 ////////////////////////////////////////////////////////////
-std::vector<std::pair<int, double>> CollectNonExcludedProbabilityMass(
+std::vector<std::pair<std::size_t, double>> CollectNonExcludedProbabilityMass(
     const std::vector<std::vector<double>>& probabilitySeries,
-    const std::unordered_map<int, double>& varianceByFaultCount,
-    const std::unordered_map<int, double>& expectationByFaultCount,
+    const std::unordered_map<std::size_t, double>& varianceByFaultCount,
+    const std::unordered_map<std::size_t, double>& expectationByFaultCount,
     double zeroVarianceTolerance,
     double& excludedMassOut);
 

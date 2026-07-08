@@ -19,6 +19,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <mutex>
 #include <set>
 #include <sstream>
@@ -71,7 +72,7 @@ std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> Erro
   for (const auto& [initialization, observableConfigs] : circuitConfigurations) {
     Simulator state(simulatorIdentifier, encodedQubitCount);
 
-    size_t endingCycleIndex = encodedCircuitRef.size();
+    std::size_t endingCycleIndex = encodedCircuitRef.size();
     if (!noisyInitalization) {
       state = encodedIdealInitalizationStates.at(initialization);
     }
@@ -80,7 +81,7 @@ std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> Erro
       endingCycleIndex--;
     }
 
-    for (size_t cycle = 0; cycle < endingCycleIndex; ++cycle) {
+    for (std::size_t cycle = 0; cycle < endingCycleIndex; ++cycle) {
       const auto& encodedLogicalInstructionCycleCircuits = encodedCircuitRef[cycle];
       state().Evolve(encodedLogicalInstructionCycleCircuits, faultConfiguration, noise);
     }
@@ -223,14 +224,20 @@ const std::vector<FaultEvent>& ErrorCorrectionCodeBase::GetFaultOutcomesForConte
       BuildFaultOutcomeCachePath(*this, noise, circuitIdentifier, initialization, observable);
   const std::string contextKey =
       BuildFaultOutcomeContextCacheKey(*this, noise, circuitIdentifier, initialization, observable);
+  const auto [channelIdentifier, localizationIdentifier] =
+      ParseParameterizedIdentifier(noise.GetNoiseIdentifier(false), "[]");
+  const bool shouldClearFaultOutcomes =
+      ShouldInvalidateCache() ||
+      ShouldInvalidateDataCache("Encoding", GetEncodingIdentifier(false)) ||
+      ShouldInvalidateDataCache("Channel", channelIdentifier) ||
+      ShouldInvalidateDataCache("Localization", localizationIdentifier);
 
-  if (ShouldInvalidateCache()) {
+  const bool clearedFaultOutcomes =
+      shouldClearFaultOutcomes && ClearCachePath(faultOutcomesPath);
+  if (clearedFaultOutcomes) {
     faultOutcomesByInitKey.erase(contextKey);
-    if (std::filesystem::exists(faultOutcomesPath)) {
-      std::error_code removeError;
-      std::filesystem::remove(faultOutcomesPath, removeError);
-    }
-  } else {
+  }
+  if (!clearedFaultOutcomes) {
     const auto cachedIt = faultOutcomesByInitKey.find(contextKey);
     if (cachedIt != faultOutcomesByInitKey.end()) {
       faultOutcomes = cachedIt->second;
@@ -301,7 +308,7 @@ std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t
 
     PauliFrame frame;
     frame.AddQubits(logicalQubits);
-    for (size_t cycle = 0; cycle < logicalCircuit.size(); ++cycle) {
+    for (std::size_t cycle = 0; cycle < logicalCircuit.size(); ++cycle) {
       frame.ApplyInstructionCycle(logicalCircuit[cycle]);
     }
     for (const auto& [physicalQubit, pauliLetters] : decodedFlips) {
@@ -354,11 +361,11 @@ FaultEvent ErrorCorrectionCodeBase::BuildFaultOutcomeBranch(
   cycleFaults.first.push_back(branch.siteIndex);
   cycleFaults.second.push_back(branch.operationLabelIndex);
 
-  size_t endingCycleIndex = encodedCircuit.size();
+  std::size_t endingCycleIndex = encodedCircuit.size();
   if (noisyObservables && endingCycleIndex > 0) {
     endingCycleIndex--;
   }
-  for (size_t cycle = 0; cycle < endingCycleIndex; ++cycle) {
+  for (std::size_t cycle = 0; cycle < endingCycleIndex; ++cycle) {
     state().Evolve(encodedCircuit[cycle], faultConfiguration, noise);
   }
 
@@ -452,7 +459,7 @@ std::vector<FaultEvent> ErrorCorrectionCodeBase::ComputeFaultOutcomes(
 
   std::vector<FaultEvent> generatedFaultEvents(branches.size());
   const std::string progressTag = "Generating fault outcomes";
-  ProgressBar progressBar(static_cast<int>(branches.size()), 1);
+  ProgressBar progressBar(branches.size(), 1);
   std::mutex extractionMutex;
 
   if (Verbose()) {
@@ -644,7 +651,9 @@ void ErrorCorrectionCodeBase::SaveFaultOutcomes(
   }
 
   for (const FaultEvent& faultEvent : faultOutcomesToSave) {
-    const std::uint32_t faultOperationTypeLength = static_cast<std::uint32_t>(faultEvent.faultOperationType.size());
+    const std::uint32_t faultOperationTypeLength = CheckedIntegerCast<std::uint32_t>(
+        faultEvent.faultOperationType.size(),
+        "ErrorCorrectionCodeBase::SaveFaultOutcomes fault operation type length");
     file.write(reinterpret_cast<const char*>(&faultOperationTypeLength), sizeof(faultOperationTypeLength));
     if (faultOperationTypeLength > 0) {
       file.write(faultEvent.faultOperationType.data(), faultOperationTypeLength);
@@ -654,16 +663,22 @@ void ErrorCorrectionCodeBase::SaveFaultOutcomes(
         reinterpret_cast<const char*>(&faultEvent.circuitLocation.cycleIndex),
         sizeof(faultEvent.circuitLocation.cycleIndex));
 
-    const std::uint32_t operationTypeLength = static_cast<std::uint32_t>(faultEvent.circuitLocation.operationType.size());
+    const std::uint32_t operationTypeLength = CheckedIntegerCast<std::uint32_t>(
+        faultEvent.circuitLocation.operationType.size(),
+        "ErrorCorrectionCodeBase::SaveFaultOutcomes operation type length");
     file.write(reinterpret_cast<const char*>(&operationTypeLength), sizeof(operationTypeLength));
     if (operationTypeLength > 0) {
       file.write(faultEvent.circuitLocation.operationType.data(), operationTypeLength);
     }
 
-    const std::uint32_t qubitCount = static_cast<std::uint32_t>(faultEvent.circuitLocation.qubits.size());
+    const std::uint32_t qubitCount = CheckedIntegerCast<std::uint32_t>(
+        faultEvent.circuitLocation.qubits.size(),
+        "ErrorCorrectionCodeBase::SaveFaultOutcomes qubit count");
     file.write(reinterpret_cast<const char*>(&qubitCount), sizeof(qubitCount));
     for (const QubitCoordinates& qubitCoordinates : faultEvent.circuitLocation.qubits) {
-      const std::uint16_t coordinateCount = static_cast<std::uint16_t>(qubitCoordinates.size());
+      const std::uint16_t coordinateCount = CheckedIntegerCast<std::uint16_t>(
+          qubitCoordinates.size(),
+          "ErrorCorrectionCodeBase::SaveFaultOutcomes qubit coordinate count");
       file.write(reinterpret_cast<const char*>(&coordinateCount), sizeof(coordinateCount));
       if (coordinateCount > 0) {
         file.write(
@@ -672,17 +687,23 @@ void ErrorCorrectionCodeBase::SaveFaultOutcomes(
       }
     }
 
-    const std::uint32_t outcomeCount = static_cast<std::uint32_t>(faultEvent.outcomes.size());
+    const std::uint32_t outcomeCount = CheckedIntegerCast<std::uint32_t>(
+        faultEvent.outcomes.size(),
+        "ErrorCorrectionCodeBase::SaveFaultOutcomes outcome count");
     file.write(reinterpret_cast<const char*>(&outcomeCount), sizeof(outcomeCount));
 
     for (const FaultOutcome& faultOutcome : faultEvent.outcomes) {
       file.write(reinterpret_cast<const char*>(&faultOutcome.probability), sizeof(faultOutcome.probability));
 
-      const std::uint32_t detectorCount = static_cast<std::uint32_t>(faultOutcome.detectors.size());
+      const std::uint32_t detectorCount = CheckedIntegerCast<std::uint32_t>(
+          faultOutcome.detectors.size(),
+          "ErrorCorrectionCodeBase::SaveFaultOutcomes detector count");
       file.write(reinterpret_cast<const char*>(&detectorCount), sizeof(detectorCount));
 
       for (const Detector& detector : faultOutcome.detectors) {
-        const std::uint32_t detectorEntryCount = static_cast<std::uint32_t>(detector.size());
+        const std::uint32_t detectorEntryCount = CheckedIntegerCast<std::uint32_t>(
+            detector.size(),
+            "ErrorCorrectionCodeBase::SaveFaultOutcomes detector entry count");
         file.write(reinterpret_cast<const char*>(&detectorEntryCount), sizeof(detectorEntryCount));
 
         std::vector<QubitCoordinates> detectorQubitCoordinates;
@@ -698,7 +719,9 @@ void ErrorCorrectionCodeBase::SaveFaultOutcomes(
             });
 
         for (const QubitCoordinates& qubitCoordinates : detectorQubitCoordinates) {
-          const std::uint16_t coordinateCount = static_cast<std::uint16_t>(qubitCoordinates.size());
+          const std::uint16_t coordinateCount = CheckedIntegerCast<std::uint16_t>(
+              qubitCoordinates.size(),
+              "ErrorCorrectionCodeBase::SaveFaultOutcomes detector coordinate count");
           file.write(reinterpret_cast<const char*>(&coordinateCount), sizeof(coordinateCount));
           if (coordinateCount > 0) {
             file.write(
@@ -707,7 +730,9 @@ void ErrorCorrectionCodeBase::SaveFaultOutcomes(
           }
 
           const std::vector<std::uint64_t>& measurementCycles = detector.at(qubitCoordinates);
-          const std::uint32_t measurementCycleCount = static_cast<std::uint32_t>(measurementCycles.size());
+          const std::uint32_t measurementCycleCount = CheckedIntegerCast<std::uint32_t>(
+              measurementCycles.size(),
+              "ErrorCorrectionCodeBase::SaveFaultOutcomes measurement cycle count");
           file.write(reinterpret_cast<const char*>(&measurementCycleCount), sizeof(measurementCycleCount));
           if (measurementCycleCount > 0) {
             file.write(
@@ -717,7 +742,9 @@ void ErrorCorrectionCodeBase::SaveFaultOutcomes(
         }
       }
 
-      const std::uint32_t observableEntryCount = static_cast<std::uint32_t>(faultOutcome.observables.size());
+      const std::uint32_t observableEntryCount = CheckedIntegerCast<std::uint32_t>(
+          faultOutcome.observables.size(),
+          "ErrorCorrectionCodeBase::SaveFaultOutcomes observable entry count");
       file.write(reinterpret_cast<const char*>(&observableEntryCount), sizeof(observableEntryCount));
 
       std::vector<QubitCoordinates> observableQubitCoordinates;
@@ -733,7 +760,9 @@ void ErrorCorrectionCodeBase::SaveFaultOutcomes(
           });
 
       for (const QubitCoordinates& qubitCoordinates : observableQubitCoordinates) {
-        const std::uint16_t coordinateCount = static_cast<std::uint16_t>(qubitCoordinates.size());
+        const std::uint16_t coordinateCount = CheckedIntegerCast<std::uint16_t>(
+            qubitCoordinates.size(),
+            "ErrorCorrectionCodeBase::SaveFaultOutcomes observable coordinate count");
         file.write(reinterpret_cast<const char*>(&coordinateCount), sizeof(coordinateCount));
         if (coordinateCount > 0) {
           file.write(
@@ -742,7 +771,9 @@ void ErrorCorrectionCodeBase::SaveFaultOutcomes(
         }
 
         const std::vector<char>& flips = faultOutcome.observables.at(qubitCoordinates);
-        const std::uint32_t flipCount = static_cast<std::uint32_t>(flips.size());
+        const std::uint32_t flipCount = CheckedIntegerCast<std::uint32_t>(
+            flips.size(),
+            "ErrorCorrectionCodeBase::SaveFaultOutcomes flip count");
         file.write(reinterpret_cast<const char*>(&flipCount), sizeof(flipCount));
         if (flipCount > 0) {
           file.write(flips.data(), flipCount);

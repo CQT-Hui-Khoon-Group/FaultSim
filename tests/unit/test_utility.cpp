@@ -27,6 +27,8 @@
 #include <chrono>
 #include <algorithm>
 #include <array>
+#include <cstdint>
+#include <limits>
 
 ///////////////////////////////////////////
 /// @brief Test fixture for utility function and data structure tests
@@ -293,6 +295,87 @@ TEST_F(UtilityTest, ShouldInvalidateCacheFollowsResetFlag) {
 }
 
 ///////////////////////////////////////////
+/// @brief Cache path clearing only removes a path once per process.
+///////////////////////////////////////////
+TEST_F(UtilityTest, ClearCachePathDoesNotRemoveRegeneratedPathAgain) {
+    const std::filesystem::path cacheDir = testDir / "clear_cache_path";
+    std::filesystem::create_directories(cacheDir);
+    const std::filesystem::path firstMarker = cacheDir / "first_marker.txt";
+    {
+        std::ofstream marker(firstMarker);
+        marker << "first";
+    }
+    ASSERT_TRUE(std::filesystem::exists(firstMarker));
+
+    EXPECT_TRUE(ClearCachePath(cacheDir));
+    EXPECT_FALSE(std::filesystem::exists(cacheDir));
+
+    std::filesystem::create_directories(cacheDir);
+    const std::filesystem::path secondMarker = cacheDir / "second_marker.txt";
+    {
+        std::ofstream marker(secondMarker);
+        marker << "second";
+    }
+    ASSERT_TRUE(std::filesystem::exists(secondMarker));
+
+    EXPECT_FALSE(ClearCachePath(cacheDir));
+    EXPECT_TRUE(std::filesystem::exists(secondMarker));
+}
+
+///////////////////////////////////////////
+/// @brief Clear-data target construction canonicalizes modules, submodules, and identifiers.
+///////////////////////////////////////////
+TEST_F(UtilityTest, ConstructDataCacheClearTargetIdentifierCanonicalizesTargets) {
+    EXPECT_EQ(ConstructDataCacheClearTargetIdentifier("Data"), "Data");
+    EXPECT_EQ(ConstructDataCacheClearTargetIdentifier("Memory"), "Memory");
+    EXPECT_EQ(ConstructDataCacheClearTargetIdentifier("CliNR"), "CliNR");
+    EXPECT_EQ(
+        ConstructDataCacheClearTargetIdentifier("Nonunitary( 2 | 0 )"),
+        "Nonunitary(2|0)");
+    EXPECT_EQ(
+        ConstructDataCacheClearTargetIdentifier("PauliTwirling(Unitary(Z))"),
+        "PauliTwirling(Unitary(Z))");
+
+    EXPECT_THROW(
+        ConstructDataCacheClearTargetIdentifier("memory"),
+        std::invalid_argument);
+    EXPECT_THROW(
+        ConstructDataCacheClearTargetIdentifier("UnknownModule"),
+        std::invalid_argument);
+}
+
+///////////////////////////////////////////
+/// @brief Clear-data matching handles broad modules, submodules, exact identifiers, and nested identifiers.
+///////////////////////////////////////////
+TEST_F(UtilityTest, ShouldInvalidateDataCacheMatchesTargetForms) {
+    const auto priorTargets = CLEAR_DATA_TARGETS;
+
+    CLEAR_DATA_TARGETS.clear();
+    CLEAR_DATA_TARGETS.insert("Channel");
+    EXPECT_TRUE(ShouldInvalidateDataCache("Channel", "Unitary(Z)"));
+    EXPECT_FALSE(ShouldInvalidateDataCache("Encoding", "CliNR(2)"));
+
+    CLEAR_DATA_TARGETS.clear();
+    CLEAR_DATA_TARGETS.insert("Nonunitary");
+    EXPECT_TRUE(ShouldInvalidateDataCache("Channel", "Nonunitary(2|0)"));
+    EXPECT_TRUE(ShouldInvalidateDataCache("Channel", "PauliTwirling(Nonunitary(2|0))"));
+    EXPECT_FALSE(ShouldInvalidateDataCache("Channel", "Unitary(Z)"));
+
+    CLEAR_DATA_TARGETS.clear();
+    CLEAR_DATA_TARGETS.insert("Nonunitary(2|0)");
+    EXPECT_TRUE(ShouldInvalidateDataCache("Channel", "Nonunitary(2|0)"));
+    EXPECT_TRUE(ShouldInvalidateDataCache("Channel", "PauliTwirling(Nonunitary(2|0))"));
+    EXPECT_FALSE(ShouldInvalidateDataCache("Channel", "Nonunitary(3|0)"));
+
+    CLEAR_DATA_TARGETS.clear();
+    CLEAR_DATA_TARGETS.insert("Data");
+    EXPECT_TRUE(ShouldInvalidateDataCache("Data", ""));
+    EXPECT_FALSE(ShouldInvalidateDataCache("Channel", ""));
+
+    CLEAR_DATA_TARGETS = priorTargets;
+}
+
+///////////////////////////////////////////
 /// @brief Test for FaultEntry data structure construction
 ///
 /// This test checks the FaultEntry struct that represents individual
@@ -487,6 +570,91 @@ TEST_F(UtilityTest, ParseFloatingPointRejectsMalformedOrNonFiniteTokens) {
     EXPECT_THROW(ParseFloatingPoint("nan", "test"), std::invalid_argument);
     EXPECT_THROW(ParseFloatingPoint("inf", "test"), std::invalid_argument);
     EXPECT_THROW(ParseFloatingPoint("", "test"), std::invalid_argument);
+}
+
+TEST_F(UtilityTest, ParseSizeAcceptsOnlyWholeNonNegativeTokens) {
+    EXPECT_EQ(ParseSize("0", "test"), std::size_t{0});
+    EXPECT_EQ(ParseSize("42", "test"), std::size_t{42});
+    EXPECT_EQ(ParseSize("+42", "test"), std::size_t{42});
+
+    EXPECT_THROW(ParseSize("", "test"), std::invalid_argument);
+    EXPECT_THROW(ParseSize("+", "test"), std::invalid_argument);
+    EXPECT_THROW(ParseSize("-1", "test"), std::invalid_argument);
+    EXPECT_THROW(ParseSize("42x", "test"), std::invalid_argument);
+    EXPECT_THROW(ParseSize(" 42", "test"), std::invalid_argument);
+    EXPECT_THROW(ParseSize("42 ", "test"), std::invalid_argument);
+
+    const std::string overflowToken = std::to_string(std::numeric_limits<std::uint64_t>::max()) + "0";
+    EXPECT_THROW(ParseSize(overflowToken, "test"), std::invalid_argument);
+}
+
+TEST_F(UtilityTest, ParsePositiveSizeRejectsZeroAndMalformedTokens) {
+    EXPECT_EQ(ParsePositiveSize("1", "test"), std::size_t{1});
+    EXPECT_EQ(ParsePositiveSize("+7", "test"), std::size_t{7});
+
+    EXPECT_THROW(ParsePositiveSize("0", "test"), std::invalid_argument);
+    EXPECT_THROW(ParsePositiveSize("-1", "test"), std::invalid_argument);
+    EXPECT_THROW(ParsePositiveSize("1x", "test"), std::invalid_argument);
+
+    const std::string overflowToken = std::to_string(std::numeric_limits<std::uint64_t>::max()) + "0";
+    EXPECT_THROW(ParsePositiveSize(overflowToken, "test"), std::invalid_argument);
+}
+
+TEST_F(UtilityTest, ParseUInt64AcceptsOnlyWholeNonNegativeTokens) {
+    EXPECT_EQ(ParseUInt64("0", "test"), std::uint64_t{0});
+    EXPECT_EQ(ParseUInt64("+42", "test"), std::uint64_t{42});
+    EXPECT_EQ(
+        ParseUInt64(std::to_string(std::numeric_limits<std::uint64_t>::max()), "test"),
+        std::numeric_limits<std::uint64_t>::max());
+
+    EXPECT_THROW(ParseUInt64("18446744073709551616", "test"), std::invalid_argument);
+    EXPECT_THROW(ParseUInt64("-1", "test"), std::invalid_argument);
+    EXPECT_THROW(ParseUInt64("12x", "test"), std::invalid_argument);
+}
+
+TEST_F(UtilityTest, ParsePositiveUInt64RejectsZeroAndOverflow) {
+    EXPECT_EQ(ParsePositiveUInt64("1", "test"), std::uint64_t{1});
+    EXPECT_EQ(ParsePositiveUInt64("+42", "test"), std::uint64_t{42});
+    EXPECT_EQ(
+        ParsePositiveUInt64(std::to_string(std::numeric_limits<std::uint64_t>::max()), "test"),
+        std::numeric_limits<std::uint64_t>::max());
+
+    EXPECT_THROW(ParsePositiveUInt64("0", "test"), std::invalid_argument);
+    EXPECT_THROW(ParsePositiveUInt64("18446744073709551616", "test"), std::invalid_argument);
+    EXPECT_THROW(ParsePositiveUInt64("-1", "test"), std::invalid_argument);
+    EXPECT_THROW(ParsePositiveUInt64("12x", "test"), std::invalid_argument);
+}
+
+TEST_F(UtilityTest, PositiveAndNonNegativeFloatingParsersEnforceDomains) {
+    EXPECT_DOUBLE_EQ(ParsePositiveFloatingPoint("1e-4", "test"), 1e-4);
+    EXPECT_DOUBLE_EQ(ParsePositiveFloatingPoint("+2.5", "test"), 2.5);
+    EXPECT_DOUBLE_EQ(ParseNonNegativeFloatingPoint("0", "test"), 0.0);
+    EXPECT_DOUBLE_EQ(ParseNonNegativeFloatingPoint("2.5", "test"), 2.5);
+
+    EXPECT_THROW(ParsePositiveFloatingPoint("0", "test"), std::invalid_argument);
+    EXPECT_THROW(ParsePositiveFloatingPoint("-1", "test"), std::invalid_argument);
+    EXPECT_THROW(ParsePositiveFloatingPoint("nan", "test"), std::invalid_argument);
+    EXPECT_THROW(ParsePositiveFloatingPoint("inf", "test"), std::invalid_argument);
+    EXPECT_THROW(ParsePositiveFloatingPoint("1x", "test"), std::invalid_argument);
+
+    EXPECT_THROW(ParseNonNegativeFloatingPoint("-1", "test"), std::invalid_argument);
+    EXPECT_THROW(ParseNonNegativeFloatingPoint("nan", "test"), std::invalid_argument);
+    EXPECT_THROW(ParseNonNegativeFloatingPoint("inf", "test"), std::invalid_argument);
+    EXPECT_THROW(ParseNonNegativeFloatingPoint("1x", "test"), std::invalid_argument);
+}
+
+TEST_F(UtilityTest, CheckedIntegerCastChecksIntegralBounds) {
+    EXPECT_EQ(CheckedIntegerCast<std::uint8_t>(std::uint16_t{255}, "test"), std::uint8_t{255});
+    EXPECT_EQ(CheckedIntegerCast<int>(std::uint16_t{42}, "test"), 42);
+    EXPECT_EQ(CheckedIntegerCast<std::int8_t>(int{127}, "test"), std::int8_t{127});
+    EXPECT_EQ(CheckedIntegerCast<std::int8_t>(int{-128}, "test"), std::int8_t{-128});
+
+    EXPECT_THROW(CheckedIntegerCast<std::size_t>(-1, "test"), std::overflow_error);
+    const std::uint64_t tooLargeForInt = std::numeric_limits<int>::max();
+    EXPECT_THROW(CheckedIntegerCast<int>(tooLargeForInt + 1ULL, "test"), std::overflow_error);
+    EXPECT_THROW(CheckedIntegerCast<std::uint8_t>(std::uint16_t{256}, "test"), std::overflow_error);
+    EXPECT_THROW(CheckedIntegerCast<std::int8_t>(int{128}, "test"), std::overflow_error);
+    EXPECT_THROW(CheckedIntegerCast<std::int8_t>(int{-129}, "test"), std::overflow_error);
 }
 
 TEST_F(UtilityTest, FormatLogGroupedPointColumnsGroupsDecades) {
@@ -1147,7 +1315,7 @@ TEST_F(UtilityTest, FileTimestampNonexistentFiles) {
 /// studies with multiple noise levels and configurations.
 ///////////////////////////////////////////
 TEST_F(UtilityTest, WriteAndReadStratifiedRejectionResults) {
-    std::map<std::int64_t, std::map<int, ExperimentStats>> results;
+    std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> results;
     results[QuantizeDouble(0.1)][1] = {1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0};
     results[QuantizeDouble(0.1)][2] = {2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0};
     results[QuantizeDouble(0.2)][1] = {3.0, 6.0, 9.0, 12.0, 15.0, 18.0, 21.0, 24.0};

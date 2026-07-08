@@ -15,6 +15,7 @@
 #include "None.hpp"
 
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <stdexcept>
 
@@ -66,11 +67,11 @@ std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> None
   }
 
   for (const auto& [initialization, observableConfigs] : circuitConfigurations) {
-    const int numEncodedQubits = encodedQubitCount;
+    const std::uint64_t numEncodedQubits = encodedQubitCount;
     Simulator state(simulatorIdentifier, numEncodedQubits);
 
-    size_t startingIndex = 0;
-    size_t endingIndex = encodedCircuitRef.size();
+    std::size_t startingIndex = 0;
+    std::size_t endingIndex = encodedCircuitRef.size();
     if (!noisyInitalization) {
       state = encodedIdealInitalizationStates.at(initialization);
     } else {
@@ -82,7 +83,7 @@ std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> None
       endingIndex--;
     }
 
-    for (size_t subcircuitIndex = startingIndex; subcircuitIndex < endingIndex; subcircuitIndex++) {
+    for (std::size_t subcircuitIndex = startingIndex; subcircuitIndex < endingIndex; subcircuitIndex++) {
       const auto& mainCircuitLayout = encodedCircuitRef[subcircuitIndex][0];
       state().Evolve({mainCircuitLayout}, faultConfiguration, noise);
     }
@@ -181,7 +182,7 @@ void None::EncodeCircuit(
   }
 
   encodedCircuit = std::move(encodedCircuitLocal);
-  encodedQubitCount = logicalQubitCount;
+  encodedQubitCount = logicalQubits.size();
 }
 
 Simulator None::EncodeState(
@@ -189,7 +190,7 @@ Simulator None::EncodeState(
     Noise& noise,
     const std::string& simulatorIdentifier) {
   (void)(noise);
-  const size_t numLogicalQubits = logicalQubits.size();
+  const std::size_t numLogicalQubits = logicalQubits.size();
   Simulator encodedState(simulatorIdentifier, numLogicalQubits);
 
   for (const auto& logicalQubit : logicalQubits) {

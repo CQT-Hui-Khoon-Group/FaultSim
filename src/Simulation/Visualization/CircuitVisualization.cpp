@@ -37,7 +37,7 @@ std::string QubitLabel(
     const QubitCoordinates& q) {
   std::ostringstream oss;
   oss << "$";
-  for (size_t i = 0; i < q.size(); ++i) {
+  for (std::size_t i = 0; i < q.size(); ++i) {
     if (i) {
       oss << ",";
     }
@@ -65,18 +65,18 @@ std::vector<QubitCoordinates> CollectSortedQubits(
   return std::vector<QubitCoordinates>(qs.begin(), qs.end());
 }
 
-std::map<QubitCoordinates, int> WireRowMap(
+std::map<QubitCoordinates, std::size_t> WireRowMap(
     const std::vector<QubitCoordinates>& sorted) {
-  std::map<QubitCoordinates, int> m;
-  for (size_t i = 0; i < sorted.size(); ++i) {
-    m[sorted[i]] = static_cast<int>(i);
+  std::map<QubitCoordinates, std::size_t> m;
+  for (std::size_t i = 0; i < sorted.size(); ++i) {
+    m[sorted[i]] = i;
   }
   return m;
 }
 
 InstructionCycle MergeAtDepth(
     const std::vector<CircuitLayout>& batch,
-    size_t depth) {
+    std::size_t depth) {
   InstructionCycle merged;
   for (const auto& layout : batch) {
     if (depth >= layout.size()) {
@@ -91,9 +91,9 @@ InstructionCycle MergeAtDepth(
   return merged;
 }
 
-size_t MaxDepth(
+std::size_t MaxDepth(
     const std::vector<CircuitLayout>& batch) {
-  size_t d = 0;
+  std::size_t d = 0;
   for (const auto& layout : batch) {
     d = std::max(d, layout.size());
   }
@@ -103,10 +103,10 @@ size_t MaxDepth(
 int ApproximateVisibleLatexChars(
     const std::string& s) {
   int visible = 0;
-  for (size_t i = 0; i < s.size(); ++i) {
+  for (std::size_t i = 0; i < s.size(); ++i) {
     const char c = s[i];
     if (c == '\\') {
-      size_t j = i + 1;
+      std::size_t j = i + 1;
       while (j < s.size() && std::isalpha(static_cast<unsigned char>(s[j])) != 0) {
         ++j;
       }
@@ -163,8 +163,8 @@ Column MakeFaultColumn(
     int slot,
     const SampledFaultConfiguration& faults,
     const std::vector<std::pair<CircuitLocation, uint8_t>>& encodedLocalizedSchedule,
-    const std::map<QubitCoordinates, int>& wireRow,
-    int numWires) {
+    const std::map<QubitCoordinates, std::size_t>& wireRow,
+    std::size_t numWires) {
   Column col(numWires, "\\qw ");
   const auto cycleFaultConfigurationIt = faults.find(noisyIdx);
   if (cycleFaultConfigurationIt == faults.end()) {
@@ -182,7 +182,7 @@ Column MakeFaultColumn(
       if (!wireRow.contains(q)) {
         continue;
       }
-      const int r = wireRow.at(q);
+      const std::size_t r = wireRow.at(q);
       col[r] =
           gatePrefix + "{" + body + "} ";
     }
@@ -192,7 +192,7 @@ Column MakeFaultColumn(
 
 std::vector<IdealPlacedOperation> FlattenCycleOperations(
     const InstructionCycle& cycle,
-    const std::map<QubitCoordinates, int>& wireRow) {
+    const std::map<QubitCoordinates, std::size_t>& wireRow) {
   std::vector<IdealPlacedOperation> placed;
   std::vector<std::string> opOrder;
   opOrder.reserve(cycle.size());
@@ -204,7 +204,7 @@ std::vector<IdealPlacedOperation> FlattenCycleOperations(
   for (const std::string& op : opOrder) {
     const auto& qubits = cycle.at(op);
     if (TWO_QUBIT_OPERATIONS.contains(op) && qubits.size() >= 2) {
-      for (size_t k = 0; k + 1 < qubits.size(); k += 2) {
+      for (std::size_t k = 0; k + 1 < qubits.size(); k += 2) {
         const auto& q0 = qubits[k];
         const auto& q1 = qubits[k + 1];
         if (!wireRow.contains(q0) || !wireRow.contains(q1)) {
@@ -239,10 +239,10 @@ std::vector<IdealPlacedOperation> FlattenCycleOperations(
 }
 
 bool OverlapsRange(
-    int loA,
-    int hiA,
-    int loB,
-    int hiB) {
+    std::size_t loA,
+    std::size_t hiA,
+    std::size_t loB,
+    std::size_t hiB) {
   return std::max(loA, loB) <= std::min(hiA, hiB);
 }
 
@@ -275,20 +275,21 @@ bool CanPlaceWithoutConflict(
 
 Column RenderIdealColumn(
     const std::vector<IdealPlacedOperation>& columnOps,
-    int numWires) {
+    std::size_t numWires) {
   Column col(numWires, "\\qw ");
   for (const auto& gate : columnOps) {
     if (gate.isTwoQubit) {
-      const int controlRow = gate.rowA;
-      const int targetRow = gate.rowB;
-      const int span = targetRow - controlRow;
+      const std::size_t controlRow = gate.rowA;
+      const std::size_t targetRow = gate.rowB;
+      const auto span =
+          static_cast<std::ptrdiff_t>(targetRow) - static_cast<std::ptrdiff_t>(controlRow);
       if ((gate.op == "CNOT" || gate.op == "CX") && span != 0) {
         col[controlRow] = "\\ctrl{" + std::to_string(span) + "} ";
         col[targetRow] = "\\targ{} ";
       } else if (gate.op == "SWAP" && span != 0) {
-        const int rowLo = std::min(gate.rowA, gate.rowB);
-        const int rowHi = std::max(gate.rowA, gate.rowB);
-        const int swapSpan = rowHi - rowLo;
+        const std::size_t rowLo = std::min(gate.rowA, gate.rowB);
+        const std::size_t rowHi = std::max(gate.rowA, gate.rowB);
+        const std::size_t swapSpan = rowHi - rowLo;
         col[rowLo] = "\\swap{" + std::to_string(swapSpan) + "} ";
         col[rowHi] = "\\targX{} ";
       } else if ((gate.op == "CY" || gate.op == "CZ") && span != 0) {
@@ -317,8 +318,8 @@ Column RenderIdealColumn(
 
 std::vector<Column> MakeIdealColumns(
     const InstructionCycle& cycle,
-    const std::map<QubitCoordinates, int>& wireRow,
-    int numWires) {
+    const std::map<QubitCoordinates, std::size_t>& wireRow,
+    std::size_t numWires) {
   const auto gates = FlattenCycleOperations(cycle, wireRow);
   if (gates.empty()) {
     return {Column(numWires, "\\qw ")};
@@ -328,7 +329,7 @@ std::vector<Column> MakeIdealColumns(
   std::vector<std::vector<char>> packedOccupied;
   for (const auto& gate : gates) {
     bool placed = false;
-    for (size_t ci = 0; ci < packedColumns.size(); ++ci) {
+    for (std::size_t ci = 0; ci < packedColumns.size(); ++ci) {
       if (!CanPlaceWithoutConflict(gate, packedColumns[ci], packedOccupied[ci])) {
         continue;
       }
@@ -363,8 +364,8 @@ bool IsMeasurementOperationType(
 Column MakeConceptualNoiseColumn(
     std::uint64_t globalTime,
     const std::vector<std::pair<CircuitLocation, std::string>>& sites,
-    const std::map<QubitCoordinates, int>& wireRow,
-    int numWires,
+    const std::map<QubitCoordinates, std::size_t>& wireRow,
+    std::size_t numWires,
     const ConceptualNoiseSiteFilter* filter) {
   Column col(numWires, "\\qw ");
   for (const auto& [loc, label] : sites) {
@@ -384,7 +385,7 @@ Column MakeConceptualNoiseColumn(
       if (!wireRow.contains(q)) {
         continue;
       }
-      const int r = wireRow.at(q);
+      const std::size_t r = wireRow.at(q);
       const std::string gateBody = "\\Fsglabel{" + label + "}";
       const std::string gatePrefix = GatePrefixWithAdaptiveWidth(gateBody, "fsnoisechannel", 1.08, 0.98);
       col[r] =
@@ -454,11 +455,11 @@ std::vector<std::vector<CircuitLayout>> BuildEvolveBatchesErrorCorrectionCodeBas
     const std::vector<std::vector<CircuitLayout>>& encoded,
     bool noisyObservables) {
   std::vector<std::vector<CircuitLayout>> batches;
-  size_t ending = encoded.size();
+  std::size_t ending = encoded.size();
   if (noisyObservables && ending > 0) {
     ending--;
   }
-  for (size_t c = 0; c < ending; ++c) {
+  for (std::size_t c = 0; c < ending; ++c) {
     batches.push_back(encoded[c]);
   }
   if (noisyObservables && !encoded.empty()) {
@@ -472,16 +473,16 @@ std::vector<std::vector<CircuitLayout>> BuildEvolveBatchesNone(
     bool noisyInitalization,
     bool noisyObservables) {
   std::vector<std::vector<CircuitLayout>> batches;
-  size_t ending = encoded.size();
+  std::size_t ending = encoded.size();
   if (noisyObservables && ending > 0) {
     ending--;
   }
-  size_t start = 0;
+  std::size_t start = 0;
   if (noisyInitalization && !encoded.empty()) {
     batches.push_back({encoded[0][0]});
     start = 1;
   }
-  for (size_t s = start; s < ending; ++s) {
+  for (std::size_t s = start; s < ending; ++s) {
     batches.push_back({encoded[s][0]});
   }
   if (noisyObservables && !encoded.empty()) {
@@ -493,18 +494,18 @@ std::vector<std::vector<CircuitLayout>> BuildEvolveBatchesNone(
 std::vector<std::vector<CircuitLayout>> BuildEvolveBatchesCliNR(
     const std::vector<std::vector<CircuitLayout>>& encoded,
     bool noisyInitalization,
-    int numSubcircuits,
+    std::size_t numSubcircuits,
     const CircuitLayout& swapCircuit) {
   std::vector<std::vector<CircuitLayout>> batches;
-  size_t idx = 0;
+  std::size_t idx = 0;
   if (noisyInitalization) {
     if (idx < encoded.size()) {
       batches.push_back({encoded[idx][0]});
       ++idx;
     }
   }
-  for (int r = 0; r < numSubcircuits; ++r) {
-    for (int step = 0; step < 4; ++step) {
+  for (std::size_t r = 0; r < numSubcircuits; ++r) {
+    for (std::size_t step = 0; step < 4; ++step) {
       if (idx < encoded.size()) {
         batches.push_back({encoded[idx][0]});
         ++idx;
@@ -550,10 +551,10 @@ void ExportCircuitDiagram(
   if (wires.empty()) {
     return;
   }
-  const std::map<QubitCoordinates, int> wireRow = WireRowMap(wires);
-  const int numWires = wires.size();
+  const std::map<QubitCoordinates, std::size_t> wireRow = WireRowMap(wires);
+  const std::size_t numWires = wires.size();
 
-  size_t totalTimesteps = 0;
+  std::size_t totalTimesteps = 0;
   for (const auto& batch : batches) {
     totalTimesteps += MaxDepth(batch);
   }
@@ -563,8 +564,8 @@ void ExportCircuitDiagram(
   std::uint64_t globalTime = 0;
 
   for (const auto& batch : batches) {
-    const size_t maxD = MaxDepth(batch);
-    for (size_t depth = 0; depth < maxD; ++depth) {
+    const std::size_t maxD = MaxDepth(batch);
+    for (std::size_t depth = 0; depth < maxD; ++depth) {
       const InstructionCycle merged = MergeAtDepth(batch, depth);
       const bool hasMoreTimesteps =
           globalTime + 1u < totalTimesteps;
@@ -575,7 +576,7 @@ void ExportCircuitDiagram(
         }
         const auto idealColumns = MakeIdealColumns(merged, wireRow, numWires);
         columns.insert(columns.end(), idealColumns.begin(), idealColumns.end());
-        const size_t lastIdealIdx = columns.size() - 1;
+        const std::size_t lastIdealIdx = columns.size() - 1;
         Column postFault = MakeFaultColumn(noisyIdx, 1, faults, encodedLocalizedSchedule, wireRow, numWires);
         const bool havePostFault = !ColumnIsQuietWireOnly(postFault);
         if (havePostFault) {
@@ -604,7 +605,7 @@ void ExportCircuitDiagram(
         }
         const auto idealColumns = MakeIdealColumns(merged, wireRow, numWires);
         columns.insert(columns.end(), idealColumns.begin(), idealColumns.end());
-        const size_t lastIdealColIdx = columns.size() - 1;
+        const std::size_t lastIdealColIdx = columns.size() - 1;
         Column postNoise = MakeConceptualNoiseColumn(
             globalTime, params.conceptualNoiseSites, wireRow, numWires, &postFilter);
         if (ColumnHasConceptualNoise(postNoise)) {
@@ -637,9 +638,9 @@ void ExportCircuitDiagram(
   doc << "\\tikzset{operator/.append style={inner xsep=1.5pt,inner ysep=1.2pt,minimum width=0pt}}\n";
   doc << "\\begin{document}\n";
 
-  constexpr size_t maxColumnsPerQuantikz = 32;
-  for (size_t chunkStart = 0; chunkStart < columns.size();) {
-    size_t chunkEnd = std::min(chunkStart + maxColumnsPerQuantikz, columns.size());
+  constexpr std::size_t maxColumnsPerQuantikz = 32;
+  for (std::size_t chunkStart = 0; chunkStart < columns.size();) {
+    std::size_t chunkEnd = std::min(chunkStart + maxColumnsPerQuantikz, columns.size());
     while (chunkEnd < columns.size() && chunkEnd > chunkStart + 1 &&
            columns[chunkEnd - 1][0].find("\\slice") != std::string::npos) {
       --chunkEnd;
@@ -651,9 +652,9 @@ void ExportCircuitDiagram(
            "slice style={densely dashed,thin,gray!60},"
            "slice label style={font=\\scriptsize,inner sep=4pt,text depth=1.5pt}]\n";
 
-    for (int r = 0; r < numWires; ++r) {
+    for (std::size_t r = 0; r < numWires; ++r) {
       doc << "\\lstick{" << QubitLabel(wires[r]) << "} & ";
-      for (size_t ci = chunkStart; ci < chunkEnd; ++ci) {
+      for (std::size_t ci = chunkStart; ci < chunkEnd; ++ci) {
         doc << columns[ci][r];
         if (ci + 1 < chunkEnd) {
           doc << " & ";

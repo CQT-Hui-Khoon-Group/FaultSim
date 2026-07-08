@@ -20,6 +20,7 @@
 #include <scip/scipdefplugins.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <numeric>
@@ -27,7 +28,21 @@
 ////////////////////////////////////////////////////////////
 /// @brief Number of single-qubit Pauli eigenstates used by Memory composites.
 ////////////////////////////////////////////////////////////
-static constexpr int MEMORY_STATE_COUNT = 6;
+static constexpr std::size_t MEMORY_STATE_COUNT = 6;
+
+////////////////////////////////////////////////////////////
+/// @brief Eigen dimension for memory state matrices.
+////////////////////////////////////////////////////////////
+static constexpr Eigen::Index MEMORY_STATE_DIMENSION = 6;
+
+////////////////////////////////////////////////////////////
+/// @brief Plus/minus state index pairs for X, Y, and Z bases.
+////////////////////////////////////////////////////////////
+static constexpr std::array<std::pair<std::size_t, std::size_t>, 3> MEMORY_STATE_PAIRS = {{
+    {0, 1},
+    {2, 3},
+    {4, 5},
+}};
 
 ////////////////////////////////////////////////////////////
 /// @brief Relative tolerance when comparing reference memory noise parameters.
@@ -62,7 +77,7 @@ static constexpr double MEMORY_VARIANCE_BOUND_FALLBACK = 4.0;
 Memory::Memory(
     const std::string& circuitIdentifier,
     const std::string& noiseScheme,
-    const std::tuple<double, double, int>& noiseRange,
+    const std::tuple<double, double, std::size_t>& noiseRange,
     const std::string& physicalMetric,
     const std::string& encodingScheme,
     const std::vector<std::string>& decoderNames,
@@ -268,11 +283,11 @@ std::vector<std::vector<double>> Memory::AggregateData(
     }
   }
 
-  size_t numDataVectors = alignedComponentResults.begin()->second.size();
+  std::size_t numDataVectors = alignedComponentResults.begin()->second.size();
   if (numDataVectors == 0) {
     throw std::invalid_argument("Memory::AggregateData: empty component matrix");
   }
-  size_t numDataPoints = alignedComponentResults.begin()->second[0].size();
+  std::size_t numDataPoints = alignedComponentResults.begin()->second[0].size();
   const auto [varianceCol, lowerCICol, upperCICol] = uncertaintyColumns;
   const bool hasVariance = varianceCol >= 0;
   const bool hasLowerCI = lowerCICol >= 0;
@@ -283,6 +298,9 @@ std::vector<std::vector<double>> Memory::AggregateData(
   ValidateUncertaintyColumn(varianceCol, numDataVectors, "variance", "Memory::AggregateData");
   ValidateUncertaintyColumn(lowerCICol, numDataVectors, "lower CI", "Memory::AggregateData");
   ValidateUncertaintyColumn(upperCICol, numDataVectors, "upper CI", "Memory::AggregateData");
+  const std::size_t varianceColumn = hasVariance ? static_cast<std::size_t>(varianceCol) : 0;
+  const std::size_t lowerCIColumn = hasLowerCI ? static_cast<std::size_t>(lowerCICol) : 0;
+  const std::size_t upperCIColumn = hasUpperCI ? static_cast<std::size_t>(upperCICol) : 0;
   const double zScore = hasLowerCI ? NormalDistributionQuantile(confidenceLevel) : 0.0;
 
   if (normalizedArgs == MEMORY_WRST) {
@@ -302,7 +320,7 @@ std::vector<std::vector<double>> Memory::AggregateData(
           Memory::BuildMemoryPairMatrixAtPhysicalMetricIndex(
               alignedComponentResults,
               referenceIndex,
-              varianceCol);
+              varianceColumn);
       selectedStateCoefficients = Memory::SolveLowestVarianceWorstStateWithScip(
           referenceInfidelityMatrix,
           referenceVarianceMatrix,
@@ -312,7 +330,7 @@ std::vector<std::vector<double>> Memory::AggregateData(
     std::vector<std::vector<double>> aggregatedData(numDataVectors, std::vector<double>(numDataPoints, 0.0));
     aggregatedData[0] = alignedComponentResults.begin()->second[0];
 
-    for (size_t physicalMetricIndex = 0; physicalMetricIndex < numDataPoints; ++physicalMetricIndex) {
+    for (std::size_t physicalMetricIndex = 0; physicalMetricIndex < numDataPoints; ++physicalMetricIndex) {
       const Eigen::MatrixXd pointInfidelityMatrix =
           Memory::BuildMemoryPairMatrixAtPhysicalMetricIndex(
               alignedComponentResults,
@@ -325,7 +343,7 @@ std::vector<std::vector<double>> Memory::AggregateData(
         pointVarianceMatrix = Memory::BuildMemoryPairMatrixAtPhysicalMetricIndex(
             alignedComponentResults,
             physicalMetricIndex,
-            varianceCol);
+            varianceColumn);
         pointFreeCoefficients =
             Memory::SolveMinimumVarianceDecompositionWithScip(selectedStateCoefficients, pointVarianceMatrix);
         hasPointVarianceMatrix = true;
@@ -334,12 +352,12 @@ std::vector<std::vector<double>> Memory::AggregateData(
             Memory::BuildMemoryPairMatrixAtPhysicalMetricIndex(
                 alignedComponentResults,
                 physicalMetricIndex,
-                lowerCICol);
+                lowerCIColumn);
         const Eigen::MatrixXd pointUpperCIMatrix =
             Memory::BuildMemoryPairMatrixAtPhysicalMetricIndex(
                 alignedComponentResults,
                 physicalMetricIndex,
-                upperCICol);
+                upperCIColumn);
         pointVarianceMatrix =
             ((0.5 * (pointUpperCIMatrix - pointLowerCIMatrix).array().abs()) / zScore).square().matrix();
         hasPointVarianceMatrix = true;
@@ -356,13 +374,13 @@ std::vector<std::vector<double>> Memory::AggregateData(
             squaredPointFreeCoefficients.dot(pointVarianceMatrix * squaredPointFreeCoefficients);
       }
       if (hasVariance) {
-        aggregatedData[varianceCol][physicalMetricIndex] = aggregateVariance;
+        aggregatedData[varianceColumn][physicalMetricIndex] = aggregateVariance;
       }
       if (hasLowerCI) {
         const double aggregateHalfCI = zScore * std::sqrt(std::max(0.0, aggregateVariance));
-        aggregatedData[lowerCICol][physicalMetricIndex] =
+        aggregatedData[lowerCIColumn][physicalMetricIndex] =
             std::clamp(aggregatedData[1][physicalMetricIndex] - aggregateHalfCI, 0.0, 1.0);
-        aggregatedData[upperCICol][physicalMetricIndex] =
+        aggregatedData[upperCIColumn][physicalMetricIndex] =
             std::clamp(aggregatedData[1][physicalMetricIndex] + aggregateHalfCI, 0.0, 1.0);
       }
     }
@@ -388,8 +406,8 @@ std::vector<std::vector<double>> Memory::AggregateData(
       }
     }
 
-    for (size_t i = 0; i < numDataVectors; i++) {
-      for (size_t k = 0; k < numDataPoints; k++) {
+    for (std::size_t i = 0; i < numDataVectors; i++) {
+      for (std::size_t k = 0; k < numDataPoints; k++) {
         const double weight = componentWeight.at(componentConfig);
         aggregatedData[i][k] += componentDataVectors[i][k] * weight;
       }
@@ -397,27 +415,27 @@ std::vector<std::vector<double>> Memory::AggregateData(
   }
 
   if (hasVariance || hasLowerCI) {
-    for (size_t k = 0; k < numDataPoints; k++) {
+    for (std::size_t k = 0; k < numDataPoints; k++) {
       double aggregateVariance = 0.0;
       for (const auto& [componentConfig, componentDataVectors] : alignedComponentResults) {
         const double weight = componentWeight.at(componentConfig);
         double componentVariance = 0.0;
         if (hasVariance) {
-          componentVariance = componentDataVectors[varianceCol][k];
+          componentVariance = componentDataVectors[varianceColumn][k];
         } else {
           const double componentHalfCI =
-              0.5 * std::fabs(componentDataVectors[upperCICol][k] - componentDataVectors[lowerCICol][k]);
+              0.5 * std::fabs(componentDataVectors[upperCIColumn][k] - componentDataVectors[lowerCIColumn][k]);
           componentVariance = (componentHalfCI / zScore) * (componentHalfCI / zScore);
         }
         aggregateVariance += weight * weight * std::max(0.0, componentVariance);
       }
       if (hasVariance) {
-        aggregatedData[varianceCol][k] = aggregateVariance;
+        aggregatedData[varianceColumn][k] = aggregateVariance;
       }
       if (hasLowerCI) {
         const double aggregateHalfCI = zScore * std::sqrt(std::max(0.0, aggregateVariance));
-        aggregatedData[lowerCICol][k] = std::clamp(aggregatedData[1][k] - aggregateHalfCI, 0.0, 1.0);
-        aggregatedData[upperCICol][k] = std::clamp(aggregatedData[1][k] + aggregateHalfCI, 0.0, 1.0);
+        aggregatedData[lowerCIColumn][k] = std::clamp(aggregatedData[1][k] - aggregateHalfCI, 0.0, 1.0);
+        aggregatedData[upperCIColumn][k] = std::clamp(aggregatedData[1][k] + aggregateHalfCI, 0.0, 1.0);
       }
     }
   }
@@ -482,18 +500,15 @@ std::size_t Memory::SelectWorstCaseReferencePhysicalMetricIndex(
 Eigen::MatrixXd Memory::BuildMemoryPairMatrixAtPhysicalMetricIndex(
     const std::unordered_map<std::string, std::vector<std::vector<double>>>& alignedComponentResults,
     std::size_t physicalMetricIndex,
-    int valueColumn) {
+    std::size_t valueColumn) {
   if (alignedComponentResults.empty()) {
     throw std::invalid_argument("Memory::BuildMemoryPairMatrixAtPhysicalMetricIndex: empty input");
   }
-  if (valueColumn < 0) {
-    throw std::invalid_argument("Memory::BuildMemoryPairMatrixAtPhysicalMetricIndex: negative value column");
-  }
 
   const std::vector<std::string> states = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
-  Eigen::MatrixXd matrix = Eigen::MatrixXd::Zero(MEMORY_STATE_COUNT, MEMORY_STATE_COUNT);
-  for (int stateA = 0; stateA < MEMORY_STATE_COUNT; ++stateA) {
-    for (int stateB = 0; stateB < MEMORY_STATE_COUNT; ++stateB) {
+  Eigen::MatrixXd matrix = Eigen::MatrixXd::Zero(MEMORY_STATE_DIMENSION, MEMORY_STATE_DIMENSION);
+  for (std::size_t stateA = 0; stateA < MEMORY_STATE_COUNT; ++stateA) {
+    for (std::size_t stateB = 0; stateB < MEMORY_STATE_COUNT; ++stateB) {
       const std::string key = states[stateA] + "|" + states[stateB];
       const std::string circuitConfig = "Memory(" + Memory::NormalizeArgumentFormat(key) + ")";
       const auto componentIt = alignedComponentResults.find(circuitConfig);
@@ -502,7 +517,7 @@ Eigen::MatrixXd Memory::BuildMemoryPairMatrixAtPhysicalMetricIndex(
             "Memory::BuildMemoryPairMatrixAtPhysicalMetricIndex: missing component " + circuitConfig);
       }
       const auto& componentDataVectors = componentIt->second;
-      if (static_cast<std::size_t>(valueColumn) >= componentDataVectors.size()) {
+      if (valueColumn >= componentDataVectors.size()) {
         throw std::invalid_argument(
             "Memory::BuildMemoryPairMatrixAtPhysicalMetricIndex: column out of range for " + circuitConfig);
       }
@@ -526,18 +541,18 @@ Eigen::MatrixXd Memory::BuildMemoryPairMatrixAtPhysicalMetricIndex(
 Eigen::VectorXd Memory::ComputeVarianceCoefficientBounds(
     const Eigen::VectorXd& feasibleCoefficients,
     const Eigen::MatrixXd& varianceMatrix) {
-  if (feasibleCoefficients.size() != MEMORY_STATE_COUNT) {
+  if (feasibleCoefficients.size() != MEMORY_STATE_DIMENSION) {
     throw std::invalid_argument("Memory::ComputeVarianceCoefficientBounds: expected six feasible coefficients");
   }
-  if (varianceMatrix.rows() != MEMORY_STATE_COUNT || varianceMatrix.cols() != MEMORY_STATE_COUNT) {
+  if (varianceMatrix.rows() != MEMORY_STATE_DIMENSION || varianceMatrix.cols() != MEMORY_STATE_DIMENSION) {
     throw std::invalid_argument("Memory::ComputeVarianceCoefficientBounds: expected a 6x6 variance matrix");
   }
 
   const Eigen::VectorXd squaredFeasibleCoefficients = feasibleCoefficients.array().square().matrix();
   const double feasibleVariance =
       std::max(0.0, squaredFeasibleCoefficients.dot(varianceMatrix * squaredFeasibleCoefficients));
-  Eigen::VectorXd bounds(MEMORY_STATE_COUNT);
-  for (int state = 0; state < MEMORY_STATE_COUNT; ++state) {
+  Eigen::VectorXd bounds(MEMORY_STATE_DIMENSION);
+  for (std::size_t state = 0; state < MEMORY_STATE_COUNT; ++state) {
     const double diagonalVariance = varianceMatrix(state, state);
     if (diagonalVariance < -1e-15) {
       throw std::invalid_argument("Memory::ComputeVarianceCoefficientBounds: negative diagonal variance");
@@ -553,7 +568,7 @@ Eigen::VectorXd Memory::ComputeVarianceCoefficientBounds(
 
 Eigen::VectorXd Memory::SolveWorstInfidelityStateWithScip(
     const Eigen::MatrixXd& infidelityMatrix) {
-  if (infidelityMatrix.rows() != MEMORY_STATE_COUNT || infidelityMatrix.cols() != MEMORY_STATE_COUNT) {
+  if (infidelityMatrix.rows() != MEMORY_STATE_DIMENSION || infidelityMatrix.cols() != MEMORY_STATE_DIMENSION) {
     throw std::invalid_argument("Memory::SolveWorstInfidelityStateWithScip: expected a 6x6 infidelity matrix");
   }
 
@@ -623,7 +638,7 @@ Eigen::VectorXd Memory::SolveWorstInfidelityStateWithScip(
       RequireScipSuccess(SCIPaddVar(scip, *variable), "adding variable " + name);
     };
 
-    for (int state = 0; state < MEMORY_STATE_COUNT; ++state) {
+    for (std::size_t state = 0; state < MEMORY_STATE_COUNT; ++state) {
       AddVariable(
           &stateVars[state],
           "stateCoeff" + std::to_string(state),
@@ -643,13 +658,16 @@ Eigen::VectorXd Memory::SolveWorstInfidelityStateWithScip(
                                          const std::vector<SCIP_Real>& coefs,
                                          double lhs,
                                          double rhs) {
+      const int varCount = CheckedIntegerCast<int>(
+          vars.size(),
+          "Memory::SolveWorstInfidelityStateWithScip SCIP variable count");
       SCIP_CONS* constraint = nullptr;
       RequireScipSuccess(
           SCIPcreateConsBasicLinear(
               scip,
               &constraint,
               name.c_str(),
-              static_cast<int>(vars.size()),
+              varCount,
               const_cast<SCIP_VAR**>(vars.data()),
               const_cast<SCIP_Real*>(coefs.data()),
               lhs,
@@ -667,16 +685,22 @@ Eigen::VectorXd Memory::SolveWorstInfidelityStateWithScip(
                                             const std::vector<SCIP_Real>& quadCoefs,
                                             double lhs,
                                             double rhs) {
+      const int linVarCount = CheckedIntegerCast<int>(
+          linVars.size(),
+          "Memory::SolveWorstInfidelityStateWithScip SCIP linear variable count");
+      const int quadVarCount = CheckedIntegerCast<int>(
+          quadVars1.size(),
+          "Memory::SolveWorstInfidelityStateWithScip SCIP quadratic variable count");
       SCIP_CONS* constraint = nullptr;
       RequireScipSuccess(
           SCIPcreateConsBasicQuadraticNonlinear(
               scip,
               &constraint,
               name.c_str(),
-              static_cast<int>(linVars.size()),
+              linVarCount,
               linVars.empty() ? nullptr : const_cast<SCIP_VAR**>(linVars.data()),
               linCoefs.empty() ? nullptr : const_cast<SCIP_Real*>(linCoefs.data()),
-              static_cast<int>(quadVars1.size()),
+              quadVarCount,
               quadVars1.empty() ? nullptr : const_cast<SCIP_VAR**>(quadVars1.data()),
               quadVars2.empty() ? nullptr : const_cast<SCIP_VAR**>(quadVars2.data()),
               quadCoefs.empty() ? nullptr : const_cast<SCIP_Real*>(quadCoefs.data()),
@@ -694,7 +718,7 @@ Eigen::VectorXd Memory::SolveWorstInfidelityStateWithScip(
     std::vector<SCIP_VAR*> pureVars1;
     std::vector<SCIP_VAR*> pureVars2;
     std::vector<SCIP_Real> pureCoefs;
-    for (const auto [plusIndex, minusIndex] : std::vector<std::pair<int, int>>{{0, 1}, {2, 3}, {4, 5}}) {
+    for (const auto& [plusIndex, minusIndex] : MEMORY_STATE_PAIRS) {
       pureVars1.push_back(stateVars[plusIndex]);
       pureVars2.push_back(stateVars[plusIndex]);
       pureCoefs.push_back(1.0);
@@ -712,8 +736,8 @@ Eigen::VectorXd Memory::SolveWorstInfidelityStateWithScip(
     std::vector<SCIP_VAR*> infidelityQuadVars1;
     std::vector<SCIP_VAR*> infidelityQuadVars2;
     std::vector<SCIP_Real> infidelityQuadCoefs;
-    for (int stateA = 0; stateA < MEMORY_STATE_COUNT; ++stateA) {
-      for (int stateB = stateA; stateB < MEMORY_STATE_COUNT; ++stateB) {
+    for (std::size_t stateA = 0; stateA < MEMORY_STATE_COUNT; ++stateA) {
+      for (std::size_t stateB = stateA; stateB < MEMORY_STATE_COUNT; ++stateB) {
         const double matrixCoefficient = (stateA == stateB)
             ? infidelityMatrix(stateA, stateB)
             : infidelityMatrix(stateA, stateB) + infidelityMatrix(stateB, stateA);
@@ -750,8 +774,8 @@ Eigen::VectorXd Memory::SolveWorstInfidelityStateWithScip(
           "Memory::SolveWorstInfidelityStateWithScip: SCIP did not reach an acceptable global solution");
     }
 
-    Eigen::VectorXd stateCoefficients(MEMORY_STATE_COUNT);
-    for (int state = 0; state < MEMORY_STATE_COUNT; ++state) {
+    Eigen::VectorXd stateCoefficients(MEMORY_STATE_DIMENSION);
+    for (std::size_t state = 0; state < MEMORY_STATE_COUNT; ++state) {
       stateCoefficients[state] = SCIPgetSolVal(scip, bestSolution, stateVars[state]);
     }
     Cleanup();
@@ -766,10 +790,10 @@ Eigen::VectorXd Memory::SolveLowestVarianceWorstStateWithScip(
     const Eigen::MatrixXd& referenceInfidelityMatrix,
     const Eigen::MatrixXd& referenceVarianceMatrix,
     double worstInfidelity) {
-  if (referenceInfidelityMatrix.rows() != MEMORY_STATE_COUNT ||
-      referenceInfidelityMatrix.cols() != MEMORY_STATE_COUNT ||
-      referenceVarianceMatrix.rows() != MEMORY_STATE_COUNT ||
-      referenceVarianceMatrix.cols() != MEMORY_STATE_COUNT) {
+  if (referenceInfidelityMatrix.rows() != MEMORY_STATE_DIMENSION ||
+      referenceInfidelityMatrix.cols() != MEMORY_STATE_DIMENSION ||
+      referenceVarianceMatrix.rows() != MEMORY_STATE_DIMENSION ||
+      referenceVarianceMatrix.cols() != MEMORY_STATE_DIMENSION) {
     throw std::invalid_argument("Memory::SolveLowestVarianceWorstStateWithScip: expected 6x6 matrices");
   }
 
@@ -847,7 +871,7 @@ Eigen::VectorXd Memory::SolveLowestVarianceWorstStateWithScip(
       RequireScipSuccess(SCIPaddVar(scip, *variable), "adding variable " + name);
     };
 
-    for (int state = 0; state < MEMORY_STATE_COUNT; ++state) {
+    for (std::size_t state = 0; state < MEMORY_STATE_COUNT; ++state) {
       AddVariable(
           &stateVars[state],
           "stateCoeff" + std::to_string(state),
@@ -885,13 +909,16 @@ Eigen::VectorXd Memory::SolveLowestVarianceWorstStateWithScip(
                                          const std::vector<SCIP_Real>& coefs,
                                          double lhs,
                                          double rhs) {
+      const int varCount = CheckedIntegerCast<int>(
+          vars.size(),
+          "Memory::SolveLowestVarianceWorstStateWithScip SCIP variable count");
       SCIP_CONS* constraint = nullptr;
       RequireScipSuccess(
           SCIPcreateConsBasicLinear(
               scip,
               &constraint,
               name.c_str(),
-              static_cast<int>(vars.size()),
+              varCount,
               const_cast<SCIP_VAR**>(vars.data()),
               const_cast<SCIP_Real*>(coefs.data()),
               lhs,
@@ -909,16 +936,22 @@ Eigen::VectorXd Memory::SolveLowestVarianceWorstStateWithScip(
                                             const std::vector<SCIP_Real>& quadCoefs,
                                             double lhs,
                                             double rhs) {
+      const int linVarCount = CheckedIntegerCast<int>(
+          linVars.size(),
+          "Memory::SolveLowestVarianceWorstStateWithScip SCIP linear variable count");
+      const int quadVarCount = CheckedIntegerCast<int>(
+          quadVars1.size(),
+          "Memory::SolveLowestVarianceWorstStateWithScip SCIP quadratic variable count");
       SCIP_CONS* constraint = nullptr;
       RequireScipSuccess(
           SCIPcreateConsBasicQuadraticNonlinear(
               scip,
               &constraint,
               name.c_str(),
-              static_cast<int>(linVars.size()),
+              linVarCount,
               linVars.empty() ? nullptr : const_cast<SCIP_VAR**>(linVars.data()),
               linCoefs.empty() ? nullptr : const_cast<SCIP_Real*>(linCoefs.data()),
-              static_cast<int>(quadVars1.size()),
+              quadVarCount,
               quadVars1.empty() ? nullptr : const_cast<SCIP_VAR**>(quadVars1.data()),
               quadVars2.empty() ? nullptr : const_cast<SCIP_VAR**>(quadVars2.data()),
               quadCoefs.empty() ? nullptr : const_cast<SCIP_Real*>(quadCoefs.data()),
@@ -966,7 +999,7 @@ Eigen::VectorXd Memory::SolveLowestVarianceWorstStateWithScip(
     std::vector<SCIP_VAR*> pureVars1;
     std::vector<SCIP_VAR*> pureVars2;
     std::vector<SCIP_Real> pureCoefs;
-    for (const auto [plusIndex, minusIndex] : std::vector<std::pair<int, int>>{{0, 1}, {2, 3}, {4, 5}}) {
+    for (const auto& [plusIndex, minusIndex] : MEMORY_STATE_PAIRS) {
       pureVars1.push_back(stateVars[plusIndex]);
       pureVars2.push_back(stateVars[plusIndex]);
       pureCoefs.push_back(1.0);
@@ -979,7 +1012,7 @@ Eigen::VectorXd Memory::SolveLowestVarianceWorstStateWithScip(
     }
     AddQuadraticConstraint("pureState", {}, {}, pureVars1, pureVars2, pureCoefs, 1.0, 1.0);
 
-    for (int state = 0; state < MEMORY_STATE_COUNT; ++state) {
+    for (std::size_t state = 0; state < MEMORY_STATE_COUNT; ++state) {
       AddQuadraticConstraint(
           "squareLift" + std::to_string(state),
           {squareVars[state]},
@@ -996,8 +1029,8 @@ Eigen::VectorXd Memory::SolveLowestVarianceWorstStateWithScip(
     std::vector<SCIP_VAR*> infidelityQuadVars1;
     std::vector<SCIP_VAR*> infidelityQuadVars2;
     std::vector<SCIP_Real> infidelityQuadCoefs;
-    for (int stateA = 0; stateA < MEMORY_STATE_COUNT; ++stateA) {
-      for (int stateB = stateA; stateB < MEMORY_STATE_COUNT; ++stateB) {
+    for (std::size_t stateA = 0; stateA < MEMORY_STATE_COUNT; ++stateA) {
+      for (std::size_t stateB = stateA; stateB < MEMORY_STATE_COUNT; ++stateB) {
         const double matrixCoefficient = (stateA == stateB)
             ? referenceInfidelityMatrix(stateA, stateB)
             : referenceInfidelityMatrix(stateA, stateB) + referenceInfidelityMatrix(stateB, stateA);
@@ -1021,8 +1054,8 @@ Eigen::VectorXd Memory::SolveLowestVarianceWorstStateWithScip(
     std::vector<SCIP_VAR*> varianceQuadVars1;
     std::vector<SCIP_VAR*> varianceQuadVars2;
     std::vector<SCIP_Real> varianceQuadCoefs;
-    for (int stateA = 0; stateA < MEMORY_STATE_COUNT; ++stateA) {
-      for (int stateB = stateA; stateB < MEMORY_STATE_COUNT; ++stateB) {
+    for (std::size_t stateA = 0; stateA < MEMORY_STATE_COUNT; ++stateA) {
+      for (std::size_t stateB = stateA; stateB < MEMORY_STATE_COUNT; ++stateB) {
         const double matrixCoefficient = (stateA == stateB)
             ? referenceVarianceMatrix(stateA, stateB)
             : referenceVarianceMatrix(stateA, stateB) + referenceVarianceMatrix(stateB, stateA);
@@ -1059,8 +1092,8 @@ Eigen::VectorXd Memory::SolveLowestVarianceWorstStateWithScip(
           "Memory::SolveLowestVarianceWorstStateWithScip: SCIP did not reach an acceptable global solution");
     }
 
-    Eigen::VectorXd stateCoefficients(MEMORY_STATE_COUNT);
-    for (int state = 0; state < MEMORY_STATE_COUNT; ++state) {
+    Eigen::VectorXd stateCoefficients(MEMORY_STATE_DIMENSION);
+    for (std::size_t state = 0; state < MEMORY_STATE_COUNT; ++state) {
       stateCoefficients[state] = SCIPgetSolVal(scip, bestSolution, stateVars[state]);
     }
     Cleanup();
@@ -1074,9 +1107,9 @@ Eigen::VectorXd Memory::SolveLowestVarianceWorstStateWithScip(
 Eigen::VectorXd Memory::SolveMinimumVarianceDecompositionWithScip(
     const Eigen::VectorXd& selectedStateCoefficients,
     const Eigen::MatrixXd& varianceMatrix) {
-  if (selectedStateCoefficients.size() != MEMORY_STATE_COUNT ||
-      varianceMatrix.rows() != MEMORY_STATE_COUNT ||
-      varianceMatrix.cols() != MEMORY_STATE_COUNT) {
+  if (selectedStateCoefficients.size() != MEMORY_STATE_DIMENSION ||
+      varianceMatrix.rows() != MEMORY_STATE_DIMENSION ||
+      varianceMatrix.cols() != MEMORY_STATE_DIMENSION) {
     throw std::invalid_argument("Memory::SolveMinimumVarianceDecompositionWithScip: expected six coefficients and a 6x6 matrix");
   }
 
@@ -1150,7 +1183,7 @@ Eigen::VectorXd Memory::SolveMinimumVarianceDecompositionWithScip(
       RequireScipSuccess(SCIPaddVar(scip, *variable), "adding variable " + name);
     };
 
-    for (int state = 0; state < MEMORY_STATE_COUNT; ++state) {
+    for (std::size_t state = 0; state < MEMORY_STATE_COUNT; ++state) {
       AddVariable(
           &freeVars[state],
           "freeCoeff" + std::to_string(state),
@@ -1176,13 +1209,16 @@ Eigen::VectorXd Memory::SolveMinimumVarianceDecompositionWithScip(
                                          const std::vector<SCIP_Real>& coefs,
                                          double lhs,
                                          double rhs) {
+      const int varCount = CheckedIntegerCast<int>(
+          vars.size(),
+          "Memory::SolveMinimumVarianceDecompositionWithScip SCIP variable count");
       SCIP_CONS* constraint = nullptr;
       RequireScipSuccess(
           SCIPcreateConsBasicLinear(
               scip,
               &constraint,
               name.c_str(),
-              static_cast<int>(vars.size()),
+              varCount,
               const_cast<SCIP_VAR**>(vars.data()),
               const_cast<SCIP_Real*>(coefs.data()),
               lhs,
@@ -1200,16 +1236,22 @@ Eigen::VectorXd Memory::SolveMinimumVarianceDecompositionWithScip(
                                             const std::vector<SCIP_Real>& quadCoefs,
                                             double lhs,
                                             double rhs) {
+      const int linVarCount = CheckedIntegerCast<int>(
+          linVars.size(),
+          "Memory::SolveMinimumVarianceDecompositionWithScip SCIP linear variable count");
+      const int quadVarCount = CheckedIntegerCast<int>(
+          quadVars1.size(),
+          "Memory::SolveMinimumVarianceDecompositionWithScip SCIP quadratic variable count");
       SCIP_CONS* constraint = nullptr;
       RequireScipSuccess(
           SCIPcreateConsBasicQuadraticNonlinear(
               scip,
               &constraint,
               name.c_str(),
-              static_cast<int>(linVars.size()),
+              linVarCount,
               linVars.empty() ? nullptr : const_cast<SCIP_VAR**>(linVars.data()),
               linCoefs.empty() ? nullptr : const_cast<SCIP_Real*>(linCoefs.data()),
-              static_cast<int>(quadVars1.size()),
+              quadVarCount,
               quadVars1.empty() ? nullptr : const_cast<SCIP_VAR**>(quadVars1.data()),
               quadVars2.empty() ? nullptr : const_cast<SCIP_VAR**>(quadVars2.data()),
               quadCoefs.empty() ? nullptr : const_cast<SCIP_Real*>(quadCoefs.data()),
@@ -1245,7 +1287,7 @@ Eigen::VectorXd Memory::SolveMinimumVarianceDecompositionWithScip(
         selectedStateCoefficients[4] - selectedStateCoefficients[5],
         selectedStateCoefficients[4] - selectedStateCoefficients[5]);
 
-    for (int state = 0; state < MEMORY_STATE_COUNT; ++state) {
+    for (std::size_t state = 0; state < MEMORY_STATE_COUNT; ++state) {
       AddQuadraticConstraint(
           "squareLift" + std::to_string(state),
           {squareVars[state]},
@@ -1262,8 +1304,8 @@ Eigen::VectorXd Memory::SolveMinimumVarianceDecompositionWithScip(
     std::vector<SCIP_VAR*> varianceQuadVars1;
     std::vector<SCIP_VAR*> varianceQuadVars2;
     std::vector<SCIP_Real> varianceQuadCoefs;
-    for (int stateA = 0; stateA < MEMORY_STATE_COUNT; ++stateA) {
-      for (int stateB = stateA; stateB < MEMORY_STATE_COUNT; ++stateB) {
+    for (std::size_t stateA = 0; stateA < MEMORY_STATE_COUNT; ++stateA) {
+      for (std::size_t stateB = stateA; stateB < MEMORY_STATE_COUNT; ++stateB) {
         const double matrixCoefficient = (stateA == stateB)
             ? varianceMatrix(stateA, stateB)
             : varianceMatrix(stateA, stateB) + varianceMatrix(stateB, stateA);
@@ -1300,8 +1342,8 @@ Eigen::VectorXd Memory::SolveMinimumVarianceDecompositionWithScip(
           "Memory::SolveMinimumVarianceDecompositionWithScip: SCIP did not reach an acceptable global solution");
     }
 
-    Eigen::VectorXd freeCoefficients(MEMORY_STATE_COUNT);
-    for (int state = 0; state < MEMORY_STATE_COUNT; ++state) {
+    Eigen::VectorXd freeCoefficients(MEMORY_STATE_DIMENSION);
+    for (std::size_t state = 0; state < MEMORY_STATE_COUNT; ++state) {
       freeCoefficients[state] = SCIPgetSolVal(scip, bestSolution, freeVars[state]);
     }
     Cleanup();

@@ -59,7 +59,7 @@ void BuildBellPlusZZInitializeInputs(
 }
 
 Noise MakeNoiselessDepolarizing() {
-  std::tuple<double, double, int> noiseRange{0.0, 0.0, 1};
+  std::tuple<double, double, std::size_t> noiseRange{0.0, 0.0, 1};
   Noise noise("Depolarizing", noiseRange);
   noise.localization().UpdateNoiseParameter(0.0, 0);
   return noise;
@@ -108,7 +108,7 @@ TEST(NoneEncodingBellObservable, PhiPlus_PlusZZ_NoiselessExpectationOne) {
   noise.localization().Initialize(enc, noise);
   noise.localization().ConstructNoiseMap(enc, noise);
 
-  for (int shot = 0; shot < 30; ++shot) {
+  for (std::size_t shot = 0; shot < 30; ++shot) {
     SCOPED_TRACE("shot=" + std::to_string(shot));
     const double expectation = RunSingleShot(enc, noise, BELL_PLUS_ZZ_CIRCUIT_ID);
     EXPECT_DOUBLE_EQ(expectation, 1.0);
@@ -133,7 +133,7 @@ TEST(NoneEncodingBellObservable, PhiPlus_MinusZZ_NoiselessExpectationZero) {
   noise.localization().Initialize(enc, noise);
   noise.localization().ConstructNoiseMap(enc, noise);
 
-  for (int shot = 0; shot < 10; ++shot) {
+  for (std::size_t shot = 0; shot < 10; ++shot) {
     SCOPED_TRACE("shot=" + std::to_string(shot));
     const double expectation = RunSingleShot(enc, noise, BELL_PLUS_ZZ_CIRCUIT_ID);
     EXPECT_DOUBLE_EQ(expectation, 0.0);
@@ -161,7 +161,7 @@ TEST_P(CliNREncodingBellObservableTest, PhiPlus_PlusZZ_NoiselessExpectationOne) 
   noise.localization().Initialize(enc, noise);
   noise.localization().ConstructNoiseMap(enc, noise);
 
-  for (int shot = 0; shot < 50; ++shot) {
+  for (std::size_t shot = 0; shot < 50; ++shot) {
     SCOPED_TRACE("shot=" + std::to_string(shot));
     const double expectation = RunSingleShot(enc, noise, BELL_PLUS_ZZ_CIRCUIT_ID);
     EXPECT_DOUBLE_EQ(expectation, 1.0);

@@ -13,6 +13,7 @@
 
 #include "Configurator.hpp"
 
+#include <Simulation/Utility/Paths.hpp>
 #include <Simulation/Utility/Strings.hpp>
 
 #include <cctype>
@@ -22,6 +23,7 @@ std::filesystem::path RESULTS_PATH = "Results";
 std::filesystem::path RESOURCES_PATH = "Resources";
 std::filesystem::path LOGGING_PATH = "Logging";
 bool RESET_CACHE = false;
+std::unordered_set<std::string> CLEAR_DATA_TARGETS;
 
 std::string RemoveAllWhitespace(
     const std::string& input) {
@@ -102,8 +104,7 @@ Configurator::Configurator(
 
   program.add_argument("-bs", "--batch-size")
       .help("The number of trials to be completed during a single batch of the simulation.")
-      .nargs(1)
-      .scan<'d', int>();
+      .nargs(1);
 
   program.add_argument("-min", "--min-infidelity")
       .help("The minimum physical noise parameter to simulate.")
@@ -117,8 +118,7 @@ Configurator::Configurator(
 
   program.add_argument("-res", "--resolution")
       .help("The number of samples to be taken within the min to max physical metric range during the simulation.")
-      .nargs(1)
-      .scan<'d', int>();
+      .nargs(1);
 
   program.add_argument("-cth", "--convergence-threshold")
       .help("The accuracy threshold to reach before concluding the simulation.")
@@ -193,6 +193,10 @@ Configurator::Configurator(
       .help("Flag to clear cached artifacts at startup.")
       .nargs(0)
       .implicit_value(true);
+
+  program.add_argument("--clear-data")
+      .help("Clear selected data/resource artifacts for the configured run.")
+      .nargs(argparse::nargs_pattern::at_least_one);
 
   program.add_argument("-pe", "--plot-extension")
       .help("Plot output format / file extension (e.g. png, pdf, svg)")
@@ -334,11 +338,13 @@ Configurator::Configurator(
     simulators = {"StabilizerState"};
   }
 
+  std::string batchSizeText;
   if (program.is_used("-bs")) {
-    batchSize = program.get<int>("-bs");
+    batchSizeText = program.get<std::string>("-bs");
   } else {
-    inipp::get_value(ini.sections[SECTION_CODE_SIM], "BatchSize", batchSize);
+    inipp::get_value(ini.sections[SECTION_CODE_SIM], "BatchSize", batchSizeText);
   }
+  batchSize = ParsePositiveSize(batchSizeText, "Configurator CodeSim BatchSize");
 
   if (program.is_used("-cth")) {
     convergenceThreshold = program.get<double>("-cth");
@@ -362,11 +368,13 @@ Configurator::Configurator(
     }
   }
 
+  std::string resolutionText;
   if (program.is_used("-res")) {
-    resolution = program.get<int>("-res");
+    resolutionText = program.get<std::string>("-res");
   } else {
-    inipp::get_value(ini.sections[SECTION_CODE_SIM], "Resolution", resolution);
+    inipp::get_value(ini.sections[SECTION_CODE_SIM], "Resolution", resolutionText);
   }
+  resolution = ParsePositiveSize(resolutionText, "Configurator CodeSim Resolution");
 
   temp = "true";
   inipp::get_value(ini.sections[SECTION_CODE_SIM], "UseRejectionSampling", temp);
@@ -377,10 +385,13 @@ Configurator::Configurator(
   temp = "false";
   inipp::get_value(ini.sections[SECTION_CODE_SIM], "UseFaultCountRange", temp);
   useFaultCountRange = stringToBool(temp);
-  minFaultCount = 1;
-  inipp::get_value(ini.sections[SECTION_CODE_SIM], "MinFaultCount", minFaultCount);
-  maxFaultCount = 100;
-  inipp::get_value(ini.sections[SECTION_CODE_SIM], "MaxFaultCount", maxFaultCount);
+  std::string minFaultCountText = "1";
+  inipp::get_value(ini.sections[SECTION_CODE_SIM], "MinFaultCount", minFaultCountText);
+  minFaultCount = ParseSize(minFaultCountText, "Configurator CodeSim MinFaultCount");
+
+  std::string maxFaultCountText = "100";
+  inipp::get_value(ini.sections[SECTION_CODE_SIM], "MaxFaultCount", maxFaultCountText);
+  maxFaultCount = ParseSize(maxFaultCountText, "Configurator CodeSim MaxFaultCount");
 
   if (program.is_used("-rd")) {
     resultsDir = program.get<std::string>("-rd");
@@ -555,6 +566,24 @@ Configurator::Configurator(
     RESET_CACHE = stringToBool(temp);
   }
 
+  CLEAR_DATA_TARGETS.clear();
+  std::vector<std::string> clearDataTokens;
+  if (program.is_used("--clear-data")) {
+    clearDataTokens = program.get<std::vector<std::string>>("--clear-data");
+  } else {
+    temp.clear();
+    if (inipp::get_value(ini.sections[SECTION_GENERAL], "ClearData", temp)) {
+      clearDataTokens = SplitStringEveryDelimiter(temp, ',');
+    }
+  }
+  for (const std::string& clearDataToken : clearDataTokens) {
+    const std::string normalizedToken = RemoveWhitespace(clearDataToken);
+    if (normalizedToken.empty()) {
+      continue;
+    }
+    CLEAR_DATA_TARGETS.insert(ConstructDataCacheClearTargetIdentifier(normalizedToken));
+  }
+
   if (quiet) {
     LOGGING = Logging::NONE;
   } else if (verbose) {
@@ -578,6 +607,11 @@ Configurator::Configurator(
               << "quickSimulation: " << quickSimulation << "\n"
               << "parallel: " << parallel << "\n"
               << "clearCache: " << RESET_CACHE << "\n"
+              << "clearDataTargets: ";
+    for (const auto& clearDataTarget : CLEAR_DATA_TARGETS) {
+      std::cout << clearDataTarget << " ";
+    }
+    std::cout << "\n"
               << "dataDir: " << dataDir << "\n"
               << "resultsDir: " << resultsDir << "\n"
               << "loggingDir: " << loggingDir << "\n"

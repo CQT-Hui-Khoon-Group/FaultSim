@@ -20,6 +20,7 @@
 
 #include <quest.h>
 
+#include <cstdint>
 #include <cmath>
 #include <random>
 #include <vector>
@@ -33,11 +34,11 @@ protected:
 ///
 /// @param numQubits Number of consecutive qubit coordinates to build.
 /// @return Vector containing coordinates `{0}` through `{numQubits - 1}`.
-static std::vector<QubitCoordinates> BuildLineRegister(const int numQubits) {
+static std::vector<QubitCoordinates> BuildLineRegister(const std::size_t numQubits) {
   std::vector<QubitCoordinates> registerQubits;
   registerQubits.reserve(numQubits);
-  for (int q = 0; q < numQubits; ++q) {
-    registerQubits.push_back({{static_cast<unsigned short>(q)}});
+  for (std::size_t q = 0; q < numQubits; ++q) {
+    registerQubits.push_back({{static_cast<std::uint16_t>(q)}});
   }
   return registerQubits;
 }
@@ -147,7 +148,7 @@ TEST_F(DensityMatrixTest, IdentityBodyThenMzReadout) {
   if (!isQuESTEnvInit()) {
     initQuESTEnv();
   }
-  constexpr int numQubits = 3;
+  constexpr std::size_t numQubits = 3;
   const auto registerQubits = BuildLineRegister(numQubits);
   CircuitLayout body;
   body.push_back({{"I", registerQubits}});
@@ -161,7 +162,7 @@ TEST_F(DensityMatrixTest, ManualCliffordBodyThenMzReadout) {
   if (!isQuESTEnvInit()) {
     initQuESTEnv();
   }
-  constexpr int numQubits = 3;
+  constexpr std::size_t numQubits = 3;
   const auto registerQubits = BuildLineRegister(numQubits);
   const CircuitLayout body = BuildManualCliffordBody(registerQubits);
 
@@ -173,7 +174,7 @@ TEST_F(DensityMatrixTest, CliffordUnitaryBodyThenMzReadout) {
   if (!isQuESTEnvInit()) {
     initQuESTEnv();
   }
-  constexpr int numQubits = 3;
+  constexpr std::size_t numQubits = 3;
   CircuitLayout body;
   try {
     body = Random::GenerateRandomCliffordUnitaryCircuit(numQubits);
@@ -190,7 +191,7 @@ TEST_F(DensityMatrixTest, CliffordMzReadoutMatchesStateVector) {
   if (!isQuESTEnvInit()) {
     initQuESTEnv();
   }
-  constexpr int numQubits = 2;
+  constexpr std::size_t numQubits = 2;
   CircuitLayout body;
   try {
     body = Random::GenerateRandomCliffordUnitaryCircuit(numQubits);
@@ -315,7 +316,7 @@ class DensityMatrixNQubitsTest : public DensityMatrixTest,
                                  public ::testing::WithParamInterface<int> {};
 
 TEST_P(DensityMatrixNQubitsTest, SingleQubitCliffordGates) {
-  const int numQubits = GetParam();
+  const std::size_t numQubits = GetParam();
   DensityMatrix dm(numQubits, rng);
   std::unordered_map<std::uint64_t, std::int8_t> meas;
   EXPECT_NO_THROW(dm.ApplyOperation("H", {0}, meas));
@@ -351,7 +352,7 @@ TEST_P(DensityMatrixNQubitsTest, ManualCliffordBodyThenMzReadout) {
   if (!isQuESTEnvInit()) {
     initQuESTEnv();
   }
-  const int numQubits = GetParam();
+  const std::size_t numQubits = GetParam();
   const auto registerQubits = BuildLineRegister(numQubits);
   const CircuitLayout body = BuildManualCliffordBody(registerQubits);
 
@@ -363,7 +364,7 @@ TEST_P(DensityMatrixNQubitsTest, CliffordBodyThenMzReadout) {
   if (!isQuESTEnvInit()) {
     initQuESTEnv();
   }
-  const int numQubits = GetParam();
+  const std::size_t numQubits = GetParam();
   CircuitLayout body;
   try {
     body = Random::GenerateRandomCliffordUnitaryCircuit(numQubits);

@@ -15,6 +15,7 @@
 #include "StabilizerState.hpp"
 
 #include <Simulation/Noise/Noise.hpp>
+#include <Simulation/Utility/Numeric.hpp>
 
 #include <stim/circuit/circuit_instruction.h>
 #include <stim/circuit/gate_target.h>
@@ -24,13 +25,15 @@
 #include <stim/stabilizers/tableau.h>
 
 #include <array>
-#include <cmath>
 #include <algorithm>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
 #include <unordered_set>
 
 StabilizerState::StabilizerState(uint64_t numQubits, std::mt19937 rng)
     : rng(std::move(rng)),
-      state(std::mt19937_64((static_cast<uint64_t>(this->rng()) << 32) | static_cast<uint64_t>(this->rng())), numQubits) {}
+      state(std::mt19937_64((static_cast<std::uint64_t>(this->rng()) << 32) | static_cast<std::uint64_t>(this->rng())), numQubits) {}
 
 StabilizerState::StabilizerState(const StabilizerState& other)
     : SimulatorBase(other),
@@ -272,12 +275,12 @@ void StabilizerState::Evolve(
   const auto& encodedLocalizedSchedule = noise.localization().GetEncodedLocalizedSchedule();
   const auto& labelTable = GetSerializedFaultOperationLabelTable();
 
-  size_t maxDepth = 0;
+  std::size_t maxDepth = 0;
   for (const auto& instructionCycleCircuit : instructionCycleCircuits) {
     maxDepth = std::max(maxDepth, instructionCycleCircuit.size());
   }
 
-  for (size_t i = 0; i < maxDepth; i++) {
+  for (std::size_t i = 0; i < maxDepth; i++) {
     const auto cycleFaultConfigurationIt = faultConfiguration.find(noisyCycleIndex);
     if (cycleFaultConfigurationIt != faultConfiguration.end()) {
       const auto& cycleFaults = cycleFaultConfigurationIt->second.first;
@@ -316,7 +319,7 @@ void StabilizerState::ApplyTemplateInstructionCycles(
     const std::string& stabilizerOperation) {
   auto& [cycleIndex, _, qubits] = circuitLocation;
 
-  const int numQubitOperation = qubits.size();
+  const std::size_t numQubitOperation = qubits.size();
   const auto& templateCircuitLayout = GetStabilizerChannelCircuitLayouts(numQubitOperation).at(stabilizerOperation);
 
   for (const auto& templateInstructionCycle : templateCircuitLayout) {
@@ -348,7 +351,7 @@ void StabilizerState::AddQubits(const std::uint64_t additionalQubits) {
   if (additionalQubits == 0) {
     return;
   }
-  const size_t newCount = state.inv_state.num_qubits + additionalQubits;
+  const std::size_t newCount = state.inv_state.num_qubits + additionalQubits;
   state.ensure_large_enough_for_qubits(newCount);
 }
 
@@ -565,7 +568,9 @@ void StabilizerState::ApplyStimSingleQubitGate(
     stim::GateType gate,
     const std::vector<std::uint64_t>& qubits) {
   for (std::uint64_t q : qubits) {
-    stim::GateTarget t{static_cast<uint32_t>(q)};
+    stim::GateTarget t{CheckedIntegerCast<std::uint32_t>(
+        q,
+        "StabilizerState::ApplyStimSingleQubitGate qubit id")};
     state.do_gate({gate, {}, &t, ""});
   }
 }
@@ -579,10 +584,14 @@ void StabilizerState::ApplyStimTwoQubitGate(
         std::string(operationLabel) +
         " : Qubits list must contain an even number of elements (control-target pairs).");
   }
-  for (size_t i = 0; i < qubits.size(); i += 2) {
+  for (std::size_t i = 0; i < qubits.size(); i += 2) {
     std::array<stim::GateTarget, 2> ts = {
-        stim::GateTarget{static_cast<uint32_t>(qubits[i])},
-        stim::GateTarget{static_cast<uint32_t>(qubits[i + 1])},
+        stim::GateTarget{CheckedIntegerCast<std::uint32_t>(
+            qubits[i],
+            std::string("StabilizerState::ApplyStimTwoQubitGate: ") + operationLabel + " first qubit id")},
+        stim::GateTarget{CheckedIntegerCast<std::uint32_t>(
+            qubits[i + 1],
+            std::string("StabilizerState::ApplyStimTwoQubitGate: ") + operationLabel + " second qubit id")},
     };
     state.do_gate({gate, {}, ts, ""});
   }
@@ -595,7 +604,9 @@ std::vector<std::int8_t> StabilizerState::ApplyStimMeasurement(
   outcomes.reserve(qubits.size());
 
   for (std::uint64_t qubit : qubits) {
-    const std::uint32_t target = static_cast<std::uint32_t>(qubit);
+    const std::uint32_t target = CheckedIntegerCast<std::uint32_t>(
+        qubit,
+        "StabilizerState::ApplyStimMeasurement qubit id");
     std::int8_t peekOutcome = 0;
     switch (gate) {
       case stim::GateType::M:

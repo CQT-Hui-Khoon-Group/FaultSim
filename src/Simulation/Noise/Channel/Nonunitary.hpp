@@ -35,7 +35,7 @@ class Nonunitary : public ChannelBase {
     ////////////////////////////////////////////////////////////
     Nonunitary(
         const std::string& channelArgs,
-        const std::tuple<double, double, int>& noiseRange);
+        const std::tuple<double, double, std::size_t>& noiseRange);
 
     ////////////////////////////////////////////////////////////
     /// @brief Normalizes the argument format for Nonunitary encoding.
@@ -77,7 +77,7 @@ class Nonunitary : public ChannelBase {
     ////////////////////////////////////////////////////////////
     std::vector<Eigen::MatrixXcd> GenerateKrausOperators(
         double channelStrength,
-        int numQubits) const override;
+        std::size_t numQubits) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Saves the Kraus operators to a binary file.
@@ -130,12 +130,12 @@ class Nonunitary : public ChannelBase {
     ///////////////////////////////////////////
     /// @brief Number of Kraus operators.
     ///////////////////////////////////////////
-    int numKrausOperators;
+    std::size_t numKrausOperators;
 
     ///////////////////////////////////////////
     /// @brief Identifier for saving/loading.
     ///////////////////////////////////////////
-    int identifier;
+    std::size_t identifier;
 
     ///////////////////////////////////////////
     /// @brief Relative multiplier for @f$K\otimes I@f$ terms.

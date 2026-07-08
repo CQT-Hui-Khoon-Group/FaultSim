@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <filesystem>
 #include <functional>
 #include <iomanip>
@@ -28,7 +29,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-static constexpr std::tuple<double, double, int> ROTATED_TEST_NOISE_RANGE = {1e-5, 1e-3, 3};
+static constexpr std::tuple<double, double, std::size_t> ROTATED_TEST_NOISE_RANGE = {1e-5, 1e-3, 3};
 static constexpr const char* DEFAULT_PHYSICAL_METRIC = "ChannelInfidelity(WRST)";
 
 static CircuitLayout BuildRotatedMemoryBody() {
@@ -85,7 +86,7 @@ class RotatedValidationAccessor : public RotatedSurfaceCode {
       throw std::runtime_error("RotatedValidationAccessor::RunConfiguredTrial: encoding not initialized");
     }
 
-    Simulator state(simulatorIdentifier, static_cast<std::uint64_t>(encodedQubitCount));
+    Simulator state(simulatorIdentifier, encodedQubitCount);
     if (!noisyInitalization) {
       state = encodedIdealInitalizationStates.at(initialization);
       const auto& priorMeasurements = state().GetMeasurementRegister();
@@ -119,7 +120,7 @@ class RotatedValidationAccessor : public RotatedSurfaceCode {
     }
     const std::int8_t logicalExpectation = expectations.at("MWPM");
     const int eigenspaceSign = observable.first ? -1 : 1;
-    trial.trialExpectation = std::abs(1.0 + static_cast<double>(eigenspaceSign * logicalExpectation)) / 2.0;
+    trial.trialExpectation = std::abs(1.0 + eigenspaceSign * logicalExpectation) / 2.0;
     return trial;
   }
 
@@ -312,8 +313,8 @@ static const RotatedSurfaceCode& AsRotatedSurfaceCode(
 }
 
 static std::size_t ExpectedCircuitLevelMemoryFaultLocations(
-    const int distance) {
-  return static_cast<std::size_t>((2 * distance * distance - 1) * 8 * distance);
+    const std::size_t distance) {
+  return ((2U * distance * distance) - 1U) * 8U * distance;
 }
 
 static std::size_t CountSampledFaultLocations(
@@ -597,7 +598,7 @@ static double SampleRotatedKMaxMeanExpectationFromFaultEvents(
     const Noise& noise,
     const std::vector<FaultEvent>& faultEvents,
     const char observableAxis,
-    const int sampleCount,
+    const std::size_t sampleCount,
     std::mt19937& rng) {
   const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
   const auto& weights = noise.localization().GetEncodedLocalizedWeights();
@@ -613,7 +614,7 @@ static double SampleRotatedKMaxMeanExpectationFromFaultEvents(
   const QubitCoordinates logicalQubit{0, 0};
   int idealSamples = 0;
 
-  for (int sampleIndex = 0; sampleIndex < sampleCount; ++sampleIndex) {
+  for (std::size_t sampleIndex = 0; sampleIndex < sampleCount; ++sampleIndex) {
     std::unordered_map<std::string, Detector> activeDetectors;
     std::unordered_map<QubitCoordinates, std::vector<char>> rawLogicalFlips;
     for (std::size_t scheduleIndex = 0; scheduleIndex < schedule.size(); ++scheduleIndex) {
@@ -671,7 +672,7 @@ static double SampleRotatedKMaxMeanExpectationFromFaultEvents(
     }
   }
 
-  return static_cast<double>(idealSamples) / static_cast<double>(sampleCount);
+  return static_cast<double>(idealSamples) / sampleCount;
 }
 
 static PauliEigenstate BuildRotatedMemoryInitialization(
@@ -729,7 +730,7 @@ static std::string MemoryEigenstateFromCircuitId(
 
 static std::string BuildRotatedCircuitLevelProjectionFaultOutcomeDigest() {
   constexpr double noiseParameter = 1e-3;
-  const std::tuple<double, double, int> fixedNoiseRange{noiseParameter, noiseParameter, 1};
+  const std::tuple<double, double, std::size_t> fixedNoiseRange{noiseParameter, noiseParameter, 1};
   const std::vector<std::string> memoryComponents =
       Memory::GetComponentCircuitConfigurations(MEMORY_WRST);
 
@@ -831,15 +832,15 @@ static void AppendFaultConfiguration(
 
 static SampledFaultConfiguration BuildIdleDataFaultConfiguration(
     const Noise& noise,
-    const int faultCount,
+    const std::size_t targetFaultCount,
     const std::string& faultOperation,
     const char observableAxis,
-    const int distance) {
+    const std::size_t distance) {
   SampledFaultConfiguration faultConfiguration;
   std::unordered_set<QubitCoordinates> selectedQubits;
   const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
   for (std::size_t siteIndex = 0; siteIndex < schedule.size(); ++siteIndex) {
-    if (static_cast<int>(selectedQubits.size()) >= faultCount) {
+    if (selectedQubits.size() >= targetFaultCount) {
       break;
     }
     const CircuitLocation& location = schedule[siteIndex].first;
@@ -861,17 +862,17 @@ static SampledFaultConfiguration BuildIdleDataFaultConfiguration(
         faultConfiguration,
         BuildFaultConfigurationFromScheduleSite(noise, siteIndex, faultOperation));
   }
-  if (static_cast<int>(selectedQubits.size()) != faultCount) {
+  if (selectedQubits.size() != targetFaultCount) {
     throw std::runtime_error("BuildIdleDataFaultConfiguration: not enough idle data sites for requested fault count");
   }
   return faultConfiguration;
 }
 
-static int RotatedMinimumLogicalWeightByEnumeration(
+static std::size_t RotatedMinimumLogicalWeightByEnumeration(
     const RotatedPatchGeometry& patch,
     const std::vector<RotatedStabilizerSpec>& stabilizers,
     const char errorType,
-    const int maxWeight) {
+    const std::size_t maxWeight) {
   const char detectorType = errorType == 'X' ? 'Z' : 'X';
   const std::vector<QubitCoordinates>& logicalRepresentative =
       errorType == 'X' ? patch.logicalZRepresentative : patch.logicalXRepresentative;
@@ -903,26 +904,30 @@ static int RotatedMinimumLogicalWeightByEnumeration(
         std::distance(patch.dataQubits.begin(), dataIt)));
   }
 
-  const std::function<int(int, int, std::uint64_t)> Search =
-      [&](const int nextIndex, const int remainingWeight, const std::uint64_t mask) -> int {
+  const std::function<bool(std::size_t, std::size_t, std::uint64_t)> Search =
+      [&](const std::size_t nextIndex, const std::size_t remainingWeight, const std::uint64_t mask) -> bool {
         if (remainingWeight == 0) {
           for (const std::uint64_t checkMask : checkMasks) {
             if (__builtin_popcountll(mask & checkMask) % 2 != 0) {
-              return 0;
+              return false;
             }
           }
-          return (__builtin_popcountll(mask & logicalMask) % 2 != 0) ? 1 : 0;
+          return __builtin_popcountll(mask & logicalMask) % 2 != 0;
         }
-        const int dataCount = static_cast<int>(patch.dataQubits.size());
-        for (int dataIndex = nextIndex; dataIndex <= dataCount - remainingWeight; ++dataIndex) {
+        const std::size_t dataCount = patch.dataQubits.size();
+        if (nextIndex > dataCount || remainingWeight > dataCount - nextIndex) {
+          return false;
+        }
+        const std::size_t lastStartIndex = dataCount - remainingWeight;
+        for (std::size_t dataIndex = nextIndex; dataIndex <= lastStartIndex; ++dataIndex) {
           if (Search(dataIndex + 1, remainingWeight - 1, mask | (std::uint64_t{1} << dataIndex))) {
-            return 1;
+            return true;
           }
         }
-        return 0;
+        return false;
       };
 
-  for (int weight = 1; weight <= maxWeight; ++weight) {
+  for (std::size_t weight = 1; weight <= maxWeight; ++weight) {
     if (Search(0, weight, 0)) {
       return weight;
     }
@@ -966,15 +971,15 @@ TEST_F(RotatedSurfaceCodeTest, BuildsDistanceThreeAndFivePatchGeometry) {
         PauliOperator{false, {}});
 
     const RotatedSurfaceCode& rotatedCode = AsRotatedSurfaceCode(encoding);
-    const int distance = rotatedCode.GetDistance();
+    const std::size_t distance = rotatedCode.GetDistance();
     const RotatedPatchGeometry& patch = rotatedCode.GetPatchGeometry(0);
     const auto& stabilizers = rotatedCode.GetStabilizerSpecs(0);
 
-    EXPECT_EQ(patch.dataQubits.size(), static_cast<std::size_t>(distance * distance));
-    EXPECT_EQ(patch.syndromeQubits.size(), static_cast<std::size_t>(distance * distance - 1));
-    EXPECT_EQ(stabilizers.size(), static_cast<std::size_t>(distance * distance - 1));
-    EXPECT_EQ(patch.logicalXRepresentative.size(), static_cast<std::size_t>(distance));
-    EXPECT_EQ(patch.logicalZRepresentative.size(), static_cast<std::size_t>(distance));
+    EXPECT_EQ(patch.dataQubits.size(), distance * distance);
+    EXPECT_EQ(patch.syndromeQubits.size(), (distance * distance) - 1U);
+    EXPECT_EQ(stabilizers.size(), (distance * distance) - 1U);
+    EXPECT_EQ(patch.logicalXRepresentative.size(), distance);
+    EXPECT_EQ(patch.logicalZRepresentative.size(), distance);
     ASSERT_FALSE(stabilizers.empty());
     EXPECT_EQ(stabilizers.front().pauliType, 'Z');
     EXPECT_FALSE(stabilizers.front().support.empty());
@@ -982,7 +987,7 @@ TEST_F(RotatedSurfaceCodeTest, BuildsDistanceThreeAndFivePatchGeometry) {
 }
 
 TEST_F(RotatedSurfaceCodeTest, RotatedPatchStabilizersHaveRequestedCssDistance) {
-  for (const int distance : {3, 5}) {
+  for (const std::size_t distance : {std::size_t{3}, std::size_t{5}}) {
     Encoding encoding("RotatedSurfaceCode(" + std::to_string(distance) + ")", "StabilizerState");
     Noise noise("Depolarizing[CodeCapacity]", ROTATED_TEST_NOISE_RANGE);
     InitializeRotatedEncoding(
@@ -995,6 +1000,7 @@ TEST_F(RotatedSurfaceCodeTest, RotatedPatchStabilizersHaveRequestedCssDistance) 
     const RotatedSurfaceCode& rotatedCode = AsRotatedSurfaceCode(encoding);
     const RotatedPatchGeometry& patch = rotatedCode.GetPatchGeometry(0);
     const auto& stabilizers = rotatedCode.GetStabilizerSpecs(0);
+    const std::size_t distanceSize = distance;
 
     EXPECT_EQ(
         std::count_if(
@@ -1014,10 +1020,10 @@ TEST_F(RotatedSurfaceCodeTest, RotatedPatchStabilizersHaveRequestedCssDistance) 
         0);
     EXPECT_EQ(
         RotatedMinimumLogicalWeightByEnumeration(patch, stabilizers, 'X', distance),
-        distance);
+        distanceSize);
     EXPECT_EQ(
         RotatedMinimumLogicalWeightByEnumeration(patch, stabilizers, 'Z', distance),
-        distance);
+        distanceSize);
   }
 }
 
@@ -1080,7 +1086,8 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelMemoryComponentsUseEightCycleSyndrome
   const auto memoryComponents = Memory::GetComponentCircuitConfigurations(MEMORY_WRST);
   ASSERT_EQ(memoryComponents.size(), 36U);
 
-  for (const int distance : {3, 5, 7, 9, 11, 15, 25}) {
+  for (const std::size_t distance :
+       {std::size_t{3}, std::size_t{5}, std::size_t{7}, std::size_t{9}, std::size_t{11}, std::size_t{15}, std::size_t{25}}) {
     const std::size_t expectedFaultLocations = ExpectedCircuitLevelMemoryFaultLocations(distance);
     for (const std::string& componentConfig : memoryComponents) {
       Memory memory(
@@ -1115,13 +1122,13 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelProjectionFaultOutcomesAreColdCacheDe
 
 TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmMemoryCorrectsFaultCountsThroughT) {
   constexpr double noiseParameter = 1e-3;
-  const std::tuple<double, double, int> fixedNoiseRange{noiseParameter, noiseParameter, 1};
+  const std::tuple<double, double, std::size_t> fixedNoiseRange{noiseParameter, noiseParameter, 1};
   const std::vector<std::string> memoryComponents =
       Memory::GetComponentCircuitConfigurations(MEMORY_WRST);
   ASSERT_EQ(memoryComponents.size(), 36U);
 
-  for (const int distance : {3, 5, 7}) {
-    const int maxCorrectableFaultCount = (distance - 1) / 2;
+  for (const std::size_t distance : {std::size_t{3}, std::size_t{5}, std::size_t{7}}) {
+    const std::size_t maxCorrectableFaultCount = (distance - 1) / 2;
     std::unordered_map<std::string, CircuitLayout> circuitLayouts;
     std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
         initializationObservableConfigs;
@@ -1164,7 +1171,7 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmMemoryCorrectsFaultCountsThroughT
         }
         const double idealExpectation = IdealRotatedMemoryProjectorExpectation(eigenstate);
         const std::string faultOperation = projectionAxis == 'X' ? "Z" : "X";
-        for (int faultCount = 0; faultCount <= maxCorrectableFaultCount; ++faultCount) {
+        for (std::size_t faultCount = 0; faultCount <= maxCorrectableFaultCount; ++faultCount) {
           const SampledFaultConfiguration faultConfiguration =
               BuildIdleDataFaultConfiguration(noise, faultCount, faultOperation, projectionAxis, distance);
           const TrialData trial = rotatedAccessor.RunConfiguredTrial(
@@ -1173,7 +1180,7 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmMemoryCorrectsFaultCountsThroughT
               observable,
               faultConfiguration,
               "StabilizerState");
-          EXPECT_EQ(CountSampledFaultLocations(trial), static_cast<std::size_t>(faultCount))
+          EXPECT_EQ(CountSampledFaultLocations(trial), faultCount)
               << circuitId << " at d=" << distance << " did not run with the requested fault count";
           EXPECT_DOUBLE_EQ(
               trial.trialExpectation,
@@ -1191,13 +1198,13 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmMemoryCorrectsFaultCountsThroughT
 
 TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmAverageMemoryCompositeCorrectsFaultCountsThroughT) {
   constexpr double noiseParameter = 1e-3;
-  const std::tuple<double, double, int> fixedNoiseRange{noiseParameter, noiseParameter, 1};
+  const std::tuple<double, double, std::size_t> fixedNoiseRange{noiseParameter, noiseParameter, 1};
   const std::vector<std::string> memoryComponents =
       Memory::GetComponentCircuitConfigurations(MEMORY_AVG);
   ASSERT_EQ(memoryComponents.size(), 6U);
 
-  for (const int distance : {3, 5, 7}) {
-    const int maxCorrectableFaultCount = (distance - 1) / 2;
+  for (const std::size_t distance : {std::size_t{3}, std::size_t{5}, std::size_t{7}}) {
+    const std::size_t maxCorrectableFaultCount = (distance - 1) / 2;
     std::unordered_map<std::string, CircuitLayout> circuitLayouts;
     std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
         initializationObservableConfigs;
@@ -1231,7 +1238,7 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmAverageMemoryCompositeCorrectsFau
       const char projectionAxis = RotatedMemoryProjectionAxis(eigenstate);
       const double idealExpectation = IdealRotatedMemoryProjectorExpectation(eigenstate);
       const std::string faultOperation = projectionAxis == 'X' ? "Z" : "X";
-      for (int faultCount = 0; faultCount <= maxCorrectableFaultCount; ++faultCount) {
+      for (std::size_t faultCount = 0; faultCount <= maxCorrectableFaultCount; ++faultCount) {
         const SampledFaultConfiguration faultConfiguration =
             BuildIdleDataFaultConfiguration(noise, faultCount, faultOperation, projectionAxis, distance);
         const TrialData trial = rotatedAccessor.RunConfiguredTrial(
@@ -1240,7 +1247,7 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmAverageMemoryCompositeCorrectsFau
             observable,
             faultConfiguration,
             "StabilizerState");
-        EXPECT_EQ(CountSampledFaultLocations(trial), static_cast<std::size_t>(faultCount));
+        EXPECT_EQ(CountSampledFaultLocations(trial), faultCount);
         EXPECT_DOUBLE_EQ(trial.trialExpectation, idealExpectation)
             << circuitId << " at d=" << distance
             << " should decode the AVG composite path with faultCount="
@@ -1254,12 +1261,12 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmAverageMemoryCorrectsEverySingleP
   const ScopedRotatedResourcesRoot resourcesRoot(
       std::filesystem::temp_directory_path() / "FaultSimRotatedAverageMemorySinglePauliDiagnosticTest");
   constexpr double noiseParameter = 1e-3;
-  const std::tuple<double, double, int> fixedNoiseRange{noiseParameter, noiseParameter, 1};
+  const std::tuple<double, double, std::size_t> fixedNoiseRange{noiseParameter, noiseParameter, 1};
   const std::vector<std::string> memoryComponents =
       Memory::GetComponentCircuitConfigurations(MEMORY_AVG);
   ASSERT_EQ(memoryComponents.size(), 6U);
 
-  for (const int distance : {3, 5, 7}) {
+  for (const std::size_t distance : {std::size_t{3}, std::size_t{5}, std::size_t{7}}) {
     SCOPED_TRACE(::testing::Message() << "distance=" << distance);
     std::unordered_map<std::string, CircuitLayout> circuitLayouts;
     std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
@@ -1370,12 +1377,12 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmKMaxMemorySamplesAreNonIdeal) {
   constexpr double noiseParameter = 1e-3;
   constexpr int samplesPerComponent = 20;
   constexpr double randomizedTolerance = 0.351;
-  const std::tuple<double, double, int> fixedNoiseRange{noiseParameter, noiseParameter, 1};
+  const std::tuple<double, double, std::size_t> fixedNoiseRange{noiseParameter, noiseParameter, 1};
   const std::vector<std::string> memoryComponents =
       Memory::GetComponentCircuitConfigurations(MEMORY_WRST);
   ASSERT_EQ(memoryComponents.size(), 36U);
 
-  for (const int distance : {3, 5, 7, 9}) {
+  for (const std::size_t distance : {std::size_t{3}, std::size_t{5}, std::size_t{7}, std::size_t{9}}) {
     std::unordered_map<std::string, CircuitLayout> circuitLayouts;
     std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
         initializationObservableConfigs;
@@ -1398,8 +1405,8 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmKMaxMemorySamplesAreNonIdeal) {
         initializationObservableConfigs,
         "StabilizerState");
 
-    const int kMax = noise.localization().GetFaultLocationCount();
-    ASSERT_EQ(kMax, static_cast<int>(ExpectedCircuitLevelMemoryFaultLocations(distance)))
+    const std::size_t kMax = noise.localization().GetFaultLocationCount();
+    ASSERT_EQ(kMax, ExpectedCircuitLevelMemoryFaultLocations(distance))
         << "d=" << distance << " has an unexpected k_max";
     noise.localization().UpdateNoiseParameter(noiseParameter, kMax);
 
@@ -1537,7 +1544,7 @@ TEST_F(RotatedSurfaceCodeTest, CnotRouteRecordsSpaceTimePathAndRotationFusion) {
 }
 
 TEST_F(RotatedSurfaceCodeTest, CircuitLevelMemoryWrsGeneratesFaultOutcomesForPlusX) {
-  const std::tuple<double, double, int> noiseRange{1e-5, 1e-2, 3};
+  const std::tuple<double, double, std::size_t> noiseRange{1e-5, 1e-2, 3};
   Memory memory(
       "Memory(WRST)",
       "Depolarizing",
@@ -1560,7 +1567,7 @@ TEST_F(RotatedSurfaceCodeTest, DiagnosticMemoryPlusZMinusYUsesInputInitializatio
   const ScopedRotatedResourcesRoot resourcesRoot(
       std::filesystem::temp_directory_path() / "FaultSimRotatedMemoryContextDiagnosticTest");
   constexpr const char* circuitId = "Memory(+Z|-Y)";
-  const std::tuple<double, double, int> noiseRange{1e-5, 1e-5, 1};
+  const std::tuple<double, double, std::size_t> noiseRange{1e-5, 1e-5, 1};
 
   Memory memory(
       circuitId,
@@ -1591,7 +1598,7 @@ TEST_F(RotatedSurfaceCodeTest, DiagnosticIdealSpamMemoryCacheIdentityIsNotFullCi
   const ScopedRotatedResourcesRoot resourcesRoot(
       std::filesystem::temp_directory_path() / "FaultSimRotatedMemoryCacheIdentityDiagnosticTest");
   constexpr const char* circuitId = "Memory(+Z|-Y)";
-  const std::tuple<double, double, int> noiseRange{1e-5, 1e-5, 1};
+  const std::tuple<double, double, std::size_t> noiseRange{1e-5, 1e-5, 1};
 
   Memory memory(
       circuitId,
@@ -1644,7 +1651,7 @@ TEST_F(RotatedSurfaceCodeTest, DiagnosticWorstCaseAggregationUsesReferencePhysic
 TEST_F(RotatedSurfaceCodeTest, DiagnosticAverageMemoryFaultOutcomesDeduplicateTrainingContexts) {
   const ScopedRotatedResourcesRoot resourcesRoot(
       std::filesystem::temp_directory_path() / "FaultSimRotatedMemoryDuplicateContextDiagnosticTest");
-  const std::tuple<double, double, int> noiseRange{1e-5, 1e-5, 1};
+  const std::tuple<double, double, std::size_t> noiseRange{1e-5, 1e-5, 1};
 
   Memory memory(
       "Memory(AVG)",

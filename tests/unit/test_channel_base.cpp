@@ -95,7 +95,7 @@ protected:
     std::unique_ptr<ChannelBase> nonunitaryChannel;
     
     // Test parameters
-    std::tuple<double, double, int> testNoiseRange;
+    std::tuple<double, double, std::size_t> testNoiseRange;
     std::filesystem::path testDir;
     
     // Helper function to check if two matrices are approximately equal
@@ -110,7 +110,7 @@ protected:
     // Helper function to check if two vectors of matrices are approximately equal
     bool KrausOperatorsApproximatelyEqual(const std::vector<Eigen::MatrixXcd>& A, const std::vector<Eigen::MatrixXcd>& B, double tolerance = 1e-10) {
         if (A.size() != B.size()) return false;
-        for (size_t i = 0; i < A.size(); ++i) {
+        for (std::size_t i = 0; i < A.size(); ++i) {
             if (!A[i].isApprox(B[i], tolerance)) return false;
         }
         return true;
@@ -214,7 +214,7 @@ TEST_F(ChannelBaseTest, ChannelInfidelityRange) {
 ///////////////////////////////////////////
 TEST_F(ChannelBaseTest, KrausGenerationDepolarizing) {
     constexpr double testInfidelity = 0.05;
-    constexpr int numQubits = 1;
+    constexpr std::size_t numQubits = 1;
     auto krausOps = depolarizingChannel->GetKrausOperators(testInfidelity, numQubits);
     EXPECT_FALSE(krausOps.empty()) << "Depolarizing: Kraus operators should not be empty";
     for (const auto& op : krausOps) {
@@ -228,7 +228,7 @@ TEST_F(ChannelBaseTest, KrausGenerationDepolarizing) {
 
 TEST_F(ChannelBaseTest, KrausGenerationAmplitudeDamping) {
     constexpr double testInfidelity = 0.05;
-    constexpr int numQubits = 1;
+    constexpr std::size_t numQubits = 1;
     auto krausOps = amplitudeDampingChannel->GetKrausOperators(testInfidelity, numQubits);
     EXPECT_FALSE(krausOps.empty()) << "Amplitude damping: Kraus operators should not be empty";
     for (const auto& op : krausOps) {
@@ -239,7 +239,7 @@ TEST_F(ChannelBaseTest, KrausGenerationAmplitudeDamping) {
 
 TEST_F(ChannelBaseTest, KrausGenerationUnitary) {
     constexpr double testInfidelity = 0.05;
-    constexpr int numQubits = 1;
+    constexpr std::size_t numQubits = 1;
     auto krausOps = unitaryChannel->GetKrausOperators(testInfidelity, numQubits);
     EXPECT_FALSE(krausOps.empty()) << "Unitary: Kraus operators should not be empty";
     for (const auto& op : krausOps) {
@@ -250,7 +250,7 @@ TEST_F(ChannelBaseTest, KrausGenerationUnitary) {
 
 TEST_F(ChannelBaseTest, KrausGenerationNonunitary) {
     constexpr double testInfidelity = 0.05;
-    constexpr int numQubits = 1;
+    constexpr std::size_t numQubits = 1;
     auto krausOps = nonunitaryChannel->GetKrausOperators(testInfidelity, numQubits);
     EXPECT_FALSE(krausOps.empty()) << "Nonunitary: Kraus operators should not be empty";
     for (const auto& op : krausOps) {
@@ -266,12 +266,12 @@ TEST_F(ChannelBaseTest, KrausGenerationNonunitary) {
 ///////////////////////////////////////////
 TEST_F(ChannelBaseTest, PTMComputationDepolarizing) {
     constexpr double testInfidelity = 0.05;
-    constexpr int numQubits = 1;
+    constexpr std::size_t numQubits = 1;
     auto ptm = depolarizingChannel->GetPauliTransferMatrix(testInfidelity, numQubits);
     EXPECT_EQ(ptm.rows(), 4) << "Depolarizing: PTM should be 4x4";
     EXPECT_EQ(ptm.cols(), 4) << "Depolarizing: PTM should be 4x4";
-    for (int i = 0; i < ptm.rows(); ++i) {
-        for (int j = 0; j < ptm.cols(); ++j) {
+    for (Eigen::Index i = 0; i < ptm.rows(); ++i) {
+        for (Eigen::Index j = 0; j < ptm.cols(); ++j) {
             EXPECT_TRUE(std::isfinite(ptm(i, j))) << "Depolarizing: PTM entries should be finite";
         }
     }
@@ -281,12 +281,12 @@ TEST_F(ChannelBaseTest, PTMComputationDepolarizing) {
 
 TEST_F(ChannelBaseTest, PTMComputationAmplitudeDamping) {
     constexpr double testInfidelity = 0.05;
-    constexpr int numQubits = 1;
+    constexpr std::size_t numQubits = 1;
     auto ptm = amplitudeDampingChannel->GetPauliTransferMatrix(testInfidelity, numQubits);
     EXPECT_EQ(ptm.rows(), 4) << "Amplitude damping: PTM should be 4x4";
     EXPECT_EQ(ptm.cols(), 4) << "Amplitude damping: PTM should be 4x4";
-    for (int i = 0; i < ptm.rows(); ++i) {
-        for (int j = 0; j < ptm.cols(); ++j) {
+    for (Eigen::Index i = 0; i < ptm.rows(); ++i) {
+        for (Eigen::Index j = 0; j < ptm.cols(); ++j) {
             EXPECT_TRUE(std::isfinite(ptm(i, j))) << "Amplitude damping: PTM entries should be finite";
         }
     }
@@ -294,12 +294,12 @@ TEST_F(ChannelBaseTest, PTMComputationAmplitudeDamping) {
 
 TEST_F(ChannelBaseTest, PTMComputationUnitary) {
     constexpr double testInfidelity = 0.05;
-    constexpr int numQubits = 1;
+    constexpr std::size_t numQubits = 1;
     auto ptm = unitaryChannel->GetPauliTransferMatrix(testInfidelity, numQubits);
     EXPECT_EQ(ptm.rows(), 4) << "Unitary: PTM should be 4x4";
     EXPECT_EQ(ptm.cols(), 4) << "Unitary: PTM should be 4x4";
-    for (int i = 0; i < ptm.rows(); ++i) {
-        for (int j = 0; j < ptm.cols(); ++j) {
+    for (Eigen::Index i = 0; i < ptm.rows(); ++i) {
+        for (Eigen::Index j = 0; j < ptm.cols(); ++j) {
             EXPECT_TRUE(std::isfinite(ptm(i, j))) << "Unitary: PTM entries should be finite";
         }
     }
@@ -307,12 +307,12 @@ TEST_F(ChannelBaseTest, PTMComputationUnitary) {
 
 TEST_F(ChannelBaseTest, PTMComputationNonunitary) {
     constexpr double testInfidelity = 0.05;
-    constexpr int numQubits = 1;
+    constexpr std::size_t numQubits = 1;
     auto ptm = nonunitaryChannel->GetPauliTransferMatrix(testInfidelity, numQubits);
     EXPECT_EQ(ptm.rows(), 4) << "Nonunitary: PTM should be 4x4";
     EXPECT_EQ(ptm.cols(), 4) << "Nonunitary: PTM should be 4x4";
-    for (int i = 0; i < ptm.rows(); ++i) {
-        for (int j = 0; j < ptm.cols(); ++j) {
+    for (Eigen::Index i = 0; i < ptm.rows(); ++i) {
+        for (Eigen::Index j = 0; j < ptm.cols(); ++j) {
             EXPECT_TRUE(std::isfinite(ptm(i, j))) << "Nonunitary: PTM entries should be finite";
         }
     }
@@ -556,11 +556,13 @@ TEST_F(ChannelBaseTest, UnitaryZStrengthTracksSingleQubitChannelInfidelity) {
         GetChannelDir() / FilesystemPathSanitizer("Unitary(Z)");
     std::filesystem::remove(channelCacheDir / "channel_strength_cache.bin");
 
-    const std::tuple<double, double, int> zNoiseRange = {1e-8, 2e-1, 6};
+    const std::tuple<double, double, std::size_t> zNoiseRange = {1e-8, 2e-1, 6};
     auto unitaryZ = std::make_unique<Unitary>("Z", zNoiseRange);
     const ChannelBase& channel = *unitaryZ;
 
     const std::vector<double> targetInfidelities = {
+        1.614816946826636e-09,
+        2.0522370469677753e-09,
         1e-8,
         1e-6,
         1e-4,
@@ -579,6 +581,32 @@ TEST_F(ChannelBaseTest, UnitaryZStrengthTracksSingleQubitChannelInfidelity) {
         EXPECT_NEAR(analyticInfidelity, targetInfidelity, std::max(1e-10, targetInfidelity * 1e-2))
             << "Unitary(Z) strength should round-trip through sin^2(theta/2)";
     }
+}
+
+TEST_F(ChannelBaseTest, UnitaryZAverageResolutionUsesSmallAngleBranchForTinyInfidelity) {
+    const std::filesystem::path channelCacheDir =
+        GetChannelDir() / FilesystemPathSanitizer("Unitary(Z)");
+    std::filesystem::remove_all(channelCacheDir);
+
+    const std::tuple<double, double, std::size_t> zNoiseRange = {1e-9, 1e-1, 33};
+    Unitary unitaryZ("Z", zNoiseRange);
+
+    const double targetAverageInfidelity = 1.07654461284231e-09;
+    const double resolvedWorstCaseInfidelity =
+        unitaryZ.ResolveChannelInfidelity(
+            targetAverageInfidelity,
+            1,
+            "ChannelInfidelity(AVG)");
+
+    EXPECT_GT(resolvedWorstCaseInfidelity, 0.0);
+    EXPECT_LE(unitaryZ.GetStrength(resolvedWorstCaseInfidelity, 1), std::acos(-1.0));
+    EXPECT_NO_THROW({
+        const auto exactDistribution =
+            unitaryZ.GetExactDistribution(resolvedWorstCaseInfidelity, 1);
+        EXPECT_FALSE(exactDistribution.empty());
+    });
+
+    std::filesystem::remove_all(channelCacheDir);
 }
 
 ///////////////////////////////////////////

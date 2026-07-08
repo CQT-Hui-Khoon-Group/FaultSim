@@ -19,6 +19,7 @@
 #include <Simulation/Experiment/Experiment.hpp>
 #include <Simulation/Progress/ProgressBar.hpp>
 
+#include <cstddef>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -67,11 +68,11 @@ void FaultSimulation(
     const std::string& circuitName,
     const std::string& encodingScheme,
     const std::string& noiseScheme,
-    const std::tuple<double, double, int>& noiseRange,
+    const std::tuple<double, double, std::size_t>& noiseRange,
     const std::string& physicalMetric,
     const std::vector<std::string>& decoderNames,
     const std::string& simulatorIdentifier,
-    const int batchSize,
+    const std::size_t batchSize,
     const double convergenceThreshold,
     const double confidenceLevel,
     const std::vector<std::string>& estimators,
@@ -80,8 +81,8 @@ void FaultSimulation(
     const bool useRejectionSampling,
     const bool interpolateFaultCounts,
     const bool useFaultCountRange,
-    const int minFaultCount,
-    const int maxFaultCount);
+    const std::size_t minFaultCount,
+    const std::size_t maxFaultCount);
 
 ////////////////////////////////////////////////////////////
 /// @brief Runs direct per-location channel simulation at each configured noise parameter.
@@ -109,11 +110,11 @@ void DirectSimulation(
     const std::string& circuitName,
     const std::string& encodingScheme,
     const std::string& noiseScheme,
-    const std::tuple<double, double, int>& noiseRange,
+    const std::tuple<double, double, std::size_t>& noiseRange,
     const std::string& physicalMetric,
     const std::vector<std::string>& decoderNames,
     const std::string& simulatorIdentifier,
-    const int batchSize,
+    const std::size_t batchSize,
     const double convergenceThreshold,
     const double confidenceLevel,
     const std::vector<std::string>& estimators,

@@ -14,6 +14,7 @@
 #ifndef DECODING_HPP
 #define DECODING_HPP
 
+#include <array>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -29,6 +30,13 @@
 /// @brief Built-in decoder identifier for native encoding-level correction.
 ////////////////////////////////////////////////////////////
 constexpr std::string NATIVE_DECODER_IDENTIFIER = "NATIVE";
+
+////////////////////////////////////////////////////////////
+/// @brief Decoder submodule names that own clearable decoder artifacts.
+////////////////////////////////////////////////////////////
+inline const std::array<std::string, 1> DECODING_SUBMODULES = {
+    "MWPM",
+};
 
 class Encoding;
 class EncodingBase;

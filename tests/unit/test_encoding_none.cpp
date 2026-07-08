@@ -27,6 +27,7 @@
 #include <Simulation/Configurator/Configurator.hpp>
 
 #include <algorithm>
+#include <cstdint>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -40,7 +41,7 @@
 ////////////////////////////////////////////////////////////
 struct FaultSweepPoint {
   /// @brief Number of faults injected per trial at this sweep coordinate.
-  int faultCount = 0;
+  std::size_t faultCount = 0;
   /// @brief Sample mean of the observed expectation over trials.
   double mean = 0.0;
   /// @brief Unbiased sample variance of the expectation across trials.
@@ -78,15 +79,15 @@ static CircuitLayout BuildTrivialMemoryPlusX() {
 /// @param depth Number of identity cycles to emit.
 /// @return Circuit body containing @p depth register-wide identity cycles.
 ////////////////////////////////////////////////////////////
-static CircuitLayout BuildRegisterWideIdentityBody(int numQubits, int depth) {
+static CircuitLayout BuildRegisterWideIdentityBody(std::size_t numQubits, std::size_t depth) {
   std::vector<QubitCoordinates> reg;
   reg.reserve(numQubits);
-  for (int i = 0; i < numQubits; ++i) {
-    reg.push_back({{static_cast<unsigned short>(i)}});
+  for (std::size_t i = 0; i < numQubits; ++i) {
+    reg.push_back({{static_cast<std::uint16_t>(i)}});
   }
   CircuitLayout layout;
   layout.reserve(depth);
-  for (int d = 0; d < depth; ++d) {
+  for (std::size_t d = 0; d < depth; ++d) {
     layout.push_back({{"I", reg}});
   }
   return layout;
@@ -167,7 +168,7 @@ bool GnuplotAvailableForTests() {
 /// @return Populated `FaultSweepPoint`; mean and variance are zero when `samples` is empty.
 ////////////////////////////////////////////////////////////
 FaultSweepPoint ComputeFaultSweepPoint(
-    int faultCount,
+    std::size_t faultCount,
     const std::vector<double>& samples) {
   FaultSweepPoint point;
   point.faultCount = faultCount;
@@ -177,13 +178,13 @@ FaultSweepPoint ComputeFaultSweepPoint(
   for (double value : samples) {
     point.mean += value;
   }
-  point.mean /= static_cast<double>(samples.size());
+  point.mean /= samples.size();
   if (samples.size() > 1) {
     for (double value : samples) {
       const double delta = value - point.mean;
       point.variance += delta * delta;
     }
-    point.variance /= static_cast<double>(samples.size() - 1);
+    point.variance /= samples.size() - 1;
   }
   const double stddev = std::sqrt(std::max(0.0, point.variance));
   point.lower = std::max(0.0, point.mean - stddev);
@@ -228,8 +229,8 @@ void ExportFaultSweepArtifacts(
   }
 
   const std::filesystem::path imageFile = outputDir / "FaultCount_vs_Expectation.png";
-  const double xMin = static_cast<double>(points.front().faultCount);
-  const double xMax = static_cast<double>(points.back().faultCount);
+  const double xMin = points.front().faultCount;
+  const double xMax = points.back().faultCount;
   std::string safeSubtitle = testName;
   std::replace(safeSubtitle.begin(), safeSubtitle.end(), '\'', '_');
 
@@ -266,7 +267,7 @@ void ExportFaultSweepArtifacts(
 /// - Run returns a result for the configured circuit with fidelity = 1.0 under zero noise
 ///////////////////////////////////////////
 TEST(NoneEncoding, InitializeEncodeRun_NoNoiseOnInitOrObs) {
-  std::tuple<double,double,int> noiseRange{0.0, 0.0, 1};
+  std::tuple<double, double, std::size_t> noiseRange{0.0, 0.0, 1};
   Noise noise("Depolarizing", noiseRange);
 
   Encoding enc("None");
@@ -313,7 +314,7 @@ TEST(NoneEncoding, InitializeEncodeRun_NoNoiseOnInitOrObs) {
 /// by localization policies; the goal is stable behavior.
 ///////////////////////////////////////////
 TEST(NoneEncoding, InitializeWithNoisyInitAndObservable) {
-  std::tuple<double,double,int> noiseRange{0.0, 0.0, 1};
+  std::tuple<double, double, std::size_t> noiseRange{0.0, 0.0, 1};
   Noise noise("AmplitudeDamping", noiseRange);
 
   Encoding enc("None");
@@ -337,7 +338,7 @@ TEST(NoneEncoding, InitializeWithNoisyInitAndObservable) {
 /// @brief In an ideal (noiseless) setup, None expectation should always be 1.
 ///////////////////////////////////////////
 TEST(NoneEncoding, IdealCaseAlwaysUnityExpectation) {
-  std::tuple<double,double,int> noiseRange{0.0, 0.0, 1};
+  std::tuple<double, double, std::size_t> noiseRange{0.0, 0.0, 1};
   Noise noise("Depolarizing", noiseRange);
   noise.localization().UpdateNoiseParameter(0.0, 0);
 
@@ -353,7 +354,7 @@ TEST(NoneEncoding, IdealCaseAlwaysUnityExpectation) {
   EXPECT_NO_THROW({ noise.localization().Initialize(enc, noise); });
   EXPECT_NO_THROW({ noise.localization().ConstructNoiseMap(enc, noise); });
 
-  for (int shot = 0; shot < 50; ++shot) {
+  for (std::size_t shot = 0; shot < 50; ++shot) {
     const double expectation = RunSingleNoneShot(enc, noise, std::string(circuitConfig));
     EXPECT_DOUBLE_EQ(expectation, 1.0);
   }
@@ -363,7 +364,7 @@ TEST(NoneEncoding, IdealCaseAlwaysUnityExpectation) {
 /// @brief In a noisy setup with faultCount=0, expectation remains ideal.
 ///////////////////////////////////////////
 TEST(NoneEncoding, NoFaultCountCaseStaysIdeal) {
-  std::tuple<double,double,int> noiseRange{1e-2, 1e-2, 1};
+  std::tuple<double, double, std::size_t> noiseRange{1e-2, 1e-2, 1};
   Noise noise("Depolarizing", noiseRange);
   // Explicit no-fault-count case under a non-zero noise model.
   noise.localization().UpdateNoiseParameter(1e-2, 0);
@@ -379,7 +380,7 @@ TEST(NoneEncoding, NoFaultCountCaseStaysIdeal) {
   EXPECT_NO_THROW({ enc().Initialize(circuitLayouts, initObs, noise, false, false); });
   EXPECT_NO_THROW({ noise.localization().Initialize(enc, noise); });
   EXPECT_NO_THROW({ noise.localization().ConstructNoiseMap(enc, noise); });
-  for (int shot = 0; shot < 100; ++shot) {
+  for (std::size_t shot = 0; shot < 100; ++shot) {
     const double expectation = RunSingleNoneShot(enc, noise, std::string(circuitConfig));
     EXPECT_DOUBLE_EQ(expectation, 1.0);
   }
@@ -389,7 +390,7 @@ TEST(NoneEncoding, NoFaultCountCaseStaysIdeal) {
 /// @brief Sweep fault count and ensure runs do not throw across the range.
 ///////////////////////////////////////////
 TEST(NoneEncoding, FaultCountSweepNoBreaks) {
-  std::tuple<double,double,int> noiseRange{1e-3, 1e-3, 1};
+  std::tuple<double, double, std::size_t> noiseRange{1e-3, 1e-3, 1};
   Noise noise("Depolarizing", noiseRange);
   Encoding enc("None");
 
@@ -404,15 +405,14 @@ TEST(NoneEncoding, FaultCountSweepNoBreaks) {
   EXPECT_NO_THROW({ noise.localization().Initialize(enc, noise); });
   EXPECT_NO_THROW({ noise.localization().ConstructNoiseMap(enc, noise); });
 
-  const int maxFaultCount = noise.localization().GetFaultLocationCount();
-  ASSERT_GE(maxFaultCount, 0);
+  const std::size_t maxFaultCount = noise.localization().GetFaultLocationCount();
 
-  for (int faultCount = 0; faultCount <= maxFaultCount; ++faultCount) {
+  for (std::size_t faultCount = 0; faultCount <= maxFaultCount; ++faultCount) {
     SCOPED_TRACE("faultCount=" + std::to_string(faultCount));
     noise.localization().UpdateNoiseParameter(1e-3, faultCount);
     EXPECT_NO_THROW({ noise.localization().ConstructNoiseMap(enc, noise); });
 
-    for (int shot = 0; shot < 10; ++shot) {
+    for (std::size_t shot = 0; shot < 10; ++shot) {
       SCOPED_TRACE("shot=" + std::to_string(shot));
       EXPECT_NO_THROW({ (void)RunSingleNoneShot(enc, noise, std::string(circuitConfig)); });
     }
@@ -423,7 +423,7 @@ TEST(NoneEncoding, FaultCountSweepNoBreaks) {
 /// @brief Sweep fault count and check expectation trend as faults increase.
 ///////////////////////////////////////////
 TEST(NoneEncoding, FaultCountSweepTracksExpectationWithIncreasingFaults) {
-  std::tuple<double,double,int> noiseRange{1e-3, 1e-3, 1};
+  std::tuple<double, double, std::size_t> noiseRange{1e-3, 1e-3, 1};
   Noise noise("Depolarizing", noiseRange);
   Encoding enc("None");
 
@@ -438,24 +438,23 @@ TEST(NoneEncoding, FaultCountSweepTracksExpectationWithIncreasingFaults) {
   EXPECT_NO_THROW({ noise.localization().Initialize(enc, noise); });
   EXPECT_NO_THROW({ noise.localization().ConstructNoiseMap(enc, noise); });
 
-  const int maxFaultCount = noise.localization().GetFaultLocationCount();
-  ASSERT_GE(maxFaultCount, 0);
+  const std::size_t maxFaultCount = noise.localization().GetFaultLocationCount();
   if (maxFaultCount == 0) {
     GTEST_SKIP() << "No non-zero fault count to compare against.";
   }
 
-  constexpr int numFaultSteps = 10;
-  constexpr int shotsPerFaultCount = 100;
-  std::vector<int> sampledFaultCounts;
+  constexpr std::size_t numFaultSteps = 10;
+  constexpr std::size_t shotsPerFaultCount = 100;
+  std::vector<std::size_t> sampledFaultCounts;
   sampledFaultCounts.reserve(numFaultSteps + 10);
   // Always include low-fault regime details (1..10) in addition to coarse sweep points.
-  for (int faultCount = 1; faultCount <= 10; ++faultCount) {
+  for (std::size_t faultCount = 1; faultCount <= 10; ++faultCount) {
     if (faultCount <= maxFaultCount) {
       sampledFaultCounts.push_back(faultCount);
     }
   }
-  for (int step = 0; step < numFaultSteps; ++step) {
-    const int faultCount = (step * maxFaultCount + (numFaultSteps - 1) / 2) / (numFaultSteps - 1);
+  for (std::size_t step = 0; step < numFaultSteps; ++step) {
+    const std::size_t faultCount = (step * maxFaultCount + (numFaultSteps - 1) / 2) / (numFaultSteps - 1);
     if (std::find(sampledFaultCounts.begin(), sampledFaultCounts.end(), faultCount) == sampledFaultCounts.end()) {
       sampledFaultCounts.push_back(faultCount);
     }
@@ -464,15 +463,15 @@ TEST(NoneEncoding, FaultCountSweepTracksExpectationWithIncreasingFaults) {
 
   std::vector<FaultSweepPoint> sweepPoints;
   sweepPoints.reserve(sampledFaultCounts.size());
-  for (size_t sampleIndex = 0; sampleIndex < sampledFaultCounts.size(); ++sampleIndex) {
-    const int faultCount = sampledFaultCounts[sampleIndex];
+  for (std::size_t sampleIndex = 0; sampleIndex < sampledFaultCounts.size(); ++sampleIndex) {
+    const std::size_t faultCount = sampledFaultCounts[sampleIndex];
     SCOPED_TRACE("faultCount=" + std::to_string(faultCount));
     noise.localization().UpdateNoiseParameter(1e-3, faultCount);
     EXPECT_NO_THROW({ noise.localization().ConstructNoiseMap(enc, noise); });
 
     std::vector<double> shotExpectations;
     shotExpectations.reserve(shotsPerFaultCount);
-    for (int shot = 0; shot < shotsPerFaultCount; ++shot) {
+    for (std::size_t shot = 0; shot < shotsPerFaultCount; ++shot) {
       SCOPED_TRACE("shot=" + std::to_string(shot));
       const double expectation = RunSingleNoneShot(enc, noise, std::string(circuitConfig));
       EXPECT_GE(expectation, 0.0);
@@ -533,7 +532,7 @@ class NoneSimulatorBackendTest : public ::testing::TestWithParam<std::string> {}
 
 TEST_P(NoneSimulatorBackendTest, SmallRegisterZReadoutAllBackends) {
   const std::string& simulatorIdentifier = GetParam();
-  constexpr int numQubits = 3;
+  constexpr std::size_t numQubits = 3;
   const std::string circuitId = "Memory(+Z)";
   const std::string noiseScheme = "Unitary(Z)[GateLevel]";
 
@@ -544,13 +543,13 @@ TEST_P(NoneSimulatorBackendTest, SmallRegisterZReadoutAllBackends) {
 
   circuitLayouts[circuitId] = BuildRegisterWideIdentityBody(numQubits, 2);
   PauliEigenstate init;
-  for (int q = 0; q < numQubits; ++q) {
-    init[{static_cast<unsigned short>(q)}] = {'Z', true};
+  for (std::size_t q = 0; q < numQubits; ++q) {
+    init[{static_cast<std::uint16_t>(q)}] = {'Z', true};
   }
   initObs[init] = {{PauliOperator{false, {}}, circuitId}};
   logicalQubits[circuitId] = {};
-  for (int q = 0; q < numQubits; ++q) {
-    logicalQubits[circuitId].push_back({{static_cast<unsigned short>(q)}});
+  for (std::size_t q = 0; q < numQubits; ++q) {
+    logicalQubits[circuitId].push_back({{static_cast<std::uint16_t>(q)}});
   }
   circuitInfo[circuitId] = numQubits;
 

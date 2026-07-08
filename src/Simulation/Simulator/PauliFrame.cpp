@@ -71,7 +71,7 @@ void PauliFrame::ApplyTemplatedOperation(
         " is not divisible by numQubits " + std::to_string(numQubits));
   }
 
-  for (size_t groupStart = 0; groupStart < qubits.size(); groupStart += numQubits) {
+  for (std::size_t groupStart = 0; groupStart < qubits.size(); groupStart += numQubits) {
     for (const auto& templateInstructionCycle : templateCircuit) {
       for (const auto& [innerOperation, templateTargets] : templateInstructionCycle) {
         std::vector<QubitCoordinates> mappedQubits;
@@ -369,7 +369,7 @@ void PauliFrame::CNOT(const std::vector<std::uint64_t>& qubitIDs) {
   if (qubitIDs.size() % 2 != 0) {
     throw std::invalid_argument("PauliFrame::CNOT: controlTargets must be pairs");
   }
-  for (size_t i = 0; i < qubitIDs.size(); i += 2) {
+  for (std::size_t i = 0; i < qubitIDs.size(); i += 2) {
     std::uint64_t controlID = qubitIDs[i];
     std::uint64_t targetID = qubitIDs[i + 1];
 
@@ -389,7 +389,7 @@ void PauliFrame::CZ(const std::vector<std::uint64_t>& qubitIDs) {
   }
   std::vector<std::uint64_t> targetIDs;
   targetIDs.reserve(qubitIDs.size() / 2);
-  for (size_t i = 0; i < qubitIDs.size(); i += 2) {
+  for (std::size_t i = 0; i < qubitIDs.size(); i += 2) {
     targetIDs.push_back(qubitIDs[i + 1]);
   }
   H(targetIDs);
@@ -403,7 +403,7 @@ void PauliFrame::CY(const std::vector<std::uint64_t>& qubitIDs) {
   }
   std::vector<std::uint64_t> targetIDs;
   targetIDs.reserve(qubitIDs.size() / 2);
-  for (size_t i = 0; i < qubitIDs.size(); i += 2) {
+  for (std::size_t i = 0; i < qubitIDs.size(); i += 2) {
     targetIDs.push_back(qubitIDs[i + 1]);
   }
   St(targetIDs);
@@ -419,7 +419,7 @@ void PauliFrame::XCY(const std::vector<std::uint64_t>& qubitIDs) {
   std::vector<std::uint64_t> targetIDs;
   controlIDs.reserve(qubitIDs.size() / 2);
   targetIDs.reserve(qubitIDs.size() / 2);
-  for (size_t i = 0; i < qubitIDs.size(); i += 2) {
+  for (std::size_t i = 0; i < qubitIDs.size(); i += 2) {
     controlIDs.push_back(qubitIDs[i]);
     targetIDs.push_back(qubitIDs[i + 1]);
   }
@@ -434,7 +434,7 @@ void PauliFrame::SWAP(const std::vector<std::uint64_t>& qubitIDs) {
   if (qubitIDs.size() % 2 != 0) {
     throw std::invalid_argument("PauliFrame::SWAP: requires pairs");
   }
-  for (size_t i = 0; i < qubitIDs.size(); i += 2) {
+  for (std::size_t i = 0; i < qubitIDs.size(); i += 2) {
     std::uint64_t qubitID0 = qubitIDs[i];
     std::uint64_t qubitID1 = qubitIDs[i + 1];
 

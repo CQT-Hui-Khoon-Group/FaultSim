@@ -25,6 +25,8 @@
 #include <cstdlib>
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <limits>
 #include <string>
 
 namespace {
@@ -51,14 +53,14 @@ bool TestDebugOutputEnabled() {
 /// @param defaultValue Value used when the variable is unset, empty, or not a positive integer.
 /// @return Parsed positive integer, or `defaultValue`.
 ////////////////////////////////////////////////////////////
-int StressParamFromEnv(
+std::uint64_t StressParamFromEnv(
     const char* name,
-    int defaultValue) {
+    std::uint64_t defaultValue) {
   if (const char* s = std::getenv(name)) {
-    char* end = nullptr;
-    const long v = std::strtol(s, &end, 10);
-    if (end != s && v > 0) {
-      return static_cast<int>(v);
+    const std::string valueText = s;
+    try {
+      return ParsePositiveUInt64(valueText, name);
+    } catch (const std::exception&) {
     }
   }
   return defaultValue;
@@ -215,17 +217,18 @@ TEST(RandomCircuit, GenerateRandomUniformCliffordCircuit_Structure) {
   bool nn = true;
   auto layout = Random::GenerateRandomUniformCliffordCircuit(N, D, nn);
   // At most D cycles
-  EXPECT_LE(layout.size(), (size_t)D);
+  const std::size_t expectedDepth = D;
+  EXPECT_LE(layout.size(), expectedDepth);
   // No qubit participates in more than one gate per cycle
   for (const auto& cycle : layout) {
-    std::set<int> used;
+    std::set<std::uint16_t> used;
     for (const auto& [op, qubits] : cycle) {
-      for (size_t i = 0; i < qubits.size(); ++i) {
-        int q = qubits[i][0];
+      for (std::size_t i = 0; i < qubits.size(); ++i) {
+        const std::uint16_t q = qubits[i][0];
         EXPECT_TRUE(used.insert(q).second) << "Qubit used multiple times in a single cycle";
         // For two-qubit CX, ensure pairs consume two distinct qubits
         if (op == "CNOT" && (i + 1) < qubits.size()) {
-          int q2 = qubits[i + 1][0];
+          const std::uint16_t q2 = qubits[i + 1][0];
           EXPECT_NE(q, q2);
           ++i;  // advance pair
         }
@@ -240,7 +243,8 @@ TEST(RandomCircuit, GenerateRandomUniformCliffordCircuit_Structure) {
 TEST(RandomCircuit, GenerateBrickworkCliffordCircuit_Structure) {
   int N = 4, D = 6;
   auto layout = Random::GenerateBrickworkCliffordCircuit(N, D);
-  EXPECT_EQ(layout.size(), (size_t)D);
+  const std::size_t expectedDepth = D;
+  EXPECT_EQ(layout.size(), expectedDepth);
   // Basic sanity: each cycle has at least one operation, qubit indices in range
   for (const auto& cycle : layout) {
     ASSERT_FALSE(cycle.empty());
@@ -277,9 +281,9 @@ TEST(RandomCircuit, GetRandomCircuit_FromAttributes) {
 }
 
 ///////////////////////////////////////////
-/// @brief Random cache reset flag invalidates stale cache artifacts.
+/// @brief Random circuit files are experiment-defining and survive reset-cache.
 ///////////////////////////////////////////
-TEST(RandomCircuit, GetRandomCircuit_ResetCacheClearsRandomCacheDir) {
+TEST(RandomCircuit, GetRandomCircuit_ResetCachePreservesRandomCacheDir) {
   std::filesystem::create_directories(GetRandomCircuitDir());
   const auto staleFile = GetRandomCircuitDir() / "stale_random_cache.bin";
   {
@@ -296,14 +300,50 @@ TEST(RandomCircuit, GetRandomCircuit_ResetCacheClearsRandomCacheDir) {
   (void)layout;
   EXPECT_EQ(nq, 3);
   EXPECT_EQ(depth, 2);
-  EXPECT_FALSE(std::filesystem::exists(staleFile));
+  EXPECT_TRUE(std::filesystem::exists(staleFile));
+  std::filesystem::remove(staleFile);
+}
+
+///////////////////////////////////////////
+/// @brief Clear-data Random removes the selected generated circuit file before loading.
+///////////////////////////////////////////
+TEST(RandomCircuit, GetRandomCircuit_ClearDataRandomRegeneratesSelectedFile) {
+  const auto priorTargets = CLEAR_DATA_TARGETS;
+  auto attrs = Random::ParseAttributes("Uniform|3|2|1|54321");
+
+  std::vector<std::string> filenameFields;
+  filenameFields.reserve(attrs.size());
+  for (const auto& [name, value] : attrs) {
+    (void)(name);
+    filenameFields.push_back(value);
+  }
+  const auto cacheFile = GetRandomCircuitDir() / (JoinStrings(filenameFields, "_") + ".bin");
+  std::filesystem::create_directories(cacheFile.parent_path());
+  {
+    std::ofstream stale(cacheFile, std::ios::binary | std::ios::trunc);
+    stale << "not a circuit layout";
+  }
+  ASSERT_TRUE(std::filesystem::exists(cacheFile));
+
+  CLEAR_DATA_TARGETS.clear();
+  CLEAR_DATA_TARGETS.insert("Random");
+  CircuitLayout layout;
+  std::uint64_t numQubits = 0;
+  std::uint64_t depth = 0;
+  EXPECT_NO_THROW(std::tie(layout, numQubits, depth) = Random::GetRandomCircuit(attrs));
+  EXPECT_EQ(numQubits, 3);
+  EXPECT_EQ(depth, 2);
+  EXPECT_FALSE(layout.empty());
+  EXPECT_TRUE(std::filesystem::exists(cacheFile));
+
+  CLEAR_DATA_TARGETS = priorTargets;
 }
 
 ///////////////////////////////////////////
 /// @brief Member constructor: instantiate and Clone
 ///////////////////////////////////////////
 TEST(RandomCircuit, ConstructAndClone) {
-  std::tuple<double,double,int> noiseRange{0.0, 0.0, 1};
+  std::tuple<double, double, std::size_t> noiseRange{0.0, 0.0, 1};
   // Use a small Uniform config unlikely to require external tooling
   EXPECT_NO_THROW({
     Random rnd(
@@ -361,7 +401,7 @@ TEST(RandomCircuit, GenerateRandomCliffordUnitaryCircuit_Optional) {
 ///////////////////////////////////////////
 TEST(RandomCircuit, CliffordRoundTripWithInverse) {
   // Test matrix: (type, numQubits list, depth list (if relevant))
-  struct Case { std::string type; std::vector<int> qubits; std::vector<int> depths; };
+  struct Case { std::string type; std::vector<std::size_t> qubits; std::vector<std::size_t> depths; };
   std::vector<Case> cases = {
     {"Uniform",   {1, 2, 3}, {1, 2, 3}},
     {"Brickwork", {2, 3, 4}, {2, 3, 4}},
@@ -369,7 +409,7 @@ TEST(RandomCircuit, CliffordRoundTripWithInverse) {
   };
 
   for (const auto& c : cases) {
-    for (int nq : c.qubits) {
+    for (std::size_t nq : c.qubits) {
       if (c.type == "Unitary") {
         try {
           auto layout = Random::GenerateRandomCliffordUnitaryCircuit(nq);
@@ -387,7 +427,7 @@ TEST(RandomCircuit, CliffordRoundTripWithInverse) {
           GTEST_SKIP() << std::string("Skipping Unitary: ") + e.what();
         }
       } else if (c.type == "Uniform") {
-        for (int d : c.depths) {
+        for (std::size_t d : c.depths) {
           for (bool nn : {false, true}) {
             auto layout = Random::GenerateRandomUniformCliffordCircuit(nq, d, nn);
             StabilizerState psi0(nq), psi(nq);
@@ -401,7 +441,7 @@ TEST(RandomCircuit, CliffordRoundTripWithInverse) {
           }
         }
       } else if (c.type == "Brickwork") {
-        for (int d : c.depths) {
+        for (std::size_t d : c.depths) {
           auto layout = Random::GenerateBrickworkCliffordCircuit(nq, d);
           StabilizerState psi0(nq), psi(nq);
           psi = psi0;
@@ -424,24 +464,25 @@ TEST(RandomCircuit, CliffordRoundTripWithInverse) {
 /// `FAULTSIM_STRESS_RANDOM_N`, `FAULTSIM_STRESS_RANDOM_D` (positive integers) for heavier local runs.
 ///////////////////////////////////////////
 TEST(RandomCircuit, GenerationStress_DeepManyQubits) {
-  int nq = StressParamFromEnv("FAULTSIM_STRESS_RANDOM_N", 24);
-  int depth = StressParamFromEnv("FAULTSIM_STRESS_RANDOM_D", 72);
-  nq = std::clamp(nq, 2, 512);
-  depth = std::clamp(depth, 1, 100000);
+  std::uint64_t nq = StressParamFromEnv("FAULTSIM_STRESS_RANDOM_N", 24);
+  std::uint64_t depth = StressParamFromEnv("FAULTSIM_STRESS_RANDOM_D", 72);
+  nq = std::clamp(nq, std::uint64_t{2}, std::uint64_t{512});
+  depth = std::clamp(depth, std::uint64_t{1}, std::uint64_t{100000});
+  const std::size_t expectedDepth = depth;
 
   auto uniformNn = Random::GenerateRandomUniformCliffordCircuit(nq, depth, true);
   ASSERT_FALSE(uniformNn.empty());
-  EXPECT_LE(uniformNn.size(), depth);
+  EXPECT_LE(uniformNn.size(), expectedDepth);
   ExpectLayoutQubitIndicesInRange(uniformNn, nq);
 
   auto uniformAll = Random::GenerateRandomUniformCliffordCircuit(nq, depth, false);
   ASSERT_FALSE(uniformAll.empty());
-  EXPECT_LE(uniformAll.size(), depth);
+  EXPECT_LE(uniformAll.size(), expectedDepth);
   ExpectLayoutQubitIndicesInRange(uniformAll, nq);
 
   auto brick = Random::GenerateBrickworkCliffordCircuit(nq, depth);
   ASSERT_FALSE(brick.empty());
-  EXPECT_EQ(brick.size(), depth);
+  EXPECT_EQ(brick.size(), expectedDepth);
   ExpectLayoutQubitIndicesInRange(brick, nq);
 
   const std::string spec =

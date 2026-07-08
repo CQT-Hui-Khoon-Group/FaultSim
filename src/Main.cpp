@@ -25,6 +25,7 @@
 #include <Simulation/Utility/DataIO.hpp>
 #include <Simulation/Visualization/Visualization.hpp>
 
+#include <cstddef>
 #include <iostream>
 #include <thread>
 
@@ -81,7 +82,7 @@ void Simulate(
                             << "\tNoise: " << noise << "\n"
                             << "\tPhysical Metric: " << cfg.physicalMetric << "\n"
                             << "\tDecoder" << (cfg.decoders.size() > 1 ? "s" : "") << ": ";
-                  for (int d = 0; d < int(cfg.decoders.size()) - 1; d++) {
+                  for (std::size_t d = 0; d + 1 < cfg.decoders.size(); ++d) {
                     std::cout << cfg.decoders[d] << ", ";
                   }
                   std::cout << cfg.decoders.back() << "\n";

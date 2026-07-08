@@ -18,6 +18,7 @@
 #include <Simulation/Experiment/ExperimentHelpers.hpp>
 
 #include <alglib/ap.h>
+#include <cstddef>
 #include <functional>
 #include <map>
 #include <string>
@@ -58,7 +59,7 @@ void Collation(
     const std::string& circuitConfig,
     const std::string& encodingScheme,
     const std::string& noiseScheme,
-    const std::tuple<double, double, int>& noiseRange,
+    const std::tuple<double, double, std::size_t>& noiseRange,
     const std::string& physicalMetric,
     const std::string& simulatorIdentifier,
     const std::string& decoderName,
@@ -67,12 +68,12 @@ void Collation(
     const std::string& curveFittingMode,
     const std::vector<std::string>& estimators,
     const std::string& plotExtension,
-    int batchSize = 0,
+    std::size_t batchSize = 0,
     bool useRejectionSampling = true,
     bool interpolateFaultCounts = true,
     bool useFaultCountRange = false,
-    int minFaultCount = 1,
-    int maxFaultCount = 100,
+    std::size_t minFaultCount = 1,
+    std::size_t maxFaultCount = 100,
     bool forceCollation = false);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
@@ -107,7 +108,7 @@ std::vector<std::vector<double>> GetCollatedData(
     const std::string& circuitConfig,
     const std::string& encodingScheme,
     const std::string& noiseScheme,
-    const std::tuple<double, double, int>& noiseRange,
+    const std::tuple<double, double, std::size_t>& noiseRange,
     const std::string& physicalMetric,
     const std::string& simulatorIdentifier,
     const std::string& decoderName,
@@ -116,12 +117,12 @@ std::vector<std::vector<double>> GetCollatedData(
     const std::string& curveFittingMode,
     const std::vector<std::string>& estimators,
     const std::string& plotExtension,
-    int batchSize = 0,
+    std::size_t batchSize = 0,
     bool useRejectionSampling = true,
     bool interpolateFaultCounts = true,
     bool useFaultCountRange = false,
-    int minFaultCount = 1,
-    int maxFaultCount = 100,
+    std::size_t minFaultCount = 1,
+    std::size_t maxFaultCount = 100,
     bool forceCollation = false);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
@@ -148,13 +149,13 @@ void CollateData(
     const std::string& circuitConfig,
     const std::string& encodingScheme,
     const std::string& noiseScheme,
-    const std::tuple<double, double, int>& noiseRange,
+    const std::tuple<double, double, std::size_t>& noiseRange,
     const std::string& decoderName,
     const double& confidenceLevel,
     const std::string& curveFittingMode,
     const std::vector<std::string>& estimators,
     const std::string& plotExtension,
-    int batchSize);
+    std::size_t batchSize);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Applies a statistical predictor to input values and computes confidence intervals.
@@ -186,8 +187,8 @@ std::tuple<std::vector<double>, std::vector<double>, std::vector<double>, std::v
 /// @return Tuple of vectors: mean, variance placeholder, lower CI, and upper CI.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::tuple<std::vector<double>, std::vector<double>, std::vector<double>, std::vector<double>> ApplyPredictor(
-    const std::function<std::tuple<double, double>(int)>& predictor,
-    const std::vector<int>& inputFaultCounts,
+    const std::function<std::tuple<double, double>(std::size_t)>& predictor,
+    const std::vector<std::size_t>& inputFaultCounts,
     const double& confidenceLevel);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
@@ -204,7 +205,7 @@ std::tuple<std::vector<double>, std::vector<double>, std::vector<double>, std::v
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::tuple<double, double, double, double> ComputeStratifiedEstimator(
     const std::function<std::tuple<double, double>(double)>& strataPredictor,
-    const std::vector<std::pair<int, double>>& faultDistribution,
+    const std::vector<std::pair<std::size_t, double>>& faultDistribution,
     const double& confidenceLevel);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
@@ -216,8 +217,8 @@ std::tuple<double, double, double, double> ComputeStratifiedEstimator(
 /// @return A tuple: (mean, variance, lower CI, upper CI).
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::tuple<double, double, double, double> ComputeStratifiedEstimator(
-    const std::function<std::tuple<double, double>(int)>& strataPredictor,
-    const std::vector<std::pair<int, double>>& faultDistribution,
+    const std::function<std::tuple<double, double>(std::size_t)>& strataPredictor,
+    const std::vector<std::pair<std::size_t, double>>& faultDistribution,
     const double& confidenceLevel);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
@@ -236,12 +237,12 @@ std::tuple<double, double, double, double> ComputeStratifiedEstimator(
 ///   - matrix of vectors: {faultCount, mean, variance, lowerCI, upperCI}
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::tuple<
-    std::map<int, std::tuple<double, double>>,
+    std::map<std::size_t, std::tuple<double, double>>,
     std::vector<std::vector<double>>>
 ComputeISEstimators(
     const Experiment& experiment,
     double channelInfidelity,
-    const std::map<int, ExperimentStats>& faultData,
+    const std::map<std::size_t, ExperimentStats>& faultData,
     const double confidenceLevel);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
@@ -258,10 +259,10 @@ ComputeISEstimators(
 ///   - matrix of vectors: {faultCount, mean, variance, lowerCI, upperCI}
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::tuple<
-    std::map<int, std::tuple<double, double>>,
+    std::map<std::size_t, std::tuple<double, double>>,
     std::vector<std::vector<double>>>
 ComputeNISEstimators(
-    const std::map<int, ExperimentStats>& faultData,
+    const std::map<std::size_t, ExperimentStats>& faultData,
     const double confidenceLevel);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////

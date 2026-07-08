@@ -63,7 +63,7 @@ class Memory : public CircuitBase {
     Memory(
         const std::string& circuitIdentifier,
         const std::string& noiseScheme,
-        const std::tuple<double, double, int>& noiseRange,
+        const std::tuple<double, double, std::size_t>& noiseRange,
         const std::string& physicalMetric,
         const std::string& encodingScheme,
         const std::vector<std::string>& decoderNames,
@@ -176,7 +176,7 @@ class Memory : public CircuitBase {
     static Eigen::MatrixXd BuildMemoryPairMatrixAtPhysicalMetricIndex(
         const std::unordered_map<std::string, std::vector<std::vector<double>>>& alignedComponentResults,
         std::size_t physicalMetricIndex,
-        int valueColumn);
+        std::size_t valueColumn);
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Computes finite signed decomposition coefficient bounds for variance minimization.

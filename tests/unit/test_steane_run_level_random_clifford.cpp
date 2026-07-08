@@ -84,10 +84,10 @@ std::string FormatObservable(
 }
 
 CircuitLayout GenerateSeededBrickworkFullLabelCliffordCircuit(
-    const int numQubits,
-    const int depth,
+    const std::size_t numQubits,
+    const std::size_t depth,
     const std::uint32_t seed) {
-  if (numQubits < 1 || depth < 1) {
+  if (numQubits == 0 || depth == 0) {
     throw std::invalid_argument("GenerateSeededBrickworkFullLabelCliffordCircuit: invalid shape");
   }
 
@@ -98,29 +98,31 @@ CircuitLayout GenerateSeededBrickworkFullLabelCliffordCircuit(
   std::sort(singleQubitCliffords.begin(), singleQubitCliffords.end());
   std::uniform_int_distribution<std::size_t> gatePick(0, singleQubitCliffords.size() - 1);
   std::bernoulli_distribution controlCoin(0.5);
+  const std::size_t qubitCount = numQubits;
+  const std::size_t circuitDepth = depth;
 
   CircuitLayout layout;
-  layout.reserve(static_cast<std::size_t>(depth));
-  for (int layer = 0; layer < depth; ++layer) {
+  layout.reserve(circuitDepth);
+  for (std::size_t layer = 0; layer < circuitDepth; ++layer) {
     InstructionCycle cycle;
-    if (numQubits > 1 && layer % 2 == 1) {
-      const int start = ((layer / 2) % 2 == 0) ? 0 : 1;
-      std::vector<bool> occupied(static_cast<std::size_t>(numQubits), false);
-      for (int control = start; control + 1 < numQubits; control += 2) {
-        const int target = control + 1;
+    if (qubitCount > 1 && layer % 2 == 1) {
+      const std::size_t start = ((layer / 2) % 2 == 0) ? 0U : 1U;
+      std::vector<bool> occupied(qubitCount, false);
+      for (std::size_t control = start; control + 1 < qubitCount; control += 2) {
+        const std::size_t target = control + 1;
         const bool forward = controlCoin(rng);
         cycle["CNOT"].push_back(EncodeFlatQubitIndex(forward ? control : target));
         cycle["CNOT"].push_back(EncodeFlatQubitIndex(forward ? target : control));
-        occupied[static_cast<std::size_t>(control)] = true;
-        occupied[static_cast<std::size_t>(target)] = true;
+        occupied[control] = true;
+        occupied[target] = true;
       }
-      for (int qubit = 0; qubit < numQubits; ++qubit) {
-        if (!occupied[static_cast<std::size_t>(qubit)]) {
+      for (std::size_t qubit = 0; qubit < qubitCount; ++qubit) {
+        if (!occupied[qubit]) {
           cycle[singleQubitCliffords[gatePick(rng)]].push_back(EncodeFlatQubitIndex(qubit));
         }
       }
     } else {
-      for (int qubit = 0; qubit < numQubits; ++qubit) {
+      for (std::size_t qubit = 0; qubit < qubitCount; ++qubit) {
         cycle[singleQubitCliffords[gatePick(rng)]].push_back(EncodeFlatQubitIndex(qubit));
       }
     }
@@ -143,7 +145,7 @@ CircuitLayout BuildCompoundCliffordRegressionBody() {
 }
 
 PauliEigenstate GenerateSeededPauliEigenstate(
-    const int numQubits,
+    const std::size_t numQubits,
     const std::uint32_t seed) {
   std::mt19937 rng(seed);
   const std::vector<char> axes = {'X', 'Y', 'Z'};
@@ -151,14 +153,14 @@ PauliEigenstate GenerateSeededPauliEigenstate(
   std::bernoulli_distribution signPick(0.5);
 
   PauliEigenstate initialization;
-  for (int qubit = 0; qubit < numQubits; ++qubit) {
+  for (std::size_t qubit = 0; qubit < numQubits; ++qubit) {
     initialization[EncodeFlatQubitIndex(qubit)] = {axes[axisPick(rng)], signPick(rng)};
   }
   return initialization;
 }
 
 PauliOperator GenerateSeededFullSupportPauliObservable(
-    const int numQubits,
+    const std::size_t numQubits,
     const std::uint32_t seed) {
   std::mt19937 rng(seed);
   const std::vector<char> axes = {'X', 'Y', 'Z'};
@@ -166,7 +168,7 @@ PauliOperator GenerateSeededFullSupportPauliObservable(
   std::bernoulli_distribution signPick(0.5);
 
   PauliOperator observable{signPick(rng), {}};
-  for (int qubit = 0; qubit < numQubits; ++qubit) {
+  for (std::size_t qubit = 0; qubit < numQubits; ++qubit) {
     observable.second[EncodeFlatQubitIndex(qubit)] = axes[axisPick(rng)];
   }
   return observable;
@@ -175,9 +177,9 @@ PauliOperator GenerateSeededFullSupportPauliObservable(
 CircuitLayout WithNoisyInitializationResetCycle(
     const CircuitLayout& body,
     const PauliEigenstate& initialization,
-    const int numQubits) {
+    const std::size_t numQubits) {
   InstructionCycle resetCycle;
-  for (int qubit = 0; qubit < numQubits; ++qubit) {
+  for (std::size_t qubit = 0; qubit < numQubits; ++qubit) {
     const QubitCoordinates logicalQubit = EncodeFlatQubitIndex(qubit);
     const auto initIt = initialization.find(logicalQubit);
     const char axis = initIt == initialization.end() ? 'Z' : initIt->second.first;
@@ -208,7 +210,7 @@ double RunEncodingExpectation(
           {initialization, {{observable, circuitId}}}};
 
   Encoding encoding(encodingScheme, SIMULATOR_IDENTIFIER);
-  Noise noise("Depolarizing[CodeCapacity]", std::tuple<double, double, int>{0.0, 0.0, 1});
+  Noise noise("Depolarizing[CodeCapacity]", std::tuple<double, double, std::size_t>{0.0, 0.0, 1});
   noise.localization().UpdateNoiseParameter(0.0, 0);
   encoding().Initialize(
       circuitLayouts,
@@ -297,19 +299,19 @@ class SteaneRunLevelRandomCliffordTest : public ::testing::Test {
 };
 
 TEST_F(SteaneRunLevelRandomCliffordTest, IdealSpamMatchesNoneForPauliEigenstateBrickwork) {
-  for (int numQubits = 1; numQubits <= 5; ++numQubits) {
-    const int depth = numQubits;
+  for (std::size_t numQubits = 1; numQubits <= 5; ++numQubits) {
+    const std::size_t depth = numQubits;
     const std::string circuitId = "RunLevelSteaneVsNone_N" + std::to_string(numQubits);
     const CircuitLayout body = GenerateSeededBrickworkFullLabelCliffordCircuit(
         numQubits,
         depth,
-        8300U + static_cast<std::uint32_t>(numQubits));
+        8300U + numQubits);
     const PauliEigenstate initialization = GenerateSeededPauliEigenstate(
         numQubits,
-        8400U + static_cast<std::uint32_t>(numQubits));
+        8400U + numQubits);
     const PauliOperator observable = GenerateSeededFullSupportPauliObservable(
         numQubits,
-        8500U + static_cast<std::uint32_t>(numQubits));
+        8500U + numQubits);
 
     SCOPED_TRACE(
         "numQubits=" + std::to_string(numQubits) +
@@ -337,8 +339,8 @@ TEST_F(SteaneRunLevelRandomCliffordTest, IdealSpamMatchesNoneForPauliEigenstateB
 }
 
 TEST_F(SteaneRunLevelRandomCliffordTest, RandomCliffordBodyHasNoDefectsWithoutFaults) {
-  const int numQubits = 3;
-  const int depth = 4;
+  const std::size_t numQubits = 3;
+  const std::size_t depth = 4;
   const std::string circuitId = "NoDefectRandomClifford";
   const CircuitLayout body = GenerateSeededBrickworkFullLabelCliffordCircuit(numQubits, depth, 9101U);
   const PauliEigenstate initialization = GenerateSeededPauliEigenstate(numQubits, 9102U);
@@ -349,7 +351,7 @@ TEST_F(SteaneRunLevelRandomCliffordTest, RandomCliffordBodyHasNoDefectsWithoutFa
       "Depolarizing[Phenomenological]"};
   for (const std::string& noiseScheme : noiseSchemes) {
     SCOPED_TRACE("noiseScheme=" + noiseScheme + " body=" + FormatCircuit(body));
-    Noise noise(noiseScheme, std::tuple<double, double, int>{0.0, 0.0, 1});
+    Noise noise(noiseScheme, std::tuple<double, double, std::size_t>{0.0, 0.0, 1});
     noise.localization().UpdateNoiseParameter(0.0, 0);
     SteaneDetectorTestAccessor steane("1|3", SIMULATOR_IDENTIFIER);
     InitializeSteaneDetectorAccessor(steane, noise, circuitId, body, initialization, observable);
@@ -360,8 +362,8 @@ TEST_F(SteaneRunLevelRandomCliffordTest, RandomCliffordBodyHasNoDefectsWithoutFa
 }
 
 TEST_F(SteaneRunLevelRandomCliffordTest, RandomCliffordBodyDetectsInjectedDataError) {
-  const int numQubits = 3;
-  const int depth = 4;
+  const std::size_t numQubits = 3;
+  const std::size_t depth = 4;
   const std::string circuitId = "InjectedErrorRandomClifford";
   const CircuitLayout body = GenerateSeededBrickworkFullLabelCliffordCircuit(numQubits, depth, 9201U);
   const PauliEigenstate initialization = GenerateSeededPauliEigenstate(numQubits, 9202U);
@@ -372,7 +374,7 @@ TEST_F(SteaneRunLevelRandomCliffordTest, RandomCliffordBodyDetectsInjectedDataEr
       "Depolarizing[Phenomenological]"};
   for (const std::string& noiseScheme : noiseSchemes) {
     SCOPED_TRACE("noiseScheme=" + noiseScheme + " body=" + FormatCircuit(body));
-    Noise noise(noiseScheme, std::tuple<double, double, int>{1e-3, 1e-3, 1});
+    Noise noise(noiseScheme, std::tuple<double, double, std::size_t>{1e-3, 1e-3, 1});
     noise.localization().UpdateNoiseParameter(1e-3, 1);
     SteaneDetectorTestAccessor steane("1|3", SIMULATOR_IDENTIFIER);
     InitializeSteaneDetectorAccessor(steane, noise, circuitId, body, initialization, observable);
@@ -388,14 +390,14 @@ TEST_F(SteaneRunLevelRandomCliffordTest, RandomCliffordBodyDetectsInjectedDataEr
 }
 
 TEST_F(SteaneRunLevelRandomCliffordTest, BodyDetectorExtractionRequiresBodySyndromeMeasurements) {
-  const int numQubits = 2;
-  const int depth = 2;
+  const std::size_t numQubits = 2;
+  const std::size_t depth = 2;
   const std::string circuitId = "MissingBodySyndromeRandomClifford";
   const CircuitLayout body = GenerateSeededBrickworkFullLabelCliffordCircuit(numQubits, depth, 9251U);
   const PauliEigenstate initialization = GenerateSeededPauliEigenstate(numQubits, 9252U);
   const PauliOperator observable = GenerateSeededFullSupportPauliObservable(numQubits, 9253U);
 
-  Noise noise("Depolarizing[Phenomenological]", std::tuple<double, double, int>{0.0, 0.0, 1});
+  Noise noise("Depolarizing[Phenomenological]", std::tuple<double, double, std::size_t>{0.0, 0.0, 1});
   noise.localization().UpdateNoiseParameter(0.0, 0);
   SteaneDetectorTestAccessor steane("1|3", SIMULATOR_IDENTIFIER);
   InitializeSteaneDetectorAccessor(steane, noise, circuitId, body, initialization, observable);
@@ -406,8 +408,8 @@ TEST_F(SteaneRunLevelRandomCliffordTest, BodyDetectorExtractionRequiresBodySyndr
 }
 
 TEST_F(SteaneRunLevelRandomCliffordTest, RandomCliffordPhenomenologicalFaultOutcomesIncludeDetectorBranches) {
-  const int numQubits = 2;
-  const int depth = 2;
+  const std::size_t numQubits = 2;
+  const std::size_t depth = 2;
   const std::string circuitId = "FaultOutcomeRandomClifford";
   const CircuitLayout body = GenerateSeededBrickworkFullLabelCliffordCircuit(numQubits, depth, 9301U);
   const PauliEigenstate initialization = GenerateSeededPauliEigenstate(numQubits, 9302U);
@@ -419,7 +421,7 @@ TEST_F(SteaneRunLevelRandomCliffordTest, RandomCliffordPhenomenologicalFaultOutc
           {initialization, {{observable, circuitId}}}};
 
   Encoding encoding("SteaneCode(1|3)", SIMULATOR_IDENTIFIER);
-  Noise noise("Depolarizing[Phenomenological]", std::tuple<double, double, int>{1e-3, 1e-3, 1});
+  Noise noise("Depolarizing[Phenomenological]", std::tuple<double, double, std::size_t>{1e-3, 1e-3, 1});
   encoding().Initialize(
       circuitLayouts,
       initializationObservableConfigs,
@@ -450,19 +452,19 @@ TEST_F(SteaneRunLevelRandomCliffordTest, RandomCliffordPhenomenologicalFaultOutc
 }
 
 TEST_F(SteaneRunLevelRandomCliffordTest, NoiselessNoisyInitializationMatchesIdealInitialization) {
-  for (int numQubits = 1; numQubits <= 4; ++numQubits) {
-    const int depth = numQubits;
+  for (std::size_t numQubits = 1; numQubits <= 4; ++numQubits) {
+    const std::size_t depth = numQubits;
     const std::string circuitId = "NoisyInitSteaneVsNone_N" + std::to_string(numQubits);
     const CircuitLayout body = GenerateSeededBrickworkFullLabelCliffordCircuit(
         numQubits,
         depth,
-        8600U + static_cast<std::uint32_t>(numQubits));
+        8600U + numQubits);
     const PauliEigenstate initialization = GenerateSeededPauliEigenstate(
         numQubits,
-        8700U + static_cast<std::uint32_t>(numQubits));
+        8700U + numQubits);
     const PauliOperator observable = GenerateSeededFullSupportPauliObservable(
         numQubits,
-        8800U + static_cast<std::uint32_t>(numQubits));
+        8800U + numQubits);
     const CircuitLayout noisyInitLayout = WithNoisyInitializationResetCycle(
         body,
         initialization,

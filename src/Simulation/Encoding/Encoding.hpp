@@ -15,6 +15,7 @@
 #ifndef ENCODING_HPP
 #define ENCODING_HPP
 
+#include <array>
 #include <filesystem>
 #include <memory>
 #include <regex>
@@ -33,6 +34,16 @@
 ///**************************************************///
 /// ^^^Include additional encoding scheme files here ///
 ///**************************************************///
+
+////////////////////////////////////////////////////////////
+/// @brief Encoding submodule names accepted by dynamic encoding construction.
+////////////////////////////////////////////////////////////
+inline const std::array<std::string, 4> ENCODING_SUBMODULES = {
+    "RotatedSurfaceCode",
+    "SteaneCode",
+    "CliNR",
+    "None",
+};
 
 ////////////////////////////////////////////////////////////
 /// @class Encoding

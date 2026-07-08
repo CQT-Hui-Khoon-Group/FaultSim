@@ -185,7 +185,7 @@ class ChannelCalculationsTest : public ::testing::Test {
     // Helper function to check if two vectors of matrices are approximately equal
     bool KrausOperatorsApproximatelyEqual(const std::vector<Eigen::MatrixXcd>& A, const std::vector<Eigen::MatrixXcd>& B, double tolerance = 1e-10) {
         if (A.size() != B.size()) return false;
-        for (size_t i = 0; i < A.size(); ++i) {
+        for (std::size_t i = 0; i < A.size(); ++i) {
             if (!A[i].isApprox(B[i], tolerance)) return false;
         }
         return true;
@@ -413,7 +413,7 @@ TEST_F(ChannelCalculationsTest, KrausOperatorCliffordDecompositionReconstructsAm
     const auto& cliffordDictionary = GetSingleQubitCliffordOperators();
     ASSERT_EQ(cliffordDecompositions.size(), amplitudeDampingKraus.size());
 
-    for (size_t i = 0; i < amplitudeDampingKraus.size(); ++i) {
+    for (std::size_t i = 0; i < amplitudeDampingKraus.size(); ++i) {
         const double normalizedWeight = amplitudeDampingKraus[i].squaredNorm() / 2.0;
         ASSERT_GT(normalizedWeight, 0.0);
         EXPECT_NEAR(cliffordDecompositions[i].second, normalizedWeight, 1e-12)
@@ -448,7 +448,7 @@ TEST_F(ChannelCalculationsTest, ChannelApplicationConsistency) {
     std::vector<std::string> stateNames = {"|0⟩", "|1⟩", "|+⟩", "|+i⟩", "mixed"};
     
     // Test identity channel
-    for (size_t i = 0; i < singleQubitStates.size(); ++i) {
+    for (std::size_t i = 0; i < singleQubitStates.size(); ++i) {
         auto krausResult = ApplyChannel(identityKraus, singleQubitStates[i]);
         auto ptmResult = ApplyChannel(identityPTM, singleQubitStates[i]);
         EXPECT_TRUE(MatricesApproximatelyEqual(krausResult, ptmResult, 1e-10)) 
@@ -456,7 +456,7 @@ TEST_F(ChannelCalculationsTest, ChannelApplicationConsistency) {
     }
     
     // Test depolarizing channel
-    for (size_t i = 0; i < singleQubitStates.size(); ++i) {
+    for (std::size_t i = 0; i < singleQubitStates.size(); ++i) {
         auto krausResult = ApplyChannel(depolarizingKraus, singleQubitStates[i]);
         auto ptmResult = ApplyChannel(depolarizingPTM, singleQubitStates[i]);
         EXPECT_TRUE(MatricesApproximatelyEqual(krausResult, ptmResult, 1e-10)) 
@@ -464,7 +464,7 @@ TEST_F(ChannelCalculationsTest, ChannelApplicationConsistency) {
     }
     
     // Test amplitude damping channel
-    for (size_t i = 0; i < singleQubitStates.size(); ++i) {
+    for (std::size_t i = 0; i < singleQubitStates.size(); ++i) {
         auto krausResult = ApplyChannel(amplitudeDampingKraus, singleQubitStates[i]);
         auto ptmResult = ApplyChannel(amplitudeDampingPTM, singleQubitStates[i]);
         EXPECT_TRUE(MatricesApproximatelyEqual(krausResult, ptmResult, 1e-10)) 
@@ -504,7 +504,7 @@ TEST_F(ChannelCalculationsTest, ChannelApplicationConsistency) {
     std::vector<std::string> twoQubitStateNames = {"|00⟩", "|01⟩", "|10⟩", "|11⟩", "|+⟩|+⟩"};
     
     // Test two-qubit identity channel
-    for (size_t i = 0; i < twoQubitStates.size(); ++i) {
+    for (std::size_t i = 0; i < twoQubitStates.size(); ++i) {
         auto krausResult = ApplyChannel(identityKraus2Qubit, twoQubitStates[i]);
         auto ptmResult = ApplyChannel(identityPTM2Qubit, twoQubitStates[i]);
         EXPECT_TRUE(MatricesApproximatelyEqual(krausResult, ptmResult, 1e-10)) 
@@ -512,7 +512,7 @@ TEST_F(ChannelCalculationsTest, ChannelApplicationConsistency) {
     }
     
     // Test two-qubit depolarizing channel
-    for (size_t i = 0; i < twoQubitStates.size(); ++i) {
+    for (std::size_t i = 0; i < twoQubitStates.size(); ++i) {
         auto krausResult = ApplyChannel(depolarizingKraus2Qubit, twoQubitStates[i]);
         auto ptmResult = ApplyChannel(depolarizingPTM2Qubit, twoQubitStates[i]);
         EXPECT_TRUE(MatricesApproximatelyEqual(krausResult, ptmResult, 1e-10)) 
@@ -520,7 +520,7 @@ TEST_F(ChannelCalculationsTest, ChannelApplicationConsistency) {
     }
     
     // Test two-qubit amplitude damping channel
-    for (size_t i = 0; i < twoQubitStates.size(); ++i) {
+    for (std::size_t i = 0; i < twoQubitStates.size(); ++i) {
         auto krausResult = ApplyChannel(amplitudeDampingKraus2Qubit, twoQubitStates[i]);
         auto ptmResult = ApplyChannel(amplitudeDampingPTM2Qubit, twoQubitStates[i]);
         EXPECT_TRUE(MatricesApproximatelyEqual(krausResult, ptmResult, 1e-10)) 
@@ -611,8 +611,8 @@ TEST_F(ChannelCalculationsTest, PTMComputationFromKraus) {
     EXPECT_EQ(depolarizingPTM.cols(), 4) << "Depolarizing PTM should be 4x4";
     
     // Check that PTM is real
-    for (int i = 0; i < depolarizingPTM.rows(); ++i) {
-        for (int j = 0; j < depolarizingPTM.cols(); ++j) {
+    for (Eigen::Index i = 0; i < depolarizingPTM.rows(); ++i) {
+        for (Eigen::Index j = 0; j < depolarizingPTM.cols(); ++j) {
             EXPECT_TRUE(std::isfinite(depolarizingPTM(i, j))) << "PTM elements should be finite";
         }
     }
@@ -644,7 +644,7 @@ TEST_F(ChannelCalculationsTest, ChoiConstructionFromKraus) {
 
     // Check that Choi matrix is positive semidefinite
     Eigen::SelfAdjointEigenSolver<Eigen::MatrixXcd> solver(identityChoi);
-    for (int i = 0; i < solver.eigenvalues().size(); ++i) {
+    for (Eigen::Index i = 0; i < solver.eigenvalues().size(); ++i) {
         EXPECT_GE(solver.eigenvalues()(i), -1e-10) << "Choi matrix should be positive semidefinite";
     }
     
@@ -655,7 +655,7 @@ TEST_F(ChannelCalculationsTest, ChoiConstructionFromKraus) {
     
     // Check that Choi matrix is positive semidefinite
     solver.compute(depolarizingChoi);
-    for (int i = 0; i < solver.eigenvalues().size(); ++i) {
+    for (Eigen::Index i = 0; i < solver.eigenvalues().size(); ++i) {
         EXPECT_GE(solver.eigenvalues()(i), -1e-10) << "Choi matrix should be positive semidefinite";
     }
 }
@@ -1383,7 +1383,7 @@ TEST_F(ChannelCalculationsTest, CheckChannelsFormBasis) {
     // Test with insufficient channels (subset of stabilizer channels)
     std::unordered_map<std::string, Eigen::MatrixXd> insufficientBasis;
     auto it = singleQubitStabilizerPTMs.begin();
-    for (int i = 0; i < 3 && it != singleQubitStabilizerPTMs.end(); ++i, ++it) {
+    for (std::size_t i = 0; i < 3 && it != singleQubitStabilizerPTMs.end(); ++i, ++it) {
         insufficientBasis[it->first] = it->second;
     }
     EXPECT_FALSE(CheckChannelsFormBasis(insufficientBasis)) 
@@ -1499,8 +1499,8 @@ TEST_F(ChannelCalculationsTest, CheckChannelsSpanChannel) {
 ///////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, DISABLED_StandardChannelDistributionTwoQubit) {
     const auto& stabilizerPTMs2Q = GetStabilizerChannelPTMs(2);
-    const std::tuple<double, double, int> noiseRange{0.001, 0.2, 12};
-    const int numQubits = 2;
+    const std::tuple<double, double, std::size_t> noiseRange{0.001, 0.2, 12};
+    const std::size_t numQubits = 2;
     const double targetInfidelity = 1e-3;
     const double reconstructionTolerance = targetInfidelity / 1000.0;
     const std::vector<std::string> channelSchemes = {
@@ -1540,7 +1540,7 @@ TEST_F(ChannelCalculationsTest, DISABLED_StandardChannelDistributionTwoQubit) {
 ///////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, SparseChannelDistributionSingleQubit) {
     const auto& stabilizerPTMs1Q = GetStabilizerChannelPTMs(1);
-    const std::tuple<double, double, int> noiseRange{0.001, 0.2, 12};
+    const std::tuple<double, double, std::size_t> noiseRange{0.001, 0.2, 12};
     const double targetInfidelity = 1e-3;
     const double reconstructionTolerance = targetInfidelity / 1000.0;
     const std::vector<std::string> channelSchemes = {
@@ -1591,7 +1591,7 @@ TEST_F(ChannelCalculationsTest, SparseChannelDistributionSingleQubit) {
 ///////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, SparseApproximateChannelDistributionSingleQubit) {
     const auto& stabilizerPTMs1Q = GetStabilizerChannelPTMs(1);
-    const std::tuple<double, double, int> noiseRange{0.001, 0.2, 12};
+    const std::tuple<double, double, std::size_t> noiseRange{0.001, 0.2, 12};
     const double targetInfidelity = 1e-3;
     const double approximationFraction = 0.05;
     const std::vector<std::string> channelSchemes = {
@@ -1661,8 +1661,8 @@ TEST_F(ChannelCalculationsTest, SparseApproximateChannelDistributionSingleQubit)
 ///////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, DISABLED_SparseApproximateChannelDistributionTwoQubit) {
     const auto& stabilizerPTMs2Q = GetStabilizerChannelPTMs(2);
-    const std::tuple<double, double, int> noiseRange{0.001, 0.2, 12};
-    const int numQubits = 2;
+    const std::tuple<double, double, std::size_t> noiseRange{0.001, 0.2, 12};
+    const std::size_t numQubits = 2;
     const double targetInfidelity = 1e-3;
     const double approximationFraction = 0.05;
     const std::vector<std::string> channelSchemes = {
@@ -1727,8 +1727,8 @@ TEST_F(ChannelCalculationsTest, DISABLED_SparseApproximateChannelDistributionTwo
 ///////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, DISABLED_SparseChannelDistributionTwoQubit) {
     const auto& stabilizerPTMs2Q = GetStabilizerChannelPTMs(2);
-    const std::tuple<double, double, int> noiseRange{0.001, 0.2, 12};
-    const int numQubits = 2;
+    const std::tuple<double, double, std::size_t> noiseRange{0.001, 0.2, 12};
+    const std::size_t numQubits = 2;
     const double targetInfidelity = 1e-3;
     const double reconstructionTolerance = targetInfidelity / 1000.0;
     const std::vector<std::string> channelSchemes = {

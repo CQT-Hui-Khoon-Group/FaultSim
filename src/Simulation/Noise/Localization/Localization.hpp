@@ -17,6 +17,7 @@
 
 #include <Simulation/Utility/Utility.hpp>
 
+#include <array>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -30,6 +31,17 @@
 //*************************************************//
 // ^^^Include additional localization files here ///
 //*************************************************//
+
+////////////////////////////////////////////////////////////
+/// @brief Localization submodule names accepted by dynamic localization construction.
+////////////////////////////////////////////////////////////
+inline const std::array<std::string, 5> LOCALIZATION_SUBMODULES = {
+    "CircuitLevel",
+    "GateLevel",
+    "CodeCapacity",
+    "Phenomenological",
+    "LocalizationFile",
+};
 
 ////////////////////////////////////////////////////////////
 /// @class Localization

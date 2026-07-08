@@ -84,7 +84,7 @@ std::set<QubitCoordinates> GetQubitCoordinates(const CircuitLayout& circuitLayou
 ////////////////////////////////////////////////////////////
 std::vector<CircuitLayout> SplitCircuitIntoSubcircuits(
     const CircuitLayout& circuitLayout,
-    int numSubcircuits,
+    std::size_t numSubcircuits,
     bool splitByDepth = false);
 
 ////////////////////////////////////////////////////////////

@@ -187,9 +187,10 @@ TEST(DecodingPerformance, BenchmarkMWPM3DLatticeScaling) {
 
   for (const std::uint64_t latticeSize : latticeSizes) {
     const std::uint64_t detectorCount = latticeSize * latticeSize * latticeSize;
-    const std::uint64_t defectsPerDecode = std::max<std::uint64_t>(
-        1,
-        static_cast<std::uint64_t>(std::llround(defectFraction * detectorCount)));
+    const long long roundedDefectsPerDecode =
+        std::llround(defectFraction * detectorCount);
+    const std::uint64_t defectsPerDecode =
+        std::max(1LL, roundedDefectsPerDecode);
     const std::vector<FaultEvent> faultEvents = BuildMWPMLatticeFaultEvents(latticeSize);
     Decoding decoding({"MWPM"});
     decoding.Initialize(faultEvents, noise);
@@ -211,7 +212,7 @@ TEST(DecodingPerformance, BenchmarkMWPM3DLatticeScaling) {
     }
 
     const double meanRuntime =
-        std::accumulate(runtimes.begin(), runtimes.end(), 0.0) / static_cast<double>(runtimes.size());
+        std::accumulate(runtimes.begin(), runtimes.end(), 0.0) / runtimes.size();
     dataStream << latticeSize
                << " " << detectorCount
                << " " << faultEvents.size()

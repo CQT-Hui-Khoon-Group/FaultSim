@@ -94,7 +94,7 @@ double TrialData::GetNumConfigs() const {
       faultCount += cycleFaultConfiguration.first.first.size();
       faultCount += cycleFaultConfiguration.second.first.size();
     }
-    total *= static_cast<double>(std::max<std::size_t>(faultCount, 1));
+    total *= std::max<std::size_t>(faultCount, 1);
   }
   return total;
 }
@@ -140,7 +140,16 @@ std::istream& TrialData::Read(std::istream& in) {
   if (!ReadVarUint(in, outerSize)) {
     return in;
   }
-  trialFaultConfiguration.resize(outerSize);
+  std::size_t outerSizeCount = 0;
+  try {
+    outerSizeCount = CheckedIntegerCast<std::size_t>(
+        outerSize,
+        "TrialData::Read trial fault configuration count");
+  } catch (const std::overflow_error&) {
+    in.setstate(std::ios::failbit);
+    return in;
+  }
+  trialFaultConfiguration.resize(outerSizeCount);
   for (auto& faultConfiguration : trialFaultConfiguration) {
     std::uint64_t numCycles = 0;
     if (!ReadVarUint(in, numCycles)) {
@@ -160,25 +169,44 @@ std::istream& TrialData::Read(std::istream& in) {
         if (!ReadVarUint(in, faultCount)) {
           return false;
         }
-        cycleFaults.first.resize(faultCount);
-        cycleFaults.second.resize(faultCount);
-        for (std::uint64_t faultIndex = 0; faultIndex < faultCount; ++faultIndex) {
+        std::size_t faultCountSize = 0;
+        try {
+          faultCountSize = CheckedIntegerCast<std::size_t>(
+              faultCount,
+              "TrialData::Read cycle fault count");
+        } catch (const std::overflow_error&) {
+          in.setstate(std::ios::failbit);
+          return false;
+        }
+        cycleFaults.first.resize(faultCountSize);
+        cycleFaults.second.resize(faultCountSize);
+        for (std::size_t faultIndex = 0; faultIndex < faultCountSize; ++faultIndex) {
           std::uint64_t scheduleIndex = 0;
           if (!ReadVarUint(in, scheduleIndex)) {
             return false;
           }
-          cycleFaults.first[faultIndex] = static_cast<std::size_t>(scheduleIndex);
+          try {
+            cycleFaults.first[faultIndex] = CheckedIntegerCast<std::size_t>(
+                scheduleIndex,
+                "TrialData::Read fault schedule index");
+          } catch (const std::overflow_error&) {
+            in.setstate(std::ios::failbit);
+            return false;
+          }
         }
-        for (std::uint64_t faultIndex = 0; faultIndex < faultCount; ++faultIndex) {
+        for (std::size_t faultIndex = 0; faultIndex < faultCountSize; ++faultIndex) {
           std::uint64_t labelIndex = 0;
           if (!ReadVarUint(in, labelIndex)) {
             return false;
           }
-          if (labelIndex > std::numeric_limits<std::uint16_t>::max()) {
+          try {
+            cycleFaults.second[faultIndex] = CheckedIntegerCast<std::uint16_t>(
+                labelIndex,
+                "TrialData::Read fault label index");
+          } catch (const std::overflow_error&) {
             in.setstate(std::ios::failbit);
             return false;
           }
-          cycleFaults.second[faultIndex] = static_cast<std::uint16_t>(labelIndex);
         }
         return true;
       };

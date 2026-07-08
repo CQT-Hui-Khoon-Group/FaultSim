@@ -24,6 +24,8 @@
 
 #include "EncodingBase.hpp"
 
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <random>
@@ -35,7 +37,7 @@
 /// @brief Default number of random stabilizer set indices (1 to N inclusive) when
 ///        the user specifies only the gate-overhead, e.g. CliNR(2.0) with no range.
 ////////////////////////////////////////////////////////////
-const int NUM_RAND_STABILIZER_SETS = 5;
+const std::size_t NUM_RAND_STABILIZER_SETS = 5;
 
 // Forward Declaration
 class Noise;
@@ -228,7 +230,7 @@ class CliNR : public EncodingBase {
     static std::vector<PauliOperator> ComputePostEntangledStabilizerGenerators(
         const std::vector<QubitCoordinates>& logicalQubits,
         const CircuitLayout& cliffordOnBlock2,
-        int numEncodedQubits);
+        std::uint64_t numEncodedQubits);
 
     ////////////////////////////////////////////////////////////
     /// @brief Random stabilizers selected for the stabilizer check at @p subcircuitIndex.
@@ -239,7 +241,7 @@ class CliNR : public EncodingBase {
     /// @return Measured stabilizer list (order matches the check circuit).
     ////////////////////////////////////////////////////////////
     const std::vector<PauliOperator>& GetPostEntangledRandomStabilizers(
-        int subcircuitIndex) const;
+        std::size_t subcircuitIndex) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Constructs a stabilizer check circuit for the given subcircuit.
@@ -251,7 +253,7 @@ class CliNR : public EncodingBase {
     /// @return A circuit layout containing the stabilizer check operations.
     ////////////////////////////////////////////////////////////
     CircuitLayout ConstructStabilizerCheckCircuit(
-        int subcircuitIndex);
+        std::size_t subcircuitIndex);
 
   private:
     ////////////////////////////////////////////////////////////
@@ -263,7 +265,7 @@ class CliNR : public EncodingBase {
     /// @param encodingArgs Text inside the `CliNR(...)` identifier.
     /// @return Gate-overhead value and selected stabilizer-set indices.
     ////////////////////////////////////////////////////////////
-    static std::pair<double, std::vector<int>> ParseAttributes(
+    static std::pair<double, std::vector<std::size_t>> ParseAttributes(
         const std::string& encodingArgs);
 
     ////////////////////////////////////////////////////////////
@@ -294,7 +296,7 @@ class CliNR : public EncodingBase {
     /// @return Random stabilizer list for the requested subcircuit.
     ////////////////////////////////////////////////////////////
     std::vector<PauliOperator> GenerateRandomStabilizers(
-        int subcircuitIndex);
+        std::size_t subcircuitIndex);
 
     ////////////////////////////////////////////////////////////
     /// @brief Calculates CliNR protocol parameters for optimal noise reduction.
@@ -308,7 +310,7 @@ class CliNR : public EncodingBase {
     /// @param noise The noise object to extract noise range parameters
     /// @return A tuple containing (numSubcircuits, numRandomStabilizers, numEncodedQubits)
     ////////////////////////////////////////////////////////////
-    std::tuple<int, int, int> CalculateCliNRParameters(
+    std::tuple<std::size_t, std::size_t, std::uint64_t> CalculateCliNRParameters(
         const CircuitLayout& circuitLayout,
         const Noise& noise);
 
@@ -361,7 +363,7 @@ class CliNR : public EncodingBase {
     /// @return One `PauliOperator` per random stabilizer slot (order matches the check circuit)
     ////////////////////////////////////////////////////////////
     std::vector<PauliOperator> GetRandomStabilizers(
-        int subcircuitIndex);
+        std::size_t subcircuitIndex);
 
     ////////////////////////////////////////////////////////////
     /// @brief Constructs a correction circuit based on teleportation measurement outcomes.
@@ -374,7 +376,7 @@ class CliNR : public EncodingBase {
     /// @return A circuit layout containing propagated correction operations (empty if none).
     ////////////////////////////////////////////////////////////
     CircuitLayout ConstructCorrectionCircuit(
-        int subcircuitIndex,
+        std::size_t subcircuitIndex,
         const std::unordered_map<QubitCoordinates, std::int8_t>& teleportRoundRegister);
     
     ////////////////////////////////////////////////////////////
@@ -407,17 +409,17 @@ class CliNR : public EncodingBase {
     /// estimates at both ends of the configured noise range satisfy `gateOverheadThreshold`.
     /// A value of `1` means the logical body is not split into multiple CliNR rounds.
     ////////////////////////////////////////////////////////////
-    int numSubcircuits = 0;
+    std::size_t numSubcircuits = 0;
 
     ///////////////////////////////////////////
     /// Random stabilizer count for the logical pipeline.
     ///////////////////////////////////////////
-    int numRandomStabilizers = 0;
+    std::size_t numRandomStabilizers = 0;
 
     ///////////////////////////////////////////
     /// Inverse Clifford subcircuits keyed by subcircuit index.
     ///////////////////////////////////////////
-    std::unordered_map<int, CircuitLayout> inverseCliffordSubcircuits;
+    std::unordered_map<std::size_t, CircuitLayout> inverseCliffordSubcircuits;
 
     ///////////////////////////////////////////
     /// Swap circuit between block 0 and block 2 after each teleport round.
@@ -427,22 +429,22 @@ class CliNR : public EncodingBase {
     ///////////////////////////////////////////
     /// Post-entangled stabilizer generators keyed by subcircuit index.
     ///////////////////////////////////////////
-    std::unordered_map<int, std::vector<PauliOperator>> postEntangledStabilizerGenerators;
+    std::unordered_map<std::size_t, std::vector<PauliOperator>> postEntangledStabilizerGenerators;
 
     ///////////////////////////////////////////
     /// Random stabilizers measured in the stabilizer check, keyed by subcircuit index.
     ///////////////////////////////////////////
-    std::unordered_map<int, std::vector<PauliOperator>> postEntangledRandomStabilizers;
+    std::unordered_map<std::size_t, std::vector<PauliOperator>> postEntangledRandomStabilizers;
 
     ///////////////////////////////////////////
     /// Propagated Pauli corrections for each subcircuit, keyed by subcircuit index.
     ///////////////////////////////////////////
-    std::unordered_map<int, std::vector<std::pair<PauliOperator, PauliOperator>>> propagatedTeleportCorrectionPaulis;
+    std::unordered_map<std::size_t, std::vector<std::pair<PauliOperator, PauliOperator>>> propagatedTeleportCorrectionPaulis;
 
     ////////////////////////////////////////////////////////////
     /// @brief 1-based stabilizer set index (from encoding identifier) for file-backed random stabilizers.
     ////////////////////////////////////////////////////////////
-    int stabilizerSetIndex = 1;
+    std::size_t stabilizerSetIndex = 1;
 };
 
 #endif  // CLINR_HPP

@@ -19,8 +19,8 @@
 #include <sstream>
 
 ProgressBar::ProgressBar(
-    int totalTasks,
-    int batchSize)
+    std::size_t totalTasks,
+    std::uint64_t batchSize)
     : totalTasks(totalTasks),
       currentTasksCompleted(0),
       batchSize(batchSize),
@@ -32,7 +32,7 @@ ProgressBar::ProgressBar(
 void ProgressBar::StartTask(
     const std::string& taskTag) {
   if (!Quiet()) {
-    double progress = (1.0 * currentTasksCompleted) / totalTasks;
+    double progress = static_cast<double>(currentTasksCompleted) / totalTasks;
     double averageTaskTime = 0;
     std::string label = "Progress:";
     if (!taskTag.empty()) {
@@ -58,10 +58,7 @@ void ProgressBar::StartTask(
 }
 
 void ProgressBar::AddTasks(
-    int numAdditionalTasks) {
-  if (numAdditionalTasks < 0) {
-    throw std::invalid_argument("AddTasks: Cannot add negative tasks.");
-  }
+    std::size_t numAdditionalTasks) {
   totalTasks += numAdditionalTasks;
   std::cout << "\033[F\033[K";
   std::cout.flush();
@@ -71,8 +68,11 @@ void ProgressBar::StartBatch(
     const ProgressStats& statistics) {
   if (batchSize > 0 && !Quiet()) {
     currentBatchOperationsCompleted = 0;
-    std::string label = "  Batch[ " + std::to_string(int(1 + std::ceil(totalTaskOperationsCompleted / (1.0 * batchSize)))) + " ]:";
-    double progress = (1.0 * currentTasksCompleted) / totalTasks;
+    const std::uint64_t completedBatches =
+        totalTaskOperationsCompleted == 0 ? 0 : ((totalTaskOperationsCompleted - 1) / batchSize) + 1;
+    const std::uint64_t batchIndex = completedBatches + 1;
+    std::string label = "  Batch[ " + std::to_string(batchIndex) + " ]:";
+    double progress = static_cast<double>(currentTasksCompleted) / totalTasks;
     std::chrono::duration<double> currentTime = std::chrono::high_resolution_clock::now() - taskStartTime;
     std::ostringstream stream;
     stream << "Total Trials: "
@@ -90,8 +90,10 @@ void ProgressBar::UpdateBatch(
   if (batchSize > 0 && !Quiet()) {
     currentBatchOperationsCompleted += completedOps;
     totalTaskOperationsCompleted += completedOps;
-    std::string label = "  Batch[ " + std::to_string(int(std::ceil(totalTaskOperationsCompleted / (1.0 * batchSize)))) + " ]:";
-    double batchProgress = (1.0 * currentBatchOperationsCompleted) / batchSize;
+    const std::uint64_t batchIndex =
+        totalTaskOperationsCompleted == 0 ? 0 : ((totalTaskOperationsCompleted - 1) / batchSize) + 1;
+    std::string label = "  Batch[ " + std::to_string(batchIndex) + " ]:";
+    double batchProgress = static_cast<double>(currentBatchOperationsCompleted) / batchSize;
     std::chrono::duration<double> currentTime = std::chrono::high_resolution_clock::now() - taskStartTime;
     std::ostringstream stream;
     stream << "Total Trials: "
@@ -108,7 +110,7 @@ void ProgressBar::EndTask(
     bool earlyTermination) {
   if (!Quiet()) {
     currentTasksCompleted++;
-    double progress = (1.0 * currentTasksCompleted) / totalTasks;
+    double progress = static_cast<double>(currentTasksCompleted) / totalTasks;
     ClearBatchDisplay();
     std::cout << "\033[2K\033[1F\033[2K";
     std::cout.flush();
@@ -138,10 +140,10 @@ void ProgressBar::EndTask(
 
 void ProgressBar::DisplayProgress(
     double progress, const std::string& label, const std::string progInfo, bool showBar) {
-  int barLength = static_cast<int>(BAR_WIDTH * progress);
+  std::size_t barLength = BAR_WIDTH * progress;
   std::cout << "\r\033[K" << label << " [";
   if (showBar) {
-    for (int i = 0; i < BAR_WIDTH; ++i) {
+    for (std::size_t i = 0; i < BAR_WIDTH; ++i) {
       if (i < barLength) {
         std::cout << "#";
       } else {
@@ -164,11 +166,11 @@ void ProgressBar::DisplayProgress(
 }
 
 void ProgressBar::ClearBatchDisplay() {
-  if (lastBatchDisplayLineCount <= 0) {
+  if (lastBatchDisplayLineCount == 0) {
     return;
   }
   std::cout << "\033[" << lastBatchDisplayLineCount << "F";
-  for (int i = 0; i < lastBatchDisplayLineCount; ++i) {
+  for (std::size_t i = 0; i < lastBatchDisplayLineCount; ++i) {
     std::cout << "\033[2K";
     if (i + 1 < lastBatchDisplayLineCount) {
       std::cout << "\033[E";
@@ -351,5 +353,5 @@ void ProgressBar::AppendPadded(
     std::ostringstream& stream,
     const std::string& value,
     std::size_t width) {
-  stream << std::left << std::setw(static_cast<int>(width)) << value;
+  stream << std::left << std::setw(width) << value;
 }

@@ -51,8 +51,8 @@ void ComplementFaultCountExpectationSpace(
   }
 
   if (series.size() >= 5) {
-    const size_t pointCount = std::min(series[3].size(), series[4].size());
-    for (size_t index = 0; index < pointCount; ++index) {
+    const std::size_t pointCount = std::min(series[3].size(), series[4].size());
+    for (std::size_t index = 0; index < pointCount; ++index) {
       const double lowerCI = series[3][index];
       const double upperCI = series[4][index];
       series[3][index] = std::clamp(1.0 - upperCI, 0.0, 1.0);
@@ -68,15 +68,15 @@ void ValidateFaultCountExpectationPlotSeries(
   if (plotSeries.size() < 4) {
     throw std::invalid_argument(context + ": expected columns {faultCount, mean, lowerCI, upperCI}.");
   }
-  const size_t rowCount = plotSeries[0].size();
-  for (size_t columnIndex = 1; columnIndex < 4; ++columnIndex) {
+  const std::size_t rowCount = plotSeries[0].size();
+  for (std::size_t columnIndex = 1; columnIndex < 4; ++columnIndex) {
     if (plotSeries[columnIndex].size() != rowCount) {
       std::ostringstream message;
       message << context << ": mismatched column sizes in fault-count expectation plot data.";
       throw std::invalid_argument(message.str());
     }
   }
-  for (size_t rowIndex = 0; rowIndex < rowCount; ++rowIndex) {
+  for (std::size_t rowIndex = 0; rowIndex < rowCount; ++rowIndex) {
     const double faultCount = plotSeries[0][rowIndex];
     const double mean = plotSeries[1][rowIndex];
     const double lowerCI = plotSeries[2][rowIndex];
@@ -98,15 +98,19 @@ void ValidateFaultCountExpectationPlotSeries(
   }
 }
 
-std::vector<int> FaultCountGrid(
+std::vector<std::size_t> FaultCountGrid(
     const std::vector<std::vector<double>>& collatedSeries) {
-  std::vector<int> grid;
+  std::vector<std::size_t> grid;
   if (collatedSeries.empty()) {
     return grid;
   }
   grid.reserve(collatedSeries[0].size());
   for (const double faultCountValue : collatedSeries[0]) {
-    grid.push_back(static_cast<int>(std::llround(faultCountValue)));
+    const auto roundedFaultCount = std::llround(faultCountValue);
+    if (roundedFaultCount < 0) {
+      return {};
+    }
+    grid.push_back(roundedFaultCount);
   }
   return grid;
 }
@@ -115,7 +119,7 @@ bool ComponentFaultCountGridsAlign(
     const std::unordered_map<std::string, std::vector<std::vector<double>>>& seriesByComponent,
     const std::vector<std::string>& componentsWithData) {
   bool hasReferenceGrid = false;
-  std::vector<int> referenceGrid;
+  std::vector<std::size_t> referenceGrid;
   for (const auto& componentCircuit : componentsWithData) {
     const auto componentIt = seriesByComponent.find(componentCircuit);
     if (componentIt == seriesByComponent.end()) {
@@ -145,27 +149,31 @@ std::string BuildLogScaleTics(
   }
 
   std::vector<LogTic> tics;
-  const int minDecade = static_cast<int>(std::floor(std::log10(axisMin)));
-  const int maxDecade = static_cast<int>(std::floor(std::log10(axisMax)));
+  const int minDecade = std::floor(std::log10(axisMin));
+  const int maxDecade = std::floor(std::log10(axisMax));
 
   if (minDecade == maxDecade) {
     const double decadeScale = std::pow(10.0, minDecade);
     AddLogTic(tics, axisMin, FormatTicLabel(axisMin, labelFormat), 0, axisMin, axisMax);
     AddLogTic(tics, axisMax, FormatTicLabel(axisMax, labelFormat), 0, axisMin, axisMax);
 
-    const int firstMajorMantissa = std::max(1, static_cast<int>(std::ceil(axisMin / decadeScale - 1e-10)));
-    const int lastMajorMantissa = std::min(9, static_cast<int>(std::floor(axisMax / decadeScale + 1e-10)));
+    const int firstMajorMantissaCandidate = std::ceil(axisMin / decadeScale - 1e-10);
+    const int lastMajorMantissaCandidate = std::floor(axisMax / decadeScale + 1e-10);
+    const int firstMajorMantissa = std::max(1, firstMajorMantissaCandidate);
+    const int lastMajorMantissa = std::min(9, lastMajorMantissaCandidate);
     for (int mantissa = firstMajorMantissa; mantissa <= lastMajorMantissa; ++mantissa) {
       AddLogTic(tics, mantissa * decadeScale, "", 0, axisMin, axisMax);
     }
 
-    const int firstMinorMantissa = std::max(10, static_cast<int>(std::ceil(axisMin / decadeScale * 10.0 - 1e-10)));
-    const int lastMinorMantissa = std::min(99, static_cast<int>(std::floor(axisMax / decadeScale * 10.0 + 1e-10)));
+    const int firstMinorMantissaCandidate = std::ceil(axisMin / decadeScale * 10.0 - 1e-10);
+    const int lastMinorMantissaCandidate = std::floor(axisMax / decadeScale * 10.0 + 1e-10);
+    const int firstMinorMantissa = std::max(10, firstMinorMantissaCandidate);
+    const int lastMinorMantissa = std::min(99, lastMinorMantissaCandidate);
     for (int mantissa = firstMinorMantissa; mantissa <= lastMinorMantissa; ++mantissa) {
       if (mantissa % 10 == 0) {
         continue;
       }
-      AddLogTic(tics, (static_cast<double>(mantissa) / 10.0) * decadeScale, "", 1, axisMin, axisMax);
+      AddLogTic(tics, (mantissa / 10.0) * decadeScale, "", 1, axisMin, axisMax);
     }
   } else {
     for (int decade = minDecade; decade <= maxDecade; ++decade) {
@@ -221,11 +229,11 @@ std::vector<std::vector<double>> FilterNonNegativeXSeries(
     return {};
   }
   std::vector<std::vector<double>> outSeries(inSeries.size());
-  for (size_t i = 0; i < inSeries[0].size(); ++i) {
+  for (std::size_t i = 0; i < inSeries[0].size(); ++i) {
     if (inSeries[0][i] < 0.0) {
       continue;
     }
-    for (size_t col = 0; col < inSeries.size(); ++col) {
+    for (std::size_t col = 0; col < inSeries.size(); ++col) {
       outSeries[col].push_back(inSeries[col][i]);
     }
   }
@@ -234,8 +242,8 @@ std::vector<std::vector<double>> FilterNonNegativeXSeries(
 
 std::pair<double, double> ComputeSignificantFaultCountRange(
     const std::vector<std::vector<double>>& probabilitySeries,
-    const std::unordered_map<int, double>& varianceByFaultCount,
-    const std::unordered_map<int, double>& expectationByFaultCount,
+    const std::unordered_map<std::size_t, double>& varianceByFaultCount,
+    const std::unordered_map<std::size_t, double>& expectationByFaultCount,
     double coverageTarget,
     const std::string& faultCountRangeAttribute,
     double zeroVarianceTolerance) {
@@ -251,19 +259,23 @@ std::pair<double, double> ComputeSignificantFaultCountRange(
     if (minToken.empty() || maxToken.empty()) {
       throw std::invalid_argument("FaultCount range attribute must be of the form 'a:b'.");
     }
-    const int rangeMin = std::stoi(minToken);
-    const int rangeMax = std::stoi(maxToken);
+    const std::size_t rangeMin = ParseSize(minToken, "FaultCount fixed range minimum");
+    const std::size_t rangeMax = ParseSize(maxToken, "FaultCount fixed range maximum");
     if (rangeMin > rangeMax) {
       throw std::invalid_argument("FaultCount fixed range requires a <= b.");
     }
     return {rangeMin - 0.5, rangeMax + 0.5};
   }
 
-  std::vector<std::pair<int, double>> massByFaultCount;
+  std::vector<std::pair<std::size_t, double>> massByFaultCount;
   const auto& probabilityX = probabilitySeries[0];
   const auto& probabilityY = probabilitySeries[1];
-  for (size_t i = 0; i < probabilityX.size() && i < probabilityY.size(); ++i) {
-    const int faultCount = static_cast<int>(std::llround(probabilityX[i]));
+  for (std::size_t i = 0; i < probabilityX.size() && i < probabilityY.size(); ++i) {
+    const auto roundedFaultCount = std::llround(probabilityX[i]);
+    if (roundedFaultCount < 0) {
+      continue;
+    }
+    const std::size_t faultCount = roundedFaultCount;
     const double probability = probabilityY[i];
     if (probability > 0.0) {
       massByFaultCount.emplace_back(faultCount, probability);
@@ -278,37 +290,35 @@ std::pair<double, double> ComputeSignificantFaultCountRange(
       }
       return a.second > b.second;
     });
-    constexpr int minimumLikelyFaultCounts = 3;
-    const int keepCount =
-        std::min(minimumLikelyFaultCounts, static_cast<int>(massByFaultCount.size()));
-    int minFaultCount = massByFaultCount.front().first;
-    int maxFaultCount = massByFaultCount.front().first;
-    for (int index = 0; index < keepCount; ++index) {
+    constexpr std::size_t minimumLikelyFaultCounts = 3;
+    const std::size_t keepCount = std::min(minimumLikelyFaultCounts, massByFaultCount.size());
+    std::size_t minFaultCount = massByFaultCount.front().first;
+    std::size_t maxFaultCount = massByFaultCount.front().first;
+    for (std::size_t index = 0; index < keepCount; ++index) {
       minFaultCount =
-          std::min(minFaultCount, massByFaultCount[static_cast<size_t>(index)].first);
+          std::min(minFaultCount, massByFaultCount[index].first);
       maxFaultCount =
-          std::max(maxFaultCount, massByFaultCount[static_cast<size_t>(index)].first);
+          std::max(maxFaultCount, massByFaultCount[index].first);
     }
     minimumLikelyBounds = {minFaultCount - 0.5, maxFaultCount + 0.5};
   }
 
   if (!faultCountRangeAttribute.empty()) {
     if (IsInteger(faultCountRangeAttribute)) {
-      const int topK = std::stoi(faultCountRangeAttribute);
-      if (topK <= 0) {
-        throw std::invalid_argument("FaultCount top-k attribute must be a positive integer.");
-      }
+      const std::size_t topK = ParsePositiveSize(
+          faultCountRangeAttribute,
+          "FaultCount top-k attribute");
       if (massByFaultCount.empty()) {
         return fullBounds;
       }
-      const int keepCount = std::min(topK, static_cast<int>(massByFaultCount.size()));
-      int minFaultCount = massByFaultCount.front().first;
-      int maxFaultCount = massByFaultCount.front().first;
-      for (int index = 0; index < keepCount; ++index) {
+      const std::size_t keepCount = std::min(topK, massByFaultCount.size());
+      std::size_t minFaultCount = massByFaultCount.front().first;
+      std::size_t maxFaultCount = massByFaultCount.front().first;
+      for (std::size_t index = 0; index < keepCount; ++index) {
         minFaultCount =
-            std::min(minFaultCount, massByFaultCount[static_cast<size_t>(index)].first);
+            std::min(minFaultCount, massByFaultCount[index].first);
         maxFaultCount =
-            std::max(maxFaultCount, massByFaultCount[static_cast<size_t>(index)].first);
+            std::max(maxFaultCount, massByFaultCount[index].first);
       }
       return {minFaultCount - 0.5, maxFaultCount + 0.5};
     }
@@ -320,8 +330,8 @@ std::pair<double, double> ComputeSignificantFaultCountRange(
       if (threshold <= 0.0 || threshold > 1.0) {
         throw std::invalid_argument("FaultCount probability threshold must be in (0, 1].");
       }
-      int minFaultCount = 0;
-      int maxFaultCount = 0;
+      std::size_t minFaultCount = 0;
+      std::size_t maxFaultCount = 0;
       bool foundFaultCount = false;
       for (const auto& [faultCount, probability] : massByFaultCount) {
         if (probability <= threshold) {
@@ -371,8 +381,8 @@ std::pair<double, double> ComputeSignificantFaultCountRange(
   });
 
   double accumulatedMass = 0.0;
-  int rangeMinK = eligibleMassByFaultCount.front().first;
-  int rangeMaxK = eligibleMassByFaultCount.front().first;
+  std::size_t rangeMinK = eligibleMassByFaultCount.front().first;
+  std::size_t rangeMaxK = eligibleMassByFaultCount.front().first;
   const double clampedCoverageTarget = std::clamp(coverageTarget, 1e-12, 1.0);
   for (const auto& [faultCount, probability] : eligibleMassByFaultCount) {
     accumulatedMass += probability;
@@ -398,11 +408,14 @@ void VisualizeFaultCountInternal(
   }
   const std::string varianceLookupEstimator = useNIS ? "NIS" : "IS";
 
-  const std::tuple<double, double, int> noiseRange{cfg.minPhysicalMetric, cfg.maxPhysicalMetric, cfg.resolution};
+  const std::tuple<double, double, std::size_t> noiseRange{cfg.minPhysicalMetric, cfg.maxPhysicalMetric, cfg.resolution};
   constexpr double zeroVarianceTolerance = 1e-12;
 
   const std::filesystem::path inputDir = RESULTS_PATH / "CollatedData";
   const std::filesystem::path outputDir = RESULTS_PATH / "Visualizations" / "FaultCount";
+  if (ShouldInvalidateDataCache("Visualization", "")) {
+    ClearCachePath(outputDir);
+  }
   std::filesystem::create_directories(outputDir);
   const double coverageTarget = std::clamp(cfg.confidenceLevel / 100.0, 1e-12, 1.0);
   const auto noiseParameters = GenerateRange(cfg.minPhysicalMetric, cfg.maxPhysicalMetric, cfg.resolution);
@@ -410,10 +423,10 @@ void VisualizeFaultCountInternal(
   for (const auto& encodingScheme : cfg.encodings) {
     componentEncodingCount += Encoding::GetComponentEncodingSchemes(encodingScheme).size();
   }
-  const int numTasks = static_cast<int>(noiseParameters.size()) * static_cast<int>(cfg.circuitConfigs.size()) *
-      static_cast<int>(componentEncodingCount) * static_cast<int>(cfg.noises.size()) * static_cast<int>(cfg.decoders.size());
+  const std::size_t numTasks = noiseParameters.size() * cfg.circuitConfigs.size() *
+      componentEncodingCount * cfg.noises.size() * cfg.decoders.size();
 
-  ProgressBar progressBar(std::max(1, numTasks));
+  ProgressBar progressBar(std::max<std::size_t>(1, numTasks));
   for (const auto& circuitConfig : cfg.circuitConfigs) {
     const auto componentCircuitConfigs = Circuit::GetComponentCircuitConfigurations(circuitConfig);
     const bool hasComposite = componentCircuitConfigs.size() > 1;
@@ -510,10 +523,10 @@ void VisualizeFaultCountInternal(
                 if (Encoding::CheckRejectionSupport(componentEncoding) && std::filesystem::exists(acceptanceDataFile)) {
                   const auto acceptanceData = ReadData(acceptanceDataFile);
                   if (acceptanceData.size() >= 3 && acceptanceData[0].size() == acceptanceData[2].size()) {
-                    const auto AcceptancePredictor = [&acceptanceData](int faultCount) -> double {
+                    const auto AcceptancePredictor = [&acceptanceData](std::size_t faultCount) -> double {
                       double fittedRate = 1.0;
-                      for (size_t index = 0; index < acceptanceData[0].size(); ++index) {
-                        if (static_cast<int>(acceptanceData[0][index]) <= faultCount) {
+                      for (std::size_t index = 0; index < acceptanceData[0].size(); ++index) {
+                        if (acceptanceData[0][index] <= faultCount) {
                           fittedRate = acceptanceData[2][index];
                         }
                       }
@@ -815,22 +828,26 @@ std::tuple<int, int, int> HSVtoRGB(
 
 std::vector<std::string> GetColorShades(
     const std::string& hexColor, 
-    int numShades) {
+    std::size_t numShades) {
+  if (numShades == 0) {
+    throw std::invalid_argument("GetColorShades: numShades must be positive.");
+  }
+
   auto [h, s, v] = RGBtoHSV(HEXtoRGB(hexColor));
-  int numLightShades = (numShades - 1) / 2;
-  int numDarkShades = numShades - 1 - numLightShades;
+  const std::size_t numLightShades = (numShades - 1) / 2;
+  const std::size_t numDarkShades = numShades - 1 - numLightShades;
   double minSaturation = 0.5;
   double minValue = 0.5;
-  double darkStepV = (1.0 - minValue) / std::max(numDarkShades, 1);
-  double lightStepS = (1.0 - minSaturation) / std::max(numLightShades, 1);
+  double darkStepV = (1.0 - minValue) / std::max(numDarkShades, std::size_t{1});
+  double lightStepS = (1.0 - minSaturation) / std::max(numLightShades, std::size_t{1});
   std::vector<std::string> shades;
 
-  for (int i = 0; i < numLightShades; i++) {
+  for (std::size_t i = 0; i < numLightShades; i++) {
     double lightS = minSaturation + (i * lightStepS);
     shades.push_back(RGBtoHEX(HSVtoRGB(std::make_tuple(h, lightS, v))));
   }
   shades.push_back(hexColor);
-  for (int i = 1; i <= numDarkShades; i++) {
+  for (std::size_t i = 1; i <= numDarkShades; i++) {
     double darkV = 1.0 - (i * darkStepV);
     shades.push_back(RGBtoHEX(HSVtoRGB(std::make_tuple(h, s, darkV))));
   }
@@ -987,7 +1004,7 @@ void AugmentFaultCountCollatedMapsWithTrialCounts(
     double referenceNoiseParameter,
     std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator) {
   bool needsTrialCountColumn = false;
-  std::set<int> faultCountsToLoad;
+  std::set<std::size_t> faultCountsToLoad;
   for (const auto& [estimator, collatedByCircuit] : exactByEstimator) {
     (void)(estimator);
     if (!collatedByCircuit.contains(componentCircuit)) {
@@ -997,7 +1014,10 @@ void AugmentFaultCountCollatedMapsWithTrialCounts(
     if (collatedSeries.size() == 5 && !collatedSeries[0].empty()) {
       needsTrialCountColumn = true;
       for (const double faultCountValue : collatedSeries[0]) {
-        faultCountsToLoad.insert(static_cast<int>(std::llround(faultCountValue)));
+        const auto roundedFaultCount = std::llround(faultCountValue);
+        if (roundedFaultCount >= 0) {
+          faultCountsToLoad.insert(roundedFaultCount);
+        }
       }
     }
   }
@@ -1017,8 +1037,8 @@ void AugmentFaultCountCollatedMapsWithTrialCounts(
     return;
   }
 
-  std::unordered_map<int, double> trialCountByFaultCount;
-  for (const int faultCount : faultCountsToLoad) {
+  std::unordered_map<std::size_t, double> trialCountByFaultCount;
+  for (const std::size_t faultCount : faultCountsToLoad) {
     const std::filesystem::path statsFilePath =
         experimentDataDir / (std::to_string(faultCount) + "_cumulative_stats.bin");
     if (!std::filesystem::exists(statsFilePath)) {
@@ -1043,7 +1063,12 @@ void AugmentFaultCountCollatedMapsWithTrialCounts(
     std::vector<double> trialCountColumn;
     trialCountColumn.reserve(collatedSeries[0].size());
     for (const double faultCountValue : collatedSeries[0]) {
-      const int faultCount = static_cast<int>(std::llround(faultCountValue));
+      const auto roundedFaultCount = std::llround(faultCountValue);
+      if (roundedFaultCount < 0) {
+        trialCountColumn.push_back(0.0);
+        continue;
+      }
+      const std::size_t faultCount = roundedFaultCount;
       const auto trialCountIt = trialCountByFaultCount.find(faultCount);
       trialCountColumn.push_back(trialCountIt != trialCountByFaultCount.end() ? trialCountIt->second : 0.0);
     }
@@ -1051,13 +1076,13 @@ void AugmentFaultCountCollatedMapsWithTrialCounts(
   }
 }
 
-std::vector<std::pair<int, std::string>> BuildFaultCountTrialCountLabels(
+std::vector<std::pair<std::size_t, std::string>> BuildFaultCountTrialCountLabels(
     const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
     const std::string& estimator,
     const std::vector<std::string>& sourceCircuits,
     double xMin,
     double xMax) {
-  std::map<int, std::vector<double>> trialCountsByFaultCount;
+  std::map<std::size_t, std::vector<double>> trialCountsByFaultCount;
   if (!exactByEstimator.contains(estimator)) {
     return {};
   }
@@ -1071,8 +1096,12 @@ std::vector<std::pair<int, std::string>> BuildFaultCountTrialCountLabels(
     }
     const auto& faultCountColumn = collatedSeries[0];
     const auto& trialCountColumn = collatedSeries[5];
-    for (size_t rowIndex = 0; rowIndex < faultCountColumn.size() && rowIndex < trialCountColumn.size(); ++rowIndex) {
-      const int faultCount = static_cast<int>(std::llround(faultCountColumn[rowIndex]));
+    for (std::size_t rowIndex = 0; rowIndex < faultCountColumn.size() && rowIndex < trialCountColumn.size(); ++rowIndex) {
+      const auto roundedFaultCount = std::llround(faultCountColumn[rowIndex]);
+      if (roundedFaultCount < 0) {
+        continue;
+      }
+      const std::size_t faultCount = roundedFaultCount;
       if (faultCount + 0.5 < xMin || faultCount - 0.5 > xMax) {
         continue;
       }
@@ -1083,7 +1112,7 @@ std::vector<std::pair<int, std::string>> BuildFaultCountTrialCountLabels(
     }
   }
 
-  std::vector<std::pair<int, std::string>> labels;
+  std::vector<std::pair<std::size_t, std::string>> labels;
   labels.reserve(trialCountsByFaultCount.size());
   for (const auto& [faultCount, trialCounts] : trialCountsByFaultCount) {
     if (trialCounts.empty()) {
@@ -1091,10 +1120,10 @@ std::vector<std::pair<int, std::string>> BuildFaultCountTrialCountLabels(
     }
     const double averageTrialCount =
         std::accumulate(trialCounts.begin(), trialCounts.end(), 0.0) /
-        static_cast<double>(trialCounts.size());
+        trialCounts.size();
     labels.emplace_back(
         faultCount,
-        std::to_string(static_cast<long long>(std::llround(averageTrialCount))));
+        std::to_string(std::llround(averageTrialCount)));
   }
   return labels;
 }
@@ -1125,17 +1154,20 @@ void PlotFaultCountForTarget(
       ? channelSubtitle
       : "Circuit: " + targetCircuit + " | " + channelSubtitle;
 
-  std::unordered_map<int, double> varianceByFaultCount;
-  std::unordered_map<int, double> expectationByFaultCount;
+  std::unordered_map<std::size_t, double> varianceByFaultCount;
+  std::unordered_map<std::size_t, double> expectationByFaultCount;
   if (exactByEstimator.contains(varianceLookupEstimator) &&
       exactByEstimator.at(varianceLookupEstimator).contains(targetCircuit)) {
     const auto& collatedSeries = exactByEstimator.at(varianceLookupEstimator).at(targetCircuit);
     varianceByFaultCount = BuildVarianceByFaultCountFromCollatedData(collatedSeries);
     if (collatedSeries.size() >= 2) {
       const auto pointCount = std::min(collatedSeries[0].size(), collatedSeries[1].size());
-      for (size_t i = 0; i < pointCount; ++i) {
-        const int faultCount = static_cast<int>(std::llround(collatedSeries[0][i]));
-        expectationByFaultCount[faultCount] = collatedSeries[1][i];
+      for (std::size_t i = 0; i < pointCount; ++i) {
+        const auto roundedFaultCount = std::llround(collatedSeries[0][i]);
+        if (roundedFaultCount >= 0) {
+          const std::size_t faultCount = roundedFaultCount;
+          expectationByFaultCount[faultCount] = collatedSeries[1][i];
+        }
       }
     }
   }
@@ -1154,7 +1186,7 @@ void PlotFaultCountForTarget(
     const auto& x = series[0];
     const auto& y = series[1];
     double minPositive = std::numeric_limits<double>::infinity();
-    for (size_t i = 0; i < x.size() && i < y.size(); ++i) {
+    for (std::size_t i = 0; i < x.size() && i < y.size(); ++i) {
       if (x[i] < xMin || x[i] > xMax || y[i] <= 0.0) {
         continue;
       }
@@ -1191,8 +1223,8 @@ void PlotFaultCountForTarget(
   expectationPlot.xMax = xRange.second;
   expectationPlot.xLabelFormat = "%.0f";
   {
-    const int minFaultCount = static_cast<int>(std::ceil(xRange.first + 0.5 - 1e-9));
-    const int maxFaultCount = static_cast<int>(std::floor(xRange.second - 0.5 + 1e-9));
+    const int minFaultCount = std::ceil(xRange.first + 0.5 - 1e-9);
+    const int maxFaultCount = std::floor(xRange.second - 0.5 + 1e-9);
     if (minFaultCount <= maxFaultCount) {
       std::ostringstream xTicStream;
       xTicStream << "(";
@@ -1246,8 +1278,8 @@ void PlotFaultCountForTarget(
   const std::unordered_map<std::string, std::string> estimatorColors{
       {"IS", "#FF0000"},
       {"NIS", "#0000FF"}};
-  size_t expectationSeriesIndex = 1;
-  size_t varianceSeriesIndex = 0;
+  std::size_t expectationSeriesIndex = 1;
+  std::size_t varianceSeriesIndex = 0;
   for (const auto& estimator : cfg.estimators) {
     const std::string estimatorColor = estimatorColors.contains(estimator)
         ? estimatorColors.at(estimator)
@@ -1337,23 +1369,26 @@ void PlotFaultCountForTarget(
   }
 }
 
-std::unordered_map<int, double> BuildVarianceByFaultCountFromCollatedData(
+std::unordered_map<std::size_t, double> BuildVarianceByFaultCountFromCollatedData(
     const std::vector<std::vector<double>>& collatedSeries) {
-  std::unordered_map<int, double> varianceByFaultCount;
+  std::unordered_map<std::size_t, double> varianceByFaultCount;
   if (collatedSeries.size() < 3) {
     return varianceByFaultCount;
   }
   const auto pointCount = std::min(collatedSeries[0].size(), collatedSeries[2].size());
-  for (size_t i = 0; i < pointCount; ++i) {
-    const int faultCount = static_cast<int>(std::llround(collatedSeries[0][i]));
-    varianceByFaultCount[faultCount] = collatedSeries[2][i];
+  for (std::size_t i = 0; i < pointCount; ++i) {
+    const auto roundedFaultCount = std::llround(collatedSeries[0][i]);
+    if (roundedFaultCount >= 0) {
+      const std::size_t faultCount = roundedFaultCount;
+      varianceByFaultCount[faultCount] = collatedSeries[2][i];
+    }
   }
   return varianceByFaultCount;
 }
 
 bool IsZeroVarianceStratum(
-    int faultCount,
-    const std::unordered_map<int, double>& varianceByFaultCount,
+    std::size_t faultCount,
+    const std::unordered_map<std::size_t, double>& varianceByFaultCount,
     double zeroVarianceTolerance) {
   const auto varianceIt = varianceByFaultCount.find(faultCount);
   if (varianceIt == varianceByFaultCount.end()) {
@@ -1369,17 +1404,20 @@ std::vector<std::vector<double>> SortProbabilitySeriesByFaultCount(
   }
   const auto& probabilityX = probabilitySeries[0];
   const auto& probabilityY = probabilitySeries[1];
-  std::map<int, double> massByFaultCount;
-  for (size_t i = 0; i < probabilityX.size() && i < probabilityY.size(); ++i) {
-    const int faultCount = static_cast<int>(std::llround(probabilityX[i]));
-    massByFaultCount[faultCount] += probabilityY[i];
+  std::map<std::size_t, double> massByFaultCount;
+  for (std::size_t i = 0; i < probabilityX.size() && i < probabilityY.size(); ++i) {
+    const auto roundedFaultCount = std::llround(probabilityX[i]);
+    if (roundedFaultCount >= 0) {
+      const std::size_t faultCount = roundedFaultCount;
+      massByFaultCount[faultCount] += probabilityY[i];
+    }
   }
   std::vector<double> sortedX;
   std::vector<double> sortedY;
   sortedX.reserve(massByFaultCount.size());
   sortedY.reserve(massByFaultCount.size());
   for (const auto& [faultCount, probability] : massByFaultCount) {
-    sortedX.push_back(static_cast<double>(faultCount));
+    sortedX.push_back(faultCount);
     sortedY.push_back(probability);
   }
   return {sortedX, sortedY};
@@ -1393,8 +1431,8 @@ std::vector<std::vector<double>> FilterProbabilitySeriesToXRange(
   if (sortedSeries.size() < 2 || sortedSeries[0].empty()) {
     return sortedSeries;
   }
-  const int minFaultCount = static_cast<int>(std::ceil(xMin + 0.5 - 1e-9));
-  const int maxFaultCount = static_cast<int>(std::floor(xMax - 0.5 + 1e-9));
+  const int minFaultCount = std::ceil(xMin + 0.5 - 1e-9);
+  const int maxFaultCount = std::floor(xMax - 0.5 + 1e-9);
   if (minFaultCount > maxFaultCount) {
     return {};
   }
@@ -1402,12 +1440,12 @@ std::vector<std::vector<double>> FilterProbabilitySeriesToXRange(
   const auto& probabilityY = sortedSeries[1];
   std::vector<double> filteredX;
   std::vector<double> filteredY;
-  for (size_t i = 0; i < probabilityX.size() && i < probabilityY.size(); ++i) {
-    const int faultCount = static_cast<int>(std::llround(probabilityX[i]));
+  for (std::size_t i = 0; i < probabilityX.size() && i < probabilityY.size(); ++i) {
+    const int faultCount = std::llround(probabilityX[i]);
     if (faultCount < minFaultCount || faultCount > maxFaultCount || probabilityY[i] <= 0.0) {
       continue;
     }
-    filteredX.push_back(static_cast<double>(faultCount));
+    filteredX.push_back(faultCount);
     filteredY.push_back(probabilityY[i]);
   }
   return {filteredX, filteredY};
@@ -1420,24 +1458,24 @@ std::vector<std::vector<double>> FilterCollatedSeriesToFaultCountRange(
   if (collatedSeries.empty() || collatedSeries[0].empty()) {
     return collatedSeries;
   }
-  const int minFaultCount = static_cast<int>(std::ceil(xMin + 0.5 - 1e-9));
-  const int maxFaultCount = static_cast<int>(std::floor(xMax - 0.5 + 1e-9));
+  const int minFaultCount = std::ceil(xMin + 0.5 - 1e-9);
+  const int maxFaultCount = std::floor(xMax - 0.5 + 1e-9);
   if (minFaultCount > maxFaultCount) {
     return {};
   }
   const auto& faultCountColumn = collatedSeries[0];
-  std::vector<size_t> keptRowIndices;
+  std::vector<std::size_t> keptRowIndices;
   keptRowIndices.reserve(faultCountColumn.size());
-  for (size_t rowIndex = 0; rowIndex < faultCountColumn.size(); ++rowIndex) {
-    const int faultCount = static_cast<int>(std::llround(faultCountColumn[rowIndex]));
+  for (std::size_t rowIndex = 0; rowIndex < faultCountColumn.size(); ++rowIndex) {
+    const int faultCount = std::llround(faultCountColumn[rowIndex]);
     if (faultCount >= minFaultCount && faultCount <= maxFaultCount) {
       keptRowIndices.push_back(rowIndex);
     }
   }
   std::vector<std::vector<double>> filteredSeries(collatedSeries.size());
-  for (size_t columnIndex = 0; columnIndex < collatedSeries.size(); ++columnIndex) {
+  for (std::size_t columnIndex = 0; columnIndex < collatedSeries.size(); ++columnIndex) {
     filteredSeries[columnIndex].reserve(keptRowIndices.size());
-    for (const size_t rowIndex : keptRowIndices) {
+    for (const std::size_t rowIndex : keptRowIndices) {
       if (rowIndex < collatedSeries[columnIndex].size()) {
         filteredSeries[columnIndex].push_back(collatedSeries[columnIndex][rowIndex]);
       }
@@ -1457,14 +1495,14 @@ std::pair<double, double> ProbabilitySeriesFullBounds(
   return {fullMin, fullMax};
 }
 
-std::vector<std::pair<int, double>> CollectNonExcludedProbabilityMass(
+std::vector<std::pair<std::size_t, double>> CollectNonExcludedProbabilityMass(
     const std::vector<std::vector<double>>& probabilitySeries,
-    const std::unordered_map<int, double>& varianceByFaultCount,
-    const std::unordered_map<int, double>& expectationByFaultCount,
+    const std::unordered_map<std::size_t, double>& varianceByFaultCount,
+    const std::unordered_map<std::size_t, double>& expectationByFaultCount,
     double zeroVarianceTolerance,
     double& excludedMassOut) {
   excludedMassOut = 0.0;
-  std::vector<std::pair<int, double>> eligibleMassByFaultCount;
+  std::vector<std::pair<std::size_t, double>> eligibleMassByFaultCount;
   if (probabilitySeries.size() < 2) {
     return eligibleMassByFaultCount;
   }
@@ -1472,8 +1510,12 @@ std::vector<std::pair<int, double>> CollectNonExcludedProbabilityMass(
   const bool hasAnchorExpectation = anchorExpectationIt != expectationByFaultCount.end();
   const auto& probabilityX = probabilitySeries[0];
   const auto& probabilityY = probabilitySeries[1];
-  for (size_t i = 0; i < probabilityX.size() && i < probabilityY.size(); ++i) {
-    const int faultCount = static_cast<int>(std::llround(probabilityX[i]));
+  for (std::size_t i = 0; i < probabilityX.size() && i < probabilityY.size(); ++i) {
+    const auto roundedFaultCount = std::llround(probabilityX[i]);
+    if (roundedFaultCount < 0) {
+      continue;
+    }
+    const std::size_t faultCount = roundedFaultCount;
     const double probability = probabilityY[i];
     if (probability <= 0.0) {
       continue;
@@ -1530,11 +1572,12 @@ std::string FormatTicLabel(
   if (written < 0) {
     return FormatGnuplotValue(value);
   }
-  if (static_cast<std::size_t>(written) < sizeof(buffer)) {
+  constexpr int bufferCapacity = sizeof(buffer);
+  if (written < bufferCapacity) {
     return std::string(buffer);
   }
 
-  std::vector<char> largeBuffer(static_cast<std::size_t>(written) + 1);
+  std::vector<char> largeBuffer(written + 1);
   std::snprintf(largeBuffer.data(), largeBuffer.size(), format.c_str(), value);
   return std::string(largeBuffer.data());
 }

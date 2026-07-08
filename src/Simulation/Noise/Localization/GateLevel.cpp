@@ -46,12 +46,12 @@ void GateLevel::Initialize(
   std::uint64_t encodedCycleOffset = 0;
 
   for (const auto& encodedInstructionCycle : encodedCircuit) {
-    size_t maxSubcircuitDepth = 0;
+    std::size_t maxSubcircuitDepth = 0;
     for (const auto& encodedSubcircuit : encodedInstructionCycle) {
       maxSubcircuitDepth = std::max(maxSubcircuitDepth, encodedSubcircuit.size());
     }
 
-    for (size_t cycle = 0; cycle < maxSubcircuitDepth; cycle++) {
+    for (std::size_t cycle = 0; cycle < maxSubcircuitDepth; cycle++) {
       for (const auto& encodedSubcircuit : encodedInstructionCycle) {
         if (cycle >= encodedSubcircuit.size()) {
           continue;
@@ -61,7 +61,7 @@ void GateLevel::Initialize(
           circuitLocation.cycleIndex = cycle + encodedCycleOffset;
           circuitLocation.operationType = operation;
 
-          for (size_t i = 0; i < qubits.size(); i++) {
+          for (std::size_t i = 0; i < qubits.size(); i++) {
             circuitLocation.qubits.clear();
 
             if (useTwoQubitChannels &&

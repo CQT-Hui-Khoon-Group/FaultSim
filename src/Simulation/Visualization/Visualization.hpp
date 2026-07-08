@@ -208,7 +208,7 @@ struct PlotCommandConfig {
     ///////////////////////////////////////////
     /// @brief Optional sample-count labels above fault-count columns.
     ///////////////////////////////////////////
-    std::vector<std::pair<int, std::string>> faultCountTrialCountLabels;
+    std::vector<std::pair<std::size_t, std::string>> faultCountTrialCountLabels;
 
     ///////////////////////////////////////////
     /// @brief Data series descriptors to add to the visualization.
@@ -311,7 +311,7 @@ void VisualizeChannelStrength(
     const std::vector<std::string>& noises,
     double minNoiseParameter,
     double maxNoiseParameter,
-    int resolution,
+    std::size_t resolution,
     const std::string& physicalMetric,
     const std::string& plotExtension);
 
@@ -330,7 +330,7 @@ void VisualizeFaultProbability(
     const std::vector<std::string>& noises,
     double minNoiseParameter,
     double maxNoiseParameter,
-    int resolution,
+    std::size_t resolution,
     const std::string& physicalMetric,
     const std::string& plotExtension);
 
@@ -349,7 +349,7 @@ void VisualizeNegativity(
     const std::vector<std::string>& noises,
     double minNoiseParameter,
     double maxNoiseParameter,
-    int resolution,
+    std::size_t resolution,
     const std::string& physicalMetric,
     const std::string& plotExtension);
 
@@ -369,7 +369,7 @@ void VisualizeProxyNegativity(
     const std::vector<std::string>& noises,
     double minNoiseParameter,
     double maxNoiseParameter,
-    int resolution,
+    std::size_t resolution,
     const std::string& physicalMetric,
     const std::string& plotExtension,
     bool verbose = false);
@@ -389,7 +389,7 @@ void VisualizeStratifiedTrialWeight(
     const std::vector<std::string>& noises,
     double minNoiseParameter,
     double maxNoiseParameter,
-    int resolution,
+    std::size_t resolution,
     const std::string& physicalMetric,
     const std::string& plotExtension);
 
@@ -408,7 +408,7 @@ void VisualizeRejectionRanges(
     const std::vector<std::string>& noises,
     double minNoiseParameter,
     double maxNoiseParameter,
-    int resolution,
+    std::size_t resolution,
     const std::string& physicalMetric,
     const std::string& plotExtension);
 
@@ -428,7 +428,7 @@ void VisualizeDistributions(
     const std::vector<std::string>& noises,
     double minNoiseParameter,
     double maxNoiseParameter,
-    int resolution,
+    std::size_t resolution,
     const std::string& physicalMetric,
     const std::string& plotExtension,
     const std::string& distributionType,

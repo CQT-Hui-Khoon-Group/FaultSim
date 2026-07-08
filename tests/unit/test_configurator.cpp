@@ -208,7 +208,7 @@ TEST_F(ConfiguratorTest, InvalidMetricFormsThrow) {
         {"Infidelity", "AVG"},
         {"Infidelity", "FaultProbability(WRST)"}};
 
-    for (size_t index = 0; index < invalidConfigs.size(); ++index) {
+    for (std::size_t index = 0; index < invalidConfigs.size(); ++index) {
         const auto& [logicalMetric, physicalMetric] = invalidConfigs[index];
         const std::filesystem::path iniPath = testDir / ("invalid_metrics_" + std::to_string(index) + ".ini");
         WriteIni(iniPath, logicalMetric, physicalMetric);
@@ -1112,6 +1112,88 @@ TEST_F(ConfiguratorTest, ForceCollationDefaultsIniAndCliParsing) {
     Configurator shortCliCfg(3, const_cast<char**>(shortCliArgv));
     EXPECT_TRUE(shortCliCfg.forceCollation);
     EXPECT_TRUE(shortCliCfg.collate);
+}
+
+TEST_F(ConfiguratorTest, ClearDataIniAndCliParsing) {
+    const auto WriteIni = [this](
+                              const std::filesystem::path& iniPath,
+                              const std::string& clearDataLine) {
+        std::ofstream ini(iniPath);
+        ini << "[CodeInit]\n"
+            << "CircuitLayouts = Memory(+X)\n"
+            << "LogicalMetric = Infidelity\n"
+            << "PhysicalMetric = ChannelInfidelity(WRST)\n"
+            << "Encodings = None\n"
+            << "Noises = Depolarizing\n"
+            << "Decoders = Native\n"
+            << "Simulators = StabilizerState\n"
+            << "\n[CodeSim]\n"
+            << "BatchSize = 10\n"
+            << "ConvergenceThreshold = 0.1\n"
+            << "MinPhysicalMetric = 1e-4\n"
+            << "MaxPhysicalMetric = 1e-2\n"
+            << "Resolution = 3\n"
+            << "UseRejectionSampling = True\n"
+            << "InterpolateFaultCounts = True\n"
+            << "UseFaultCountRange = False\n"
+            << "MinFaultCount = 1\n"
+            << "MaxFaultCount = 100\n"
+            << "\n[DataProcessing]\n"
+            << "SweepFactors = ChannelInfidelity\n"
+            << "ResultsDirectory = " << GetTestResultsPath().string() << '\n'
+            << "DataDirectory = " << GetTestDataPath().string() << '\n'
+            << "LogsDirectory = " << GetTestLoggingPath().string() << '\n'
+            << "Simulate = False\n"
+            << "Collate = False\n"
+            << "ForceCollation = False\n"
+            << "Visualize = False\n"
+            << "ConfidenceLevel = 95\n"
+            << "PlotExtension = png\n"
+            << "CurveFitting = None\n"
+            << "Estimator = NIS\n"
+            << "\n[General]\n"
+            << "Quiet = True\n"
+            << "Verbose = False\n"
+            << "QuickSimulation = False\n"
+            << "Parallel = False\n"
+            << "ClearCache = False\n"
+            << clearDataLine;
+    };
+
+    const auto priorTargets = CLEAR_DATA_TARGETS;
+
+    const std::filesystem::path iniPath = testDir / "clear_data.ini";
+    WriteIni(iniPath, "ClearData = Data,CliNR,Nonunitary(2|0)\n");
+    const std::string iniPathStr = iniPath.string();
+    const char* iniArgv[] = {"FaultSim", iniPathStr.c_str()};
+    Configurator iniCfg(2, const_cast<char**>(iniArgv));
+    (void)iniCfg;
+    EXPECT_TRUE(CLEAR_DATA_TARGETS.contains("Data"));
+    EXPECT_TRUE(CLEAR_DATA_TARGETS.contains("CliNR"));
+    EXPECT_TRUE(CLEAR_DATA_TARGETS.contains("Nonunitary(2|0)"));
+
+    const std::filesystem::path cliPath = testDir / "clear_data_cli.ini";
+    WriteIni(cliPath, "ClearData = Data,CliNR\n");
+    const std::string cliPathStr = cliPath.string();
+    const char* cliArgv[] = {
+        "FaultSim",
+        cliPathStr.c_str(),
+        "--clear-data",
+        "Channel"};
+    Configurator cliCfg(4, const_cast<char**>(cliArgv));
+    (void)cliCfg;
+    EXPECT_EQ(CLEAR_DATA_TARGETS.size(), 1u);
+    EXPECT_TRUE(CLEAR_DATA_TARGETS.contains("Channel"));
+
+    const std::filesystem::path invalidPath = testDir / "clear_data_invalid.ini";
+    WriteIni(invalidPath, "ClearData = memory\n");
+    const std::string invalidPathStr = invalidPath.string();
+    const char* invalidArgv[] = {"FaultSim", invalidPathStr.c_str()};
+    EXPECT_THROW(
+        Configurator(2, const_cast<char**>(invalidArgv)),
+        std::invalid_argument);
+
+    CLEAR_DATA_TARGETS = priorTargets;
 }
 
 ///////////////////////////////////////////

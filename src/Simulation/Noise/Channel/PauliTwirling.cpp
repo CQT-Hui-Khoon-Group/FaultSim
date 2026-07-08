@@ -14,7 +14,7 @@
 
 PauliTwirling::PauliTwirling(
     const std::string& channelArgs,
-    const std::tuple<double, double, int>& noiseRange)
+    const std::tuple<double, double, std::size_t>& noiseRange)
     : ChannelBase(
           ConstructParameterizedIdentifier(
               "PauliTwirling",
@@ -34,7 +34,7 @@ std::string PauliTwirling::NormalizeArgumentFormat(
 
 std::vector<Eigen::MatrixXcd> PauliTwirling::GetKrausOperators(
     double channelInfidelity,
-    int numQubits) const {
+    std::size_t numQubits) const {
   const std::int64_t infidelityLane = QuantizeDouble(channelInfidelity);
   auto& cachedOperatorsForQubitCount = cachedKrausOperators[numQubits];
 
@@ -71,7 +71,7 @@ std::vector<Eigen::MatrixXcd> PauliTwirling::GetKrausOperators(
 
 std::unordered_map<std::string, double> PauliTwirling::GetExactDistribution(
     double channelInfidelity,
-    int numQubits) const {
+    std::size_t numQubits) const {
   const std::int64_t infidelityLane = QuantizeDouble(channelInfidelity);
 
   if (cachedExactDist[numQubits].contains(infidelityLane)) {
@@ -97,7 +97,7 @@ std::unordered_map<std::string, double> PauliTwirling::GetExactDistribution(
 
 std::vector<Eigen::MatrixXcd> PauliTwirling::GenerateKrausOperators(
     double channelStrength,
-    int numQubits) const {
+    std::size_t numQubits) const {
   const auto innerKraus = innerChannel().GenerateKrausOperators(
       channelStrength,
       numQubits);
@@ -110,7 +110,7 @@ std::vector<Eigen::MatrixXcd> PauliTwirling::GenerateKrausOperators(
 
 std::unordered_map<std::string, double> PauliTwirling::CalculateTwirledPauliDistribution(
     const std::vector<Eigen::MatrixXcd>& krausOperators,
-    int numQubits) const {
+    std::size_t numQubits) const {
   if (krausOperators.empty()) {
     throw std::runtime_error(
         "PauliTwirling::CalculateTwirledPauliDistribution: no Kraus operators provided.");
@@ -179,7 +179,7 @@ std::unordered_map<std::string, double> PauliTwirling::CalculateTwirledPauliDist
 
 std::vector<Eigen::MatrixXcd> PauliTwirling::BuildTwirledKrausOperators(
     const std::unordered_map<std::string, double>& distribution,
-    int numQubits) const {
+    std::size_t numQubits) const {
   const auto paulis = GetPauliOperators(numQubits);
 
   std::vector<Eigen::MatrixXcd> krausOperators;

@@ -49,9 +49,9 @@ MWPM::MWPM(
   topologyContextKey = BuildTopologyContextKey(encoding, noise, circuitIdentifier);
   cacheEnabled = true;
 
-  if (ShouldInvalidateCache()) {
-    std::error_code removeError;
-    std::filesystem::remove_all(cacheRoot, removeError);
+  if (ShouldInvalidateCache() ||
+      ShouldInvalidateDataCache("Decoding", "MWPM")) {
+    ClearCachePath(cacheRoot);
   }
 
   const std::filesystem::path topologyPath = cacheRoot / "Topology.bin";
@@ -119,7 +119,7 @@ std::unordered_map<QubitCoordinates, std::vector<char>> MWPM::Decode(
   if (exactColumnsIt != exactSyndromeColumns.end()) {
     bool hasLogicalRows = false;
     bool ambiguousLogicalRows = false;
-    std::set<std::uint64_t> logicalRows;
+    std::set<std::size_t> logicalRows;
     for (const std::size_t column : exactColumnsIt->second) {
       if (column >= logicalObservableMatrix.size()) {
         throw std::out_of_range("MWPM::Decode: exact syndrome column index out of range.");
@@ -218,9 +218,12 @@ void MWPM::BuildTopologyFromFaultEvents(
           }
           for (const auto& [logicalQubit, observables] : outcome.observables) {
             for (char observable : observables) {
-              ToggleSparseMatrixEntry(
-                  logicalObservableMatrix[column],
-                  ObservableRow(logicalQubit, observable));
+              const std::size_t logicalRow = ObservableRow(logicalQubit, observable);
+              auto& columnRows = logicalObservableMatrix[column];
+              const auto [it, inserted] = columnRows.insert(logicalRow);
+              if (!inserted) {
+                columnRows.erase(it);
+              }
             }
           }
         }
@@ -243,7 +246,7 @@ void MWPM::BuildTopologyFromFaultEvents(
   struct ColumnEdgeContribution {
     std::uint64_t firstDetectorNodeID = 0;
     std::uint64_t secondDetectorNodeID = 0;
-    std::set<std::uint64_t> logicalRows;
+    std::set<std::size_t> logicalRows;
   };
 
   std::vector<std::vector<ColumnEdgeContribution>> columnEdges(decodingMatrix.size());
@@ -274,13 +277,13 @@ void MWPM::BuildTopologyFromFaultEvents(
               columnEdges[column].push_back({
                   pairedEdges[pairIndex].first,
                   pairedEdges[pairIndex].second,
-                  carriesLogicalRows ? logicalObservableMatrix[column] : std::set<std::uint64_t>{}});
+                  carriesLogicalRows ? logicalObservableMatrix[column] : std::set<std::size_t>{}});
             }
           }
         }
       });
 
-  using EdgeClassKey = std::tuple<std::uint64_t, std::uint64_t, std::set<std::uint64_t>>;
+  using EdgeClassKey = std::tuple<std::uint64_t, std::uint64_t, std::set<std::size_t>>;
   std::map<EdgeClassKey, std::vector<std::size_t>> edgeClassToColumns;
   for (std::size_t column = 0; column < decodingMatrix.size(); ++column) {
     for (const ColumnEdgeContribution& edgeContribution : columnEdges[column]) {
@@ -310,20 +313,29 @@ void MWPM::BuildUserGraph() {
     const double weight = edgeWeights[edgeIndex];
     std::vector<std::size_t> observables;
     observables.reserve(edgeSpec.logicalRows.size());
-    for (std::uint64_t logicalRow : edgeSpec.logicalRows) {
-      observables.push_back(static_cast<std::size_t>(logicalRow));
+    for (const std::size_t logicalRow : edgeSpec.logicalRows) {
+      observables.push_back(logicalRow);
     }
     if (edgeSpec.secondDetectorNodeID == BoundaryNode()) {
+      const int firstDetectorNodeID = CheckedIntegerCast<int>(
+          edgeSpec.firstDetectorNodeID,
+          "MWPM::BuildUserGraph first detector node id");
       userGraph.add_or_merge_boundary_edge(
-          static_cast<int>(edgeSpec.firstDetectorNodeID),
+          firstDetectorNodeID,
           observables,
           weight,
           -1.0,
           pm::SMALLEST_WEIGHT);
     } else {
+      const int firstDetectorNodeID = CheckedIntegerCast<int>(
+          edgeSpec.firstDetectorNodeID,
+          "MWPM::BuildUserGraph first detector node id");
+      const int secondDetectorNodeID = CheckedIntegerCast<int>(
+          edgeSpec.secondDetectorNodeID,
+          "MWPM::BuildUserGraph second detector node id");
       userGraph.add_or_merge_edge(
-          static_cast<int>(edgeSpec.firstDetectorNodeID),
-          static_cast<int>(edgeSpec.secondDetectorNodeID),
+          firstDetectorNodeID,
+          secondDetectorNodeID,
           observables,
           weight,
           -1.0,
@@ -392,7 +404,7 @@ void MWPM::ComputeExactSyndromeCorrections() {
   for (const auto& [syndromeKey, columns] : exactSyndromeColumns) {
     bool hasActiveColumn = false;
     bool ambiguous = false;
-    std::set<std::uint64_t> logicalRows;
+    std::set<std::size_t> logicalRows;
     for (const std::size_t column : columns) {
       if (column >= effectiveColumnProbabilities.size() || column >= logicalObservableMatrix.size()) {
         throw std::out_of_range("MWPM::ComputeExactSyndromeCorrections: column index out of range.");
@@ -624,10 +636,13 @@ void MWPM::LoadTopology(
     descriptor.syntheticBoundary = ReadBinaryPod<std::uint8_t>(file, topologyPath) != 0;
     columnDescriptors.push_back(std::move(descriptor));
 
-    std::set<std::uint64_t> logicalRows;
+    std::set<std::size_t> logicalRows;
     const auto logicalRowCount = ReadBinaryPod<std::uint64_t>(file, topologyPath);
     for (std::uint64_t logicalRowIndex = 0; logicalRowIndex < logicalRowCount; ++logicalRowIndex) {
-      logicalRows.insert(ReadBinaryPod<std::uint64_t>(file, topologyPath));
+      const std::uint64_t logicalRow = ReadBinaryPod<std::uint64_t>(file, topologyPath);
+      logicalRows.insert(CheckedIntegerCast<std::size_t>(
+          logicalRow,
+          "MWPM::LoadTopology logical row"));
     }
     logicalObservableMatrix.push_back(std::move(logicalRows));
   }
@@ -640,12 +655,18 @@ void MWPM::LoadTopology(
     edgeSpec.secondDetectorNodeID = ReadBinaryPod<std::uint64_t>(file, topologyPath);
     const auto logicalRowCount = ReadBinaryPod<std::uint64_t>(file, topologyPath);
     for (std::uint64_t logicalRowIndex = 0; logicalRowIndex < logicalRowCount; ++logicalRowIndex) {
-      edgeSpec.logicalRows.insert(ReadBinaryPod<std::uint64_t>(file, topologyPath));
+      const std::uint64_t logicalRow = ReadBinaryPod<std::uint64_t>(file, topologyPath);
+      edgeSpec.logicalRows.insert(CheckedIntegerCast<std::size_t>(
+          logicalRow,
+          "MWPM::LoadTopology edge logical row"));
     }
     const auto columnRefCount = ReadBinaryPod<std::uint64_t>(file, topologyPath);
     edgeSpec.columns.reserve(columnRefCount);
     for (std::uint64_t columnRefIndex = 0; columnRefIndex < columnRefCount; ++columnRefIndex) {
-      edgeSpec.columns.push_back(ReadBinaryPod<std::uint64_t>(file, topologyPath));
+      const std::uint64_t column = ReadBinaryPod<std::uint64_t>(file, topologyPath);
+      edgeSpec.columns.push_back(CheckedIntegerCast<std::size_t>(
+          column,
+          "MWPM::LoadTopology edge column"));
     }
     edgeSpecs.push_back(std::move(edgeSpec));
   }
@@ -664,7 +685,10 @@ void MWPM::LoadTopology(
     std::vector<std::size_t> columns;
     columns.reserve(columnCount);
     for (std::uint64_t columnIndex = 0; columnIndex < columnCount; ++columnIndex) {
-      columns.push_back(static_cast<std::size_t>(ReadBinaryPod<std::uint64_t>(file, topologyPath)));
+      const std::uint64_t column = ReadBinaryPod<std::uint64_t>(file, topologyPath);
+      columns.push_back(CheckedIntegerCast<std::size_t>(
+          column,
+          "MWPM::LoadTopology exact syndrome column"));
     }
     exactSyndromeColumns.emplace(
         CanonicalDetectorRowSetKey(detectorRows),
@@ -708,7 +732,7 @@ void MWPM::SaveTopology(
     const auto& logicalRows = logicalObservableMatrix[column];
     WriteBinaryPod(file, static_cast<std::uint64_t>(logicalRows.size()));
     for (const auto row : logicalRows) {
-      WriteBinaryPod(file, row);
+      WriteBinaryPod(file, static_cast<std::uint64_t>(row));
     }
   }
 
@@ -718,7 +742,7 @@ void MWPM::SaveTopology(
     WriteBinaryPod(file, edgeSpec.secondDetectorNodeID);
     WriteBinaryPod(file, static_cast<std::uint64_t>(edgeSpec.logicalRows.size()));
     for (const auto row : edgeSpec.logicalRows) {
-      WriteBinaryPod(file, row);
+      WriteBinaryPod(file, static_cast<std::uint64_t>(row));
     }
     WriteBinaryPod(file, static_cast<std::uint64_t>(edgeSpec.columns.size()));
     for (const std::size_t column : edgeSpec.columns) {
@@ -733,7 +757,7 @@ void MWPM::SaveTopology(
     std::string rowToken;
     while (std::getline(keyStream, rowToken, ',')) {
       if (!rowToken.empty()) {
-        detectorRows.push_back(static_cast<std::uint64_t>(std::stoull(rowToken)));
+        detectorRows.push_back(ParseUInt64(rowToken, "MWPM detector row"));
       }
     }
     WriteBinaryPod(file, static_cast<std::uint64_t>(detectorRows.size()));
@@ -788,13 +812,13 @@ std::unordered_map<QubitCoordinates, std::vector<char>> MWPM::ObservableRowsToLo
 }
 
 std::unordered_map<QubitCoordinates, std::vector<char>> MWPM::LogicalRowsToLogicalFlips(
-    const std::set<std::uint64_t>& logicalRows) const {
+    const std::set<std::size_t>& logicalRows) const {
   std::vector<std::uint8_t> observableParity(rowToObservable.size(), 0);
-  for (const std::uint64_t logicalRow : logicalRows) {
+  for (const std::size_t logicalRow : logicalRows) {
     if (logicalRow >= observableParity.size()) {
       throw std::out_of_range("MWPM::LogicalRowsToLogicalFlips: logical row index out of range.");
     }
-    observableParity[static_cast<std::size_t>(logicalRow)] = 1;
+    observableParity[logicalRow] = 1;
   }
   return ObservableRowsToLogicalFlips(observableParity);
 }

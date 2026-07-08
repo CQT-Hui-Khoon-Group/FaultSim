@@ -9,6 +9,7 @@
 
 #include <cctype>
 #include <cstdint>
+#include <limits>
 #include <regex>
 #include <set>
 #include <tuple>
@@ -18,7 +19,7 @@
 CircuitFile::CircuitFile(
     const std::string& circuitIdentifier,
     const std::string& noiseScheme,
-    const std::tuple<double, double, int>& noiseRange,
+    const std::tuple<double, double, std::size_t>& noiseRange,
     const std::string& physicalMetric,
     const std::string& encodingScheme,
     const std::vector<std::string>& decoderNames,
@@ -47,7 +48,7 @@ std::pair<PauliEigenstate, std::size_t> CircuitFile::PauliEigenstateAndLeadingPr
     const CircuitLayout& layout,
     const std::set<QubitCoordinates>& orderedLogicalQubits) {
   PauliEigenstate eigenstate;
-  for (size_t index = 0; index < layout.size(); ++index) {
+  for (std::size_t index = 0; index < layout.size(); ++index) {
     std::string operation;
     if (!TryExtractSingleCycleUnaryOperation(
             layout[index], CIRCUIT_FILE_LOGICAL_PREP_PRIMITIVE_NAMES, operation)) {
@@ -365,7 +366,7 @@ std::vector<QubitCoordinates> ParseStimTargets(
     if (!std::regex_match(token, std::regex(R"([0-9]+)"))) {
       throw std::invalid_argument("CircuitFile: unsupported Stim target '" + token + "' in instruction: " + rawInstruction);
     }
-    const std::uint64_t parsed = std::stoull(token);
+    const std::uint64_t parsed = ParseUInt64(token, "CircuitFile Stim target");
     targets.push_back(EncodeFlatQubitIndex(parsed));
   }
   return targets;
@@ -508,17 +509,16 @@ std::vector<QubitCoordinates> ResolveQasmOperand(
 
   if (std::regex_match(trimmedOperand, match, indexedRegisterRegex)) {
     const std::string registerName = match[1].str();
-    const int index = std::stoi(match[2].str());
+    const std::size_t index = ParseSize(
+        match[2].str(),
+        "CircuitFile QASM qubit index");
     if (!qubitRegisters.contains(registerName)) {
       throw std::invalid_argument("CircuitFile: unknown QASM qubit register '" + registerName + "'");
     }
-    if (index < 0 || index >= qubitRegisters.at(registerName)) {
+    if (index >= qubitRegisters.at(registerName)) {
       throw std::invalid_argument("CircuitFile: QASM qubit index out of range for register '" + registerName + "'");
     }
-    const int flat = qubitRegisterOffsets.at(registerName) + index;
-    if (flat < 0) {
-      throw std::invalid_argument("CircuitFile: resolved QASM qubit index out of range");
-    }
+    const std::size_t flat = qubitRegisterOffsets.at(registerName) + index;
     return {EncodeFlatQubitIndex(flat)};
   }
 
@@ -528,11 +528,8 @@ std::vector<QubitCoordinates> ResolveQasmOperand(
     }
     std::vector<QubitCoordinates> qubits;
     qubits.reserve(qubitRegisters.at(trimmedOperand));
-    for (int index = 0; index < qubitRegisters.at(trimmedOperand); ++index) {
-      const int flat = qubitRegisterOffsets.at(trimmedOperand) + index;
-      if (flat < 0) {
-        throw std::invalid_argument("CircuitFile: resolved QASM qubit index out of range");
-      }
+    for (std::size_t index = 0; index < qubitRegisters.at(trimmedOperand); ++index) {
+      const std::size_t flat = qubitRegisterOffsets.at(trimmedOperand) + index;
       qubits.push_back(EncodeFlatQubitIndex(flat));
     }
     return qubits;
@@ -545,7 +542,7 @@ std::vector<QubitCoordinates> ResolveQasmOperationTargets(
     const std::vector<std::string>& rawOperands,
     const RegisterSizes& qubitRegisters,
     const RegisterOffsets& qubitRegisterOffsets,
-    const int gateArity,
+    std::size_t gateArity,
     const std::string& statement) {
   std::vector<std::vector<QubitCoordinates>> operandGroups;
   operandGroups.reserve(rawOperands.size());
@@ -593,7 +590,7 @@ CircuitLayout ParseQasmCircuit(
   RegisterSizes classicalRegisters;
   RegisterOffsets qubitRegisterOffsets;
   std::vector<std::string> statements;
-  int nextQubitOffset = 0;
+  std::size_t nextQubitOffset = 0;
 
   std::string line;
   std::string statementBuffer;
@@ -648,7 +645,9 @@ CircuitLayout ParseQasmCircuit(
     if (std::regex_match(statement, match, legacyRegisterRegex)) {
       const std::string registerType = ToUpperCopy(match[1].str());
       const std::string registerName = match[2].str();
-      const int registerSize = std::stoi(match[3].str());
+      const std::size_t registerSize = ParseSize(
+          match[3].str(),
+          "CircuitFile QASM register size");
       if (registerType == "QREG") {
         qubitRegisters[registerName] = registerSize;
         qubitRegisterOffsets[registerName] = nextQubitOffset;
@@ -661,7 +660,9 @@ CircuitLayout ParseQasmCircuit(
 
     if (std::regex_match(statement, match, modernRegisterRegex)) {
       const std::string registerType = ToUpperCopy(match[1].str());
-      const int registerSize = std::stoi(match[2].str());
+      const std::size_t registerSize = ParseSize(
+          match[2].str(),
+          "CircuitFile QASM register size");
       const std::string registerName = match[3].str();
       if (registerType == "QUBIT") {
         qubitRegisters[registerName] = registerSize;
@@ -704,7 +705,7 @@ CircuitLayout ParseQasmCircuit(
     const std::string gateName = ToUpperCopy(match[1].str());
     const std::vector<std::string> rawOperands = SplitCommaSeparated(match[2].str());
 
-    static const std::unordered_map<std::string, std::pair<std::string, int>> qasmGateMap = {
+    static const std::unordered_map<std::string, std::pair<std::string, std::size_t>> qasmGateMap = {
         {"ID", {"I", 1}},
         {"I", {"I", 1}},
         {"H", {"H", 1}},
@@ -767,7 +768,7 @@ std::pair<PauliEigenstate, PauliOperator> CircuitFile::InitializationAndObservab
       PauliEigenstateAndLeadingPrepCycleCount(layout, orderedLogicalQubits).first;
 
   PauliOperator observable{false, {}};
-  for (size_t index = layout.size(); index-- > 0;) {
+  for (std::size_t index = layout.size(); index-- > 0;) {
     std::string operation;
     if (!TryExtractSingleCycleUnaryOperation(
             layout[index], CIRCUIT_FILE_LOGICAL_MEASUREMENT_PRIMITIVE_NAMES, operation)) {

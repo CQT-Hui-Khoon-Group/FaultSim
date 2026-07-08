@@ -160,9 +160,9 @@ void AppendSampledFault(
     const std::vector<std::pair<CircuitLocation, uint8_t>>& encodedLocalizedSchedule) {
     const auto& [circuitLocation, channelIndex] = encodedLocalizedSchedule.at(scheduleIndex);
     (void)(channelIndex);
-    const int isMeasurement = (circuitLocation.operationType[0] == 'M' ? 0 : 1);
+    const bool isMeasurement = circuitLocation.operationType[0] == 'M';
     auto& cycleFaultConfiguration = faultConfiguration[circuitLocation.cycleIndex];
-    auto& cycleFaults = (isMeasurement == 0) ? cycleFaultConfiguration.first : cycleFaultConfiguration.second;
+    auto& cycleFaults = isMeasurement ? cycleFaultConfiguration.first : cycleFaultConfiguration.second;
     cycleFaults.first.push_back(scheduleIndex);
     cycleFaults.second.push_back(labelIndex);
 }
@@ -252,7 +252,7 @@ TEST_F(NoiseTest, NoiseClassConstructionComprehensive) {
         "NonunitaryWithFixedRatios(10|1)"
     };
     
-    std::vector<std::tuple<double, double, int>> testRanges = {
+    std::vector<std::tuple<double, double, std::size_t>> testRanges = {
         {0.001, 0.01, 5},      // Small range, low resolution - typical for high-fidelity gates
         {0.01, 0.1, 10},       // Medium range, medium resolution - common experimental range
         {0.1, 1.0, 20},        // Large range, high resolution - stress testing scenarios
@@ -291,7 +291,7 @@ TEST_F(NoiseTest, NoiseClassConstructionComprehensive) {
 /// parameter parsing issues that could affect noise model identification.
 ///////////////////////////////////////////
 TEST_F(NoiseTest, NoiseIdentifierGenerationComprehensive) {
-    std::tuple<double, double, int> noiseRange = {0.001, 0.1, 10};
+    std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
     
     // Test that different noise schemes produce different identifiers
     std::vector<std::string> testSchemes = {
@@ -357,7 +357,7 @@ TEST_F(NoiseTest, NoiseIdentifierGenerationComprehensive) {
 /// both successful construction and expected error handling are tested.
 ///////////////////////////////////////////
 TEST_F(NoiseTest, ChannelClassConstructionComprehensive) {
-    std::tuple<double, double, int> noiseRange = {0.001, 0.1, 10};
+    std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
     
     // Test all supported channel types
     std::vector<std::string> channelTypes = {
@@ -374,7 +374,7 @@ TEST_F(NoiseTest, ChannelClassConstructionComprehensive) {
     };
     
     // Define test ranges for this test
-    std::vector<std::tuple<double, double, int>> testRanges = {
+    std::vector<std::tuple<double, double, std::size_t>> testRanges = {
         {0.001, 0.01, 5},      // Small range - typical for high-fidelity scenarios
         {0.01, 0.1, 10},       // Medium range - common experimental conditions
         {0.1, 0.5, 20},        // Large range - stress testing
@@ -498,7 +498,7 @@ TEST_F(NoiseTest, ChannelIdentifierConstructionComprehensive) {
 ///////////////////////////////////////////
 TEST_F(NoiseTest, NoiseRangeValidationComprehensive) {
     // Test valid ranges across different scales
-    std::vector<std::tuple<double, double, int>> validRanges = {
+    std::vector<std::tuple<double, double, std::size_t>> validRanges = {
         {0.001, 0.01, 5},      // Small range - typical for high-fidelity gates
         {0.01, 0.1, 10},       // Medium range - common experimental conditions
         {0.1, 1.0, 20},        // Large range - stress testing
@@ -523,7 +523,7 @@ TEST_F(NoiseTest, NoiseRangeValidationComprehensive) {
     }
     
     // Test edge cases to check boundary handling
-    std::vector<std::tuple<double, double, int>> edgeRanges = {
+    std::vector<std::tuple<double, double, std::size_t>> edgeRanges = {
         {0.0, 0.1, 1},      // Single point at minimum boundary
         {0.1, 0.1, 1},      // Single point in middle
         {0.0, 1.0, 2},      // Two points - minimum resolution
@@ -628,7 +628,7 @@ TEST_F(NoiseTest, ChannelParameterParsingComprehensive) {
             << "Should have arguments for nonunitary format: " << format;
         
         // Test that args contains the expected format
-        size_t pipePos = args.find('|');
+        std::size_t pipePos = args.find('|');
         EXPECT_NE(pipePos, std::string::npos) 
             << "Should contain pipe separator: " << format;
         
@@ -641,8 +641,8 @@ TEST_F(NoiseTest, ChannelParameterParsingComprehensive) {
             << "Label should not be empty: " << format;
         
         // Test that count is a valid number
-        int count = std::stoi(countStr);
-        EXPECT_GT(count, 0) 
+        const std::size_t count = ParsePositiveSize(countStr, "test_noise nonunitary count");
+        EXPECT_GT(count, 0U)
             << "Count should be positive: " << count;
     }
     
@@ -662,7 +662,7 @@ TEST_F(NoiseTest, ChannelParameterParsingComprehensive) {
             << "Should have arguments for fixed ratios format: " << format;
         
         // Test that args contains the expected format
-        size_t pipePos = args.find('|');
+        std::size_t pipePos = args.find('|');
         EXPECT_NE(pipePos, std::string::npos) 
             << "Should contain pipe separator: " << format;
         
@@ -675,8 +675,8 @@ TEST_F(NoiseTest, ChannelParameterParsingComprehensive) {
             << "Label should not be empty: " << format;
         
         // Test that count is a valid number
-        int count = std::stoi(countStr);
-        EXPECT_GT(count, 0) 
+        const std::size_t count = ParsePositiveSize(countStr, "test_noise fixed-ratio count");
+        EXPECT_GT(count, 0U)
             << "Count should be positive: " << count;
     }
 }
@@ -696,7 +696,7 @@ TEST_F(NoiseTest, ChannelParameterParsingComprehensive) {
 ///////////////////////////////////////////
 TEST_F(NoiseTest, NoiseRangeMathematicalPropertiesComprehensive) {
     // Test various noise ranges with different mathematical properties
-    std::vector<std::tuple<double, double, int>> testRanges = {
+    std::vector<std::tuple<double, double, std::size_t>> testRanges = {
         {0.001, 0.01, 5},      // Small range, low resolution - typical for high-fidelity gates
         {0.01, 0.1, 10},       // Medium range, medium resolution - common experimental range
         {0.1, 1.0, 20},        // Large range, high resolution - stress testing scenarios
@@ -722,7 +722,7 @@ TEST_F(NoiseTest, NoiseRangeMathematicalPropertiesComprehensive) {
         std::vector<double> noiseParams;
         if (channelRes > 1) {
             double stepSize = (channelMax - channelMin) / (channelRes - 1);
-            for (int i = 0; i < channelRes; ++i) {
+            for (std::size_t i = 0; i < channelRes; ++i) {
                 noiseParams.push_back(channelMin + i * stepSize);
             }
         } else {
@@ -755,7 +755,7 @@ TEST_F(NoiseTest, NoiseRangeMathematicalPropertiesComprehensive) {
 ///////////////////////////////////////////
 TEST_F(NoiseTest, ChannelConversionSequence) {
     // Create a test depolarizing channel
-    std::tuple<double, double, int> noiseRange = {0.001, 0.1, 10};
+    std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
     Noise noise("Depolarizing(X:1|Y:1|Z:1)", noiseRange);
     
     // Get Kraus operators for a specific infidelity
@@ -820,13 +820,13 @@ TEST_F(NoiseTest, ChannelConversionSequence) {
 ///////////////////////////////////////////
 TEST_F(NoiseTest, NoiseResolutionFunctionalityComprehensive) {
     // Test various resolution values with actual noise generation
-    std::vector<int> testResolutions = {1, 2, 5, 10, 50, 100, 1000};
+    std::vector<std::size_t> testResolutions = {1, 2, 5, 10, 50, 100, 1000};
     
-    for (int resolution : testResolutions) {
+    for (std::size_t resolution : testResolutions) {
         EXPECT_GT(resolution, 0) << "Resolution must be positive: " << resolution;
         
         // Test that resolution works with actual noise generation
-        std::tuple<double, double, int> testRange = {0.001, 0.1, resolution};
+        std::tuple<double, double, std::size_t> testRange = {0.001, 0.1, resolution};
         auto [min, max, res] = testRange;
         EXPECT_EQ(res, resolution) << "Resolution should match test value";
         
@@ -836,7 +836,7 @@ TEST_F(NoiseTest, NoiseResolutionFunctionalityComprehensive) {
         std::vector<double> noiseParams;
         if (channelRes > 1) {
             double stepSize = (channelMax - channelMin) / (channelRes - 1);
-            for (int i = 0; i < channelRes; ++i) {
+            for (std::size_t i = 0; i < channelRes; ++i) {
                 noiseParams.push_back(channelMin + i * stepSize);
             }
         } else {
@@ -863,7 +863,7 @@ TEST_F(NoiseTest, NoiseResolutionFunctionalityComprehensive) {
             
             // Test that we can generate the correct number of points
             std::vector<double> generatedParams;
-            for (int i = 0; i < resolution; ++i) {
+            for (std::size_t i = 0; i < resolution; ++i) {
                 double param = min + i * stepSize;
                 generatedParams.push_back(param);
             }
@@ -876,7 +876,7 @@ TEST_F(NoiseTest, NoiseResolutionFunctionalityComprehensive) {
                 << "Last parameter should match maximum";
             
             // Test that step size is consistent
-            for (size_t i = 1; i < generatedParams.size(); ++i) {
+            for (std::size_t i = 1; i < generatedParams.size(); ++i) {
                 double actualStep = generatedParams[i] - generatedParams[i-1];
                 EXPECT_NEAR(actualStep, stepSize, 1e-10) 
                     << "Step size should be consistent at index " << i;
@@ -907,7 +907,7 @@ TEST_F(NoiseTest, NoiseResolutionFunctionalityComprehensive) {
 ///////////////////////////////////////////
 TEST_F(NoiseTest, NoiseRangeBoundsFunctionalityComprehensive) {
     // Test various boundary conditions
-    std::vector<std::tuple<double, double, int>> testBounds = {
+    std::vector<std::tuple<double, double, std::size_t>> testBounds = {
         {0.0, 0.1, 5},      // Min at 0.0 - minimum boundary
         {0.1, 1.0, 5},      // Max at 1.0 - maximum boundary
         {0.0, 1.0, 10},     // Full range including both boundaries
@@ -936,7 +936,7 @@ TEST_F(NoiseTest, NoiseRangeBoundsFunctionalityComprehensive) {
             std::vector<double> noiseParams;
             if (channelRes > 1) {
                 double stepSize = (channelMax - channelMin) / (channelRes - 1);
-                for (int i = 0; i < channelRes; ++i) {
+                for (std::size_t i = 0; i < channelRes; ++i) {
                     noiseParams.push_back(channelMin + i * stepSize);
                 }
             } else {
@@ -974,9 +974,9 @@ TEST_F(NoiseTest, NoiseRangeBoundsFunctionalityComprehensive) {
 ///////////////////////////////////////////
 TEST_F(NoiseTest, TwoQubitAmplitudeDampingKrausAndPTMAreCached) {
     const std::string channelScheme = "AmplitudeDamping";
-    const std::tuple<double, double, int> noiseRange = {1e-6, 1e-2, 5};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-6, 1e-2, 5};
     const double testInfidelity = 1.357e-4;
-    const int numQubits = 2;
+    const std::size_t numQubits = 2;
 
     Channel channel(channelScheme, noiseRange);
     const auto krausOperators = channel().GetKrausOperators(testInfidelity, numQubits);
@@ -1011,7 +1011,7 @@ TEST_F(NoiseTest, TwoQubitAmplitudeDampingKrausAndPTMAreCached) {
     const auto reloadedKraus = reloadedChannel().GetKrausOperators(testInfidelity, numQubits);
     ASSERT_EQ(reloadedKraus.size(), krausOperators.size())
         << "Reloaded two-qubit Kraus cache should preserve operator count";
-    for (size_t i = 0; i < krausOperators.size(); ++i) {
+    for (std::size_t i = 0; i < krausOperators.size(); ++i) {
         EXPECT_TRUE(reloadedKraus[i].isApprox(krausOperators[i], 1e-12))
             << "Reloaded two-qubit Kraus operator should match the cached value";
     }
@@ -1035,9 +1035,9 @@ TEST_F(NoiseTest, TwoQubitAmplitudeDampingKrausAndPTMAreCached) {
 ///////////////////////////////////////////
 TEST_F(NoiseTest, TwoQubitDepolarizingDistributionsAreCachedSeparately) {
     const std::string channelScheme = "Depolarizing";
-    const std::tuple<double, double, int> noiseRange = {1e-6, 1e-2, 5};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-6, 1e-2, 5};
     const double testInfidelity = 2.468e-4;
-    const int numQubits = 2;
+    const std::size_t numQubits = 2;
 
     Channel channel(channelScheme, noiseRange);
     const auto exactDistribution = channel().GetExactDistribution(testInfidelity, numQubits);
@@ -1111,7 +1111,7 @@ TEST_F(NoiseTest, FileConfiguredNoiseBuildsUnifiedChannelRegistry) {
   ]
 })json");
 
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
     Noise fileNoise(noiseFile, noiseRange);
     EXPECT_EQ(fileNoise.GetNoiseIdentifier(), noiseFile);
     EXPECT_EQ(fileNoise.GetChannelCount(), 2u);
@@ -1139,7 +1139,7 @@ TEST_F(NoiseTest, FileConfiguredNoiseRejectsInvalidSchema) {
   }
 })json");
 
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
     EXPECT_THROW({
         Noise noise(invalidNoiseFile, noiseRange);
         (void)(noise);
@@ -1166,7 +1166,7 @@ TEST_F(NoiseTest, EventProbabilityUsesRecordedChannelIdentity) {
   ]
 })json");
 
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
     Noise noise(noiseFile, noiseRange);
     const uint8_t hadamardChannelIndex = noise.GetChannelIndex(Channel::ConstructChannelIdentifier("Depolarizing(X:1|Y:1|Z:1)"));
     const uint8_t idleChannelIndex = noise.GetChannelIndex(Channel::ConstructChannelIdentifier("Depolarizing(X:1|Y:0|Z:0)"));
@@ -1233,7 +1233,7 @@ TEST_F(NoiseTest, EventProbabilityIncludesNoFaultSitesForHeterogeneousTrials) {
   ]
 })json");
 
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
     Noise noise(noiseFile, noiseRange);
 
     CircuitLayout layout(1);
@@ -1308,7 +1308,7 @@ TEST_F(NoiseTest, EventProbabilityHandlesZeroIdentityFaultLocations) {
   ]
 })json");
 
-    const std::tuple<double, double, int> noiseRange = {1.0, 1.0, 1};
+    const std::tuple<double, double, std::size_t> noiseRange = {1.0, 1.0, 1};
     Noise noise(noiseFile, noiseRange);
 
     const CircuitLayout layout = {{{"H", {{0}}}, {"I", {{1}}}}};
@@ -1389,7 +1389,7 @@ TEST_F(NoiseTest, FaultDistributionHonorsConfiguredInfidelityModeAndSeparatesCac
     std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"SingleGate", layout}};
     std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
         {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "SingleGate"}}}};
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
     const double sampledNoiseParameter = 1e-3;
 
     Noise relativeNoise(relativeNoiseFile, noiseRange);
@@ -1456,7 +1456,7 @@ TEST_F(NoiseTest, LocalizationSamplingRespondsToNoiseParameterUpdates) {
     std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"TwoLocationCircuit", layout}};
     std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
         {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}}, "TwoLocationCircuit"}}}};
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
 
     Noise noise(noiseFile, noiseRange);
     Encoding encoding("None");
@@ -1467,9 +1467,9 @@ TEST_F(NoiseTest, LocalizationSamplingRespondsToNoiseParameterUpdates) {
         noise.localization().UpdateNoiseParameter(noiseParameter, 1);
         noise.localization().ConstructNoiseMap(encoding, noise);
 
-        const int numTrials = 8000;
+        const std::size_t numTrials = 8000;
         int hSelections = 0;
-        for (int trial = 0; trial < numTrials; ++trial) {
+        for (std::size_t trial = 0; trial < numTrials; ++trial) {
             const auto& [faultConfiguration, trialWeight] = noise.localization().SampleCircuit();
             (void)(trialWeight);
             if (faultConfiguration.empty()) {
@@ -1482,7 +1482,7 @@ TEST_F(NoiseTest, LocalizationSamplingRespondsToNoiseParameterUpdates) {
                 ++hSelections;
             }
         }
-        return static_cast<double>(hSelections) / static_cast<double>(numTrials);
+        return static_cast<double>(hSelections) / numTrials;
     };
 
     auto ExpectedHSelectionRate = [&](double noiseParameter) {
@@ -1530,7 +1530,7 @@ TEST_F(NoiseTest, LocalizationFaultDistributionCacheInvalidatesOnResetFlag) {
     std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"SingleGate", layout}};
     std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
         {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "SingleGate"}}}};
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
     const double sampledNoiseParameter = 1e-3;
 
     Noise noise(noiseFile, noiseRange);
@@ -1582,7 +1582,7 @@ TEST_F(NoiseTest, LocalizationNoiseParametersCacheInvalidatesOnResetFlag) {
     std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"SingleGate", layout}};
     std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
         {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "SingleGate"}}}};
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
 
     Noise noise(noiseFile, noiseRange);
     Encoding encoding("None");
@@ -1613,7 +1613,7 @@ TEST_F(NoiseTest, LocalizationNoiseParametersCacheInvalidatesOnResetFlag) {
 /// @brief Test that malformed user-facing noise configs are rejected.
 ///////////////////////////////////////////
 TEST_F(NoiseTest, FileConfiguredNoiseRejectsMalformedInputs) {
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
 
     const std::string malformedJsonFile = CreateNoiseFile(
         "test_noise_malformed_json.json",

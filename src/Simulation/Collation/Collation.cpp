@@ -34,7 +34,7 @@ void Collation(
     const std::string& circuitConfig,
     const std::string& encodingScheme,
     const std::string& noiseScheme,
-    const std::tuple<double, double, int>& noiseRange,
+    const std::tuple<double, double, std::size_t>& noiseRange,
     const std::string& physicalMetric,
     const std::string& simulatorIdentifier,
     const std::string& decoderName,
@@ -43,12 +43,12 @@ void Collation(
     const std::string& curveFittingMode,
     const std::vector<std::string>& estimators,
     const std::string& plotExtension,
-    const int batchSize,
+    const std::size_t batchSize,
     const bool useRejectionSampling,
     const bool interpolateFaultCounts,
     const bool useFaultCountRange,
-    const int minFaultCount,
-    const int maxFaultCount,
+    const std::size_t minFaultCount,
+    const std::size_t maxFaultCount,
     const bool forceCollation) {
   if (confidenceLevel <= 0.0 || confidenceLevel >= 100.0) {
     throw std::invalid_argument("Collation: confidenceLevel must be in (0, 100).");
@@ -123,6 +123,9 @@ void Collation(
           physicalMetric,
           simulatorIdentifier,
           decoderName);
+      if (ShouldInvalidateDataCache("Collation", "")) {
+        ClearCachePath(collatedDataDir);
+      }
       std::filesystem::create_directories(collatedDataDir);
       std::filesystem::path fitDataFile = collatedDataDir / ("Fit_Data.txt");
       WriteData(fitDataFile, encodingResults);
@@ -162,6 +165,9 @@ void Collation(
         simulatorIdentifier,
         decoderName);
     std::filesystem::path fitDataFile = collatedDataDir / ("Fit_Data.txt");
+    if (ShouldInvalidateDataCache("Collation", "")) {
+      ClearCachePath(collatedDataDir);
+    }
     std::filesystem::create_directories(collatedDataDir);
     WriteData(fitDataFile, circuitResults);
 
@@ -175,7 +181,7 @@ std::vector<std::vector<double>> GetCollatedData(
     const std::string& circuitConfig,
     const std::string& encodingScheme,
     const std::string& noiseScheme,
-    const std::tuple<double, double, int>& noiseRange,
+    const std::tuple<double, double, std::size_t>& noiseRange,
     const std::string& physicalMetric,
     const std::string& simulatorIdentifier,
     const std::string& decoderName,
@@ -184,12 +190,12 @@ std::vector<std::vector<double>> GetCollatedData(
     const std::string& curveFittingMode,
     const std::vector<std::string>& estimators,
     const std::string& plotExtension,
-    const int batchSize,
+    const std::size_t batchSize,
     const bool useRejectionSampling,
     const bool interpolateFaultCounts,
     const bool useFaultCountRange,
-    const int minFaultCount,
-    const int maxFaultCount,
+    const std::size_t minFaultCount,
+    const std::size_t maxFaultCount,
     const bool forceCollation) {
   if (confidenceLevel <= 0.0 || confidenceLevel >= 100.0) {
     throw std::invalid_argument("GetCollatedData: confidenceLevel must be in (0, 100).");
@@ -212,7 +218,9 @@ std::vector<std::vector<double>> GetCollatedData(
       maxFaultCount,
       confidenceLevel);
   const bool collationUpToDate =
-      !forceCollation && experiment.CollationUpToDate(circuitConfig, encodingScheme, noiseScheme, decoderName);
+      !ShouldInvalidateDataCache("Collation", "") &&
+      !forceCollation &&
+      experiment.CollationUpToDate(circuitConfig, encodingScheme, noiseScheme, decoderName);
 
   if (!collationUpToDate) {
     CollateData(
@@ -274,13 +282,13 @@ void CollateData(
     const std::string& circuitConfig,
     const std::string& encodingScheme,
     const std::string& noiseScheme,
-    const std::tuple<double, double, int>& noiseRange,
+    const std::tuple<double, double, std::size_t>& noiseRange,
     const std::string& decoderName,
     const double& confidenceLevel,
     const std::string& curveFittingMode,
     const std::vector<std::string>& estimators,
     const std::string& plotExtension,
-    const int batchSize) {
+    const std::size_t batchSize) {
   (void)plotExtension;
   const bool useIS = std::find(estimators.begin(), estimators.end(), "IS") != estimators.end();
   const bool useNIS = std::find(estimators.begin(), estimators.end(), "NIS") != estimators.end();
@@ -295,6 +303,9 @@ void CollateData(
       experiment.GetPhysicalMetric(),
       experiment.GetSimulatorIdentifier(),
       decoderName);
+  if (ShouldInvalidateDataCache("Collation", "")) {
+    ClearCachePath(collatedDataDir);
+  }
   std::filesystem::create_directories(collatedDataDir);
 
   std::vector<double> xValues, yValues, yVariances, yLowerCIValues, yUpperCIValues;
@@ -318,7 +329,7 @@ void CollateData(
           "CollateData: no direct simulation data files found in requested noise-parameter range.");
     }
 
-    ProgressBar progressBar(static_cast<int>(availableChannelInfidelities.size()));
+    ProgressBar progressBar(availableChannelInfidelities.size());
     for (const auto& channelInfidelity : availableChannelInfidelities) {
       progressBar.StartTask(ToScientificString(channelInfidelity));
       const auto allResults = experiment.Import(
@@ -346,7 +357,7 @@ void CollateData(
     ProgressBar progressBar(resolution);
     for (const auto& noiseParameter : noiseParameters) {
 
-      std::function<std::tuple<double, double>(int)> strataPredictor;
+      std::function<std::tuple<double, double>(std::size_t)> strataPredictor;
 
       const auto coveredChannelInfidelities = experiment.GetChannelInfidelityList(noiseParameter);
       const auto relevantFaultCounts = experiment.GetFaultCountsWithDataOnDisk(noiseParameter, decoderName);
@@ -367,9 +378,10 @@ void CollateData(
         auto faultDistribution = experiment.GetFaultDistribution(channelInfidelity);
         if (Encoding::CheckRejectionSupport(encodingScheme)) {
           const auto& channelFaultData = allResults.at(QuantizeDouble(channelInfidelity));
-          std::vector<std::pair<int, double>> successesByFaultCount;
-          std::vector<std::pair<int, double>> trialsByFaultCount;
-          std::vector<double> acceptanceFaultCounts;
+          std::vector<std::pair<std::size_t, double>> successesByFaultCount;
+          std::vector<std::pair<std::size_t, double>> trialsByFaultCount;
+          std::vector<std::size_t> acceptanceFaultCounts;
+          std::vector<double> acceptanceFaultCountValues;
           std::vector<double> rawAcceptanceRates;
           std::vector<double> fittedAcceptanceRates;
           for (const auto& [faultCount, stats] : channelFaultData) {
@@ -381,21 +393,22 @@ void CollateData(
             successesByFaultCount.emplace_back(faultCount, numAccepted);
             trialsByFaultCount.emplace_back(faultCount, attemptMass);
             acceptanceFaultCounts.push_back(faultCount);
+            acceptanceFaultCountValues.push_back(faultCount);
             rawAcceptanceRates.push_back(numAccepted / attemptMass);
           }
           const auto acceptancePredictor = FitBinomialIsotonic(successesByFaultCount, trialsByFaultCount);
-          for (const double faultCountValue : acceptanceFaultCounts) {
-            fittedAcceptanceRates.push_back(acceptancePredictor(static_cast<int>(faultCountValue)));
+          for (const std::size_t faultCount : acceptanceFaultCounts) {
+            fittedAcceptanceRates.push_back(acceptancePredictor(faultCount));
           }
           const std::filesystem::path acceptanceDataFile = collatedDataDir / channelInfidelityString / "Acceptance_Data_Real.txt";
-          WriteData(acceptanceDataFile, {acceptanceFaultCounts, rawAcceptanceRates, fittedAcceptanceRates});
+          WriteData(acceptanceDataFile, {acceptanceFaultCountValues, rawAcceptanceRates, fittedAcceptanceRates});
           faultDistribution = BuildConditionalFaultDistribution(faultDistribution, acceptancePredictor);
         }
 
         const bool samplingDistributionChanged = !experiment.CheckEqualSamplingDistributions(noiseParameter, channelInfidelity, 1e-3);
         if (samplingDistributionChanged || !strataPredictor) {
-          std::map<int, std::tuple<double, double>> faultDataIS;
-          std::map<int, std::tuple<double, double>> faultDataNIS;
+          std::map<std::size_t, std::tuple<double, double>> faultDataIS;
+          std::map<std::size_t, std::tuple<double, double>> faultDataNIS;
 
           if (useIS) {
             std::filesystem::path realISDataFile = collatedDataDir / channelInfidelityString / "IS_Data_Real.txt";
@@ -411,8 +424,8 @@ void CollateData(
             WriteData(realNISDataFile, NISValueVectors);
           }
 
-          std::vector<int> faultCounts(experiment.GetFaultLocationCount());
-          std::iota(faultCounts.begin(), faultCounts.end(), 0);
+          std::vector<std::size_t> faultCounts(experiment.GetFaultLocationCount());
+          std::iota(faultCounts.begin(), faultCounts.end(), std::size_t{0});
 
           if (useIS) {
             std::filesystem::path interpISDataFile = collatedDataDir / channelInfidelityString / "IS_Data_Fit.txt";
@@ -500,8 +513,8 @@ std::tuple<std::vector<double>, std::vector<double>, std::vector<double>, std::v
 }
 
 std::tuple<std::vector<double>, std::vector<double>, std::vector<double>, std::vector<double>> ApplyPredictor(
-    const std::function<std::tuple<double, double>(int)>& predictor,
-    const std::vector<int>& inputFaultCounts,
+    const std::function<std::tuple<double, double>(std::size_t)>& predictor,
+    const std::vector<std::size_t>& inputFaultCounts,
     const double& confidenceLevel) {
   (void)confidenceLevel;
   std::vector<double> meanValues;
@@ -512,7 +525,7 @@ std::tuple<std::vector<double>, std::vector<double>, std::vector<double>, std::v
   varianceValues.reserve(inputFaultCounts.size());
   lowerCIValues.reserve(inputFaultCounts.size());
   upperCIValues.reserve(inputFaultCounts.size());
-  for (const int faultCount : inputFaultCounts) {
+  for (const std::size_t faultCount : inputFaultCounts) {
     auto [mean, mcHalfWidth] = predictor(faultCount);
     const double halfCI = std::max(0.0, mcHalfWidth);
     meanValues.push_back(mean);
@@ -525,7 +538,7 @@ std::tuple<std::vector<double>, std::vector<double>, std::vector<double>, std::v
 
 std::tuple<double, double, double, double> ComputeStratifiedEstimator(
     const std::function<std::tuple<double, double>(double)>& strataPredictor,
-    const std::vector<std::pair<int, double>>& faultDistribution,
+    const std::vector<std::pair<std::size_t, double>>& faultDistribution,
     const double& confidenceLevel) {
   const double zScore = NormalDistributionQuantile(confidenceLevel);
 
@@ -563,26 +576,55 @@ std::tuple<double, double, double, double> ComputeStratifiedEstimator(
 }
 
 std::tuple<double, double, double, double> ComputeStratifiedEstimator(
-    const std::function<std::tuple<double, double>(int)>& strataPredictor,
-    const std::vector<std::pair<int, double>>& faultDistribution,
+    const std::function<std::tuple<double, double>(std::size_t)>& strataPredictor,
+    const std::vector<std::pair<std::size_t, double>>& faultDistribution,
     const double& confidenceLevel) {
-  std::function<std::tuple<double, double>(double)> DoublePredictor = [&strataPredictor](const double faultCount) {
-    return strataPredictor(static_cast<int>(faultCount));
-  };
-  return ComputeStratifiedEstimator(DoublePredictor, faultDistribution, confidenceLevel);
+  const double zScore = NormalDistributionQuantile(confidenceLevel);
+
+  auto sortedFaultDistribution = faultDistribution;
+  std::sort(sortedFaultDistribution.begin(), sortedFaultDistribution.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+
+  double stratifiedMean = 0.0;
+  double stratifiedVariance = 0.0;
+  double stratifiedLowerCI = 0.0;
+  double stratifiedUpperCI = 0.0;
+
+  for (const auto& [faultCount, faultProbability] : sortedFaultDistribution) {
+    auto [faultCountMean, faultCountVariance] = strataPredictor(faultCount);
+    double halfCI = zScore * std::sqrt(faultCountVariance);
+    double faultCountLowerCI = faultCountMean - halfCI;
+    double faultCountUpperCI = faultCountMean + halfCI;
+
+    double prevStratifiedMean = stratifiedMean;
+
+    stratifiedMean += faultCountMean * faultProbability;
+    stratifiedVariance += faultCountVariance * faultProbability * faultProbability;
+    stratifiedLowerCI += faultCountLowerCI * faultProbability;
+    stratifiedUpperCI += faultCountUpperCI * faultProbability;
+
+    if (stratifiedMean > 0 && faultCountMean > 0 && prevStratifiedMean > 0) {
+      double relativeChange = std::abs(stratifiedMean - prevStratifiedMean) / prevStratifiedMean;
+      double threshold = 0.01 * (1 - confidenceLevel / 100.0);
+      if (relativeChange < threshold) {
+        break;
+      }
+    }
+  }
+
+  return {stratifiedMean, stratifiedVariance, stratifiedLowerCI, stratifiedUpperCI};
 }
 
 std::tuple<
-    std::map<int, std::tuple<double, double>>,
+    std::map<std::size_t, std::tuple<double, double>>,
     std::vector<std::vector<double>>>
 ComputeISEstimators(
     const Experiment& experiment,
     double channelInfidelity,
-    const std::map<int, ExperimentStats>& faultData,
+    const std::map<std::size_t, ExperimentStats>& faultData,
     const double confidenceLevel) {
   (void)(channelInfidelity);
   std::vector<double> faultCounts, meanISValues, varianceISValues, lowerCIISValues, upperCIISValues, trialCountValues;
-  std::map<int, std::tuple<double, double>> faultDataIS;
+  std::map<std::size_t, std::tuple<double, double>> faultDataIS;
 
   for (const auto& [faultCount, stats] : faultData) {
     const auto& [_, __, totalWeightExpectSum, ___, totalSqrWeightSqrExpectSum, totalNumTrials, totalExpectationSum, totalAttemptMass] = stats;
@@ -617,13 +659,13 @@ ComputeISEstimators(
 }
 
 std::tuple<
-    std::map<int, std::tuple<double, double>>,
+    std::map<std::size_t, std::tuple<double, double>>,
     std::vector<std::vector<double>>>
 ComputeNISEstimators(
-    const std::map<int, ExperimentStats>& faultData,
+    const std::map<std::size_t, ExperimentStats>& faultData,
     const double confidenceLevel) {
   std::vector<double> faultCounts, meanNISValues, varianceNISValues, lowerCINISValues, upperCINISValues, trialCountValues;
-  std::map<int, std::tuple<double, double>> faultDataNIS;
+  std::map<std::size_t, std::tuple<double, double>> faultDataNIS;
 
   for (const auto& [faultCount, stats] : faultData) {
     const auto& [totalWeightSum, totalSqrWeightSum, totalWeightExpectSum, totalSqrWeightExpectSum, totalSqrWeightSqrExpectSum, totalNumTrials, totalExpectationSum, totalAttemptMass] = stats;
@@ -703,7 +745,7 @@ FitHill(
     throw std::invalid_argument("FitHill: Need at least 4 data points to fit 4-parameter Hill curve");
   }
   
-  size_t n = xData.size();
+  std::size_t n = xData.size();
 
   // pack into ALGLIB arrays
   alglib::real_2d_array x;
@@ -712,7 +754,7 @@ FitHill(
   y.setlength(n);
   alglib::real_1d_array w;
   w.setlength(n);
-  for (size_t i = 0; i < n; i++) {
+  for (std::size_t i = 0; i < n; i++) {
     x[i][0] = xData[i];
     y[i] = yData[i];
     w[i] = (variances[i] > 0.0 ? 1.0 / variances[i] : 1.0);
@@ -819,7 +861,9 @@ std::vector<double> DiscoverDirectChannelInfidelitiesWithDataOnDisk(
 
     double channelInfidelity = 0.0;
     try {
-      channelInfidelity = std::stod(entry.path().filename().string());
+      channelInfidelity = ParseFloatingPoint(
+          entry.path().filename().string(),
+          "Collation channel infidelity directory");
     } catch (...) {
       continue;
     }

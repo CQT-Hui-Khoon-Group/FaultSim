@@ -8,10 +8,21 @@
 
 #include <Simulation/Utility/Paths.hpp>
 
+#include <Simulation/Circuit/Circuit.hpp>
+#include <Simulation/Decoding/Decoding.hpp>
+#include <Simulation/Encoding/Encoding.hpp>
+#include <Simulation/Noise/Channel/Channel.hpp>
+#include <Simulation/Noise/Localization/Localization.hpp>
+#include <Simulation/Utility/Strings.hpp>
+
+#include <algorithm>
 #include <chrono>
 #include <ctime>
 #include <fstream>
+#include <mutex>
 #include <stdexcept>
+#include <string>
+#include <unordered_set>
 
 std::filesystem::path GetCircuitsPath() {
   return RESOURCES_PATH / "Circuits";
@@ -25,17 +36,100 @@ bool ShouldInvalidateCache() {
   return RESET_CACHE;
 }
 
+std::string ConstructDataCacheClearTargetIdentifier(
+    const std::string& token) {
+  const std::string normalizedToken = RemoveWhitespace(token);
+  if (normalizedToken.empty()) {
+    throw std::invalid_argument("Configurator: ClearData value cannot be empty.");
+  }
+
+  if (std::ranges::find(FAULTSIM_MODULES, normalizedToken) != FAULTSIM_MODULES.end()) {
+    return normalizedToken;
+  }
+
+  const auto [submodule, args] = ParseParameterizedIdentifier(normalizedToken);
+  const bool tokenIsSubmodule = args.empty() && normalizedToken == submodule;
+
+  if (std::ranges::find(CIRCUIT_SUBMODULES, submodule) != CIRCUIT_SUBMODULES.end()) {
+    return tokenIsSubmodule ? submodule : Circuit::ConstructCircuitIdentifier(normalizedToken, false);
+  }
+  if (std::ranges::find(ENCODING_SUBMODULES, submodule) != ENCODING_SUBMODULES.end()) {
+    return tokenIsSubmodule ? submodule : Encoding::ConstructEncodingIdentifier(normalizedToken, false);
+  }
+  if (std::ranges::find(CHANNEL_SUBMODULES, submodule) != CHANNEL_SUBMODULES.end()) {
+    return tokenIsSubmodule ? submodule : Channel::ConstructChannelIdentifier(normalizedToken, false);
+  }
+  if (std::ranges::find(LOCALIZATION_SUBMODULES, submodule) != LOCALIZATION_SUBMODULES.end()) {
+    return tokenIsSubmodule ? submodule : Localization::ConstructLocalizationIdentifier(normalizedToken, false);
+  }
+  if (std::ranges::find(DECODING_SUBMODULES, submodule) != DECODING_SUBMODULES.end()) {
+    return tokenIsSubmodule ? submodule : Decoding::ConstructDecoderIdentifier(normalizedToken, false);
+  }
+
+  throw std::invalid_argument("Configurator: invalid ClearData value '" + token + "'.");
+}
+
+bool ShouldInvalidateDataCache(
+    const std::string& module,
+    const std::string& identifier) {
+  if (std::ranges::find(FAULTSIM_MODULES, module) == FAULTSIM_MODULES.end()) {
+    return false;
+  }
+  if (CLEAR_DATA_TARGETS.contains(module)) {
+    return true;
+  }
+  if (identifier.empty()) {
+    return false;
+  }
+  if (CLEAR_DATA_TARGETS.contains(identifier)) {
+    return true;
+  }
+
+  const auto [submodule, args] = ParseParameterizedIdentifier(identifier);
+  if (CLEAR_DATA_TARGETS.contains(submodule)) {
+    return true;
+  }
+  if (!args.empty()) {
+    return ShouldInvalidateDataCache(module, args);
+  }
+  return false;
+}
+
+bool ClearCachePath(
+    const std::filesystem::path& path) {
+  static std::unordered_set<std::string> clearedCachePaths;
+  static std::mutex clearedCachePathsMutex;
+
+  const std::string key =
+      std::filesystem::absolute(path).lexically_normal().string();
+
+  {
+    std::lock_guard<std::mutex> lock(clearedCachePathsMutex);
+    if (clearedCachePaths.contains(key)) {
+      return false;
+    }
+    clearedCachePaths.insert(key);
+  }
+
+  std::error_code ec;
+  if (std::filesystem::is_directory(path, ec)) {
+    std::filesystem::remove_all(path, ec);
+  } else {
+    std::filesystem::remove(path, ec);
+  }
+
+  return true;
+}
+
 void RemoveCacheArtifacts(
     const std::filesystem::path& cacheDir,
     const std::vector<std::filesystem::path>& cacheFiles,
     const std::vector<std::filesystem::path>& cacheDirs) {
   for (const auto& cacheFile : cacheFiles) {
-    std::error_code ec;
-    std::filesystem::remove(cacheDir / cacheFile, ec);
+    ClearCachePath(cacheDir / cacheFile);
   }
   for (const auto& cacheSubdir : cacheDirs) {
-    std::error_code ec;
-    std::filesystem::remove_all(cacheDir / cacheSubdir, ec);
+    ClearCachePath(cacheDir / cacheSubdir);
   }
 }
 

@@ -201,6 +201,9 @@ void VisualizeChannelInfidelitySweepCurves(
   std::filesystem::path outputDir = RESULTS_PATH / "Visualizations" / "ChannelInfidelity" /
       FilesystemPathSanitizer(requestedPhysicalMetric);
   std::filesystem::path inputDir = RESULTS_PATH / "CollatedData";
+  if (ShouldInvalidateDataCache("Visualization", "")) {
+    ClearCachePath(outputDir);
+  }
   std::filesystem::create_directories(outputDir);
 
   std::filesystem::path combinedImageFilename = outputDir / ("Combined_Plot_" + GetTimestamp() + "." + cfg.plotExtension);
@@ -224,7 +227,7 @@ void VisualizeChannelInfidelitySweepCurves(
   double combinedYMax = 0.0;
   double combinedYMin = 1.0;
 
-  size_t numPlotTasks = 0;
+  std::size_t numPlotTasks = 0;
   for (const auto& circuitConfig : cfg.circuitConfigs) {
     numPlotTasks += 1;
     const auto componentCircuitConfigs = Circuit::GetComponentCircuitConfigurations(circuitConfig);
@@ -233,7 +236,7 @@ void VisualizeChannelInfidelitySweepCurves(
     }
   }
   numPlotTasks *= cfg.decoders.size() * cfg.noises.size() * cfg.encodings.size() * cfg.simulators.size();
-  ProgressBar progressBar(static_cast<int>(numPlotTasks + 1));
+  ProgressBar progressBar(numPlotTasks + 1);
   std::size_t skippedMissingDataTerms = 0;
   std::size_t skippedMalformedDataTerms = 0;
 
@@ -281,7 +284,7 @@ void VisualizeChannelInfidelitySweepCurves(
       progressBar.EndTask("Channel Infidelity | " + physicalAxisLabel);
       return;
     }
-    for (size_t dataIndex = 0; dataIndex < metricMeans.size(); ++dataIndex) {
+    for (std::size_t dataIndex = 0; dataIndex < metricMeans.size(); ++dataIndex) {
       MapCollatedInfidelityToSweepPlotMetric(
           plotInfidelity,
           metricMeans[dataIndex],
@@ -371,7 +374,7 @@ void VisualizeChannelInfidelitySweepCurves(
       colorIndex = 0;
 
       for (const auto& noise : cfg.noises) {
-        int colorShadeIndex = 0;
+        std::size_t colorShadeIndex = 0;
         std::vector<std::string> colorShades = GetColorShades(COLORS[colorIndex], cfg.encodings.size());
 
         for (const auto& encoding : cfg.encodings) {
@@ -445,12 +448,12 @@ void VisualizeChannelStrength(
     const std::vector<std::string>& noises,
     double minNoiseParameter,
     double maxNoiseParameter,
-    int resolution,
+    std::size_t resolution,
     const std::string& physicalMetric,
     const std::string& plotExtension) {
   // Extract unique channel schemes from noise configurations
   std::set<std::string, std::less<>> uniqueChannels;
-  std::map<std::string, size_t> channelTypes;
+  std::map<std::string, std::size_t> channelTypes;
   for (const auto& noise : noises) {
     auto [channelScheme, localizationScheme] = ParseParameterizedIdentifier(noise, "[]");
     auto [channelType, channelParams] = ParseParameterizedIdentifier(channelScheme, "()");
@@ -468,6 +471,11 @@ void VisualizeChannelStrength(
   const std::string physicalMetricLabel = PhysicalMetricDisplayLabel(physicalMetric);
   std::filesystem::path outputDir = RESULTS_PATH / "Visualizations" / "ChannelStrength" / physicalMetricPath;
   std::filesystem::path dataDir = RESULTS_PATH / "CollatedData";
+  if (ShouldInvalidateDataCache("Visualization", "")) {
+    ClearCachePath(outputDir);
+    ClearCachePath(dataDir / "Channels");
+  }
+  std::filesystem::create_directories(outputDir);
 
   // Create combined plot
   std::filesystem::path combinedImageFilename = outputDir / ("Combined_ChannelStrength." + plotExtension);
@@ -559,12 +567,12 @@ void VisualizeFaultProbability(
     const std::vector<std::string>& noises,
     double minNoiseParameter,
     double maxNoiseParameter,
-    int resolution,
+    std::size_t resolution,
     const std::string& physicalMetric,
     const std::string& plotExtension) {
   // Extract unique channel schemes from noise configurations
   std::set<std::string, std::less<>> uniqueChannels;
-  std::map<std::string, size_t> channelTypes;
+  std::map<std::string, std::size_t> channelTypes;
   for (const auto& noise : noises) {
     auto [channelScheme, localizationScheme] = ParseParameterizedIdentifier(noise, "[]");
     auto [channelType, channelParams] = ParseParameterizedIdentifier(channelScheme, "()");
@@ -580,6 +588,11 @@ void VisualizeFaultProbability(
   const std::string physicalMetricLabel = PhysicalMetricDisplayLabel(physicalMetric);
   std::filesystem::path outputDir = RESULTS_PATH / "Visualizations" / "FaultProbability" / physicalMetricPath;
   std::filesystem::path dataDir = RESULTS_PATH / "CollatedData";
+  if (ShouldInvalidateDataCache("Visualization", "")) {
+    ClearCachePath(outputDir);
+    ClearCachePath(dataDir / "Channels");
+  }
+  std::filesystem::create_directories(outputDir);
 
   // Create combined plot
   std::filesystem::path combinedImageFilename = outputDir / ("Combined_FaultProbability_" + GetTimestamp() + "." + plotExtension);
@@ -686,12 +699,12 @@ void VisualizeNegativity(
     const std::vector<std::string>& noises,
     double minNoiseParameter,
     double maxNoiseParameter,
-    int resolution,
+    std::size_t resolution,
     const std::string& physicalMetric,
     const std::string& plotExtension) {
   // Extract unique channel schemes from noise configurations
   std::set<std::string, std::less<>> uniqueChannels;
-  std::map<std::string, size_t> channelTypes;
+  std::map<std::string, std::size_t> channelTypes;
   for (const auto& noise : noises) {
     auto [channelScheme, localizationScheme] = ParseParameterizedIdentifier(noise, "[]");
     auto [channelType, channelParams] = ParseParameterizedIdentifier(channelScheme, "()");
@@ -707,6 +720,11 @@ void VisualizeNegativity(
   const std::string physicalMetricLabel = PhysicalMetricDisplayLabel(physicalMetric);
   std::filesystem::path outputDir = RESULTS_PATH / "Visualizations" / "Negativity" / physicalMetricPath;
   std::filesystem::path dataDir = RESULTS_PATH / "CollatedData";
+  if (ShouldInvalidateDataCache("Visualization", "")) {
+    ClearCachePath(outputDir);
+    ClearCachePath(dataDir / "Channels");
+  }
+  std::filesystem::create_directories(outputDir);
 
   // Create combined plot
   std::filesystem::path combinedImageFilename = outputDir / ("Combined_Negativity_" + GetTimestamp() + "." + plotExtension);
@@ -829,13 +847,13 @@ void VisualizeProxyNegativity(
     const std::vector<std::string>& noises,
     double minNoiseParameter,
     double maxNoiseParameter,
-    int resolution,
+    std::size_t resolution,
     const std::string& physicalMetric,
     const std::string& plotExtension,
     bool verbose) {
   // Extract unique channel schemes from noise configurations
   std::set<std::string, std::less<>> uniqueChannels;
-  std::map<std::string, size_t> channelTypes;
+  std::map<std::string, std::size_t> channelTypes;
   for (const auto& noise : noises) {
     auto [channelScheme, localizationScheme] = ParseParameterizedIdentifier(noise, "[]");
     auto [channelType, channelParams] = ParseParameterizedIdentifier(channelScheme, "()");
@@ -853,6 +871,11 @@ void VisualizeProxyNegativity(
   const std::string physicalMetricLabel = PhysicalMetricDisplayLabel(physicalMetric);
   std::filesystem::path outputDir = RESULTS_PATH / "Visualizations" / "ProxyNegativity" / physicalMetricPath;
   std::filesystem::path dataDir = RESULTS_PATH / "CollatedData";
+  if (ShouldInvalidateDataCache("Visualization", "")) {
+    ClearCachePath(outputDir);
+    ClearCachePath(dataDir / "Channels");
+  }
+  std::filesystem::create_directories(outputDir);
 
   // Create combined plot
   std::filesystem::path combinedImageFilename = outputDir / ("Combined_ProxyNegativity_" + GetTimestamp() + "." + plotExtension);
@@ -1000,12 +1023,12 @@ void VisualizeStratifiedTrialWeight(
     const std::vector<std::string>& noises,
     double minNoiseParameter,
     double maxNoiseParameter,
-    int resolution,
+    std::size_t resolution,
     const std::string& physicalMetric,
     const std::string& plotExtension) {
   // Extract unique channel schemes from noise configurations
   std::set<std::string, std::less<>> uniqueChannels;
-  std::map<std::string, size_t> channelTypes;
+  std::map<std::string, std::size_t> channelTypes;
   for (const auto& noise : noises) {
     auto [channelScheme, localizationScheme] = ParseParameterizedIdentifier(noise, "[]");
     auto [channelType, channelParams] = ParseParameterizedIdentifier(channelScheme, "()");
@@ -1020,6 +1043,12 @@ void VisualizeStratifiedTrialWeight(
   // noise parameter, so it is not separated by physical metric on disk.
   std::filesystem::path outputDir = RESULTS_PATH / "Visualizations" / "StratifiedTrialWeight";
   std::filesystem::path dataDir = RESULTS_PATH / "CollatedData" / "StratifiedTrialWeight";
+  if (ShouldInvalidateDataCache("Visualization", "")) {
+    ClearCachePath(outputDir);
+    ClearCachePath(dataDir);
+  }
+  std::filesystem::create_directories(outputDir);
+  std::filesystem::create_directories(dataDir);
 
   // Create combined plot
   std::filesystem::path combinedImageFilename = outputDir / ("Combined_StratifiedTrialWeight_" + GetTimestamp() + "." + plotExtension);
@@ -1040,7 +1069,7 @@ void VisualizeStratifiedTrialWeight(
 
   // Process each unique channel
   int colorIndex = 0;
-  int minMaxFaultIndex = std::numeric_limits<int>::max();
+  std::size_t minMaxFaultIndex = std::numeric_limits<std::size_t>::max();
   double combinedYMin = std::numeric_limits<double>::max();
   double combinedYMax = -std::numeric_limits<double>::max();
 
@@ -1095,26 +1124,28 @@ void VisualizeStratifiedTrialWeight(
     // Compute w_k = (1 + 2 * nu)^k for k = 0, 1, 2, ... until w_k >= THRESHOLD.
     std::vector<double> faultCounts;
     std::vector<double> trialWeights;
-    int maxFaultIndex = -1;
+    bool foundMaxFaultIndex = false;
+    std::size_t maxFaultIndex = 0;
     double base = 1.0 + 2.0 * proxyNegativity;
     
-    for (int k = 0; k < 1000; ++k) {  // Set reasonable upper bound
-      double w_k = std::pow(base, k);
-      faultCounts.push_back(k);
-      trialWeights.push_back(w_k);
+    for (std::size_t faultIndex = 0; faultIndex < 1000; ++faultIndex) {  // Set reasonable upper bound
+      const double trialWeight = std::pow(base, faultIndex);
+      faultCounts.push_back(faultIndex);
+      trialWeights.push_back(trialWeight);
       
-      if (w_k >= THRESHOLD) {
-        maxFaultIndex = k;
+      if (trialWeight >= THRESHOLD) {
+        foundMaxFaultIndex = true;
+        maxFaultIndex = faultIndex;
         break;
       }
     }
     
     // If we didn't reach the threshold, maxFaultIndex is the last k
-    if (maxFaultIndex == -1) {
+    if (!foundMaxFaultIndex) {
       maxFaultIndex = faultCounts.size() - 1;
     }
 
-    if (trialWeights.empty() || maxFaultIndex < 0) {
+    if (trialWeights.empty()) {
       progressBar.EndTask();
       continue;
     }
@@ -1171,7 +1202,7 @@ void VisualizeRejectionRanges(
     const std::vector<std::string>& noises,
     double minNoiseParameter,
     double maxNoiseParameter,
-    int resolution,
+    std::size_t resolution,
     const std::string& physicalMetric,
     const std::string& plotExtension) {
   // Setup directories
@@ -1179,6 +1210,10 @@ void VisualizeRejectionRanges(
   const std::string physicalMetricLabel = PhysicalMetricDisplayLabel(physicalMetric);
   std::filesystem::path outputDir = RESULTS_PATH / "Visualizations" / "RejectionRanges" / physicalMetricPath;
   std::filesystem::path dataDir = RESULTS_PATH / "CollatedData" / "RejectionRanges" / physicalMetricPath;
+  if (ShouldInvalidateDataCache("Visualization", "")) {
+    ClearCachePath(outputDir);
+    ClearCachePath(dataDir);
+  }
   std::filesystem::create_directories(outputDir);
   std::filesystem::create_directories(dataDir);
  
@@ -1195,7 +1230,7 @@ void VisualizeRejectionRanges(
   std::unordered_map<int, std::string> schemeLabels;
   
   int yPosition = 1;
-  int numSchemes = noises.size();
+  const std::size_t numSchemes = noises.size();
   ProgressBar progressBar(numSchemes + 1);
   
   for (const auto& noiseScheme : noises) {
@@ -1235,7 +1270,7 @@ void VisualizeRejectionRanges(
     }
 
     // Collect covered ranges for this scheme
-    for (size_t i = 0; i < noiseParameters.size(); ++i) {
+    for (std::size_t i = 0; i < noiseParameters.size(); ++i) {
       double noiseParam = noiseParameters[i];
       auto [rangeMin, rangeMax] = noise.localization().GetCoveredRange(noiseParam);
       
@@ -1313,7 +1348,7 @@ void VisualizeDistributions(
     const std::vector<std::string>& noises,
     double minNoiseParameter,
     double maxNoiseParameter,
-    int resolution,
+    std::size_t resolution,
     const std::string& physicalMetric,
     const std::string& plotExtension,
     const std::string& distributionType,
@@ -1332,6 +1367,10 @@ void VisualizeDistributions(
   // Generate range of displayed noise parameters.
   const std::filesystem::path physicalMetricPath = FilesystemPathSanitizer(physicalMetric);
   const std::string physicalMetricLabel = PhysicalMetricDisplayLabel(physicalMetric);
+  if (ShouldInvalidateDataCache("Visualization", "")) {
+    ClearCachePath(RESULTS_PATH / "Visualizations" / locDistributionType / physicalMetricPath);
+    ClearCachePath(RESULTS_PATH / "CollatedData" / locDistributionType);
+  }
   std::vector<double> noiseParameters = GenerateRange(minNoiseParameter, maxNoiseParameter, resolution);
   
   // Get unique channel schemes from noise configurations
@@ -1395,7 +1434,7 @@ void VisualizeDistributions(
         });
 
     std::unordered_map<std::string, double> operationLabelIndex;
-    for (size_t i = 0; i < operationLabels.size(); ++i) {
+    for (std::size_t i = 0; i < operationLabels.size(); ++i) {
       operationLabelIndex[operationLabels[i]] = i + 0.5;
     }
     // Create custom x-axis tics with operation names
@@ -1526,6 +1565,9 @@ void VisualizeSweepFactorCurves(
     const std::string& sweepFactorAttribute) {
   std::filesystem::path outputDir = RESULTS_PATH / "Visualizations" / (sweepFactorRoot + "(" + sweepFactorAttribute + ")");
   std::filesystem::path inputDir = RESULTS_PATH / "CollatedData";
+  if (ShouldInvalidateDataCache("Visualization", "")) {
+    ClearCachePath(outputDir);
+  }
   std::filesystem::create_directories(outputDir);
 
   const bool plotInfidelity = (cfg.logicalMetric == "Infidelity");
@@ -1543,7 +1585,7 @@ void VisualizeSweepFactorCurves(
 
   const auto channelInfidelities = GenerateRange(cfg.minPhysicalMetric, cfg.maxPhysicalMetric, cfg.resolution);
 
-  int numConfigs = channelInfidelities.size() * cfg.decoders.size() * cfg.noises.size() * cfg.encodings.size() * cfg.circuitConfigs.size() * relevantSweepFactorInfo.size();
+  std::size_t numConfigs = channelInfidelities.size() * cfg.decoders.size() * cfg.noises.size() * cfg.encodings.size() * cfg.circuitConfigs.size() * relevantSweepFactorInfo.size();
   if (sweepFactorRoot == "Circuit") {
     numConfigs /= cfg.circuitConfigs.size();
   } else if (sweepFactorRoot == "Encoding") {
@@ -1874,7 +1916,7 @@ std::string BuildGnuplotCommand(
     gnuplotCommand << "set ytics nomirror\n";
   }
   bool hasBoxSeries = withBoxes;
-  for (size_t i = 0; i < cfg.dataFileInfo.size(); ++i) {
+  for (std::size_t i = 0; i < cfg.dataFileInfo.size(); ++i) {
     if (cfg.dataSeriesStyles.contains(i) && cfg.dataSeriesStyles.at(i) == "boxes") {
       hasBoxSeries = true;
       break;
@@ -1916,7 +1958,7 @@ std::string BuildGnuplotCommand(
   int faultCountLabelIndex = 1;
   for (const auto& [faultCount, labelText] : cfg.faultCountTrialCountLabels) {
     std::string escapedLabelText = labelText;
-    for (size_t quoteIndex = 0; quoteIndex < escapedLabelText.size(); ++quoteIndex) {
+    for (std::size_t quoteIndex = 0; quoteIndex < escapedLabelText.size(); ++quoteIndex) {
       if (escapedLabelText[quoteIndex] == '\'') {
         escapedLabelText.insert(quoteIndex, "'");
         quoteIndex++;
@@ -1929,7 +1971,7 @@ std::string BuildGnuplotCommand(
   gnuplotCommand << "set key outside right font '" << cfg.keyFont << "' box spacing 1.5 sample 2\n"
                  << "plot \\\n";
 
-  size_t dataFileIndex = 0;
+  std::size_t dataFileIndex = 0;
   for (const auto& [dataFilename, dataColumns, dataLabel, dataColor, dashIndex] : cfg.dataFileInfo) {
     const std::string seriesStyle = cfg.dataSeriesStyles.contains(dataFileIndex)
         ? cfg.dataSeriesStyles.at(dataFileIndex)
@@ -2044,7 +2086,7 @@ double ConvertChannelPhysicalMetricValue(
   bool haveReference = false;
   double referenceValue = 0.0;
   for (std::size_t channelIndex = 0; channelIndex < noise.GetChannelCount(); ++channelIndex) {
-    const auto& channel = noise.GetChannel(static_cast<uint8_t>(channelIndex));
+    const auto& channel = noise.GetChannel(channelIndex);
     for (const int arity : arities) {
       double convertedValue = value;
       if (storedPhysicalMetric == "ChannelInfidelity(AVG)" &&

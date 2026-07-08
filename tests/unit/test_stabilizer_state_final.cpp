@@ -50,7 +50,7 @@ protected:
     /// @param numQubits Number of qubits in the test state.
     /// @return A reproducibly initialized stabilizer state.
     ///////////////////////////////////////////
-    StabilizerState CreateKnownState(int numQubits) {
+    StabilizerState CreateKnownState(std::size_t numQubits) {
         StabilizerState state(numQubits, rng);
         return state;
     }
@@ -156,7 +156,7 @@ TEST_F(StabilizerStateFinalTest, BasicConstructionAndOperations) {
     });
 
     // Test multiple qubit construction
-    for (int n = 2; n <= 5; ++n) {
+    for (std::size_t n = 2; n <= 5; ++n) {
         EXPECT_NO_THROW({
             StabilizerState state(n, rng);
             EXPECT_EQ(state.GetNumQubits(), n);

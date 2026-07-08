@@ -132,7 +132,7 @@ bool ExpectSingleUnaryOpOnOrderedQubits(
     if (operation != expectedOp || qubits.size() != orderedQubits.size()) {
         return false;
     }
-    for (size_t i = 0; i < orderedQubits.size(); ++i) {
+    for (std::size_t i = 0; i < orderedQubits.size(); ++i) {
         if (qubits[i] != orderedQubits[i]) {
             return false;
         }
@@ -519,7 +519,7 @@ TEST_F(CircuitTest, CircuitFileInitializationAndObservableLabelsRejectEmptyLayou
 TEST_F(CircuitTest, CircuitFileStripsIdealLeadingPrepWhenLocalizationMarksInitializationNoiseless) {
     const std::string noiseBasename =
         RegisterCircuitFileNoiseJson("circuitfile_test_strip_prep.json", NoiseJsonLogical(false, false));
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
 
     for (const char* bell : {"bell_pair.stim", "bell_pair.qasm"}) {
         const std::string circuitId =
@@ -546,7 +546,7 @@ TEST_F(CircuitTest, CircuitFileStripsIdealLeadingPrepWhenLocalizationMarksInitia
 TEST_F(CircuitTest, CircuitFileKeepsLeadingPrepWhenLocalizationMarksInitializationNoisy) {
     const std::string noiseBasename =
         RegisterCircuitFileNoiseJson("circuitfile_test_keep_prep.json", NoiseJsonLogical(true, false));
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
 
     for (const char* bell : {"bell_pair.stim", "bell_pair.qasm"}) {
         const std::string circuitId =
@@ -577,7 +577,7 @@ TEST_F(CircuitTest, CircuitFileAugmentsImplicitNoisyTerminalWithInverseCoreAndRe
         "cx q[0], q[1];\n");
     const std::string noiseBasename = RegisterCircuitFileNoiseJson(
         "circuitfile_test_implicit_meas_noisy.json", NoiseJsonLogical(false, true));
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
     Noise noise(noiseBasename, noiseRange);
 
     for (const auto& path : paths) {
@@ -613,7 +613,7 @@ TEST_F(CircuitTest, CircuitFileDoesNotAugmentImplicitTerminalWhenLocalizationMar
         "cx q[0], q[1];\n");
     const std::string noiseBasename = RegisterCircuitFileNoiseJson(
         "circuitfile_test_implicit_meas_quiet.json", NoiseJsonLogical(false, false));
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
     Noise noise(noiseBasename, noiseRange);
 
     for (const auto& path : paths) {
@@ -639,7 +639,7 @@ TEST_F(CircuitTest, CircuitFileImplicitNoisyTerminalUsesMeasurementBasisMatching
         "CX 0 1\n");
     const std::string noiseBasename = RegisterCircuitFileNoiseJson(
         "circuitfile_test_implicit_mx.json", NoiseJsonLogical(false, true));
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
 
     const std::string circuitId =
         "CircuitFile(" + CircuitFile::NormalizeArgumentFormat(stimPath.string()) + ")";
@@ -671,7 +671,7 @@ TEST_F(CircuitTest, CircuitFilePrepareRejectsEmptyLayoutAfterStrippingIdealPrepO
     };
     const std::string noiseBasename = RegisterCircuitFileNoiseJson(
         "circuitfile_test_prep_only_strip.json", NoiseJsonLogical(false, false));
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
 
     for (const auto& path : paths) {
         EXPECT_THROW(
@@ -702,7 +702,7 @@ TEST_F(CircuitTest, CircuitFilePrepareRejectsEmptyCoreWhenOnlyResetsRemainForNoi
     };
     const std::string noiseBasename = RegisterCircuitFileNoiseJson(
         "circuitfile_test_reset_only_augment.json", NoiseJsonLogical(true, true));
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
 
     for (const auto& path : paths) {
         EXPECT_THROW(
@@ -749,7 +749,7 @@ TEST_F(CircuitTest, CircuitFileHasSPAMErrorsMatchesPreparedLayoutForBellPair) {
         RegisterCircuitFileNoiseJson("circuitfile_test_bell_meas_noisy.json", NoiseJsonLogical(false, true));
     const std::string noiseMeasQuiet =
         RegisterCircuitFileNoiseJson("circuitfile_test_bell_meas_quiet.json", NoiseJsonLogical(false, false));
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
     Noise noisyBellNoise(noiseMeasNoisy, noiseRange);
     Noise quietBellNoise(noiseMeasQuiet, noiseRange);
 
@@ -829,7 +829,7 @@ TEST_F(CircuitTest, CircuitFileThreeQubitStripsIdealLeadingPrepStimAndQasm) {
         "measure q[2] -> c[2];\n");
     const std::string noiseBasename =
         RegisterCircuitFileNoiseJson("circuitfile_test_strip_prep_3q.json", NoiseJsonLogical(false, false));
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
 
     for (const auto& path : paths) {
         const std::string circuitId =
@@ -870,7 +870,7 @@ TEST_F(CircuitTest, CircuitFileThreeQubitAugmentsImplicitNoisyTerminalStimAndQas
         "cx q[1], q[2];\n");
     const std::string noiseBasename = RegisterCircuitFileNoiseJson(
         "circuitfile_test_implicit_meas_noisy_3q.json", NoiseJsonLogical(false, true));
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
     Noise noise(noiseBasename, noiseRange);
     const std::vector<QubitCoordinates> threeRegister = {{0}, {1}, {2}};
 
@@ -947,7 +947,7 @@ TEST_F(CircuitTest, CircuitFileThreeQubitPrepOnlyStripFailsStimAndOq3Qasm) {
     };
     const std::string noiseBasename = RegisterCircuitFileNoiseJson(
         "circuitfile_test_prep_only_strip_3q.json", NoiseJsonLogical(false, false));
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
 
     for (const auto& path : paths) {
         EXPECT_THROW(
@@ -979,7 +979,7 @@ TEST_F(CircuitTest, CircuitFileThreeQubitDoesNotAugmentImplicitTerminalWhenMeasu
         "cx q[1], q[2];\n");
     const std::string noiseBasename = RegisterCircuitFileNoiseJson(
         "circuitfile_test_implicit_meas_quiet_3q.json", NoiseJsonLogical(false, false));
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
     Noise noise(noiseBasename, noiseRange);
 
     for (const auto& path : paths) {
@@ -1019,7 +1019,7 @@ TEST_F(CircuitTest, CircuitFileThreeQubitHasSPAMErrorsMatchesPreparedGhzLikeStim
         RegisterCircuitFileNoiseJson("circuitfile_test_3q_meas_noisy.json", NoiseJsonLogical(false, true));
     const std::string noiseMeasQuiet =
         RegisterCircuitFileNoiseJson("circuitfile_test_3q_meas_quiet.json", NoiseJsonLogical(false, false));
-    const std::tuple<double, double, int> noiseRange = {1e-4, 1e-2, 3};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
     Noise noisyNoise(noiseMeasNoisy, noiseRange);
     Noise quietNoise(noiseMeasQuiet, noiseRange);
 
@@ -1593,7 +1593,7 @@ TEST_F(CircuitTest, CircuitParameterParsingPerformance) {
     auto start = std::chrono::high_resolution_clock::now();
     
     // Parse many circuit configurations
-    for (int i = 0; i < 1000; ++i) {
+    for (std::size_t i = 0; i < 1000; ++i) {
         std::string circuitConfig = "Memory(+X)";
         auto [type, args] = ParseParameterizedIdentifier(circuitConfig);
         (void)type;
@@ -1624,7 +1624,7 @@ TEST_F(CircuitTest, CircuitParameterValidationPerformance) {
         "Random(Unitary|2|1)"
     };
     
-    for (int i = 0; i < 1000; ++i) {
+    for (std::size_t i = 0; i < 1000; ++i) {
         for (const auto& config : circuitConfigs) {
             auto [type, args] = ParseParameterizedIdentifier(config);
             (void)type;
@@ -2103,11 +2103,11 @@ TEST_F(CircuitTest, MemoryPairMatrixExtractorUsesCanonicalOrder) {
     std::unordered_map<std::string, std::vector<std::vector<double>>> componentResults;
     const std::vector<std::string> states = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
 
-    for (size_t state1Index = 0; state1Index < states.size(); ++state1Index) {
-        for (size_t state2Index = 0; state2Index < states.size(); ++state2Index) {
+    for (std::size_t state1Index = 0; state1Index < states.size(); ++state1Index) {
+        for (std::size_t state2Index = 0; state2Index < states.size(); ++state2Index) {
             const std::string key = states[state1Index] + "|" + states[state2Index];
             const std::string circuitConfig = "Memory(" + Memory::NormalizeArgumentFormat(key) + ")";
-            const double mean = 10.0 * static_cast<double>(state1Index) + static_cast<double>(state2Index);
+            const double mean = 10.0 * state1Index + state2Index;
             const double variance = 100.0 + mean;
             componentResults[circuitConfig] = {{0.0}, {mean}, {variance}};
         }
@@ -2183,8 +2183,8 @@ TEST_F(CircuitTest, MemoryWorstDataAggregationPropagatesVarianceWithSquaredCoeff
     std::unordered_map<std::string, std::vector<std::vector<double>>> componentResults;
     const std::vector<std::string> states = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
 
-    for (size_t state1Index = 0; state1Index < states.size(); ++state1Index) {
-        for (size_t state2Index = 0; state2Index < states.size(); ++state2Index) {
+    for (std::size_t state1Index = 0; state1Index < states.size(); ++state1Index) {
+        for (std::size_t state2Index = 0; state2Index < states.size(); ++state2Index) {
             const std::string key = states[state1Index] + "|" + states[state2Index];
             const std::string circuitConfig = "Memory(" + Memory::NormalizeArgumentFormat(key) + ")";
             double mean = 0.0;

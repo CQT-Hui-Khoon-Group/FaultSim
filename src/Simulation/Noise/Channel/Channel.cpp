@@ -21,7 +21,7 @@
 
 Channel::Channel(
     const std::string& channelScheme,
-    const std::tuple<double, double, int>& noiseRange) {
+    const std::tuple<double, double, std::size_t>& noiseRange) {
   auto channelIdentifier = ConstructChannelIdentifier(channelScheme);
   auto [channelType, channelArgs] = ParseParameterizedIdentifier(channelIdentifier);
 
