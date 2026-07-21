@@ -30,6 +30,11 @@
 ////////////////////////////////////////////////////////////
 constexpr double DISTRIBUTION_PRUNE_THRESHOLD = 1e-16;
 
+////////////////////////////////////////////////////////////
+/// @brief Maximum allowed L1 norm of proxy decomposition coefficients.
+////////////////////////////////////////////////////////////
+constexpr double MAX_PROXY_L1 = 3.1;
+
 void PruneDistributionByThreshold(
     std::unordered_map<std::string, double>& distribution,
     double threshold) {
@@ -332,13 +337,20 @@ const std::unordered_map<std::string, Eigen::MatrixXcd>& GetTwoQubitCliffordOper
           } else if (operationLabel == "SWAP") {
             operatorMatrix *= SWAP;
           } else {
-            Eigen::MatrixXcd singleQubitOperator = singleQubitCliffordOperators.at(operationLabel);
-            if (qubits[0][0] == 0) {
-              singleQubitOperator = Eigen::kroneckerProduct(singleQubitOperator, I).eval();
-            } else {
-              singleQubitOperator = Eigen::kroneckerProduct(I, singleQubitOperator).eval();
+            const Eigen::MatrixXcd& singleQubitOperator =
+                singleQubitCliffordOperators.at(operationLabel);
+            for (const QubitCoordinates& qubit : qubits) {
+              Eigen::MatrixXcd embeddedOperator;
+              if (qubit[0] == 0) {
+                embeddedOperator = Eigen::kroneckerProduct(singleQubitOperator, I).eval();
+              } else if (qubit[0] == 1) {
+                embeddedOperator = Eigen::kroneckerProduct(I, singleQubitOperator).eval();
+              } else {
+                throw std::invalid_argument(
+                    "GetTwoQubitCliffordOperators: invalid qubit index.");
+              }
+              operatorMatrix *= embeddedOperator;
             }
-            operatorMatrix *= singleQubitOperator;
           }
         }
       }
@@ -413,14 +425,14 @@ std::unordered_map<std::string, CircuitLayout> ConstructStabilizerChannelCircuit
                 if (cliffordOperator0 != "I") {
                   class1Layout.emplace_back();
 
-                  class1Layout.back()[cliffordOperator0] = {{0}};
+                  class1Layout.back()[cliffordOperator0].push_back(QubitCoordinates{0});
                 }
                 if (cliffordOperator1 != "I") {
                   if (cliffordOperator0 == "I") {
                     class1Layout.emplace_back();
                   }
 
-                  class1Layout.back()[cliffordOperator1] = {{1}};
+                  class1Layout.back()[cliffordOperator1].push_back(QubitCoordinates{1});
                 }
 
                 std::string class1Label = cliffordOperator0 + "|" + cliffordOperator1;
@@ -446,28 +458,28 @@ std::unordered_map<std::string, CircuitLayout> ConstructStabilizerChannelCircuit
                 if (hsOperator0 != "I") {
                   class4Layout.emplace_back();
 
-                  class4Layout[0][hsOperator0] = {{0}};
+                  class4Layout[0][hsOperator0].push_back(QubitCoordinates{0});
                 }
                 if (hsOperator1 != "I") {
                   if (hsOperator0 == "I") {
                     class4Layout.emplace_back();
                   }
 
-                  class4Layout[0][hsOperator1] = {{1}};
+                  class4Layout[0][hsOperator1].push_back(QubitCoordinates{1});
                 }
                 class4Layout.emplace_back();
                 class4Layout.back()["SWAP"] = {{0}, {1}};
                 if (pOperation0 != "I") {
                   class4Layout.emplace_back();
 
-                  class4Layout.back()[pOperation0] = {{0}};
+                  class4Layout.back()[pOperation0].push_back(QubitCoordinates{0});
                 }
                 if (pOperation1 != "I") {
                   if (pOperation0 == "I") {
                     class4Layout.emplace_back();
                   }
 
-                  class4Layout.back()[pOperation1] = {{1}};
+                  class4Layout.back()[pOperation1].push_back(QubitCoordinates{1});
                 }
                 
                 std::string class4Label = hsOperator0 + "|" + hsOperator1 + "SWAP" + pOperation0 + "|" + pOperation1;
@@ -498,8 +510,8 @@ std::unordered_map<std::string, CircuitLayout> ConstructStabilizerChannelCircuit
                       class2Layout.emplace_back();
                       class3Layout.emplace_back();
 
-                      class2Layout[0][hsOperator0] = {{0}};
-                      class3Layout[0][hsOperator0] = {{0}};
+                      class2Layout[0][hsOperator0].push_back(QubitCoordinates{0});
+                      class3Layout[0][hsOperator0].push_back(QubitCoordinates{0});
                     }
                     if (hsOperator1 != "I") {
                       if (hsOperator0 == "I") {
@@ -507,8 +519,8 @@ std::unordered_map<std::string, CircuitLayout> ConstructStabilizerChannelCircuit
                         class3Layout.emplace_back();
                       }
 
-                      class2Layout[0][hsOperator1] = {{1}};
-                      class3Layout[0][hsOperator1] = {{1}};
+                      class2Layout[0][hsOperator1].push_back(QubitCoordinates{1});
+                      class3Layout[0][hsOperator1].push_back(QubitCoordinates{1});
                     }
 
                     class2Layout.emplace_back();
@@ -523,8 +535,8 @@ std::unordered_map<std::string, CircuitLayout> ConstructStabilizerChannelCircuit
                       class2Layout.emplace_back();
                       class3Layout.emplace_back();
 
-                      class2Layout.back()[spOperator0] = {{0}};
-                      class3Layout.back()[spOperator0] = {{0}};
+                      class2Layout.back()[spOperator0].push_back(QubitCoordinates{0});
+                      class3Layout.back()[spOperator0].push_back(QubitCoordinates{0});
                     }
                     if (spOperator1 != "I") {
                       if (spOperator0 == "I") {
@@ -532,8 +544,8 @@ std::unordered_map<std::string, CircuitLayout> ConstructStabilizerChannelCircuit
                         class3Layout.emplace_back();
                       }
 
-                      class2Layout.back()[spOperator1] = {{1}};
-                      class3Layout.back()[spOperator1] = {{1}};
+                      class2Layout.back()[spOperator1].push_back(QubitCoordinates{1});
+                      class3Layout.back()[spOperator1].push_back(QubitCoordinates{1});
                     }
                     
                     std::string class2Label = hsOperator0 + "|" + hsOperator1 + "CNOT" + spOperator0 + "|" + spOperator1;
@@ -569,26 +581,26 @@ std::unordered_map<std::string, CircuitLayout> ConstructStabilizerChannelCircuit
         std::string reset1Operator;
         if (pauli0 == "I") {
           reset1Operator = "R" + pauli1;
-          resetOperatorPlusLayout.back()[reset1Operator] = {{1}};
+          resetOperatorPlusLayout.back()[reset1Operator].push_back(QubitCoordinates{1});
 
           reset1Operator = "R_" + pauli1;
-          resetOperatorMinusLayout.back()[reset1Operator] = {{1}};
+          resetOperatorMinusLayout.back()[reset1Operator].push_back(QubitCoordinates{1});
         } else if (pauli1 == "I") {
           reset0Operator = "R" + pauli0;
-          resetOperatorPlusLayout.back()[reset0Operator] = {{0}};
+          resetOperatorPlusLayout.back()[reset0Operator].push_back(QubitCoordinates{0});
 
           reset0Operator = "R_" + pauli0;
-          resetOperatorMinusLayout.back()[reset0Operator] = {{0}};
+          resetOperatorMinusLayout.back()[reset0Operator].push_back(QubitCoordinates{0});
         } else {
           reset0Operator = "R" + pauli0;
 
           reset1Operator = "R" + pauli1;
-          resetOperatorPlusLayout.back()[reset0Operator] = {{0}};
-          resetOperatorPlusLayout.back()[reset1Operator] = {{1}};
+          resetOperatorPlusLayout.back()[reset0Operator].push_back(QubitCoordinates{0});
+          resetOperatorPlusLayout.back()[reset1Operator].push_back(QubitCoordinates{1});
 
           reset1Operator = "R_" + pauli1;
-          resetOperatorMinusLayout.back()[reset0Operator] = {{0}};
-          resetOperatorMinusLayout.back()[reset1Operator] = {{1}};
+          resetOperatorMinusLayout.back()[reset0Operator].push_back(QubitCoordinates{0});
+          resetOperatorMinusLayout.back()[reset1Operator].push_back(QubitCoordinates{1});
         }
 
         std::string resetOperatorPlus = "R" + pauli0 + pauli1;
@@ -1426,7 +1438,7 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
   }
   eqA.col(numVars - 1).head(numPTMEntries) = -deltaVector;
 
-  // Build one global proxy L1 cap: sum_i |r_i| <= 3, i.e. nu <= 1.
+  // Build one global proxy L1 cap: sum_i |r_i| <= MAX_PROXY_L1.
   Eigen::MatrixXd ineqA(numIneqConst, numVars);
   ineqA.setZero();
   int varCol = 0;
@@ -1473,7 +1485,7 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
   std::vector<double> rowLowerBounds = rhs;
   std::vector<double> rowUpperBounds = rhs;
   rowLowerBounds.push_back(1.0);
-  rowUpperBounds.push_back(3.0);
+  rowUpperBounds.push_back(MAX_PROXY_L1);
 
   // Initialize CLP model
   ClpSimplex model;
@@ -1495,11 +1507,11 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
   for (int optimizedChannelIndex = 0; optimizedChannelIndex < numOptimizedChannels; ++optimizedChannelIndex) {
     proxyL1 += solution[2 * optimizedChannelIndex] + solution[2 * optimizedChannelIndex + 1];
   }
-  if (proxyL1 > 3.0 + validationTolerance) {
+  if (proxyL1 > MAX_PROXY_L1 + validationTolerance) {
     throw std::runtime_error(
         "CalculateChannelDistribution: Decomposition exceeded the proxy L1 cap. "
         "proxy_l1=" + ToScientificString(proxyL1) +
-        ", allowed_threshold=" + ToScientificString(3.0) + ".");
+        ", allowed_threshold=" + ToScientificString(MAX_PROXY_L1) + ".");
   }
 
   double alpha = solution[numVars - 1];
@@ -1719,7 +1731,7 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
       standardEqB.data() + standardEqB.size());
   std::vector<double> standardRowUpperBounds = standardRowLowerBounds;
   standardRowLowerBounds.push_back(0.0);
-  standardRowUpperBounds.push_back(3.0);
+  standardRowUpperBounds.push_back(MAX_PROXY_L1);
 
   ClpSimplex standardModel;
   standardModel.setLogLevel(0);
@@ -1748,7 +1760,7 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
         standardNegativeProxyWeights[channelIndex];
   }
   const double standardAlpha = standardSolution[standardNumVars - 1];
-  const double sparseProxyL1UpperBound = std::min(3.0, 1.05 * standardProxyL1);
+  const double sparseProxyL1UpperBound = std::min(MAX_PROXY_L1, 1.05 * standardProxyL1);
 
   SCIP* scip = nullptr;
   SCIP_VAR* alphaVar = nullptr;
@@ -1842,7 +1854,7 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
               &positiveProxyWeightVar,
               positiveProxyWeightName.c_str(),
               0.0,
-              3.0,
+              MAX_PROXY_L1,
               0.0,
               SCIP_VARTYPE_CONTINUOUS),
           "creating positive proxy-weight variable " + positiveProxyWeightName);
@@ -1852,7 +1864,7 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
               &negativeProxyWeightVar,
               negativeProxyWeightName.c_str(),
               0.0,
-              3.0,
+              MAX_PROXY_L1,
               0.0,
               SCIP_VARTYPE_CONTINUOUS),
           "creating negative proxy-weight variable " + negativeProxyWeightName);
@@ -1907,7 +1919,11 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
               1.0),
           "adding a negative proxy-weight support-link coefficient");
       RequireScipSuccess(
-          SCIPaddCoefLinear(scip, supportLinkConstraint, supportVars[channelIndex], -3.0),
+          SCIPaddCoefLinear(
+              scip,
+              supportLinkConstraint,
+              supportVars[channelIndex],
+              -MAX_PROXY_L1),
           "adding a support coefficient");
       RequireScipSuccess(
           SCIPaddCons(scip, supportLinkConstraint),

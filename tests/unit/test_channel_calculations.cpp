@@ -25,6 +25,8 @@
 #include <complex>
 #include <chrono>
 #include <iostream>
+#include <string>
+#include <unordered_set>
 #include <vector>
 #include <cmath>
 
@@ -292,6 +294,50 @@ TEST_F(ChannelCalculationsTest, CliffordOperatorGenerationMatchesStabilizerPTMs)
             twoQubitStabilizerPTMs.at(label),
             1e-10))
             << "Two-qubit Clifford PTM should match stabilizer PTM for " << label;
+    }
+}
+
+TEST_F(ChannelCalculationsTest, TwoQubitCliffordOperatorsAreUniqueAndClosedUnderLocalHadamard) {
+    const auto& twoQubitCliffords = GetTwoQubitCliffordOperators();
+    const auto& twoQubitStabilizerPTMs = GetTwoQubitStabilizerChannelPTMs();
+
+    const Eigen::MatrixXcd expectedHH = Eigen::kroneckerProduct(H, H).eval();
+    EXPECT_TRUE(MatricesApproximatelyEqual(
+        twoQubitStabilizerPTMs.at("H|H"),
+        ComputePauliTransferMatrix({expectedHH}),
+        1e-10))
+        << "H|H must apply H to both targets.";
+
+    const auto canonicalizePTM = [](const Eigen::MatrixXd& ptm) {
+        std::string key;
+        key.resize(ptm.size());
+        for (Eigen::Index index = 0; index < ptm.size(); ++index) {
+            const long roundedEntry = std::lround(ptm(index));
+            EXPECT_NEAR(ptm(index), static_cast<double>(roundedEntry), 1e-10);
+            EXPECT_GE(roundedEntry, -1);
+            EXPECT_LE(roundedEntry, 1);
+            key[index] = static_cast<char>(roundedEntry + 1);
+        }
+        return key;
+    };
+
+    std::unordered_set<std::string> uniqueCliffordPTMs;
+    uniqueCliffordPTMs.reserve(twoQubitCliffords.size());
+    for (const auto& [label, _] : twoQubitCliffords) {
+        uniqueCliffordPTMs.insert(canonicalizePTM(twoQubitStabilizerPTMs.at(label)));
+    }
+    EXPECT_EQ(uniqueCliffordPTMs.size(), 11520u)
+        << "Every two-qubit Clifford label must identify a distinct channel.";
+
+    const Eigen::MatrixXd localHadamardPTM = ComputePauliTransferMatrix({
+        Eigen::kroneckerProduct(I, H).eval()});
+    for (const auto& [label, _] : twoQubitCliffords) {
+        const Eigen::MatrixXd& cliffordPTM = twoQubitStabilizerPTMs.at(label);
+        const Eigen::MatrixXd conjugatedPTM =
+            localHadamardPTM * cliffordPTM * localHadamardPTM.transpose();
+        EXPECT_TRUE(uniqueCliffordPTMs.contains(canonicalizePTM(conjugatedPTM)))
+            << "Two-qubit Clifford dictionary is not closed under local-H conjugation for "
+            << label;
     }
 }
 
@@ -1000,8 +1046,8 @@ TEST_F(ChannelCalculationsTest, ChannelDistributionDefaultsToIdentityDominantAnc
         }
     }
     const double proxyNegativity = negativeWeightSum / (1.0 - distribution.at("I"));
-    EXPECT_LE(proxyNegativity, 1.0 + 1e-8)
-        << "Identity anchoring should keep the visualized proxy-negativity metric within nu <= 1.";
+    EXPECT_LE(proxyNegativity, 1.05 + 1e-8)
+        << "Identity anchoring should respect the global proxy-negativity limit nu <= 1.05.";
 }
 
 TEST_F(ChannelCalculationsTest, SparseChannelDistributionDefaultsToIdentityDominantAnchor) {
@@ -1031,15 +1077,15 @@ TEST_F(ChannelCalculationsTest, SparseChannelDistributionDefaultsToIdentityDomin
         }
     }
     const double proxyNegativity = negativeWeightSum / (1.0 - sparseDistribution.at("I"));
-    EXPECT_LE(proxyNegativity, 1.0 + 1e-8)
-        << "Identity anchoring should keep the sparse visualized proxy-negativity metric within nu <= 1.";
+    EXPECT_LE(proxyNegativity, 1.05 + 1e-8)
+        << "Identity anchoring should respect the global proxy-negativity limit nu <= 1.05.";
 }
 
 TEST_F(ChannelCalculationsTest, ChannelDistributionAllowsLargeProxyCoefficientUnderGlobalCap) {
     std::unordered_map<std::string, Eigen::MatrixXd> signedBasis;
     signedBasis["X"] = ComputePauliTransferMatrix({X});
     signedBasis["Y"] = ComputePauliTransferMatrix({Y});
-    const Eigen::MatrixXd targetPTM = 1.25 * signedBasis.at("X") - 0.25 * signedBasis.at("Y");
+    const Eigen::MatrixXd targetPTM = 2.025 * signedBasis.at("X") - 1.025 * signedBasis.at("Y");
 
     const auto distribution = CalculateChannelDistribution(targetPTM, 1e-3, signedBasis);
     const Eigen::MatrixXd reconstruction =
@@ -1049,22 +1095,23 @@ TEST_F(ChannelCalculationsTest, ChannelDistributionAllowsLargeProxyCoefficientUn
         << "Distribution should reconstruct a signed channel with a proxy coefficient above one.";
     ASSERT_TRUE(distribution.contains("X"));
     ASSERT_TRUE(distribution.contains("Y"));
-    EXPECT_GT(std::abs(distribution.at("X")), 1.0)
-        << "The old per-term proxy cap would reject this decomposition.";
+    EXPECT_GT(std::abs(distribution.at("X")), 2.0)
+        << "This regression must exercise a decomposition beyond the former global L1 cap.";
 
     double absoluteWeightSum = 0.0;
     for (const auto& [_, weight] : distribution) {
         absoluteWeightSum += std::abs(weight);
     }
-    EXPECT_LE(absoluteWeightSum, 3.0 + 1e-8)
-        << "The global proxy-negativity cap should still allow only nu <= 1.";
+    EXPECT_NEAR(absoluteWeightSum, 3.05, 1e-7);
+    EXPECT_LE(absoluteWeightSum, 3.1 + 1e-8)
+        << "The global proxy-negativity cap should allow only nu <= 1.05.";
 }
 
 TEST_F(ChannelCalculationsTest, SparseChannelDistributionUsesProxyL1Bound) {
     std::unordered_map<std::string, Eigen::MatrixXd> signedBasis;
     signedBasis["X"] = ComputePauliTransferMatrix({X});
     signedBasis["Y"] = ComputePauliTransferMatrix({Y});
-    const Eigen::MatrixXd targetPTM = 1.25 * signedBasis.at("X") - 0.25 * signedBasis.at("Y");
+    const Eigen::MatrixXd targetPTM = 2.025 * signedBasis.at("X") - 1.025 * signedBasis.at("Y");
 
     const auto sparseDistribution = CalculateSparseChannelDistribution(targetPTM, 1e-3, signedBasis);
     const Eigen::MatrixXd sparseReconstruction =
@@ -1081,8 +1128,9 @@ TEST_F(ChannelCalculationsTest, SparseChannelDistributionUsesProxyL1Bound) {
     for (const auto& [_, weight] : sparseDistribution) {
         absoluteWeightSum += std::abs(weight);
     }
-    EXPECT_LE(absoluteWeightSum, 1.05 * 1.5 + 1e-8)
-        << "Sparse decomposition should respect the 5% proxy-L1 allowance.";
+    EXPECT_NEAR(absoluteWeightSum, 3.05, 1e-7);
+    EXPECT_LE(absoluteWeightSum, 3.1 + 1e-8)
+        << "Sparse decomposition should respect the relaxed global proxy-L1 cap.";
 }
 
 ///////////////////////////////////////////
@@ -1218,6 +1266,31 @@ TEST_F(ChannelCalculationsTest, StabilizerCircuitLayoutConstructionSizes) {
     auto twoQLayouts = ConstructStabilizerChannelCircuitLayouts(2);
     EXPECT_EQ(twoQLayouts.size(), 11520 + 30) 
         << "Two-qubit stabilizer circuit layout map should have 11550 entries";
+}
+
+TEST_F(ChannelCalculationsTest, TwoQubitLayoutsPreserveSameLabelTargets) {
+    const auto layouts = ConstructStabilizerChannelCircuitLayouts(2);
+    const std::vector<std::tuple<std::string, std::size_t, std::string>> repeatedLabelCases = {
+        {"H|H", 0, "H"},
+        {"H|HSWAPI|I", 0, "H"},
+        {"I|ISWAPX|X", 1, "X"},
+        {"H|HCNOTI|I", 0, "H"},
+        {"I|ICNOTX|X", 1, "X"},
+        {"H|HiSWAPI|I", 0, "H"},
+        {"I|IiSWAPX|X", 2, "X"},
+        {"RXX", 0, "RX"},
+    };
+
+    for (const auto& [layoutLabel, cycleIndex, operationLabel] : repeatedLabelCases) {
+        ASSERT_TRUE(layouts.contains(layoutLabel)) << layoutLabel;
+        const CircuitLayout& layout = layouts.at(layoutLabel);
+        ASSERT_LT(cycleIndex, layout.size()) << layoutLabel;
+        ASSERT_TRUE(layout[cycleIndex].contains(operationLabel)) << layoutLabel;
+        const auto& targets = layout[cycleIndex].at(operationLabel);
+        ASSERT_EQ(targets.size(), 2u) << layoutLabel;
+        EXPECT_EQ(targets[0], QubitCoordinates{0}) << layoutLabel;
+        EXPECT_EQ(targets[1], QubitCoordinates{1}) << layoutLabel;
+    }
 }
 
 ///////////////////////////////////////////
