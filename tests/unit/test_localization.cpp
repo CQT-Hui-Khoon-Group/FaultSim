@@ -609,20 +609,62 @@ TEST_F(LocalizationTest, GateLevelNormalizationAndFiltering) {
         << "Empty GateLevel args should default to single-qubit channels";
     EXPECT_EQ(GateLevel::NormalizeArgumentFormat("1"), "1")
         << "GateLevel(1) should preserve the two-qubit channel flag";
-    EXPECT_EQ(GateLevel::NormalizeArgumentFormat("1|10"), "1|10")
-        << "GateLevel(1|10) should preserve the two-qubit strength multiplier";
-    EXPECT_EQ(CircuitLevel::NormalizeArgumentFormat("1|10"), "1|10")
-        << "CircuitLevel(1|10) should preserve the two-qubit strength multiplier";
+    EXPECT_EQ(GateLevel::NormalizeArgumentFormat("1|1"), "1")
+        << "Equal unit multipliers should collapse to the unit form";
+    EXPECT_EQ(GateLevel::NormalizeArgumentFormat("1|1|1"), "1")
+        << "Explicit equal unit multipliers should collapse to the unit form";
+    EXPECT_EQ(GateLevel::NormalizeArgumentFormat("1|10"), "1|0.1|1")
+        << "GateLevel(1|10) should max-normalize its physical-metric multipliers";
+    EXPECT_EQ(CircuitLevel::NormalizeArgumentFormat("1|10"), "1|0.1|1")
+        << "CircuitLevel should share the max-normalized argument format";
+    EXPECT_EQ(Phenomenological::NormalizeArgumentFormat("1|10"), "1|0.1|1")
+        << "Phenomenological should share the max-normalized argument format";
+    EXPECT_EQ(GateLevel::NormalizeArgumentFormat("1|0.1"), "1|1|0.1");
+    EXPECT_EQ(GateLevel::NormalizeArgumentFormat("1|0"), "1|1|0");
+    EXPECT_EQ(GateLevel::NormalizeArgumentFormat("1|0|1"), "1|0|1");
+    EXPECT_EQ(GateLevel::NormalizeArgumentFormat("1|0|7"), "1|0|1");
+    EXPECT_EQ(GateLevel::NormalizeArgumentFormat("1|9|0"), "1|1|0");
+    EXPECT_EQ(GateLevel::NormalizeArgumentFormat("1|4|4"), "1");
+    EXPECT_EQ(GateLevel::NormalizeArgumentFormat("1|0.1|10"), "1|0.01|1");
+    EXPECT_EQ(GateLevel::NormalizeArgumentFormat("1|1|100"), "1|0.01|1");
+    EXPECT_EQ(GateLevel::NormalizeArgumentFormat("1|3|1"), "1|1|0.333");
+    EXPECT_EQ(GateLevel::NormalizeArgumentFormat("1|1|3"), "1|0.333|1");
+    EXPECT_EQ(GateLevel::NormalizeArgumentFormat("1|7|1"), "1|1|0.143");
     EXPECT_EQ(GateLevel::NormalizeArgumentFormat("7"), "0")
         << "Non-one integer args should normalize to 0";
     EXPECT_THROW(GateLevel::NormalizeArgumentFormat("0|10"), std::invalid_argument)
-        << "Strength multiplier requires the two-qubit channel flag";
+        << "Physical-metric multipliers require the two-qubit channel flag";
+    EXPECT_THROW(GateLevel::NormalizeArgumentFormat("0|0|1"), std::invalid_argument);
+    EXPECT_THROW(GateLevel::NormalizeArgumentFormat("1|0|0"), std::invalid_argument);
+    EXPECT_THROW(GateLevel::NormalizeArgumentFormat("1|-1|1"), std::invalid_argument);
+    EXPECT_THROW(GateLevel::NormalizeArgumentFormat("1|1|-1"), std::invalid_argument);
+    EXPECT_THROW(GateLevel::NormalizeArgumentFormat("1|nan|1"), std::invalid_argument);
+    EXPECT_THROW(GateLevel::NormalizeArgumentFormat("1|inf|1"), std::invalid_argument);
+    EXPECT_THROW(GateLevel::NormalizeArgumentFormat("1|1|2|3"), std::invalid_argument);
     EXPECT_THROW(GateLevel::NormalizeArgumentFormat("invalid"), std::invalid_argument)
         << "Malformed GateLevel args should throw";
 
-    std::string circuitLevelStrength = Localization::ConstructLocalizationIdentifier("CircuitLevel(1|10)");
-    EXPECT_EQ(circuitLevelStrength, "CircuitLevel(1|10)")
-        << "ConstructLocalizationIdentifier should preserve two-qubit strength args";
+    const std::vector<std::string> acceptedArguments = {
+        "0", "1", "1|1", "1|1|1", "1|10", "1|0.1", "1|0",
+        "1|0|1", "1|0|7", "1|9|0", "1|4|4", "1|0.1|10",
+        "1|1|100", "1|3|1", "1|1|3", "1|7|1"};
+    for (const auto& arguments : acceptedArguments) {
+        const std::string normalized = GateLevel::NormalizeArgumentFormat(arguments);
+        EXPECT_EQ(GateLevel::NormalizeArgumentFormat(normalized), normalized)
+            << arguments;
+    }
+
+    EXPECT_EQ(
+        Localization::ConstructLocalizationIdentifier("CircuitLevel(1|10)"),
+        "CircuitLevel(1|0.1|1)");
+    EXPECT_EQ(
+        Localization::ConstructLocalizationIdentifier("CircuitLevel(1|0.1|10)"),
+        Localization::ConstructLocalizationIdentifier("CircuitLevel(1|1|100)"))
+        << "Equivalent physical-metric ratios should share one canonical identifier";
+    EXPECT_NE(
+        Localization::ConstructLocalizationIdentifier("GateLevel(0)"),
+        Localization::ConstructLocalizationIdentifier("GateLevel(1|0)"))
+        << "Independent 1Q noise on 2Q gates must remain distinct from ideal 2Q gates";
 
     GateLevel gateLevel("");
     EXPECT_TRUE(gateLevel.IsNoisyOperation({0, "H", {{0}}}, "Logical"))
@@ -639,6 +681,219 @@ TEST_F(LocalizationTest, GateLevelNormalizationAndFiltering) {
         << "Encoded measurements should not be noisy under GateLevel";
     EXPECT_TRUE(gateLevel.IsNoisyOperation({0, "CNOT", {{0}, {1}}}, "Encoded"))
         << "Active encoded gates should remain noisy under GateLevel";
+}
+
+///////////////////////////////////////////
+/// @brief Max-normalized arity multipliers control retained fault locations.
+///
+/// This test distinguishes disabled dedicated two-qubit channels from enabled
+/// dedicated channels with a zero multiplier, and verifies the same behavior
+/// for every localization class that uses the shared argument parser.
+///////////////////////////////////////////
+TEST_F(LocalizationTest, PhysicalMetricMultipliersControlRetainedLocations) {
+    const CircuitLayout mixedLayout = {
+        {{"H", {{0}}}, {"CNOT", {{1}, {2}}}}
+    };
+    const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
+        {"MixedArityCircuit", mixedLayout}
+    };
+    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+        {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "MixedArityCircuit"}}}
+    };
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-3, 1e-3, 1};
+    const std::vector<std::string> localizationTypes = {
+        "GateLevel", "CircuitLevel", "Phenomenological"
+    };
+
+    for (const auto& localizationType : localizationTypes) {
+        Noise independentOneQNoise(
+            "Depolarizing[" + localizationType + "(0)]",
+            noiseRange,
+            DEFAULT_PHYSICAL_METRIC);
+        Encoding independentOneQEncoding("None");
+        independentOneQEncoding().Initialize(
+            circuitLayouts,
+            initObs,
+            independentOneQNoise,
+            false,
+            false);
+        independentOneQNoise.localization().Initialize(
+            independentOneQEncoding,
+            independentOneQNoise);
+
+        const auto& independentSchedule =
+            independentOneQNoise.localization().GetEncodedLocalizedSchedule();
+        const auto& independentWeights =
+            independentOneQNoise.localization().GetEncodedLocalizedWeights();
+        ASSERT_EQ(independentSchedule.size(), 3u) << localizationType;
+        ASSERT_EQ(independentWeights.size(), independentSchedule.size()) << localizationType;
+        for (std::size_t index = 0; index < independentSchedule.size(); ++index) {
+            EXPECT_EQ(independentSchedule[index].first.qubits.size(), 1u)
+                << localizationType;
+            EXPECT_DOUBLE_EQ(independentWeights[index], 1.0)
+                << localizationType;
+        }
+
+        Noise oneQOnlyNoise(
+            "Depolarizing[" + localizationType + "(1|0)]",
+            noiseRange,
+            DEFAULT_PHYSICAL_METRIC);
+        Encoding oneQOnlyEncoding("None");
+        oneQOnlyEncoding().Initialize(
+            circuitLayouts,
+            initObs,
+            oneQOnlyNoise,
+            false,
+            false);
+        oneQOnlyNoise.localization().Initialize(
+            oneQOnlyEncoding,
+            oneQOnlyNoise);
+
+        const auto& oneQOnlySchedule =
+            oneQOnlyNoise.localization().GetEncodedLocalizedSchedule();
+        const auto& oneQOnlyWeights =
+            oneQOnlyNoise.localization().GetEncodedLocalizedWeights();
+        ASSERT_EQ(oneQOnlySchedule.size(), 1u) << localizationType;
+        ASSERT_EQ(oneQOnlyWeights.size(), 1u) << localizationType;
+        EXPECT_EQ(oneQOnlySchedule.front().first.operationType, "H")
+            << localizationType;
+        EXPECT_EQ(oneQOnlySchedule.front().first.qubits.size(), 1u)
+            << localizationType;
+        EXPECT_DOUBLE_EQ(oneQOnlyWeights.front(), 1.0)
+            << localizationType;
+
+        Noise twoQOnlyNoise(
+            "Depolarizing[" + localizationType + "(1|0|1)]",
+            noiseRange,
+            DEFAULT_PHYSICAL_METRIC);
+        Encoding twoQOnlyEncoding("None");
+        twoQOnlyEncoding().Initialize(
+            circuitLayouts,
+            initObs,
+            twoQOnlyNoise,
+            false,
+            false);
+        twoQOnlyNoise.localization().Initialize(
+            twoQOnlyEncoding,
+            twoQOnlyNoise);
+
+        const auto& twoQOnlySchedule =
+            twoQOnlyNoise.localization().GetEncodedLocalizedSchedule();
+        const auto& twoQOnlyWeights =
+            twoQOnlyNoise.localization().GetEncodedLocalizedWeights();
+        ASSERT_EQ(twoQOnlySchedule.size(), 1u) << localizationType;
+        ASSERT_EQ(twoQOnlyWeights.size(), 1u) << localizationType;
+        EXPECT_EQ(twoQOnlySchedule.front().first.operationType, "CNOT")
+            << localizationType;
+        EXPECT_EQ(twoQOnlySchedule.front().first.qubits.size(), 2u)
+            << localizationType;
+        EXPECT_DOUBLE_EQ(twoQOnlyWeights.front(), 1.0)
+            << localizationType;
+    }
+}
+
+///////////////////////////////////////////
+/// @brief Canonical fractional multipliers become the scheduled weights.
+///////////////////////////////////////////
+TEST_F(LocalizationTest, FractionalPhysicalMetricMultipliersUseCanonicalPrecision) {
+    const CircuitLayout mixedLayout = {
+        {{"H", {{0}}}, {"CNOT", {{1}, {2}}}}
+    };
+    const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
+        {"FractionalMultiplierCircuit", mixedLayout}
+    };
+    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+        {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "FractionalMultiplierCircuit"}}}
+    };
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-3, 1e-3, 1};
+    const std::vector<std::tuple<std::string, double, double>> configurations = {
+        {"1|3|1", 1.0, 0.333},
+        {"1|1|3", 0.333, 1.0},
+        {"1|0.1|10", 0.01, 1.0}
+    };
+
+    for (const auto& [arguments, expectedOneQMultiplier, expectedTwoQMultiplier] : configurations) {
+        Noise noise(
+            "Depolarizing[GateLevel(" + arguments + ")]",
+            noiseRange,
+            DEFAULT_PHYSICAL_METRIC);
+        Encoding encoding("None");
+        encoding().Initialize(
+            circuitLayouts,
+            initObs,
+            noise,
+            false,
+            false);
+        noise.localization().Initialize(encoding, noise);
+        noise.localization().UpdateNoiseParameter(1e-3, 0);
+        EXPECT_NO_THROW(noise.localization().ConstructNoiseMap(encoding, noise))
+            << arguments;
+
+        const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
+        const auto& weights = noise.localization().GetEncodedLocalizedWeights();
+        const auto faultProbabilities =
+            CollectPerLocationFaultProbabilities(noise.localization(), noise, 1e-3);
+        ASSERT_EQ(schedule.size(), 2u) << arguments;
+        ASSERT_EQ(weights.size(), schedule.size()) << arguments;
+        ASSERT_EQ(faultProbabilities.size(), schedule.size()) << arguments;
+
+        for (std::size_t index = 0; index < schedule.size(); ++index) {
+            const auto& circuitLocation = schedule[index].first;
+            if (circuitLocation.qubits.size() == 2) {
+                EXPECT_DOUBLE_EQ(weights[index], expectedTwoQMultiplier)
+                    << arguments;
+            } else {
+                EXPECT_DOUBLE_EQ(weights[index], expectedOneQMultiplier)
+                    << arguments;
+            }
+            EXPECT_TRUE(std::isfinite(faultProbabilities[index]))
+                << arguments;
+            EXPECT_GT(faultProbabilities[index], 0.0)
+                << arguments;
+        }
+    }
+}
+
+///////////////////////////////////////////
+/// @brief A circuit with no retained noisy locations is exactly ideal.
+///////////////////////////////////////////
+TEST_F(LocalizationTest, ZeroMultiplierCanProduceIdealEmptySchedule) {
+    const CircuitLayout oneQubitLayout = {
+        {{"H", {{0}}}}
+    };
+    const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
+        {"OneQubitCircuit", oneQubitLayout}
+    };
+    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+        {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "OneQubitCircuit"}}}
+    };
+    Noise noise(
+        "Depolarizing[GateLevel(1|0|1)]",
+        std::make_tuple(1e-3, 1e-3, 1),
+        DEFAULT_PHYSICAL_METRIC);
+    Encoding encoding("None");
+    encoding().Initialize(
+        circuitLayouts,
+        initObs,
+        noise,
+        false,
+        false);
+    noise.localization().Initialize(encoding, noise);
+
+    EXPECT_EQ(noise.localization().GetFaultLocationCount(), 0u);
+
+    const auto faultDistribution =
+        noise.localization().CalculateFaultDistribution(noise, 1e-3);
+    ASSERT_EQ(faultDistribution.size(), 1u);
+    EXPECT_EQ(faultDistribution.front().first, 0u);
+    EXPECT_DOUBLE_EQ(faultDistribution.front().second, 1.0);
+
+    noise.localization().UpdateNoiseParameter(1e-3, 0);
+    EXPECT_NO_THROW(noise.localization().ConstructNoiseMap(encoding, noise));
+    const auto [faultConfiguration, sampleWeight] =
+        noise.localization().SampleCircuit();
+    EXPECT_TRUE(faultConfiguration.empty());
+    EXPECT_DOUBLE_EQ(sampleWeight, 1.0);
 }
 
 ///////////////////////////////////////////
@@ -689,12 +944,13 @@ TEST_F(LocalizationTest, GateLevelExcludesIdleEncodedLocations) {
 }
 
 ///////////////////////////////////////////
-/// @brief None + Random: strength-localized GateLevel/CircuitLevel fault probabilities are heterogeneous.
+/// @brief None + Random: physical-metric-localized fault probabilities are heterogeneous.
 ///
 /// For None encoding on a cached Random circuit with both single- and two-qubit gates,
-/// GateLevel(1|10) and CircuitLevel(1|10) assign higher relative channel infidelity to dedicated
+/// GateLevel(1|10) and CircuitLevel(1|10) assign a lower physical metric to single-qubit locations
+/// while retaining the maximum configured physical metric at dedicated
 /// two-qubit locations. Per-location fault probabilities should therefore vary across the
-/// schedule, with strengthened two-qubit sites above single-qubit sites, and differ from the
+/// schedule, with two-qubit sites above single-qubit sites, and differ from the
 /// homogeneous GateLevel baseline at the same global channel infidelity.
 ///////////////////////////////////////////
 TEST_F(LocalizationTest, NoneRandomCircuitStrengthLocalizedFaultProbabilitiesAreHeterogeneous) {
@@ -761,12 +1017,12 @@ TEST_F(LocalizationTest, NoneRandomCircuitStrengthLocalizedFaultProbabilitiesAre
             TWO_QUBIT_OPERATIONS.contains(circuitLocation.operationType);
         if (usesDedicatedTwoQubitChannel) {
             strengthenedProbabilities.push_back(gateLevelStrengthProbabilities[index]);
-            EXPECT_NEAR(gateLevelStrengthWeights[index], 10.0, 1e-12)
-                << "Dedicated two-qubit locations should carry the 10x strength multiplier";
+            EXPECT_NEAR(gateLevelStrengthWeights[index], 1.0, 1e-12)
+                << "Dedicated two-qubit locations should carry the maximum physical-metric multiplier";
         } else if (circuitLocation.qubits.size() == 1) {
             singleQubitBaselineProbabilities.push_back(gateLevelStrengthProbabilities[index]);
-            EXPECT_NEAR(gateLevelStrengthWeights[index], 1.0, 1e-12)
-                << "Single-qubit gate locations should retain unit relative strength";
+            EXPECT_NEAR(gateLevelStrengthWeights[index], 0.1, 1e-12)
+                << "Single-qubit locations should carry the max-normalized physical-metric multiplier";
         }
     }
 
@@ -780,7 +1036,7 @@ TEST_F(LocalizationTest, NoneRandomCircuitStrengthLocalizedFaultProbabilitiesAre
         strengthenedProbabilities.begin(),
         strengthenedProbabilities.end());
     EXPECT_GT(minStrengthenedProbability, maxSingleQubitProbability)
-        << "10x-strength two-qubit locations should have higher local fault probability than single-qubit gates";
+        << "Two-qubit locations should have higher local fault probability than 0.1x single-qubit locations";
 
     std::filesystem::remove(cachePath);
 }

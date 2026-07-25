@@ -9,7 +9,6 @@
 /// - Distribution calculations (exact and sampling)
 /// - Channel strength optimization
 /// - File-based caching and retrieval
-/// - Proportional scaling analysis per channel (after Kraus/PTM/distributions)
 ///
 /// The tests are designed to check quantum channel behavior for quantum error correction
 /// research, covering both theoretical correctness and practical implementation details.
@@ -25,7 +24,6 @@
 #include <Simulation/Noise/Channel/Unitary.hpp>
 #include <Simulation/Noise/Channel/Nonunitary.hpp>
 #include <Simulation/Noise/Channel/ChannelCalculations.hpp>
-#include <Simulation/Logging/Logging.hpp>
 #include <Simulation/Utility/Utility.hpp>
 #include <Eigen/Dense>
 #include <complex>
@@ -33,7 +31,6 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
-#include <sstream>
 
 ///////////////////////////////////////////
 /// @brief Test fixture for ChannelBase tests
@@ -125,39 +122,6 @@ std::filesystem::path ResolvedWorstInfidelityCachePath(
         FilesystemPathSanitizer(physicalMetric) /
         "resolved_worst_channel_infidelity.bin";
 }
-
-class ScopedLoggingLevel {
-public:
-    explicit ScopedLoggingLevel(Logging level)
-        : savedLevel_(LOGGING) {
-        LOGGING = level;
-    }
-
-    ~ScopedLoggingLevel() {
-        LOGGING = savedLevel_;
-    }
-
-private:
-    Logging savedLevel_;
-};
-
-class ScopedCoutCapture {
-public:
-    ScopedCoutCapture()
-        : oldCout_(std::cout.rdbuf(coutSink_.rdbuf())) {}
-
-    ~ScopedCoutCapture() {
-        std::cout.rdbuf(oldCout_);
-    }
-
-    std::string Output() const {
-        return coutSink_.str();
-    }
-
-private:
-    std::ostringstream coutSink_;
-    std::streambuf* oldCout_;
-};
 
 ///////////////////////////////////////////
 /// @brief Test for channel construction and identifier management
@@ -607,48 +571,6 @@ TEST_F(ChannelBaseTest, UnitaryZAverageResolutionUsesSmallAngleBranchForTinyInfi
     });
 
     std::filesystem::remove_all(channelCacheDir);
-}
-
-///////////////////////////////////////////
-/// @brief Per-channel proportional scaling (isolates CLP/distribution failures by channel).
-///
-/// Runs after Kraus/PTM/exact/sampling tests so regressions identify which pipeline stage broke.
-///////////////////////////////////////////
-TEST_F(ChannelBaseTest, ProportionalScalingAnalysisDepolarizing) {
-    auto scaling = depolarizingChannel->ScalesProportionally();
-    EXPECT_GE(scaling, 0.0) << "Depolarizing: proportional scaling index should be non-negative";
-    EXPECT_LE(scaling, 2.0) << "Depolarizing: proportional scaling index should be at most 2";
-}
-
-TEST_F(ChannelBaseTest, VerboseProportionalScalingLabelsWorstCaseChannelInfidelity) {
-    const ScopedLoggingLevel verboseLogging(Logging::VERBOSE);
-    std::string output;
-    {
-        ScopedCoutCapture capture;
-        EXPECT_NO_THROW(depolarizingChannel->CheckProportionalScaling());
-        output = capture.Output();
-    }
-
-    EXPECT_NE(output.find("Worst-Case Channel Infidelity:"), std::string::npos);
-    EXPECT_EQ(output.find("\tChannel Infidelity:"), std::string::npos);
-}
-
-TEST_F(ChannelBaseTest, ProportionalScalingAnalysisAmplitudeDamping) {
-    auto scaling = amplitudeDampingChannel->ScalesProportionally();
-    EXPECT_GE(scaling, 0.0) << "Amplitude damping: proportional scaling index should be non-negative";
-    EXPECT_LE(scaling, 2.0) << "Amplitude damping: proportional scaling index should be at most 2";
-}
-
-TEST_F(ChannelBaseTest, ProportionalScalingAnalysisUnitary) {
-    auto scaling = unitaryChannel->ScalesProportionally();
-    EXPECT_GE(scaling, 0.0) << "Unitary: proportional scaling index should be non-negative";
-    EXPECT_LE(scaling, 2.0) << "Unitary: proportional scaling index should be at most 2";
-}
-
-TEST_F(ChannelBaseTest, ProportionalScalingAnalysisNonunitary) {
-    auto scaling = nonunitaryChannel->ScalesProportionally();
-    EXPECT_GE(scaling, 0.0) << "Nonunitary: proportional scaling index should be non-negative";
-    EXPECT_LE(scaling, 2.0) << "Nonunitary: proportional scaling index should be at most 2";
 }
 
 ///////////////////////////////////////////

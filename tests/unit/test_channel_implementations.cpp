@@ -30,6 +30,7 @@
 #include <Simulation/Noise/Channel/ChannelCalculations.hpp>
 #include <Simulation/Utility/Utility.hpp>
 #include <Eigen/Dense>
+#include <algorithm>
 #include <complex>
 #include <filesystem>
 #include <fstream>
@@ -1307,6 +1308,30 @@ TEST_F(ChannelImplementationsStandaloneTest, NonunitaryTwoQubitUsesLocalCorrelat
 }
 
 ///////////////////////////////////////////
+/// @brief Two-qubit nonunitary strength resolution reaches each requested WRST infidelity.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsStandaloneTest, NonunitaryTwoQubitStrengthResolutionReachesTargets) {
+    ScopedResourcesPath scopedResources(
+        std::filesystem::temp_directory_path() / "FaultSimNonunitaryTwoQubitStrengthResolution");
+    const std::vector<double> targetInfidelities = {1e-5, 1e-4, 1e-3, 1e-2, 1e-1};
+    const std::tuple<double, double, std::size_t> noiseRange = {
+        targetInfidelities.front(),
+        targetInfidelities.back(),
+        targetInfidelities.size()};
+    Nonunitary channel("5|1", noiseRange);
+
+    for (const double targetInfidelity : targetInfidelities) {
+        SCOPED_TRACE("target infidelity=" + ToScientificString(targetInfidelity));
+        const Eigen::MatrixXd channelPTM = channel.GetPauliTransferMatrix(targetInfidelity, 2);
+        const double achievedInfidelity = CalculateChannelInfidelity(channelPTM);
+        EXPECT_NEAR(
+            achievedInfidelity,
+            targetInfidelity,
+            std::max(1e-10, targetInfidelity * 1e-3));
+    }
+}
+
+///////////////////////////////////////////
 /// @brief Test for nonunitary with fixed ratios channel
 ///
 /// This test checks that nonunitary with fixed ratios channels match expected behavior
@@ -1472,58 +1497,49 @@ TEST(NonunitaryWithFixedRatiosGenerationTest, TwoQubitCorrelatedLabelsRespectSel
 /// @brief Fixed-ratio two-qubit exact distribution reconstructs the direct PTM.
 ///////////////////////////////////////////
 TEST(NonunitaryWithFixedRatiosGenerationTest, TwoQubitExactDistributionReconstructsGeneratedPtm) {
-    ScopedResourcesPath scopedResources(
-        std::filesystem::temp_directory_path() / "FaultSimFixedRatiosExactDistribution");
-    const std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.05, 3};
-    const double testInfidelity = 0.02;
-    NonunitaryWithFixedRatios channel("3|92004|2|1|5", noiseRange);
-
-    const auto distribution = channel.GetExactDistribution(testInfidelity, 2);
     const auto& stabilizerChannelPTMs = GetStabilizerChannelPTMs(2);
-    Eigen::MatrixXd reconstructedPTM = Eigen::MatrixXd::Zero(16, 16);
-    double probabilitySum = 0.0;
-    for (const auto& [label, probability] : distribution) {
-        ASSERT_TRUE(stabilizerChannelPTMs.contains(label)) << "Missing stabilizer PTM for " << label;
-        reconstructedPTM += probability * stabilizerChannelPTMs.at(label);
-        probabilitySum += probability;
+    const std::vector<double> targetInfidelities = {1e-5, 1e-4, 1e-3, 1e-2, 1e-1};
+    const std::tuple<double, double, std::size_t> noiseRange = {
+        targetInfidelities.front(),
+        targetInfidelities.back(),
+        targetInfidelities.size()};
+
+    for (std::size_t attempt = 0; attempt < 2; ++attempt) {
+        ScopedResourcesPath scopedResources(
+            std::filesystem::temp_directory_path() /
+            ("FaultSimFixedRatiosExactDistribution_" + std::to_string(attempt)));
+        NonunitaryWithFixedRatios channel("3|92004|2|1|5", noiseRange);
+
+        for (const double targetInfidelity : targetInfidelities) {
+            SCOPED_TRACE(
+                "attempt=" + std::to_string(attempt) +
+                ", target infidelity=" + ToScientificString(targetInfidelity));
+            const auto distribution = channel.GetExactDistribution(targetInfidelity, 2);
+            Eigen::MatrixXd reconstructedPTM = Eigen::MatrixXd::Zero(16, 16);
+            double probabilitySum = 0.0;
+            for (const auto& [label, probability] : distribution) {
+                ASSERT_TRUE(stabilizerChannelPTMs.contains(label)) << "Missing stabilizer PTM for " << label;
+                reconstructedPTM += probability * stabilizerChannelPTMs.at(label);
+                probabilitySum += probability;
+            }
+
+            const Eigen::MatrixXd channelPTM = channel.GetPauliTransferMatrix(targetInfidelity, 2);
+            std::vector<double> achievedInfidelities;
+            for (std::size_t evaluation = 0; evaluation < 3; ++evaluation) {
+                achievedInfidelities.push_back(
+                    CalculateChannelInfidelity(channel.GetKrausOperators(targetInfidelity, 2)));
+            }
+            std::sort(achievedInfidelities.begin(), achievedInfidelities.end());
+            const double achievedInfidelity = achievedInfidelities[1];
+            EXPECT_NEAR(probabilitySum, 1.0, 1e-8);
+            EXPECT_TRUE(channelPTM.isApprox(reconstructedPTM, 1e-8))
+                << "Two-qubit fixed-ratio exact distribution should reconstruct the generated PTM";
+            EXPECT_NEAR(
+                achievedInfidelity,
+                targetInfidelity,
+                std::max(1e-10, targetInfidelity * 1e-3));
+        }
     }
-
-    EXPECT_NEAR(probabilitySum, 1.0, 1e-8);
-    EXPECT_TRUE(channel.GetPauliTransferMatrix(testInfidelity, 2).isApprox(reconstructedPTM, 1e-8))
-        << "Two-qubit fixed-ratio exact distribution should reconstruct the generated PTM";
-}
-
-///////////////////////////////////////////
-/// @brief Test for channel proportional scaling
-///
-/// This test checks that different channel types have appropriate
-/// proportional scaling behavior.
-///////////////////////////////////////////
-TEST_F(ChannelImplementationsTest, ChannelProportionalScaling) {
-    // Test depolarizing channel scaling
-    auto depolarizingScaling = balancedDepolarizing->ScalesProportionally();
-    EXPECT_GE(depolarizingScaling, 0.0) << "Depolarizing scaling should be non-negative";
-    EXPECT_LE(depolarizingScaling, 2.0) << "Depolarizing scaling should be at most 2";
-    
-    // Test amplitude damping channel scaling
-    auto amplitudeScaling = amplitudeDamping->ScalesProportionally();
-    EXPECT_GE(amplitudeScaling, 0.0) << "Amplitude damping scaling should be non-negative";
-    EXPECT_LE(amplitudeScaling, 2.0) << "Amplitude damping scaling should be at most 2";
-    
-    // Test unitary channel scaling
-    auto unitaryScaling = xRotation->ScalesProportionally();
-    EXPECT_GE(unitaryScaling, 0.0) << "Unitary scaling should be non-negative";
-    EXPECT_LE(unitaryScaling, 2.0) << "Unitary scaling should be at most 2";
-    
-    // Test nonunitary channel scaling
-    auto nonunitaryScaling = nonunitary2->ScalesProportionally();
-    EXPECT_GE(nonunitaryScaling, 0.0) << "Nonunitary scaling should be non-negative";
-    EXPECT_LE(nonunitaryScaling, 2.0) << "Nonunitary scaling should be at most 2";
-    
-    // Test nonunitary with fixed ratios channel scaling
-    auto fixedRatiosScaling = fixedRatios3->ScalesProportionally();
-    EXPECT_GE(fixedRatiosScaling, 0.0) << "NonunitaryWithFixedRatios scaling should be non-negative";
-    EXPECT_LE(fixedRatiosScaling, 2.0) << "NonunitaryWithFixedRatios scaling should be at most 2";
 }
 
 ///////////////////////////////////////////

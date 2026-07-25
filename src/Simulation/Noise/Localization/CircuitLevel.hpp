@@ -29,8 +29,8 @@ class CircuitLevel : public LocalizationBase {
     ///
     /// This constructor initializes the CircuitLevel localization strategy.
     /// Arguments use `0` for per-qubit channels on two-qubit gates, `1` for dedicated
-    /// two-qubit channels, and `1|<strength>` to scale two-qubit channel strength
-    /// relative to single-qubit channels (for example `CircuitLevel(1|10)`).
+    /// two-qubit channels, `1|<two-qubit multiplier>`, or
+    /// `1|<single-qubit multiplier>|<two-qubit multiplier>`.
     ///
     /// @param localizationArgs Parsed localization argument string.
     ////////////////////////////////////////////////////////////

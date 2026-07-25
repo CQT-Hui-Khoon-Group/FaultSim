@@ -18,7 +18,6 @@ ChannelBase::ChannelBase(
     const std::string& channelIdentifier,
     const std::tuple<double, double, std::size_t>& noiseRange)
     : channelIdentifier(channelIdentifier), channelInfidelityRange(noiseRange) {
-  scaling = -1.0;
   std::filesystem::path dir = GetChannelDir() / GetChannelIdentifier(true);
   if (!std::filesystem::exists(dir)) {
     std::filesystem::create_directories(dir);
@@ -81,14 +80,6 @@ ChannelBase::ChannelBase(
       cachedChannelStrengths[numQubits][QuantizeDouble(infidelity)] = channelStrength;
     }
   }
-  auto scalingFilePath = dir / ("scaling.bin");
-  if (std::filesystem::exists(scalingFilePath)) {
-    std::ifstream cacheFile(scalingFilePath, std::ios::binary);
-    if (!cacheFile) {
-      throw std::runtime_error("Failed to open cache file for reading: " + scalingFilePath.string());
-    }
-    cacheFile.read(reinterpret_cast<char*>(&scaling), sizeof(double));
-  }
 }
 
 std::vector<Eigen::MatrixXcd> ChannelBase::GetKrausOperators(
@@ -110,8 +101,8 @@ std::vector<Eigen::MatrixXcd> ChannelBase::GetKrausOperators(
     }
   }
 
-  auto [krausOps, channelStrength] = ComputeKrausOperators(channelInfidelity, numQubits);
-  (void)(channelStrength);
+  const double channelStrength = GetStrength(channelInfidelity, numQubits);
+  auto krausOps = GenerateKrausOperators(channelStrength, numQubits);
 
   SaveKrausToFile(channelInfidelity, numQubits, krausOps);
   cachedKraus[numQubits].insert(infidelityLane);
@@ -304,20 +295,6 @@ const std::unordered_map<std::string, double>& ChannelBase::GetSamplingDistribut
   return cachedIt->second;
 }
 
-double ChannelBase::ScalesProportionally() const {
-  if (scaling < 0) {
-    scaling = CheckProportionalScaling();
-    SaveProportionallyScalingToFile();
-  }
-
-  if (Verbose()) {
-    std::cout << "\nScales Proportionally : " << scaling << "\n\n";
-    std::this_thread::sleep_for(std::chrono::seconds(1));
-  }
-
-  return scaling;
-}
-
 std::tuple<double, double, std::size_t> ChannelBase::GetChannelInfidelityRange() const {
   return channelInfidelityRange;
 }
@@ -373,6 +350,7 @@ double ChannelBase::ComputeChannelStrengthAtTargetInfidelity(
 
   double minf = std::numeric_limits<double>::infinity();
   double bestNoiseStrength = initialChannelStrength;
+  const double allowedError = std::max(1e-10, targetInfidelity * 1e-3);
 
   for (const auto& solver : solvers) {
     try {
@@ -391,22 +369,31 @@ double ChannelBase::ComputeChannelStrengthAtTargetInfidelity(
 
       auto krausOperators = GenerateKrausOperators(channelStrength[0], numQubits);
       double achievedInfidelity = CalculateChannelInfidelity(krausOperators);
+      const double absoluteError = std::abs(achievedInfidelity - targetInfidelity);
 
-      const double relativeError =
-          (targetInfidelity > 0.0)
-              ? (std::abs(achievedInfidelity - targetInfidelity) / targetInfidelity)
-              : std::abs(achievedInfidelity - targetInfidelity);
-      if (relativeError < 1e-3) {
+      if (absoluteError <= allowedError) {
         return channelStrength[0];
       }
 
-      if (std::abs(achievedInfidelity - targetInfidelity) < minf) {
-        minf = std::abs(achievedInfidelity - targetInfidelity);
+      if (absoluteError < minf) {
+        minf = absoluteError;
         bestNoiseStrength = channelStrength[0];
       }
     } catch (const std::exception& e) {
       continue;
     }
+  }
+
+  const auto bestKrausOperators = GenerateKrausOperators(bestNoiseStrength, numQubits);
+  const double achievedInfidelity = CalculateChannelInfidelity(bestKrausOperators);
+  const double absoluteError = std::abs(achievedInfidelity - targetInfidelity);
+
+  if (absoluteError > allowedError) {
+    throw std::runtime_error(
+        "ChannelBase::ComputeChannelStrengthAtTargetInfidelity: failed to resolve target " +
+        std::to_string(targetInfidelity) + "; best achieved " +
+        std::to_string(achievedInfidelity) + " at strength " +
+        std::to_string(bestNoiseStrength) + ".");
   }
 
   return bestNoiseStrength;
@@ -535,112 +522,6 @@ double ChannelBase::ResolveChannelInfidelity(
       resolvedWrstInfidelity);
 
   return resolvedWrstInfidelity;
-}
-
-double ChannelBase::CheckProportionalScaling() const {
-  // Define the range of infidelities to check
-  const double tolerance = 1e-1;
-  std::size_t resolution = 2;
-  double upperBound = 1e-1;
-  double lowerBound = 1e-9;
-  auto infidelities = GenerateRange(lowerBound, upperBound, resolution);
-
-  if (Verbose()) {
-    std::cout << "\nChannel Distributions:\n";
-  }
-
-  // Check subsequent distributions to see if they match the initial ratios
-  std::vector<double> weightMagnitudes(infidelities.size());
-  for (std::size_t i = 0; i < infidelities.size(); i++) {
-    // Get the distribution at the current infidelity
-    const auto& exactDistribution = GetExactDistribution(infidelities[i], 1); // Default to 1 qubit for now
-    const auto& samplingDistribution = GetSamplingDistribution(infidelities[i], 1); // Default to 1 qubit for now
-
-    // Calculate the non-identity sum and ratios
-    double nonIdentitySum = 0.0;
-    std::unordered_map<std::string, double> currentRatios;
-    std::size_t numNonIdentityOps = 0;
-    double identityWeight = 0;
-    for (const auto& [operation, probability] : samplingDistribution) {
-      if (operation != "I") {
-        double weight = exactDistribution.at(operation) / probability;
-        currentRatios[operation] = weight;
-        nonIdentitySum += std::abs(weight);
-        weightMagnitudes[i] = std::abs(weight);
-        numNonIdentityOps++;
-      } else {
-        identityWeight = probability;
-      }
-    }
-    for (auto& [operation, ratio] : currentRatios) {
-      ratio /= nonIdentitySum;
-      ratio *= numNonIdentityOps;
-    }
-
-    std::unordered_map<std::string, double> nonidentitySamplingDist;
-    for (const auto& [operation, probability] : samplingDistribution) {
-      if (operation != "I") {
-        nonidentitySamplingDist[operation] = probability / (1 - identityWeight);
-      }
-    }
-
-    if (Verbose()) {
-      std::cout << "\tWorst-Case Channel Infidelity: " << std::scientific << std::setprecision(2)
-                << infidelities[i] << " :\n";
-      double negativity = 0;
-      double exSum = 0;
-      double probSum = 0;
-      for (const auto& operation : SINGLE_QUBIT_STABILIZER_CHANNELS) {
-        if (exactDistribution.contains(operation) && samplingDistribution.contains(operation)) {
-          std::cout << "\t\t" << operation << " : ";
-          if (operation == "I") {
-            std::cout << std::fixed << std::setprecision(9);
-          } else {
-            std::cout << std::scientific << std::setprecision(2);
-          }
-          std::cout << exactDistribution.at(operation) << " | "
-                    << samplingDistribution.at(operation) << " | ";
-          if (operation != "I") {
-            std::cout << nonidentitySamplingDist.at(operation) << " | ";
-          }
-          std::cout << std::fixed << std::setprecision(1)
-                    << exactDistribution.at(operation) / samplingDistribution.at(operation)
-                    << " | ";
-          if (operation != "I") {
-            std::cout << currentRatios[operation];
-          }
-          std::cout << "\n";
-          if (exactDistribution.at(operation) < 0) {
-            negativity += std::abs(exactDistribution.at(operation));
-          }
-          exSum += exactDistribution.at(operation);
-          probSum += samplingDistribution.at(operation);
-        }
-      }
-      std::cout << "\t\tNegativity : " << std::scientific << negativity << "\n"
-                << "\t\tExact Distribution Sum : " << std::fixed << exSum << "\n"
-                << "\t\tExact Distribution Precision : " << std::scientific << std::abs(1.0 - exSum) << "\n"
-                << "\t\tSampling Distribution Sum : " << std::fixed << probSum << "\n"
-                << "\t\tSampling Distribution Precision : " << std::scientific << std::abs(1.0 - probSum) << std::fixed << "\n";
-    }
-
-    // Check that the non-identity weight ratios are 1:1:...:1, if not return 0, non-proportional scaling
-    for (const auto& [operation, currentRatio] : currentRatios) {
-      if (std::abs(currentRatio) - 1.0 > tolerance) {
-        return 0;  // Ratios not 1
-      }
-    }
-  }
-
-  // Return 1 when non-identity ratios remain 1:...:1, but weight magnitudes vary with infidelity.
-  for (std::size_t i = 1; i < weightMagnitudes.size(); i++) {
-    if (std::abs((weightMagnitudes[i - 1] - weightMagnitudes[i]) / weightMagnitudes[i - 1]) > tolerance) {
-      return 1;
-    }
-  }
-
-  // If all ratios are 1:...:1 across infidelities, and the weight magnitdue is also unchanged across infidelities.
-  return 2;
 }
 
 double ChannelBase::GetStrength(
@@ -962,10 +843,4 @@ void ChannelBase::SaveResolvedChannelInfidelityCacheEntryToFile(
   cacheFile.write(reinterpret_cast<const char*>(&cachedNumQubits), sizeof(std::uint64_t));
   cacheFile.write(reinterpret_cast<const char*>(&noiseParameter), sizeof(double));
   cacheFile.write(reinterpret_cast<const char*>(&resolvedWrstInfidelity), sizeof(double));
-}
-
-void ChannelBase::SaveProportionallyScalingToFile() const {
-  std::filesystem::path filePath = GetChannelDir() / GetChannelIdentifier(true) / ("scaling.bin");
-  std::ofstream file(filePath, std::ios::binary);
-  file.write(reinterpret_cast<const char*>(&scaling), sizeof(double));
 }

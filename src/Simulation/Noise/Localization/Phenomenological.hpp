@@ -30,7 +30,8 @@ class Phenomenological : public LocalizationBase {
     /// @brief Constructs a Phenomenological object with a given scheme.
     ///
     /// This constructor initializes the Phenomenological localization strategy.
-    /// Arguments use `0`, `1`, or `1|<strength>` with the same meaning as CircuitLevel.
+    /// Arguments use `0`, `1`, `1|<two-qubit multiplier>`, or
+    /// `1|<single-qubit multiplier>|<two-qubit multiplier>`.
     ///
     /// @param localizationArgs Parsed localization argument string.
     ////////////////////////////////////////////////////////////

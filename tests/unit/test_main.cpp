@@ -15,11 +15,16 @@
 #include <Simulation/Numerics/Statistics.hpp>
 #include <Simulation/Utility/Utility.hpp>
 #include <test_paths.hpp>
+#include <cstdlib>
 #include <filesystem>
-#include <iostream>
 #include <fstream>
-#include <sstream>
+#include <iostream>
 #include <memory>
+#include <sstream>
+
+#if !defined(_WIN32)
+#include <sys/wait.h>
+#endif
 
 namespace {
 
@@ -72,12 +77,90 @@ protected:
     void SetUp() override {
         // Create temporary test directory
         testDir = std::filesystem::temp_directory_path() / "FaultSimMainTest";
+        std::filesystem::remove_all(testDir);
         std::filesystem::create_directories(testDir);
     }
     
     void TearDown() override {
         // Clean up test directory
         std::filesystem::remove_all(testDir);
+    }
+
+    std::filesystem::path WriteExecutionConfig(
+        const std::string& filename,
+        bool simulate,
+        bool visualize,
+        bool valid) const {
+        const std::filesystem::path configPath = testDir / filename;
+        const std::filesystem::path dataPath = testDir / "Data";
+        const std::filesystem::path resultsPath = testDir / "Results";
+        const std::filesystem::path logsPath = testDir / "Logs";
+        std::ofstream config(configPath);
+        config
+            << "[CodeInit]\n"
+            << "CircuitLayouts = Memory(+X)\n"
+            << "LogicalMetric = " << (valid ? "Infidelity" : "Unsupported") << "\n"
+            << "PhysicalMetric = ChannelInfidelity(WRST)\n"
+            << "Encodings = None\n"
+            << "Noises = Depolarizing[GateLevel(0)]\n"
+            << "Decoders = NATIVE\n"
+            << "Simulators = StabilizerState\n\n"
+            << "[CodeSim]\n"
+            << "BatchSize = 1\n"
+            << "ConvergenceThreshold = 0\n"
+            << "MinPhysicalMetric = 1e-3\n"
+            << "MaxPhysicalMetric = 1e-2\n"
+            << "Resolution = 2\n"
+            << "UseRejectionSampling = False\n"
+            << "InterpolateFaultCounts = False\n"
+            << "UseFaultCountRange = True\n"
+            << "MinFaultCount = 0\n"
+            << "MaxFaultCount = 0\n\n"
+            << "[DataProcessing]\n"
+            << "ConfidenceLevel = 95\n"
+            << "MinLogicalView = 0\n"
+            << "MaxLogicalView = 1\n"
+            << "MetricAxisLogScale = False\n"
+            << "SweptAxisLogScale = False\n"
+            << "DisplayShadedUncertainty = False\n"
+            << "SweepFactors = ChannelStrength\n"
+            << "PlotExtension = png\n"
+            << "CurveFitting = None\n"
+            << "Estimator = NIS\n"
+            << "Simulate = " << (simulate ? "True" : "False") << "\n"
+            << "Collate = False\n"
+            << "Visualize = " << (visualize ? "True" : "False") << "\n"
+            << "ResultsDirectory = " << resultsPath.string() << "\n"
+            << "DataDirectory = " << dataPath.string() << "\n"
+            << "LogsDirectory = " << logsPath.string() << "\n\n"
+            << "[General]\n"
+            << "Quiet = True\n"
+            << "Verbose = False\n"
+            << "QuickSimulation = False\n"
+            << "Parallel = False\n"
+            << "ClearCache = False\n";
+        config.close();
+        return configPath;
+    }
+
+    int RunFaultSim(
+        const std::filesystem::path& configPath) const {
+        const std::filesystem::path executablePath = FAULTSIM_EXECUTABLE_PATH;
+        const std::filesystem::path outputPath = testDir / "FaultSim.log";
+        const std::string command =
+            "cd \"" + testDir.string() + "\" && \"" +
+            executablePath.string() + "\" \"" +
+            std::filesystem::absolute(configPath).string() +
+            "\" > \"" + outputPath.string() + "\" 2>&1";
+        const int status = std::system(command.c_str());
+#if defined(_WIN32)
+        return status;
+#else
+        if (status == -1 || !WIFEXITED(status)) {
+            return -1;
+        }
+        return WEXITSTATUS(status);
+#endif
     }
     
     std::filesystem::path testDir;
@@ -90,6 +173,42 @@ protected:
 ///////////////////////////////////////////
 TEST_F(MainTest, MainFixtureSetup) {
     EXPECT_TRUE(std::filesystem::exists(testDir));
+}
+
+///////////////////////////////////////////
+/// @brief Fatal top-level exceptions return a failure process status.
+///////////////////////////////////////////
+TEST_F(MainTest, InvalidConfigurationExitsWithFailure) {
+    const auto configPath =
+        WriteExecutionConfig("invalid.ini", false, false, false);
+
+    EXPECT_EQ(RunFaultSim(configPath), EXIT_FAILURE);
+}
+
+///////////////////////////////////////////
+/// @brief A valid minimal simulation returns a successful process status.
+///////////////////////////////////////////
+TEST_F(MainTest, ValidSimulationExitsWithSuccess) {
+    const auto configPath =
+        WriteExecutionConfig("simulation.ini", true, false, true);
+
+    EXPECT_EQ(RunFaultSim(configPath), EXIT_SUCCESS);
+}
+
+///////////////////////////////////////////
+/// @brief A valid channel diagnostic visualization returns success.
+///////////////////////////////////////////
+TEST_F(MainTest, ValidVisualizationExitsWithSuccess) {
+#if !defined(_WIN32)
+    if (std::system("command -v gnuplot >/dev/null 2>&1") != 0) {
+        GTEST_SKIP() << "gnuplot is not available.";
+    }
+#endif
+
+    const auto configPath =
+        WriteExecutionConfig("visualization.ini", false, true, true);
+
+    EXPECT_EQ(RunFaultSim(configPath), EXIT_SUCCESS);
 }
 
 ///////////////////////////////////////////

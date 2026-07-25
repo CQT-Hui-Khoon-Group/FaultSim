@@ -592,6 +592,18 @@ bool NonunitaryWithFixedRatios::ValidateTwoQubitCorrelatedLabels() const {
       if (!sumKrausConjugateProducts.isApprox(Eigen::MatrixXcd::Identity(krausDim, krausDim), 1e-7)) {
         return false;
       }
+
+      const double achievedInfidelity = CalculateChannelInfidelity(krausTwoQubit);
+      const double allowedError = std::max(1e-10, infidelity * 1e-3);
+      if (std::abs(achievedInfidelity - infidelity) > allowedError) {
+        return false;
+      }
+
+      const Eigen::MatrixXd analyticPTM = GenerateChannelPTM(channelStrengthTwoQubit, 2);
+      const Eigen::MatrixXd krausPTM = ComputePauliTransferMatrix(krausTwoQubit);
+      if (!analyticPTM.isApprox(krausPTM, 1e-8)) {
+        return false;
+      }
     }
   } catch (...) {
     return false;

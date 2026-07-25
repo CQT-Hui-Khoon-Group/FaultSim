@@ -76,7 +76,6 @@ void LocalizationFile::Initialize(
   if (noise.GetChannelCount() == 0) {
     throw std::runtime_error("LocalizationFile::Initialize: no channels available.");
   }
-  proportionalSampling = noise.GetChannel(noise.GetDefaultChannelIndex())().ScalesProportionally();
 
   const auto& encodedCircuit = encoding().GetEncodedCircuit();
   if (encodedCircuit.empty()) {

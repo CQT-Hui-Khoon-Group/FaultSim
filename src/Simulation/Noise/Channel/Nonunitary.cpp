@@ -303,6 +303,13 @@ void Nonunitary::GenerateRandomCorrelatedKrausSeed() const {
           valid = false;
           break;
         }
+
+        const double achievedInfidelity = CalculateChannelInfidelity(krausTwoQubit);
+        const double allowedError = std::max(1e-10, infidelity * 1e-3);
+        if (std::abs(achievedInfidelity - infidelity) > allowedError) {
+          valid = false;
+          break;
+        }
       }
     } catch (const std::exception& e) {
       valid = false;

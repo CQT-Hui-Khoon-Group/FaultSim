@@ -26,6 +26,7 @@
 #include <Simulation/Visualization/Visualization.hpp>
 
 #include <cstddef>
+#include <cstdlib>
 #include <iostream>
 #include <thread>
 
@@ -227,6 +228,7 @@ int main(
   } catch (const std::exception& e) {
     std::cerr << "EXCEPTION:\n"
               << e.what() << std::endl;
+    return EXIT_FAILURE;
   }
-  return 0;
+  return EXIT_SUCCESS;
 }

@@ -14,6 +14,7 @@
 
 #include <Simulation/Noise/Noise.hpp>
 
+#include <iomanip>
 #include <limits>
 #include <numeric>
 #include <sstream>
@@ -31,9 +32,9 @@ std::string LocalizationBase::NormalizeTwoQubitChannelArgumentFormat(
   }
 
   const auto tokens = SplitStringEveryDelimiter(normalizedArgs, '|');
-  if (tokens.size() > 2) {
+  if (tokens.size() > 3) {
     throw std::invalid_argument(
-        "LocalizationBase::NormalizeTwoQubitChannelArgumentFormat: expected at most one '|' separator.");
+        "LocalizationBase::NormalizeTwoQubitChannelArgumentFormat: expected at most two '|' separators.");
   }
 
   const std::size_t parsedTwoQubitChannelFlag = ParseSize(
@@ -44,7 +45,7 @@ std::string LocalizationBase::NormalizeTwoQubitChannelArgumentFormat(
   if (!useTwoQubitChannel) {
     if (tokens.size() > 1) {
       throw std::invalid_argument(
-          "LocalizationBase::NormalizeTwoQubitChannelArgumentFormat: strength multiplier is only valid when the two-qubit channel flag is 1.");
+          "LocalizationBase::NormalizeTwoQubitChannelArgumentFormat: physical-metric multipliers are only valid when the two-qubit channel flag is 1.");
     }
     return "0";
   }
@@ -53,35 +54,66 @@ std::string LocalizationBase::NormalizeTwoQubitChannelArgumentFormat(
     return "1";
   }
 
-  const double strengthMultiplier = ParsePositiveFloatingPoint(
-      tokens[1],
-      "LocalizationBase::NormalizeTwoQubitChannelArgumentFormat strength multiplier");
-
-  std::ostringstream strengthStream;
-  strengthStream << strengthMultiplier;
-  std::string strengthToken = strengthStream.str();
-  if (strengthToken.find('.') != std::string::npos) {
-    while (!strengthToken.empty() && strengthToken.back() == '0') {
-      strengthToken.pop_back();
-    }
-    if (!strengthToken.empty() && strengthToken.back() == '.') {
-      strengthToken.pop_back();
-    }
+  double singleQubitPhysicalMetricMultiplier = 1.0;
+  double twoQubitPhysicalMetricMultiplier = 1.0;
+  if (tokens.size() == 2) {
+    twoQubitPhysicalMetricMultiplier = ParseNonNegativeFloatingPoint(
+        tokens[1],
+        "LocalizationBase::NormalizeTwoQubitChannelArgumentFormat two-qubit physical-metric multiplier");
+  } else {
+    singleQubitPhysicalMetricMultiplier = ParseNonNegativeFloatingPoint(
+        tokens[1],
+        "LocalizationBase::NormalizeTwoQubitChannelArgumentFormat single-qubit physical-metric multiplier");
+    twoQubitPhysicalMetricMultiplier = ParseNonNegativeFloatingPoint(
+        tokens[2],
+        "LocalizationBase::NormalizeTwoQubitChannelArgumentFormat two-qubit physical-metric multiplier");
   }
-  return "1|" + strengthToken;
+
+  if (singleQubitPhysicalMetricMultiplier == 0.0 &&
+      twoQubitPhysicalMetricMultiplier == 0.0) {
+    throw std::invalid_argument(
+        "LocalizationBase::NormalizeTwoQubitChannelArgumentFormat: at least one physical-metric multiplier must be positive.");
+  }
+
+  const double maximumMultiplier =
+      std::max(singleQubitPhysicalMetricMultiplier, twoQubitPhysicalMetricMultiplier);
+  singleQubitPhysicalMetricMultiplier /= maximumMultiplier;
+  twoQubitPhysicalMetricMultiplier /= maximumMultiplier;
+
+  std::ostringstream singleQubitStream;
+  singleQubitStream << std::setprecision(3) << std::defaultfloat
+                    << singleQubitPhysicalMetricMultiplier;
+  std::ostringstream twoQubitStream;
+  twoQubitStream << std::setprecision(3) << std::defaultfloat
+                 << twoQubitPhysicalMetricMultiplier;
+
+  const std::string singleQubitToken = singleQubitStream.str();
+  const std::string twoQubitToken = twoQubitStream.str();
+  if (singleQubitToken == "1" && twoQubitToken == "1") {
+    return "1";
+  }
+
+  return "1|" + singleQubitToken + "|" + twoQubitToken;
 }
 
-std::pair<bool, double> LocalizationBase::ParseTwoQubitChannelArguments(
+std::tuple<bool, double, double> LocalizationBase::ParseTwoQubitChannelArguments(
     const std::string& normalizedArgs) {
   const auto tokens = SplitStringEveryDelimiter(normalizedArgs, '|');
   const bool useTwoQubitChannelsFlag = (tokens[0] == "1");
-  double strengthMultiplier = 1.0;
-  if (tokens.size() == 2) {
-    strengthMultiplier = ParsePositiveFloatingPoint(
+  double singleQubitPhysicalMetricMultiplier = 1.0;
+  double twoQubitPhysicalMetricMultiplier = 1.0;
+  if (tokens.size() == 3) {
+    singleQubitPhysicalMetricMultiplier = ParseNonNegativeFloatingPoint(
         tokens[1],
-        "LocalizationBase::ParseTwoQubitChannelArguments strength multiplier");
+        "LocalizationBase::ParseTwoQubitChannelArguments single-qubit physical-metric multiplier");
+    twoQubitPhysicalMetricMultiplier = ParseNonNegativeFloatingPoint(
+        tokens[2],
+        "LocalizationBase::ParseTwoQubitChannelArguments two-qubit physical-metric multiplier");
   }
-  return {useTwoQubitChannelsFlag, strengthMultiplier};
+  return {
+      useTwoQubitChannelsFlag,
+      singleQubitPhysicalMetricMultiplier,
+      twoQubitPhysicalMetricMultiplier};
 }
 
 double LocalizationBase::GetDefaultLocalizedWeight(
@@ -89,9 +121,9 @@ double LocalizationBase::GetDefaultLocalizedWeight(
   if (useTwoQubitChannels &&
       circuitLocation.qubits.size() == 2 &&
       TWO_QUBIT_OPERATIONS.contains(circuitLocation.operationType)) {
-    return twoQubitChannelStrengthMultiplier;
+    return twoQubitPhysicalMetricMultiplier;
   }
-  return 1.0;
+  return singleQubitPhysicalMetricMultiplier;
 }
 
 bool LocalizationBase::RequiresFaultTolerance() const {
@@ -352,6 +384,10 @@ std::string LocalizationBase::GetLocalizationIdentifier(
 std::vector<std::pair<std::size_t, double>> LocalizationBase::CalculateFaultDistribution(
     const Noise& noise,
     double noiseParameter) const {
+  if (encodedLocalizedInfo.empty()) {
+    return {{0, 1.0}};
+  }
+
   std::vector<double> weights(encodedLocalizedInfo.size());
   std::unordered_map<uint8_t, std::unordered_map<std::size_t, std::unordered_map<std::int64_t, double>>> faultProbabilities;
   std::size_t index = 0;

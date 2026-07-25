@@ -37,8 +37,6 @@ void CodeCapacity::Initialize(
   encodedLocalizedWeights.clear();
   encodedLocalizedFaultProbabilities.clear();
 
-  proportionalSampling = noise.GetChannel(noise.GetDefaultChannelIndex())().ScalesProportionally();
-
   const auto& encodedCircuit = encoding().GetEncodedCircuit();
   if (encodedCircuit.empty()) {
     throw std::runtime_error("CodeCapacity::Initialize: encoded circuit is empty.");

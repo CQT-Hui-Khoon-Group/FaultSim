@@ -430,8 +430,9 @@ class LocalizationBase {
     /// @brief Normalizes two-qubit channel localization arguments.
     ///
     /// Supported forms: empty or `0` (single-qubit channels on two-qubit gates),
-    /// `1` (dedicated two-qubit channels at unit relative strength), and
-    /// `1|<strength>` (dedicated two-qubit channels scaled relative to single-qubit channels).
+    /// `1` (dedicated two-qubit channels with unit physical-metric multipliers),
+    /// `1|<two-qubit multiplier>`, and
+    /// `1|<single-qubit multiplier>|<two-qubit multiplier>`.
     ///
     /// @param localizationArgs Raw localization argument string.
     /// @return Canonical argument string.
@@ -443,9 +444,11 @@ class LocalizationBase {
     /// @brief Parses normalized two-qubit channel localization arguments.
     ///
     /// @param normalizedArgs Canonical string from NormalizeTwoQubitChannelArgumentFormat.
-    /// @return Pair of (use dedicated two-qubit channels, relative strength multiplier).
+    /// @return Tuple of (use dedicated two-qubit channels,
+    ///         single-qubit physical-metric multiplier,
+    ///         two-qubit physical-metric multiplier).
     ////////////////////////////////////////////////////////////
-    static std::pair<bool, double> ParseTwoQubitChannelArguments(
+    static std::tuple<bool, double, double> ParseTwoQubitChannelArguments(
         const std::string& normalizedArgs);
 
     ////////////////////////////////////////////////////////////
@@ -521,11 +524,6 @@ class LocalizationBase {
     bool homogeneous = false;
 
     ///////////////////////////////////////////
-    /// Proportional sampling factor used by some schemes.
-    ///////////////////////////////////////////
-    double proportionalSampling = 0.0;
-
-    ///////////////////////////////////////////
     /// Current value in the configured physical metric.
     ///////////////////////////////////////////
     double noiseParameter = 0.0;
@@ -588,9 +586,14 @@ class LocalizationBase {
     bool useTwoQubitChannels = USE_TWO_QUBIT_CHANNELS;
 
     ///////////////////////////////////////////
-    /// @brief Relative strength multiplier for dedicated two-qubit channel locations.
+    /// @brief Physical-metric multiplier for single-qubit channel locations.
     ///////////////////////////////////////////
-    double twoQubitChannelStrengthMultiplier = 1.0;
+    double singleQubitPhysicalMetricMultiplier = 1.0;
+
+    ///////////////////////////////////////////
+    /// @brief Physical-metric multiplier for dedicated two-qubit channel locations.
+    ///////////////////////////////////////////
+    double twoQubitPhysicalMetricMultiplier = 1.0;
 
     ///////////////////////////////////////////
     /// @brief Whether configured per-location noise weights are relative multipliers.

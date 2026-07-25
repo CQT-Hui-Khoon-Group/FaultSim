@@ -21,10 +21,13 @@
 #include <Simulation/Noise/Channel/ChannelCalculations.hpp>
 #include <Simulation/Noise/Channel/Channel.hpp>
 #include <Simulation/Utility/Utility.hpp>
+#include <test_paths.hpp>
 #include <Eigen/Dense>
 #include <complex>
 #include <chrono>
+#include <filesystem>
 #include <iostream>
+#include <limits>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -1010,6 +1013,18 @@ TEST_F(ChannelCalculationsTest, ChannelDistributionCalculations) {
             amplitudeDamping2QubitPTM, amplitudeDamping2QubitDistribution, stabilizerPTMs2Q),
         1e-6))
         << "Reconstructed 2-qubit PTM from stabilizer distribution should match extended amplitude damping PTM";
+    ASSERT_TRUE(amplitudeDamping2QubitDistribution.contains("I"));
+    const double amplitudeDamping2QubitDistance =
+        (amplitudeDamping2QubitPTM - stabilizerPTMs2Q.at("I")).norm() /
+        std::max(1.0, stabilizerPTMs2Q.at("I").norm());
+    const double amplitudeDamping2QubitNonidentityWeight =
+        1.0 - amplitudeDamping2QubitDistribution.at("I");
+    EXPECT_GE(
+        amplitudeDamping2QubitNonidentityWeight,
+        amplitudeDamping2QubitDistance / 10.0 - 1e-10);
+    EXPECT_LE(
+        amplitudeDamping2QubitNonidentityWeight,
+        10.0 * amplitudeDamping2QubitDistance + 1e-10);
 
     auto amplitudeDamping2QubitSamplingDistribution = CalculateSamplingDistribution(amplitudeDamping2QubitDistribution);
     sum = 0.0;
@@ -1039,15 +1054,12 @@ TEST_F(ChannelCalculationsTest, ChannelDistributionDefaultsToIdentityDominantAnc
     ASSERT_TRUE(distribution.contains("I"));
     ASSERT_LT(distribution.at("I"), 1.0 - 1e-12);
 
-    double negativeWeightSum = 0.0;
-    for (const auto& [_, weight] : distribution) {
-        if (weight < 0.0) {
-            negativeWeightSum += std::abs(weight);
-        }
-    }
-    const double proxyNegativity = negativeWeightSum / (1.0 - distribution.at("I"));
-    EXPECT_LE(proxyNegativity, 1.05 + 1e-8)
-        << "Identity anchoring should respect the global proxy-negativity limit nu <= 1.05.";
+    const double dominantChannelDistance =
+        (targetPTM - stabilizerPTMs1Q.at("I")).norm() /
+        std::max(1.0, stabilizerPTMs1Q.at("I").norm());
+    const double nonidentityWeight = 1.0 - distribution.at("I");
+    EXPECT_GE(nonidentityWeight, dominantChannelDistance / 10.0 - 1e-10);
+    EXPECT_LE(nonidentityWeight, 10.0 * dominantChannelDistance + 1e-10);
 }
 
 TEST_F(ChannelCalculationsTest, SparseChannelDistributionDefaultsToIdentityDominantAnchor) {
@@ -1070,67 +1082,121 @@ TEST_F(ChannelCalculationsTest, SparseChannelDistributionDefaultsToIdentityDomin
     ASSERT_TRUE(sparseDistribution.contains("I"));
     ASSERT_LT(sparseDistribution.at("I"), 1.0 - 1e-12);
 
-    double negativeWeightSum = 0.0;
-    for (const auto& [_, weight] : sparseDistribution) {
-        if (weight < 0.0) {
-            negativeWeightSum += std::abs(weight);
-        }
-    }
-    const double proxyNegativity = negativeWeightSum / (1.0 - sparseDistribution.at("I"));
-    EXPECT_LE(proxyNegativity, 1.05 + 1e-8)
-        << "Identity anchoring should respect the global proxy-negativity limit nu <= 1.05.";
+    const double dominantChannelDistance =
+        (targetPTM - stabilizerPTMs1Q.at("I")).norm() /
+        std::max(1.0, stabilizerPTMs1Q.at("I").norm());
+    const double nonidentityWeight = 1.0 - sparseDistribution.at("I");
+    EXPECT_GE(nonidentityWeight, dominantChannelDistance / 10.0 - 1e-10);
+    EXPECT_LE(nonidentityWeight, 10.0 * dominantChannelDistance + 1e-10);
 }
 
-TEST_F(ChannelCalculationsTest, ChannelDistributionAllowsLargeProxyCoefficientUnderGlobalCap) {
+TEST_F(ChannelCalculationsTest, DominantProxyTermUsesFinalWeightDistanceBand) {
+    std::unordered_map<std::string, Eigen::MatrixXd> basis;
+    basis["I"] = ComputePauliTransferMatrix({I});
+    basis["X"] = ComputePauliTransferMatrix({X});
+    ASSERT_FALSE(CheckChannelsSpanChannel(basis.at("I"), {{"X", basis.at("X")}}, 1e-10));
+
+    const double nonidentityWeight = 0.01;
+    const Eigen::MatrixXd targetPTM =
+        (1.0 - nonidentityWeight) * basis.at("I") +
+        nonidentityWeight * basis.at("X");
+    const double dominantChannelDistance =
+        (targetPTM - basis.at("I")).norm() /
+        std::max(1.0, basis.at("I").norm());
+
+    const auto standardDistribution =
+        CalculateChannelDistribution(targetPTM, nonidentityWeight, basis, false);
+    const auto sparseDistribution =
+        CalculateSparseChannelDistribution(targetPTM, nonidentityWeight, basis, false);
+
+    for (const auto* distribution : {&standardDistribution, &sparseDistribution}) {
+        const Eigen::MatrixXd reconstruction =
+            ReconstructFromDistribution(targetPTM, *distribution, basis);
+        EXPECT_TRUE(MatricesApproximatelyEqual(reconstruction, targetPTM, 1e-8));
+        ASSERT_TRUE(distribution->contains("I"));
+        const double finalNonidentityWeight = 1.0 - distribution->at("I");
+        EXPECT_GE(finalNonidentityWeight, dominantChannelDistance / 10.0 - 1e-10);
+        EXPECT_LE(finalNonidentityWeight, 10.0 * dominantChannelDistance + 1e-10);
+
+        double weightSum = 0.0;
+        for (const auto& [_, weight] : *distribution) {
+            weightSum += weight;
+        }
+        EXPECT_NEAR(weightSum, 1.0, 1e-10);
+    }
+}
+
+TEST_F(ChannelCalculationsTest, ChannelDistributionAllowsProxyL1AboveFormerCap) {
     std::unordered_map<std::string, Eigen::MatrixXd> signedBasis;
+    signedBasis["I"] = ComputePauliTransferMatrix({I});
     signedBasis["X"] = ComputePauliTransferMatrix({X});
     signedBasis["Y"] = ComputePauliTransferMatrix({Y});
-    const Eigen::MatrixXd targetPTM = 2.025 * signedBasis.at("X") - 1.025 * signedBasis.at("Y");
+    const double gamma = 0.01;
+    const Eigen::MatrixXd targetPTM =
+        (1.0 - gamma) * signedBasis.at("I") +
+        gamma * (2.1 * signedBasis.at("X") - 1.1 * signedBasis.at("Y"));
 
     const auto distribution = CalculateChannelDistribution(targetPTM, 1e-3, signedBasis);
     const Eigen::MatrixXd reconstruction =
         ReconstructFromDistribution(targetPTM, distribution, signedBasis);
 
     EXPECT_TRUE(MatricesApproximatelyEqual(reconstruction, targetPTM, 1e-8))
-        << "Distribution should reconstruct a signed channel with a proxy coefficient above one.";
+        << "Distribution should reconstruct a channel whose proxy L1 exceeds the former cap.";
+    ASSERT_TRUE(distribution.contains("I"));
     ASSERT_TRUE(distribution.contains("X"));
     ASSERT_TRUE(distribution.contains("Y"));
-    EXPECT_GT(std::abs(distribution.at("X")), 2.0)
-        << "This regression must exercise a decomposition beyond the former global L1 cap.";
 
-    double absoluteWeightSum = 0.0;
-    for (const auto& [_, weight] : distribution) {
-        absoluteWeightSum += std::abs(weight);
+    const double solvedGamma = 1.0 - distribution.at("I");
+    double proxyL1 = 0.0;
+    for (const auto& [label, weight] : distribution) {
+        if (label != "I") {
+            proxyL1 += std::abs(weight) / solvedGamma;
+        }
     }
-    EXPECT_NEAR(absoluteWeightSum, 3.05, 1e-7);
-    EXPECT_LE(absoluteWeightSum, 3.1 + 1e-8)
-        << "The global proxy-negativity cap should allow only nu <= 1.05.";
+    EXPECT_NEAR(solvedGamma, gamma, 1e-8);
+    EXPECT_NEAR(proxyL1, 3.2, 1e-7);
+    EXPECT_GT(proxyL1, 3.1);
 }
 
-TEST_F(ChannelCalculationsTest, SparseChannelDistributionUsesProxyL1Bound) {
+TEST_F(ChannelCalculationsTest, SparseChannelDistributionUsesRelativeProxyL1Bound) {
     std::unordered_map<std::string, Eigen::MatrixXd> signedBasis;
+    signedBasis["I"] = ComputePauliTransferMatrix({I});
     signedBasis["X"] = ComputePauliTransferMatrix({X});
     signedBasis["Y"] = ComputePauliTransferMatrix({Y});
-    const Eigen::MatrixXd targetPTM = 2.025 * signedBasis.at("X") - 1.025 * signedBasis.at("Y");
+    const double gamma = 0.01;
+    const Eigen::MatrixXd targetPTM =
+        (1.0 - gamma) * signedBasis.at("I") +
+        gamma * (2.1 * signedBasis.at("X") - 1.1 * signedBasis.at("Y"));
 
+    const auto standardDistribution =
+        CalculateChannelDistribution(targetPTM, 1e-3, signedBasis);
     const auto sparseDistribution = CalculateSparseChannelDistribution(targetPTM, 1e-3, signedBasis);
     const Eigen::MatrixXd sparseReconstruction =
         ReconstructFromDistribution(targetPTM, sparseDistribution, signedBasis);
 
     EXPECT_TRUE(MatricesApproximatelyEqual(sparseReconstruction, targetPTM, 1e-8))
         << "Sparse proxy formulation should reconstruct the target exactly.";
+    ASSERT_TRUE(sparseDistribution.contains("I"));
     ASSERT_TRUE(sparseDistribution.contains("X"));
     ASSERT_TRUE(sparseDistribution.contains("Y"));
-    EXPECT_EQ(sparseDistribution.size(), 2u)
-        << "Both signed proxy terms are required in this two-element basis.";
+    EXPECT_EQ(sparseDistribution.size(), 3u)
+        << "The identity anchor and both signed proxy terms are required.";
 
-    double absoluteWeightSum = 0.0;
-    for (const auto& [_, weight] : sparseDistribution) {
-        absoluteWeightSum += std::abs(weight);
-    }
-    EXPECT_NEAR(absoluteWeightSum, 3.05, 1e-7);
-    EXPECT_LE(absoluteWeightSum, 3.1 + 1e-8)
-        << "Sparse decomposition should respect the relaxed global proxy-L1 cap.";
+    const auto CalculateProxyL1 = [](const std::unordered_map<std::string, double>& distribution) {
+        const double solvedGamma = 1.0 - distribution.at("I");
+        double proxyL1 = 0.0;
+        for (const auto& [label, weight] : distribution) {
+            if (label != "I") {
+                proxyL1 += std::abs(weight) / solvedGamma;
+            }
+        }
+        return proxyL1;
+    };
+    const double standardProxyL1 = CalculateProxyL1(standardDistribution);
+    const double sparseProxyL1 = CalculateProxyL1(sparseDistribution);
+    EXPECT_NEAR(standardProxyL1, 3.2, 1e-7);
+    EXPECT_GT(sparseProxyL1, 3.1);
+    EXPECT_LE(sparseProxyL1, 1.05 * standardProxyL1 + 1e-7);
 }
 
 ///////////////////////////////////////////
@@ -1564,44 +1630,180 @@ TEST_F(ChannelCalculationsTest, CheckChannelsSpanChannel) {
 }
 
 ///////////////////////////////////////////
-/// @brief Validate standard decomposition behavior over two-qubit channel families.
+/// @brief Validate standard full-basis decompositions over weak-noise channel families.
 ///
-/// For a range of two-qubit channels, verifies standard decomposition:
-/// - reconstructs the target PTM,
-/// - has weights that sum to one.
+/// For representative one- and two-qubit unitary, nonunitary,
+/// fixed-ratio nonunitary, and amplitude-damping channels, verifies:
+/// - the generated PTM remains near the requested worst-case infidelity,
+/// - identity remains the closest stabilizer channel,
+/// - the standard LP converges and reconstructs the target PTM,
+/// - exact and sampling distributions are finite and normalized,
+/// - the final nonidentity weight remains within a factor of ten of the
+///   normalized PTM distance from the dominant channel.
 ///////////////////////////////////////////
-TEST_F(ChannelCalculationsTest, DISABLED_StandardChannelDistributionTwoQubit) {
+TEST_F(ChannelCalculationsTest, StandardChannelDistributionAcrossChannelFamiliesAndInfidelities) {
+    const auto& stabilizerPTMs1Q = GetStabilizerChannelPTMs(1);
     const auto& stabilizerPTMs2Q = GetStabilizerChannelPTMs(2);
-    const std::tuple<double, double, std::size_t> noiseRange{0.001, 0.2, 12};
-    const std::size_t numQubits = 2;
-    const double targetInfidelity = 1e-3;
-    const double reconstructionTolerance = targetInfidelity / 1000.0;
-    const std::vector<std::string> channelSchemes = {
+    ASSERT_EQ(stabilizerPTMs1Q.size(), 30u);
+    ASSERT_EQ(stabilizerPTMs2Q.size(), 11550u);
+
+    const std::vector<double> targetInfidelities = {1e-5, 1e-4, 1e-3, 1e-2, 1e-1};
+    const std::tuple<double, double, std::size_t> noiseRange{
+        targetInfidelities.front(),
+        targetInfidelities.back(),
+        targetInfidelities.size()};
+    const std::vector<std::string> singleQubitChannelSchemes = {
+        "Nonunitary(2|0)",
         "AmplitudeDamping",
-        "Depolarizing(X:1|Y:1|Z:1)",
+        "Unitary(X)",
+        "Unitary(Y)",
         "Unitary(Z)",
         "Unitary(0)",
-        "Nonunitary(2|0)"
+        "Nonunitary(3|1)",
+        "Nonunitary(3|2)",
+        "Nonunitary(4|3)",
+        "Nonunitary(5|1)",
+        "NonunitaryWithFixedRatios(3|0)",
+        "NonunitaryWithFixedRatios(3|1)",
+        "NonunitaryWithFixedRatios(3|2)",
+        "NonunitaryWithFixedRatios(4|3)",
+        "NonunitaryWithFixedRatios(10|0)",
+        "NonunitaryWithFixedRatios(10|1)"
+    };
+    const std::vector<std::string> twoQubitChannelSchemes = {
+        "AmplitudeDamping",
+        "AmplitudeDamping(0)",
+        "AmplitudeDamping(0.25)",
+        "AmplitudeDamping(0.5)",
+        "AmplitudeDamping(1|0|0|0|0)",
+        "AmplitudeDamping(0|1|0|0|0)",
+        "AmplitudeDamping(0|0|1|0|0)",
+        "AmplitudeDamping(0|0|0|1|0)",
+        "AmplitudeDamping(0|0|0|0|1)",
+        "AmplitudeDamping(1|1|1|1|1)",
+        "AmplitudeDamping(1|2|3|4|5)",
+        "Unitary(X)",
+        "Unitary(Y)",
+        "Unitary(Z)",
+        "Unitary(0)",
+        "Unitary(X|1|0|0)",
+        "Unitary(Y|0|1|0)",
+        "Unitary(Z|1|1|1)",
+        "Nonunitary(2|0)",
+        "Nonunitary(3|1)",
+        "Nonunitary(3|2)",
+        "Nonunitary(4|3)",
+        "Nonunitary(5|1)",
+        "NonunitaryWithFixedRatios(3|0)",
+        "NonunitaryWithFixedRatios(3|1)",
+        "NonunitaryWithFixedRatios(3|2)",
+        "NonunitaryWithFixedRatios(4|3)",
+        "NonunitaryWithFixedRatios(10|0)",
+        "NonunitaryWithFixedRatios(10|1)"
     };
 
-    for (const std::string& channelScheme : channelSchemes) {
-        Channel channel(channelScheme, noiseRange);
-        const Eigen::MatrixXd channelPTM = channel().GetPauliTransferMatrix(targetInfidelity, numQubits);
+    const auto VerifyChannelSchemes =
+        [&](const std::vector<std::string>& channelSchemes,
+            std::size_t numQubits,
+            const std::unordered_map<std::string, Eigen::MatrixXd>& stabilizerPTMs) {
+            for (const std::string& channelScheme : channelSchemes) {
+                Channel channel(channelScheme, noiseRange);
+                for (const double targetInfidelity : targetInfidelities) {
+                    SCOPED_TRACE(
+                        channelScheme + ", qubits=" + std::to_string(numQubits) +
+                        ", infidelity=" + ToScientificString(targetInfidelity));
 
-        const auto standardDistribution = CalculateChannelDistribution(channelPTM, targetInfidelity, stabilizerPTMs2Q);
-        const Eigen::MatrixXd standardReconstruction = ReconstructFromDistribution(channelPTM, standardDistribution, stabilizerPTMs2Q);
-        EXPECT_TRUE(MatricesApproximatelyEqual(standardReconstruction, channelPTM, reconstructionTolerance))
-            << "Standard two-qubit Clifford decomposition should reconstruct PTM for channel "
-            << channel().GetChannelIdentifier();
+                    const Eigen::MatrixXd channelPTM =
+                        channel().GetPauliTransferMatrix(targetInfidelity, numQubits);
+                    const double achievedInfidelity = CalculateChannelInfidelity(channelPTM);
+                    EXPECT_TRUE(std::isfinite(achievedInfidelity));
+                    EXPECT_NEAR(
+                        achievedInfidelity,
+                        targetInfidelity,
+                        std::max(1e-10, 2e-2 * targetInfidelity));
 
-        double standardWeightSum = 0.0;
-        for (const auto& [_, weight] : standardDistribution) {
-            standardWeightSum += weight;
-        }
-        EXPECT_NEAR(standardWeightSum, 1.0, reconstructionTolerance);
-        std::cout << "[Passed] Standard Decomposition for Two-Qubit Channel " << channelScheme
-                  << " : " << standardDistribution.size() << "\n";
+                    std::string dominantChannelLabel;
+                    double dominantSquaredDistance = std::numeric_limits<double>::max();
+                    for (const auto& [channelLabel, stabilizerPTM] : stabilizerPTMs) {
+                        const double squaredDistance =
+                            (channelPTM - stabilizerPTM).squaredNorm();
+                        if (squaredDistance < dominantSquaredDistance) {
+                            dominantSquaredDistance = squaredDistance;
+                            dominantChannelLabel = channelLabel;
+                        }
+                    }
+                    ASSERT_EQ(dominantChannelLabel, "I");
+
+                    std::unordered_map<std::string, double> distribution;
+                    try {
+                        distribution = CalculateChannelDistribution(
+                            channelPTM,
+                            targetInfidelity,
+                            stabilizerPTMs);
+                    } catch (const std::exception& error) {
+                        FAIL()
+                            << "Standard decomposition failed for " << channelScheme
+                            << " on " << numQubits << " qubits at infidelity "
+                            << ToScientificString(targetInfidelity) << ": " << error.what();
+                    }
+                    const Eigen::MatrixXd reconstruction =
+                        ReconstructFromDistribution(channelPTM, distribution, stabilizerPTMs);
+                    EXPECT_TRUE(MatricesApproximatelyEqual(reconstruction, channelPTM, 1e-6));
+                    ASSERT_TRUE(distribution.contains(dominantChannelLabel));
+
+                    double distributionSum = 0.0;
+                    for (const auto& [_, weight] : distribution) {
+                        EXPECT_TRUE(std::isfinite(weight));
+                        distributionSum += weight;
+                    }
+                    EXPECT_NEAR(distributionSum, 1.0, 1e-8);
+
+                    const double dominantChannelDistance =
+                        std::sqrt(dominantSquaredDistance) /
+                        std::max(1.0, stabilizerPTMs.at(dominantChannelLabel).norm());
+                    const double nonDominantWeight =
+                        1.0 - distribution.at(dominantChannelLabel);
+                    EXPECT_GE(
+                        nonDominantWeight,
+                        dominantChannelDistance / 10.0 - 1e-9);
+                    EXPECT_LE(
+                        nonDominantWeight,
+                        10.0 * dominantChannelDistance + 1e-9);
+
+                    const auto samplingDistribution =
+                        CalculateSamplingDistribution(distribution);
+                    double samplingDistributionSum = 0.0;
+                    for (const auto& [_, probability] : samplingDistribution) {
+                        EXPECT_TRUE(std::isfinite(probability));
+                        EXPECT_GE(probability, 0.0);
+                        samplingDistributionSum += probability;
+                    }
+                    EXPECT_NEAR(samplingDistributionSum, 1.0, 1e-8);
+                }
+                std::cout
+                    << "[Passed] Standard full-basis sweep for " << channelScheme
+                    << " on " << numQubits << " qubit(s)\n";
+            }
+        };
+
+    const std::filesystem::path priorResourcesPath = RESOURCES_PATH;
+    const std::filesystem::path testResourcesPath =
+        std::filesystem::temp_directory_path() /
+        "FaultSimStandardChannelDistributionAcrossFamilies";
+    std::error_code cleanupError;
+    std::filesystem::remove_all(testResourcesPath, cleanupError);
+    std::filesystem::create_directories(testResourcesPath);
+    RESOURCES_PATH = testResourcesPath;
+    try {
+        VerifyChannelSchemes(singleQubitChannelSchemes, 1, stabilizerPTMs1Q);
+        VerifyChannelSchemes(twoQubitChannelSchemes, 2, stabilizerPTMs2Q);
+    } catch (...) {
+        RESOURCES_PATH = priorResourcesPath;
+        std::filesystem::remove_all(testResourcesPath, cleanupError);
+        throw;
     }
+    RESOURCES_PATH = priorResourcesPath;
+    std::filesystem::remove_all(testResourcesPath, cleanupError);
 }
 
 ///////////////////////////////////////////

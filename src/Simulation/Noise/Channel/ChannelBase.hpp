@@ -17,7 +17,6 @@
 
 #include <Simulation/Numerics/Statistics.hpp>
 #include <Simulation/Utility/Utility.hpp>
-#include <Simulation/Logging/Logging.hpp>
 
 #include "ChannelCalculations.hpp"
 
@@ -30,7 +29,6 @@
 #include <ClpSimplex.hpp>
 #include <CoinPackedMatrix.hpp>
 #include <CoinPackedVector.hpp>
-#include <chrono>
 #include <cmath>
 #include <complex>
 #include <cstddef>
@@ -152,20 +150,6 @@ class ChannelBase {
     virtual const std::unordered_map<std::string, double>& GetSamplingDistribution(
         double channelInfidelity,
         std::size_t numQubits) const;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Indicates if the noise distribution scales proportionally.
-    ///
-    /// Returns the cached proportional-scaling classification for the channel's
-    /// non-identity sampling weights across representative noise strengths.
-    ///
-    /// @return Indicator for the level of proportional scaling within the channel:
-    ///         - 0: The ratios between the non-identity terms are not 1:...:1
-    ///         - 1: The ratios between the non-identity terms are 1:...:1, but the
-    ///              magnitude of the weights differs between different infidelity values.
-    ///         - 2: The ratios are 1:...:1 and the weight magnitudes are the same for differing infidelities.
-    ////////////////////////////////////////////////////////////
-    virtual double ScalesProportionally() const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves the configured physical noise-parameter range.
@@ -313,20 +297,6 @@ class ChannelBase {
         const std::string& physicalMetric) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Indicates if the noise distribution scales proportionally.
-    ///
-    /// Samples representative one-qubit channel distributions and classifies how
-    /// their non-identity weights change across noise strengths.
-    ///
-    /// @return Indicator for the level of proportional scaling within the channel:
-    ///         - 0: The ratios between the non-identity terms are not 1:...:1
-    ///         - 1: The ratios between the non-identity terms are 1:...:1, but the
-    ///              magnitude of the weights differs between different infidelity values.
-    ///         - 2: The ratios are 1:...:1 and the weight magnitudes are the same for differing infidelities.
-    ////////////////////////////////////////////////////////////
-    virtual double CheckProportionalScaling() const;
-
-    ////////////////////////////////////////////////////////////
     /// @brief Retrieves the channel strength that yields the specified channel infidelity.
     ///
     /// This function checks if the channel strength for the given infidelity is already cached.
@@ -459,11 +429,6 @@ class ChannelBase {
         double resolvedWrstInfidelity) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Saves the channels scaling to a file for caching.
-    ////////////////////////////////////////////////////////////
-    void SaveProportionallyScalingToFile() const;
-
-    ////////////////////////////////////////////////////////////
     /// @brief Owning pointer for QuEST KrausMap payloads.
     ////////////////////////////////////////////////////////////
     using QuestKrausMapPtr = std::shared_ptr<KrausMap>;
@@ -483,11 +448,6 @@ class ChannelBase {
     /// Low-level channel cache methods still take canonical WRST channel infidelity keys.
     ///////////////////////////////////////////
     std::tuple<double, double, std::size_t> channelInfidelityRange;
-
-    ///////////////////////////////////////////
-    /// @brief Cached proportional scaling indicator (computed on demand).
-    ///////////////////////////////////////////
-    mutable double scaling;
 
     ///////////////////////////////////////////
     /// @brief Cached infidelity values for which Kraus operators were saved.

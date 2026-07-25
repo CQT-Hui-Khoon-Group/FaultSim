@@ -450,6 +450,10 @@ target_compile_options(FaultSimTests PRIVATE
   ${FAULTSIM_PERFORMANCE_OPTIONS}
 )
 
+target_compile_definitions(FaultSimTests PRIVATE
+  FAULTSIM_EXECUTABLE_PATH="$<TARGET_FILE:FaultSim>"
+)
+
 # libstim exposes its headers with -I, so our TUs still get -Wunused-parameter etc. on Stim templates.
 # Duplicate path as -isystem so diagnostics in Stim sources are treated as system headers.
 if(DEFINED stim_SOURCE_DIR)
@@ -466,7 +470,7 @@ add_custom_target(tests
     COMMENT "Building FaultSim tests"
 )
 
-add_dependencies(FaultSimTests FaultSimLib)
+add_dependencies(FaultSimTests FaultSimLib FaultSim)
 
 set(FAULTSIM_TEST_ENVIRONMENT "PYTHONPATH=${FAULTSIM_PYTHON_PURELIB}")
 

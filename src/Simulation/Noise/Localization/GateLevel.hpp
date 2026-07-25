@@ -21,7 +21,7 @@
 ///        noise only to active gate locations.
 ///
 /// Excludes idle qubit locations while preserving per-operation channel arity
-/// and optional two-qubit channel scaling.
+/// and optional single- and two-qubit physical-metric scaling.
 ////////////////////////////////////////////////////////////
 class GateLevel : public LocalizationBase {
   public:
@@ -29,7 +29,8 @@ class GateLevel : public LocalizationBase {
     /// @brief Constructs a GateLevel object with a given scheme.
     ///
     /// This constructor initializes the GateLevel localization strategy.
-    /// Arguments use `0`, `1`, or `1|<strength>` with the same meaning as CircuitLevel.
+    /// Arguments use `0`, `1`, `1|<two-qubit multiplier>`, or
+    /// `1|<single-qubit multiplier>|<two-qubit multiplier>`.
     ///
     /// @param localizationArgs Parsed localization argument string.
     ////////////////////////////////////////////////////////////

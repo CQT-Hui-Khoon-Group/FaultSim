@@ -21,9 +21,10 @@ GateLevel::GateLevel(
   homogeneous = true;
 
   const std::string normalizedArgs = NormalizeArgumentFormat(localizationArgs);
-  const auto [useTwoQubitChannelsFlag, strengthMultiplier] = ParseTwoQubitChannelArguments(normalizedArgs);
+  const auto [useTwoQubitChannelsFlag, singleQubitMultiplier, twoQubitMultiplier] = ParseTwoQubitChannelArguments(normalizedArgs);
   useTwoQubitChannels = useTwoQubitChannelsFlag;
-  twoQubitChannelStrengthMultiplier = strengthMultiplier;
+  singleQubitPhysicalMetricMultiplier = singleQubitMultiplier;
+  twoQubitPhysicalMetricMultiplier = twoQubitMultiplier;
 }
 
 std::string GateLevel::NormalizeArgumentFormat(const std::string& localizationArgs) {
@@ -36,8 +37,6 @@ void GateLevel::Initialize(
   encodedLocalizedInfo.clear();
   encodedLocalizedWeights.clear();
   encodedLocalizedFaultProbabilities.clear();
-
-  proportionalSampling = noise.GetChannel(noise.GetDefaultChannelIndex())().ScalesProportionally();
 
   const auto& encodedCircuit = encoding().GetEncodedCircuit();
   if (encodedCircuit.empty()) {
@@ -74,9 +73,12 @@ void GateLevel::Initialize(
             }
 
             if (IsNoisyOperation(circuitLocation)) {
-              encodedLocalizedInfo.push_back({circuitLocation, noise.GetDefaultChannelIndex()});
-              encodedLocalizedWeights.push_back(GetDefaultLocalizedWeight(circuitLocation));
-              encodedLocalizedFaultProbabilities.push_back(1.0);
+              const double physicalMetricMultiplier = GetDefaultLocalizedWeight(circuitLocation);
+              if (physicalMetricMultiplier > 0.0) {
+                encodedLocalizedInfo.push_back({circuitLocation, noise.GetDefaultChannelIndex()});
+                encodedLocalizedWeights.push_back(physicalMetricMultiplier);
+                encodedLocalizedFaultProbabilities.push_back(1.0);
+              }
             }
           }
         }
