@@ -1393,6 +1393,7 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
   Eigen::VectorXd channelVector = channelPTM.reshaped(numPTMEntries, 1).eval();
   Eigen::VectorXd deltaVector = channelVector - dominantVector;
   const double dominantChannelDistance = deltaVector.norm() / std::max(1.0, dominantVector.norm());
+  const double alphaScale = dominantChannelDistance > 0.0 ? dominantChannelDistance : 1.0;
   // Prevent sub-validation PTM roundoff from distorting CLP row scaling.
   Eigen::VectorXd solverDeltaVector = deltaVector;
   for (Eigen::Index entryIndex = 0; entryIndex < solverDeltaVector.size(); ++entryIndex) {
@@ -1444,7 +1445,7 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
     eqA(numPTMEntries, col + 1) = -1;
     col += 2;
   }
-  eqA.col(numVars - 1).head(numPTMEntries) = -solverDeltaVector;
+  eqA.col(numVars - 1).head(numPTMEntries) = -solverDeltaVector / alphaScale;
 
   // When the dominant channel is part of the proxy map, constrain its final
   // distribution weight through the joint alpha-r_D relation.
@@ -1461,8 +1462,10 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
       }
       varCol += 2;
     }
-    ineqA(0, numVars - 1) = dominantChannelDistance / PTM_DISTANCE_BAND_FACTOR;
-    ineqA(1, numVars - 1) = PTM_DISTANCE_BAND_FACTOR * dominantChannelDistance;
+    ineqA(0, numVars - 1) =
+        dominantChannelDistance / (PTM_DISTANCE_BAND_FACTOR * alphaScale);
+    ineqA(1, numVars - 1) =
+        PTM_DISTANCE_BAND_FACTOR * dominantChannelDistance / alphaScale;
   }
 
   // Convert to CLP sparse matrix format
@@ -1495,10 +1498,13 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
   std::vector<double> rhs(eqB.data(), eqB.data() + eqB.size());
   std::vector<double> lowerBounds(numVars, 0.0);
   std::vector<double> upperBounds(numVars, COIN_DBL_MAX);
-  lowerBounds[numVars - 1] = 1.0 + TOLERANCE;
+  lowerBounds[numVars - 1] = (1.0 + TOLERANCE) * alphaScale;
   if (!includeDominantChannel && dominantChannelDistance > 0.0) {
-    lowerBounds[numVars - 1] = std::max(1.0 + TOLERANCE, 1.0 / (PTM_DISTANCE_BAND_FACTOR * dominantChannelDistance));
-    upperBounds[numVars - 1] = PTM_DISTANCE_BAND_FACTOR / dominantChannelDistance;
+    lowerBounds[numVars - 1] = std::max(
+        (1.0 + TOLERANCE) * alphaScale,
+        alphaScale / (PTM_DISTANCE_BAND_FACTOR * dominantChannelDistance));
+    upperBounds[numVars - 1] =
+        PTM_DISTANCE_BAND_FACTOR * alphaScale / dominantChannelDistance;
   }
   std::vector<double> rowLowerBounds = rhs;
   std::vector<double> rowUpperBounds = rhs;
@@ -1511,45 +1517,84 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
 
   // Initialize CLP model
   ClpSimplex model;
+  const double solverPrimalTolerance =
+      std::max(TOLERANCE / 10000.0, 1e-8);
   model.setLogLevel(0);
-  model.setPrimalTolerance(std::max(TOLERANCE / 10000.0, 1e-8));
+  model.setPrimalTolerance(solverPrimalTolerance);
   // Load problem into CLP
   model.loadProblem(matrix, lowerBounds.data(), upperBounds.data(),
                     obj.data(), rowLowerBounds.data(), rowUpperBounds.data());
 
-  model.primal();
-  bool finiteSolution = model.primalColumnSolution() != nullptr;
-  for (int variableIndex = 0; finiteSolution && variableIndex < numVars; ++variableIndex) {
-    finiteSolution = std::isfinite(model.primalColumnSolution()[variableIndex]);
-  }
-  if (finiteSolution) {
+  const auto ValidateSolution = [&]() {
+    const double* candidate = model.primalColumnSolution();
+    if (candidate == nullptr) {
+      return false;
+    }
+    for (int variableIndex = 0; variableIndex < numVars; ++variableIndex) {
+      if (!std::isfinite(candidate[variableIndex]) ||
+          candidate[variableIndex] <
+              lowerBounds[variableIndex] - solverPrimalTolerance ||
+          candidate[variableIndex] >
+              upperBounds[variableIndex] + solverPrimalTolerance) {
+        return false;
+      }
+    }
+
     const Eigen::Map<const Eigen::VectorXd> candidateSolution(
-        model.primalColumnSolution(),
+        candidate,
         numVars);
     const double equalityResidual =
         (eqA * candidateSolution - eqB).norm();
-    finiteSolution =
-        std::isfinite(equalityResidual) &&
-        equalityResidual <= frobeniusTolerance;
-  }
-  if (!(model.status() == 0 && model.problemStatus() == 0 && finiteSolution)) {
+    const double candidateGamma =
+        alphaScale / candidate[numVars - 1];
+    const double reconstructedEqualityResidual =
+        candidateGamma * equalityResidual;
+    if (!std::isfinite(equalityResidual) ||
+        !std::isfinite(reconstructedEqualityResidual) ||
+        reconstructedEqualityResidual >
+            solverPrimalTolerance) {
+      return false;
+    }
+
+    for (Eigen::Index rowIndex = 0;
+         rowIndex < ineqA.rows();
+         ++rowIndex) {
+      const double rowActivity =
+          ineqA.row(rowIndex).dot(candidateSolution);
+      const std::size_t constraintIndex =
+          CheckedIntegerCast<std::size_t>(
+              eqA.rows() + rowIndex,
+              "CalculateChannelDistribution inequality row index");
+      if (!std::isfinite(rowActivity) ||
+          rowActivity <
+              rowLowerBounds[constraintIndex] -
+                  solverPrimalTolerance ||
+          rowActivity >
+              rowUpperBounds[constraintIndex] +
+                  solverPrimalTolerance) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  model.primal();
+  bool validSolution = ValidateSolution();
+  if (!(model.status() == 0 &&
+        model.problemStatus() == 0 &&
+        validSolution)) {
     model.dual();
-    finiteSolution = model.primalColumnSolution() != nullptr;
-    for (int variableIndex = 0; finiteSolution && variableIndex < numVars; ++variableIndex) {
-      finiteSolution = std::isfinite(model.primalColumnSolution()[variableIndex]);
-    }
-    if (finiteSolution) {
-      const Eigen::Map<const Eigen::VectorXd> candidateSolution(
-          model.primalColumnSolution(),
-          numVars);
-      const double equalityResidual =
-          (eqA * candidateSolution - eqB).norm();
-      finiteSolution =
-          std::isfinite(equalityResidual) &&
-          equalityResidual <= frobeniusTolerance;
-    }
+    validSolution = ValidateSolution();
   }
-  if (!(model.status() == 0 && model.problemStatus() == 0 && finiteSolution)) {
+  const bool validatedWeakNoiseSolution =
+      !includeDominantChannel &&
+      dominantChannelDistance <=
+          solverPrimalTolerance &&
+      validSolution;
+  if (!(model.status() == 0 &&
+        model.problemStatus() == 0 &&
+        validSolution) &&
+      !validatedWeakNoiseSolution) {
     throw std::runtime_error(
         "CalculateChannelDistribution: CLP did not return a feasible channel decomposition. "
         "status=" + std::to_string(model.status()) +
@@ -1560,7 +1605,8 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
   // Extract solution and reconstruct distribution
   const double* solution = model.primalColumnSolution();
 
-  double alpha = solution[numVars - 1];
+  const double scaledAlpha = solution[numVars - 1];
+  const double alpha = scaledAlpha / alphaScale;
   double gamma = 1.0 / (alpha);
 
   std::unordered_map<std::string, double> distribution;
@@ -1685,6 +1731,7 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
   const Eigen::VectorXd dominantVector = dominantChannelPTM.reshaped(numPTMEntries, 1).eval();
   const Eigen::VectorXd deltaVector = targetVector - dominantVector;
   const double dominantChannelDistance = deltaVector.norm() / std::max(1.0, dominantVector.norm());
+  const double alphaScale = dominantChannelDistance > 0.0 ? dominantChannelDistance : 1.0;
   // Prevent sub-validation PTM roundoff from distorting CLP row scaling.
   Eigen::VectorXd solverDeltaVector = deltaVector;
   for (Eigen::Index entryIndex = 0; entryIndex < solverDeltaVector.size(); ++entryIndex) {
@@ -1758,7 +1805,7 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
     standardCol += 2;
   }
   standardEqA.col(standardNumVars - 1).head(numPTMEntries) =
-      -solverDeltaVector;
+      -solverDeltaVector / alphaScale;
 
   Eigen::MatrixXd standardIneqA(standardNumIneqConst, standardNumVars);
   standardIneqA.setZero();
@@ -1767,8 +1814,10 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
     standardIneqA(0, 2 * dominantChannelIndex + 1) = -1.0;
     standardIneqA(1, 2 * dominantChannelIndex) = 1.0;
     standardIneqA(1, 2 * dominantChannelIndex + 1) = -1.0;
-    standardIneqA(0, standardNumVars - 1) = dominantChannelDistance / PTM_DISTANCE_BAND_FACTOR;
-    standardIneqA(1, standardNumVars - 1) = PTM_DISTANCE_BAND_FACTOR * dominantChannelDistance;
+    standardIneqA(0, standardNumVars - 1) =
+        dominantChannelDistance / (PTM_DISTANCE_BAND_FACTOR * alphaScale);
+    standardIneqA(1, standardNumVars - 1) =
+        PTM_DISTANCE_BAND_FACTOR * dominantChannelDistance / alphaScale;
   }
 
   CoinPackedMatrix standardMatrix(false, 0, 0);
@@ -1796,10 +1845,14 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
 
   std::vector<double> standardLowerBounds(standardNumVars, 0.0);
   std::vector<double> standardUpperBounds(standardNumVars, COIN_DBL_MAX);
-  standardLowerBounds[standardNumVars - 1] = 1.0 + TOLERANCE;
+  standardLowerBounds[standardNumVars - 1] =
+      (1.0 + TOLERANCE) * alphaScale;
   if (!includeDominantChannel && dominantChannelDistance > 0.0) {
-    standardLowerBounds[standardNumVars - 1] = std::max(1.0 + TOLERANCE, 1.0 / (PTM_DISTANCE_BAND_FACTOR * dominantChannelDistance));
-    standardUpperBounds[standardNumVars - 1] = PTM_DISTANCE_BAND_FACTOR / dominantChannelDistance;
+    standardLowerBounds[standardNumVars - 1] = std::max(
+        (1.0 + TOLERANCE) * alphaScale,
+        alphaScale / (PTM_DISTANCE_BAND_FACTOR * dominantChannelDistance));
+    standardUpperBounds[standardNumVars - 1] =
+        PTM_DISTANCE_BAND_FACTOR * alphaScale / dominantChannelDistance;
   }
   std::vector<double> standardRowLowerBounds(
       standardEqB.data(),
@@ -1814,7 +1867,10 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
 
   ClpSimplex standardModel;
   standardModel.setLogLevel(0);
-  standardModel.setPrimalTolerance(std::max(TOLERANCE / 10000.0, 1e-8));
+  const double standardSolverPrimalTolerance =
+      std::max(TOLERANCE / 10000.0, 1e-8);
+  standardModel.setPrimalTolerance(
+      standardSolverPrimalTolerance);
   standardModel.loadProblem(
       standardMatrix,
       standardLowerBounds.data(),
@@ -1822,47 +1878,86 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
       standardObjective.data(),
       standardRowLowerBounds.data(),
       standardRowUpperBounds.data());
-  standardModel.primal();
-  bool finiteStandardSolution = standardModel.primalColumnSolution() != nullptr;
-  for (int variableIndex = 0;
-       finiteStandardSolution && variableIndex < standardNumVars;
-       ++variableIndex) {
-    finiteStandardSolution =
-        std::isfinite(standardModel.primalColumnSolution()[variableIndex]);
-  }
-  if (finiteStandardSolution) {
+
+  const auto ValidateStandardSolution = [&]() {
+    const double* candidate =
+        standardModel.primalColumnSolution();
+    if (candidate == nullptr) {
+      return false;
+    }
+    for (int variableIndex = 0;
+         variableIndex < standardNumVars;
+         ++variableIndex) {
+      if (!std::isfinite(candidate[variableIndex]) ||
+          candidate[variableIndex] <
+              standardLowerBounds[variableIndex] -
+                  standardSolverPrimalTolerance ||
+          candidate[variableIndex] >
+              standardUpperBounds[variableIndex] +
+                  standardSolverPrimalTolerance) {
+        return false;
+      }
+    }
+
     const Eigen::Map<const Eigen::VectorXd> candidateSolution(
-        standardModel.primalColumnSolution(),
+        candidate,
         standardNumVars);
     const double equalityResidual =
-        (standardEqA * candidateSolution - standardEqB).norm();
-    finiteStandardSolution =
-        std::isfinite(equalityResidual) &&
-        equalityResidual <= frobeniusTolerance;
-  }
+        (standardEqA * candidateSolution -
+         standardEqB).norm();
+    const double candidateGamma =
+        alphaScale /
+        candidate[standardNumVars - 1];
+    const double reconstructedEqualityResidual =
+        candidateGamma * equalityResidual;
+    if (!std::isfinite(equalityResidual) ||
+        !std::isfinite(reconstructedEqualityResidual) ||
+        reconstructedEqualityResidual >
+            standardSolverPrimalTolerance) {
+      return false;
+    }
+
+    for (Eigen::Index rowIndex = 0;
+         rowIndex < standardIneqA.rows();
+         ++rowIndex) {
+      const double rowActivity =
+          standardIneqA.row(rowIndex).dot(
+              candidateSolution);
+      const std::size_t constraintIndex =
+          CheckedIntegerCast<std::size_t>(
+              standardEqA.rows() + rowIndex,
+              "CalculateSparseChannelDistribution inequality row index");
+      if (!std::isfinite(rowActivity) ||
+          rowActivity <
+              standardRowLowerBounds[constraintIndex] -
+                  standardSolverPrimalTolerance ||
+          rowActivity >
+              standardRowUpperBounds[constraintIndex] +
+                  standardSolverPrimalTolerance) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  standardModel.primal();
+  bool validStandardSolution =
+      ValidateStandardSolution();
   if (!(standardModel.status() == 0 && standardModel.problemStatus() == 0 &&
-        finiteStandardSolution)) {
+        validStandardSolution)) {
     standardModel.dual();
-    finiteStandardSolution = standardModel.primalColumnSolution() != nullptr;
-    for (int variableIndex = 0;
-         finiteStandardSolution && variableIndex < standardNumVars;
-         ++variableIndex) {
-      finiteStandardSolution =
-          std::isfinite(standardModel.primalColumnSolution()[variableIndex]);
-    }
-    if (finiteStandardSolution) {
-      const Eigen::Map<const Eigen::VectorXd> candidateSolution(
-          standardModel.primalColumnSolution(),
-          standardNumVars);
-      const double equalityResidual =
-          (standardEqA * candidateSolution - standardEqB).norm();
-      finiteStandardSolution =
-          std::isfinite(equalityResidual) &&
-          equalityResidual <= frobeniusTolerance;
-    }
+    validStandardSolution =
+        ValidateStandardSolution();
   }
-  if (!(standardModel.status() == 0 && standardModel.problemStatus() == 0 &&
-        finiteStandardSolution)) {
+  const bool validatedWeakNoiseSolution =
+      !includeDominantChannel &&
+      dominantChannelDistance <=
+          standardSolverPrimalTolerance &&
+      validStandardSolution;
+  if (!(standardModel.status() == 0 &&
+        standardModel.problemStatus() == 0 &&
+        validStandardSolution) &&
+      !validatedWeakNoiseSolution) {
     throw std::runtime_error(
         "CalculateSparseChannelDistribution: CLP did not return a feasible dense decomposition. "
         "status=" + std::to_string(standardModel.status()) +
@@ -1880,7 +1975,7 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
     standardProxyL1 += standardPositiveProxyWeights[channelIndex] +
         standardNegativeProxyWeights[channelIndex];
   }
-  const double standardAlpha = standardSolution[standardNumVars - 1];
+  const double standardScaledAlpha = standardSolution[standardNumVars - 1];
   const double sparseProxyL1UpperBound = 1.05 * standardProxyL1;
 
   SCIP* scip = nullptr;
@@ -1946,11 +2041,15 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
 
     const double alphaLowerBound =
         (!includeDominantChannel && dominantChannelDistance > 0.0)
-            ? std::max(1.0 + TOLERANCE, 1.0 / (PTM_DISTANCE_BAND_FACTOR * dominantChannelDistance))
-            : 1.0 + TOLERANCE;
+            ? std::max(
+                  (1.0 + TOLERANCE) * alphaScale,
+                  alphaScale /
+                      (PTM_DISTANCE_BAND_FACTOR * dominantChannelDistance))
+            : (1.0 + TOLERANCE) * alphaScale;
     const double alphaUpperBound =
         (!includeDominantChannel && dominantChannelDistance > 0.0)
-            ? PTM_DISTANCE_BAND_FACTOR / dominantChannelDistance
+            ? PTM_DISTANCE_BAND_FACTOR * alphaScale /
+                  dominantChannelDistance
             : SCIPinfinity(scip);
     RequireScipSuccess(
         SCIPcreateVarBasic(
@@ -2051,7 +2150,8 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
               scip,
               dominantWeightUpperBoundConstraint,
               alphaVar,
-              dominantChannelDistance / PTM_DISTANCE_BAND_FACTOR),
+              dominantChannelDistance /
+                  (PTM_DISTANCE_BAND_FACTOR * alphaScale)),
           "adding the alpha dominant-weight upper-bound coefficient");
       RequireScipSuccess(
           SCIPaddCons(scip, dominantWeightUpperBoundConstraint),
@@ -2089,7 +2189,8 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
               scip,
               dominantWeightLowerBoundConstraint,
               alphaVar,
-              PTM_DISTANCE_BAND_FACTOR * dominantChannelDistance),
+              PTM_DISTANCE_BAND_FACTOR *
+                  dominantChannelDistance / alphaScale),
           "adding the alpha dominant-weight lower-bound coefficient");
       RequireScipSuccess(
           SCIPaddCons(scip, dominantWeightLowerBoundConstraint),
@@ -2202,7 +2303,8 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
                 -coefficient),
             "adding negative reconstruction coefficient for " + optimizedChannelLabels[channelIndex]);
       }
-      const double alphaCoefficient = -solverDeltaVector(entryIndex);
+      const double alphaCoefficient =
+          -solverDeltaVector(entryIndex) / alphaScale;
       if (alphaCoefficient != 0.0) {
         RequireScipSuccess(
             SCIPaddCoefLinear(scip, reconstructionConstraint, alphaVar, alphaCoefficient),
@@ -2255,7 +2357,11 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
         SCIPcreateSol(scip, &warmStartSolution, nullptr),
         "creating the warm-start solution");
     RequireScipSuccess(
-        SCIPsetSolVal(scip, warmStartSolution, alphaVar, standardAlpha),
+        SCIPsetSolVal(
+            scip,
+            warmStartSolution,
+            alphaVar,
+            standardScaledAlpha),
         "setting a warm-start alpha value");
     for (int channelIndex = 0; channelIndex < numOptimizedChannels; ++channelIndex) {
       const double absProxyWeight =
@@ -2293,7 +2399,9 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
 
     std::unordered_map<std::string, double> distribution;
     distribution.reserve(relevantBasisChannelPTMs.size());
-    const double alpha = SCIPgetSolVal(scip, bestSolution, alphaVar);
+    const double scaledAlpha =
+        SCIPgetSolVal(scip, bestSolution, alphaVar);
+    const double alpha = scaledAlpha / alphaScale;
     const double gamma = 1.0 / alpha;
     double proxyL1 = 0.0;
     if (!includeDominantChannel) {
@@ -2927,7 +3035,7 @@ std::unordered_map<std::string, double> CalculateRestrictedChannelDistribution(
     return CalculateChannelDistribution(channelPTM, targetInfidelity, restrictedBasis);
   } catch (const std::runtime_error& error) {
     throw std::runtime_error(
-        "CalculateRestrictedChannelDistribution: restricted basis does not support the requested distribution. " +
+        "CalculateRestrictedChannelDistribution: restricted solve failed for the supplied basis. " +
         std::string(error.what()));
   }
 }
@@ -3177,11 +3285,16 @@ double AverageInfidelityObjective(
     void* data) {
   (void)(grad);
   auto* dataPtr = static_cast<std::tuple<double, std::size_t, const ChannelBase*>*>(data);
-  double targetInfidelity = std::get<0>(*dataPtr);
+  const double targetInfidelity = std::get<0>(*dataPtr);
   const std::size_t numQubits = std::get<1>(*dataPtr);
   auto* channel = std::get<2>(*dataPtr);
-  auto krausOps = channel->GenerateKrausOperators(channelStrength[0], numQubits);
-  return std::abs(CalculateAverageChannelInfidelity(krausOps) - targetInfidelity);
+
+  try {
+    const auto krausOps = channel->GenerateKrausOperators(channelStrength[0], numQubits);
+    return std::abs(CalculateAverageChannelInfidelity(krausOps) - targetInfidelity);
+  } catch (const std::exception&) {
+    return 2.0;
+  }
 }
 
 CompMatr1 BuildCompMatr1(const Eigen::MatrixXcd& matrix) {

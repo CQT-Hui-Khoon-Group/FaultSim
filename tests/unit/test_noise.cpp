@@ -30,8 +30,10 @@
 #include <Simulation/Noise/Localization/Localization.hpp>
 #include <Simulation/Utility/Utility.hpp>
 #include <test_paths.hpp>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <Eigen/Dense>
 
@@ -1201,14 +1203,18 @@ TEST_F(NoiseTest, EventProbabilityUsesRecordedChannelIdentity) {
     const double expectedProbability =
         AbsoluteProbability(hadamardChannelIndex) *
         AbsoluteProbability(idleChannelIndex);
-    const double allIdentityProbability =
-        noise.localization().GetAllIdentityProbability(noise, noiseParameter);
+    const double allIdentityLogProbability =
+        noise.localization().GetAllIdentityLogProbability(noise, noiseParameter);
     EXPECT_NEAR(
-        noise.localization().GetEventProbability(noise, noiseParameter, trialData),
+        std::exp(noise.localization().GetEventLogProbability(noise, noiseParameter, trialData)),
         expectedProbability,
         1e-12);
     EXPECT_NEAR(
-        noise.localization().GetEventProbability(noise, noiseParameter, trialData, allIdentityProbability),
+        std::exp(noise.localization().GetEventLogProbability(
+            noise,
+            noiseParameter,
+            trialData,
+            allIdentityLogProbability)),
         expectedProbability,
         1e-12);
 }
@@ -1275,15 +1281,19 @@ TEST_F(NoiseTest, EventProbabilityIncludesNoFaultSitesForHeterogeneousTrials) {
 
     const auto& weights = noise.localization().GetEncodedLocalizedWeights();
     const double expectedProbability = AbsoluteX(weights[0]) * AbsoluteX(weights[1]) * IdentityFactor(weights[2]);
-    const double allIdentityProbability =
-        noise.localization().GetAllIdentityProbability(noise, noiseParameter);
+    const double allIdentityLogProbability =
+        noise.localization().GetAllIdentityLogProbability(noise, noiseParameter);
 
     EXPECT_NEAR(
-        noise.localization().GetEventProbability(noise, noiseParameter, trialData),
+        std::exp(noise.localization().GetEventLogProbability(noise, noiseParameter, trialData)),
         expectedProbability,
         1e-12);
     EXPECT_NEAR(
-        noise.localization().GetEventProbability(noise, noiseParameter, trialData, allIdentityProbability),
+        std::exp(noise.localization().GetEventLogProbability(
+            noise,
+            noiseParameter,
+            trialData,
+            allIdentityLogProbability)),
         expectedProbability,
         1e-12);
 }
@@ -1338,18 +1348,94 @@ TEST_F(NoiseTest, EventProbabilityHandlesZeroIdentityFaultLocations) {
     ASSERT_NEAR(distribution.at("I"), 0.0, 1e-12);
 
     const double expectedProbability = distribution.at("X") * distribution.at("X");
-    const double allIdentityProbability =
-        noise.localization().GetAllIdentityProbability(noise, noiseParameter);
-    EXPECT_NEAR(allIdentityProbability, 1.0, 1e-12);
+    const double allIdentityLogProbability =
+        noise.localization().GetAllIdentityLogProbability(noise, noiseParameter);
+    EXPECT_NEAR(allIdentityLogProbability, 0.0, 1e-12);
 
     EXPECT_NEAR(
-        noise.localization().GetEventProbability(noise, noiseParameter, trialData),
+        std::exp(noise.localization().GetEventLogProbability(noise, noiseParameter, trialData)),
         expectedProbability,
         1e-12);
     EXPECT_NEAR(
-        noise.localization().GetEventProbability(noise, noiseParameter, trialData, allIdentityProbability),
+        std::exp(noise.localization().GetEventLogProbability(
+            noise,
+            noiseParameter,
+            trialData,
+            allIdentityLogProbability)),
         expectedProbability,
         1e-12);
+}
+
+///////////////////////////////////////////
+/// @brief Log event probabilities remain representable below the ordinary double range.
+///////////////////////////////////////////
+TEST_F(NoiseTest, EventLogProbabilityRemainsFiniteBelowOrdinaryDoubleRange) {
+    const std::string noiseFile = CreateNoiseFile(
+        "test_noise_event_log_underflow.json",
+        R"json({
+  "useTwoQubitChannels": false,
+  "relativeChannelInfidelity": true,
+  "logicalNoise": {
+    "gates": "ALL",
+    "initialization": false,
+    "measurement": false
+  },
+  "physicalNoise": [
+    { "gateType": "H", "channel": "Depolarizing(X:1|Y:0|Z:0)", "channelInfidelity": 1.0 }
+  ]
+})json");
+
+    constexpr std::size_t scheduleSize = 10000;
+    const std::tuple<double, double, std::size_t> noiseRange = {0.1, 0.1, 1};
+    Noise noise(noiseFile, noiseRange);
+
+    CircuitLayout layout(scheduleSize);
+    for (InstructionCycle& cycle : layout) {
+        cycle["H"].push_back(QubitCoordinates{{0}});
+    }
+    std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
+        {"UnderflowCircuit", layout}};
+    std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+        {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "UnderflowCircuit"}}}};
+    Encoding encoding("None");
+    encoding().Initialize(circuitLayouts, initObs, noise, false, false);
+    noise.localization().Initialize(encoding, noise);
+    noise.localization().UpdateNoiseParameter(0.1, 1);
+    noise.localization().ConstructNoiseMap(encoding, noise);
+
+    const auto& encodedLocalizedSchedule =
+        noise.localization().GetEncodedLocalizedSchedule();
+    ASSERT_EQ(encodedLocalizedSchedule.size(), scheduleSize);
+
+    SampledFaultConfiguration faultConfiguration;
+    AppendSampledFault(
+        faultConfiguration,
+        0,
+        GetSerializedFaultOperationLabelIndexMap().at("X"),
+        encodedLocalizedSchedule);
+    TrialData trialData;
+    trialData.SetFaultConfiguration(faultConfiguration);
+
+    const double allIdentityLogProbability =
+        noise.localization().GetAllIdentityLogProbability(noise, 0.1);
+    const double eventLogProbability =
+        noise.localization().GetEventLogProbability(
+            noise,
+            0.1,
+            trialData,
+            allIdentityLogProbability);
+
+    EXPECT_TRUE(std::isfinite(allIdentityLogProbability));
+    EXPECT_TRUE(std::isfinite(eventLogProbability));
+    EXPECT_LT(
+        allIdentityLogProbability,
+        std::log(std::numeric_limits<double>::denorm_min()));
+    EXPECT_DOUBLE_EQ(
+        noise.localization().GetEventLogProbability(
+            noise,
+            0.1,
+            trialData),
+        eventLogProbability);
 }
 
 ///////////////////////////////////////////

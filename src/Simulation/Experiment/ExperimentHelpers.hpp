@@ -303,7 +303,7 @@ void AccumulateTrialStats(
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Appends imported trials and fills per-row probability buffers.
 ///
-/// Reuses per-parameter all-identity products when computing event probabilities
+/// Reuses per-parameter all-identity log probabilities when computing event log probabilities
 /// for import rejection targets.
 ///
 /// @param trialBatch Pending trials read from disk, cleared after processing.
@@ -312,13 +312,13 @@ void AccumulateTrialStats(
 /// @param rejectCount Number of rejection targets.
 /// @param rejectTargets Noise parameters used as rejection targets.
 /// @param referanceNoiseParameter Reference noise parameter at which trials were simulated.
-/// @param localization Localization model for event probabilities.
+/// @param localization Localization model for event log probabilities.
 /// @param noise Noise model providing channel sampling distributions.
 /// @param trialWeight Per-trial importance weights.
 /// @param trialExpectation Per-trial observable expectations.
 /// @param trialAttemptMass Per-trial attempt mass for protocol rejection.
-/// @param referenceEventProbability Per-trial reference event probabilities.
-/// @param targetEventProbabilityFlat Row-major `trial x rejectCount` target probabilities.
+/// @param referenceEventLogProbabilities Per-trial reference event log probabilities.
+/// @param targetEventLogProbabilitiesFlat Row-major `trial x rejectCount` target log probabilities.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 void AppendImportTrialBatch(
     std::vector<TrialData>& trialBatch,
@@ -332,8 +332,8 @@ void AppendImportTrialBatch(
     std::vector<double>& trialWeight,
     std::vector<double>& trialExpectation,
     std::vector<double>& trialAttemptMass,
-    std::vector<double>& referenceEventProbability,
-    std::vector<double>& targetEventProbabilityFlat);
+    std::vector<double>& referenceEventLogProbabilities,
+    std::vector<double>& targetEventLogProbabilitiesFlat);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Computes per-target log importance-weight cutoffs for import rejection sampling.
@@ -341,16 +341,16 @@ void AppendImportTrialBatch(
 /// @param rowCount Number of loaded reference trials.
 /// @param rejectCount Number of reject targets.
 /// @param massCoverage Target cumulative mass in `(0,1]`.
-/// @param referenceEventProbability Per-trial reference event probabilities.
-/// @param targetEventProbabilityFlat Row-major `trial x rejectCount` target probabilities.
+/// @param referenceEventLogProbabilities Per-trial reference event log probabilities.
+/// @param targetEventLogProbabilitiesFlat Row-major `trial x rejectCount` target log probabilities.
 /// @return Per-target log cutoffs; non-finite entries mean no valid weights for that target.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::vector<double> ComputeImportRejectionCutoffs(
     std::size_t rowCount,
     std::size_t rejectCount,
     double massCoverage,
-    const std::vector<double>& referenceEventProbability,
-    const std::vector<double>& targetEventProbabilityFlat);
+    const std::vector<double>& referenceEventLogProbabilities,
+    const std::vector<double>& targetEventLogProbabilitiesFlat);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Stochastically accepts trials and accumulates import stats per reject target.
@@ -358,8 +358,8 @@ std::vector<double> ComputeImportRejectionCutoffs(
 /// @param rowCount Number of loaded reference trials.
 /// @param rejectCount Number of reject targets.
 /// @param logImportRejectionCutoffs Per-target log cutoffs from ComputeImportRejectionCutoffs().
-/// @param referenceEventProbability Per-trial reference event probabilities.
-/// @param targetEventProbabilityFlat Row-major `trial x rejectCount` target probabilities.
+/// @param referenceEventLogProbabilities Per-trial reference event log probabilities.
+/// @param targetEventLogProbabilitiesFlat Row-major `trial x rejectCount` target log probabilities.
 /// @param trialWeight Per-trial importance weights at the reference noise parameter.
 /// @param trialExpectation Per-trial observable expectations.
 /// @param trialAttemptMass Per-trial attempt mass for protocol rejection.
@@ -369,8 +369,8 @@ std::vector<ExperimentStats> AccumulateImportRejectionStats(
     std::size_t rowCount,
     std::size_t rejectCount,
     const std::vector<double>& logImportRejectionCutoffs,
-    const std::vector<double>& referenceEventProbability,
-    const std::vector<double>& targetEventProbabilityFlat,
+    const std::vector<double>& referenceEventLogProbabilities,
+    const std::vector<double>& targetEventLogProbabilitiesFlat,
     const std::vector<double>& trialWeight,
     const std::vector<double>& trialExpectation,
     const std::vector<double>& trialAttemptMass);

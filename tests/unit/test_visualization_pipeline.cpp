@@ -14,21 +14,27 @@
 
 #include <gtest/gtest.h>
 #include <Simulation/Circuit/Circuit.hpp>
+#include <Simulation/Encoding/Encoding.hpp>
 #include <Simulation/Experiment/Experiment.hpp>
 #include <Simulation/Logging/Logging.hpp>
+#include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Utility/Utility.hpp>
 #include <Simulation/Visualization/Visualization.hpp>
 #include <test_paths.hpp>
 
 #include <algorithm>
+#include <bit>
+#include <cstdint>
 #include <cstdlib>
-#include <stdexcept>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <set>
 #include <sstream>
+#include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
@@ -43,6 +49,17 @@
 namespace {
 
 constexpr const char* DEFAULT_PHYSICAL_METRIC = "ChannelInfidelity(WRST)";
+
+bool IsIeeeFinite(double value) {
+  const std::uint64_t bits = std::bit_cast<std::uint64_t>(value);
+  return (bits & 0x7ff0000000000000ULL) != 0x7ff0000000000000ULL;
+}
+
+bool IsIeeeNan(double value) {
+  const std::uint64_t bits = std::bit_cast<std::uint64_t>(value);
+  return (bits & 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL &&
+         (bits & 0x000fffffffffffffULL) != 0;
+}
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Returns whether a gnuplot executable is discoverable on this host.
@@ -305,6 +322,257 @@ protected:
 
 }  // namespace
 
+TEST_F(VisualizationPipelineTest, PhysicalMetricConversionAcceptsEquivalentActiveMappings) {
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-5, 1e-1, 5};
+  Noise noise(
+      "Depolarizing[GateLevel(1|1|0.5)]",
+      noiseRange,
+      "ChannelInfidelity(WRST)");
+  Encoding encoding("None");
+  const CircuitLayout layout = {
+      {{"H", {{0}}}, {"CNOT", {{1}, {2}}}}
+  };
+  const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
+      {"MetricConversionCircuit", layout}
+  };
+  const std::unordered_map<
+      PauliEigenstate,
+      std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+      {PauliEigenstate{},
+       {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}, {{2}, 'Z'}}},
+         "MetricConversionCircuit"}}}
+  };
+  encoding().Initialize(
+      circuitLayouts,
+      initObs,
+      noise,
+      false,
+      false);
+  noise.localization().Initialize(
+      encoding,
+      noise);
+
+  const auto& schedule =
+      noise.localization().GetEncodedLocalizedSchedule();
+  const auto& multipliers =
+      noise.localization().GetEncodedLocalizedWeights();
+  ASSERT_EQ(schedule.size(), 2u);
+  ASSERT_EQ(multipliers.size(), 2u);
+
+  const double convertedValue =
+      ConvertChannelPhysicalMetricValue(
+          noise,
+          1e-3,
+          "ChannelInfidelity(WRST)",
+          "ChannelInfidelity(AVG)");
+  const double reverseConvertedValue =
+      ConvertChannelPhysicalMetricValue(
+          noise,
+          1e-3,
+          "ChannelInfidelity(AVG)",
+          "ChannelInfidelity(WRST)");
+
+  EXPECT_TRUE(IsIeeeFinite(convertedValue));
+  EXPECT_TRUE(IsIeeeFinite(reverseConvertedValue));
+
+  std::vector<double> configuredEquivalentValues;
+  std::vector<double> reverseConfiguredEquivalentValues;
+  configuredEquivalentValues.reserve(schedule.size());
+  reverseConfiguredEquivalentValues.reserve(schedule.size());
+  for (std::size_t index = 0; index < schedule.size(); ++index) {
+    const auto& [location, channelIndex] = schedule[index];
+    const std::size_t numQubits =
+        location.qubits.size() == 2 &&
+                TWO_QUBIT_OPERATIONS.contains(location.operationType)
+            ? 2
+            : 1;
+    const double multiplier = multipliers[index];
+    const auto krausOperators = noise.GetChannel(channelIndex)()
+                                    .GetKrausOperators(
+                                        multiplier * 1e-3,
+                                        numQubits);
+    configuredEquivalentValues.push_back(
+        CalculateAverageChannelInfidelity(krausOperators) / multiplier);
+    reverseConfiguredEquivalentValues.push_back(
+        noise.GetChannel(channelIndex)().ResolveChannelInfidelity(
+            multiplier * 1e-3,
+            numQubits,
+            "ChannelInfidelity(AVG)") / multiplier);
+  }
+
+  EXPECT_NEAR(
+      configuredEquivalentValues[0],
+      configuredEquivalentValues[1],
+      1e-10);
+  EXPECT_NEAR(convertedValue, configuredEquivalentValues[0], 1e-10);
+  EXPECT_NEAR(
+      reverseConfiguredEquivalentValues[0],
+      reverseConfiguredEquivalentValues[1],
+      1e-10);
+  EXPECT_NEAR(
+      reverseConvertedValue,
+      reverseConfiguredEquivalentValues[0],
+      1e-10);
+}
+
+TEST_F(VisualizationPipelineTest, PhysicalMetricConversionRejectsDifferentActiveMappings) {
+  const std::string noiseFilename =
+      "test_visualization_metric_conversion_mismatch.json";
+  WriteTestNoiseConfigFile(
+      noiseFilename,
+      R"json({
+  "useTwoQubitChannels": false,
+  "relativeChannelInfidelity": true,
+  "logicalNoise": {
+    "gates": "ALL",
+    "initialization": false,
+    "measurement": false
+  },
+  "physicalNoise": [
+    {
+      "gateType": "H",
+      "channel": "Depolarizing(X:1|Y:1|Z:1)",
+      "channelInfidelity": 1.0
+    },
+    {
+      "gateType": "X",
+      "channel": "AmplitudeDamping",
+      "channelInfidelity": 1.0
+    }
+  ]
+})json");
+
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-5, 1e-1, 5};
+  Noise noise(
+      noiseFilename,
+      noiseRange,
+      "ChannelInfidelity(WRST)");
+  Encoding encoding("None");
+  const CircuitLayout layout = {
+      {{"H", {{0}}}, {"X", {{1}}}}
+  };
+  const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
+      {"MetricConversionCircuit", layout}
+  };
+  const std::unordered_map<
+      PauliEigenstate,
+      std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+      {PauliEigenstate{},
+       {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}},
+         "MetricConversionCircuit"}}}
+  };
+  encoding().Initialize(
+      circuitLayouts,
+      initObs,
+      noise,
+      false,
+      false);
+  noise.localization().Initialize(
+      encoding,
+      noise);
+
+  const auto& schedule =
+      noise.localization().GetEncodedLocalizedSchedule();
+  ASSERT_EQ(schedule.size(), 2u);
+  EXPECT_NE(schedule[0].second, schedule[1].second);
+
+  const double convertedValue =
+      ConvertChannelPhysicalMetricValue(
+          noise,
+          1e-3,
+          "ChannelInfidelity(WRST)",
+          "ChannelInfidelity(AVG)");
+  const double reverseConvertedValue =
+      ConvertChannelPhysicalMetricValue(
+          noise,
+          1e-3,
+          "ChannelInfidelity(AVG)",
+          "ChannelInfidelity(WRST)");
+
+  std::filesystem::remove(NOISE_CONFIG_DIR / noiseFilename);
+
+  EXPECT_TRUE(IsIeeeNan(convertedValue));
+  EXPECT_TRUE(IsIeeeNan(reverseConvertedValue));
+}
+
+TEST_F(VisualizationPipelineTest, PhysicalMetricConversionIgnoresUnusedConfiguredChannels) {
+  const std::string noiseFilename =
+      "test_visualization_metric_conversion_unused_channel.json";
+  WriteTestNoiseConfigFile(
+      noiseFilename,
+      R"json({
+  "useTwoQubitChannels": false,
+  "relativeChannelInfidelity": true,
+  "logicalNoise": {
+    "gates": "ALL",
+    "initialization": false,
+    "measurement": false
+  },
+  "physicalNoise": [
+    {
+      "gateType": "H",
+      "channel": "Depolarizing(X:1|Y:1|Z:1)",
+      "channelInfidelity": 1.0
+    },
+    {
+      "gateType": "X",
+      "channel": "AmplitudeDamping",
+      "channelInfidelity": 1.0
+    }
+  ]
+})json");
+
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-5, 1e-1, 5};
+  Noise noise(
+      noiseFilename,
+      noiseRange,
+      "ChannelInfidelity(WRST)");
+  Encoding encoding("None");
+  const CircuitLayout layout = {
+      {{"H", {{0}}}}
+  };
+  const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
+      {"MetricConversionCircuit", layout}
+  };
+  const std::unordered_map<
+      PauliEigenstate,
+      std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+      {PauliEigenstate{},
+       {{PauliOperator{false, {{{0}, 'Z'}}},
+         "MetricConversionCircuit"}}}
+  };
+  encoding().Initialize(
+      circuitLayouts,
+      initObs,
+      noise,
+      false,
+      false);
+  noise.localization().Initialize(
+      encoding,
+      noise);
+
+  const auto& schedule =
+      noise.localization().GetEncodedLocalizedSchedule();
+  ASSERT_EQ(schedule.size(), 1u);
+
+  const double convertedValue =
+      ConvertChannelPhysicalMetricValue(
+          noise,
+          1e-3,
+          "ChannelInfidelity(WRST)",
+          "ChannelInfidelity(AVG)");
+  const double expectedValue =
+      CalculateAverageChannelInfidelity(
+          noise.GetChannel(schedule.front().second)().GetKrausOperators(
+              1e-3,
+              1));
+
+  std::filesystem::remove(NOISE_CONFIG_DIR / noiseFilename);
+
+  EXPECT_TRUE(IsIeeeFinite(convertedValue));
+  EXPECT_NEAR(convertedValue, expectedValue, 1e-10);
+}
+
 TEST_F(VisualizationPipelineTest, PhysicalDiagnosticProgressLabelsIncludeAverageMetric) {
   std::filesystem::remove_all(
       RESULTS_PATH / "Visualizations" / "ChannelStrength" /
@@ -355,6 +623,554 @@ TEST_F(VisualizationPipelineTest, PhysicalDiagnosticProgressLabelsIncludeWorstCa
   EXPECT_NE(
       output.find("Visualization | Fault Probability | Worst-Case Channel Infidelity"),
       std::string::npos);
+}
+
+TEST_F(VisualizationPipelineTest, OneQubitChannelDiagnosticsMatchAverageMetric) {
+  constexpr double minPhysicalMetric = 1e-3;
+  constexpr double maxPhysicalMetric = 2e-3;
+  constexpr std::size_t resolution = 2;
+  const std::string physicalMetric = "ChannelInfidelity(AVG)";
+  const std::string plotExtension = "svg";
+  const std::string noiseScheme =
+      "NonunitaryWithFixedRatios(3|2)[GateLevel(0)]";
+
+  EXPECT_NO_THROW(RunVisualizationQuiet([&] {
+    VisualizeChannelStrength(
+        {noiseScheme},
+        minPhysicalMetric,
+        maxPhysicalMetric,
+        resolution,
+        physicalMetric,
+        plotExtension);
+    VisualizeFaultProbability(
+        {noiseScheme},
+        minPhysicalMetric,
+        maxPhysicalMetric,
+        resolution,
+        physicalMetric,
+        plotExtension);
+    VisualizeNegativity(
+        {noiseScheme},
+        minPhysicalMetric,
+        maxPhysicalMetric,
+        resolution,
+        physicalMetric,
+        plotExtension);
+    VisualizeProxyNegativity(
+        {noiseScheme},
+        minPhysicalMetric,
+        maxPhysicalMetric,
+        resolution,
+        physicalMetric,
+        plotExtension,
+        false);
+    VisualizeStratifiedTrialWeight(
+        {noiseScheme},
+        minPhysicalMetric,
+        maxPhysicalMetric,
+        resolution,
+        physicalMetric,
+        plotExtension);
+    VisualizeDistributions(
+        {noiseScheme},
+        minPhysicalMetric,
+        maxPhysicalMetric,
+        resolution,
+        physicalMetric,
+        plotExtension,
+        "ExactDistribution",
+        false);
+    VisualizeDistributions(
+        {noiseScheme},
+        minPhysicalMetric,
+        maxPhysicalMetric,
+        resolution,
+        physicalMetric,
+        plotExtension,
+        "SamplingDistribution",
+        false);
+  }));
+
+  const auto noiseRange =
+      std::make_tuple(minPhysicalMetric, maxPhysicalMetric, resolution);
+  Noise noise(noiseScheme, noiseRange, physicalMetric);
+  const Channel& channel = noise.GetChannel(0);
+  const std::filesystem::path physicalMetricPath =
+      FilesystemPathSanitizer(physicalMetric);
+  const std::filesystem::path relativeSeriesPath =
+      std::filesystem::path(noise.GetNoiseIdentifier(true)) /
+      "Channel_0" /
+      channel().GetChannelIdentifier(true) /
+      "1Q";
+
+  const double channelInfidelity =
+      channel().ResolveChannelInfidelity(
+          minPhysicalMetric,
+          1,
+          physicalMetric);
+  const double channelStrength =
+      channel().GetStrength(channelInfidelity, 1);
+  const auto exactDistribution =
+      channel().GetExactDistribution(channelInfidelity, 1);
+  const auto samplingDistribution =
+      channel().GetSamplingDistribution(channelInfidelity, 1);
+
+  const auto strengthData = ReadData(
+      RESULTS_PATH / "CollatedData" / "ChannelStrength" /
+      physicalMetricPath / relativeSeriesPath /
+      "ChannelStrength_Data.txt");
+  ASSERT_EQ(strengthData.size(), 2u);
+  ASSERT_EQ(strengthData[0].size(), resolution);
+  EXPECT_NEAR(
+      strengthData[0][0],
+      channelStrength,
+      std::max(1e-10, std::abs(channelStrength) * 5e-4));
+  EXPECT_NEAR(strengthData[1][0], minPhysicalMetric, 1e-12);
+
+  double faultProbability = 0.0;
+  for (const auto& [operation, probability] : samplingDistribution) {
+    if (operation != "I") {
+      faultProbability += probability;
+    }
+  }
+  const auto faultProbabilityData = ReadData(
+      RESULTS_PATH / "CollatedData" / "FaultProbability" /
+      physicalMetricPath / relativeSeriesPath /
+      "FaultProbability_Data.txt");
+  ASSERT_EQ(faultProbabilityData.size(), 2u);
+  EXPECT_NEAR(faultProbabilityData[0][0], minPhysicalMetric, 1e-12);
+  EXPECT_NEAR(
+      faultProbabilityData[1][0],
+      faultProbability,
+      std::max(1e-10, std::abs(faultProbability) * 5e-4));
+
+  double negativity = 0.0;
+  for (const auto& [operation, quasiProbability] : exactDistribution) {
+    (void)operation;
+    if (quasiProbability < 0.0) {
+      negativity += std::abs(quasiProbability);
+    }
+  }
+  const auto negativityData = ReadData(
+      RESULTS_PATH / "CollatedData" / "Negativity" /
+      physicalMetricPath / relativeSeriesPath /
+      "Negativity_Data.txt");
+  ASSERT_EQ(negativityData.size(), 2u);
+  EXPECT_NEAR(negativityData[0][0], minPhysicalMetric, 1e-12);
+  EXPECT_NEAR(
+      negativityData[1][0],
+      negativity,
+      std::max(1e-10, std::abs(negativity) * 5e-4));
+
+  const double identityWeight =
+      exactDistribution.contains("I")
+          ? exactDistribution.at("I")
+          : 0.0;
+  const double proxyNegativity =
+      negativity / (1.0 - identityWeight);
+  const auto proxyNegativityData = ReadData(
+      RESULTS_PATH / "CollatedData" / "ProxyNegativity" /
+      physicalMetricPath / relativeSeriesPath /
+      "ProxyNegativity_Data.txt");
+  ASSERT_EQ(proxyNegativityData.size(), 2u);
+  EXPECT_NEAR(proxyNegativityData[0][0], minPhysicalMetric, 1e-12);
+  EXPECT_NEAR(
+      proxyNegativityData[1][0],
+      proxyNegativity,
+      std::max(1e-10, std::abs(proxyNegativity) * 5e-4));
+
+  const double referenceChannelInfidelity =
+      channel().ResolveChannelInfidelity(
+          1e-5,
+          1,
+          physicalMetric);
+  const auto referenceDistribution =
+      channel().GetExactDistribution(referenceChannelInfidelity, 1);
+  double referenceNegativity = 0.0;
+  for (const auto& [operation, quasiProbability] : referenceDistribution) {
+    (void)operation;
+    if (quasiProbability < 0.0) {
+      referenceNegativity += std::abs(quasiProbability);
+    }
+  }
+  const double referenceIdentityWeight =
+      referenceDistribution.contains("I")
+          ? referenceDistribution.at("I")
+          : 0.0;
+  const double trialWeightBase =
+      1.0 + 2.0 * referenceNegativity /
+      (1.0 - referenceIdentityWeight);
+  const auto stratifiedWeightData = ReadData(
+      RESULTS_PATH / "CollatedData" / "StratifiedTrialWeight" /
+      physicalMetricPath / relativeSeriesPath /
+      "StratifiedTrialWeight_Data.txt");
+  ASSERT_EQ(stratifiedWeightData.size(), 2u);
+  ASSERT_GE(stratifiedWeightData[0].size(), 2u);
+  EXPECT_NEAR(stratifiedWeightData[0][1], 1.0, 1e-12);
+  EXPECT_NEAR(
+      stratifiedWeightData[1][1],
+      trialWeightBase,
+      std::max(1e-10, std::abs(trialWeightBase) * 5e-4));
+
+  const auto noiseParameters =
+      GenerateRange(
+          minPhysicalMetric,
+          maxPhysicalMetric,
+          resolution);
+  const auto CompareDistributionData =
+      [&](const std::string& distributionType, bool sampling) {
+        std::vector<std::unordered_map<std::string, double>> distributions;
+        std::set<std::string> operationLabels;
+        for (const double noiseParameter : noiseParameters) {
+          const double resolvedInfidelity =
+              channel().ResolveChannelInfidelity(
+                  noiseParameter,
+                  1,
+                  physicalMetric);
+          const auto distribution =
+              sampling
+                  ? channel().GetSamplingDistribution(
+                        resolvedInfidelity,
+                        1)
+                  : channel().GetExactDistribution(
+                        resolvedInfidelity,
+                        1);
+          for (const auto& [operation, weight] : distribution) {
+            (void)weight;
+            operationLabels.insert(operation);
+          }
+          distributions.push_back(distribution);
+        }
+
+        const auto data = ReadData(
+            RESULTS_PATH / "CollatedData" /
+            distributionType / physicalMetricPath /
+            relativeSeriesPath /
+            (ToScientificString(minPhysicalMetric) +
+             "_Data.txt"));
+        ASSERT_EQ(data.size(), 2u);
+        ASSERT_EQ(data[1].size(), operationLabels.size());
+
+        std::size_t operationIndex = 0;
+        for (const std::string& operation : operationLabels) {
+          const double expectedWeight =
+              distributions[0].contains(operation)
+                  ? distributions[0].at(operation)
+                  : 0.0;
+          EXPECT_NEAR(
+              data[1][operationIndex],
+              expectedWeight,
+              std::max(
+                  1e-10,
+                  std::abs(expectedWeight) * 5e-4));
+          ++operationIndex;
+        }
+      };
+
+  CompareDistributionData("ExactDistribution", false);
+  CompareDistributionData("SamplingDistribution", true);
+}
+
+TEST_F(VisualizationPipelineTest, ChannelDiagnosticsUseFullNoiseRegistryAndAritySpecificPaths) {
+  const std::string noiseFilename =
+      "test_visualization_multi_channel.json";
+  WriteTestNoiseConfigFile(
+      noiseFilename,
+      R"json({
+  "useTwoQubitChannels": false,
+  "relativeChannelInfidelity": true,
+  "logicalNoise": {
+    "gates": "ALL",
+    "initialization": false,
+    "measurement": false
+  },
+  "physicalNoise": [
+    {
+      "gateType": "H",
+      "channel": "NonunitaryWithFixedRatios(3|2)",
+      "channelInfidelity": 1.0
+    },
+    {
+      "gateType": "I",
+      "channel": "NonunitaryWithFixedRatios(4|3)",
+      "channelInfidelity": 1.0
+    }
+  ]
+})json");
+
+  constexpr double minPhysicalMetric = 1e-3;
+  constexpr double maxPhysicalMetric = 2e-3;
+  constexpr std::size_t resolution = 2;
+  const std::string physicalMetric = "ChannelInfidelity(WRST)";
+  const std::string plotExtension = "svg";
+  const std::vector<std::string> noiseSchemes = {
+      noiseFilename,
+      "NonunitaryWithFixedRatios(3|2)[GateLevel(1)]"};
+
+  const std::filesystem::path physicalMetricPath =
+      FilesystemPathSanitizer(physicalMetric);
+  for (const std::string diagnostic : {
+           "ChannelStrength",
+           "FaultProbability",
+           "Negativity",
+           "ProxyNegativity",
+           "StratifiedTrialWeight",
+           "ExactDistribution",
+           "SamplingDistribution"}) {
+    std::filesystem::remove_all(
+        RESULTS_PATH / "Visualizations" / diagnostic / physicalMetricPath);
+    std::filesystem::remove_all(
+        RESULTS_PATH / "CollatedData" / diagnostic / physicalMetricPath);
+  }
+
+  EXPECT_NO_THROW(RunVisualizationQuiet([&] {
+    VisualizeChannelStrength(
+        noiseSchemes,
+        minPhysicalMetric,
+        maxPhysicalMetric,
+        resolution,
+        physicalMetric,
+        plotExtension);
+    VisualizeFaultProbability(
+        noiseSchemes,
+        minPhysicalMetric,
+        maxPhysicalMetric,
+        resolution,
+        physicalMetric,
+        plotExtension);
+    VisualizeNegativity(
+        noiseSchemes,
+        minPhysicalMetric,
+        maxPhysicalMetric,
+        resolution,
+        physicalMetric,
+        plotExtension);
+    VisualizeProxyNegativity(
+        noiseSchemes,
+        minPhysicalMetric,
+        maxPhysicalMetric,
+        resolution,
+        physicalMetric,
+        plotExtension,
+        false);
+    VisualizeStratifiedTrialWeight(
+        noiseSchemes,
+        minPhysicalMetric,
+        maxPhysicalMetric,
+        resolution,
+        physicalMetric,
+        plotExtension);
+    VisualizeDistributions(
+        noiseSchemes,
+        minPhysicalMetric,
+        maxPhysicalMetric,
+        resolution,
+        physicalMetric,
+        plotExtension,
+        "ExactDistribution",
+        false);
+    VisualizeDistributions(
+        noiseSchemes,
+        minPhysicalMetric,
+        maxPhysicalMetric,
+        resolution,
+        physicalMetric,
+        plotExtension,
+        "SamplingDistribution",
+        false);
+  }));
+
+  const auto noiseRange =
+      std::make_tuple(minPhysicalMetric, maxPhysicalMetric, resolution);
+  Noise multiChannelNoise(noiseFilename, noiseRange, physicalMetric);
+  ASSERT_EQ(multiChannelNoise.GetChannelCount(), 2u);
+  for (std::size_t channelIndex = 0;
+       channelIndex < multiChannelNoise.GetChannelCount();
+       ++channelIndex) {
+    const Channel& channel =
+        multiChannelNoise.GetChannel(channelIndex);
+    const std::filesystem::path relativeSeriesPath =
+        std::filesystem::path(multiChannelNoise.GetNoiseIdentifier(true)) /
+        ("Channel_" + std::to_string(channelIndex)) /
+        channel().GetChannelIdentifier(true) /
+        "1Q";
+
+    EXPECT_TRUE(std::filesystem::exists(
+        RESULTS_PATH / "CollatedData" / "ChannelStrength" /
+        physicalMetricPath / relativeSeriesPath /
+        "ChannelStrength_Data.txt"));
+    EXPECT_TRUE(std::filesystem::exists(
+        RESULTS_PATH / "CollatedData" / "FaultProbability" /
+        physicalMetricPath / relativeSeriesPath /
+        "FaultProbability_Data.txt"));
+    EXPECT_TRUE(std::filesystem::exists(
+        RESULTS_PATH / "CollatedData" / "Negativity" /
+        physicalMetricPath / relativeSeriesPath /
+        "Negativity_Data.txt"));
+    EXPECT_TRUE(std::filesystem::exists(
+        RESULTS_PATH / "CollatedData" / "ProxyNegativity" /
+        physicalMetricPath / relativeSeriesPath /
+        "ProxyNegativity_Data.txt"));
+    EXPECT_TRUE(std::filesystem::exists(
+        RESULTS_PATH / "CollatedData" / "StratifiedTrialWeight" /
+        physicalMetricPath / relativeSeriesPath /
+        "StratifiedTrialWeight_Data.txt"));
+    EXPECT_TRUE(std::filesystem::exists(
+        RESULTS_PATH / "CollatedData" / "ExactDistribution" /
+        physicalMetricPath / relativeSeriesPath /
+        "3D_Data.txt"));
+    EXPECT_TRUE(std::filesystem::exists(
+        RESULTS_PATH / "CollatedData" / "SamplingDistribution" /
+        physicalMetricPath / relativeSeriesPath /
+        "3D_Data.txt"));
+  }
+
+  Noise twoQubitNoise(
+      "NonunitaryWithFixedRatios(3|2)[GateLevel(1)]",
+      noiseRange,
+      physicalMetric);
+  ASSERT_TRUE(twoQubitNoise.UseTwoQubitChannels());
+  const Channel& twoQubitChannel =
+      twoQubitNoise.GetChannel(0);
+  for (const std::size_t arity : {1u, 2u}) {
+    const std::filesystem::path relativeSeriesPath =
+        std::filesystem::path(twoQubitNoise.GetNoiseIdentifier(true)) /
+        "Channel_0" /
+        twoQubitChannel().GetChannelIdentifier(true) /
+        (std::to_string(arity) + "Q");
+
+    EXPECT_TRUE(std::filesystem::exists(
+        RESULTS_PATH / "CollatedData" / "ChannelStrength" /
+        physicalMetricPath / relativeSeriesPath /
+        "ChannelStrength_Data.txt"));
+    EXPECT_TRUE(std::filesystem::exists(
+        RESULTS_PATH / "CollatedData" / "FaultProbability" /
+        physicalMetricPath / relativeSeriesPath /
+        "FaultProbability_Data.txt"));
+    EXPECT_TRUE(std::filesystem::exists(
+        RESULTS_PATH / "CollatedData" / "Negativity" /
+        physicalMetricPath / relativeSeriesPath /
+        "Negativity_Data.txt"));
+    EXPECT_TRUE(std::filesystem::exists(
+        RESULTS_PATH / "CollatedData" / "ProxyNegativity" /
+        physicalMetricPath / relativeSeriesPath /
+        "ProxyNegativity_Data.txt"));
+    EXPECT_TRUE(std::filesystem::exists(
+        RESULTS_PATH / "CollatedData" / "StratifiedTrialWeight" /
+        physicalMetricPath / relativeSeriesPath /
+        "StratifiedTrialWeight_Data.txt"));
+    EXPECT_TRUE(std::filesystem::exists(
+        RESULTS_PATH / "CollatedData" / "ExactDistribution" /
+        physicalMetricPath / relativeSeriesPath /
+        "3D_Data.txt"));
+    EXPECT_TRUE(std::filesystem::exists(
+        RESULTS_PATH / "CollatedData" / "SamplingDistribution" /
+        physicalMetricPath / relativeSeriesPath /
+        "3D_Data.txt"));
+  }
+
+  for (const std::string diagnostic : {
+           "ChannelStrength",
+           "FaultProbability",
+           "Negativity",
+           "ProxyNegativity",
+           "StratifiedTrialWeight"}) {
+    const auto plots = FilesWithExtensionUnder(
+        RESULTS_PATH / "Visualizations" / diagnostic / physicalMetricPath,
+        ".svg");
+    std::string combinedPlot;
+    for (const auto& plot : plots) {
+      if (plot.filename().string().find("Combined_") == 0) {
+        combinedPlot += ReadTextFile(plot);
+      }
+    }
+    EXPECT_NE(
+        combinedPlot.find(
+            twoQubitChannel().GetChannelIdentifier()),
+        std::string::npos);
+    EXPECT_NE(combinedPlot.find("1Q"), std::string::npos);
+    EXPECT_NE(combinedPlot.find("2Q"), std::string::npos);
+  }
+
+  std::filesystem::remove(NOISE_CONFIG_DIR / noiseFilename);
+}
+
+TEST_F(VisualizationPipelineTest, DistributionSweepWritesCompleteOperationUnionAtEveryPoint) {
+  constexpr double minPhysicalMetric = 1e-9;
+  constexpr double maxPhysicalMetric = 1e-2;
+  constexpr std::size_t resolution = 3;
+  const std::string physicalMetric = "ChannelInfidelity(WRST)";
+  const std::string noiseScheme = "Unitary(Z)";
+  const auto noiseRange =
+      std::make_tuple(minPhysicalMetric, maxPhysicalMetric, resolution);
+
+  Noise noise(noiseScheme, noiseRange, physicalMetric);
+  const Channel& channel = noise.GetChannel(0);
+  const std::filesystem::path physicalMetricPath =
+      FilesystemPathSanitizer(physicalMetric);
+  const std::filesystem::path relativeSeriesPath =
+      std::filesystem::path(noise.GetNoiseIdentifier(true)) /
+      "Channel_0" /
+      channel().GetChannelIdentifier(true) /
+      "1Q";
+  const std::filesystem::path dataRoot =
+      RESULTS_PATH / "CollatedData" / "ExactDistribution" /
+      physicalMetricPath / relativeSeriesPath;
+  std::filesystem::remove_all(dataRoot);
+
+  EXPECT_NO_THROW(RunVisualizationQuiet([&] {
+    VisualizeDistributions(
+        {noiseScheme},
+        minPhysicalMetric,
+        maxPhysicalMetric,
+        resolution,
+        physicalMetric,
+        "svg",
+        "ExactDistribution",
+        false);
+  }));
+
+  std::set<std::string> operationUnion;
+  const auto noiseParameters =
+      GenerateRange(
+          minPhysicalMetric,
+          maxPhysicalMetric,
+          resolution);
+  for (const double noiseParameter : noiseParameters) {
+    const double channelInfidelity =
+        channel().ResolveChannelInfidelity(
+            noiseParameter,
+            1,
+            physicalMetric);
+    const auto distribution =
+        channel().GetExactDistribution(
+            channelInfidelity,
+            1);
+    for (const auto& [operation, weight] : distribution) {
+      (void)weight;
+      operationUnion.insert(operation);
+    }
+  }
+
+  ASSERT_FALSE(operationUnion.empty());
+  const auto combinedData =
+      ReadData(dataRoot / "3D_Data.txt");
+  ASSERT_EQ(combinedData.size(), 3u);
+  EXPECT_EQ(
+      combinedData[0].size(),
+      operationUnion.size() * resolution);
+
+  for (const double noiseParameter : noiseParameters) {
+    const auto sliceData =
+        ReadData(
+            dataRoot /
+            (ToScientificString(noiseParameter) +
+             "_Data.txt"));
+    ASSERT_EQ(sliceData.size(), 2u);
+    EXPECT_EQ(
+        sliceData[0].size(),
+        operationUnion.size());
+  }
 }
 
 ///////////////////////////////////////////
@@ -821,6 +1637,306 @@ TEST_F(VisualizationPipelineTest, ChannelInfidelityMissingSimulatorPrintsOneSumm
   ASSERT_EQ(combinedPlots.size(), 1u);
   const std::string combinedSvg = ReadTextFile(combinedPlots.front());
   EXPECT_NE(combinedSvg.find("Simulator: StateVector"), std::string::npos);
+}
+
+TEST_F(VisualizationPipelineTest, ChannelInfidelityMetricConversionOmitsEmptyTermAndDefersWarning) {
+  const std::filesystem::path testRoot =
+      std::filesystem::temp_directory_path() /
+      "FaultSimChannelInfidelityMetricConversionWarningViz";
+  std::filesystem::remove_all(testRoot);
+  std::filesystem::create_directories(testRoot);
+
+  const std::string noiseFilename =
+      "test_visualization_absolute_metric_conversion.json";
+  WriteTestNoiseConfigFile(
+      noiseFilename,
+      R"json({
+  "useTwoQubitChannels": false,
+  "relativeChannelInfidelity": false,
+  "logicalNoise": {
+    "gates": "ALL",
+    "initialization": false,
+    "measurement": false
+  },
+  "physicalNoise": [
+    {
+      "gateType": "I",
+      "channel": "Depolarizing(X:1|Y:1|Z:1)",
+      "channelInfidelity": 0.5
+    }
+  ]
+})json");
+
+  const std::string circuitConfig = "Memory(+X)";
+  const auto experimentPath = Experiment::GetExperimentPath(
+      circuitConfig,
+      "None",
+      noiseFilename,
+      DEFAULT_PHYSICAL_METRIC,
+      "StabilizerState",
+      "NATIVE");
+  const std::filesystem::path collatedDir =
+      RESULTS_PATH / "CollatedData" / experimentPath;
+  std::filesystem::remove_all(collatedDir);
+  std::filesystem::create_directories(collatedDir);
+  WriteData(
+      collatedDir / "Fit_Data.txt",
+      {{1e-3, 1e-2},
+       {0.1, 0.2},
+       {0.09, 0.19},
+       {0.11, 0.21}});
+
+  const std::filesystem::path visualizationRoot =
+      RESULTS_PATH / "Visualizations" / "ChannelInfidelity" /
+      FilesystemPathSanitizer("ChannelInfidelity(AVG)");
+  std::filesystem::remove_all(visualizationRoot);
+
+  const auto WriteConfig = [&](bool quiet) {
+    const std::filesystem::path configPath =
+        testRoot / (quiet ? "quiet.ini" : "warning.ini");
+    std::ofstream cfg(configPath);
+    cfg
+      << "[CodeInit]\n"
+      << "CircuitLayouts = " << circuitConfig << "\n"
+      << "LogicalMetric = Infidelity\n"
+      << "PhysicalMetric = ChannelInfidelity(WRST)\n"
+      << "Encodings = None\n"
+      << "Noises = " << noiseFilename << "\n"
+      << "Decoders = NATIVE\n"
+      << "Simulators = StabilizerState\n\n"
+      << "[CodeSim]\n"
+      << "BatchSize = 10\n"
+      << "ConvergenceThreshold = 0.1\n"
+      << "MinPhysicalMetric = 1e-3\n"
+      << "MaxPhysicalMetric = 1e-2\n"
+      << "Resolution = 2\n\n"
+      << "[DataProcessing]\n"
+      << "ConfidenceLevel = 99\n"
+      << "MinLogicalView = 0.0\n"
+      << "MaxLogicalView = 1.0\n"
+      << "MetricAxisLogScale = false\n"
+      << "SweptAxisLogScale = false\n"
+      << "DisplayShadedUncertainty = false\n"
+      << "SweepFactors = ChannelInfidelity(AVG)\n"
+      << "PlotExtension = svg\n"
+      << "Simulate = false\n"
+      << "Collate = false\n"
+      << "Visualize = true\n"
+      << "ResultsDirectory = " << RESULTS_PATH.string() << "\n"
+      << "DataDirectory = " << DATA_PATH.string() << "\n"
+      << "LogsDirectory = " << (testRoot / "Logs").string() << "\n\n"
+      << "[General]\n"
+      << "Quiet = " << (quiet ? "true" : "false") << "\n"
+      << "Verbose = false\n"
+      << "QuickSimulation = true\n"
+      << "Parallel = false\n";
+    return configPath;
+  };
+
+  const auto RunConfig = [&](const std::filesystem::path& configPath) {
+    std::vector<std::string> args = {"FaultSim", configPath.string()};
+    std::vector<char*> argv;
+    argv.reserve(args.size());
+    for (auto& arg : args) {
+      argv.push_back(arg.data());
+    }
+    Configurator cfg(argv.size(), argv.data());
+    ApplyTestPathRedirects();
+    Visualization(cfg);
+  };
+
+  std::string warningOutput;
+  {
+    ScopedStreamCapture capture;
+    EXPECT_NO_THROW(RunConfig(WriteConfig(false)));
+    warningOutput = capture.Output();
+  }
+
+  EXPECT_NE(
+      warningOutput.find(
+          "Visualization skipped 2 ChannelInfidelity data points across 1 plot terms "
+          "because active localized AVG/WRST mappings disagreed; 1 plot terms had no "
+          "convertible points."),
+      std::string::npos) << warningOutput;
+  EXPECT_EQ(
+      warningOutput.find("ChannelInfidelity plot terms ("),
+      std::string::npos) << warningOutput;
+  EXPECT_TRUE(
+      FilesWithExtensionUnder(visualizationRoot, ".svg").empty());
+
+  std::string quietOutput;
+  {
+    ScopedStreamCapture capture;
+    EXPECT_NO_THROW(RunConfig(WriteConfig(true)));
+    quietOutput = capture.Output();
+  }
+
+  EXPECT_EQ(
+      quietOutput.find("active localized AVG/WRST mappings disagreed"),
+      std::string::npos) << quietOutput;
+
+  std::filesystem::remove(NOISE_CONFIG_DIR / noiseFilename);
+}
+
+TEST_F(VisualizationPipelineTest, ChannelInfidelityMetricConversionPreservesRowsAndPlotsGaps) {
+  const std::filesystem::path testRoot =
+      std::filesystem::temp_directory_path() /
+      "FaultSimChannelInfidelityMetricConversionGapViz";
+  std::filesystem::remove_all(testRoot);
+  std::filesystem::create_directories(testRoot);
+
+  const std::string noiseFilename =
+      "test_visualization_pointwise_metric_conversion.json";
+  WriteTestNoiseConfigFile(
+      noiseFilename,
+      R"json({
+  "useTwoQubitChannels": false,
+  "relativeChannelInfidelity": true,
+  "logicalNoise": {
+    "gates": "ALL",
+    "initialization": true,
+    "measurement": false
+  },
+  "physicalNoise": [
+    {
+      "gateType": "RX",
+      "channel": "Depolarizing(X:1|Y:1|Z:1)",
+      "channelInfidelity": 1.0
+    },
+    {
+      "gateType": "I",
+      "channel": "AmplitudeDamping",
+      "channelInfidelity": 1.0
+    }
+  ]
+})json");
+
+  const std::string circuitConfig = "Memory(+X)";
+  const auto experimentPath = Experiment::GetExperimentPath(
+      circuitConfig,
+      "None",
+      noiseFilename,
+      DEFAULT_PHYSICAL_METRIC,
+      "StabilizerState",
+      "NATIVE");
+  const std::filesystem::path collatedDir =
+      RESULTS_PATH / "CollatedData" / experimentPath;
+  std::filesystem::remove_all(collatedDir);
+  std::filesystem::create_directories(collatedDir);
+  WriteData(
+      collatedDir / "Fit_Data.txt",
+      {{0.0, 1e-3},
+       {0.1, 0.2},
+       {0.09, 0.19},
+       {0.11, 0.21}});
+
+  const std::filesystem::path visualizationRoot =
+      RESULTS_PATH / "Visualizations" / "ChannelInfidelity" /
+      FilesystemPathSanitizer("ChannelInfidelity(AVG)");
+  std::filesystem::remove_all(visualizationRoot);
+
+  const std::filesystem::path configPath =
+      testRoot / "pointwise_conversion.ini";
+  {
+    std::ofstream cfg(configPath);
+    cfg
+      << "[CodeInit]\n"
+      << "CircuitLayouts = " << circuitConfig << "\n"
+      << "LogicalMetric = Infidelity\n"
+      << "PhysicalMetric = ChannelInfidelity(WRST)\n"
+      << "Encodings = None\n"
+      << "Noises = " << noiseFilename << "\n"
+      << "Decoders = NATIVE\n"
+      << "Simulators = StabilizerState\n\n"
+      << "[CodeSim]\n"
+      << "BatchSize = 10\n"
+      << "ConvergenceThreshold = 0.1\n"
+      << "MinPhysicalMetric = 1e-3\n"
+      << "MaxPhysicalMetric = 1e-2\n"
+      << "Resolution = 2\n\n"
+      << "[DataProcessing]\n"
+      << "ConfidenceLevel = 99\n"
+      << "MinLogicalView = 0.0\n"
+      << "MaxLogicalView = 1.0\n"
+      << "MetricAxisLogScale = false\n"
+      << "SweptAxisLogScale = false\n"
+      << "DisplayShadedUncertainty = false\n"
+      << "SweepFactors = ChannelInfidelity(AVG)\n"
+      << "PlotExtension = svg\n"
+      << "Simulate = false\n"
+      << "Collate = false\n"
+      << "Visualize = true\n"
+      << "ResultsDirectory = " << RESULTS_PATH.string() << "\n"
+      << "DataDirectory = " << DATA_PATH.string() << "\n"
+      << "LogsDirectory = " << (testRoot / "Logs").string() << "\n\n"
+      << "[General]\n"
+      << "Quiet = false\n"
+      << "Verbose = false\n"
+      << "QuickSimulation = true\n"
+      << "Parallel = false\n";
+  }
+
+  std::vector<std::string> args = {"FaultSim", configPath.string()};
+  std::vector<char*> argv;
+  argv.reserve(args.size());
+  for (auto& arg : args) {
+    argv.push_back(arg.data());
+  }
+  Configurator cfg(argv.size(), argv.data());
+  ApplyTestPathRedirects();
+
+  std::string output;
+  {
+    ScopedStreamCapture capture;
+    EXPECT_NO_THROW(Visualization(cfg));
+    output = capture.Output();
+  }
+
+  EXPECT_NE(
+      output.find(
+          "Visualization skipped 1 ChannelInfidelity data points across 1 plot terms "
+          "because active localized AVG/WRST mappings disagreed; 0 plot terms had no "
+          "convertible points."),
+      std::string::npos) << output;
+
+  const std::filesystem::path plotDir =
+      visualizationRoot / experimentPath;
+  const std::filesystem::path convertedData =
+      plotDir /
+      ("Fit_Data_" +
+       FilesystemPathSanitizer("ChannelInfidelity(AVG)") +
+       ".txt");
+  ASSERT_TRUE(std::filesystem::exists(convertedData));
+
+  std::ifstream convertedStream(convertedData);
+  ASSERT_TRUE(convertedStream.is_open());
+  std::vector<std::vector<std::string>> convertedRows;
+  std::string convertedLine;
+  while (std::getline(convertedStream, convertedLine)) {
+    std::istringstream lineStream(convertedLine);
+    std::vector<std::string> row;
+    std::string token;
+    while (lineStream >> token) {
+      row.push_back(token);
+    }
+    convertedRows.push_back(std::move(row));
+  }
+
+  ASSERT_EQ(convertedRows.size(), 2u);
+  ASSERT_EQ(convertedRows[0].size(), 4u);
+  ASSERT_EQ(convertedRows[1].size(), 4u);
+  EXPECT_TRUE(IsIeeeFinite(std::stod(convertedRows[0][0])));
+  EXPECT_TRUE(IsIeeeNan(std::stod(convertedRows[1][0])));
+  EXPECT_DOUBLE_EQ(std::stod(convertedRows[0][1]), 0.1);
+  EXPECT_DOUBLE_EQ(std::stod(convertedRows[1][1]), 0.2);
+  EXPECT_DOUBLE_EQ(std::stod(convertedRows[0][2]), 0.09);
+  EXPECT_DOUBLE_EQ(std::stod(convertedRows[1][2]), 0.19);
+  EXPECT_DOUBLE_EQ(std::stod(convertedRows[0][3]), 0.11);
+  EXPECT_DOUBLE_EQ(std::stod(convertedRows[1][3]), 0.21);
+  EXPECT_FALSE(
+      FilesWithExtensionUnder(plotDir, ".svg").empty());
+
+  std::filesystem::remove(NOISE_CONFIG_DIR / noiseFilename);
 }
 
 ///////////////////////////////////////////

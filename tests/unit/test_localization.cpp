@@ -152,9 +152,13 @@ std::vector<double> CollectPerLocationFaultProbabilities(
         if (!cachedFaultProbabilities.contains(channelIndex) ||
             !cachedFaultProbabilities[channelIndex].contains(numQubits) ||
             !cachedFaultProbabilities[channelIndex][numQubits].contains(effectiveLane)) {
-            const auto& samplingDistribution = noise.GetChannel(channelIndex)().GetSamplingDistribution(
+            const auto& channel = noise.GetChannel(channelIndex);
+            const double channelInfidelity = channel().ResolveChannelInfidelity(
                 effectiveInfidelity,
-                channelQubitArity);
+                channelQubitArity,
+                noise.GetPhysicalMetric());
+            const auto& samplingDistribution =
+                channel().GetSamplingDistribution(channelInfidelity, channelQubitArity);
             double faultProbability = 1.0;
             if (samplingDistribution.contains("I")) {
                 faultProbability -= samplingDistribution.at("I");
@@ -894,6 +898,201 @@ TEST_F(LocalizationTest, ZeroMultiplierCanProduceIdealEmptySchedule) {
         noise.localization().SampleCircuit();
     EXPECT_TRUE(faultConfiguration.empty());
     EXPECT_DOUBLE_EQ(sampleWeight, 1.0);
+}
+
+TEST_F(LocalizationTest, FaultDistributionUsesResolvedLocationProbabilities) {
+    const std::string noiseFile = CreateNoiseFile(
+        "test_fault_distribution_resolved_probabilities.json",
+        R"json({
+  "useTwoQubitChannels": false,
+  "relativeChannelInfidelity": false,
+  "logicalNoise": {
+    "gates": "ALL",
+    "initialization": false,
+    "measurement": false
+  },
+  "physicalNoise": [
+    { "gateType": "H", "channel": "Depolarizing(X:1|Y:0|Z:0)", "channelInfidelity": 0.01 },
+    { "gateType": "I", "channel": "Depolarizing(X:1|Y:0|Z:0)", "channelInfidelity": 0.04 }
+  ]
+})json");
+    const CircuitLayout layout = {
+        {{"H", {{0}}}, {"I", {{1}}}}
+    };
+    const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
+        {"TwoProbabilityCircuit", layout}
+    };
+    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+        {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}}, "TwoProbabilityCircuit"}}}
+    };
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-3, 1e-3, 1};
+    const std::vector<std::string> physicalMetrics = {
+        "ChannelInfidelity(WRST)",
+        "ChannelInfidelity(AVG)"
+    };
+
+    for (const auto& physicalMetric : physicalMetrics) {
+        Noise noise(noiseFile, noiseRange, physicalMetric);
+        Encoding encoding("None");
+        encoding().Initialize(
+            circuitLayouts,
+            initObs,
+            noise,
+            false,
+            false);
+        noise.localization().Initialize(encoding, noise);
+
+        const auto faultProbabilities =
+            CollectPerLocationFaultProbabilities(
+                noise.localization(),
+                noise,
+                1e-3);
+        ASSERT_EQ(faultProbabilities.size(), 2u)
+            << physicalMetric;
+        ASSERT_TRUE(FaultProbabilitiesAreHeterogeneous(faultProbabilities))
+            << physicalMetric;
+
+        const double firstProbability = faultProbabilities[0];
+        const double secondProbability = faultProbabilities[1];
+        const std::unordered_map<std::size_t, double> expected = {
+            {0, (1.0 - firstProbability) * (1.0 - secondProbability)},
+            {1, firstProbability * (1.0 - secondProbability) +
+                    (1.0 - firstProbability) * secondProbability},
+            {2, firstProbability * secondProbability}
+        };
+        const auto distribution =
+            noise.localization().CalculateFaultDistribution(
+                noise,
+                1e-3);
+
+        ASSERT_EQ(distribution.size(), expected.size())
+            << physicalMetric;
+        for (const auto& [faultCount, probability] : distribution) {
+            ASSERT_TRUE(expected.contains(faultCount))
+                << physicalMetric;
+            EXPECT_NEAR(
+                probability,
+                expected.at(faultCount),
+                1e-12)
+                << physicalMetric << " fault count " << faultCount;
+        }
+    }
+}
+
+TEST_F(LocalizationTest, EqualLocationProbabilitiesMatchBinomialDistribution) {
+    const CircuitLayout layout = {
+        {{"H", {{0}}}},
+        {{"X", {{1}}}}
+    };
+    const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
+        {"EqualProbabilityCircuit", layout}
+    };
+    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+        {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}}, "EqualProbabilityCircuit"}}}
+    };
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-3, 1e-3, 1};
+    Noise noise(
+        "Depolarizing[GateLevel]",
+        noiseRange,
+        DEFAULT_PHYSICAL_METRIC);
+    Encoding encoding("None");
+    encoding().Initialize(
+        circuitLayouts,
+        initObs,
+        noise,
+        false,
+        false);
+    noise.localization().Initialize(encoding, noise);
+
+    const auto faultProbabilities =
+        CollectPerLocationFaultProbabilities(
+            noise.localization(),
+            noise,
+            1e-3);
+    ASSERT_EQ(faultProbabilities.size(), 2u);
+    ASSERT_NEAR(
+        faultProbabilities[0],
+        faultProbabilities[1],
+        1e-12);
+
+    const double faultProbability = faultProbabilities[0];
+    const std::unordered_map<std::size_t, double> expected = {
+        {0, std::pow(1.0 - faultProbability, 2)},
+        {1, 2.0 * faultProbability * (1.0 - faultProbability)},
+        {2, faultProbability * faultProbability}
+    };
+    const auto distribution =
+        noise.localization().CalculateFaultDistribution(
+            noise,
+            1e-3);
+
+    ASSERT_EQ(distribution.size(), expected.size());
+    for (const auto& [faultCount, probability] : distribution) {
+        ASSERT_TRUE(expected.contains(faultCount));
+        EXPECT_NEAR(
+            probability,
+            expected.at(faultCount),
+            1e-12)
+            << "fault count " << faultCount;
+    }
+}
+
+TEST_F(LocalizationTest, MixedArityFaultDistributionUsesIndependentProbabilities) {
+    const CircuitLayout layout = {
+        {{"H", {{0}}}, {"CNOT", {{1}, {2}}}}
+    };
+    const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
+        {"MixedArityFaultDistributionCircuit", layout}
+    };
+    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+        {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}, {{2}, 'Z'}}}, "MixedArityFaultDistributionCircuit"}}}
+    };
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-3, 1e-3, 1};
+    Noise noise(
+        "Depolarizing[GateLevel(1|1|0.5)]",
+        noiseRange,
+        DEFAULT_PHYSICAL_METRIC);
+    Encoding encoding("None");
+    encoding().Initialize(
+        circuitLayouts,
+        initObs,
+        noise,
+        false,
+        false);
+    noise.localization().Initialize(encoding, noise);
+
+    const auto faultProbabilities =
+        CollectPerLocationFaultProbabilities(
+            noise.localization(),
+            noise,
+            1e-3);
+    ASSERT_EQ(faultProbabilities.size(), 2u);
+    ASSERT_TRUE(
+        FaultProbabilitiesAreHeterogeneous(
+            faultProbabilities));
+
+    const double firstProbability = faultProbabilities[0];
+    const double secondProbability = faultProbabilities[1];
+    const std::unordered_map<std::size_t, double> expected = {
+        {0, (1.0 - firstProbability) * (1.0 - secondProbability)},
+        {1, firstProbability * (1.0 - secondProbability) +
+                (1.0 - firstProbability) * secondProbability},
+        {2, firstProbability * secondProbability}
+    };
+    const auto distribution =
+        noise.localization().CalculateFaultDistribution(
+            noise,
+            1e-3);
+
+    ASSERT_EQ(distribution.size(), expected.size());
+    for (const auto& [faultCount, probability] : distribution) {
+        ASSERT_TRUE(expected.contains(faultCount));
+        EXPECT_NEAR(
+            probability,
+            expected.at(faultCount),
+            1e-12)
+            << "fault count " << faultCount;
+    }
 }
 
 ///////////////////////////////////////////
@@ -1675,4 +1874,114 @@ TEST_F(LocalizationTest, LocalizedChannelSamplingModelsEqualHeterogeneousDiffere
     EXPECT_FALSE(
         noise.localization().CheckLocalizedSamplingDistributionEquality(
             noise, 1e-3, 1e-2, 1e-12));
+}
+
+///////////////////////////////////////////
+/// @brief Equal conditional operations are insufficient when location fault odds scale differently.
+///////////////////////////////////////////
+TEST_F(LocalizationTest, LocalizedChannelSamplingModelsRejectNonproportionalFaultOdds) {
+    const std::string noiseFile = CreateNoiseFile(
+        "test_localized_equiv_nonproportional_odds.json",
+        R"json({
+  "useTwoQubitChannels": false,
+  "relativeChannelInfidelity": true,
+  "logicalNoise": {
+    "gates": "ALL",
+    "initialization": false,
+    "measurement": false
+  },
+  "physicalNoise": [
+    { "gateType": "H", "channel": "Depolarizing(X:1|Y:0|Z:0)", "channelInfidelity": 1.0 },
+    { "gateType": "I", "channel": "Depolarizing(X:1|Y:0|Z:0)", "channelInfidelity": 0.5 }
+  ]
+})json");
+
+    const CircuitLayout layout = {{{"H", {{0}}}, {"I", {{1}}}}};
+    std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
+        {"NonproportionalOddsCircuit", layout}};
+    std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+        {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}}, "NonproportionalOddsCircuit"}}}};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
+    Noise noise(noiseFile, noiseRange);
+    Encoding encoding("None");
+    encoding().Initialize(circuitLayouts, initObs, noise, false, false);
+    noise.localization().Initialize(encoding, noise);
+
+    EXPECT_FALSE(
+        noise.localization().CheckLocalizedSamplingDistributionEquality(
+            noise, 1e-3, 1e-2, 1e-12));
+}
+
+///////////////////////////////////////////
+/// @brief A common odds multiplier preserves the fixed-count law at different parameters.
+///////////////////////////////////////////
+TEST_F(LocalizationTest, LocalizedChannelSamplingModelsAcceptCommonFaultOddsRatio) {
+    const std::string noiseFile = CreateNoiseFile(
+        "test_localized_equiv_common_odds.json",
+        R"json({
+  "useTwoQubitChannels": false,
+  "relativeChannelInfidelity": true,
+  "logicalNoise": {
+    "gates": "ALL",
+    "initialization": false,
+    "measurement": false
+  },
+  "physicalNoise": [
+    { "gateType": "H", "channel": "Depolarizing(X:1|Y:0|Z:0)", "channelInfidelity": 1.0 },
+    { "gateType": "I", "channel": "Depolarizing(X:1|Y:0|Z:0)", "channelInfidelity": 1.0 }
+  ]
+})json");
+
+    const CircuitLayout layout = {{{"H", {{0}}}, {"I", {{1}}}}};
+    std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
+        {"CommonOddsCircuit", layout}};
+    std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+        {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}}, "CommonOddsCircuit"}}}};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
+    Noise noise(noiseFile, noiseRange);
+    Encoding encoding("None");
+    encoding().Initialize(circuitLayouts, initObs, noise, false, false);
+    noise.localization().Initialize(encoding, noise);
+
+    EXPECT_TRUE(
+        noise.localization().CheckLocalizedSamplingDistributionEquality(
+            noise, 1e-3, 1e-2, 1e-12));
+}
+
+///////////////////////////////////////////
+/// @brief Identical parameters agree across mixed channels, arities, and localization multipliers.
+///////////////////////////////////////////
+TEST_F(LocalizationTest, LocalizedChannelSamplingModelsEqualMixedAritySameParameter) {
+    const std::string noiseFile = CreateNoiseFile(
+        "test_localized_equiv_mixed_arity.json",
+        R"json({
+  "useTwoQubitChannels": true,
+  "relativeChannelInfidelity": true,
+  "logicalNoise": {
+    "gates": "ALL",
+    "initialization": false,
+    "measurement": false
+  },
+  "physicalNoise": [
+    { "gateType": "H", "channel": "Depolarizing(X:1|Y:0|Z:0)", "channelInfidelity": 0.5 },
+    { "gateType": "CNOT", "channel": "Depolarizing(X:1|Y:1|Z:1)", "channelInfidelity": 1.0 }
+  ]
+})json");
+
+    const CircuitLayout layout = {
+        {{"H", {{0}}}},
+        {{"CNOT", {{0}, {1}}}}};
+    std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
+        {"MixedArityEqualityCircuit", layout}};
+    std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+        {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}}, "MixedArityEqualityCircuit"}}}};
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
+    Noise noise(noiseFile, noiseRange);
+    Encoding encoding("None");
+    encoding().Initialize(circuitLayouts, initObs, noise, false, false);
+    noise.localization().Initialize(encoding, noise);
+
+    EXPECT_TRUE(
+        noise.localization().CheckLocalizedSamplingDistributionEquality(
+            noise, 1e-3, 1e-3, 1e-12));
 }

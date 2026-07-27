@@ -511,8 +511,8 @@ void AppendImportTrialBatch(
     std::vector<double>& trialWeight,
     std::vector<double>& trialExpectation,
     std::vector<double>& trialAttemptMass,
-    std::vector<double>& referenceEventProbability,
-    std::vector<double>& targetEventProbabilityFlat) {
+    std::vector<double>& referenceEventLogProbabilities,
+    std::vector<double>& targetEventLogProbabilitiesFlat) {
   if (trialBatch.empty()) {
     return;
   }
@@ -524,19 +524,19 @@ void AppendImportTrialBatch(
     trialAttemptMass.resize(baseRow + batchRows);
   }
   if (hasRejectTargets) {
-    referenceEventProbability.resize(baseRow + batchRows);
-    targetEventProbabilityFlat.resize((baseRow + batchRows) * rejectCount);
+    referenceEventLogProbabilities.resize(baseRow + batchRows);
+    targetEventLogProbabilitiesFlat.resize((baseRow + batchRows) * rejectCount);
   }
 
-  double referenceAllIdentityProbability = -1.0;
-  std::vector<double> targetAllIdentityProbabilities;
+  double referenceAllIdentityLogProbability = 1.0;
+  std::vector<double> targetAllIdentityLogProbabilities;
   if (hasRejectTargets) {
-    referenceAllIdentityProbability =
-        localization.GetAllIdentityProbability(noise, referanceNoiseParameter);
-    targetAllIdentityProbabilities.resize(rejectCount);
+    referenceAllIdentityLogProbability =
+        localization.GetAllIdentityLogProbability(noise, referanceNoiseParameter);
+    targetAllIdentityLogProbabilities.resize(rejectCount);
     for (std::size_t j = 0; j < rejectCount; ++j) {
-      targetAllIdentityProbabilities[j] =
-          localization.GetAllIdentityProbability(noise, rejectTargets[j]);
+      targetAllIdentityLogProbabilities[j] =
+          localization.GetAllIdentityLogProbability(noise, rejectTargets[j]);
     }
   }
 
@@ -553,17 +553,18 @@ void AppendImportTrialBatch(
     if (!hasRejectTargets) {
       return;
     }
-    referenceEventProbability[row] = localization.GetEventProbability(
+    referenceEventLogProbabilities[row] = localization.GetEventLogProbability(
         noise,
         referanceNoiseParameter,
         trial,
-        referenceAllIdentityProbability);
+        referenceAllIdentityLogProbability);
     for (std::size_t j = 0; j < rejectCount; ++j) {
-      targetEventProbabilityFlat[row * rejectCount + j] = localization.GetEventProbability(
-          noise,
-          rejectTargets[j],
-          trial,
-          targetAllIdentityProbabilities[j]);
+      targetEventLogProbabilitiesFlat[row * rejectCount + j] =
+          localization.GetEventLogProbability(
+              noise,
+              rejectTargets[j],
+              trial,
+              targetAllIdentityLogProbabilities[j]);
     }
   });
   trialBatch.clear();
@@ -573,8 +574,8 @@ std::vector<double> ComputeImportRejectionCutoffs(
     const std::size_t rowCount,
     const std::size_t rejectCount,
     const double massCoverage,
-    const std::vector<double>& referenceEventProbability,
-    const std::vector<double>& targetEventProbabilityFlat) {
+    const std::vector<double>& referenceEventLogProbabilities,
+    const std::vector<double>& targetEventLogProbabilitiesFlat) {
   std::vector<double> logImportRejectionCutoffs(rejectCount, -std::numeric_limits<double>::infinity());
   std::vector<std::size_t> targetIndex(rejectCount);
   std::iota(targetIndex.begin(), targetIndex.end(), 0);
@@ -584,12 +585,18 @@ std::vector<double> ComputeImportRejectionCutoffs(
     logWeights.reserve(rowCount);
     double maxLogW = -std::numeric_limits<double>::infinity();
     for (std::size_t i = 0; i < rowCount; ++i) {
-      const double pRef = referenceEventProbability[i];
-      const double pTarget = targetEventProbabilityFlat[i * rejectCount + j];
-      if (!(pRef > 0.0) || !(pTarget > 0.0)) {
+      const double referenceLogProbability =
+          referenceEventLogProbabilities[i];
+      const double targetLogProbability =
+          targetEventLogProbabilitiesFlat[i * rejectCount + j];
+      if (referenceLogProbability ==
+              -std::numeric_limits<double>::infinity() ||
+          targetLogProbability ==
+              -std::numeric_limits<double>::infinity()) {
         continue;
       }
-      const double lw = std::log(pTarget) - std::log(pRef);
+      const double lw =
+          targetLogProbability - referenceLogProbability;
       logWeights.push_back(lw);
       maxLogW = std::max(maxLogW, lw);
     }
@@ -624,8 +631,8 @@ std::vector<ExperimentStats> AccumulateImportRejectionStats(
     const std::size_t rowCount,
     const std::size_t rejectCount,
     const std::vector<double>& logImportRejectionCutoffs,
-    const std::vector<double>& referenceEventProbability,
-    const std::vector<double>& targetEventProbabilityFlat,
+    const std::vector<double>& referenceEventLogProbabilities,
+    const std::vector<double>& targetEventLogProbabilitiesFlat,
     const std::vector<double>& trialWeight,
     const std::vector<double>& trialExpectation,
     const std::vector<double>& trialAttemptMass) {
@@ -634,7 +641,8 @@ std::vector<ExperimentStats> AccumulateImportRejectionStats(
   std::iota(targetIndex.begin(), targetIndex.end(), 0);
 
   std::for_each(std::execution::par_unseq, targetIndex.begin(), targetIndex.end(), [&](const std::size_t j) {
-    if (!std::isfinite(logImportRejectionCutoffs[j])) {
+    if (logImportRejectionCutoffs[j] ==
+        -std::numeric_limits<double>::infinity()) {
       return;
     }
     thread_local std::mt19937_64 rng([] {
@@ -644,12 +652,18 @@ std::vector<ExperimentStats> AccumulateImportRejectionStats(
     std::uniform_real_distribution<double> uniform(0.0, 1.0);
     auto localStats = ExperimentStats{0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
     for (std::size_t i = 0; i < rowCount; ++i) {
-      const double pRef = referenceEventProbability[i];
-      const double pTarget = targetEventProbabilityFlat[i * rejectCount + j];
-      if (!(pRef > 0.0) || !(pTarget > 0.0)) {
+      const double referenceLogProbability =
+          referenceEventLogProbabilities[i];
+      const double targetLogProbability =
+          targetEventLogProbabilitiesFlat[i * rejectCount + j];
+      if (referenceLogProbability ==
+              -std::numeric_limits<double>::infinity() ||
+          targetLogProbability ==
+              -std::numeric_limits<double>::infinity()) {
         continue;
       }
-      const double logW = std::log(pTarget) - std::log(pRef);
+      const double logW =
+          targetLogProbability - referenceLogProbability;
       if (logW > logImportRejectionCutoffs[j]) {
         continue;
       }

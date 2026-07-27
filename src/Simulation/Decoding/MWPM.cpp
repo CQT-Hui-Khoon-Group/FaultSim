@@ -374,14 +374,19 @@ void MWPM::LoadOrComputeWeights(
 void MWPM::ComputeWeights(
     const Noise& noise) {
   const MWPMFaultProbabilityContext probabilityContext = BuildFaultProbabilityContext(noise);
+  if (!probabilityContext.topologyCoversActiveLocalization) {
+    throw std::runtime_error(
+        "MWPM::ComputeWeights: decoder topology does not cover the active localized fault events.");
+  }
+
   effectiveColumnProbabilities.assign(columnDescriptors.size(), 0.0);
 
   auto ResolveColumn = [&](const std::size_t column) {
     effectiveColumnProbabilities[column] =
-        ResolveColumnProbability(columnDescriptors[column], noise, probabilityContext);
+        ResolveColumnProbability(columnDescriptors[column], probabilityContext);
   };
 
-  if (cacheEnabled && probabilityContext.topologyCoversActiveLocalization) {
+  if (cacheEnabled) {
     tbb::parallel_for(
         tbb::blocked_range<std::size_t>(0, columnDescriptors.size()),
         [&](const tbb::blocked_range<std::size_t>& range) {
@@ -428,83 +433,30 @@ void MWPM::ComputeExactSyndromeCorrections() {
 
 double MWPM::ResolveColumnProbability(
     const MWPMColumnDescriptor& descriptor,
-    const Noise& noise,
     const MWPMFaultProbabilityContext& probabilityContext) const {
-  if (!cacheEnabled) {
-    const double effectiveInfidelity = noise.RelativeChannelInfidelity() ?
-        ActiveNoiseParameter(noise) :
-        std::get<0>(noise.GetChannelInfidelityRange());
-    const int channelQubitArity = DecoderFaultChannelArity(noise, descriptor.circuitLocation);
-    if (channelQubitArity <= 0) {
-      throw std::invalid_argument("MWPM::ResolveColumnProbability: fault event must include at least one circuit-location qubit.");
-    }
+  const std::string eventKey =
+      DecoderFaultEventKey(
+          descriptor.circuitLocation,
+          descriptor.operationLabel);
+  const auto probabilityIt =
+      probabilityContext.operationProbabilities.find(eventKey);
 
-    const auto& channel = noise.GetChannel(noise.GetDefaultChannelIndex());
-    const double channelInfidelity =
-        channel().ResolveChannelInfidelity(effectiveInfidelity, channelQubitArity, noise.GetPhysicalMetric());
-    const auto& distribution = channel().GetSamplingDistribution(
-        channelInfidelity,
-        channelQubitArity);
-    const auto probabilityIt = distribution.find(descriptor.operationLabel);
-    if (probabilityIt == distribution.end()) {
-      return descriptor.outcomeProbability;
-    }
-    if (!std::isfinite(probabilityIt->second) || probabilityIt->second < 0.0 || probabilityIt->second > 1.0) {
-      throw std::invalid_argument("MWPM::ResolveColumnProbability: resolved fault operation probability must be finite and in [0, 1].");
-    }
-    if (probabilityIt->second == 0.0) {
-      return descriptor.outcomeProbability;
-    }
-    return probabilityIt->second * descriptor.outcomeProbability;
-  }
-
-  double parentFaultProbability = 0.0;
-
-  if (!probabilityContext.topologyCoversActiveLocalization) {
-    const double effectiveInfidelity = noise.RelativeChannelInfidelity() ?
-        ActiveNoiseParameter(noise) :
-        std::get<0>(noise.GetChannelInfidelityRange());
-    const int channelQubitArity = DecoderFaultChannelArity(noise, descriptor.circuitLocation);
-    const auto& channel = noise.GetChannel(noise.GetDefaultChannelIndex());
-    const double channelInfidelity =
-        channel().ResolveChannelInfidelity(effectiveInfidelity, channelQubitArity, noise.GetPhysicalMetric());
-    const auto& distribution = channel().GetSamplingDistribution(
-        channelInfidelity,
-        channelQubitArity);
-    const auto probabilityIt = distribution.find(descriptor.operationLabel);
-    if (probabilityIt != distribution.end()) {
-      parentFaultProbability = probabilityIt->second;
-    }
-  } else {
-    const std::string locationKey = DecoderCircuitLocationKey(descriptor.circuitLocation);
-    if (probabilityContext.activeLocationKeys.contains(locationKey)) {
-      const auto probabilityIt = probabilityContext.operationProbabilities.find(
-          DecoderFaultEventKey(descriptor.circuitLocation, descriptor.operationLabel));
-      if (probabilityIt != probabilityContext.operationProbabilities.end()) {
-        parentFaultProbability = probabilityIt->second;
-      }
-    }
-  }
-
-  if (!std::isfinite(parentFaultProbability) || parentFaultProbability < 0.0 || parentFaultProbability > 1.0) {
-    throw std::invalid_argument("MWPM::ResolveColumnProbability: parent fault probability must be finite and in [0, 1].");
-  }
-
-  if (parentFaultProbability <= 0.0) {
-    if (!probabilityContext.topologyCoversActiveLocalization) {
-      return std::min(descriptor.outcomeProbability, 1e-12);
-    }
+  if (probabilityIt ==
+      probabilityContext.operationProbabilities.end()) {
     if (descriptor.syntheticBoundary) {
       return descriptor.outcomeProbability;
     }
     return 0.0;
   }
-  return parentFaultProbability * descriptor.outcomeProbability;
+
+  return probabilityIt->second *
+      descriptor.outcomeProbability;
 }
 
 MWPMFaultProbabilityContext MWPM::BuildFaultProbabilityContext(
     const Noise& noise) const {
   MWPMFaultProbabilityContext context;
+  context.topologyCoversActiveLocalization = true;
   const auto& localizedSchedule = noise.localization().GetEncodedLocalizedSchedule();
   const auto& localizedWeights = noise.localization().GetEncodedLocalizedWeights();
   if (localizedSchedule.size() != localizedWeights.size()) {
@@ -514,7 +466,6 @@ MWPMFaultProbabilityContext MWPM::BuildFaultProbabilityContext(
   const double noiseParameter = ActiveNoiseParameter(noise);
   for (std::size_t siteIndex = 0; siteIndex < localizedSchedule.size(); ++siteIndex) {
     const auto& [circuitLocation, channelIndex] = localizedSchedule[siteIndex];
-    const std::string locationKey = DecoderCircuitLocationKey(circuitLocation);
     const double configuredInfidelity = localizedWeights[siteIndex];
     const double effectiveInfidelity = noise.RelativeChannelInfidelity() ?
         (configuredInfidelity * noiseParameter) :
@@ -534,24 +485,20 @@ MWPMFaultProbabilityContext MWPM::BuildFaultProbabilityContext(
         throw std::invalid_argument("MWPM::BuildFaultProbabilityContext: active fault probability must be finite and in [0, 1].");
       }
       context.operationProbabilities[DecoderFaultEventKey(circuitLocation, operationLabel)] += probability;
-      context.activeLocationKeys.insert(locationKey);
     }
   }
 
-  if (!context.operationProbabilities.empty()) {
-    std::unordered_set<std::string> topologyEventKeys;
-    topologyEventKeys.reserve(columnDescriptors.size());
-    for (const MWPMColumnDescriptor& descriptor : columnDescriptors) {
-      topologyEventKeys.insert(DecoderFaultEventKey(descriptor.circuitLocation, descriptor.operationLabel));
-    }
+  std::unordered_set<std::string> topologyEventKeys;
+  topologyEventKeys.reserve(columnDescriptors.size());
+  for (const MWPMColumnDescriptor& descriptor : columnDescriptors) {
+    topologyEventKeys.insert(DecoderFaultEventKey(descriptor.circuitLocation, descriptor.operationLabel));
+  }
 
-    context.topologyCoversActiveLocalization = true;
-    for (const auto& [faultEventKey, probability] : context.operationProbabilities) {
-      (void)probability;
-      if (!topologyEventKeys.contains(faultEventKey)) {
-        context.topologyCoversActiveLocalization = false;
-        break;
-      }
+  for (const auto& [faultEventKey, probability] : context.operationProbabilities) {
+    (void)probability;
+    if (!topologyEventKeys.contains(faultEventKey)) {
+      context.topologyCoversActiveLocalization = false;
+      break;
     }
   }
 

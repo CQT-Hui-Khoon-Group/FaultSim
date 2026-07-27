@@ -92,19 +92,14 @@ struct MWPMEdgeSpec {
 /// @brief Per-noise lookup table used while refreshing column probabilities.
 ///
 /// The context is built from the active @c Noise localization schedule.  It
-/// records which fault locations are active and the current probability of each
-/// localized fault operation, keyed by circuit location plus operation label.
+/// records the current probability of each localized fault operation, keyed by
+/// circuit location plus operation label.
 ////////////////////////////////////////////////////////////
 struct MWPMFaultProbabilityContext {
   ////////////////////////////////////////////////////////////
   /// @brief Current parent-event probability keyed by location and operation.
   ////////////////////////////////////////////////////////////
   std::unordered_map<std::string, double> operationProbabilities;
-
-  ////////////////////////////////////////////////////////////
-  /// @brief Location keys present in the active localized schedule.
-  ////////////////////////////////////////////////////////////
-  std::unordered_set<std::string> activeLocationKeys;
 
   ////////////////////////////////////////////////////////////
   /// @brief Whether cached topology contains every active localized event.
@@ -264,13 +259,11 @@ class MWPM : public DecoderBase {
     /// the descriptor's conditional outcome probability.
     ///
     /// @param descriptor Compact column metadata.
-    /// @param noise Active noise model used for fallback probability resolution.
     /// @param probabilityContext Current localized fault probability lookup.
     /// @return Current probability assigned to the decoder column.
     ////////////////////////////////////////////////////////////
     double ResolveColumnProbability(
         const MWPMColumnDescriptor& descriptor,
-        const Noise& noise,
         const MWPMFaultProbabilityContext& probabilityContext) const;
 
     ////////////////////////////////////////////////////////////

@@ -147,12 +147,16 @@ class Decoding {
         const std::vector<Detector>& defects);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Refreshes decoder edge weights for the current noise parameter.
+    /// @brief Reinitializes decoders for the current encoding, circuit, and noise parameter.
     ///
+    /// @param encoding Encoding wrapper that owns the active fault outcomes.
     /// @param noise Noise object used to resolve operation probabilities.
+    /// @param circuitIdentifier Circuit layout identifier used for decoder topology.
     ////////////////////////////////////////////////////////////
     void RefreshDecoderWeights(
-        const Noise& noise);
+        const Encoding& encoding,
+        const Noise& noise,
+        const std::string& circuitIdentifier);
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves the list of decoders used in the Decoding class.

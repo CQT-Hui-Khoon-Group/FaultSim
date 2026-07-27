@@ -154,7 +154,10 @@ RotatedDecoderInitializationTiming MeasureRotatedDecoderInitialization(
   const auto warmTopologyInitializationEnd = std::chrono::high_resolution_clock::now();
 
   const auto weightRefreshStart = std::chrono::high_resolution_clock::now();
-  warmDecoding.RefreshDecoderWeights(noise);
+  warmDecoding.RefreshDecoderWeights(
+      encoding,
+      noise,
+      "RotatedMemoryDecoderInitializationBenchmark");
   const auto weightRefreshEnd = std::chrono::high_resolution_clock::now();
 
   RotatedDecoderInitializationTiming timing;

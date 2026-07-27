@@ -57,6 +57,10 @@ protected:
     void TearDown() override {
         // Clean up test directory
         std::filesystem::remove_all(testDir);
+        std::filesystem::remove_all(
+            GetChannelDir() /
+            FilesystemPathSanitizer(
+                "BoundedAverageInfidelityChannel"));
     }
     
     ///////////////////////////////////////////
@@ -122,6 +126,40 @@ std::filesystem::path ResolvedWorstInfidelityCachePath(
         FilesystemPathSanitizer(physicalMetric) /
         "resolved_worst_channel_infidelity.bin";
 }
+
+class BoundedAverageInfidelityChannel : public ChannelBase {
+public:
+    BoundedAverageInfidelityChannel()
+        : ChannelBase(
+              "BoundedAverageInfidelityChannel",
+              {1e-5, 1e-1, 5}) {}
+
+    std::unique_ptr<ChannelBase> Clone() const override {
+        return std::make_unique<BoundedAverageInfidelityChannel>(*this);
+    }
+
+    std::vector<Eigen::MatrixXcd> GenerateKrausOperators(
+        double channelStrength,
+        std::size_t numQubits) const override {
+        if (numQubits != 1) {
+            throw std::invalid_argument(
+                "BoundedAverageInfidelityChannel supports one qubit.");
+        }
+        if (channelStrength > 0.25) {
+            throw std::runtime_error(
+                "BoundedAverageInfidelityChannel strength is outside its physical range.");
+        }
+
+        Eigen::MatrixXcd noDecay = Eigen::MatrixXcd::Zero(2, 2);
+        noDecay(0, 0) = 1.0;
+        noDecay(1, 1) = std::sqrt(1.0 - channelStrength);
+
+        Eigen::MatrixXcd decay = Eigen::MatrixXcd::Zero(2, 2);
+        decay(0, 1) = std::sqrt(channelStrength);
+
+        return {noDecay, decay};
+    }
+};
 
 ///////////////////////////////////////////
 /// @brief Test for channel construction and identifier management
@@ -459,6 +497,44 @@ TEST_F(ChannelBaseTest, ResolveChannelInfidelityAverageMatchesTarget) {
     std::filesystem::remove_all(channelCacheDir);
 }
 
+TEST_F(ChannelBaseTest, AverageInfidelityObjectivePenalizesInvalidTrialStrength) {
+    BoundedAverageInfidelityChannel channel;
+    std::vector<double> channelStrength{0.5};
+    std::vector<double> gradient;
+    std::tuple<double, std::size_t, const ChannelBase*> objectiveData =
+        std::make_tuple(1e-2, 1, &channel);
+
+    EXPECT_DOUBLE_EQ(
+        AverageInfidelityObjective(
+            channelStrength,
+            gradient,
+            &objectiveData),
+        2.0);
+}
+
+TEST_F(ChannelBaseTest, AverageStrengthSolverRejectsInaccurateBestCandidate) {
+    BoundedAverageInfidelityChannel channel;
+
+    try {
+        (void)channel.ComputeChannelStrengthAtTargetAverageInfidelity(
+            0.2,
+            1);
+        FAIL() << "Expected an unreachable average-infidelity target to throw.";
+    } catch (const std::runtime_error& error) {
+        const std::string message = error.what();
+        EXPECT_NE(
+            message.find(
+                "ChannelBase::ComputeChannelStrengthAtTargetAverageInfidelity: failed to resolve target"),
+            std::string::npos);
+        EXPECT_NE(
+            message.find("best achieved"),
+            std::string::npos);
+        EXPECT_NE(
+            message.find("for 1 qubits"),
+            std::string::npos);
+    }
+}
+
 TEST_F(ChannelBaseTest, ResolveChannelInfidelityAverageCachesResolvedWorstCaseValue) {
     const std::string uniqueChannelArgs = "X:17|Y:11|Z:3";
     const std::string physicalMetric = "ChannelInfidelity(AVG)";
@@ -473,10 +549,13 @@ TEST_F(ChannelBaseTest, ResolveChannelInfidelityAverageCachesResolvedWorstCaseVa
     Depolarizing channel(uniqueChannelArgs, testNoiseRange);
     const std::filesystem::path cacheFilePath =
         ResolvedWorstInfidelityCachePath(channel, physicalMetric);
+    const std::filesystem::path strengthCacheFilePath =
+        channelCacheDir / "channel_strength_cache.bin";
 
     const double resolvedWorstCaseInfidelity =
         channel.ResolveChannelInfidelity(targetAverageInfidelity, 1, physicalMetric);
     ASSERT_TRUE(std::filesystem::exists(cacheFilePath));
+    ASSERT_FALSE(std::filesystem::exists(strengthCacheFilePath));
     const auto cacheSizeAfterFirstResolve = std::filesystem::file_size(cacheFilePath);
 
     const double resolvedAgain =
@@ -484,11 +563,122 @@ TEST_F(ChannelBaseTest, ResolveChannelInfidelityAverageCachesResolvedWorstCaseVa
     EXPECT_DOUBLE_EQ(resolvedAgain, resolvedWorstCaseInfidelity);
     EXPECT_EQ(std::filesystem::file_size(cacheFilePath), cacheSizeAfterFirstResolve);
 
+    const double channelStrength =
+        channel.GetStrength(resolvedWorstCaseInfidelity, 1);
+    EXPECT_FALSE(std::filesystem::exists(strengthCacheFilePath));
+    const ChannelBase& channelBase = channel;
+    const auto krausOperators =
+        channelBase.GenerateKrausOperators(channelStrength, 1);
+    EXPECT_NEAR(
+        CalculateAverageChannelInfidelity(krausOperators),
+        targetAverageInfidelity,
+        std::max(1e-10, targetAverageInfidelity * 1e-3));
+    EXPECT_NEAR(
+        CalculateChannelInfidelity(krausOperators),
+        resolvedWorstCaseInfidelity,
+        1e-12);
+
     Depolarizing freshChannel(uniqueChannelArgs, testNoiseRange);
     const double resolvedFromFile =
         freshChannel.ResolveChannelInfidelity(targetAverageInfidelity, 1, physicalMetric);
     EXPECT_DOUBLE_EQ(resolvedFromFile, resolvedWorstCaseInfidelity);
     EXPECT_EQ(std::filesystem::file_size(cacheFilePath), cacheSizeAfterFirstResolve);
+
+    const double freshChannelStrength =
+        freshChannel.GetStrength(resolvedFromFile, 1);
+    EXPECT_TRUE(std::filesystem::exists(strengthCacheFilePath));
+    const ChannelBase& freshChannelBase = freshChannel;
+    const auto freshKrausOperators =
+        freshChannelBase.GenerateKrausOperators(freshChannelStrength, 1);
+    EXPECT_NEAR(
+        CalculateAverageChannelInfidelity(freshKrausOperators),
+        targetAverageInfidelity,
+        std::max(1e-10, targetAverageInfidelity * 1e-3));
+    EXPECT_NEAR(
+        CalculateChannelInfidelity(freshKrausOperators),
+        resolvedFromFile,
+        1e-12);
+
+    std::filesystem::remove_all(channelCacheDir);
+}
+
+TEST_F(ChannelBaseTest, AverageResolvedStrengthCacheIsSeparatedByArity) {
+    const std::string uniqueChannelArgs = "X:29|Y:29|Z:29";
+    const std::string physicalMetric = "ChannelInfidelity(AVG)";
+    const std::string uniqueChannelIdentifier = ConstructParameterizedIdentifier(
+        "Depolarizing",
+        Depolarizing::NormalizeArgumentFormat(uniqueChannelArgs));
+    const std::filesystem::path channelCacheDir =
+        GetChannelDir() / FilesystemPathSanitizer(uniqueChannelIdentifier);
+    const std::filesystem::path strengthCacheFilePath =
+        channelCacheDir / "channel_strength_cache.bin";
+    std::filesystem::remove_all(channelCacheDir);
+
+    Depolarizing channel(uniqueChannelArgs, testNoiseRange);
+    const double targetAverageInfidelity = 1e-3;
+    const double oneQubitResolvedInfidelity =
+        channel.ResolveChannelInfidelity(
+            targetAverageInfidelity,
+            1,
+            physicalMetric);
+    const double twoQubitResolvedInfidelity =
+        channel.ResolveChannelInfidelity(
+            targetAverageInfidelity,
+            2,
+            physicalMetric);
+
+    ASSERT_FALSE(std::filesystem::exists(strengthCacheFilePath));
+
+    const double oneQubitStrength =
+        channel.GetStrength(
+            oneQubitResolvedInfidelity,
+            1);
+    const double twoQubitStrength =
+        channel.GetStrength(
+            twoQubitResolvedInfidelity,
+            2);
+
+    EXPECT_FALSE(std::filesystem::exists(strengthCacheFilePath));
+    EXPECT_GT(
+        std::abs(
+            oneQubitStrength -
+            twoQubitStrength),
+        1e-6);
+
+    const ChannelBase& channelBase = channel;
+    const auto oneQubitKrausOperators =
+        channelBase.GenerateKrausOperators(
+            oneQubitStrength,
+            1);
+    const auto twoQubitKrausOperators =
+        channelBase.GenerateKrausOperators(
+            twoQubitStrength,
+            2);
+
+    EXPECT_NEAR(
+        CalculateAverageChannelInfidelity(
+            oneQubitKrausOperators),
+        targetAverageInfidelity,
+        std::max(
+            1e-10,
+            targetAverageInfidelity * 1e-3));
+    EXPECT_NEAR(
+        CalculateAverageChannelInfidelity(
+            twoQubitKrausOperators),
+        targetAverageInfidelity,
+        std::max(
+            1e-10,
+            targetAverageInfidelity * 1e-3));
+    EXPECT_NEAR(
+        CalculateChannelInfidelity(
+            oneQubitKrausOperators),
+        oneQubitResolvedInfidelity,
+        1e-12);
+    EXPECT_NEAR(
+        CalculateChannelInfidelity(
+            twoQubitKrausOperators),
+        twoQubitResolvedInfidelity,
+        1e-12);
 
     std::filesystem::remove_all(channelCacheDir);
 }
@@ -790,4 +980,72 @@ TEST_F(ChannelBaseTest, ChannelRepresentationConsistency) {
         samplingSum += weight;
     }
     EXPECT_NEAR(samplingSum, 1.0, 1e-10) << "Sampling distribution should sum to 1";
+}
+
+TEST_F(ChannelBaseTest, AmplitudeDampingWeakRestrictedDistributionRetainsSupport) {
+    const auto referenceDistribution =
+        amplitudeDampingChannel->GetExactDistribution(1e-3, 1);
+    const auto& basis = GetStabilizerChannelPTMs(1);
+    std::unordered_map<std::string, Eigen::MatrixXd> restrictedBasis;
+    for (const auto& [label, _] : referenceDistribution) {
+        restrictedBasis.emplace(label, basis.at(label));
+    }
+    ASSERT_EQ(restrictedBasis.size(), 5u);
+
+    const std::vector<double> targetInfidelities = {
+        1e-9,
+        1e-8,
+        1e-7,
+        1e-6,
+        1e-5,
+        1e-4,
+        1e-3};
+
+    for (const double targetInfidelity : targetInfidelities) {
+        const Eigen::MatrixXd targetPTM =
+            amplitudeDampingChannel->GetPauliTransferMatrix(
+                targetInfidelity,
+                1);
+        const auto restrictedDistribution =
+            CalculateRestrictedChannelDistribution(
+                targetPTM,
+                targetInfidelity,
+                referenceDistribution);
+
+        Eigen::MatrixXd reconstructed =
+            Eigen::MatrixXd::Zero(4, 4);
+        double weightSum = 0.0;
+        for (const auto& [label, weight] :
+             restrictedDistribution) {
+            EXPECT_TRUE(referenceDistribution.contains(label))
+                << targetInfidelity << " " << label;
+            reconstructed += weight * basis.at(label);
+            weightSum += weight;
+        }
+        EXPECT_NEAR(weightSum, 1.0, 1e-12)
+            << targetInfidelity;
+        EXPECT_TRUE(targetPTM.isApprox(reconstructed, 1e-10))
+            << targetInfidelity;
+    }
+
+    constexpr double sparseTargetInfidelity = 1e-9;
+    const Eigen::MatrixXd sparseTargetPTM =
+        amplitudeDampingChannel->GetPauliTransferMatrix(
+            sparseTargetInfidelity,
+            1);
+    const auto sparseDistribution =
+        CalculateSparseChannelDistribution(
+            sparseTargetPTM,
+            sparseTargetInfidelity,
+            basis);
+    Eigen::MatrixXd sparseReconstruction =
+        Eigen::MatrixXd::Zero(4, 4);
+    for (const auto& [label, weight] :
+         sparseDistribution) {
+        sparseReconstruction += weight * basis.at(label);
+    }
+    EXPECT_TRUE(
+        sparseTargetPTM.isApprox(
+            sparseReconstruction,
+            1e-10));
 }

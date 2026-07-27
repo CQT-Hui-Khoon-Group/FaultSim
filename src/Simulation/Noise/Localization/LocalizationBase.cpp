@@ -14,6 +14,7 @@
 
 #include <Simulation/Noise/Noise.hpp>
 
+#include <cmath>
 #include <iomanip>
 #include <limits>
 #include <numeric>
@@ -216,7 +217,6 @@ void LocalizationBase::ConstructNoiseMap(
     }
   }
   
-  equalProbabilities = true;
   for (auto& [channelIndex, byQubitCount] : operationWeights) {
     (void)(channelIndex);
     for (auto& [numQubits, byInfidelity] : byQubitCount) {
@@ -226,9 +226,6 @@ void LocalizationBase::ConstructNoiseMap(
         for (auto& [operation, weight] : operationWeightMapping) {
           (void)(operation);
           weight /= maxImportanceWeight;
-          if (std::abs(weight - 1.0) > 1e-12) {
-            equalProbabilities = false;
-          }
         }
       }
     }
@@ -389,6 +386,7 @@ std::vector<std::pair<std::size_t, double>> LocalizationBase::CalculateFaultDist
   }
 
   std::vector<double> weights(encodedLocalizedInfo.size());
+  bool equalFaultProbabilities = true;
   std::unordered_map<uint8_t, std::unordered_map<std::size_t, std::unordered_map<std::int64_t, double>>> faultProbabilities;
   std::size_t index = 0;
   for (const auto& [circuitLocation, channelIndex] : encodedLocalizedInfo) {
@@ -416,12 +414,19 @@ std::vector<std::pair<std::size_t, double>> LocalizationBase::CalculateFaultDist
       }
       faultProbabilities[channelIndex][numQubits][weightedLane] = faultProbability;
     }
-    weights[index++] = faultProbabilities.at(channelIndex).at(numQubits).at(weightedLane);
+    const double faultProbability =
+        faultProbabilities.at(channelIndex).at(numQubits).at(weightedLane);
+    weights[index] = faultProbability;
+    if (index > 0 &&
+        std::abs(faultProbability - weights[0]) > 1e-12) {
+      equalFaultProbabilities = false;
+    }
+    ++index;
   }
 
   std::vector<double> faultDistribution;
-  if (equalProbabilities) {
-    faultDistribution = BinomialPMF(encodedLocalizedInfo.size(), weights[0]);
+  if (equalFaultProbabilities) {
+    faultDistribution = BinomialPMF(weights.size(), weights[0]);
   } else {
     faultDistribution = PoissonBinomialPMF(weights);
   }
@@ -728,11 +733,11 @@ std::tuple<double, double> LocalizationBase::GetCoveredRange(
   return {noiseParameter, noiseParameter};
 }
 
-double LocalizationBase::GetAllIdentityProbability(
+double LocalizationBase::GetAllIdentityLogProbability(
     const Noise& noise,
     const double& noiseParameter) const {
   const std::string physicalMetric = noise.GetPhysicalMetric();
-  double allIdentityProbability = 1.0;
+  double allIdentityLogProbability = 0.0;
 
   for (std::size_t scheduleIndex = 0; scheduleIndex < encodedLocalizedInfo.size(); ++scheduleIndex) {
     const auto& [circuitLocation, channelIndex] = encodedLocalizedInfo[scheduleIndex];
@@ -756,30 +761,31 @@ double LocalizationBase::GetAllIdentityProbability(
     const auto identityIt = distribution.find("I");
     const double identityProbability = (identityIt != distribution.end()) ? identityIt->second : 0.0;
     if (identityProbability > 0.0) {
-      allIdentityProbability *= identityProbability;
+      allIdentityLogProbability += std::log(identityProbability);
     }
   }
 
-  return allIdentityProbability;
+  return allIdentityLogProbability;
 }
 
-double LocalizationBase::GetEventProbability(
+double LocalizationBase::GetEventLogProbability(
     const Noise& noise,
     const double& noiseParameter,
     const TrialData& trialData,
-    double allIdentityProbability) const {
-  if (allIdentityProbability < 0.0) {
-    allIdentityProbability = GetAllIdentityProbability(noise, noiseParameter);
+    double allIdentityLogProbability) const {
+  if (allIdentityLogProbability > 0.0) {
+    allIdentityLogProbability =
+        GetAllIdentityLogProbability(noise, noiseParameter);
   }
 
   const auto& labelTable = GetSerializedFaultOperationLabelTable();
   const std::string physicalMetric = noise.GetPhysicalMetric();
-  double eventProbability = allIdentityProbability;
+  double eventLogProbability = allIdentityLogProbability;
 
   const auto ApplyFaultProbability = [&](const std::size_t scheduleIndex, const std::uint16_t labelIndex) {
     if (scheduleIndex >= encodedLocalizedInfo.size()) {
       throw std::runtime_error(
-          "LocalizationBase::GetEventProbability: faulted schedule index is out of range: " +
+          "LocalizationBase::GetEventLogProbability: faulted schedule index is out of range: " +
           std::to_string(scheduleIndex));
     }
     const auto& [circuitLocation, channelIndex] = encodedLocalizedInfo[scheduleIndex];
@@ -807,11 +813,19 @@ double LocalizationBase::GetEventProbability(
     const auto operationIt = distribution.find(operationLabel);
     if (operationIt == distribution.end()) {
       throw std::runtime_error(
-          "LocalizationBase::GetEventProbability: operation label not in channel distribution: " +
+          "LocalizationBase::GetEventLogProbability: operation label not in channel distribution: " +
           operationLabel);
     }
-    const double identityDivisor = (identityProbability > 0.0) ? identityProbability : 1.0;
-    eventProbability *= operationIt->second / identityDivisor;
+    const double operationProbability = operationIt->second;
+    if (operationProbability <= 0.0) {
+      eventLogProbability =
+          -std::numeric_limits<double>::infinity();
+      return;
+    }
+    eventLogProbability += std::log(operationProbability);
+    if (identityProbability > 0.0) {
+      eventLogProbability -= std::log(identityProbability);
+    }
   };
 
   for (const auto& faultConfiguration : trialData.trialFaultConfiguration) {
@@ -830,7 +844,7 @@ double LocalizationBase::GetEventProbability(
     }
   }
 
-  return eventProbability;
+  return eventLogProbability;
 }
 
 bool LocalizationBase::CheckLocalizedSamplingDistributionEquality(
@@ -838,6 +852,9 @@ bool LocalizationBase::CheckLocalizedSamplingDistributionEquality(
     const double referenceNoiseParameter,
     const double targetNoiseParameter,
     const double relativeTolerance) const {
+  bool haveCommonOddsRatio = false;
+  double commonOddsRatio = 0.0;
+
   for (std::size_t index = 0; index < encodedLocalizedInfo.size(); ++index) {
     const auto& [circuitLocation, channelIndex] = encodedLocalizedInfo[index];
     std::uint64_t qubitCount = circuitLocation.qubits.size();
@@ -866,6 +883,9 @@ bool LocalizationBase::CheckLocalizedSamplingDistributionEquality(
     const auto& targetSamplingDistribution = channel().GetSamplingDistribution(targetChannelInfidelity, channelQubitArity);
     const double referenceIdentityWeight = referenceSamplingDistribution.contains("I") ? referenceSamplingDistribution.at("I") : 0.0;
     const double targetIdentityWeight = targetSamplingDistribution.contains("I") ? targetSamplingDistribution.at("I") : 0.0;
+    const double referenceFaultProbability = 1.0 - referenceIdentityWeight;
+    const double targetFaultProbability = 1.0 - targetIdentityWeight;
+
     for (const auto& [operation, referenceOperationProbability] : referenceSamplingDistribution) {
       if (operation == "I") {
         continue;
@@ -873,10 +893,43 @@ bool LocalizationBase::CheckLocalizedSamplingDistributionEquality(
       if (!targetSamplingDistribution.contains(operation)) {
         return false;
       }
-      const double normalizedReferenceProbability = referenceOperationProbability / (1.0 - referenceIdentityWeight);
-      const double normalizedTargetProbability = targetSamplingDistribution.at(operation) / (1.0 - targetIdentityWeight);
-      const double relativeError = std::abs(normalizedReferenceProbability - normalizedTargetProbability) / normalizedReferenceProbability;
-      if (relativeError > relativeTolerance) {
+      const double normalizedReferenceProbability =
+          referenceOperationProbability /
+          referenceFaultProbability;
+      const double normalizedTargetProbability =
+          targetSamplingDistribution.at(operation) /
+          targetFaultProbability;
+      const double probabilityScale =
+          std::max(
+              std::abs(normalizedReferenceProbability),
+              std::abs(normalizedTargetProbability));
+      if (std::abs(
+              normalizedReferenceProbability -
+              normalizedTargetProbability) >
+          relativeTolerance * probabilityScale) {
+        return false;
+      }
+    }
+
+    const double referenceOdds =
+        referenceFaultProbability /
+        referenceIdentityWeight;
+    const double targetOdds =
+        targetFaultProbability /
+        targetIdentityWeight;
+    const double oddsRatio =
+        targetOdds / referenceOdds;
+
+    if (!haveCommonOddsRatio) {
+      commonOddsRatio = oddsRatio;
+      haveCommonOddsRatio = true;
+    } else {
+      const double ratioScale =
+          std::max(
+              std::abs(commonOddsRatio),
+              std::abs(oddsRatio));
+      if (std::abs(oddsRatio - commonOddsRatio) >
+          relativeTolerance * ratioScale) {
         return false;
       }
     }

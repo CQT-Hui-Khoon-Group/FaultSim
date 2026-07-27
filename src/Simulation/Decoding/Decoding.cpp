@@ -147,18 +147,10 @@ std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector
 }
 
 void Decoding::RefreshDecoderWeights(
-    const Noise& noise) {
-  for (const auto& [decoderIdentifier, decoder] : decoders) {
-    (void)decoderIdentifier;
-    decoder->RefreshDecoderWeights(noise);
-  }
-  for (const auto& [contextKey, contextDecoderMap] : contextDecoders) {
-    (void)contextKey;
-    for (const auto& [decoderIdentifier, decoder] : contextDecoderMap) {
-      (void)decoderIdentifier;
-      decoder->RefreshDecoderWeights(noise);
-    }
-  }
+    const Encoding& encoding,
+    const Noise& noise,
+    const std::string& circuitIdentifier) {
+  Initialize(encoding, noise, circuitIdentifier);
 }
 
 std::vector<std::string> Decoding::GetDecoderIdentifiers(

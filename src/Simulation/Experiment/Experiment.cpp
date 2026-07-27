@@ -1522,8 +1522,8 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
     }
 
     ExperimentStats alwaysAcceptStats = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
-    std::vector<double> referenceEventProbability;
-    std::vector<double> targetEventProbabilityFlat;
+    std::vector<double> referenceEventLogProbabilities;
+    std::vector<double> targetEventLogProbabilitiesFlat;
     std::vector<double> trialWeight;
     std::vector<double> trialExpectation;
     std::vector<double> trialAttemptMass;
@@ -1556,8 +1556,8 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
             trialWeight,
             trialExpectation,
             trialAttemptMass,
-            referenceEventProbability,
-            targetEventProbabilityFlat);
+            referenceEventLogProbabilities,
+            targetEventLogProbabilitiesFlat);
       }
     }
     AppendImportTrialBatch(
@@ -1572,8 +1572,8 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
         trialWeight,
         trialExpectation,
         trialAttemptMass,
-        referenceEventProbability,
-        targetEventProbabilityFlat);
+        referenceEventLogProbabilities,
+        targetEventLogProbabilitiesFlat);
     fin.close();
 
     for (const auto targetNoiseParameter : alwaysAcceptTargetNoiseParameters) {
@@ -1586,13 +1586,13 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
           rowCount,
           rejectCount,
           massCoverage,
-          referenceEventProbability,
-          targetEventProbabilityFlat);
+          referenceEventLogProbabilities,
+          targetEventLogProbabilitiesFlat);
       const auto rejectStats = AccumulateImportRejectionStats(rowCount,
           rejectCount,
           logImportRejectionCutoffs,
-          referenceEventProbability,
-          targetEventProbabilityFlat,
+          referenceEventLogProbabilities,
+          targetEventLogProbabilitiesFlat,
           trialWeight,
           trialExpectation,
           trialAttemptMass);
@@ -1747,7 +1747,10 @@ void Experiment::UpdateNoiseParameter(
   circuit().noise.localization().UpdateNoiseParameter(noiseParameter, faultCount);
   if (currentNoiseParameter != noiseParameter) {
     circuit().noise.localization().ConstructNoiseMap(circuit().encoding, circuit().noise);
-    circuit().decoding.RefreshDecoderWeights(circuit().noise);
+    circuit().decoding.RefreshDecoderWeights(
+        circuit().encoding,
+        circuit().noise,
+        circuit().GetCircuitIdentifier());
   }
 
   for (std::size_t workerIndex = 0; workerIndex < workers.size(); ++workerIndex) {
@@ -1755,7 +1758,10 @@ void Experiment::UpdateNoiseParameter(
     worker().noise.localization().UpdateNoiseParameter(noiseParameter, faultCount);
     if (currentNoiseParameter != noiseParameter) {
       worker().noise.localization().ConstructNoiseMap(worker().encoding, worker().noise);
-      worker().decoding.RefreshDecoderWeights(worker().noise);
+      worker().decoding.RefreshDecoderWeights(
+          worker().encoding,
+          worker().noise,
+          worker().GetCircuitIdentifier());
     }
   }
 

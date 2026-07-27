@@ -263,8 +263,9 @@ void RequireExactPhysicalSweepFactor(
 /// @param value Stored physical metric value.
 /// @param storedPhysicalMetric Metric represented by `value`.
 /// @param requestedPhysicalMetric Metric requested for plotting.
-/// @return Converted physical metric value.
-/// @throws std::invalid_argument if conversion is unsupported or channel mappings differ.
+/// @return Converted value, or NaN when active mappings disagree or no common coordinate exists.
+/// @throws std::invalid_argument if the metric conversion is unsupported.
+/// @throws std::runtime_error if the initialized localized schedule is inconsistent.
 ////////////////////////////////////////////////////////////
 double ConvertChannelPhysicalMetricValue(
     const Noise& noise,

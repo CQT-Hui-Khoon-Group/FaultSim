@@ -109,6 +109,28 @@ TEST(ExperimentHelpersTest, ClassifyFaultStratumCanonicalEndpointMode) {
 }
 
 ///////////////////////////////////////////
+/// @brief Import cutoffs consume finite log probabilities below the ordinary double range.
+///////////////////////////////////////////
+TEST(ExperimentHelpersTest, ImportCutoffsConsumeLogProbabilitiesBelowOrdinaryRange) {
+    const std::vector<double> referenceEventLogProbabilities = {
+        -1000.0,
+        -1100.0};
+    const std::vector<double> targetEventLogProbabilitiesFlat = {
+        -999.0,
+        -1098.0};
+
+    const auto cutoffs = ComputeImportRejectionCutoffs(
+        2,
+        1,
+        0.5,
+        referenceEventLogProbabilities,
+        targetEventLogProbabilitiesFlat);
+
+    ASSERT_EQ(cutoffs.size(), 1u);
+    EXPECT_DOUBLE_EQ(cutoffs.front(), 2.0);
+}
+
+///////////////////////////////////////////
 /// @brief Test fixture for Experiment tests
 ///
 /// Creates circuit, encoding, and noise config snippets on disk for end-to-end wiring checks.
@@ -863,13 +885,15 @@ TEST_F(ExperimentTest, ImportSuppressesInternalProgressWhenDisabled) {
         DATA_PATH / experimentPath / ToScientificString(noiseParameter) / "0_data.bin",
         {0.999, 0.998});
     std::filesystem::create_directories(RESULTS_PATH / "CollatedData" / experimentPath);
+    const double targetNoiseParameter =
+        experiment.GetNoiseParameters().back();
 
     std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> importResults;
     {
         ScopedStreamCapture capture;
         importResults = experiment.Import(
             noiseParameter,
-            {noiseParameter},
+            {noiseParameter, targetNoiseParameter},
             {0},
             "Native",
             2,
@@ -882,6 +906,14 @@ TEST_F(ExperimentTest, ImportSuppressesInternalProgressWhenDisabled) {
     ASSERT_TRUE(importResults.contains(lane));
     ASSERT_TRUE(importResults.at(lane).contains(0));
     EXPECT_GT(std::get<5>(importResults.at(lane).at(0)), 0.0);
+    const auto targetLane =
+        QuantizeDouble(targetNoiseParameter);
+    ASSERT_TRUE(importResults.contains(targetLane));
+    ASSERT_TRUE(importResults.at(targetLane).contains(0));
+    EXPECT_GT(
+        std::get<5>(
+            importResults.at(targetLane).at(0)),
+        0.0);
 }
 
 ///////////////////////////////////////////

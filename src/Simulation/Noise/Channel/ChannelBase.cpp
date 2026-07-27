@@ -417,18 +417,19 @@ double ChannelBase::ComputeChannelStrengthAtTargetAverageInfidelity(
       nlopt::GN_ESCH,
       nlopt::GN_ORIG_DIRECT_L};
 
-  std::vector<double> channelStrength = {0.5};
-  std::tuple<double, std::size_t, const ChannelBase*> data = std::make_tuple(targetInfidelity, numQubits, this);
-
   const double upperBound = IsUnitary() ? M_PI : 1.0;
-  std::vector<double> lowerBounds(channelStrength.size(), 0.0);
-  std::vector<double> upperBounds(channelStrength.size(), upperBound);
+  const double initialChannelStrength = std::clamp(targetInfidelity, 1e-12, upperBound);
+  const double allowedError = std::max(1e-10, targetInfidelity * 1e-3);
+  std::tuple<double, std::size_t, const ChannelBase*> data = std::make_tuple(targetInfidelity, numQubits, this);
+  std::vector<double> lowerBounds(1, 0.0);
+  std::vector<double> upperBounds(1, upperBound);
 
-  double minf = std::numeric_limits<double>::infinity();
-  double bestNoiseStrength = 0.5;
+  double bestError = std::numeric_limits<double>::infinity();
+  double bestChannelStrength = initialChannelStrength;
 
   for (const auto& solver : solvers) {
     try {
+      std::vector<double> channelStrength = {initialChannelStrength};
       nlopt::opt optimizer(solver, channelStrength.size());
       optimizer.set_min_objective(AverageInfidelityObjective, &data);
       optimizer.set_lower_bounds(lowerBounds);
@@ -441,27 +442,36 @@ double ChannelBase::ComputeChannelStrengthAtTargetAverageInfidelity(
       nlopt::result result = optimizer.optimize(channelStrength, ming);
       (void)(result);
 
-      auto krausOperators = GenerateKrausOperators(channelStrength[0], numQubits);
-      double achievedInfidelity = CalculateAverageChannelInfidelity(krausOperators);
+      const auto krausOperators = GenerateKrausOperators(channelStrength[0], numQubits);
+      const double achievedInfidelity = CalculateAverageChannelInfidelity(krausOperators);
+      const double absoluteError = std::abs(achievedInfidelity - targetInfidelity);
 
-      const double relativeError =
-          (targetInfidelity > 0.0)
-              ? (std::abs(achievedInfidelity - targetInfidelity) / targetInfidelity)
-              : std::abs(achievedInfidelity - targetInfidelity);
-      if (relativeError < 1e-3) {
+      if (absoluteError <= allowedError) {
         return channelStrength[0];
       }
 
-      if (std::abs(achievedInfidelity - targetInfidelity) < minf) {
-        minf = std::abs(achievedInfidelity - targetInfidelity);
-        bestNoiseStrength = channelStrength[0];
+      if (absoluteError < bestError) {
+        bestError = absoluteError;
+        bestChannelStrength = channelStrength[0];
       }
-    } catch (const std::exception& e) {
+    } catch (const std::exception&) {
       continue;
     }
   }
 
-  return bestNoiseStrength;
+  const auto bestKrausOperators = GenerateKrausOperators(bestChannelStrength, numQubits);
+  const double achievedInfidelity = CalculateAverageChannelInfidelity(bestKrausOperators);
+
+  if (std::abs(achievedInfidelity - targetInfidelity) > allowedError) {
+    throw std::runtime_error(
+        "ChannelBase::ComputeChannelStrengthAtTargetAverageInfidelity: failed to resolve target " +
+        std::to_string(targetInfidelity) + "; best achieved " +
+        std::to_string(achievedInfidelity) + " at strength " +
+        std::to_string(bestChannelStrength) + " for " +
+        std::to_string(numQubits) + " qubits.");
+  }
+
+  return bestChannelStrength;
 }
 
 double ChannelBase::ResolveChannelInfidelity(
@@ -515,6 +525,8 @@ double ChannelBase::ResolveChannelInfidelity(
   }
 
   resolvedByQubit[noiseParameterLane] = resolvedWrstInfidelity;
+  cachedChannelStrengths[numQubits][QuantizeDouble(resolvedWrstInfidelity)] =
+      channelStrength;
   SaveResolvedChannelInfidelityCacheEntryToFile(
       cacheFilePath,
       numQubits,

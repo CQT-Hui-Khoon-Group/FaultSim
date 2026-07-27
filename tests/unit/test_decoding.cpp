@@ -18,6 +18,7 @@
 #include <Simulation/Utility/Paths.hpp>
 #include <Simulation/Configurator/Configurator.hpp>
 #include <Simulation/Visualization/Visualization.hpp>
+#include <test_paths.hpp>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -155,6 +156,38 @@ FaultEvent BuildSingleDetectorMwpmFaultEvent(
   faultEvent.circuitLocation = {0, "I", {locationQubit}};
   faultEvent.outcomes.push_back({outcomeProbability, {detector}, observables});
   return faultEvent;
+}
+
+void InitializeDecoderNoiseSchedule(
+    Encoding& encoding,
+    Noise& noise,
+    const std::vector<QubitCoordinates>& qubits) {
+  const std::string circuitIdentifier = "MWPMProbabilitySchedule";
+  CircuitLayout circuitLayout(1);
+  circuitLayout.front()["I"] = qubits;
+
+  const QubitCoordinates& observableQubit = qubits.front();
+  const PauliEigenstate initialization{
+      {observableQubit, {'Z', true}}};
+  const PauliOperator observable{
+      false,
+      {{observableQubit, 'Z'}}};
+  const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
+      {circuitIdentifier, circuitLayout}};
+  const std::unordered_map<
+      PauliEigenstate,
+      std::vector<std::pair<PauliOperator, std::string>>>
+      initializationObservableConfigs = {
+      {initialization, {{observable, circuitIdentifier}}}};
+
+  encoding().Initialize(
+      circuitLayouts,
+      initializationObservableConfigs,
+      noise,
+      false,
+      false,
+      "StabilizerState");
+  noise.localization().Initialize(encoding, noise);
 }
 
 ///////////////////////////////////////////
@@ -637,24 +670,136 @@ TEST_F(DecodingTest, MWPMMultiDetectorOutcomeDoesNotCancelLogicalParity) {
 /// @brief MWPM refresh updates weights for a new noise parameter and still decodes.
 ///////////////////////////////////////////
 TEST_F(DecodingTest, MWPMRefreshDecoderWeightsPreservesDecode) {
-    Detector detectorA{{QubitCoordinates{0, 0}, {0}}};
-    Detector detectorB{{QubitCoordinates{1, 0}, {0}}};
-    FaultEvent faultEvent;
-    faultEvent.faultOperationType = "X";
-    faultEvent.circuitLocation = {0, "I", {QubitCoordinates{0, 0}}};
-    faultEvent.outcomes.push_back({0.1, {detectorA, detectorB}, {{QubitCoordinates{0}, {'Z'}}}});
+    const ScopedDecodingResourcesRoot resourcesRoot(
+        std::filesystem::temp_directory_path() / "FaultSimDecodingRefreshTest");
+    RESET_CACHE = true;
+    LOGGING = Logging::NONE;
 
-    Noise noise("Depolarizing", {0.001, 0.01, 2});
+    const std::string circuitId = "MWPMRefreshDecoderWeights";
+    std::unordered_map<std::string, CircuitLayout> circuitLayouts;
+    circuitLayouts[circuitId] = {{{"I", {QubitCoordinates{0, 0}}}}};
+
+    const PauliEigenstate initialization{{QubitCoordinates{0, 0}, {'Z', true}}};
+    const PauliOperator observable{false, {{QubitCoordinates{0, 0}, 'Z'}}};
+    std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
+        initializationObservableConfigs;
+    initializationObservableConfigs[initialization].push_back({observable, circuitId});
+
+    Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+    Noise noise("Depolarizing[CircuitLevel]", {0.001, 0.01, 2});
+    encoding().Initialize(
+        circuitLayouts,
+        initializationObservableConfigs,
+        noise,
+        false,
+        false,
+        "StabilizerState");
+    noise.localization().Initialize(encoding, noise);
+    noise.localization().ConstructNoiseMap(encoding, noise);
+
     Decoding decoding({"MWPM"});
-    decoding.Initialize({faultEvent}, noise);
+    ASSERT_NO_THROW(decoding.Initialize(encoding, noise, circuitId));
+    const auto beforeRefresh = decoding.Decode({});
 
     noise.localization().UpdateNoiseParameter(0.005, 0);
-    EXPECT_NO_THROW(decoding.RefreshDecoderWeights(noise));
+    noise.localization().ConstructNoiseMap(encoding, noise);
+    EXPECT_NO_THROW(decoding.RefreshDecoderWeights(encoding, noise, circuitId));
 
-    const auto result = decoding.Decode({detectorA, detectorB});
+    const auto afterRefresh = decoding.Decode({});
+    EXPECT_EQ(afterRefresh, beforeRefresh);
+}
+
+TEST_F(DecodingTest, MWPMUsesActiveLocalizedProbabilitiesAndRejectsIncompleteTopology) {
+    const std::string noiseFilename =
+        "test_mwpm_active_localized_probabilities.json";
+    WriteTestNoiseConfigFile(
+        noiseFilename,
+        R"json({
+  "useTwoQubitChannels": false,
+  "relativeChannelInfidelity": false,
+  "logicalNoise": {
+    "gates": "ALL",
+    "initialization": false,
+    "measurement": false
+  },
+  "physicalNoise": [
+    {
+      "gateType": "H",
+      "channel": "Depolarizing(X:1|Y:0|Z:0)",
+      "channelInfidelity": 0.001
+    },
+    {
+      "gateType": "X",
+      "channel": "Depolarizing(X:1|Y:0|Z:0)",
+      "channelInfidelity": 0.1
+    }
+  ]
+})json");
+
+    const QubitCoordinates firstQubit{0, 0};
+    const QubitCoordinates secondQubit{0, 1};
+    const std::string circuitIdentifier = "MWPMHeterogeneousProbabilities";
+    const CircuitLayout circuitLayout = {
+        {{"H", {firstQubit}}, {"X", {secondQubit}}}};
+    const PauliEigenstate initialization{
+        {firstQubit, {'Z', true}},
+        {secondQubit, {'Z', true}}};
+    const PauliOperator observable{
+        false,
+        {{firstQubit, 'Z'}, {secondQubit, 'Z'}}};
+    const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
+        {circuitIdentifier, circuitLayout}};
+    const std::unordered_map<
+        PauliEigenstate,
+        std::vector<std::pair<PauliOperator, std::string>>>
+        initializationObservableConfigs = {
+        {initialization, {{observable, circuitIdentifier}}}};
+
+    Encoding encoding("None", "StabilizerState");
+    Noise noise(
+        noiseFilename,
+        {0.001, 0.1, 2},
+        "ChannelInfidelity(WRST)");
+    encoding().Initialize(
+        circuitLayouts,
+        initializationObservableConfigs,
+        noise,
+        false,
+        false,
+        "StabilizerState");
+    noise.localization().Initialize(encoding, noise);
+
+    const Detector detector{{firstQubit, {0}}};
+    FaultEvent emptyParityEvent;
+    emptyParityEvent.faultOperationType = "X";
+    emptyParityEvent.circuitLocation = {0, "H", {firstQubit}};
+    emptyParityEvent.outcomes.push_back({1.0, {detector}, {}});
+
+    FaultEvent logicalParityEvent;
+    logicalParityEvent.faultOperationType = "X";
+    logicalParityEvent.circuitLocation = {0, "X", {secondQubit}};
+    logicalParityEvent.outcomes.push_back(
+        {1.0, {detector}, {{QubitCoordinates{0}, {'X'}}}});
+
+    Decoding incompleteDecoding({"MWPM"});
+    EXPECT_THROW(
+        incompleteDecoding.Initialize({emptyParityEvent}, noise),
+        std::runtime_error);
+
+    Decoding decoding({"MWPM"});
+    ASSERT_NO_THROW(
+        decoding.Initialize(
+            {emptyParityEvent, logicalParityEvent},
+            noise));
+
+    const auto result = decoding.Decode({detector});
     ASSERT_TRUE(result.contains("MWPM"));
     ASSERT_TRUE(result.at("MWPM").contains(QubitCoordinates{0}));
-    EXPECT_EQ(result.at("MWPM").at(QubitCoordinates{0}), std::vector<char>{'Z'});
+    EXPECT_EQ(
+        result.at("MWPM").at(QubitCoordinates{0}),
+        std::vector<char>{'X'});
+
+    std::filesystem::remove(NOISE_CONFIG_DIR / noiseFilename);
 }
 
 ///////////////////////////////////////////
@@ -693,7 +838,14 @@ TEST_F(DecodingTest, MWPMSameEndpointEqualWeightPrefersEmptyLogicalParity) {
         1.0,
         {{QubitCoordinates{0}, {'X'}}});
 
-    Noise noise("Depolarizing", {0.001, 0.01, 2});
+    Encoding encoding("None", "StabilizerState");
+    Noise noise(
+        "Depolarizing(X:1|Y:0|Z:0)[GateLevel]",
+        {0.001, 0.01, 2});
+    InitializeDecoderNoiseSchedule(
+        encoding,
+        noise,
+        {QubitCoordinates{0, 0}, QubitCoordinates{0, 1}});
     Decoding decoding({"MWPM"});
     decoding.Initialize({emptyParityEvent, logicalParityEvent}, noise);
 
@@ -718,7 +870,14 @@ TEST_F(DecodingTest, MWPMSameEndpointLowerWeightLogicalParityWins) {
         1.0,
         {{QubitCoordinates{0}, {'X'}}});
 
-    Noise noise("Depolarizing", {0.001, 0.01, 2});
+    Encoding encoding("None", "StabilizerState");
+    Noise noise(
+        "Depolarizing(X:1|Y:0|Z:0)[GateLevel]",
+        {0.001, 0.01, 2});
+    InitializeDecoderNoiseSchedule(
+        encoding,
+        noise,
+        {QubitCoordinates{0, 0}, QubitCoordinates{0, 1}});
     Decoding decoding({"MWPM"});
     decoding.Initialize({emptyParityEvent, logicalParityEvent}, noise);
 
@@ -749,7 +908,14 @@ TEST_F(DecodingTest, DiagnosticMWPMEquivalentEdgeProbabilitiesShouldCombine) {
         0.16,
         {{QubitCoordinates{0}, {'X'}}});
 
-    Noise noise("Depolarizing", {0.001, 0.01, 2});
+    Encoding encoding("None", "StabilizerState");
+    Noise noise(
+        "Depolarizing(X:1|Y:0|Z:0)[GateLevel]",
+        {0.001, 0.01, 2});
+    InitializeDecoderNoiseSchedule(
+        encoding,
+        noise,
+        {QubitCoordinates{0, 0}, QubitCoordinates{0, 1}});
     Decoding decoding({"MWPM"});
     decoding.Initialize({emptyParityEvent, logicalParityEventA, logicalParityEventB}, noise);
 
@@ -779,7 +945,17 @@ TEST_F(DecodingTest, DiagnosticMWPMDistinctParentsOnEquivalentEdgeShouldCombine)
         0.20,
         {{QubitCoordinates{0}, {'X'}}});
 
-    Noise noise("Depolarizing", {0.001, 0.01, 2});
+    Encoding encoding("None", "StabilizerState");
+    Noise noise(
+        "Depolarizing(X:1|Y:0|Z:0)[GateLevel]",
+        {0.001, 0.01, 2});
+    InitializeDecoderNoiseSchedule(
+        encoding,
+        noise,
+        {
+            QubitCoordinates{0, 0},
+            QubitCoordinates{0, 1},
+            QubitCoordinates{0, 2}});
     Decoding decoding({"MWPM"});
     decoding.Initialize({emptyParityEvent, logicalParityEventA, logicalParityEventB}, noise);
 

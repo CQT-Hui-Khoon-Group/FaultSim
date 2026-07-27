@@ -268,38 +268,39 @@ class LocalizationBase {
         double noiseParameter) const;
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
-    /// @brief Computes the absolute event probability for a given TrialData instance.
+    /// @brief Computes the log probability of a fault event for a given TrialData instance.
     ///
     /// Uses the fault-type probability at recorded fault locations and the
-    /// identity probability at all other localized locations. A non-negative
-    /// `allIdentityProbability` reuses the product from `GetAllIdentityProbability`.
+    /// identity probability at all other localized locations. A finite
+    /// nonpositive `allIdentityLogProbability` reuses the sum from
+    /// `GetAllIdentityLogProbability`.
     ///
     /// @param noise The quantum noise model used in the simulation.
     /// @param noiseParameter The value in the configured physical metric.
     /// @param trialData The fault event data from a single Monte Carlo trial.
-    /// @param allIdentityProbability Optional product of positive identity probabilities.
+    /// @param allIdentityLogProbability Optional log probability of the all-identity event.
     ///
-    /// @return The probability of the fault event occurring under the given noise parameter.
+    /// @return Natural logarithm of the fault-event probability.
     //////////////////////////////////////////////////////////////////////////////////////////////////
-    double GetEventProbability(
+    double GetEventLogProbability(
         const Noise& noise,
         const double& noiseParameter,
         const TrialData& trialData,
-        double allIdentityProbability = -1.0) const;
+        double allIdentityLogProbability = 1.0) const;
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
-    /// @brief Computes the reusable product of positive identity probabilities.
+    /// @brief Computes the reusable log probability of the all-identity event.
     ///
-    /// Walks all encoded localized locations and multiplies identity probabilities
+    /// Walks all encoded localized locations and sums log identity probabilities
     /// that are greater than zero. Locations with zero identity probability are
-    /// handled through their recorded fault type in `GetEventProbability`.
+    /// handled through their recorded fault type in `GetEventLogProbability`.
     ///
     /// @param noise The quantum noise model used in the simulation.
     /// @param noiseParameter The value in the configured physical metric.
     ///
-    /// @return Product of positive identity probabilities across encoded locations.
+    /// @return Natural logarithm of the product of positive identity probabilities.
     //////////////////////////////////////////////////////////////////////////////////////////////////
-    double GetAllIdentityProbability(
+    double GetAllIdentityLogProbability(
         const Noise& noise,
         const double& noiseParameter) const;
 
@@ -307,7 +308,7 @@ class LocalizationBase {
     /// @brief Whether localized per-fault, per-channel sampling models match at two global scales.
     ///
     /// Walks all encoded fault locations, applies the same effective noise-parameter and channel-index
-    /// resolution as `GetEventProbability`, resolves that configured metric value for channel sampling,
+    /// resolution as `GetEventLogProbability`, resolves that configured metric value for channel sampling,
     /// and compares normalized non-identity sampling distributions. Used for rejection-sampling and
     /// collation shortcuts in heterogeneous settings.
     ///
@@ -327,7 +328,7 @@ class LocalizationBase {
     /// @brief Preloads channel sampling distributions for parallel importance sampling.
     ///
     /// For each noise parameter in @p noiseParameters, touches every encoded localized site using the
-    /// same configured metric-to-channel sampling resolution as `GetEventProbability`, so subsequent
+    /// same configured metric-to-channel sampling resolution as `GetEventLogProbability`, so subsequent
     /// `GetSamplingDistribution` calls hit the channel cache and are safe under `par_unseq`.
     ///
     /// @param noise The noise model providing channel instances.
@@ -532,11 +533,6 @@ class LocalizationBase {
     /// Number of faults to sample/apply in the current configuration.
     ///////////////////////////////////////////
     std::size_t faultCount = 0;
-
-    ///////////////////////////////////////////
-    /// @brief Whether non-identity event probabilities are equal across locations.
-    ///////////////////////////////////////////
-    bool equalProbabilities = false;
 
     ///////////////////////////////////////////
     /// @brief Covered physical-metric ranges keyed by reference parameter.
