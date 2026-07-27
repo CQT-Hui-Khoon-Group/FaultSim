@@ -28,6 +28,7 @@
 #include <Simulation/Noise/Localization/CircuitLevel.hpp>
 #include <Simulation/Noise/Localization/CodeCapacity.hpp>
 #include <Simulation/Noise/Localization/GateLevel.hpp>
+#include <Simulation/Noise/Localization/LocalizationFile.hpp>
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Noise/Localization/Phenomenological.hpp>
 #include <Simulation/Circuit/Circuit.hpp>
@@ -39,12 +40,108 @@
 #include <memory>
 #include <chrono>
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <numeric>
 
 namespace {
 
 constexpr const char* DEFAULT_PHYSICAL_METRIC = "ChannelInfidelity(WRST)";
+
+class InspectableGateLevel : public GateLevel {
+  public:
+    InspectableGateLevel()
+        : GateLevel("0") {}
+
+    void ConfigureFaultLocationProbabilities(
+        const std::vector<double>& faultProbabilities) {
+      encodedLocalizedInfo.clear();
+      encodedLocalizedFaultProbabilities.resize(
+          faultProbabilities.size());
+      localizedEqualFaultProbabilityGroups.clear();
+      localizedGroupFaultProbabilityLanes.clear();
+      localizedFaultLocationSamplingState = {};
+      localizedFaultLocationSamplingCacheFile.clear();
+      localizedAlwaysFaultCount = 0;
+      localizedAlwaysNonFaultCount = 0;
+
+      std::unordered_map<std::int64_t, std::size_t> groupByLane;
+      for (std::size_t index = 0;
+           index < faultProbabilities.size();
+           ++index) {
+        const std::int64_t lane =
+            QuantizeDouble(faultProbabilities[index]);
+        const double canonicalProbability =
+            std::clamp(
+                RepresentativeDouble(lane),
+                0.0,
+                1.0);
+        encodedLocalizedFaultProbabilities[index] =
+            canonicalProbability;
+        encodedLocalizedInfo.push_back(
+            {{index, "H", {{static_cast<std::uint16_t>(index)}}}, 0});
+
+        if (canonicalProbability == 0.0) {
+          ++localizedAlwaysNonFaultCount;
+        } else if (canonicalProbability == 1.0) {
+          ++localizedAlwaysFaultCount;
+        } else {
+          if (!groupByLane.contains(lane)) {
+            groupByLane[lane] =
+                localizedEqualFaultProbabilityGroups.size();
+            localizedEqualFaultProbabilityGroups.emplace_back();
+            localizedGroupFaultProbabilityLanes.push_back(lane);
+          }
+          localizedEqualFaultProbabilityGroups[
+              groupByLane.at(lane)].push_back(index);
+        }
+      }
+
+      std::vector<std::size_t> order(
+          localizedEqualFaultProbabilityGroups.size());
+      std::iota(order.begin(), order.end(), std::size_t{0});
+      std::sort(
+          order.begin(),
+          order.end(),
+          [&](std::size_t first, std::size_t second) {
+            const std::size_t firstSize =
+                localizedEqualFaultProbabilityGroups[first].size();
+            const std::size_t secondSize =
+                localizedEqualFaultProbabilityGroups[second].size();
+            if (firstSize != secondSize) {
+              return firstSize > secondSize;
+            }
+            return localizedGroupFaultProbabilityLanes[first] <
+                localizedGroupFaultProbabilityLanes[second];
+          });
+
+      std::vector<std::vector<std::size_t>> groups;
+      std::vector<std::int64_t> lanes;
+      for (const std::size_t groupIndex : order) {
+        groups.push_back(
+            localizedEqualFaultProbabilityGroups[groupIndex]);
+        lanes.push_back(
+            localizedGroupFaultProbabilityLanes[groupIndex]);
+      }
+      localizedEqualFaultProbabilityGroups = std::move(groups);
+      localizedGroupFaultProbabilityLanes = std::move(lanes);
+    }
+
+    void SetSampledFaultCount(std::size_t sampledFaultCount) {
+      faultCount = sampledFaultCount;
+    }
+
+    using LocalizationBase::LoadLocalizedFaultLocationSamplingCache;
+    using LocalizationBase::localizedAlwaysFaultCount;
+    using LocalizationBase::localizedAlwaysNonFaultCount;
+    using LocalizationBase::localizedEqualFaultProbabilityGroups;
+    using LocalizationBase::localizedFaultLocationSamplingCacheFile;
+    using LocalizationBase::localizedFaultLocationSamplingState;
+    using LocalizationBase::localizedGroupFaultProbabilityLanes;
+    using LocalizationBase::PrepareFaultLocationSampling;
+    using LocalizationBase::SampleFaultLocations;
+    using LocalizationBase::SaveLocalizedFaultLocationSamplingCache;
+};
 
 ///////////////////////////////////////////
 /// @brief Build the cache path used by Random::GetRandomCircuit in localization tests.
@@ -900,6 +997,296 @@ TEST_F(LocalizationTest, ZeroMultiplierCanProduceIdealEmptySchedule) {
     EXPECT_DOUBLE_EQ(sampleWeight, 1.0);
 }
 
+TEST_F(LocalizationTest, FixedCountSamplingCanonicalizesAndGroupsProbabilities) {
+    const std::int64_t sharedLane = QuantizeDouble(0.2);
+    InspectableGateLevel localization;
+    localization.ConfigureFaultLocationProbabilities({
+        0.0,
+        1.0,
+        RepresentativeDouble(sharedLane),
+        RepresentativeDouble(sharedLane),
+        RepresentativeDouble(sharedLane + 1),
+        0.7
+    });
+
+    EXPECT_EQ(localization.localizedAlwaysNonFaultCount, 1u);
+    EXPECT_EQ(localization.localizedAlwaysFaultCount, 1u);
+    ASSERT_EQ(localization.localizedEqualFaultProbabilityGroups.size(), 3u);
+    ASSERT_EQ(localization.localizedGroupFaultProbabilityLanes.size(), 3u);
+    EXPECT_EQ(localization.localizedEqualFaultProbabilityGroups[0].size(), 2u);
+    EXPECT_EQ(
+        localization.localizedGroupFaultProbabilityLanes[0],
+        sharedLane);
+    EXPECT_EQ(
+        localization.localizedGroupFaultProbabilityLanes[1],
+        sharedLane + 1);
+    EXPECT_EQ(
+        localization.localizedGroupFaultProbabilityLanes[2],
+        QuantizeDouble(0.7));
+}
+
+TEST_F(LocalizationTest, FixedCountTablesAndSamplesMatchConditionalBernoulliLaw) {
+    const std::vector<std::tuple<std::vector<double>, std::size_t, std::size_t>> cases = {
+        {{0.1, 0.3, 0.8}, 1, 40000},
+        {{0.1, 0.25, 0.55, 0.8}, 2, 50000},
+        {{0.1, 0.2, 0.4, 0.65, 0.85}, 4, 50000}
+    };
+
+    for (const auto& [probabilities, selectedCount, trialCount] : cases) {
+        InspectableGateLevel localization;
+        localization.ConfigureFaultLocationProbabilities(probabilities);
+        localization.PrepareFaultLocationSampling(selectedCount);
+
+        const bool sampleFaults =
+            selectedCount <= probabilities.size() - selectedCount;
+        const std::size_t tableDepth = sampleFaults
+            ? selectedCount
+            : probabilities.size() - selectedCount;
+        const auto& groupMasses = sampleFaults
+            ? localization.localizedFaultLocationSamplingState.faultGroupLogMasses
+            : localization.localizedFaultLocationSamplingState.nonFaultGroupLogMasses;
+        const auto& suffixMasses = sampleFaults
+            ? localization.localizedFaultLocationSamplingState.faultSuffixLogMasses
+            : localization.localizedFaultLocationSamplingState.nonFaultSuffixLogMasses;
+
+        double maximumTableLogMass =
+            -std::numeric_limits<double>::infinity();
+        std::vector<double> firstGroupCandidateMasses;
+        const std::size_t maximumFirstGroupSelection =
+            std::min(
+                localization.localizedEqualFaultProbabilityGroups.front().size(),
+                tableDepth);
+        for (std::size_t firstGroupSelection = 0;
+             firstGroupSelection <= maximumFirstGroupSelection;
+             ++firstGroupSelection) {
+            const double followingMass =
+                suffixMasses.front()[
+                    tableDepth - firstGroupSelection];
+            if (std::bit_cast<std::uint64_t>(followingMass) ==
+                0xfff0000000000000ULL) {
+                continue;
+            }
+            const double candidateMass =
+                groupMasses.front()[firstGroupSelection] +
+                followingMass;
+            firstGroupCandidateMasses.push_back(candidateMass);
+            maximumTableLogMass =
+                std::max(maximumTableLogMass, candidateMass);
+        }
+        double scaledTableMass = 0.0;
+        for (const double candidateMass : firstGroupCandidateMasses) {
+            scaledTableMass +=
+                std::exp(candidateMass - maximumTableLogMass);
+        }
+        const double tableLogMass =
+            maximumTableLogMass + std::log(scaledTableMass);
+
+        double enumeratedSelectionMass = 0.0;
+        const std::size_t subsetCount =
+            std::size_t{1} << probabilities.size();
+        for (std::size_t subset = 0; subset < subsetCount; ++subset) {
+            std::size_t subsetSize = 0;
+            double subsetMass = 1.0;
+            for (std::size_t index = 0;
+                 index < probabilities.size();
+                 ++index) {
+                if ((subset & (std::size_t{1} << index)) == 0) {
+                    continue;
+                }
+                ++subsetSize;
+                const double odds =
+                    probabilities[index] /
+                    (1.0 - probabilities[index]);
+                subsetMass *= sampleFaults ? odds : 1.0 / odds;
+            }
+            if (subsetSize == tableDepth) {
+                enumeratedSelectionMass += subsetMass;
+            }
+        }
+        EXPECT_NEAR(
+            tableLogMass,
+            std::log(enumeratedSelectionMass),
+            1e-11);
+
+        std::unordered_map<std::size_t, double> expectedProbabilities;
+        double normalization = 0.0;
+        for (std::size_t subset = 0; subset < subsetCount; ++subset) {
+            std::size_t subsetSize = 0;
+            double probability = 1.0;
+            for (std::size_t index = 0;
+                 index < probabilities.size();
+                 ++index) {
+                const bool selected =
+                    (subset & (std::size_t{1} << index)) != 0;
+                subsetSize += selected ? 1 : 0;
+                probability *= selected
+                    ? probabilities[index]
+                    : 1.0 - probabilities[index];
+            }
+            if (subsetSize == selectedCount) {
+                expectedProbabilities[subset] = probability;
+                normalization += probability;
+            }
+        }
+        for (auto& [subset, probability] : expectedProbabilities) {
+            (void)(subset);
+            probability /= normalization;
+        }
+
+        std::unordered_map<std::size_t, std::size_t> observedCounts;
+        for (std::size_t trial = 0; trial < trialCount; ++trial) {
+            const auto sampledLocations =
+                localization.SampleFaultLocations(selectedCount);
+            std::size_t subset = 0;
+            for (const std::size_t locationIndex : sampledLocations) {
+                subset |= std::size_t{1} << locationIndex;
+            }
+            ++observedCounts[subset];
+        }
+
+        for (const auto& [subset, expectedProbability] :
+             expectedProbabilities) {
+            const double observedProbability =
+                static_cast<double>(observedCounts[subset]) /
+                trialCount;
+            EXPECT_NEAR(
+                observedProbability,
+                expectedProbability,
+                0.012)
+                << "N=" << probabilities.size()
+                << " k=" << selectedCount
+                << " subset=" << subset;
+        }
+    }
+}
+
+TEST_F(LocalizationTest, FixedCountSamplingHandlesDeterministicEndpoints) {
+    InspectableGateLevel localization;
+    localization.ConfigureFaultLocationProbabilities(
+        {1.0, 0.0, 0.2, 0.2, 0.7});
+
+    EXPECT_THROW(
+        localization.PrepareFaultLocationSampling(0),
+        std::runtime_error);
+    localization.SetSampledFaultCount(0);
+    EXPECT_THROW(
+        localization.SampleCircuit(),
+        std::runtime_error);
+    EXPECT_THROW(
+        localization.PrepareFaultLocationSampling(5),
+        std::runtime_error);
+
+    localization.PrepareFaultLocationSampling(1);
+    EXPECT_EQ(
+        localization.SampleFaultLocations(1),
+        std::vector<std::size_t>({0}));
+
+    localization.PrepareFaultLocationSampling(4);
+    const auto sampledLocations =
+        localization.SampleFaultLocations(4);
+    EXPECT_EQ(sampledLocations.size(), 4u);
+    EXPECT_EQ(sampledLocations.front(), 0u);
+    EXPECT_EQ(
+        std::find(
+            sampledLocations.begin(),
+            sampledLocations.end(),
+            1u),
+        sampledLocations.end());
+}
+
+TEST_F(LocalizationTest, FixedCountSamplingExtendsAndCopiesStateIndependently) {
+    InspectableGateLevel localization;
+    localization.ConfigureFaultLocationProbabilities(
+        {0.1, 0.2, 0.3, 0.4, 0.6, 0.8});
+    localization.PrepareFaultLocationSampling(1);
+    const auto originalColumn =
+        localization.localizedFaultLocationSamplingState
+            .faultSuffixLogMasses;
+
+    localization.PrepareFaultLocationSampling(3);
+    ASSERT_EQ(
+        localization.localizedFaultLocationSamplingState
+            .preparedFaultDepth,
+        3u);
+    for (std::size_t row = 0; row < originalColumn.size(); ++row) {
+        ASSERT_FALSE(originalColumn[row].empty());
+        EXPECT_DOUBLE_EQ(
+            localization.localizedFaultLocationSamplingState
+                .faultSuffixLogMasses[row][0],
+            originalColumn[row][0]);
+        EXPECT_DOUBLE_EQ(
+            localization.localizedFaultLocationSamplingState
+                .faultSuffixLogMasses[row][1],
+            originalColumn[row][1]);
+    }
+
+    InspectableGateLevel copiedLocalization = localization;
+    copiedLocalization.PrepareFaultLocationSampling(5);
+    EXPECT_EQ(
+        localization.localizedFaultLocationSamplingState
+            .preparedNonFaultDepth,
+        0u);
+    EXPECT_EQ(
+        copiedLocalization.localizedFaultLocationSamplingState
+            .preparedNonFaultDepth,
+        1u);
+}
+
+TEST_F(LocalizationTest, FixedCountSamplingCacheRoundTripsAndRejectsCorruption) {
+    const std::filesystem::path cacheFile =
+        testDir / "Tables_test.bin";
+    const std::vector<double> probabilities =
+        {0.1, 0.2, 0.4, 0.7};
+
+    InspectableGateLevel localization;
+    localization.ConfigureFaultLocationProbabilities(probabilities);
+    localization.localizedFaultLocationSamplingCacheFile = cacheFile;
+    localization.PrepareFaultLocationSampling(2);
+    ASSERT_TRUE(std::filesystem::exists(cacheFile));
+
+    InspectableGateLevel loadedLocalization;
+    loadedLocalization.ConfigureFaultLocationProbabilities(probabilities);
+    LocalizedFaultLocationSamplingState loadedState;
+    ASSERT_TRUE(
+        loadedLocalization.LoadLocalizedFaultLocationSamplingCache(
+            cacheFile,
+            loadedState));
+    EXPECT_EQ(loadedState.preparedFaultDepth, 2u);
+    EXPECT_EQ(
+        loadedState.faultSuffixLogMasses,
+        localization.localizedFaultLocationSamplingState
+            .faultSuffixLogMasses);
+
+    {
+        std::ofstream truncatedFile(
+            cacheFile,
+            std::ios::binary | std::ios::trunc);
+        truncatedFile << "bad";
+    }
+    EXPECT_FALSE(
+        loadedLocalization.LoadLocalizedFaultLocationSamplingCache(
+            cacheFile,
+            loadedState));
+
+    loadedLocalization.localizedFaultLocationSamplingCacheFile =
+        cacheFile;
+    loadedLocalization.PrepareFaultLocationSampling(2);
+    EXPECT_TRUE(
+        loadedLocalization.LoadLocalizedFaultLocationSamplingCache(
+            cacheFile,
+            loadedState));
+
+    const std::filesystem::path unnecessaryCache =
+        testDir / "Tables_one_group.bin";
+    InspectableGateLevel oneGroupLocalization;
+    oneGroupLocalization.ConfigureFaultLocationProbabilities(
+        {0.2, 0.2, 0.2});
+    oneGroupLocalization.localizedFaultLocationSamplingCacheFile =
+        unnecessaryCache;
+    oneGroupLocalization.PrepareFaultLocationSampling(1);
+    EXPECT_FALSE(std::filesystem::exists(unnecessaryCache));
+}
+
 TEST_F(LocalizationTest, FaultDistributionUsesResolvedLocationProbabilities) {
     const std::string noiseFile = CreateNoiseFile(
         "test_fault_distribution_resolved_probabilities.json",
@@ -1093,6 +1480,68 @@ TEST_F(LocalizationTest, MixedArityFaultDistributionUsesIndependentProbabilities
             1e-12)
             << "fault count " << faultCount;
     }
+}
+
+TEST_F(LocalizationTest, MixedArityFixedCountSamplingUsesConditionalOdds) {
+    const CircuitLayout layout = {
+        {{"H", {{0}}}, {"CNOT", {{1}, {2}}}}
+    };
+    const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
+        {"MixedArityFixedCountCircuit", layout}
+    };
+    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+        {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}, {{2}, 'Z'}}}, "MixedArityFixedCountCircuit"}}}
+    };
+    Noise noise(
+        "Depolarizing[GateLevel(1|1|3)]",
+        std::make_tuple(1e-3, 1e-3, 1),
+        DEFAULT_PHYSICAL_METRIC);
+    Encoding encoding("None");
+    encoding().Initialize(
+        circuitLayouts,
+        initObs,
+        noise,
+        false,
+        false);
+    noise.localization().Initialize(encoding, noise);
+
+    const auto faultProbabilities =
+        CollectPerLocationFaultProbabilities(
+            noise.localization(),
+            noise,
+            1e-3);
+    ASSERT_EQ(faultProbabilities.size(), 2u);
+    ASSERT_TRUE(
+        FaultProbabilitiesAreHeterogeneous(
+            faultProbabilities));
+
+    noise.localization().UpdateNoiseParameter(1e-3, 1);
+    noise.localization().ConstructNoiseMap(encoding, noise);
+
+    const double firstOdds =
+        faultProbabilities[0] /
+        (1.0 - faultProbabilities[0]);
+    const double secondOdds =
+        faultProbabilities[1] /
+        (1.0 - faultProbabilities[1]);
+    const double expectedFirstProbability =
+        firstOdds / (firstOdds + secondOdds);
+
+    std::size_t firstLocationSelections = 0;
+    constexpr std::size_t trialCount = 30000;
+    for (std::size_t trial = 0; trial < trialCount; ++trial) {
+        const auto [faultConfiguration, trialWeight] =
+            noise.localization().SampleCircuit();
+        (void)(trialWeight);
+        if (FirstSampledScheduleIndex(faultConfiguration) == 0) {
+            ++firstLocationSelections;
+        }
+    }
+
+    EXPECT_NEAR(
+        static_cast<double>(firstLocationSelections) / trialCount,
+        expectedFirstProbability,
+        0.015);
 }
 
 ///////////////////////////////////////////
@@ -1619,7 +2068,9 @@ TEST_F(LocalizationTest, LocalizationFileSamplingRefreshesWithNoiseParameter) {
             noise.GetChannelIndex(Channel::ConstructChannelIdentifier("AmplitudeDamping")));
         const double pH = 1.0 - depolarizingChannel().GetSamplingDistribution(noiseParameter, 1).at("I");
         const double pI = 1.0 - amplitudeChannel().GetSamplingDistribution(noiseParameter, 1).at("I");
-        return pH / (pH + pI);
+        const double hOdds = pH / (1.0 - pH);
+        const double iOdds = pI / (1.0 - pI);
+        return hOdds / (hOdds + iOdds);
     };
 
     const double lowNoise = 1e-3;

@@ -14,7 +14,9 @@
 
 #include <Simulation/Noise/Noise.hpp>
 
+#include <bit>
 #include <cmath>
+#include <fstream>
 #include <iomanip>
 #include <limits>
 #include <numeric>
@@ -152,12 +154,17 @@ const std::pair<std::vector<std::size_t>, std::vector<std::size_t>>& Localizatio
 void LocalizationBase::ConstructNoiseMap(
     const Encoding& encoding,
     const Noise& noise) {
-  (void)(encoding);
-
   vectorizedSampleChannelDistributions.clear();
   operationWeights.clear();
   exactChannelDistributions.clear();
   encodedLocalizedScheduleIndices.clear();
+  localizedFaultLocationSamplingCacheFile =
+      GetLocalizationDir() /
+      GetLocalizationIdentifier(true) /
+      noise.GetNoiseIdentifier(true) /
+      noise.GetPhysicalMetric(true) /
+      encoding().GetEncodingIdentifier(true) /
+      "LocalizedGroupSampling";
   for (std::size_t channelIndex = 0; channelIndex < noise.GetChannelCount(); channelIndex++) {
     noise.GetChannel(channelIndex)().ClearKrausCaches();
   }
@@ -241,8 +248,14 @@ void LocalizationBase::ConstructNoiseMap(
 void LocalizationBase::UpdateLocalizedFaultProbabilities(
     const Noise& noise) {
   encodedLocalizedFaultProbabilities.assign(encodedLocalizedInfo.size(), 0.0);
+  localizedEqualFaultProbabilityGroups.clear();
+  localizedGroupFaultProbabilityLanes.clear();
+  localizedFaultLocationSamplingState = {};
+  localizedAlwaysFaultCount = 0;
+  localizedAlwaysNonFaultCount = 0;
 
   std::unordered_map<uint8_t, std::unordered_map<std::size_t, std::unordered_map<std::int64_t, double>>> cachedFaultProbabilities;
+  std::unordered_map<std::int64_t, std::size_t> localizedGroupIndexByFaultProbabilityLane;
   for (std::size_t i = 0; i < encodedLocalizedInfo.size(); ++i) {
     const auto& [circuitLocation, channelIndex] = encodedLocalizedInfo[i];
     const auto configuredInfidelity = encodedLocalizedWeights[i];
@@ -271,7 +284,668 @@ void LocalizationBase::UpdateLocalizedFaultProbabilities(
       }
       cachedFaultProbabilities[channelIndex][numQubits][effectiveLane] = faultProbability;
     }
-    encodedLocalizedFaultProbabilities[i] = cachedFaultProbabilities.at(channelIndex).at(numQubits).at(effectiveLane);
+
+    double faultProbability =
+        cachedFaultProbabilities.at(channelIndex).at(numQubits).at(effectiveLane);
+    const std::uint64_t faultProbabilityBits =
+        std::bit_cast<std::uint64_t>(faultProbability);
+    if ((faultProbabilityBits & 0x7ff0000000000000ULL) ==
+            0x7ff0000000000000ULL ||
+        faultProbability < -1e-12 ||
+        faultProbability > 1.0 + 1e-12) {
+      throw std::runtime_error(
+          "LocalizationBase::UpdateLocalizedFaultProbabilities: resolved fault probability is outside [0, 1].");
+    }
+
+    faultProbability = std::clamp(faultProbability, 0.0, 1.0);
+    const std::int64_t faultProbabilityLane = QuantizeDouble(faultProbability);
+    const double canonicalFaultProbability =
+        std::clamp(RepresentativeDouble(faultProbabilityLane), 0.0, 1.0);
+    encodedLocalizedFaultProbabilities[i] = canonicalFaultProbability;
+
+    if (canonicalFaultProbability == 0.0) {
+      ++localizedAlwaysNonFaultCount;
+      continue;
+    }
+    if (canonicalFaultProbability == 1.0) {
+      ++localizedAlwaysFaultCount;
+      continue;
+    }
+
+    if (!localizedGroupIndexByFaultProbabilityLane.contains(faultProbabilityLane)) {
+      const std::size_t groupIndex = localizedEqualFaultProbabilityGroups.size();
+      localizedGroupIndexByFaultProbabilityLane[faultProbabilityLane] = groupIndex;
+      localizedEqualFaultProbabilityGroups.emplace_back();
+      localizedGroupFaultProbabilityLanes.push_back(faultProbabilityLane);
+    }
+    const std::size_t groupIndex =
+        localizedGroupIndexByFaultProbabilityLane.at(faultProbabilityLane);
+    localizedEqualFaultProbabilityGroups[groupIndex].push_back(i);
+  }
+
+  std::vector<std::size_t> groupOrder(localizedEqualFaultProbabilityGroups.size());
+  std::iota(groupOrder.begin(), groupOrder.end(), std::size_t{0});
+  std::sort(groupOrder.begin(), groupOrder.end(), [&](std::size_t first, std::size_t second) {
+    const std::size_t firstSize = localizedEqualFaultProbabilityGroups[first].size();
+    const std::size_t secondSize = localizedEqualFaultProbabilityGroups[second].size();
+    if (firstSize != secondSize) {
+      return firstSize > secondSize;
+    }
+    return localizedGroupFaultProbabilityLanes[first] <
+        localizedGroupFaultProbabilityLanes[second];
+  });
+
+  std::vector<std::vector<std::size_t>> sortedGroups;
+  std::vector<std::int64_t> sortedLanes;
+  sortedGroups.reserve(groupOrder.size());
+  sortedLanes.reserve(groupOrder.size());
+  for (const std::size_t groupIndex : groupOrder) {
+    sortedGroups.push_back(std::move(localizedEqualFaultProbabilityGroups[groupIndex]));
+    sortedLanes.push_back(localizedGroupFaultProbabilityLanes[groupIndex]);
+  }
+  localizedEqualFaultProbabilityGroups = std::move(sortedGroups);
+  localizedGroupFaultProbabilityLanes = std::move(sortedLanes);
+
+  if (!localizedFaultLocationSamplingCacheFile.empty() &&
+      localizedFaultLocationSamplingCacheFile.extension() == ".bin") {
+    localizedFaultLocationSamplingCacheFile =
+        localizedFaultLocationSamplingCacheFile.parent_path();
+  }
+
+  if (!localizedFaultLocationSamplingCacheFile.empty()) {
+    const std::filesystem::path cacheDirectory =
+        localizedFaultLocationSamplingCacheFile;
+    if (ShouldInvalidateCache() ||
+        ShouldInvalidateDataCache("Localization", GetLocalizationIdentifier(false))) {
+      ClearCachePath(cacheDirectory);
+    }
+    std::filesystem::create_directories(cacheDirectory);
+
+    std::uint64_t fingerprint = 1469598103934665603ULL;
+    const auto AddFingerprintValue = [&](std::uint64_t value) {
+      for (std::size_t byteIndex = 0; byteIndex < sizeof(value); ++byteIndex) {
+        fingerprint ^= (value >> (8 * byteIndex)) & 0xffULL;
+        fingerprint *= 1099511628211ULL;
+      }
+    };
+    AddFingerprintValue(encodedLocalizedInfo.size());
+    AddFingerprintValue(localizedAlwaysFaultCount);
+    AddFingerprintValue(localizedAlwaysNonFaultCount);
+    AddFingerprintValue(localizedEqualFaultProbabilityGroups.size());
+    for (std::size_t groupIndex = 0;
+         groupIndex < localizedEqualFaultProbabilityGroups.size();
+         ++groupIndex) {
+      AddFingerprintValue(localizedEqualFaultProbabilityGroups[groupIndex].size());
+      AddFingerprintValue(
+          static_cast<std::uint64_t>(
+              localizedGroupFaultProbabilityLanes[groupIndex]));
+    }
+
+    std::ostringstream fingerprintStream;
+    fingerprintStream << std::hex << std::setfill('0') << std::setw(16)
+                      << fingerprint;
+    localizedFaultLocationSamplingCacheFile =
+        cacheDirectory /
+        ("Tables_" + fingerprintStream.str() + ".bin");
+
+    if (localizedEqualFaultProbabilityGroups.size() > 1 &&
+        std::filesystem::exists(localizedFaultLocationSamplingCacheFile) &&
+        !LoadLocalizedFaultLocationSamplingCache(
+            localizedFaultLocationSamplingCacheFile,
+            localizedFaultLocationSamplingState)) {
+      std::error_code removalError;
+      std::filesystem::remove(
+          localizedFaultLocationSamplingCacheFile,
+          removalError);
+      localizedFaultLocationSamplingState = {};
+    }
+  }
+
+  PrepareFaultLocationSampling(faultCount);
+}
+
+void LocalizationBase::PrepareFaultLocationSampling(
+    std::size_t sampledFaultCount) {
+  const std::size_t locationCount = encodedLocalizedInfo.size();
+  const std::size_t maximumFaultCount =
+      locationCount - localizedAlwaysNonFaultCount;
+  if (sampledFaultCount < localizedAlwaysFaultCount ||
+      sampledFaultCount > maximumFaultCount) {
+    throw std::runtime_error(
+        "LocalizationBase::SampleFaultLocations: requested fault count has zero probability under the active localized noise model.");
+  }
+
+  const std::size_t variableFaultCount =
+      sampledFaultCount - localizedAlwaysFaultCount;
+  const std::size_t variableNonFaultCount =
+      (locationCount - sampledFaultCount) -
+      localizedAlwaysNonFaultCount;
+  const bool sampleFaults =
+      variableFaultCount <= variableNonFaultCount;
+  const std::size_t requiredDepth =
+      sampleFaults ? variableFaultCount : variableNonFaultCount;
+  const std::size_t groupCount =
+      localizedEqualFaultProbabilityGroups.size();
+
+  if (groupCount <= 1) {
+    return;
+  }
+
+  bool stateInitialized = false;
+  if (localizedFaultLocationSamplingState.faultGroupLogMasses.size() != groupCount ||
+      localizedFaultLocationSamplingState.nonFaultGroupLogMasses.size() != groupCount ||
+      localizedFaultLocationSamplingState.faultSuffixLogMasses.size() != groupCount ||
+      localizedFaultLocationSamplingState.nonFaultSuffixLogMasses.size() != groupCount) {
+    localizedFaultLocationSamplingState = {};
+    localizedFaultLocationSamplingState.faultGroupLogMasses.assign(
+        groupCount, std::vector<double>{0.0});
+    localizedFaultLocationSamplingState.nonFaultGroupLogMasses.assign(
+        groupCount, std::vector<double>{0.0});
+    localizedFaultLocationSamplingState.faultSuffixLogMasses.assign(
+        groupCount, std::vector<double>{0.0});
+    localizedFaultLocationSamplingState.nonFaultSuffixLogMasses.assign(
+        groupCount, std::vector<double>{0.0});
+    stateInitialized = true;
+  }
+
+  auto& groupLogMasses = sampleFaults
+      ? localizedFaultLocationSamplingState.faultGroupLogMasses
+      : localizedFaultLocationSamplingState.nonFaultGroupLogMasses;
+  auto& suffixLogMasses = sampleFaults
+      ? localizedFaultLocationSamplingState.faultSuffixLogMasses
+      : localizedFaultLocationSamplingState.nonFaultSuffixLogMasses;
+  std::size_t& preparedDepth = sampleFaults
+      ? localizedFaultLocationSamplingState.preparedFaultDepth
+      : localizedFaultLocationSamplingState.preparedNonFaultDepth;
+
+  if (requiredDepth <= preparedDepth && !stateInitialized) {
+    return;
+  }
+
+  const std::size_t previousDepth = preparedDepth;
+  for (std::size_t groupIndex = 0; groupIndex < groupCount; ++groupIndex) {
+    const std::size_t groupSize =
+        localizedEqualFaultProbabilityGroups[groupIndex].size();
+    const double faultProbability =
+        RepresentativeDouble(
+            localizedGroupFaultProbabilityLanes[groupIndex]);
+    const double logOdds =
+        std::log(faultProbability) -
+        std::log1p(-faultProbability);
+    const double selectionLogOdds =
+        sampleFaults ? logOdds : -logOdds;
+    auto& groupMasses = groupLogMasses[groupIndex];
+    const std::size_t maximumGroupSelection =
+        std::min(groupSize, requiredDepth);
+    while (groupMasses.size() <= maximumGroupSelection) {
+      const std::size_t selectedCount = groupMasses.size() - 1;
+      groupMasses.push_back(
+          groupMasses.back() +
+          std::log(static_cast<double>(groupSize - selectedCount)) -
+          std::log(static_cast<double>(selectedCount + 1)) +
+          selectionLogOdds);
+    }
+  }
+
+  const double negativeInfinity =
+      -std::numeric_limits<double>::infinity();
+  const auto IsNegativeInfinity = [](double value) {
+    return std::bit_cast<std::uint64_t>(value) ==
+        0xfff0000000000000ULL;
+  };
+  auto& terminalSuffix = suffixLogMasses.back();
+  terminalSuffix.resize(requiredDepth + 1, negativeInfinity);
+  terminalSuffix[0] = 0.0;
+
+  for (std::size_t groupIndex = groupCount - 1;
+       groupIndex > 0;
+       --groupIndex) {
+    const std::size_t outputIndex = groupIndex - 1;
+    const std::size_t groupSize =
+        localizedEqualFaultProbabilityGroups[groupIndex].size();
+    const auto& groupMasses = groupLogMasses[groupIndex];
+    const auto& followingSuffix = suffixLogMasses[groupIndex];
+    auto& outputSuffix = suffixLogMasses[outputIndex];
+    outputSuffix.resize(requiredDepth + 1, negativeInfinity);
+
+    for (std::size_t selectedTotal = previousDepth + 1;
+         selectedTotal <= requiredDepth;
+         ++selectedTotal) {
+      const std::size_t maximumGroupSelection =
+          std::min(groupSize, selectedTotal);
+      double maximumLogMass = negativeInfinity;
+      for (std::size_t groupSelection = 0;
+           groupSelection <= maximumGroupSelection;
+           ++groupSelection) {
+        const double followingMass =
+            followingSuffix[selectedTotal - groupSelection];
+        if (IsNegativeInfinity(followingMass)) {
+          continue;
+        }
+        maximumLogMass = std::max(
+            maximumLogMass,
+            groupMasses[groupSelection] + followingMass);
+      }
+
+      if (IsNegativeInfinity(maximumLogMass)) {
+        continue;
+      }
+
+      double scaledMassSum = 0.0;
+      for (std::size_t groupSelection = 0;
+           groupSelection <= maximumGroupSelection;
+           ++groupSelection) {
+        const double followingMass =
+            followingSuffix[selectedTotal - groupSelection];
+        if (IsNegativeInfinity(followingMass)) {
+          continue;
+        }
+        scaledMassSum += std::exp(
+            groupMasses[groupSelection] +
+            followingMass -
+            maximumLogMass);
+      }
+      outputSuffix[selectedTotal] =
+          maximumLogMass + std::log(scaledMassSum);
+    }
+  }
+
+  preparedDepth = requiredDepth;
+  if (!localizedFaultLocationSamplingCacheFile.empty()) {
+    SaveLocalizedFaultLocationSamplingCache(
+        localizedFaultLocationSamplingCacheFile,
+        localizedFaultLocationSamplingState);
+  }
+}
+
+std::vector<std::size_t> LocalizationBase::SampleFaultLocations(
+    std::size_t sampledFaultCount) const {
+  const std::size_t locationCount = encodedLocalizedInfo.size();
+  const std::size_t maximumFaultCount =
+      locationCount - localizedAlwaysNonFaultCount;
+  if (sampledFaultCount < localizedAlwaysFaultCount ||
+      sampledFaultCount > maximumFaultCount) {
+    throw std::runtime_error(
+        "LocalizationBase::SampleFaultLocations: requested fault count has zero probability under the active localized noise model.");
+  }
+
+  if (sampledFaultCount == 0) {
+    return {};
+  }
+  if (sampledFaultCount == locationCount) {
+    std::vector<std::size_t> allLocations(locationCount);
+    std::iota(allLocations.begin(), allLocations.end(), std::size_t{0});
+    return allLocations;
+  }
+
+  const std::size_t variableFaultCount =
+      sampledFaultCount - localizedAlwaysFaultCount;
+  const std::size_t variableNonFaultCount =
+      (locationCount - sampledFaultCount) -
+      localizedAlwaysNonFaultCount;
+  const bool sampleFaults =
+      variableFaultCount <= variableNonFaultCount;
+  const std::size_t requiredSelectionCount =
+      sampleFaults ? variableFaultCount : variableNonFaultCount;
+  const std::size_t groupCount =
+      localizedEqualFaultProbabilityGroups.size();
+
+  std::vector<std::size_t> selectedVariableLocations;
+  selectedVariableLocations.reserve(requiredSelectionCount);
+
+  if (requiredSelectionCount > 0 && groupCount == 1) {
+    const auto& group = localizedEqualFaultProbabilityGroups.front();
+    if (requiredSelectionCount == group.size()) {
+      selectedVariableLocations = group;
+    } else {
+      std::tie(selectedVariableLocations, std::ignore) = Sample(
+          group,
+          requiredSelectionCount,
+          false,
+          {},
+          false);
+    }
+  } else if (requiredSelectionCount > 0 && groupCount > 1) {
+    const auto& groupLogMasses = sampleFaults
+        ? localizedFaultLocationSamplingState.faultGroupLogMasses
+        : localizedFaultLocationSamplingState.nonFaultGroupLogMasses;
+    const auto& suffixLogMasses = sampleFaults
+        ? localizedFaultLocationSamplingState.faultSuffixLogMasses
+        : localizedFaultLocationSamplingState.nonFaultSuffixLogMasses;
+    const std::size_t preparedDepth = sampleFaults
+        ? localizedFaultLocationSamplingState.preparedFaultDepth
+        : localizedFaultLocationSamplingState.preparedNonFaultDepth;
+    if (preparedDepth < requiredSelectionCount) {
+      throw std::runtime_error(
+          "LocalizationBase::SampleFaultLocations: fixed-count sampling tables were not prepared to the requested depth.");
+    }
+
+    std::size_t remainingSelectionCount = requiredSelectionCount;
+    const double negativeInfinity =
+        -std::numeric_limits<double>::infinity();
+    const auto IsNegativeInfinity = [](double value) {
+      return std::bit_cast<std::uint64_t>(value) ==
+          0xfff0000000000000ULL;
+    };
+    for (std::size_t groupIndex = 0;
+         groupIndex < groupCount;
+         ++groupIndex) {
+      const auto& group = localizedEqualFaultProbabilityGroups[groupIndex];
+      const auto& groupMasses = groupLogMasses[groupIndex];
+      const auto& followingSuffix = suffixLogMasses[groupIndex];
+      const std::size_t maximumGroupSelection =
+          std::min(group.size(), remainingSelectionCount);
+
+      std::vector<std::size_t> candidateCounts;
+      std::vector<double> candidateLogMasses;
+      double maximumLogMass = negativeInfinity;
+      for (std::size_t groupSelection = 0;
+           groupSelection <= maximumGroupSelection;
+           ++groupSelection) {
+        const double followingMass =
+            followingSuffix[remainingSelectionCount - groupSelection];
+        if (IsNegativeInfinity(followingMass)) {
+          continue;
+        }
+        const double candidateLogMass =
+            groupMasses[groupSelection] + followingMass;
+        candidateCounts.push_back(groupSelection);
+        candidateLogMasses.push_back(candidateLogMass);
+        maximumLogMass = std::max(maximumLogMass, candidateLogMass);
+      }
+
+      if (candidateCounts.empty()) {
+        throw std::runtime_error(
+            "LocalizationBase::SampleFaultLocations: no feasible group allocation exists for the requested fault count.");
+      }
+
+      std::vector<double> candidateWeights(candidateLogMasses.size());
+      for (std::size_t candidateIndex = 0;
+           candidateIndex < candidateLogMasses.size();
+           ++candidateIndex) {
+        candidateWeights[candidateIndex] =
+            std::exp(candidateLogMasses[candidateIndex] - maximumLogMass);
+      }
+
+      const auto [sampledCounts, sampledCountWeights] = Sample(
+          candidateCounts,
+          1,
+          true,
+          candidateWeights,
+          false);
+      (void)(sampledCountWeights);
+      const std::size_t groupSelection = sampledCounts.front();
+      if (groupSelection == group.size()) {
+        selectedVariableLocations.insert(
+            selectedVariableLocations.end(),
+            group.begin(),
+            group.end());
+      } else if (groupSelection > 0) {
+        std::vector<std::size_t> sampledGroupLocations;
+        std::tie(sampledGroupLocations, std::ignore) = Sample(
+            group,
+            groupSelection,
+            false,
+            {},
+            false);
+        selectedVariableLocations.insert(
+            selectedVariableLocations.end(),
+            sampledGroupLocations.begin(),
+            sampledGroupLocations.end());
+      }
+      remainingSelectionCount -= groupSelection;
+    }
+
+    if (remainingSelectionCount != 0) {
+      throw std::runtime_error(
+          "LocalizationBase::SampleFaultLocations: sampled group counts do not sum to the requested variable count.");
+    }
+  }
+
+  std::vector<std::size_t> sampledLocations;
+  sampledLocations.reserve(sampledFaultCount);
+  if (sampleFaults) {
+    for (std::size_t locationIndex = 0;
+         locationIndex < locationCount;
+         ++locationIndex) {
+      if (encodedLocalizedFaultProbabilities[locationIndex] == 1.0) {
+        sampledLocations.push_back(locationIndex);
+      }
+    }
+    sampledLocations.insert(
+        sampledLocations.end(),
+        selectedVariableLocations.begin(),
+        selectedVariableLocations.end());
+  } else {
+    std::vector<bool> selectedNonFaultLocations(locationCount, false);
+    for (const std::size_t locationIndex : selectedVariableLocations) {
+      selectedNonFaultLocations[locationIndex] = true;
+    }
+    for (std::size_t locationIndex = 0;
+         locationIndex < locationCount;
+         ++locationIndex) {
+      if (encodedLocalizedFaultProbabilities[locationIndex] == 0.0 ||
+          selectedNonFaultLocations[locationIndex]) {
+        continue;
+      }
+      sampledLocations.push_back(locationIndex);
+    }
+  }
+
+  std::sort(sampledLocations.begin(), sampledLocations.end());
+  if (sampledLocations.size() != sampledFaultCount ||
+      std::adjacent_find(
+          sampledLocations.begin(),
+          sampledLocations.end()) != sampledLocations.end()) {
+    throw std::runtime_error(
+        "LocalizationBase::SampleFaultLocations: sampled locations are not a unique set of the requested size.");
+  }
+  return sampledLocations;
+}
+
+bool LocalizationBase::LoadLocalizedFaultLocationSamplingCache(
+    const std::filesystem::path& cacheFile,
+    LocalizedFaultLocationSamplingState& state) const {
+  constexpr std::uint64_t cacheMagic = 0x4c46534b54424c45ULL;
+  const std::size_t groupCount =
+      localizedEqualFaultProbabilityGroups.size();
+  const std::size_t variableLocationCount =
+      encodedLocalizedInfo.size() -
+      localizedAlwaysFaultCount -
+      localizedAlwaysNonFaultCount;
+
+  try {
+    std::ifstream file(cacheFile, std::ios::binary);
+    if (!file.is_open() ||
+        ReadBinaryPod<std::uint64_t>(file, cacheFile) != cacheMagic ||
+        ReadBinaryPod<std::uint64_t>(file, cacheFile) != encodedLocalizedInfo.size() ||
+        ReadBinaryPod<std::uint64_t>(file, cacheFile) != localizedAlwaysFaultCount ||
+        ReadBinaryPod<std::uint64_t>(file, cacheFile) != localizedAlwaysNonFaultCount ||
+        ReadBinaryPod<std::uint64_t>(file, cacheFile) != groupCount) {
+      return false;
+    }
+
+    for (std::size_t groupIndex = 0; groupIndex < groupCount; ++groupIndex) {
+      if (ReadBinaryPod<std::uint64_t>(file, cacheFile) !=
+              localizedEqualFaultProbabilityGroups[groupIndex].size() ||
+          ReadBinaryPod<std::int64_t>(file, cacheFile) !=
+              localizedGroupFaultProbabilityLanes[groupIndex]) {
+        return false;
+      }
+    }
+
+    LocalizedFaultLocationSamplingState loadedState;
+    loadedState.preparedFaultDepth =
+        ReadBinaryPod<std::uint64_t>(file, cacheFile);
+    loadedState.preparedNonFaultDepth =
+        ReadBinaryPod<std::uint64_t>(file, cacheFile);
+    if (loadedState.preparedFaultDepth > variableLocationCount ||
+        loadedState.preparedNonFaultDepth > variableLocationCount) {
+      return false;
+    }
+
+    const auto ReadMatrix = [&](
+                                std::vector<std::vector<double>>& matrix,
+                                std::size_t depth,
+                                bool groupMassMatrix) {
+      const std::uint64_t rowCount =
+          ReadBinaryPod<std::uint64_t>(file, cacheFile);
+      if (rowCount != groupCount) {
+        throw std::runtime_error(
+            "Localized fault-location sampling cache has an invalid row count.");
+      }
+      matrix.resize(groupCount);
+      for (std::size_t row = 0; row < groupCount; ++row) {
+        const std::size_t expectedColumnCount = groupMassMatrix
+            ? std::min(
+                  localizedEqualFaultProbabilityGroups[row].size(),
+                  depth) + 1
+            : depth + 1;
+        const std::uint64_t columnCount =
+            ReadBinaryPod<std::uint64_t>(file, cacheFile);
+        if (columnCount != expectedColumnCount) {
+          throw std::runtime_error(
+              "Localized fault-location sampling cache has an invalid column count.");
+        }
+        matrix[row].resize(expectedColumnCount);
+        for (double& value : matrix[row]) {
+          value = ReadBinaryPod<double>(file, cacheFile);
+          const std::uint64_t valueBits =
+              std::bit_cast<std::uint64_t>(value);
+          const bool exponentIsAllOnes =
+              (valueBits & 0x7ff0000000000000ULL) ==
+              0x7ff0000000000000ULL;
+          if (exponentIsAllOnes &&
+              valueBits != 0xfff0000000000000ULL) {
+            throw std::runtime_error(
+                "Localized fault-location sampling cache contains an invalid log mass.");
+          }
+        }
+      }
+    };
+
+    ReadMatrix(
+        loadedState.faultGroupLogMasses,
+        loadedState.preparedFaultDepth,
+        true);
+    ReadMatrix(
+        loadedState.nonFaultGroupLogMasses,
+        loadedState.preparedNonFaultDepth,
+        true);
+    ReadMatrix(
+        loadedState.faultSuffixLogMasses,
+        loadedState.preparedFaultDepth,
+        false);
+    ReadMatrix(
+        loadedState.nonFaultSuffixLogMasses,
+        loadedState.preparedNonFaultDepth,
+        false);
+
+    if (file.peek() != std::ifstream::traits_type::eof()) {
+      return false;
+    }
+    state = std::move(loadedState);
+    return true;
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
+void LocalizationBase::SaveLocalizedFaultLocationSamplingCache(
+    const std::filesystem::path& cacheFile,
+    const LocalizedFaultLocationSamplingState& state) const {
+  if (localizedEqualFaultProbabilityGroups.size() <= 1) {
+    return;
+  }
+
+  constexpr std::uint64_t cacheMagic = 0x4c46534b54424c45ULL;
+  std::filesystem::create_directories(cacheFile.parent_path());
+  std::filesystem::path temporaryFile = cacheFile;
+  temporaryFile +=
+      ".tmp." +
+      std::to_string(reinterpret_cast<std::uintptr_t>(this));
+
+  std::ofstream file(
+      temporaryFile,
+      std::ios::binary | std::ios::trunc);
+  if (!file.is_open()) {
+    throw std::runtime_error(
+        "LocalizationBase::SaveLocalizedFaultLocationSamplingCache: unable to open temporary cache file " +
+        temporaryFile.string() + ".");
+  }
+
+  WriteBinaryPod(file, cacheMagic);
+  WriteBinaryPod(
+      file,
+      static_cast<std::uint64_t>(encodedLocalizedInfo.size()));
+  WriteBinaryPod(
+      file,
+      static_cast<std::uint64_t>(localizedAlwaysFaultCount));
+  WriteBinaryPod(
+      file,
+      static_cast<std::uint64_t>(localizedAlwaysNonFaultCount));
+  WriteBinaryPod(
+      file,
+      static_cast<std::uint64_t>(
+          localizedEqualFaultProbabilityGroups.size()));
+  for (std::size_t groupIndex = 0;
+       groupIndex < localizedEqualFaultProbabilityGroups.size();
+       ++groupIndex) {
+    WriteBinaryPod(
+        file,
+        static_cast<std::uint64_t>(
+            localizedEqualFaultProbabilityGroups[groupIndex].size()));
+    WriteBinaryPod(
+        file,
+        localizedGroupFaultProbabilityLanes[groupIndex]);
+  }
+  WriteBinaryPod(
+      file,
+      static_cast<std::uint64_t>(state.preparedFaultDepth));
+  WriteBinaryPod(
+      file,
+      static_cast<std::uint64_t>(state.preparedNonFaultDepth));
+
+  const auto WriteMatrix = [&](const std::vector<std::vector<double>>& matrix) {
+    WriteBinaryPod(
+        file,
+        static_cast<std::uint64_t>(matrix.size()));
+    for (const auto& row : matrix) {
+      WriteBinaryPod(
+          file,
+          static_cast<std::uint64_t>(row.size()));
+      for (const double value : row) {
+        WriteBinaryPod(file, value);
+      }
+    }
+  };
+  WriteMatrix(state.faultGroupLogMasses);
+  WriteMatrix(state.nonFaultGroupLogMasses);
+  WriteMatrix(state.faultSuffixLogMasses);
+  WriteMatrix(state.nonFaultSuffixLogMasses);
+
+  file.flush();
+  if (!file) {
+    file.close();
+    std::error_code removalError;
+    std::filesystem::remove(temporaryFile, removalError);
+    throw std::runtime_error(
+        "LocalizationBase::SaveLocalizedFaultLocationSamplingCache: failed while writing " +
+        temporaryFile.string() + ".");
+  }
+  file.close();
+
+  std::error_code renameError;
+  std::filesystem::rename(
+      temporaryFile,
+      cacheFile,
+      renameError);
+  if (renameError) {
+    std::error_code removalError;
+    std::filesystem::remove(temporaryFile, removalError);
+    throw std::runtime_error(
+        "LocalizationBase::SaveLocalizedFaultLocationSamplingCache: unable to replace " +
+        cacheFile.string() + ": " + renameError.message());
   }
 }
 
@@ -282,10 +956,6 @@ std::pair<SampledFaultConfiguration, double> LocalizationBase::SampleCircuit() c
               << "\tNumber of Fault Locations: " << encodedLocalizedInfo.size() << "\n";
   }
 
-  if (faultCount == 0) {
-    return {{}, 1.0};
-  }
-
   const std::size_t numLocations = encodedLocalizedInfo.size();
   if (faultCount > numLocations) {
     throw std::invalid_argument(
@@ -294,15 +964,12 @@ std::pair<SampledFaultConfiguration, double> LocalizationBase::SampleCircuit() c
         "). The fault-count schedule is inconsistent with the current encoded circuit.");
   }
 
-  std::vector<std::size_t> locationIndices(encodedLocalizedInfo.size());
-  std::iota(locationIndices.begin(), locationIndices.end(), std::size_t{0});
+  const std::vector<std::size_t> sampledLocationIndices =
+      SampleFaultLocations(faultCount);
 
-  const auto [sampledLocationIndices, configuredInfidelities] = Sample(
-      locationIndices,
-      faultCount,
-      false,
-      encodedLocalizedFaultProbabilities,
-      false);
+  if (sampledLocationIndices.empty()) {
+    return {{}, 1.0};
+  }
 
   if (Verbose()) {
     std::cout << "\nSampled Fault Locations: \n";
@@ -310,7 +977,6 @@ std::pair<SampledFaultConfiguration, double> LocalizationBase::SampleCircuit() c
       const std::size_t sampledIdx = sampledLocationIndices[i];
       const auto& [circuitLocation, channelIndex] = encodedLocalizedInfo[sampledIdx];
       const auto& [cycleIndex, operation, qubits] = circuitLocation;
-      const auto& weight = configuredInfidelities[i];
       (void)(channelIndex);
       std::cout << "\t" << cycleIndex << " " << operation << " [";
       for (const auto& qubit : qubits) {
@@ -320,7 +986,7 @@ std::pair<SampledFaultConfiguration, double> LocalizationBase::SampleCircuit() c
         }
         std::cout << "), ";
       }
-      std::cout << "] " << weight << "\n";
+      std::cout << "] " << encodedLocalizedFaultProbabilities[sampledIdx] << "\n";
     }
     std::cout << "Sampled Fault Operation: \n";
   }
@@ -388,6 +1054,7 @@ std::vector<std::pair<std::size_t, double>> LocalizationBase::CalculateFaultDist
   std::vector<double> weights(encodedLocalizedInfo.size());
   bool equalFaultProbabilities = true;
   std::unordered_map<uint8_t, std::unordered_map<std::size_t, std::unordered_map<std::int64_t, double>>> faultProbabilities;
+  std::int64_t firstFaultProbabilityLane = 0;
   std::size_t index = 0;
   for (const auto& [circuitLocation, channelIndex] : encodedLocalizedInfo) {
     const auto configuredInfidelity = encodedLocalizedWeights[index];
@@ -412,13 +1079,32 @@ std::vector<std::pair<std::size_t, double>> LocalizationBase::CalculateFaultDist
       if (samplingDistribution.contains("I")) {
         faultProbability -= samplingDistribution.at("I");
       }
-      faultProbabilities[channelIndex][numQubits][weightedLane] = faultProbability;
+      const std::uint64_t faultProbabilityBits =
+          std::bit_cast<std::uint64_t>(faultProbability);
+      if ((faultProbabilityBits & 0x7ff0000000000000ULL) ==
+              0x7ff0000000000000ULL ||
+          faultProbability < -1e-12 ||
+          faultProbability > 1.0 + 1e-12) {
+        throw std::runtime_error(
+            "LocalizationBase::CalculateFaultDistribution: resolved fault probability is outside [0, 1].");
+      }
+      faultProbability = std::clamp(faultProbability, 0.0, 1.0);
+      const std::int64_t faultProbabilityLane =
+          QuantizeDouble(faultProbability);
+      faultProbabilities[channelIndex][numQubits][weightedLane] =
+          std::clamp(
+              RepresentativeDouble(faultProbabilityLane),
+              0.0,
+              1.0);
     }
     const double faultProbability =
         faultProbabilities.at(channelIndex).at(numQubits).at(weightedLane);
     weights[index] = faultProbability;
-    if (index > 0 &&
-        std::abs(faultProbability - weights[0]) > 1e-12) {
+    const std::int64_t faultProbabilityLane =
+        QuantizeDouble(faultProbability);
+    if (index == 0) {
+      firstFaultProbabilityLane = faultProbabilityLane;
+    } else if (faultProbabilityLane != firstFaultProbabilityLane) {
       equalFaultProbabilities = false;
     }
     ++index;
@@ -426,7 +1112,12 @@ std::vector<std::pair<std::size_t, double>> LocalizationBase::CalculateFaultDist
 
   std::vector<double> faultDistribution;
   if (equalFaultProbabilities) {
-    faultDistribution = BinomialPMF(weights.size(), weights[0]);
+    if (weights[0] == 0.0 || weights[0] == 1.0) {
+      faultDistribution.assign(weights.size() + 1, 0.0);
+      faultDistribution[weights[0] == 0.0 ? 0 : weights.size()] = 1.0;
+    } else {
+      faultDistribution = BinomialPMF(weights.size(), weights[0]);
+    }
   } else {
     faultDistribution = PoissonBinomialPMF(weights);
   }
@@ -720,8 +1411,23 @@ std::size_t LocalizationBase::GetFaultLocationCount() const {
 void LocalizationBase::UpdateNoiseParameter(
     double noiseParameter,
     std::size_t faultCount) {
+  const bool noiseParameterChanged =
+      QuantizeDouble(this->noiseParameter) !=
+      QuantizeDouble(noiseParameter);
   this->noiseParameter = noiseParameter;
   this->faultCount = faultCount;
+
+  if (noiseParameterChanged) {
+    encodedLocalizedFaultProbabilities.clear();
+    localizedEqualFaultProbabilityGroups.clear();
+    localizedGroupFaultProbabilityLanes.clear();
+    localizedFaultLocationSamplingState = {};
+    localizedFaultLocationSamplingCacheFile.clear();
+    localizedAlwaysFaultCount = 0;
+    localizedAlwaysNonFaultCount = 0;
+  } else if (!localizedFaultLocationSamplingCacheFile.empty()) {
+    PrepareFaultLocationSampling(faultCount);
+  }
 }
 
 std::tuple<double, double> LocalizationBase::GetCoveredRange(

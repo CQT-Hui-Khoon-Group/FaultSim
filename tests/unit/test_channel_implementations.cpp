@@ -1080,6 +1080,16 @@ TEST_F(ChannelImplementationsStandaloneTest, UnitaryTwoQubitDefaultUsesPauliPair
         << "Unitary(Z) should default to exp[-i theta/2 Z tensor Z]";
 }
 
+TEST_F(ChannelImplementationsStandaloneTest, FreshRandomUnitaryTwoQubitSeedPassesDecompositionValidation) {
+    ScopedResourcesPath scopedResources(
+        std::filesystem::temp_directory_path() / "FaultSimRandomUnitaryTwoQubitValidation");
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-9, 1e-1, 9};
+    Unitary randomUnitary("92006", noiseRange);
+
+    EXPECT_NO_THROW(
+        randomUnitary.GetKrausOperators(1e-3, 2));
+}
+
 ///////////////////////////////////////////
 /// @brief Weighted unitary two-qubit arguments normalize into the requested generator.
 ///////////////////////////////////////////
@@ -1762,24 +1772,24 @@ TEST_F(ChannelImplementationsTest, NonunitaryNormalizationRejectsSingleOperator)
 /// for various input ranges and edge cases.
 ///////////////////////////////////////////
 TEST_F(ChannelImplementationsTest, NumericalStability) {
-    // Test with very small strength values
-    double smallStrength = 1e-10;
-    auto smallKraus = balancedDepolarizing->GetKrausOperators(smallStrength, 1);
-    EXPECT_FALSE(smallKraus.empty()) << "Should handle very small strength values";
+    // Test with a very small target infidelity
+    double smallInfidelity = 1e-10;
+    auto smallKraus = balancedDepolarizing->GetKrausOperators(smallInfidelity, 1);
+    EXPECT_FALSE(smallKraus.empty()) << "Should handle very small target infidelities";
     
     // Test that all Kraus operators are finite
     for (const auto& op : smallKraus) {
-        EXPECT_TRUE(op.allFinite()) << "Kraus operators should be finite for small strength";
+        EXPECT_TRUE(op.allFinite()) << "Kraus operators should be finite for small target infidelity";
     }
     
-    // Test with very large strength values (within range)
-    double largeStrength = 0.99;
-    auto largeKraus = balancedDepolarizing->GetKrausOperators(largeStrength, 1);
-    EXPECT_FALSE(largeKraus.empty()) << "Should handle large strength values";
+    // Test with a large reachable target infidelity
+    double largeReachableInfidelity = 0.6;
+    auto largeKraus = balancedDepolarizing->GetKrausOperators(largeReachableInfidelity, 1);
+    EXPECT_FALSE(largeKraus.empty()) << "Should handle large reachable target infidelities";
     
     // Test that all Kraus operators are finite
     for (const auto& op : largeKraus) {
-        EXPECT_TRUE(op.allFinite()) << "Kraus operators should be finite for large strength";
+        EXPECT_TRUE(op.allFinite()) << "Kraus operators should be finite for large reachable target infidelity";
     }
     
     // Test that channel preserves trace for extreme values
@@ -1789,6 +1799,12 @@ TEST_F(ChannelImplementationsTest, NumericalStability) {
     
     EXPECT_NEAR(smallResult.trace().real(), 1.0, 1e-10) << "Channel should preserve trace for small strength";
     EXPECT_NEAR(largeResult.trace().real(), 1.0, 1e-10) << "Channel should preserve trace for large strength";
+}
+
+TEST_F(ChannelImplementationsTest, BalancedDepolarizingRejectsUnreachableTargetInfidelity) {
+    EXPECT_THROW(
+        balancedDepolarizing->GetKrausOperators(0.99, 1),
+        std::runtime_error);
 }
 
 ///////////////////////////////////////////

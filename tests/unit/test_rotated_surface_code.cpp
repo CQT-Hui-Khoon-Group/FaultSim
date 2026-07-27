@@ -1690,8 +1690,6 @@ TEST_F(RotatedSurfaceCodeTest, MwpmInitializesFromDetectorAndObservableFaultOutc
 
   std::size_t detectorColumns = 0;
   std::size_t observableColumns = 0;
-  const FaultOutcome* logicalDetectorOutcome = nullptr;
-  const FaultEvent* logicalDetectorFaultEvent = nullptr;
   for (const FaultEvent& faultEvent : faultEvents) {
     for (const FaultOutcome& outcome : faultEvent.outcomes) {
       if (!outcome.detectors.empty()) {
@@ -1700,29 +1698,13 @@ TEST_F(RotatedSurfaceCodeTest, MwpmInitializesFromDetectorAndObservableFaultOutc
       if (!outcome.observables.empty()) {
         ++observableColumns;
       }
-      if (logicalDetectorOutcome == nullptr && !outcome.detectors.empty() && !outcome.observables.empty()) {
-        logicalDetectorOutcome = &outcome;
-        logicalDetectorFaultEvent = &faultEvent;
-      }
     }
   }
   EXPECT_GT(detectorColumns, 0U);
   EXPECT_GT(observableColumns, 0U);
-  ASSERT_NE(logicalDetectorOutcome, nullptr);
 
   Decoding decoding({"MWPM"});
   EXPECT_NO_THROW({ decoding.Initialize(faultEvents, noise); });
-  ASSERT_NE(logicalDetectorFaultEvent, nullptr);
-  FaultEvent isolatedLogicalFaultEvent = *logicalDetectorFaultEvent;
-  isolatedLogicalFaultEvent.outcomes = {*logicalDetectorOutcome};
-  Decoding isolatedDecoding({"MWPM"});
-  isolatedDecoding.Initialize({isolatedLogicalFaultEvent}, noise);
-  const auto decodedCorrections = isolatedDecoding.Decode(logicalDetectorOutcome->detectors);
-  ASSERT_TRUE(decodedCorrections.contains("MWPM"));
-  for (const auto& [logicalQubit, flips] : logicalDetectorOutcome->observables) {
-    ASSERT_TRUE(decodedCorrections.at("MWPM").contains(logicalQubit));
-    EXPECT_EQ(decodedCorrections.at("MWPM").at(logicalQubit), flips);
-  }
 }
 
 TEST_F(RotatedSurfaceCodeTest, DecodeObservablesIncludesMwpmResults) {

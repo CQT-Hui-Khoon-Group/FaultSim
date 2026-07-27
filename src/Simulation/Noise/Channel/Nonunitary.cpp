@@ -258,8 +258,19 @@ void Nonunitary::GenerateRandomCorrelatedKrausSeed() const {
   std::size_t resolution = 9;
   double upperBound = 1e-1;
   double lowerBound = 1e-9;
+  const double REFERENCE_INFIDELITY = 1e-3;
   std::vector<double> infidelities = GenerateRange(lowerBound, upperBound, resolution, true);
   std::sort(infidelities.begin(), infidelities.end(), std::greater<double>());
+  const std::int64_t referenceLane = QuantizeDouble(REFERENCE_INFIDELITY);
+  std::size_t referenceIndex = 0;
+  while (referenceIndex < infidelities.size() &&
+         QuantizeDouble(infidelities[referenceIndex]) != referenceLane) {
+    ++referenceIndex;
+  }
+  if (referenceIndex == infidelities.size()) {
+    throw std::runtime_error(
+        "Nonunitary::GenerateRandomCorrelatedKrausSeed: reference infidelity is missing from the validation range.");
+  }
 
   bool valid = false;
   while (!valid) {
@@ -278,6 +289,8 @@ void Nonunitary::GenerateRandomCorrelatedKrausSeed() const {
       }
 
       valid = true;
+      std::vector<Eigen::MatrixXd> twoQubitChannelPTMs;
+      twoQubitChannelPTMs.reserve(infidelities.size());
       for (const auto& infidelity : infidelities) {
         const std::size_t activeFamilies =
             (alpha1 > 0.0 ? 1U : 0U) +
@@ -310,6 +323,28 @@ void Nonunitary::GenerateRandomCorrelatedKrausSeed() const {
           valid = false;
           break;
         }
+        twoQubitChannelPTMs.push_back(
+            ComputePauliTransferMatrix(krausTwoQubit));
+      }
+
+      if (!valid) {
+        continue;
+      }
+
+      const auto twoQubitReferenceDistribution =
+          CalculateChannelDistribution(
+              twoQubitChannelPTMs[referenceIndex],
+              REFERENCE_INFIDELITY);
+      for (std::size_t infidelityIndex = 0;
+           infidelityIndex < infidelities.size();
+           ++infidelityIndex) {
+        if (infidelityIndex == referenceIndex) {
+          continue;
+        }
+        (void)CalculateRestrictedChannelDistribution(
+            twoQubitChannelPTMs[infidelityIndex],
+            infidelities[infidelityIndex],
+            twoQubitReferenceDistribution);
       }
     } catch (const std::exception& e) {
       valid = false;

@@ -49,6 +49,24 @@ inline const bool USE_TWO_QUBIT_CHANNELS = false;
 class Noise;
 
 ////////////////////////////////////////////////////////////
+/// @struct LocalizedFaultLocationSamplingState
+/// @brief Prepared log-mass tables used to sample localized
+///        fault locations conditioned on an exact count.
+///
+/// Each LocalizationBase object owns one instance. The state
+/// is copied normally when a circuit/localization is cloned.
+/// It contains no schedule indices or channel objects.
+////////////////////////////////////////////////////////////
+struct LocalizedFaultLocationSamplingState {
+  std::vector<std::vector<double>> faultGroupLogMasses;
+  std::vector<std::vector<double>> nonFaultGroupLogMasses;
+  std::vector<std::vector<double>> faultSuffixLogMasses;
+  std::vector<std::vector<double>> nonFaultSuffixLogMasses;
+  std::size_t preparedFaultDepth = 0;
+  std::size_t preparedNonFaultDepth = 0;
+};
+
+////////////////////////////////////////////////////////////
 /// @class LocalizationBase
 /// @brief Abstract base class for localization strategies within
 ///        quantum error correction circuits.
@@ -509,6 +527,44 @@ class LocalizationBase {
         const std::string& filename,
         const std::vector<double>& data) const;
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Extends exact fixed-count sampling tables for the active fault count.
+    ///
+    /// @param sampledFaultCount Total number of localized faults to sample.
+    ////////////////////////////////////////////////////////////
+    void PrepareFaultLocationSampling(
+        std::size_t sampledFaultCount);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Samples localized schedule indices conditioned on an exact fault count.
+    ///
+    /// @param sampledFaultCount Total number of localized faults to sample.
+    /// @return Sorted unique localized schedule indices.
+    ////////////////////////////////////////////////////////////
+    std::vector<std::size_t> SampleFaultLocations(
+        std::size_t sampledFaultCount) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Loads and validates a persistent fixed-count sampling table.
+    ///
+    /// @param cacheFile Cache file to read.
+    /// @param state Loaded state when validation succeeds.
+    /// @return True when the cache was loaded and validated.
+    ////////////////////////////////////////////////////////////
+    bool LoadLocalizedFaultLocationSamplingCache(
+        const std::filesystem::path& cacheFile,
+        LocalizedFaultLocationSamplingState& state) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Saves a fixed-count sampling table through an atomic file replacement.
+    ///
+    /// @param cacheFile Destination cache file.
+    /// @param state Prepared state to save.
+    ////////////////////////////////////////////////////////////
+    void SaveLocalizedFaultLocationSamplingCache(
+        const std::filesystem::path& cacheFile,
+        const LocalizedFaultLocationSamplingState& state) const;
+
     ///////////////////////////////////////////
     /// Name of the localization scheme.
     ///////////////////////////////////////////
@@ -555,9 +611,39 @@ class LocalizationBase {
     std::unordered_map<std::uint64_t, std::pair<std::vector<std::size_t>, std::vector<std::size_t>>> encodedLocalizedScheduleIndices = {};
 
     ///////////////////////////////////////////
-    /// @brief Cached per-location fault probabilities used for weighted location sampling.
+    /// @brief Canonical per-location fault probabilities used for exact fixed-count sampling.
     ///////////////////////////////////////////
     std::vector<double> encodedLocalizedFaultProbabilities = {};
+
+    ///////////////////////////////////////////
+    /// @brief Variable localized schedule indices grouped by equal canonical fault probability.
+    ///////////////////////////////////////////
+    std::vector<std::vector<std::size_t>> localizedEqualFaultProbabilityGroups = {};
+
+    ///////////////////////////////////////////
+    /// @brief Quantized fault-probability lane for each variable location group.
+    ///////////////////////////////////////////
+    std::vector<std::int64_t> localizedGroupFaultProbabilityLanes = {};
+
+    ///////////////////////////////////////////
+    /// @brief Prepared exact fixed-count group masses and suffix tables.
+    ///////////////////////////////////////////
+    LocalizedFaultLocationSamplingState localizedFaultLocationSamplingState = {};
+
+    ///////////////////////////////////////////
+    /// @brief Persistent cache file for the active grouped probability layout.
+    ///////////////////////////////////////////
+    std::filesystem::path localizedFaultLocationSamplingCacheFile = {};
+
+    ///////////////////////////////////////////
+    /// @brief Number of localized schedule entries with fault probability one.
+    ///////////////////////////////////////////
+    std::size_t localizedAlwaysFaultCount = 0;
+
+    ///////////////////////////////////////////
+    /// @brief Number of localized schedule entries with fault probability zero.
+    ///////////////////////////////////////////
+    std::size_t localizedAlwaysNonFaultCount = 0;
 
     ///////////////////////////////////////////
     /// @brief Cached sampling distributions grouped by channel, qubit count, and effective noise-parameter lane.

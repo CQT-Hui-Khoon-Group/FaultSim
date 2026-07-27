@@ -149,6 +149,16 @@ void Unitary::GenerateRandomRotation() {
   const double REFERENCE_INFIDELITY = 1e-3;
   std::vector<double> infidelities = GenerateRange(lowerBound, upperBound, resolution, true);
   std::sort(infidelities.begin(), infidelities.end());
+  const std::int64_t referenceLane = QuantizeDouble(REFERENCE_INFIDELITY);
+  std::size_t referenceIndex = 0;
+  while (referenceIndex < infidelities.size() &&
+         QuantizeDouble(infidelities[referenceIndex]) != referenceLane) {
+    ++referenceIndex;
+  }
+  if (referenceIndex == infidelities.size()) {
+    throw std::runtime_error(
+        "Unitary::GenerateRandomRotation: reference infidelity is missing from the validation range.");
+  }
 
   if (Verbose()) {
     std::cout << "Unitary Channel Generation: \n";
@@ -167,6 +177,8 @@ void Unitary::GenerateRandomRotation() {
 
       valid = true;
       std::vector<std::unordered_map<std::string, double>> nonidentitySamplingDists;
+      std::vector<Eigen::MatrixXd> twoQubitChannelPTMs;
+      twoQubitChannelPTMs.reserve(infidelities.size());
       for (const auto& infidelity : infidelities) {
         const double channelStrengthTwoQubit = ComputeChannelStrengthAtTargetInfidelity(infidelity, 2);
         const std::vector<Eigen::MatrixXcd> krausTwoQubit = GenerateKrausOperators(channelStrengthTwoQubit, 2);
@@ -184,6 +196,7 @@ void Unitary::GenerateRandomRotation() {
           valid = false;
           break;
         }
+        twoQubitChannelPTMs.push_back(ComputePauliTransferMatrix(krausTwoQubit));
 
         auto [krausOperators, channelStrength] = ComputeKrausOperators(infidelity, 1);
         auto channelPTM = ComputePauliTransferMatrix(krausOperators);
@@ -232,6 +245,22 @@ void Unitary::GenerateRandomRotation() {
       }
       if (!valid) {
         continue;
+      }
+
+      const auto twoQubitReferenceDistribution =
+          CalculateChannelDistribution(
+              twoQubitChannelPTMs[referenceIndex],
+              REFERENCE_INFIDELITY);
+      for (std::size_t infidelityIndex = 0;
+           infidelityIndex < infidelities.size();
+           ++infidelityIndex) {
+        if (infidelityIndex == referenceIndex) {
+          continue;
+        }
+        (void)CalculateRestrictedChannelDistribution(
+            twoQubitChannelPTMs[infidelityIndex],
+            infidelities[infidelityIndex],
+            twoQubitReferenceDistribution);
       }
     } catch (const std::exception& e) {
       if (Verbose()) {

@@ -215,6 +215,23 @@ cmake --build build -j
 cmake --build build --target docs
 ```
 
+### Testing
+
+CTest supplies the configured virtual environment's site-packages through `PYTHONPATH`:
+
+```bash
+cmake --build build --target tests -j
+ctest --test-dir build --output-on-failure
+```
+
+When running the test binary directly, activate the virtual environment and set `PYTHONPATH` explicitly:
+
+```bash
+source .venv/bin/activate
+export PYTHONPATH="$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')${PYTHONPATH:+:$PYTHONPATH}"
+./build/FaultSimTests
+```
+
 ### Basic Usage
 
 ```bash

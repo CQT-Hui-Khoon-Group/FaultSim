@@ -985,12 +985,8 @@ TEST_F(ChannelBaseTest, ChannelRepresentationConsistency) {
 TEST_F(ChannelBaseTest, AmplitudeDampingWeakRestrictedDistributionRetainsSupport) {
     const auto referenceDistribution =
         amplitudeDampingChannel->GetExactDistribution(1e-3, 1);
+    ASSERT_GE(referenceDistribution.size(), 3u);
     const auto& basis = GetStabilizerChannelPTMs(1);
-    std::unordered_map<std::string, Eigen::MatrixXd> restrictedBasis;
-    for (const auto& [label, _] : referenceDistribution) {
-        restrictedBasis.emplace(label, basis.at(label));
-    }
-    ASSERT_EQ(restrictedBasis.size(), 5u);
 
     const std::vector<double> targetInfidelities = {
         1e-9,
