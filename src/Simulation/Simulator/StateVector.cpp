@@ -79,13 +79,13 @@ void StateVector::ApplyLocalizedUnitaryChannels(
   }
 
   const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
-  const auto& localizedWeights = noise.localization().GetEncodedLocalizedWeights();
+  const auto& localizedMultipliers = noise.localization().GetEncodedLocalizedMultipliers();
   for (const auto localizedIndex : localizedIndices) {
     const auto& [location, channelIndex] = schedule.at(localizedIndex);
-    const double configuredInfidelity = localizedWeights.at(localizedIndex);
-    const double effectiveInfidelity = noise.RelativeChannelInfidelity()
-        ? configuredInfidelity * channelInfidelity
-        : configuredInfidelity;
+    const double configuredPhysicalMetricValue = localizedMultipliers.at(localizedIndex);
+    const double effectivePhysicalMetricValue = noise.RelativePhysicalMetricValues()
+        ? configuredPhysicalMetricValue * channelInfidelity
+        : configuredPhysicalMetricValue;
     AddQubits(std::unordered_set<QubitCoordinates>(location.qubits.begin(), location.qubits.end()));
     std::vector<int> targets;
     targets.reserve(location.qubits.size());
@@ -98,7 +98,7 @@ void StateVector::ApplyLocalizedUnitaryChannels(
     const auto& channel = noise.GetChannel(channelIndex);
     const std::size_t numChannelQubits = targets.size();
     const double channelInfidelity =
-        channel().ResolveChannelInfidelity(effectiveInfidelity, numChannelQubits, noise.GetPhysicalMetric());
+        channel().ResolveChannelInfidelity(effectivePhysicalMetricValue, numChannelQubits, noise.GetPhysicalMetric());
     applyCompMatr(qureg, targets, channel().GetQuestCompMatr(channelInfidelity, numChannelQubits));
   }
 }

@@ -125,10 +125,18 @@ void Nonunitary::SetKrausOperatorSeed() {
   if (std::filesystem::exists(filePath)) {
     LoadKrausOperatorSeedFromFile(filePath);
   } else {
+    ClearCachePath(
+        GetChannelDir() /
+        GetChannelIdentifier(true) /
+        "StableDistributions" /
+        "1q.bin");
     GenerateRandomKrausSeed();
     SaveKrausOperatorSeedToFile(filePath);
+    SaveStableChannelDistributionToFile(
+        1,
+        cachedStableChannelDistributions.at(1));
   }
-  if (std::filesystem::exists(correlatedFilePath)) {
+  if (alpha3 > 0.0 && std::filesystem::exists(correlatedFilePath)) {
     LoadCorrelatedKrausOperatorSeedFromFile(correlatedFilePath);
   }
 }
@@ -138,11 +146,10 @@ void Nonunitary::GenerateRandomKrausSeed() {
   std::mt19937 gen(rd());
   std::normal_distribution<double> dist(0.0, 0.25);
 
-  // Define the range of infidelities to check
-  std::size_t resolution = 9;
-  double upperBound = 1e-1;
-  double lowerBound = 1e-9;
-  const double REFERENCE_INFIDELITY = 1e-3;
+  const std::size_t resolution = 9;
+  const double upperBound = 1e-1;
+  const double lowerBound = 1e-9;
+  const double minimumStableInfidelity = 1e-8;
   std::vector<double> infidelities = GenerateRange(lowerBound, upperBound, resolution, true);
   std::sort(infidelities.begin(), infidelities.end(), std::greater<double>());
 
@@ -152,8 +159,11 @@ void Nonunitary::GenerateRandomKrausSeed() {
 
   const auto& stabilizerChannelPTMs = GetStabilizerChannelPTMs(1);
 
-  bool valid = false;
-  while (!valid) {
+  constexpr std::size_t maxAttempts = 200;
+  std::string lastValidationFailure =
+      "candidate failed validation without an exception";
+  cachedStableChannelDistributions.erase(1);
+  for (std::size_t attempt = 0; attempt < maxAttempts; ++attempt) {
     try {
       krausSeed.clear();
       for (std::size_t i = 0; i < numKrausOperators - 1; ++i) {
@@ -168,13 +178,10 @@ void Nonunitary::GenerateRandomKrausSeed() {
         krausSeed.push_back(randomMatrix);
       }
 
-      auto [baseKrausOperators, channelStrength] = ComputeKrausOperators(REFERENCE_INFIDELITY, 1);
-      auto baseChannelPTM = ComputePauliTransferMatrix(baseKrausOperators);
-      auto baseDistribution = CalculateChannelDistribution(baseChannelPTM, REFERENCE_INFIDELITY);
-
-      valid = true;
+      bool valid = true;
       for (const auto& infidelity : infidelities) {
         auto [krausOperators, channelStrength] = ComputeKrausOperators(infidelity, 1);
+        (void)(channelStrength);
         Eigen::MatrixXcd choiMatrix = ConstructChoiFromKraus(krausOperators);
         Eigen::ComplexEigenSolver<Eigen::MatrixXcd> ces;
         ces.compute(choiMatrix, false);
@@ -200,9 +207,26 @@ void Nonunitary::GenerateRandomKrausSeed() {
           break;
         }
 
+      }
+      if (!valid) {
+        lastValidationFailure =
+            "candidate failed physical-channel validation";
+        continue;
+      }
+
+      const auto stableDistribution =
+          ConstructStableChannelDistribution(1);
+
+      for (const auto& infidelity : infidelities) {
+        if (infidelity < minimumStableInfidelity) {
+          continue;
+        }
+
+        auto [krausOperators, channelStrength] = ComputeKrausOperators(infidelity, 1);
+        (void)(channelStrength);
         // Ensure the channel is not too far from stabilizer regime
         auto channelPTM = ComputePauliTransferMatrix(krausOperators);
-        auto distribution = CalculateRestrictedChannelDistribution(channelPTM, infidelity, baseDistribution);
+        auto distribution = CalculateRestrictedChannelDistribution(channelPTM, infidelity, stableDistribution);
         auto samplingDist = CalculateSamplingDistribution(distribution);
         double negativity = 0;
         double maxWeight = 0;
@@ -230,24 +254,41 @@ void Nonunitary::GenerateRandomKrausSeed() {
                     << std::fixed << "\n";
         }
         if (!valid) {
+          lastValidationFailure =
+              "candidate failed physical, reconstruction, or negativity validation";
           break;
         }
       }
+      if (!valid) {
+        continue;
+      }
+
+      cachedStableChannelDistributions[1] =
+          stableDistribution;
+      if (Verbose()) {
+        std::cout << "\n";
+      }
+      return;
     } catch (const std::exception& e) {
+      lastValidationFailure = e.what();
       if (Verbose()) {
         std::cerr << "Exception caught: " << e.what() << ". Retrying...\n";
       }
-      valid = false;  // Ensures the loop retries
     } catch (...) {
+      lastValidationFailure =
+          "unknown exception";
       if (Verbose()) {
         std::cerr << "Unknown exception caught. Retrying...\n";
       }
-      valid = false;  // Ensures the loop retries
     }
   }
-  if (Verbose()) {
-    std::cout << "\n";
-  }
+
+  krausSeed.clear();
+  throw std::runtime_error(
+      "Nonunitary::GenerateRandomKrausSeed: failed to generate a valid channel seed after " +
+      std::to_string(maxAttempts) +
+      " attempts; last validation failure: " +
+      lastValidationFailure + ".");
 }
 
 void Nonunitary::GenerateRandomCorrelatedKrausSeed() const {
@@ -255,25 +296,17 @@ void Nonunitary::GenerateRandomCorrelatedKrausSeed() const {
   std::mt19937 gen(rd());
   std::normal_distribution<double> dist(0.0, 0.25);
 
-  std::size_t resolution = 9;
-  double upperBound = 1e-1;
-  double lowerBound = 1e-9;
-  const double REFERENCE_INFIDELITY = 1e-3;
+  const std::size_t resolution = 9;
+  const double upperBound = 1e-1;
+  const double lowerBound = 1e-9;
   std::vector<double> infidelities = GenerateRange(lowerBound, upperBound, resolution, true);
   std::sort(infidelities.begin(), infidelities.end(), std::greater<double>());
-  const std::int64_t referenceLane = QuantizeDouble(REFERENCE_INFIDELITY);
-  std::size_t referenceIndex = 0;
-  while (referenceIndex < infidelities.size() &&
-         QuantizeDouble(infidelities[referenceIndex]) != referenceLane) {
-    ++referenceIndex;
-  }
-  if (referenceIndex == infidelities.size()) {
-    throw std::runtime_error(
-        "Nonunitary::GenerateRandomCorrelatedKrausSeed: reference infidelity is missing from the validation range.");
-  }
 
-  bool valid = false;
-  while (!valid) {
+  constexpr std::size_t maxAttempts = 200;
+  std::string lastValidationFailure =
+      "candidate failed validation without an exception";
+  cachedStableChannelDistributions.erase(2);
+  for (std::size_t attempt = 0; attempt < maxAttempts; ++attempt) {
     try {
       correlatedKrausSeed.clear();
       for (std::size_t i = 0; i < numKrausOperators - 1; ++i) {
@@ -288,9 +321,7 @@ void Nonunitary::GenerateRandomCorrelatedKrausSeed() const {
         correlatedKrausSeed.push_back(correlatedMatrix);
       }
 
-      valid = true;
-      std::vector<Eigen::MatrixXd> twoQubitChannelPTMs;
-      twoQubitChannelPTMs.reserve(infidelities.size());
+      bool valid = true;
       for (const auto& infidelity : infidelities) {
         const std::size_t activeFamilies =
             (alpha1 > 0.0 ? 1U : 0U) +
@@ -323,35 +354,31 @@ void Nonunitary::GenerateRandomCorrelatedKrausSeed() const {
           valid = false;
           break;
         }
-        twoQubitChannelPTMs.push_back(
-            ComputePauliTransferMatrix(krausTwoQubit));
       }
 
       if (!valid) {
+        lastValidationFailure =
+            "candidate failed Kraus or target-infidelity validation";
         continue;
       }
 
-      const auto twoQubitReferenceDistribution =
-          CalculateChannelDistribution(
-              twoQubitChannelPTMs[referenceIndex],
-              REFERENCE_INFIDELITY);
-      for (std::size_t infidelityIndex = 0;
-           infidelityIndex < infidelities.size();
-           ++infidelityIndex) {
-        if (infidelityIndex == referenceIndex) {
-          continue;
-        }
-        (void)CalculateRestrictedChannelDistribution(
-            twoQubitChannelPTMs[infidelityIndex],
-            infidelities[infidelityIndex],
-            twoQubitReferenceDistribution);
-      }
+      cachedStableChannelDistributions[2] =
+          ConstructStableChannelDistribution(2);
+      return;
     } catch (const std::exception& e) {
-      valid = false;
+      lastValidationFailure = e.what();
     } catch (...) {
-      valid = false;
+      lastValidationFailure =
+          "unknown exception";
     }
   }
+
+  correlatedKrausSeed.clear();
+  throw std::runtime_error(
+      "Nonunitary::GenerateRandomCorrelatedKrausSeed: failed to generate a valid two-qubit correlated seed after " +
+      std::to_string(maxAttempts) +
+      " attempts; last validation failure: " +
+      lastValidationFailure + ".");
 }
 
 std::vector<Eigen::MatrixXcd> Nonunitary::GenerateKrausOperators(
@@ -360,7 +387,7 @@ std::vector<Eigen::MatrixXcd> Nonunitary::GenerateKrausOperators(
   std::vector<Eigen::MatrixXcd> krausOperators;
 
   if (numQubits == 2) {
-    if (correlatedKrausSeed.empty()) {
+    if (alpha3 > 0.0 && correlatedKrausSeed.empty()) {
       const std::string baseArgs = std::to_string(numKrausOperators) + "|" + std::to_string(identifier);
       const std::string seedIdentifier =
           ConstructParameterizedIdentifier("Nonunitary", baseArgs);
@@ -377,8 +404,16 @@ std::vector<Eigen::MatrixXcd> Nonunitary::GenerateKrausOperators(
       if (std::filesystem::exists(correlatedFilePath)) {
         LoadCorrelatedKrausOperatorSeedFromFile(correlatedFilePath);
       } else {
+        ClearCachePath(
+            GetChannelDir() /
+            GetChannelIdentifier(true) /
+            "StableDistributions" /
+            "2q.bin");
         GenerateRandomCorrelatedKrausSeed();
         SaveCorrelatedKrausOperatorSeedToFile(correlatedFilePath);
+        SaveStableChannelDistributionToFile(
+            2,
+            cachedStableChannelDistributions.at(2));
       }
     }
 

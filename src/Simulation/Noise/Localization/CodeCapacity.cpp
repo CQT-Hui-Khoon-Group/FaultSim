@@ -34,8 +34,14 @@ void CodeCapacity::Initialize(
     const Encoding& encoding,
     const Noise& noise) {
   encodedLocalizedInfo.clear();
-  encodedLocalizedWeights.clear();
+  encodedLocalizedMultipliers.clear();
   encodedLocalizedFaultProbabilities.clear();
+
+  if (noise.GetChannelCount() != 1) {
+    throw std::invalid_argument(
+        "CodeCapacity::Initialize: built-in localization requires exactly one configured channel; use LocalizationFile for heterogeneous channel assignment.");
+  }
+  constexpr uint8_t channelIndex = 0;
 
   const auto& encodedCircuit = encoding().GetEncodedCircuit();
   if (encodedCircuit.empty()) {
@@ -115,8 +121,8 @@ void CodeCapacity::Initialize(
             }
 
             if (IsNoisyOperation(circuitLocation)) {
-              encodedLocalizedInfo.push_back({circuitLocation, noise.GetDefaultChannelIndex()});
-              encodedLocalizedWeights.push_back(GetDefaultLocalizedWeight(circuitLocation));
+              encodedLocalizedInfo.push_back({circuitLocation, channelIndex});
+              encodedLocalizedMultipliers.push_back(GetLocalizedPhysicalMetricMultiplier(circuitLocation));
               encodedLocalizedFaultProbabilities.push_back(1.0);
             }
           }
@@ -130,8 +136,8 @@ void CodeCapacity::Initialize(
         circuitLocation.operationType = "I";
         circuitLocation.qubits.push_back(qubit);
         if (IsNoisyOperation(circuitLocation)) {
-          encodedLocalizedInfo.push_back({circuitLocation, noise.GetDefaultChannelIndex()});
-          encodedLocalizedWeights.push_back(GetDefaultLocalizedWeight(circuitLocation));
+          encodedLocalizedInfo.push_back({circuitLocation, channelIndex});
+          encodedLocalizedMultipliers.push_back(GetLocalizedPhysicalMetricMultiplier(circuitLocation));
           encodedLocalizedFaultProbabilities.push_back(1.0);
         }
       }

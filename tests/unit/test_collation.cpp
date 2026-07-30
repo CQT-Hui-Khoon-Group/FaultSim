@@ -73,7 +73,7 @@ std::string WriteDirectCollationNoiseConfig(
         filename,
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,

@@ -70,7 +70,7 @@ void LocalizationFile::Initialize(
     const Encoding& encoding,
     const Noise& noise) {
   encodedLocalizedInfo.clear();
-  encodedLocalizedWeights.clear();
+  encodedLocalizedMultipliers.clear();
   encodedLocalizedFaultProbabilities.clear();
 
   if (noise.GetChannelCount() == 0) {
@@ -128,11 +128,11 @@ void LocalizationFile::Initialize(
             if (!IsNoisyOperation(circuitLocation)) {
               continue;
             }
-            const auto& [channelIdentifier, configuredInfidelity] = physicalNoiseRules.at(operation);
+            const auto& [channelIdentifier, configuredPhysicalMetricValue] = physicalNoiseRules.at(operation);
             const auto channelIndex = noise.GetChannelIndex(channelIdentifier);
             encodedLocalizedInfo.push_back({circuitLocation, channelIndex});
-            encodedLocalizedWeights.push_back(configuredInfidelity);
-            encodedLocalizedFaultProbabilities.push_back(configuredInfidelity);
+            encodedLocalizedMultipliers.push_back(configuredPhysicalMetricValue);
+            encodedLocalizedFaultProbabilities.push_back(configuredPhysicalMetricValue);
           }
         }
       }
@@ -145,11 +145,11 @@ void LocalizationFile::Initialize(
         if (!IsNoisyOperation(circuitLocation)) {
           continue;
         }
-        const auto& [channelIdentifier, configuredInfidelity] = physicalNoiseRules.at("I");
+        const auto& [channelIdentifier, configuredPhysicalMetricValue] = physicalNoiseRules.at("I");
         const auto channelIndex = noise.GetChannelIndex(channelIdentifier);
         encodedLocalizedInfo.push_back({circuitLocation, channelIndex});
-        encodedLocalizedWeights.push_back(configuredInfidelity);
-        encodedLocalizedFaultProbabilities.push_back(configuredInfidelity);
+        encodedLocalizedMultipliers.push_back(configuredPhysicalMetricValue);
+        encodedLocalizedFaultProbabilities.push_back(configuredPhysicalMetricValue);
       }
     }
 
@@ -208,12 +208,12 @@ void LocalizationFile::ParseConfigurationFile() {
       !configJson.at("useTwoQubitChannels").is_boolean()) {
     throw std::invalid_argument("LocalizationFile::ParseConfigurationFile: useTwoQubitChannels must be a boolean.");
   }
-  if (configJson.contains("relativeChannelInfidelity") &&
-      !configJson.at("relativeChannelInfidelity").is_boolean()) {
-    throw std::invalid_argument("LocalizationFile::ParseConfigurationFile: relativeChannelInfidelity must be a boolean.");
+  if (configJson.contains("relativePhysicalMetricValues") &&
+      !configJson.at("relativePhysicalMetricValues").is_boolean()) {
+    throw std::invalid_argument("LocalizationFile::ParseConfigurationFile: relativePhysicalMetricValues must be a boolean.");
   }
   useTwoQubitChannels = configJson.value("useTwoQubitChannels", USE_TWO_QUBIT_CHANNELS);
-  relativeChannelInfidelity = configJson.value("relativeChannelInfidelity", true);
+  relativePhysicalMetricValues = configJson.value("relativePhysicalMetricValues", true);
 
   if (!configJson.contains("logicalNoise") || !configJson.at("logicalNoise").is_object()) {
     throw std::invalid_argument("LocalizationFile::ParseConfigurationFile: missing logicalNoise object.");

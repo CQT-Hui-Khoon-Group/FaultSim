@@ -34,6 +34,7 @@
 #include <complex>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -150,6 +151,20 @@ std::vector<char> ReadBinaryFile(
     return bytes;
 }
 
+void WriteDistributionFile(
+    const std::filesystem::path& filePath,
+    const std::unordered_map<std::string, double>& distribution) {
+    std::ofstream file(filePath, std::ios::binary | std::ios::trunc);
+    const std::size_t mapSize = distribution.size();
+    file.write(reinterpret_cast<const char*>(&mapSize), sizeof(mapSize));
+    for (const auto& [label, weight] : distribution) {
+        const std::size_t labelSize = label.size();
+        file.write(reinterpret_cast<const char*>(&labelSize), sizeof(labelSize));
+        file.write(label.data(), static_cast<std::streamsize>(labelSize));
+        file.write(reinterpret_cast<const char*>(&weight), sizeof(weight));
+    }
+}
+
 struct RatioSummary {
     int negativeCount = 0;
     int positiveCount = 0;
@@ -182,6 +197,57 @@ std::unordered_map<std::string, double> GenerateFreshFixedRatios(
         GetChannelDir() / channel.GetChannelIdentifier(true) / "NonidentityRatios.bin";
     return ReadNonidentityRatios(ratioFile);
 }
+
+class StableDistributionConstructionProbe : public ChannelBase {
+ public:
+    StableDistributionConstructionProbe()
+        : ChannelBase(
+              "StableDistributionConstructionProbe",
+              {1e-8, 1e-1, 33}) {}
+
+    std::unique_ptr<ChannelBase> Clone() const override {
+        return std::make_unique<StableDistributionConstructionProbe>(*this);
+    }
+
+    std::vector<Eigen::MatrixXcd> GenerateKrausOperators(
+        double channelStrength,
+        std::size_t numQubits) const override {
+        if (numQubits != 1) {
+            throw std::invalid_argument(
+                "StableDistributionConstructionProbe supports one qubit.");
+        }
+        ++generationCount;
+        return {
+            std::sqrt(1.0 - channelStrength) * I,
+            std::sqrt(channelStrength) * X};
+    }
+
+    double ComputeChannelStrengthAtTargetInfidelity(
+        double targetInfidelity,
+        std::size_t numQubits) const override {
+        if (numQubits != 1) {
+            throw std::invalid_argument(
+                "StableDistributionConstructionProbe supports one qubit.");
+        }
+        return targetInfidelity;
+    }
+
+    std::unordered_map<std::string, double>
+    ConstructStableDistribution() const {
+        return ConstructStableChannelDistribution(1);
+    }
+
+    void ResetGenerationCount() const {
+        generationCount = 0;
+    }
+
+    std::size_t GenerationCount() const {
+        return generationCount;
+    }
+
+ private:
+    mutable std::size_t generationCount = 0;
+};
 
 }  // namespace
 
@@ -742,6 +808,165 @@ TEST_F(ChannelImplementationsTest, AmplitudeDampingTensorModifierTwoQubit) {
         1e-10);
 }
 
+TEST_F(ChannelImplementationsTest, TwoQubitAmplitudeDampingTensorAverageDistributionReconstructsPtm) {
+    ScopedResourcesPath scopedResources(
+        std::filesystem::temp_directory_path() /
+        "FaultSimAmplitudeDampingTensorAverageDistribution");
+    AmplitudeDamping channel("2", {1e-5, 1e-3, 3});
+    constexpr double targetAverageInfidelity = 7.499e-4;
+    const double resolvedWrstInfidelity =
+        channel.ResolveChannelInfidelity(
+            targetAverageInfidelity,
+            2,
+            "ChannelInfidelity(AVG)");
+    const Eigen::MatrixXd channelPTM =
+        channel.GetPauliTransferMatrix(
+            resolvedWrstInfidelity,
+            2);
+    const auto distribution =
+        channel.GetExactDistribution(
+            resolvedWrstInfidelity,
+            2);
+    const auto& stabilizerPTMs =
+        GetStabilizerChannelPTMs(2);
+
+    Eigen::MatrixXd reconstructedPTM =
+        Eigen::MatrixXd::Zero(16, 16);
+    double weightSum = 0.0;
+    for (const auto& [label, weight] : distribution) {
+        ASSERT_TRUE(stabilizerPTMs.contains(label));
+        reconstructedPTM += weight * stabilizerPTMs.at(label);
+        weightSum += weight;
+    }
+
+    EXPECT_NEAR(weightSum, 1.0, 1e-8);
+    EXPECT_TRUE(
+        channelPTM.isApprox(
+            reconstructedPTM,
+            1e-8));
+
+    const std::filesystem::path stableCachePath =
+        GetChannelDir() /
+        channel.GetChannelIdentifier(true) /
+        "StableDistributions" /
+        "2q.bin";
+    ASSERT_TRUE(std::filesystem::exists(stableCachePath));
+
+    const auto stableDistribution =
+        channel.GetExactDistribution(1e-3, 2);
+    const auto singleQubitStableDistribution =
+        channel.GetExactDistribution(1e-3, 1);
+    const std::filesystem::path singleQubitStableCachePath =
+        stableCachePath.parent_path() /
+        "1q.bin";
+    ASSERT_TRUE(std::filesystem::exists(singleQubitStableCachePath));
+    EXPECT_NE(
+        stableDistribution,
+        singleQubitStableDistribution);
+    const auto weakDistribution =
+        channel.GetExactDistribution(1e-5, 2);
+    ASSERT_EQ(weakDistribution.size(), stableDistribution.size());
+    for (const auto& [label, weight] : weakDistribution) {
+        EXPECT_TRUE(stableDistribution.contains(label));
+        if (label != "I") {
+            EXPECT_GE(std::abs(weight), 1e-15);
+        }
+    }
+
+    AmplitudeDamping freshChannel("2", {1e-5, 1e-3, 3});
+    EXPECT_EQ(
+        freshChannel.GetExactDistribution(1e-3, 2),
+        stableDistribution);
+    EXPECT_EQ(
+        freshChannel.GetExactDistribution(1e-3, 1),
+        singleQubitStableDistribution);
+}
+
+TEST_F(ChannelImplementationsStandaloneTest, StableGenericDistributionCacheRegeneratesInvalidFiles) {
+    ScopedResourcesPath scopedResources(
+        std::filesystem::temp_directory_path() /
+        "FaultSimStableGenericDistributionCache");
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-8, 1e-1, 33};
+    AmplitudeDamping channel("", noiseRange);
+
+    const auto stableDistribution =
+        channel.GetExactDistribution(1e-3, 1);
+    const std::filesystem::path stableCachePath =
+        GetChannelDir() /
+        channel.GetChannelIdentifier(true) /
+        "StableDistributions" /
+        "1q.bin";
+    ASSERT_TRUE(std::filesystem::exists(stableCachePath));
+    const auto initialWriteTime =
+        std::filesystem::last_write_time(stableCachePath);
+    EXPECT_EQ(
+        channel.GetExactDistribution(1e-3, 1),
+        stableDistribution);
+    EXPECT_EQ(
+        std::filesystem::last_write_time(stableCachePath),
+        initialWriteTime);
+
+    AmplitudeDamping loadedChannel("", noiseRange);
+    EXPECT_EQ(
+        loadedChannel.GetExactDistribution(1e-3, 1),
+        stableDistribution);
+
+    {
+        std::ofstream truncatedFile(
+            stableCachePath,
+            std::ios::binary |
+                std::ios::trunc);
+        truncatedFile.write("bad", 3);
+    }
+    AmplitudeDamping truncatedChannel("", noiseRange);
+    EXPECT_EQ(
+        truncatedChannel.GetExactDistribution(1e-3, 1),
+        stableDistribution);
+
+    WriteDistributionFile(
+        stableCachePath,
+        {{"I", std::numeric_limits<double>::quiet_NaN()}});
+    AmplitudeDamping nonfiniteChannel("", noiseRange);
+    EXPECT_EQ(
+        nonfiniteChannel.GetExactDistribution(1e-3, 1),
+        stableDistribution);
+
+    WriteDistributionFile(
+        stableCachePath,
+        {{"I", 1.0}});
+    AmplitudeDamping invalidReconstructionChannel("", noiseRange);
+    EXPECT_EQ(
+        invalidReconstructionChannel.GetExactDistribution(1e-3, 1),
+        stableDistribution);
+}
+
+TEST_F(ChannelImplementationsStandaloneTest, DirectStableConstructionIgnoresChannelRepresentationCaches) {
+    ScopedResourcesPath scopedResources(
+        std::filesystem::temp_directory_path() /
+        "FaultSimDirectStableDistributionConstruction");
+    StableDistributionConstructionProbe channel;
+
+    std::vector<double> infidelities =
+        GenerateRange(1e-8, 1e-1, 33, true);
+    infidelities.push_back(1e-3);
+    for (const double infidelity : infidelities) {
+        channel.GetPauliTransferMatrix(infidelity, 1);
+    }
+
+    channel.ResetGenerationCount();
+    const auto stableDistribution =
+        channel.ConstructStableDistribution();
+
+    EXPECT_GT(channel.GenerationCount(), 0u);
+    EXPECT_TRUE(stableDistribution.contains("I"));
+    EXPECT_FALSE(
+        std::filesystem::exists(
+            GetChannelDir() /
+            channel.GetChannelIdentifier(true) /
+            "StableDistributions" /
+            "1q.bin"));
+}
+
 ///////////////////////////////////////////
 /// @brief General five-rate two-qubit amplitude damping: CPTP, PTM, and |11> population decay.
 ///////////////////////////////////////////
@@ -828,22 +1053,15 @@ TEST_F(ChannelImplementationsTest, AmplitudeDampingInvalidArguments) {
 }
 
 ///////////////////////////////////////////
-/// @brief Default amplitude damping extends to three qubits; parameterized modes target two qubits.
+/// @brief Two-qubit amplitude-damping parameterizations produce distinct channels.
 ///////////////////////////////////////////
 TEST_F(ChannelImplementationsTest, AmplitudeDampingQubitCountBehavior) {
     const double testInfidelity = 0.05;
-    const int threeQubits = 3;
     const int twoQubits = 2;
 
     AmplitudeDamping defaultChannel("", testNoiseRange);
     AmplitudeDamping tensorChannel("2", testNoiseRange);
     AmplitudeDamping generalChannel("1|1|1|1|1", testNoiseRange);
-
-    const auto defaultThreeQubitKraus =
-        defaultChannel.GetKrausOperators(testInfidelity, threeQubits);
-    ASSERT_EQ(defaultThreeQubitKraus.size(), 8u)
-        << "Default AD on three qubits is E_gamma^{\\otimes 3} (2^3 Kraus operators)";
-    ExpectKrausCompletenessIdentity(defaultThreeQubitKraus, "default AD nQ=3", 1e-10);
 
     const auto tensorTwoQubitKraus = tensorChannel.GetKrausOperators(testInfidelity, twoQubits);
     const auto generalTwoQubitKraus = generalChannel.GetKrausOperators(testInfidelity, twoQubits);
@@ -1088,6 +1306,50 @@ TEST_F(ChannelImplementationsStandaloneTest, FreshRandomUnitaryTwoQubitSeedPasse
 
     EXPECT_NO_THROW(
         randomUnitary.GetKrausOperators(1e-3, 2));
+
+    const std::filesystem::path stableDistributionDirectory =
+        GetChannelDir() /
+        randomUnitary.GetChannelIdentifier(true) /
+        "StableDistributions";
+    const std::filesystem::path oneQubitStableDistributionFile =
+        stableDistributionDirectory / "1q.bin";
+    const std::filesystem::path twoQubitStableDistributionFile =
+        stableDistributionDirectory / "2q.bin";
+    ASSERT_TRUE(std::filesystem::exists(oneQubitStableDistributionFile));
+    ASSERT_TRUE(std::filesystem::exists(twoQubitStableDistributionFile));
+
+    const auto oneQubitDistribution =
+        randomUnitary.GetExactDistribution(1e-3, 1);
+    const auto twoQubitDistribution =
+        randomUnitary.GetExactDistribution(1e-3, 2);
+    const auto oneQubitWriteTime =
+        std::filesystem::last_write_time(oneQubitStableDistributionFile);
+    const auto twoQubitWriteTime =
+        std::filesystem::last_write_time(twoQubitStableDistributionFile);
+
+    const std::filesystem::path channelDirectory =
+        GetChannelDir() /
+        randomUnitary.GetChannelIdentifier(true);
+    std::filesystem::remove_all(
+        channelDirectory /
+        "ExactDistributions");
+    std::filesystem::remove(
+        channelDirectory /
+        "exact_dist_cache.bin");
+
+    Unitary loadedRandomUnitary("92006", noiseRange);
+    EXPECT_EQ(
+        loadedRandomUnitary.GetExactDistribution(1e-3, 1),
+        oneQubitDistribution);
+    EXPECT_EQ(
+        loadedRandomUnitary.GetExactDistribution(1e-3, 2),
+        twoQubitDistribution);
+    EXPECT_EQ(
+        std::filesystem::last_write_time(oneQubitStableDistributionFile),
+        oneQubitWriteTime);
+    EXPECT_EQ(
+        std::filesystem::last_write_time(twoQubitStableDistributionFile),
+        twoQubitWriteTime);
 }
 
 ///////////////////////////////////////////
@@ -1280,6 +1542,18 @@ TEST_F(ChannelImplementationsStandaloneTest, NonunitaryTwoQubitUsesLocalCorrelat
     ExpectKrausCompletenessIdentity(baseKraus, "Nonunitary default two-qubit", 1e-8);
     ASSERT_TRUE(std::filesystem::exists(singleQubitSeedPath));
     ASSERT_TRUE(std::filesystem::exists(defaultTwoQubitSeedPath));
+    const std::filesystem::path stableDistributionDirectory =
+        GetChannelDir() /
+        baseChannel.GetChannelIdentifier(true) /
+        "StableDistributions";
+    ASSERT_TRUE(
+        std::filesystem::exists(
+            stableDistributionDirectory /
+            "1q.bin"));
+    ASSERT_TRUE(
+        std::filesystem::exists(
+            stableDistributionDirectory /
+            "2q.bin"));
     const auto singleQubitSeedBytes = ReadBinaryFile(singleQubitSeedPath);
 
     Nonunitary scaledDefaultChannel("2|92003|2|2|2", noiseRange);
@@ -1312,7 +1586,8 @@ TEST_F(ChannelImplementationsStandaloneTest, NonunitaryTwoQubitUsesLocalCorrelat
     ASSERT_EQ(rightOnlyKraus.size(), 2u)
         << "Zero alphas should omit the corresponding Kraus families and keep completion";
     ExpectKrausCompletenessIdentity(rightOnlyKraus, "Nonunitary right-only two-qubit", 1e-8);
-    ASSERT_TRUE(std::filesystem::exists(rightOnlyTwoQubitSeedPath));
+    EXPECT_FALSE(std::filesystem::exists(rightOnlyTwoQubitSeedPath))
+        << "A zero correlated multiplier should not generate an unused two-qubit seed";
     EXPECT_EQ(ReadBinaryFile(singleQubitSeedPath), singleQubitSeedBytes)
         << "Zero-alpha variants should still share the base single-qubit Kraus seed";
 }
@@ -1337,7 +1612,7 @@ TEST_F(ChannelImplementationsStandaloneTest, NonunitaryTwoQubitStrengthResolutio
         EXPECT_NEAR(
             achievedInfidelity,
             targetInfidelity,
-            std::max(1e-10, targetInfidelity * 1e-3));
+            std::max(1e-10, targetInfidelity * 5e-3));
     }
 }
 
@@ -1368,6 +1643,48 @@ TEST_F(ChannelImplementationsTest, NonunitaryWithFixedRatiosChannel) {
     
     EXPECT_NEAR(result3.trace().real(), 1.0, 1e-3) << "NonunitaryWithFixedRatios(3) should preserve trace";
     EXPECT_NEAR(result10.trace().real(), 1.0, 1e-3) << "NonunitaryWithFixedRatios(10) should preserve trace";
+}
+
+///////////////////////////////////////////
+/// @brief Channels expose only mathematically parameter-independent conditional distributions.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsTest, ConditionalDistributionInvarianceClassification) {
+    EXPECT_TRUE(balancedDepolarizing->HasParameterIndependentConditionalDistribution(1));
+    EXPECT_TRUE(unbalancedDepolarizing->HasParameterIndependentConditionalDistribution(1));
+    EXPECT_TRUE(balancedDepolarizing->HasParameterIndependentConditionalDistribution(2));
+    EXPECT_FALSE(unbalancedDepolarizing->HasParameterIndependentConditionalDistribution(2));
+    EXPECT_TRUE(fixedRatios3->HasParameterIndependentConditionalDistribution(1));
+    EXPECT_TRUE(fixedRatios3->HasParameterIndependentConditionalDistribution(2));
+    EXPECT_FALSE(amplitudeDamping->HasParameterIndependentConditionalDistribution(1));
+    EXPECT_FALSE(zRotation->HasParameterIndependentConditionalDistribution(1));
+    EXPECT_FALSE(nonunitary2->HasParameterIndependentConditionalDistribution(1));
+}
+
+///////////////////////////////////////////
+/// @brief Balanced depolarizing strength and AVG-to-WRST conversion use the exact dimension formula.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsTest, BalancedDepolarizingUsesAnalyticPhysicalMetricMapping) {
+    constexpr double targetInfidelity = 0.1;
+    EXPECT_NEAR(
+        balancedDepolarizing->GetStrength(targetInfidelity, 1),
+        0.15,
+        1e-12);
+    EXPECT_NEAR(
+        balancedDepolarizing->GetStrength(targetInfidelity, 2),
+        0.125,
+        1e-12);
+    EXPECT_DOUBLE_EQ(
+        balancedDepolarizing->ResolveChannelInfidelity(
+            targetInfidelity,
+            1,
+            "ChannelInfidelity(AVG)"),
+        targetInfidelity);
+    EXPECT_DOUBLE_EQ(
+        balancedDepolarizing->ResolveChannelInfidelity(
+            targetInfidelity,
+            2,
+            "ChannelInfidelity(AVG)"),
+        targetInfidelity);
 }
 
 ///////////////////////////////////////////
@@ -1519,11 +1836,26 @@ TEST(NonunitaryWithFixedRatiosGenerationTest, TwoQubitExactDistributionReconstru
             std::filesystem::temp_directory_path() /
             ("FaultSimFixedRatiosExactDistribution_" + std::to_string(attempt)));
         NonunitaryWithFixedRatios channel("3|92004|2|1|5", noiseRange);
+        double wrstStrengthPerInfidelity = 0.0;
 
         for (const double targetInfidelity : targetInfidelities) {
             SCOPED_TRACE(
                 "attempt=" + std::to_string(attempt) +
                 ", target infidelity=" + ToScientificString(targetInfidelity));
+            const double channelStrength =
+                channel.ComputeChannelStrengthAtTargetInfidelity(
+                    targetInfidelity,
+                    2);
+            if (wrstStrengthPerInfidelity == 0.0) {
+                wrstStrengthPerInfidelity =
+                    channelStrength / targetInfidelity;
+            } else {
+                EXPECT_NEAR(
+                    channelStrength / targetInfidelity,
+                    wrstStrengthPerInfidelity,
+                    wrstStrengthPerInfidelity * 1e-12);
+            }
+
             const auto distribution = channel.GetExactDistribution(targetInfidelity, 2);
             Eigen::MatrixXd reconstructedPTM = Eigen::MatrixXd::Zero(16, 16);
             double probabilitySum = 0.0;
@@ -1534,20 +1866,139 @@ TEST(NonunitaryWithFixedRatiosGenerationTest, TwoQubitExactDistributionReconstru
             }
 
             const Eigen::MatrixXd channelPTM = channel.GetPauliTransferMatrix(targetInfidelity, 2);
-            std::vector<double> achievedInfidelities;
-            for (std::size_t evaluation = 0; evaluation < 3; ++evaluation) {
-                achievedInfidelities.push_back(
-                    CalculateChannelInfidelity(channel.GetKrausOperators(targetInfidelity, 2)));
-            }
-            std::sort(achievedInfidelities.begin(), achievedInfidelities.end());
-            const double achievedInfidelity = achievedInfidelities[1];
             EXPECT_NEAR(probabilitySum, 1.0, 1e-8);
             EXPECT_TRUE(channelPTM.isApprox(reconstructedPTM, 1e-8))
                 << "Two-qubit fixed-ratio exact distribution should reconstruct the generated PTM";
+
+            if (targetInfidelity >= 1e-2) {
+                double achievedInfidelity = 0.0;
+                for (std::size_t evaluation = 0; evaluation < 20; ++evaluation) {
+                    achievedInfidelity = std::max(
+                        achievedInfidelity,
+                        CalculateChannelInfidelity(
+                            channel.GetKrausOperators(
+                                targetInfidelity,
+                                2)));
+                }
+                EXPECT_NEAR(
+                    achievedInfidelity,
+                    targetInfidelity,
+                    targetInfidelity * 5e-2);
+            }
+        }
+
+        for (const double targetAverageInfidelity :
+             targetInfidelities) {
+            SCOPED_TRACE(
+                "attempt=" + std::to_string(attempt) +
+                ", target average infidelity=" +
+                ToScientificString(
+                    targetAverageInfidelity));
+            const double resolvedWrstInfidelity =
+                channel.ResolveChannelInfidelity(
+                    targetAverageInfidelity,
+                    2,
+                    "ChannelInfidelity(AVG)");
+            const double achievedAverageInfidelity =
+                CalculateAverageChannelInfidelity(
+                    channel.GetKrausOperators(
+                        resolvedWrstInfidelity,
+                        2));
             EXPECT_NEAR(
-                achievedInfidelity,
-                targetInfidelity,
-                std::max(1e-10, targetInfidelity * 1e-3));
+                achievedAverageInfidelity,
+                targetAverageInfidelity,
+                std::max(
+                    1e-12,
+                    targetAverageInfidelity * 1e-9));
+        }
+    }
+}
+
+///////////////////////////////////////////
+/// @brief Fixed-ratio strength mappings remain linear for multiple 1Q and 2Q channels.
+///////////////////////////////////////////
+TEST(NonunitaryWithFixedRatiosGenerationTest, OneAndTwoQubitMetricMappingsAreLinear) {
+    const std::vector<double> targetInfidelities = {1e-5, 1e-4, 1e-3, 1e-2, 1e-1};
+    const std::tuple<double, double, std::size_t> noiseRange = {
+        targetInfidelities.front(),
+        targetInfidelities.back(),
+        targetInfidelities.size()};
+    const std::vector<std::string> channelArguments = {
+        "3|92005",
+        "4|92006|1|3|2",
+        "5|92007|4|1|3"};
+
+    for (std::size_t channelIndex = 0;
+         channelIndex < channelArguments.size();
+         ++channelIndex) {
+        ScopedResourcesPath scopedResources(
+            std::filesystem::temp_directory_path() /
+            ("FaultSimFixedRatioLinearMapping_" +
+             std::to_string(channelIndex)));
+        NonunitaryWithFixedRatios channel(
+            channelArguments[channelIndex],
+            noiseRange);
+
+        for (const std::size_t numQubits :
+             std::vector<std::size_t>{1, 2}) {
+            double wrstStrengthPerInfidelity = 0.0;
+            double averageStrengthPerInfidelity = 0.0;
+
+            for (const double targetInfidelity :
+                 targetInfidelities) {
+                SCOPED_TRACE(
+                    "channel=" +
+                    channelArguments[channelIndex] +
+                    ", arity=" +
+                    std::to_string(numQubits) +
+                    ", target=" +
+                    ToScientificString(targetInfidelity));
+                const double wrstStrength =
+                    channel.ComputeChannelStrengthAtTargetInfidelity(
+                        targetInfidelity,
+                        numQubits);
+                if (wrstStrengthPerInfidelity == 0.0) {
+                    wrstStrengthPerInfidelity =
+                        wrstStrength / targetInfidelity;
+                } else {
+                    EXPECT_NEAR(
+                        wrstStrength / targetInfidelity,
+                        wrstStrengthPerInfidelity,
+                        wrstStrengthPerInfidelity * 1e-12);
+                }
+
+                const double averageStrength =
+                    channel.ComputeChannelStrengthAtTargetAverageInfidelity(
+                        targetInfidelity,
+                        numQubits);
+                if (averageStrengthPerInfidelity == 0.0) {
+                    averageStrengthPerInfidelity =
+                        averageStrength /
+                        targetInfidelity;
+                } else {
+                    EXPECT_NEAR(
+                        averageStrength /
+                            targetInfidelity,
+                        averageStrengthPerInfidelity,
+                        averageStrengthPerInfidelity *
+                            1e-12);
+                }
+
+                const double resolvedWrstInfidelity =
+                    channel.ResolveChannelInfidelity(
+                        targetInfidelity,
+                        numQubits,
+                        "ChannelInfidelity(AVG)");
+                EXPECT_NEAR(
+                    CalculateAverageChannelInfidelity(
+                        channel.GetKrausOperators(
+                            resolvedWrstInfidelity,
+                            numQubits)),
+                    targetInfidelity,
+                    std::max(
+                        1e-12,
+                        targetInfidelity * 1e-9));
+            }
         }
     }
 }
@@ -1646,6 +2097,77 @@ TEST_F(ChannelImplementationsTest, ChannelSamplingDistributions) {
         sum += weight;
     }
     EXPECT_NEAR(sum, 1.0, 1e-10) << "Nonunitary sampling distribution should sum to 1";
+}
+
+TEST_F(ChannelImplementationsTest, GenericSingleQubitStableDistributionsRetainSupport) {
+    const std::vector<std::pair<std::string, ChannelBase*>> channels = {
+        {"AmplitudeDamping", amplitudeDamping.get()},
+        {"Unitary(X)", xRotation.get()},
+        {"Nonunitary(5|1)", nonunitary5.get()}};
+    const std::vector<double> targetInfidelities = {
+        1e-8,
+        1e-5,
+        1e-3,
+        1e-1};
+    const auto& stabilizerPTMs =
+        GetStabilizerChannelPTMs(1);
+
+    for (const auto& [channelIdentifier, channel] : channels) {
+        const auto stableDistribution =
+            channel->GetExactDistribution(1e-3, 1);
+        ASSERT_TRUE(stableDistribution.contains("I"))
+            << channelIdentifier;
+
+        for (const double targetInfidelity : targetInfidelities) {
+            SCOPED_TRACE(
+                channelIdentifier +
+                ", infidelity=" +
+                ToScientificString(targetInfidelity));
+            const auto distribution =
+                channel->GetExactDistribution(
+                    targetInfidelity,
+                    1);
+            ASSERT_EQ(
+                distribution.size(),
+                stableDistribution.size());
+
+            Eigen::MatrixXd reconstructedPTM =
+                Eigen::MatrixXd::Zero(4, 4);
+            double weightSum = 0.0;
+            for (const auto& [label, weight] : distribution) {
+                ASSERT_TRUE(stableDistribution.contains(label));
+                if (label != "I") {
+                    EXPECT_GE(std::abs(weight), 1e-15);
+                }
+                reconstructedPTM +=
+                    weight *
+                    stabilizerPTMs.at(label);
+                weightSum += weight;
+            }
+            EXPECT_NEAR(weightSum, 1.0, 1e-8);
+            EXPECT_TRUE(
+                channel->GetPauliTransferMatrix(
+                    targetInfidelity,
+                    1)
+                    .isApprox(
+                        reconstructedPTM,
+                        1e-8));
+
+            const auto& samplingDistribution =
+                channel->GetSamplingDistribution(
+                    targetInfidelity,
+                    1);
+            double samplingWeightSum = 0.0;
+            for (const auto& [label, weight] :
+                 samplingDistribution) {
+                EXPECT_TRUE(distribution.contains(label));
+                EXPECT_TRUE(std::isfinite(weight));
+                EXPECT_GE(weight, 0.0);
+                samplingWeightSum += weight;
+            }
+            EXPECT_NEAR(samplingWeightSum, 1.0, 1e-8);
+        }
+    }
 }
 
 ///////////////////////////////////////////

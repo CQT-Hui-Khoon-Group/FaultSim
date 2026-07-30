@@ -19,6 +19,7 @@
 #include <fstream>
 #include <iomanip>
 #include <limits>
+#include <map>
 #include <numeric>
 #include <sstream>
 
@@ -119,7 +120,7 @@ std::tuple<bool, double, double> LocalizationBase::ParseTwoQubitChannelArguments
       twoQubitPhysicalMetricMultiplier};
 }
 
-double LocalizationBase::GetDefaultLocalizedWeight(
+double LocalizationBase::GetLocalizedPhysicalMetricMultiplier(
     const CircuitLocation& circuitLocation) const {
   if (useTwoQubitChannels &&
       circuitLocation.qubits.size() == 2 &&
@@ -137,8 +138,8 @@ const std::vector<std::pair<CircuitLocation, uint8_t>>& LocalizationBase::GetEnc
   return encodedLocalizedInfo;
 }
 
-const std::vector<double>& LocalizationBase::GetEncodedLocalizedWeights() const {
-  return encodedLocalizedWeights;
+const std::vector<double>& LocalizationBase::GetEncodedLocalizedMultipliers() const {
+  return encodedLocalizedMultipliers;
 }
 
 const std::pair<std::vector<std::size_t>, std::vector<std::size_t>>& LocalizationBase::GetEncodedLocalizedScheduleIndices(
@@ -173,8 +174,8 @@ void LocalizationBase::ConstructNoiseMap(
 
   for (std::size_t i = 0; i < encodedLocalizedInfo.size(); i++) {
     const auto& [circuitLocation, channelIndex] = encodedLocalizedInfo[i];
-    const auto configuredInfidelity = encodedLocalizedWeights[i];
-    const auto effectiveNoiseParameter = relativeChannelInfidelity ? (configuredInfidelity * noiseParameter) : configuredInfidelity;
+    const auto configuredPhysicalMetricValue = encodedLocalizedMultipliers[i];
+    const auto effectiveNoiseParameter = relativePhysicalMetricValues ? (configuredPhysicalMetricValue * noiseParameter) : configuredPhysicalMetricValue;
     const std::int64_t noiseParameterLane = QuantizeDouble(effectiveNoiseParameter);
     auto& [preIdealIndices, postIdealIndices] = encodedLocalizedScheduleIndices[circuitLocation.cycleIndex];
     if (!circuitLocation.operationType.empty() && circuitLocation.operationType[0] == 'M') {
@@ -258,8 +259,8 @@ void LocalizationBase::UpdateLocalizedFaultProbabilities(
   std::unordered_map<std::int64_t, std::size_t> localizedGroupIndexByFaultProbabilityLane;
   for (std::size_t i = 0; i < encodedLocalizedInfo.size(); ++i) {
     const auto& [circuitLocation, channelIndex] = encodedLocalizedInfo[i];
-    const auto configuredInfidelity = encodedLocalizedWeights[i];
-    const double effectiveNoiseParameter = relativeChannelInfidelity ? (configuredInfidelity * noiseParameter) : configuredInfidelity;
+    const auto configuredPhysicalMetricValue = encodedLocalizedMultipliers[i];
+    const double effectiveNoiseParameter = relativePhysicalMetricValues ? (configuredPhysicalMetricValue * noiseParameter) : configuredPhysicalMetricValue;
     const std::int64_t effectiveLane = QuantizeDouble(effectiveNoiseParameter);
 
     std::size_t numQubits = circuitLocation.qubits.size();
@@ -998,8 +999,8 @@ std::pair<SampledFaultConfiguration, double> LocalizationBase::SampleCircuit() c
     const std::size_t locationIndex = sampledLocationIndices[i];
     const auto& [circuitLocation, channelIndex] = encodedLocalizedInfo[locationIndex];
     const auto& [cycleIndex, operation, qubits] = circuitLocation;
-    double configuredInfidelity = encodedLocalizedWeights[locationIndex];
-    const double effectiveInfidelity = relativeChannelInfidelity ? (configuredInfidelity * noiseParameter) : configuredInfidelity;
+    double configuredPhysicalMetricValue = encodedLocalizedMultipliers[locationIndex];
+    const double effectivePhysicalMetricValue = relativePhysicalMetricValues ? (configuredPhysicalMetricValue * noiseParameter) : configuredPhysicalMetricValue;
     const bool isMeasurement = operation[0] == 'M';
 
     // Determine the number of qubits for this operation
@@ -1013,10 +1014,10 @@ std::pair<SampledFaultConfiguration, double> LocalizationBase::SampleCircuit() c
       numQubits = 1; // Use single-qubit channel for each qubit
     }
 
-    const auto& [noiseOperations, noiseProbabilities] = vectorizedSampleChannelDistributions.at(channelIndex).at(numQubits).at(QuantizeDouble(effectiveInfidelity));
+    const auto& [noiseOperations, noiseProbabilities] = vectorizedSampleChannelDistributions.at(channelIndex).at(numQubits).at(QuantizeDouble(effectivePhysicalMetricValue));
     const auto [noiseOperation, sampleProbability] = Sample(noiseOperations, 1, true, noiseProbabilities, false);
 
-    double operationWeight = operationWeights.at(channelIndex).at(numQubits).at(QuantizeDouble(effectiveInfidelity)).at(noiseOperation[0]);
+    double operationWeight = operationWeights.at(channelIndex).at(numQubits).at(QuantizeDouble(effectivePhysicalMetricValue)).at(noiseOperation[0]);
     sampleWeight *= operationWeight;
     if (Verbose()) {
       std::cout << "\t" << std::scientific << noiseOperation[0] << " : " << sampleProbability[0] << " : " << std::fixed << sampleWeight << "\n";
@@ -1057,7 +1058,7 @@ std::vector<std::pair<std::size_t, double>> LocalizationBase::CalculateFaultDist
   std::int64_t firstFaultProbabilityLane = 0;
   std::size_t index = 0;
   for (const auto& [circuitLocation, channelIndex] : encodedLocalizedInfo) {
-    const auto configuredInfidelity = encodedLocalizedWeights[index];
+    const auto configuredPhysicalMetricValue = encodedLocalizedMultipliers[index];
     std::size_t numQubits = circuitLocation.qubits.size();
     if (numQubits == 2 && useTwoQubitChannels &&
         TWO_QUBIT_OPERATIONS.contains(circuitLocation.operationType)) {
@@ -1065,15 +1066,15 @@ std::vector<std::pair<std::size_t, double>> LocalizationBase::CalculateFaultDist
     } else {
       numQubits = 1;
     }
-    const double weightedNoiseParameter = relativeChannelInfidelity ? (configuredInfidelity * noiseParameter) : configuredInfidelity;
-    const std::int64_t weightedLane = QuantizeDouble(weightedNoiseParameter);
+    const double effectivePhysicalMetricValue = relativePhysicalMetricValues ? (configuredPhysicalMetricValue * noiseParameter) : configuredPhysicalMetricValue;
+    const std::int64_t effectivePhysicalMetricLane = QuantizeDouble(effectivePhysicalMetricValue);
     const std::size_t channelQubitArity = numQubits;
     if (!faultProbabilities.contains(channelIndex) ||
         !faultProbabilities[channelIndex].contains(numQubits) ||
-        !faultProbabilities[channelIndex][numQubits].contains(weightedLane)) {
+        !faultProbabilities[channelIndex][numQubits].contains(effectivePhysicalMetricLane)) {
       const auto& channel = noise.GetChannel(channelIndex);
       const double channelInfidelity =
-          channel().ResolveChannelInfidelity(weightedNoiseParameter, channelQubitArity, noise.GetPhysicalMetric());
+          channel().ResolveChannelInfidelity(effectivePhysicalMetricValue, channelQubitArity, noise.GetPhysicalMetric());
       const auto& samplingDistribution = channel().GetSamplingDistribution(channelInfidelity, channelQubitArity);
       double faultProbability = 1.0;
       if (samplingDistribution.contains("I")) {
@@ -1091,14 +1092,14 @@ std::vector<std::pair<std::size_t, double>> LocalizationBase::CalculateFaultDist
       faultProbability = std::clamp(faultProbability, 0.0, 1.0);
       const std::int64_t faultProbabilityLane =
           QuantizeDouble(faultProbability);
-      faultProbabilities[channelIndex][numQubits][weightedLane] =
+      faultProbabilities[channelIndex][numQubits][effectivePhysicalMetricLane] =
           std::clamp(
               RepresentativeDouble(faultProbabilityLane),
               0.0,
               1.0);
     }
     const double faultProbability =
-        faultProbabilities.at(channelIndex).at(numQubits).at(weightedLane);
+        faultProbabilities.at(channelIndex).at(numQubits).at(effectivePhysicalMetricLane);
     weights[index] = faultProbability;
     const std::int64_t faultProbabilityLane =
         QuantizeDouble(faultProbability);
@@ -1198,161 +1199,1086 @@ std::vector<std::pair<std::size_t, double>> LocalizationBase::GetFaultDistributi
 }
 
 std::vector<double> LocalizationBase::CalculateNoiseParameters(
-    const Noise& noise) const {
-  const double THRESHOLD_CONSTANT = 1.03;
-
+    const std::string& circuitIdentifier,
+    const Noise& noise,
+    const Encoding& encoding,
+    double minimumRejectionAcceptance) const {
+  (void)circuitIdentifier;
   if (noise.GetChannelCount() == 0) {
     throw std::runtime_error("LocalizationBase::CalculateNoiseParameters: no channels configured.");
   }
-  const auto& channel = noise.GetChannel(noise.GetDefaultChannelIndex());
+  if (encodedLocalizedInfo.size() != encodedLocalizedMultipliers.size()) {
+    throw std::runtime_error(
+        "LocalizationBase::CalculateNoiseParameters: localized schedule and multiplier sizes differ.");
+  }
+  if (minimumRejectionAcceptance <= 0.0 || minimumRejectionAcceptance > 1.0) {
+    throw std::invalid_argument(
+        "LocalizationBase::CalculateNoiseParameters: minimum rejection acceptance must be in (0, 1].");
+  }
 
-  double lowerBound = 1e-9;
-  double upperBound = 1e-1;
-  std::size_t resolution = 1000;
-  std::vector<double> noiseParameters = GenerateRange(lowerBound, upperBound, resolution);
-
+  const auto [requestedLowerBound, requestedUpperBound, configuredResolution] =
+      noise.GetChannelInfidelityRange();
   coveredRanges.clear();
 
-  if (Verbose()) {
-    std::cout << "\nNoise Parameter Calculations: " << noise.GetPhysicalMetric() << "\n";
+  if (!relativePhysicalMetricValues || encodedLocalizedInfo.empty()) {
+    coveredRanges[QuantizeDouble(requestedLowerBound)] =
+        {requestedLowerBound, requestedUpperBound, 1.0, 0, 0};
+    return {requestedLowerBound};
   }
 
-  // Precompute all normalized distributions up front
-  std::unordered_map<std::int64_t, std::unordered_map<std::string, double>> normalizedDistributions;
-  const std::size_t channelQubitArity = useTwoQubitChannels ? 2U : 1U;
+  std::map<std::tuple<uint8_t, std::size_t, std::int64_t>, std::size_t>
+      groupIndexBySignature;
+  std::vector<std::tuple<uint8_t, std::size_t, std::int64_t, std::size_t>>
+      localizedGroups;
+  for (std::size_t index = 0; index < encodedLocalizedInfo.size(); ++index) {
+    const auto& [circuitLocation, channelIndex] = encodedLocalizedInfo[index];
+    const std::size_t channelQubitArity =
+        circuitLocation.qubits.size() == 2 && useTwoQubitChannels &&
+                TWO_QUBIT_OPERATIONS.contains(circuitLocation.operationType)
+            ? 2
+            : 1;
+    const std::int64_t multiplierLane =
+        QuantizeDouble(encodedLocalizedMultipliers[index]);
+    const auto signature =
+        std::make_tuple(channelIndex, channelQubitArity, multiplierLane);
+    const auto groupIt = groupIndexBySignature.find(signature);
+    if (groupIt == groupIndexBySignature.end()) {
+      groupIndexBySignature[signature] = localizedGroups.size();
+      localizedGroups.emplace_back(
+          channelIndex, channelQubitArity, multiplierLane, 1);
+    } else {
+      ++std::get<3>(localizedGroups[groupIt->second]);
+    }
+  }
 
-  std::vector<std::int64_t> noiseParameterLanes(noiseParameters.size());
-  std::vector<double> channelInfidelities(noiseParameters.size());
-  for (std::size_t i = 0; i < noiseParameters.size(); ++i) {
-    const double noiseParameter = noiseParameters[i];
-    noiseParameterLanes[i] = QuantizeDouble(noiseParameter);
-    channelInfidelities[i] =
-        channel().ResolveChannelInfidelity(
-            noiseParameter,
+  std::size_t minimumSignificantFaultCount = 1;
+  const auto& correctionCapacities = encoding().GetCorrectionCapacities();
+  if (!correctionCapacities.empty()) {
+    std::size_t correctionCapacity =
+        std::numeric_limits<std::size_t>::max();
+    for (const auto& [errorType, distance] : correctionCapacities) {
+      (void)errorType;
+      if (distance > 0) {
+        correctionCapacity = std::min(
+            correctionCapacity,
+            static_cast<std::size_t>((distance - 1U) / 2U));
+      }
+    }
+    if (correctionCapacity != std::numeric_limits<std::size_t>::max()) {
+      minimumSignificantFaultCount = correctionCapacity + 1;
+    }
+  }
+
+  const double negativeInfinity =
+      -std::numeric_limits<double>::infinity();
+  const auto LogAdd = [negativeInfinity](double left, double right) {
+    if (left == negativeInfinity) {
+      return right;
+    }
+    if (right == negativeInfinity) {
+      return left;
+    }
+    const double maximum = std::max(left, right);
+    return maximum +
+        std::log(std::exp(left - maximum) + std::exp(right - maximum));
+  };
+
+  std::map<
+      std::int64_t,
+      std::tuple<
+          std::vector<std::unordered_map<std::string, double>>,
+          std::vector<double>,
+          std::size_t,
+          bool,
+          bool>>
+      parameterData;
+  const auto ResolveParameter =
+      [&](double parameter)
+      -> const std::tuple<
+          std::vector<std::unordered_map<std::string, double>>,
+          std::vector<double>,
+          std::size_t,
+          bool,
+          bool>& {
+    const std::int64_t parameterLane = QuantizeDouble(parameter);
+    const auto cachedIt = parameterData.find(parameterLane);
+    if (cachedIt != parameterData.end()) {
+      return cachedIt->second;
+    }
+
+    std::vector<std::unordered_map<std::string, double>> distributions;
+    distributions.reserve(localizedGroups.size());
+    std::vector<double> faultProbabilities;
+    faultProbabilities.reserve(encodedLocalizedInfo.size());
+    bool valid = true;
+    try {
+      for (const auto& [channelIndex, channelQubitArity, multiplierLane, multiplicity] :
+           localizedGroups) {
+        const double effectivePhysicalMetricValue =
+            RepresentativeDouble(multiplierLane) * parameter;
+        const auto& channel = noise.GetChannel(channelIndex);
+        const double channelInfidelity = channel().ResolveChannelInfidelity(
+            effectivePhysicalMetricValue,
             channelQubitArity,
             noise.GetPhysicalMetric());
-  }
+        const auto& samplingDistribution =
+            channel().GetSamplingDistribution(channelInfidelity, channelQubitArity);
+        distributions.push_back(samplingDistribution);
 
-  std::vector<std::unordered_map<std::string, double>> normalizedByIndex(noiseParameters.size());
-  std::vector<std::size_t> indices(noiseParameters.size());
-  std::iota(indices.begin(), indices.end(), 0);
-
-  std::for_each(std::execution::par_unseq, indices.begin(), indices.end(), [&, channelCopy = channel](std::size_t i) {
-    const auto& samplingDist =
-        channelCopy().GetSamplingDistribution(
-            channelInfidelities[i],
-            channelQubitArity);
-    double identityWeight = samplingDist.contains("I") ? samplingDist.at("I") : 0.0;
-
-    std::unordered_map<std::string, double> normDist;
-    for (const auto& [op, prob] : samplingDist) {
-      if (op != "I") {
-        normDist[op] = prob / (1.0 - identityWeight);
+        const auto identityIt = samplingDistribution.find("I");
+        const double identityProbability =
+            identityIt == samplingDistribution.end() ? 0.0 : identityIt->second;
+        const double faultProbability =
+            std::clamp(1.0 - identityProbability, 0.0, 1.0);
+        faultProbabilities.insert(
+            faultProbabilities.end(), multiplicity, faultProbability);
       }
+    } catch (const std::exception&) {
+      valid = false;
     }
 
-    normalizedByIndex[i] = std::move(normDist);
-  });
-
-  for (std::size_t i = 0; i < noiseParameters.size(); ++i) {
-    normalizedDistributions[noiseParameterLanes[i]] = std::move(normalizedByIndex[i]);
-  }
-
-  std::vector<double> sparseNoiseParameters;
-  std::unordered_set<std::int64_t> coveredValueLanes;
-  while (!noiseParameters.empty()) {
-    double bestNoiseParameter = -1;
-    double bestMaxConstant = std::numeric_limits<double>::max();
-    std::vector<double> bestCoveredRange;
-
-    if (Verbose()) {
-      std::cout << "\tRemaining Noise Parameters:\n\t\t";
-      for (const auto& candidateNoiseParameter : noiseParameters) {
-        std::cout << std::scientific << candidateNoiseParameter << " ";
-      }
-      std::cout << "\n\n";
-    }
-
-    bool validRange;
-    for (const auto& candidateNoiseParameter : noiseParameters) {
-      std::vector<double> coveredRange;
-      double worstCaseMaxConstant = 0.0;
-
-      validRange = false;
-      for (const auto& comparisonNoiseParameter : noiseParameters) {
-        double maxConstant = 0;
-        const std::int64_t refLane = QuantizeDouble(candidateNoiseParameter);
-        const std::int64_t compLane = QuantizeDouble(comparisonNoiseParameter);
-        for (const auto& [operation, probability] : normalizedDistributions[refLane]) {
-          maxConstant = std::max(maxConstant, normalizedDistributions[compLane][operation] / probability);
+    std::size_t significantFaultCount = 0;
+    bool hasSignificantFaultCount = false;
+    if (valid && minimumSignificantFaultCount <= faultProbabilities.size()) {
+      const double meanFaultCount =
+          std::accumulate(
+              faultProbabilities.begin(),
+              faultProbabilities.end(),
+              0.0);
+      const std::size_t maximumModeCandidate = std::min(
+          faultProbabilities.size(),
+          std::max(
+              minimumSignificantFaultCount,
+              static_cast<std::size_t>(std::ceil(meanFaultCount))));
+      std::vector<double> logFaultProbabilities(
+          maximumModeCandidate + 1, negativeInfinity);
+      logFaultProbabilities[0] = 0.0;
+      std::size_t processedLocations = 0;
+      for (const double faultProbability : faultProbabilities) {
+        const double logFault =
+            faultProbability == 0.0
+                ? negativeInfinity
+                : std::log(faultProbability);
+        const double logIdentity =
+            faultProbability == 1.0
+                ? negativeInfinity
+                : std::log1p(-faultProbability);
+        const std::size_t maximumUpdatedCount = std::min(
+            processedLocations + 1, maximumModeCandidate);
+        for (std::size_t faultCount = maximumUpdatedCount;
+             faultCount > 0;
+             --faultCount) {
+          logFaultProbabilities[faultCount] = LogAdd(
+              logFaultProbabilities[faultCount] + logIdentity,
+              logFaultProbabilities[faultCount - 1] + logFault);
         }
+        logFaultProbabilities[0] += logIdentity;
+        ++processedLocations;
+      }
 
-        if (maxConstant <= THRESHOLD_CONSTANT) {
-          coveredRange.push_back(comparisonNoiseParameter);
-          worstCaseMaxConstant = std::max(worstCaseMaxConstant, maxConstant);
-          validRange = true;
-        } else if (validRange) {
+      double bestLogProbability = negativeInfinity;
+      for (std::size_t faultCount = minimumSignificantFaultCount;
+           faultCount <= maximumModeCandidate;
+           ++faultCount) {
+        if (logFaultProbabilities[faultCount] > bestLogProbability) {
+          bestLogProbability = logFaultProbabilities[faultCount];
+          significantFaultCount = faultCount;
+          hasSignificantFaultCount = std::isfinite(bestLogProbability);
+        }
+      }
+    }
+
+    auto [insertedIt, inserted] = parameterData.emplace(
+        parameterLane,
+        std::make_tuple(
+            std::move(distributions),
+            std::move(faultProbabilities),
+            significantFaultCount,
+            valid,
+            hasSignificantFaultCount));
+    (void)inserted;
+    return insertedIt->second;
+  };
+
+  const auto SignificantFaultCount =
+      [&](double targetParameter) {
+    const auto& targetData = ResolveParameter(targetParameter);
+    return std::get<4>(targetData) ? std::get<2>(targetData) : std::size_t{0};
+  };
+
+  if (localizedGroups.size() == 1) {
+    const auto& [channelIndex, channelQubitArity, multiplierLane, multiplicity] =
+        localizedGroups.front();
+    (void)multiplierLane;
+    (void)multiplicity;
+    const auto& channel = noise.GetChannel(channelIndex);
+    if (channel().HasParameterIndependentConditionalDistribution(
+            channelQubitArity)) {
+      const double referenceParameter =
+          requestedLowerBound > 0.0
+              ? std::sqrt(requestedLowerBound * requestedUpperBound)
+              : requestedLowerBound;
+      if (std::get<3>(ResolveParameter(referenceParameter))) {
+        coveredRanges[QuantizeDouble(referenceParameter)] = {
+            requestedLowerBound,
+            requestedUpperBound,
+            1.0,
+            SignificantFaultCount(requestedLowerBound),
+            SignificantFaultCount(requestedUpperBound)};
+        return {referenceParameter};
+      }
+    }
+  }
+
+  const auto HaveEqualFixedCountLaw =
+      [&](const auto& referenceData, const auto& targetData) {
+    const auto& referenceDistributions = std::get<0>(referenceData);
+    const auto& targetDistributions = std::get<0>(targetData);
+    bool haveCommonOddsRatio = false;
+    double commonOddsRatio = 0.0;
+
+    for (std::size_t groupIndex = 0;
+         groupIndex < localizedGroups.size();
+         ++groupIndex) {
+      const auto& referenceDistribution =
+          referenceDistributions[groupIndex];
+      const auto& targetDistribution =
+          targetDistributions[groupIndex];
+      const double referenceIdentity =
+          referenceDistribution.contains("I")
+              ? referenceDistribution.at("I")
+              : 0.0;
+      const double targetIdentity =
+          targetDistribution.contains("I")
+              ? targetDistribution.at("I")
+              : 0.0;
+      const double referenceFaultProbability = 1.0 - referenceIdentity;
+      const double targetFaultProbability = 1.0 - targetIdentity;
+      if (referenceIdentity <= 0.0 || targetIdentity <= 0.0 ||
+          referenceFaultProbability <= 0.0 ||
+          targetFaultProbability <= 0.0) {
+        return false;
+      }
+
+      for (const auto& [operation, referenceProbability] :
+           referenceDistribution) {
+        if (operation == "I") {
+          continue;
+        }
+        const auto targetIt = targetDistribution.find(operation);
+        if (targetIt == targetDistribution.end()) {
+          return false;
+        }
+        const double referenceConditionalProbability =
+            referenceProbability / referenceFaultProbability;
+        const double targetConditionalProbability =
+            targetIt->second / targetFaultProbability;
+        const double allowedDifference = std::max(
+            1e-12,
+            1e-8 * std::max(
+                std::abs(referenceConditionalProbability),
+                std::abs(targetConditionalProbability)));
+        if (std::abs(
+                referenceConditionalProbability -
+                targetConditionalProbability) > allowedDifference) {
+          return false;
+        }
+      }
+      for (const auto& [operation, targetProbability] :
+           targetDistribution) {
+        if (operation != "I" && targetProbability > 0.0 &&
+            !referenceDistribution.contains(operation)) {
+          return false;
+        }
+      }
+
+      const double referenceOdds =
+          referenceFaultProbability / referenceIdentity;
+      const double targetOdds =
+          targetFaultProbability / targetIdentity;
+      const double oddsRatio = targetOdds / referenceOdds;
+      if (!haveCommonOddsRatio) {
+        commonOddsRatio = oddsRatio;
+        haveCommonOddsRatio = true;
+      } else {
+        const double allowedDifference = std::max(
+            1e-12,
+            1e-8 * std::max(
+                std::abs(commonOddsRatio),
+                std::abs(oddsRatio)));
+        if (std::abs(oddsRatio - commonOddsRatio) >
+            allowedDifference) {
+          return false;
+        }
+      }
+    }
+
+    return true;
+  };
+
+  std::map<std::pair<std::int64_t, std::size_t>, double>
+      logFaultCountProbabilityCache;
+  const auto CalculateLogFaultCountProbability =
+      [&](double parameter, std::size_t requestedFaultCount) {
+    const auto cacheKey =
+        std::make_pair(QuantizeDouble(parameter), requestedFaultCount);
+    const auto cachedIt =
+        logFaultCountProbabilityCache.find(cacheKey);
+    if (cachedIt != logFaultCountProbabilityCache.end()) {
+      return cachedIt->second;
+    }
+
+    const auto& parameterEntry = ResolveParameter(parameter);
+    const auto& faultProbabilities = std::get<1>(parameterEntry);
+    if (!std::get<3>(parameterEntry) ||
+        requestedFaultCount > faultProbabilities.size()) {
+      logFaultCountProbabilityCache[cacheKey] = negativeInfinity;
+      return negativeInfinity;
+    }
+
+    std::vector<double> logProbabilities(
+        requestedFaultCount + 1, negativeInfinity);
+    logProbabilities[0] = 0.0;
+    std::size_t processedLocations = 0;
+    for (const double faultProbability : faultProbabilities) {
+      const double logFault =
+          faultProbability == 0.0
+              ? negativeInfinity
+              : std::log(faultProbability);
+      const double logIdentity =
+          faultProbability == 1.0
+              ? negativeInfinity
+              : std::log1p(-faultProbability);
+      const std::size_t maximumUpdatedCount = std::min(
+          processedLocations + 1, requestedFaultCount);
+      for (std::size_t faultCount = maximumUpdatedCount;
+           faultCount > 0;
+           --faultCount) {
+        logProbabilities[faultCount] = LogAdd(
+            logProbabilities[faultCount] + logIdentity,
+            logProbabilities[faultCount - 1] + logFault);
+      }
+      logProbabilities[0] += logIdentity;
+      ++processedLocations;
+    }
+
+    logFaultCountProbabilityCache[cacheKey] =
+        logProbabilities[requestedFaultCount];
+    return logProbabilities[requestedFaultCount];
+  };
+
+  std::map<std::pair<std::int64_t, std::int64_t>, double> logEnvelopeCache;
+  const auto CalculateLogEnvelope =
+      [&](double referenceParameter, double targetParameter) {
+    const auto cacheKey = std::make_pair(
+        QuantizeDouble(referenceParameter), QuantizeDouble(targetParameter));
+    const auto cachedIt = logEnvelopeCache.find(cacheKey);
+    if (cachedIt != logEnvelopeCache.end()) {
+      return cachedIt->second;
+    }
+    if (cacheKey.first == cacheKey.second) {
+      logEnvelopeCache[cacheKey] = 0.0;
+      return 0.0;
+    }
+
+    const auto& referenceData = ResolveParameter(referenceParameter);
+    const auto& targetData = ResolveParameter(targetParameter);
+    if (!std::get<3>(targetData)) {
+      logEnvelopeCache[cacheKey] = std::numeric_limits<double>::infinity();
+      return std::numeric_limits<double>::infinity();
+    }
+    if (!std::get<4>(targetData)) {
+      logEnvelopeCache[cacheKey] = 0.0;
+      return 0.0;
+    }
+    if (!std::get<3>(referenceData)) {
+      logEnvelopeCache[cacheKey] = std::numeric_limits<double>::infinity();
+      return std::numeric_limits<double>::infinity();
+    }
+    if (HaveEqualFixedCountLaw(referenceData, targetData)) {
+      logEnvelopeCache[cacheKey] = 0.0;
+      return 0.0;
+    }
+
+    const std::size_t targetFaultCount = std::get<2>(targetData);
+    const double referenceLogFaultCountProbability =
+        CalculateLogFaultCountProbability(
+            referenceParameter, targetFaultCount);
+    const double targetLogFaultCountProbability =
+        CalculateLogFaultCountProbability(
+            targetParameter, targetFaultCount);
+    if (!std::isfinite(referenceLogFaultCountProbability) ||
+        !std::isfinite(targetLogFaultCountProbability)) {
+      logEnvelopeCache[cacheKey] = std::numeric_limits<double>::infinity();
+      return std::numeric_limits<double>::infinity();
+    }
+
+    const auto& referenceDistributions = std::get<0>(referenceData);
+    const auto& targetDistributions = std::get<0>(targetData);
+    double logIdentityRatio = 0.0;
+    std::vector<std::pair<double, std::size_t>> selectedContributions;
+    selectedContributions.reserve(localizedGroups.size());
+
+    for (std::size_t groupIndex = 0;
+         groupIndex < localizedGroups.size();
+         ++groupIndex) {
+      const auto& referenceDistribution = referenceDistributions[groupIndex];
+      const auto& targetDistribution = targetDistributions[groupIndex];
+      const std::size_t multiplicity = std::get<3>(localizedGroups[groupIndex]);
+      const double referenceIdentity =
+          referenceDistribution.contains("I") ? referenceDistribution.at("I") : 0.0;
+      const double targetIdentity =
+          targetDistribution.contains("I") ? targetDistribution.at("I") : 0.0;
+      if (referenceIdentity <= 0.0 || targetIdentity <= 0.0) {
+        logEnvelopeCache[cacheKey] = std::numeric_limits<double>::infinity();
+        return std::numeric_limits<double>::infinity();
+      }
+
+      const double groupLogIdentityRatio =
+          std::log(targetIdentity) - std::log(referenceIdentity);
+      logIdentityRatio += multiplicity * groupLogIdentityRatio;
+
+      double maximumOperationLogRatio = negativeInfinity;
+      for (const auto& [operation, targetProbability] : targetDistribution) {
+        if (operation == "I" || targetProbability <= 0.0) {
+          continue;
+        }
+        const auto referenceOperationIt = referenceDistribution.find(operation);
+        if (referenceOperationIt == referenceDistribution.end() ||
+            referenceOperationIt->second <= 0.0) {
+          logEnvelopeCache[cacheKey] = std::numeric_limits<double>::infinity();
+          return std::numeric_limits<double>::infinity();
+        }
+        maximumOperationLogRatio = std::max(
+            maximumOperationLogRatio,
+            std::log(targetProbability) -
+                std::log(referenceOperationIt->second));
+      }
+      if (!std::isfinite(maximumOperationLogRatio)) {
+        logEnvelopeCache[cacheKey] = std::numeric_limits<double>::infinity();
+        return std::numeric_limits<double>::infinity();
+      }
+      selectedContributions.emplace_back(
+          maximumOperationLogRatio - groupLogIdentityRatio, multiplicity);
+    }
+
+    std::sort(
+        selectedContributions.begin(),
+        selectedContributions.end(),
+        [](const auto& left, const auto& right) {
+          return left.first > right.first;
+        });
+    std::size_t remainingFaults = targetFaultCount;
+    double selectedContribution = 0.0;
+    for (const auto& [contribution, multiplicity] : selectedContributions) {
+      const std::size_t selected = std::min(remainingFaults, multiplicity);
+      selectedContribution += selected * contribution;
+      remainingFaults -= selected;
+      if (remainingFaults == 0) {
+        break;
+      }
+    }
+    if (remainingFaults != 0) {
+      logEnvelopeCache[cacheKey] = std::numeric_limits<double>::infinity();
+      return std::numeric_limits<double>::infinity();
+    }
+
+    double logEnvelope =
+        logIdentityRatio +
+        selectedContribution +
+        referenceLogFaultCountProbability -
+        targetLogFaultCountProbability;
+    if (logEnvelope < 0.0 && std::abs(logEnvelope) < 1e-10) {
+      logEnvelope = 0.0;
+    }
+    logEnvelopeCache[cacheKey] = logEnvelope;
+    return logEnvelope;
+  };
+
+  const double maximumAllowedLogEnvelope =
+      -std::log(minimumRejectionAcceptance);
+  const auto IsCompatible =
+      [&](double referenceParameter, double targetParameter) {
+    return CalculateLogEnvelope(referenceParameter, targetParameter) <=
+        maximumAllowedLogEnvelope + 1e-12;
+  };
+
+  const double probeLowerBound = std::min(
+      MINIMUM_REJECTION_REFERENCE_PHYSICAL_METRIC, requestedLowerBound);
+  const double probeUpperBound = std::max(
+      MAXIMUM_REJECTION_REFERENCE_PHYSICAL_METRIC, requestedUpperBound);
+  constexpr std::size_t TARGET_PROBE_RESOLUTION = 128;
+  std::vector<double> targetProbes = GenerateRange(
+      probeLowerBound,
+      probeUpperBound,
+      TARGET_PROBE_RESOLUTION,
+      true);
+  const std::vector<double> initialTargetProbes = targetProbes;
+  std::vector<
+      std::tuple<double, std::size_t, double, std::size_t>>
+      targetModeTransitionIntervals;
+  for (std::size_t probeIndex = 1;
+       probeIndex < initialTargetProbes.size();
+       ++probeIndex) {
+    const double lowerProbe = initialTargetProbes[probeIndex - 1];
+    const double upperProbe = initialTargetProbes[probeIndex];
+    const std::size_t lowerFaultCount =
+        SignificantFaultCount(lowerProbe);
+    const std::size_t upperFaultCount =
+        SignificantFaultCount(upperProbe);
+    if (lowerFaultCount != upperFaultCount) {
+      targetModeTransitionIntervals.emplace_back(
+          lowerProbe,
+          lowerFaultCount,
+          upperProbe,
+          upperFaultCount);
+    }
+  }
+  while (!targetModeTransitionIntervals.empty()) {
+    const auto [
+        lowerProbe,
+        lowerFaultCount,
+        upperProbe,
+        upperFaultCount] =
+        targetModeTransitionIntervals.back();
+    targetModeTransitionIntervals.pop_back();
+    if (std::abs(std::log(upperProbe / lowerProbe)) <=
+        REJECTION_RANGE_BOUNDARY_LOG_TOLERANCE) {
+      continue;
+    }
+
+    const double midpoint = std::sqrt(lowerProbe * upperProbe);
+    if (QuantizeDouble(midpoint) == QuantizeDouble(lowerProbe) ||
+        QuantizeDouble(midpoint) == QuantizeDouble(upperProbe)) {
+      continue;
+    }
+    const std::size_t midpointFaultCount =
+        SignificantFaultCount(midpoint);
+    targetProbes.push_back(midpoint);
+    if (lowerFaultCount != midpointFaultCount) {
+      targetModeTransitionIntervals.emplace_back(
+          lowerProbe,
+          lowerFaultCount,
+          midpoint,
+          midpointFaultCount);
+    }
+    if (midpointFaultCount != upperFaultCount) {
+      targetModeTransitionIntervals.emplace_back(
+          midpoint,
+          midpointFaultCount,
+          upperProbe,
+          upperFaultCount);
+    }
+  }
+  std::sort(targetProbes.begin(), targetProbes.end());
+  targetProbes.erase(
+      std::unique(
+          targetProbes.begin(),
+          targetProbes.end(),
+          [](double left, double right) {
+            return QuantizeDouble(left) == QuantizeDouble(right);
+          }),
+      targetProbes.end());
+  const auto CalculateAcceptance =
+      [&](double referenceParameter, double targetParameter) {
+    const double logEnvelope =
+        CalculateLogEnvelope(referenceParameter, targetParameter);
+    if (!std::isfinite(logEnvelope)) {
+      return 0.0;
+    }
+    return std::clamp(std::exp(-logEnvelope), 0.0, 1.0);
+  };
+  const auto CalculateWorstAcceptance =
+      [&](double referenceParameter,
+          double lowerBoundary,
+          double upperBoundary,
+          const std::vector<double>& probes) {
+    double worstAcceptance = std::min(
+        CalculateAcceptance(referenceParameter, lowerBoundary),
+        CalculateAcceptance(referenceParameter, upperBoundary));
+    for (const double targetProbe : probes) {
+      if (targetProbe >= lowerBoundary && targetProbe <= upperBoundary) {
+        worstAcceptance = std::min(
+            worstAcceptance,
+            CalculateAcceptance(referenceParameter, targetProbe));
+      }
+    }
+    return worstAcceptance;
+  };
+  const std::vector<double> completeCandidateReferences = GenerateRange(
+      MINIMUM_REJECTION_REFERENCE_PHYSICAL_METRIC,
+      MAXIMUM_REJECTION_REFERENCE_PHYSICAL_METRIC,
+      REJECTION_REFERENCE_RESOLUTION,
+      true);
+  constexpr std::size_t INITIAL_EVALUATED_REFERENCE_COUNT = 64;
+  const std::size_t candidateStride = std::max(
+      std::size_t{1},
+      completeCandidateReferences.size() /
+          INITIAL_EVALUATED_REFERENCE_COUNT);
+  std::vector<double> candidateReferences;
+  for (std::size_t index = 0;
+       index < completeCandidateReferences.size();
+       index += candidateStride) {
+    candidateReferences.push_back(
+        completeCandidateReferences[index]);
+  }
+  candidateReferences.push_back(
+      completeCandidateReferences.back());
+  candidateReferences.push_back(requestedLowerBound);
+  candidateReferences.push_back(requestedUpperBound);
+  const auto configuredParameters = GenerateRange(
+      requestedLowerBound, requestedUpperBound, configuredResolution);
+  for (const double configuredParameter : configuredParameters) {
+    if (configuredParameter < MINIMUM_REJECTION_REFERENCE_PHYSICAL_METRIC ||
+        configuredParameter > MAXIMUM_REJECTION_REFERENCE_PHYSICAL_METRIC) {
+      candidateReferences.push_back(configuredParameter);
+    }
+  }
+  std::sort(candidateReferences.begin(), candidateReferences.end());
+  candidateReferences.erase(
+      std::unique(
+          candidateReferences.begin(),
+          candidateReferences.end(),
+          [](double left, double right) {
+            return QuantizeDouble(left) == QuantizeDouble(right);
+          }),
+      candidateReferences.end());
+
+  const auto RefineBoundary =
+      [&](double referenceParameter, double incompatible, double compatible) {
+    while (std::abs(std::log(compatible / incompatible)) >
+           REJECTION_RANGE_BOUNDARY_LOG_TOLERANCE) {
+      const double midpoint = std::sqrt(incompatible * compatible);
+      if (IsCompatible(referenceParameter, midpoint)) {
+        compatible = midpoint;
+      } else {
+        incompatible = midpoint;
+      }
+    }
+    return compatible;
+  };
+
+  std::vector<
+      std::tuple<double, double, double, double, std::size_t, std::size_t>>
+      candidateIntervals;
+  std::set<std::int64_t> candidateIntervalLanes;
+  const auto CalculateCandidateInterval =
+      [&](double referenceParameter,
+          const std::vector<double>& probes,
+          std::tuple<
+              double,
+              double,
+              double,
+              double,
+              std::size_t,
+              std::size_t>& interval) {
+    if (!std::get<3>(ResolveParameter(referenceParameter)) ||
+        !IsCompatible(referenceParameter, referenceParameter)) {
+      return false;
+    }
+
+    const auto nearestProbeIt = std::lower_bound(
+        probes.begin(), probes.end(), referenceParameter);
+    std::size_t nearestProbeIndex =
+        nearestProbeIt == probes.end()
+            ? probes.size() - 1
+            : static_cast<std::size_t>(nearestProbeIt - probes.begin());
+    if (nearestProbeIndex > 0 &&
+        std::abs(std::log(probes[nearestProbeIndex] / referenceParameter)) >
+            std::abs(std::log(
+                referenceParameter / probes[nearestProbeIndex - 1]))) {
+      --nearestProbeIndex;
+    }
+
+    double lowerBoundary = referenceParameter;
+    double upperBoundary = referenceParameter;
+    double previousCompatible = referenceParameter;
+    for (std::size_t probeIndex = nearestProbeIndex + 1;
+         probeIndex > 0;
+         --probeIndex) {
+      const double targetParameter = probes[probeIndex - 1];
+      if (targetParameter >= referenceParameter) {
+        continue;
+      }
+      if (!IsCompatible(referenceParameter, targetParameter)) {
+        lowerBoundary = RefineBoundary(
+            referenceParameter, targetParameter, previousCompatible);
+        break;
+      }
+      previousCompatible = targetParameter;
+      lowerBoundary = targetParameter;
+    }
+
+    previousCompatible = referenceParameter;
+    for (std::size_t probeIndex = nearestProbeIndex;
+         probeIndex < probes.size();
+         ++probeIndex) {
+      const double targetParameter = probes[probeIndex];
+      if (targetParameter <= referenceParameter) {
+        continue;
+      }
+      if (!IsCompatible(referenceParameter, targetParameter)) {
+        upperBoundary = RefineBoundary(
+            referenceParameter, targetParameter, previousCompatible);
+        break;
+      }
+      previousCompatible = targetParameter;
+      upperBoundary = targetParameter;
+    }
+
+    interval = std::make_tuple(
+        referenceParameter,
+        lowerBoundary,
+        upperBoundary,
+        CalculateWorstAcceptance(
+            referenceParameter,
+            lowerBoundary,
+            upperBoundary,
+            probes),
+        SignificantFaultCount(lowerBoundary),
+        SignificantFaultCount(upperBoundary));
+    return true;
+  };
+
+  const auto AddCandidateInterval = [&](double referenceParameter) {
+    const std::int64_t referenceLane =
+        QuantizeDouble(referenceParameter);
+    if (candidateIntervalLanes.contains(referenceLane)) {
+      return true;
+    }
+
+    std::tuple<double, double, double, double, std::size_t, std::size_t>
+        interval;
+    if (!CalculateCandidateInterval(
+            referenceParameter,
+            targetProbes,
+            interval)) {
+      return false;
+    }
+    candidateIntervals.push_back(std::move(interval));
+    candidateIntervalLanes.insert(referenceLane);
+    return true;
+  };
+
+  for (const double candidateReference : candidateReferences) {
+    AddCandidateInterval(candidateReference);
+  }
+
+  std::vector<
+      std::tuple<double, double, double, double, std::size_t, std::size_t>>
+      selectedIntervals;
+  const auto RefineReferenceForUncoveredPoint =
+      [&](double uncoveredPoint) {
+    double compatibleReference = uncoveredPoint;
+    double incompatibleReference =
+        std::numeric_limits<double>::infinity();
+
+    for (const auto& interval : candidateIntervals) {
+      const auto& [
+          referenceParameter,
+          lowerBoundary,
+          upperBoundary,
+          worstAcceptance,
+          lowerFaultCount,
+          upperFaultCount] = interval;
+      (void)worstAcceptance;
+      (void)lowerFaultCount;
+      (void)upperFaultCount;
+      if (referenceParameter <= uncoveredPoint) {
+        continue;
+      }
+      if (QuantizeDouble(lowerBoundary) <=
+              QuantizeDouble(uncoveredPoint) &&
+          QuantizeDouble(upperBoundary) >=
+              QuantizeDouble(uncoveredPoint)) {
+        compatibleReference =
+            std::max(compatibleReference, referenceParameter);
+      }
+    }
+
+    for (const auto& interval : candidateIntervals) {
+      const double referenceParameter = std::get<0>(interval);
+      if (referenceParameter <= compatibleReference) {
+        continue;
+      }
+      const bool coversUncoveredPoint =
+          QuantizeDouble(std::get<1>(interval)) <=
+              QuantizeDouble(uncoveredPoint) &&
+          QuantizeDouble(std::get<2>(interval)) >=
+              QuantizeDouble(uncoveredPoint);
+      if (!coversUncoveredPoint) {
+        incompatibleReference =
+            std::min(incompatibleReference, referenceParameter);
+      }
+    }
+
+    const double referenceSearchUpperBound = std::max(
+        MAXIMUM_REJECTION_REFERENCE_PHYSICAL_METRIC,
+        requestedUpperBound);
+    if (!std::isfinite(incompatibleReference) &&
+        referenceSearchUpperBound > compatibleReference) {
+      if (IsCompatible(
+              referenceSearchUpperBound,
+              uncoveredPoint)) {
+        compatibleReference = referenceSearchUpperBound;
+      } else {
+        incompatibleReference = referenceSearchUpperBound;
+      }
+    }
+
+    if (std::isfinite(incompatibleReference)) {
+      while (std::abs(
+                 std::log(
+                     incompatibleReference /
+                     compatibleReference)) >
+             REJECTION_RANGE_BOUNDARY_LOG_TOLERANCE) {
+        const double midpoint =
+            std::sqrt(
+                compatibleReference *
+                incompatibleReference);
+        if (QuantizeDouble(midpoint) ==
+                QuantizeDouble(compatibleReference) ||
+            QuantizeDouble(midpoint) ==
+                QuantizeDouble(incompatibleReference)) {
           break;
         }
-      }
-
-      if (coveredRange.size() > bestCoveredRange.size() ||
-          (coveredRange.size() == bestCoveredRange.size() &&
-              worstCaseMaxConstant < bestMaxConstant)) {
-        bestMaxConstant = worstCaseMaxConstant;
-        bestNoiseParameter = candidateNoiseParameter;
-        bestCoveredRange = std::move(coveredRange);
-      }
-    }
-
-    if (bestNoiseParameter != -1) {
-      sparseNoiseParameters.push_back(bestNoiseParameter);
-      for (double v : bestCoveredRange) {
-        coveredValueLanes.insert(QuantizeDouble(v));
-      }
-
-      double maxInRange = *std::max_element(bestCoveredRange.begin(), bestCoveredRange.end());
-      double minInRange = *std::min_element(bestCoveredRange.begin(), bestCoveredRange.end());
-      coveredRanges[QuantizeDouble(bestNoiseParameter)] = {minInRange, maxInRange};
-
-      if (Verbose()) {
-        std::cout << "\tReference Noise Parameter: " << bestNoiseParameter << "\n";
-        std::cout << "\tBest Covered Range:\n\t\t";
-        for (const auto& coveredNoiseParameter : bestCoveredRange) {
-          std::cout << std::scientific << coveredNoiseParameter << " ";
+        if (IsCompatible(midpoint, uncoveredPoint)) {
+          compatibleReference = midpoint;
+        } else {
+          incompatibleReference = midpoint;
         }
-        std::cout << "\n\tCovered Range [" << noise.GetPhysicalMetric() << "]: " << minInRange << " " << maxInRange << "\n";
       }
+    }
 
-      noiseParameters.erase(std::remove_if(noiseParameters.begin(), noiseParameters.end(), [&](double val) { return coveredValueLanes.count(QuantizeDouble(val)); }), noiseParameters.end());
+    AddCandidateInterval(compatibleReference);
+  };
+
+  double uncoveredPoint = requestedLowerBound;
+  while (QuantizeDouble(uncoveredPoint) <
+         QuantizeDouble(requestedUpperBound)) {
+    RefineReferenceForUncoveredPoint(uncoveredPoint);
+    std::size_t bestIntervalIndex = candidateIntervals.size();
+    for (std::size_t intervalIndex = 0;
+         intervalIndex < candidateIntervals.size();
+         ++intervalIndex) {
+      const auto& interval = candidateIntervals[intervalIndex];
+      const auto& [
+          referenceParameter,
+          lowerBoundary,
+          upperBoundary,
+          worstAcceptance,
+          lowerFaultCount,
+          upperFaultCount] = interval;
+      (void)lowerFaultCount;
+      (void)upperFaultCount;
+      if (QuantizeDouble(lowerBoundary) >
+              QuantizeDouble(uncoveredPoint) ||
+          QuantizeDouble(upperBoundary) <=
+              QuantizeDouble(uncoveredPoint)) {
+        continue;
+      }
+      const std::int64_t upperBoundaryLane =
+          QuantizeDouble(upperBoundary);
+      const std::int64_t bestUpperBoundaryLane =
+          bestIntervalIndex == candidateIntervals.size()
+              ? std::numeric_limits<std::int64_t>::min()
+              : QuantizeDouble(
+                    std::get<2>(
+                        candidateIntervals[bestIntervalIndex]));
+      const std::int64_t worstAcceptanceLane =
+          QuantizeDouble(worstAcceptance);
+      const std::int64_t bestWorstAcceptanceLane =
+          bestIntervalIndex == candidateIntervals.size()
+              ? std::numeric_limits<std::int64_t>::min()
+              : QuantizeDouble(
+                    std::get<3>(
+                        candidateIntervals[bestIntervalIndex]));
+      if (bestIntervalIndex == candidateIntervals.size() ||
+          upperBoundaryLane > bestUpperBoundaryLane ||
+          (upperBoundaryLane == bestUpperBoundaryLane &&
+           worstAcceptanceLane > bestWorstAcceptanceLane) ||
+          (upperBoundaryLane == bestUpperBoundaryLane &&
+           worstAcceptanceLane == bestWorstAcceptanceLane &&
+           std::abs(std::log(referenceParameter / uncoveredPoint)) <
+               std::abs(std::log(
+                   std::get<0>(
+                       candidateIntervals[bestIntervalIndex]) /
+                   uncoveredPoint))) ||
+          (upperBoundaryLane == bestUpperBoundaryLane &&
+           worstAcceptanceLane == bestWorstAcceptanceLane &&
+           QuantizeDouble(std::abs(
+               std::log(referenceParameter / uncoveredPoint))) ==
+               QuantizeDouble(std::abs(std::log(
+                   std::get<0>(
+                       candidateIntervals[bestIntervalIndex]) /
+                   uncoveredPoint))) &&
+           QuantizeDouble(referenceParameter) <
+               QuantizeDouble(
+                   std::get<0>(
+                       candidateIntervals[bestIntervalIndex])))) {
+        bestIntervalIndex = intervalIndex;
+      }
+    }
+
+    if (bestIntervalIndex == candidateIntervals.size()) {
+      const std::size_t previousSize = candidateIntervals.size();
+      AddCandidateInterval(uncoveredPoint);
+      if (candidateIntervals.size() == previousSize) {
+        throw std::runtime_error(
+            "LocalizationBase::CalculateNoiseParameters: continuous rejection coverage could not advance at " +
+            ToScientificString(uncoveredPoint) + ".");
+      }
+      continue;
+    }
+
+    selectedIntervals.push_back(
+        candidateIntervals[bestIntervalIndex]);
+    const double nextUncoveredPoint =
+        QuantizeDouble(
+            std::get<2>(
+                candidateIntervals[bestIntervalIndex])) >=
+                QuantizeDouble(requestedUpperBound)
+            ? requestedUpperBound
+            : std::get<2>(
+                  candidateIntervals[bestIntervalIndex]);
+    if (QuantizeDouble(nextUncoveredPoint) == QuantizeDouble(uncoveredPoint)) {
+      throw std::runtime_error(
+          "LocalizationBase::CalculateNoiseParameters: selected rejection interval did not advance.");
+    }
+    uncoveredPoint = nextUncoveredPoint;
+  }
+
+  if (selectedIntervals.empty()) {
+    AddCandidateInterval(requestedLowerBound);
+    for (const auto& interval : candidateIntervals) {
+      if (QuantizeDouble(std::get<0>(interval)) ==
+          QuantizeDouble(requestedLowerBound)) {
+        selectedIntervals.push_back(interval);
+        break;
+      }
     }
   }
 
-  std::sort(sparseNoiseParameters.begin(), sparseNoiseParameters.end());
+  std::sort(
+      selectedIntervals.begin(),
+      selectedIntervals.end(),
+      [](const auto& left, const auto& right) {
+        return std::get<0>(left) < std::get<0>(right);
+      });
 
-  for (std::size_t i = 0; i < sparseNoiseParameters.size(); i++) {
-    auto [minCovered, maxCovered] = coveredRanges.at(QuantizeDouble(sparseNoiseParameters[i]));
+  std::vector<double> boundaries;
+  boundaries.reserve(selectedIntervals.size() + 1);
+  boundaries.push_back(std::min(
+      requestedLowerBound, std::get<0>(selectedIntervals.front())));
+  for (std::size_t index = 0;
+       index + 1 < selectedIntervals.size();
+       ++index) {
+    const auto& leftInterval = selectedIntervals[index];
+    const auto& rightInterval = selectedIntervals[index + 1];
+    const double overlapLower = std::max(
+        std::get<1>(leftInterval), std::get<1>(rightInterval));
+    const double overlapUpper = std::min(
+        std::get<2>(leftInterval), std::get<2>(rightInterval));
+    double boundaryLower = std::max(
+        overlapLower, std::get<0>(leftInterval));
+    double boundaryUpper = std::min(
+        overlapUpper, std::get<0>(rightInterval));
+    double lowerDifference =
+        CalculateLogEnvelope(
+            std::get<0>(leftInterval), boundaryLower) -
+        CalculateLogEnvelope(
+            std::get<0>(rightInterval), boundaryLower);
+    double upperDifference =
+        CalculateLogEnvelope(
+            std::get<0>(leftInterval), boundaryUpper) -
+        CalculateLogEnvelope(
+            std::get<0>(rightInterval), boundaryUpper);
+    double boundary = boundaryLower;
+    if ((lowerDifference <= 0.0 &&
+         upperDifference >= 0.0) ||
+        (lowerDifference >= 0.0 &&
+         upperDifference <= 0.0)) {
+      while (std::abs(
+                 std::log(
+                     boundaryUpper /
+                     boundaryLower)) >
+             REJECTION_RANGE_BOUNDARY_LOG_TOLERANCE) {
+        const double midpoint =
+            std::sqrt(boundaryLower * boundaryUpper);
+        const double midpointDifference =
+            CalculateLogEnvelope(
+                std::get<0>(leftInterval), midpoint) -
+            CalculateLogEnvelope(
+                std::get<0>(rightInterval), midpoint);
+        if ((lowerDifference <= 0.0 &&
+             midpointDifference <= 0.0) ||
+            (lowerDifference >= 0.0 &&
+             midpointDifference >= 0.0)) {
+          boundaryLower = midpoint;
+          lowerDifference = midpointDifference;
+        } else {
+          boundaryUpper = midpoint;
+          upperDifference = midpointDifference;
+        }
+      }
+      boundary = std::sqrt(
+          boundaryLower * boundaryUpper);
+    } else if (lowerDifference <= 0.0 &&
+               upperDifference <= 0.0) {
+      boundary = boundaryUpper;
+    }
+    boundaries.push_back(boundary);
+  }
+  boundaries.push_back(std::max(
+      requestedUpperBound, std::get<0>(selectedIntervals.back())));
 
-    if (i != 0) {
-      auto [preMinCovered, preMaxCovered] = coveredRanges.at(QuantizeDouble(sparseNoiseParameters[i - 1]));
-      minCovered = (minCovered + preMaxCovered) / 2.0;
-    }
-    if (i != sparseNoiseParameters.size() - 1) {
-      auto [nextMinCovered, nextMaxCovered] = coveredRanges.at(QuantizeDouble(sparseNoiseParameters[i + 1]));
-      maxCovered = (maxCovered + nextMinCovered) / 2.0;
-    }
-    coveredRanges[QuantizeDouble(sparseNoiseParameters[i])] = {minCovered, maxCovered};
+  std::vector<double> selectedReferences;
+  selectedReferences.reserve(selectedIntervals.size());
+  for (std::size_t index = 0; index < selectedIntervals.size(); ++index) {
+    const double referenceParameter = std::get<0>(selectedIntervals[index]);
+    const double worstAcceptance = CalculateWorstAcceptance(
+        referenceParameter,
+        boundaries[index],
+        boundaries[index + 1],
+        targetProbes);
+    selectedReferences.push_back(referenceParameter);
+    coveredRanges[QuantizeDouble(referenceParameter)] =
+        {
+            boundaries[index],
+            boundaries[index + 1],
+            worstAcceptance,
+            SignificantFaultCount(boundaries[index]),
+            SignificantFaultCount(boundaries[index + 1])};
   }
 
-  return sparseNoiseParameters;
+  return selectedReferences;
 }
 
 std::vector<double> LocalizationBase::GetNoiseParameters(
-    const Noise& noise) const {
-  const auto& channel = noise.GetChannel(noise.GetDefaultChannelIndex());
-  // Construct the directory path for caching
-  std::filesystem::path dir = GetLocalizationDir() / GetLocalizationIdentifier(true) / noise.GetNoiseIdentifier(true) /
-      noise.GetPhysicalMetric(true);
+    const std::string& circuitIdentifier,
+    const Noise& noise,
+    const Encoding& encoding,
+    double minimumRejectionAcceptance) const {
+  const auto [minimumPhysicalMetric, maximumPhysicalMetric, resolution] =
+      noise.GetChannelInfidelityRange();
+  if (!relativePhysicalMetricValues) {
+    coveredRanges.clear();
+    coveredRanges[QuantizeDouble(minimumPhysicalMetric)] =
+        {minimumPhysicalMetric, maximumPhysicalMetric, 1.0, 0, 0};
+    return {minimumPhysicalMetric};
+  }
+
+  const std::filesystem::path dir =
+      GetLocalizationDir() /
+      GetLocalizationIdentifier(true) /
+      noise.GetNoiseIdentifier(true) /
+      noise.GetPhysicalMetric(true) /
+      encoding().GetEncodingIdentifier(true) /
+      FilesystemPathSanitizer(circuitIdentifier) /
+      ("Range_" + std::to_string(QuantizeDouble(minimumPhysicalMetric)) +
+       "_" + std::to_string(QuantizeDouble(maximumPhysicalMetric)) +
+       "_Acceptance_" +
+       std::to_string(QuantizeDouble(minimumRejectionAcceptance)));
   std::filesystem::create_directories(dir);
   if (ShouldInvalidateCache() ||
       ShouldInvalidateDataCache("Localization", GetLocalizationIdentifier(false))) {
@@ -1360,41 +2286,42 @@ std::vector<double> LocalizationBase::GetNoiseParameters(
     std::filesystem::create_directories(dir);
   }
 
-  // Construct the filename for cached noise parameters
-  std::string filename = (dir / "NoiseParameters.bin").string();
-
+  const std::string filename = (dir / "NoiseParameters.bin").string();
   std::vector<double> noiseParameters;
-
-  // Check if cached noise parameters exist
   if (std::filesystem::exists(filename)) {
-    // Load and return noise parameters from file
     noiseParameters = LoadNoiseParameters(filename);
   } else {
-    // If not cached, compute noise parameters
-    noiseParameters = CalculateNoiseParameters(noise);
-
-    // Save computed noise parameters for future use
+    noiseParameters = CalculateNoiseParameters(
+        circuitIdentifier,
+        noise,
+        encoding,
+        minimumRejectionAcceptance);
     SaveNoiseParameters(filename, noiseParameters);
-
-    if (Verbose()) {
-      std::cout << "\nNoise Parameters Saved!\n";
-      std::this_thread::sleep_for(std::chrono::seconds(10));
-    }
   }
 
-  const auto [minRange, maxRange, resolution] = channel().GetChannelInfidelityRange();
-  std::vector<double> configuredNoiseParameters = GenerateRange(minRange, maxRange, resolution);
-
+  const auto configuredNoiseParameters =
+      GenerateRange(minimumPhysicalMetric, maximumPhysicalMetric, resolution);
   std::erase_if(noiseParameters, [&](double noiseParameter) {
-    const auto& [minCovered, maxCovered] = coveredRanges.at(QuantizeDouble(noiseParameter));
-    bool covered = false;
-    for (const auto& candidateNoiseParameter : configuredNoiseParameters) {
-      if (minCovered * 0.999 <= candidateNoiseParameter &&
-          maxCovered * 1.001 >= candidateNoiseParameter) {
-        covered = true;
-      }
+    const auto rangeIt = coveredRanges.find(QuantizeDouble(noiseParameter));
+    if (rangeIt == coveredRanges.end()) {
+      return true;
     }
-    return !covered;
+    const auto& [
+        minimumCovered,
+        maximumCovered,
+        worstAcceptance,
+        lowerFaultCount,
+        upperFaultCount] = rangeIt->second;
+    (void)worstAcceptance;
+    (void)lowerFaultCount;
+    (void)upperFaultCount;
+    return std::none_of(
+        configuredNoiseParameters.begin(),
+        configuredNoiseParameters.end(),
+        [&](double configuredNoiseParameter) {
+          return minimumCovered <= configuredNoiseParameter &&
+              maximumCovered >= configuredNoiseParameter;
+        });
   });
 
   return noiseParameters;
@@ -1434,7 +2361,12 @@ std::tuple<double, double> LocalizationBase::GetCoveredRange(
     double noiseParameter) const {
   const std::int64_t lane = QuantizeDouble(noiseParameter);
   if (coveredRanges.contains(lane)) {
-    return coveredRanges.at(lane);
+    const auto& [lowerBound, upperBound, minimumAcceptance, lowerK, upperK] =
+        coveredRanges.at(lane);
+    (void)minimumAcceptance;
+    (void)lowerK;
+    (void)upperK;
+    return {lowerBound, upperBound};
   }
   return {noiseParameter, noiseParameter};
 }
@@ -1447,8 +2379,8 @@ double LocalizationBase::GetAllIdentityLogProbability(
 
   for (std::size_t scheduleIndex = 0; scheduleIndex < encodedLocalizedInfo.size(); ++scheduleIndex) {
     const auto& [circuitLocation, channelIndex] = encodedLocalizedInfo[scheduleIndex];
-    const double configuredInfidelity = encodedLocalizedWeights[scheduleIndex];
-    const double effectiveNoiseParameter = relativeChannelInfidelity ? (configuredInfidelity * noiseParameter) : configuredInfidelity;
+    const double configuredPhysicalMetricValue = encodedLocalizedMultipliers[scheduleIndex];
+    const double effectiveNoiseParameter = relativePhysicalMetricValues ? (configuredPhysicalMetricValue * noiseParameter) : configuredPhysicalMetricValue;
 
     std::size_t numQubits = circuitLocation.qubits.size();
     if (numQubits == 2 && useTwoQubitChannels &&
@@ -1495,8 +2427,8 @@ double LocalizationBase::GetEventLogProbability(
           std::to_string(scheduleIndex));
     }
     const auto& [circuitLocation, channelIndex] = encodedLocalizedInfo[scheduleIndex];
-    const double configuredInfidelity = encodedLocalizedWeights[scheduleIndex];
-    const double effectiveNoiseParameter = relativeChannelInfidelity ? (configuredInfidelity * noiseParameter) : configuredInfidelity;
+    const double configuredPhysicalMetricValue = encodedLocalizedMultipliers[scheduleIndex];
+    const double effectiveNoiseParameter = relativePhysicalMetricValues ? (configuredPhysicalMetricValue * noiseParameter) : configuredPhysicalMetricValue;
 
     std::size_t numQubits = circuitLocation.qubits.size();
     if (numQubits == 2 && useTwoQubitChannels &&
@@ -1571,11 +2503,11 @@ bool LocalizationBase::CheckLocalizedSamplingDistributionEquality(
       qubitCount = 1;
     }
 
-    const double configuredChannelInfidelity = encodedLocalizedWeights[index];
-    const double referenceEffectiveNoiseParameter = relativeChannelInfidelity ?
+    const double configuredChannelInfidelity = encodedLocalizedMultipliers[index];
+    const double referenceEffectiveNoiseParameter = relativePhysicalMetricValues ?
         (configuredChannelInfidelity * referenceNoiseParameter) :
         configuredChannelInfidelity;
-    const double targetEffectiveNoiseParameter = relativeChannelInfidelity ?
+    const double targetEffectiveNoiseParameter = relativePhysicalMetricValues ?
         (configuredChannelInfidelity * targetNoiseParameter) :
         configuredChannelInfidelity;
     
@@ -1656,8 +2588,8 @@ void LocalizationBase::WarmSamplingDistributionsForNoiseParameters(
       } else {
         qubitCount = 1;
       }
-      const double configuredChannelInfidelity = encodedLocalizedWeights[index];
-      const double effectiveNoiseParameter = relativeChannelInfidelity ?
+      const double configuredChannelInfidelity = encodedLocalizedMultipliers[index];
+      const double effectiveNoiseParameter = relativePhysicalMetricValues ?
           (configuredChannelInfidelity * noiseParameter) :
           configuredChannelInfidelity;
       const std::size_t channelQubitArity = qubitCount;
@@ -1680,8 +2612,8 @@ std::vector<std::string> LocalizationBase::GetRequiredChannelIdentifiers() const
   return {};
 }
 
-bool LocalizationBase::RelativeChannelInfidelity() const {
-  return relativeChannelInfidelity;
+bool LocalizationBase::RelativePhysicalMetricValues() const {
+  return relativePhysicalMetricValues;
 }
 
 bool LocalizationBase::UseTwoQubitChannels() const {
@@ -1752,11 +2684,24 @@ std::vector<double> LocalizationBase::LoadNoiseParameters(
   std::size_t rangeSize;
   file.read(reinterpret_cast<char*>(&rangeSize), sizeof(std::size_t));
   for (std::size_t i = 0; i < rangeSize; i++) {
-    double infidelity, lowerBound, upperBound;
-    file.read(reinterpret_cast<char*>(&infidelity), sizeof(double));
+    double referenceParameter, lowerBound, upperBound, worstAcceptance;
+    std::size_t lowerFaultCount, upperFaultCount;
+    file.read(reinterpret_cast<char*>(&referenceParameter), sizeof(double));
     file.read(reinterpret_cast<char*>(&lowerBound), sizeof(double));
     file.read(reinterpret_cast<char*>(&upperBound), sizeof(double));
-    coveredRanges[QuantizeDouble(infidelity)] = {lowerBound, upperBound};
+    file.read(reinterpret_cast<char*>(&worstAcceptance), sizeof(double));
+    file.read(
+        reinterpret_cast<char*>(&lowerFaultCount),
+        sizeof(std::size_t));
+    file.read(
+        reinterpret_cast<char*>(&upperFaultCount),
+        sizeof(std::size_t));
+    coveredRanges[QuantizeDouble(referenceParameter)] = {
+        lowerBound,
+        upperBound,
+        worstAcceptance,
+        lowerFaultCount,
+        upperFaultCount};
   }
 
   file.close();
@@ -1782,11 +2727,27 @@ void LocalizationBase::SaveNoiseParameters(
   std::size_t rangeSize = coveredRanges.size();
   file.write(reinterpret_cast<const char*>(&rangeSize), sizeof(std::size_t));
   for (const auto& [lane, range] : coveredRanges) {
-    const auto& [lowerBound, upperBound] = range;
-    const double infidelity = RepresentativeDouble(lane);
-    file.write(reinterpret_cast<const char*>(&infidelity), sizeof(double));
+    const auto& [
+        lowerBound,
+        upperBound,
+        worstAcceptance,
+        lowerFaultCount,
+        upperFaultCount] = range;
+    const double referenceParameter = RepresentativeDouble(lane);
+    file.write(
+        reinterpret_cast<const char*>(&referenceParameter),
+        sizeof(double));
     file.write(reinterpret_cast<const char*>(&lowerBound), sizeof(double));
     file.write(reinterpret_cast<const char*>(&upperBound), sizeof(double));
+    file.write(
+        reinterpret_cast<const char*>(&worstAcceptance),
+        sizeof(double));
+    file.write(
+        reinterpret_cast<const char*>(&lowerFaultCount),
+        sizeof(std::size_t));
+    file.write(
+        reinterpret_cast<const char*>(&upperFaultCount),
+        sizeof(std::size_t));
   }
 
   file.close();

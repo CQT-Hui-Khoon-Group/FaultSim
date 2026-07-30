@@ -164,7 +164,7 @@ TEST(VisualizationValidationTest, InvalidPhysicalSweepFactorFormsThrow) {
     std::ofstream cfg(configPath);
     cfg
       << "[CodeInit]\n"
-      << "CircuitLayouts = Memory(+X)\n"
+      << "CircuitLayouts = Random(Brickwork|2|2|2)\n"
       << "LogicalMetric = Infidelity\n"
       << "PhysicalMetric = ChannelInfidelity(WRST)\n"
       << "Encodings = None\n"
@@ -355,7 +355,7 @@ TEST_F(VisualizationPipelineTest, PhysicalMetricConversionAcceptsEquivalentActiv
   const auto& schedule =
       noise.localization().GetEncodedLocalizedSchedule();
   const auto& multipliers =
-      noise.localization().GetEncodedLocalizedWeights();
+      noise.localization().GetEncodedLocalizedMultipliers();
   ASSERT_EQ(schedule.size(), 2u);
   ASSERT_EQ(multipliers.size(), 2u);
 
@@ -422,7 +422,7 @@ TEST_F(VisualizationPipelineTest, PhysicalMetricConversionRejectsDifferentActive
       noiseFilename,
       R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": false,
@@ -502,7 +502,7 @@ TEST_F(VisualizationPipelineTest, PhysicalMetricConversionIgnoresUnusedConfigure
       noiseFilename,
       R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": false,
@@ -878,7 +878,7 @@ TEST_F(VisualizationPipelineTest, ChannelDiagnosticsUseFullNoiseRegistryAndArity
       noiseFilename,
       R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": false,
@@ -1652,7 +1652,7 @@ TEST_F(VisualizationPipelineTest, ChannelInfidelityMetricConversionOmitsEmptyTer
       noiseFilename,
       R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": false,
+  "relativePhysicalMetricValues": false,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": false,
@@ -1791,7 +1791,7 @@ TEST_F(VisualizationPipelineTest, ChannelInfidelityMetricConversionPreservesRows
       noiseFilename,
       R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -1940,24 +1940,127 @@ TEST_F(VisualizationPipelineTest, ChannelInfidelityMetricConversionPreservesRows
 }
 
 ///////////////////////////////////////////
-/// @brief `RejectionRanges` sweep: localization rejection bars vs reference infidelities.
-///
-/// Relies on base INI noise `Depolarizing[CircuitLevel]` (`Uniform` is not a registered
-/// localization in `Localization.cpp`). Uses resolution 3 to reduce work when caches are cold.
-/// Verifies: PNG outputs under `Visualizations/RejectionRanges/`.
+/// @brief Circuit-specific rejection-range plots include references and diagnostics.
 ///////////////////////////////////////////
-TEST_F(VisualizationPipelineTest, DISABLED_RejectionRanges_RealChannel) {
-  const std::filesystem::path resultsRoot = RESULTS_PATH;
+TEST_F(VisualizationPipelineTest, RejectionRangesIncludeReferenceDiagnostics) {
+  const std::filesystem::path testRoot =
+      std::filesystem::temp_directory_path() /
+      "FaultSimRejectionRangeVisualization";
+  std::filesystem::remove_all(testRoot);
+  std::filesystem::create_directories(testRoot);
+
+  const std::filesystem::path configPath =
+      testRoot / "rejection_ranges.ini";
+  {
+    std::ofstream config(configPath);
+    ASSERT_TRUE(config.is_open());
+    config
+      << "[CodeInit]\n"
+      << "CircuitLayouts = Memory(+X)\n"
+      << "LogicalMetric = Infidelity\n"
+      << "PhysicalMetric = ChannelInfidelity(WRST)\n"
+      << "Encodings = None\n"
+      << "Noises = Depolarizing[GateLevel(1|1|0.333)]\n"
+      << "Decoders = Native\n"
+      << "Simulators = StabilizerState\n\n"
+      << "[CodeSim]\n"
+      << "BatchSize = 10\n"
+      << "ConvergenceThreshold = 0.1\n"
+      << "MinPhysicalMetric = 1e-4\n"
+      << "MaxPhysicalMetric = 1e-2\n"
+      << "Resolution = 3\n"
+      << "UseRejectionSampling = True\n"
+      << "MinimumRejectionAcceptance = 0.85\n\n"
+      << "[DataProcessing]\n"
+      << "ConfidenceLevel = 95\n"
+      << "SweepFactors = RejectionRanges\n"
+      << "PlotExtension = png\n"
+      << "Simulate = false\n"
+      << "Collate = false\n"
+      << "Visualize = true\n"
+      << "ResultsDirectory = " << RESULTS_PATH.string() << "\n"
+      << "DataDirectory = " << DATA_PATH.string() << "\n"
+      << "LogsDirectory = " << (testRoot / "Logs").string() << "\n\n"
+      << "[General]\n"
+      << "Quiet = true\n"
+      << "Verbose = false\n"
+      << "QuickSimulation = true\n"
+      << "Parallel = false\n";
+  }
+
+  std::vector<std::string> arguments = {
+      "FaultSim", configPath.string()};
+  std::vector<char*> argv;
+  argv.reserve(arguments.size());
+  for (auto& argument : arguments) {
+    argv.push_back(argument.data());
+  }
+  Configurator cfg(argv.size(), argv.data());
+  ApplyTestPathRedirects();
+
+  const std::filesystem::path visualizationRoot =
+      RESULTS_PATH / "Visualizations" / "RejectionRanges" /
+      FilesystemPathSanitizer(DEFAULT_PHYSICAL_METRIC);
+  const std::filesystem::path dataRoot =
+      RESULTS_PATH / "CollatedData" / "RejectionRanges" /
+      FilesystemPathSanitizer(DEFAULT_PHYSICAL_METRIC);
+  std::filesystem::remove_all(visualizationRoot);
+  std::filesystem::remove_all(dataRoot);
+
+  const bool priorResetCache = RESET_CACHE;
+  RESET_CACHE = true;
   EXPECT_NO_THROW(RunVisualizationQuiet([&] {
-    VisualizeRejectionRanges(
-        DEFAULT_NOISES,
-        MIN_CHANNEL_INFIDELITY,
-        MAX_CHANNEL_INFIDELITY,
-        REJECTION_RANGES_RESOLUTION,
-        DEFAULT_PHYSICAL_METRIC,
-        PLOT_EXTENSION);
+    VisualizeRejectionRanges(cfg, DEFAULT_PHYSICAL_METRIC);
   }));
-  EXPECT_GE(CountPngUnder(resultsRoot / "Visualizations" / "RejectionRanges"), 1u);
+  RESET_CACHE = priorResetCache;
+  EXPECT_GE(CountPngUnder(visualizationRoot), 2u);
+
+  const auto dataFiles =
+      FilesWithExtensionUnder(dataRoot, ".txt");
+  ASSERT_FALSE(dataFiles.empty());
+  std::unordered_map<std::string, std::string> coldData;
+  bool foundDiagnosticRow = false;
+  for (const auto& dataFile : dataFiles) {
+    std::ifstream input(dataFile);
+    std::ostringstream contents;
+    contents << input.rdbuf();
+    coldData[dataFile.string()] = contents.str();
+    input.clear();
+    input.seekg(0);
+    std::string line;
+    while (std::getline(input, line)) {
+      if (line.empty()) {
+        continue;
+      }
+      std::istringstream row(line);
+      std::vector<std::string> columns;
+      std::string column;
+      while (row >> column) {
+        columns.push_back(column);
+      }
+      if (columns.size() == 10u) {
+        foundDiagnosticRow = true;
+        break;
+      }
+    }
+  }
+  EXPECT_TRUE(foundDiagnosticRow);
+
+  EXPECT_NO_THROW(RunVisualizationQuiet([&] {
+    VisualizeRejectionRanges(cfg, DEFAULT_PHYSICAL_METRIC);
+  }));
+  for (const auto& dataFile :
+       FilesWithExtensionUnder(dataRoot, ".txt")) {
+    ASSERT_TRUE(coldData.contains(dataFile.string()));
+    std::ifstream cachedInput(dataFile);
+    std::ostringstream cachedContents;
+    cachedContents << cachedInput.rdbuf();
+    EXPECT_EQ(cachedContents.str(), coldData.at(dataFile.string()));
+  }
+
+  std::filesystem::remove_all(visualizationRoot);
+  std::filesystem::remove_all(dataRoot);
+  std::filesystem::remove_all(testRoot);
 }
 
 ///////////////////////////////////////////

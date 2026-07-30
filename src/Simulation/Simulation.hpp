@@ -79,6 +79,7 @@ void FaultSimulation(
     const bool parallel,
     const bool quickSimulation,
     const bool useRejectionSampling,
+    const double minimumRejectionAcceptance,
     const bool interpolateFaultCounts,
     const bool useFaultCountRange,
     const std::size_t minFaultCount,

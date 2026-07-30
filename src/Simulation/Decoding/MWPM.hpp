@@ -500,7 +500,7 @@ class MWPM : public DecoderBase {
     /// @param noise Noise model that defines channel operations.
     /// @param circuitLocation Fault site in the encoded circuit.
     /// @param channelIndex Channel index active at the location.
-    /// @param configuredWeight Configured localization weight for the fault site.
+    /// @param configuredPhysicalMetricValue Configured localization multiplier or absolute value.
     /// @param noiseParameter Current scalar noise parameter.
     /// @return Operation labels that can contribute non-identity decoder columns.
     ////////////////////////////////////////////////////////////
@@ -508,7 +508,7 @@ class MWPM : public DecoderBase {
         const Noise& noise,
         const CircuitLocation& circuitLocation,
         std::uint8_t channelIndex,
-        double configuredWeight,
+        double configuredPhysicalMetricValue,
         double noiseParameter);
 
     ////////////////////////////////////////////////////////////

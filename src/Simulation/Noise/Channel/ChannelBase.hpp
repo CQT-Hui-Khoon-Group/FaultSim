@@ -170,6 +170,20 @@ class ChannelBase {
     virtual bool IsUnitary() const;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Returns whether the nonidentity sampling distribution is independent
+    ///        of the channel's physical-metric value for the requested arity.
+    ///
+    /// This property permits an exact fixed-fault-count sampling fast path when
+    /// every active localized location belongs to the same channel signature.
+    ///
+    /// @param numQubits Number of qubits acted on by the channel.
+    /// @return True when conditioning on a nonidentity outcome removes all
+    ///         physical-metric dependence.
+    ////////////////////////////////////////////////////////////
+    virtual bool HasParameterIndependentConditionalDistribution(
+        std::size_t numQubits) const;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Retrieves a cached QuEST Kraus map for direct density-matrix evolution.
     ///
     /// Builds the map from @c GetKrausOperators on first use and owns the QuEST
@@ -291,7 +305,7 @@ class ChannelBase {
     /// @param physicalMetric Canonical physical metric identifier.
     /// @return Worst-case channel infidelity used by low-level channel caches.
     ////////////////////////////////////////////////////////////
-    double ResolveChannelInfidelity(
+    virtual double ResolveChannelInfidelity(
         double noiseParameter,
         std::size_t numQubits,
         const std::string& physicalMetric) const;
@@ -405,6 +419,46 @@ class ChannelBase {
         const std::unordered_map<std::string, double>& distribution) const;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Retrieves the stable exact distribution used as the restricted basis for an arity.
+    ///
+    /// Returns the in-memory value when available, otherwise loads it from the
+    /// channel cache or constructs and saves it.
+    ///
+    /// @param numQubits Channel arity.
+    /// @return Cached stable signed quasi-probability distribution.
+    ////////////////////////////////////////////////////////////
+    const std::unordered_map<std::string, double>& GetStableChannelDistribution(
+        std::size_t numQubits) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Constructs a stable restricted-basis distribution for an arity.
+    ///
+    /// @param numQubits Channel arity.
+    /// @return Stable signed quasi-probability distribution at the internal reference infidelity.
+    ////////////////////////////////////////////////////////////
+    std::unordered_map<std::string, double> ConstructStableChannelDistribution(
+        std::size_t numQubits) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Loads a stable distribution for an arity from the channel cache.
+    ///
+    /// @param numQubits Channel arity.
+    /// @return Loaded stable signed quasi-probability distribution.
+    ////////////////////////////////////////////////////////////
+    std::unordered_map<std::string, double> LoadStableChannelDistributionFromFile(
+        std::size_t numQubits) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Saves a stable distribution for an arity to the channel cache.
+    ///
+    /// @param numQubits Channel arity.
+    /// @param distribution Stable signed quasi-probability distribution.
+    ////////////////////////////////////////////////////////////
+    void SaveStableChannelDistributionToFile(
+        std::size_t numQubits,
+        const std::unordered_map<std::string, double>& distribution) const;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Loads resolved physical-metric-to-WRST infidelity mappings from a cache file.
     ///
     /// @param cacheFilePath File containing `(numQubits, physicalMetricValue, resolvedWrstInfidelity)` records.
@@ -496,6 +550,11 @@ class ChannelBase {
     /// Maps qubit count -> infidelity lane -> operation probabilities.
     ///////////////////////////////////////////
     mutable std::unordered_map<std::size_t, std::unordered_map<std::int64_t, std::unordered_map<std::string, double>>> cachedSamplingDistributions;
+
+    ///////////////////////////////////////////
+    /// @brief Cached stable exact distributions keyed by channel arity.
+    ///////////////////////////////////////////
+    mutable std::unordered_map<std::size_t, std::unordered_map<std::string, double>> cachedStableChannelDistributions;
 
     ///////////////////////////////////////////
     /// @brief Cached channel strength values mapped to their corresponding infidelity values.

@@ -46,7 +46,17 @@ inline std::filesystem::path GetLocalizationDir() {
 //////////////////////////////////////////////////////////
 inline const bool USE_TWO_QUBIT_CHANNELS = false;
 
+inline constexpr double MINIMUM_REJECTION_REFERENCE_PHYSICAL_METRIC = 1e-8;
+inline constexpr double MAXIMUM_REJECTION_REFERENCE_PHYSICAL_METRIC = 1e-1;
+inline constexpr std::size_t REJECTION_REFERENCE_RESOLUTION = 1000;
+inline constexpr double REJECTION_RANGE_BOUNDARY_LOG_TOLERANCE = 1e-6;
+
 class Noise;
+class Configurator;
+
+void VisualizeRejectionRanges(
+    const Configurator& cfg,
+    const std::string& physicalMetric);
 
 ////////////////////////////////////////////////////////////
 /// @struct LocalizedFaultLocationSamplingState
@@ -221,11 +231,17 @@ class LocalizationBase {
     /// the encoding scheme and noise channel properties. It selects a subset
     /// of noise parameters that optimally cover the configured physical metric range.
     ///
+    /// @param circuitIdentifier Initialized circuit identifier used to isolate the cache.
     /// @param noise The noise object being used.
+    /// @param encoding Encoding whose correction capacity defines significant fault counts.
+    /// @param minimumRejectionAcceptance Minimum full-envelope acceptance for reference reuse.
     /// @return A vector of doubles representing the computed noise parameters.
     ////////////////////////////////////////////////////////////
     std::vector<double> CalculateNoiseParameters(
-        const Noise& noise) const;
+        const std::string& circuitIdentifier,
+        const Noise& noise,
+        const Encoding& encoding,
+        double minimumRejectionAcceptance) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves the noise parameters for the circuit.
@@ -234,11 +250,17 @@ class LocalizationBase {
     /// If cached results exist, it loads them from a file; otherwise, it computes, saves, and returns them.
     /// Only the most relevant noise parameters are selected based on a probability threshold.
     ///
+    /// @param circuitIdentifier Initialized circuit identifier used to isolate the cache.
     /// @param noise The noise object used in the simulation.
+    /// @param encoding Encoding whose correction capacity defines significant fault counts.
+    /// @param minimumRejectionAcceptance Minimum full-envelope acceptance for reference reuse.
     /// @return A vector of doubles representing selected noise parameters.
     ////////////////////////////////////////////////////////////
     std::vector<double> GetNoiseParameters(
-        const Noise& noise) const;
+        const std::string& circuitIdentifier,
+        const Noise& noise,
+        const Encoding& encoding,
+        double minimumRejectionAcceptance) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves the noise parameter, if applicable.
@@ -380,11 +402,11 @@ class LocalizationBase {
     virtual std::vector<std::string> GetRequiredChannelIdentifiers() const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Indicates whether configured per-location weights are relative.
+    /// @brief Indicates whether configured per-location physical-metric values are multipliers.
     ///
-    /// @return True if configured per-location weights scale the global noise parameter.
+    /// @return True if configured per-location values scale the global physical metric.
     ////////////////////////////////////////////////////////////
-    bool RelativeChannelInfidelity() const;
+    bool RelativePhysicalMetricValues() const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Indicates whether two-qubit channels are enabled for two-qubit gates.
@@ -412,13 +434,13 @@ class LocalizationBase {
     const std::vector<std::pair<CircuitLocation, uint8_t>>& GetEncodedLocalizedSchedule() const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Read-only view of configured localized noise weights.
+    /// @brief Read-only view of localized physical-metric multipliers or absolute values.
     ///
     /// Entries align by index with GetEncodedLocalizedSchedule().
     ///
-    /// @return Reference to the per-location configured noise weights.
+    /// @return Reference to the aligned per-location physical-metric values.
     ////////////////////////////////////////////////////////////
-    const std::vector<double>& GetEncodedLocalizedWeights() const;
+    const std::vector<double>& GetEncodedLocalizedMultipliers() const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves pre- and post-ideal localized schedule indices for a noisy cycle.
@@ -471,12 +493,12 @@ class LocalizationBase {
         const std::string& normalizedArgs);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Returns the default configured noise weight for a circuit location.
+    /// @brief Returns the configured physical-metric multiplier for a circuit location.
     ///
     /// @param circuitLocation Encoded circuit location.
     /// @return Relative noise-parameter multiplier for the location.
     ////////////////////////////////////////////////////////////
-    double GetDefaultLocalizedWeight(
+    double GetLocalizedPhysicalMetricMultiplier(
         const CircuitLocation& circuitLocation) const;
 
     ////////////////////////////////////////////////////////////
@@ -591,9 +613,15 @@ class LocalizationBase {
     std::size_t faultCount = 0;
 
     ///////////////////////////////////////////
-    /// @brief Covered physical-metric ranges keyed by reference parameter.
+    /// @brief Covered ranges and diagnostics keyed by reference parameter.
     ///////////////////////////////////////////
-    mutable std::unordered_map<std::int64_t, std::tuple<double, double>> coveredRanges = {};
+    mutable std::unordered_map<
+        std::int64_t,
+        std::tuple<double, double, double, std::size_t, std::size_t>> coveredRanges = {};
+
+    friend void VisualizeRejectionRanges(
+        const Configurator& cfg,
+        const std::string& physicalMetric);
 
     ///////////////////////////////////////////
     /// @brief Localized circuit locations and their channel index at encoded level.
@@ -601,9 +629,9 @@ class LocalizationBase {
     std::vector<std::pair<CircuitLocation, uint8_t>> encodedLocalizedInfo = {};
 
     ///////////////////////////////////////////
-    /// @brief Configured per-location noise weights or relative multipliers.
+    /// @brief Relative physical-metric multipliers, or exact values for absolute localization.
     ///////////////////////////////////////////
-    std::vector<double> encodedLocalizedWeights = {};
+    std::vector<double> encodedLocalizedMultipliers = {};
 
     ///////////////////////////////////////////
     /// @brief Localized schedule indices grouped by noisy cycle and pre/post slot.
@@ -678,9 +706,9 @@ class LocalizationBase {
     double twoQubitPhysicalMetricMultiplier = 1.0;
 
     ///////////////////////////////////////////
-    /// @brief Whether configured per-location noise weights are relative multipliers.
+    /// @brief Whether configured per-location physical-metric values are relative multipliers.
     ///////////////////////////////////////////
-    bool relativeChannelInfidelity = true;
+    bool relativePhysicalMetricValues = true;
 
     ///////////////////////////////////////////
     /// @brief Global maximum exact/sampling importance ratio before per-operation normalization.

@@ -80,6 +80,37 @@ class Depolarizing : public ChannelBase {
         std::size_t numQubits) const override;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Returns whether the conditional Pauli distribution is parameter independent.
+    ///
+    /// Single-qubit Pauli ratios are fixed. Multi-qubit ratios are fixed only
+    /// for the equal-ratio depolarizing construction.
+    ////////////////////////////////////////////////////////////
+    bool HasParameterIndependentConditionalDistribution(
+        std::size_t numQubits) const override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Resolves balanced depolarizing WRST strength analytically.
+    ////////////////////////////////////////////////////////////
+    double ComputeChannelStrengthAtTargetInfidelity(
+        double targetInfidelity,
+        std::size_t numQubits) const override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Resolves balanced depolarizing AVG strength analytically.
+    ////////////////////////////////////////////////////////////
+    double ComputeChannelStrengthAtTargetAverageInfidelity(
+        double targetInfidelity,
+        std::size_t numQubits) const override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Uses the equality of AVG and WRST for balanced depolarizing noise.
+    ////////////////////////////////////////////////////////////
+    double ResolveChannelInfidelity(
+        double noiseParameter,
+        std::size_t numQubits,
+        const std::string& physicalMetric) const override;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Creates a copy of the current Depolarizing object.
     ///
     /// This function overrides the Clone method in ChannelBase, enabling

@@ -82,6 +82,73 @@ void WriteTrialDataFile(
     }
 }
 
+struct RejectionRangeCacheEntry {
+    double referenceParameter = 0.0;
+    double lowerBound = 0.0;
+    double upperBound = 0.0;
+    double worstAcceptance = 0.0;
+    std::size_t lowerFaultCount = 0;
+    std::size_t upperFaultCount = 0;
+};
+
+std::vector<RejectionRangeCacheEntry> ReadRejectionRangeCache(
+    const std::filesystem::path& cacheFile) {
+    std::ifstream input(cacheFile, std::ios::binary);
+    if (!input.is_open()) {
+        throw std::runtime_error(
+            "Failed to open rejection-range cache: " +
+            cacheFile.string());
+    }
+
+    std::size_t referenceCount = 0;
+    input.read(
+        reinterpret_cast<char*>(&referenceCount),
+        sizeof(referenceCount));
+    input.seekg(
+        static_cast<std::streamoff>(
+            referenceCount * sizeof(double)),
+        std::ios::cur);
+
+    std::size_t rangeCount = 0;
+    input.read(
+        reinterpret_cast<char*>(&rangeCount),
+        sizeof(rangeCount));
+    std::vector<RejectionRangeCacheEntry> entries(rangeCount);
+    for (auto& entry : entries) {
+        input.read(
+            reinterpret_cast<char*>(&entry.referenceParameter),
+            sizeof(entry.referenceParameter));
+        input.read(
+            reinterpret_cast<char*>(&entry.lowerBound),
+            sizeof(entry.lowerBound));
+        input.read(
+            reinterpret_cast<char*>(&entry.upperBound),
+            sizeof(entry.upperBound));
+        input.read(
+            reinterpret_cast<char*>(&entry.worstAcceptance),
+            sizeof(entry.worstAcceptance));
+        input.read(
+            reinterpret_cast<char*>(&entry.lowerFaultCount),
+            sizeof(entry.lowerFaultCount));
+        input.read(
+            reinterpret_cast<char*>(&entry.upperFaultCount),
+            sizeof(entry.upperFaultCount));
+    }
+    if (!input) {
+        throw std::runtime_error(
+            "Failed to read rejection-range cache: " +
+            cacheFile.string());
+    }
+
+    std::sort(
+        entries.begin(),
+        entries.end(),
+        [](const auto& left, const auto& right) {
+            return left.lowerBound < right.lowerBound;
+        });
+    return entries;
+}
+
 }  // namespace
 
 ///////////////////////////////////////////
@@ -225,6 +292,40 @@ protected:
         return experiment.circuit().GetIdealCircuitObservableExpectation();
     }
 
+    static const LocalizationBase& ExperimentLocalization(
+        const Experiment& experiment) {
+        return experiment.circuit().noise.localization();
+    }
+
+    static std::filesystem::path RejectionRangeCacheFile(
+        const Experiment& experiment,
+        const double minimumRejectionAcceptance) {
+        const auto [
+            minimumPhysicalMetric,
+            maximumPhysicalMetric,
+            resolution] =
+            experiment.circuit().noise.GetChannelInfidelityRange();
+        (void)resolution;
+        return GetLocalizationDir() /
+            experiment.circuit().noise.localization()
+                .GetLocalizationIdentifier(true) /
+            experiment.circuit().noise.GetNoiseIdentifier(true) /
+            experiment.circuit().noise.GetPhysicalMetric(true) /
+            experiment.circuit().encoding().GetEncodingIdentifier(true) /
+            FilesystemPathSanitizer(
+                experiment.circuit().GetCircuitIdentifier(true)) /
+            ("Range_" +
+             std::to_string(
+                 QuantizeDouble(minimumPhysicalMetric)) +
+             "_" +
+             std::to_string(
+                 QuantizeDouble(maximumPhysicalMetric)) +
+             "_Acceptance_" +
+             std::to_string(
+                 QuantizeDouble(minimumRejectionAcceptance))) /
+            "NoiseParameters.bin";
+    }
+
     double StoredConvergedFaultVariance(
         const Experiment& experiment,
         const std::string& decoder,
@@ -276,7 +377,7 @@ protected:
             filename,
             R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -681,7 +782,7 @@ TEST_F(ExperimentTest, FileConfiguredMultiChannelNoiseWorksEndToEnd) {
         "test_experiment_multi_channel.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -732,7 +833,7 @@ TEST_F(ExperimentTest, ParallelRunTwiceReusesWorkers) {
         "test_experiment_parallel_run_workers.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -771,7 +872,7 @@ TEST_F(ExperimentTest, GetFaultCountsWithDataOnDiskCollectsTrialFiles) {
         "test_experiment_fault_counts_on_disk.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -827,6 +928,7 @@ TEST_F(ExperimentTest, GetFaultCountsWithDataOnDiskCollectsTrialFiles) {
         "StabilizerState",
         false,
         false,
+        0.85,
         false,
         true,
         2,
@@ -848,7 +950,7 @@ TEST_F(ExperimentTest, ImportSuppressesInternalProgressWhenDisabled) {
         "test_experiment_import_suppressed_progress.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -924,7 +1026,7 @@ TEST_F(ExperimentTest, NoneDecoderUsesNativeExperimentPathIdentifier) {
         "test_experiment_none_decoder_path_identifier.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -964,7 +1066,7 @@ TEST_F(ExperimentTest, UpdateNoiseParameterLoadsCumulativeStats) {
         "test_experiment_load_cumulative_stats.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -1015,7 +1117,7 @@ TEST_F(ExperimentTest, ClearCacheStillLoadsCumulativeStats) {
         "test_experiment_clear_cache_loads_cumulative_stats.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -1068,7 +1170,7 @@ TEST_F(ExperimentTest, MissingOrEmptyCumulativeStatsClearLoadedState) {
         "test_experiment_missing_cumulative_stats.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -1118,7 +1220,7 @@ TEST_F(ExperimentTest, GetCumulativeTrialCountUsesMaxAcrossActiveStats) {
         "test_experiment_cumulative_trial_count_max.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -1166,7 +1268,7 @@ TEST_F(ExperimentTest, ExportDoesNotLoadOldCumulativeStatsItself) {
         "test_experiment_export_no_lazy_load.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -1221,7 +1323,7 @@ TEST_F(ExperimentTest, ExportAddsNewBatchToPreloadedCumulativeStatsOnce) {
         "test_experiment_export_no_double_count.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -1276,7 +1378,7 @@ TEST_F(ExperimentTest, ClearCacheExportPreservesExistingTrialData) {
         "test_experiment_clear_cache_preserves_data.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -1337,7 +1439,7 @@ TEST_F(ExperimentTest, ClearDataExportRemovesExistingTrialData) {
         "test_experiment_clear_data_removes_data.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -1427,7 +1529,7 @@ TEST_F(ExperimentTest, ConvergedNegativeMeanTinyVariance) {
         "test_experiment_converged_negative_mean.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -1491,7 +1593,7 @@ TEST_F(ExperimentTest, ConvergedComplementRelativeCiRejectsUnresolvedInfidelity)
         "test_experiment_converged_strict_infidelity_precision.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -1550,7 +1652,7 @@ TEST_F(ExperimentTest, ConvergedAbsoluteCiCutoffAcceptsNearEndpoint) {
         "test_experiment_converged_absolute_ci_endpoint.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -1614,7 +1716,7 @@ TEST_F(ExperimentTest, ConvergedComplementRelativeCiAcceptsResolvedInfidelity) {
         "test_experiment_converged_strict_infidelity_resolved.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -1672,7 +1774,7 @@ TEST_F(ExperimentTest, ConvergedComplementRelativeCiAcceptsExactEndpoint) {
         "test_experiment_converged_strict_exact_endpoint.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -1726,7 +1828,7 @@ TEST_F(ExperimentTest, ConvergedCutsOffIncreasingHighVarianceNegativeMean) {
         "test_experiment_converged_variance_cutoff.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -1786,7 +1888,7 @@ TEST_F(ExperimentTest, ConvergedStableWhenBatchMeanAndVarianceStopChanging) {
         "test_experiment_converged_stable_batch.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -1840,7 +1942,7 @@ TEST_F(ExperimentTest, ConvergedZeroWeightSumNotConverged) {
         "test_experiment_converged_zero_weight.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -1885,7 +1987,7 @@ TEST_F(ExperimentTest, ConvergedPinnedMeanStoresEffectiveSampleVarianceFloor) {
         "test_experiment_converged_pinned_variance_floor.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -1909,6 +2011,7 @@ TEST_F(ExperimentTest, ConvergedPinnedMeanStoresEffectiveSampleVarianceFloor) {
         "StabilizerState",
         false,
         true,
+        0.85,
         true,
         false);
 
@@ -2026,7 +2129,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesSkipsHalvingWhenMaxEndpointPinned) {
       "test_experiment_skip_max_halving.json",
       R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -2049,6 +2152,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesSkipsHalvingWhenMaxEndpointPinned) {
       "StabilizerState",
       false,
       true,
+      0.85,
       true,
       false);
 
@@ -2078,7 +2182,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesDoublesLowKWhenMaxEndpointPlateau) {
       "test_experiment_double_with_max_plateau.json",
       R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -2101,6 +2205,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesDoublesLowKWhenMaxEndpointPlateau) {
       "StabilizerState",
       false,
       true,
+      0.85,
       true,
       false);
 
@@ -2137,7 +2242,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesDoublesLowKWhenHighVarianceEndpointDoesNot
       "test_experiment_double_with_high_variance_endpoint.json",
       R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -2160,6 +2265,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesDoublesLowKWhenHighVarianceEndpointDoesNot
       "StabilizerState",
       false,
       true,
+      0.85,
       true,
       false);
 
@@ -2192,7 +2298,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesDoublesWhenInformativeLowKDiffersFromAncho
       "test_experiment_double_informative_low_k.json",
       R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -2215,6 +2321,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesDoublesWhenInformativeLowKDiffersFromAncho
       "StabilizerState",
       false,
       true,
+      0.85,
       true,
       false);
 
@@ -2246,7 +2353,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesStopsWhenMeansWithinAnchorUncertainty) {
       "test_experiment_anchor_vs_batch_threshold.json",
       R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -2269,6 +2376,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesStopsWhenMeansWithinAnchorUncertainty) {
       "StabilizerState",
       false,
       true,
+      0.85,
       true,
       false);
 
@@ -2301,7 +2409,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesStopsWhenEndpointPlateauDefined) {
       "test_experiment_flat_endpoint_plateau.json",
       R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -2324,6 +2432,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesStopsWhenEndpointPlateauDefined) {
       "StabilizerState",
       false,
       true,
+      0.85,
       true,
       false);
 
@@ -2358,7 +2467,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesBisectsBetweenMatchAndNonMatch) {
       "test_experiment_bisect_bracket.json",
       R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -2381,6 +2490,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesBisectsBetweenMatchAndNonMatch) {
       "StabilizerState",
       false,
       true,
+      0.85,
       true,
       false);
 
@@ -2418,6 +2528,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesUnionsHighVarianceRequestWithStoppedCurve)
       "StabilizerState",
       false,
       true,
+      0.85,
       true,
       false);
 
@@ -2466,6 +2577,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesContinuesForNonMatchingCurveWhenAnotherMat
       "StabilizerState",
       false,
       true,
+      0.85,
       true,
       false);
 
@@ -2511,6 +2623,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesUnionsDifferentCurveRequests) {
       "StabilizerState",
       false,
       true,
+      0.85,
       true,
       false);
 
@@ -2547,7 +2660,7 @@ TEST_F(ExperimentTest, FaultCountRangeModeReturnsInclusiveRange) {
       "test_experiment_fault_count_range.json",
       R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -2570,6 +2683,7 @@ TEST_F(ExperimentTest, FaultCountRangeModeReturnsInclusiveRange) {
       "StabilizerState",
       false,
       true,
+      0.85,
       false,
       true,
       2,
@@ -2597,7 +2711,7 @@ TEST_F(ExperimentTest, InterpolateFaultCountRangeUsesEndpointsOnly) {
       "test_experiment_interpolate_fault_count_range.json",
       R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -2620,6 +2734,7 @@ TEST_F(ExperimentTest, InterpolateFaultCountRangeUsesEndpointsOnly) {
       "StabilizerState",
       false,
       true,
+      0.85,
       true,
       true,
       2,
@@ -2650,7 +2765,7 @@ TEST_F(ExperimentTest, InterpolateLowKUsesDistanceOnlyForQuickSimulation) {
       "test_experiment_quick_distance_low_k.json",
       R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -2673,6 +2788,7 @@ TEST_F(ExperimentTest, InterpolateLowKUsesDistanceOnlyForQuickSimulation) {
       "StabilizerState",
       false,
       true,
+      0.85,
       true,
       false);
   Experiment quickExperiment(
@@ -2685,6 +2801,7 @@ TEST_F(ExperimentTest, InterpolateLowKUsesDistanceOnlyForQuickSimulation) {
       "StabilizerState",
       true,
       true,
+      0.85,
       true,
       false);
   Experiment quickNoneExperiment(
@@ -2697,6 +2814,7 @@ TEST_F(ExperimentTest, InterpolateLowKUsesDistanceOnlyForQuickSimulation) {
       "StabilizerState",
       true,
       true,
+      0.85,
       true,
       false);
 
@@ -2723,7 +2841,7 @@ TEST_F(ExperimentTest, MassThresholdFaultCountsMatchDistribution) {
       "test_experiment_mass_threshold.json",
       R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -2746,6 +2864,7 @@ TEST_F(ExperimentTest, MassThresholdFaultCountsMatchDistribution) {
       "StabilizerState",
       false,
       true,
+      0.85,
       false,
       false,
       1,
@@ -2771,7 +2890,7 @@ TEST_F(ExperimentTest, MassThresholdQuickErrorCorrectionSkipsCorrectableFaultCou
       "test_experiment_quick_mass_threshold.json",
       R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -2794,6 +2913,7 @@ TEST_F(ExperimentTest, MassThresholdQuickErrorCorrectionSkipsCorrectableFaultCou
       "StabilizerState",
       true,
       true,
+      0.85,
       false,
       false,
       1,
@@ -2823,7 +2943,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesContinuesAfterSingleMassSeed) {
       "test_experiment_adaptive_mass_single_seed.json",
       R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -2846,6 +2966,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesContinuesAfterSingleMassSeed) {
       "StabilizerState",
       false,
       true,
+      0.85,
       false,
       false,
       1,
@@ -2885,7 +3006,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesStopsWhenNewestFaultCountBarelyChangesMean
       "test_experiment_adaptive_mass_stable.json",
       R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -2908,6 +3029,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesStopsWhenNewestFaultCountBarelyChangesMean
       "StabilizerState",
       false,
       true,
+      0.85,
       false,
       false,
       1,
@@ -2944,7 +3066,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesReturnsNextFaultCountAfterMeaningfulChange
       "test_experiment_adaptive_mass_meaningful.json",
       R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -2967,6 +3089,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesReturnsNextFaultCountAfterMeaningfulChange
       "StabilizerState",
       false,
       true,
+      0.85,
       false,
       false,
       1,
@@ -3009,7 +3132,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesQuickErrorCorrectionSkipsCorrectableFaultC
       "test_experiment_adaptive_quick_skips_correctable.json",
       R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -3032,6 +3155,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesQuickErrorCorrectionSkipsCorrectableFaultC
       "StabilizerState",
       true,
       true,
+      0.85,
       false,
       false,
       1,
@@ -3075,7 +3199,7 @@ TEST_F(ExperimentTest, FaultCountRangeQuickErrorCorrectionStartsAtUncorrectableC
       "test_experiment_quick_fault_count_range.json",
       R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -3098,6 +3222,7 @@ TEST_F(ExperimentTest, FaultCountRangeQuickErrorCorrectionStartsAtUncorrectableC
       "StabilizerState",
       true,
       true,
+      0.85,
       false,
       true,
       0,
@@ -3127,7 +3252,7 @@ TEST_F(ExperimentTest, ModelDataUsesQuickCorrectableFaultCountIdealAnchor) {
       "test_experiment_model_data_quick_fault_count_ideal.json",
       R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -3150,6 +3275,7 @@ TEST_F(ExperimentTest, ModelDataUsesQuickCorrectableFaultCountIdealAnchor) {
       "StabilizerState",
       true,
       true,
+      0.85,
       false,
       false,
       1,
@@ -3185,7 +3311,7 @@ TEST_F(ExperimentTest, RejectionSamplingOffUsesFullGrid) {
       "test_experiment_no_rejection_sampling.json",
       R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -3226,6 +3352,506 @@ TEST_F(ExperimentTest, RejectionSamplingOffUsesFullGrid) {
 }
 
 ///////////////////////////////////////////
+/// @brief Absolute localized physical metrics produce one fixed reference model.
+///////////////////////////////////////////
+TEST_F(ExperimentTest, AbsoluteLocalizationUsesOneBookkeepingReference) {
+  const std::string noiseFile = CreateNoiseFile(
+      "test_experiment_absolute_rejection_reference.json",
+      R"json({
+  "useTwoQubitChannels": false,
+  "relativePhysicalMetricValues": false,
+  "logicalNoise": {
+    "gates": "ALL",
+    "initialization": false,
+    "measurement": false
+  },
+  "physicalNoise": [
+    { "gateType": "H", "channel": "Depolarizing", "channelInfidelity": 0.02 }
+  ]
+})json");
+  const std::tuple<double, double, std::size_t> noiseRange =
+      {1e-4, 1e-2, 5};
+  Experiment experiment(
+      "Memory(+Z|+Z)",
+      noiseFile,
+      noiseRange,
+      DEFAULT_PHYSICAL_METRIC,
+      "None",
+      {"Native"},
+      "StabilizerState",
+      false,
+      true,
+      0.85);
+
+  const auto references = experiment.GetNoiseParameters();
+  ASSERT_EQ(references.size(), 1u);
+  EXPECT_DOUBLE_EQ(references.front(), 1e-4);
+  const auto assignedValues =
+      experiment.GetChannelInfidelityList(
+          references.front());
+  EXPECT_EQ(assignedValues.size(), 5u);
+}
+
+///////////////////////////////////////////
+/// @brief Continuous rejection intervals partition every configured output point.
+///////////////////////////////////////////
+TEST_F(ExperimentTest, RejectionRangesContinuouslyPartitionConfiguredGrid) {
+  const std::tuple<double, double, std::size_t> noiseRange =
+      {1e-4, 1e-2, 5};
+  const bool priorResetCache = RESET_CACHE;
+  RESET_CACHE = true;
+  Experiment experiment(
+      "Memory(+Z|+Z)",
+      "Depolarizing[GateLevel]",
+      noiseRange,
+      DEFAULT_PHYSICAL_METRIC,
+      "None",
+      {"Native"},
+      "StabilizerState",
+      false,
+      true,
+      0.85);
+
+  const auto references = experiment.GetNoiseParameters();
+  RESET_CACHE = false;
+  ASSERT_FALSE(references.empty());
+  std::vector<
+      std::tuple<double, double>>
+      calculatedDiagnostics;
+  calculatedDiagnostics.reserve(references.size());
+  for (const double reference : references) {
+    const auto [lowerBound, upperBound] =
+        ExperimentLocalization(experiment).GetCoveredRange(
+            reference);
+    EXPECT_LE(lowerBound, reference);
+    EXPECT_GE(upperBound, reference);
+    calculatedDiagnostics.emplace_back(
+        lowerBound,
+        upperBound);
+  }
+
+  Experiment cachedExperiment(
+      "Memory(+Z|+Z)",
+      "Depolarizing[GateLevel]",
+      noiseRange,
+      DEFAULT_PHYSICAL_METRIC,
+      "None",
+      {"Native"},
+      "StabilizerState",
+      false,
+      true,
+      0.85);
+  const auto cachedReferences =
+      cachedExperiment.GetNoiseParameters();
+  ASSERT_EQ(cachedReferences, references);
+  for (std::size_t index = 0; index < references.size(); ++index) {
+    const auto [lowerBound, upperBound] =
+        ExperimentLocalization(cachedExperiment).GetCoveredRange(
+            cachedReferences[index]);
+    EXPECT_EQ(
+        std::make_tuple(
+            lowerBound,
+            upperBound),
+        calculatedDiagnostics[index]);
+  }
+
+  const auto configuredValues =
+      GenerateRange(1e-4, 1e-2, 5);
+  for (const double configuredValue : configuredValues) {
+    std::size_t assignmentCount = 0;
+    for (const double reference : references) {
+      const auto assignedValues =
+          experiment.GetChannelInfidelityList(reference);
+      if (std::any_of(
+              assignedValues.begin(),
+              assignedValues.end(),
+              [&](double assignedValue) {
+                return QuantizeDouble(assignedValue) ==
+                    QuantizeDouble(configuredValue);
+              })) {
+        ++assignmentCount;
+      }
+    }
+    EXPECT_EQ(assignmentCount, 1u)
+        << configuredValue;
+  }
+  RESET_CACHE = priorResetCache;
+}
+
+///////////////////////////////////////////
+/// @brief Target-mode transitions are retained in rejection-range cache diagnostics.
+///////////////////////////////////////////
+TEST_F(ExperimentTest, RejectionRangeDiagnosticsTrackTargetFaultCountTransitions) {
+  const ScopedTestResourcesPath scopedResourcesPath;
+  const bool priorResetCache = RESET_CACHE;
+  RESET_CACHE = true;
+  constexpr double minimumRejectionAcceptance = 0.85;
+  const std::tuple<double, double, std::size_t> noiseRange =
+      {1e-5, 1e-1, 3};
+  Experiment experiment(
+      "Memory(+Z|+Z)",
+      "AmplitudeDamping[GateLevel]",
+      noiseRange,
+      DEFAULT_PHYSICAL_METRIC,
+      "SteaneCode",
+      {"Native"},
+      "StabilizerState",
+      false,
+      true,
+      minimumRejectionAcceptance);
+
+  const auto references = experiment.GetNoiseParameters();
+  RESET_CACHE = false;
+  ASSERT_FALSE(references.empty());
+  const auto cacheEntries = ReadRejectionRangeCache(
+      RejectionRangeCacheFile(
+          experiment,
+          minimumRejectionAcceptance));
+  ASSERT_FALSE(cacheEntries.empty());
+  EXPECT_LE(
+      QuantizeDouble(cacheEntries.front().lowerBound),
+      QuantizeDouble(std::get<0>(noiseRange)));
+  EXPECT_GE(
+      QuantizeDouble(cacheEntries.back().upperBound),
+      QuantizeDouble(std::get<1>(noiseRange)));
+  EXPECT_LE(
+      QuantizeDouble(cacheEntries.front().lowerBound),
+      QuantizeDouble(cacheEntries.front().referenceParameter));
+  EXPECT_GE(
+      QuantizeDouble(cacheEntries.back().upperBound),
+      QuantizeDouble(cacheEntries.back().referenceParameter));
+  EXPECT_NE(
+      cacheEntries.front().lowerFaultCount,
+      cacheEntries.back().upperFaultCount);
+  for (const auto& entry : cacheEntries) {
+    EXPECT_GE(
+        entry.worstAcceptance,
+        minimumRejectionAcceptance - 1e-8);
+  }
+
+  Experiment cachedExperiment(
+      "Memory(+Z|+Z)",
+      "AmplitudeDamping[GateLevel]",
+      noiseRange,
+      DEFAULT_PHYSICAL_METRIC,
+      "SteaneCode",
+      {"Native"},
+      "StabilizerState",
+      false,
+      true,
+      minimumRejectionAcceptance);
+  EXPECT_EQ(cachedExperiment.GetNoiseParameters(), references);
+  const auto cachedEntries = ReadRejectionRangeCache(
+      RejectionRangeCacheFile(
+          cachedExperiment,
+          minimumRejectionAcceptance));
+  ASSERT_EQ(cachedEntries.size(), cacheEntries.size());
+  for (std::size_t index = 0;
+       index < cacheEntries.size();
+       ++index) {
+    EXPECT_EQ(
+        QuantizeDouble(cachedEntries[index].referenceParameter),
+        QuantizeDouble(cacheEntries[index].referenceParameter));
+    EXPECT_EQ(
+        QuantizeDouble(cachedEntries[index].lowerBound),
+        QuantizeDouble(cacheEntries[index].lowerBound));
+    EXPECT_EQ(
+        QuantizeDouble(cachedEntries[index].upperBound),
+        QuantizeDouble(cacheEntries[index].upperBound));
+    EXPECT_EQ(
+        QuantizeDouble(cachedEntries[index].worstAcceptance),
+        QuantizeDouble(cacheEntries[index].worstAcceptance));
+    EXPECT_EQ(
+        cachedEntries[index].lowerFaultCount,
+        cacheEntries[index].lowerFaultCount);
+    EXPECT_EQ(
+        cachedEntries[index].upperFaultCount,
+        cacheEntries[index].upperFaultCount);
+  }
+
+  RESET_CACHE = priorResetCache;
+}
+
+///////////////////////////////////////////
+/// @brief Mixed 1Q/2Q AVG and WRST rejection ranges resolve and partition the output grid.
+///////////////////////////////////////////
+TEST_F(ExperimentTest, MixedArityAverageAndWrstRejectionRangesResolve) {
+  const ScopedTestResourcesPath scopedResourcesPath;
+  ApplyTestPathRedirects();
+  const std::tuple<double, double, std::size_t> noiseRange =
+      {1e-4, 1e-2, 3};
+  const bool priorResetCache = RESET_CACHE;
+  const std::string circuitConfig = "Random(Brickwork|2|2|2)";
+  const std::string noiseScheme =
+      "Depolarizing[GateLevel(1|1|0.333)]";
+
+  for (const std::string physicalMetric : {
+           "ChannelInfidelity(AVG)",
+           "ChannelInfidelity(WRST)"}) {
+    RESET_CACHE = true;
+    Experiment experiment(
+        circuitConfig,
+        noiseScheme,
+        noiseRange,
+        physicalMetric,
+        "None",
+        {"Native"},
+        "StabilizerState",
+        false,
+        true,
+        0.85);
+
+    const auto references = experiment.GetNoiseParameters();
+    RESET_CACHE = false;
+    ASSERT_FALSE(references.empty()) << physicalMetric;
+    EXPECT_EQ(references.size(), 1u) << physicalMetric;
+
+    bool containsSingleQubitLocation = false;
+    bool containsTwoQubitLocation = false;
+    for (const auto& [circuitLocation, channelIndex] :
+         ExperimentLocalization(experiment).GetEncodedLocalizedSchedule()) {
+      (void)channelIndex;
+      if (circuitLocation.qubits.size() == 2 &&
+          TWO_QUBIT_OPERATIONS.contains(circuitLocation.operationType)) {
+        containsTwoQubitLocation = true;
+      } else {
+        containsSingleQubitLocation = true;
+      }
+    }
+    EXPECT_TRUE(containsSingleQubitLocation) << physicalMetric;
+    EXPECT_TRUE(containsTwoQubitLocation) << physicalMetric;
+
+    const auto configuredValues =
+        GenerateRange(1e-4, 1e-2, 3);
+    for (const double configuredValue : configuredValues) {
+      std::size_t assignmentCount = 0;
+      for (const double reference : references) {
+        const auto assignedValues =
+            experiment.GetChannelInfidelityList(reference);
+        if (std::any_of(
+                assignedValues.begin(),
+                assignedValues.end(),
+                [&](double assignedValue) {
+                  return QuantizeDouble(assignedValue) ==
+                      QuantizeDouble(configuredValue);
+                })) {
+          ++assignmentCount;
+        }
+      }
+      EXPECT_EQ(assignmentCount, 1u)
+          << physicalMetric << " at " << configuredValue;
+    }
+
+    Experiment cachedExperiment(
+        "Random(Brickwork|2|2|2)",
+        "Depolarizing[GateLevel(1|1|0.333)]",
+        noiseRange,
+        physicalMetric,
+        "None",
+        {"Native"},
+        "StabilizerState",
+        false,
+        true,
+        0.85);
+    EXPECT_EQ(cachedExperiment.GetNoiseParameters(), references)
+        << physicalMetric;
+
+    const auto experimentPath = Experiment::GetExperimentPath(
+        circuitConfig,
+        "None",
+        noiseScheme,
+        physicalMetric,
+        "StabilizerState",
+        "Native");
+    std::filesystem::remove_all(DATA_PATH / experimentPath);
+    std::filesystem::create_directories(
+        RESULTS_PATH / "CollatedData" / experimentPath);
+    const auto assignedValues =
+        experiment.GetChannelInfidelityList(references.front());
+    WriteTrialDataFile(
+        DATA_PATH / experimentPath /
+            ToScientificString(references.front()) /
+            "0_data.bin",
+        {1.0, 1.0});
+    const auto imported = experiment.Import(
+        references.front(),
+        assignedValues,
+        {0},
+        "Native",
+        2,
+        95.0,
+        false);
+    for (const double assignedValue : assignedValues) {
+      const std::int64_t assignedLane =
+          QuantizeDouble(assignedValue);
+      ASSERT_TRUE(imported.contains(assignedLane))
+          << physicalMetric << " at " << assignedValue;
+      ASSERT_TRUE(imported.at(assignedLane).contains(0))
+          << physicalMetric << " at " << assignedValue;
+      EXPECT_GT(
+          std::get<5>(imported.at(assignedLane).at(0)),
+          0.0)
+          << physicalMetric << " at " << assignedValue;
+    }
+  }
+
+  RESET_CACHE = priorResetCache;
+}
+
+///////////////////////////////////////////
+/// @brief Fixed-ratio mixed-arity rejection ranges retain their continuous partition.
+///////////////////////////////////////////
+TEST_F(ExperimentTest, FixedRatioMixedArityRejectionRangesRetainReferencePartition) {
+  const ScopedTestResourcesPath scopedResourcesPath;
+  ApplyTestPathRedirects();
+  const std::tuple<double, double, std::size_t> noiseRange =
+      {1e-5, 1e-1, 1000};
+  const bool priorResetCache = RESET_CACHE;
+  constexpr double minimumRejectionAcceptance = 0.99808;
+  const std::string circuitConfig =
+      "Random(Brickwork|2|2|2)";
+  const std::string noiseScheme =
+      "NonunitaryWithFixedRatios(3|92004|2|1|5)[GateLevel(1|1|0.333)]";
+
+  for (const std::string physicalMetric : {
+           "ChannelInfidelity(AVG)",
+           "ChannelInfidelity(WRST)"}) {
+    RESET_CACHE = true;
+    Experiment experiment(
+        circuitConfig,
+        noiseScheme,
+        noiseRange,
+        physicalMetric,
+        "None",
+        {"Native"},
+        "StabilizerState",
+        false,
+        true,
+        minimumRejectionAcceptance);
+
+    const auto references =
+        experiment.GetNoiseParameters();
+    RESET_CACHE = false;
+    ASSERT_FALSE(references.empty())
+        << physicalMetric;
+    EXPECT_LT(references.size(), std::get<2>(noiseRange))
+        << physicalMetric;
+
+    const auto configuredValues =
+        GenerateRange(1e-5, 1e-1, 1000);
+    for (const double configuredValue :
+         configuredValues) {
+      std::size_t assignmentCount = 0;
+      for (const double reference : references) {
+        const auto assignedValues =
+            experiment.GetChannelInfidelityList(
+                reference);
+        if (std::any_of(
+                assignedValues.begin(),
+                assignedValues.end(),
+                [&](double assignedValue) {
+                  return QuantizeDouble(assignedValue) ==
+                      QuantizeDouble(configuredValue);
+                })) {
+          ++assignmentCount;
+        }
+      }
+      EXPECT_EQ(assignmentCount, 1u)
+          << physicalMetric << " at "
+          << configuredValue;
+    }
+
+    Experiment cachedExperiment(
+        circuitConfig,
+        noiseScheme,
+        noiseRange,
+        physicalMetric,
+        "None",
+        {"Native"},
+        "StabilizerState",
+        false,
+        true,
+        minimumRejectionAcceptance);
+    EXPECT_EQ(
+        cachedExperiment.GetNoiseParameters(),
+        references)
+        << physicalMetric;
+  }
+
+  RESET_CACHE = priorResetCache;
+}
+
+///////////////////////////////////////////
+/// @brief Strict mixed-arity coverage refines references between the initial candidates.
+///////////////////////////////////////////
+TEST_F(ExperimentTest, StrictMixedArityRejectionSearchRefinesReferences) {
+  const ScopedTestResourcesPath scopedResourcesPath;
+  ApplyTestPathRedirects();
+  const bool priorResetCache = RESET_CACHE;
+  RESET_CACHE = true;
+  Experiment experiment(
+      "Random(Brickwork|2|2|2)",
+      "Depolarizing[GateLevel(1|1|0.333)]",
+      {1e-5, 1e-1, 1000},
+      "ChannelInfidelity(WRST)",
+      "None",
+      {"Native"},
+      "StabilizerState",
+      false,
+      true,
+      0.999);
+
+  const auto references = experiment.GetNoiseParameters();
+  RESET_CACHE = false;
+  ASSERT_FALSE(references.empty());
+  EXPECT_LT(references.size(), 1000u);
+
+  const auto completeCandidateReferences =
+      GenerateRange(1e-8, 1e-1, 1000, true);
+  const std::size_t candidateStride =
+      completeCandidateReferences.size() / 64;
+  std::set<std::int64_t> initialCandidateLanes = {
+      QuantizeDouble(1e-5),
+      QuantizeDouble(1e-1)};
+  for (std::size_t index = 0;
+       index < completeCandidateReferences.size();
+       index += candidateStride) {
+    initialCandidateLanes.insert(
+        QuantizeDouble(completeCandidateReferences[index]));
+  }
+  initialCandidateLanes.insert(
+      QuantizeDouble(completeCandidateReferences.back()));
+  EXPECT_TRUE(std::any_of(
+      references.begin(),
+      references.end(),
+      [&](double reference) {
+        return !initialCandidateLanes.contains(
+            QuantizeDouble(reference));
+      }));
+
+  const auto configuredValues = GenerateRange(1e-5, 1e-1, 1000);
+  for (const double configuredValue : configuredValues) {
+    std::size_t assignmentCount = 0;
+    for (const double reference : references) {
+      const auto assignedValues =
+          experiment.GetChannelInfidelityList(reference);
+      if (std::any_of(
+              assignedValues.begin(),
+              assignedValues.end(),
+              [&](double assignedValue) {
+                return QuantizeDouble(assignedValue) ==
+                    QuantizeDouble(configuredValue);
+              })) {
+        ++assignmentCount;
+      }
+    }
+    EXPECT_EQ(assignmentCount, 1u) << configuredValue;
+  }
+
+  RESET_CACHE = priorResetCache;
+}
+
+///////////////////////////////////////////
 /// @brief ModelData predictor uses circuit ideal anchor at shifted abscissa zero.
 ///////////////////////////////////////////
 TEST_F(ExperimentTest, ModelDataUsesIdealLogicalSuccessAnchor) {
@@ -3233,7 +3859,7 @@ TEST_F(ExperimentTest, ModelDataUsesIdealLogicalSuccessAnchor) {
       "test_experiment_model_data_ideal.json",
       R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -3292,7 +3918,7 @@ TEST_F(ExperimentTest, ModelDataCanonicalizesIntermediateMaxEndpointForFitOnly) 
       "test_experiment_model_data_canonical_endpoint.json",
       R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -3369,7 +3995,7 @@ TEST_F(ExperimentTest, ModelDataParameterUncertaintySmoke) {
       "test_experiment_model_data_mc.json",
       R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -3444,7 +4070,7 @@ TEST_F(ExperimentTest, ModelDataFitBandContainsMeanAtSampledK) {
       "test_experiment_model_data_fit_band.json",
       R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -3516,7 +4142,7 @@ TEST_F(ExperimentTest, ModelDataEndpointAnchorDoesNotHardFlattenTail) {
       "test_experiment_model_data_smooth_endpoint_tail.json",
       R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -3596,7 +4222,7 @@ TEST_F(ExperimentTest, ModelDataUsesExplicitEndpointInsteadOfLastObservedFaultCo
       "test_experiment_model_data_explicit_endpoint.json",
       R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -3670,7 +4296,7 @@ TEST_F(ExperimentTest, ModelDataHighVarianceEndpointFallsBackToHalf) {
       "test_experiment_model_data_high_variance_endpoint.json",
       R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -3736,7 +4362,7 @@ TEST_F(ExperimentTest, ModelDataObservedCanonicalOneEndpointStaysAtOne) {
       "test_experiment_model_data_canonical_one_endpoint.json",
       R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -3797,7 +4423,7 @@ TEST_F(ExperimentTest, ModelDataConstrainedMonteCarloBandsStayMonotoneNearBounds
       "test_experiment_model_data_constrained_mc_monotone.json",
       R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,
@@ -3871,7 +4497,7 @@ TEST_F(ExperimentTest, ModelDataFaultMassWeightedFitTracksRelevantKnownPoints) {
       "test_experiment_model_data_fault_mass_weighted_fit.json",
       R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": true,

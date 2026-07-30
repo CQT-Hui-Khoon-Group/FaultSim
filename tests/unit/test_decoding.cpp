@@ -716,7 +716,7 @@ TEST_F(DecodingTest, MWPMUsesActiveLocalizedProbabilitiesAndRejectsIncompleteTop
         noiseFilename,
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": false,
+  "relativePhysicalMetricValues": false,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": false,

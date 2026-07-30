@@ -601,9 +601,9 @@ static double SampleRotatedKMaxMeanExpectationFromFaultEvents(
     const std::size_t sampleCount,
     std::mt19937& rng) {
   const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
-  const auto& weights = noise.localization().GetEncodedLocalizedWeights();
+  const auto& weights = noise.localization().GetEncodedLocalizedMultipliers();
   if (schedule.size() != weights.size()) {
-    throw std::runtime_error("SampleRotatedKMaxMeanExpectationFromFaultEvents: localized schedule/weight size mismatch");
+    throw std::runtime_error("SampleRotatedKMaxMeanExpectationFromFaultEvents: localized schedule/multiplier size mismatch");
   }
   auto [noiseParameter, faultCount] = noise.localization().GetNoiseParameter();
   (void)(faultCount);
@@ -620,11 +620,11 @@ static double SampleRotatedKMaxMeanExpectationFromFaultEvents(
     for (std::size_t scheduleIndex = 0; scheduleIndex < schedule.size(); ++scheduleIndex) {
       const auto& [location, channelIndex] = schedule[scheduleIndex];
       const std::string locationKey = RotatedLocationKey(location);
-      const double effectiveInfidelity = noise.RelativeChannelInfidelity() ?
+      const double effectivePhysicalMetricValue = noise.RelativePhysicalMetricValues() ?
           (weights[scheduleIndex] * noiseParameter) :
           weights[scheduleIndex];
       const auto& distribution = noise.GetChannel(channelIndex)().GetSamplingDistribution(
-          effectiveInfidelity,
+          effectivePhysicalMetricValue,
           RotatedFaultChannelArity(noise, location));
       std::vector<std::string> sampledLabels;
       sampledLabels.reserve(distribution.size());

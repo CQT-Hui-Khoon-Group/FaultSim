@@ -1531,11 +1531,15 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
       return false;
     }
     for (int variableIndex = 0; variableIndex < numVars; ++variableIndex) {
+      const double boundValidationTolerance =
+          variableIndex == numVars - 1
+              ? solverPrimalTolerance
+              : 2.0 * solverPrimalTolerance;
       if (!std::isfinite(candidate[variableIndex]) ||
           candidate[variableIndex] <
-              lowerBounds[variableIndex] - solverPrimalTolerance ||
+              lowerBounds[variableIndex] - boundValidationTolerance ||
           candidate[variableIndex] >
-              upperBounds[variableIndex] + solverPrimalTolerance) {
+              upperBounds[variableIndex] + boundValidationTolerance) {
         return false;
       }
     }
@@ -2996,6 +3000,609 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
   }
 }
 
+namespace {
+
+constexpr double STABLE_DISTRIBUTION_SUPPORT_THRESHOLD = 1e-15;
+constexpr double STABLE_DISTRIBUTION_L1_FACTOR = 1.05;
+
+std::unordered_map<std::string, double>
+PreserveRestrictedDistributionSupport(
+    const Eigen::MatrixXd& channelPTM,
+    const std::unordered_map<std::string, double>& distribution,
+    const std::unordered_map<std::string, double>& requiredDistribution,
+    const std::unordered_map<std::string, Eigen::MatrixXd>& restrictedBasis) {
+  if (!distribution.contains("I") ||
+      !requiredDistribution.contains("I")) {
+    throw std::runtime_error(
+        "CalculateRestrictedChannelDistribution: identity is required for stable support.");
+  }
+
+  const double gamma =
+      1.0 -
+      distribution.at("I");
+  if (!(gamma > 0.0) ||
+      !std::isfinite(gamma)) {
+    throw std::runtime_error(
+        "CalculateRestrictedChannelDistribution: invalid nonidentity scale for stable support.");
+  }
+
+  std::vector<std::string> labels;
+  labels.reserve(
+      requiredDistribution.size());
+  for (const auto& [label, _] :
+       requiredDistribution) {
+    if (label != "I") {
+      labels.push_back(label);
+    }
+  }
+  std::sort(
+      labels.begin(),
+      labels.end());
+
+  const Eigen::Index numPTMEntries =
+      channelPTM.size();
+  Eigen::MatrixXd affineMatrix(
+      numPTMEntries + 1,
+      CheckedIntegerCast<Eigen::Index>(
+          labels.size(),
+          "PreserveRestrictedDistributionSupport label count"));
+  Eigen::VectorXd proxyWeights(
+      CheckedIntegerCast<Eigen::Index>(
+          labels.size(),
+          "PreserveRestrictedDistributionSupport proxy count"));
+
+  for (std::size_t labelIndex = 0;
+       labelIndex < labels.size();
+       ++labelIndex) {
+    const std::string& label =
+        labels[labelIndex];
+    if (!restrictedBasis.contains(label)) {
+      throw std::runtime_error(
+          "CalculateRestrictedChannelDistribution: stable label " +
+          label +
+          " is missing from the restricted basis.");
+    }
+
+    const Eigen::Index columnIndex =
+        CheckedIntegerCast<Eigen::Index>(
+            labelIndex,
+            "PreserveRestrictedDistributionSupport column index");
+    affineMatrix.col(columnIndex)
+        .head(numPTMEntries) =
+        restrictedBasis.at(label)
+            .reshaped(
+                numPTMEntries,
+                1);
+    affineMatrix(
+        numPTMEntries,
+        columnIndex) =
+        1.0;
+    const double quasiWeight =
+        distribution.contains(label)
+            ? distribution.at(label)
+            : 0.0;
+    proxyWeights(columnIndex) =
+        quasiWeight /
+        gamma;
+  }
+
+  Eigen::FullPivLU<Eigen::MatrixXd>
+      decomposition(
+          affineMatrix);
+  decomposition.setThreshold(1e-10);
+  const Eigen::MatrixXd kernel =
+      decomposition.kernel();
+
+  const double minimumProxyL1 =
+      proxyWeights.lpNorm<1>();
+  const double maximumProxyL1 =
+      STABLE_DISTRIBUTION_L1_FACTOR *
+          minimumProxyL1 +
+      1e-10;
+
+  std::vector<Eigen::Index>
+      missingIndices;
+  for (Eigen::Index labelIndex = 0;
+       labelIndex < proxyWeights.size();
+       ++labelIndex) {
+    if (std::abs(
+            gamma *
+            proxyWeights(labelIndex)) <
+        STABLE_DISTRIBUTION_SUPPORT_THRESHOLD) {
+      missingIndices.push_back(
+          labelIndex);
+    }
+  }
+
+  if (!missingIndices.empty()) {
+    if (kernel.cols() == 0) {
+      throw std::runtime_error(
+          "CalculateRestrictedChannelDistribution: the stable basis has no nullspace.");
+    }
+
+    const int numLabels =
+        CheckedIntegerCast<int>(
+            labels.size(),
+            "PreserveRestrictedDistributionSupport optimization label count");
+    const int numVariables =
+        2 * numLabels;
+    CoinPackedMatrix supportMatrix(
+        false,
+        0,
+        0);
+    supportMatrix.setDimensions(
+        0,
+        numVariables);
+    Eigen::VectorXd targetVector(
+        numPTMEntries + 1);
+    targetVector.head(
+        numPTMEntries) =
+        (channelPTM -
+         distribution.at("I") *
+             restrictedBasis.at("I"))
+            .reshaped(
+                numPTMEntries,
+                1) /
+        gamma;
+    targetVector(
+        numPTMEntries) =
+        1.0;
+
+    for (Eigen::Index rowIndex = 0;
+         rowIndex < targetVector.size();
+         ++rowIndex) {
+      CoinPackedVector row;
+      for (int labelIndex = 0;
+           labelIndex < numLabels;
+           ++labelIndex) {
+        const double value =
+            affineMatrix(
+                rowIndex,
+                labelIndex);
+        if (value != 0.0) {
+          row.insert(
+              labelIndex,
+              value);
+        }
+      }
+      supportMatrix.appendRow(
+          row);
+    }
+    for (int labelIndex = 0;
+         labelIndex < numLabels;
+         ++labelIndex) {
+      CoinPackedVector positiveAbsoluteRow;
+      positiveAbsoluteRow.insert(
+          labelIndex,
+          1.0);
+      positiveAbsoluteRow.insert(
+          numLabels + labelIndex,
+          -1.0);
+      supportMatrix.appendRow(
+          positiveAbsoluteRow);
+
+      CoinPackedVector negativeAbsoluteRow;
+      negativeAbsoluteRow.insert(
+          labelIndex,
+          -1.0);
+      negativeAbsoluteRow.insert(
+          numLabels + labelIndex,
+          -1.0);
+      supportMatrix.appendRow(
+          negativeAbsoluteRow);
+    }
+
+    std::vector<double> objective(
+        CheckedIntegerCast<std::size_t>(
+            numVariables,
+            "PreserveRestrictedDistributionSupport objective count"),
+        0.0);
+    for (int labelIndex = 0;
+         labelIndex < numLabels;
+         ++labelIndex) {
+      objective[
+          CheckedIntegerCast<std::size_t>(
+              numLabels + labelIndex,
+              "PreserveRestrictedDistributionSupport objective index")] =
+          1.0;
+    }
+
+    std::vector<double> rowLowerBounds;
+    std::vector<double> rowUpperBounds;
+    rowLowerBounds.reserve(
+        CheckedIntegerCast<std::size_t>(
+            targetVector.size() +
+                2 * numLabels,
+            "PreserveRestrictedDistributionSupport row-bound count"));
+    rowUpperBounds.reserve(
+        rowLowerBounds.capacity());
+    for (Eigen::Index rowIndex = 0;
+         rowIndex < targetVector.size();
+         ++rowIndex) {
+      rowLowerBounds.push_back(
+          targetVector(rowIndex));
+      rowUpperBounds.push_back(
+          targetVector(rowIndex));
+    }
+    for (int labelIndex = 0;
+         labelIndex < numLabels;
+         ++labelIndex) {
+      rowLowerBounds.push_back(
+          -COIN_DBL_MAX);
+      rowUpperBounds.push_back(
+          0.0);
+      rowLowerBounds.push_back(
+          -COIN_DBL_MAX);
+      rowUpperBounds.push_back(
+          0.0);
+    }
+
+    const double minimumProxyMagnitude =
+        2.0 *
+        STABLE_DISTRIBUTION_SUPPORT_THRESHOLD /
+        gamma;
+    Eigen::VectorXd globallyAdjustedProxyWeights;
+    double globallyAdjustedProxyL1 =
+        std::numeric_limits<double>::infinity();
+    std::mt19937_64 generator(
+        0x51A81EULL);
+    std::uniform_real_distribution<double>
+        randomCoefficient(
+            -1.0,
+            1.0);
+    for (std::size_t directionAttempt = 0;
+         directionAttempt < 128;
+         ++directionAttempt) {
+      Eigen::VectorXd kernelCoefficients(
+          kernel.cols());
+      for (Eigen::Index kernelIndex = 0;
+           kernelIndex < kernel.cols();
+           ++kernelIndex) {
+        kernelCoefficients(kernelIndex) =
+            randomCoefficient(
+                generator);
+      }
+      Eigen::VectorXd direction =
+          kernel *
+          kernelCoefficients;
+      const double directionScale =
+          direction.lpNorm<Eigen::Infinity>();
+      if (!(directionScale > 0.0) ||
+          !std::isfinite(directionScale)) {
+        continue;
+      }
+      direction /=
+          directionScale;
+
+      for (const double directionSign :
+           {-1.0, 1.0}) {
+        double eta = 0.0;
+        bool usableDirection = true;
+        for (const Eigen::Index missingIndex :
+             missingIndices) {
+          const double directionValue =
+              std::abs(
+                  direction(
+                      missingIndex));
+          if (directionValue <=
+              1e-12) {
+            usableDirection = false;
+            break;
+          }
+          eta =
+              std::max(
+                  eta,
+                  (minimumProxyMagnitude +
+                   std::abs(
+                       proxyWeights(
+                           missingIndex))) /
+                      directionValue);
+        }
+        if (!usableDirection) {
+          continue;
+        }
+
+        const Eigen::VectorXd candidate =
+            proxyWeights +
+            directionSign *
+                eta *
+                direction;
+        const double candidateProxyL1 =
+            candidate.lpNorm<1>();
+        if (!candidate.allFinite() ||
+            candidateProxyL1 >
+                maximumProxyL1) {
+          continue;
+        }
+
+        bool completeSupport = true;
+        for (Eigen::Index labelIndex = 0;
+             labelIndex < candidate.size();
+             ++labelIndex) {
+          if (std::abs(
+                  gamma *
+                  candidate(labelIndex)) <
+              STABLE_DISTRIBUTION_SUPPORT_THRESHOLD) {
+            completeSupport = false;
+            break;
+          }
+        }
+        if (completeSupport &&
+            candidateProxyL1 <
+                globallyAdjustedProxyL1) {
+          globallyAdjustedProxyWeights =
+              candidate;
+          globallyAdjustedProxyL1 =
+              candidateProxyL1;
+        }
+      }
+    }
+    if (globallyAdjustedProxyWeights.size() !=
+        0) {
+      proxyWeights =
+          std::move(
+              globallyAdjustedProxyWeights);
+    }
+
+    const auto SolveForSupportSigns =
+        [&](const std::vector<int>& supportSigns)
+        -> std::optional<Eigen::VectorXd> {
+      std::vector<double> lowerBounds(
+          CheckedIntegerCast<std::size_t>(
+              numVariables,
+              "PreserveRestrictedDistributionSupport lower-bound count"),
+          -COIN_DBL_MAX);
+      std::vector<double> upperBounds(
+          lowerBounds.size(),
+          COIN_DBL_MAX);
+      for (int labelIndex = 0;
+           labelIndex < numLabels;
+           ++labelIndex) {
+        const int supportSign =
+            supportSigns[
+                CheckedIntegerCast<std::size_t>(
+                    labelIndex,
+                    "PreserveRestrictedDistributionSupport sign index")];
+        if (supportSign > 0) {
+          lowerBounds[
+              CheckedIntegerCast<std::size_t>(
+                  labelIndex,
+                  "PreserveRestrictedDistributionSupport positive support index")] =
+              minimumProxyMagnitude;
+        } else if (supportSign < 0) {
+          upperBounds[
+              CheckedIntegerCast<std::size_t>(
+                  labelIndex,
+                  "PreserveRestrictedDistributionSupport negative support index")] =
+              -minimumProxyMagnitude;
+        }
+        lowerBounds[
+            CheckedIntegerCast<std::size_t>(
+                numLabels + labelIndex,
+                "PreserveRestrictedDistributionSupport absolute lower-bound index")] =
+            0.0;
+      }
+
+      ClpSimplex supportModel;
+      supportModel.setLogLevel(0);
+      supportModel.setPrimalTolerance(1e-9);
+      supportModel.loadProblem(
+          supportMatrix,
+          lowerBounds.data(),
+          upperBounds.data(),
+          objective.data(),
+          rowLowerBounds.data(),
+          rowUpperBounds.data());
+      supportModel.primal();
+      if (supportModel.status() != 0 ||
+          supportModel.problemStatus() != 0) {
+        supportModel.dual();
+      }
+      const double* supportSolution =
+          supportModel.primalColumnSolution();
+      if (supportModel.status() != 0 ||
+          supportModel.problemStatus() != 0 ||
+          supportSolution == nullptr) {
+        return std::nullopt;
+      }
+
+      Eigen::VectorXd candidate =
+          Eigen::Map<const Eigen::VectorXd>(
+              supportSolution,
+              numLabels);
+      if (!candidate.allFinite() ||
+          candidate.lpNorm<1>() >
+              maximumProxyL1) {
+        return std::nullopt;
+      }
+      return candidate;
+    };
+
+    std::vector<int> supportSigns(
+        labels.size(),
+        0);
+    for (Eigen::Index labelIndex = 0;
+         labelIndex < proxyWeights.size();
+         ++labelIndex) {
+      if (std::abs(
+              gamma *
+              proxyWeights(labelIndex)) >=
+          STABLE_DISTRIBUTION_SUPPORT_THRESHOLD) {
+        supportSigns[
+            CheckedIntegerCast<std::size_t>(
+                labelIndex,
+                "PreserveRestrictedDistributionSupport existing sign index")] =
+            proxyWeights(labelIndex) >= 0.0
+                ? 1
+                : -1;
+      }
+    }
+
+    while (true) {
+      const auto missingSignIt =
+          std::find(
+              supportSigns.begin(),
+              supportSigns.end(),
+              0);
+      if (missingSignIt ==
+          supportSigns.end()) {
+        break;
+      }
+      const std::size_t missingIndex =
+          CheckedIntegerCast<std::size_t>(
+              std::distance(
+                  supportSigns.begin(),
+                  missingSignIt),
+              "PreserveRestrictedDistributionSupport missing sign index");
+
+      std::optional<Eigen::VectorXd>
+          bestCandidate;
+      double bestCandidateL1 =
+          std::numeric_limits<double>::infinity();
+      for (const int supportSign :
+           {-1, 1}) {
+        supportSigns[
+            missingIndex] =
+            supportSign;
+        auto candidate =
+            SolveForSupportSigns(
+                supportSigns);
+        if (candidate.has_value() &&
+            candidate->lpNorm<1>() <
+                bestCandidateL1) {
+          bestCandidateL1 =
+              candidate->lpNorm<1>();
+          bestCandidate =
+              std::move(candidate);
+        }
+      }
+      if (!bestCandidate.has_value()) {
+        const std::size_t unresolvedSupportCount =
+            CheckedIntegerCast<std::size_t>(
+                std::count(
+                    supportSigns.begin(),
+                    supportSigns.end(),
+                    0),
+                "PreserveRestrictedDistributionSupport unresolved support count");
+        throw std::runtime_error(
+            "CalculateRestrictedChannelDistribution: stable support cannot be preserved within the proxy-L1 allowance; required_labels=" +
+            std::to_string(labels.size()) +
+            ", unresolved_labels=" +
+            std::to_string(unresolvedSupportCount) +
+            ", minimum_proxy_l1=" +
+            ToScientificString(minimumProxyL1) +
+            ", maximum_proxy_l1=" +
+            ToScientificString(maximumProxyL1) +
+            ".");
+      }
+
+      proxyWeights =
+          std::move(
+              bestCandidate.value());
+      supportSigns[
+          missingIndex] =
+          proxyWeights(
+              CheckedIntegerCast<Eigen::Index>(
+                  missingIndex,
+                  "PreserveRestrictedDistributionSupport selected sign index")) >= 0.0
+              ? 1
+              : -1;
+      for (Eigen::Index labelIndex = 0;
+           labelIndex < proxyWeights.size();
+           ++labelIndex) {
+        if (supportSigns[
+                CheckedIntegerCast<std::size_t>(
+                    labelIndex,
+                    "PreserveRestrictedDistributionSupport updated sign index")] ==
+                0 &&
+            std::abs(
+                gamma *
+                proxyWeights(labelIndex)) >=
+                STABLE_DISTRIBUTION_SUPPORT_THRESHOLD) {
+          supportSigns[
+              CheckedIntegerCast<std::size_t>(
+                  labelIndex,
+                  "PreserveRestrictedDistributionSupport activated sign index")] =
+              proxyWeights(labelIndex) >= 0.0
+                  ? 1
+                  : -1;
+        }
+      }
+    }
+  }
+
+  std::unordered_map<std::string, double>
+      stableDistribution;
+  stableDistribution.reserve(
+      requiredDistribution.size());
+  stableDistribution["I"] =
+      distribution.at("I");
+  for (std::size_t labelIndex = 0;
+       labelIndex < labels.size();
+       ++labelIndex) {
+    const Eigen::Index vectorIndex =
+        CheckedIntegerCast<Eigen::Index>(
+            labelIndex,
+            "PreserveRestrictedDistributionSupport output index");
+    const double quasiWeight =
+        gamma *
+        proxyWeights(vectorIndex);
+    if (!std::isfinite(quasiWeight) ||
+        std::abs(quasiWeight) <
+            STABLE_DISTRIBUTION_SUPPORT_THRESHOLD) {
+      throw std::runtime_error(
+          "CalculateRestrictedChannelDistribution: stable support remains incomplete.");
+    }
+    stableDistribution[
+        labels[labelIndex]] =
+        quasiWeight;
+  }
+
+  double weightSum = 0.0;
+  Eigen::MatrixXd reconstructedPTM =
+      Eigen::MatrixXd::Zero(
+          channelPTM.rows(),
+          channelPTM.cols());
+  for (const auto& [label, weight] :
+       stableDistribution) {
+    weightSum += weight;
+    reconstructedPTM +=
+        weight *
+        restrictedBasis.at(label);
+  }
+  if (std::abs(weightSum - 1.0) >
+          1e-8 ||
+      !reconstructedPTM.isApprox(
+          channelPTM,
+          1e-8)) {
+    throw std::runtime_error(
+        "CalculateRestrictedChannelDistribution: stable support adjustment changed the represented channel.");
+  }
+
+  const auto samplingDistribution =
+      CalculateSamplingDistribution(
+          stableDistribution);
+  double samplingWeightSum = 0.0;
+  for (const auto& [_, weight] :
+       samplingDistribution) {
+    if (!std::isfinite(weight) ||
+        weight < 0.0) {
+      throw std::runtime_error(
+          "CalculateRestrictedChannelDistribution: stable sampling distribution is invalid.");
+    }
+    samplingWeightSum += weight;
+  }
+  if (std::abs(samplingWeightSum - 1.0) >
+      1e-8) {
+    throw std::runtime_error(
+        "CalculateRestrictedChannelDistribution: stable sampling distribution is not normalized.");
+  }
+
+  return stableDistribution;
+}
+
+}
+
 std::unordered_map<std::string, double> CalculateRestrictedChannelDistribution(
     const Eigen::MatrixXd& channelPTM,
     const double targetInfidelity,
@@ -3032,7 +3639,16 @@ std::unordered_map<std::string, double> CalculateRestrictedChannelDistribution(
     restrictedBasis.emplace(label, relevantBasisChannelPTMs.at(label));
   }
   try {
-    return CalculateChannelDistribution(channelPTM, targetInfidelity, restrictedBasis);
+    const auto distribution =
+        CalculateChannelDistribution(
+            channelPTM,
+            targetInfidelity,
+            restrictedBasis);
+    return PreserveRestrictedDistributionSupport(
+        channelPTM,
+        distribution,
+        initialDistribution,
+        restrictedBasis);
   } catch (const std::runtime_error& error) {
     throw std::runtime_error(
         "CalculateRestrictedChannelDistribution: restricted solve failed for the supplied basis. " +

@@ -56,25 +56,6 @@ Noise::Noise(
     channelLabelToIndex[channelScheme] = 0;
   }
 
-  if (this->physicalMetric == "ChannelInfidelity(AVG)" && UseTwoQubitChannels()) {
-    const auto [minNoiseParameter, maxNoiseParameter, resolution] = noiseRange;
-    const auto noiseParameters = GenerateRange(minNoiseParameter, maxNoiseParameter, resolution);
-    constexpr double tolerance = 1e-6;
-    for (const auto& channel : channels) {
-      for (const double noiseParameter : noiseParameters) {
-        const double singleQubitInfidelity =
-            channel().ResolveChannelInfidelity(noiseParameter, 1, this->physicalMetric);
-        const double twoQubitInfidelity =
-            channel().ResolveChannelInfidelity(noiseParameter, 2, this->physicalMetric);
-        const double denominator = std::max({1.0, std::abs(singleQubitInfidelity), std::abs(twoQubitInfidelity)});
-        if (std::abs(singleQubitInfidelity - twoQubitInfidelity) / denominator > tolerance) {
-          throw std::invalid_argument(
-              "Noise: PhysicalMetric ChannelInfidelity(AVG) is ambiguous for true two-qubit localized channels in " +
-              noiseScheme + ". The 1q and 2q AVG-to-WRST mappings differ.");
-        }
-      }
-    }
-  }
 }
 
 std::string Noise::GetNoiseIdentifier(
@@ -165,12 +146,8 @@ uint8_t Noise::GetChannelIndex(
   return channelLabelToIndex.at(channelIdentifier);
 }
 
-uint8_t Noise::GetDefaultChannelIndex() const {
-  return 0;
-}
-
-bool Noise::RelativeChannelInfidelity() const {
-  return localization().RelativeChannelInfidelity();
+bool Noise::RelativePhysicalMetricValues() const {
+  return localization().RelativePhysicalMetricValues();
 }
 
 bool Noise::UseTwoQubitChannels() const {

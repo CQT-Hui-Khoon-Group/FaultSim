@@ -56,7 +56,57 @@ class NonunitaryWithFixedRatios : public ChannelBase {
         double channelInfidelity,
         std::size_t numQubits) const override;
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Reports that the normalized nonidentity ratios are fixed by construction.
+    ////////////////////////////////////////////////////////////
+    bool HasParameterIndependentConditionalDistribution(
+        std::size_t numQubits) const override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Resolves WRST infidelity using the channel's linear strength scaling.
+    ///
+    /// @param targetInfidelity Target WRST channel infidelity.
+    /// @param numQubits Channel arity.
+    /// @return Channel strength that yields @p targetInfidelity.
+    ////////////////////////////////////////////////////////////
+    double ComputeChannelStrengthAtTargetInfidelity(
+        double targetInfidelity,
+        std::size_t numQubits) const override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Resolves average infidelity using the channel's linear strength scaling.
+    ///
+    /// @param targetInfidelity Target average channel infidelity.
+    /// @param numQubits Channel arity.
+    /// @return Channel strength that yields @p targetInfidelity.
+    ////////////////////////////////////////////////////////////
+    double ComputeChannelStrengthAtTargetAverageInfidelity(
+        double targetInfidelity,
+        std::size_t numQubits) const override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Converts configured AVG values directly to canonical WRST infidelity.
+    ///
+    /// @param noiseParameter Value in the configured physical metric.
+    /// @param numQubits Channel arity.
+    /// @param physicalMetric Canonical physical metric identifier.
+    /// @return Canonical WRST channel infidelity.
+    ////////////////////////////////////////////////////////////
+    double ResolveChannelInfidelity(
+        double noiseParameter,
+        std::size_t numQubits,
+        const std::string& physicalMetric) const override;
+
   private:
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns the WRST and AVG infidelity per unit channel strength.
+    ///
+    /// @param numQubits Channel arity.
+    /// @return Pair `(WRST per strength, AVG per strength)`.
+    ////////////////////////////////////////////////////////////
+    std::pair<double, double> GetInfidelityPerStrength(
+        std::size_t numQubits) const;
+
     ////////////////////////////////////////////////////////////
     /// @brief Parses the `args` string to extract the number of non-identity
     ///        terms and a unique identifier.
@@ -83,8 +133,8 @@ class NonunitaryWithFixedRatios : public ChannelBase {
     /// the `a_i` values and retries.
     ///
     /// For each test infidelity it also verifies two-qubit Kraus completeness
-    /// @f$\sum_i K_i^\dagger K_i = I@f$ using the same strength search as runtime
-    /// (`ComputeChannelStrengthAtTargetInfidelity` with `numQubits == 2`).
+    /// @f$\sum_i K_i^\dagger K_i = I@f$ and agreement between the analytic
+    /// and Kraus-derived PTMs.
     ///
     /// @note This check verifies that the generated channel satisfies the required quantum-channel constraints.
     ///
@@ -231,6 +281,11 @@ class NonunitaryWithFixedRatios : public ChannelBase {
     /// @brief Mapping from each selected single-qubit label @f$S_i@f$ to a correlated two-qubit label @f$D_i@f$.
     ///////////////////////////////////////////
     mutable std::unordered_map<std::string, std::string> twoQubitCorrelatedLabels;
+
+    ///////////////////////////////////////////
+    /// @brief WRST and AVG infidelity per unit strength, keyed by channel arity.
+    ///////////////////////////////////////////
+    mutable std::unordered_map<std::size_t, std::pair<double, double>> infidelityPerStrengthByQubitCount;
 };
 
 #endif  // NONUNITARY_WITH_FIXED_RATIOS_HPP

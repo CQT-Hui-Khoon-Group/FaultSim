@@ -12,6 +12,8 @@
 
 #include "Depolarizing.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <limits>
 
 Depolarizing::Depolarizing(
@@ -203,6 +205,75 @@ std::unordered_map<std::string, double> Depolarizing::GetExactDistribution(
   cachedExactDist[numQubits].insert(infidelityLane);
 
   return distribution;
+}
+
+bool Depolarizing::HasParameterIndependentConditionalDistribution(
+    std::size_t numQubits) const {
+  return numQubits == 1 ||
+      (pauliRatios.at("X") == pauliRatios.at("Y") &&
+       pauliRatios.at("X") == pauliRatios.at("Z"));
+}
+
+double Depolarizing::ComputeChannelStrengthAtTargetInfidelity(
+    double targetInfidelity,
+    std::size_t numQubits) const {
+  const bool allRatiosEqual =
+      pauliRatios.at("X") == pauliRatios.at("Y") &&
+      pauliRatios.at("X") == pauliRatios.at("Z");
+  if (!allRatiosEqual) {
+    return ChannelBase::ComputeChannelStrengthAtTargetInfidelity(
+        targetInfidelity,
+        numQubits);
+  }
+
+  const double dimension = std::pow(2.0, numQubits);
+  const double maximumInfidelity = dimension / (dimension + 1.0);
+  if (targetInfidelity < 0.0 ||
+      targetInfidelity > maximumInfidelity + 1e-12) {
+    throw std::runtime_error(
+        "Depolarizing::ComputeChannelStrengthAtTargetInfidelity: target infidelity is outside the reachable range.");
+  }
+  return std::clamp(
+      targetInfidelity * (dimension + 1.0) / dimension,
+      0.0,
+      1.0);
+}
+
+double Depolarizing::ComputeChannelStrengthAtTargetAverageInfidelity(
+    double targetInfidelity,
+    std::size_t numQubits) const {
+  const bool allRatiosEqual =
+      pauliRatios.at("X") == pauliRatios.at("Y") &&
+      pauliRatios.at("X") == pauliRatios.at("Z");
+  if (!allRatiosEqual) {
+    return ChannelBase::ComputeChannelStrengthAtTargetAverageInfidelity(
+        targetInfidelity,
+        numQubits);
+  }
+  return ComputeChannelStrengthAtTargetInfidelity(
+      targetInfidelity,
+      numQubits);
+}
+
+double Depolarizing::ResolveChannelInfidelity(
+    double noiseParameter,
+    std::size_t numQubits,
+    const std::string& physicalMetric) const {
+  const bool allRatiosEqual =
+      pauliRatios.at("X") == pauliRatios.at("Y") &&
+      pauliRatios.at("X") == pauliRatios.at("Z");
+  if (allRatiosEqual &&
+      physicalMetric == "ChannelInfidelity(AVG)") {
+    const double channelStrength =
+        ComputeChannelStrengthAtTargetAverageInfidelity(noiseParameter, numQubits);
+    cachedChannelStrengths[numQubits][QuantizeDouble(noiseParameter)] =
+        channelStrength;
+    return noiseParameter;
+  }
+  return ChannelBase::ResolveChannelInfidelity(
+      noiseParameter,
+      numQubits,
+      physicalMetric);
 }
 
 std::unique_ptr<ChannelBase> Depolarizing::Clone() const {

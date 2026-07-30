@@ -16,6 +16,8 @@
 #include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <iomanip>
+#include <limits>
 #include <numeric>
 
 Unitary::Unitary(
@@ -128,12 +130,32 @@ void Unitary::SetRandomRotation() {
     }
   } else {
     // Generate and save new random angles
+    ClearCachePath(
+        GetChannelDir() /
+        GetChannelIdentifier(true) /
+        "StableDistributions" /
+        "1q.bin");
+    ClearCachePath(
+        GetChannelDir() /
+        GetChannelIdentifier(true) /
+        "StableDistributions" /
+        "2q.bin");
     GenerateRandomRotation();
     std::ofstream file(rotationFile);
     if (!file) {
       throw std::runtime_error("Error writing rotation angles to file.");
     }
-    file << theta << " " << phi;
+    file << std::setprecision(std::numeric_limits<double>::max_digits10) << theta << " " << phi;
+    file.close();
+    if (!file) {
+      throw std::runtime_error("Error writing rotation angles to file.");
+    }
+    SaveStableChannelDistributionToFile(
+        1,
+        cachedStableChannelDistributions.at(1));
+    SaveStableChannelDistributionToFile(
+        2,
+        cachedStableChannelDistributions.at(2));
   }
 }
 
@@ -142,43 +164,28 @@ void Unitary::GenerateRandomRotation() {
   std::mt19937 gen(rd());
   std::normal_distribution<double> dist(0.0, 1.0);
 
-  // Define the range of infidelities to check
-  std::size_t resolution = 9;
-  double upperBound = 1e-1;
-  double lowerBound = 1e-9;
-  const double REFERENCE_INFIDELITY = 1e-3;
+  const std::size_t resolution = 9;
+  const double upperBound = 1e-1;
+  const double lowerBound = 1e-9;
+  const double minimumStableInfidelity = 1e-8;
   std::vector<double> infidelities = GenerateRange(lowerBound, upperBound, resolution, true);
   std::sort(infidelities.begin(), infidelities.end());
-  const std::int64_t referenceLane = QuantizeDouble(REFERENCE_INFIDELITY);
-  std::size_t referenceIndex = 0;
-  while (referenceIndex < infidelities.size() &&
-         QuantizeDouble(infidelities[referenceIndex]) != referenceLane) {
-    ++referenceIndex;
-  }
-  if (referenceIndex == infidelities.size()) {
-    throw std::runtime_error(
-        "Unitary::GenerateRandomRotation: reference infidelity is missing from the validation range.");
-  }
 
   if (Verbose()) {
     std::cout << "Unitary Channel Generation: \n";
   }
 
-  bool valid = false;
-  while (!valid) {
+  constexpr std::size_t maxAttempts = 200;
+  std::string lastValidationFailure =
+      "candidate failed validation without an exception";
+  cachedStableChannelDistributions.erase(1);
+  cachedStableChannelDistributions.erase(2);
+  for (std::size_t attempt = 0; attempt < maxAttempts; ++attempt) {
     try {
-      // Generate the angles of the axis of the unitary rotation
       theta = M_PI * dist(gen);
       phi = 2 * M_PI * dist(gen);
 
-      auto [baseKrausOperators, channelStrength] = ComputeKrausOperators(REFERENCE_INFIDELITY, 1); 
-      auto baseChannelPTM = ComputePauliTransferMatrix(baseKrausOperators);
-      auto baseDistribution = CalculateChannelDistribution(baseChannelPTM, REFERENCE_INFIDELITY);
-
-      valid = true;
-      std::vector<std::unordered_map<std::string, double>> nonidentitySamplingDists;
-      std::vector<Eigen::MatrixXd> twoQubitChannelPTMs;
-      twoQubitChannelPTMs.reserve(infidelities.size());
+      bool valid = true;
       for (const auto& infidelity : infidelities) {
         const double channelStrengthTwoQubit = ComputeChannelStrengthAtTargetInfidelity(infidelity, 2);
         const std::vector<Eigen::MatrixXcd> krausTwoQubit = GenerateKrausOperators(channelStrengthTwoQubit, 2);
@@ -196,11 +203,28 @@ void Unitary::GenerateRandomRotation() {
           valid = false;
           break;
         }
-        twoQubitChannelPTMs.push_back(ComputePauliTransferMatrix(krausTwoQubit));
+      }
+      if (!valid) {
+        lastValidationFailure =
+            "candidate failed two-qubit physical-channel validation";
+        continue;
+      }
+
+      const auto oneQubitStableDistribution =
+          ConstructStableChannelDistribution(1);
+      const auto twoQubitStableDistribution =
+          ConstructStableChannelDistribution(2);
+
+      std::vector<std::unordered_map<std::string, double>> nonidentitySamplingDists;
+      for (const auto& infidelity : infidelities) {
+        if (infidelity < minimumStableInfidelity) {
+          continue;
+        }
 
         auto [krausOperators, channelStrength] = ComputeKrausOperators(infidelity, 1);
+        (void)(channelStrength);
         auto channelPTM = ComputePauliTransferMatrix(krausOperators);
-        auto distribution = CalculateRestrictedChannelDistribution(channelPTM, infidelity, baseDistribution);
+        auto distribution = CalculateRestrictedChannelDistribution(channelPTM, infidelity, oneQubitStableDistribution);
         auto samplingDist = CalculateSamplingDistribution(distribution);
         double negativity = 0;
         double maxWeight = 0;
@@ -240,6 +264,8 @@ void Unitary::GenerateRandomRotation() {
                     << std::fixed << "\n";
         }
         if (!valid) {
+          lastValidationFailure =
+              "candidate failed Kraus, reconstruction, or negativity validation";
           break;
         }
       }
@@ -247,36 +273,33 @@ void Unitary::GenerateRandomRotation() {
         continue;
       }
 
-      const auto twoQubitReferenceDistribution =
-          CalculateChannelDistribution(
-              twoQubitChannelPTMs[referenceIndex],
-              REFERENCE_INFIDELITY);
-      for (std::size_t infidelityIndex = 0;
-           infidelityIndex < infidelities.size();
-           ++infidelityIndex) {
-        if (infidelityIndex == referenceIndex) {
-          continue;
-        }
-        (void)CalculateRestrictedChannelDistribution(
-            twoQubitChannelPTMs[infidelityIndex],
-            infidelities[infidelityIndex],
-            twoQubitReferenceDistribution);
+      cachedStableChannelDistributions[1] =
+          oneQubitStableDistribution;
+      cachedStableChannelDistributions[2] =
+          twoQubitStableDistribution;
+      if (Verbose()) {
+        std::cout << "\n";
       }
+      return;
     } catch (const std::exception& e) {
+      lastValidationFailure = e.what();
       if (Verbose()) {
         std::cerr << "Exception caught: " << e.what() << ". Retrying...\n";
       }
-      valid = false;  // Ensures the loop retries
     } catch (...) {
+      lastValidationFailure =
+          "unknown exception";
       if (Verbose()) {
         std::cerr << "Unknown exception caught. Retrying...\n";
       }
-      valid = false;  // Ensures the loop retries
     }
   }
-  if (Verbose()) {
-    std::cout << "\n";
-  }
+
+  throw std::runtime_error(
+      "Unitary::GenerateRandomRotation: failed to generate a valid random rotation after " +
+      std::to_string(maxAttempts) +
+      " attempts; last validation failure: " +
+      lastValidationFailure + ".");
 }
 
 std::vector<Eigen::MatrixXcd> Unitary::GenerateKrausOperators(

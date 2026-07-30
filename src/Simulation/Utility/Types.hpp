@@ -192,9 +192,9 @@ struct FaultOperation {
     std::uint8_t channelIndex = 0;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Configured physical infidelity used when sampling this branch.
+    /// @brief Configured physical-metric value used when sampling this branch.
     ////////////////////////////////////////////////////////////
-    double configuredInfidelity = 1.0;
+    double configuredPhysicalMetricValue = 1.0;
 };
 
 ////////////////////////////////////////////////////////////

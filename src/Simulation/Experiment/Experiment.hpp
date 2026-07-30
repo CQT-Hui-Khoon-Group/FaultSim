@@ -91,6 +91,7 @@ class Experiment {
     /// @param quickSimulation Whether to use decoding/encoding shortcuts that preserve the expected results.
     /// @param useRejectionSampling If true, sparse reference noise parameters and @c Import;
     ///        if false, @c GetNoiseParameters returns the full @p noiseRange grid.
+    /// @param minimumRejectionAcceptance Minimum full-envelope acceptance for reference reuse.
     /// @param interpolateFaultCounts If true, endpoint/bisection adaptive fault-count search;
     ///        if false, seed non-ideal fault counts until conditional mass reaches
     ///        @p confidenceLevel / 100.
@@ -111,6 +112,7 @@ class Experiment {
         const std::string& simulatorIdentifier = "StabilizerState",
         const bool quickSimulation = false,
         const bool useRejectionSampling = false,
+        const double minimumRejectionAcceptance = 0.85,
         const bool interpolateFaultCounts = false,
         const bool useFaultCountRange = false,
         const std::size_t minFaultCount = 1,
@@ -641,6 +643,11 @@ class Experiment {
     /// @brief Mirrors @c [CodeSim] @c UseRejectionSampling (sparse references vs full grid).
     ////////////////////////////////////////////////////////////
     bool useRejectionSampling = true;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Minimum full-envelope acceptance required for rejection-reference coverage.
+    ////////////////////////////////////////////////////////////
+    double minimumRejectionAcceptance = 0.85;
 
     ////////////////////////////////////////////////////////////
     /// @brief Mirrors @c [CodeSim] @c InterpolateFaultCounts (endpoint search vs @c P(k) mass).

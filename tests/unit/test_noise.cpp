@@ -39,6 +39,27 @@
 
 namespace {
 
+class ScopedResourcesPath {
+public:
+    explicit ScopedResourcesPath(
+        std::filesystem::path resourcesPath)
+        : priorResourcesPath(RESOURCES_PATH),
+          resourcesPath(std::move(resourcesPath)) {
+        std::filesystem::remove_all(this->resourcesPath);
+        std::filesystem::create_directories(this->resourcesPath);
+        RESOURCES_PATH = this->resourcesPath;
+    }
+
+    ~ScopedResourcesPath() {
+        RESOURCES_PATH = priorResourcesPath;
+        std::filesystem::remove_all(resourcesPath);
+    }
+
+private:
+    std::filesystem::path priorResourcesPath;
+    std::filesystem::path resourcesPath;
+};
+
 ///////////////////////////////////////////
 /// @brief Build the channel cache directory segment matching ChannelBase storage.
 ///
@@ -63,7 +84,8 @@ std::filesystem::path GetKrausCachePath(
     double channelInfidelity,
     int numQubits) {
     return GetChannelCacheDirectory(channelScheme) / "Kraus" /
-        (std::to_string(numQubits) + "q_" + ToScientificString(channelInfidelity) + ".bin");
+        (std::to_string(numQubits) + "q_" +
+         std::to_string(QuantizeDouble(channelInfidelity)) + ".bin");
 }
 
 ///////////////////////////////////////////
@@ -79,7 +101,8 @@ std::filesystem::path GetPTMCachePath(
     double channelInfidelity,
     int numQubits) {
     return GetChannelCacheDirectory(channelScheme) / "PTM" /
-        (std::to_string(numQubits) + "q_" + ToScientificString(channelInfidelity) + ".bin");
+        (std::to_string(numQubits) + "q_" +
+         std::to_string(QuantizeDouble(channelInfidelity)) + ".bin");
 }
 
 ///////////////////////////////////////////
@@ -95,7 +118,8 @@ std::filesystem::path GetExactDistributionCachePath(
     double channelInfidelity,
     int numQubits) {
     return GetChannelCacheDirectory(channelScheme) / "ExactDistributions" /
-        (std::to_string(numQubits) + "q_" + ToScientificString(channelInfidelity) + ".bin");
+        (std::to_string(numQubits) + "q_" +
+         std::to_string(QuantizeDouble(channelInfidelity)) + ".bin");
 }
 
 ///////////////////////////////////////////
@@ -111,7 +135,8 @@ std::filesystem::path GetSamplingDistributionCachePath(
     double channelInfidelity,
     int numQubits) {
     return GetChannelCacheDirectory(channelScheme) / "SamplingDistributions" /
-        (std::to_string(numQubits) + "q_" + ToScientificString(channelInfidelity) + ".bin");
+        (std::to_string(numQubits) + "q_" +
+         std::to_string(QuantizeDouble(channelInfidelity)) + ".bin");
 }
 
 ///////////////////////////////////////////
@@ -768,7 +793,7 @@ TEST_F(NoiseTest, ChannelConversionSequence) {
     EXPECT_FALSE(noiseId.empty()) << "Should be able to get noise identifier";
     
     // Test that we can access the channel through public interface
-    const auto& channel = noise.GetChannel(noise.GetDefaultChannelIndex());
+    const auto& channel = noise.GetChannel(0);
     auto originalKraus = channel().GetKrausOperators(testInfidelity, numQubits);
     
     // Step 1: Kraus to PTM
@@ -1094,6 +1119,140 @@ TEST_F(NoiseTest, TwoQubitDepolarizingDistributionsAreCachedSeparately) {
 }
 
 ///////////////////////////////////////////
+/// @brief Distinct quantized infidelities use distinct cache data files.
+///////////////////////////////////////////
+TEST_F(NoiseTest, ChannelCacheDataFilenamesPreserveQuantizedInfidelityLanes) {
+    ScopedResourcesPath scopedResources(
+        std::filesystem::temp_directory_path() /
+        "FaultSimChannelCacheFilenameTest");
+    const std::string channelScheme = "Unitary(Z)";
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-6, 1e-1, 5};
+    const double firstInfidelity = 0.011560912813836;
+    const double secondInfidelity = 0.011562801312182;
+    ASSERT_NE(QuantizeDouble(firstInfidelity), QuantizeDouble(secondInfidelity));
+    ASSERT_EQ(
+        ToScientificString(firstInfidelity),
+        ToScientificString(secondInfidelity));
+
+    const std::filesystem::path channelDirectory =
+        GetChannelCacheDirectory(channelScheme);
+    Eigen::MatrixXd firstPTM;
+    Eigen::MatrixXd secondPTM;
+    std::unordered_map<std::string, double>
+        firstExactDistribution;
+    std::unordered_map<std::string, double>
+        secondExactDistribution;
+    std::unordered_map<std::string, double>
+        firstSamplingDistribution;
+    std::unordered_map<std::string, double>
+        secondSamplingDistribution;
+    {
+        Channel channel(channelScheme, noiseRange);
+        firstPTM = channel().GetPauliTransferMatrix(firstInfidelity, 1);
+        secondPTM = channel().GetPauliTransferMatrix(secondInfidelity, 1);
+        firstExactDistribution =
+            channel().GetExactDistribution(firstInfidelity, 1);
+        secondExactDistribution =
+            channel().GetExactDistribution(secondInfidelity, 1);
+        firstSamplingDistribution =
+            channel().GetSamplingDistribution(firstInfidelity, 1);
+        secondSamplingDistribution =
+            channel().GetSamplingDistribution(secondInfidelity, 1);
+    }
+
+    EXPECT_FALSE(firstPTM.isApprox(secondPTM, 1e-12));
+    EXPECT_NE(firstExactDistribution, secondExactDistribution);
+    EXPECT_NE(
+        firstSamplingDistribution,
+        secondSamplingDistribution);
+    EXPECT_TRUE(std::filesystem::exists(
+        GetKrausCachePath(channelScheme, firstInfidelity, 1)));
+    EXPECT_TRUE(std::filesystem::exists(
+        GetKrausCachePath(channelScheme, secondInfidelity, 1)));
+    EXPECT_TRUE(std::filesystem::exists(
+        GetPTMCachePath(channelScheme, firstInfidelity, 1)));
+    EXPECT_TRUE(std::filesystem::exists(
+        GetPTMCachePath(channelScheme, secondInfidelity, 1)));
+    EXPECT_TRUE(std::filesystem::exists(
+        GetExactDistributionCachePath(
+            channelScheme, firstInfidelity, 1)));
+    EXPECT_TRUE(std::filesystem::exists(
+        GetExactDistributionCachePath(
+            channelScheme, secondInfidelity, 1)));
+    EXPECT_TRUE(std::filesystem::exists(
+        GetSamplingDistributionCachePath(
+            channelScheme, firstInfidelity, 1)));
+    EXPECT_TRUE(std::filesystem::exists(
+        GetSamplingDistributionCachePath(
+            channelScheme, secondInfidelity, 1)));
+
+    Channel reloadedChannel(channelScheme, noiseRange);
+    EXPECT_TRUE(
+        ComputePauliTransferMatrix(
+            reloadedChannel()
+                .GetKrausOperators(firstInfidelity, 1))
+            .isApprox(firstPTM, 1e-12));
+    EXPECT_TRUE(
+        ComputePauliTransferMatrix(
+            reloadedChannel()
+                .GetKrausOperators(secondInfidelity, 1))
+            .isApprox(secondPTM, 1e-12));
+    EXPECT_TRUE(
+        reloadedChannel()
+            .GetPauliTransferMatrix(firstInfidelity, 1)
+            .isApprox(firstPTM, 1e-12));
+    EXPECT_TRUE(
+        reloadedChannel()
+            .GetPauliTransferMatrix(secondInfidelity, 1)
+            .isApprox(secondPTM, 1e-12));
+    EXPECT_EQ(
+        reloadedChannel()
+            .GetExactDistribution(firstInfidelity, 1),
+        firstExactDistribution);
+    EXPECT_EQ(
+        reloadedChannel()
+            .GetExactDistribution(secondInfidelity, 1),
+        secondExactDistribution);
+    EXPECT_EQ(
+        reloadedChannel()
+            .GetSamplingDistribution(firstInfidelity, 1),
+        firstSamplingDistribution);
+    EXPECT_EQ(
+        reloadedChannel()
+            .GetSamplingDistribution(secondInfidelity, 1),
+        secondSamplingDistribution);
+}
+
+///////////////////////////////////////////
+/// @brief AVG configuration permits distinct 1Q and 2Q WRST mappings.
+///////////////////////////////////////////
+TEST_F(NoiseTest, TwoQubitAverageMetricDoesNotRequireMatchingWrstMappings) {
+    EXPECT_NO_THROW({
+        Noise noise(
+            "AmplitudeDamping[GateLevel(1)]",
+            {1e-5, 1e-2, 3},
+            "ChannelInfidelity(AVG)");
+        EXPECT_TRUE(noise.UseTwoQubitChannels());
+        const auto& channel = noise.GetChannel(0)();
+        const double singleQubitWrst =
+            channel.ResolveChannelInfidelity(
+                1e-3, 1, "ChannelInfidelity(AVG)");
+        const double twoQubitWrst =
+            channel.ResolveChannelInfidelity(
+                1e-3, 2, "ChannelInfidelity(AVG)");
+        EXPECT_NE(
+            QuantizeDouble(singleQubitWrst),
+            QuantizeDouble(twoQubitWrst));
+        EXPECT_FALSE(
+            channel.GetSamplingDistribution(
+                singleQubitWrst, 1).empty());
+        EXPECT_FALSE(
+            channel.GetSamplingDistribution(
+                twoQubitWrst, 2).empty());
+    });
+}
+
+///////////////////////////////////////////
 /// @brief Test file-configured noise parsing and unified channel registry behavior.
 ///////////////////////////////////////////
 TEST_F(NoiseTest, FileConfiguredNoiseBuildsUnifiedChannelRegistry) {
@@ -1101,7 +1260,7 @@ TEST_F(NoiseTest, FileConfiguredNoiseBuildsUnifiedChannelRegistry) {
         "test_noise_multi_channel.json",
         R"json({
   "useTwoQubitChannels": true,
-  "relativeChannelInfidelity": false,
+  "relativePhysicalMetricValues": false,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": false,
@@ -1117,12 +1276,12 @@ TEST_F(NoiseTest, FileConfiguredNoiseBuildsUnifiedChannelRegistry) {
     Noise fileNoise(noiseFile, noiseRange);
     EXPECT_EQ(fileNoise.GetNoiseIdentifier(), noiseFile);
     EXPECT_EQ(fileNoise.GetChannelCount(), 2u);
-    EXPECT_FALSE(fileNoise.RelativeChannelInfidelity());
+    EXPECT_FALSE(fileNoise.RelativePhysicalMetricValues());
     EXPECT_TRUE(fileNoise.UseTwoQubitChannels());
 
     Noise inlineNoise("Depolarizing(X:1|Y:1|Z:1)", noiseRange);
     EXPECT_EQ(inlineNoise.GetChannelCount(), 1u);
-    EXPECT_TRUE(inlineNoise.RelativeChannelInfidelity());
+    EXPECT_TRUE(inlineNoise.RelativePhysicalMetricValues());
 }
 
 ///////////////////////////////////////////
@@ -1133,7 +1292,7 @@ TEST_F(NoiseTest, FileConfiguredNoiseRejectsInvalidSchema) {
         "test_noise_invalid_schema.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": false,
@@ -1156,7 +1315,7 @@ TEST_F(NoiseTest, EventProbabilityUsesRecordedChannelIdentity) {
         "test_noise_probability_channels.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": false,
@@ -1227,7 +1386,7 @@ TEST_F(NoiseTest, EventProbabilityIncludesNoFaultSitesForHeterogeneousTrials) {
         "test_noise_heterogeneous_event_probability.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": false,
@@ -1268,18 +1427,18 @@ TEST_F(NoiseTest, EventProbabilityIncludesNoFaultSitesForHeterogeneousTrials) {
 
     const double noiseParameter = 1e-3;
     const uint8_t channelIndex = noise.GetChannelIndex(Channel::ConstructChannelIdentifier("Depolarizing(X:1|Y:0|Z:0)"));
-    const auto AbsoluteX = [&](double configuredInfidelity) {
-        const double effectiveInfidelity = configuredInfidelity * noiseParameter;
-        const auto& distribution = noise.GetChannel(channelIndex)().GetSamplingDistribution(effectiveInfidelity, 1);
+    const auto AbsoluteX = [&](double configuredPhysicalMetricValue) {
+        const double effectivePhysicalMetricValue = configuredPhysicalMetricValue * noiseParameter;
+        const auto& distribution = noise.GetChannel(channelIndex)().GetSamplingDistribution(effectivePhysicalMetricValue, 1);
         return distribution.at("X");
     };
-    const auto IdentityFactor = [&](double configuredInfidelity) {
-        const double effectiveInfidelity = configuredInfidelity * noiseParameter;
-        const auto& distribution = noise.GetChannel(channelIndex)().GetSamplingDistribution(effectiveInfidelity, 1);
+    const auto IdentityFactor = [&](double configuredPhysicalMetricValue) {
+        const double effectivePhysicalMetricValue = configuredPhysicalMetricValue * noiseParameter;
+        const auto& distribution = noise.GetChannel(channelIndex)().GetSamplingDistribution(effectivePhysicalMetricValue, 1);
         return distribution.at("I");
     };
 
-    const auto& weights = noise.localization().GetEncodedLocalizedWeights();
+    const auto& weights = noise.localization().GetEncodedLocalizedMultipliers();
     const double expectedProbability = AbsoluteX(weights[0]) * AbsoluteX(weights[1]) * IdentityFactor(weights[2]);
     const double allIdentityLogProbability =
         noise.localization().GetAllIdentityLogProbability(noise, noiseParameter);
@@ -1306,7 +1465,7 @@ TEST_F(NoiseTest, EventProbabilityHandlesZeroIdentityFaultLocations) {
         "test_noise_zero_identity_event_probability.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": false,
@@ -1374,7 +1533,7 @@ TEST_F(NoiseTest, EventLogProbabilityRemainsFiniteBelowOrdinaryDoubleRange) {
         "test_noise_event_log_underflow.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": false,
@@ -1446,7 +1605,7 @@ TEST_F(NoiseTest, FaultDistributionHonorsConfiguredInfidelityModeAndSeparatesCac
         "test_noise_relative.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": false,
@@ -1460,7 +1619,7 @@ TEST_F(NoiseTest, FaultDistributionHonorsConfiguredInfidelityModeAndSeparatesCac
         "test_noise_absolute.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": false,
+  "relativePhysicalMetricValues": false,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": false,
@@ -1490,8 +1649,8 @@ TEST_F(NoiseTest, FaultDistributionHonorsConfiguredInfidelityModeAndSeparatesCac
     absoluteNoise.localization().Initialize(absoluteEncoding, absoluteNoise);
     const auto absoluteDistribution = absoluteNoise.localization().GetFaultDistribution("SingleGate", absoluteNoise, absoluteEncoding, sampledNoiseParameter);
 
-    const auto& relativeSamplingDistribution = relativeNoise.GetChannel(relativeNoise.GetDefaultChannelIndex())().GetSamplingDistribution(0.5 * sampledNoiseParameter, 1);
-    const auto& absoluteSamplingDistribution = absoluteNoise.GetChannel(absoluteNoise.GetDefaultChannelIndex())().GetSamplingDistribution(0.5, 1);
+    const auto& relativeSamplingDistribution = relativeNoise.GetChannel(0)().GetSamplingDistribution(0.5 * sampledNoiseParameter, 1);
+    const auto& absoluteSamplingDistribution = absoluteNoise.GetChannel(0)().GetSamplingDistribution(0.5, 1);
     const double expectedRelativeFaultProbability = 1.0 - relativeSamplingDistribution.at("I");
     const double expectedAbsoluteFaultProbability = 1.0 - absoluteSamplingDistribution.at("I");
 
@@ -1526,7 +1685,7 @@ TEST_F(NoiseTest, LocalizationSamplingRespondsToNoiseParameterUpdates) {
         "test_noise_localization_sampling_refresh.json",
         R"json({
   "useTwoQubitChannels": true,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": false,
@@ -1602,7 +1761,7 @@ TEST_F(NoiseTest, LocalizationFaultDistributionCacheInvalidatesOnResetFlag) {
         "test_noise_localization_fingerprint_fault_distribution.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": false,
@@ -1654,7 +1813,7 @@ TEST_F(NoiseTest, LocalizationNoiseParametersCacheInvalidatesOnResetFlag) {
         "test_noise_localization_fingerprint_noise_parameters.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": false,
@@ -1675,11 +1834,17 @@ TEST_F(NoiseTest, LocalizationNoiseParametersCacheInvalidatesOnResetFlag) {
     encoding().Initialize(circuitLayouts, initObs, noise, false, false);
     noise.localization().Initialize(encoding, noise);
 
-    (void)noise.localization().GetNoiseParameters(noise);
+    (void)noise.localization().GetNoiseParameters(
+        "SingleGate", noise, encoding, 0.85);
 
     const auto cacheDir =
         GetLocalizationDir() / noise.localization().GetLocalizationIdentifier(true) /
-        noise.GetNoiseIdentifier(true) / noise.GetPhysicalMetric(true);
+        noise.GetNoiseIdentifier(true) / noise.GetPhysicalMetric(true) /
+        encoding().GetEncodingIdentifier(true) / "SingleGate" /
+        ("Range_" + std::to_string(QuantizeDouble(1e-4)) +
+         "_" + std::to_string(QuantizeDouble(1e-2)) +
+         "_Acceptance_" +
+         std::to_string(QuantizeDouble(0.85)));
     const auto staleFile = cacheDir / "stale_noise_parameters.bin";
     {
         std::ofstream f(staleFile, std::ios::binary);
@@ -1689,7 +1854,8 @@ TEST_F(NoiseTest, LocalizationNoiseParametersCacheInvalidatesOnResetFlag) {
 
     const bool priorResetCache = RESET_CACHE;
     RESET_CACHE = true;
-    const auto parameters = noise.localization().GetNoiseParameters(noise);
+    const auto parameters = noise.localization().GetNoiseParameters(
+        "SingleGate", noise, encoding, 0.85);
     RESET_CACHE = priorResetCache;
     ASSERT_FALSE(parameters.empty());
     EXPECT_FALSE(std::filesystem::exists(staleFile));
@@ -1705,7 +1871,7 @@ TEST_F(NoiseTest, FileConfiguredNoiseRejectsMalformedInputs) {
         "test_noise_malformed_json.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": false,
@@ -1719,7 +1885,7 @@ TEST_F(NoiseTest, FileConfiguredNoiseRejectsMalformedInputs) {
         "test_noise_empty_physical.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": false,
@@ -1731,7 +1897,7 @@ TEST_F(NoiseTest, FileConfiguredNoiseRejectsMalformedInputs) {
         "test_noise_missing_physical_field.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": false,
@@ -1745,7 +1911,7 @@ TEST_F(NoiseTest, FileConfiguredNoiseRejectsMalformedInputs) {
         "test_noise_invalid_infidelity.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": false,
@@ -1759,7 +1925,7 @@ TEST_F(NoiseTest, FileConfiguredNoiseRejectsMalformedInputs) {
         "test_noise_unknown_channel.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": false,
@@ -1773,7 +1939,7 @@ TEST_F(NoiseTest, FileConfiguredNoiseRejectsMalformedInputs) {
         "test_noise_invalid_gate.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": false,

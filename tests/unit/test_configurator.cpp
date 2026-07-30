@@ -1218,6 +1218,7 @@ TEST_F(ConfiguratorTest, CodeSimSamplingFlagsParseFromIni) {
             << "MaxPhysicalMetric = 1e-2\n"
             << "Resolution = 3\n"
             << "UseRejectionSampling = False\n"
+            << "MinimumRejectionAcceptance = 0.9\n"
             << "InterpolateFaultCounts = False\n"
             << "UseFaultCountRange = True\n"
             << "MinFaultCount = 2\n"
@@ -1246,6 +1247,7 @@ TEST_F(ConfiguratorTest, CodeSimSamplingFlagsParseFromIni) {
     Configurator cfg(2, const_cast<char**>(argv));
 
     EXPECT_FALSE(cfg.useRejectionSampling);
+    EXPECT_DOUBLE_EQ(cfg.minimumRejectionAcceptance, 0.9);
     EXPECT_FALSE(cfg.interpolateFaultCounts);
     EXPECT_TRUE(cfg.useFaultCountRange);
     EXPECT_EQ(cfg.minFaultCount, 2);

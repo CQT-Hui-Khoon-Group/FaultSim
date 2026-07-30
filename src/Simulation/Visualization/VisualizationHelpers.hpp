@@ -297,6 +297,9 @@ void AggregateCompositeFaultCountMaps(
 ///
 /// @param cfg Full visualization configuration.
 /// @param targetCircuit Circuit key to plot.
+/// @param encodingScheme Encoding represented by the plotted data.
+/// @param noiseScheme Noise configuration represented by the plotted data.
+/// @param decoderScheme Decoder represented by the plotted data.
 /// @param targetChannelDir Output directory for channel-specific data.
 /// @param expectationImageStem Filename stem for expectation plot.
 /// @param varianceImageStem Filename stem for variance plot.
@@ -315,6 +318,9 @@ void AggregateCompositeFaultCountMaps(
 void PlotFaultCountForTarget(
     const Configurator& cfg,
     const std::string& targetCircuit,
+    const std::string& encodingScheme,
+    const std::string& noiseScheme,
+    const std::string& decoderScheme,
     const std::filesystem::path& targetChannelDir,
     const std::string& expectationImageStem,
     const std::string& varianceImageStem,

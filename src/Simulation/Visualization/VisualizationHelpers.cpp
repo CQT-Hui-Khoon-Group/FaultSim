@@ -505,6 +505,7 @@ void VisualizeFaultCountInternal(
                     "StabilizerState",
                     cfg.quickSimulation,
                     cfg.useRejectionSampling,
+                    cfg.minimumRejectionAcceptance,
                     cfg.interpolateFaultCounts,
                     cfg.useFaultCountRange,
                     cfg.minFaultCount,
@@ -583,6 +584,9 @@ void VisualizeFaultCountInternal(
                 PlotFaultCountForTarget(
                     cfg,
                     componentCircuit,
+                    componentEncoding,
+                    noise,
+                    decoder,
                     targetChannelDir,
                     safeComponent + "_FaultCountExpectation",
                     safeComponent + "_FaultCountVariance",
@@ -614,6 +618,9 @@ void VisualizeFaultCountInternal(
                 PlotFaultCountForTarget(
                     cfg,
                     circuitConfig,
+                    componentEncoding,
+                    noise,
+                    decoder,
                     comboNoiseParameterDir,
                     "Combined_FaultCountExpectation",
                     "Combined_FaultCountVariance",
@@ -674,7 +681,12 @@ std::string BuildRejectionRangesGnuplotCommand(
   
   // Terminal and output
   std::string terminal = PLOT_EXTENSIONS.at(plotExtension);
-  gnuplotCommand << "set terminal " << terminal << " enhanced font 'Arial,24' size 3240,2880\n";
+  const int plotHeight = std::max(
+      720,
+      500 + 170 * static_cast<int>(schemeLabels.size()));
+  gnuplotCommand << "set terminal " << terminal
+                 << " enhanced font 'Arial,22' size 3000,"
+                 << plotHeight << "\n";
   gnuplotCommand << "set output '" << filename << "'\n";
   
   // Title
@@ -690,6 +702,7 @@ std::string BuildRejectionRangesGnuplotCommand(
     gnuplotCommand << " \"" << label << "\" " << yPos << ", ";
   }
   gnuplotCommand << ")\n";
+  gnuplotCommand << "set ytics font 'Arial,17'\n";
   
   // Format
   gnuplotCommand << "set format x '%1.1e'\n";
@@ -700,17 +713,29 @@ std::string BuildRejectionRangesGnuplotCommand(
   }
   
   // X-axis range
-  gnuplotCommand << "set xrange [" << minNoiseParameter << ":" << maxNoiseParameter << "]\n";
+  const double logarithmicSpan =
+      std::abs(std::log(maxNoiseParameter / minNoiseParameter));
+  const double rangePadding = std::exp(std::max(0.02 * logarithmicSpan, 0.02));
+  gnuplotCommand << "set xrange [" << minNoiseParameter / rangePadding << ":"
+                 << maxNoiseParameter * rangePadding << "]\n";
+  int minimumYPosition = std::numeric_limits<int>::max();
+  int maximumYPosition = std::numeric_limits<int>::min();
+  for (const auto& [yPosition, label] : schemeLabels) {
+    (void)label;
+    minimumYPosition = std::min(minimumYPosition, yPosition);
+    maximumYPosition = std::max(maximumYPosition, yPosition);
+  }
+  gnuplotCommand << "set yrange [" << minimumYPosition - 0.6 << ":"
+                 << maximumYPosition + 1.3 << "]\n";
   
   // Style
-  gnuplotCommand << "set style fill solid\n";
-  if (schemeLabels.size() > 1) {
-    gnuplotCommand << "unset key\n";
-  }
+  gnuplotCommand << "set style fill transparent solid 0.8 border lc rgb '#263238'\n";
+  gnuplotCommand << "unset key\n";
   
-  // Plot using explicit 6-corner syntax with color strings in column 7
+  // Plot intervals and reference points. Detailed diagnostics remain in the data file.
   gnuplotCommand << "plot "
-                 << "'" << dataFile << "' u 1:2:3:4:5:6:(rgbcolor(strcol(7))) w boxxyerror fc rgb variable notitle\n";
+                 << "'" << dataFile << "' u 1:2:3:4:5:6:(rgbcolor(strcol(7))) w boxxyerror fc rgb variable notitle, \\\n"
+                 << "'' u 1:2 w points pt 7 ps 1.6 lc rgb '#111111' notitle\n";
   
   return gnuplotCommand.str();
 }
@@ -1131,6 +1156,9 @@ std::vector<std::pair<std::size_t, std::string>> BuildFaultCountTrialCountLabels
 void PlotFaultCountForTarget(
     const Configurator& cfg,
     const std::string& targetCircuit,
+    const std::string& encodingScheme,
+    const std::string& noiseScheme,
+    const std::string& decoderScheme,
     const std::filesystem::path& targetChannelDir,
     const std::string& expectationImageStem,
     const std::string& varianceImageStem,
@@ -1148,11 +1176,12 @@ void PlotFaultCountForTarget(
   (void)probabilityDataFile;
   std::filesystem::create_directories(targetChannelDir);
   const std::string safeTargetCircuit = SanitizeFilenameToken(targetCircuit);
-  const std::string channelSubtitle =
-      cfg.physicalMetric + ": " + ToScientificString(referenceNoiseParameter);
-  const std::string subtitle = expectationImageStem.rfind("Combined_", 0) == 0
-      ? channelSubtitle
-      : "Circuit: " + targetCircuit + " | " + channelSubtitle;
+  const std::string subtitle =
+      "Circuit: " + targetCircuit + " | Encoding: " + encodingScheme +
+      " | Decoder: " + decoderScheme +
+      "\\nNoise: " + noiseScheme + " | Simulator: StabilizerState" +
+      "\\n" + cfg.physicalMetric + ": " +
+      ToScientificString(referenceNoiseParameter);
 
   std::unordered_map<std::size_t, double> varianceByFaultCount;
   std::unordered_map<std::size_t, double> expectationByFaultCount;

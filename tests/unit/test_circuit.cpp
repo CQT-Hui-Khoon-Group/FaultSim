@@ -369,7 +369,7 @@ std::string NoiseJsonLogical(
     const char* logicalGates = "\"NONE\"") {
     return std::string(R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": )json") +
         std::string(logicalGates) + R"json(,

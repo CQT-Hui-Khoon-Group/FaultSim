@@ -14,6 +14,713 @@
 
 #include "ChannelBase.hpp"
 
+namespace {
+
+constexpr double STABLE_DISTRIBUTION_REFERENCE_INFIDELITY = 1e-3;
+constexpr double MINIMUM_STABLE_DISTRIBUTION_INFIDELITY = 1e-8;
+constexpr double MAXIMUM_STABLE_DISTRIBUTION_INFIDELITY = 1e-1;
+constexpr std::size_t STABLE_DISTRIBUTION_VALIDATION_RESOLUTION = 33;
+constexpr double STABLE_DISTRIBUTION_SUPPORT_THRESHOLD = 1e-15;
+constexpr double STABLE_DISTRIBUTION_RELATION_THRESHOLD = 1e-12;
+constexpr double STABLE_DISTRIBUTION_L1_FACTOR = 1.05;
+constexpr std::size_t MAXIMUM_DISTRIBUTION_LABEL_LENGTH = 1U << 20U;
+constexpr std::size_t MAXIMUM_DISTRIBUTION_ENTRY_COUNT = 1U << 20U;
+
+bool IsFiniteSerializedDouble(
+    double value) {
+  constexpr std::uint64_t exponentMask =
+      0x7ff0000000000000ULL;
+  return (std::bit_cast<std::uint64_t>(value) &
+          exponentMask) !=
+      exponentMask;
+}
+
+std::unordered_map<std::string, double> LoadDistributionMap(
+    const std::filesystem::path& filePath) {
+  std::ifstream file(filePath, std::ios::binary);
+  if (!file) {
+    throw std::runtime_error(
+        "LoadDistributionMap: unable to open " +
+        filePath.string() + ".");
+  }
+
+  std::size_t mapSize = 0;
+  if (!file.read(
+          reinterpret_cast<char*>(&mapSize),
+          sizeof(std::size_t)) ||
+      mapSize > MAXIMUM_DISTRIBUTION_ENTRY_COUNT) {
+    throw std::runtime_error(
+        "LoadDistributionMap: invalid entry count in " +
+        filePath.string() + ".");
+  }
+
+  std::unordered_map<std::string, double> distribution;
+  distribution.reserve(mapSize);
+  for (std::size_t entryIndex = 0;
+       entryIndex < mapSize;
+       ++entryIndex) {
+    std::size_t nameLength = 0;
+    if (!file.read(
+            reinterpret_cast<char*>(&nameLength),
+            sizeof(std::size_t)) ||
+        nameLength == 0 ||
+        nameLength > MAXIMUM_DISTRIBUTION_LABEL_LENGTH) {
+      throw std::runtime_error(
+          "LoadDistributionMap: invalid label length in " +
+          filePath.string() + ".");
+    }
+
+    std::string name(nameLength, ' ');
+    if (!file.read(name.data(), nameLength)) {
+      throw std::runtime_error(
+          "LoadDistributionMap: truncated label in " +
+          filePath.string() + ".");
+    }
+
+    double value = 0.0;
+    if (!file.read(
+            reinterpret_cast<char*>(&value),
+            sizeof(double)) ||
+        !IsFiniteSerializedDouble(value)) {
+      throw std::runtime_error(
+          "LoadDistributionMap: invalid value in " +
+          filePath.string() + ".");
+    }
+
+    if (!distribution.emplace(std::move(name), value).second) {
+      throw std::runtime_error(
+          "LoadDistributionMap: duplicate label in " +
+          filePath.string() + ".");
+    }
+  }
+
+  char trailingByte = 0;
+  if (file.read(&trailingByte, 1)) {
+    throw std::runtime_error(
+        "LoadDistributionMap: unexpected trailing data in " +
+        filePath.string() + ".");
+  }
+  if (!file.eof()) {
+    throw std::runtime_error(
+        "LoadDistributionMap: failed while validating " +
+        filePath.string() + ".");
+  }
+
+  return distribution;
+}
+
+void SaveDistributionMap(
+    const std::filesystem::path& filePath,
+    const std::unordered_map<std::string, double>& distribution) {
+  std::filesystem::create_directories(
+      filePath.parent_path());
+  const std::filesystem::path temporaryPath =
+      filePath.string() + ".tmp";
+
+  {
+    std::ofstream file(
+        temporaryPath,
+        std::ios::binary |
+            std::ios::trunc);
+    if (!file) {
+      throw std::runtime_error(
+          "SaveDistributionMap: unable to open " +
+          temporaryPath.string() + ".");
+    }
+
+    const std::size_t mapSize =
+        distribution.size();
+    file.write(
+        reinterpret_cast<const char*>(&mapSize),
+        sizeof(std::size_t));
+    for (const auto& [name, value] :
+         distribution) {
+      if (name.empty() ||
+          name.size() >
+              MAXIMUM_DISTRIBUTION_LABEL_LENGTH ||
+          !IsFiniteSerializedDouble(value)) {
+        throw std::runtime_error(
+            "SaveDistributionMap: invalid distribution entry.");
+      }
+
+      const std::size_t nameLength =
+          name.size();
+      file.write(
+          reinterpret_cast<const char*>(&nameLength),
+          sizeof(std::size_t));
+      file.write(
+          name.data(),
+          CheckedIntegerCast<std::streamsize>(
+              nameLength,
+              "SaveDistributionMap label length"));
+      file.write(
+          reinterpret_cast<const char*>(&value),
+          sizeof(double));
+    }
+    file.flush();
+    if (!file) {
+      throw std::runtime_error(
+          "SaveDistributionMap: failed to write " +
+          temporaryPath.string() + ".");
+    }
+  }
+
+  std::error_code renameError;
+  std::filesystem::rename(
+      temporaryPath,
+      filePath,
+      renameError);
+  if (renameError) {
+    std::error_code cleanupError;
+    std::filesystem::remove(
+        temporaryPath,
+        cleanupError);
+    throw std::runtime_error(
+        "SaveDistributionMap: failed to replace " +
+        filePath.string() + ": " +
+        renameError.message() + ".");
+  }
+}
+
+std::vector<std::string> SortedNonidentityLabels(
+    const std::unordered_map<std::string, double>& distribution) {
+  std::vector<std::string> labels;
+  labels.reserve(distribution.size());
+  for (const auto& [label, _] :
+       distribution) {
+    if (label != "I") {
+      labels.push_back(label);
+    }
+  }
+  std::sort(
+      labels.begin(),
+      labels.end());
+  return labels;
+}
+
+Eigen::MatrixXd BuildAffineChannelMatrix(
+    const std::vector<std::string>& labels,
+    const std::unordered_map<std::string, Eigen::MatrixXd>& basisChannelPTMs) {
+  if (labels.empty()) {
+    return Eigen::MatrixXd();
+  }
+
+  const Eigen::Index numPTMEntries =
+      basisChannelPTMs.at(
+          labels.front()).size();
+  Eigen::MatrixXd affineMatrix(
+      numPTMEntries + 1,
+      CheckedIntegerCast<Eigen::Index>(
+          labels.size(),
+          "BuildAffineChannelMatrix label count"));
+  for (std::size_t labelIndex = 0;
+       labelIndex < labels.size();
+       ++labelIndex) {
+    affineMatrix.col(
+        CheckedIntegerCast<Eigen::Index>(
+            labelIndex,
+            "BuildAffineChannelMatrix label index"))
+        .head(numPTMEntries) =
+        basisChannelPTMs.at(
+            labels[labelIndex])
+            .reshaped(
+                numPTMEntries,
+                1);
+    affineMatrix(
+        numPTMEntries,
+        CheckedIntegerCast<Eigen::Index>(
+            labelIndex,
+            "BuildAffineChannelMatrix normalization index")) =
+        1.0;
+  }
+  return affineMatrix;
+}
+
+std::vector<std::string> FindNonadjustableLabels(
+    const std::unordered_map<std::string, double>& distribution,
+    const std::unordered_map<std::string, Eigen::MatrixXd>& basisChannelPTMs) {
+  const std::vector<std::string> labels =
+      SortedNonidentityLabels(
+          distribution);
+  if (labels.empty()) {
+    return {};
+  }
+
+  const Eigen::MatrixXd affineMatrix =
+      BuildAffineChannelMatrix(
+          labels,
+          basisChannelPTMs);
+  Eigen::FullPivLU<Eigen::MatrixXd>
+      decomposition(
+          affineMatrix);
+  decomposition.setThreshold(1e-10);
+  const Eigen::MatrixXd kernel =
+      decomposition.kernel();
+
+  std::vector<std::string>
+      nonadjustableLabels;
+  for (std::size_t labelIndex = 0;
+       labelIndex < labels.size();
+       ++labelIndex) {
+    const Eigen::Index rowIndex =
+        CheckedIntegerCast<Eigen::Index>(
+            labelIndex,
+            "FindNonadjustableLabels row index");
+    if (kernel.cols() == 0 ||
+        kernel.row(rowIndex).norm() <=
+            1e-10) {
+      nonadjustableLabels.push_back(
+          labels[labelIndex]);
+    }
+  }
+  return nonadjustableLabels;
+}
+
+std::vector<double> SolveWeightedAffineRelation(
+    const std::string& targetLabel,
+    const std::vector<std::string>& candidateLabels,
+    const std::vector<double>& objectiveWeights,
+    const std::unordered_map<std::string, Eigen::MatrixXd>& basisChannelPTMs) {
+  if (candidateLabels.empty() ||
+      candidateLabels.size() !=
+          objectiveWeights.size()) {
+    throw std::invalid_argument(
+        "SolveWeightedAffineRelation: invalid relation candidates.");
+  }
+
+  const Eigen::MatrixXd& targetPTM =
+      basisChannelPTMs.at(
+          targetLabel);
+  const Eigen::Index numPTMEntries =
+      targetPTM.size();
+  const int numCandidates =
+      CheckedIntegerCast<int>(
+          candidateLabels.size(),
+          "SolveWeightedAffineRelation candidate count");
+  const int numVariables =
+      2 * numCandidates;
+
+  CoinPackedMatrix matrix(
+      false,
+      0,
+      0);
+  matrix.setDimensions(
+      0,
+      numVariables);
+  std::vector<double> rhs(
+      CheckedIntegerCast<std::size_t>(
+          numPTMEntries + 1,
+          "SolveWeightedAffineRelation row count"),
+      0.0);
+  const Eigen::VectorXd targetVector =
+      targetPTM.reshaped(
+          numPTMEntries,
+          1);
+  for (Eigen::Index entryIndex = 0;
+       entryIndex < numPTMEntries;
+       ++entryIndex) {
+    CoinPackedVector row;
+    for (int candidateIndex = 0;
+         candidateIndex < numCandidates;
+         ++candidateIndex) {
+      const double value =
+          basisChannelPTMs.at(
+              candidateLabels[
+                  CheckedIntegerCast<std::size_t>(
+                      candidateIndex,
+                      "SolveWeightedAffineRelation candidate index")])
+              .reshaped(
+                  numPTMEntries,
+                  1)(
+                  entryIndex);
+      if (value != 0.0) {
+        row.insert(
+            2 * candidateIndex,
+            value);
+        row.insert(
+            2 * candidateIndex + 1,
+            -value);
+      }
+    }
+    matrix.appendRow(row);
+    rhs[
+        CheckedIntegerCast<std::size_t>(
+            entryIndex,
+            "SolveWeightedAffineRelation rhs index")] =
+        targetVector(entryIndex);
+  }
+
+  CoinPackedVector normalizationRow;
+  for (int candidateIndex = 0;
+       candidateIndex < numCandidates;
+       ++candidateIndex) {
+    normalizationRow.insert(
+        2 * candidateIndex,
+        1.0);
+    normalizationRow.insert(
+        2 * candidateIndex + 1,
+        -1.0);
+  }
+  matrix.appendRow(
+      normalizationRow);
+  rhs.back() = 1.0;
+
+  std::vector<double> objective(
+      CheckedIntegerCast<std::size_t>(
+          numVariables,
+          "SolveWeightedAffineRelation variable count"));
+  std::vector<double> lowerBounds(
+      objective.size(),
+      0.0);
+  std::vector<double> upperBounds(
+      objective.size(),
+      COIN_DBL_MAX);
+  for (int candidateIndex = 0;
+       candidateIndex < numCandidates;
+       ++candidateIndex) {
+    const double weight =
+        objectiveWeights[
+            CheckedIntegerCast<std::size_t>(
+                candidateIndex,
+                "SolveWeightedAffineRelation objective index")];
+    objective[
+        CheckedIntegerCast<std::size_t>(
+            2 * candidateIndex,
+            "SolveWeightedAffineRelation positive objective index")] =
+        weight;
+    objective[
+        CheckedIntegerCast<std::size_t>(
+            2 * candidateIndex + 1,
+            "SolveWeightedAffineRelation negative objective index")] =
+        weight;
+  }
+
+  ClpSimplex model;
+  model.setLogLevel(0);
+  model.setPrimalTolerance(1e-9);
+  model.loadProblem(
+      matrix,
+      lowerBounds.data(),
+      upperBounds.data(),
+      objective.data(),
+      rhs.data(),
+      rhs.data());
+  model.primal();
+  if (model.status() != 0 ||
+      model.problemStatus() != 0) {
+    model.dual();
+  }
+  if (model.status() != 0 ||
+      model.problemStatus() != 0 ||
+      model.primalColumnSolution() ==
+          nullptr) {
+    throw std::runtime_error(
+        "SolveWeightedAffineRelation: no exact affine relation was found for " +
+        targetLabel + ".");
+  }
+
+  const double* solution =
+      model.primalColumnSolution();
+  std::vector<double> coefficients(
+      candidateLabels.size(),
+      0.0);
+  for (int candidateIndex = 0;
+       candidateIndex < numCandidates;
+       ++candidateIndex) {
+    coefficients[
+        CheckedIntegerCast<std::size_t>(
+            candidateIndex,
+            "SolveWeightedAffineRelation result index")] =
+        solution[2 * candidateIndex] -
+        solution[2 * candidateIndex + 1];
+  }
+
+  const Eigen::MatrixXd affineMatrix =
+      BuildAffineChannelMatrix(
+          candidateLabels,
+          basisChannelPTMs);
+  Eigen::VectorXd affineTarget(
+      numPTMEntries + 1);
+  affineTarget.head(
+      numPTMEntries) =
+      targetVector;
+  affineTarget(
+      numPTMEntries) =
+      1.0;
+  const Eigen::Map<const Eigen::VectorXd>
+      coefficientVector(
+          coefficients.data(),
+          CheckedIntegerCast<Eigen::Index>(
+              coefficients.size(),
+              "SolveWeightedAffineRelation coefficient count"));
+  const double residual =
+      (affineMatrix *
+           coefficientVector -
+       affineTarget)
+          .norm();
+  if (!std::isfinite(residual) ||
+      residual >
+          1e-10 *
+              std::max(
+                  1.0,
+                  affineTarget.norm())) {
+    throw std::runtime_error(
+        "SolveWeightedAffineRelation: relation validation failed for " +
+        targetLabel + ".");
+  }
+
+  return coefficients;
+}
+
+std::unordered_map<std::string, double>
+FindCompactAffineRelation(
+    const std::string& targetLabel,
+    const std::unordered_map<std::string, double>& currentDistribution,
+    const std::unordered_map<std::string, Eigen::MatrixXd>& basisChannelPTMs) {
+  std::vector<std::string> candidateLabels;
+  candidateLabels.reserve(
+      basisChannelPTMs.size());
+  for (const auto& [label, _] :
+       basisChannelPTMs) {
+    if (label != "I" &&
+        label != targetLabel) {
+      candidateLabels.push_back(
+          label);
+    }
+  }
+  std::sort(
+      candidateLabels.begin(),
+      candidateLabels.end());
+
+  std::vector<double> objectiveWeights(
+      candidateLabels.size(),
+      1.0);
+  for (std::size_t candidateIndex = 0;
+       candidateIndex <
+           candidateLabels.size();
+       ++candidateIndex) {
+    if (currentDistribution.contains(
+            candidateLabels[
+                candidateIndex])) {
+      objectiveWeights[
+          candidateIndex] =
+          1e-3;
+    }
+  }
+
+  std::vector<double> coefficients =
+      SolveWeightedAffineRelation(
+          targetLabel,
+          candidateLabels,
+          objectiveWeights,
+          basisChannelPTMs);
+
+  std::vector<std::string>
+      reducedCandidateLabels;
+  for (std::size_t candidateIndex = 0;
+       candidateIndex <
+           candidateLabels.size();
+       ++candidateIndex) {
+    if (currentDistribution.contains(
+            candidateLabels[
+                candidateIndex]) ||
+        std::abs(
+            coefficients[
+                candidateIndex]) >
+            STABLE_DISTRIBUTION_RELATION_THRESHOLD) {
+      reducedCandidateLabels.push_back(
+          candidateLabels[
+              candidateIndex]);
+    }
+  }
+
+  std::unordered_set<std::string>
+      priorNewSupport;
+  for (std::size_t iteration = 0;
+       iteration < 5;
+       ++iteration) {
+    std::vector<double> reducedWeights(
+        reducedCandidateLabels.size(),
+        1.0);
+    for (std::size_t candidateIndex = 0;
+         candidateIndex <
+             reducedCandidateLabels.size();
+         ++candidateIndex) {
+      const std::string& label =
+          reducedCandidateLabels[
+              candidateIndex];
+      if (currentDistribution.contains(
+              label)) {
+        reducedWeights[
+            candidateIndex] =
+            1e-3;
+      } else {
+        const auto fullLabelIt =
+            std::lower_bound(
+                candidateLabels.begin(),
+                candidateLabels.end(),
+                label);
+        const std::size_t fullIndex =
+            CheckedIntegerCast<std::size_t>(
+                std::distance(
+                    candidateLabels.begin(),
+                    fullLabelIt),
+                "FindCompactAffineRelation full index");
+        reducedWeights[
+            candidateIndex] =
+            1.0 /
+            (std::abs(
+                 coefficients[
+                     fullIndex]) +
+             1e-9);
+      }
+    }
+
+    const std::vector<double>
+        reducedCoefficients =
+            SolveWeightedAffineRelation(
+                targetLabel,
+                reducedCandidateLabels,
+                reducedWeights,
+                basisChannelPTMs);
+    std::unordered_set<std::string>
+        newSupport;
+    for (std::size_t candidateIndex = 0;
+         candidateIndex <
+             reducedCandidateLabels.size();
+         ++candidateIndex) {
+      if (!currentDistribution.contains(
+              reducedCandidateLabels[
+                  candidateIndex]) &&
+          std::abs(
+              reducedCoefficients[
+                  candidateIndex]) >
+              STABLE_DISTRIBUTION_RELATION_THRESHOLD) {
+        newSupport.insert(
+            reducedCandidateLabels[
+                candidateIndex]);
+      }
+    }
+
+    candidateLabels =
+        reducedCandidateLabels;
+    coefficients =
+        reducedCoefficients;
+    if (newSupport ==
+        priorNewSupport) {
+      break;
+    }
+    priorNewSupport =
+        std::move(newSupport);
+  }
+
+  std::unordered_map<std::string, double>
+      relation;
+  relation[targetLabel] = 1.0;
+  for (std::size_t candidateIndex = 0;
+       candidateIndex <
+           candidateLabels.size();
+       ++candidateIndex) {
+    if (std::abs(
+            coefficients[
+                candidateIndex]) >
+        STABLE_DISTRIBUTION_RELATION_THRESHOLD) {
+      relation[
+          candidateLabels[
+              candidateIndex]] =
+          -coefficients[
+              candidateIndex];
+    }
+  }
+  return relation;
+}
+
+void EnsureAdjustableDistributionSupport(
+    std::unordered_map<std::string, double>& distribution,
+    const std::unordered_map<std::string, Eigen::MatrixXd>& basisChannelPTMs) {
+  while (true) {
+    const std::vector<std::string>
+        nonadjustableLabels =
+            FindNonadjustableLabels(
+                distribution,
+                basisChannelPTMs);
+    if (nonadjustableLabels.empty()) {
+      return;
+    }
+
+    const std::size_t priorSize =
+        distribution.size();
+    const auto relation =
+        FindCompactAffineRelation(
+            nonadjustableLabels.front(),
+            distribution,
+            basisChannelPTMs);
+    for (const auto& [label, coefficient] :
+         relation) {
+      if (!distribution.contains(label) &&
+          std::abs(coefficient) >
+              STABLE_DISTRIBUTION_RELATION_THRESHOLD) {
+        distribution[label] =
+            STABLE_DISTRIBUTION_SUPPORT_THRESHOLD;
+      }
+    }
+    if (distribution.size() ==
+        priorSize) {
+      throw std::runtime_error(
+          "ChannelBase::ConstructStableChannelDistribution: unable to add an exact relation for " +
+          nonadjustableLabels.front() + ".");
+    }
+  }
+}
+
+double CalculateDistributionProxyL1(
+    const std::unordered_map<std::string, double>& distribution) {
+  if (!distribution.contains("I")) {
+    throw std::runtime_error(
+        "CalculateDistributionProxyL1: identity is missing.");
+  }
+  const double gamma =
+      1.0 -
+      distribution.at("I");
+  if (!(gamma > 0.0) ||
+      !std::isfinite(gamma)) {
+    throw std::runtime_error(
+        "CalculateDistributionProxyL1: invalid nonidentity scale.");
+  }
+
+  double proxyL1 = 0.0;
+  for (const auto& [label, weight] :
+       distribution) {
+    if (label != "I") {
+      proxyL1 +=
+          std::abs(weight) /
+          gamma;
+    }
+  }
+  return proxyL1;
+}
+
+void PruneStableDistributionSupport(
+    std::unordered_map<std::string, double>& distribution) {
+  for (auto distributionIt =
+           distribution.begin();
+       distributionIt !=
+       distribution.end();) {
+    if (distributionIt->first != "I" &&
+        std::abs(
+            distributionIt->second) <
+            STABLE_DISTRIBUTION_SUPPORT_THRESHOLD) {
+      distributionIt =
+          distribution.erase(
+              distributionIt);
+    } else {
+      ++distributionIt;
+    }
+  }
+}
+
+}
+
 ChannelBase::ChannelBase(
     const std::string& channelIdentifier,
     const std::tuple<double, double, std::size_t>& noiseRange)
@@ -33,7 +740,7 @@ ChannelBase::ChannelBase(
             "exact_dist_cache.bin",
             "sampling_dist_cache.bin",
             "channel_strength_cache.bin"},
-        {"Kraus", "PTM", "ExactDistributions", "SamplingDistributions", "PhysicalMetrics"});
+        {"Kraus", "PTM", "ExactDistributions", "SamplingDistributions", "StableDistributions", "PhysicalMetrics"});
   }
 
   auto LoadCacheFile = [](const std::filesystem::path& cacheFilePath, std::unordered_map<std::size_t, std::unordered_set<std::int64_t>>& cacheMap) {
@@ -112,6 +819,12 @@ std::vector<Eigen::MatrixXcd> ChannelBase::GetKrausOperators(
 }
 
 bool ChannelBase::IsUnitary() const {
+  return false;
+}
+
+bool ChannelBase::HasParameterIndependentConditionalDistribution(
+    std::size_t numQubits) const {
+  (void)numQubits;
   return false;
 }
 
@@ -227,6 +940,15 @@ std::unordered_map<std::string, double> ChannelBase::GetExactDistribution(
     double channelInfidelity,
     std::size_t numQubits) const {
   const std::int64_t infidelityLane = QuantizeDouble(channelInfidelity);
+  const std::int64_t referenceInfidelityLane =
+      QuantizeDouble(
+          STABLE_DISTRIBUTION_REFERENCE_INFIDELITY);
+  if (infidelityLane ==
+      referenceInfidelityLane) {
+    return GetStableChannelDistribution(
+        numQubits);
+  }
+
   if (cachedExactDist[numQubits].contains(infidelityLane)) {
     try {
       return LoadExactDistributionFromFile(channelInfidelity, numQubits);
@@ -235,27 +957,371 @@ std::unordered_map<std::string, double> ChannelBase::GetExactDistribution(
     }
   }
 
-  const double referenceInfidelity = 1e-3;
-  const std::int64_t referenceInfidelityLane = QuantizeDouble(referenceInfidelity);
-  std::unordered_map<std::string, double> distribution;
-  if (infidelityLane == referenceInfidelityLane) {
-    auto [baseKrausOperators, channelStrength] = ComputeKrausOperators(referenceInfidelity, numQubits);
-    (void)(channelStrength);
-    auto baseChannelPTM = ComputePauliTransferMatrix(baseKrausOperators);
-    if (numQubits == 2) {
-      distribution = CalculateChannelDistribution(baseChannelPTM, referenceInfidelity);
-    } else {
-      distribution = CalculateSparseChannelDistribution(baseChannelPTM, referenceInfidelity);
-    }
-  } else {
-    const auto baseDistribution = GetExactDistribution(referenceInfidelity, numQubits);
-    Eigen::MatrixXd channelPTM = GetPauliTransferMatrix(channelInfidelity, numQubits);
-    distribution = CalculateRestrictedChannelDistribution(channelPTM, channelInfidelity, baseDistribution);
-  }
+  const auto& stableDistribution =
+      GetStableChannelDistribution(
+          numQubits);
+  const Eigen::MatrixXd channelPTM =
+      GetPauliTransferMatrix(
+          channelInfidelity,
+          numQubits);
+  const auto distribution =
+      CalculateRestrictedChannelDistribution(
+          channelPTM,
+          channelInfidelity,
+          stableDistribution);
   SaveExactDistributionToFile(channelInfidelity, numQubits, distribution);
   cachedExactDist[numQubits].insert(infidelityLane);
 
   return distribution;
+}
+
+const std::unordered_map<std::string, double>&
+ChannelBase::GetStableChannelDistribution(
+    std::size_t numQubits) const {
+  const auto cachedIt =
+      cachedStableChannelDistributions.find(
+          numQubits);
+  if (cachedIt !=
+      cachedStableChannelDistributions.end()) {
+    return cachedIt->second;
+  }
+
+  std::unordered_map<std::string, double>
+      stableDistribution;
+  try {
+    stableDistribution =
+        LoadStableChannelDistributionFromFile(
+            numQubits);
+  } catch (const std::runtime_error&) {
+    stableDistribution =
+        ConstructStableChannelDistribution(
+            numQubits);
+    SaveStableChannelDistributionToFile(
+        numQubits,
+        stableDistribution);
+  }
+
+  return cachedStableChannelDistributions
+      .insert_or_assign(
+          numQubits,
+          std::move(stableDistribution))
+      .first->second;
+}
+
+std::unordered_map<std::string, double>
+ChannelBase::LoadStableChannelDistributionFromFile(
+    std::size_t numQubits) const {
+  const std::filesystem::path filePath =
+      GetChannelDir() /
+      GetChannelIdentifier(true) /
+      "StableDistributions" /
+      (std::to_string(numQubits) + "q.bin");
+  const auto distribution =
+      LoadDistributionMap(filePath);
+  const auto& stabilizerPTMs =
+      GetStabilizerChannelPTMs(
+          numQubits);
+
+  if (distribution.empty() ||
+      !distribution.contains("I") ||
+      distribution.size() >
+          stabilizerPTMs.size()) {
+    throw std::runtime_error(
+        "ChannelBase::LoadStableChannelDistributionFromFile: invalid stable distribution.");
+  }
+
+  double weightSum = 0.0;
+  const Eigen::Index dimension =
+      stabilizerPTMs.begin()->second.rows();
+  Eigen::MatrixXd reconstructedPTM =
+      Eigen::MatrixXd::Zero(
+          dimension,
+          dimension);
+  for (const auto& [label, weight] :
+       distribution) {
+    if (!stabilizerPTMs.contains(label) ||
+        !std::isfinite(weight) ||
+        (label != "I" &&
+         std::abs(weight) <
+             STABLE_DISTRIBUTION_SUPPORT_THRESHOLD)) {
+      throw std::runtime_error(
+          "ChannelBase::LoadStableChannelDistributionFromFile: invalid stable distribution entry.");
+    }
+    weightSum += weight;
+    reconstructedPTM +=
+        weight *
+        stabilizerPTMs.at(label);
+  }
+
+  if (std::abs(weightSum - 1.0) >
+      1e-8) {
+    throw std::runtime_error(
+        "ChannelBase::LoadStableChannelDistributionFromFile: stable distribution is not normalized.");
+  }
+
+  const Eigen::MatrixXd referencePTM =
+      GetPauliTransferMatrix(
+          STABLE_DISTRIBUTION_REFERENCE_INFIDELITY,
+          numQubits);
+  if (!reconstructedPTM.isApprox(
+          referencePTM,
+          1e-8)) {
+    throw std::runtime_error(
+        "ChannelBase::LoadStableChannelDistributionFromFile: stable distribution does not reconstruct the reference PTM.");
+  }
+
+  return distribution;
+}
+
+void ChannelBase::SaveStableChannelDistributionToFile(
+    std::size_t numQubits,
+    const std::unordered_map<std::string, double>& distribution) const {
+  const std::filesystem::path filePath =
+      GetChannelDir() /
+      GetChannelIdentifier(true) /
+      "StableDistributions" /
+      (std::to_string(numQubits) + "q.bin");
+  SaveDistributionMap(
+      filePath,
+      distribution);
+}
+
+std::unordered_map<std::string, double>
+ChannelBase::ConstructStableChannelDistribution(
+    std::size_t numQubits) const {
+  std::unordered_map<
+      std::int64_t,
+      Eigen::MatrixXd>
+      channelPTMs;
+  const auto GetChannelPTM =
+      [&](double infidelity)
+      -> const Eigen::MatrixXd& {
+    const std::int64_t infidelityLane =
+        QuantizeDouble(infidelity);
+    const auto cachedIt =
+        channelPTMs.find(
+            infidelityLane);
+    if (cachedIt !=
+        channelPTMs.end()) {
+      return cachedIt->second;
+    }
+
+    const auto [
+        krausOperators,
+        channelStrength] =
+        ComputeKrausOperators(
+            infidelity,
+            numQubits);
+    (void)(channelStrength);
+    return channelPTMs
+        .emplace(
+            infidelityLane,
+            ComputePauliTransferMatrix(
+                krausOperators))
+        .first->second;
+  };
+
+  const Eigen::MatrixXd referencePTM =
+      GetChannelPTM(
+          STABLE_DISTRIBUTION_REFERENCE_INFIDELITY);
+  if (numQubits > 2) {
+    return CalculateSparseChannelDistribution(
+        referencePTM,
+        STABLE_DISTRIBUTION_REFERENCE_INFIDELITY);
+  }
+
+  const auto& stabilizerPTMs =
+      GetStabilizerChannelPTMs(
+          numQubits);
+  std::unordered_map<std::string, double>
+      stableDistribution =
+          numQubits == 1
+              ? CalculateSparseChannelDistribution(
+                    referencePTM,
+                    STABLE_DISTRIBUTION_REFERENCE_INFIDELITY,
+                    stabilizerPTMs)
+              : CalculateChannelDistribution(
+                    referencePTM,
+                    STABLE_DISTRIBUTION_REFERENCE_INFIDELITY,
+                    stabilizerPTMs);
+  PruneStableDistributionSupport(
+      stableDistribution);
+
+  std::vector<double> validationInfidelities =
+      GenerateRange(
+          MINIMUM_STABLE_DISTRIBUTION_INFIDELITY,
+          MAXIMUM_STABLE_DISTRIBUTION_INFIDELITY,
+          STABLE_DISTRIBUTION_VALIDATION_RESOLUTION,
+          true);
+  const std::int64_t referenceLane =
+      QuantizeDouble(
+          STABLE_DISTRIBUTION_REFERENCE_INFIDELITY);
+  bool containsReference = false;
+  for (const double infidelity :
+       validationInfidelities) {
+    if (QuantizeDouble(infidelity) ==
+        referenceLane) {
+      containsReference = true;
+      break;
+    }
+  }
+  if (!containsReference) {
+    validationInfidelities.push_back(
+        STABLE_DISTRIBUTION_REFERENCE_INFIDELITY);
+    std::sort(
+        validationInfidelities.begin(),
+        validationInfidelities.end());
+  }
+
+  while (true) {
+    EnsureAdjustableDistributionSupport(
+        stableDistribution,
+        stabilizerPTMs);
+
+    std::unordered_map<std::string, Eigen::MatrixXd>
+        restrictedBasis;
+    restrictedBasis.reserve(
+        stableDistribution.size());
+    for (const auto& [label, _] :
+         stableDistribution) {
+      restrictedBasis.emplace(
+          label,
+          stabilizerPTMs.at(label));
+    }
+
+    bool supportChanged = false;
+    for (std::size_t validationIndex = 0;
+         validationIndex <
+             validationInfidelities.size();
+         ++validationIndex) {
+      const double targetInfidelity =
+          validationInfidelities[
+              validationIndex];
+      const Eigen::MatrixXd targetPTM =
+          QuantizeDouble(targetInfidelity) ==
+                  referenceLane
+              ? referencePTM
+              : GetChannelPTM(
+                    targetInfidelity);
+
+      bool requiresWitness =
+          !CheckChannelsSpanChannel(
+              targetPTM,
+              restrictedBasis,
+              1e-10);
+      std::string witnessReason =
+          requiresWitness
+              ? "restricted basis does not span the target"
+              : "";
+      std::unordered_map<std::string, double>
+          restrictedDistribution;
+      if (!requiresWitness) {
+        try {
+          restrictedDistribution =
+              CalculateRestrictedChannelDistribution(
+                  targetPTM,
+                  targetInfidelity,
+                  stableDistribution,
+                  stabilizerPTMs);
+        } catch (const std::runtime_error& error) {
+          requiresWitness = true;
+          witnessReason =
+              error.what();
+        }
+      }
+
+      const bool compareUnrestricted =
+          validationIndex % 4 == 0 ||
+          validationIndex + 1 ==
+              validationInfidelities.size();
+      std::unordered_map<std::string, double>
+          unrestrictedDistribution;
+      if (compareUnrestricted ||
+          requiresWitness) {
+        unrestrictedDistribution =
+            numQubits == 1
+                ? CalculateSparseChannelDistribution(
+                      targetPTM,
+                      targetInfidelity,
+                      stabilizerPTMs)
+                : CalculateChannelDistribution(
+                      targetPTM,
+                      targetInfidelity,
+                      stabilizerPTMs);
+      }
+
+      if (!requiresWitness &&
+          compareUnrestricted) {
+        const double restrictedProxyL1 =
+            CalculateDistributionProxyL1(
+                restrictedDistribution);
+        const double unrestrictedProxyL1 =
+            CalculateDistributionProxyL1(
+                unrestrictedDistribution);
+        requiresWitness =
+            restrictedProxyL1 >
+            STABLE_DISTRIBUTION_L1_FACTOR *
+                    unrestrictedProxyL1 +
+                1e-10;
+        if (requiresWitness) {
+          witnessReason =
+              "restricted proxy L1 exceeds the allowed full-basis ratio";
+        }
+      }
+
+      if (!requiresWitness) {
+        continue;
+      }
+
+      const std::size_t priorSize =
+          stableDistribution.size();
+      for (const auto& [label, weight] :
+           unrestrictedDistribution) {
+        if (!stableDistribution.contains(label) &&
+            std::abs(weight) >=
+                STABLE_DISTRIBUTION_SUPPORT_THRESHOLD) {
+          stableDistribution[label] =
+              weight;
+        }
+      }
+      if (stableDistribution.size() ==
+          priorSize) {
+        throw std::runtime_error(
+            "ChannelBase::ConstructStableChannelDistribution: the restricted basis failed without providing a new witness label at infidelity " +
+            ToScientificString(targetInfidelity) +
+            ": " +
+            witnessReason +
+            ".");
+      }
+      supportChanged = true;
+      break;
+    }
+
+    if (!supportChanged) {
+      break;
+    }
+    if (stableDistribution.size() >=
+        stabilizerPTMs.size()) {
+      throw std::runtime_error(
+          "ChannelBase::ConstructStableChannelDistribution: the complete stabilizer basis failed stable-support validation.");
+    }
+  }
+
+  EnsureAdjustableDistributionSupport(
+      stableDistribution,
+      stabilizerPTMs);
+  const auto referenceDistribution =
+      CalculateRestrictedChannelDistribution(
+          referencePTM,
+          STABLE_DISTRIBUTION_REFERENCE_INFIDELITY,
+          stableDistribution,
+          stabilizerPTMs);
+  if (referenceDistribution.size() !=
+      stableDistribution.size()) {
+    throw std::runtime_error(
+        "ChannelBase::ConstructStableChannelDistribution: final reference support is incomplete.");
+  }
+  return referenceDistribution;
 }
 
 const std::unordered_map<std::string, double>& ChannelBase::GetSamplingDistribution(
@@ -575,14 +1641,10 @@ std::vector<Eigen::MatrixXcd> ChannelBase::LoadKrausFromFile(
   const std::filesystem::path krausDir = GetChannelDir() / GetChannelIdentifier(true) / "Kraus";
   std::filesystem::path filePath =
       krausDir / (std::to_string(numQubits) + "q_" +
-                  ToScientificString(RepresentativeDouble(QuantizeDouble(channelInfidelity))) + ".bin");
+                  std::to_string(QuantizeDouble(channelInfidelity)) + ".bin");
 
   std::vector<Eigen::MatrixXcd> krausOps;
   std::ifstream file(filePath, std::ios::binary);
-  if (!file.is_open()) {
-    filePath = krausDir / (std::to_string(numQubits) + "q_" + ToScientificString(channelInfidelity) + ".bin");
-    file.open(filePath, std::ios::binary);
-  }
   if (!file.is_open()) {
     throw std::runtime_error("Unable to open Kraus operator file.");
   }
@@ -606,7 +1668,7 @@ void ChannelBase::SaveKrausToFile(
     std::size_t numQubits,
     const std::vector<Eigen::MatrixXcd>& krausOps) const {
   std::filesystem::path filePath = GetChannelDir() / GetChannelIdentifier(true) / "Kraus" /
-      (std::to_string(numQubits) + "q_" + ToScientificString(RepresentativeDouble(QuantizeDouble(channelInfidelity))) + ".bin");
+      (std::to_string(numQubits) + "q_" + std::to_string(QuantizeDouble(channelInfidelity)) + ".bin");
   std::filesystem::create_directories(filePath.parent_path());
 
   std::ofstream file(filePath, std::ios::binary);
@@ -638,13 +1700,9 @@ Eigen::MatrixXd ChannelBase::LoadPTMFromFile(
   const std::filesystem::path ptmDir = GetChannelDir() / GetChannelIdentifier(true) / "PTM";
   std::filesystem::path filePath =
       ptmDir / (std::to_string(numQubits) + "q_" +
-                ToScientificString(RepresentativeDouble(QuantizeDouble(channelInfidelity))) + ".bin");
+                std::to_string(QuantizeDouble(channelInfidelity)) + ".bin");
 
   std::ifstream file(filePath, std::ios::binary);
-  if (!file.is_open()) {
-    filePath = ptmDir / (std::to_string(numQubits) + "q_" + ToScientificString(channelInfidelity) + ".bin");
-    file.open(filePath, std::ios::binary);
-  }
   if (!file.is_open()) {
     throw std::runtime_error("Unable to open PTM file.");
   }
@@ -666,7 +1724,7 @@ void ChannelBase::SavePTMToFile(
     std::size_t numQubits,
     const Eigen::MatrixXd& channelPTM) const {
   std::filesystem::path filePath = GetChannelDir() / GetChannelIdentifier(true) / "PTM" /
-      (std::to_string(numQubits) + "q_" + ToScientificString(RepresentativeDouble(QuantizeDouble(channelInfidelity))) + ".bin");
+      (std::to_string(numQubits) + "q_" + std::to_string(QuantizeDouble(channelInfidelity)) + ".bin");
   std::filesystem::create_directories(filePath.parent_path());
 
   std::ofstream file(filePath, std::ios::binary);
@@ -692,32 +1750,10 @@ std::unordered_map<std::string, double> ChannelBase::LoadExactDistributionFromFi
     double channelInfidelity,
     std::size_t numQubits) const {
   const std::filesystem::path distDir = GetChannelDir() / GetChannelIdentifier(true) / "ExactDistributions";
-  std::filesystem::path filePath =
+  const std::filesystem::path filePath =
       distDir / (std::to_string(numQubits) + "q_" +
-                 ToScientificString(RepresentativeDouble(QuantizeDouble(channelInfidelity))) + ".bin");
-
-  std::unordered_map<std::string, double> distribution;
-  std::ifstream file(filePath, std::ios::binary);
-  if (!file.is_open()) {
-    filePath = distDir / (std::to_string(numQubits) + "q_" + ToScientificString(channelInfidelity) + ".bin");
-    file.open(filePath, std::ios::binary);
-  }
-  if (!file.is_open()) {
-    throw std::runtime_error("Unable to open exact distribution file.");
-  }
-
-  std::size_t mapSize;
-  file.read(reinterpret_cast<char*>(&mapSize), sizeof(std::size_t));
-  for (std::size_t i = 0; i < mapSize; ++i) {
-    std::size_t nameLength;
-    file.read(reinterpret_cast<char*>(&nameLength), sizeof(std::size_t));
-    std::string name(nameLength, ' ');
-    file.read(&name[0], nameLength);
-    double probability;
-    file.read(reinterpret_cast<char*>(&probability), sizeof(double));
-    distribution[name] = probability;
-  }
-  return distribution;
+                 std::to_string(QuantizeDouble(channelInfidelity)) + ".bin");
+  return LoadDistributionMap(filePath);
 }
 
 void ChannelBase::SaveExactDistributionToFile(
@@ -725,18 +1761,8 @@ void ChannelBase::SaveExactDistributionToFile(
     std::size_t numQubits,
     const std::unordered_map<std::string, double>& distribution) const {
   std::filesystem::path filePath = GetChannelDir() / GetChannelIdentifier(true) / "ExactDistributions" /
-      (std::to_string(numQubits) + "q_" + ToScientificString(RepresentativeDouble(QuantizeDouble(channelInfidelity))) + ".bin");
-  std::filesystem::create_directories(filePath.parent_path());
-
-  std::ofstream file(filePath, std::ios::binary);
-  std::size_t mapSize = distribution.size();
-  file.write(reinterpret_cast<const char*>(&mapSize), sizeof(std::size_t));
-  for (const auto& [name, probability] : distribution) {
-    std::size_t nameLength = name.size();
-    file.write(reinterpret_cast<const char*>(&nameLength), sizeof(std::size_t));
-    file.write(name.data(), nameLength);
-    file.write(reinterpret_cast<const char*>(&probability), sizeof(double));
-  }
+      (std::to_string(numQubits) + "q_" + std::to_string(QuantizeDouble(channelInfidelity)) + ".bin");
+  SaveDistributionMap(filePath, distribution);
 
   // Append numQubits and infidelity to the exact distribution cache file
   std::filesystem::path cacheFilePath = GetChannelDir() / GetChannelIdentifier(true) / "exact_dist_cache.bin";
@@ -754,32 +1780,10 @@ std::unordered_map<std::string, double> ChannelBase::LoadSamplingDistributionFro
     double channelInfidelity,
     std::size_t numQubits) const {
   const std::filesystem::path sampDir = GetChannelDir() / GetChannelIdentifier(true) / "SamplingDistributions";
-  std::filesystem::path filePath =
+  const std::filesystem::path filePath =
       sampDir / (std::to_string(numQubits) + "q_" +
-                 ToScientificString(RepresentativeDouble(QuantizeDouble(channelInfidelity))) + ".bin");
-
-  std::unordered_map<std::string, double> distribution;
-  std::ifstream file(filePath, std::ios::binary);
-  if (!file.is_open()) {
-    filePath = sampDir / (std::to_string(numQubits) + "q_" + ToScientificString(channelInfidelity) + ".bin");
-    file.open(filePath, std::ios::binary);
-  }
-  if (!file.is_open()) {
-    throw std::runtime_error("Unable to open sampling distribution file.");
-  }
-
-  std::size_t mapSize;
-  file.read(reinterpret_cast<char*>(&mapSize), sizeof(std::size_t));
-  for (std::size_t i = 0; i < mapSize; ++i) {
-    std::size_t nameLength;
-    file.read(reinterpret_cast<char*>(&nameLength), sizeof(std::size_t));
-    std::string name(nameLength, ' ');
-    file.read(&name[0], nameLength);
-    double probability;
-    file.read(reinterpret_cast<char*>(&probability), sizeof(double));
-    distribution[name] = probability;
-  }
-  return distribution;
+                 std::to_string(QuantizeDouble(channelInfidelity)) + ".bin");
+  return LoadDistributionMap(filePath);
 }
 
 void ChannelBase::SaveSamplingDistributionToFile(
@@ -787,18 +1791,8 @@ void ChannelBase::SaveSamplingDistributionToFile(
     std::size_t numQubits,
     const std::unordered_map<std::string, double>& distribution) const {
   std::filesystem::path filePath = GetChannelDir() / GetChannelIdentifier(true) / "SamplingDistributions" /
-      (std::to_string(numQubits) + "q_" + ToScientificString(RepresentativeDouble(QuantizeDouble(channelInfidelity))) + ".bin");
-  std::filesystem::create_directories(filePath.parent_path());
-
-  std::ofstream file(filePath, std::ios::binary);
-  std::size_t mapSize = distribution.size();
-  file.write(reinterpret_cast<const char*>(&mapSize), sizeof(std::size_t));
-  for (const auto& [name, probability] : distribution) {
-    std::size_t nameLength = name.size();
-    file.write(reinterpret_cast<const char*>(&nameLength), sizeof(std::size_t));
-    file.write(name.data(), nameLength);
-    file.write(reinterpret_cast<const char*>(&probability), sizeof(double));
-  }
+      (std::to_string(numQubits) + "q_" + std::to_string(QuantizeDouble(channelInfidelity)) + ".bin");
+  SaveDistributionMap(filePath, distribution);
 
   // Append numQubits and infidelity to the sampling distribution cache file
   std::filesystem::path cacheFilePath = GetChannelDir() / GetChannelIdentifier(true) / "sampling_dist_cache.bin";

@@ -407,9 +407,9 @@ std::vector<FaultEvent> ErrorCorrectionCodeBase::ComputeFaultOutcomes(
   }
 
   const auto& localizedSchedule = noise.localization().GetEncodedLocalizedSchedule();
-  const auto& localizedWeights = noise.localization().GetEncodedLocalizedWeights();
-  if (localizedSchedule.size() != localizedWeights.size()) {
-    throw std::runtime_error("ErrorCorrectionCodeBase::ComputeFaultOutcomes: localized schedule/weight size mismatch");
+  const auto& localizedMultipliers = noise.localization().GetEncodedLocalizedMultipliers();
+  if (localizedSchedule.size() != localizedMultipliers.size()) {
+    throw std::runtime_error("ErrorCorrectionCodeBase::ComputeFaultOutcomes: localized schedule/multiplier size mismatch");
   }
 
   auto [noiseParameter, faultCount] = noise.localization().GetNoiseParameter();
@@ -425,7 +425,7 @@ std::vector<FaultEvent> ErrorCorrectionCodeBase::ComputeFaultOutcomes(
         noise,
         circuitLocation,
         channelIndex,
-        localizedWeights[siteIndex],
+        localizedMultipliers[siteIndex],
         noiseParameter);
 
     const std::pair<std::vector<std::size_t>, std::vector<std::size_t>> scheduleIndices =
@@ -859,7 +859,7 @@ std::vector<std::string> FaultOutcomeOperationLabels(
     const Noise& noise,
     const CircuitLocation& circuitLocation,
     const std::uint8_t channelIndex,
-    const double configuredWeight,
+    const double configuredPhysicalMetricValue,
     const double noiseParameter) {
   const int channelQubitArity = FaultOutcomeChannelArity(noise, circuitLocation);
   std::vector<std::string> operationLabels;
@@ -877,12 +877,12 @@ std::vector<std::string> FaultOutcomeOperationLabels(
     return operationLabels;
   }
 
-  const double effectiveInfidelity = noise.RelativeChannelInfidelity() ?
-      (configuredWeight * noiseParameter) :
-      configuredWeight;
+  const double effectivePhysicalMetricValue = noise.RelativePhysicalMetricValues() ?
+      (configuredPhysicalMetricValue * noiseParameter) :
+      configuredPhysicalMetricValue;
   const auto& channel = noise.GetChannel(channelIndex);
   const double channelInfidelity =
-      channel().ResolveChannelInfidelity(effectiveInfidelity, channelQubitArity, noise.GetPhysicalMetric());
+      channel().ResolveChannelInfidelity(effectivePhysicalMetricValue, channelQubitArity, noise.GetPhysicalMetric());
   const auto& samplingDistribution = channel().GetSamplingDistribution(
       channelInfidelity,
       channelQubitArity);
@@ -900,8 +900,8 @@ bool FaultOutcomeCacheCoversLocalization(
     const std::vector<FaultEvent>& faultEvents,
     const Noise& noise) {
   const auto& localizedSchedule = noise.localization().GetEncodedLocalizedSchedule();
-  const auto& localizedWeights = noise.localization().GetEncodedLocalizedWeights();
-  if (localizedSchedule.size() != localizedWeights.size()) {
+  const auto& localizedMultipliers = noise.localization().GetEncodedLocalizedMultipliers();
+  if (localizedSchedule.size() != localizedMultipliers.size()) {
     return false;
   }
 
@@ -918,7 +918,7 @@ bool FaultOutcomeCacheCoversLocalization(
              noise,
              circuitLocation,
              channelIndex,
-             localizedWeights[siteIndex],
+             localizedMultipliers[siteIndex],
              noiseParameter)) {
       expectedEvents.insert(FaultOutcomeEventKey(circuitLocation, operationLabel));
     }

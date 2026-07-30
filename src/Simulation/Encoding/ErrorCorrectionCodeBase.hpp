@@ -408,7 +408,7 @@ std::string FaultOutcomeEventKey(
 /// @param noise Noise object whose channel/localization settings are active.
 /// @param circuitLocation Localized circuit operation.
 /// @param channelIndex Channel index assigned to the localized site.
-/// @param configuredWeight Localized channel weight.
+/// @param configuredPhysicalMetricValue Configured localization multiplier or absolute value.
 /// @param noiseParameter Current configured physical noise parameter.
 /// @return Sorted non-identity operation labels.
 ////////////////////////////////////////////////////////////
@@ -416,7 +416,7 @@ std::vector<std::string> FaultOutcomeOperationLabels(
     const Noise& noise,
     const CircuitLocation& circuitLocation,
     std::uint8_t channelIndex,
-    double configuredWeight,
+    double configuredPhysicalMetricValue,
     double noiseParameter);
 
 ////////////////////////////////////////////////////////////

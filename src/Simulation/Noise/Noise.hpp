@@ -124,18 +124,11 @@ class Noise {
         const std::string& channelIdentifier) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Returns the default channel index for single-channel callers.
+    /// @brief Indicates whether configured per-location physical-metric values are multipliers.
     ///
-    /// @return The default channel index.
+    /// @return True if configured per-location values scale the global physical metric.
     ////////////////////////////////////////////////////////////
-    uint8_t GetDefaultChannelIndex() const;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Indicates whether configured per-location noise weights are relative.
-    ///
-    /// @return True if configured per-location weights scale the global noise parameter.
-    ////////////////////////////////////////////////////////////
-    bool RelativeChannelInfidelity() const;
+    bool RelativePhysicalMetricValues() const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Indicates whether two-qubit channels are enabled.

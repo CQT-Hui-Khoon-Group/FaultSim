@@ -722,6 +722,10 @@ TEST_F(VisualizationTest, BuildRejectionRangesGnuplotCommandUsesGeneratedLogTick
     EXPECT_NE(command.find("\"9.0e-02\" 0.09 0"), std::string::npos);
     EXPECT_NE(command.find("\"\" 0.03 0"), std::string::npos);
     EXPECT_EQ(command.find("\"3.0e-02\""), std::string::npos);
+    EXPECT_NE(command.find("w points pt 7"), std::string::npos);
+    EXPECT_NE(command.find("solid 0.8"), std::string::npos);
+    EXPECT_EQ(command.find("A_{min}"), std::string::npos);
+    EXPECT_EQ(command.find("$9, $10, $8"), std::string::npos);
 }
 
 TEST_F(VisualizationTest, BuildGnuplotCommandGeneratedLogTicsRenderWithGnuplot) {

@@ -922,6 +922,15 @@ TEST_F(ChannelBaseTest, ConstructorInvalidatesCacheOnResetFlag) {
         std::ofstream cacheFile(resolvedInfidelityCacheFile, std::ios::binary);
         cacheFile << "resolved-stale";
     }
+    const std::filesystem::path stableDistributionDir =
+        channelCacheDir / "StableDistributions";
+    std::filesystem::create_directories(stableDistributionDir);
+    const std::filesystem::path stableDistributionFile =
+        stableDistributionDir / "1q.bin";
+    {
+        std::ofstream cacheFile(stableDistributionFile, std::ios::binary);
+        cacheFile << "stable-stale";
+    }
     const std::filesystem::path sentinelFile = channelCacheDir / "stale_cache.bin";
     {
         std::ofstream cacheFile(sentinelFile, std::ios::binary);
@@ -929,6 +938,7 @@ TEST_F(ChannelBaseTest, ConstructorInvalidatesCacheOnResetFlag) {
     }
     ASSERT_TRUE(std::filesystem::exists(knownCacheFile));
     ASSERT_TRUE(std::filesystem::exists(resolvedInfidelityCacheFile));
+    ASSERT_TRUE(std::filesystem::exists(stableDistributionFile));
     ASSERT_TRUE(std::filesystem::exists(sentinelFile));
 
     const bool priorResetCache = RESET_CACHE;
@@ -940,6 +950,7 @@ TEST_F(ChannelBaseTest, ConstructorInvalidatesCacheOnResetFlag) {
 
     EXPECT_FALSE(std::filesystem::exists(knownCacheFile));
     EXPECT_FALSE(std::filesystem::exists(channelCacheDir / "PhysicalMetrics"));
+    EXPECT_FALSE(std::filesystem::exists(stableDistributionDir));
     EXPECT_TRUE(std::filesystem::exists(sentinelFile));
 }
 

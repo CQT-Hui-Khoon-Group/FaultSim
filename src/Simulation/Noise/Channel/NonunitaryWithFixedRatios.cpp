@@ -135,6 +135,284 @@ std::unordered_map<std::string, double> NonunitaryWithFixedRatios::GetExactDistr
   return distribution;
 }
 
+bool NonunitaryWithFixedRatios::
+HasParameterIndependentConditionalDistribution(
+    std::size_t numQubits) const {
+  (void)numQubits;
+  return true;
+}
+
+std::pair<double, double>
+NonunitaryWithFixedRatios::GetInfidelityPerStrength(
+    std::size_t numQubits) const {
+  const auto cachedIt =
+      infidelityPerStrengthByQubitCount.find(numQubits);
+  if (cachedIt != infidelityPerStrengthByQubitCount.end()) {
+    return cachedIt->second;
+  }
+
+  double referenceStrength = 1.0;
+  std::vector<Eigen::MatrixXcd> referenceKrausOperators;
+  while (referenceStrength >= 1e-6) {
+    try {
+      referenceKrausOperators =
+          GenerateKrausOperators(referenceStrength, numQubits);
+      if (referenceKrausOperators.empty()) {
+        referenceStrength *= 0.5;
+        continue;
+      }
+
+      const Eigen::Index dimension =
+          referenceKrausOperators.front().rows();
+      Eigen::MatrixXcd completeness =
+          Eigen::MatrixXcd::Zero(dimension, dimension);
+      for (const auto& krausOperator :
+           referenceKrausOperators) {
+        completeness +=
+            krausOperator.adjoint() * krausOperator;
+      }
+
+      if (completeness.isApprox(
+              Eigen::MatrixXcd::Identity(
+                  dimension,
+                  dimension),
+              1e-8)) {
+        break;
+      }
+    } catch (const std::exception&) {
+    }
+
+    referenceKrausOperators.clear();
+    referenceStrength *= 0.5;
+  }
+
+  if (referenceKrausOperators.empty() ||
+      referenceStrength < 1e-6) {
+    throw std::runtime_error(
+        "NonunitaryWithFixedRatios::GetInfidelityPerStrength: failed to find a stable calibration strength for " +
+        std::to_string(numQubits) + " qubits.");
+  }
+
+  double wrstInfidelity = 0.0;
+  for (std::size_t evaluation = 0;
+       evaluation < 3;
+       ++evaluation) {
+    wrstInfidelity = std::max(
+        wrstInfidelity,
+        CalculateChannelInfidelity(
+            referenceKrausOperators));
+  }
+
+  const double wrstInfidelityPerStrength =
+      wrstInfidelity / referenceStrength;
+  const double averageInfidelityPerStrength =
+      CalculateAverageChannelInfidelity(
+          referenceKrausOperators) /
+      referenceStrength;
+
+  if (!std::isfinite(wrstInfidelityPerStrength) ||
+      wrstInfidelityPerStrength <= 0.0 ||
+      !std::isfinite(averageInfidelityPerStrength) ||
+      averageInfidelityPerStrength <= 0.0) {
+    throw std::runtime_error(
+        "NonunitaryWithFixedRatios::GetInfidelityPerStrength: calibration produced an invalid infidelity slope for " +
+        std::to_string(numQubits) + " qubits.");
+  }
+
+  const auto scaling = std::make_pair(
+      wrstInfidelityPerStrength,
+      averageInfidelityPerStrength);
+  infidelityPerStrengthByQubitCount[numQubits] =
+      scaling;
+  return scaling;
+}
+
+double NonunitaryWithFixedRatios::
+ComputeChannelStrengthAtTargetInfidelity(
+    double targetInfidelity,
+    std::size_t numQubits) const {
+  if (numQubits != 1 && numQubits != 2) {
+    return ChannelBase::
+        ComputeChannelStrengthAtTargetInfidelity(
+            targetInfidelity,
+            numQubits);
+  }
+  if (!std::isfinite(targetInfidelity) ||
+      targetInfidelity < 0.0 ||
+      targetInfidelity > 1.0) {
+    throw std::invalid_argument(
+        "NonunitaryWithFixedRatios::ComputeChannelStrengthAtTargetInfidelity: target infidelity must be in [0, 1].");
+  }
+  if (targetInfidelity == 0.0) {
+    return 0.0;
+  }
+
+  const auto [wrstInfidelityPerStrength,
+              averageInfidelityPerStrength] =
+      GetInfidelityPerStrength(numQubits);
+  (void)averageInfidelityPerStrength;
+  const double channelStrength =
+      targetInfidelity /
+      wrstInfidelityPerStrength;
+  if (!std::isfinite(channelStrength) ||
+      channelStrength < 0.0 ||
+      channelStrength > 1.0 + 1e-12) {
+    throw std::runtime_error(
+        "NonunitaryWithFixedRatios::ComputeChannelStrengthAtTargetInfidelity: target infidelity is outside the reachable range.");
+  }
+
+  try {
+    const auto krausOperators =
+        GenerateKrausOperators(
+            std::clamp(channelStrength, 0.0, 1.0),
+            numQubits);
+    if (krausOperators.empty()) {
+      throw std::runtime_error(
+          "empty Kraus representation");
+    }
+    const Eigen::Index dimension =
+        krausOperators.front().rows();
+    Eigen::MatrixXcd completeness =
+        Eigen::MatrixXcd::Zero(dimension, dimension);
+    for (const auto& krausOperator : krausOperators) {
+      completeness +=
+          krausOperator.adjoint() * krausOperator;
+    }
+    if (!completeness.isApprox(
+            Eigen::MatrixXcd::Identity(
+                dimension,
+                dimension),
+            1e-8)) {
+      throw std::runtime_error(
+          "incomplete Kraus representation");
+    }
+  } catch (const std::exception&) {
+    throw std::runtime_error(
+        "NonunitaryWithFixedRatios::ComputeChannelStrengthAtTargetInfidelity: target infidelity does not produce a physical channel.");
+  }
+
+  return std::clamp(channelStrength, 0.0, 1.0);
+}
+
+double NonunitaryWithFixedRatios::
+ComputeChannelStrengthAtTargetAverageInfidelity(
+    double targetInfidelity,
+    std::size_t numQubits) const {
+  if (numQubits != 1 && numQubits != 2) {
+    return ChannelBase::
+        ComputeChannelStrengthAtTargetAverageInfidelity(
+            targetInfidelity,
+            numQubits);
+  }
+  if (!std::isfinite(targetInfidelity) ||
+      targetInfidelity < 0.0 ||
+      targetInfidelity > 1.0) {
+    throw std::invalid_argument(
+        "NonunitaryWithFixedRatios::ComputeChannelStrengthAtTargetAverageInfidelity: target infidelity must be in [0, 1].");
+  }
+  if (targetInfidelity == 0.0) {
+    return 0.0;
+  }
+
+  const auto [wrstInfidelityPerStrength,
+              averageInfidelityPerStrength] =
+      GetInfidelityPerStrength(numQubits);
+  (void)wrstInfidelityPerStrength;
+  const double channelStrength =
+      targetInfidelity /
+      averageInfidelityPerStrength;
+  if (!std::isfinite(channelStrength) ||
+      channelStrength < 0.0 ||
+      channelStrength > 1.0 + 1e-12) {
+    throw std::runtime_error(
+        "NonunitaryWithFixedRatios::ComputeChannelStrengthAtTargetAverageInfidelity: target infidelity is outside the reachable range.");
+  }
+
+  try {
+    const auto krausOperators =
+        GenerateKrausOperators(
+            std::clamp(channelStrength, 0.0, 1.0),
+            numQubits);
+    if (krausOperators.empty()) {
+      throw std::runtime_error(
+          "empty Kraus representation");
+    }
+    const Eigen::Index dimension =
+        krausOperators.front().rows();
+    Eigen::MatrixXcd completeness =
+        Eigen::MatrixXcd::Zero(dimension, dimension);
+    for (const auto& krausOperator : krausOperators) {
+      completeness +=
+          krausOperator.adjoint() * krausOperator;
+    }
+    if (!completeness.isApprox(
+            Eigen::MatrixXcd::Identity(
+                dimension,
+                dimension),
+            1e-8)) {
+      throw std::runtime_error(
+          "incomplete Kraus representation");
+    }
+  } catch (const std::exception&) {
+    throw std::runtime_error(
+        "NonunitaryWithFixedRatios::ComputeChannelStrengthAtTargetAverageInfidelity: target infidelity does not produce a physical channel.");
+  }
+
+  return std::clamp(channelStrength, 0.0, 1.0);
+}
+
+double NonunitaryWithFixedRatios::
+ResolveChannelInfidelity(
+    double noiseParameter,
+    std::size_t numQubits,
+    const std::string& physicalMetric) const {
+  if (numQubits != 1 && numQubits != 2) {
+    return ChannelBase::ResolveChannelInfidelity(
+        noiseParameter,
+        numQubits,
+        physicalMetric);
+  }
+  if (physicalMetric == "ChannelInfidelity" ||
+      physicalMetric == "ChannelInfidelity(WRST)") {
+    return noiseParameter;
+  }
+  if (physicalMetric != "ChannelInfidelity(AVG)") {
+    return ChannelBase::ResolveChannelInfidelity(
+        noiseParameter,
+        numQubits,
+        physicalMetric);
+  }
+  if (noiseParameter == 0.0) {
+    cachedResolvedChannelInfidelities[physicalMetric]
+        [numQubits][QuantizeDouble(noiseParameter)] =
+        0.0;
+    cachedChannelStrengths[numQubits]
+        [QuantizeDouble(0.0)] =
+        0.0;
+    return 0.0;
+  }
+
+  const double channelStrength =
+      ComputeChannelStrengthAtTargetAverageInfidelity(
+          noiseParameter,
+          numQubits);
+  const auto [wrstInfidelityPerStrength,
+              averageInfidelityPerStrength] =
+      GetInfidelityPerStrength(numQubits);
+  (void)averageInfidelityPerStrength;
+  const double resolvedWrstInfidelity =
+      channelStrength *
+      wrstInfidelityPerStrength;
+
+  cachedResolvedChannelInfidelities[physicalMetric]
+      [numQubits][QuantizeDouble(noiseParameter)] =
+      resolvedWrstInfidelity;
+  cachedChannelStrengths[numQubits]
+      [QuantizeDouble(resolvedWrstInfidelity)] =
+      channelStrength;
+  return resolvedWrstInfidelity;
+}
+
 void NonunitaryWithFixedRatios::ParseArgs(
     const std::string& args) {
   const auto tokens = SplitStringEveryDelimiter(args, '|');
@@ -223,6 +501,7 @@ void NonunitaryWithFixedRatios::GenerateRandomNonidentityRatios() {
   while (!valid) {
     try {
       nonidentityRatios.clear();
+      infidelityPerStrengthByQubitCount.clear();
       std::vector<std::string> availableKeys;
       for (const auto& [channelName, channelPTM] : singleQubitStabilizerChannelPTMs) {
         if (channelName != "I") {
@@ -322,9 +601,17 @@ void NonunitaryWithFixedRatios::GenerateRandomNonidentityRatios() {
           break;
         }
 
-        double actualChannelInfidelity = CalculateChannelInfidelity(channelPTM);
-        if (std::abs(actualChannelInfidelity - infidelity)/infidelity > 1e-2) {
-          valid = false; 
+        const Eigen::MatrixXd analyticTwoQubitPTM =
+            GenerateChannelPTM(
+                channelStrengthTwoQubit,
+                2);
+        const Eigen::MatrixXd krausTwoQubitPTM =
+            ComputePauliTransferMatrix(
+                krausTwoQubit);
+        if (!analyticTwoQubitPTM.isApprox(
+                krausTwoQubitPTM,
+                1e-8)) {
+          valid = false;
           break;
         }
 
@@ -456,6 +743,7 @@ void NonunitaryWithFixedRatios::LoadTwoQubitCorrelatedLabelsFromFile(
   file.seekg(0, std::ios::beg);
 
   twoQubitCorrelatedLabels.clear();
+  infidelityPerStrengthByQubitCount.erase(2);
 
   std::streamsize bytesRead = 0;
   while (bytesRead < fileSize) {
@@ -516,6 +804,7 @@ void NonunitaryWithFixedRatios::GenerateTwoQubitCorrelatedLabels(
   }
 
   twoQubitCorrelatedLabels.clear();
+  infidelityPerStrengthByQubitCount.erase(2);
   for (const auto& label : selectedLabels) {
     auto& candidates = candidatesByLabel[label];
     if (candidates.empty()) {
@@ -593,12 +882,6 @@ bool NonunitaryWithFixedRatios::ValidateTwoQubitCorrelatedLabels() const {
         return false;
       }
 
-      const double achievedInfidelity = CalculateChannelInfidelity(krausTwoQubit);
-      const double allowedError = std::max(1e-10, infidelity * 1e-3);
-      if (std::abs(achievedInfidelity - infidelity) > allowedError) {
-        return false;
-      }
-
       const Eigen::MatrixXd analyticPTM = GenerateChannelPTM(channelStrengthTwoQubit, 2);
       const Eigen::MatrixXd krausPTM = ComputePauliTransferMatrix(krausTwoQubit);
       if (!analyticPTM.isApprox(krausPTM, 1e-8)) {
@@ -619,6 +902,7 @@ void NonunitaryWithFixedRatios::LoadNonidentityRatiosFromFile(
   file.seekg(0, std::ios::beg);
 
   nonidentityRatios.clear();
+  infidelityPerStrengthByQubitCount.clear();
 
   std::streamsize bytesRead = 0;
   while (bytesRead < fileSize) {

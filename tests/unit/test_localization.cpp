@@ -221,8 +221,8 @@ std::vector<double> CollectPerLocationFaultProbabilities(
     const Noise& noise,
     double noiseParameter) {
     const auto& schedule = localization.GetEncodedLocalizedSchedule();
-    const auto& weights = localization.GetEncodedLocalizedWeights();
-    const bool relativeChannelInfidelity = localization.RelativeChannelInfidelity();
+    const auto& weights = localization.GetEncodedLocalizedMultipliers();
+    const bool relativePhysicalMetricValues = localization.RelativePhysicalMetricValues();
     const bool useTwoQubitChannels = localization.UseTwoQubitChannels();
 
     std::vector<double> faultProbabilities(schedule.size(), 0.0);
@@ -231,10 +231,10 @@ std::vector<double> CollectPerLocationFaultProbabilities(
 
     for (std::size_t index = 0; index < schedule.size(); ++index) {
         const auto& [circuitLocation, channelIndex] = schedule[index];
-        const double configuredInfidelity = weights[index];
-        const double effectiveInfidelity = relativeChannelInfidelity
-            ? (configuredInfidelity * noiseParameter)
-            : configuredInfidelity;
+        const double configuredPhysicalMetricValue = weights[index];
+        const double effectivePhysicalMetricValue = relativePhysicalMetricValues
+            ? (configuredPhysicalMetricValue * noiseParameter)
+            : configuredPhysicalMetricValue;
 
         std::size_t numQubits = circuitLocation.qubits.size();
         if (numQubits == 2 && useTwoQubitChannels &&
@@ -244,14 +244,14 @@ std::vector<double> CollectPerLocationFaultProbabilities(
             numQubits = 1;
         }
 
-        const std::int64_t effectiveLane = QuantizeDouble(effectiveInfidelity);
+        const std::int64_t effectiveLane = QuantizeDouble(effectivePhysicalMetricValue);
         const std::size_t channelQubitArity = numQubits;
         if (!cachedFaultProbabilities.contains(channelIndex) ||
             !cachedFaultProbabilities[channelIndex].contains(numQubits) ||
             !cachedFaultProbabilities[channelIndex][numQubits].contains(effectiveLane)) {
             const auto& channel = noise.GetChannel(channelIndex);
             const double channelInfidelity = channel().ResolveChannelInfidelity(
-                effectiveInfidelity,
+                effectivePhysicalMetricValue,
                 channelQubitArity,
                 noise.GetPhysicalMetric());
             const auto& samplingDistribution =
@@ -825,7 +825,7 @@ TEST_F(LocalizationTest, PhysicalMetricMultipliersControlRetainedLocations) {
         const auto& independentSchedule =
             independentOneQNoise.localization().GetEncodedLocalizedSchedule();
         const auto& independentWeights =
-            independentOneQNoise.localization().GetEncodedLocalizedWeights();
+            independentOneQNoise.localization().GetEncodedLocalizedMultipliers();
         ASSERT_EQ(independentSchedule.size(), 3u) << localizationType;
         ASSERT_EQ(independentWeights.size(), independentSchedule.size()) << localizationType;
         for (std::size_t index = 0; index < independentSchedule.size(); ++index) {
@@ -853,7 +853,7 @@ TEST_F(LocalizationTest, PhysicalMetricMultipliersControlRetainedLocations) {
         const auto& oneQOnlySchedule =
             oneQOnlyNoise.localization().GetEncodedLocalizedSchedule();
         const auto& oneQOnlyWeights =
-            oneQOnlyNoise.localization().GetEncodedLocalizedWeights();
+            oneQOnlyNoise.localization().GetEncodedLocalizedMultipliers();
         ASSERT_EQ(oneQOnlySchedule.size(), 1u) << localizationType;
         ASSERT_EQ(oneQOnlyWeights.size(), 1u) << localizationType;
         EXPECT_EQ(oneQOnlySchedule.front().first.operationType, "H")
@@ -881,7 +881,7 @@ TEST_F(LocalizationTest, PhysicalMetricMultipliersControlRetainedLocations) {
         const auto& twoQOnlySchedule =
             twoQOnlyNoise.localization().GetEncodedLocalizedSchedule();
         const auto& twoQOnlyWeights =
-            twoQOnlyNoise.localization().GetEncodedLocalizedWeights();
+            twoQOnlyNoise.localization().GetEncodedLocalizedMultipliers();
         ASSERT_EQ(twoQOnlySchedule.size(), 1u) << localizationType;
         ASSERT_EQ(twoQOnlyWeights.size(), 1u) << localizationType;
         EXPECT_EQ(twoQOnlySchedule.front().first.operationType, "CNOT")
@@ -931,7 +931,7 @@ TEST_F(LocalizationTest, FractionalPhysicalMetricMultipliersUseCanonicalPrecisio
             << arguments;
 
         const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
-        const auto& weights = noise.localization().GetEncodedLocalizedWeights();
+        const auto& weights = noise.localization().GetEncodedLocalizedMultipliers();
         const auto faultProbabilities =
             CollectPerLocationFaultProbabilities(noise.localization(), noise, 1e-3);
         ASSERT_EQ(schedule.size(), 2u) << arguments;
@@ -1292,7 +1292,7 @@ TEST_F(LocalizationTest, FaultDistributionUsesResolvedLocationProbabilities) {
         "test_fault_distribution_resolved_probabilities.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": false,
+  "relativePhysicalMetricValues": false,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": false,
@@ -1653,7 +1653,7 @@ TEST_F(LocalizationTest, NoneRandomCircuitStrengthLocalizedFaultProbabilitiesAre
     const auto& gateLevelStrengthSchedule =
         gateLevelStrengthCircuit().noise.localization().GetEncodedLocalizedSchedule();
     const auto& gateLevelStrengthWeights =
-        gateLevelStrengthCircuit().noise.localization().GetEncodedLocalizedWeights();
+        gateLevelStrengthCircuit().noise.localization().GetEncodedLocalizedMultipliers();
 
     std::vector<double> strengthenedProbabilities;
     std::vector<double> singleQubitBaselineProbabilities;
@@ -1882,7 +1882,7 @@ TEST_F(LocalizationTest, LocalizationFileParsesLogicalAndPhysicalRules) {
         "test_localization_file_rules.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": ["H", "CZ"],
     "initialization": false,
@@ -1916,7 +1916,7 @@ TEST_F(LocalizationTest, LocalizationFileAssignsExpectedChannelMetadata) {
         "test_localization_file_assignment.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": false,
+  "relativePhysicalMetricValues": false,
   "logicalNoise": {
     "gates": "NONE",
     "initialization": false,
@@ -1947,12 +1947,62 @@ TEST_F(LocalizationTest, LocalizationFileAssignsExpectedChannelMetadata) {
     ASSERT_EQ(faultConfiguration.size(), 1u);
 
     const auto& encodedLocalizedSchedule = noise.localization().GetEncodedLocalizedSchedule();
-    const auto& encodedLocalizedWeights = noise.localization().GetEncodedLocalizedWeights();
+    const auto& encodedLocalizedMultipliers = noise.localization().GetEncodedLocalizedMultipliers();
     const std::size_t scheduleIndex = FirstSampledScheduleIndex(faultConfiguration);
     EXPECT_EQ(
         encodedLocalizedSchedule[scheduleIndex].second,
         noise.GetChannelIndex(Channel::ConstructChannelIdentifier("AmplitudeDamping")));
-    EXPECT_DOUBLE_EQ(encodedLocalizedWeights[scheduleIndex], 0.25);
+    EXPECT_DOUBLE_EQ(encodedLocalizedMultipliers[scheduleIndex], 0.25);
+}
+
+///////////////////////////////////////////
+/// @brief Built-in localizations reject a multi-channel registry.
+///////////////////////////////////////////
+TEST_F(LocalizationTest, BuiltInLocalizationsRequireExactlyOneChannel) {
+    const std::string noiseFile = CreateNoiseFile(
+        "test_builtin_localization_multiple_channels.json",
+        R"json({
+  "useTwoQubitChannels": false,
+  "relativePhysicalMetricValues": true,
+  "logicalNoise": {
+    "gates": "ALL",
+    "initialization": false,
+    "measurement": false
+  },
+  "physicalNoise": [
+    { "gateType": "H", "channel": "Depolarizing", "channelInfidelity": 1.0 },
+    { "gateType": "I", "channel": "AmplitudeDamping", "channelInfidelity": 1.0 }
+  ]
+})json");
+
+    Noise noise(noiseFile, {1e-4, 1e-2, 3});
+    ASSERT_EQ(noise.GetChannelCount(), 2u);
+    Encoding encoding("None");
+    const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
+        {"SingleGate", BuildSingleOperationLayout("H", {{0}})}
+    };
+    const std::unordered_map<
+        PauliEigenstate,
+        std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+        {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "SingleGate"}}}};
+    encoding().Initialize(circuitLayouts, initObs, noise, false, false);
+
+    std::vector<std::unique_ptr<LocalizationBase>> localizations;
+    localizations.push_back(std::make_unique<GateLevel>("0"));
+    localizations.push_back(std::make_unique<CircuitLevel>("0"));
+    localizations.push_back(std::make_unique<Phenomenological>("0"));
+    localizations.push_back(std::make_unique<CodeCapacity>(""));
+
+    for (auto& localization : localizations) {
+      try {
+        localization->Initialize(encoding, noise);
+        FAIL() << localization->GetLocalizationIdentifier();
+      } catch (const std::invalid_argument& exception) {
+        EXPECT_NE(
+            std::string(exception.what()).find("LocalizationFile"),
+            std::string::npos);
+      }
+    }
 }
 
 ///////////////////////////////////////////
@@ -1963,7 +2013,7 @@ TEST_F(LocalizationTest, LocalizationFileRespectsTwoQubitChannelToggle) {
         "test_localization_file_two_qubit_off.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": false,
@@ -1977,7 +2027,7 @@ TEST_F(LocalizationTest, LocalizationFileRespectsTwoQubitChannelToggle) {
         "test_localization_file_two_qubit_on.json",
         R"json({
   "useTwoQubitChannels": true,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": false,
@@ -2017,7 +2067,7 @@ TEST_F(LocalizationTest, LocalizationFileSamplingRefreshesWithNoiseParameter) {
         "test_localization_file_sampling_refresh.json",
         R"json({
   "useTwoQubitChannels": true,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": false,
@@ -2093,7 +2143,7 @@ TEST_F(LocalizationTest, LocalizationFileSampledMetadataAlignment) {
         "test_localization_file_metadata_alignment.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": false,
+  "relativePhysicalMetricValues": false,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": false,
@@ -2130,11 +2180,11 @@ TEST_F(LocalizationTest, LocalizationFileSampledMetadataAlignment) {
         (void)(trialWeight);
         ASSERT_FALSE(faultConfiguration.empty());
         const auto& encodedLocalizedSchedule = noise.localization().GetEncodedLocalizedSchedule();
-        const auto& encodedLocalizedWeights = noise.localization().GetEncodedLocalizedWeights();
+        const auto& encodedLocalizedMultipliers = noise.localization().GetEncodedLocalizedMultipliers();
         const std::size_t scheduleIndex = FirstSampledScheduleIndex(faultConfiguration);
         const auto& sampledLocation = encodedLocalizedSchedule[scheduleIndex].first;
         const uint8_t sampledChannel = encodedLocalizedSchedule[scheduleIndex].second;
-        const double sampledInfidelity = encodedLocalizedWeights[scheduleIndex];
+        const double sampledInfidelity = encodedLocalizedMultipliers[scheduleIndex];
         if (sampledLocation.operationType == "H") {
             sawH = true;
             EXPECT_EQ(sampledChannel, expectedHChannel);
@@ -2160,7 +2210,7 @@ TEST_F(LocalizationTest, LocalizationFileRejectsMalformedLogicalNoiseSelectors) 
         "test_localization_file_invalid_logical_type.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": 5,
     "initialization": false,
@@ -2174,7 +2224,7 @@ TEST_F(LocalizationTest, LocalizationFileRejectsMalformedLogicalNoiseSelectors) 
         "test_localization_file_invalid_boolean.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": "NONE",
@@ -2188,7 +2238,7 @@ TEST_F(LocalizationTest, LocalizationFileRejectsMalformedLogicalNoiseSelectors) 
         "test_localization_file_invalid_gate.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": ["H", "NOT_A_GATE"],
     "initialization": false,
@@ -2221,7 +2271,7 @@ TEST_F(LocalizationTest, LocalizationFileRejectsInvalidPhysicalRules) {
         "test_localization_file_duplicate_gate.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": false,
@@ -2236,7 +2286,7 @@ TEST_F(LocalizationTest, LocalizationFileRejectsInvalidPhysicalRules) {
         "test_localization_file_invalid_physical_gate.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": false,
@@ -2265,7 +2315,7 @@ TEST_F(LocalizationTest, LocalizedChannelSamplingModelsEqualHeterogeneousSameGlo
         "test_localized_equiv_hetero_same.json",
         R"json({
   "useTwoQubitChannels": true,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": false,
@@ -2300,7 +2350,7 @@ TEST_F(LocalizationTest, LocalizedChannelSamplingModelsEqualHeterogeneousDiffere
         "test_localized_equiv_hetero_diff.json",
         R"json({
   "useTwoQubitChannels": true,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": false,
@@ -2335,7 +2385,7 @@ TEST_F(LocalizationTest, LocalizedChannelSamplingModelsRejectNonproportionalFaul
         "test_localized_equiv_nonproportional_odds.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": false,
@@ -2371,7 +2421,7 @@ TEST_F(LocalizationTest, LocalizedChannelSamplingModelsAcceptCommonFaultOddsRati
         "test_localized_equiv_common_odds.json",
         R"json({
   "useTwoQubitChannels": false,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": false,
@@ -2407,7 +2457,7 @@ TEST_F(LocalizationTest, LocalizedChannelSamplingModelsEqualMixedAritySameParame
         "test_localized_equiv_mixed_arity.json",
         R"json({
   "useTwoQubitChannels": true,
-  "relativeChannelInfidelity": true,
+  "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": "ALL",
     "initialization": false,

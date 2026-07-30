@@ -379,6 +379,15 @@ Configurator::Configurator(
   temp = "true";
   inipp::get_value(ini.sections[SECTION_CODE_SIM], "UseRejectionSampling", temp);
   useRejectionSampling = stringToBool(temp);
+  inipp::get_value(
+      ini.sections[SECTION_CODE_SIM],
+      "MinimumRejectionAcceptance",
+      minimumRejectionAcceptance);
+  if (minimumRejectionAcceptance <= 0.0 ||
+      minimumRejectionAcceptance > 1.0) {
+    throw std::invalid_argument(
+        "Configurator: CodeSim MinimumRejectionAcceptance must be in (0, 1].");
+  }
   temp = "true";
   inipp::get_value(ini.sections[SECTION_CODE_SIM], "InterpolateFaultCounts", temp);
   interpolateFaultCounts = stringToBool(temp);
@@ -630,6 +639,7 @@ Configurator::Configurator(
               << "displayLinearReference: " << displayLinearReference << "\n"
               << "resolution: " << resolution << "\n"
               << "useRejectionSampling: " << useRejectionSampling << "\n"
+              << "minimumRejectionAcceptance: " << minimumRejectionAcceptance << "\n"
               << "interpolateFaultCounts: " << interpolateFaultCounts << "\n"
               << "useFaultCountRange: " << useFaultCountRange << "\n"
               << "minFaultCount: " << minFaultCount << "\n"

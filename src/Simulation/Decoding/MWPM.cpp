@@ -458,22 +458,22 @@ MWPMFaultProbabilityContext MWPM::BuildFaultProbabilityContext(
   MWPMFaultProbabilityContext context;
   context.topologyCoversActiveLocalization = true;
   const auto& localizedSchedule = noise.localization().GetEncodedLocalizedSchedule();
-  const auto& localizedWeights = noise.localization().GetEncodedLocalizedWeights();
-  if (localizedSchedule.size() != localizedWeights.size()) {
-    throw std::runtime_error("MWPM::BuildFaultProbabilityContext: localized schedule/weight size mismatch.");
+  const auto& localizedMultipliers = noise.localization().GetEncodedLocalizedMultipliers();
+  if (localizedSchedule.size() != localizedMultipliers.size()) {
+    throw std::runtime_error("MWPM::BuildFaultProbabilityContext: localized schedule/multiplier size mismatch.");
   }
 
   const double noiseParameter = ActiveNoiseParameter(noise);
   for (std::size_t siteIndex = 0; siteIndex < localizedSchedule.size(); ++siteIndex) {
     const auto& [circuitLocation, channelIndex] = localizedSchedule[siteIndex];
-    const double configuredInfidelity = localizedWeights[siteIndex];
-    const double effectiveInfidelity = noise.RelativeChannelInfidelity() ?
-        (configuredInfidelity * noiseParameter) :
-        configuredInfidelity;
+    const double configuredPhysicalMetricValue = localizedMultipliers[siteIndex];
+    const double effectivePhysicalMetricValue = noise.RelativePhysicalMetricValues() ?
+        (configuredPhysicalMetricValue * noiseParameter) :
+        configuredPhysicalMetricValue;
     const int channelQubitArity = DecoderFaultChannelArity(noise, circuitLocation);
     const auto& channel = noise.GetChannel(channelIndex);
     const double channelInfidelity =
-        channel().ResolveChannelInfidelity(effectiveInfidelity, channelQubitArity, noise.GetPhysicalMetric());
+        channel().ResolveChannelInfidelity(effectivePhysicalMetricValue, channelQubitArity, noise.GetPhysicalMetric());
     const auto& distribution = channel().GetSamplingDistribution(
         channelInfidelity,
         channelQubitArity);
@@ -508,8 +508,8 @@ MWPMFaultProbabilityContext MWPM::BuildFaultProbabilityContext(
 bool MWPM::TopologyCoversLocalization(
     const Noise& noise) const {
   const auto& localizedSchedule = noise.localization().GetEncodedLocalizedSchedule();
-  const auto& localizedWeights = noise.localization().GetEncodedLocalizedWeights();
-  if (localizedSchedule.size() != localizedWeights.size()) {
+  const auto& localizedMultipliers = noise.localization().GetEncodedLocalizedMultipliers();
+  if (localizedSchedule.size() != localizedMultipliers.size()) {
     return false;
   }
 
@@ -526,7 +526,7 @@ bool MWPM::TopologyCoversLocalization(
              noise,
              circuitLocation,
              channelIndex,
-             localizedWeights[siteIndex],
+             localizedMultipliers[siteIndex],
              noiseParameter)) {
       if (!topologyEventKeys.contains(DecoderFaultEventKey(circuitLocation, operationLabel))) {
         return false;
@@ -1010,7 +1010,7 @@ std::vector<std::string> MWPM::FaultOutcomeOperationLabels(
     const Noise& noise,
     const CircuitLocation& circuitLocation,
     std::uint8_t channelIndex,
-    double configuredWeight,
+    double configuredPhysicalMetricValue,
     double noiseParameter) {
   const int channelQubitArity = DecoderFaultChannelArity(noise, circuitLocation);
   std::vector<std::string> operationLabels;
@@ -1028,12 +1028,12 @@ std::vector<std::string> MWPM::FaultOutcomeOperationLabels(
     return operationLabels;
   }
 
-  const double effectiveInfidelity = noise.RelativeChannelInfidelity() ?
-      (configuredWeight * noiseParameter) :
-      configuredWeight;
+  const double effectivePhysicalMetricValue = noise.RelativePhysicalMetricValues() ?
+      (configuredPhysicalMetricValue * noiseParameter) :
+      configuredPhysicalMetricValue;
   const auto& channel = noise.GetChannel(channelIndex);
   const double channelInfidelity =
-      channel().ResolveChannelInfidelity(effectiveInfidelity, channelQubitArity, noise.GetPhysicalMetric());
+      channel().ResolveChannelInfidelity(effectivePhysicalMetricValue, channelQubitArity, noise.GetPhysicalMetric());
   const auto& samplingDistribution = channel().GetSamplingDistribution(
       channelInfidelity,
       channelQubitArity);

@@ -397,21 +397,13 @@ void VisualizeStratifiedTrialWeight(
 ////////////////////////////////////////////////////////////
 /// @brief Produces RejectionRanges visualization plots.
 ///
-/// @param noises Noise schemes to visualize.
-/// @param minNoiseParameter Lower bound for the displayed physical noise-parameter sweep.
-/// @param maxNoiseParameter Upper bound for the displayed physical noise-parameter sweep.
-/// @param resolution Number of sweep samples.
+/// @param cfg Complete configuration used to initialize each circuit-specific localization.
 /// @param physicalMetric Physical metric represented by the sweep values.
-/// @param plotExtension Output extension (png/pdf/svg).
 /// @throws std::runtime_error if required data files are missing or GNUplot fails.
 ////////////////////////////////////////////////////////////
 void VisualizeRejectionRanges(
-    const std::vector<std::string>& noises,
-    double minNoiseParameter,
-    double maxNoiseParameter,
-    std::size_t resolution,
-    const std::string& physicalMetric,
-    const std::string& plotExtension);
+    const Configurator& cfg,
+    const std::string& physicalMetric);
 
 ////////////////////////////////////////////////////////////
 /// @brief Visualizes sampling or exact distributions for quantum noise channels.

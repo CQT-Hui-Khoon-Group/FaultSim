@@ -239,7 +239,7 @@ export PYTHONPATH="$(python -c 'import sysconfig; print(sysconfig.get_path("pure
 ./FaultSim
 
 # Run with custom configuration
-./FaultSim --config Configs/MyConfig.ini
+./FaultSim Configs/MyConfig.ini
 
 # Run specific simulation stages
 ./FaultSim --simulate --collate --visualize

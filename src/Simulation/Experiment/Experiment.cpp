@@ -35,6 +35,7 @@ Experiment::Experiment(
     const std::string& simulatorIdentifier,
     const bool quickSimulation,
     const bool useRejectionSampling,
+    const double minimumRejectionAcceptance,
     const bool interpolateFaultCounts,
     const bool useFaultCountRange,
     const std::size_t minFaultCount,
@@ -46,6 +47,7 @@ Experiment::Experiment(
       noiseScheme(noiseScheme),
       physicalMetric(physicalMetric),
       useRejectionSampling(useRejectionSampling),
+      minimumRejectionAcceptance(minimumRejectionAcceptance),
       interpolateFaultCounts(interpolateFaultCounts),
       useFaultCountRange(useFaultCountRange),
       minFaultCount(minFaultCount),
@@ -1709,8 +1711,18 @@ std::vector<double> Experiment::GetChannelInfidelityList(
   std::vector<double> coveredInfidelities;
   coveredInfidelities.reserve(channelInfidelities.size());
   for (const auto& channelInfidelity : channelInfidelities) {
-    if (channelInfidelity >= 0.999 * listLowerBound &&
-        channelInfidelity <= 1.001 * listUpperBound) {
+    const std::int64_t channelInfidelityLane =
+        QuantizeDouble(channelInfidelity);
+    const std::int64_t listLowerBoundLane =
+        QuantizeDouble(listLowerBound);
+    const std::int64_t listUpperBoundLane =
+        QuantizeDouble(listUpperBound);
+    const bool includesLowerBound =
+        listLowerBoundLane == QuantizeDouble(lowerBound);
+    if ((channelInfidelityLane > listLowerBoundLane ||
+         (includesLowerBound &&
+          channelInfidelityLane == listLowerBoundLane)) &&
+        channelInfidelityLane <= listUpperBoundLane) {
       coveredInfidelities.push_back(channelInfidelity);
     }
   }
@@ -1832,11 +1844,17 @@ void Experiment::LoadCumulativeStatsForActiveStratum() {
 }
 
 std::vector<double> Experiment::GetNoiseParameters() const {
-  if (useRejectionSampling) {
-    return circuit().noise.localization().GetNoiseParameters(circuit().noise);
+  if (!useRejectionSampling) {
+    const auto [lowerBound, upperBound, resolution] =
+        circuit().noise.GetChannelInfidelityRange();
+    return GenerateRange(lowerBound, upperBound, resolution);
   }
-  const auto [lowerBound, upperBound, resolution] = circuit().noise.GetChannelInfidelityRange();
-  return GenerateRange(lowerBound, upperBound, resolution);
+
+  return circuit().noise.localization().GetNoiseParameters(
+      circuit().GetCircuitIdentifier(true),
+      circuit().noise,
+      circuit().encoding,
+      minimumRejectionAcceptance);
 }
 
 bool Experiment::CheckEqualSamplingDistributions(

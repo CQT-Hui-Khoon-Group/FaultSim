@@ -172,6 +172,11 @@ class Configurator {
     bool useRejectionSampling;
 
     ///////////////////////////////////////////
+    /// @brief Minimum full-envelope acceptance required for rejection-reference coverage.
+    ///////////////////////////////////////////
+    double minimumRejectionAcceptance = 0.85;
+
+    ///////////////////////////////////////////
     /// @brief If true, endpoint/bisection adaptive fault-count search (@c InterpolateFaultCounts);
     /// if false, seed fault counts from @c P(k) mass at @c ConfidenceLevel / 100.
     ///////////////////////////////////////////

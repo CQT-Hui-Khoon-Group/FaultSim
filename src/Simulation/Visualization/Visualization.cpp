@@ -98,21 +98,13 @@ void Visualization(
           cfg.plotExtension);
     } else if (sweepFactor == "RejectionRanges") {
       VisualizeRejectionRanges(
-          cfg.noises,
-          cfg.minPhysicalMetric,
-          cfg.maxPhysicalMetric,
-          cfg.resolution,
-          CanonicalChannelPhysicalMetric("", "SweepFactors RejectionRanges"),
-          cfg.plotExtension);
+          cfg,
+          CanonicalChannelPhysicalMetric("", "SweepFactors RejectionRanges"));
     } else if (sweepFactorRoot == "RejectionRanges") {
       RequireExactPhysicalSweepFactor(sweepFactor, sweepFactorRoot, sweepFactorAttribute);
       VisualizeRejectionRanges(
-          cfg.noises,
-          cfg.minPhysicalMetric,
-          cfg.maxPhysicalMetric,
-          cfg.resolution,
-          CanonicalChannelPhysicalMetric(sweepFactorAttribute, "SweepFactors RejectionRanges"),
-          cfg.plotExtension);
+          cfg,
+          CanonicalChannelPhysicalMetric(sweepFactorAttribute, "SweepFactors RejectionRanges"));
     } else if (sweepFactor == "ProxyNegativity") {
       VisualizeProxyNegativity(
           cfg.noises,
@@ -1280,149 +1272,342 @@ void VisualizeStratifiedTrialWeight(
 }
 
 void VisualizeRejectionRanges(
-    const std::vector<std::string>& noises,
-    double minNoiseParameter,
-    double maxNoiseParameter,
-    std::size_t resolution,
-    const std::string& physicalMetric,
-    const std::string& plotExtension) {
-  // Setup directories
-  const std::filesystem::path physicalMetricPath = FilesystemPathSanitizer(physicalMetric);
-  const std::string physicalMetricLabel = PhysicalMetricDisplayLabel(physicalMetric);
-  std::filesystem::path outputDir = RESULTS_PATH / "Visualizations" / "RejectionRanges" / physicalMetricPath;
-  std::filesystem::path dataDir = RESULTS_PATH / "CollatedData" / "RejectionRanges" / physicalMetricPath;
+    const Configurator& cfg,
+    const std::string& physicalMetric) {
+  const std::string physicalMetricLabel =
+      PhysicalMetricDisplayLabel(physicalMetric);
+  const std::filesystem::path physicalMetricPath =
+      FilesystemPathSanitizer(physicalMetric);
+  const std::filesystem::path outputDir =
+      RESULTS_PATH / "Visualizations" / "RejectionRanges" /
+      physicalMetricPath;
+  const std::filesystem::path dataDir =
+      RESULTS_PATH / "CollatedData" / "RejectionRanges" /
+      physicalMetricPath;
   if (ShouldInvalidateDataCache("Visualization", "")) {
     ClearCachePath(outputDir);
     ClearCachePath(dataDir);
   }
   std::filesystem::create_directories(outputDir);
   std::filesystem::create_directories(dataDir);
- 
-  std::filesystem::path combinedDataFile = dataDir / "Combined_RejectionRanges_Data.txt";
-  std::ofstream outCombined(combinedDataFile);
-  if (!outCombined.is_open()) {
-    throw std::runtime_error("Failed to open data file for writing: " + combinedDataFile.string());
+
+  const std::filesystem::path combinedDataFile =
+      dataDir / "Combined_RejectionRanges_Data.txt";
+  std::ofstream combinedOutput(combinedDataFile);
+  if (!combinedOutput.is_open()) {
+    throw std::runtime_error(
+        "VisualizeRejectionRanges: failed to open " +
+        combinedDataFile.string() + ".");
   }
 
-  // Get noise range from config
-  auto noiseRange = std::make_tuple(minNoiseParameter, maxNoiseParameter, resolution);
-  
-  // Collect data for all noise schemes
-  std::unordered_map<int, std::string> schemeLabels;
-  
+  std::unordered_map<int, std::string> seriesLabels;
+  const std::vector<std::string> rejectionRangeColors = {
+      "#1F4E79",
+      "#7A3E00",
+      "#3B6B35",
+      "#6A3D7A",
+      "#7A3030",
+      "#315E66"};
+  const bool monoCircuit = cfg.circuitConfigs.size() == 1;
+  const bool monoNoise = cfg.noises.size() == 1;
+  const bool monoEncoding = cfg.encodings.size() == 1;
+  std::string combinedTitle =
+      "Rejection Ranges | " + physicalMetricLabel;
+  if (monoCircuit || monoEncoding) {
+    combinedTitle += "\\n";
+    if (monoCircuit) {
+      combinedTitle += "Circuit: " + cfg.circuitConfigs.front();
+    }
+    if (monoEncoding) {
+      if (monoCircuit) {
+        combinedTitle += " | ";
+      }
+      combinedTitle += "Encoding: " + cfg.encodings.front();
+    }
+  }
+  if (monoNoise) {
+    combinedTitle += "\\nNoise: " + cfg.noises.front();
+  }
+  std::string commonLocalizationIdentifier;
+  bool monoLocalization = true;
+  std::size_t disabledConfigurationCount = 0;
+  std::size_t absoluteConfigurationCount = 0;
+  std::size_t failedConfigurationCount = 0;
   int yPosition = 1;
-  const std::size_t numSchemes = noises.size();
-  ProgressBar progressBar(numSchemes + 1);
-  
-  for (const auto& noiseScheme : noises) {
-    progressBar.StartTask("Rejection Ranges | " + physicalMetricLabel + " | " + noiseScheme);
-    
-    Noise noise(noiseScheme, noiseRange, physicalMetric);
-    
-    // Get noise parameters
-    std::vector<double> noiseParameters;
-    try {
-      noiseParameters = noise.localization().GetNoiseParameters(noise);
-    } catch (const std::exception& e) {
-      std::cerr << "Warning: Failed to get noise parameters for " << noiseScheme << ": " << e.what() << std::endl;
-      progressBar.EndTask();
-      continue;
-    }
-    
-    if (noiseParameters.empty()) {
-      std::cerr << "Warning: No noise parameters found for " << noiseScheme << std::endl;
-      progressBar.EndTask();
-      continue;
-    }
-    
-    // Store scheme label
-    schemeLabels[yPosition] = noise.GetNoiseIdentifier();
-    
-    // Setup per-scheme directories
-    std::filesystem::path schemeDataDir = dataDir / noise.GetNoiseIdentifier(true);
-    std::filesystem::path schemeOutputDir = outputDir / noise.GetNoiseIdentifier(true);
-    std::filesystem::create_directories(schemeDataDir);
-    std::filesystem::create_directories(schemeOutputDir);
+  double combinedDisplayedMinimum = cfg.minPhysicalMetric;
+  double combinedDisplayedMaximum = cfg.maxPhysicalMetric;
 
-    std::filesystem::path dataFile = schemeDataDir / "RejectionRanges_Data.txt";
-    std::ofstream out(dataFile);
-    if (!out.is_open()) {
-      throw std::runtime_error("Failed to open data file for writing: " + dataFile.string());
-    }
+  const std::size_t configurationCount =
+      cfg.circuitConfigs.size() * cfg.noises.size() *
+      cfg.encodings.size();
+  ProgressBar progressBar(configurationCount + 1);
+  const auto noiseRange = std::make_tuple(
+      cfg.minPhysicalMetric,
+      cfg.maxPhysicalMetric,
+      cfg.resolution);
 
-    // Collect covered ranges for this scheme
-    for (std::size_t i = 0; i < noiseParameters.size(); ++i) {
-      double noiseParam = noiseParameters[i];
-      auto [rangeMin, rangeMax] = noise.localization().GetCoveredRange(noiseParam);
-      
-      if (i == 0) {
-        rangeMin = minNoiseParameter;
-      } else if (i > 0) {
-        auto [prevRangeMin, prevRangeMax] = noise.localization().GetCoveredRange(noiseParameters[i - 1]);
-        rangeMin = (rangeMin + prevRangeMax) / 2.0;
+  for (const auto& circuitConfig : cfg.circuitConfigs) {
+    for (const auto& noiseScheme : cfg.noises) {
+      for (const auto& encodingScheme : cfg.encodings) {
+        const std::string taskLabel =
+            circuitConfig + " | " + encodingScheme + " | " +
+            noiseScheme;
+        progressBar.StartTask(
+            "Rejection Ranges | " + physicalMetricLabel +
+            " | " + taskLabel);
+
+        if (!cfg.useRejectionSampling) {
+          ++disabledConfigurationCount;
+          progressBar.EndTask();
+          continue;
+        }
+
+        try {
+          Circuit circuit(
+              circuitConfig,
+              noiseScheme,
+              noiseRange,
+              physicalMetric,
+              encodingScheme,
+              cfg.decoders,
+              "StabilizerState",
+              cfg.quickSimulation);
+          if (!circuit().noise.RelativePhysicalMetricValues()) {
+            ++absoluteConfigurationCount;
+            progressBar.EndTask();
+            continue;
+          }
+          const std::string localizationIdentifier =
+              circuit().noise.localization().GetLocalizationIdentifier();
+          if (commonLocalizationIdentifier.empty()) {
+            commonLocalizationIdentifier = localizationIdentifier;
+          } else if (commonLocalizationIdentifier != localizationIdentifier) {
+            monoLocalization = false;
+          }
+
+          const auto simulatedReferenceParameters =
+              circuit().noise.localization().GetNoiseParameters(
+                  circuit().GetCircuitIdentifier(true),
+                  circuit().noise,
+                  circuit().encoding,
+                  cfg.minimumRejectionAcceptance);
+          if (simulatedReferenceParameters.empty()) {
+            ++failedConfigurationCount;
+            progressBar.EndTask();
+            continue;
+          }
+
+          std::vector<double> referenceParameters =
+              simulatedReferenceParameters;
+          std::sort(
+              referenceParameters.begin(),
+              referenceParameters.end());
+
+          std::string seriesLabel;
+          if (!monoCircuit) {
+            seriesLabel = circuit().GetCircuitIdentifier();
+          }
+          if (!monoEncoding) {
+            if (!seriesLabel.empty()) {
+              seriesLabel += " | ";
+            }
+            seriesLabel += circuit().encoding().GetEncodingIdentifier();
+          }
+          if (!monoNoise) {
+            if (!seriesLabel.empty()) {
+              seriesLabel += " | ";
+            }
+            seriesLabel += circuit().noise.GetNoiseIdentifier();
+          }
+          if (!seriesLabel.empty()) {
+            seriesLabel += " | ";
+          }
+          seriesLabel += "References: " +
+              std::to_string(referenceParameters.size());
+          seriesLabels[yPosition] = seriesLabel;
+
+          const std::filesystem::path seriesDataDir =
+              dataDir /
+              circuit().GetCircuitIdentifier(true) /
+              circuit().encoding().GetEncodingIdentifier(true) /
+              circuit().noise.GetNoiseIdentifier(true);
+          const std::filesystem::path seriesOutputDir =
+              outputDir /
+              circuit().GetCircuitIdentifier(true) /
+              circuit().encoding().GetEncodingIdentifier(true) /
+              circuit().noise.GetNoiseIdentifier(true);
+          std::filesystem::create_directories(seriesDataDir);
+          std::filesystem::create_directories(seriesOutputDir);
+          const std::filesystem::path seriesDataFile =
+              seriesDataDir / "RejectionRanges_Data.txt";
+          std::ofstream seriesOutput(seriesDataFile);
+          if (!seriesOutput.is_open()) {
+            throw std::runtime_error(
+                "VisualizeRejectionRanges: failed to open " +
+                seriesDataFile.string() + ".");
+          }
+
+          double displayedMinimum = cfg.minPhysicalMetric;
+          double displayedMaximum = cfg.maxPhysicalMetric;
+          for (std::size_t index = 0;
+               index < referenceParameters.size();
+               ++index) {
+            const double referenceParameter =
+                referenceParameters[index];
+            double worstAcceptance = 1.0;
+            std::size_t lowerFaultCount = 0;
+            std::size_t upperFaultCount = 0;
+            const auto [rangeMinimum, rangeMaximum] =
+                circuit().noise.localization().GetCoveredRange(
+                    referenceParameter);
+            const auto diagnosticIt =
+                circuit().noise.localization().coveredRanges.find(
+                    QuantizeDouble(referenceParameter));
+            if (diagnosticIt !=
+                circuit().noise.localization().coveredRanges.end()) {
+              std::tie(
+                  std::ignore,
+                  std::ignore,
+                  worstAcceptance,
+                  lowerFaultCount,
+                  upperFaultCount) = diagnosticIt->second;
+            }
+            displayedMinimum =
+                std::min({displayedMinimum, referenceParameter, rangeMinimum});
+            displayedMaximum =
+                std::max({displayedMaximum, referenceParameter, rangeMaximum});
+            combinedDisplayedMinimum =
+                std::min(combinedDisplayedMinimum, displayedMinimum);
+            combinedDisplayedMaximum =
+                std::max(combinedDisplayedMaximum, displayedMaximum);
+            const std::size_t colorIndex =
+                static_cast<std::size_t>((yPosition - 1) / 2) %
+                rejectionRangeColors.size();
+
+            const auto WriteRange = [&](std::ostream& output) {
+              output << ToScientificString(referenceParameter) << "\t"
+                     << yPosition << "\t"
+                     << ToScientificString(rangeMinimum) << "\t"
+                     << ToScientificString(rangeMaximum) << "\t"
+                     << yPosition - 0.4 << "\t"
+                     << yPosition + 0.4 << "\t"
+                     << "\"" << rejectionRangeColors[colorIndex] << "\"\t"
+                     << worstAcceptance << "\t"
+                     << lowerFaultCount << "\t"
+                     << upperFaultCount << "\n";
+            };
+            WriteRange(seriesOutput);
+            WriteRange(combinedOutput);
+          }
+          seriesOutput.close();
+
+          const std::filesystem::path plotFile =
+              seriesOutputDir /
+              ("Plot_" + GetTimestamp() + "." +
+               cfg.plotExtension);
+          std::string channelIdentifier =
+              circuit().noise.GetNoiseIdentifier();
+          const std::string localizationSuffix =
+              "[" + localizationIdentifier + "]";
+          if (channelIdentifier.ends_with(localizationSuffix)) {
+            channelIdentifier.erase(
+                channelIdentifier.size() - localizationSuffix.size());
+          }
+          ExecuteGnuplotCommand(
+              BuildRejectionRangesGnuplotCommand(
+                  plotFile.string(),
+                  seriesDataFile.string(),
+                  "Rejection Ranges | " + physicalMetricLabel +
+                      "\\nCircuit: " +
+                      circuit().GetCircuitIdentifier() +
+                      " | Encoding: " +
+                      circuit().encoding().GetEncodingIdentifier() +
+                      "\\nNoise: " +
+                      channelIdentifier +
+                      " | Localization: " +
+                      localizationIdentifier,
+                  {{yPosition,
+                    "References: " +
+                        std::to_string(referenceParameters.size())}},
+                  cfg.plotExtension,
+                  physicalMetricLabel,
+                  displayedMinimum,
+                  displayedMaximum));
+          yPosition += 2;
+        } catch (const std::exception& exception) {
+          ++failedConfigurationCount;
+          if (Verbose()) {
+            std::cerr
+                << "Warning: rejection-range visualization failed for "
+                << taskLabel << ": " << exception.what() << "\n";
+          }
+        }
+
+        progressBar.EndTask();
       }
-      if (i < noiseParameters.size() - 1) {
-        auto [nextRangeMin, nextRangeMax] = noise.localization().GetCoveredRange(noiseParameters[i + 1]);
-        rangeMax = (rangeMax + nextRangeMin) / 2.0;
-      } else if (i == noiseParameters.size() - 1) {
-        rangeMax = maxNoiseParameter;
-      }
-
-      int colorIndex = i % COLORS.size();
-      
-      double referenceNoiseParameter = noiseParam;
-
-      out << ToScientificString(referenceNoiseParameter) << "\t"
-          << yPosition << "\t"
-          << ToScientificString(rangeMin) << "\t"
-          << ToScientificString(rangeMax) << "\t"
-          << yPosition - 0.4 << "\t"
-          << yPosition + 0.4 << "\t"
-          << "\"" << COLORS[colorIndex] << "\"\n";
-
-      outCombined << ToScientificString(referenceNoiseParameter) << "\t"
-          << yPosition << "\t"
-          << ToScientificString(rangeMin) << "\t"
-          << ToScientificString(rangeMax) << "\t"
-          << yPosition - 0.4 << "\t"
-          << yPosition + 0.4 << "\t"
-          << "\"" << COLORS[colorIndex] << "\"\n";
     }
-    out.close();
-    
-    // Generate individual plot
-    std::filesystem::path plotFile = schemeOutputDir / ("Plot_" + GetTimestamp() + "." + plotExtension);
-    std::string gnuplotCmd = BuildRejectionRangesGnuplotCommand(
-      plotFile.string(), 
-      dataFile.string(),
-      ("Rejection Ranges: " + noise.GetNoiseIdentifier()),
-      {{yPosition, noise.GetNoiseIdentifier()}},
-      plotExtension,
-      physicalMetricLabel,
-      minNoiseParameter,
-      maxNoiseParameter);
-    ExecuteGnuplotCommand(gnuplotCmd);
-
-    progressBar.EndTask();
-    yPosition++;
   }
-  outCombined.close();
+  combinedOutput.close();
 
-  std::filesystem::path combinedPlot = outputDir / ("Combined_Plot_" + GetTimestamp() + "." + plotExtension);
-  
-  std::string combinedGnuplotCmd = BuildRejectionRangesGnuplotCommand(
-    combinedPlot.string(),
-    combinedDataFile.string(),
-    "Rejection Ranges: All Noise Schemes",
-    schemeLabels,
-    plotExtension,
-    physicalMetricLabel,
-    minNoiseParameter,
-    maxNoiseParameter);
-  
-  ExecuteGnuplotCommand(combinedGnuplotCmd);
-  
-  progressBar.EndTask("Visualization | Rejection Ranges | " + physicalMetricLabel);
+  if (!seriesLabels.empty()) {
+    if (monoLocalization &&
+        !commonLocalizationIdentifier.empty()) {
+      const std::string localizationSuffix =
+          "[" + commonLocalizationIdentifier + "]";
+      std::size_t titlePosition =
+          combinedTitle.find(localizationSuffix);
+      if (titlePosition != std::string::npos) {
+        combinedTitle.erase(
+            titlePosition,
+            localizationSuffix.size());
+      }
+      for (auto& [position, label] : seriesLabels) {
+        (void)position;
+        const std::size_t labelPosition =
+            label.find(localizationSuffix);
+        if (labelPosition != std::string::npos) {
+          label.erase(
+              labelPosition,
+              localizationSuffix.size());
+        }
+      }
+      combinedTitle +=
+          "\\nLocalization: " +
+          commonLocalizationIdentifier;
+    }
+    const std::filesystem::path combinedPlot =
+        outputDir /
+        ("Combined_Plot_" + GetTimestamp() + "." +
+         cfg.plotExtension);
+    ExecuteGnuplotCommand(
+        BuildRejectionRangesGnuplotCommand(
+            combinedPlot.string(),
+            combinedDataFile.string(),
+            combinedTitle,
+            seriesLabels,
+            cfg.plotExtension,
+            physicalMetricLabel,
+            combinedDisplayedMinimum,
+            combinedDisplayedMaximum));
+  }
+
+  progressBar.EndTask(
+      "Visualization | Rejection Ranges | " +
+      physicalMetricLabel);
+
+  if (!Quiet() &&
+      (disabledConfigurationCount > 0 ||
+       absoluteConfigurationCount > 0 ||
+       failedConfigurationCount > 0)) {
+    std::cerr
+        << "Warning: Rejection-range visualization omitted "
+        << disabledConfigurationCount
+        << " configurations using direct simulation and "
+        << absoluteConfigurationCount
+        << " configurations using absolute localized physical metrics; "
+        << failedConfigurationCount
+        << " configurations failed during initialization or range calculation.\n";
+  }
 }
 
 void VisualizeDistributions(
@@ -1434,7 +1619,8 @@ void VisualizeDistributions(
     const std::string& plotExtension,
     const std::string& distributionType,
     bool normalize) {
-  bool isSampling = (distributionType == "SamplingDistribution");
+  bool isSampling =
+      distributionType == "SamplingDistribution";
   std::string formattedDistributionType = isSampling ? "Sampling Distribution" : "Exact Distribution";
   std::string yAxisLabel = isSampling ? "Probability" : "Quasi-Probability";
   std::string locDistributionType = distributionType;
@@ -2208,17 +2394,17 @@ double ConvertChannelPhysicalMetricValue(
         storedPhysicalMetric + " to " + requestedPhysicalMetric + ".");
   }
 
-  if (!noise.RelativeChannelInfidelity()) {
+  if (!noise.RelativePhysicalMetricValues()) {
     return std::numeric_limits<double>::quiet_NaN();
   }
 
   const auto& schedule =
       noise.localization().GetEncodedLocalizedSchedule();
   const auto& multipliers =
-      noise.localization().GetEncodedLocalizedWeights();
+      noise.localization().GetEncodedLocalizedMultipliers();
   if (schedule.size() != multipliers.size()) {
     throw std::runtime_error(
-        "ConvertChannelPhysicalMetricValue: localized schedule/weight size mismatch.");
+        "ConvertChannelPhysicalMetricValue: localized schedule/multiplier size mismatch.");
   }
 
   std::set<std::tuple<std::uint8_t, std::size_t, double>> activeSignatures;
