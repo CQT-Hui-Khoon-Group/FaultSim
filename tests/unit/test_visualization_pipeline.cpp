@@ -286,10 +286,7 @@ constexpr int REJECTION_RANGES_RESOLUTION = 3;
 constexpr int DISTRIBUTION_RESOLUTION = 4;
 const std::string PLOT_EXTENSION = "png";
 const std::vector<std::string> DEFAULT_NOISES = {
-    "Unitary(Z)", 
-    "Unitary(7)",
-    "Nonunitary(3|2)",
-    "Nonunitary(4|3)",
+    "Unitary(Z)",
     "NonunitaryWithFixedRatios(3|2)",
     "NonunitaryWithFixedRatios(4|3)",
     "AmplitudeDamping"};

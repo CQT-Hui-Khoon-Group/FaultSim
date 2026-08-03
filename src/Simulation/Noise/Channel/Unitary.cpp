@@ -77,6 +77,415 @@ std::string Unitary::NormalizeArgumentFormat(const std::string& encodingArgs) {
       std::to_string(weights[1]) + "|" + std::to_string(weights[2]);
 }
 
+std::vector<double> Unitary::CalculateGeneratorEigenvalues(
+    std::size_t numQubits) const {
+  if (numQubits == 1) {
+    return {-1.0, 1.0};
+  }
+  if (numQubits != 2) {
+    throw std::invalid_argument(
+        "Unitary::CalculateGeneratorEigenvalues: only one- and two-qubit generators are supported.");
+  }
+
+  std::vector<double> eigenvalues;
+  eigenvalues.reserve(4);
+  for (const double firstEigenvalue : {-1.0, 1.0}) {
+    for (const double secondEigenvalue : {-1.0, 1.0}) {
+      eigenvalues.push_back(
+          twoQubitAIWeight * firstEigenvalue +
+          twoQubitIAWeight * secondEigenvalue +
+          twoQubitAAWeight *
+              firstEigenvalue * secondEigenvalue);
+    }
+  }
+  return eigenvalues;
+}
+
+double Unitary::CalculateWrstInfidelityAtStrength(
+    double channelStrength,
+    std::size_t numQubits) const {
+  constexpr double strengthTolerance = 1e-12;
+  if (!std::isfinite(channelStrength) ||
+      channelStrength < -strengthTolerance ||
+      channelStrength > M_PI + strengthTolerance) {
+    throw std::invalid_argument(
+        "Unitary::CalculateWrstInfidelityAtStrength: channel strength is outside [0, pi].");
+  }
+
+  const std::vector<double> eigenvalues =
+      CalculateGeneratorEigenvalues(numQubits);
+  const auto [minimumIt, maximumIt] =
+      std::minmax_element(
+          eigenvalues.begin(),
+          eigenvalues.end());
+  const double spectralDiameter =
+      *maximumIt - *minimumIt;
+  if (!std::isfinite(spectralDiameter) ||
+      spectralDiameter <= 0.0) {
+    throw std::runtime_error(
+        "Unitary::CalculateWrstInfidelityAtStrength: generator spectral diameter must be finite and positive.");
+  }
+
+  const double boundedStrength =
+      std::clamp(channelStrength, 0.0, M_PI);
+  if (boundedStrength * spectralDiameter / 2.0 >
+      M_PI + strengthTolerance) {
+    throw std::runtime_error(
+        "Unitary::CalculateWrstInfidelityAtStrength: generator leaves the monotone unit-circle branch.");
+  }
+
+  return std::clamp(
+      std::pow(
+          std::sin(
+              boundedStrength *
+              spectralDiameter / 4.0),
+          2),
+      0.0,
+      1.0);
+}
+
+double Unitary::CalculateAverageInfidelityAtStrength(
+    double channelStrength,
+    std::size_t numQubits) const {
+  constexpr double strengthTolerance = 1e-12;
+  if (!std::isfinite(channelStrength) ||
+      channelStrength < -strengthTolerance ||
+      channelStrength > M_PI + strengthTolerance) {
+    throw std::invalid_argument(
+        "Unitary::CalculateAverageInfidelityAtStrength: channel strength is outside [0, pi].");
+  }
+
+  const std::vector<double> eigenvalues =
+      CalculateGeneratorEigenvalues(numQubits);
+  const double dimension =
+      static_cast<double>(std::size_t{1} << numQubits);
+  std::complex<double> trace = 0.0;
+  const double boundedStrength =
+      std::clamp(channelStrength, 0.0, M_PI);
+  for (const double eigenvalue : eigenvalues) {
+    trace += std::exp(
+        std::complex<double>(
+            0.0,
+            -0.5 *
+                boundedStrength *
+                eigenvalue));
+  }
+
+  return std::clamp(
+      (dimension * dimension -
+       std::norm(trace)) /
+          (dimension * (dimension + 1.0)),
+      0.0,
+      1.0);
+}
+
+double Unitary::ComputeChannelStrengthAtTargetInfidelity(
+    double targetInfidelity,
+    std::size_t numQubits) const {
+  if (numQubits != 1 && numQubits != 2) {
+    return ChannelBase::ComputeChannelStrengthAtTargetInfidelity(
+        targetInfidelity,
+        numQubits);
+  }
+  if (!std::isfinite(targetInfidelity) ||
+      targetInfidelity < 0.0 ||
+      targetInfidelity > 1.0) {
+    throw std::invalid_argument(
+        "Unitary::ComputeChannelStrengthAtTargetInfidelity: target infidelity must be in [0, 1].");
+  }
+  if (targetInfidelity == 0.0) {
+    return 0.0;
+  }
+
+  const std::vector<double> eigenvalues =
+      CalculateGeneratorEigenvalues(numQubits);
+  const auto [minimumIt, maximumIt] =
+      std::minmax_element(
+          eigenvalues.begin(),
+          eigenvalues.end());
+  const double spectralDiameter =
+      *maximumIt - *minimumIt;
+  constexpr double branchTolerance = 1e-12;
+  if (!std::isfinite(spectralDiameter) ||
+      spectralDiameter <= 0.0) {
+    throw std::runtime_error(
+        "Unitary::ComputeChannelStrengthAtTargetInfidelity: generator spectral diameter must be finite and positive.");
+  }
+  if (M_PI * spectralDiameter / 2.0 >
+      M_PI + branchTolerance) {
+    throw std::runtime_error(
+        "Unitary::ComputeChannelStrengthAtTargetInfidelity: generator leaves the monotone unit-circle branch before the maximum strength.");
+  }
+
+  const double maximumInfidelity =
+      CalculateWrstInfidelityAtStrength(
+          M_PI,
+          numQubits);
+  const double allowedError =
+      std::max(
+          1e-10,
+          targetInfidelity * 1e-3);
+  if (targetInfidelity >
+      maximumInfidelity + allowedError) {
+    throw std::runtime_error(
+        "Unitary::ComputeChannelStrengthAtTargetInfidelity: requested WRST metric " +
+        std::to_string(targetInfidelity) +
+        " exceeds maximum achieved metric " +
+        std::to_string(maximumInfidelity) +
+        " at maximum physical strength " +
+        std::to_string(M_PI) +
+        " for " + GetChannelIdentifier() +
+        " on " + std::to_string(numQubits) +
+        " qubits.");
+  }
+
+  const double channelStrength =
+      4.0 *
+      std::asin(
+          std::sqrt(
+              std::clamp(
+                  targetInfidelity,
+                  0.0,
+                  maximumInfidelity))) /
+      spectralDiameter;
+  const double achievedInfidelity =
+      CalculateWrstInfidelityAtStrength(
+          channelStrength,
+          numQubits);
+  if (!std::isfinite(channelStrength) ||
+      channelStrength < 0.0 ||
+      channelStrength > M_PI ||
+      std::abs(
+          achievedInfidelity -
+          targetInfidelity) > allowedError) {
+    throw std::runtime_error(
+        "Unitary::ComputeChannelStrengthAtTargetInfidelity: exact WRST inversion failed final validation.");
+  }
+
+  cachedChannelStrengths[numQubits]
+      [QuantizeDouble(targetInfidelity)] =
+      channelStrength;
+  return channelStrength;
+}
+
+double Unitary::ComputeChannelStrengthAtTargetAverageInfidelity(
+    double targetInfidelity,
+    std::size_t numQubits) const {
+  if (numQubits != 1 && numQubits != 2) {
+    return ChannelBase::ComputeChannelStrengthAtTargetAverageInfidelity(
+        targetInfidelity,
+        numQubits);
+  }
+  if (!std::isfinite(targetInfidelity) ||
+      targetInfidelity < 0.0 ||
+      targetInfidelity > 1.0) {
+    throw std::invalid_argument(
+        "Unitary::ComputeChannelStrengthAtTargetAverageInfidelity: target infidelity must be in [0, 1].");
+  }
+  if (targetInfidelity == 0.0) {
+    return 0.0;
+  }
+
+  const double maximumInfidelity =
+      CalculateAverageInfidelityAtStrength(
+          M_PI,
+          numQubits);
+  const double allowedError =
+      std::max(
+          1e-10,
+          targetInfidelity * 1e-3);
+  if (targetInfidelity >
+      maximumInfidelity + allowedError) {
+    throw std::runtime_error(
+        "Unitary::ComputeChannelStrengthAtTargetAverageInfidelity: requested AVG metric " +
+        std::to_string(targetInfidelity) +
+        " exceeds maximum achieved metric " +
+        std::to_string(maximumInfidelity) +
+        " at maximum physical strength " +
+        std::to_string(M_PI) +
+        " for " + GetChannelIdentifier() +
+        " on " + std::to_string(numQubits) +
+        " qubits.");
+  }
+
+  double channelStrength = 0.0;
+  if (numQubits == 1) {
+    channelStrength =
+        2.0 *
+        std::asin(
+            std::sqrt(
+                std::clamp(
+                    1.5 * targetInfidelity,
+                    0.0,
+                    1.0)));
+  } else {
+    std::vector<double> eigenvalues =
+        CalculateGeneratorEigenvalues(numQubits);
+    std::sort(
+        eigenvalues.begin(),
+        eigenvalues.end());
+
+    std::vector<std::pair<double, std::size_t>>
+        distinctEigenvalues;
+    constexpr double eigenvalueTolerance = 1e-12;
+    for (const double eigenvalue : eigenvalues) {
+      if (distinctEigenvalues.empty() ||
+          std::abs(
+              eigenvalue -
+              distinctEigenvalues.back().first) >
+              eigenvalueTolerance) {
+        distinctEigenvalues.push_back(
+            {eigenvalue, 1});
+      } else {
+        ++distinctEigenvalues.back().second;
+      }
+    }
+
+    const bool hasBalancedTwoLevelSpectrum =
+        distinctEigenvalues.size() == 2 &&
+        distinctEigenvalues[0].second == 2 &&
+        distinctEigenvalues[1].second == 2;
+    if (hasBalancedTwoLevelSpectrum) {
+      const double spectralDiameter =
+          distinctEigenvalues[1].first -
+          distinctEigenvalues[0].first;
+      channelStrength =
+          4.0 *
+          std::asin(
+              std::sqrt(
+                  std::clamp(
+                      1.25 * targetInfidelity,
+                      0.0,
+                      1.0))) /
+          spectralDiameter;
+    } else {
+      channelStrength = SolveMonotoneChannelMetric(
+          targetInfidelity,
+          M_PI,
+          allowedError,
+          [&](double trialStrength)
+              -> std::optional<double> {
+            return CalculateAverageInfidelityAtStrength(
+                trialStrength,
+                numQubits);
+          },
+          "Unitary::ComputeChannelStrengthAtTargetAverageInfidelity for " +
+              GetChannelIdentifier() + " on " +
+              std::to_string(numQubits) +
+              " qubits using ChannelInfidelity(AVG)");
+    }
+  }
+
+  const double achievedInfidelity =
+      CalculateAverageInfidelityAtStrength(
+          channelStrength,
+          numQubits);
+  if (!std::isfinite(channelStrength) ||
+      channelStrength < 0.0 ||
+      channelStrength > M_PI ||
+      std::abs(
+          achievedInfidelity -
+          targetInfidelity) > allowedError) {
+    throw std::runtime_error(
+        "Unitary::ComputeChannelStrengthAtTargetAverageInfidelity: exact AVG inversion failed final validation.");
+  }
+
+  return channelStrength;
+}
+
+double Unitary::ResolveChannelInfidelity(
+    double noiseParameter,
+    std::size_t numQubits,
+    const std::string& physicalMetric) const {
+  if (numQubits != 1 && numQubits != 2) {
+    return ChannelBase::ResolveChannelInfidelity(
+        noiseParameter,
+        numQubits,
+        physicalMetric);
+  }
+  if (physicalMetric == "ChannelInfidelity" ||
+      physicalMetric == "ChannelInfidelity(WRST)") {
+    const double channelStrength =
+        ComputeChannelStrengthAtTargetInfidelity(
+            noiseParameter,
+            numQubits);
+    cachedChannelStrengths[numQubits]
+        [QuantizeDouble(noiseParameter)] =
+        channelStrength;
+    return noiseParameter;
+  }
+  if (physicalMetric != "ChannelInfidelity(AVG)") {
+    throw std::invalid_argument(
+        "Unitary::ResolveChannelInfidelity: unsupported physicalMetric: " +
+        physicalMetric);
+  }
+
+  const std::int64_t noiseParameterLane =
+      QuantizeDouble(noiseParameter);
+  const auto cachedMetricIt =
+      cachedResolvedChannelInfidelities.find(
+          physicalMetric);
+  if (cachedMetricIt !=
+      cachedResolvedChannelInfidelities.end()) {
+    const auto cachedQubitIt =
+        cachedMetricIt->second.find(numQubits);
+    if (cachedQubitIt !=
+        cachedMetricIt->second.end()) {
+      const auto cachedInfidelityIt =
+          cachedQubitIt->second.find(
+              noiseParameterLane);
+      if (cachedInfidelityIt !=
+          cachedQubitIt->second.end()) {
+        return cachedInfidelityIt->second;
+      }
+    }
+  }
+
+  const std::filesystem::path cacheFilePath =
+      GetChannelDir() /
+      GetChannelIdentifier(true) /
+      "PhysicalMetrics" /
+      FilesystemPathSanitizer(physicalMetric) /
+      "resolved_worst_channel_infidelity.bin";
+  if (!cachedResolvedChannelInfidelities.contains(
+          physicalMetric)) {
+    cachedResolvedChannelInfidelities[physicalMetric] = {};
+    if (std::filesystem::exists(cacheFilePath)) {
+      LoadResolvedChannelInfidelityCacheFromFile(
+          cacheFilePath,
+          physicalMetric);
+    }
+  }
+
+  auto& resolvedByQubit =
+      cachedResolvedChannelInfidelities
+          [physicalMetric][numQubits];
+  if (resolvedByQubit.contains(noiseParameterLane)) {
+    return resolvedByQubit.at(noiseParameterLane);
+  }
+
+  const double channelStrength =
+      ComputeChannelStrengthAtTargetAverageInfidelity(
+          noiseParameter,
+          numQubits);
+  const double resolvedWrstInfidelity =
+      CalculateWrstInfidelityAtStrength(
+          channelStrength,
+          numQubits);
+  resolvedByQubit[noiseParameterLane] =
+      resolvedWrstInfidelity;
+  cachedChannelStrengths[numQubits]
+      [QuantizeDouble(resolvedWrstInfidelity)] =
+      channelStrength;
+  SaveResolvedChannelInfidelityCacheEntryToFile(
+      cacheFilePath,
+      numQubits,
+      noiseParameter,
+      resolvedWrstInfidelity);
+
+  return resolvedWrstInfidelity;
+}
+
 void Unitary::ParseRotation(
     const std::string& args) {
   const auto tokens = SplitStringEveryDelimiter(args, '|');
@@ -133,12 +542,12 @@ void Unitary::SetRandomRotation() {
     ClearCachePath(
         GetChannelDir() /
         GetChannelIdentifier(true) /
-        "StableDistributions" /
+        "StableDistributionRegions" /
         "1q.bin");
     ClearCachePath(
         GetChannelDir() /
         GetChannelIdentifier(true) /
-        "StableDistributions" /
+        "StableDistributionRegions" /
         "2q.bin");
     GenerateRandomRotation();
     std::ofstream file(rotationFile);
@@ -150,12 +559,12 @@ void Unitary::SetRandomRotation() {
     if (!file) {
       throw std::runtime_error("Error writing rotation angles to file.");
     }
-    SaveStableChannelDistributionToFile(
+    SaveStableChannelDistributionRegionsToFile(
         1,
-        cachedStableChannelDistributions.at(1));
-    SaveStableChannelDistributionToFile(
+        cachedStableChannelDistributionRegions.at(1));
+    SaveStableChannelDistributionRegionsToFile(
         2,
-        cachedStableChannelDistributions.at(2));
+        cachedStableChannelDistributionRegions.at(2));
   }
 }
 
@@ -178,42 +587,73 @@ void Unitary::GenerateRandomRotation() {
   constexpr std::size_t maxAttempts = 200;
   std::string lastValidationFailure =
       "candidate failed validation without an exception";
-  cachedStableChannelDistributions.erase(1);
-  cachedStableChannelDistributions.erase(2);
+  cachedStableChannelDistributionRegions.erase(1);
+  cachedStableChannelDistributionRegions.erase(2);
   for (std::size_t attempt = 0; attempt < maxAttempts; ++attempt) {
     try {
       theta = M_PI * dist(gen);
       phi = 2 * M_PI * dist(gen);
 
+      const double xComponent =
+          std::sin(theta) * std::cos(phi);
+      const double yComponent =
+          std::sin(theta) * std::sin(phi);
+      const double zComponent =
+          std::cos(theta);
+      const Eigen::MatrixXcd sigma =
+          xComponent * X +
+          yComponent * Y +
+          zComponent * Z;
+      const Eigen::MatrixXcd twoQubitGenerator =
+          twoQubitAIWeight *
+              Eigen::kroneckerProduct(sigma, I).eval() +
+          twoQubitIAWeight *
+              Eigen::kroneckerProduct(I, sigma).eval() +
+          twoQubitAAWeight *
+              Eigen::kroneckerProduct(sigma, sigma).eval();
+      constexpr double hermitianTolerance = 1e-12;
+      if (!sigma.allFinite() ||
+          !twoQubitGenerator.allFinite() ||
+          !sigma.isApprox(
+              sigma.adjoint(),
+              hermitianTolerance) ||
+          !twoQubitGenerator.isApprox(
+              twoQubitGenerator.adjoint(),
+              hermitianTolerance)) {
+        lastValidationFailure =
+            "candidate generator is nonfinite or non-Hermitian";
+        continue;
+      }
+
       bool valid = true;
-      for (const auto& infidelity : infidelities) {
-        const double channelStrengthTwoQubit = ComputeChannelStrengthAtTargetInfidelity(infidelity, 2);
-        const std::vector<Eigen::MatrixXcd> krausTwoQubit = GenerateKrausOperators(channelStrengthTwoQubit, 2);
-        if (krausTwoQubit.empty()) {
+      for (const std::size_t numQubits :
+           {std::size_t{1}, std::size_t{2}}) {
+        const std::vector<double> eigenvalues =
+            CalculateGeneratorEigenvalues(numQubits);
+        const auto [minimumIt, maximumIt] =
+            std::minmax_element(
+                eigenvalues.begin(),
+                eigenvalues.end());
+        const double spectralDiameter =
+            *maximumIt - *minimumIt;
+        if (!std::isfinite(spectralDiameter) ||
+            spectralDiameter <= 0.0 ||
+            M_PI * spectralDiameter / 2.0 >
+                M_PI + 1e-12) {
           valid = false;
-          break;
-        }
-        const Eigen::Index krausDim = krausTwoQubit[0].rows();
-        Eigen::MatrixXcd sumKrausConjugateProducts = Eigen::MatrixXcd::Zero(krausDim, krausDim);
-        for (const auto& K : krausTwoQubit) {
-          sumKrausConjugateProducts += K.adjoint() * K;
-        }
-        constexpr double krausCompletenessTol = 1e-7;
-        if (!sumKrausConjugateProducts.isApprox(Eigen::MatrixXcd::Identity(krausDim, krausDim), krausCompletenessTol)) {
-          valid = false;
+          lastValidationFailure =
+              "candidate generator has an invalid spectral diameter or monotone arc";
           break;
         }
       }
       if (!valid) {
-        lastValidationFailure =
-            "candidate failed two-qubit physical-channel validation";
         continue;
       }
 
-      const auto oneQubitStableDistribution =
-          ConstructStableChannelDistribution(1);
-      const auto twoQubitStableDistribution =
-          ConstructStableChannelDistribution(2);
+      const auto oneQubitStableRegions =
+          ConstructStableChannelDistributionRegions(1);
+      const auto twoQubitStableRegions =
+          ConstructStableChannelDistributionRegions(2);
 
       std::vector<std::unordered_map<std::string, double>> nonidentitySamplingDists;
       for (const auto& infidelity : infidelities) {
@@ -224,7 +664,22 @@ void Unitary::GenerateRandomRotation() {
         auto [krausOperators, channelStrength] = ComputeKrausOperators(infidelity, 1);
         (void)(channelStrength);
         auto channelPTM = ComputePauliTransferMatrix(krausOperators);
-        auto distribution = CalculateRestrictedChannelDistribution(channelPTM, infidelity, oneQubitStableDistribution);
+        const std::int64_t infidelityLane = QuantizeDouble(infidelity);
+        const auto regionIt = std::find_if(
+            oneQubitStableRegions.begin(),
+            oneQubitStableRegions.end(),
+            [infidelityLane](const StableChannelDistributionRegion& region) {
+              return infidelityLane >= region.minimumChannelInfidelityLane &&
+                  infidelityLane < region.maximumChannelInfidelityLaneExclusive;
+            });
+        if (regionIt == oneQubitStableRegions.end()) {
+          throw std::runtime_error(
+              "Unitary::GenerateRandomRotation: stable regions do not cover a validation target.");
+        }
+        auto distribution = CalculateRestrictedChannelDistribution(
+            channelPTM,
+            infidelity,
+            regionIt->referenceDistribution);
         auto samplingDist = CalculateSamplingDistribution(distribution);
         double negativity = 0;
         double maxWeight = 0;
@@ -273,10 +728,10 @@ void Unitary::GenerateRandomRotation() {
         continue;
       }
 
-      cachedStableChannelDistributions[1] =
-          oneQubitStableDistribution;
-      cachedStableChannelDistributions[2] =
-          twoQubitStableDistribution;
+      cachedStableChannelDistributionRegions[1] =
+          oneQubitStableRegions;
+      cachedStableChannelDistributionRegions[2] =
+          twoQubitStableRegions;
       if (Verbose()) {
         std::cout << "\n";
       }

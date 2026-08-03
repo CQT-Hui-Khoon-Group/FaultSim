@@ -1703,16 +1703,97 @@ std::vector<double> LocalizationBase::CalculateNoiseParameters(
         maximumAllowedLogEnvelope + 1e-12;
   };
 
-  const double probeLowerBound = std::min(
-      MINIMUM_REJECTION_REFERENCE_PHYSICAL_METRIC, requestedLowerBound);
-  const double probeUpperBound = std::max(
-      MAXIMUM_REJECTION_REFERENCE_PHYSICAL_METRIC, requestedUpperBound);
+  // Rejection coverage is required only for the configured output interval.
+  // Starting with the global reference domain used to force hundreds of exact
+  // channel decompositions at values that could never be reported by this
+  // experiment. A target value is always a valid self-reference, so uncovered
+  // portions can be refined adaptively without precomputing the wider domain.
+  const double probeLowerBound = requestedLowerBound;
+  const double probeUpperBound = requestedUpperBound;
+  std::vector<double> channelRegionTransitions;
+  for (const auto& [channelIndex,
+                    channelQubitArity,
+                    multiplierLane,
+                    multiplicity] : localizedGroups) {
+    (void)multiplicity;
+    const auto& channel =
+        noise.GetChannel(channelIndex);
+    if (channel().HasParameterIndependentConditionalDistribution(
+            channelQubitArity)) {
+      continue;
+    }
+    const double multiplier =
+        RepresentativeDouble(multiplierLane);
+    if (!(multiplier > 0.0)) {
+      continue;
+    }
+    const auto& stableRegions =
+        channel().GetStableChannelDistributionRegions(
+            channelQubitArity);
+    if (stableRegions.size() <= 1) {
+      continue;
+    }
+    const auto ResolveWrst =
+        [&](double globalParameter) {
+      return channel().ResolveChannelInfidelity(
+          multiplier * globalParameter,
+          channelQubitArity,
+          noise.GetPhysicalMetric());
+    };
+    const double lowerWrst =
+        ResolveWrst(probeLowerBound);
+    const double upperWrst =
+        ResolveWrst(probeUpperBound);
+    for (std::size_t regionIndex = 1;
+         regionIndex < stableRegions.size();
+         ++regionIndex) {
+      const double boundaryWrst =
+          RepresentativeDouble(
+              stableRegions[regionIndex]
+                  .minimumChannelInfidelityLane);
+      if (boundaryWrst <=
+              std::min(lowerWrst, upperWrst) ||
+          boundaryWrst >=
+              std::max(lowerWrst, upperWrst)) {
+        continue;
+      }
+      double lowerParameter = probeLowerBound;
+      double upperParameter = probeUpperBound;
+      while (std::abs(
+                 std::log(
+                     upperParameter /
+                     lowerParameter)) >
+             REJECTION_RANGE_BOUNDARY_LOG_TOLERANCE) {
+        const double midpoint =
+            std::sqrt(
+                lowerParameter *
+                upperParameter);
+        const double midpointWrst =
+            ResolveWrst(midpoint);
+        const bool boundaryAboveMidpoint =
+            lowerWrst <= upperWrst
+                ? midpointWrst < boundaryWrst
+                : midpointWrst > boundaryWrst;
+        if (boundaryAboveMidpoint) {
+          lowerParameter = midpoint;
+        } else {
+          upperParameter = midpoint;
+        }
+      }
+      channelRegionTransitions.push_back(
+          upperParameter);
+    }
+  }
   constexpr std::size_t TARGET_PROBE_RESOLUTION = 128;
   std::vector<double> targetProbes = GenerateRange(
       probeLowerBound,
       probeUpperBound,
       TARGET_PROBE_RESOLUTION,
       true);
+  targetProbes.insert(
+      targetProbes.end(),
+      channelRegionTransitions.begin(),
+      channelRegionTransitions.end());
   const std::vector<double> initialTargetProbes = targetProbes;
   std::vector<
       std::tuple<double, std::size_t, double, std::size_t>>
@@ -1742,16 +1823,19 @@ std::vector<double> LocalizationBase::CalculateNoiseParameters(
         upperFaultCount] =
         targetModeTransitionIntervals.back();
     targetModeTransitionIntervals.pop_back();
-    if (std::abs(std::log(upperProbe / lowerProbe)) <=
-        REJECTION_RANGE_BOUNDARY_LOG_TOLERANCE) {
+    const std::int64_t lowerProbeLane =
+        QuantizeDouble(lowerProbe);
+    const std::int64_t upperProbeLane =
+        QuantizeDouble(upperProbe);
+    if (upperProbeLane <= lowerProbeLane + 1) {
       continue;
     }
 
-    const double midpoint = std::sqrt(lowerProbe * upperProbe);
-    if (QuantizeDouble(midpoint) == QuantizeDouble(lowerProbe) ||
-        QuantizeDouble(midpoint) == QuantizeDouble(upperProbe)) {
-      continue;
-    }
+    const std::int64_t midpointLane =
+        lowerProbeLane +
+        (upperProbeLane - lowerProbeLane) / 2;
+    const double midpoint =
+        RepresentativeDouble(midpointLane);
     const std::size_t midpointFaultCount =
         SignificantFaultCount(midpoint);
     targetProbes.push_back(midpoint);
@@ -1805,35 +1889,17 @@ std::vector<double> LocalizationBase::CalculateNoiseParameters(
     }
     return worstAcceptance;
   };
-  const std::vector<double> completeCandidateReferences = GenerateRange(
-      MINIMUM_REJECTION_REFERENCE_PHYSICAL_METRIC,
-      MAXIMUM_REJECTION_REFERENCE_PHYSICAL_METRIC,
-      REJECTION_REFERENCE_RESOLUTION,
-      true);
-  constexpr std::size_t INITIAL_EVALUATED_REFERENCE_COUNT = 64;
-  const std::size_t candidateStride = std::max(
-      std::size_t{1},
-      completeCandidateReferences.size() /
-          INITIAL_EVALUATED_REFERENCE_COUNT);
-  std::vector<double> candidateReferences;
-  for (std::size_t index = 0;
-       index < completeCandidateReferences.size();
-       index += candidateStride) {
-    candidateReferences.push_back(
-        completeCandidateReferences[index]);
-  }
-  candidateReferences.push_back(
-      completeCandidateReferences.back());
-  candidateReferences.push_back(requestedLowerBound);
-  candidateReferences.push_back(requestedUpperBound);
-  const auto configuredParameters = GenerateRange(
-      requestedLowerBound, requestedUpperBound, configuredResolution);
-  for (const double configuredParameter : configuredParameters) {
-    if (configuredParameter < MINIMUM_REJECTION_REFERENCE_PHYSICAL_METRIC ||
-        configuredParameter > MAXIMUM_REJECTION_REFERENCE_PHYSICAL_METRIC) {
-      candidateReferences.push_back(configuredParameter);
-    }
-  }
+  // Begin with the values the experiment can actually report. The uncovered
+  // interval refinement below may still introduce a reference between these
+  // points when that produces a wider compatible range.
+  std::vector<double> candidateReferences = GenerateRange(
+      requestedLowerBound,
+      requestedUpperBound,
+      configuredResolution);
+  candidateReferences.insert(
+      candidateReferences.end(),
+      channelRegionTransitions.begin(),
+      channelRegionTransitions.end());
   std::sort(candidateReferences.begin(), candidateReferences.end());
   candidateReferences.erase(
       std::unique(
@@ -2012,9 +2078,8 @@ std::vector<double> LocalizationBase::CalculateNoiseParameters(
       }
     }
 
-    const double referenceSearchUpperBound = std::max(
-        MAXIMUM_REJECTION_REFERENCE_PHYSICAL_METRIC,
-        requestedUpperBound);
+    const double referenceSearchUpperBound =
+        requestedUpperBound;
     if (!std::isfinite(incompatibleReference) &&
         referenceSearchUpperBound > compatibleReference) {
       if (IsCompatible(
@@ -2053,9 +2118,11 @@ std::vector<double> LocalizationBase::CalculateNoiseParameters(
     AddCandidateInterval(compatibleReference);
   };
 
+  const std::int64_t requestedUpperBoundLane =
+      QuantizeDouble(requestedUpperBound);
   double uncoveredPoint = requestedLowerBound;
-  while (QuantizeDouble(uncoveredPoint) <
-         QuantizeDouble(requestedUpperBound)) {
+  while (QuantizeDouble(uncoveredPoint) <=
+         requestedUpperBoundLane) {
     RefineReferenceForUncoveredPoint(uncoveredPoint);
     std::size_t bestIntervalIndex = candidateIntervals.size();
     for (std::size_t intervalIndex = 0;
@@ -2073,7 +2140,7 @@ std::vector<double> LocalizationBase::CalculateNoiseParameters(
       (void)upperFaultCount;
       if (QuantizeDouble(lowerBoundary) >
               QuantizeDouble(uncoveredPoint) ||
-          QuantizeDouble(upperBoundary) <=
+          QuantizeDouble(upperBoundary) <
               QuantizeDouble(uncoveredPoint)) {
         continue;
       }
@@ -2133,19 +2200,17 @@ std::vector<double> LocalizationBase::CalculateNoiseParameters(
 
     selectedIntervals.push_back(
         candidateIntervals[bestIntervalIndex]);
-    const double nextUncoveredPoint =
+    const std::int64_t selectedUpperBoundaryLane =
         QuantizeDouble(
             std::get<2>(
-                candidateIntervals[bestIntervalIndex])) >=
-                QuantizeDouble(requestedUpperBound)
-            ? requestedUpperBound
-            : std::get<2>(
-                  candidateIntervals[bestIntervalIndex]);
-    if (QuantizeDouble(nextUncoveredPoint) == QuantizeDouble(uncoveredPoint)) {
-      throw std::runtime_error(
-          "LocalizationBase::CalculateNoiseParameters: selected rejection interval did not advance.");
+                candidateIntervals[bestIntervalIndex]));
+    if (selectedUpperBoundaryLane >=
+        requestedUpperBoundLane) {
+      break;
     }
-    uncoveredPoint = nextUncoveredPoint;
+    uncoveredPoint =
+        RepresentativeDouble(
+            selectedUpperBoundaryLane + 1);
   }
 
   if (selectedIntervals.empty()) {
@@ -2179,6 +2244,23 @@ std::vector<double> LocalizationBase::CalculateNoiseParameters(
         std::get<1>(leftInterval), std::get<1>(rightInterval));
     const double overlapUpper = std::min(
         std::get<2>(leftInterval), std::get<2>(rightInterval));
+    const std::int64_t overlapLowerLane =
+        QuantizeDouble(overlapLower);
+    const std::int64_t overlapUpperLane =
+        QuantizeDouble(overlapUpper);
+    if (overlapLowerLane > overlapUpperLane) {
+      if (overlapLowerLane != overlapUpperLane + 1) {
+        throw std::runtime_error(
+            "LocalizationBase::CalculateNoiseParameters: selected rejection intervals contain an uncovered canonical physical-metric lane.");
+      }
+      // The target fault-count mode changes between adjacent canonical lanes.
+      // Experiment ranges are lower-exclusive and upper-inclusive, so the
+      // final old-mode lane is owned by the interval on the left and the first
+      // new-mode lane is owned by the interval on the right.
+      boundaries.push_back(
+          RepresentativeDouble(overlapUpperLane));
+      continue;
+    }
     double boundaryLower = std::max(
         overlapLower, std::get<0>(leftInterval));
     double boundaryUpper = std::min(
@@ -2236,18 +2318,27 @@ std::vector<double> LocalizationBase::CalculateNoiseParameters(
   selectedReferences.reserve(selectedIntervals.size());
   for (std::size_t index = 0; index < selectedIntervals.size(); ++index) {
     const double referenceParameter = std::get<0>(selectedIntervals[index]);
+    const double acceptanceLowerBoundary =
+        index == 0
+            ? boundaries[index]
+            : RepresentativeDouble(
+                  QuantizeDouble(boundaries[index]) + 1);
     const double worstAcceptance = CalculateWorstAcceptance(
         referenceParameter,
-        boundaries[index],
+        acceptanceLowerBoundary,
         boundaries[index + 1],
         targetProbes);
+    if (worstAcceptance + 1e-12 < minimumRejectionAcceptance) {
+      throw std::runtime_error(
+          "LocalizationBase::CalculateNoiseParameters: selected rejection interval violates the minimum acceptance threshold.");
+    }
     selectedReferences.push_back(referenceParameter);
     coveredRanges[QuantizeDouble(referenceParameter)] =
         {
             boundaries[index],
             boundaries[index + 1],
             worstAcceptance,
-            SignificantFaultCount(boundaries[index]),
+            SignificantFaultCount(acceptanceLowerBoundary),
             SignificantFaultCount(boundaries[index + 1])};
   }
 
@@ -2450,9 +2541,9 @@ double LocalizationBase::GetEventLogProbability(
     const std::string& operationLabel = labelTable.at(labelIndex);
     const auto operationIt = distribution.find(operationLabel);
     if (operationIt == distribution.end()) {
-      throw std::runtime_error(
-          "LocalizationBase::GetEventLogProbability: operation label not in channel distribution: " +
-          operationLabel);
+      eventLogProbability =
+          -std::numeric_limits<double>::infinity();
+      return;
     }
     const double operationProbability = operationIt->second;
     if (operationProbability <= 0.0) {

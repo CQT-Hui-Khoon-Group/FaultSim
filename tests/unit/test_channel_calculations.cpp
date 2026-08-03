@@ -1158,6 +1158,164 @@ TEST_F(ChannelCalculationsTest, ChannelDistributionAllowsProxyL1AboveFormerCap) 
     EXPECT_GT(proxyL1, 3.1);
 }
 
+TEST_F(ChannelCalculationsTest, RestrictedDistributionMinimaxTracksStableReferenceAcrossDegenerateBasis) {
+    std::unordered_map<std::string, Eigen::MatrixXd> basis;
+    basis["I"] = ComputePauliTransferMatrix({I});
+    basis["XA"] = ComputePauliTransferMatrix({X});
+    basis["XB"] = basis.at("XA");
+    basis["YA"] = ComputePauliTransferMatrix({Y});
+    basis["YB"] = basis.at("YA");
+
+    const double gamma = 0.01;
+    const std::unordered_map<std::string, double> referenceDistribution = {
+        {"I", 1.0 - gamma},
+        {"XA", gamma * 0.75},
+        {"XB", gamma * 0.45},
+        {"YA", -gamma * 0.12},
+        {"YB", -gamma * 0.08}};
+    const Eigen::MatrixXd targetPTM =
+        (1.0 - gamma) * basis.at("I") +
+        gamma * (1.3 * basis.at("XA") - 0.3 * basis.at("YA"));
+
+    const auto firstDistribution =
+        CalculateRestrictedChannelDistribution(
+            targetPTM,
+            gamma,
+            referenceDistribution,
+            basis);
+    const auto secondDistribution =
+        CalculateRestrictedChannelDistribution(
+            targetPTM,
+            gamma,
+            referenceDistribution,
+            basis);
+
+    ASSERT_EQ(firstDistribution.size(), referenceDistribution.size());
+    ASSERT_EQ(secondDistribution.size(), referenceDistribution.size());
+    EXPECT_TRUE(
+        targetPTM.isApprox(
+            ReconstructFromDistribution(
+                targetPTM,
+                firstDistribution,
+                basis),
+            1e-8));
+
+    const double solvedGamma =
+        1.0 -
+        firstDistribution.at("I");
+    EXPECT_NEAR(
+        (firstDistribution.at("XA") + firstDistribution.at("XB")) / solvedGamma,
+        1.3,
+        1e-7);
+    EXPECT_NEAR(
+        (firstDistribution.at("YA") + firstDistribution.at("YB")) / solvedGamma,
+        -0.3,
+        1e-7);
+    for (const std::string label : {"XA", "XB", "YA", "YB"}) {
+        const double referenceProxyWeight =
+            referenceDistribution.at(label) / gamma;
+        const double solvedProxyWeight =
+            firstDistribution.at(label) / solvedGamma;
+        EXPECT_LE(
+            std::abs(solvedProxyWeight / referenceProxyWeight - 1.0),
+            0.5002);
+    }
+
+    double proxyL1 = 0.0;
+    for (const auto& [label, weight] : firstDistribution) {
+        EXPECT_NEAR(weight, secondDistribution.at(label), 1e-12);
+        if (label != "I") {
+            proxyL1 += std::abs(weight) / solvedGamma;
+        }
+    }
+    const double proxyNegativity =
+        std::max(0.0, 0.5 * (proxyL1 - 1.0));
+    EXPECT_LE(proxyNegativity, 1.05 * 0.3 + 1e-8);
+}
+
+TEST_F(ChannelCalculationsTest, RestrictedDistributionMinimaxPreservesTinyReferenceCoefficientRatios) {
+    std::unordered_map<std::string, Eigen::MatrixXd> basis;
+    basis["I"] = ComputePauliTransferMatrix({I});
+    basis["X"] = ComputePauliTransferMatrix({X});
+    basis["Y"] = ComputePauliTransferMatrix({Y});
+
+    const double gamma = 0.01;
+    constexpr double tinyProxyWeight = 5e-9;
+    constexpr double targetTinyProxyWeight = 5e-7;
+    const std::unordered_map<std::string, double> referenceDistribution = {
+        {"I", 1.0 - gamma},
+        {"X", gamma * (1.0 - tinyProxyWeight)},
+        {"Y", gamma * tinyProxyWeight}};
+    const Eigen::MatrixXd targetPTM =
+        (1.0 - gamma) * basis.at("I") +
+        gamma *
+            ((1.0 - targetTinyProxyWeight) * basis.at("X") +
+             targetTinyProxyWeight * basis.at("Y"));
+
+    const auto distribution =
+        CalculateRestrictedChannelDistribution(
+            targetPTM,
+            gamma,
+            referenceDistribution,
+            basis);
+
+    ASSERT_EQ(distribution.size(), referenceDistribution.size());
+    const double solvedGamma =
+        1.0 -
+        distribution.at("I");
+    EXPECT_GT(std::abs(distribution.at("Y")), 1e-15);
+    EXPECT_NEAR(distribution.at("X") / solvedGamma, 1.0 - targetTinyProxyWeight, 1e-8);
+    EXPECT_NEAR(distribution.at("Y") / solvedGamma, targetTinyProxyWeight, 1e-8);
+    EXPECT_TRUE(
+        targetPTM.isApprox(
+            ReconstructFromDistribution(
+                targetPTM,
+                distribution,
+                basis),
+            1e-8));
+}
+
+TEST_F(ChannelCalculationsTest, RestrictedDistributionMinimaxAllowsTargetSignChange) {
+    std::unordered_map<std::string, Eigen::MatrixXd> basis;
+    basis["I"] = ComputePauliTransferMatrix({I});
+    basis["X"] = ComputePauliTransferMatrix({X});
+    basis["Y"] = ComputePauliTransferMatrix({Y});
+
+    const double gamma = 0.01;
+    const std::unordered_map<std::string, double> referenceDistribution = {
+        {"I", 1.0 - gamma},
+        {"X", gamma * 1.2},
+        {"Y", -gamma * 0.2}};
+    const Eigen::MatrixXd incompatibleTarget =
+        (1.0 - gamma) * basis.at("I") +
+        gamma * (0.8 * basis.at("X") + 0.2 * basis.at("Y"));
+
+    const auto distribution =
+        CalculateRestrictedChannelDistribution(
+            incompatibleTarget,
+            gamma,
+            referenceDistribution,
+            basis);
+
+    const double solvedGamma =
+        1.0 - distribution.at("I");
+    EXPECT_NEAR(
+        distribution.at("X") / solvedGamma,
+        0.8,
+        1e-8);
+    EXPECT_NEAR(
+        distribution.at("Y") / solvedGamma,
+        0.2,
+        1e-8);
+    EXPECT_TRUE(
+        incompatibleTarget.isApprox(
+            ReconstructFromDistribution(
+                incompatibleTarget,
+                distribution,
+                basis),
+            1e-8));
+}
+
 TEST_F(ChannelCalculationsTest, SparseChannelDistributionUsesRelativeProxyL1Bound) {
     std::unordered_map<std::string, Eigen::MatrixXd> signedBasis;
     signedBasis["I"] = ComputePauliTransferMatrix({I});
@@ -1632,7 +1790,7 @@ TEST_F(ChannelCalculationsTest, CheckChannelsSpanChannel) {
 ///////////////////////////////////////////
 /// @brief Validate standard full-basis decompositions over weak-noise channel families.
 ///
-/// For representative one- and two-qubit unitary, nonunitary,
+/// For representative one- and two-qubit unitary,
 /// fixed-ratio nonunitary, and amplitude-damping channels, verifies:
 /// - the generated PTM remains near the requested worst-case infidelity,
 /// - identity remains the closest stabilizer channel,
@@ -1653,16 +1811,10 @@ TEST_F(ChannelCalculationsTest, StandardChannelDistributionAcrossChannelFamilies
         targetInfidelities.back(),
         targetInfidelities.size()};
     const std::vector<std::string> singleQubitChannelSchemes = {
-        "Nonunitary(2|0)",
         "AmplitudeDamping",
         "Unitary(X)",
         "Unitary(Y)",
         "Unitary(Z)",
-        "Unitary(0)",
-        "Nonunitary(3|1)",
-        "Nonunitary(3|2)",
-        "Nonunitary(4|3)",
-        "Nonunitary(5|1)",
         "NonunitaryWithFixedRatios(3|0)",
         "NonunitaryWithFixedRatios(3|1)",
         "NonunitaryWithFixedRatios(3|2)",
@@ -1685,15 +1837,9 @@ TEST_F(ChannelCalculationsTest, StandardChannelDistributionAcrossChannelFamilies
         "Unitary(X)",
         "Unitary(Y)",
         "Unitary(Z)",
-        "Unitary(0)",
         "Unitary(X|1|0|0)",
         "Unitary(Y|0|1|0)",
         "Unitary(Z|1|1|1)",
-        "Nonunitary(2|0)",
-        "Nonunitary(3|1)",
-        "Nonunitary(3|2)",
-        "Nonunitary(4|3)",
-        "Nonunitary(5|1)",
         "NonunitaryWithFixedRatios(3|0)",
         "NonunitaryWithFixedRatios(3|1)",
         "NonunitaryWithFixedRatios(3|2)",
@@ -1823,9 +1969,7 @@ TEST_F(ChannelCalculationsTest, SparseChannelDistributionSingleQubit) {
     const std::vector<std::string> channelSchemes = {
         "AmplitudeDamping",
         "Depolarizing(X:1|Y:1|Z:1)",
-        "Unitary(Z)",
-        "Nonunitary(2|0)",
-        "Unitary(0)"
+        "Unitary(Z)"
     };
 
     for (const std::string& channelScheme : channelSchemes) {

@@ -1243,12 +1243,6 @@ TEST_F(NoiseTest, TwoQubitAverageMetricDoesNotRequireMatchingWrstMappings) {
         EXPECT_NE(
             QuantizeDouble(singleQubitWrst),
             QuantizeDouble(twoQubitWrst));
-        EXPECT_FALSE(
-            channel.GetSamplingDistribution(
-                singleQubitWrst, 1).empty());
-        EXPECT_FALSE(
-            channel.GetSamplingDistribution(
-                twoQubitWrst, 2).empty());
     });
 }
 

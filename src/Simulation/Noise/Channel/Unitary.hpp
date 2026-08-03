@@ -51,7 +51,103 @@ class Unitary : public ChannelBase {
     ////////////////////////////////////////////////////////////
     bool IsUnitary() const override;
 
+  protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Calculates the rotation strength that produces a
+    ///        requested WRST channel infidelity.
+    ///
+    /// Uses the exact spectral-diameter expression for supported
+    /// one- and two-qubit unitary generators.
+    ///
+    /// @param targetInfidelity Requested WRST channel infidelity.
+    /// @param numQubits Channel arity.
+    /// @return Rotation strength in the supported interval.
+    /// @throws std::invalid_argument If the target is outside @f$[0,1]@f$.
+    /// @throws std::runtime_error If the target is unreachable.
+    ////////////////////////////////////////////////////////////
+    double ComputeChannelStrengthAtTargetInfidelity(
+        double targetInfidelity,
+        std::size_t numQubits) const override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Calculates the rotation strength that produces a
+    ///        requested average channel infidelity.
+    ///
+    /// Uses a closed inverse when the generator has the required
+    /// two-level spectrum and otherwise applies safeguarded root
+    /// finding to the exact spectral trace expression.
+    ///
+    /// @param targetInfidelity Requested AVG channel infidelity.
+    /// @param numQubits Channel arity.
+    /// @return Rotation strength in the supported interval.
+    /// @throws std::invalid_argument If the target is outside @f$[0,1]@f$.
+    /// @throws std::runtime_error If the target is unreachable.
+    ////////////////////////////////////////////////////////////
+    double ComputeChannelStrengthAtTargetAverageInfidelity(
+        double targetInfidelity,
+        std::size_t numQubits) const override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Resolves a configured AVG or WRST metric value to
+    ///        the exact WRST channel-infidelity cache coordinate.
+    ///
+    /// @param noiseParameter Configured physical-metric value.
+    /// @param numQubits Channel arity.
+    /// @param physicalMetric Configured AVG or WRST metric name.
+    /// @return Corresponding WRST channel infidelity.
+    /// @throws std::invalid_argument If the metric identifier or value is invalid.
+    /// @throws std::runtime_error If the requested metric is unreachable.
+    ////////////////////////////////////////////////////////////
+    double ResolveChannelInfidelity(
+        double noiseParameter,
+        std::size_t numQubits,
+        const std::string& physicalMetric) const override;
+
   private:
+    ////////////////////////////////////////////////////////////
+    /// @brief Calculates the eigenvalues of the active unitary
+    ///        generator for the requested arity.
+    ///
+    /// No value is cached. One- and two-qubit generators are
+    /// calculated directly from their analytical spectra.
+    ///
+    /// @param numQubits Channel arity.
+    /// @return Generator eigenvalues.
+    /// @throws std::invalid_argument For unsupported arity.
+    ////////////////////////////////////////////////////////////
+    std::vector<double> CalculateGeneratorEigenvalues(
+        std::size_t numQubits) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Calculates exact WRST infidelity at a rotation
+    ///        strength from the generator spectral diameter.
+    ///
+    /// @param channelStrength Rotation strength.
+    /// @param numQubits Channel arity.
+    /// @return Exact WRST channel infidelity.
+    /// @throws std::invalid_argument If the arity is unsupported or strength
+    ///         lies outside @f$[0,\pi]@f$.
+    /// @throws std::runtime_error If the generator spectrum is invalid or
+    ///         leaves the supported monotone unit-circle branch.
+    ////////////////////////////////////////////////////////////
+    double CalculateWrstInfidelityAtStrength(
+        double channelStrength,
+        std::size_t numQubits) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Calculates exact AVG infidelity at a rotation
+    ///        strength from the unitary trace formula.
+    ///
+    /// @param channelStrength Rotation strength.
+    /// @param numQubits Channel arity.
+    /// @return Exact average channel infidelity.
+    /// @throws std::invalid_argument If the arity is unsupported or strength
+    ///         lies outside @f$[0,\pi]@f$.
+    ////////////////////////////////////////////////////////////
+    double CalculateAverageInfidelityAtStrength(
+        double channelStrength,
+        std::size_t numQubits) const;
+
     ///////////////////////////////////////////
     /// @brief Polar rotation angle for random unitary channels.
     ///////////////////////////////////////////

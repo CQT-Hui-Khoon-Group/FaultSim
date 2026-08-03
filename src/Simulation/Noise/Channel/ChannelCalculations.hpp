@@ -493,7 +493,9 @@ Eigen::MatrixXd ConstructPTMFromChoi(
 /// @param targetInfidelity The target infidelity for the channel.
 /// @param basisChannelPTMs An unordered map of basis channel labels (string) to their corresponding Pauli Transfer Matrix (PTM) representations.
 /// @param forceIdentityDominantChannel Whether to prefer "I" as the dominant anchor when available.
-/// @return An unordered map from stabilizer operation (string) to probability (double).
+/// @return Exact signed quasi-probability coefficients over the supplied basis.
+/// @throws std::runtime_error If the restricted basis cannot reconstruct the
+///         target exactly within the solver tolerances or stabilization fails.
 ////////////////////////////////////////////////////////////
 std::unordered_map<std::string, double> CalculateChannelDistribution(
     const Eigen::MatrixXd& channelPTM,
@@ -582,9 +584,15 @@ bool CheckChannelsSpanChannel(
 /// @brief Decomposes a given PTM into a distribution over stabilizer operations
 ///        using only stabilizer channels listed in the initial distribution.
 ///
-/// Builds a basis from the keys of @p initialDistribution (looked up in the
-/// full stabilizer PTM set for the PTM size) and delegates to
-/// `CalculateChannelDistribution` with that restricted basis.
+/// Builds a basis from the keys of @p initialDistribution, obtains the
+/// minimum-negativity decomposition on that basis, and then minimizes the
+/// largest relative change from the normalized coefficients in
+/// @p initialDistribution. The supplied labels remain the complete allowed
+/// basis. Target coefficients may reach zero or change sign because the
+/// region represents a reusable exact basis; rejection compatibility later
+/// requires target sampling support to be contained in the selected reference
+/// support. Stored region references are separately required to contain no
+/// numerically zero nonidentity coefficient.
 ///
 /// @param channelPTM The Pauli Transfer Matrix (PTM) for the channel.
 /// @param targetInfidelity The channel infidelity of the channel from the channelPTM.

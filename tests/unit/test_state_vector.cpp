@@ -50,8 +50,9 @@ static void InitializeStateVectorMeasurementNoise(
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "MeasuredCircuit"}}}};
   encoding().Initialize(circuitLayouts, initObs, noise, false, true, "StateVector");
   noise.localization().Initialize(encoding, noise);
-  noise.localization().UpdateNoiseParameter(1.0, 0);
+  noise.localization().UpdateNoiseParameter(1e-1, 0);
   noise.localization().ConstructNoiseMap(encoding, noise);
+  noise.localization().UpdateNoiseParameter(1.0, 0);
 }
 
 TEST_F(StateVectorTest, Construction) {

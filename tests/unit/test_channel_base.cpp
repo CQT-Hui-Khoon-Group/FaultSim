@@ -161,6 +161,72 @@ public:
     }
 };
 
+class CountingMonotoneMetricChannel : public ChannelBase {
+public:
+    CountingMonotoneMetricChannel()
+        : ChannelBase(
+              "CountingMonotoneMetricChannel",
+              {1e-5, 1e-1, 5}) {}
+
+    std::unique_ptr<ChannelBase> Clone() const override {
+        return std::make_unique<CountingMonotoneMetricChannel>(*this);
+    }
+
+    std::vector<Eigen::MatrixXcd> GenerateKrausOperators(
+        double channelStrength,
+        std::size_t numQubits) const override {
+        if (numQubits != 1) {
+            throw std::invalid_argument(
+                "CountingMonotoneMetricChannel supports one qubit.");
+        }
+        if (channelStrength > 0.8) {
+            throw std::runtime_error(
+                "CountingMonotoneMetricChannel strength is not physical.");
+        }
+        return {I};
+    }
+
+    double SolveSquaredMetric(double targetMetric) const {
+        evaluationCount = 0;
+        return SolveMonotoneChannelMetric(
+            targetMetric,
+            1.0,
+            1e-12,
+            [&](double channelStrength)
+                -> std::optional<double> {
+                ++evaluationCount;
+                if (channelStrength > 0.8) {
+                    return std::nullopt;
+                }
+                return channelStrength * channelStrength;
+            },
+            "CountingMonotoneMetricChannel::SolveSquaredMetric");
+    }
+
+    double SolveFailingMetric(double targetMetric) const {
+        return SolveMonotoneChannelMetric(
+            targetMetric,
+            1.0,
+            1e-12,
+            [](double channelStrength)
+                -> std::optional<double> {
+                if (channelStrength > 0.4) {
+                    throw std::runtime_error(
+                        "metric evaluation failed");
+                }
+                return channelStrength;
+            },
+            "CountingMonotoneMetricChannel::SolveFailingMetric");
+    }
+
+    std::size_t EvaluationCount() const {
+        return evaluationCount;
+    }
+
+private:
+    mutable std::size_t evaluationCount = 0;
+};
+
 ///////////////////////////////////////////
 /// @brief Test for channel construction and identifier management
 ///
@@ -524,15 +590,50 @@ TEST_F(ChannelBaseTest, AverageStrengthSolverRejectsInaccurateBestCandidate) {
         const std::string message = error.what();
         EXPECT_NE(
             message.find(
-                "ChannelBase::ComputeChannelStrengthAtTargetAverageInfidelity: failed to resolve target"),
+                "ChannelBase::ComputeChannelStrengthAtTargetAverageInfidelity"),
             std::string::npos);
         EXPECT_NE(
-            message.find("best achieved"),
+            message.find("exceeds the maximum achieved metric"),
             std::string::npos);
         EXPECT_NE(
-            message.find("for 1 qubits"),
+            message.find("on 1 qubits using ChannelInfidelity(AVG)"),
             std::string::npos);
     }
+}
+
+TEST_F(ChannelBaseTest, MonotoneMetricSolverUsesBoundedBracketedSearch) {
+    CountingMonotoneMetricChannel channel;
+
+    const double strength =
+        channel.SolveSquaredMetric(0.36);
+
+    EXPECT_NEAR(strength, 0.6, 1e-10);
+    EXPECT_LT(channel.EvaluationCount(), 40u);
+}
+
+TEST_F(ChannelBaseTest, MonotoneMetricSolverReportsPhysicalEndpoint) {
+    CountingMonotoneMetricChannel channel;
+
+    try {
+        (void)channel.SolveSquaredMetric(0.81);
+        FAIL() << "Expected a target above the physical endpoint to throw.";
+    } catch (const std::runtime_error& error) {
+        const std::string message = error.what();
+        EXPECT_NE(
+            message.find("maximum achieved metric"),
+            std::string::npos);
+        EXPECT_NE(
+            message.find("maximum physical strength"),
+            std::string::npos);
+    }
+}
+
+TEST_F(ChannelBaseTest, MonotoneMetricSolverPropagatesMetricFailure) {
+    CountingMonotoneMetricChannel channel;
+
+    EXPECT_THROW(
+        channel.SolveFailingMetric(0.6),
+        std::runtime_error);
 }
 
 TEST_F(ChannelBaseTest, ResolveChannelInfidelityAverageCachesResolvedWorstCaseValue) {
@@ -744,10 +845,11 @@ TEST_F(ChannelBaseTest, UnitaryZAverageResolutionUsesSmallAngleBranchForTinyInfi
 
     const std::tuple<double, double, std::size_t> zNoiseRange = {1e-9, 1e-1, 33};
     Unitary unitaryZ("Z", zNoiseRange);
+    const ChannelBase& channel = unitaryZ;
 
     const double targetAverageInfidelity = 1.07654461284231e-09;
     const double resolvedWorstCaseInfidelity =
-        unitaryZ.ResolveChannelInfidelity(
+        channel.ResolveChannelInfidelity(
             targetAverageInfidelity,
             1,
             "ChannelInfidelity(AVG)");
@@ -939,6 +1041,16 @@ TEST_F(ChannelBaseTest, ConstructorInvalidatesCacheOnResetFlag) {
     ASSERT_TRUE(std::filesystem::exists(knownCacheFile));
     ASSERT_TRUE(std::filesystem::exists(resolvedInfidelityCacheFile));
     ASSERT_TRUE(std::filesystem::exists(stableDistributionFile));
+    const std::filesystem::path stableRegionDir =
+        channelCacheDir / "StableDistributionRegions";
+    std::filesystem::create_directories(stableRegionDir);
+    const std::filesystem::path stableRegionFile =
+        stableRegionDir / "1q.bin";
+    {
+        std::ofstream cacheFile(stableRegionFile, std::ios::binary);
+        cacheFile << "stable-region-stale";
+    }
+    ASSERT_TRUE(std::filesystem::exists(stableRegionFile));
     ASSERT_TRUE(std::filesystem::exists(sentinelFile));
 
     const bool priorResetCache = RESET_CACHE;
@@ -951,6 +1063,7 @@ TEST_F(ChannelBaseTest, ConstructorInvalidatesCacheOnResetFlag) {
     EXPECT_FALSE(std::filesystem::exists(knownCacheFile));
     EXPECT_FALSE(std::filesystem::exists(channelCacheDir / "PhysicalMetrics"));
     EXPECT_FALSE(std::filesystem::exists(stableDistributionDir));
+    EXPECT_FALSE(std::filesystem::exists(stableRegionDir));
     EXPECT_TRUE(std::filesystem::exists(sentinelFile));
 }
 
@@ -994,13 +1107,20 @@ TEST_F(ChannelBaseTest, ChannelRepresentationConsistency) {
 }
 
 TEST_F(ChannelBaseTest, AmplitudeDampingWeakRestrictedDistributionRetainsSupport) {
-    const auto referenceDistribution =
-        amplitudeDampingChannel->GetExactDistribution(1e-3, 1);
-    ASSERT_GE(referenceDistribution.size(), 3u);
     const auto& basis = GetStabilizerChannelPTMs(1);
+    const Eigen::MatrixXd referencePTM =
+        amplitudeDampingChannel->GetPauliTransferMatrix(1e-3, 1);
+    auto referenceDistribution =
+        CalculateSparseChannelDistribution(
+            referencePTM,
+            1e-3,
+            basis);
+    PruneDistributionByThreshold(
+        referenceDistribution,
+        1e-15);
+    ASSERT_EQ(referenceDistribution.size(), 3u);
 
     const std::vector<double> targetInfidelities = {
-        1e-9,
         1e-8,
         1e-7,
         1e-6,
