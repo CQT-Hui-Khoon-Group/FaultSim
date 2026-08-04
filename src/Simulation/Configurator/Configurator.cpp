@@ -267,6 +267,10 @@ Configurator::Configurator(
     stringToVector(temp, noises);
   }
 
+  temp = "After";
+  inipp::get_value(ini.sections[SECTION_CODE_INIT], "NoisePlacement", temp);
+  noisePlacement = ParseNoisePlacement(temp);
+
   if (program.is_used("-c")) {
     circuitConfigs = program.get<std::vector<std::string>>("-c");
   } else {
@@ -627,6 +631,7 @@ Configurator::Configurator(
               << "batchSize: " << batchSize << "\n"
               << "logicalMetric: " << logicalMetric << "\n"
               << "physicalMetric: " << physicalMetric << "\n"
+              << "noisePlacement: " << NoisePlacementToString(noisePlacement) << "\n"
               << "minPhysicalMetric: " << minPhysicalMetric << "\n"
               << "maxPhysicalMetric: " << maxPhysicalMetric << "\n"
               << "minLogicalView: " << minLogicalView << "\n"

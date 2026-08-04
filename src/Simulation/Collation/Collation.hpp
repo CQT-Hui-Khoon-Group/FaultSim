@@ -49,11 +49,13 @@ class Experiment;
 /// @param plotExtension The file extension to use when generating visualizations.
 /// @param batchSize Optional batch size hint for regeneration (0 uses config default).
 /// @param useRejectionSampling Forwarded to @c Experiment (sparse references vs full grid).
+/// @param minimumRejectionAcceptance Minimum acceptable rejection-sampling probability.
 /// @param interpolateFaultCounts Forwarded to @c Experiment (interpolate vs mass seeding).
 /// @param useFaultCountRange Forwarded to @c Experiment (fixed fault-count range).
 /// @param minFaultCount Inclusive minimum fault count when range mode is enabled.
 /// @param maxFaultCount Inclusive maximum fault count when range mode is enabled.
 /// @param forceCollation If true, ignore timestamp freshness and regenerate collated data.
+/// @param noisePlacement Configured placement for noise around ordinary operations.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 void Collation(
     const std::string& circuitConfig,
@@ -75,7 +77,8 @@ void Collation(
     bool useFaultCountRange = false,
     std::size_t minFaultCount = 1,
     std::size_t maxFaultCount = 100,
-    bool forceCollation = false);
+    bool forceCollation = false,
+    NoisePlacement noisePlacement = NoisePlacement::after);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Loads or triggers collation of data for a specific circuit configuration.
@@ -97,11 +100,13 @@ void Collation(
 /// @param plotExtension The file extension for plotting output.
 /// @param batchSize Optional batch size hint when collation must be regenerated.
 /// @param useRejectionSampling Forwarded to @c Experiment when data are regenerated.
+/// @param minimumRejectionAcceptance Minimum acceptable rejection-sampling probability.
 /// @param interpolateFaultCounts Controls fault-count fit abscissae (dense grid vs sampled keys).
 /// @param useFaultCountRange Forwarded to @c Experiment for range-mode abscissae bounds.
 /// @param minFaultCount Inclusive minimum fault count when range mode is enabled.
 /// @param maxFaultCount Inclusive maximum fault count when range mode is enabled.
 /// @param forceCollation If true, ignore timestamp freshness and regenerate collated data.
+/// @param noisePlacement Configured placement for noise around ordinary operations.
 ///
 /// @return The fitted data for the experiment configuration.
 //////////////////////////////////////////////////////////////////////////////////////////////////
@@ -125,7 +130,8 @@ std::vector<std::vector<double>> GetCollatedData(
     bool useFaultCountRange = false,
     std::size_t minFaultCount = 1,
     std::size_t maxFaultCount = 100,
-    bool forceCollation = false);
+    bool forceCollation = false,
+    NoisePlacement noisePlacement = NoisePlacement::after);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Computes collated and fitted results from raw simulation data.
@@ -330,6 +336,7 @@ FitHill(
 /// @param decoderName Decoder identifier.
 /// @param lowerBound Inclusive lower noise-parameter bound.
 /// @param upperBound Inclusive upper noise-parameter bound.
+/// @param noisePlacement Configured placement for noise around ordinary operations.
 /// @return Sorted noise parameters with data on disk.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::vector<double> DiscoverDirectChannelInfidelitiesWithDataOnDisk(
@@ -340,6 +347,7 @@ std::vector<double> DiscoverDirectChannelInfidelitiesWithDataOnDisk(
     const std::string& simulatorIdentifier,
     const std::string& decoderName,
     double lowerBound,
-    double upperBound);
+    double upperBound,
+    NoisePlacement noisePlacement = NoisePlacement::after);
 
 #endif  // COLLATION_HPP

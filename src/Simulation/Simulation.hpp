@@ -53,6 +53,7 @@
 /// @param quickSimulation Enable encoding/decoding quick-simulation heuristics.
 /// @param useRejectionSampling If true, sparse reference noise parameters and @c Import
 ///        rejection; if false, simulate every grid point in @p noiseRange directly.
+/// @param minimumRejectionAcceptance Minimum acceptable rejection-sampling probability.
 /// @param interpolateFaultCounts If true, seed @c {0, kLow, kHigh} and use bisection-style
 ///        adaptive search; if false, seed by cumulative @c P(k) mass at @p confidenceLevel.
 /// @param useFaultCountRange If true, fault counts are limited to
@@ -63,6 +64,7 @@
 ///        during data collection if @p minFaultCount @c > 0.
 /// @param maxFaultCount Inclusive upper fault-count bound when @p useFaultCountRange is true
 ///        (clamped to the circuit fault-location count).
+/// @param noisePlacement Configured placement for noise around ordinary operations.
 ////////////////////////////////////////////////////////////
 void FaultSimulation(
     const std::string& circuitName,
@@ -83,7 +85,8 @@ void FaultSimulation(
     const bool interpolateFaultCounts,
     const bool useFaultCountRange,
     const std::size_t minFaultCount,
-    const std::size_t maxFaultCount);
+    const std::size_t maxFaultCount,
+    NoisePlacement noisePlacement = NoisePlacement::after);
 
 ////////////////////////////////////////////////////////////
 /// @brief Runs direct per-location channel simulation at each configured noise parameter.
@@ -106,6 +109,7 @@ void FaultSimulation(
 /// @param confidenceLevel Statistical confidence level for convergence and collation.
 /// @param estimators Enabled fault-count estimators (`IS`, `NIS`, or both).
 /// @param parallel If true, run trial batches in parallel.
+/// @param noisePlacement Configured placement for noise around ordinary operations.
 ////////////////////////////////////////////////////////////
 void DirectSimulation(
     const std::string& circuitName,
@@ -119,6 +123,7 @@ void DirectSimulation(
     const double convergenceThreshold,
     const double confidenceLevel,
     const std::vector<std::string>& estimators,
-    const bool parallel);
+    const bool parallel,
+    NoisePlacement noisePlacement = NoisePlacement::after);
 
 #endif  // SIMULATION_HPP

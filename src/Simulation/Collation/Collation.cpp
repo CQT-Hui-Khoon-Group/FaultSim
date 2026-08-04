@@ -52,7 +52,8 @@ void Collation(
     const bool useFaultCountRange,
     const std::size_t minFaultCount,
     const std::size_t maxFaultCount,
-    const bool forceCollation) {
+    const bool forceCollation,
+    NoisePlacement noisePlacement) {
   if (confidenceLevel <= 0.0 || confidenceLevel >= 100.0) {
     throw std::invalid_argument("Collation: confidenceLevel must be in (0, 100).");
   }
@@ -72,6 +73,7 @@ void Collation(
                   << "\tCircuit: " << componentCircuitConfig << "\n"
                   << "\tEncoding: " << componentEncoding << "\n"
                   << "\tNoise: " << noiseScheme << "\n"
+                  << "\tNoise Placement: " << NoisePlacementToString(noisePlacement) << "\n"
                   << "\tPhysical Metric: " << physicalMetric << "\n"
                   << "\tDecoder: " << decoderName << "\n";
       }
@@ -96,7 +98,8 @@ void Collation(
           useFaultCountRange,
           minFaultCount,
           maxFaultCount,
-          forceCollation);
+          forceCollation,
+          noisePlacement);
       
       if (!Quiet()) {
         std::cout << "\n";
@@ -126,7 +129,8 @@ void Collation(
           noiseScheme,
           physicalMetric,
           simulatorIdentifier,
-          decoderName);
+          decoderName,
+          noisePlacement);
       if (ShouldInvalidateDataCache("Collation", "")) {
         ClearCachePath(collatedDataDir);
       }
@@ -167,7 +171,8 @@ void Collation(
         noiseScheme,
         physicalMetric,
         simulatorIdentifier,
-        decoderName);
+        decoderName,
+        noisePlacement);
     std::filesystem::path fitDataFile = collatedDataDir / ("Fit_Data.txt");
     if (ShouldInvalidateDataCache("Collation", "")) {
       ClearCachePath(collatedDataDir);
@@ -201,7 +206,8 @@ std::vector<std::vector<double>> GetCollatedData(
     const bool useFaultCountRange,
     const std::size_t minFaultCount,
     const std::size_t maxFaultCount,
-    const bool forceCollation) {
+    const bool forceCollation,
+    NoisePlacement noisePlacement) {
   if (confidenceLevel <= 0.0 || confidenceLevel >= 100.0) {
     throw std::invalid_argument("GetCollatedData: confidenceLevel must be in (0, 100).");
   }
@@ -222,7 +228,8 @@ std::vector<std::vector<double>> GetCollatedData(
       useFaultCountRange,
       minFaultCount,
       maxFaultCount,
-      confidenceLevel);
+      confidenceLevel,
+      noisePlacement);
   const bool collationUpToDate =
       !ShouldInvalidateDataCache("Collation", "") &&
       !forceCollation &&
@@ -249,7 +256,8 @@ std::vector<std::vector<double>> GetCollatedData(
       noiseScheme,
       physicalMetric,
       simulatorIdentifier,
-      decoderName);
+      decoderName,
+      noisePlacement);
   std::filesystem::path fitDataFile = collatedDataDir / ("Fit_Data.txt");
   return ReadData(fitDataFile);
 }
@@ -308,7 +316,8 @@ void CollateData(
       noiseScheme,
       experiment.GetPhysicalMetric(),
       experiment.GetSimulatorIdentifier(),
-      decoderName);
+      decoderName,
+      experiment.GetNoisePlacement());
   if (ShouldInvalidateDataCache("Collation", "")) {
     ClearCachePath(collatedDataDir);
   }
@@ -329,7 +338,8 @@ void CollateData(
             experiment.GetSimulatorIdentifier(),
             decoderName,
             lowerBound,
-            upperBound);
+            upperBound,
+            experiment.GetNoisePlacement());
     if (availableChannelInfidelities.empty()) {
       throw std::runtime_error(
           "CollateData: no direct simulation data files found in requested noise-parameter range.");
@@ -462,7 +472,8 @@ void CollateData(
                     noiseScheme,
                     experiment.GetPhysicalMetric(),
                     experiment.GetSimulatorIdentifier(),
-                    decoderName) /
+                    decoderName,
+                    experiment.GetNoisePlacement()) /
                 ToScientificString(noiseParameter) /
                 (std::to_string(fitEndpointFaultCount) + "_cumulative_stats.bin");
 
@@ -940,7 +951,8 @@ std::vector<double> DiscoverDirectChannelInfidelitiesWithDataOnDisk(
     const std::string& simulatorIdentifier,
     const std::string& decoderName,
     double lowerBound,
-    double upperBound) {
+    double upperBound,
+    NoisePlacement noisePlacement) {
   std::map<std::int64_t, double> valuesByLane;
   const auto experimentPath = Experiment::GetExperimentPath(
       circuitConfig,
@@ -948,7 +960,8 @@ std::vector<double> DiscoverDirectChannelInfidelitiesWithDataOnDisk(
       noiseScheme,
       physicalMetric,
       simulatorIdentifier,
-      decoderName);
+      decoderName,
+      noisePlacement);
   const auto experimentDir = DATA_PATH / experimentPath;
 
   if (!std::filesystem::exists(experimentDir)) {

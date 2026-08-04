@@ -58,6 +58,7 @@ class Memory : public CircuitBase {
     /// @param decoderNames The list of decoderNames to be used in the simulation.
     /// @param simulatorIdentifier Quantum simulator backend identifier.
     /// @param quickSimulation Whether to use decoding/encoding shortcuts that preserve the expected results.
+    /// @param noisePlacement Placement used for ordinary noisy operations.
     /// @throws std::invalid_argument If memoryConfig contains invalid input states.
     ////////////////////////////////////////////////////////////
     Memory(
@@ -68,7 +69,8 @@ class Memory : public CircuitBase {
         const std::string& encodingScheme,
         const std::vector<std::string>& decoderNames,
         const std::string& simulatorIdentifier,
-        const bool quickSimulation);
+        const bool quickSimulation,
+        NoisePlacement noisePlacement = NoisePlacement::after);
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Normalizes a Memory circuit argument into canonical form.

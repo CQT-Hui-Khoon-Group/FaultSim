@@ -85,6 +85,7 @@ class Random : public CircuitBase {
     /// @param simulatorIdentifier Quantum simulator backend (@c StabilizerState, @c StateVector, @c DensityMatrix).
     /// @param quickSimulation Whether to use noise, decoding, and encoding properties to
     ///        speed up the simulation without loss of accuracy.
+    /// @param noisePlacement Placement used for ordinary noisy operations.
     ///
     /// @throws std::invalid_argument if the generator tag is unknown, the field
     ///        count is wrong, or any numeric parameter is non-positive.
@@ -97,7 +98,8 @@ class Random : public CircuitBase {
         const std::string& encodingScheme,
         const std::vector<std::string>& decoderNames,
         const std::string& simulatorIdentifier,
-        const bool quickSimulation);
+        const bool quickSimulation,
+        NoisePlacement noisePlacement = NoisePlacement::after);
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Normalizes the argument format of a Random circuit configuration string.

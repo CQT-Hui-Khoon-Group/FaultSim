@@ -728,7 +728,14 @@ static PauliEigenstate BuildRotatedProjectionDecoderInitialization(
 static std::string MemoryEigenstateFromCircuitId(
     const std::string& circuitId);
 
-static std::string BuildRotatedCircuitLevelProjectionFaultOutcomeDigest() {
+struct RotatedCircuitLevelProjectionFaultOutcomeSnapshot {
+  std::vector<std::string> localizedSites;
+  std::map<char, std::vector<FaultEvent>> faultEventsByAxis;
+  std::string digest;
+};
+
+static RotatedCircuitLevelProjectionFaultOutcomeSnapshot BuildRotatedCircuitLevelProjectionFaultOutcomeSnapshot(
+    NoisePlacement noisePlacement = NoisePlacement::after) {
   constexpr double noiseParameter = 1e-3;
   const std::tuple<double, double, std::size_t> fixedNoiseRange{noiseParameter, noiseParameter, 1};
   const std::vector<std::string> memoryComponents =
@@ -747,7 +754,11 @@ static std::string BuildRotatedCircuitLevelProjectionFaultOutcomeDigest() {
 
   Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
   RotatedValidationAccessor rotatedAccessor("3", "StabilizerState");
-  Noise noise("Depolarizing[CircuitLevel]", fixedNoiseRange);
+  Noise noise(
+      "Depolarizing[CircuitLevel]",
+      fixedNoiseRange,
+      DEFAULT_PHYSICAL_METRIC,
+      noisePlacement);
   noise.localization().UpdateNoiseParameter(noiseParameter, 1);
   InitializeRotatedExperiment(
       encoding,
@@ -756,6 +767,13 @@ static std::string BuildRotatedCircuitLevelProjectionFaultOutcomeDigest() {
       circuitLayouts,
       initializationObservableConfigs,
       "StabilizerState");
+
+  RotatedCircuitLevelProjectionFaultOutcomeSnapshot snapshot;
+  for (const auto& [location, channelIndex] : noise.localization().GetEncodedLocalizedSchedule()) {
+    snapshot.localizedSites.push_back(
+        RotatedLocationKey(location) + "|channel=" + std::to_string(channelIndex));
+  }
+  std::sort(snapshot.localizedSites.begin(), snapshot.localizedSites.end());
 
   std::ostringstream digest;
   for (const char decoderAxis : {'X', 'Y', 'Z'}) {
@@ -766,8 +784,15 @@ static std::string BuildRotatedCircuitLevelProjectionFaultOutcomeDigest() {
             BuildRotatedProjectionDecoderInitialization(decoderAxis));
     digest << decoderAxis << '\n'
         << RotatedFaultOutcomesCanonicalDigest(faultEvents);
+    snapshot.faultEventsByAxis.emplace(decoderAxis, faultEvents);
   }
-  return digest.str();
+  snapshot.digest = digest.str();
+  return snapshot;
+}
+
+static std::string BuildRotatedCircuitLevelProjectionFaultOutcomeDigest(
+    NoisePlacement noisePlacement = NoisePlacement::after) {
+  return BuildRotatedCircuitLevelProjectionFaultOutcomeSnapshot(noisePlacement).digest;
 }
 
 static std::string MemoryEigenstateFromCircuitId(
@@ -1118,6 +1143,91 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelProjectionFaultOutcomesAreColdCacheDe
   const std::string secondDigest = BuildRotatedCircuitLevelProjectionFaultOutcomeDigest();
 
   EXPECT_EQ(firstDigest, secondDigest);
+}
+
+TEST_F(RotatedSurfaceCodeTest, CircuitLevelProjectionFaultOutcomesDependOnNoisePlacement) {
+  const ScopedRotatedResourcesRoot resourcesRoot(
+      std::filesystem::temp_directory_path() / "FaultSimRotatedProjectionPlacementTest");
+
+  const auto before =
+      BuildRotatedCircuitLevelProjectionFaultOutcomeSnapshot(NoisePlacement::before);
+  const auto after =
+      BuildRotatedCircuitLevelProjectionFaultOutcomeSnapshot(NoisePlacement::after);
+
+  EXPECT_EQ(before.localizedSites, after.localizedSites);
+  EXPECT_NE(before.digest, after.digest)
+      << "At least one ordinary-gate fault must propagate differently across the ideal gate.";
+
+  bool foundChangedOrdinaryBranch = false;
+  bool decodedChangedBranch = false;
+  for (const char axis : {'X', 'Y', 'Z'}) {
+    const auto& beforeEvents = before.faultEventsByAxis.at(axis);
+    const auto& afterEvents = after.faultEventsByAxis.at(axis);
+    std::unordered_map<std::string, const FaultEvent*> afterByFaultKey;
+    for (const FaultEvent& event : afterEvents) {
+      afterByFaultKey.emplace(
+          RotatedFaultOutcomeKey(event.circuitLocation, event.faultOperationType),
+          &event);
+    }
+
+    Noise beforeNoise(
+        "Depolarizing[CircuitLevel]",
+        {1e-3, 1e-3, 1},
+        DEFAULT_PHYSICAL_METRIC,
+        NoisePlacement::before);
+    Noise afterNoise(
+        "Depolarizing[CircuitLevel]",
+        {1e-3, 1e-3, 1},
+        DEFAULT_PHYSICAL_METRIC,
+        NoisePlacement::after);
+    Decoding beforeDecoding({"MWPM"});
+    Decoding afterDecoding({"MWPM"});
+    beforeDecoding.Initialize(beforeEvents, beforeNoise);
+    afterDecoding.Initialize(afterEvents, afterNoise);
+
+    for (const FaultEvent& beforeEvent : beforeEvents) {
+      const std::string& operationType = beforeEvent.circuitLocation.operationType;
+      if (SINGLE_QUBIT_RESET_PRIMITIVE_TO_PAULI_EIGENSTATE.contains(operationType) ||
+          SINGLE_QUBIT_MEASUREMENT_PRIMITIVE_TO_BASIS.contains(operationType)) {
+        continue;
+      }
+      const std::string faultKey =
+          RotatedFaultOutcomeKey(beforeEvent.circuitLocation, beforeEvent.faultOperationType);
+      const auto afterIt = afterByFaultKey.find(faultKey);
+      ASSERT_NE(afterIt, afterByFaultKey.end()) << faultKey;
+      const FaultEvent& afterEvent = *afterIt->second;
+      if (RotatedFaultOutcomesCanonicalDigest({beforeEvent}) ==
+          RotatedFaultOutcomesCanonicalDigest({afterEvent})) {
+        continue;
+      }
+      foundChangedOrdinaryBranch = true;
+      if (beforeEvent.outcomes.size() != 1 || afterEvent.outcomes.size() != 1) {
+        continue;
+      }
+
+      const FaultOutcome& beforeOutcome = beforeEvent.outcomes.front();
+      const FaultOutcome& afterOutcome = afterEvent.outcomes.front();
+      const auto beforeCorrections = beforeDecoding.Decode(beforeOutcome.detectors);
+      const auto afterCorrections = afterDecoding.Decode(afterOutcome.detectors);
+      if (beforeCorrections.at("MWPM") == beforeOutcome.observables &&
+          afterCorrections.at("MWPM") == afterOutcome.observables) {
+        decodedChangedBranch = true;
+        break;
+      }
+    }
+    if (decodedChangedBranch) {
+      break;
+    }
+  }
+  EXPECT_TRUE(foundChangedOrdinaryBranch);
+  EXPECT_TRUE(decodedChangedBranch)
+      << "A changed branch should decode to its placement-specific logical flips.";
+  EXPECT_TRUE(RotatedPathContainingExists(
+      RESOURCES_PATH,
+      {"NoisePlacement", "Before", "FaultOutcomes.bin"}));
+  EXPECT_TRUE(RotatedPathContainingExists(
+      RESOURCES_PATH,
+      {"NoisePlacement", "After", "FaultOutcomes.bin"}));
 }
 
 TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmMemoryCorrectsFaultCountsThroughT) {

@@ -123,6 +123,8 @@ void CircuitLevel::Initialize(
 
     encodedCycleOffset += maxSubcircuitDepth;
   }
+
+  ConstructNoisePlacementMap(noise);
 }
 
 bool CircuitLevel::IsNoisyOperation(

@@ -64,7 +64,7 @@ void Simulate(
     for (const auto& simulatorIdentifier : cfg.simulators) {
       for (const auto& noise : cfg.noises) {
         const auto noiseRange = std::make_tuple(cfg.minPhysicalMetric, cfg.maxPhysicalMetric, cfg.resolution);
-        Noise noiseProbe(noise, noiseRange, cfg.physicalMetric);
+        Noise noiseProbe(noise, noiseRange, cfg.physicalMetric, cfg.noisePlacement);
         if (simulatorIdentifier == "StateVector" && noiseProbe.ContainsNonunitaryEffects()) {
           continue;
         }
@@ -81,6 +81,7 @@ void Simulate(
                             << "\tCircuit: " << resolvedCircuitConfig << "\n"
                             << "\tEncoding: " << encoding << "\n"
                             << "\tNoise: " << noise << "\n"
+                            << "\tNoise Placement: " << NoisePlacementToString(cfg.noisePlacement) << "\n"
                             << "\tPhysical Metric: " << cfg.physicalMetric << "\n"
                             << "\tDecoder" << (cfg.decoders.size() > 1 ? "s" : "") << ": ";
                   for (std::size_t d = 0; d + 1 < cfg.decoders.size(); ++d) {
@@ -109,7 +110,8 @@ void Simulate(
                       cfg.interpolateFaultCounts,
                       cfg.useFaultCountRange,
                       cfg.minFaultCount,
-                      cfg.maxFaultCount);
+                      cfg.maxFaultCount,
+                      cfg.noisePlacement);
                 } else {
                   DirectSimulation(
                       resolvedCircuitConfig,
@@ -123,7 +125,8 @@ void Simulate(
                       cfg.convergenceThreshold,
                       cfg.confidenceLevel,
                       cfg.estimators,
-                      cfg.parallel);
+                      cfg.parallel,
+                      cfg.noisePlacement);
                 }
 
                 if (!Quiet()) {
@@ -173,7 +176,8 @@ void Collate(
                     cfg.useFaultCountRange,
                     cfg.minFaultCount,
                     cfg.maxFaultCount,
-                    cfg.forceCollation);
+                    cfg.forceCollation,
+                    cfg.noisePlacement);
               } catch (const std::exception& e) {
                 std::cerr << "\r\033[K\033[1A\033[2KERROR: Could not collate data for this configuration!\n"
                           << "\t" << e.what() << "\n\n";

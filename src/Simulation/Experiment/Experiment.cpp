@@ -41,8 +41,9 @@ Experiment::Experiment(
     const bool useFaultCountRange,
     const std::size_t minFaultCount,
     const std::size_t maxFaultCount,
-    const double confidenceLevel)
-    : circuit(circuitName, noiseScheme, noiseRange, physicalMetric, encodingScheme, decoderNames, simulatorIdentifier, quickSimulation),
+    const double confidenceLevel,
+    NoisePlacement noisePlacement)
+    : circuit(circuitName, noiseScheme, noiseRange, physicalMetric, encodingScheme, decoderNames, simulatorIdentifier, quickSimulation, noisePlacement),
       simulatorIdentifier(simulatorIdentifier),
       encodingScheme(encodingScheme),
       noiseScheme(noiseScheme),
@@ -162,7 +163,7 @@ void Experiment::Export() {
   for (const auto& [decoder, decoderData] : batchData) {
     for (const auto& [circuitConfig, batchTrialData] : decoderData) {
       std::filesystem::path exportPath =
-          DATA_PATH / GetExperimentPath(circuitConfig, encodingScheme, noiseScheme, physicalMetric, GetSimulatorIdentifier(), decoder) /
+          DATA_PATH / GetExperimentPath(circuitConfig, encodingScheme, noiseScheme, physicalMetric, GetSimulatorIdentifier(), decoder, GetNoisePlacement()) /
           ToScientificString(noiseParameter);
       if (ShouldInvalidateDataCache("Data", "")) {
         ClearCachePath(exportPath);
@@ -1899,6 +1900,8 @@ std::unordered_map<std::string, std::filesystem::path> Experiment::GetExperiment
   experimentPath /= circuit().encoding().GetEncodingIdentifier(true);
   experimentPath /= circuit().noise.GetNoiseIdentifier(true);
   experimentPath /= circuit().noise.GetPhysicalMetric(true);
+  experimentPath /= "NoisePlacement";
+  experimentPath /= circuit().noise.GetNoisePlacementIdentifier();
   experimentPath /= Simulator::ConstructSimulatorIdentifier(GetSimulatorIdentifier(), true);
   for (const auto& decoderName : circuit().decoding.GetDecoderIdentifiers(true)) {
     experimentPaths[decoderName] = experimentPath;
@@ -1913,11 +1916,14 @@ std::filesystem::path Experiment::GetExperimentPath(
     const std::string& noiseScheme,
     const std::string& physicalMetric,
     const std::string& simulatorIdentifier,
-    const std::string& decoderName) {
+    const std::string& decoderName,
+    NoisePlacement noisePlacement) {
   std::filesystem::path experimentPath = Circuit::ConstructCircuitIdentifier(circuitConfig, true);
   experimentPath /= Encoding::ConstructEncodingIdentifier(encodingScheme, true);
   experimentPath /= Noise::ConstructNoiseIdentifier(noiseScheme, true);
   experimentPath /= FilesystemPathSanitizer(physicalMetric);
+  experimentPath /= "NoisePlacement";
+  experimentPath /= Noise::ConstructNoisePlacementIdentifier(noisePlacement);
   experimentPath /= Simulator::ConstructSimulatorIdentifier(simulatorIdentifier, true);
   experimentPath /= Decoding::ConstructDecoderIdentifier(decoderName, true);
   return experimentPath;
@@ -1935,7 +1941,8 @@ bool Experiment::CollationUpToDate(
       noiseScheme,
       physicalMetric,
       GetSimulatorIdentifier(),
-      decoderName);
+      decoderName,
+      GetNoisePlacement());
   std::filesystem::path fitDataFile = collatedDataDir / experimentPath / "Fit_Data.txt";
   if (!std::filesystem::exists(fitDataFile)) {
     return false;
@@ -2094,7 +2101,7 @@ void Experiment::LoadCumulativeStatsForActiveStratum() {
     for (const auto& [circuitConfig, idealExpectation] : circuitIdeals) {
       (void)(idealExpectation);
       const std::filesystem::path statsFilePath =
-          DATA_PATH / GetExperimentPath(circuitConfig, encodingScheme, noiseScheme, physicalMetric, GetSimulatorIdentifier(), decoder) /
+          DATA_PATH / GetExperimentPath(circuitConfig, encodingScheme, noiseScheme, physicalMetric, GetSimulatorIdentifier(), decoder, GetNoisePlacement()) /
           ToScientificString(noiseParameter) / (std::to_string(faultCount) + "_cumulative_stats.bin");
 
       if (!std::filesystem::exists(statsFilePath)) {
@@ -2152,6 +2159,10 @@ const std::string& Experiment::GetSimulatorIdentifier() const {
 
 const std::string& Experiment::GetPhysicalMetric() const {
   return physicalMetric;
+}
+
+NoisePlacement Experiment::GetNoisePlacement() const {
+  return circuit().noise.GetConfiguredNoisePlacement();
 }
 
 std::size_t Experiment::GetFaultLocationCount() const {

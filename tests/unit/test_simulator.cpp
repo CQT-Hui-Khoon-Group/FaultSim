@@ -11,6 +11,8 @@
 
 #include <gtest/gtest.h>
 #include <Simulation/Noise/Channel/ChannelCalculations.hpp>
+#include <Simulation/Encoding/Encoding.hpp>
+#include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Simulator/Simulator.hpp>
 #include <Simulation/Simulator/StabilizerState.hpp>
 #include <Simulation/Utility/Utility.hpp>
@@ -125,6 +127,119 @@ TEST_F(SimulatorTest, SingleQubitResetsPrepareRequestedEigenstatesForAllBackends
                     << " reset=" << resetCase.operation
                     << " trial=" << trial;
             }
+        }
+    }
+}
+
+TEST_F(SimulatorTest, NoisePlacementOrdersOrdinaryGatesAndOverridesResetAndMeasurement) {
+    if (!isQuESTEnvInit()) {
+        initQuESTEnv();
+    }
+    const std::vector<std::string> simulatorIdentifiers = {
+        "StabilizerState",
+        "StateVector",
+        "DensityMatrix"
+    };
+    const std::vector<NoisePlacement> placements = {
+        NoisePlacement::before,
+        NoisePlacement::after
+    };
+
+    const auto RunNoisyLayout = [](
+                                    const std::string& simulatorIdentifier,
+                                    NoisePlacement placement,
+                                    const CircuitLayout& layout) {
+        Noise noise(
+            "Unitary(X)[CircuitLevel]",
+            {1.0, 1.0, 1},
+            "ChannelInfidelity(WRST)",
+            placement);
+        Encoding encoding("None", simulatorIdentifier);
+        const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
+            {"PlacementCircuit", layout}
+        };
+        const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+            {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "PlacementCircuit"}}}
+        };
+        encoding().Initialize(
+            circuitLayouts,
+            initObs,
+            noise,
+            false,
+            false,
+            simulatorIdentifier);
+        noise.localization().Initialize(encoding, noise);
+        const std::size_t faultCount = simulatorIdentifier == "StabilizerState"
+            ? noise.localization().GetFaultLocationCount()
+            : 0;
+        noise.localization().UpdateNoiseParameter(1.0, faultCount);
+        noise.localization().ConstructNoiseMap(encoding, noise);
+
+        SampledFaultConfiguration faultConfiguration;
+        if (simulatorIdentifier == "StabilizerState") {
+            std::tie(faultConfiguration, std::ignore) = noise.localization().SampleCircuit();
+        }
+
+        Simulator simulator(
+            simulatorIdentifier,
+            GetQubitCoordinates(layout).size(),
+            std::mt19937(0xBEEFu));
+        simulator().Evolve({layout}, faultConfiguration, noise);
+        return simulator;
+    };
+
+    for (const auto& simulatorIdentifier : simulatorIdentifiers) {
+        for (const NoisePlacement placement : placements) {
+            Simulator ordinaryGate = RunNoisyLayout(
+                simulatorIdentifier,
+                placement,
+                {{{"H", {{0}}}}});
+            const double expectedX = placement == NoisePlacement::before ? -1.0 : 1.0;
+            EXPECT_NEAR(
+                ordinaryGate().PeekPauliExpectation(SingleQubitPauli('X')),
+                expectedX,
+                1e-9)
+                << "simulator=" << simulatorIdentifier
+                << " placement=" << NoisePlacementToString(placement);
+
+            Simulator reset = RunNoisyLayout(
+                simulatorIdentifier,
+                placement,
+                {{{"RZ", {{0}}}}});
+            EXPECT_NEAR(
+                reset().PeekPauliExpectation(SingleQubitPauli('Z')),
+                -1.0,
+                1e-9)
+                << "simulator=" << simulatorIdentifier
+                << " placement=" << NoisePlacementToString(placement);
+
+            Simulator measurement = RunNoisyLayout(
+                simulatorIdentifier,
+                placement,
+                {{{"MZ", {{0}}}}});
+            const auto& measurementHistory = measurement().GetMeasurementRegister();
+            ASSERT_FALSE(measurementHistory.empty());
+            const auto& outcomes = measurementHistory.rbegin()->second;
+            ASSERT_TRUE(outcomes.contains({{0}}));
+            EXPECT_EQ(outcomes.at({{0}}), -1)
+                << "simulator=" << simulatorIdentifier
+                << " placement=" << NoisePlacementToString(placement);
+
+            Simulator mixedCycle = RunNoisyLayout(
+                simulatorIdentifier,
+                placement,
+                {{{"H", {{0}}}, {"RZ", {{1}}}, {"MZ", {{2}}}}});
+            EXPECT_NEAR(
+                mixedCycle().PeekPauliExpectation(SingleQubitPauli('X')),
+                expectedX,
+                1e-9);
+            EXPECT_NEAR(
+                mixedCycle().PeekPauliExpectation(PauliOperator{false, {{{1}, 'Z'}}}),
+                -1.0,
+                1e-9);
+            const auto& mixedMeasurementHistory = mixedCycle().GetMeasurementRegister();
+            ASSERT_FALSE(mixedMeasurementHistory.empty());
+            EXPECT_EQ(mixedMeasurementHistory.rbegin()->second.at({{2}}), -1);
         }
     }
 }

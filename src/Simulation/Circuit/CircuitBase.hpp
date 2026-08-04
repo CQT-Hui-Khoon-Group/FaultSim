@@ -60,6 +60,7 @@ class CircuitBase {
     /// @param decoderNames The list of decoderNames to be used in the simulation.
     /// @param simulatorIdentifier Backend id forwarded to encoding construction/setup only (@c StabilizerState, @c StateVector, @c DensityMatrix).
     /// @param quickSimulation Whether to use decoding/encoding shortcuts that preserve the expected results.
+    /// @param noisePlacement Placement used for ordinary noisy operations.
     ////////////////////////////////////////////////////////////
     CircuitBase(
         const std::string& circuitConfig,
@@ -69,7 +70,8 @@ class CircuitBase {
         const std::string& encodingScheme,
         const std::vector<std::string>& decoderNames,
         const std::string& simulatorIdentifier,
-        const bool quickSimulation);
+        const bool quickSimulation,
+        NoisePlacement noisePlacement = NoisePlacement::after);
 
     ////////////////////////////////////////////////////////////
     /// @brief Virtual destructor for CircuitBase.

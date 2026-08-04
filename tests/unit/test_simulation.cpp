@@ -735,6 +735,57 @@ TEST_F(SimulationTest, DirectSimulationRunsOneBatchAfterPreloadedConvergenceStat
     LOGGING = priorLogging;
 }
 
+TEST_F(SimulationTest, DirectSimulationKeepsBeforeAndAfterRawDataSeparate) {
+    ApplyTestPathRedirects();
+    RESET_CACHE = false;
+    const Logging priorLogging = LOGGING;
+    LOGGING = Logging::NONE;
+    std::filesystem::remove_all(DATA_PATH);
+    std::filesystem::create_directories(DATA_PATH);
+
+    const std::string circuitName = "Memory(+X)";
+    const std::string encodingScheme = "None";
+    const std::string noiseScheme = "Unitary(X)";
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-3, 1e-3, 1};
+    const std::string simulatorIdentifier = "StateVector";
+
+    for (const NoisePlacement placement : {NoisePlacement::before, NoisePlacement::after}) {
+        DirectSimulation(
+            circuitName,
+            encodingScheme,
+            noiseScheme,
+            noiseRange,
+            DEFAULT_PHYSICAL_METRIC,
+            {"Native"},
+            simulatorIdentifier,
+            1,
+            0.0,
+            95.0,
+            {"NIS"},
+            false,
+            placement);
+    }
+
+    const auto BuildStatsPath = [&](NoisePlacement placement) {
+        return DATA_PATH / Experiment::GetExperimentPath(
+            circuitName,
+            encodingScheme,
+            noiseScheme,
+            DEFAULT_PHYSICAL_METRIC,
+            simulatorIdentifier,
+            "Native",
+            placement) / ToScientificString(1e-3) / "0_cumulative_stats.bin";
+    };
+    const std::filesystem::path beforeStats = BuildStatsPath(NoisePlacement::before);
+    const std::filesystem::path afterStats = BuildStatsPath(NoisePlacement::after);
+    EXPECT_NE(beforeStats, afterStats);
+    ASSERT_TRUE(std::filesystem::exists(beforeStats));
+    ASSERT_TRUE(std::filesystem::exists(afterStats));
+    EXPECT_DOUBLE_EQ(std::get<5>(ReadExperimentStatsFromFile(beforeStats)), 1.0);
+    EXPECT_DOUBLE_EQ(std::get<5>(ReadExperimentStatsFromFile(afterStats)), 1.0);
+    LOGGING = priorLogging;
+}
+
 ///////////////////////////////////////////
 /// @brief Brickwork random config expansion forms Cartesian product of qubit and ID ranges.
 ///

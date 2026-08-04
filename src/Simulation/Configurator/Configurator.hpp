@@ -15,6 +15,7 @@
 #define CONFIGURATOR_HPP
 
 #include <Simulation/Logging/Logging.hpp>
+#include <Simulation/Utility/Types.hpp>
 
 #include <algorithm>
 #include <argparse/argparse.hpp>
@@ -259,6 +260,14 @@ class Configurator {
     /// @brief Noise model identifiers for the simulations.
     ///////////////////////////////////////////
     std::vector<std::string> noises;
+
+    ///////////////////////////////////////////
+    /// @brief Placement of noise relative to ordinary ideal operations.
+    ///
+    /// Resets always receive noise after the ideal reset and measurements
+    /// always receive noise before the ideal measurement.
+    ///////////////////////////////////////////
+    NoisePlacement noisePlacement;
 
     ///////////////////////////////////////////
     /// @brief Circuit configuration identifiers to simulate.

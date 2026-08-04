@@ -152,13 +152,49 @@ const std::pair<std::vector<std::size_t>, std::vector<std::size_t>>& Localizatio
   return scheduleIndices->second;
 }
 
+NoisePlacement LocalizationBase::GetEncodedLocalizedNoisePlacement(
+    std::size_t localizedScheduleIndex) const {
+  if (localizedScheduleIndex >= encodedLocalizedInfo.size()) {
+    throw std::out_of_range(
+        "LocalizationBase::GetEncodedLocalizedNoisePlacement: localized schedule index is out of range.");
+  }
+
+  const auto& circuitLocation = encodedLocalizedInfo[localizedScheduleIndex].first;
+  const auto& [preIdealIndices, postIdealIndices] =
+      GetEncodedLocalizedScheduleIndices(circuitLocation.cycleIndex);
+  const bool isPreIdeal = std::find(
+      preIdealIndices.begin(), preIdealIndices.end(), localizedScheduleIndex) != preIdealIndices.end();
+  const bool isPostIdeal = std::find(
+      postIdealIndices.begin(), postIdealIndices.end(), localizedScheduleIndex) != postIdealIndices.end();
+  if (isPreIdeal == isPostIdeal) {
+    throw std::runtime_error(
+        "LocalizationBase::GetEncodedLocalizedNoisePlacement: localized schedule index has an invalid pre/post partition.");
+  }
+  return isPreIdeal ? NoisePlacement::before : NoisePlacement::after;
+}
+
+void LocalizationBase::ConstructNoisePlacementMap(
+    const Noise& noise) {
+  encodedLocalizedScheduleIndices.clear();
+  for (std::size_t siteIndex = 0; siteIndex < encodedLocalizedInfo.size(); ++siteIndex) {
+    const CircuitLocation& circuitLocation = encodedLocalizedInfo[siteIndex].first;
+    auto& [preIdealIndices, postIdealIndices] =
+        encodedLocalizedScheduleIndices[circuitLocation.cycleIndex];
+    if (noise.ResolveNoisePlacement(circuitLocation.operationType) == NoisePlacement::before) {
+      preIdealIndices.push_back(siteIndex);
+    } else {
+      postIdealIndices.push_back(siteIndex);
+    }
+  }
+}
+
 void LocalizationBase::ConstructNoiseMap(
     const Encoding& encoding,
     const Noise& noise) {
   vectorizedSampleChannelDistributions.clear();
   operationWeights.clear();
   exactChannelDistributions.clear();
-  encodedLocalizedScheduleIndices.clear();
+  ConstructNoisePlacementMap(noise);
   localizedFaultLocationSamplingCacheFile =
       GetLocalizationDir() /
       GetLocalizationIdentifier(true) /
@@ -177,13 +213,6 @@ void LocalizationBase::ConstructNoiseMap(
     const auto configuredPhysicalMetricValue = encodedLocalizedMultipliers[i];
     const auto effectiveNoiseParameter = relativePhysicalMetricValues ? (configuredPhysicalMetricValue * noiseParameter) : configuredPhysicalMetricValue;
     const std::int64_t noiseParameterLane = QuantizeDouble(effectiveNoiseParameter);
-    auto& [preIdealIndices, postIdealIndices] = encodedLocalizedScheduleIndices[circuitLocation.cycleIndex];
-    if (!circuitLocation.operationType.empty() && circuitLocation.operationType[0] == 'M') {
-      preIdealIndices.push_back(i);
-    } else {
-      postIdealIndices.push_back(i);
-    }
-
     // Determine the number of qubits for this operation.
     std::size_t numQubits = circuitLocation.qubits.size();
 
@@ -1001,7 +1030,7 @@ std::pair<SampledFaultConfiguration, double> LocalizationBase::SampleCircuit() c
     const auto& [cycleIndex, operation, qubits] = circuitLocation;
     double configuredPhysicalMetricValue = encodedLocalizedMultipliers[locationIndex];
     const double effectivePhysicalMetricValue = relativePhysicalMetricValues ? (configuredPhysicalMetricValue * noiseParameter) : configuredPhysicalMetricValue;
-    const bool isMeasurement = operation[0] == 'M';
+    const NoisePlacement placement = GetEncodedLocalizedNoisePlacement(locationIndex);
 
     // Determine the number of qubits for this operation
     std::size_t numQubits = qubits.size();
@@ -1023,7 +1052,9 @@ std::pair<SampledFaultConfiguration, double> LocalizationBase::SampleCircuit() c
       std::cout << "\t" << std::scientific << noiseOperation[0] << " : " << sampleProbability[0] << " : " << std::fixed << sampleWeight << "\n";
     }
     auto& cycleFaultConfiguration = faultConfiguration[cycleIndex];
-    auto& cycleFaults = isMeasurement ? cycleFaultConfiguration.first : cycleFaultConfiguration.second;
+    auto& cycleFaults = placement == NoisePlacement::before
+        ? cycleFaultConfiguration.first
+        : cycleFaultConfiguration.second;
     cycleFaults.first.push_back(locationIndex);
     const auto& labelIndexMap = GetSerializedFaultOperationLabelIndexMap();
     const auto labelIt = labelIndexMap.find(noiseOperation[0]);

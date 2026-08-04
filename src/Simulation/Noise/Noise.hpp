@@ -13,6 +13,7 @@
 #define NOISE_HPP
 
 #include <Simulation/Encoding/Encoding.hpp>
+#include <Simulation/Utility/Types.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -65,11 +66,13 @@ class Noise {
     /// @param noiseScheme A string representing the noise model.
     /// @param noiseRange A tuple containing the min, max, and resolution of the configured noise parameter.
     /// @param physicalMetric Physical metric represented by values in @p noiseRange.
+    /// @param noisePlacement Placement used for ordinary operations; reset and measurement rules override it.
     ////////////////////////////////////////////////////////////
     Noise(
         const std::string& noiseScheme,
         const std::tuple<double, double, std::size_t>& noiseRange,
-        const std::string& physicalMetric = "ChannelInfidelity(WRST)");
+        const std::string& physicalMetric = "ChannelInfidelity(WRST)",
+        NoisePlacement noisePlacement = NoisePlacement::after);
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves the identifier for the noise scheme.
@@ -104,6 +107,40 @@ class Noise {
     static std::string ConstructNoiseIdentifier(
         const std::string& noiseScheme,
         bool filesystemSafe = false);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns the configured placement for ordinary operations.
+    ///
+    /// @return Configured ordinary-operation noise placement.
+    ////////////////////////////////////////////////////////////
+    NoisePlacement GetConfiguredNoisePlacement() const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Resolves placement for a concrete operation.
+    ///
+    /// Measurements always resolve to @c before and resets always resolve to
+    /// @c after; every other operation uses the configured placement.
+    ///
+    /// @param operationType Operation label to classify.
+    /// @return Effective noise placement for the operation.
+    ////////////////////////////////////////////////////////////
+    NoisePlacement ResolveNoisePlacement(const std::string& operationType) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns the canonical placement identifier for this noise object.
+    ///
+    /// @return @c Before or @c After.
+    ////////////////////////////////////////////////////////////
+    std::string GetNoisePlacementIdentifier() const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns the canonical identifier for a placement value.
+    ///
+    /// @param noisePlacement Placement to format.
+    /// @return @c Before or @c After.
+    /// @throws std::invalid_argument If @p noisePlacement is not a supported enumerator.
+    ////////////////////////////////////////////////////////////
+    static std::string ConstructNoisePlacementIdentifier(NoisePlacement noisePlacement);
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the channel associated with a registry index.
@@ -205,6 +242,11 @@ class Noise {
     /// Canonical physical metric for values in noiseRange and localization caches.
     ///////////////////////////////////////////
     std::string physicalMetric;
+
+    ///////////////////////////////////////////
+    /// Placement of noise relative to ordinary ideal operations.
+    ///////////////////////////////////////////
+    NoisePlacement noisePlacement;
 
   public:
     ///////////////////////////////////////////

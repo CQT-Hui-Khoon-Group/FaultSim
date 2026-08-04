@@ -497,17 +497,27 @@ protected:
 };
 
 TEST_F(ExperimentTest, ExperimentPathIncludesPhysicalMetricSegment) {
-    const std::filesystem::path experimentPath = Experiment::GetExperimentPath(
+    const std::filesystem::path afterPath = Experiment::GetExperimentPath(
         "Memory(+X)",
         "None",
         "Depolarizing",
         DEFAULT_PHYSICAL_METRIC,
         "StabilizerState",
-        "Native");
-    const std::string pathString = experimentPath.string();
+        "Native",
+        NoisePlacement::after);
+    const std::filesystem::path beforePath = Experiment::GetExperimentPath(
+        "Memory(+X)",
+        "None",
+        "Depolarizing",
+        DEFAULT_PHYSICAL_METRIC,
+        "StabilizerState",
+        "Native",
+        NoisePlacement::before);
+    const std::string pathString = afterPath.string();
 
     EXPECT_NE(pathString.find("Depolarizing"), std::string::npos);
     EXPECT_NE(pathString.find(FilesystemPathSanitizer(DEFAULT_PHYSICAL_METRIC)), std::string::npos);
+    EXPECT_NE(pathString.find("NoisePlacement/After"), std::string::npos);
     EXPECT_NE(pathString.find("StabilizerState"), std::string::npos);
     EXPECT_LT(
         pathString.find("Depolarizing"),
@@ -515,6 +525,15 @@ TEST_F(ExperimentTest, ExperimentPathIncludesPhysicalMetricSegment) {
     EXPECT_LT(
         pathString.find(FilesystemPathSanitizer(DEFAULT_PHYSICAL_METRIC)),
         pathString.find("StabilizerState"));
+    EXPECT_NE(beforePath, afterPath);
+    std::string beforeString = beforePath.string();
+    std::string afterString = afterPath.string();
+    const std::size_t beforePosition = beforeString.find("Before");
+    const std::size_t afterPosition = afterString.find("After");
+    ASSERT_NE(beforePosition, std::string::npos);
+    ASSERT_NE(afterPosition, std::string::npos);
+    beforeString.replace(beforePosition, std::string("Before").size(), "After");
+    EXPECT_EQ(beforeString, afterString);
 }
 
 ///////////////////////////////////////////

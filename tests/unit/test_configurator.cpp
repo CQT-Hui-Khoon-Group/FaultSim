@@ -108,6 +108,98 @@ TEST_F(ConfiguratorTest, ConfiguratorConstruction) {
     EXPECT_FALSE(circuitArgs.empty());
 }
 
+TEST_F(ConfiguratorTest, NoisePlacementParsingAndDefault) {
+    EXPECT_EQ(ParseNoisePlacement("Before"), NoisePlacement::before);
+    EXPECT_EQ(ParseNoisePlacement("  bEfOrE  "), NoisePlacement::before);
+    EXPECT_EQ(ParseNoisePlacement("After"), NoisePlacement::after);
+    EXPECT_EQ(ParseNoisePlacement("\taFtEr\n"), NoisePlacement::after);
+    EXPECT_THROW(ParseNoisePlacement(""), std::invalid_argument);
+    EXPECT_THROW(ParseNoisePlacement("During"), std::invalid_argument);
+    EXPECT_THROW(ParseNoisePlacement("Be fore"), std::invalid_argument);
+    EXPECT_EQ(NoisePlacementToString(NoisePlacement::before), "Before");
+    EXPECT_EQ(NoisePlacementToString(NoisePlacement::after), "After");
+
+    const auto WriteIni = [this](
+                              const std::filesystem::path& iniPath,
+                              const std::string& placementLine) {
+        std::ofstream ini(iniPath);
+        ini << "[CodeInit]\n"
+            << "CircuitLayouts = Memory(+X)\n"
+            << "LogicalMetric = Infidelity\n"
+            << "PhysicalMetric = ChannelInfidelity(WRST)\n"
+            << "Encodings = None\n"
+            << "Noises = Depolarizing\n"
+            << placementLine
+            << "Decoders = Native\n"
+            << "Simulators = StabilizerState\n"
+            << "\n[CodeSim]\n"
+            << "BatchSize = 10\n"
+            << "ConvergenceThreshold = 0.1\n"
+            << "MinPhysicalMetric = 1e-4\n"
+            << "MaxPhysicalMetric = 1e-2\n"
+            << "Resolution = 3\n"
+            << "\n[DataProcessing]\n"
+            << "SweepFactors = ChannelInfidelity\n"
+            << "ResultsDirectory = " << GetTestResultsPath().string() << '\n'
+            << "DataDirectory = " << GetTestDataPath().string() << '\n'
+            << "LogsDirectory = " << GetTestLoggingPath().string() << '\n'
+            << "Simulate = False\n"
+            << "Collate = False\n"
+            << "Visualize = False\n"
+            << "ConfidenceLevel = 95\n"
+            << "PlotExtension = png\n"
+            << "CurveFitting = None\n"
+            << "Estimator = NIS\n";
+    };
+
+    const std::filesystem::path omittedPath = testDir / "noise_placement_omitted.ini";
+    WriteIni(omittedPath, "");
+    const std::string omittedPathString = omittedPath.string();
+    const char* omittedArgv[] = {"FaultSim", omittedPathString.c_str()};
+    Configurator omittedCfg(2, const_cast<char**>(omittedArgv));
+    EXPECT_EQ(omittedCfg.noisePlacement, NoisePlacement::after);
+
+    const std::filesystem::path beforePath = testDir / "noise_placement_before.ini";
+    WriteIni(beforePath, "NoisePlacement =  bEfOrE  \n");
+    const std::string beforePathString = beforePath.string();
+    const char* beforeArgv[] = {"FaultSim", beforePathString.c_str()};
+    Configurator beforeCfg(2, const_cast<char**>(beforeArgv));
+    EXPECT_EQ(beforeCfg.noisePlacement, NoisePlacement::before);
+
+    for (const std::string invalidValue : {"", "During"}) {
+        const std::filesystem::path invalidPath =
+            testDir / ("noise_placement_invalid_" + FilesystemPathSanitizer(invalidValue) + ".ini");
+        WriteIni(invalidPath, "NoisePlacement = " + invalidValue + "\n");
+        const std::string invalidPathString = invalidPath.string();
+        const char* invalidArgv[] = {"FaultSim", invalidPathString.c_str()};
+        EXPECT_THROW(Configurator(2, const_cast<char**>(invalidArgv)), std::invalid_argument);
+    }
+}
+
+TEST_F(ConfiguratorTest, ShippedIniExamplesDeclareAfterNoisePlacement) {
+    std::filesystem::path configsDirectory = "Configs";
+    if (!std::filesystem::exists(configsDirectory)) {
+        configsDirectory = std::filesystem::path("..") / "Configs";
+    }
+    const std::vector<std::string> shippedConfigs = {
+        "CliNR.ini",
+        "Default.ini",
+        "NoiseAnalysis.ini",
+        "SteaneCode.ini",
+        "SteaneCodeSS.ini",
+        "SteaneCodeSV.ini"
+    };
+    for (const auto& filename : shippedConfigs) {
+        const std::filesystem::path configPath = configsDirectory / filename;
+        ASSERT_TRUE(std::filesystem::exists(configPath)) << configPath;
+        std::ifstream input(configPath);
+        std::stringstream contents;
+        contents << input.rdbuf();
+        EXPECT_NE(contents.str().find("NoisePlacement = After"), std::string::npos)
+            << configPath;
+    }
+}
+
 TEST_F(ConfiguratorTest, LogicalAndPhysicalMetricsParseAndCanonicalize) {
     const auto WriteIni = [this](
                               const std::filesystem::path& iniPath,

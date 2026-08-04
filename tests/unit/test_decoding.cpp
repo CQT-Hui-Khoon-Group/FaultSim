@@ -574,7 +574,6 @@ TEST_F(DecodingTest, NativeOnlyEncodingChecksDecoderSupport) {
 TEST_F(DecodingTest, MWPMEncodingContextWarmInitDoesNotReloadFaultOutcomes) {
     const ScopedDecodingResourcesRoot resourcesRoot(
         std::filesystem::temp_directory_path() / "FaultSimDecodingWarmCacheTest");
-    RESET_CACHE = true;
     LOGGING = Logging::NONE;
 
     const std::string circuitId = "MWPMContextWarmCache";
@@ -587,35 +586,63 @@ TEST_F(DecodingTest, MWPMEncodingContextWarmInitDoesNotReloadFaultOutcomes) {
         initializationObservableConfigs;
     initializationObservableConfigs[initialization].push_back({observable, circuitId});
 
-    Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
-    Noise noise("Depolarizing[CircuitLevel]", {0.001, 0.001, 1});
-    encoding().Initialize(
-        circuitLayouts,
-        initializationObservableConfigs,
-        noise,
-        false,
-        false,
-        "StabilizerState");
-    noise.localization().Initialize(encoding, noise);
-    noise.localization().ConstructNoiseMap(encoding, noise);
+    std::vector<std::filesystem::path> topologyPaths;
+    std::vector<std::filesystem::path> faultOutcomePaths;
+    for (const NoisePlacement placement : {NoisePlacement::before, NoisePlacement::after}) {
+        RESET_CACHE = true;
+        Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+        Noise noise(
+            "Depolarizing[CircuitLevel]",
+            {0.001, 0.001, 1},
+            "ChannelInfidelity(WRST)",
+            placement);
+        encoding().Initialize(
+            circuitLayouts,
+            initializationObservableConfigs,
+            noise,
+            false,
+            false,
+            "StabilizerState");
+        noise.localization().Initialize(encoding, noise);
+        noise.localization().ConstructNoiseMap(encoding, noise);
 
-    Decoding coldDecoding({"MWPM"});
-    ASSERT_NO_THROW(coldDecoding.Initialize(encoding, noise, circuitId));
+        Decoding coldDecoding({"MWPM"});
+        ASSERT_NO_THROW(coldDecoding.Initialize(encoding, noise, circuitId));
 
-    RESET_CACHE = false;
-    std::filesystem::path topologyPath;
-    ASSERT_TRUE(FindFirstCacheFile(GetEncodingsPath(), "Topology.bin", topologyPath));
+        const std::filesystem::path topologyPath =
+            BuildMWPMTopologyCacheRoot(
+                encoding(), noise, circuitId, initialization, observable) /
+            "Topology.bin";
+        const std::filesystem::path faultOutcomesPath =
+            BuildFaultOutcomeCachePath(
+                encoding(), noise, circuitId, initialization, observable);
+        ASSERT_TRUE(std::filesystem::exists(topologyPath));
+        ASSERT_TRUE(std::filesystem::exists(faultOutcomesPath));
+        EXPECT_NE(
+            topologyPath.string().find("NoisePlacement/" + NoisePlacementToString(placement)),
+            std::string::npos);
+        EXPECT_NE(
+            faultOutcomesPath.string().find("NoisePlacement/" + NoisePlacementToString(placement)),
+            std::string::npos);
+        topologyPaths.push_back(topologyPath);
+        faultOutcomePaths.push_back(faultOutcomesPath);
 
-    std::filesystem::path faultOutcomesPath;
-    ASSERT_TRUE(FindFirstCacheFile(GetEncodingsPath(), "FaultOutcomes.bin", faultOutcomesPath));
-    std::filesystem::remove(faultOutcomesPath);
-    ASSERT_FALSE(std::filesystem::exists(faultOutcomesPath));
+        RESET_CACHE = false;
+        std::filesystem::remove(faultOutcomesPath);
+        ASSERT_FALSE(std::filesystem::exists(faultOutcomesPath));
 
-    Decoding warmDecoding({"MWPM"});
-    ASSERT_NO_THROW(warmDecoding.Initialize(encoding, noise, circuitId));
-    EXPECT_TRUE(std::filesystem::exists(topologyPath));
-    EXPECT_FALSE(std::filesystem::exists(faultOutcomesPath))
-        << "warm MWPM initialization should use decoder topology cache instead of regenerating fault outcomes";
+        Decoding warmDecoding({"MWPM"});
+        ASSERT_NO_THROW(warmDecoding.Initialize(encoding, noise, circuitId));
+        EXPECT_TRUE(std::filesystem::exists(topologyPath));
+        EXPECT_FALSE(std::filesystem::exists(faultOutcomesPath))
+            << "warm MWPM initialization should use its placement-specific topology cache";
+    }
+
+    ASSERT_EQ(topologyPaths.size(), 2u);
+    EXPECT_NE(topologyPaths[0], topologyPaths[1]);
+    EXPECT_NE(faultOutcomePaths[0], faultOutcomePaths[1]);
+    EXPECT_TRUE(std::filesystem::exists(topologyPaths[0]));
+    EXPECT_TRUE(std::filesystem::exists(topologyPaths[1]));
 }
 
 ///////////////////////////////////////////

@@ -10,8 +10,44 @@
 #include <Simulation/Utility/Serialization.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <limits>
+#include <stdexcept>
+
+NoisePlacement ParseNoisePlacement(const std::string& value) {
+  const auto first = std::find_if_not(
+      value.begin(), value.end(), [](unsigned char character) { return std::isspace(character); });
+  const auto last = std::find_if_not(
+      value.rbegin(), value.rend(), [](unsigned char character) { return std::isspace(character); }).base();
+  std::string normalizedValue;
+  if (first < last) {
+    normalizedValue.assign(first, last);
+    std::transform(
+        normalizedValue.begin(),
+        normalizedValue.end(),
+        normalizedValue.begin(),
+        [](unsigned char character) { return static_cast<char>(std::toupper(character)); });
+  }
+  if (normalizedValue == "BEFORE") {
+    return NoisePlacement::before;
+  }
+  if (normalizedValue == "AFTER") {
+    return NoisePlacement::after;
+  }
+  throw std::invalid_argument(
+      "Unsupported NoisePlacement value '" + value + "'. Supported values are Before, After.");
+}
+
+std::string NoisePlacementToString(const NoisePlacement noisePlacement) {
+  switch (noisePlacement) {
+    case NoisePlacement::before:
+      return "Before";
+    case NoisePlacement::after:
+      return "After";
+  }
+  throw std::invalid_argument("Unsupported NoisePlacement enum value.");
+}
 
 QubitCoordinates EncodeFlatQubitIndex(std::uint64_t flatIndex) {
   if (flatIndex == 0U) {

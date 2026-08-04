@@ -413,9 +413,6 @@ void VisualizeFaultCountInternal(
 
   const std::filesystem::path inputDir = RESULTS_PATH / "CollatedData";
   const std::filesystem::path outputDir = RESULTS_PATH / "Visualizations" / "FaultCount";
-  if (ShouldInvalidateDataCache("Visualization", "")) {
-    ClearCachePath(outputDir);
-  }
   std::filesystem::create_directories(outputDir);
   const double coverageTarget = std::clamp(cfg.confidenceLevel / 100.0, 1e-12, 1.0);
   const auto noiseParameters = GenerateRange(cfg.minPhysicalMetric, cfg.maxPhysicalMetric, cfg.resolution);
@@ -441,7 +438,11 @@ void VisualizeFaultCountInternal(
                 noise,
                 cfg.physicalMetric,
                 "StabilizerState",
-                decoder);
+                decoder,
+                cfg.noisePlacement);
+            if (ShouldInvalidateDataCache("Visualization", "")) {
+              ClearCachePath(comboDir);
+            }
 
             for (const auto& referenceNoiseParameter : noiseParameters) {
               progressBar.StartTask(ToScientificString(referenceNoiseParameter));
@@ -456,6 +457,7 @@ void VisualizeFaultCountInternal(
                   noise,
                   cfg.physicalMetric,
                   decoder,
+                  cfg.noisePlacement,
                   referenceNoiseParameter,
                   cfg.estimators,
                   exactByEstimator,
@@ -467,6 +469,7 @@ void VisualizeFaultCountInternal(
                     noise,
                     cfg.physicalMetric,
                     decoder,
+                    cfg.noisePlacement,
                     referenceNoiseParameter,
                     exactByEstimator);
               }
@@ -519,7 +522,8 @@ void VisualizeFaultCountInternal(
                     noise,
                     cfg.physicalMetric,
                     "StabilizerState",
-                    decoder) / ToScientificString(referenceNoiseParameter);
+                    decoder,
+                    cfg.noisePlacement) / ToScientificString(referenceNoiseParameter);
                 const std::filesystem::path acceptanceDataFile = collatedComponentPath / "Acceptance_Data_Real.txt";
                 if (Encoding::CheckRejectionSupport(componentEncoding) && std::filesystem::exists(acceptanceDataFile)) {
                   const auto acceptanceData = ReadData(acceptanceDataFile);
@@ -571,7 +575,8 @@ void VisualizeFaultCountInternal(
                       noise,
                       cfg.physicalMetric,
                       "StabilizerState",
-                      decoder);
+                      decoder,
+                      cfg.noisePlacement);
                 }
                 const std::filesystem::path targetChannelDir = targetOutputDir / referenceNoiseParameterString;
                 std::filesystem::create_directories(targetChannelDir);
@@ -887,6 +892,7 @@ void LoadFaultCountCollatedMaps(
     const std::string& noise,
     const std::string& physicalMetric,
     const std::string& decoder,
+    NoisePlacement noisePlacement,
     double referenceNoiseParameter,
     const std::vector<std::string>& estimators,
     std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
@@ -899,7 +905,8 @@ void LoadFaultCountCollatedMaps(
         noise,
         physicalMetric,
         "StabilizerState",
-        decoder) / referenceNoiseParameterString;
+        decoder,
+        noisePlacement) / referenceNoiseParameterString;
 
     for (const auto& estimator : estimators) {
       const std::filesystem::path exactFile = componentPath / (estimator + "_Data_Real.txt");
@@ -1026,6 +1033,7 @@ void AugmentFaultCountCollatedMapsWithTrialCounts(
     const std::string& noise,
     const std::string& physicalMetric,
     const std::string& decoder,
+    NoisePlacement noisePlacement,
     double referenceNoiseParameter,
     std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator) {
   bool needsTrialCountColumn = false;
@@ -1057,7 +1065,8 @@ void AugmentFaultCountCollatedMapsWithTrialCounts(
           noise,
           physicalMetric,
           "StabilizerState",
-          decoder) / ToScientificString(referenceNoiseParameter);
+          decoder,
+          noisePlacement) / ToScientificString(referenceNoiseParameter);
   if (!std::filesystem::exists(experimentDataDir)) {
     return;
   }
@@ -1180,6 +1189,7 @@ void PlotFaultCountForTarget(
       "Circuit: " + targetCircuit + " | Encoding: " + encodingScheme +
       " | Decoder: " + decoderScheme +
       "\\nNoise: " + noiseScheme + " | Simulator: StabilizerState" +
+      " | Noise Placement: " + NoisePlacementToString(cfg.noisePlacement) +
       "\\n" + cfg.physicalMetric + ": " +
       ToScientificString(referenceNoiseParameter);
 

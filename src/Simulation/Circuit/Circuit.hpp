@@ -73,6 +73,7 @@ class Circuit {
     /// @param decoderNames A list of decoder backends to use.
     /// @param simulatorIdentifier Quantum simulator backend (@c StabilizerState, @c StateVector, @c DensityMatrix).
     /// @param quickSimulation Enables optimization heuristics if true.
+    /// @param noisePlacement Placement used for ordinary noisy operations.
     /// @throws std::invalid_argument If the specified circuit type is not implemented or not integrated.
     ////////////////////////////////////////////////////////////////
     Circuit(
@@ -83,7 +84,8 @@ class Circuit {
         const std::string& encodingScheme,
         const std::vector<std::string>& decoderNames,
         const std::string& simulatorIdentifier = "StabilizerState",
-        const bool quickSimulation = false);
+        const bool quickSimulation = false,
+        NoisePlacement noisePlacement = NoisePlacement::after);
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Constructs a unique identifier string for a given circuit layout.

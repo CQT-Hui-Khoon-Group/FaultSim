@@ -17,6 +17,8 @@
 #include <utility>
 #include <vector>
 
+class Noise;
+
 ////////////////////////////////////////////////////////////
 /// @enum CircuitDiagramMode
 /// @brief Diagram mode for ExportCircuitDiagram.
@@ -29,15 +31,31 @@ enum class CircuitDiagramMode {
 };
 
 ////////////////////////////////////////////////////////////
-/// @enum ConceptualNoiseSiteFilter
-/// @brief Filter for conceptual noise-site labels in pre/post columns.
+/// @struct ConceptualNoiseSite
+/// @brief One placement-aware conceptual noise annotation.
 ////////////////////////////////////////////////////////////
-enum class ConceptualNoiseSiteFilter {
-  /// Include only measurement locations.
-  MeasurementOnly,
-  /// Include only non-measurement locations.
-  NonMeasurementOnly
+struct ConceptualNoiseSite {
+  /// @brief Localized circuit location.
+  CircuitLocation location;
+  /// @brief Label rendered inside the noise box.
+  std::string label;
+  /// @brief Resolved placement relative to the ideal operation.
+  NoisePlacement placement = NoisePlacement::after;
 };
+
+////////////////////////////////////////////////////////////
+/// @brief Builds placement-aware conceptual noise annotations.
+///
+/// Channel indices are shown only when the localized circuit uses multiple
+/// channels. Relative-strength annotations are shown only when localized
+/// multipliers differ, keeping uniform-noise diagrams concise.
+///
+/// @param noise Initialized noise and localization metadata.
+/// @return Conceptual noise sites ready for diagram export.
+/// @throws std::runtime_error If localized schedule and multiplier metadata have different sizes.
+////////////////////////////////////////////////////////////
+std::vector<ConceptualNoiseSite> BuildConceptualNoiseSites(
+    const Noise& noise);
 
 ////////////////////////////////////////////////////////////
 /// @brief Parameters for ExportCircuitDiagram; callers supply output path(s).
@@ -68,7 +86,7 @@ struct CircuitDiagramExportParams {
   const std::vector<std::pair<CircuitLocation, uint8_t>>* encodedLocalizedSchedule = nullptr;
 
   /// @brief Optional conceptual noise labels keyed by circuit location.
-  std::vector<std::pair<CircuitLocation, std::string>> conceptualNoiseSites;
+  std::vector<ConceptualNoiseSite> conceptualNoiseSites;
 };
 
 ////////////////////////////////////////////////////////////
@@ -373,31 +391,22 @@ std::vector<Column> MakeIdealColumns(
     std::size_t numWires);
 
 ////////////////////////////////////////////////////////////
-/// @brief True if the operation name denotes a measurement (matches fault slot 0 vs 1 convention).
-///
-/// @param op Operation label.
-/// @return True when `op` begins with `'M'`.
-////////////////////////////////////////////////////////////
-bool IsMeasurementOperationType(
-    const std::string& op);
-
-////////////////////////////////////////////////////////////
 /// @brief Builds one column with conceptual noise as zig-zag-outlined operator gates,
-///        optionally filtered by op type.
+///        filtered by resolved placement.
 ///
 /// @param globalTime Diagram timestep being rendered (matches `CircuitLocation::cycleIndex`).
 /// @param sites Conceptual noise sites accumulated across the run.
 /// @param wireRow Lookup from qubit coordinates to diagram row.
 /// @param numWires Number of wires (column height).
-/// @param filter Optional measurement / non-measurement filter; nullptr emits both.
+/// @param placement Placement to include in the generated column.
 /// @return One Quantikz column with `fsnoisechannel` cells where matching sites apply.
 ////////////////////////////////////////////////////////////
 Column MakeConceptualNoiseColumn(
     std::uint64_t globalTime,
-    const std::vector<std::pair<CircuitLocation, std::string>>& sites,
+    const std::vector<ConceptualNoiseSite>& sites,
     const std::map<QubitCoordinates, std::size_t>& wireRow,
     std::size_t numWires,
-    const ConceptualNoiseSiteFilter* filter);
+    NoisePlacement placement);
 
 ////////////////////////////////////////////////////////////
 /// @brief True if the column places any conceptual noise (`fsnoisechannel` gate), not plain wire.

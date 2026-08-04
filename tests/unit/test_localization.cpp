@@ -1424,6 +1424,122 @@ TEST_F(LocalizationTest, EqualLocationProbabilitiesMatchBinomialDistribution) {
     }
 }
 
+TEST_F(LocalizationTest, NoisePlacementPartitionsSitesWithoutChangingLocalizationData) {
+    const CircuitLayout layout = {
+        {{"H", {{0}}}, {"I", {{1}}}},
+        {{"CNOT", {{0}, {1}}}},
+        {{"RZ", {{0}}}, {"I", {{1}}}},
+        {{"MZ", {{0}}}, {"I", {{1}}}}
+    };
+    const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
+        {"MixedPlacementCircuit", layout}
+    };
+    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+        {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "MixedPlacementCircuit"}}}
+    };
+
+    struct PlacementSnapshot {
+        std::vector<std::pair<CircuitLocation, uint8_t>> schedule;
+        std::vector<double> multipliers;
+        std::vector<std::pair<std::size_t, double>> distribution;
+        std::vector<NoisePlacement> placements;
+        SampledFaultConfiguration sampledFaults;
+    };
+
+    const auto BuildSnapshot = [&](NoisePlacement configuredPlacement) {
+        Noise noise(
+            "Depolarizing[CircuitLevel(1)]",
+            {1e-3, 1e-3, 1},
+            DEFAULT_PHYSICAL_METRIC,
+            configuredPlacement);
+        Encoding encoding("None");
+        encoding().Initialize(circuitLayouts, initObs, noise, false, false);
+        noise.localization().Initialize(encoding, noise);
+
+        std::vector<NoisePlacement> initializedPlacements;
+        for (std::size_t siteIndex = 0;
+             siteIndex < noise.localization().GetEncodedLocalizedSchedule().size();
+             ++siteIndex) {
+            initializedPlacements.push_back(
+                noise.localization().GetEncodedLocalizedNoisePlacement(siteIndex));
+        }
+
+        const std::size_t locationCount = noise.localization().GetFaultLocationCount();
+        noise.localization().UpdateNoiseParameter(1e-3, locationCount);
+        noise.localization().ConstructNoiseMap(encoding, noise);
+
+        PlacementSnapshot snapshot;
+        snapshot.schedule = noise.localization().GetEncodedLocalizedSchedule();
+        snapshot.multipliers = noise.localization().GetEncodedLocalizedMultipliers();
+        snapshot.distribution = noise.localization().CalculateFaultDistribution(noise, 1e-3);
+        for (std::size_t siteIndex = 0; siteIndex < snapshot.schedule.size(); ++siteIndex) {
+            const auto resolvedPlacement =
+                noise.localization().GetEncodedLocalizedNoisePlacement(siteIndex);
+            snapshot.placements.push_back(resolvedPlacement);
+            EXPECT_EQ(resolvedPlacement, initializedPlacements[siteIndex]);
+
+            const auto& [location, channelIndex] = snapshot.schedule[siteIndex];
+            (void)(channelIndex);
+            if (SINGLE_QUBIT_RESET_PRIMITIVE_TO_PAULI_EIGENSTATE.contains(location.operationType)) {
+                EXPECT_EQ(resolvedPlacement, NoisePlacement::after);
+            } else if (SINGLE_QUBIT_MEASUREMENT_PRIMITIVE_TO_BASIS.contains(location.operationType)) {
+                EXPECT_EQ(resolvedPlacement, NoisePlacement::before);
+            } else {
+                EXPECT_EQ(resolvedPlacement, configuredPlacement);
+            }
+
+            const auto& [preIdeal, postIdeal] =
+                noise.localization().GetEncodedLocalizedScheduleIndices(location.cycleIndex);
+            const auto& expectedSlot = resolvedPlacement == NoisePlacement::before
+                ? preIdeal
+                : postIdeal;
+            const auto& otherSlot = resolvedPlacement == NoisePlacement::before
+                ? postIdeal
+                : preIdeal;
+            EXPECT_NE(std::find(expectedSlot.begin(), expectedSlot.end(), siteIndex), expectedSlot.end());
+            EXPECT_EQ(std::find(otherSlot.begin(), otherSlot.end(), siteIndex), otherSlot.end());
+        }
+
+        std::tie(snapshot.sampledFaults, std::ignore) = noise.localization().SampleCircuit();
+        return snapshot;
+    };
+
+    const PlacementSnapshot before = BuildSnapshot(NoisePlacement::before);
+    const PlacementSnapshot after = BuildSnapshot(NoisePlacement::after);
+    ASSERT_EQ(before.schedule.size(), after.schedule.size());
+    EXPECT_EQ(before.multipliers, after.multipliers);
+    ASSERT_EQ(before.distribution.size(), after.distribution.size());
+    for (std::size_t index = 0; index < before.schedule.size(); ++index) {
+        EXPECT_EQ(before.schedule[index].first.cycleIndex, after.schedule[index].first.cycleIndex);
+        EXPECT_EQ(before.schedule[index].first.operationType, after.schedule[index].first.operationType);
+        EXPECT_EQ(before.schedule[index].first.qubits, after.schedule[index].first.qubits);
+        EXPECT_EQ(before.schedule[index].second, after.schedule[index].second);
+    }
+    for (std::size_t index = 0; index < before.distribution.size(); ++index) {
+        EXPECT_EQ(before.distribution[index].first, after.distribution[index].first);
+        EXPECT_NEAR(before.distribution[index].second, after.distribution[index].second, 1e-12);
+    }
+
+    const auto AssertSampleMatchesPlacement = [](const PlacementSnapshot& snapshot) {
+        std::size_t sampledSiteCount = 0;
+        for (const auto& [cycleIndex, cycleFaults] : snapshot.sampledFaults) {
+            for (const auto siteIndex : cycleFaults.first.first) {
+                EXPECT_EQ(snapshot.schedule[siteIndex].first.cycleIndex, cycleIndex);
+                EXPECT_EQ(snapshot.placements[siteIndex], NoisePlacement::before);
+                ++sampledSiteCount;
+            }
+            for (const auto siteIndex : cycleFaults.second.first) {
+                EXPECT_EQ(snapshot.schedule[siteIndex].first.cycleIndex, cycleIndex);
+                EXPECT_EQ(snapshot.placements[siteIndex], NoisePlacement::after);
+                ++sampledSiteCount;
+            }
+        }
+        EXPECT_EQ(sampledSiteCount, snapshot.schedule.size());
+    };
+    AssertSampleMatchesPlacement(before);
+    AssertSampleMatchesPlacement(after);
+}
+
 TEST_F(LocalizationTest, MixedArityFaultDistributionUsesIndependentProbabilities) {
     const CircuitLayout layout = {
         {{"H", {{0}}}, {"CNOT", {{1}, {2}}}}

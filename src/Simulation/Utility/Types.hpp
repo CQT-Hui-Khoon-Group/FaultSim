@@ -21,6 +21,41 @@
 #include <utility>
 #include <vector>
 
+////////////////////////////////////////////////////////////
+/// @enum NoisePlacement
+/// @brief Configured placement of noise relative to ordinary ideal operations.
+///
+/// Reset and measurement operations override this configured default: resets
+/// are always followed by noise and measurements are always preceded by noise.
+////////////////////////////////////////////////////////////
+enum class NoisePlacement {
+  /// Apply noise immediately before an ordinary ideal operation.
+  before,
+  /// Apply noise immediately after an ordinary ideal operation.
+  after
+};
+
+////////////////////////////////////////////////////////////
+/// @brief Parses a configured noise-placement value.
+///
+/// Parsing is case-insensitive and trims surrounding whitespace, but accepts
+/// only @c Before and @c After.
+///
+/// @param value Configuration value to parse.
+/// @return Parsed noise placement.
+/// @throws std::invalid_argument If @p value is unsupported.
+////////////////////////////////////////////////////////////
+NoisePlacement ParseNoisePlacement(const std::string& value);
+
+////////////////////////////////////////////////////////////
+/// @brief Returns the canonical configuration/display value for a placement.
+///
+/// @param noisePlacement Placement to format.
+/// @return @c Before or @c After.
+/// @throws std::invalid_argument If @p noisePlacement is not a supported enumerator.
+////////////////////////////////////////////////////////////
+std::string NoisePlacementToString(NoisePlacement noisePlacement);
+
 ////////////////////////////////////////////
 /// @brief Alias for representing qubit coordinates.
 ////////////////////////////////////////////

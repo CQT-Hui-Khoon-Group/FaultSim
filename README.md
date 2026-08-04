@@ -256,6 +256,7 @@ LogicalMetric = Infidelity
 PhysicalMetric = ChannelInfidelity(WRST)
 Encodings = RotatedSurfaceCode(3), RotatedSurfaceCode(5)
 Noises = Depolarizing
+NoisePlacement = After
 Decoders = MWPM
 
 [CodeSim]
@@ -280,6 +281,13 @@ Visualize = True
 ClearCache = False
 ClearData =
 ```
+
+`NoisePlacement` accepts `Before` or `After` and defaults to `After` when omitted.
+It controls noise around ordinary operations; reset noise is always applied after
+the ideal reset, and measurement noise is always applied before the ideal measurement.
+Conceptual circuit diagrams render uniform single-channel noise as @f$\mathcal{N}@f$,
+add channel indices when multiple channel types are localized, and add an @f$r@f$
+superscript when relative location strengths differ.
 
 `SweepFactors = FaultCount` generates dual-axis plots per channel infidelity where the selected logical metric
 vs fault count (exact points + fit curve) is overlaid with fault-count probability `P(k)` bars.

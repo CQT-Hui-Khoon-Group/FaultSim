@@ -304,6 +304,38 @@ TEST_F(NoiseTest, NoiseClassConstructionComprehensive) {
     }
 }
 
+TEST_F(NoiseTest, ResolvesConfiguredPlacementWithResetAndMeasurementOverrides) {
+    const std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.01, 2};
+    Noise beforeNoise(
+        "Depolarizing[GateLevel]",
+        noiseRange,
+        "ChannelInfidelity(WRST)",
+        NoisePlacement::before);
+    Noise afterNoise(
+        "Depolarizing[GateLevel]",
+        noiseRange,
+        "ChannelInfidelity(WRST)",
+        NoisePlacement::after);
+
+    EXPECT_EQ(beforeNoise.GetConfiguredNoisePlacement(), NoisePlacement::before);
+    EXPECT_EQ(afterNoise.GetConfiguredNoisePlacement(), NoisePlacement::after);
+    EXPECT_EQ(beforeNoise.GetNoisePlacementIdentifier(), "Before");
+    EXPECT_EQ(afterNoise.GetNoisePlacementIdentifier(), "After");
+
+    for (const std::string operation : {"H", "CNOT", "I"}) {
+        EXPECT_EQ(beforeNoise.ResolveNoisePlacement(operation), NoisePlacement::before);
+        EXPECT_EQ(afterNoise.ResolveNoisePlacement(operation), NoisePlacement::after);
+    }
+    for (const std::string operation : {"RX", "RY", "RZ", "R_X", "R_Y", "R_Z"}) {
+        EXPECT_EQ(beforeNoise.ResolveNoisePlacement(operation), NoisePlacement::after);
+        EXPECT_EQ(afterNoise.ResolveNoisePlacement(operation), NoisePlacement::after);
+    }
+    for (const std::string operation : {"MX", "MY", "MZ"}) {
+        EXPECT_EQ(beforeNoise.ResolveNoisePlacement(operation), NoisePlacement::before);
+        EXPECT_EQ(afterNoise.ResolveNoisePlacement(operation), NoisePlacement::before);
+    }
+}
+
 ///////////////////////////////////////////
 /// @brief Test for noise identifier generation and uniqueness
 ///

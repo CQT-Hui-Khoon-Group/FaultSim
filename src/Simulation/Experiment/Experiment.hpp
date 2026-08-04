@@ -101,6 +101,7 @@ class Experiment {
     /// @param minFaultCount Inclusive minimum fault count when @p useFaultCountRange is true.
     /// @param maxFaultCount Inclusive maximum fault count when @p useFaultCountRange is true.
     /// @param confidenceLevel Two-sided confidence level (0-100) for mass thresholds and MC CIs.
+    /// @param noisePlacement Configured placement for noise around ordinary operations.
     ////////////////////////////////////////////////////////////
     Experiment(
         const std::string& circuitName,
@@ -117,7 +118,8 @@ class Experiment {
         const bool useFaultCountRange = false,
         const std::size_t minFaultCount = 1,
         const std::size_t maxFaultCount = 100,
-        const double confidenceLevel = 95.0);
+        const double confidenceLevel = 95.0,
+        NoisePlacement noisePlacement = NoisePlacement::after);
 
     ////////////////////////////////////////////////////////////
     /// @brief Runs a batch of simulations with the given noise parameter.
@@ -341,6 +343,7 @@ class Experiment {
     /// @param physicalMetric Physical metric path segment represented by stored x-values.
     /// @param simulatorIdentifier Quantum simulator backend identifier.
     /// @param decoderName Decoder identifier.
+    /// @param noisePlacement Configured placement for noise around ordinary operations.
     /// @return Relative filesystem path to the experiment folder.
     //////////////////////////////////////////////////////////////////////////////////////////////////
     static std::filesystem::path GetExperimentPath(
@@ -349,7 +352,8 @@ class Experiment {
         const std::string& noiseScheme,
         const std::string& physicalMetric,
         const std::string& simulatorIdentifier,
-        const std::string& decoderName);
+        const std::string& decoderName,
+        NoisePlacement noisePlacement = NoisePlacement::after);
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Checks whether the collated experiment data is up-to-date.
@@ -394,6 +398,13 @@ class Experiment {
     /// @return Physical metric identifier used for this experiment.
     ////////////////////////////////////////////////////////////
     const std::string& GetPhysicalMetric() const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns the configured placement for noise around ordinary operations.
+    ///
+    /// @return Configured noise placement.
+    ////////////////////////////////////////////////////////////
+    NoisePlacement GetNoisePlacement() const;
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Checks if localized per-channel sampling models match at two global parameters.

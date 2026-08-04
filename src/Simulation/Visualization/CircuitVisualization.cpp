@@ -8,17 +8,62 @@
 #include "CircuitVisualization.hpp"
 
 #include <Simulation/Logging/Logging.hpp>
+#include <Simulation/Noise/Noise.hpp>
+#include <Simulation/Utility/Numeric.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <map>
 #include <set>
 #include <sstream>
+#include <stdexcept>
 #include <string_view>
-#include <cctype>
 #include <unordered_map>
+
+std::vector<ConceptualNoiseSite> BuildConceptualNoiseSites(
+    const Noise& noise) {
+  const auto& localizedSchedule = noise.localization().GetEncodedLocalizedSchedule();
+  const auto& localizedMultipliers = noise.localization().GetEncodedLocalizedMultipliers();
+  if (localizedSchedule.size() != localizedMultipliers.size()) {
+    throw std::runtime_error(
+        "BuildConceptualNoiseSites: localized schedule/multiplier size mismatch.");
+  }
+
+  std::set<uint8_t> localizedChannelIndices;
+  std::set<std::int64_t> localizedMultiplierLanes;
+  for (std::size_t siteIndex = 0; siteIndex < localizedSchedule.size(); ++siteIndex) {
+    localizedChannelIndices.insert(localizedSchedule[siteIndex].second);
+    localizedMultiplierLanes.insert(QuantizeDouble(localizedMultipliers[siteIndex]));
+  }
+  const bool includeChannelIndex = localizedChannelIndices.size() > 1;
+  const bool includeRelativeStrength =
+      noise.RelativePhysicalMetricValues() && localizedMultiplierLanes.size() > 1;
+
+  std::vector<ConceptualNoiseSite> conceptualSites;
+  conceptualSites.reserve(localizedSchedule.size());
+  for (std::size_t siteIndex = 0; siteIndex < localizedSchedule.size(); ++siteIndex) {
+    const auto& [location, channelIndex] = localizedSchedule[siteIndex];
+    std::string label = "\\mathcal{N}";
+    if (includeChannelIndex) {
+      label += "_{" + std::to_string(channelIndex) + "}";
+    }
+    if (includeRelativeStrength) {
+      std::ostringstream multiplierStream;
+      multiplierStream << std::setprecision(3) << std::defaultfloat
+                       << localizedMultipliers[siteIndex];
+      label += "^{(r=" + multiplierStream.str() + ")}";
+    }
+    conceptualSites.push_back({
+        location,
+        std::move(label),
+        noise.localization().GetEncodedLocalizedNoisePlacement(siteIndex)});
+  }
+  return conceptualSites;
+}
 
 std::string EscapeLatex(
     const std::string& s) {
@@ -356,37 +401,27 @@ std::vector<Column> MakeIdealColumns(
   return rendered;
 }
 
-bool IsMeasurementOperationType(
-    const std::string& op) {
-  return !op.empty() && op[0] == 'M';
-}
-
 Column MakeConceptualNoiseColumn(
     std::uint64_t globalTime,
-    const std::vector<std::pair<CircuitLocation, std::string>>& sites,
+    const std::vector<ConceptualNoiseSite>& sites,
     const std::map<QubitCoordinates, std::size_t>& wireRow,
     std::size_t numWires,
-    const ConceptualNoiseSiteFilter* filter) {
+    const NoisePlacement placement) {
   Column col(numWires, "\\qw ");
-  for (const auto& [loc, label] : sites) {
+  for (const auto& site : sites) {
+    const auto& loc = site.location;
     if (loc.cycleIndex != globalTime) {
       continue;
     }
-    if (filter) {
-      const bool isM = IsMeasurementOperationType(loc.operationType);
-      if (*filter == ConceptualNoiseSiteFilter::MeasurementOnly && !isM) {
-        continue;
-      }
-      if (*filter == ConceptualNoiseSiteFilter::NonMeasurementOnly && isM) {
-        continue;
-      }
+    if (site.placement != placement) {
+      continue;
     }
     for (const auto& q : loc.qubits) {
       if (!wireRow.contains(q)) {
         continue;
       }
       const std::size_t r = wireRow.at(q);
-      const std::string gateBody = "\\Fsglabel{" + label + "}";
+      const std::string gateBody = "\\Fsglabel{" + site.label + "}";
       const std::string gatePrefix = GatePrefixWithAdaptiveWidth(gateBody, "fsnoisechannel", 1.08, 0.98);
       col[r] =
           gatePrefix + "{" + gateBody + "} ";
@@ -596,10 +631,12 @@ void ExportCircuitDiagram(
         continue;
       }
       {
-        const ConceptualNoiseSiteFilter preFilter = ConceptualNoiseSiteFilter::MeasurementOnly;
-        const ConceptualNoiseSiteFilter postFilter = ConceptualNoiseSiteFilter::NonMeasurementOnly;
         Column preNoise = MakeConceptualNoiseColumn(
-            globalTime, params.conceptualNoiseSites, wireRow, numWires, &preFilter);
+            globalTime,
+            params.conceptualNoiseSites,
+            wireRow,
+            numWires,
+            NoisePlacement::before);
         if (ColumnHasConceptualNoise(preNoise)) {
           columns.push_back(std::move(preNoise));
         }
@@ -607,7 +644,11 @@ void ExportCircuitDiagram(
         columns.insert(columns.end(), idealColumns.begin(), idealColumns.end());
         const std::size_t lastIdealColIdx = columns.size() - 1;
         Column postNoise = MakeConceptualNoiseColumn(
-            globalTime, params.conceptualNoiseSites, wireRow, numWires, &postFilter);
+            globalTime,
+            params.conceptualNoiseSites,
+            wireRow,
+            numWires,
+            NoisePlacement::after);
         if (ColumnHasConceptualNoise(postNoise)) {
           columns.push_back(std::move(postNoise));
         }

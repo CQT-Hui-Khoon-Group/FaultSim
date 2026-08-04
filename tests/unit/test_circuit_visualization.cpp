@@ -14,6 +14,7 @@
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Utility/Utility.hpp>
 #include <Simulation/Visualization/CircuitVisualization.hpp>
+#include <test_paths.hpp>
 
 #include <cstdint>
 #include <cstdlib>
@@ -22,8 +23,10 @@
 #include <fstream>
 #include <iostream>
 #include <random>
+#include <set>
 #include <sstream>
 #include <string>
+#include <unordered_map>
 
 #include <gtest/gtest.h>
 
@@ -111,8 +114,8 @@ TEST(CircuitVisualization, ConceptualWritesNonEmptyTex) {
   const CircuitLayout layout = {c0, c1};
   const std::vector<std::vector<CircuitLayout>> encoded = {{layout}};
 
-  std::vector<std::pair<CircuitLocation, std::string>> sites;
-  sites.push_back({CircuitLocation{0, "H", {{0, 0}}}, "\\mathcal{N}_{D}"});
+  std::vector<ConceptualNoiseSite> sites;
+  sites.push_back({CircuitLocation{0, "H", {{0, 0}}}, "\\mathcal{N}_{D}", NoisePlacement::after});
 
   CircuitDiagramExportParams p;
   p.outputTex = outTex;
@@ -230,6 +233,49 @@ TEST(CircuitVisualization, FaultTrialWritesTexWithFaultStyle) {
   }
 }
 
+TEST(CircuitVisualization, FaultTrialUsesSampledPreAndPostSlotsAroundIdealCycle) {
+  const std::filesystem::path outTex = ArtifactTexPath("fault_trial_pre_and_post_order");
+  const CircuitLayout layout = {{{"H", {{0, 0}, {1, 0}}}}};
+  const std::vector<std::vector<CircuitLayout>> encoded = {{layout}};
+  const std::vector<std::pair<CircuitLocation, uint8_t>> encodedLocalizedSchedule = {
+      {CircuitLocation{0, "H", {{0, 0}}}, 0},
+      {CircuitLocation{0, "H", {{1, 0}}}, 0}};
+  const auto& labelIndexMap = GetSerializedFaultOperationLabelIndexMap();
+  SampledFaultConfiguration faults;
+  faults[0].first.first = {0};
+  faults[0].first.second = {labelIndexMap.at("X")};
+  faults[0].second.first = {1};
+  faults[0].second.second = {labelIndexMap.at("Z")};
+
+  CircuitDiagramExportParams params;
+  params.outputTex = outTex;
+  params.mode = CircuitDiagramMode::FaultTrial;
+  params.encodedCircuit = &encoded;
+  params.evolveBatches = BuildEvolveBatchesErrorCorrectionCodeBase(encoded, false);
+  params.faultConfiguration = &faults;
+  params.encodedLocalizedSchedule = &encodedLocalizedSchedule;
+  params.tryCompilePdf = CommandExists("pdflatex");
+  ExportCircuitDiagram(params);
+
+  std::ifstream input(outTex);
+  std::stringstream buffer;
+  buffer << input.rdbuf();
+  const std::string tex = buffer.str();
+  const std::size_t preFaultPosition = tex.find("style=faultgate");
+  const std::size_t preIdealPosition = tex.find("\\Fsglabel{H}");
+  const std::size_t postIdealPosition = tex.rfind("\\Fsglabel{H}");
+  const std::size_t postFaultPosition = tex.rfind("style=faultgate");
+  ASSERT_NE(preFaultPosition, std::string::npos);
+  ASSERT_NE(preIdealPosition, std::string::npos);
+  ASSERT_NE(postIdealPosition, std::string::npos);
+  ASSERT_NE(postFaultPosition, std::string::npos);
+  EXPECT_LT(preFaultPosition, preIdealPosition);
+  EXPECT_LT(postIdealPosition, postFaultPosition);
+  if (params.tryCompilePdf) {
+    ASSERT_TRUE(std::filesystem::exists(PdfSibling(outTex)));
+  }
+}
+
 TEST(CircuitVisualization, ConceptualMeasurementNoisePrecedesMeasurementGate) {
   const std::filesystem::path outTex = ArtifactTexPath("conceptual_measurement_order");
 
@@ -238,8 +284,8 @@ TEST(CircuitVisualization, ConceptualMeasurementNoisePrecedesMeasurementGate) {
   const CircuitLayout layout = {c0};
   const std::vector<std::vector<CircuitLayout>> encoded = {{layout}};
 
-  std::vector<std::pair<CircuitLocation, std::string>> sites;
-  sites.push_back({CircuitLocation{0, "MZ", {{0, 0}}}, "\\mathcal{N}_{m}"});
+  std::vector<ConceptualNoiseSite> sites;
+  sites.push_back({CircuitLocation{0, "MZ", {{0, 0}}}, "\\mathcal{N}_{m}", NoisePlacement::before});
 
   CircuitDiagramExportParams p;
   p.outputTex = outTex;
@@ -260,6 +306,193 @@ TEST(CircuitVisualization, ConceptualMeasurementNoisePrecedesMeasurementGate) {
       << "Noisy measurement should appear in a separate pre-noise column before the measurement gate.";
 }
 
+TEST(CircuitVisualization, ConceptualResolvedPlacementControlsOrdinaryGateAndResetColumns) {
+  const auto ExportOneCycle = [](
+                                  const std::string& stem,
+                                  const std::string& operation,
+                                  NoisePlacement placement) {
+    const std::filesystem::path outTex = ArtifactTexPath(stem);
+    const CircuitLayout layout = {{{operation, {{0, 0}}}}};
+    const std::vector<std::vector<CircuitLayout>> encoded = {{layout}};
+    CircuitDiagramExportParams params;
+    params.outputTex = outTex;
+    params.mode = CircuitDiagramMode::Conceptual;
+    params.encodedCircuit = &encoded;
+    params.conceptualNoiseSites = {
+        {CircuitLocation{0, operation, {{0, 0}}}, "\\mathcal{N}_{p}", placement}};
+    params.tryCompilePdf = false;
+    ExportCircuitDiagram(params);
+
+    std::ifstream input(outTex);
+    std::stringstream buffer;
+    buffer << input.rdbuf();
+    return buffer.str();
+  };
+
+  const std::string beforeGate = ExportOneCycle(
+      "conceptual_gate_before", "H", NoisePlacement::before);
+  EXPECT_LT(beforeGate.find(",style=fsnoisechannel"), beforeGate.find("\\Fsglabel{H}"));
+
+  const std::string afterGate = ExportOneCycle(
+      "conceptual_gate_after", "H", NoisePlacement::after);
+  EXPECT_LT(afterGate.find("\\Fsglabel{H}"), afterGate.find(",style=fsnoisechannel"));
+
+  const std::string reset = ExportOneCycle(
+      "conceptual_reset_after", "RZ", NoisePlacement::after);
+  EXPECT_LT(reset.find("\\mathrm{RZ}"), reset.find(",style=fsnoisechannel"));
+}
+
+TEST(CircuitVisualization, ConceptualMixedCycleRendersBeforeAndAfterNoiseColumns) {
+  const std::filesystem::path outTex = ArtifactTexPath("conceptual_mixed_noise_order");
+  const CircuitLayout layout = {
+      {{"H", {{0, 0}}}, {"RZ", {{1, 0}}}, {"MZ", {{2, 0}}}}};
+  const std::vector<std::vector<CircuitLayout>> encoded = {{layout}};
+
+  CircuitDiagramExportParams params;
+  params.outputTex = outTex;
+  params.mode = CircuitDiagramMode::Conceptual;
+  params.encodedCircuit = &encoded;
+  params.conceptualNoiseSites = {
+      {CircuitLocation{0, "H", {{0, 0}}}, "\\mathcal{N}", NoisePlacement::before},
+      {CircuitLocation{0, "RZ", {{1, 0}}}, "\\mathcal{N}", NoisePlacement::after},
+      {CircuitLocation{0, "MZ", {{2, 0}}}, "\\mathcal{N}", NoisePlacement::before}};
+  params.tryCompilePdf = CommandExists("pdflatex");
+  ExportCircuitDiagram(params);
+
+  ASSERT_TRUE(std::filesystem::exists(outTex));
+  if (params.tryCompilePdf) {
+    ASSERT_TRUE(std::filesystem::exists(PdfSibling(outTex)));
+  }
+}
+
+TEST(CircuitVisualization, ConceptualNoiseLabelsReflectOnlyMeaningfulChannelAndStrengthDifferences) {
+  const auto WriteNoiseFile = [](
+                                  const std::string& filename,
+                                  const std::string& hChannel,
+                                  double hStrength,
+                                  const std::string& iChannel,
+                                  double iStrength) {
+    std::ostringstream config;
+    config << "{\n"
+           << "  \"useTwoQubitChannels\": false,\n"
+           << "  \"relativePhysicalMetricValues\": true,\n"
+           << "  \"logicalNoise\": {\n"
+           << "    \"gates\": \"NONE\",\n"
+           << "    \"initialization\": false,\n"
+           << "    \"measurement\": false\n"
+           << "  },\n"
+           << "  \"physicalNoise\": [\n"
+           << "    { \"gateType\": \"H\", \"channel\": \"" << hChannel
+           << "\", \"channelInfidelity\": " << hStrength << " },\n"
+           << "    { \"gateType\": \"I\", \"channel\": \"" << iChannel
+           << "\", \"channelInfidelity\": " << iStrength << " }\n"
+           << "  ]\n"
+           << "}\n";
+    return WriteTestNoiseConfigFile(filename, config.str());
+  };
+
+  const auto BuildSites = [](const std::string& noiseFile) {
+    const CircuitLayout layout = {{{"H", {{0}}}, {"I", {{1}}}}};
+    const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
+        {"ConceptualLabels", layout}};
+    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
+        initializationObservableConfigs = {
+            {PauliEigenstate{},
+             {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}}, "ConceptualLabels"}}}};
+    Noise noise(noiseFile, {1e-3, 1e-3, 1});
+    Encoding encoding("None");
+    encoding().Initialize(
+        circuitLayouts,
+        initializationObservableConfigs,
+        noise,
+        false,
+        false);
+    noise.localization().Initialize(encoding, noise);
+    return BuildConceptualNoiseSites(noise);
+  };
+
+  const std::string uniformFile = WriteNoiseFile(
+      "conceptual_uniform_channel.json",
+      "Depolarizing",
+      1.0,
+      "Depolarizing",
+      1.0);
+  const std::string multiChannelFile = WriteNoiseFile(
+      "conceptual_multiple_channels.json",
+      "Depolarizing",
+      1.0,
+      "Unitary(X)",
+      1.0);
+  const std::string relativeStrengthFile = WriteNoiseFile(
+      "conceptual_relative_strengths.json",
+      "Depolarizing",
+      1.0,
+      "Depolarizing",
+      0.5);
+  const std::string combinedFile = WriteNoiseFile(
+      "conceptual_channels_and_strengths.json",
+      "Depolarizing",
+      1.0,
+      "Unitary(X)",
+      0.5);
+
+  const auto uniformSites = BuildSites(uniformFile);
+  const auto multiChannelSites = BuildSites(multiChannelFile);
+  const auto relativeStrengthSites = BuildSites(relativeStrengthFile);
+  const auto combinedSites = BuildSites(combinedFile);
+  std::filesystem::remove(uniformFile);
+  std::filesystem::remove(multiChannelFile);
+  std::filesystem::remove(relativeStrengthFile);
+  std::filesystem::remove(combinedFile);
+
+  ASSERT_EQ(uniformSites.size(), 2u);
+  for (const ConceptualNoiseSite& site : uniformSites) {
+    EXPECT_EQ(site.label, "\\mathcal{N}");
+  }
+
+  ASSERT_EQ(multiChannelSites.size(), 2u);
+  std::set<std::string> multiChannelLabels;
+  for (const ConceptualNoiseSite& site : multiChannelSites) {
+    multiChannelLabels.insert(site.label);
+    EXPECT_EQ(site.label.find("r="), std::string::npos);
+  }
+  EXPECT_EQ(multiChannelLabels, (std::set<std::string>{
+      "\\mathcal{N}_{0}",
+      "\\mathcal{N}_{1}"}));
+
+  ASSERT_EQ(relativeStrengthSites.size(), 2u);
+  std::unordered_map<std::string, std::string> relativeLabelByOperation;
+  for (const ConceptualNoiseSite& site : relativeStrengthSites) {
+    relativeLabelByOperation[site.location.operationType] = site.label;
+    EXPECT_EQ(site.label.find("_{"), std::string::npos);
+  }
+  EXPECT_EQ(relativeLabelByOperation.at("H"), "\\mathcal{N}^{(r=1)}");
+  EXPECT_EQ(relativeLabelByOperation.at("I"), "\\mathcal{N}^{(r=0.5)}");
+
+  std::set<std::string> combinedLabels;
+  for (const ConceptualNoiseSite& site : combinedSites) {
+    combinedLabels.insert(site.label);
+  }
+  EXPECT_EQ(combinedLabels, (std::set<std::string>{
+      "\\mathcal{N}_{0}^{(r=1)}",
+      "\\mathcal{N}_{1}^{(r=0.5)}"}));
+
+  const std::filesystem::path outTex =
+      ArtifactTexPath("conceptual_channel_and_strength_labels");
+  const CircuitLayout layout = {{{"H", {{0}}}, {"I", {{1}}}}};
+  const std::vector<std::vector<CircuitLayout>> encoded = {{layout}};
+  CircuitDiagramExportParams params;
+  params.outputTex = outTex;
+  params.mode = CircuitDiagramMode::Conceptual;
+  params.encodedCircuit = &encoded;
+  params.conceptualNoiseSites = combinedSites;
+  params.tryCompilePdf = CommandExists("pdflatex");
+  ExportCircuitDiagram(params);
+  if (params.tryCompilePdf) {
+    ASSERT_TRUE(std::filesystem::exists(PdfSibling(outTex)));
+  }
+}
+
 TEST(CircuitVisualization, ConceptualThreeWiresTimestepDividersAndPdf) {
   const std::filesystem::path outTex = ArtifactTexPath("conceptual_three_wire");
 
@@ -274,8 +507,8 @@ TEST(CircuitVisualization, ConceptualThreeWiresTimestepDividersAndPdf) {
   const CircuitLayout layout = {c0, c1};
   const std::vector<std::vector<CircuitLayout>> encoded = {{layout}};
 
-  std::vector<std::pair<CircuitLocation, std::string>> sites;
-  sites.push_back({CircuitLocation{0, "H", {{0, 0}}}, "\\mathcal{N}_{0}"});
+  std::vector<ConceptualNoiseSite> sites;
+  sites.push_back({CircuitLocation{0, "H", {{0, 0}}}, "\\mathcal{N}_{0}", NoisePlacement::after});
 
   CircuitDiagramExportParams p;
   p.outputTex = outTex;

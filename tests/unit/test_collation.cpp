@@ -267,9 +267,18 @@ TEST_F(CollationTest, DiscoverDirectChannelInfidelitiesFindsOffGridDataFiles) {
         simulatorIdentifier,
         decoderName);
     const auto experimentDir = DATA_PATH / experimentPath;
+    const auto beforeExperimentDir = DATA_PATH / Experiment::GetExperimentPath(
+        circuitConfig,
+        encodingScheme,
+        noiseScheme,
+        DEFAULT_PHYSICAL_METRIC,
+        simulatorIdentifier,
+        decoderName,
+        NoisePlacement::before);
 
     WriteDirectTrialFile(experimentDir / "2.000e-05" / "0_data.bin", {0.999});
     WriteDirectTrialFile(experimentDir / "3.000e-05" / "0_data.bin", {0.998});
+    WriteDirectTrialFile(beforeExperimentDir / "2.500e-05" / "0_data.bin", {0.997});
     std::filesystem::create_directories(experimentDir / "4.000e-05");
     std::ofstream emptyDataFile(experimentDir / "4.000e-05" / "0_data.bin", std::ios::binary);
     ASSERT_TRUE(emptyDataFile.is_open());
@@ -288,6 +297,19 @@ TEST_F(CollationTest, DiscoverDirectChannelInfidelitiesFindsOffGridDataFiles) {
     ASSERT_EQ(channelInfidelities.size(), 2u);
     EXPECT_DOUBLE_EQ(channelInfidelities[0], 2e-5);
     EXPECT_DOUBLE_EQ(channelInfidelities[1], 3e-5);
+
+    const auto beforeChannelInfidelities = DiscoverDirectChannelInfidelitiesWithDataOnDisk(
+        circuitConfig,
+        encodingScheme,
+        noiseScheme,
+        DEFAULT_PHYSICAL_METRIC,
+        simulatorIdentifier,
+        decoderName,
+        1e-5,
+        3.5e-5,
+        NoisePlacement::before);
+    ASSERT_EQ(beforeChannelInfidelities.size(), 1u);
+    EXPECT_DOUBLE_EQ(beforeChannelInfidelities.front(), 2.5e-5);
 }
 
 TEST_F(CollationTest, DirectCollationUsesAvailableOffGridDataFiles) {

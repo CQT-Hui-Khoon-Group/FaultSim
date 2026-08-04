@@ -198,13 +198,15 @@ void VisualizeChannelInfidelitySweepCurves(
 
   std::filesystem::path outputDir = RESULTS_PATH / "Visualizations" / "ChannelInfidelity" /
       FilesystemPathSanitizer(requestedPhysicalMetric);
+  const std::filesystem::path combinedOutputDir = outputDir / "NoisePlacement" /
+      NoisePlacementToString(cfg.noisePlacement);
   std::filesystem::path inputDir = RESULTS_PATH / "CollatedData";
   if (ShouldInvalidateDataCache("Visualization", "")) {
-    ClearCachePath(outputDir);
+    ClearCachePath(combinedOutputDir);
   }
-  std::filesystem::create_directories(outputDir);
+  std::filesystem::create_directories(combinedOutputDir);
 
-  std::filesystem::path combinedImageFilename = outputDir / ("Combined_Plot_" + GetTimestamp() + "." + cfg.plotExtension);
+  std::filesystem::path combinedImageFilename = combinedOutputDir / ("Combined_Plot_" + GetTimestamp() + "." + cfg.plotExtension);
   PlotCommandConfig combinedPlotCommandConfig;
   combinedPlotCommandConfig.plotExtension = cfg.plotExtension;
   combinedPlotCommandConfig.imageFilename = combinedImageFilename.string();
@@ -219,6 +221,9 @@ void VisualizeChannelInfidelitySweepCurves(
     combinedPlotCommandConfig.subtitle =
         AppendPlotTerm(combinedPlotCommandConfig.subtitle, "Simulator: " + cfg.simulators.front());
   }
+  combinedPlotCommandConfig.subtitle = AppendPlotTerm(
+      combinedPlotCommandConfig.subtitle,
+      "Noise Placement: " + NoisePlacementToString(cfg.noisePlacement));
 
   double combinedXMax = 0.0;
   double combinedXMin = 1.0;
@@ -258,9 +263,13 @@ void VisualizeChannelInfidelitySweepCurves(
         noise,
         cfg.physicalMetric,
         simulatorIdentifier,
-        decoder);
+        decoder,
+        cfg.noisePlacement);
 
     std::filesystem::path imageFilename = outputDir / experimentPath / ("Plot_" + GetTimestamp() + "." + cfg.plotExtension);
+    if (ShouldInvalidateDataCache("Visualization", "")) {
+      ClearCachePath(imageFilename.parent_path());
+    }
 
     std::filesystem::path dataFilename = inputDir / experimentPath / "Fit_Data.txt";
     if (!std::filesystem::exists(dataFilename)) {
@@ -350,8 +359,10 @@ void VisualizeChannelInfidelitySweepCurves(
     plotCommandConfig.dependentVariable = dependentVariable;
     plotCommandConfig.independentVariable = physicalAxisLabel;
     plotCommandConfig.subtitle = AppendPlotTerm(
-        MakeMonoSubtitle(true, targetCircuitConfig, true, decoder, true, noise, true, encoding),
-        "Simulator: " + simulatorIdentifier);
+        AppendPlotTerm(
+            MakeMonoSubtitle(true, targetCircuitConfig, true, decoder, true, noise, true, encoding),
+            "Simulator: " + simulatorIdentifier),
+        "Noise Placement: " + NoisePlacementToString(cfg.noisePlacement));
     plotCommandConfig.xMax = xMax;
     plotCommandConfig.xMin = xMin;
     plotCommandConfig.yMax = yMax;
@@ -1868,7 +1879,9 @@ void VisualizeSweepFactorCurves(
     const Configurator& cfg,
     const std::string& sweepFactorRoot,
     const std::string& sweepFactorAttribute) {
-  std::filesystem::path outputDir = RESULTS_PATH / "Visualizations" / (sweepFactorRoot + "(" + sweepFactorAttribute + ")");
+  std::filesystem::path outputDir = RESULTS_PATH / "Visualizations" /
+      (sweepFactorRoot + "(" + sweepFactorAttribute + ")") / "NoisePlacement" /
+      NoisePlacementToString(cfg.noisePlacement);
   std::filesystem::path inputDir = RESULTS_PATH / "CollatedData";
   if (ShouldInvalidateDataCache("Visualization", "")) {
     ClearCachePath(outputDir);
@@ -1912,7 +1925,6 @@ void VisualizeSweepFactorCurves(
     } else if (sweepFactorRoot == "Encoding") {
       monoEncoding = (relevantSweepFactorInfo.size() == 1);
     }
-
     std::filesystem::path combinedImageFilename = outputDir / ("Combined_Plot_" + ToScientificString(channelInfidelity) + "_" + GetTimestamp() + "." + cfg.plotExtension);
 
     PlotCommandConfig combinedPlotCommandConfig;
@@ -1930,6 +1942,9 @@ void VisualizeSweepFactorCurves(
     } else if (sweepFactorRoot == "Encoding") {
       combinedPlotCommandConfig.subtitle = MakeMonoSubtitle(monoCircuit, cfg.circuitConfigs[0], monoDecoder, cfg.decoders[0], monoNoise, cfg.noises[0], monoEncoding, relevantSweepFactorInfo.begin()->first);
     }
+    combinedPlotCommandConfig.subtitle +=
+        (combinedPlotCommandConfig.subtitle.empty() ? "" : " | ") +
+        std::string("Noise Placement: ") + NoisePlacementToString(cfg.noisePlacement);
 
     double combinedXMax = 0.0;
     double combinedXMin = std::numeric_limits<double>::max();
@@ -2005,7 +2020,8 @@ void VisualizeSweepFactorCurves(
                     noise,
                     cfg.physicalMetric,
                     simulator,
-                    decoder);
+                    decoder,
+                    cfg.noisePlacement);
                 const std::filesystem::path dataFilename = inputDir / experimentPath / "Fit_Data.txt";
                 if (!std::filesystem::exists(dataFilename)) {
                   continue;
@@ -2090,6 +2106,9 @@ void VisualizeSweepFactorCurves(
             } else if (sweepFactorRoot == "Encoding") {
               plotCommandConfig.subtitle = MakeMonoSubtitle(true, outermostFactor, true, decoder, true, noise, true, sweepFactorType);
             }
+            plotCommandConfig.subtitle +=
+                (plotCommandConfig.subtitle.empty() ? "" : " | ") +
+                std::string("Noise Placement: ") + NoisePlacementToString(cfg.noisePlacement);
             plotCommandConfig.xMax = xMax;
             plotCommandConfig.xMin = xMin;
             plotCommandConfig.yMax = yMax;

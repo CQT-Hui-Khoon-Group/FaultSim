@@ -300,17 +300,24 @@ TEST_F(DensityMatrixTest, AppliesMeasurementNoiseBeforeIdealMeasurement) {
   }
   const QubitCoordinates qubit{{0}};
   const CircuitLayout measurementLayout = BuildDensityMatrixMzMeasurementLayout(qubit);
-  Noise noise("Unitary(X)[CircuitLevel]", {1.0, 1.0, 1});
-  Encoding encoding("None", "DensityMatrix");
-  InitializeDensityMatrixMeasurementNoise(noise, encoding, measurementLayout);
+  for (const NoisePlacement placement : {NoisePlacement::before, NoisePlacement::after}) {
+    Noise noise(
+        "Unitary(X)[CircuitLevel]",
+        {1.0, 1.0, 1},
+        "ChannelInfidelity(WRST)",
+        placement);
+    Encoding encoding("None", "DensityMatrix");
+    InitializeDensityMatrixMeasurementNoise(noise, encoding, measurementLayout);
 
-  DensityMatrix state(1, rng);
-  EXPECT_NO_THROW(state.Evolve({measurementLayout}, SampledFaultConfiguration{}, noise));
-  const auto& measurementHistory = state.GetMeasurementRegister();
-  ASSERT_FALSE(measurementHistory.empty());
-  const auto& outcomes = measurementHistory.rbegin()->second;
-  ASSERT_TRUE(outcomes.contains(qubit));
-  EXPECT_EQ(outcomes.at(qubit), -1);
+    DensityMatrix state(1, rng);
+    EXPECT_NO_THROW(state.Evolve({measurementLayout}, SampledFaultConfiguration{}, noise));
+    const auto& measurementHistory = state.GetMeasurementRegister();
+    ASSERT_FALSE(measurementHistory.empty());
+    const auto& outcomes = measurementHistory.rbegin()->second;
+    ASSERT_TRUE(outcomes.contains(qubit));
+    EXPECT_EQ(outcomes.at(qubit), -1)
+        << "placement=" << NoisePlacementToString(placement);
+  }
 }
 
 class DensityMatrixNQubitsTest : public DensityMatrixTest,

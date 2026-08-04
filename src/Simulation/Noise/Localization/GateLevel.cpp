@@ -93,6 +93,8 @@ void GateLevel::Initialize(
 
     encodedCycleOffset += maxSubcircuitDepth;
   }
+
+  ConstructNoisePlacementMap(noise);
 }
 
 bool GateLevel::IsNoisyOperation(

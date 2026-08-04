@@ -120,14 +120,16 @@ std::string ReadTextFile(const std::filesystem::path& path) {
 void WriteChannelInfidelityFitData(
     const std::string& circuitConfig,
     double mean,
-    const std::string& simulatorIdentifier = "StabilizerState") {
+    const std::string& simulatorIdentifier = "StabilizerState",
+    NoisePlacement noisePlacement = NoisePlacement::after) {
   const auto experimentPath = Experiment::GetExperimentPath(
       circuitConfig,
       "None",
       "Depolarizing",
       DEFAULT_PHYSICAL_METRIC,
       simulatorIdentifier,
-      "NATIVE");
+      "NATIVE",
+      noisePlacement);
   const std::filesystem::path collatedDir = RESULTS_PATH / "CollatedData" / experimentPath;
   std::filesystem::create_directories(collatedDir);
   WriteData(
@@ -140,14 +142,16 @@ void WriteChannelInfidelityFitData(
 
 void RemoveChannelInfidelityFitData(
     const std::string& circuitConfig,
-    const std::string& simulatorIdentifier = "StabilizerState") {
+    const std::string& simulatorIdentifier = "StabilizerState",
+    NoisePlacement noisePlacement = NoisePlacement::after) {
   const auto experimentPath = Experiment::GetExperimentPath(
       circuitConfig,
       "None",
       "Depolarizing",
       DEFAULT_PHYSICAL_METRIC,
       simulatorIdentifier,
-      "NATIVE");
+      "NATIVE",
+      noisePlacement);
   std::filesystem::remove_all(RESULTS_PATH / "CollatedData" / experimentPath);
 }
 
@@ -1464,8 +1468,9 @@ TEST_F(VisualizationPipelineTest, ChannelInfidelitySingleSimulatorSubtitleInclud
   std::filesystem::remove_all(RESULTS_PATH / "Visualizations" / "ChannelInfidelity");
 
   const std::string circuitConfig = "Memory(+Z)";
-  RemoveChannelInfidelityFitData(circuitConfig, "StabilizerState");
-  WriteChannelInfidelityFitData(circuitConfig, 0.10, "StabilizerState");
+  RemoveChannelInfidelityFitData(circuitConfig, "StabilizerState", NoisePlacement::before);
+  WriteChannelInfidelityFitData(
+      circuitConfig, 0.10, "StabilizerState", NoisePlacement::before);
 
   const std::filesystem::path configPath = testRoot / "channel_infidelity_single_simulator.ini";
   {
@@ -1478,6 +1483,7 @@ TEST_F(VisualizationPipelineTest, ChannelInfidelitySingleSimulatorSubtitleInclud
             << "PhysicalMetric = ChannelInfidelity(WRST)\n"
       << "Encodings = None\n"
       << "Noises = Depolarizing\n"
+      << "NoisePlacement = Before\n"
       << "Decoders = NATIVE\n"
       << "Simulators = StabilizerState\n\n"
       << "[CodeSim]\n"
@@ -1531,6 +1537,10 @@ TEST_F(VisualizationPipelineTest, ChannelInfidelitySingleSimulatorSubtitleInclud
   ASSERT_EQ(combinedPlots.size(), 1u);
   const std::string combinedSvg = ReadTextFile(combinedPlots.front());
   EXPECT_NE(combinedSvg.find("Simulator: StabilizerState"), std::string::npos);
+  EXPECT_NE(combinedSvg.find("Noise Placement: Before"), std::string::npos);
+  EXPECT_NE(
+      combinedPlots.front().string().find("NoisePlacement/Before"),
+      std::string::npos);
 }
 
 TEST_F(VisualizationPipelineTest, ChannelInfidelityMissingSimulatorPrintsOneSummaryAndNoEmptyDirectory) {

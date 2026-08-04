@@ -14,6 +14,7 @@
 #define VISUALIZATION_HELPERS_HPP
 
 #include <Simulation/Visualization/Visualization.hpp>
+#include <Simulation/Utility/Types.hpp>
 
 #include <cstddef>
 #include <filesystem>
@@ -224,6 +225,7 @@ void VisualizeFaultCountInternal(
 /// @param noise Noise name.
 /// @param physicalMetric Physical metric used by the stored run.
 /// @param decoder Decoder name.
+/// @param noisePlacement Configured placement for noise around ordinary operations.
 /// @param referenceNoiseParameter Reference noise parameter.
 /// @param estimators Estimators to load.
 /// @param exactByEstimator Output exact series keyed by estimator and circuit.
@@ -236,6 +238,7 @@ void LoadFaultCountCollatedMaps(
     const std::string& noise,
     const std::string& physicalMetric,
     const std::string& decoder,
+    NoisePlacement noisePlacement,
     double referenceNoiseParameter,
     const std::vector<std::string>& estimators,
     std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
@@ -249,6 +252,7 @@ void LoadFaultCountCollatedMaps(
 /// @param noise Noise name.
 /// @param physicalMetric Physical metric used by the stored run.
 /// @param decoder Decoder name.
+/// @param noisePlacement Configured placement for noise around ordinary operations.
 /// @param referenceNoiseParameter Reference noise parameter.
 /// @param exactByEstimator Exact collated series to augment.
 ////////////////////////////////////////////////////////////
@@ -258,6 +262,7 @@ void AugmentFaultCountCollatedMapsWithTrialCounts(
     const std::string& noise,
     const std::string& physicalMetric,
     const std::string& decoder,
+    NoisePlacement noisePlacement,
     double referenceNoiseParameter,
     std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator);
 

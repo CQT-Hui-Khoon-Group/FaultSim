@@ -56,7 +56,7 @@ std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> Erro
   if (Verbose()) {
     std::filesystem::path faultTex = LOGGING_PATH / "CircuitDiagrams" / GetEncodingIdentifier(true) /
         noise.GetNoiseIdentifier(true) /
-        noise.GetPhysicalMetric(true) /
+        noise.GetPhysicalMetric(true) / "NoisePlacement" / noise.GetNoisePlacementIdentifier() /
         ("fault_trial_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tex");
     std::filesystem::create_directories(faultTex.parent_path());
     CircuitDiagramExportParams faultParams;
@@ -429,18 +429,10 @@ std::vector<FaultEvent> ErrorCorrectionCodeBase::ComputeFaultOutcomes(
         localizedMultipliers[siteIndex],
         noiseParameter);
 
-    const std::pair<std::vector<std::size_t>, std::vector<std::size_t>> scheduleIndices =
-        noise.localization().GetEncodedLocalizedScheduleIndices(circuitLocation.cycleIndex);
-    int prePostSlot = 1;
-    if (!scheduleIndices.second.empty() &&
-        std::find(scheduleIndices.second.begin(), scheduleIndices.second.end(), siteIndex) !=
-            scheduleIndices.second.end()) {
-      prePostSlot = 1;
-    } else if (!scheduleIndices.first.empty() &&
-        std::find(scheduleIndices.first.begin(), scheduleIndices.first.end(), siteIndex) !=
-            scheduleIndices.first.end()) {
-      prePostSlot = 0;
-    }
+    const int prePostSlot =
+        noise.localization().GetEncodedLocalizedNoisePlacement(siteIndex) == NoisePlacement::before
+        ? 0
+        : 1;
 
     const auto& labelIndexMap = GetSerializedFaultOperationLabelIndexMap();
     for (const std::string& operationLabel : operationLabels) {
@@ -1115,6 +1107,7 @@ std::string BuildFaultOutcomeContextCacheKey(
           std::string("PauliFrame"));
   return noise.localization().GetLocalizationIdentifier(true) + "|" +
       BuildFaultOutcomeModelCacheKey(noise) + "|" +
+      "NoisePlacement=" + noise.GetNoisePlacementIdentifier() + "|" +
       BuildDecodingCircuitCacheKey(circuitIdentifier) + "|" +
       (encoding.HasNoisyInitalization() ? "InitNoisy" : "InitIdeal") + "|" +
       BuildDensePauliEigenstateCacheKey(encoding.GetLogicalQubits(), initialization) + "|" +
@@ -1194,6 +1187,8 @@ std::filesystem::path BuildFaultOutcomeCachePath(
       noise.localization().GetLocalizationIdentifier(true) /
       BuildDecodingCircuitCacheKey(circuitIdentifier) /
       BuildFaultOutcomeModelCacheKey(noise) /
+      "NoisePlacement" /
+      noise.GetNoisePlacementIdentifier() /
       (encoding.HasNoisyInitalization() ? "InitNoisy" : "InitIdeal") /
       BuildDensePauliEigenstateCacheKey(encoding.GetLogicalQubits(), initialization) /
       (encoding.HasNoisyObservables() ? "ObservableNoisy" : "ObservableIdeal") /
@@ -1216,6 +1211,8 @@ std::filesystem::path BuildMWPMTopologyCacheRoot(
       noise.localization().GetLocalizationIdentifier(true) /
       BuildDecodingCircuitCacheKey(circuitIdentifier) /
       BuildNoiseChannelCacheKey(noise) /
+      "NoisePlacement" /
+      noise.GetNoisePlacementIdentifier() /
       "MWPM" /
       (encoding.HasNoisyInitalization() ? "InitNoisy" : "InitIdeal") /
       BuildDensePauliEigenstateCacheKey(encoding.GetLogicalQubits(), initialization) /
@@ -1237,6 +1234,7 @@ std::string BuildMWPMTopologyCacheContextKey(
       noise.localization().GetLocalizationIdentifier(true) + "|" +
       BuildDecodingCircuitCacheKey(circuitIdentifier) + "|" +
       BuildNoiseChannelCacheKey(noise) + "|" +
+      "NoisePlacement=" + noise.GetNoisePlacementIdentifier() + "|" +
       (encoding.HasNoisyInitalization() ? "InitNoisy" : "InitIdeal") + "|" +
       BuildDensePauliEigenstateCacheKey(encoding.GetLogicalQubits(), initialization) + "|" +
       (encoding.HasNoisyObservables() ? "ObservableNoisy" : "ObservableIdeal") + "|" +

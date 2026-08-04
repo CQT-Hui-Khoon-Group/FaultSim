@@ -145,6 +145,8 @@ void CodeCapacity::Initialize(
 
     encodedCycleOffset += maxSubcircuitDepth;
   }
+
+  ConstructNoisePlacementMap(noise);
 }
 
 bool CodeCapacity::IsNoisyOperation(

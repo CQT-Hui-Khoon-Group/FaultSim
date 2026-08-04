@@ -33,10 +33,11 @@ CircuitBase::CircuitBase(
     const std::string& encodingScheme,
     const std::vector<std::string>& decoderNames,
     const std::string& simulatorIdentifier,
-    const bool quickSimulation)
+    const bool quickSimulation,
+    const NoisePlacement noisePlacement)
     : circuitIdentifier(circuitConfig),
       quickSimulation(quickSimulation),
-      noise(noiseScheme, noiseRange, physicalMetric),
+      noise(noiseScheme, noiseRange, physicalMetric, noisePlacement),
       encoding(encodingScheme, simulatorIdentifier),
       decoding(decoderNames) {}
 
@@ -60,14 +61,10 @@ void CircuitBase::Setup(
   idealCircuitObservableExpectation = CalculateIdealCircuitObservableExpectation();
 
   std::filesystem::path outTex = RESULTS_PATH / "Visualizations" / "CircuitDiagrams" / GetCircuitIdentifier(true) /
-      encoding().GetEncodingIdentifier(true) / noise.GetNoiseIdentifier(true) / noise.GetPhysicalMetric(true) / ("conceptual_unique.tex");
+      encoding().GetEncodingIdentifier(true) / noise.GetNoiseIdentifier(true) / noise.GetPhysicalMetric(true) /
+      "NoisePlacement" / noise.GetNoisePlacementIdentifier() / ("conceptual_unique.tex");
   const std::filesystem::path outPdf = outTex.parent_path() / (outTex.stem().string() + ".pdf");
   if (Verbose() && (!std::filesystem::exists(outPdf) || RESET_CACHE)) {
-    std::vector<std::pair<CircuitLocation, std::string>> conceptualSites;
-    for (const auto& [loc, chIdx] : noise.localization().GetEncodedLocalizedSchedule()) {
-      conceptualSites.push_back({loc, "\\mathcal{N}_{" + std::to_string(chIdx) + "}"});
-    }
-    
     std::filesystem::create_directories(outTex.parent_path());
     std::cout << "Conceptual Circuit Diagram: Building...\n";
     auto start = std::chrono::steady_clock::now();
@@ -75,7 +72,7 @@ void CircuitBase::Setup(
     params.outputTex = std::move(outTex);
     params.mode = CircuitDiagramMode::Conceptual;
     params.encodedCircuit = &encoding().GetEncodedCircuit();
-    params.conceptualNoiseSites = std::move(conceptualSites);
+    params.conceptualNoiseSites = BuildConceptualNoiseSites(noise);
     params.evolveBatches.clear();
     ExportCircuitDiagram(params);
     auto end = std::chrono::steady_clock::now();

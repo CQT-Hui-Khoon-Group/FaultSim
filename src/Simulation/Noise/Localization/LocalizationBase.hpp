@@ -445,15 +445,26 @@ class LocalizationBase {
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves pre- and post-ideal localized schedule indices for a noisy cycle.
     ///
-    /// Measurement locations are returned in the pre-ideal slot so measurement
-    /// noise is applied before the ideal measurement. All other locations are
-    /// returned in the post-ideal slot.
+    /// Locations are partitioned according to the resolved noise-placement policy.
     ///
     /// @param noisyCycleIndex Noisy cycle index to query.
     /// @return Pair of vectors: pre-ideal indices, then post-ideal indices.
     ////////////////////////////////////////////////////////////
     const std::pair<std::vector<std::size_t>, std::vector<std::size_t>>& GetEncodedLocalizedScheduleIndices(
         std::uint64_t noisyCycleIndex) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns the resolved placement of one encoded localized site.
+    ///
+    /// The result is read from the pre/post partition constructed by
+    /// @c ConstructNoiseMap, keeping all downstream consumers on one policy.
+    ///
+    /// @param localizedScheduleIndex Index into @c GetEncodedLocalizedSchedule().
+    /// @return Resolved pre- or post-ideal placement.
+    /// @throws std::out_of_range If @p localizedScheduleIndex is outside the localized schedule.
+    /// @throws std::runtime_error If the site is missing from the pre/post partition or appears in both slots.
+    ////////////////////////////////////////////////////////////
+    NoisePlacement GetEncodedLocalizedNoisePlacement(std::size_t localizedScheduleIndex) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Creates a copy of the derived LocalizationBase object.
@@ -500,6 +511,17 @@ class LocalizationBase {
     ////////////////////////////////////////////////////////////
     double GetLocalizedPhysicalMetricMultiplier(
         const CircuitLocation& circuitLocation) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Partitions localized schedule indices into pre-ideal and post-ideal slots.
+    ///
+    /// Derived localization strategies call this after populating the encoded
+    /// localized schedule so placement is available before channel-map construction.
+    ///
+    /// @param noise The active noise configuration used to resolve each operation.
+    ////////////////////////////////////////////////////////////
+    void ConstructNoisePlacementMap(
+        const Noise& noise);
 
     ////////////////////////////////////////////////////////////
     /// @brief Loads fault distribution from a binary file.

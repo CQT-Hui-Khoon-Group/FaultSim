@@ -52,7 +52,7 @@ std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> None
   if (Verbose()) {
     std::filesystem::path faultTex = LOGGING_PATH / "CircuitDiagrams" / GetEncodingIdentifier(true) /
         noise.GetNoiseIdentifier(true) /
-        noise.GetPhysicalMetric(true) /
+        noise.GetPhysicalMetric(true) / "NoisePlacement" / noise.GetNoisePlacementIdentifier() /
         ("fault_trial_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tex");
     std::filesystem::create_directories(faultTex.parent_path());
     CircuitDiagramExportParams faultParams;

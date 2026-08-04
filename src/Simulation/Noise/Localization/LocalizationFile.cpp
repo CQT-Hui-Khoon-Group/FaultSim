@@ -155,6 +155,8 @@ void LocalizationFile::Initialize(
 
     encodedCycleOffset += maxSubcircuitDepth;
   }
+
+  ConstructNoisePlacementMap(noise);
 }
 
 bool LocalizationFile::IsNoisyOperation(

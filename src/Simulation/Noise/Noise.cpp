@@ -12,14 +12,17 @@
 #include "Noise.hpp"
 
 #include <Simulation/Utility/Numeric.hpp>
+#include <Simulation/Utility/Operations.hpp>
 
 #include <limits>
 
 Noise::Noise(
     const std::string& noiseScheme,
     const std::tuple<double, double, std::size_t>& noiseRange,
-    const std::string& physicalMetric)
-    : noiseRange(noiseRange) {
+    const std::string& physicalMetric,
+    const NoisePlacement noisePlacement)
+    : noiseRange(noiseRange),
+      noisePlacement(noisePlacement) {
   {
     const auto [metricRoot, metricArgs] = ParseParameterizedIdentifier(physicalMetric);
     if (metricRoot != "ChannelInfidelity") {
@@ -95,6 +98,30 @@ std::string Noise::ConstructNoiseIdentifier(
     noiseIdentifier = FilesystemPathSanitizer(noiseIdentifier);
   }
   return noiseIdentifier;
+}
+
+NoisePlacement Noise::GetConfiguredNoisePlacement() const {
+  return noisePlacement;
+}
+
+NoisePlacement Noise::ResolveNoisePlacement(
+    const std::string& operationType) const {
+  if (SINGLE_QUBIT_MEASUREMENT_PRIMITIVE_TO_BASIS.contains(operationType)) {
+    return NoisePlacement::before;
+  }
+  if (SINGLE_QUBIT_RESET_PRIMITIVE_TO_PAULI_EIGENSTATE.contains(operationType)) {
+    return NoisePlacement::after;
+  }
+  return noisePlacement;
+}
+
+std::string Noise::GetNoisePlacementIdentifier() const {
+  return ConstructNoisePlacementIdentifier(noisePlacement);
+}
+
+std::string Noise::ConstructNoisePlacementIdentifier(
+    const NoisePlacement noisePlacement) {
+  return NoisePlacementToString(noisePlacement);
 }
 
 void Noise::ParseNoiseSchemeFile(

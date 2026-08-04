@@ -171,6 +171,8 @@ void Phenomenological::Initialize(
 
     encodedCycleOffset += maxSubcircuitDepth;
   }
+
+  ConstructNoisePlacementMap(noise);
 }
 
 bool Phenomenological::IsNoisyOperation(

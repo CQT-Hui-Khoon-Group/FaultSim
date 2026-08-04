@@ -195,15 +195,22 @@ TEST_F(StateVectorTest, AppliesMeasurementNoiseBeforeIdealMeasurement) {
   }
   const QubitCoordinates qubit{{0}};
   const CircuitLayout measurementLayout = BuildStateVectorMzMeasurementLayout(qubit);
-  Noise noise("Unitary(X)[CircuitLevel]", {1.0, 1.0, 1});
-  Encoding encoding("None", "StateVector");
-  InitializeStateVectorMeasurementNoise(noise, encoding, measurementLayout);
+  for (const NoisePlacement placement : {NoisePlacement::before, NoisePlacement::after}) {
+    Noise noise(
+        "Unitary(X)[CircuitLevel]",
+        {1.0, 1.0, 1},
+        "ChannelInfidelity(WRST)",
+        placement);
+    Encoding encoding("None", "StateVector");
+    InitializeStateVectorMeasurementNoise(noise, encoding, measurementLayout);
 
-  StateVector state(1, rng);
-  EXPECT_NO_THROW(state.Evolve({measurementLayout}, SampledFaultConfiguration{}, noise));
-  const auto& measurementHistory = state.GetMeasurementRegister();
-  ASSERT_FALSE(measurementHistory.empty());
-  const auto& outcomes = measurementHistory.rbegin()->second;
-  ASSERT_TRUE(outcomes.contains(qubit));
-  EXPECT_EQ(outcomes.at(qubit), -1);
+    StateVector state(1, rng);
+    EXPECT_NO_THROW(state.Evolve({measurementLayout}, SampledFaultConfiguration{}, noise));
+    const auto& measurementHistory = state.GetMeasurementRegister();
+    ASSERT_FALSE(measurementHistory.empty());
+    const auto& outcomes = measurementHistory.rbegin()->second;
+    ASSERT_TRUE(outcomes.contains(qubit));
+    EXPECT_EQ(outcomes.at(qubit), -1)
+        << "placement=" << NoisePlacementToString(placement);
+  }
 }
