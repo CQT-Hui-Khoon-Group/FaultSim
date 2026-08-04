@@ -15,6 +15,7 @@
 #include <Simulation/Experiment/ExperimentHelpers.hpp>
 #include <Simulation/Utility/Utility.hpp>
 
+#include <alglib/optimization.h>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -482,9 +483,112 @@ std::pair<bool, ProgressStats> Experiment::Converged(
   return {allStrataConverged || commitProbeBatch, progressStats};
 }
 
+double Experiment::ComputeFaultProbabilityScalingExponent(
+    const std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>>&
+        projectedFaultDistributions) const {
+  std::vector<double> logChannelInfidelities;
+  std::vector<double> logExpectedFaultCounts;
+  std::vector<double> laneWeights;
+  logChannelInfidelities.reserve(projectedFaultDistributions.size());
+  logExpectedFaultCounts.reserve(projectedFaultDistributions.size());
+  laneWeights.reserve(projectedFaultDistributions.size());
+
+  for (const auto& [channelInfidelity, faultDistribution] : projectedFaultDistributions) {
+    if (!(channelInfidelity > 0.0)) {
+      continue;
+    }
+
+    double expectedFaultCount = 0.0;
+    for (const auto& [faultCount, probability] : faultDistribution) {
+      expectedFaultCount += faultCount * probability;
+    }
+    if (!(expectedFaultCount > 0.0)) {
+      continue;
+    }
+
+    const double laneWeight = std::exp(-expectedFaultCount);
+    logChannelInfidelities.push_back(std::log(channelInfidelity));
+    logExpectedFaultCounts.push_back(std::log(expectedFaultCount));
+    laneWeights.push_back(laneWeight);
+  }
+
+  if (logChannelInfidelities.size() < 2) {
+    return 0.0;
+  }
+
+  const double maximumLaneWeight =
+      *std::max_element(laneWeights.begin(), laneWeights.end());
+  if (!(maximumLaneWeight > 0.0)) {
+    return 0.0;
+  }
+  for (double& laneWeight : laneWeights) {
+    laneWeight /= maximumLaneWeight;
+  }
+
+  const double laneWeightSum = std::accumulate(laneWeights.begin(), laneWeights.end(), 0.0);
+  if (!(laneWeightSum > 0.0)) {
+    return 0.0;
+  }
+
+  double weightedLogChannelMean = 0.0;
+  double weightedLogFaultMean = 0.0;
+  for (std::size_t laneIndex = 0; laneIndex < laneWeights.size(); ++laneIndex) {
+    weightedLogChannelMean += laneWeights[laneIndex] * logChannelInfidelities[laneIndex];
+    weightedLogFaultMean += laneWeights[laneIndex] * logExpectedFaultCounts[laneIndex];
+  }
+  weightedLogChannelMean /= laneWeightSum;
+  weightedLogFaultMean /= laneWeightSum;
+
+  double weightedCovariance = 0.0;
+  double weightedChannelVariance = 0.0;
+  for (std::size_t laneIndex = 0; laneIndex < laneWeights.size(); ++laneIndex) {
+    const double centeredChannel = logChannelInfidelities[laneIndex] - weightedLogChannelMean;
+    const double centeredFaultCount = logExpectedFaultCounts[laneIndex] - weightedLogFaultMean;
+    weightedCovariance += laneWeights[laneIndex] * centeredChannel * centeredFaultCount;
+    weightedChannelVariance += laneWeights[laneIndex] * centeredChannel * centeredChannel;
+  }
+
+  if (!(weightedChannelVariance > std::numeric_limits<double>::epsilon())) {
+    return 0.0;
+  }
+
+  const double scalingExponent = weightedCovariance / weightedChannelVariance;
+  return (std::isfinite(scalingExponent) && (scalingExponent > 0.0)) ? scalingExponent : 0.0;
+}
+
+std::size_t Experiment::LogicalSuppressionOrder(
+    const std::string& decoderIdentifier) const {
+  const std::string canonicalDecoderIdentifier =
+      Decoding::ConstructDecoderIdentifier(decoderIdentifier);
+  if (!circuit().encoding().DecoderPreservesCodeDistance(canonicalDecoderIdentifier)) {
+    return 0;
+  }
+
+  std::size_t logicalOrder = std::numeric_limits<std::size_t>::max();
+  bool hasCorrectionCapacity = false;
+  for (const auto& [errorType, distance] : circuit().encoding().GetCorrectionCapacities()) {
+    (void)(errorType);
+    if (distance == 0) {
+      continue;
+    }
+
+    const std::size_t decoderLogicalOrder = (distance - 1U) / 2U + 1U;
+    logicalOrder = std::min(logicalOrder, decoderLogicalOrder);
+    hasCorrectionCapacity = true;
+  }
+
+  return hasCorrectionCapacity ? logicalOrder : 0;
+}
+
 std::size_t Experiment::IdealFaultCountUpperBound() const {
   if (!circuit().CheckQuickSimulation()) {
     return 0;
+  }
+
+  for (const auto& decoderIdentifier : circuit().decoding.GetDecoderIdentifiers()) {
+    if (!circuit().encoding().DecoderPreservesCodeDistance(decoderIdentifier)) {
+      return 0;
+    }
   }
 
   const auto& correctionCapacities = circuit().encoding().GetCorrectionCapacities();
@@ -658,9 +762,12 @@ Experiment::ModelData(
     const std::map<std::size_t, std::tuple<double, double>>& faultData,
     const double confidenceLevel,
     const std::string& circuitConfig,
+    const std::string& decoderIdentifier,
     const std::vector<std::size_t>& faultCounts,
     std::vector<std::pair<std::size_t, double>> faultCountFitWeights,
-    const std::pair<std::size_t, bool> explicitEndpointFaultCount) const {
+    const std::pair<std::size_t, bool> explicitEndpointFaultCount,
+    const std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>>&
+        projectedFaultDistributions) const {
   const std::size_t shiftFaultCountLeft = IdealFaultCountUpperBound();
   const auto& circuitIdeals = circuit().GetIdealCircuitObservableExpectation();
   const auto idealIt = circuitIdeals.find(circuitConfig);
@@ -723,6 +830,10 @@ Experiment::ModelData(
     bool covarianceAvailable = false;
     Eigen::Matrix3d covariance = Eigen::Matrix3d::Zero();
     alglib::lsfitreport report;
+    std::vector<std::size_t> fittedFaultCounts;
+    std::vector<double> observedFidelities;
+    std::vector<double> squaredResidualWeights;
+    std::vector<double> informationWeights;
   };
 
   const auto FitLogisticModel =
@@ -751,11 +862,15 @@ Experiment::ModelData(
             const auto [maxMean, maxVariance] = endpointIt->second;
             endpointObservedMean = maxMean;
             stratumKind = ClassifyFaultStratum(maxMean, maxVariance, asymptoteTop, true);
+          } else if (hasMaxSampledFaultCount) {
+            const auto [maxMean, maxVariance] = fitSourceFaultData.at(maxSampledFaultCount);
+            endpointObservedMean = maxMean;
+            stratumKind = ClassifyFaultStratum(maxMean, maxVariance, asymptoteTop, true);
           }
 
           fit.endpointMean = 0.5;
           if (stratumKind == 1) {
-            fit.endpointMean = endpointObservedMean < 0.5 ? 0.0 : 1.0;
+            fit.endpointMean = (endpointObservedMean < 0.5) ? 0.0 : 1.0;
           }
           fit.asymptoteBottom = fit.endpointMean;
           fit.hasEndpointAnchor = true;
@@ -818,12 +933,13 @@ Experiment::ModelData(
           }
           const auto [mean, variance] = stats;
           predictors[rowIndex][0] =
-              faultCount > shiftFaultCountLeft ? faultCount - shiftFaultCountLeft : 0;
+              (faultCount > shiftFaultCountLeft) ? faultCount - shiftFaultCountLeft : 0;
           responses[rowIndex] = 0.0;
           weights[rowIndex] = 0.0;
+          double objectiveWeight = 0.0;
           if (mean >= 0.0 && mean <= 1.0) {
             responses[rowIndex] = mean;
-            const double objectiveWeight = FitWeightFactor(faultCount);
+            objectiveWeight = FitWeightFactor(faultCount);
             const bool assumedEndpointRow =
                 fit.hasEndpointAnchor &&
                 fit.endpointAnchorAssumed &&
@@ -836,6 +952,11 @@ Experiment::ModelData(
                   : std::sqrt(objectiveWeight);
             }
           }
+          fit.fittedFaultCounts.push_back(faultCount);
+          fit.observedFidelities.push_back(responses[rowIndex]);
+          fit.squaredResidualWeights.push_back(weights[rowIndex] * weights[rowIndex]);
+          fit.informationWeights.push_back(
+              (variance > 0.0) ? objectiveWeight / variance : 0.0);
           rowIndex++;
         }
 
@@ -854,48 +975,182 @@ Experiment::ModelData(
         fit.scaleC = std::max(coeffs[1], 1e-6);
         fit.steepnessG = coeffs[2];
         fit.succeeded = true;
-
-        Eigen::Matrix3d information = Eigen::Matrix3d::Zero();
-        for (const auto& [faultCount, stats] : fitSourceFaultData) {
-          if (faultCount <= shiftFaultCountLeft) {
-            continue;
-          }
-          const auto [mean, variance] = stats;
-          if (mean < 0.0 || mean > 1.0 || variance <= 0.0) {
-            continue;
-          }
-          const double objectiveWeight = FitWeightFactor(faultCount);
-          if (!(objectiveWeight > 0.0)) {
-            continue;
-          }
-          const double x = faultCount > shiftFaultCountLeft ? faultCount - shiftFaultCountLeft : 0;
-          const double shiftedX = std::max(0.0, x - fit.shiftB);
-          const double ratio = shiftedX / fit.scaleC;
-          if (ratio <= 0.0) {
-            continue;
-          }
-          const double t = std::pow(ratio, fit.steepnessG);
-          const double q = 1.0 + t;
-          if (!std::isfinite(t) || !std::isfinite(q) || q <= 0.0) {
-            continue;
-          }
-          const double amplitude = asymptoteTop - fit.asymptoteBottom;
-          const double common = amplitude * fit.steepnessG * t / (q * q);
-          const std::array<double, 3> gradient = {
-              common / shiftedX,
-              common / fit.scaleC,
-              -amplitude * t * std::log(ratio) / (q * q)};
-          for (Eigen::Index i = 0; i < 3; ++i) {
-            for (Eigen::Index j = 0; j < 3; ++j) {
-              information(i, j) += objectiveWeight * gradient[i] * gradient[j] / variance;
-            }
-          }
-        }
-        fit.covarianceAvailable = InvertInformationMatrix(information, fit.covariance);
         return fit;
       };
 
-  const LogisticFitResult predictorFit = FitLogisticModel(faultData);
+  LogisticFitResult predictorFit = FitLogisticModel(faultData);
+
+  const std::size_t targetOrder = LogicalSuppressionOrder(decoderIdentifier);
+  const double scalingExponent =
+      ComputeFaultProbabilityScalingExponent(projectedFaultDistributions);
+  const double firstUncorrectableFaultCount = shiftFaultCountLeft + 1.0;
+  const double availableSuppressionOrder = scalingExponent * firstUncorrectableFaultCount;
+  const double projectedOrderDeficit = std::max(0.0, targetOrder - availableSuppressionOrder);
+  constexpr double projectedOrderDeficitTolerance = 1e-3;
+  const bool applyProjectedOrderFit =
+      predictorFit.succeeded &&
+      (targetOrder > 0) &&
+      (scalingExponent > 0.0) &&
+      (projectedFaultDistributions.size() >= 2) &&
+      (std::abs(asymptoteTop - predictorFit.asymptoteBottom) >
+       std::numeric_limits<double>::epsilon()) &&
+      (projectedOrderDeficit > projectedOrderDeficitTolerance);
+
+  ProjectedOrderFitContext projectedOrderContext;
+  double minimumShiftB = 0.0;
+  double maximumShiftB = std::numeric_limits<double>::infinity();
+  double minimumScaleC = 1e-6;
+  double minimumSteepnessG = 1.0;
+  double maximumSteepnessG = std::numeric_limits<double>::infinity();
+  bool projectedOrderFitApplied = false;
+  constexpr double normalizedConstraintTarget = 1.0;
+  constexpr double normalizedConstraintTolerance = 1e-4;
+
+  if (applyProjectedOrderFit) {
+    projectedOrderContext.faultCounts = predictorFit.fittedFaultCounts;
+    projectedOrderContext.observedFidelities = predictorFit.observedFidelities;
+    projectedOrderContext.squaredResidualWeights = predictorFit.squaredResidualWeights;
+    projectedOrderContext.projectedFaultDistributions = projectedFaultDistributions;
+    projectedOrderContext.shiftFaultCountLeft = shiftFaultCountLeft;
+    projectedOrderContext.endpointFaultCount = predictorFit.endpointFaultCount;
+    projectedOrderContext.asymptoteTop = asymptoteTop;
+    projectedOrderContext.asymptoteBottom = predictorFit.asymptoteBottom;
+    projectedOrderContext.targetOrder = targetOrder;
+    projectedOrderContext.projectedOrderTolerance = 0.01;
+    projectedOrderContext.enforceEndpoint = predictorFit.hasEndpointAnchor;
+
+    alglib::real_1d_array parameters;
+    parameters.setlength(3);
+
+    const double expectedDamagingFaultCount =
+        targetOrder / scalingExponent;
+    maximumShiftB = std::max(
+        0.0,
+        expectedDamagingFaultCount - firstUncorrectableFaultCount);
+    minimumShiftB = std::max(0.0, maximumShiftB - 1.0);
+    minimumSteepnessG = targetOrder;
+    maximumSteepnessG = targetOrder + 1.0;
+
+    for (const auto& [channelInfidelity, faultDistribution] : projectedFaultDistributions) {
+      (void)(channelInfidelity);
+      double expectedFaultCount = 0.0;
+      double expectedSquaredFaultCount = 0.0;
+      for (const auto& [faultCount, probability] : faultDistribution) {
+        expectedFaultCount += faultCount * probability;
+        expectedSquaredFaultCount += faultCount * faultCount * probability;
+      }
+      const double faultCountVariance = std::max(
+          0.0,
+          expectedSquaredFaultCount - expectedFaultCount * expectedFaultCount);
+      minimumScaleC = std::max(
+          minimumScaleC,
+          expectedFaultCount + std::sqrt(faultCountVariance));
+    }
+
+    parameters[0] = maximumShiftB;
+    parameters[1] = std::max(minimumScaleC, expectedDamagingFaultCount);
+    parameters[2] = minimumSteepnessG;
+
+    alglib::real_1d_array lowerBounds = "[0.0, 1e-6, 1.0]";
+    alglib::real_1d_array upperBounds = "[+inf, +inf, +inf]";
+    lowerBounds[0] = minimumShiftB;
+    lowerBounds[1] = minimumScaleC;
+    lowerBounds[2] = minimumSteepnessG;
+    upperBounds[0] = maximumShiftB;
+    upperBounds[2] = maximumSteepnessG;
+
+    alglib::real_1d_array parameterScales;
+    parameterScales.setlength(3);
+    parameterScales[0] = std::max(1.0, maximumShiftB);
+    parameterScales[1] = std::max(1.0, predictorFit.scaleC);
+    parameterScales[2] = std::max(1.0, projectedOrderContext.targetOrder);
+
+    alglib::real_1d_array nonlinearLowerBounds = "[-1.0, -inf]";
+    alglib::real_1d_array nonlinearUpperBounds = "[1.0, +inf]";
+    nonlinearUpperBounds[1] = normalizedConstraintTarget;
+    alglib::minnlcstate state;
+    alglib::minnlcreport report;
+    try {
+      alglib::minnlccreatef(parameters, 1e-5, state);
+      alglib::minnlcsetbc(state, lowerBounds, upperBounds);
+      alglib::minnlcsetscale(state, parameterScales);
+      alglib::minnlcsetnlc2(state, nonlinearLowerBounds, nonlinearUpperBounds);
+      alglib::minnlcsetalgosqp(state);
+      alglib::minnlcsetcond(state, 1e-8, 0);
+      alglib::minnlcoptimize(
+          state,
+          ProjectedOrderLogisticObjective,
+          nullptr,
+          &projectedOrderContext);
+      alglib::minnlcresults(state, parameters, report);
+    } catch (const alglib::ap_error& error) {
+      throw std::runtime_error(
+          "Experiment::ModelData: projected-order optimization failed: " + error.msg);
+    }
+
+    if (report.terminationtype <= 0) {
+      throw std::runtime_error("Experiment::ModelData: projected-order optimization failed");
+    }
+
+    alglib::real_1d_array objectiveValues;
+    objectiveValues.setlength(3);
+    ProjectedOrderLogisticObjective(parameters, objectiveValues, &projectedOrderContext);
+    if ((std::abs(objectiveValues[1]) > 1.0 + normalizedConstraintTolerance) ||
+        (objectiveValues[2] > 1.0 + normalizedConstraintTolerance)) {
+      throw std::runtime_error(
+          "Experiment::ModelData: projected-order fit violates its constraints");
+    }
+
+    predictorFit.shiftB = parameters[0];
+    predictorFit.scaleC = parameters[1];
+    predictorFit.steepnessG = parameters[2];
+    projectedOrderFitApplied = true;
+  }
+
+  if (predictorFit.succeeded) {
+    Eigen::Matrix3d information = Eigen::Matrix3d::Zero();
+    for (std::size_t rowIndex = 0; rowIndex < predictorFit.fittedFaultCounts.size(); ++rowIndex) {
+      const double informationWeight = predictorFit.informationWeights[rowIndex];
+      if (!(informationWeight > 0.0)) {
+        continue;
+      }
+
+      const std::size_t faultCount = predictorFit.fittedFaultCounts[rowIndex];
+      const double shiftedFaultCount =
+          (faultCount > shiftFaultCountLeft) ? faultCount - shiftFaultCountLeft : 0.0;
+      const double transitionedFaultCount =
+          std::max(0.0, shiftedFaultCount - predictorFit.shiftB);
+      const double ratio = transitionedFaultCount / predictorFit.scaleC;
+      if (!(ratio > 0.0)) {
+        continue;
+      }
+
+      const double transitionPower = std::pow(ratio, predictorFit.steepnessG);
+      const double denominator = 1.0 + transitionPower;
+      if (!std::isfinite(transitionPower) ||
+          !std::isfinite(denominator) ||
+          !(denominator > 0.0)) {
+        continue;
+      }
+
+      const double amplitude = asymptoteTop - predictorFit.asymptoteBottom;
+      const double common =
+          amplitude * predictorFit.steepnessG * transitionPower /
+          (denominator * denominator);
+      const std::array<double, 3> gradient = {
+          common / transitionedFaultCount,
+          common / predictorFit.scaleC,
+          -amplitude * transitionPower * std::log(ratio) /
+              (denominator * denominator)};
+      for (Eigen::Index i = 0; i < 3; ++i) {
+        for (Eigen::Index j = 0; j < 3; ++j) {
+          information(i, j) += informationWeight * gradient[i] * gradient[j];
+        }
+      }
+    }
+    predictorFit.covarianceAvailable =
+        InvertInformationMatrix(information, predictorFit.covariance);
+  }
 
   std::vector<std::tuple<double, double>> parameterCIs(3);
   if (predictorFit.succeeded && predictorFit.covarianceAvailable) {
@@ -911,7 +1166,7 @@ Experiment::ModelData(
         zScore * std::sqrt(std::max(0.0, predictorFit.covariance(2, 2)))};
   }
 
-  const auto EvaluateLogistic = [asymptoteTop,  shiftFaultCountLeft](
+  const auto EvaluateLogistic = [asymptoteTop, shiftFaultCountLeft](
       const std::size_t faultCount,
       const double asymptoteBottom,
       const double sampledB,
@@ -920,10 +1175,13 @@ Experiment::ModelData(
     if (faultCount <= shiftFaultCountLeft) {
       return std::clamp(asymptoteTop, 0.0, 1.0);
     }
-    const double x = faultCount > shiftFaultCountLeft ? faultCount - shiftFaultCountLeft : 0;
-    const double shiftedX = std::max(0.0, x - sampledB);
-    const double t = std::pow(shiftedX / sampledC, sampledG);
-    return std::clamp(asymptoteBottom + (asymptoteTop - asymptoteBottom) / (1.0 + t), 0.0, 1.0);
+    return EvaluateFixedAsymptoteLogistic(
+        faultCount - shiftFaultCountLeft,
+        asymptoteTop,
+        asymptoteBottom,
+        sampledB,
+        sampledC,
+        sampledG);
   };
 
   const double predictorAsymptoteBottom = predictorFit.asymptoteBottom;
@@ -1029,15 +1287,36 @@ Experiment::ModelData(
             const Eigen::Vector3d sampledParameters =
                 nominalParameters + covarianceFactor * standardNormalSample;
             if (!sampledParameters.allFinite() ||
-                sampledParameters[0] < 0.0 ||
-                sampledParameters[1] < 1e-6 ||
-                sampledParameters[2] < 1.0) {
+                (sampledParameters[0] < minimumShiftB) ||
+                (projectedOrderFitApplied && (sampledParameters[0] > maximumShiftB)) ||
+                (sampledParameters[1] < minimumScaleC) ||
+                (sampledParameters[2] < minimumSteepnessG) ||
+                (sampledParameters[2] > maximumSteepnessG)) {
               continue;
             }
 
             const double sampledB = sampledParameters[0];
             const double sampledC = sampledParameters[1];
             const double sampledG = sampledParameters[2];
+            if (projectedOrderFitApplied) {
+              alglib::real_1d_array sampledCoefficients;
+              sampledCoefficients.setlength(3);
+              sampledCoefficients[0] = sampledB;
+              sampledCoefficients[1] = sampledC;
+              sampledCoefficients[2] = sampledG;
+
+              alglib::real_1d_array sampledObjectiveValues;
+              sampledObjectiveValues.setlength(3);
+              ProjectedOrderLogisticObjective(
+                  sampledCoefficients,
+                  sampledObjectiveValues,
+                  &projectedOrderContext);
+              if ((std::abs(sampledObjectiveValues[1]) > 1.0 + normalizedConstraintTolerance) ||
+                  (sampledObjectiveValues[2] > 1.0 + normalizedConstraintTolerance)) {
+                continue;
+              }
+            }
+
             for (std::size_t faultIndex = 0; faultIndex < faultCountSize; ++faultIndex) {
               const std::size_t faultCount = faultCounts[faultIndex];
               samplesByFaultIndex[faultIndex].push_back(
@@ -1211,7 +1490,6 @@ std::set<std::size_t> Experiment::AdaptiveSamples(
     bool needsMoreSamplesForComparison = false;
     bool meaningfulChangeDetected = false;
     for (const auto& [decoderName, circuitFaultData] : convergedFaultCountResults) {
-      (void)(decoderName);
       for (const auto& [circuitConfig, faultData] : circuitFaultData) {
         inspectedAnyCircuit = true;
         if (!faultData.contains(currentFaultCount)) {
@@ -1237,11 +1515,11 @@ std::set<std::size_t> Experiment::AdaptiveSamples(
         }
 
         auto [baselinePredictor, baselineParameterCIs, baselineFitSeries] =
-            ModelData(baselineFaultData, confidenceLevel, circuitConfig);
+            ModelData(baselineFaultData, confidenceLevel, circuitConfig, decoderName);
         (void)(baselineParameterCIs);
         (void)(baselineFitSeries);
         auto [fullPredictor, fullParameterCIs, fullFitSeries] =
-            ModelData(fullFaultData, confidenceLevel, circuitConfig);
+            ModelData(fullFaultData, confidenceLevel, circuitConfig, decoderName);
         (void)(fullParameterCIs);
         (void)(fullFitSeries);
 

@@ -85,6 +85,7 @@ SteaneCode::SteaneCode(
           ConstructParameterizedIdentifier("SteaneCode", NormalizeArgumentFormat(encodingArgs)),
           simulatorIdentifier) {
   supportedDecoderIdentifiers.insert("MWPM");
+  distancePreservingDecoderIdentifiers.insert(NATIVE_DECODER_IDENTIFIER);
   const std::string normalizedArgs = NormalizeArgumentFormat(encodingArgs);
   auto [errorCorrectionFrequencyStr, numSyndromeRoundsStr] = SplitStringFirstDelimiter(normalizedArgs, '|');
   errorCorrectionFrequency = ParsePositiveSize(

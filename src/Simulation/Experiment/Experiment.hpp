@@ -250,18 +250,25 @@ class Experiment {
         const std::vector<std::string>& estimators);
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
-    /// @brief Fit a weighted logistic model to fault-count data with fixed asymptotes.
+    /// @brief Fits a weighted logistic model to fault-count data with fixed asymptotes.
     ///
-    /// Left asymptote @c A is the circuit ideal for @p circuitConfig; right asymptote @c D is data-driven.
+    /// The left asymptote is the circuit ideal for @p circuitConfig. The right asymptote is
+    /// selected from canonical endpoint behavior. When @p decoderIdentifier preserves code
+    /// distance and complete @p projectedFaultDistributions are supplied, the final parameters
+    /// minimize weighted fault-data error subject to the decoder-supported projected logical
+    /// order and endpoint constraints.
     ///
     /// @param faultData        faultCount -> {mean , variance}.
     /// @param confidenceLevel  two-sided confidence level (0 < level < 100).
     /// @param circuitConfig    component id selecting the ideal left asymptote.
+    /// @param decoderIdentifier Decoder name or canonical identifier used for the fitted fault-count data.
     /// @param faultCounts      @c k grid for fit export; empty omits the third return value.
     /// @param faultCountFitWeights Optional @c {k, weight} pairs for the fit objective.
     /// @param explicitEndpointFaultCount Optional inclusive right endpoint for the fitted
     ///        fault-count domain as @c {k, enabled}. When disabled, the largest observed
     ///        @p faultData key is used.
+    /// @param projectedFaultDistributions Channel infidelities paired with the complete
+    ///        fault-count distributions used to enforce a decoder-supported logical order.
     ///
     /// @return
     ///     - Point predictor: @c k -> @c {nominal logistic mean, 0} (adaptive / stratified use).
@@ -282,9 +289,12 @@ class Experiment {
         const std::map<std::size_t, std::tuple<double, double>>& faultData,
         double confidenceLevel,
         const std::string& circuitConfig,
+        const std::string& decoderIdentifier,
         const std::vector<std::size_t>& faultCounts = {},
         std::vector<std::pair<std::size_t, double>> faultCountFitWeights = {},
-        std::pair<std::size_t, bool> explicitEndpointFaultCount = {0, false}) const;
+        std::pair<std::size_t, bool> explicitEndpointFaultCount = {0, false},
+        const std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>>&
+            projectedFaultDistributions = {}) const;
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Returns fault counts that still need simulation for the active noise parameter.
@@ -499,11 +509,37 @@ class Experiment {
     };
 
     ////////////////////////////////////////////////////////////
+    /// @brief Estimates how expected fault count scales with channel infidelity.
+    ///
+    /// Uses all valid projected distributions and lane weights `exp(-E[K])`.
+    ///
+    /// @param projectedFaultDistributions Channel infidelities paired with complete
+    ///        @c P(k) distributions.
+    /// @return Weighted log-log scaling exponent, or @c 0 when it cannot be identified.
+    ////////////////////////////////////////////////////////////
+    double ComputeFaultProbabilityScalingExponent(
+        const std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>>&
+            projectedFaultDistributions) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns the weak-noise logical suppression order guaranteed by a decoder.
+    ///
+    /// For odd code distance @c d, the order is @c floor((d - 1) / 2) + 1.
+    /// Returns @c 0 when the decoder does not preserve code distance or no nonzero
+    /// correction capacity is available.
+    ///
+    /// @param decoderIdentifier Decoder name or canonical identifier used for the fitted data.
+    /// @return Guaranteed logical suppression order, or @c 0 when unavailable.
+    ////////////////////////////////////////////////////////////
+    std::size_t LogicalSuppressionOrder(
+        const std::string& decoderIdentifier) const;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Highest fault count whose expectation is deterministic/ideal.
     ///
-    /// Returns @c 0 by default. In quick simulation for error-correction
-    /// codes, returns @c floor((d - 1) / 2) for the smallest nonzero
-    /// correction capacity.
+    /// Returns @c 0 by default. In quick simulation for error-correction codes, returns
+    /// @c floor((d - 1) / 2) for the smallest nonzero correction capacity only when every
+    /// configured decoder is explicitly registered as preserving code distance.
     ///
     /// @return Largest fault count that can use ideal deterministic handling.
     ////////////////////////////////////////////////////////////

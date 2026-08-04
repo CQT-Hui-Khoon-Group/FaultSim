@@ -130,9 +130,12 @@ std::vector<std::vector<double>> GetCollatedData(
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Computes collated and fitted results from raw simulation data.
 ///
-/// For each configured noise parameter, this function computes raw IS/NIS
-/// estimators, generates interpolated fits, stratified estimators, and applies a Hill-function
-/// model to fit logical infidelity. Data and plots are exported to the results directory.
+/// For StabilizerState data, this function computes raw IS/NIS estimators and complete
+/// fault-count distributions for every channel-infidelity lane. Rejection-supporting encodings
+/// use acceptance-conditioned distributions. One endpoint-aware fault-count fit is constructed
+/// from the lowest channel-infidelity lane and projected over each lane's full fault support.
+/// The resulting logical-infidelity series may then be fitted with a Hill model. Direct-simulator
+/// data bypass fault-count projection. Collated data are exported to the results directory.
 ///
 /// @param experiment The experiment instance holding simulation context.
 /// @param circuitConfig The configuration string for the circuit.

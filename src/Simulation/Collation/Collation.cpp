@@ -359,12 +359,25 @@ void CollateData(
       progressBar.EndTask("Collation");
     }
   } else {
-    auto noiseParameters = experiment.GetNoiseParameters();
+    const auto noiseParameters = experiment.GetNoiseParameters();
+    const auto channelInfidelities = experiment.GetChannelInfidelityList();
     ProgressBar progressBar(resolution);
-    for (const auto& noiseParameter : noiseParameters) {
+    const bool encodingSupportsRejection = Encoding::CheckRejectionSupport(encodingScheme);
+    std::map<std::int64_t, std::vector<std::pair<std::size_t, double>>>
+        faultDistributionsByChannel;
+    std::map<std::int64_t, std::map<std::size_t, std::tuple<double, double>>>
+        faultDataISByChannel;
+    std::map<std::int64_t, std::map<std::size_t, std::tuple<double, double>>>
+        faultDataNISByChannel;
 
-      std::function<std::tuple<double, double>(std::size_t)> strataPredictor;
+    if (!encodingSupportsRejection) {
+      for (const double channelInfidelity : channelInfidelities) {
+        faultDistributionsByChannel[QuantizeDouble(channelInfidelity)] =
+            experiment.GetFaultDistribution(channelInfidelity);
+      }
+    }
 
+    for (const double noiseParameter : noiseParameters) {
       const auto coveredChannelInfidelities = experiment.GetChannelInfidelityList(noiseParameter);
       const auto relevantFaultCounts = experiment.GetFaultCountsWithDataOnDisk(noiseParameter, decoderName);
       if (relevantFaultCounts.empty()) {
@@ -377,13 +390,12 @@ void CollateData(
           decoderName,
           batchSize,
           confidenceLevel);
-      for (const auto& channelInfidelity : coveredChannelInfidelities) {
-        progressBar.StartTask(ToScientificString(channelInfidelity));
-        const std::string channelInfidelityString = ToScientificString(channelInfidelity);
 
+      for (const double channelInfidelity : coveredChannelInfidelities) {
+        const std::int64_t quantizedChannelInfidelity = QuantizeDouble(channelInfidelity);
+        const auto& channelFaultData = allResults.at(quantizedChannelInfidelity);
         auto faultDistribution = experiment.GetFaultDistribution(channelInfidelity);
-        if (Encoding::CheckRejectionSupport(encodingScheme)) {
-          const auto& channelFaultData = allResults.at(QuantizeDouble(channelInfidelity));
+        if (encodingSupportsRejection) {
           std::vector<std::pair<std::size_t, double>> successesByFaultCount;
           std::vector<std::pair<std::size_t, double>> trialsByFaultCount;
           std::vector<std::size_t> acceptanceFaultCounts;
@@ -402,117 +414,171 @@ void CollateData(
             acceptanceFaultCountValues.push_back(faultCount);
             rawAcceptanceRates.push_back(numAccepted / attemptMass);
           }
-          const auto acceptancePredictor = FitBinomialIsotonic(successesByFaultCount, trialsByFaultCount);
+          const auto acceptancePredictor =
+              FitBinomialIsotonic(successesByFaultCount, trialsByFaultCount);
           for (const std::size_t faultCount : acceptanceFaultCounts) {
             fittedAcceptanceRates.push_back(acceptancePredictor(faultCount));
           }
-          const std::filesystem::path acceptanceDataFile = collatedDataDir / channelInfidelityString / "Acceptance_Data_Real.txt";
-          WriteData(acceptanceDataFile, {acceptanceFaultCountValues, rawAcceptanceRates, fittedAcceptanceRates});
-          faultDistribution = BuildConditionalFaultDistribution(faultDistribution, acceptancePredictor);
+          const std::filesystem::path acceptanceDataFile =
+              collatedDataDir /
+              ToScientificString(channelInfidelity) /
+              "Acceptance_Data_Real.txt";
+          WriteData(
+              acceptanceDataFile,
+              {acceptanceFaultCountValues, rawAcceptanceRates, fittedAcceptanceRates});
+          faultDistribution =
+              BuildConditionalFaultDistribution(faultDistribution, acceptancePredictor);
         }
 
-        const bool samplingDistributionChanged = !experiment.CheckEqualSamplingDistributions(noiseParameter, channelInfidelity, 1e-3);
-        if (samplingDistributionChanged || !strataPredictor) {
-          std::map<std::size_t, std::tuple<double, double>> faultDataIS;
-          std::map<std::size_t, std::tuple<double, double>> faultDataNIS;
+        faultDistributionsByChannel[quantizedChannelInfidelity] = faultDistribution;
 
-          if (useIS) {
-            std::filesystem::path realISDataFile = collatedDataDir / channelInfidelityString / "IS_Data_Real.txt";
-            auto [computedFaultDataIS, ISValueVectors] = ComputeISEstimators(experiment, channelInfidelity, allResults.at(QuantizeDouble(channelInfidelity)), confidenceLevel);
-            faultDataIS = computedFaultDataIS;
-            WriteData(realISDataFile, ISValueVectors);
-          }
+        const std::string channelInfidelityString = ToScientificString(channelInfidelity);
+        if (useIS) {
+          const std::filesystem::path realISDataFile =
+              collatedDataDir / channelInfidelityString / "IS_Data_Real.txt";
+          auto [faultDataIS, ISValueVectors] =
+              ComputeISEstimators(
+                  experiment,
+                  channelInfidelity,
+                  channelFaultData,
+                  confidenceLevel);
+          faultDataISByChannel[quantizedChannelInfidelity] = std::move(faultDataIS);
+          WriteData(realISDataFile, ISValueVectors);
+        }
 
-          if (useNIS) {
-            std::filesystem::path realNISDataFile = collatedDataDir / channelInfidelityString / "NIS_Data_Real.txt";
-            auto [computedFaultDataNIS, NISValueVectors] = ComputeNISEstimators(allResults.at(QuantizeDouble(channelInfidelity)), confidenceLevel);
-            faultDataNIS = computedFaultDataNIS;
-            WriteData(realNISDataFile, NISValueVectors);
-          }
+        if (useNIS) {
+          const std::filesystem::path realNISDataFile =
+              collatedDataDir / channelInfidelityString / "NIS_Data_Real.txt";
+          auto [faultDataNIS, NISValueVectors] =
+              ComputeNISEstimators(channelFaultData, confidenceLevel);
+          WriteData(realNISDataFile, NISValueVectors);
 
-          const std::size_t fitEndpointFaultCount = experiment.GetFaultLocationCount();
-          std::vector<std::size_t> faultCounts(fitEndpointFaultCount + 1);
-          std::iota(faultCounts.begin(), faultCounts.end(), std::size_t{0});
-
-          if (useIS) {
-            std::filesystem::path interpISDataFile = collatedDataDir / channelInfidelityString / "IS_Data_Fit.txt";
-            auto [predictorIS, parameterInfoIS, fitSeriesIS] =
-                experiment.ModelData(
-                    faultDataIS,
-                    confidenceLevel,
+          if (!faultDataNIS.contains(experiment.GetFaultLocationCount())) {
+            const std::size_t fitEndpointFaultCount = experiment.GetFaultLocationCount();
+            const std::filesystem::path referenceEndpointStatsFile =
+                DATA_PATH / Experiment::GetExperimentPath(
                     circuitConfig,
-                    faultCounts,
-                    {},
-                    {fitEndpointFaultCount, true});
-            (void)(parameterInfoIS);
-            WriteData(interpISDataFile, fitSeriesIS);
-            if (!useNIS) {
-              strataPredictor = predictorIS;
-            }
-          }
+                    encodingScheme,
+                    noiseScheme,
+                    experiment.GetPhysicalMetric(),
+                    experiment.GetSimulatorIdentifier(),
+                    decoderName) /
+                ToScientificString(noiseParameter) /
+                (std::to_string(fitEndpointFaultCount) + "_cumulative_stats.bin");
 
-          if (useNIS) {
-            std::filesystem::path interpNISDataFile = collatedDataDir / channelInfidelityString / "NIS_Data_Fit.txt";
-            auto faultDataNISForFit = faultDataNIS;
-            if (!faultDataNISForFit.contains(fitEndpointFaultCount)) {
-              const std::filesystem::path referenceEndpointStatsFile =
-                  DATA_PATH / Experiment::GetExperimentPath(
-                      circuitConfig,
-                      encodingScheme,
-                      noiseScheme,
-                      experiment.GetPhysicalMetric(),
-                      experiment.GetSimulatorIdentifier(),
-                      decoderName) /
-                  ToScientificString(noiseParameter) /
-                  (std::to_string(fitEndpointFaultCount) + "_cumulative_stats.bin");
+            if (std::filesystem::exists(referenceEndpointStatsFile)) {
+              const auto referenceStats = ReadExperimentStatsFromFile(referenceEndpointStatsFile);
+              const double referenceTrials = std::get<5>(referenceStats);
+              const double referenceExpectationSum = std::get<6>(referenceStats);
 
-              if (std::filesystem::exists(referenceEndpointStatsFile)) {
-                const auto referenceStats = ReadExperimentStatsFromFile(referenceEndpointStatsFile);
-                const double referenceTrials = std::get<5>(referenceStats);
-                const double referenceExpectationSum = std::get<6>(referenceStats);
+              if (referenceTrials > 0.0) {
+                const double referenceMean =
+                    std::clamp(referenceExpectationSum / referenceTrials, 0.0, 1.0);
+                const double referenceVariance =
+                    referenceMean * (1.0 - referenceMean) / referenceTrials;
+                const int endpointKind =
+                    ClassifyFaultStratum(referenceMean, referenceVariance, 1.0, true);
 
-                if (referenceTrials > 0.0) {
-                  const double referenceMean =
-                      std::clamp(referenceExpectationSum / referenceTrials, 0.0, 1.0);
-                  const double referenceVariance =
-                      referenceMean * (1.0 - referenceMean) / referenceTrials;
-                  const int endpointKind =
-                      ClassifyFaultStratum(referenceMean, referenceVariance, 1.0, true);
-
-                  if (endpointKind == 1) {
-                    faultDataNISForFit[fitEndpointFaultCount] = {
-                        referenceMean < 0.5 ? 0.0 : 1.0,
-                        0.0};
-                  } else if (endpointKind == 2) {
-                    faultDataNISForFit[fitEndpointFaultCount] = {0.5, 0.0};
-                  }
+                if (endpointKind == 1) {
+                  faultDataNIS[fitEndpointFaultCount] = {
+                      (referenceMean < 0.5) ? 0.0 : 1.0,
+                      0.0};
+                } else if (endpointKind == 2) {
+                  faultDataNIS[fitEndpointFaultCount] = {0.5, 0.0};
                 }
               }
             }
-            auto [predictorNIS, parameterInfoNIS, fitSeriesNIS] =
-                experiment.ModelData(
-                    faultDataNISForFit,
-                    confidenceLevel,
-                    circuitConfig,
-                    faultCounts,
-                    {},
-                    {fitEndpointFaultCount, true});
-            (void)(parameterInfoNIS);
-            WriteData(interpNISDataFile, fitSeriesNIS);
-            strataPredictor = predictorNIS;
           }
+          faultDataNISByChannel[quantizedChannelInfidelity] = std::move(faultDataNIS);
         }
-
-        auto [stratifiedMean, stratifiedVariance, stratifiedLowerCI, stratifiedUpperCI] = ComputeStratifiedEstimator(strataPredictor, faultDistribution, confidenceLevel);
-
-        xValues.push_back(channelInfidelity);
-        yValues.push_back(1.0 - stratifiedMean);
-        yVariances.push_back(stratifiedVariance);
-        yUpperCIValues.push_back(1.0 - stratifiedLowerCI);
-        yLowerCIValues.push_back(1.0 - stratifiedUpperCI);
-
-        progressBar.EndTask("Collation");
       }
+    }
+
+    std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>>
+        projectedFaultDistributions;
+    projectedFaultDistributions.reserve(channelInfidelities.size());
+    for (const double channelInfidelity : channelInfidelities) {
+      const std::int64_t quantizedChannelInfidelity = QuantizeDouble(channelInfidelity);
+      if (!faultDistributionsByChannel.contains(quantizedChannelInfidelity)) {
+        continue;
+      }
+      projectedFaultDistributions.emplace_back(
+          channelInfidelity,
+          faultDistributionsByChannel.at(quantizedChannelInfidelity));
+    }
+
+    const std::size_t fitEndpointFaultCount = experiment.GetFaultLocationCount();
+    std::vector<std::size_t> faultCounts(fitEndpointFaultCount + 1);
+    std::iota(faultCounts.begin(), faultCounts.end(), std::size_t{0});
+
+    const double fitChannelInfidelity =
+        *std::min_element(channelInfidelities.begin(), channelInfidelities.end());
+    const std::int64_t quantizedFitChannelInfidelity = QuantizeDouble(fitChannelInfidelity);
+    std::function<std::tuple<double, double>(std::size_t)> strataPredictor;
+    std::vector<std::vector<double>> fitSeriesIS;
+    std::vector<std::vector<double>> fitSeriesNIS;
+
+    if (useIS) {
+      auto [predictorIS, parameterInfoIS, fittedSeriesIS] =
+          experiment.ModelData(
+              faultDataISByChannel.at(quantizedFitChannelInfidelity),
+              confidenceLevel,
+              circuitConfig,
+              decoderName,
+              faultCounts,
+              {},
+              {fitEndpointFaultCount, true},
+              projectedFaultDistributions);
+      (void)(parameterInfoIS);
+      fitSeriesIS = std::move(fittedSeriesIS);
+      if (!useNIS) {
+        strataPredictor = std::move(predictorIS);
+      }
+    }
+
+    if (useNIS) {
+      auto [predictorNIS, parameterInfoNIS, fittedSeriesNIS] =
+          experiment.ModelData(
+              faultDataNISByChannel.at(quantizedFitChannelInfidelity),
+              confidenceLevel,
+              circuitConfig,
+              decoderName,
+              faultCounts,
+              {},
+              {fitEndpointFaultCount, true},
+              projectedFaultDistributions);
+      (void)(parameterInfoNIS);
+      fitSeriesNIS = std::move(fittedSeriesNIS);
+      strataPredictor = std::move(predictorNIS);
+    }
+
+    for (const double channelInfidelity : channelInfidelities) {
+      progressBar.StartTask(ToScientificString(channelInfidelity));
+      const std::string channelInfidelityString = ToScientificString(channelInfidelity);
+      const std::int64_t quantizedChannelInfidelity = QuantizeDouble(channelInfidelity);
+
+      if (useIS) {
+        WriteData(
+            collatedDataDir / channelInfidelityString / "IS_Data_Fit.txt",
+            fitSeriesIS);
+      }
+
+      if (useNIS) {
+        WriteData(
+            collatedDataDir / channelInfidelityString / "NIS_Data_Fit.txt",
+            fitSeriesNIS);
+      }
+
+      const auto& faultDistribution =
+          faultDistributionsByChannel.at(quantizedChannelInfidelity);
+      const auto [stratifiedMean, stratifiedVariance, stratifiedLowerCI, stratifiedUpperCI] =
+          ComputeStratifiedEstimator(strataPredictor, faultDistribution, confidenceLevel);
+      xValues.push_back(channelInfidelity);
+      yValues.push_back(1.0 - stratifiedMean);
+      yVariances.push_back(stratifiedVariance);
+      yUpperCIValues.push_back(1.0 - stratifiedLowerCI);
+      yLowerCIValues.push_back(1.0 - stratifiedUpperCI);
+      progressBar.EndTask("Collation");
     }
   }
 
@@ -611,20 +677,10 @@ std::tuple<double, double, double, double> ComputeStratifiedEstimator(
     double faultCountLowerCI = faultCountMean - halfCI;
     double faultCountUpperCI = faultCountMean + halfCI;
 
-    double prevStratifiedMean = stratifiedMean;
-
     stratifiedMean += faultCountMean * faultProbability;
     stratifiedVariance += faultCountVariance * faultProbability * faultProbability;
     stratifiedLowerCI += faultCountLowerCI * faultProbability;
     stratifiedUpperCI += faultCountUpperCI * faultProbability;
-
-    if (stratifiedMean > 0 && faultCountMean > 0 && prevStratifiedMean > 0) {
-      double relativeChange = std::abs(stratifiedMean - prevStratifiedMean) / prevStratifiedMean;
-      double threshold = 0.01 * (1 - confidenceLevel / 100.0);
-      if (relativeChange < threshold) {
-        break;
-      }
-    }
   }
 
   return {stratifiedMean, stratifiedVariance, stratifiedLowerCI, stratifiedUpperCI};
@@ -650,20 +706,10 @@ std::tuple<double, double, double, double> ComputeStratifiedEstimator(
     double faultCountLowerCI = faultCountMean - halfCI;
     double faultCountUpperCI = faultCountMean + halfCI;
 
-    double prevStratifiedMean = stratifiedMean;
-
     stratifiedMean += faultCountMean * faultProbability;
     stratifiedVariance += faultCountVariance * faultProbability * faultProbability;
     stratifiedLowerCI += faultCountLowerCI * faultProbability;
     stratifiedUpperCI += faultCountUpperCI * faultProbability;
-
-    if (stratifiedMean > 0 && faultCountMean > 0 && prevStratifiedMean > 0) {
-      double relativeChange = std::abs(stratifiedMean - prevStratifiedMean) / prevStratifiedMean;
-      double threshold = 0.01 * (1 - confidenceLevel / 100.0);
-      if (relativeChange < threshold) {
-        break;
-      }
-    }
   }
 
   return {stratifiedMean, stratifiedVariance, stratifiedLowerCI, stratifiedUpperCI};

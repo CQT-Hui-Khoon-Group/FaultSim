@@ -265,21 +265,157 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> ReadStratifiedRej
   return allResults;
 }
 
+double EvaluateFixedAsymptoteLogistic(
+    const double shiftedFaultCount,
+    const double asymptoteTop,
+    const double asymptoteBottom,
+    const double shiftB,
+    const double scaleC,
+    const double steepnessG) {
+  const double transitionedFaultCount = std::max(0.0, shiftedFaultCount - shiftB);
+  const double transitionPower = std::pow(transitionedFaultCount / scaleC, steepnessG);
+  const double logisticValue =
+      asymptoteBottom + (asymptoteTop - asymptoteBottom) / (1.0 + transitionPower);
+  return std::clamp(logisticValue, 0.0, 1.0);
+}
+
 void LogisticFixedAsymptotes(
     const alglib::real_1d_array& coeffs,
     const alglib::real_1d_array& abscissa,
     double& ordinate,
     void* context) {
   auto* asymptotes = static_cast<double*>(context);
-  const double b = coeffs[0];
-  const double c = coeffs[1];
-  const double g = coeffs[2];
-  const double a = asymptotes[0];
-  const double d = asymptotes[1];
-  const double x = abscissa[0];
-  const double shiftedX = std::max(0.0, x - b);
-  const double t = std::pow(shiftedX / c, g);
-  ordinate = d + (a - d) / (1.0 + t);
+  ordinate = EvaluateFixedAsymptoteLogistic(
+      abscissa[0],
+      asymptotes[0],
+      asymptotes[1],
+      coeffs[0],
+      coeffs[1],
+      coeffs[2]);
+}
+
+void ProjectedOrderLogisticObjective(
+    const alglib::real_1d_array& parameters,
+    alglib::real_1d_array& values,
+    void* context) {
+  auto* fitContext = static_cast<ProjectedOrderFitContext*>(context);
+  const double shiftB = parameters[0];
+  const double scaleC = parameters[1];
+  const double steepnessG = parameters[2];
+
+  std::vector<double> logChannelInfidelities;
+  std::vector<double> logLogicalInfidelities;
+  std::vector<double> orderWeights;
+  logChannelInfidelities.reserve(fitContext->projectedFaultDistributions.size());
+  logLogicalInfidelities.reserve(fitContext->projectedFaultDistributions.size());
+  orderWeights.reserve(fitContext->projectedFaultDistributions.size());
+
+  for (const auto& [channelInfidelity, faultDistribution] : fitContext->projectedFaultDistributions) {
+    if (!(channelInfidelity > 0.0)) {
+      continue;
+    }
+
+    double projectedFidelity = 0.0;
+    double expectedFaultCount = 0.0;
+    for (const auto& [faultCount, probability] : faultDistribution) {
+      const double fidelity = (faultCount <= fitContext->shiftFaultCountLeft)
+          ? fitContext->asymptoteTop
+          : EvaluateFixedAsymptoteLogistic(
+                faultCount - fitContext->shiftFaultCountLeft,
+                fitContext->asymptoteTop,
+                fitContext->asymptoteBottom,
+                shiftB,
+                scaleC,
+                steepnessG);
+      projectedFidelity += probability * fidelity;
+      expectedFaultCount += probability * faultCount;
+    }
+
+    const double logicalInfidelity = std::max(
+        fitContext->asymptoteTop - projectedFidelity,
+        std::numeric_limits<double>::epsilon());
+    logChannelInfidelities.push_back(std::log(channelInfidelity));
+    logLogicalInfidelities.push_back(std::log(logicalInfidelity));
+    orderWeights.push_back(std::exp(-expectedFaultCount));
+  }
+
+  const double maximumOrderWeight = orderWeights.empty()
+      ? 0.0
+      : *std::max_element(orderWeights.begin(), orderWeights.end());
+  if (maximumOrderWeight > 0.0) {
+    for (double& orderWeight : orderWeights) {
+      orderWeight /= maximumOrderWeight;
+    }
+  }
+
+  double orderWeightSum = 0.0;
+  double weightedLogChannelMean = 0.0;
+  double weightedLogLogicalMean = 0.0;
+  for (std::size_t laneIndex = 0; laneIndex < logChannelInfidelities.size(); ++laneIndex) {
+    orderWeightSum += orderWeights[laneIndex];
+    weightedLogChannelMean += orderWeights[laneIndex] * logChannelInfidelities[laneIndex];
+    weightedLogLogicalMean += orderWeights[laneIndex] * logLogicalInfidelities[laneIndex];
+  }
+
+  double projectedOrder = 0.0;
+  if ((logChannelInfidelities.size() >= 2) && (orderWeightSum > 0.0)) {
+    weightedLogChannelMean /= orderWeightSum;
+    weightedLogLogicalMean /= orderWeightSum;
+    double weightedCovariance = 0.0;
+    double weightedChannelVariance = 0.0;
+    for (std::size_t laneIndex = 0; laneIndex < logChannelInfidelities.size(); ++laneIndex) {
+      const double centeredChannel =
+          logChannelInfidelities[laneIndex] - weightedLogChannelMean;
+      const double centeredLogical =
+          logLogicalInfidelities[laneIndex] - weightedLogLogicalMean;
+      weightedCovariance += orderWeights[laneIndex] * centeredChannel * centeredLogical;
+      weightedChannelVariance += orderWeights[laneIndex] * centeredChannel * centeredChannel;
+    }
+    if (weightedChannelVariance > std::numeric_limits<double>::epsilon()) {
+      projectedOrder = weightedCovariance / weightedChannelVariance;
+    }
+  }
+
+  double dataObjective = 0.0;
+  for (std::size_t rowIndex = 0; rowIndex < fitContext->faultCounts.size(); ++rowIndex) {
+    const std::size_t faultCount = fitContext->faultCounts[rowIndex];
+    const double fittedFidelity = (faultCount <= fitContext->shiftFaultCountLeft)
+        ? fitContext->asymptoteTop
+        : EvaluateFixedAsymptoteLogistic(
+              faultCount - fitContext->shiftFaultCountLeft,
+              fitContext->asymptoteTop,
+              fitContext->asymptoteBottom,
+              shiftB,
+              scaleC,
+              steepnessG);
+    const double residual = fittedFidelity - fitContext->observedFidelities[rowIndex];
+    dataObjective += fitContext->squaredResidualWeights[rowIndex] * residual * residual;
+  }
+
+  double endpointExcess = 0.0;
+  const double transitionAmplitude = fitContext->asymptoteTop - fitContext->asymptoteBottom;
+  if (fitContext->enforceEndpoint &&
+      (std::abs(transitionAmplitude) > std::numeric_limits<double>::epsilon())) {
+    const double shiftedEndpoint = (fitContext->endpointFaultCount > fitContext->shiftFaultCountLeft)
+        ? fitContext->endpointFaultCount - fitContext->shiftFaultCountLeft
+        : 0.0;
+    const double endpointFidelity = EvaluateFixedAsymptoteLogistic(
+        shiftedEndpoint,
+        fitContext->asymptoteTop,
+        fitContext->asymptoteBottom,
+        shiftB,
+        scaleC,
+        steepnessG);
+    endpointExcess = std::clamp(
+        (endpointFidelity - fitContext->asymptoteBottom) / transitionAmplitude,
+        0.0,
+        1.0);
+  }
+
+  values[0] = dataObjective;
+  values[1] =
+      (projectedOrder - fitContext->targetOrder) / fitContext->projectedOrderTolerance;
+  values[2] = endpointExcess / fitContext->endpointExcessLimit;
 }
 
 void ValidateConfidenceBandContainsMean(

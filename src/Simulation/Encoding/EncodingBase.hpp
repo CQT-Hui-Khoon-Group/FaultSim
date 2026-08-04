@@ -176,6 +176,18 @@ class EncodingBase {
         const std::vector<std::string>& decoderIdentifiers) const;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Returns whether a decoder preserves the advertised code distance.
+    ///
+    /// The result is true only when the encoding explicitly registers the
+    /// encoding-decoder combination as distance preserving.
+    ///
+    /// @param decoderIdentifier Canonical decoder identifier.
+    /// @return True when the decoder is guaranteed to preserve code distance.
+    ////////////////////////////////////////////////////////////
+    bool DecoderPreservesCodeDistance(
+        const std::string& decoderIdentifier) const;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Retrieves fault outcomes used to initialize algorithmic decoders.
     ///
     /// Encodings without algorithmic decoder support return an empty collection.
@@ -366,6 +378,11 @@ class EncodingBase {
     /// @brief Canonical decoder identifiers supported by this encoding.
     ///////////////////////////////////////////
     std::unordered_set<std::string> supportedDecoderIdentifiers = {NATIVE_DECODER_IDENTIFIER};
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Supported decoders guaranteed to preserve the advertised code distance.
+    ////////////////////////////////////////////////////////////
+    std::unordered_set<std::string> distancePreservingDecoderIdentifiers;
 };
 
 #endif  // ENCODING_BASE_HPP

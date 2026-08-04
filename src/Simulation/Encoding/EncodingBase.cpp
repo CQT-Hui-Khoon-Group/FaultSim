@@ -124,6 +124,11 @@ bool EncodingBase::CheckDecoderSupport(
   return supportsNonNativeDecoder;
 }
 
+bool EncodingBase::DecoderPreservesCodeDistance(
+    const std::string& decoderIdentifier) const {
+  return distancePreservingDecoderIdentifiers.contains(decoderIdentifier);
+}
+
 const std::vector<FaultEvent>& EncodingBase::GetFaultOutcomes(
     const Noise& noise,
     const std::string& circuitIdentifier) const {

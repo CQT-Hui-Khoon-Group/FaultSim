@@ -134,6 +134,101 @@ std::size_t StratifiedResultsStatsValueCount(
 std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> ReadStratifiedRejectionResults(
     const std::filesystem::path& filename);
 
+////////////////////////////////////////////////////////////
+/// @brief Evaluates the fixed-asymptote logistic fault-count model.
+///
+/// @param shiftedFaultCount Fault count after subtracting the ideal low-fault region.
+/// @param asymptoteTop Ideal small-fault fidelity.
+/// @param asymptoteBottom Canonical large-fault fidelity.
+/// @param shiftB Additional low-fault shoulder length.
+/// @param scaleC Positive transition scale.
+/// @param steepnessG Positive transition steepness.
+/// @return Logical fidelity clamped to `[0, 1]`.
+////////////////////////////////////////////////////////////
+double EvaluateFixedAsymptoteLogistic(
+    double shiftedFaultCount,
+    double asymptoteTop,
+    double asymptoteBottom,
+    double shiftB,
+    double scaleC,
+    double steepnessG);
+
+////////////////////////////////////////////////////////////
+/// @struct ProjectedOrderFitContext
+/// @brief Immutable inputs used by the constrained projected-order optimizer.
+///
+/// Stores observed fault-count rows, projected channel-dependent fault
+/// distributions, asymptotes, target order, and fit constraints needed by
+/// `ProjectedOrderLogisticObjective`.
+////////////////////////////////////////////////////////////
+struct ProjectedOrderFitContext {
+  ////////////////////////////////////////////////////////////
+  /// @brief Fault counts corresponding to the observed fidelity rows.
+  ////////////////////////////////////////////////////////////
+  std::vector<std::size_t> faultCounts;
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Observed logical fidelities corresponding to `faultCounts`.
+  ////////////////////////////////////////////////////////////
+  std::vector<double> observedFidelities;
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Squares of the ALGLIB residual weights used by stage one.
+  ///
+  /// These include inverse-variance weighting for observed rows and the
+  /// existing bounded weight for an assumed endpoint.
+  ////////////////////////////////////////////////////////////
+  std::vector<double> squaredResidualWeights;
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Channel infidelities paired with complete fault-count distributions.
+  ///
+  /// Each outer pair stores `{channelInfidelity, P(k)}`. Rejection-supporting
+  /// encodings supply the conditional distribution used by collation.
+  ////////////////////////////////////////////////////////////
+  std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>> projectedFaultDistributions;
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Largest low-fault count treated as exactly ideal.
+  ////////////////////////////////////////////////////////////
+  std::size_t shiftFaultCountLeft = 0;
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Inclusive fault-count endpoint used by the asymptote constraint.
+  ////////////////////////////////////////////////////////////
+  std::size_t endpointFaultCount = 0;
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Ideal logical fidelity at small fault count.
+  ////////////////////////////////////////////////////////////
+  double asymptoteTop = 1.0;
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Canonical logical fidelity approached at large fault count.
+  ////////////////////////////////////////////////////////////
+  double asymptoteBottom = 0.5;
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Required logical-infidelity power-law order in channel infidelity.
+  ////////////////////////////////////////////////////////////
+  double targetOrder = 0.0;
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Absolute tolerance allowed around the required projected order.
+  ////////////////////////////////////////////////////////////
+  double projectedOrderTolerance = 0.01;
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Maximum normalized transition amplitude allowed at the endpoint.
+  ////////////////////////////////////////////////////////////
+  double endpointExcessLimit = 1e-3;
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Whether the endpoint constraint should be evaluated.
+  ////////////////////////////////////////////////////////////
+  bool enforceEndpoint = false;
+};
+
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Four-parameter logistic callback with fixed lower and upper asymptotes.
 ///
@@ -146,6 +241,22 @@ void LogisticFixedAsymptotes(
     const alglib::real_1d_array& coeffs,
     const alglib::real_1d_array& abscissa,
     double& ordinate,
+    void* context);
+
+////////////////////////////////////////////////////////////
+/// @brief Evaluates fault-data error and projected-order fit constraints.
+///
+/// `values[0]` is the weighted fault-data objective.
+/// `values[1]` is the projected-order error normalized by its tolerance.
+/// `values[2]` is the normalized endpoint excess.
+///
+/// @param parameters Logistic parameters in the order `{B, C, G}`.
+/// @param values Output objective and normalized nonlinear constraints.
+/// @param context Pointer to a `ProjectedOrderFitContext`.
+////////////////////////////////////////////////////////////
+void ProjectedOrderLogisticObjective(
+    const alglib::real_1d_array& parameters,
+    alglib::real_1d_array& values,
     void* context);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////

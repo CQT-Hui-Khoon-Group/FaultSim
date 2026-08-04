@@ -86,6 +86,22 @@ TEST_F(EncodingTest, EncodingConstruction) {
 }
 
 ///////////////////////////////////////////
+/// @brief Decoder distance preservation is enabled only for registered combinations.
+///////////////////////////////////////////
+TEST_F(EncodingTest, DecoderDistancePreservationRequiresExplicitRegistration) {
+    Encoding noneEncoding("None");
+    EXPECT_FALSE(noneEncoding().DecoderPreservesCodeDistance(NATIVE_DECODER_IDENTIFIER));
+
+    Encoding steaneEncoding("SteaneCode(1|1)");
+    EXPECT_TRUE(steaneEncoding().DecoderPreservesCodeDistance(NATIVE_DECODER_IDENTIFIER));
+    EXPECT_TRUE(steaneEncoding().DecoderPreservesCodeDistance("MWPM"));
+
+    Encoding rotatedSurfaceCodeEncoding("RotatedSurfaceCode(3)");
+    EXPECT_FALSE(rotatedSurfaceCodeEncoding().DecoderPreservesCodeDistance(NATIVE_DECODER_IDENTIFIER));
+    EXPECT_TRUE(rotatedSurfaceCodeEncoding().DecoderPreservesCodeDistance("MWPM"));
+}
+
+///////////////////////////////////////////
 /// @brief Test None encoding basic flow (initialize and run no-op)
 ///////////////////////////////////////////
 TEST_F(EncodingTest, NoneEncodingInitializeAndRun) {

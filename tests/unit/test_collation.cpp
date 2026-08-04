@@ -475,6 +475,29 @@ TEST_F(CollationTest, ComputeStratifiedEstimator) {
 }
 
 ///////////////////////////////////////////
+/// @brief Verifies that stratified estimation includes the complete probability support.
+///////////////////////////////////////////
+TEST_F(CollationTest, ComputeStratifiedEstimatorUsesFullFaultDistribution) {
+    const std::function<std::tuple<double, double>(std::size_t)> strataPredictor =
+        [](const std::size_t faultCount) -> std::tuple<double, double> {
+        (void)(faultCount);
+        return {1.0, 0.0};
+    };
+    const std::vector<std::pair<std::size_t, double>> faultDistribution = {
+        {0, 0.99998},
+        {1, 0.00001},
+        {2, 0.00001}};
+
+    const auto [mean, variance, lowerCI, upperCI] =
+        ComputeStratifiedEstimator(strataPredictor, faultDistribution, 99.0);
+
+    EXPECT_DOUBLE_EQ(mean, 1.0);
+    EXPECT_DOUBLE_EQ(variance, 0.0);
+    EXPECT_DOUBLE_EQ(lowerCI, 1.0);
+    EXPECT_DOUBLE_EQ(upperCI, 1.0);
+}
+
+///////////////////////////////////////////
 /// @brief Test for ComputeISEstimators function (version 1)
 ///
 /// This test checks the ComputeISEstimators function used for computing
