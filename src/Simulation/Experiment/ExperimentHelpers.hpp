@@ -288,17 +288,6 @@ bool InvertInformationMatrix(
     Eigen::Matrix3d& covariance);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
-/// @brief Returns a finite fitted parameter clamped to a lower bound.
-///
-/// @param value Candidate parameter value.
-/// @param lowerBound Minimum allowed value.
-/// @return @p value clamped to @p lowerBound, or @p lowerBound when @p value is not finite.
-//////////////////////////////////////////////////////////////////////////////////////////////////
-double LowerBoundedFiniteParameter(
-    double value,
-    double lowerBound);
-
-//////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Classifies a fault-count stratum from mean and variance of logical success.
 ///
 /// Return codes: `0` informative, `1` pinned near 0 or 1, `2` low-variance plateau,

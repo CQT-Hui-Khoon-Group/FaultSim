@@ -61,10 +61,6 @@ struct RotatedStabilizerSpec {
   ///////////////////////////////////////////
   std::int8_t expectedSign = 1;
 
-  ///////////////////////////////////////////
-  /// @brief Whether the first outcome is deterministic in the current flow.
-  ///////////////////////////////////////////
-  bool deterministicFirstOutcome = true;
 };
 
 ////////////////////////////////////////////////////////////
@@ -178,21 +174,6 @@ struct RotatedMeasurementRecord {
 /// Clifford-frame updates.
 ////////////////////////////////////////////////////////////
 struct RotatedLogicalFrame {
-  ///////////////////////////////////////////
-  /// @brief Sign multiplier for logical X readout.
-  ///////////////////////////////////////////
-  std::int8_t xSign = 1;
-
-  ///////////////////////////////////////////
-  /// @brief Sign multiplier for logical Z readout.
-  ///////////////////////////////////////////
-  std::int8_t zSign = 1;
-
-  ///////////////////////////////////////////
-  /// @brief Sign multiplier for logical Y readout.
-  ///////////////////////////////////////////
-  std::int8_t ySign = 1;
-
   ///////////////////////////////////////////
   /// @brief True when X/Z representatives have been swapped by the frame.
   ///////////////////////////////////////////
@@ -501,15 +482,6 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
         const PauliEigenstate& referenceInitialization) const override;
 
   private:
-    ////////////////////////////////////////////////////////////
-    /// @brief Builds the fault-outcome cache id, sharing ideal-SPAM memory rows.
-    ///
-    /// @param circuitIdentifier Circuit identifier from the owning circuit.
-    /// @return Circuit cache key used for fault-outcome storage.
-    ////////////////////////////////////////////////////////////
-    std::string BuildFaultOutcomeCircuitCacheKey(
-        const std::string& circuitIdentifier) const;
-
     ////////////////////////////////////////////////////////////
     /// @brief Lists logical states used to train decoder observable contexts.
     ///

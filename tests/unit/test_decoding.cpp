@@ -47,75 +47,6 @@ Detector MakeLatticeDetector(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Flattens one 3D lattice coordinate into a node index.
-///
-/// @param x X coordinate.
-/// @param y Y coordinate.
-/// @param z Z coordinate.
-/// @param latticeSize Number of sites per dimension.
-/// @return Flat node index.
-////////////////////////////////////////////////////////////
-std::uint64_t LatticeNodeIndex(
-    std::uint64_t x,
-    std::uint64_t y,
-    std::uint64_t z,
-    std::uint64_t latticeSize) {
-  return (z * latticeSize * latticeSize) + (y * latticeSize) + x;
-}
-
-////////////////////////////////////////////////////////////
-/// @brief Creates a graphlike 3D nearest-neighbor lattice of fault events.
-///
-/// Interior nearest-neighbor links become two-detector fault outcomes. Surface
-/// detectors also receive a one-detector boundary outcome.
-///
-/// @param latticeSize Number of sites per dimension.
-/// @return Fault events describing the lattice.
-////////////////////////////////////////////////////////////
-std::vector<FaultEvent> BuildLatticeFaultEvents(
-    std::uint64_t latticeSize) {
-  std::vector<FaultEvent> faultEvents;
-  const std::uint64_t nodeCount = latticeSize * latticeSize * latticeSize;
-  faultEvents.reserve(3 * nodeCount + 6 * latticeSize * latticeSize);
-
-  auto MakeEvent = [](
-      const std::string& label,
-      const Detector& firstDetector,
-      const std::vector<Detector>& detectors) {
-    FaultEvent faultEvent;
-    faultEvent.faultOperationType = "X";
-    faultEvent.circuitLocation = {0, label, {firstDetector.begin()->first}};
-    faultEvent.outcomes.push_back({0.1, detectors, {}});
-    return faultEvent;
-  };
-
-  for (std::uint64_t x = 0; x < latticeSize; ++x) {
-    for (std::uint64_t y = 0; y < latticeSize; ++y) {
-      for (std::uint64_t z = 0; z < latticeSize; ++z) {
-        const Detector detector = MakeLatticeDetector(x, y, z);
-        if (x + 1 < latticeSize) {
-          const Detector neighbor = MakeLatticeDetector(x + 1, y, z);
-          faultEvents.push_back(MakeEvent("LatticeX", detector, {detector, neighbor}));
-        }
-        if (y + 1 < latticeSize) {
-          const Detector neighbor = MakeLatticeDetector(x, y + 1, z);
-          faultEvents.push_back(MakeEvent("LatticeY", detector, {detector, neighbor}));
-        }
-        if (z + 1 < latticeSize) {
-          const Detector neighbor = MakeLatticeDetector(x, y, z + 1);
-          faultEvents.push_back(MakeEvent("LatticeZ", detector, {detector, neighbor}));
-        }
-        if (x == 0 || y == 0 || z == 0 ||
-            x + 1 == latticeSize || y + 1 == latticeSize || z + 1 == latticeSize) {
-          faultEvents.push_back(MakeEvent("Boundary", detector, {detector}));
-        }
-      }
-    }
-  }
-  return faultEvents;
-}
-
-////////////////////////////////////////////////////////////
 /// @brief Creates disjoint two-detector events with known logical flips.
 ///
 /// @param pairCount Number of disjoint detector pairs to create.
@@ -256,22 +187,6 @@ private:
     Logging priorLogging = Logging::INFO;
     std::filesystem::path resourcesPath;
 };
-
-bool FindFirstCacheFile(
-    const std::filesystem::path& root,
-    const std::string& filename,
-    std::filesystem::path& result) {
-    if (!std::filesystem::exists(root)) {
-        return false;
-    }
-    for (const auto& entry : std::filesystem::recursive_directory_iterator(root)) {
-        if (entry.is_regular_file() && entry.path().filename() == filename) {
-            result = entry.path();
-            return true;
-        }
-    }
-    return false;
-}
 
 ///////////////////////////////////////////
 /// @brief Decoder name parsing and noise-range validation

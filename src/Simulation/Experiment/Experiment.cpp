@@ -2142,13 +2142,6 @@ std::vector<double> Experiment::GetNoiseParameters() const {
       minimumRejectionAcceptance);
 }
 
-bool Experiment::CheckEqualSamplingDistributions(
-    double referenceChannelInfidelity,
-    double targetChannelInfidelity,
-    double relativeTolerance) const {
-  return circuit().noise.localization().CheckLocalizedSamplingDistributionEquality(circuit().noise, referenceChannelInfidelity, targetChannelInfidelity, relativeTolerance);
-}
-
 std::vector<std::pair<std::size_t, double>> Experiment::GetFaultDistribution(double noiseParameter) const {
   return circuit().noise.localization().GetFaultDistribution(circuit().GetCircuitIdentifier(true), circuit().noise, circuit().encoding, noiseParameter);
 }

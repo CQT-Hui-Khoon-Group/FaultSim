@@ -465,15 +465,6 @@ bool InvertInformationMatrix(
   return false;
 }
 
-double LowerBoundedFiniteParameter(
-    const double value,
-    const double lowerBound) {
-  if (!std::isfinite(value)) {
-    return lowerBound;
-  }
-  return std::max(lowerBound, value);
-}
-
 int ClassifyFaultStratum(
     const double mean,
     const double variance,

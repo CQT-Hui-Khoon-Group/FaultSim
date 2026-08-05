@@ -3820,42 +3820,6 @@ double ObjectiveChannelFidelityKraus(
   return channelFidelity;  // Fidelity
 }
 
-double InfidelityObjective(
-    const std::vector<double>& channelStrength,
-    std::vector<double>& grad,
-    void* data) {
-  (void)(grad);
-  auto* dataPtr = static_cast<std::tuple<double, std::size_t, const ChannelBase*>*>(data);
-  const double targetInfidelity = std::get<0>(*dataPtr);
-  const std::size_t numQubits = std::get<1>(*dataPtr);
-  auto* channel = std::get<2>(*dataPtr);
-
-  try {
-    const auto krausOps = channel->GenerateKrausOperators(channelStrength[0], numQubits);
-    return std::abs(CalculateChannelInfidelity(krausOps) - targetInfidelity);
-  } catch (const std::exception&) {
-    return 2.0;
-  }
-}
-
-double AverageInfidelityObjective(
-    const std::vector<double>& channelStrength,
-    std::vector<double>& grad,
-    void* data) {
-  (void)(grad);
-  auto* dataPtr = static_cast<std::tuple<double, std::size_t, const ChannelBase*>*>(data);
-  const double targetInfidelity = std::get<0>(*dataPtr);
-  const std::size_t numQubits = std::get<1>(*dataPtr);
-  auto* channel = std::get<2>(*dataPtr);
-
-  try {
-    const auto krausOps = channel->GenerateKrausOperators(channelStrength[0], numQubits);
-    return std::abs(CalculateAverageChannelInfidelity(krausOps) - targetInfidelity);
-  } catch (const std::exception&) {
-    return 2.0;
-  }
-}
-
 CompMatr1 BuildCompMatr1(const Eigen::MatrixXcd& matrix) {
   if (matrix.rows() != 2 || matrix.cols() != 2) {
     throw std::invalid_argument("BuildCompMatr1: matrix must be 2x2");

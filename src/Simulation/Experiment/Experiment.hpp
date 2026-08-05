@@ -407,23 +407,6 @@ class Experiment {
     NoisePlacement GetNoisePlacement() const;
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
-    /// @brief Checks if localized per-channel sampling models match at two global parameters.
-    ///
-    /// For every encoded fault location, compares normalized non-identity sampling
-    /// distributions (per channel, per gate arity) with the same effective noise-parameter
-    /// rule as the localization event probability, within @p relativeTolerance.
-    ///
-    /// @param referenceChannelInfidelity First global noise-parameter scale.
-    /// @param targetChannelInfidelity Second global noise-parameter scale (e.g. a cached sweep value).
-    /// @param relativeTolerance The acceptable relative deviation on normalized weights.
-    /// @return True if all locations agree within tolerance.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
-    bool CheckEqualSamplingDistributions(
-        double referenceChannelInfidelity,
-        double targetChannelInfidelity,
-        double relativeTolerance) const;
-
-    //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Importance-sampling denormalization factor for the active fault-count stratum.
     ///
     /// @param faultCount Number of faults in the current stratum.

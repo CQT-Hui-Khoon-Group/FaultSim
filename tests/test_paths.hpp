@@ -55,15 +55,6 @@ inline std::filesystem::path GetTestLoggingPath() {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief `Testing/Configs` relative to the test invoker's working directory.
-///
-/// @return Relative path to the test configuration root.
-////////////////////////////////////////////////////////////
-inline std::filesystem::path GetTestConfigsRoot() {
-  return std::filesystem::path("Testing") / "Configs";
-}
-
-////////////////////////////////////////////////////////////
 /// @brief `Testing/Configs/Noise` (same as `NOISE_CONFIG_DIR` after redirection).
 ///
 /// @return Relative path to the test noise configuration directory.

@@ -164,14 +164,6 @@ std::string ErrorCorrectionCodeBase::BuildInitializationCacheKey(
   return FilesystemPathSanitizer(keyStream.str());
 }
 
-std::filesystem::path ErrorCorrectionCodeBase::GetFaultOutcomesPath(
-    const Noise& noise,
-    const std::string& circuitIdentifier,
-    const PauliEigenstate& initialization,
-    const PauliOperator& observable) const {
-  return BuildFaultOutcomeCachePath(*this, noise, circuitIdentifier, initialization, observable);
-}
-
 const std::unordered_map<char, std::uint16_t>& ErrorCorrectionCodeBase::GetCorrectionCapacities() const {
   return codeDistances;
 }

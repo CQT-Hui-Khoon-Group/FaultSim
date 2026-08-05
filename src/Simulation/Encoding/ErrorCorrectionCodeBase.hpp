@@ -313,21 +313,6 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     static std::string BuildInitializationCacheKey(
         const PauliEigenstate& initialization);
 
-    ////////////////////////////////////////////////////////////
-    /// @brief Path to the binary fault-outcome cache for one initialization.
-    ///
-    /// @param noise Noise identifier segment in the cache path.
-    /// @param circuitIdentifier Circuit id segment (may be empty).
-    /// @param initialization Initialization used for per-init subdirectories.
-    /// @param observable Logical observable used for the cached fault-outcome context.
-    /// @return Absolute path under @c GetEncodingsPath().
-    ////////////////////////////////////////////////////////////
-    std::filesystem::path GetFaultOutcomesPath(
-        const Noise& noise,
-        const std::string& circuitIdentifier,
-        const PauliEigenstate& initialization,
-        const PauliOperator& observable) const;
-
     ///////////////////////////////////////////
     /// @brief Maps error types to their respective code distances.
     ///////////////////////////////////////////

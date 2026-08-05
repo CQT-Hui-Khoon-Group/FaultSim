@@ -2742,10 +2742,6 @@ bool LocalizationBase::UseTwoQubitChannels() const {
   return useTwoQubitChannels;
 }
 
-bool LocalizationBase::Homogeneous() const {
-  return homogeneous;
-}
-
 std::vector<std::pair<std::size_t, double>> LocalizationBase::LoadFaultDistribution(
     const std::string& filename) const {
   std::ifstream file(filename, std::ios::binary);

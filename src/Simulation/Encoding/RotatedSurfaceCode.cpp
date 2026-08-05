@@ -1198,18 +1198,6 @@ const std::vector<FaultEvent>& RotatedSurfaceCode::GetFaultOutcomes(
   return faultOutcomes;
 }
 
-std::string RotatedSurfaceCode::BuildFaultOutcomeCircuitCacheKey(
-    const std::string& circuitIdentifier) const {
-  if (noisyInitalization || noisyObservables) {
-    return circuitIdentifier;
-  }
-
-  if (circuitIdentifier == "Memory" || circuitIdentifier.rfind("Memory(", 0) == 0) {
-    return "Memory";
-  }
-  return circuitIdentifier;
-}
-
 std::vector<PauliEigenstate> RotatedSurfaceCode::BuildDecoderTrainingInitializations(
     const std::string& circuitIdentifier) const {
   std::map<std::string, PauliEigenstate> initializationByKey;

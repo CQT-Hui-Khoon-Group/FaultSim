@@ -18,7 +18,6 @@ GateLevel::GateLevel(
     const std::string& localizationArgs)
     : LocalizationBase(ConstructParameterizedIdentifier("GateLevel", NormalizeArgumentFormat(localizationArgs))) {
   requiresFaultTolerance = true;
-  homogeneous = true;
 
   const std::string normalizedArgs = NormalizeArgumentFormat(localizationArgs);
   const auto [useTwoQubitChannelsFlag, singleQubitMultiplier, twoQubitMultiplier] = ParseTwoQubitChannelArguments(normalizedArgs);

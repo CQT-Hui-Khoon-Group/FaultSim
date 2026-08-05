@@ -712,39 +712,6 @@ double ObjectiveChannelFidelityKraus(
     void* data);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
-/// @brief Objective function to calculate the difference between actual and target infidelity.
-///
-/// This function computes the infidelity of the channel defined by the Kraus operators
-/// and compares it to the target infidelity. The objective is to minimize the absolute
-/// difference between the calculated channel infidelity and the target value.
-///
-/// @param channelStrength A vector containing the channel strength parameter, which
-///        influences the Kraus operators.
-/// @param grad Gradient vector for optimization (not used in this function).
-/// @param data A void pointer to a tuple containing target infidelity (double),
-///        qubit count (`std::size_t`), and a pointer to the ChannelBase instance (`const ChannelBase*`).
-/// @return The absolute difference between the calculated channel infidelity
-///         and the target infidelity.
-//////////////////////////////////////////////////////////////////////////////////////////////////
-double InfidelityObjective(
-    const std::vector<double>& channelStrength,
-    std::vector<double>& grad,
-    void* data);
-
-//////////////////////////////////////////////////////////////////////////////////////////////////
-/// @brief Objective function to match average channel infidelity for a generated channel.
-///
-/// @param channelStrength Candidate channel-strength vector supplied by NLopt.
-/// @param grad Unused gradient output for derivative-free and finite-difference solvers.
-/// @param data Pointer to `(targetAverageInfidelity, numQubits, ChannelBase*)`.
-/// @return Absolute error between achieved and target average infidelity.
-//////////////////////////////////////////////////////////////////////////////////////////////////
-double AverageInfidelityObjective(
-    const std::vector<double>& channelStrength,
-    std::vector<double>& grad,
-    void* data);
-
-//////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Solves a conic linear program with SCS (no quadratic term) and returns the primal
 ///        solution vector.
 ///

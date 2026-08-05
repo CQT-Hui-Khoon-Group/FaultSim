@@ -563,21 +563,6 @@ TEST_F(ChannelBaseTest, ResolveChannelInfidelityAverageMatchesTarget) {
     std::filesystem::remove_all(channelCacheDir);
 }
 
-TEST_F(ChannelBaseTest, AverageInfidelityObjectivePenalizesInvalidTrialStrength) {
-    BoundedAverageInfidelityChannel channel;
-    std::vector<double> channelStrength{0.5};
-    std::vector<double> gradient;
-    std::tuple<double, std::size_t, const ChannelBase*> objectiveData =
-        std::make_tuple(1e-2, 1, &channel);
-
-    EXPECT_DOUBLE_EQ(
-        AverageInfidelityObjective(
-            channelStrength,
-            gradient,
-            &objectiveData),
-        2.0);
-}
-
 TEST_F(ChannelBaseTest, AverageStrengthSolverRejectsInaccurateBestCandidate) {
     BoundedAverageInfidelityChannel channel;
 

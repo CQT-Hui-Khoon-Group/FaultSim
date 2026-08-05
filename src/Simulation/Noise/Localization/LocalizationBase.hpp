@@ -46,9 +46,6 @@ inline std::filesystem::path GetLocalizationDir() {
 //////////////////////////////////////////////////////////
 inline const bool USE_TWO_QUBIT_CHANNELS = false;
 
-inline constexpr double MINIMUM_REJECTION_REFERENCE_PHYSICAL_METRIC = 1e-8;
-inline constexpr double MAXIMUM_REJECTION_REFERENCE_PHYSICAL_METRIC = 1e-1;
-inline constexpr std::size_t REJECTION_REFERENCE_RESOLUTION = 1000;
 inline constexpr double REJECTION_RANGE_BOUNDARY_LOG_TOLERANCE = 1e-6;
 
 class Noise;
@@ -416,17 +413,6 @@ class LocalizationBase {
     bool UseTwoQubitChannels() const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Indicates if the noise distribution is homogeneous.
-    ///
-    /// This function calls the Homogeneous method of the localization
-    /// member to determine if the noise is applied uniformly across
-    /// all regions of the circuit.
-    ///
-    /// @return True if the noise is homogeneous; false otherwise.
-    ////////////////////////////////////////////////////////////
-    bool Homogeneous() const;
-
-    ////////////////////////////////////////////////////////////
     /// @brief Read-only view of encoded localized fault sites (cycle, op, qubits) and channel index.
     ///
     /// @return Reference to the internal schedule built by Initialize.
@@ -619,11 +605,6 @@ class LocalizationBase {
     ///////////////////////////////////////////
     bool requiresFaultTolerance = false;
     
-    ///////////////////////////////////////////
-    /// Indicates whether the localization is homogeneous across qubits/time.
-    ///////////////////////////////////////////
-    bool homogeneous = false;
-
     ///////////////////////////////////////////
     /// Current value in the configured physical metric.
     ///////////////////////////////////////////
