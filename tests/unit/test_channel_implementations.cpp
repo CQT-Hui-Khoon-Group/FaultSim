@@ -2386,20 +2386,25 @@ TEST_F(ChannelImplementationsTest, GenericSingleQubitStableDistributionsRetainSu
         1e-8,
         1e-5,
         1e-3,
-        1e-1};
+        1e-1,
+        2e-1};
     const auto& stabilizerPTMs =
         GetStabilizerChannelPTMs(1);
 
     for (const auto& [channelIdentifier, channel] : channels) {
-        const auto& regions =
-            channel->GetStableChannelDistributionRegions(1);
+        SCOPED_TRACE(channelIdentifier);
+        const std::vector<StableChannelDistributionRegion>* regionsPtr = nullptr;
+        ASSERT_NO_THROW(
+            regionsPtr =
+                &channel->GetStableChannelDistributionRegions(1));
+        const auto& regions = *regionsPtr;
         ASSERT_FALSE(regions.empty()) << channelIdentifier;
         EXPECT_EQ(
             regions.front().minimumChannelInfidelityLane,
             QuantizeDouble(1e-8));
-        EXPECT_EQ(
+        EXPECT_GT(
             regions.back().maximumChannelInfidelityLaneExclusive,
-            QuantizeDouble(1e-1) + 1);
+            QuantizeDouble(1e-1));
         for (std::size_t regionIndex = 1;
              regionIndex < regions.size();
              ++regionIndex) {
@@ -2471,6 +2476,9 @@ TEST_F(ChannelImplementationsTest, GenericSingleQubitStableDistributionsRetainSu
             }
             EXPECT_NEAR(samplingWeightSum, 1.0, 1e-8);
         }
+        EXPECT_GT(
+            regions.back().maximumChannelInfidelityLaneExclusive,
+            QuantizeDouble(targetInfidelities.back()));
     }
 }
 

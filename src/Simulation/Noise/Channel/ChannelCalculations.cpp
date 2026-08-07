@@ -3543,11 +3543,13 @@ std::unordered_map<std::string, double> CalculateRestrictedChannelDistribution(
            ++columnIndex) {
         amplifiedPTM(0, columnIndex) = 0.0;
       }
-      const auto amplifiedMinimumDistribution =
+      auto amplifiedMinimumDistribution =
           CalculateChannelDistribution(
               amplifiedPTM,
               1e-3,
-              restrictedBasis);
+              restrictedBasis,
+              true);
+      amplifiedMinimumDistribution.try_emplace("I", 0.0);
       auto amplifiedDistribution =
           StabilizeRestrictedDistributionByContinuation(
               amplifiedPTM,
@@ -3582,11 +3584,12 @@ std::unordered_map<std::string, double> CalculateRestrictedChannelDistribution(
       return amplifiedDistribution;
     }
 
-    const auto distribution =
+    auto distribution =
         CalculateChannelDistribution(
             channelPTM,
             targetInfidelity,
             restrictedBasis);
+    distribution.try_emplace("I", 0.0);
     return StabilizeRestrictedDistributionByContinuation(
         channelPTM,
         distribution,

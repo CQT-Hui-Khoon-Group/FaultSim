@@ -14,14 +14,20 @@
 
 #include <Simulation/Noise/Noise.hpp>
 
+#include <atomic>
 #include <bit>
+#include <chrono>
 #include <cmath>
+#include <execution>
 #include <fstream>
 #include <iomanip>
+#include <iostream>
 #include <limits>
 #include <map>
 #include <numeric>
+#include <set>
 #include <sstream>
+#include <thread>
 
 LocalizationBase::LocalizationBase(
     const std::string& localizationIdentifier)
@@ -1323,20 +1329,38 @@ std::vector<double> LocalizationBase::CalculateNoiseParameters(
           bool,
           bool>>
       parameterData;
-  const auto ResolveParameter =
-      [&](double parameter)
-      -> const std::tuple<
-          std::vector<std::unordered_map<std::string, double>>,
-          std::vector<double>,
-          std::size_t,
-          bool,
-          bool>& {
-    const std::int64_t parameterLane = QuantizeDouble(parameter);
-    const auto cachedIt = parameterData.find(parameterLane);
-    if (cachedIt != parameterData.end()) {
-      return cachedIt->second;
-    }
-
+  const auto preprocessingStartTime =
+      std::chrono::steady_clock::now();
+  std::atomic_size_t parameterEvaluationCount{0};
+  const auto ReportPreprocessingProgress =
+      [&](const std::string& phase) {
+    const double elapsedSeconds =
+        std::chrono::duration<double>(
+            std::chrono::steady_clock::now() -
+            preprocessingStartTime)
+            .count();
+    std::ostringstream message;
+    message
+        << "Noise-parameter preprocessing: "
+        << phase
+        << " [elapsed "
+        << std::fixed
+        << std::setprecision(1)
+        << elapsedSeconds
+        << " s; evaluated "
+        << parameterEvaluationCount.load(
+               std::memory_order_relaxed)
+        << "; retained "
+        << parameterData.size()
+        << "]\n";
+    std::cout << message.str() << std::flush;
+  };
+  ReportPreprocessingProgress("starting");
+  const auto EvaluateParameter =
+      [&](double parameter, const auto& GetChannel) {
+    parameterEvaluationCount.fetch_add(
+        1,
+        std::memory_order_relaxed);
     std::vector<std::unordered_map<std::string, double>> distributions;
     distributions.reserve(localizedGroups.size());
     std::vector<double> faultProbabilities;
@@ -1347,7 +1371,7 @@ std::vector<double> LocalizationBase::CalculateNoiseParameters(
            localizedGroups) {
         const double effectivePhysicalMetricValue =
             RepresentativeDouble(multiplierLane) * parameter;
-        const auto& channel = noise.GetChannel(channelIndex);
+        const auto& channel = GetChannel(channelIndex);
         const double channelInfidelity = channel().ResolveChannelInfidelity(
             effectivePhysicalMetricValue,
             channelQubitArity,
@@ -1419,14 +1443,35 @@ std::vector<double> LocalizationBase::CalculateNoiseParameters(
       }
     }
 
+    return std::make_tuple(
+        std::move(distributions),
+        std::move(faultProbabilities),
+        significantFaultCount,
+        valid,
+        hasSignificantFaultCount);
+  };
+
+  const auto ResolveParameter =
+      [&](double parameter)
+      -> const std::tuple<
+          std::vector<std::unordered_map<std::string, double>>,
+          std::vector<double>,
+          std::size_t,
+          bool,
+          bool>& {
+    const std::int64_t parameterLane = QuantizeDouble(parameter);
+    const auto cachedIt = parameterData.find(parameterLane);
+    if (cachedIt != parameterData.end()) {
+      return cachedIt->second;
+    }
+
     auto [insertedIt, inserted] = parameterData.emplace(
         parameterLane,
-        std::make_tuple(
-            std::move(distributions),
-            std::move(faultProbabilities),
-            significantFaultCount,
-            valid,
-            hasSignificantFaultCount));
+        EvaluateParameter(
+            parameter,
+            [&](std::size_t channelIndex) -> const Channel& {
+              return noise.GetChannel(channelIndex);
+            }));
     (void)inserted;
     return insertedIt->second;
   };
@@ -1742,6 +1787,8 @@ std::vector<double> LocalizationBase::CalculateNoiseParameters(
   const double probeLowerBound = requestedLowerBound;
   const double probeUpperBound = requestedUpperBound;
   std::vector<double> channelRegionTransitions;
+  ReportPreprocessingProgress(
+      "preparing stable channel regions");
   for (const auto& [channelIndex,
                     channelQubitArity,
                     multiplierLane,
@@ -1749,19 +1796,9 @@ std::vector<double> LocalizationBase::CalculateNoiseParameters(
     (void)multiplicity;
     const auto& channel =
         noise.GetChannel(channelIndex);
-    if (channel().HasParameterIndependentConditionalDistribution(
-            channelQubitArity)) {
-      continue;
-    }
     const double multiplier =
         RepresentativeDouble(multiplierLane);
     if (!(multiplier > 0.0)) {
-      continue;
-    }
-    const auto& stableRegions =
-        channel().GetStableChannelDistributionRegions(
-            channelQubitArity);
-    if (stableRegions.size() <= 1) {
       continue;
     }
     const auto ResolveWrst =
@@ -1775,6 +1812,15 @@ std::vector<double> LocalizationBase::CalculateNoiseParameters(
         ResolveWrst(probeLowerBound);
     const double upperWrst =
         ResolveWrst(probeUpperBound);
+    const auto& stableRegions =
+        channel().GetStableChannelDistributionRegions(
+            channelQubitArity,
+            std::max(lowerWrst, upperWrst));
+    if (channel().HasParameterIndependentConditionalDistribution(
+            channelQubitArity) ||
+        stableRegions.size() <= 1) {
+      continue;
+    }
     for (std::size_t regionIndex = 1;
          regionIndex < stableRegions.size();
          ++regionIndex) {
@@ -1815,6 +1861,116 @@ std::vector<double> LocalizationBase::CalculateNoiseParameters(
           upperParameter);
     }
   }
+  ReportPreprocessingProgress(
+      "stable channel regions ready (" +
+      std::to_string(channelRegionTransitions.size()) +
+      " transitions)");
+
+  std::size_t workerCount = std::thread::hardware_concurrency();
+  if (workerCount == 0) {
+    workerCount = 1;
+  } else if (workerCount > 1) {
+    --workerCount;
+  }
+
+  std::vector<std::vector<Channel>> workerChannels(workerCount);
+  for (auto& channels : workerChannels) {
+    channels.reserve(noise.GetChannelCount());
+    for (std::size_t channelIndex = 0;
+         channelIndex < noise.GetChannelCount();
+         ++channelIndex) {
+      channels.push_back(noise.GetChannel(channelIndex));
+    }
+  }
+
+  const auto ResolveParameters =
+      [&](const std::vector<double>& requestedParameters) {
+    std::vector<double> missingParameters;
+    missingParameters.reserve(requestedParameters.size());
+    for (const double parameter : requestedParameters) {
+      if (!parameterData.contains(QuantizeDouble(parameter))) {
+        missingParameters.push_back(parameter);
+      }
+    }
+
+    std::sort(
+        missingParameters.begin(),
+        missingParameters.end(),
+        [](double left, double right) {
+          return QuantizeDouble(left) < QuantizeDouble(right);
+        });
+    missingParameters.erase(
+        std::unique(
+            missingParameters.begin(),
+            missingParameters.end(),
+            [](double left, double right) {
+              return QuantizeDouble(left) == QuantizeDouble(right);
+            }),
+        missingParameters.end());
+    if (missingParameters.empty()) {
+      return;
+    }
+
+    const std::size_t activeWorkerCount =
+        std::min(workerChannels.size(), missingParameters.size());
+    if (activeWorkerCount == 1) {
+      for (const double parameter : missingParameters) {
+        ResolveParameter(parameter);
+      }
+      return;
+    }
+
+    std::vector<decltype(parameterData)::mapped_type> results(
+        missingParameters.size());
+    std::atomic_size_t nextParameterIndex{0};
+    std::vector<std::size_t> workerIndices(activeWorkerCount);
+    std::iota(
+        workerIndices.begin(),
+        workerIndices.end(),
+        std::size_t{0});
+    std::vector<std::exception_ptr> workerErrors(activeWorkerCount);
+    std::transform(
+        std::execution::par,
+        workerIndices.begin(),
+        workerIndices.end(),
+        workerErrors.begin(),
+        [&](std::size_t workerIndex) noexcept -> std::exception_ptr {
+          try {
+            while (true) {
+              const std::size_t parameterIndex =
+                  nextParameterIndex.fetch_add(
+                      1,
+                      std::memory_order_relaxed);
+              if (parameterIndex >= missingParameters.size()) {
+                break;
+              }
+
+              results[parameterIndex] = EvaluateParameter(
+                  missingParameters[parameterIndex],
+                  [&](std::size_t channelIndex) -> const Channel& {
+                    return workerChannels[workerIndex][channelIndex];
+                  });
+            }
+          } catch (...) {
+            return std::current_exception();
+          }
+          return {};
+        });
+
+    for (const auto& workerError : workerErrors) {
+      if (workerError) {
+        std::rethrow_exception(workerError);
+      }
+    }
+    for (std::size_t parameterIndex = 0;
+         parameterIndex < missingParameters.size();
+         ++parameterIndex) {
+      parameterData.emplace(
+          QuantizeDouble(missingParameters[parameterIndex]),
+          std::move(results[parameterIndex]));
+    }
+  };
+
   constexpr std::size_t TARGET_PROBE_RESOLUTION = 128;
   std::vector<double> targetProbes = GenerateRange(
       probeLowerBound,
@@ -1826,6 +1982,12 @@ std::vector<double> LocalizationBase::CalculateNoiseParameters(
       channelRegionTransitions.begin(),
       channelRegionTransitions.end());
   const std::vector<double> initialTargetProbes = targetProbes;
+  ReportPreprocessingProgress(
+      "evaluating " +
+      std::to_string(initialTargetProbes.size()) +
+      " initial probes");
+  ResolveParameters(initialTargetProbes);
+  ReportPreprocessingProgress("initial probes ready");
   std::vector<
       std::tuple<double, std::size_t, double, std::size_t>>
       targetModeTransitionIntervals;
@@ -1846,45 +2008,87 @@ std::vector<double> LocalizationBase::CalculateNoiseParameters(
           upperFaultCount);
     }
   }
+  std::size_t targetModeTransitionWaveCount = 0;
+  auto lastTargetModeTransitionReportTime =
+      std::chrono::steady_clock::now();
   while (!targetModeTransitionIntervals.empty()) {
-    const auto [
-        lowerProbe,
-        lowerFaultCount,
-        upperProbe,
-        upperFaultCount] =
-        targetModeTransitionIntervals.back();
-    targetModeTransitionIntervals.pop_back();
-    const std::int64_t lowerProbeLane =
-        QuantizeDouble(lowerProbe);
-    const std::int64_t upperProbeLane =
-        QuantizeDouble(upperProbe);
-    if (upperProbeLane <= lowerProbeLane + 1) {
-      continue;
+    ++targetModeTransitionWaveCount;
+    std::vector<double> midpoints;
+    midpoints.reserve(targetModeTransitionIntervals.size());
+    for (const auto& [
+             lowerProbe,
+             lowerFaultCount,
+             upperProbe,
+             upperFaultCount] : targetModeTransitionIntervals) {
+      (void)lowerFaultCount;
+      (void)upperFaultCount;
+      const std::int64_t lowerProbeLane = QuantizeDouble(lowerProbe);
+      const std::int64_t upperProbeLane = QuantizeDouble(upperProbe);
+      if (upperProbeLane > lowerProbeLane + 1) {
+        midpoints.push_back(
+            RepresentativeDouble(
+                lowerProbeLane +
+                (upperProbeLane - lowerProbeLane) / 2));
+      }
     }
+    ResolveParameters(midpoints);
 
-    const std::int64_t midpointLane =
-        lowerProbeLane +
-        (upperProbeLane - lowerProbeLane) / 2;
-    const double midpoint =
-        RepresentativeDouble(midpointLane);
-    const std::size_t midpointFaultCount =
-        SignificantFaultCount(midpoint);
-    targetProbes.push_back(midpoint);
-    if (lowerFaultCount != midpointFaultCount) {
-      targetModeTransitionIntervals.emplace_back(
-          lowerProbe,
-          lowerFaultCount,
-          midpoint,
-          midpointFaultCount);
+    std::vector<
+        std::tuple<double, std::size_t, double, std::size_t>>
+        nextTargetModeTransitionIntervals;
+    nextTargetModeTransitionIntervals.reserve(
+        targetModeTransitionIntervals.size() * 2);
+    for (const auto& [
+             lowerProbe,
+             lowerFaultCount,
+             upperProbe,
+             upperFaultCount] : targetModeTransitionIntervals) {
+      const std::int64_t lowerProbeLane = QuantizeDouble(lowerProbe);
+      const std::int64_t upperProbeLane = QuantizeDouble(upperProbe);
+      if (upperProbeLane <= lowerProbeLane + 1) {
+        continue;
+      }
+
+      const std::int64_t midpointLane =
+          lowerProbeLane +
+          (upperProbeLane - lowerProbeLane) / 2;
+      const double midpoint = RepresentativeDouble(midpointLane);
+      const std::size_t midpointFaultCount =
+          SignificantFaultCount(midpoint);
+      targetProbes.push_back(midpoint);
+      if (lowerFaultCount != midpointFaultCount) {
+        nextTargetModeTransitionIntervals.emplace_back(
+            lowerProbe,
+            lowerFaultCount,
+            midpoint,
+            midpointFaultCount);
+      }
+      if (midpointFaultCount != upperFaultCount) {
+        nextTargetModeTransitionIntervals.emplace_back(
+            midpoint,
+            midpointFaultCount,
+            upperProbe,
+            upperFaultCount);
+      }
     }
-    if (midpointFaultCount != upperFaultCount) {
-      targetModeTransitionIntervals.emplace_back(
-          midpoint,
-          midpointFaultCount,
-          upperProbe,
-          upperFaultCount);
+    targetModeTransitionIntervals =
+        std::move(nextTargetModeTransitionIntervals);
+    const auto now = std::chrono::steady_clock::now();
+    if (now - lastTargetModeTransitionReportTime >=
+        std::chrono::seconds(5)) {
+      ReportPreprocessingProgress(
+          "transition wave " +
+          std::to_string(targetModeTransitionWaveCount) +
+          " (" +
+          std::to_string(targetModeTransitionIntervals.size()) +
+          " active intervals)");
+      lastTargetModeTransitionReportTime = now;
     }
   }
+  ReportPreprocessingProgress(
+      "transition refinement ready after " +
+      std::to_string(targetModeTransitionWaveCount) +
+      " waves");
   std::sort(targetProbes.begin(), targetProbes.end());
   targetProbes.erase(
       std::unique(
@@ -1940,17 +2144,52 @@ std::vector<double> LocalizationBase::CalculateNoiseParameters(
             return QuantizeDouble(left) == QuantizeDouble(right);
           }),
       candidateReferences.end());
+  ReportPreprocessingProgress(
+      "evaluating " +
+      std::to_string(candidateReferences.size()) +
+      " candidate references");
+  ResolveParameters(candidateReferences);
+  ReportPreprocessingProgress("candidate references ready");
 
   const auto RefineBoundary =
       [&](double referenceParameter, double incompatible, double compatible) {
+    const std::int64_t initialCompatibleLane =
+        QuantizeDouble(compatible);
     while (std::abs(std::log(compatible / incompatible)) >
            REJECTION_RANGE_BOUNDARY_LOG_TOLERANCE) {
       const double midpoint = std::sqrt(incompatible * compatible);
+      if (QuantizeDouble(midpoint) ==
+              QuantizeDouble(compatible) ||
+          QuantizeDouble(midpoint) ==
+              QuantizeDouble(incompatible)) {
+        break;
+      }
       if (IsCompatible(referenceParameter, midpoint)) {
         compatible = midpoint;
       } else {
         incompatible = midpoint;
       }
+    }
+
+    std::int64_t compatibleLane =
+        QuantizeDouble(compatible);
+    std::int64_t incompatibleLane =
+        QuantizeDouble(incompatible);
+    if (compatibleLane == initialCompatibleLane) {
+      while (std::abs(incompatibleLane - compatibleLane) > 1) {
+        const std::int64_t midpointLane =
+            compatibleLane +
+            (incompatibleLane - compatibleLane) / 2;
+        if (IsCompatible(
+                referenceParameter,
+                RepresentativeDouble(midpointLane))) {
+          compatibleLane = midpointLane;
+        } else {
+          incompatibleLane = midpointLane;
+        }
+      }
+      compatible =
+          RepresentativeDouble(compatibleLane);
     }
     return compatible;
   };
@@ -2057,9 +2296,29 @@ std::vector<double> LocalizationBase::CalculateNoiseParameters(
     return true;
   };
 
-  for (const double candidateReference : candidateReferences) {
+  auto lastCandidateIntervalReportTime =
+      std::chrono::steady_clock::now();
+  for (std::size_t candidateIndex = 0;
+       candidateIndex < candidateReferences.size();
+       ++candidateIndex) {
+    const double candidateReference =
+        candidateReferences[candidateIndex];
     AddCandidateInterval(candidateReference);
+    const auto now = std::chrono::steady_clock::now();
+    if (now - lastCandidateIntervalReportTime >=
+        std::chrono::seconds(5)) {
+      ReportPreprocessingProgress(
+          "candidate interval " +
+          std::to_string(candidateIndex + 1) +
+          "/" +
+          std::to_string(candidateReferences.size()));
+      lastCandidateIntervalReportTime = now;
+    }
   }
+  ReportPreprocessingProgress(
+      "candidate intervals ready (" +
+      std::to_string(candidateIntervals.size()) +
+      ")");
 
   std::vector<
       std::tuple<double, double, double, double, std::size_t, std::size_t>>
@@ -2152,8 +2411,13 @@ std::vector<double> LocalizationBase::CalculateNoiseParameters(
   const std::int64_t requestedUpperBoundLane =
       QuantizeDouble(requestedUpperBound);
   double uncoveredPoint = requestedLowerBound;
+  std::size_t coverageIterationCount = 0;
+  std::size_t consecutiveSingleLaneCoverageCount = 0;
+  auto lastCoverageReportTime =
+      std::chrono::steady_clock::now();
   while (QuantizeDouble(uncoveredPoint) <=
          requestedUpperBoundLane) {
+    ++coverageIterationCount;
     RefineReferenceForUncoveredPoint(uncoveredPoint);
     std::size_t bestIntervalIndex = candidateIntervals.size();
     for (std::size_t intervalIndex = 0;
@@ -2239,10 +2503,71 @@ std::vector<double> LocalizationBase::CalculateNoiseParameters(
         requestedUpperBoundLane) {
       break;
     }
+    if (selectedUpperBoundaryLane ==
+        QuantizeDouble(uncoveredPoint)) {
+      ++consecutiveSingleLaneCoverageCount;
+    } else {
+      consecutiveSingleLaneCoverageCount = 0;
+    }
+    if (consecutiveSingleLaneCoverageCount == 3) {
+      throw std::runtime_error(
+          "LocalizationBase::CalculateNoiseParameters: continuous rejection coverage advanced by only one cache lane for three consecutive intervals near " +
+          ToScientificString(uncoveredPoint, 12) +
+          "; channel sampling support is discontinuous at the cache scale.");
+    }
     uncoveredPoint =
         RepresentativeDouble(
             selectedUpperBoundaryLane + 1);
+    const auto now = std::chrono::steady_clock::now();
+    if (now - lastCoverageReportTime >=
+        std::chrono::seconds(5)) {
+      const double logarithmicCoverage =
+          requestedLowerBound == requestedUpperBound
+              ? 1.0
+              : std::clamp(
+                    std::log(
+                        uncoveredPoint /
+                        requestedLowerBound) /
+                        std::log(
+                            requestedUpperBound /
+                            requestedLowerBound),
+                    0.0,
+                    1.0);
+      const auto& selectedInterval =
+          selectedIntervals.back();
+      ReportPreprocessingProgress(
+          "coverage iteration " +
+          std::to_string(coverageIterationCount) +
+          " (" +
+          std::to_string(selectedIntervals.size()) +
+          " selected intervals; reference " +
+          ToScientificString(
+              std::get<0>(selectedInterval),
+              12) +
+          "; upper " +
+          ToScientificString(
+              std::get<2>(selectedInterval),
+              12) +
+          "; next lane " +
+          std::to_string(
+              QuantizeDouble(uncoveredPoint)) +
+          "; fault counts " +
+          std::to_string(
+              std::get<4>(selectedInterval)) +
+          "-" +
+          std::to_string(
+              std::get<5>(selectedInterval)) +
+          "; " +
+          std::to_string(
+              100.0 * logarithmicCoverage) +
+          "% of log range)");
+      lastCoverageReportTime = now;
+    }
   }
+  ReportPreprocessingProgress(
+      "coverage ready after " +
+      std::to_string(coverageIterationCount) +
+      " iterations");
 
   if (selectedIntervals.empty()) {
     AddCandidateInterval(requestedLowerBound);
@@ -2373,6 +2698,14 @@ std::vector<double> LocalizationBase::CalculateNoiseParameters(
             SignificantFaultCount(boundaries[index + 1])};
   }
 
+  ReportPreprocessingProgress(
+      "warming " +
+      std::to_string(selectedReferences.size()) +
+      " selected references");
+  WarmSamplingDistributionsForNoiseParameters(
+      noise,
+      selectedReferences);
+  ReportPreprocessingProgress("complete");
   return selectedReferences;
 }
 

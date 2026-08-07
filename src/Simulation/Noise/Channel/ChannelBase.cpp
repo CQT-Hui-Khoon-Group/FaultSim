@@ -14,11 +14,12 @@
 
 #include "ChannelBase.hpp"
 
+#include <mutex>
+
 namespace {
 
 constexpr double STABLE_DISTRIBUTION_REFERENCE_INFIDELITY = 1e-3;
 constexpr double MINIMUM_STABLE_DISTRIBUTION_INFIDELITY = 1e-8;
-constexpr double MAXIMUM_STABLE_DISTRIBUTION_INFIDELITY = 1e-1;
 constexpr std::size_t STABLE_DISTRIBUTION_VALIDATION_RESOLUTION = 33;
 constexpr double STABLE_DISTRIBUTION_RELATIVE_CANDIDATE_THRESHOLD = 1e-3;
 constexpr double STABLE_DISTRIBUTION_MINIMUM_NORMALIZED_MAGNITUDE = 1e-12;
@@ -212,8 +213,52 @@ double CalculateDistributionProxyL1(
   return proxyL1;
 }
 
+template <typename GenerateKrausOperators>
+double CalculateMaximumPhysicalChannelInfidelity(
+    double maximumStrength,
+    GenerateKrausOperators&& generateKrausOperators) {
+  double physicalStrength = 0.0;
+  double nonphysicalStrength = maximumStrength;
+  auto physicalKrausOperators =
+      generateKrausOperators(physicalStrength);
+
+  try {
+    physicalKrausOperators =
+        generateKrausOperators(maximumStrength);
+    physicalStrength = maximumStrength;
+  } catch (const std::exception&) {
+    for (std::size_t iteration = 0;
+         iteration < 128;
+         ++iteration) {
+      const double midpoint =
+          physicalStrength +
+          0.5 *
+              (nonphysicalStrength - physicalStrength);
+      if (QuantizeDouble(midpoint) ==
+              QuantizeDouble(physicalStrength) ||
+          QuantizeDouble(midpoint) ==
+              QuantizeDouble(nonphysicalStrength)) {
+        break;
+      }
+
+      try {
+        physicalKrausOperators =
+            generateKrausOperators(midpoint);
+        physicalStrength = midpoint;
+      } catch (const std::exception&) {
+        nonphysicalStrength = midpoint;
+      }
+    }
+  }
+
+  return CalculateChannelInfidelity(
+      physicalKrausOperators);
+}
+
 
 }
+
+static std::mutex channelCacheWriteMutex;
 
 ChannelBase::ChannelBase(
     const std::string& channelIdentifier,
@@ -441,13 +486,22 @@ std::unordered_map<std::string, double> ChannelBase::GetExactDistribution(
   const std::int64_t minimumLane =
       QuantizeDouble(
           MINIMUM_STABLE_DISTRIBUTION_INFIDELITY);
-  const std::int64_t maximumLane =
-      QuantizeDouble(
-          MAXIMUM_STABLE_DISTRIBUTION_INFIDELITY);
+  const std::vector<StableChannelDistributionRegion>*
+      stableRegions = nullptr;
+  if (numQubits <= 2 &&
+      infidelityLane >= minimumLane) {
+    stableRegions =
+        &GetStableChannelDistributionRegions(
+            numQubits,
+            std::max(
+                1e-1,
+                channelInfidelity));
+  }
   const bool usesStableRegion =
-      numQubits <= 2 &&
-      infidelityLane >= minimumLane &&
-      infidelityLane <= maximumLane;
+      stableRegions != nullptr &&
+      infidelityLane <
+          stableRegions->back()
+              .maximumChannelInfidelityLaneExclusive;
 
   if (cachedExactDist[numQubits].contains(infidelityLane)) {
     try {
@@ -458,13 +512,10 @@ std::unordered_map<std::string, double> ChannelBase::GetExactDistribution(
       if (!usesStableRegion) {
         return cachedDistribution;
       }
-      const auto& regions =
-          GetStableChannelDistributionRegions(
-              numQubits);
       const auto regionIt =
           std::find_if(
-              regions.begin(),
-              regions.end(),
+              stableRegions->begin(),
+              stableRegions->end(),
               [infidelityLane](
                   const StableChannelDistributionRegion& region) {
                 return infidelityLane >=
@@ -473,7 +524,7 @@ std::unordered_map<std::string, double> ChannelBase::GetExactDistribution(
                            region.maximumChannelInfidelityLaneExclusive;
               });
       bool supportMatches =
-          regionIt != regions.end() &&
+          regionIt != stableRegions->end() &&
           cachedDistribution.size() ==
               regionIt->referenceDistribution.size();
       if (supportMatches) {
@@ -502,13 +553,10 @@ std::unordered_map<std::string, double> ChannelBase::GetExactDistribution(
   std::unordered_map<std::string, double>
       distribution;
   if (usesStableRegion) {
-    const auto& regions =
-        GetStableChannelDistributionRegions(
-            numQubits);
     const auto regionIt =
         std::find_if(
-            regions.begin(),
-            regions.end(),
+            stableRegions->begin(),
+            stableRegions->end(),
             [infidelityLane](
                 const StableChannelDistributionRegion& region) {
               return infidelityLane >=
@@ -516,7 +564,7 @@ std::unordered_map<std::string, double> ChannelBase::GetExactDistribution(
                   infidelityLane <
                          region.maximumChannelInfidelityLaneExclusive;
             });
-    if (regionIt == regions.end()) {
+    if (regionIt == stableRegions->end()) {
       throw std::runtime_error(
           "ChannelBase::GetExactDistribution: no stable channel-distribution region owns infidelity lane " +
           std::to_string(infidelityLane) + ".");
@@ -565,17 +613,34 @@ std::unordered_map<std::string, double> ChannelBase::GetExactDistribution(
 
 const std::vector<StableChannelDistributionRegion>&
 ChannelBase::GetStableChannelDistributionRegions(
-    std::size_t numQubits) const {
+    std::size_t numQubits,
+    double maximumChannelInfidelity) const {
   if (numQubits == 0 || numQubits > 2) {
     throw std::invalid_argument(
         "ChannelBase::GetStableChannelDistributionRegions: stable regions are supported only for one- and two-qubit channels.");
   }
+  if (!std::isfinite(maximumChannelInfidelity) ||
+      maximumChannelInfidelity <
+          MINIMUM_STABLE_DISTRIBUTION_INFIDELITY) {
+    throw std::invalid_argument(
+        "ChannelBase::GetStableChannelDistributionRegions: maximum channel infidelity must be finite and at least the stable-domain minimum.");
+  }
+  maximumChannelInfidelity =
+      std::max(
+          maximumChannelInfidelity,
+          1e-1);
+
+  const std::int64_t requiredMaximumLane =
+      QuantizeDouble(maximumChannelInfidelity);
 
   const auto cachedIt =
       cachedStableChannelDistributionRegions.find(
           numQubits);
   if (cachedIt !=
-      cachedStableChannelDistributionRegions.end()) {
+          cachedStableChannelDistributionRegions.end() &&
+      cachedIt->second.back()
+              .maximumChannelInfidelityLaneExclusive >
+          requiredMaximumLane) {
     return cachedIt->second;
   }
 
@@ -584,7 +649,8 @@ ChannelBase::GetStableChannelDistributionRegions(
   try {
     regions =
         LoadStableChannelDistributionRegionsFromFile(
-            numQubits);
+            numQubits,
+            maximumChannelInfidelity);
   } catch (const std::runtime_error&) {
     ClearCachePath(
         GetChannelDir() /
@@ -593,7 +659,8 @@ ChannelBase::GetStableChannelDistributionRegions(
         (std::to_string(numQubits) + "q.bin"));
     regions =
         ConstructStableChannelDistributionRegions(
-            numQubits);
+            numQubits,
+            maximumChannelInfidelity);
     SaveStableChannelDistributionRegionsToFile(
         numQubits,
         regions);
@@ -608,7 +675,8 @@ ChannelBase::GetStableChannelDistributionRegions(
 
 std::vector<StableChannelDistributionRegion>
 ChannelBase::LoadStableChannelDistributionRegionsFromFile(
-    std::size_t numQubits) const {
+    std::size_t numQubits,
+    double minimumMaximumChannelInfidelity) const {
   const std::filesystem::path filePath =
       GetChannelDir() /
       GetChannelIdentifier(true) /
@@ -719,13 +787,27 @@ ChannelBase::LoadStableChannelDistributionRegionsFromFile(
   const auto& stabilizerPTMs =
       GetStabilizerChannelPTMs(
           numQubits);
+  const double maximumStableDistributionInfidelity =
+      CalculateMaximumPhysicalChannelInfidelity(
+          IsUnitary() ? M_PI : 1.0,
+          [&](double channelStrength) {
+            return GenerateKrausOperators(
+                channelStrength,
+                numQubits);
+          });
+  const std::int64_t physicalMaximumLaneExclusive =
+      QuantizeDouble(
+          maximumStableDistributionInfidelity) +
+      1;
   const std::int64_t minimumLane =
       QuantizeDouble(
           MINIMUM_STABLE_DISTRIBUTION_INFIDELITY);
-  const std::int64_t maximumLaneExclusive =
-      QuantizeDouble(
-          MAXIMUM_STABLE_DISTRIBUTION_INFIDELITY) +
-      1;
+  const std::int64_t requiredMaximumLaneExclusive =
+      std::min(
+          QuantizeDouble(
+              minimumMaximumChannelInfidelity) +
+              1,
+          physicalMaximumLaneExclusive);
   std::int64_t expectedMinimumLane =
       minimumLane;
   for (const auto& region : regions) {
@@ -812,8 +894,10 @@ ChannelBase::LoadStableChannelDistributionRegionsFromFile(
     expectedMinimumLane =
         region.maximumChannelInfidelityLaneExclusive;
   }
-  if (expectedMinimumLane !=
-      maximumLaneExclusive) {
+  if (expectedMinimumLane <
+          requiredMaximumLaneExclusive ||
+      expectedMinimumLane >
+          physicalMaximumLaneExclusive) {
     throw std::runtime_error(
         "ChannelBase::LoadStableChannelDistributionRegionsFromFile: regions do not cover the validated domain.");
   }
@@ -913,7 +997,8 @@ void ChannelBase::SaveStableChannelDistributionRegionsToFile(
 
 std::vector<StableChannelDistributionRegion>
 ChannelBase::ConstructStableChannelDistributionRegions(
-    std::size_t numQubits) const {
+    std::size_t numQubits,
+    double maximumChannelInfidelity) const {
   if (numQubits == 0 || numQubits > 2) {
     throw std::invalid_argument(
         "ChannelBase::ConstructStableChannelDistributionRegions: stable regions are supported only for one- and two-qubit channels.");
@@ -953,6 +1038,16 @@ ChannelBase::ConstructStableChannelDistributionRegions(
   const auto& stabilizerPTMs =
       GetStabilizerChannelPTMs(
           numQubits);
+  const double maximumStableDistributionInfidelity =
+      std::min(
+          maximumChannelInfidelity,
+          CalculateMaximumPhysicalChannelInfidelity(
+              IsUnitary() ? M_PI : 1.0,
+              [&](double channelStrength) {
+                return GenerateKrausOperators(
+                    channelStrength,
+                    numQubits);
+              }));
   std::unordered_map<
       std::int64_t,
       std::unordered_map<std::string, double>>
@@ -1004,12 +1099,13 @@ ChannelBase::ConstructStableChannelDistributionRegions(
                       ? 1e-3
                       : infidelity,
                   stabilizerPTMs)
-            : CalculateChannelDistribution(
-                  solverPTM,
-                  amplifyWeakResidual
-                      ? 1e-3
-                      : infidelity,
+             : CalculateChannelDistribution(
+                   solverPTM,
+                   amplifyWeakResidual
+                       ? 1e-3
+                       : infidelity,
                   stabilizerPTMs);
+    distribution.try_emplace("I", 0.0);
     if (amplifyWeakResidual) {
       double nonidentityWeightSum = 0.0;
       for (auto& [label, coefficient] : distribution) {
@@ -1050,10 +1146,13 @@ ChannelBase::ConstructStableChannelDistributionRegions(
         std::max(1.0, identityPTM.norm());
     if (!(relativeIdentityDistance > 0.0) ||
         relativeIdentityDistance >= 1e-5) {
-      return CalculateChannelDistribution(
-          channelPTM,
-          infidelity,
-          basis);
+      auto distribution =
+          CalculateChannelDistribution(
+              channelPTM,
+              infidelity,
+              basis);
+      distribution.try_emplace("I", 0.0);
+      return distribution;
     }
 
     const double residualScale =
@@ -1075,7 +1174,9 @@ ChannelBase::ConstructStableChannelDistributionRegions(
           CalculateChannelDistribution(
               amplifiedPTM,
               1e-3,
-              basis);
+              basis,
+              true);
+      distribution.try_emplace("I", 0.0);
     } catch (const std::runtime_error&) {
       std::vector<std::string> nonidentityLabels;
       nonidentityLabels.reserve(basis.size() - 1U);
@@ -1405,7 +1506,7 @@ ChannelBase::ConstructStableChannelDistributionRegions(
   std::vector<double> validationInfidelities =
       GenerateRange(
           MINIMUM_STABLE_DISTRIBUTION_INFIDELITY,
-          MAXIMUM_STABLE_DISTRIBUTION_INFIDELITY,
+          maximumStableDistributionInfidelity,
           STABLE_DISTRIBUTION_VALIDATION_RESOLUTION,
           true);
   for (double& infidelity : validationInfidelities) {
@@ -2024,7 +2125,7 @@ ChannelBase::ConstructStableChannelDistributionRegions(
     if (!insertedBridge) {
       boundaries.push_back(
           QuantizeDouble(
-              MAXIMUM_STABLE_DISTRIBUTION_INFIDELITY) +
+              maximumStableDistributionInfidelity) +
           1);
       break;
     }
@@ -2218,14 +2319,24 @@ const std::unordered_map<std::string, double>& ChannelBase::GetSamplingDistribut
     double channelInfidelity,
     std::size_t numQubits) const {
   const std::int64_t infidelityLane = QuantizeDouble(channelInfidelity);
-  const bool usesStableRegion =
-      numQubits <= 2 &&
+  const std::vector<StableChannelDistributionRegion>*
+      stableRegions = nullptr;
+  if (numQubits <= 2 &&
       infidelityLane >=
           QuantizeDouble(
-              MINIMUM_STABLE_DISTRIBUTION_INFIDELITY) &&
-      infidelityLane <=
-          QuantizeDouble(
-              MAXIMUM_STABLE_DISTRIBUTION_INFIDELITY);
+              MINIMUM_STABLE_DISTRIBUTION_INFIDELITY)) {
+    stableRegions =
+        &GetStableChannelDistributionRegions(
+            numQubits,
+            std::max(
+                1e-1,
+                channelInfidelity));
+  }
+  const bool usesStableRegion =
+      stableRegions != nullptr &&
+      infidelityLane <
+          stableRegions->back()
+              .maximumChannelInfidelityLaneExclusive;
   const auto SupportMatchesExact =
       [&](const std::unordered_map<std::string, double>& distribution) {
     if (!usesStableRegion) {
@@ -2335,7 +2446,7 @@ double ChannelBase::ComputeChannelStrengthAtTargetInfidelity(
           krausOperators = GenerateKrausOperators(
               channelStrength,
               numQubits);
-        } catch (const std::runtime_error&) {
+        } catch (const std::exception&) {
           return std::nullopt;
         }
 
@@ -2372,7 +2483,7 @@ double ChannelBase::ComputeChannelStrengthAtTargetAverageInfidelity(
           krausOperators = GenerateKrausOperators(
               channelStrength,
               numQubits);
-        } catch (const std::runtime_error&) {
+        } catch (const std::exception&) {
           return std::nullopt;
         }
 
@@ -2461,6 +2572,7 @@ double ChannelBase::GetStrength(
   
   // Append to the cache file
   std::filesystem::path cacheFilePath = GetChannelDir() / GetChannelIdentifier(true) / "channel_strength_cache.bin";
+  std::scoped_lock cacheWriteLock(channelCacheWriteMutex);
   std::filesystem::create_directories(cacheFilePath.parent_path());
   
   std::ofstream cacheFile(cacheFilePath, std::ios::binary | std::ios::app);
@@ -2509,6 +2621,7 @@ void ChannelBase::SaveKrausToFile(
     double channelInfidelity,
     std::size_t numQubits,
     const std::vector<Eigen::MatrixXcd>& krausOps) const {
+  std::scoped_lock cacheWriteLock(channelCacheWriteMutex);
   std::filesystem::path filePath = GetChannelDir() / GetChannelIdentifier(true) / "Kraus" /
       (std::to_string(numQubits) + "q_" + std::to_string(QuantizeDouble(channelInfidelity)) + ".bin");
   std::filesystem::create_directories(filePath.parent_path());
@@ -2565,6 +2678,7 @@ void ChannelBase::SavePTMToFile(
     double channelInfidelity,
     std::size_t numQubits,
     const Eigen::MatrixXd& channelPTM) const {
+  std::scoped_lock cacheWriteLock(channelCacheWriteMutex);
   std::filesystem::path filePath = GetChannelDir() / GetChannelIdentifier(true) / "PTM" /
       (std::to_string(numQubits) + "q_" + std::to_string(QuantizeDouble(channelInfidelity)) + ".bin");
   std::filesystem::create_directories(filePath.parent_path());
@@ -2602,6 +2716,7 @@ void ChannelBase::SaveExactDistributionToFile(
     double channelInfidelity,
     std::size_t numQubits,
     const std::unordered_map<std::string, double>& distribution) const {
+  std::scoped_lock cacheWriteLock(channelCacheWriteMutex);
   std::filesystem::path filePath = GetChannelDir() / GetChannelIdentifier(true) / "ExactDistributions" /
       (std::to_string(numQubits) + "q_" + std::to_string(QuantizeDouble(channelInfidelity)) + ".bin");
   SaveDistributionMap(filePath, distribution);
@@ -2632,6 +2747,7 @@ void ChannelBase::SaveSamplingDistributionToFile(
     double channelInfidelity,
     std::size_t numQubits,
     const std::unordered_map<std::string, double>& distribution) const {
+  std::scoped_lock cacheWriteLock(channelCacheWriteMutex);
   std::filesystem::path filePath = GetChannelDir() / GetChannelIdentifier(true) / "SamplingDistributions" /
       (std::to_string(numQubits) + "q_" + std::to_string(QuantizeDouble(channelInfidelity)) + ".bin");
   SaveDistributionMap(filePath, distribution);
@@ -2678,6 +2794,7 @@ void ChannelBase::SaveResolvedChannelInfidelityCacheEntryToFile(
     std::size_t numQubits,
     double noiseParameter,
     double resolvedWrstInfidelity) const {
+  std::scoped_lock cacheWriteLock(channelCacheWriteMutex);
   std::filesystem::create_directories(cacheFilePath.parent_path());
 
   std::ofstream cacheFile(cacheFilePath, std::ios::binary | std::ios::app);
