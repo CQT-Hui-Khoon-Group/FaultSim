@@ -24,6 +24,10 @@ Encoding::Encoding(
     encodingBase = std::make_unique<RotatedSurfaceCode>(encodingArgs, simulatorIdentifier);
   } else if (encodingType == "SteaneCode") {
     encodingBase = std::make_unique<SteaneCode>(encodingArgs, simulatorIdentifier);
+  } else if (encodingType == "FourTwoTwoCode") {
+    encodingBase = std::make_unique<FourTwoTwoCode>(encodingArgs, simulatorIdentifier);
+  } else if (encodingType == "RepetitionCode") {
+    encodingBase = std::make_unique<RepetitionCode>(encodingArgs, simulatorIdentifier);
   } else if (encodingType == "CliNR") {
     encodingBase = std::make_unique<CliNR>(encodingArgs, simulatorIdentifier);
   } else if (encodingType == "None") {
@@ -54,6 +58,10 @@ std::string Encoding::ConstructEncodingIdentifier(
     encodingArgs = RotatedSurfaceCode::NormalizeArgumentFormat(encodingArgs);
   } else if (encodingType == "SteaneCode") {
     encodingArgs = SteaneCode::NormalizeArgumentFormat(encodingArgs);
+  } else if (encodingType == "FourTwoTwoCode") {
+    encodingArgs = FourTwoTwoCode::NormalizeArgumentFormat(encodingArgs);
+  } else if (encodingType == "RepetitionCode") {
+    encodingArgs = RepetitionCode::NormalizeArgumentFormat(encodingArgs);
   } else if (encodingType == "CliNR") {
     encodingArgs = CliNR::NormalizeArgumentFormat(encodingArgs);
   } else if (encodingType == "None") {
@@ -81,6 +89,9 @@ bool Encoding::CheckRejectionSupport(
   (void)(encodingArgs);
   if (encodingType == "CliNR") {
     return CliNR::CheckRejectionSupport();
+  }
+  if (encodingType == "FourTwoTwoCode") {
+    return FourTwoTwoCode::CheckRejectionSupport();
   }
   return false;
 }

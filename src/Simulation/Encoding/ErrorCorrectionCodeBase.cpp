@@ -45,88 +45,124 @@ std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> Erro
     throw std::runtime_error("ErrorCorrectionCodeBase must be initialized before running");
   }
 
-  std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> results;
-
   const auto& encodedCircuitRef = encodedCircuit;
-  const auto& [faultConfiguration, trialWeight] = noise.localization().SampleCircuit();
-  TrialData trialData;
-  trialData.trialWeight = trialWeight;
-  trialData.SetFaultConfiguration(faultConfiguration);
+  std::uint64_t rejectedAttempts = 0;
+  for (;;) {
+    const auto& [faultConfiguration, trialWeight] = noise.localization().SampleCircuit();
+    std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> attemptResults;
+    bool accepted = true;
 
-  if (Verbose()) {
-    std::filesystem::path faultTex = LOGGING_PATH / "CircuitDiagrams" / GetEncodingIdentifier(true) /
-        noise.GetNoiseIdentifier(true) /
-        noise.GetPhysicalMetric(true) / "NoisePlacement" / noise.GetNoisePlacementIdentifier() /
-        ("fault_trial_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tex");
-    std::filesystem::create_directories(faultTex.parent_path());
-    CircuitDiagramExportParams faultParams;
-    faultParams.outputTex = std::move(faultTex);
-    faultParams.mode = CircuitDiagramMode::FaultTrial;
-    faultParams.encodedCircuit = &encodedCircuitRef;
-    faultParams.evolveBatches =
-        BuildEvolveBatchesErrorCorrectionCodeBase(encodedCircuitRef, noisyObservables);
-    faultParams.faultConfiguration = &faultConfiguration;
-    faultParams.encodedLocalizedSchedule = &noise.localization().GetEncodedLocalizedSchedule();
-    ExportCircuitDiagram(faultParams);
-  }
-
-  for (const auto& [initialization, observableConfigs] : circuitConfigurations) {
-    Simulator state(simulatorIdentifier, encodedQubitCount);
-
-    std::size_t endingCycleIndex = encodedCircuitRef.size();
-    if (!noisyInitalization) {
-      state = encodedIdealInitalizationStates.at(initialization);
+    if (Verbose()) {
+      std::filesystem::path faultTex = LOGGING_PATH / "CircuitDiagrams" / GetEncodingIdentifier(true) /
+          noise.GetNoiseIdentifier(true) /
+          noise.GetPhysicalMetric(true) / "NoisePlacement" / noise.GetNoisePlacementIdentifier() /
+          ("fault_trial_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tex");
+      std::filesystem::create_directories(faultTex.parent_path());
+      CircuitDiagramExportParams faultParams;
+      faultParams.outputTex = std::move(faultTex);
+      faultParams.mode = CircuitDiagramMode::FaultTrial;
+      faultParams.encodedCircuit = &encodedCircuitRef;
+      faultParams.evolveBatches =
+          BuildEvolveBatchesErrorCorrectionCodeBase(encodedCircuitRef, noisyObservables);
+      faultParams.faultConfiguration = &faultConfiguration;
+      faultParams.encodedLocalizedSchedule = &noise.localization().GetEncodedLocalizedSchedule();
+      ExportCircuitDiagram(faultParams);
     }
 
-    if (noisyObservables) {
-      endingCycleIndex--;
-    }
+    for (const auto& [initialization, observableConfigs] : circuitConfigurations) {
+      Simulator bodyState(simulatorIdentifier, encodedQubitCount);
 
-    for (std::size_t cycle = 0; cycle < endingCycleIndex; ++cycle) {
-      const auto& encodedLogicalInstructionCycleCircuits = encodedCircuitRef[cycle];
-      state().Evolve(encodedLogicalInstructionCycleCircuits, faultConfiguration, noise);
-    }
-
-    for (const auto& [observable, circuitConfig] : observableConfigs) {
+      std::size_t endingCycleIndex = encodedCircuitRef.size();
+      if (!noisyInitalization) {
+        bodyState = encodedIdealInitalizationStates.at(initialization);
+      }
       if (noisyObservables) {
-        const auto& observableMeasurmentCircuits = encodedCircuitRef.back();
-        state().Evolve(observableMeasurmentCircuits, faultConfiguration, noise);
-        const auto& decoderLogicalRegister = DecodeLogicalRegisters(decoding, state, observable);
-        for (const auto& [decoderIdentifier, logicalRegister] : decoderLogicalRegister) {
-          double trialSample = 0.0;
-          if (observable.second.empty()) {
-            trialSample = ComputeSampleFidelity(initialization, logicalQubits, logicalRegister);
-          } else {
-            trialSample = ComputeSampleObservableExpectation(observable, logicalRegister);
-            const int eigenspaceSign = observable.first ? -1 : 1;
-            trialSample = std::abs(1.0 + (eigenspaceSign * trialSample)) / 2.0;
+        endingCycleIndex--;
+      }
+
+      for (std::size_t cycle = 0; cycle < endingCycleIndex; ++cycle) {
+        const auto& encodedLogicalInstructionCycleCircuits = encodedCircuitRef[cycle];
+        bodyState().Evolve(encodedLogicalInstructionCycleCircuits, faultConfiguration, noise);
+      }
+
+      if (!FinalizeAttemptAndCheckAcceptance(bodyState, initialization)) {
+        accepted = false;
+        break;
+      }
+
+      for (const auto& [observable, circuitConfig] : observableConfigs) {
+        Simulator readoutState = bodyState;
+        TrialData trialData;
+        trialData.trialWeight = trialWeight;
+        trialData.SetFaultConfiguration(faultConfiguration);
+
+        if (noisyObservables) {
+          const auto& observableMeasurmentCircuits = encodedCircuitRef.back();
+          readoutState().Evolve(observableMeasurmentCircuits, faultConfiguration, noise);
+          const auto& decoderLogicalRegister = DecodeLogicalRegisters(decoding, readoutState, observable);
+          for (const auto& [decoderIdentifier, logicalRegister] : decoderLogicalRegister) {
+            double trialSample = 0.0;
+            if (observable.second.empty()) {
+              trialSample = ComputeSampleFidelity(initialization, logicalQubits, logicalRegister);
+            } else {
+              trialSample = ComputeSampleObservableExpectation(observable, logicalRegister);
+              const int eigenspaceSign = observable.first ? -1 : 1;
+              trialSample = std::abs(1.0 + (eigenspaceSign * trialSample)) / 2.0;
+            }
+            TrialData decoderTrialData = trialData;
+            decoderTrialData.trialExpectation = trialSample;
+            attemptResults[decoderIdentifier][circuitConfig] = std::move(decoderTrialData);
           }
-          trialData.trialExpectation = trialSample;
-          results[decoderIdentifier][circuitConfig] = trialData;
-        }
-      } else if (observable.second.empty()) {
-        const auto& observableMeasurmentCircuits =  encodedIdealObservableCircuits.at({initialization, observable});
-        for (const auto& observableMeasurmentCircuit : observableMeasurmentCircuits) {
-          state().Evolve(observableMeasurmentCircuit);
-        }
-        const auto& decoderLogicalRegister = DecodeLogicalRegisters(decoding, state, observable);
-        for (const auto& [decoderIdentifier, logicalRegister] : decoderLogicalRegister) {
-          trialData.trialExpectation = ComputeSampleFidelity(initialization, logicalQubits, logicalRegister);
-          results[decoderIdentifier][circuitConfig] = trialData;
-        }
-      } else {
-        const auto& decoderLogicalExpectations = DecodeObservableExpectations(decoding, state, initialization, observable);
-        for (const auto& decoderIdentifier : decoding.GetDecoderIdentifiers()) {
-          double logicalExpectation = decoderLogicalExpectations.at(decoderIdentifier);
-          const int eigenspaceSign = observable.first ? -1 : 1;
-          trialData.trialExpectation = std::abs(1.0 + (eigenspaceSign * logicalExpectation)) / 2.0;
-          results[decoderIdentifier][circuitConfig] = trialData;
+        } else if (observable.second.empty()) {
+          const auto& observableMeasurmentCircuits =
+              encodedIdealObservableCircuits.at({initialization, observable});
+          for (const auto& observableMeasurmentCircuit : observableMeasurmentCircuits) {
+            readoutState().Evolve(observableMeasurmentCircuit);
+          }
+          const auto& decoderLogicalRegister = DecodeLogicalRegisters(decoding, readoutState, observable);
+          for (const auto& [decoderIdentifier, logicalRegister] : decoderLogicalRegister) {
+            TrialData decoderTrialData = trialData;
+            decoderTrialData.trialExpectation =
+                ComputeSampleFidelity(initialization, logicalQubits, logicalRegister);
+            attemptResults[decoderIdentifier][circuitConfig] = std::move(decoderTrialData);
+          }
+        } else {
+          const auto& decoderLogicalExpectations =
+              DecodeObservableExpectations(decoding, readoutState, initialization, observable);
+          for (const auto& decoderIdentifier : decoding.GetDecoderIdentifiers()) {
+            const double logicalExpectation = decoderLogicalExpectations.at(decoderIdentifier);
+            const int eigenspaceSign = observable.first ? -1 : 1;
+            TrialData decoderTrialData = trialData;
+            decoderTrialData.trialExpectation =
+                std::abs(1.0 + (eigenspaceSign * logicalExpectation)) / 2.0;
+            attemptResults[decoderIdentifier][circuitConfig] = std::move(decoderTrialData);
+          }
         }
       }
     }
-  }
 
-  return results;
+    if (!accepted) {
+      ++rejectedAttempts;
+      continue;
+    }
+
+    for (auto& [decoderIdentifier, circuitResults] : attemptResults) {
+      (void)(decoderIdentifier);
+      for (auto& [circuitConfig, trialData] : circuitResults) {
+        (void)(circuitConfig);
+        trialData.numRejections = rejectedAttempts;
+      }
+    }
+    return attemptResults;
+  }
+}
+
+bool ErrorCorrectionCodeBase::FinalizeAttemptAndCheckAcceptance(
+    Simulator& state,
+    const PauliEigenstate& initialization) const {
+  (void)(state);
+  (void)(initialization);
+  return true;
 }
 
 PauliOperator ErrorCorrectionCodeBase::EncodeObservable(

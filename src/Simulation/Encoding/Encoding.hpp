@@ -27,7 +27,9 @@
 #include <vector>
 
 #include "EncodingBase.hpp"
+#include "FourTwoTwoCode.hpp"
 #include "None.hpp"
+#include "RepetitionCode.hpp"
 #include "RotatedSurfaceCode.hpp"
 #include "SteaneCode.hpp"
 #include "CliNR.hpp"
@@ -38,7 +40,9 @@
 ////////////////////////////////////////////////////////////
 /// @brief Encoding submodule names accepted by dynamic encoding construction.
 ////////////////////////////////////////////////////////////
-inline const std::array<std::string, 4> ENCODING_SUBMODULES = {
+inline const std::array<std::string, 6> ENCODING_SUBMODULES = {
+    "FourTwoTwoCode",
+    "RepetitionCode",
     "RotatedSurfaceCode",
     "SteaneCode",
     "CliNR",

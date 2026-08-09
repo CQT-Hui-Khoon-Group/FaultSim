@@ -172,6 +172,22 @@ class ErrorCorrectionCodeBase : public EncodingBase {
 
   protected:
     ////////////////////////////////////////////////////////////
+    /// @brief Finalizes one evolved attempt and decides whether it is accepted.
+    ///
+    /// The default implementation accepts every attempt. Rejection-capable error
+    /// detection codes may evolve ideal terminal checks on @p state and return
+    /// @c false to make @c Run discard the attempt and sample a fresh fault
+    /// configuration.
+    ///
+    /// @param state Simulator after encoded body evolution and before observable readout.
+    /// @param initialization Logical preparation used for this evolved body state.
+    /// @return @c true when the attempt should be retained; otherwise @c false.
+    ////////////////////////////////////////////////////////////
+    virtual bool FinalizeAttemptAndCheckAcceptance(
+        Simulator& state,
+        const PauliEigenstate& initialization) const;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Maps a logical Pauli observable to physical coordinates for @c PeekPauliExpectation.
     ///
     /// Default returns @p observable unchanged (logical coordinates match physical qubits).
