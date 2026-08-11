@@ -351,7 +351,6 @@ class ChannelBase {
     ///
     /// @param targetInfidelity Target average channel infidelity.
     /// @param numQubits Channel arity.
-    /// @param maximumChannelInfidelity Largest WRST infidelity to cover.
     /// @return Channel strength that best matches @p targetInfidelity.
     /// @throws std::invalid_argument If the target lies outside @f$[0,1]@f$.
     /// @throws std::runtime_error If the target is unreachable or resolution fails.
@@ -523,6 +522,7 @@ class ChannelBase {
     /// contiguous half-open regions that pass continuation and interior checks.
     ///
     /// @param numQubits Channel arity.
+    /// @param maximumChannelInfidelity Largest WRST infidelity to cover.
     /// @return Ordered nonoverlapping stable-distribution regions.
     /// @throws std::invalid_argument If @p numQubits is not one or two.
     /// @throws std::runtime_error If exact contiguous coverage cannot be constructed.

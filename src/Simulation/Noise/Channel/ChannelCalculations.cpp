@@ -23,6 +23,7 @@
 #include <cctype>
 #include <limits>
 #include <optional>
+#include <random>
 #include <tuple>
 
 ////////////////////////////////////////////////////////////
@@ -1702,6 +1703,8 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
   const double TOLERANCE = std::min(1e-10, targetInfidelity / 1000.0);
   const double frobeniusTolerance = std::max(TOLERANCE, 1e-6);
   const double validationTolerance = std::max(TOLERANCE, 1e-12);
+  const double standardSolverPrimalTolerance =
+      std::max(TOLERANCE / 10000.0, 1e-8);
 
   const std::size_t PTMDimension = channelPTM.rows();
   if (!std::has_single_bit(PTMDimension)) {
@@ -1754,22 +1757,49 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
       "ComputeClosestProbabilisticMixture PTM entry count");
   const Eigen::VectorXd targetVector = channelPTM.reshaped(numPTMEntries, 1).eval();
 
+  std::string nearestChannelLabel;
+  Eigen::MatrixXd nearestChannelPTM;
+  double minimumSquaredDistance = std::numeric_limits<double>::max();
+  for (const std::string& channelLabel : channelLabels) {
+    const Eigen::MatrixXd& basisChannelPTM = relevantBasisChannelPTMs.at(channelLabel);
+    const double squaredDistance =
+        (channelPTM - basisChannelPTM).array().square().sum();
+    if (squaredDistance < minimumSquaredDistance) {
+      minimumSquaredDistance = squaredDistance;
+      nearestChannelLabel = channelLabel;
+      nearestChannelPTM = basisChannelPTM;
+    }
+  }
+
+  const double endpointRoundoffTolerance =
+      64.0 * std::numeric_limits<double>::epsilon() *
+      std::max(
+          1.0,
+          std::max(
+              channelPTM.cwiseAbs().maxCoeff(),
+              nearestChannelPTM.cwiseAbs().maxCoeff()));
+  const double basisEndpointEntryTolerance = std::max(
+      endpointRoundoffTolerance,
+      targetInfidelity * standardSolverPrimalTolerance);
+  const double basisEndpointSquaredTolerance =
+      basisEndpointEntryTolerance *
+      basisEndpointEntryTolerance *
+      static_cast<double>(numPTMEntries);
+  const bool identityEndpointEligible =
+      nearestChannelLabel != "I" || targetInfidelity == 0.0;
+  if (identityEndpointEligible &&
+      minimumSquaredDistance <= basisEndpointSquaredTolerance) {
+    return {{nearestChannelLabel, 1.0}};
+  }
+
   std::string dominantChannelLabel;
   Eigen::MatrixXd dominantChannelPTM;
   if (forceIdentityDominantChannel && relevantBasisChannelPTMs.contains("I")) {
     dominantChannelLabel = "I";
     dominantChannelPTM = relevantBasisChannelPTMs.at(dominantChannelLabel);
   } else {
-    double minNorm = std::numeric_limits<double>::max();
-    for (const std::string& channelLabel : channelLabels) {
-      const Eigen::MatrixXd& basisChannelPTM = relevantBasisChannelPTMs.at(channelLabel);
-      const double frobeniusNorm = (channelPTM - basisChannelPTM).array().square().sum();
-      if (frobeniusNorm < minNorm) {
-        minNorm = frobeniusNorm;
-        dominantChannelLabel = channelLabel;
-        dominantChannelPTM = basisChannelPTM;
-      }
-    }
+    dominantChannelLabel = nearestChannelLabel;
+    dominantChannelPTM = nearestChannelPTM;
   }
 
   const Eigen::VectorXd dominantVector = dominantChannelPTM.reshaped(numPTMEntries, 1).eval();
@@ -1911,8 +1941,6 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
 
   ClpSimplex standardModel;
   standardModel.setLogLevel(0);
-  const double standardSolverPrimalTolerance =
-      std::max(TOLERANCE / 10000.0, 1e-8);
   standardModel.setPrimalTolerance(
       standardSolverPrimalTolerance);
   standardModel.loadProblem(
@@ -3723,23 +3751,28 @@ double CalculateChannelInfidelity(
   if (krausOperators.empty()) {
     throw std::invalid_argument("CalculateChannelInfidelity: krausOperators cannot be empty.");
   }
-  std::vector<nlopt::algorithm> solvers = {
-      nlopt::GN_DIRECT_L,
-      nlopt::GN_ISRES};
-
   auto krausOps = krausOperators;
-  int dimension = krausOperators[0].rows();
+  const int dimension = krausOperators[0].rows();
 
   // Initialize angles based on dimension (2 angles for 1-qubit, 4 for 2-qubit, etc.)
-  int numAngles = 2 * (dimension - 1);
-  std::vector<double> angles(numAngles, M_PI);
+  const int numAngles = 2 * (dimension - 1);
+  std::vector<double> initialAngles(numAngles, M_PI);
   
-  std::vector<double> lowerBounds(angles.size(), 0.0);
-  std::vector<double> upperBounds(angles.size(), 2.0 * M_PI);
+  const std::vector<double> lowerBounds(initialAngles.size(), 0.0);
+  const std::vector<double> upperBounds(initialAngles.size(), 2.0 * M_PI);
 
-  double lowestFidelity = 1;
+  double lowestFidelity = 1.0;
+  bool foundFiniteFidelity = false;
 
-  for (const auto& solver : solvers) {
+  const auto RunOptimizer = [&krausOps,
+                             &lowerBounds,
+                             &upperBounds,
+                             &lowestFidelity,
+                             &foundFiniteFidelity](
+                                nlopt::algorithm solver,
+                                std::vector<double> angles,
+                                int maximumEvaluations)
+      -> std::optional<std::vector<double>> {
     try {
       nlopt::opt optimizer(solver, angles.size());
       optimizer.set_min_objective(ObjectiveChannelFidelityKraus, &krausOps);
@@ -3747,20 +3780,122 @@ double CalculateChannelInfidelity(
       optimizer.set_upper_bounds(upperBounds);
 
       optimizer.set_xtol_rel(1e-8);
-      optimizer.set_maxeval(1000);
+      optimizer.set_maxeval(maximumEvaluations);
 
       double fidelity;
       nlopt::result result = optimizer.optimize(angles, fidelity);
       (void)(result);
 
-      if (fidelity < lowestFidelity) {
-        lowestFidelity = fidelity;
+      if (std::isfinite(fidelity)) {
+        lowestFidelity = std::min(lowestFidelity, fidelity);
+        foundFiniteFidelity = true;
       }
-    } catch (const std::exception& e) {
-      continue;
+      return angles;
+    } catch (const std::exception&) {
+      return std::nullopt;
+    }
+  };
+
+  std::vector<std::vector<double>> localStarts;
+  if (const std::optional<std::vector<double>> globalResult =
+          RunOptimizer(nlopt::GN_DIRECT_L, initialAngles, 1000)) {
+    localStarts.push_back(*globalResult);
+  }
+
+  const auto BuildAnglesFromState = [dimension](
+                                        const Eigen::VectorXcd& inputState) {
+    Eigen::VectorXcd state = inputState.normalized();
+    std::vector<double> angles(2 * (dimension - 1), 0.0);
+
+    double globalPhase = 0.0;
+    for (int component = 0; component < dimension; ++component) {
+      if (std::abs(state(component)) > 1e-14) {
+        globalPhase = std::arg(state(component));
+        break;
+      }
+    }
+
+    for (int component = 0; component < dimension - 1; ++component) {
+      double remainingNormSquared = 0.0;
+      for (int remaining = component; remaining < dimension; ++remaining) {
+        remainingNormSquared += std::norm(state(remaining));
+      }
+      if (remainingNormSquared > 1e-28) {
+        const double magnitudeRatio = std::clamp(
+            std::abs(state(component)) /
+                std::sqrt(remainingNormSquared),
+            0.0,
+            1.0);
+        angles[component] = 4.0 * std::acos(magnitudeRatio);
+      }
+
+      const int phasedComponent = component + 1;
+      if (std::abs(state(phasedComponent)) > 1e-14) {
+        double phase = std::arg(state(phasedComponent)) - globalPhase;
+        phase = std::fmod(phase, 2.0 * M_PI);
+        if (phase < 0.0) {
+          phase += 2.0 * M_PI;
+        }
+        angles[(dimension - 1) + component] = phase;
+      }
+    }
+    return angles;
+  };
+
+  for (int basisIndex = 0; basisIndex < dimension; ++basisIndex) {
+    Eigen::VectorXcd basisState = Eigen::VectorXcd::Zero(dimension);
+    basisState(basisIndex) = 1.0;
+    localStarts.push_back(BuildAnglesFromState(basisState));
+  }
+
+  if (dimension == 4) {
+    const double inverseSqrtTwo = 1.0 / std::sqrt(2.0);
+    for (const std::pair<int, int>& pair :
+         {std::pair<int, int>{0, 3},
+          std::pair<int, int>{1, 2}}) {
+      for (const std::complex<double>& phase :
+           {std::complex<double>(1.0, 0.0),
+            std::complex<double>(-1.0, 0.0),
+            std::complex<double>(0.0, 1.0),
+            std::complex<double>(0.0, -1.0)}) {
+        Eigen::VectorXcd bellState = Eigen::VectorXcd::Zero(dimension);
+        bellState(pair.first) = inverseSqrtTwo;
+        bellState(pair.second) = phase * inverseSqrtTwo;
+        localStarts.push_back(BuildAnglesFromState(bellState));
+      }
     }
   }
-  return 1.0 - lowestFidelity;
+
+  std::mt19937 generator(190734U);
+  std::normal_distribution<double> normalDistribution(0.0, 1.0);
+  for (std::size_t sample = 0; sample < 4; ++sample) {
+    Eigen::VectorXcd generalState(dimension);
+    for (int component = 0; component < dimension; ++component) {
+      generalState(component) = std::complex<double>(
+          normalDistribution(generator),
+          normalDistribution(generator));
+    }
+    localStarts.push_back(BuildAnglesFromState(generalState));
+  }
+
+  std::vector<double> unusedGradient;
+  for (const std::vector<double>& localStart : localStarts) {
+    const double startingFidelity = ObjectiveChannelFidelityKraus(
+        localStart,
+        unusedGradient,
+        &krausOps);
+    if (std::isfinite(startingFidelity)) {
+      lowestFidelity = std::min(lowestFidelity, startingFidelity);
+      foundFiniteFidelity = true;
+    }
+    (void)RunOptimizer(nlopt::LN_NELDERMEAD, localStart, 75);
+  }
+
+  if (!foundFiniteFidelity) {
+    throw std::runtime_error(
+        "CalculateChannelInfidelity: deterministic optimization failed to produce a finite fidelity.");
+  }
+  return std::clamp(1.0 - lowestFidelity, 0.0, 1.0);
 }
 
 double CalculateAverageChannelInfidelity(

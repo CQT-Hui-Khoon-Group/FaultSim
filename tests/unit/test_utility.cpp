@@ -335,6 +335,10 @@ TEST_F(UtilityTest, ConstructDataCacheClearTargetIdentifierCanonicalizesTargets)
     EXPECT_EQ(
         ConstructDataCacheClearTargetIdentifier("PauliTwirling(Unitary(Z))"),
         "PauliTwirling(Unitary(Z))");
+    EXPECT_EQ(
+        ConstructDataCacheClearTargetIdentifier(
+            "StochasticStabilizer( 3 | 7 | 2 | 1 | 5 )"),
+        "StochasticStabilizer(3|7|2|1|5)");
 
     EXPECT_THROW(
         ConstructDataCacheClearTargetIdentifier("memory"),
@@ -366,6 +370,33 @@ TEST_F(UtilityTest, ShouldInvalidateDataCacheMatchesTargetForms) {
     EXPECT_TRUE(ShouldInvalidateDataCache("Channel", "Nonunitary(2|0)"));
     EXPECT_TRUE(ShouldInvalidateDataCache("Channel", "PauliTwirling(Nonunitary(2|0))"));
     EXPECT_FALSE(ShouldInvalidateDataCache("Channel", "Nonunitary(3|0)"));
+
+    CLEAR_DATA_TARGETS.clear();
+    CLEAR_DATA_TARGETS.insert("Unitary");
+    EXPECT_TRUE(ShouldInvalidateDataCache(
+        "Channel",
+        "Mixture(1|Depolarizing|1|PauliTwirling(Unitary(Z)))"));
+    EXPECT_TRUE(ShouldInvalidateDataCache(
+        "Channel",
+        "PauliTwirling(Mixture(1|Depolarizing|1|Unitary(Z)))"));
+    EXPECT_FALSE(ShouldInvalidateDataCache(
+        "Channel",
+        "Mixture(1|Depolarizing|1|AmplitudeDamping)"));
+
+    CLEAR_DATA_TARGETS.clear();
+    CLEAR_DATA_TARGETS.insert("StochasticStabilizer(3|7)");
+    EXPECT_TRUE(ShouldInvalidateDataCache(
+        "Channel",
+        "StochasticStabilizer(3|7)"));
+    EXPECT_TRUE(ShouldInvalidateDataCache(
+        "Channel",
+        "PauliTwirling(StochasticStabilizer(3|7))"));
+    EXPECT_TRUE(ShouldInvalidateDataCache(
+        "Channel",
+        "Mixture(1|Depolarizing|1|StochasticStabilizer(3|7))"));
+    EXPECT_FALSE(ShouldInvalidateDataCache(
+        "Channel",
+        "StochasticStabilizer(3|8)"));
 
     CLEAR_DATA_TARGETS.clear();
     CLEAR_DATA_TARGETS.insert("Data");

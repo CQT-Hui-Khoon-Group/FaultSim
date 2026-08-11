@@ -511,6 +511,10 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
 /// coefficients while enforcing exact PTM reconstruction and normalization.
 /// It warm-starts from the standard LP decomposition and also constrains support
 /// size and L1 norm so sparse solutions remain comparable to the standard result.
+/// A PTM that matches a nonidentity basis channel within a target-relative
+/// fraction of the solver's per-entry primal tolerance returns that basis
+/// channel directly with coefficient one. A positive-infidelity channel is
+/// never collapsed to the identity by this endpoint shortcut.
 ///
 /// @param channelPTM The Pauli Transfer Matrix (PTM) for the channel.
 /// @param targetInfidelity The target infidelity for the channel.
@@ -659,8 +663,9 @@ std::vector<Eigen::MatrixXcd> ExtendChannel(
 /// @brief Calculates the channel infidelity for a given channel in pauli transfer matrix form.
 ///
 /// This function converts PTM -> Choi -> Kraus and then computes the worst-case
-/// pure-state channel fidelity over a hyperspherical parameterization using NLopt.
-/// The routine minimizes fidelity and returns infidelity as `1 - min_fidelity`.
+/// pure-state channel fidelity over a hyperspherical parameterization using a
+/// deterministic global search followed by fixed multistart local refinement.
+/// The routine returns infidelity as `1 - min_fidelity`.
 ///
 /// @param channelPTM A matrix representing the channel in pauli transfer matrix form with dimension d^2 x d^2.
 /// @return The computed channel infidelity as a double.
@@ -672,8 +677,9 @@ double CalculateChannelInfidelity(
 /// @brief Calculates the channel infidelity for a given set of Kraus operators.
 ///
 /// This function estimates worst-case pure-state channel fidelity for the given
-/// Kraus map using NLopt over a hyperspherical pure-state parameterization.
-/// The optimization minimizes fidelity and returns infidelity as `1 - min_fidelity`.
+/// Kraus map using deterministic NLopt global search and fixed computational,
+/// Bell-state, and general-state local starts over a hyperspherical pure-state
+/// parameterization. It returns infidelity as `1 - min_fidelity`.
 ///
 /// @param krausOperators A vector of Kraus operators as complex matrices with dimension d x d.
 /// @return The computed channel infidelity as a double.

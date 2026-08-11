@@ -1090,6 +1090,112 @@ TEST_F(ChannelCalculationsTest, SparseChannelDistributionDefaultsToIdentityDomin
     EXPECT_LE(nonidentityWeight, 10.0 * dominantChannelDistance + 1e-10);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Exact basis endpoints bypass optimization even when identity anchoring is requested.
+////////////////////////////////////////////////////////////
+TEST_F(ChannelCalculationsTest, SparseChannelDistributionReturnsExactBasisEndpoints) {
+    const std::unordered_map<std::string, Eigen::MatrixXd> oneQubitBasis = {
+        {"I", ComputePauliTransferMatrix({I})},
+        {"X", ComputePauliTransferMatrix({X})},
+        {"Y", ComputePauliTransferMatrix({Y})},
+        {"Z", ComputePauliTransferMatrix({Z})}};
+
+    for (const bool forceIdentityDominantChannel : {false, true}) {
+        for (const std::string channelLabel : {"I", "X", "Y", "Z"}) {
+            SCOPED_TRACE(
+                "label=" + channelLabel +
+                " force_identity=" +
+                std::to_string(forceIdentityDominantChannel));
+            const double targetInfidelity = channelLabel == "I" ? 0.0 : 1.0;
+            const auto distribution = CalculateSparseChannelDistribution(
+                oneQubitBasis.at(channelLabel),
+                targetInfidelity,
+                oneQubitBasis,
+                forceIdentityDominantChannel);
+
+            ASSERT_EQ(distribution.size(), 1u);
+            ASSERT_TRUE(distribution.contains(channelLabel));
+            EXPECT_DOUBLE_EQ(distribution.at(channelLabel), 1.0);
+        }
+    }
+
+    const Eigen::MatrixXcd identity2 =
+        Eigen::kroneckerProduct(I, I).eval();
+    const Eigen::MatrixXcd correlatedX =
+        Eigen::kroneckerProduct(X, X).eval();
+    const std::unordered_map<std::string, Eigen::MatrixXd> twoQubitBasis = {
+        {"I", ComputePauliTransferMatrix({identity2})},
+        {"XX", ComputePauliTransferMatrix({correlatedX})}};
+    const auto twoQubitDistribution = CalculateSparseChannelDistribution(
+        twoQubitBasis.at("XX"),
+        1.0,
+        twoQubitBasis,
+        true);
+
+    ASSERT_EQ(twoQubitDistribution.size(), 1u);
+    ASSERT_TRUE(twoQubitDistribution.contains("XX"));
+    EXPECT_DOUBLE_EQ(twoQubitDistribution.at("XX"), 1.0);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A nearby channel continues through decomposition instead of the endpoint fast path.
+////////////////////////////////////////////////////////////
+TEST_F(ChannelCalculationsTest, SparseChannelDistributionDoesNotCollapseNearBasisChannel) {
+    const std::unordered_map<std::string, Eigen::MatrixXd> basis = {
+        {"I", ComputePauliTransferMatrix({I})},
+        {"X", ComputePauliTransferMatrix({X})},
+        {"Y", ComputePauliTransferMatrix({Y})},
+        {"Z", ComputePauliTransferMatrix({Z})}};
+    for (const double xProbability : {1e-4, 1e-9, 1e-12}) {
+        SCOPED_TRACE("x_probability=" + ToScientificString(xProbability));
+        const Eigen::MatrixXd targetPTM =
+            (1.0 - xProbability) * basis.at("I") +
+            xProbability * basis.at("X");
+        const auto distribution = CalculateSparseChannelDistribution(
+            targetPTM,
+            xProbability,
+            basis,
+            true);
+
+        EXPECT_GT(distribution.size(), 1u);
+        EXPECT_TRUE(MatricesApproximatelyEqual(
+            ReconstructFromDistribution(targetPTM, distribution, basis),
+            targetPTM,
+            1e-8));
+    }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A target-relative tolerance recognizes a numerical Clifford transition.
+////////////////////////////////////////////////////////////
+TEST_F(ChannelCalculationsTest, SparseChannelDistributionRecognizesNumericalBasisTransition) {
+    const auto& basis = GetStabilizerChannelPTMs(1);
+    constexpr double targetInfidelity = 0.49999999495000003;
+    const double rotationAngle =
+        2.0 * std::asin(std::sqrt(targetInfidelity));
+    const Eigen::MatrixXcd unitary =
+        std::cos(rotationAngle / 2.0) * I -
+        std::complex<double>(0.0, 1.0) *
+            std::sin(rotationAngle / 2.0) * X;
+    const Eigen::MatrixXd targetPTM =
+        ComputePauliTransferMatrix({unitary});
+    const auto distribution = CalculateSparseChannelDistribution(
+        targetPTM,
+        targetInfidelity,
+        basis,
+        true);
+
+    ASSERT_EQ(distribution.size(), 1u);
+    const Eigen::MatrixXd reconstructed =
+        ReconstructFromDistribution(targetPTM, distribution, basis);
+    const double rootMeanSquaredEntryDifference =
+        (targetPTM - reconstructed).norm() /
+        std::sqrt(static_cast<double>(targetPTM.size()));
+    EXPECT_LE(
+        rootMeanSquaredEntryDifference,
+        targetInfidelity * 1e-8);
+}
+
 TEST_F(ChannelCalculationsTest, DominantProxyTermUsesFinalWeightDistanceBand) {
     std::unordered_map<std::string, Eigen::MatrixXd> basis;
     basis["I"] = ComputePauliTransferMatrix({I});

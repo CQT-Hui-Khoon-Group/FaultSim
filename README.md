@@ -131,9 +131,13 @@ The noise system models quantum noise with two components:
 - **`ChannelBase`**: Abstract quantum channel interface
 - **`Depolarizing`**: Pauli noise with configurable ratios
 - **`AmplitudeDamping`**: Energy relaxation noise
-- **`PauliTwirling`**: Pauli-twirled channel approximations
 - **`Nonunitary`** and **`NonunitaryWithFixedRatios`**: General nonunitary channel models
 - **`Unitary`**: Unitary error channels
+- **`NonunitaryWithUnitaryKraus`**: Persisted random-unitary mixtures with configurable branch probabilities
+- **`NonunitaryWithDilutedUnitaryKraus`**: Fixed-angle random-unitary errors diluted by an identity branch
+- **`StochasticStabilizer`**: Persisted nonnegative stabilizer-channel mixtures with exact sampling distributions
+- **`Mixture`**: Recursively weighted convex mixtures of registered channels
+- **`PauliTwirling`**: Pauli-twirled channel approximations
 
 #### Localization (`src/Simulation/Noise/Localization/`)
 - **`LocalizationBase`**: Abstract noise localization interface
