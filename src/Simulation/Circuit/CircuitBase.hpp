@@ -61,6 +61,8 @@ class CircuitBase {
     /// @param simulatorIdentifier Backend id forwarded to encoding construction/setup only (@c StabilizerState, @c StateVector, @c DensityMatrix).
     /// @param quickSimulation Whether to use decoding/encoding shortcuts that preserve the expected results.
     /// @param noisePlacement Placement used for ordinary noisy operations.
+    /// @param decompositionApproximationTolerance Relative PTM allowance for
+    ///        stabilizer-channel quasi-distribution approximation.
     ////////////////////////////////////////////////////////////
     CircuitBase(
         const std::string& circuitConfig,
@@ -71,7 +73,8 @@ class CircuitBase {
         const std::vector<std::string>& decoderNames,
         const std::string& simulatorIdentifier,
         const bool quickSimulation,
-        NoisePlacement noisePlacement = NoisePlacement::after);
+        NoisePlacement noisePlacement = NoisePlacement::after,
+        double decompositionApproximationTolerance = 0.0);
 
     ////////////////////////////////////////////////////////////
     /// @brief Virtual destructor for CircuitBase.

@@ -43,6 +43,7 @@
 #include <bit>
 #include <cmath>
 #include <numeric>
+#include <unordered_set>
 
 namespace {
 
@@ -995,6 +996,66 @@ TEST_F(LocalizationTest, ZeroMultiplierCanProduceIdealEmptySchedule) {
         noise.localization().SampleCircuit();
     EXPECT_TRUE(faultConfiguration.empty());
     EXPECT_DOUBLE_EQ(sampleWeight, 1.0);
+}
+
+///////////////////////////////////////////
+/// @brief Localization samples the tolerance-selected distribution rather than the exact one.
+///////////////////////////////////////////
+TEST_F(LocalizationTest, ApproximationTolerancePropagatesIntoLocalizedFaultSampling) {
+    const CircuitLayout oneQubitLayout = {
+        {{"H", {{0}}}}
+    };
+    const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
+        {"OneQubitCircuit", oneQubitLayout}
+    };
+    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+        {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "OneQubitCircuit"}}}
+    };
+    const auto SampleFaultLabels = [&](const double approximationTolerance) {
+        Noise noise(
+            "Depolarizing[GateLevel]",
+            std::make_tuple(0.1, 0.1, 1),
+            DEFAULT_PHYSICAL_METRIC,
+            NoisePlacement::after,
+            approximationTolerance);
+        Encoding encoding("None");
+        encoding().Initialize(
+            circuitLayouts,
+            initObs,
+            noise,
+            false,
+            false);
+        noise.localization().Initialize(encoding, noise);
+        noise.localization().UpdateNoiseParameter(0.1, 1);
+        noise.localization().ConstructNoiseMap(encoding, noise);
+
+        std::unordered_set<std::string> labels;
+        for (std::size_t sample = 0; sample < 256; ++sample) {
+            const auto [faultConfiguration, trialWeight] =
+                noise.localization().SampleCircuit();
+            (void)trialWeight;
+            EXPECT_EQ(faultConfiguration.size(), 1u);
+            if (!faultConfiguration.empty()) {
+                const auto& labelTable =
+                    GetSerializedFaultOperationLabelTable();
+                const auto& [beforeFaults, afterFaults] =
+                    faultConfiguration.begin()->second;
+                for (const auto labelIndex : beforeFaults.second) {
+                    labels.insert(labelTable.at(labelIndex));
+                }
+                for (const auto labelIndex : afterFaults.second) {
+                    labels.insert(labelTable.at(labelIndex));
+                }
+            }
+        }
+        return labels;
+    };
+
+    const auto exactLabels = SampleFaultLabels(0.0);
+    const auto approximateLabels = SampleFaultLabels(0.1);
+    EXPECT_GT(exactLabels.size(), 1u);
+    EXPECT_FALSE(approximateLabels.empty());
+    EXPECT_LT(approximateLabels.size(), exactLabels.size());
 }
 
 TEST_F(LocalizationTest, FixedCountSamplingCanonicalizesAndGroupsProbabilities) {

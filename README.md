@@ -264,6 +264,7 @@ NoisePlacement = After
 Decoders = MWPM
 
 [CodeSim]
+DecompositionApproximationTolerance = 0
 BatchSize = 1000
 ConvergenceThreshold = 0.1
 MinPhysicalMetric = 1e-9
@@ -289,6 +290,12 @@ ClearData =
 `NoisePlacement` accepts `Before` or `After` and defaults to `After` when omitted.
 It controls noise around ordinary operations; reset noise is always applied after
 the ideal reset, and measurement noise is always applied before the ideal measurement.
+`DecompositionApproximationTolerance` defaults to `0`. A positive value in `[0,1]`
+allows a certified relative PTM deviation for stabilizer-channel quasi-distributions;
+the reconstructed channel must remain CPTP and preserve the requested WRST infidelity.
+State-vector and density-matrix evolution continues to use the exact Kraus channel.
+Use `SweepFactors = QuasiDistribution` to visualize the signed decomposition;
+`ExactDistribution` is no longer a supported selector.
 Conceptual circuit diagrams render uniform single-channel noise as @f$\mathcal{N}@f$,
 add channel indices when multiple channel types are localized, and add an @f$r@f$
 superscript when relative location strengths differ.

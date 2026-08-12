@@ -682,14 +682,14 @@ class LocalizationBase {
     std::unordered_map<uint8_t, std::unordered_map<std::size_t, std::unordered_map<std::int64_t, std::pair<std::vector<std::string>, std::vector<double>>>>> vectorizedSampleChannelDistributions = {};
 
     ///////////////////////////////////////////
-    /// @brief Exact-to-sampling weight ratios by channel, qubit count, effective noise-parameter lane, and operation.
+    /// @brief Quasi-to-sampling weight ratios by channel, qubit count, effective noise-parameter lane, and operation.
     ///////////////////////////////////////////
     std::unordered_map<uint8_t, std::unordered_map<std::size_t, std::unordered_map<std::int64_t, std::unordered_map<std::string, double>>>> operationWeights = {};
 
     ///////////////////////////////////////////
-    /// @brief Exact operation distributions by channel, qubit count, and effective noise-parameter lane.
+    /// @brief Quasi-distributions by channel, qubit count, and effective noise-parameter lane.
     ///////////////////////////////////////////
-    std::unordered_map<uint8_t, std::unordered_map<std::size_t, std::unordered_map<std::int64_t, std::unordered_map<std::string, double>>>> exactChannelDistributions = {};
+    std::unordered_map<uint8_t, std::unordered_map<std::size_t, std::unordered_map<std::int64_t, std::unordered_map<std::string, double>>>> quasiChannelDistributions = {};
 
     ///////////////////////////////////////////
     /// @brief Whether to use dedicated two-qubit channels for two-qubit gates.
@@ -714,7 +714,7 @@ class LocalizationBase {
     bool relativePhysicalMetricValues = true;
 
     ///////////////////////////////////////////
-    /// @brief Global maximum exact/sampling importance ratio before per-operation normalization.
+    /// @brief Global maximum quasi/sampling importance ratio before per-operation normalization.
     ///////////////////////////////////////////
     double maxImportanceWeight = 1.0;
 };

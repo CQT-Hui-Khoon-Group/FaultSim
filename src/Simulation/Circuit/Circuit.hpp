@@ -74,6 +74,8 @@ class Circuit {
     /// @param simulatorIdentifier Quantum simulator backend (@c StabilizerState, @c StateVector, @c DensityMatrix).
     /// @param quickSimulation Enables optimization heuristics if true.
     /// @param noisePlacement Placement used for ordinary noisy operations.
+    /// @param decompositionApproximationTolerance Relative PTM allowance for
+    ///        stabilizer-channel quasi-distribution approximation.
     /// @throws std::invalid_argument If the specified circuit type is not implemented or not integrated.
     ////////////////////////////////////////////////////////////////
     Circuit(
@@ -85,7 +87,8 @@ class Circuit {
         const std::vector<std::string>& decoderNames,
         const std::string& simulatorIdentifier = "StabilizerState",
         const bool quickSimulation = false,
-        NoisePlacement noisePlacement = NoisePlacement::after);
+        NoisePlacement noisePlacement = NoisePlacement::after,
+        double decompositionApproximationTolerance = 0.0);
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Constructs a unique identifier string for a given circuit layout.

@@ -21,17 +21,18 @@ Circuit::Circuit(
     const std::vector<std::string>& decoderNames,
     const std::string& simulatorIdentifier,
     const bool quickSimulation,
-    const NoisePlacement noisePlacement) {
+    const NoisePlacement noisePlacement,
+    const double decompositionApproximationTolerance) {
   auto circuitIdentifier = ConstructCircuitIdentifier(circuitConfig);
   auto [circuitType, circuitArgs] = ParseParameterizedIdentifier(circuitIdentifier);
   
   // Create the corresponding CircuitBase object based on circuitType
   if (circuitType == "Memory") {
-    circuitBase = std::make_unique<Memory>(circuitIdentifier, noiseScheme, noiseRange, physicalMetric, encodingScheme, decoderNames, simulatorIdentifier, quickSimulation, noisePlacement);
+    circuitBase = std::make_unique<Memory>(circuitIdentifier, noiseScheme, noiseRange, physicalMetric, encodingScheme, decoderNames, simulatorIdentifier, quickSimulation, noisePlacement, decompositionApproximationTolerance);
   } else if (circuitType == "Random") {
-    circuitBase = std::make_unique<Random>(circuitIdentifier, noiseScheme, noiseRange, physicalMetric, encodingScheme, decoderNames, simulatorIdentifier, quickSimulation, noisePlacement);
+    circuitBase = std::make_unique<Random>(circuitIdentifier, noiseScheme, noiseRange, physicalMetric, encodingScheme, decoderNames, simulatorIdentifier, quickSimulation, noisePlacement, decompositionApproximationTolerance);
   } else if (circuitType == "CircuitFile") {
-    circuitBase = std::make_unique<CircuitFile>(circuitIdentifier, noiseScheme, noiseRange, physicalMetric, encodingScheme, decoderNames, simulatorIdentifier, quickSimulation, noisePlacement);
+    circuitBase = std::make_unique<CircuitFile>(circuitIdentifier, noiseScheme, noiseRange, physicalMetric, encodingScheme, decoderNames, simulatorIdentifier, quickSimulation, noisePlacement, decompositionApproximationTolerance);
   }
   ////////////////////////////////////////////////////////////////////////////////
   /// Add additional circuit types here.

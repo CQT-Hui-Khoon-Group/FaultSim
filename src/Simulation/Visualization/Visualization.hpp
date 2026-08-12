@@ -306,6 +306,8 @@ void VisualizeSweepFactorCurves(
 /// @param resolution Number of range samples retained for channel construction context.
 /// @param physicalMetric Physical metric used to interpret the weak reference noise parameter.
 /// @param plotExtension Output extension (png/pdf/svg).
+/// @param decompositionApproximationTolerance Relative PTM allowance used by
+///        quasi-distribution diagnostics and cache paths.
 /// @throws std::runtime_error if required data files are missing or GNUplot fails.
 ////////////////////////////////////////////////////////////
 void VisualizeChannelStrength(
@@ -314,7 +316,8 @@ void VisualizeChannelStrength(
     double maxNoiseParameter,
     std::size_t resolution,
     const std::string& physicalMetric,
-    const std::string& plotExtension);
+    const std::string& plotExtension,
+    double decompositionApproximationTolerance = 0.0);
 
 ////////////////////////////////////////////////////////////
 /// @brief Produces FaultProbability visualization plots.
@@ -325,6 +328,8 @@ void VisualizeChannelStrength(
 /// @param resolution Number of sweep samples.
 /// @param physicalMetric Physical metric represented by the sweep values.
 /// @param plotExtension Output extension (png/pdf/svg).
+/// @param decompositionApproximationTolerance Relative PTM allowance used by
+///        quasi-distribution diagnostics and cache paths.
 /// @throws std::runtime_error if required data files are missing or GNUplot fails.
 ////////////////////////////////////////////////////////////
 void VisualizeFaultProbability(
@@ -333,7 +338,8 @@ void VisualizeFaultProbability(
     double maxNoiseParameter,
     std::size_t resolution,
     const std::string& physicalMetric,
-    const std::string& plotExtension);
+    const std::string& plotExtension,
+    double decompositionApproximationTolerance = 0.0);
 
 ////////////////////////////////////////////////////////////
 /// @brief Produces Negativity visualization plots.
@@ -344,6 +350,8 @@ void VisualizeFaultProbability(
 /// @param resolution Number of sweep samples.
 /// @param physicalMetric Physical metric represented by the sweep values.
 /// @param plotExtension Output extension (png/pdf/svg).
+/// @param decompositionApproximationTolerance Relative PTM allowance used by
+///        quasi-distribution diagnostics and cache paths.
 /// @throws std::runtime_error if required data files are missing or GNUplot fails.
 ////////////////////////////////////////////////////////////
 void VisualizeNegativity(
@@ -352,7 +360,8 @@ void VisualizeNegativity(
     double maxNoiseParameter,
     std::size_t resolution,
     const std::string& physicalMetric,
-    const std::string& plotExtension);
+    const std::string& plotExtension,
+    double decompositionApproximationTolerance = 0.0);
 
 ////////////////////////////////////////////////////////////
 /// @brief Produces ProxyNegativity visualization plots.
@@ -364,6 +373,8 @@ void VisualizeNegativity(
 /// @param physicalMetric Physical metric represented by the sweep values.
 /// @param plotExtension Output extension (png/pdf/svg).
 /// @param verbose True to print per-channel maximum proxy-negativity.
+/// @param decompositionApproximationTolerance Relative PTM allowance used by
+///        quasi-distribution diagnostics and cache paths.
 /// @throws std::runtime_error if required data files are missing or GNUplot fails.
 ////////////////////////////////////////////////////////////
 void VisualizeProxyNegativity(
@@ -373,7 +384,8 @@ void VisualizeProxyNegativity(
     std::size_t resolution,
     const std::string& physicalMetric,
     const std::string& plotExtension,
-    bool verbose = false);
+    bool verbose = false,
+    double decompositionApproximationTolerance = 0.0);
 
 ////////////////////////////////////////////////////////////
 /// @brief Produces StratifiedTrialWeight visualization plots.
@@ -384,6 +396,8 @@ void VisualizeProxyNegativity(
 /// @param resolution Number of sweep samples.
 /// @param physicalMetric Physical metric represented by the sweep values.
 /// @param plotExtension Output extension (png/pdf/svg).
+/// @param decompositionApproximationTolerance Relative PTM allowance used by
+///        quasi-distribution diagnostics and cache paths.
 /// @throws std::runtime_error if required data files are missing or GNUplot fails.
 ////////////////////////////////////////////////////////////
 void VisualizeStratifiedTrialWeight(
@@ -392,7 +406,8 @@ void VisualizeStratifiedTrialWeight(
     double maxNoiseParameter,
     std::size_t resolution,
     const std::string& physicalMetric,
-    const std::string& plotExtension);
+    const std::string& plotExtension,
+    double decompositionApproximationTolerance = 0.0);
 
 ////////////////////////////////////////////////////////////
 /// @brief Produces RejectionRanges visualization plots.
@@ -406,7 +421,7 @@ void VisualizeRejectionRanges(
     const std::string& physicalMetric);
 
 ////////////////////////////////////////////////////////////
-/// @brief Visualizes sampling or exact distributions for quantum noise channels.
+/// @brief Visualizes sampling or quasi-distributions for quantum noise channels.
 ///
 /// @param noises Noise schemes used to discover unique channel identifiers.
 /// @param minNoiseParameter Lower bound for the displayed physical noise-parameter sweep.
@@ -414,8 +429,10 @@ void VisualizeRejectionRanges(
 /// @param resolution Number of sweep samples.
 /// @param physicalMetric Physical metric represented by the sweep values.
 /// @param plotExtension Output extension (png/pdf/svg).
-/// @param distributionType Distribution type ("SamplingDistribution" or "ExactDistribution").
+/// @param distributionType Distribution type ("SamplingDistribution" or "QuasiDistribution").
 /// @param normalize Whether normalized plots should be generated.
+/// @param decompositionApproximationTolerance Relative PTM allowance used by
+///        the selected distribution and its cache path.
 ////////////////////////////////////////////////////////////
 void VisualizeDistributions(
     const std::vector<std::string>& noises,
@@ -425,7 +442,8 @@ void VisualizeDistributions(
     const std::string& physicalMetric,
     const std::string& plotExtension,
     const std::string& distributionType,
-    bool normalize = true);
+    bool normalize = true,
+    double decompositionApproximationTolerance = 0.0);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Builds a fully-formed GNUplot script string.

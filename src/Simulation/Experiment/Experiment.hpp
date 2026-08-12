@@ -102,6 +102,8 @@ class Experiment {
     /// @param maxFaultCount Inclusive maximum fault count when @p useFaultCountRange is true.
     /// @param confidenceLevel Two-sided confidence level (0-100) for mass thresholds and MC CIs.
     /// @param noisePlacement Configured placement for noise around ordinary operations.
+    /// @param decompositionApproximationTolerance Relative PTM allowance for
+    ///        stabilizer-channel quasi-distribution approximation.
     ////////////////////////////////////////////////////////////
     Experiment(
         const std::string& circuitName,
@@ -119,7 +121,8 @@ class Experiment {
         const std::size_t minFaultCount = 1,
         const std::size_t maxFaultCount = 100,
         const double confidenceLevel = 95.0,
-        NoisePlacement noisePlacement = NoisePlacement::after);
+        NoisePlacement noisePlacement = NoisePlacement::after,
+        double decompositionApproximationTolerance = 0.0);
 
     ////////////////////////////////////////////////////////////
     /// @brief Runs a batch of simulations with the given noise parameter.
@@ -344,6 +347,8 @@ class Experiment {
     /// @param simulatorIdentifier Quantum simulator backend identifier.
     /// @param decoderName Decoder identifier.
     /// @param noisePlacement Configured placement for noise around ordinary operations.
+    /// @param decompositionApproximationTolerance Relative PTM allowance used
+    ///        to isolate decomposition-dependent result paths.
     /// @return Relative filesystem path to the experiment folder.
     //////////////////////////////////////////////////////////////////////////////////////////////////
     static std::filesystem::path GetExperimentPath(
@@ -353,7 +358,8 @@ class Experiment {
         const std::string& physicalMetric,
         const std::string& simulatorIdentifier,
         const std::string& decoderName,
-        NoisePlacement noisePlacement = NoisePlacement::after);
+        NoisePlacement noisePlacement = NoisePlacement::after,
+        double decompositionApproximationTolerance = 0.0);
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Checks whether the collated experiment data is up-to-date.

@@ -65,19 +65,21 @@ class Depolarizing : public ChannelBase {
         const std::string& channelArgs);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Retrieves the exact distribution for a specified canonical WRST channel infidelity.
+    /// @brief Retrieves the quasi-distribution for a specified canonical WRST channel infidelity.
     ///
     /// This function returns a precise distribution over noise operations for
     /// the specified canonical WRST channel infidelity, derived from the exact channel model. It is
     /// intended for scenarios where exactness is prioritized over sampling speed.
     ///
-    /// @param channelInfidelity Canonical WRST channel infidelity for the exact distribution.
+    /// @param channelInfidelity Canonical WRST channel infidelity for the quasi-distribution.
     /// @param numQubits The number of qubits in the channel.
-    /// @return An unordered map from operation name (string) to probability (double).
+    /// @param approximationTolerance Relative PTM reconstruction allowance.
+    /// @return Signed quasi-probability coefficients keyed by operation.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, double> GetExactDistribution(
+    std::unordered_map<std::string, double> GetQuasiDistribution(
         double channelInfidelity,
-        std::size_t numQubits) const override;
+        std::size_t numQubits,
+        double approximationTolerance = 0.0) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns whether the conditional Pauli distribution is parameter independent.

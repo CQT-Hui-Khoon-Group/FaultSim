@@ -106,18 +106,18 @@ std::filesystem::path GetPTMCachePath(
 }
 
 ///////////////////////////////////////////
-/// @brief Build the cached exact-distribution path for a channel/infidelity/qubit count.
+/// @brief Build the cached quasi-distribution path for a channel/infidelity/qubit count.
 ///
 /// @param channelScheme Channel scheme string used to select the cache directory.
 /// @param channelInfidelity Channel infidelity encoded into the cache filename.
 /// @param numQubits Channel arity encoded into the cache filename.
-/// @return Expected exact-distribution cache file path.
+/// @return Expected quasi-distribution cache file path.
 ///////////////////////////////////////////
-std::filesystem::path GetExactDistributionCachePath(
+std::filesystem::path GetQuasiDistributionCachePath(
     const std::string& channelScheme,
     double channelInfidelity,
     int numQubits) {
-    return GetChannelCacheDirectory(channelScheme) / "ExactDistributions" /
+    return GetChannelCacheDirectory(channelScheme) / "QuasiDistributions" /
         (std::to_string(numQubits) + "q_" +
          std::to_string(QuantizeDouble(channelInfidelity)) + ".bin");
 }
@@ -333,6 +333,81 @@ TEST_F(NoiseTest, ResolvesConfiguredPlacementWithResetAndMeasurementOverrides) {
     for (const std::string operation : {"MX", "MY", "MZ"}) {
         EXPECT_EQ(beforeNoise.ResolveNoisePlacement(operation), NoisePlacement::before);
         EXPECT_EQ(afterNoise.ResolveNoisePlacement(operation), NoisePlacement::before);
+    }
+}
+
+///////////////////////////////////////////
+/// @brief Approximation tolerance changes cache identity but not the display identifier.
+///////////////////////////////////////////
+TEST_F(NoiseTest, DecompositionApproximationToleranceCacheIdentity) {
+    const std::tuple<double, double, std::size_t> noiseRange =
+        {1e-4, 1e-2, 3};
+    Noise exactNoise(
+        "Depolarizing[GateLevel]",
+        noiseRange,
+        "ChannelInfidelity(WRST)",
+        NoisePlacement::after,
+        0.0);
+    Noise approximateNoise(
+        "Depolarizing[GateLevel]",
+        noiseRange,
+        "ChannelInfidelity(WRST)",
+        NoisePlacement::after,
+        0.05);
+
+    EXPECT_EQ(
+        exactNoise.GetNoiseIdentifier(),
+        approximateNoise.GetNoiseIdentifier());
+    EXPECT_EQ(
+        exactNoise.GetNoiseCacheIdentifier(),
+        exactNoise.GetNoiseIdentifier());
+    EXPECT_NE(
+        exactNoise.GetNoiseCacheIdentifier(),
+        approximateNoise.GetNoiseCacheIdentifier());
+    EXPECT_NE(
+        approximateNoise.GetNoiseCacheIdentifier().find(
+            "DecompositionApproximationTolerance"),
+        std::string::npos);
+    EXPECT_DOUBLE_EQ(
+        approximateNoise.GetDecompositionApproximationTolerance(),
+        0.05);
+
+    for (const std::size_t arity : {std::size_t{1}, std::size_t{2}}) {
+        const auto exactKraus =
+            exactNoise.GetChannel(0)().GetKrausOperators(
+                1e-3,
+                arity);
+        const auto approximateConfigurationKraus =
+            approximateNoise.GetChannel(0)().GetKrausOperators(
+                1e-3,
+                arity);
+        ASSERT_EQ(exactKraus.size(), approximateConfigurationKraus.size());
+        for (std::size_t index = 0; index < exactKraus.size(); ++index) {
+            EXPECT_TRUE(
+                exactKraus[index].isApprox(
+                    approximateConfigurationKraus[index],
+                    1e-12));
+        }
+    }
+
+    for (const double invalidTolerance : {
+             -0.01,
+             1.01,
+             std::numeric_limits<double>::quiet_NaN(),
+             std::numeric_limits<double>::infinity()}) {
+        EXPECT_THROW(
+            Noise(
+                "Depolarizing[GateLevel]",
+                noiseRange,
+                "ChannelInfidelity(WRST)",
+                NoisePlacement::after,
+                invalidTolerance),
+            std::invalid_argument);
+        EXPECT_THROW(
+            Noise::ConstructNoiseCacheIdentifier(
+                "Depolarizing[GateLevel]",
+                invalidTolerance),
+            std::invalid_argument);
     }
 }
 
@@ -1085,8 +1160,8 @@ TEST_F(NoiseTest, TwoQubitAmplitudeDampingKrausAndPTMAreCached) {
 ///
 /// This test checks the distribution/caching path for two-qubit channels
 /// using the equal-ratio depolarizing channel, which has a simple closed-form
-/// exact distribution over the 16 two-qubit Pauli operators. It checks:
-/// - the exact distribution contains one identity term plus 15 non-identity terms
+/// quasi-distribution over the 16 two-qubit Pauli operators. It checks:
+/// - the quasi-distribution contains one identity term plus 15 non-identity terms
 /// - non-identity probabilities are uniform for the equal-ratio two-qubit channel
 /// - the sampling distribution is normalized and keyed consistently
 /// - exact and sampling distributions are saved to the 2q cache paths
@@ -1099,15 +1174,15 @@ TEST_F(NoiseTest, TwoQubitDepolarizingDistributionsAreCachedSeparately) {
     const std::size_t numQubits = 2;
 
     Channel channel(channelScheme, noiseRange);
-    const auto exactDistribution = channel().GetExactDistribution(testInfidelity, numQubits);
-    ASSERT_EQ(exactDistribution.size(), 16u)
-        << "Two-qubit depolarizing exact distribution should contain I plus 15 non-identity Paulis";
-    ASSERT_TRUE(exactDistribution.contains("I"))
-        << "Two-qubit depolarizing exact distribution should contain the identity term";
+    const auto quasiDistribution = channel().GetQuasiDistribution(testInfidelity, numQubits);
+    ASSERT_EQ(quasiDistribution.size(), 16u)
+        << "Two-qubit depolarizing quasi-distribution should contain I plus 15 non-identity Paulis";
+    ASSERT_TRUE(quasiDistribution.contains("I"))
+        << "Two-qubit depolarizing quasi-distribution should contain the identity term";
 
     double exactSum = 0.0;
     double nonIdentityProbability = -1.0;
-    for (const auto& [operation, probability] : exactDistribution) {
+    for (const auto& [operation, probability] : quasiDistribution) {
         exactSum += probability;
         if (operation == "I") {
             continue;
@@ -1120,32 +1195,32 @@ TEST_F(NoiseTest, TwoQubitDepolarizingDistributionsAreCachedSeparately) {
         }
     }
     EXPECT_NEAR(exactSum, 1.0, 1e-12)
-        << "Two-qubit exact distribution should be normalized";
+        << "Two-qubit quasi-distribution should be normalized";
 
     const auto& samplingDistribution = channel().GetSamplingDistribution(testInfidelity, numQubits);
-    ASSERT_EQ(samplingDistribution.size(), exactDistribution.size())
+    ASSERT_EQ(samplingDistribution.size(), quasiDistribution.size())
         << "Two-qubit sampling distribution should preserve the same operation support";
     double samplingSum = 0.0;
     for (const auto& [operation, probability] : samplingDistribution) {
-        ASSERT_TRUE(exactDistribution.contains(operation))
-            << "Sampling distribution should use the same two-qubit operation labels as the exact distribution";
+        ASSERT_TRUE(quasiDistribution.contains(operation))
+            << "Sampling distribution should use the same two-qubit operation labels as the quasi-distribution";
         samplingSum += probability;
     }
     EXPECT_NEAR(samplingSum, 1.0, 1e-12)
         << "Two-qubit sampling distribution should be normalized";
 
-    const auto exactCachePath = GetExactDistributionCachePath(channelScheme, testInfidelity, numQubits);
+    const auto exactCachePath = GetQuasiDistributionCachePath(channelScheme, testInfidelity, numQubits);
     const auto samplingCachePath = GetSamplingDistributionCachePath(channelScheme, testInfidelity, numQubits);
     EXPECT_TRUE(std::filesystem::exists(exactCachePath))
-        << "Two-qubit exact distribution should be stored under the 2q cache path";
+        << "Two-qubit quasi-distribution should be stored under the 2q cache path";
     EXPECT_TRUE(std::filesystem::exists(samplingCachePath))
         << "Two-qubit sampling distribution should be stored under the 2q cache path";
 
     Channel reloadedChannel(channelScheme, noiseRange);
-    const auto reloadedExactDistribution = reloadedChannel().GetExactDistribution(testInfidelity, numQubits);
+    const auto reloadedQuasiDistribution = reloadedChannel().GetQuasiDistribution(testInfidelity, numQubits);
     const auto& reloadedSamplingDistribution = reloadedChannel().GetSamplingDistribution(testInfidelity, numQubits);
-    EXPECT_EQ(reloadedExactDistribution, exactDistribution)
-        << "Reloaded two-qubit exact distribution should match the cached value";
+    EXPECT_EQ(reloadedQuasiDistribution, quasiDistribution)
+        << "Reloaded two-qubit quasi-distribution should match the cached value";
     EXPECT_EQ(reloadedSamplingDistribution, samplingDistribution)
         << "Reloaded two-qubit sampling distribution should match the cached value";
 }
@@ -1171,9 +1246,9 @@ TEST_F(NoiseTest, ChannelCacheDataFilenamesPreserveQuantizedInfidelityLanes) {
     Eigen::MatrixXd firstPTM;
     Eigen::MatrixXd secondPTM;
     std::unordered_map<std::string, double>
-        firstExactDistribution;
+        firstQuasiDistribution;
     std::unordered_map<std::string, double>
-        secondExactDistribution;
+        secondQuasiDistribution;
     std::unordered_map<std::string, double>
         firstSamplingDistribution;
     std::unordered_map<std::string, double>
@@ -1182,10 +1257,10 @@ TEST_F(NoiseTest, ChannelCacheDataFilenamesPreserveQuantizedInfidelityLanes) {
         Channel channel(channelScheme, noiseRange);
         firstPTM = channel().GetPauliTransferMatrix(firstInfidelity, 1);
         secondPTM = channel().GetPauliTransferMatrix(secondInfidelity, 1);
-        firstExactDistribution =
-            channel().GetExactDistribution(firstInfidelity, 1);
-        secondExactDistribution =
-            channel().GetExactDistribution(secondInfidelity, 1);
+        firstQuasiDistribution =
+            channel().GetQuasiDistribution(firstInfidelity, 1);
+        secondQuasiDistribution =
+            channel().GetQuasiDistribution(secondInfidelity, 1);
         firstSamplingDistribution =
             channel().GetSamplingDistribution(firstInfidelity, 1);
         secondSamplingDistribution =
@@ -1193,7 +1268,7 @@ TEST_F(NoiseTest, ChannelCacheDataFilenamesPreserveQuantizedInfidelityLanes) {
     }
 
     EXPECT_FALSE(firstPTM.isApprox(secondPTM, 1e-12));
-    EXPECT_NE(firstExactDistribution, secondExactDistribution);
+    EXPECT_NE(firstQuasiDistribution, secondQuasiDistribution);
     EXPECT_NE(
         firstSamplingDistribution,
         secondSamplingDistribution);
@@ -1206,10 +1281,10 @@ TEST_F(NoiseTest, ChannelCacheDataFilenamesPreserveQuantizedInfidelityLanes) {
     EXPECT_TRUE(std::filesystem::exists(
         GetPTMCachePath(channelScheme, secondInfidelity, 1)));
     EXPECT_TRUE(std::filesystem::exists(
-        GetExactDistributionCachePath(
+        GetQuasiDistributionCachePath(
             channelScheme, firstInfidelity, 1)));
     EXPECT_TRUE(std::filesystem::exists(
-        GetExactDistributionCachePath(
+        GetQuasiDistributionCachePath(
             channelScheme, secondInfidelity, 1)));
     EXPECT_TRUE(std::filesystem::exists(
         GetSamplingDistributionCachePath(
@@ -1239,12 +1314,12 @@ TEST_F(NoiseTest, ChannelCacheDataFilenamesPreserveQuantizedInfidelityLanes) {
             .isApprox(secondPTM, 1e-12));
     EXPECT_EQ(
         reloadedChannel()
-            .GetExactDistribution(firstInfidelity, 1),
-        firstExactDistribution);
+            .GetQuasiDistribution(firstInfidelity, 1),
+        firstQuasiDistribution);
     EXPECT_EQ(
         reloadedChannel()
-            .GetExactDistribution(secondInfidelity, 1),
-        secondExactDistribution);
+            .GetQuasiDistribution(secondInfidelity, 1),
+        secondQuasiDistribution);
     EXPECT_EQ(
         reloadedChannel()
             .GetSamplingDistribution(firstInfidelity, 1),

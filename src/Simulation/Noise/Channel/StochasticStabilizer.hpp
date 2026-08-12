@@ -64,32 +64,39 @@ class StochasticStabilizer : public ChannelBase {
         const std::string& channelArgs);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Returns the channel's direct nonnegative stabilizer distribution.
+    /// @brief Returns the selected stabilizer-channel quasi-distribution.
+    ///
+    /// Zero tolerance uses the channel's direct nonnegative construction;
+    /// positive tolerances use the shared certified approximation workflow.
     ///
     /// @param channelInfidelity Canonical WRST channel infidelity.
     /// @param numQubits Channel arity.
-    /// @return Exact stabilizer-channel probabilities.
+    /// @param approximationTolerance Relative PTM reconstruction allowance.
+    /// @return Signed quasi-probability coefficients keyed by operation.
     /// @throws std::invalid_argument If the metric or arity is unsupported.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, double> GetExactDistribution(
+    std::unordered_map<std::string, double> GetQuasiDistribution(
         double channelInfidelity,
-        std::size_t numQubits) const override;
+        std::size_t numQubits,
+        double approximationTolerance = 0.0) const override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Returns the direct nonnegative distribution for sampling.
+    /// @brief Returns the selected nonnegative sampling distribution.
     ///
-    /// The stochastic construction is already a probability distribution,
-    /// so sampling bypasses general quasiprobability support optimization.
+    /// At zero tolerance, the stochastic construction is used directly.
+    /// Positive tolerances sample the selected approximate quasi-distribution.
     ///
     /// @param channelInfidelity Canonical WRST channel infidelity.
     /// @param numQubits Channel arity.
+    /// @param approximationTolerance Relative PTM reconstruction allowance.
     /// @return Cached stabilizer-channel probabilities.
     /// @throws std::invalid_argument If the metric or arity is unsupported.
     ////////////////////////////////////////////////////////////
     const std::unordered_map<std::string, double>&
     GetSamplingDistribution(
         double channelInfidelity,
-        std::size_t numQubits) const override;
+        std::size_t numQubits,
+        double approximationTolerance = 0.0) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Reports fixed conditional stabilizer ratios for one and two qubits.

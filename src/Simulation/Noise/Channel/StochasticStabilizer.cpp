@@ -194,8 +194,10 @@ void StochasticStabilizer::InvalidateEnsembleCaches() const {
   ClearKrausCaches();
   cachedKraus.clear();
   cachedPTM.clear();
-  cachedExactDist.clear();
+  cachedQuasiDist.clear();
   cachedSamplingDist.clear();
+  cachedApproximateQuasiDistributions.clear();
+  cachedApproximateSamplingDistributions.clear();
   cachedSamplingDistributions.clear();
   cachedStableChannelDistributionRegions.clear();
   cachedChannelStrengths.clear();
@@ -866,23 +868,31 @@ StochasticStabilizer::GenerateKrausOperators(
 }
 
 std::unordered_map<std::string, double>
-StochasticStabilizer::GetExactDistribution(
+StochasticStabilizer::GetQuasiDistribution(
     double channelInfidelity,
-    std::size_t numQubits) const {
+    std::size_t numQubits,
+    double approximationTolerance) const {
+  if (approximationTolerance != 0.0) {
+    return ChannelBase::GetQuasiDistribution(
+        channelInfidelity,
+        numQubits,
+        approximationTolerance);
+  }
   if (numQubits != 1 &&
       numQubits != 2) {
-    return ChannelBase::GetExactDistribution(
+    return ChannelBase::GetQuasiDistribution(
         channelInfidelity,
-        numQubits);
+        numQubits,
+        approximationTolerance);
   }
 
   const std::int64_t infidelityLane =
       QuantizeDouble(channelInfidelity);
-  if (cachedExactDist[numQubits].contains(
+  if (cachedQuasiDist[numQubits].contains(
           infidelityLane)) {
     try {
       const auto cachedDistribution =
-          LoadExactDistributionFromFile(
+          LoadQuasiDistributionFromFile(
               channelInfidelity,
               numQubits);
       double probabilitySum = 0.0;
@@ -900,10 +910,10 @@ StochasticStabilizer::GetExactDistribution(
           std::abs(probabilitySum - 1.0) <= 1e-12) {
         return cachedDistribution;
       }
-      cachedExactDist[numQubits].erase(
+      cachedQuasiDist[numQubits].erase(
           infidelityLane);
     } catch (const std::runtime_error&) {
-      cachedExactDist[numQubits].erase(
+      cachedQuasiDist[numQubits].erase(
           infidelityLane);
     }
   }
@@ -916,11 +926,11 @@ StochasticStabilizer::GetExactDistribution(
       BuildStrengthDistribution(
           channelStrength,
           numQubits);
-  SaveExactDistributionToFile(
+  SaveQuasiDistributionToFile(
       channelInfidelity,
       numQubits,
       distribution);
-  cachedExactDist[numQubits].insert(
+  cachedQuasiDist[numQubits].insert(
       infidelityLane);
   return distribution;
 }
@@ -928,12 +938,20 @@ StochasticStabilizer::GetExactDistribution(
 const std::unordered_map<std::string, double>&
 StochasticStabilizer::GetSamplingDistribution(
     double channelInfidelity,
-    std::size_t numQubits) const {
+    std::size_t numQubits,
+    double approximationTolerance) const {
+  if (approximationTolerance != 0.0) {
+    return ChannelBase::GetSamplingDistribution(
+        channelInfidelity,
+        numQubits,
+        approximationTolerance);
+  }
   if (numQubits != 1 &&
       numQubits != 2) {
     return ChannelBase::GetSamplingDistribution(
         channelInfidelity,
-        numQubits);
+        numQubits,
+        approximationTolerance);
   }
 
   const std::int64_t infidelityLane =
@@ -946,8 +964,8 @@ StochasticStabilizer::GetSamplingDistribution(
     return cachedIt->second;
   }
 
-  const auto exactDistribution =
-      GetExactDistribution(
+  const auto quasiDistribution =
+      GetQuasiDistribution(
           channelInfidelity,
           numQubits);
   if (cachedSamplingDist[numQubits].contains(
@@ -957,7 +975,7 @@ StochasticStabilizer::GetSamplingDistribution(
           LoadSamplingDistributionFromFile(
               channelInfidelity,
               numQubits);
-      if (storedDistribution == exactDistribution) {
+      if (storedDistribution == quasiDistribution) {
         return arityCache.insert_or_assign(
             infidelityLane,
             std::move(storedDistribution)).first->second;
@@ -971,12 +989,12 @@ StochasticStabilizer::GetSamplingDistribution(
   SaveSamplingDistributionToFile(
       channelInfidelity,
       numQubits,
-      exactDistribution);
+      quasiDistribution);
   cachedSamplingDist[numQubits].insert(
       infidelityLane);
   return arityCache.insert_or_assign(
       infidelityLane,
-      exactDistribution).first->second;
+      quasiDistribution).first->second;
 }
 
 bool StochasticStabilizer::

@@ -392,7 +392,7 @@ protected:
         return GetLocalizationDir() /
             experiment.circuit().noise.localization()
                 .GetLocalizationIdentifier(true) /
-            experiment.circuit().noise.GetNoiseIdentifier(true) /
+            experiment.circuit().noise.GetNoiseCacheIdentifier(true) /
             experiment.circuit().noise.GetPhysicalMetric(true) /
             experiment.circuit().encoding().GetEncodingIdentifier(true) /
             FilesystemPathSanitizer(
@@ -513,6 +513,15 @@ TEST_F(ExperimentTest, ExperimentPathIncludesPhysicalMetricSegment) {
         "StabilizerState",
         "Native",
         NoisePlacement::before);
+    const std::filesystem::path approximatePath = Experiment::GetExperimentPath(
+        "Memory(+X)",
+        "None",
+        "Depolarizing",
+        DEFAULT_PHYSICAL_METRIC,
+        "StabilizerState",
+        "Native",
+        NoisePlacement::after,
+        0.05);
     const std::string pathString = afterPath.string();
 
     EXPECT_NE(pathString.find("Depolarizing"), std::string::npos);
@@ -526,6 +535,11 @@ TEST_F(ExperimentTest, ExperimentPathIncludesPhysicalMetricSegment) {
         pathString.find(FilesystemPathSanitizer(DEFAULT_PHYSICAL_METRIC)),
         pathString.find("StabilizerState"));
     EXPECT_NE(beforePath, afterPath);
+    EXPECT_NE(approximatePath, afterPath);
+    EXPECT_NE(
+        approximatePath.string().find(
+            "DecompositionApproximationTolerance"),
+        std::string::npos);
     std::string beforeString = beforePath.string();
     std::string afterString = afterPath.string();
     const std::size_t beforePosition = beforeString.find("Before");
@@ -3676,6 +3690,137 @@ TEST_F(ExperimentTest, RejectionRangesContinuouslyPartitionConfiguredGrid) {
     EXPECT_EQ(assignmentCount, 1u)
         << configuredValue;
   }
+  RESET_CACHE = priorResetCache;
+}
+
+///////////////////////////////////////////
+/// @brief Approximate amplitude-damping rejection ranges use tolerance-selected 1Q/2Q sampling maps.
+///////////////////////////////////////////
+TEST_F(ExperimentTest, ApproximateAmplitudeDampingRejectionRangesUseToleranceSelectedTwoQubitDistribution) {
+  const ScopedTestResourcesPath scopedResourcesPath;
+  ApplyTestPathRedirects();
+  const std::tuple<double, double, std::size_t> noiseRange =
+      {1e-3, 1e-2, 3};
+  constexpr double approximationTolerance = 0.1;
+  constexpr double minimumRejectionAcceptance = 0.85;
+  const bool priorResetCache = RESET_CACHE;
+
+  RESET_CACHE = false;
+  Experiment exactExperiment(
+      "Memory(+Z)",
+      "AmplitudeDamping[GateLevel(1)]",
+      noiseRange,
+      DEFAULT_PHYSICAL_METRIC,
+      "SteaneCode",
+      {"Native"},
+      "StabilizerState",
+      true,
+      false,
+      minimumRejectionAcceptance,
+      false,
+      false,
+      1,
+      100,
+      95.0,
+      NoisePlacement::after,
+      0.0);
+  const auto exactFaultDistribution =
+      exactExperiment.GetFaultDistribution(std::get<1>(noiseRange));
+
+  RESET_CACHE = false;
+  Experiment approximateExperiment(
+      "Memory(+Z)",
+      "AmplitudeDamping[GateLevel(1)]",
+      noiseRange,
+      DEFAULT_PHYSICAL_METRIC,
+      "SteaneCode",
+      {"Native"},
+      "StabilizerState",
+      true,
+      true,
+      minimumRejectionAcceptance,
+      false,
+      false,
+      1,
+      100,
+      95.0,
+      NoisePlacement::after,
+      approximationTolerance);
+  const auto approximateReferences =
+      approximateExperiment.GetNoiseParameters();
+  const auto approximateFaultDistribution =
+      approximateExperiment.GetFaultDistribution(std::get<1>(noiseRange));
+  const auto approximateCacheFile = RejectionRangeCacheFile(
+      approximateExperiment,
+      minimumRejectionAcceptance);
+  RESET_CACHE = false;
+
+  ASSERT_FALSE(approximateReferences.empty());
+  EXPECT_TRUE(std::filesystem::exists(approximateCacheFile));
+  EXPECT_NE(
+      approximateCacheFile.string().find(
+          "DecompositionApproximationTolerance"),
+      std::string::npos);
+  EXPECT_NE(exactFaultDistribution, approximateFaultDistribution);
+
+  bool containsSingleQubitLocation = false;
+  bool containsTwoQubitLocation = false;
+  for (const auto& [circuitLocation, channelIndex] :
+       ExperimentLocalization(approximateExperiment)
+           .GetEncodedLocalizedSchedule()) {
+    (void)channelIndex;
+    if (circuitLocation.qubits.size() == 2 &&
+        TWO_QUBIT_OPERATIONS.contains(circuitLocation.operationType)) {
+      containsTwoQubitLocation = true;
+    } else {
+      containsSingleQubitLocation = true;
+    }
+  }
+  EXPECT_TRUE(containsSingleQubitLocation);
+  EXPECT_TRUE(containsTwoQubitLocation);
+
+  for (const double configuredValue :
+       GenerateRange(
+           std::get<0>(noiseRange),
+           std::get<1>(noiseRange),
+           std::get<2>(noiseRange))) {
+    std::size_t assignmentCount = 0;
+    for (const double reference : approximateReferences) {
+      const auto assignedValues =
+          approximateExperiment.GetChannelInfidelityList(reference);
+      assignmentCount += std::count_if(
+          assignedValues.begin(),
+          assignedValues.end(),
+          [&](double assignedValue) {
+            return QuantizeDouble(assignedValue) ==
+                QuantizeDouble(configuredValue);
+          });
+    }
+    EXPECT_EQ(assignmentCount, 1u) << configuredValue;
+  }
+
+  Experiment cachedApproximateExperiment(
+      "Memory(+Z)",
+      "AmplitudeDamping[GateLevel(1)]",
+      noiseRange,
+      DEFAULT_PHYSICAL_METRIC,
+      "SteaneCode",
+      {"Native"},
+      "StabilizerState",
+      true,
+      true,
+      minimumRejectionAcceptance,
+      false,
+      false,
+      1,
+      100,
+      95.0,
+      NoisePlacement::after,
+      approximationTolerance);
+  EXPECT_EQ(
+      cachedApproximateExperiment.GetNoiseParameters(),
+      approximateReferences);
+
   RESET_CACHE = priorResetCache;
 }
 

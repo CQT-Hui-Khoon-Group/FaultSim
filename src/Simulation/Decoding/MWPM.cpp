@@ -476,7 +476,8 @@ MWPMFaultProbabilityContext MWPM::BuildFaultProbabilityContext(
         channel().ResolveChannelInfidelity(effectivePhysicalMetricValue, channelQubitArity, noise.GetPhysicalMetric());
     const auto& distribution = channel().GetSamplingDistribution(
         channelInfidelity,
-        channelQubitArity);
+        channelQubitArity,
+        noise.GetDecompositionApproximationTolerance());
     for (const auto& [operationLabel, probability] : distribution) {
       if (operationLabel == "I" || probability <= 0.0) {
         continue;
@@ -1036,7 +1037,8 @@ std::vector<std::string> MWPM::FaultOutcomeOperationLabels(
       channel().ResolveChannelInfidelity(effectivePhysicalMetricValue, channelQubitArity, noise.GetPhysicalMetric());
   const auto& samplingDistribution = channel().GetSamplingDistribution(
       channelInfidelity,
-      channelQubitArity);
+      channelQubitArity,
+      noise.GetDecompositionApproximationTolerance());
   operationLabels.reserve(samplingDistribution.size());
   for (const auto& [operationLabel, probability] : samplingDistribution) {
     if (operationLabel != "I" && probability > 0.0) {

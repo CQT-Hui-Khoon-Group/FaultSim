@@ -68,15 +68,17 @@ class PauliTwirling : public ChannelBase {
         std::size_t numQubits) const override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Retrieves the exact Pauli distribution of the twirled inner channel.
+    /// @brief Retrieves the Pauli quasi-distribution of the twirled inner channel.
     ///
     /// @param channelInfidelity Canonical WRST channel infidelity for the inner channel.
     /// @param numQubits Number of qubits in the channel.
-    /// @return Pauli operation probabilities.
+    /// @param approximationTolerance Relative PTM reconstruction allowance.
+    /// @return Signed quasi-probability coefficients keyed by operation.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, double> GetExactDistribution(
+    std::unordered_map<std::string, double> GetQuasiDistribution(
         double channelInfidelity,
-        std::size_t numQubits) const override;
+        std::size_t numQubits,
+        double approximationTolerance = 0.0) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Generates Pauli-twirled Kraus operators for an inner channel strength.

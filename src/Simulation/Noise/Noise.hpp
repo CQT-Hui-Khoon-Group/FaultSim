@@ -67,12 +67,16 @@ class Noise {
     /// @param noiseRange A tuple containing the min, max, and resolution of the configured noise parameter.
     /// @param physicalMetric Physical metric represented by values in @p noiseRange.
     /// @param noisePlacement Placement used for ordinary operations; reset and measurement rules override it.
+    /// @param decompositionApproximationTolerance Relative PTM allowance for
+    ///        stabilizer-channel quasi-distribution approximation.
+    /// @throws std::invalid_argument If the approximation tolerance is outside `[0, 1]` or nonfinite.
     ////////////////////////////////////////////////////////////
     Noise(
         const std::string& noiseScheme,
         const std::tuple<double, double, std::size_t>& noiseRange,
         const std::string& physicalMetric = "ChannelInfidelity(WRST)",
-        NoisePlacement noisePlacement = NoisePlacement::after);
+        NoisePlacement noisePlacement = NoisePlacement::after,
+        double decompositionApproximationTolerance = 0.0);
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves the identifier for the noise scheme.
@@ -84,6 +88,39 @@ class Noise {
     /// @return A string representing the noise scheme identifier.
     ////////////////////////////////////////////////////////////
     std::string GetNoiseIdentifier(bool filesystemSafe = false) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Retrieves the configured decomposition approximation tolerance.
+    ///
+    /// @return Relative PTM approximation allowance in `[0, 1]`.
+    ////////////////////////////////////////////////////////////
+    double GetDecompositionApproximationTolerance() const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Retrieves the cache identity for this noise configuration.
+    ///
+    /// The human-facing noise identifier is unchanged. A positive decomposition
+    /// tolerance adds a quantized suffix so decomposition-dependent artifacts
+    /// from different tolerances cannot share a cache or result path.
+    ///
+    /// @param filesystemSafe Whether to sanitize the returned identifier.
+    /// @return Cache-specific noise identifier.
+    ////////////////////////////////////////////////////////////
+    std::string GetNoiseCacheIdentifier(bool filesystemSafe = false) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Constructs a cache-specific noise identifier.
+    ///
+    /// @param noiseScheme Noise scheme or configuration-file label.
+    /// @param approximationTolerance Relative PTM approximation allowance.
+    /// @param filesystemSafe Whether to sanitize the returned identifier.
+    /// @return Canonical cache-specific identifier.
+    /// @throws std::invalid_argument If @p approximationTolerance is outside `[0, 1]` or nonfinite.
+    ////////////////////////////////////////////////////////////
+    static std::string ConstructNoiseCacheIdentifier(
+        const std::string& noiseScheme,
+        double approximationTolerance,
+        bool filesystemSafe = false);
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves the configured physical metric identifier.
@@ -247,6 +284,11 @@ class Noise {
     /// Placement of noise relative to ordinary ideal operations.
     ///////////////////////////////////////////
     NoisePlacement noisePlacement;
+
+    ///////////////////////////////////////////
+    /// Relative PTM allowance for quasi-distribution approximation.
+    ///////////////////////////////////////////
+    double decompositionApproximationTolerance;
 
   public:
     ///////////////////////////////////////////

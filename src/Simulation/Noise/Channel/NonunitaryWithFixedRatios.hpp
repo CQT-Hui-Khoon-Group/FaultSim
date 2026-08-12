@@ -46,15 +46,17 @@ class NonunitaryWithFixedRatios : public ChannelBase {
     static std::string NormalizeArgumentFormat(const std::string& encodingArgs);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Generates the exact distribution for the canonical WRST channel infidelity.
+    /// @brief Generates the quasi-distribution for the canonical WRST channel infidelity.
     ///
     /// @param channelInfidelity Canonical WRST channel infidelity.
     /// @param numQubits The number of qubits in the channel.
-    /// @return The exact distribution for the channel.
+    /// @param approximationTolerance Relative PTM reconstruction allowance.
+    /// @return The quasi-distribution for the channel.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, double> GetExactDistribution(
+    std::unordered_map<std::string, double> GetQuasiDistribution(
         double channelInfidelity,
-        std::size_t numQubits) const override;
+        std::size_t numQubits,
+        double approximationTolerance = 0.0) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Reports that the normalized nonidentity ratios are fixed by construction.

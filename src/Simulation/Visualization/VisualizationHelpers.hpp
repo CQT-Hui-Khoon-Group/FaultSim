@@ -226,6 +226,8 @@ void VisualizeFaultCountInternal(
 /// @param physicalMetric Physical metric used by the stored run.
 /// @param decoder Decoder name.
 /// @param noisePlacement Configured placement for noise around ordinary operations.
+/// @param decompositionApproximationTolerance Relative PTM allowance encoded
+///        in the experiment path.
 /// @param referenceNoiseParameter Reference noise parameter.
 /// @param estimators Estimators to load.
 /// @param exactByEstimator Output exact series keyed by estimator and circuit.
@@ -239,6 +241,7 @@ void LoadFaultCountCollatedMaps(
     const std::string& physicalMetric,
     const std::string& decoder,
     NoisePlacement noisePlacement,
+    double decompositionApproximationTolerance,
     double referenceNoiseParameter,
     const std::vector<std::string>& estimators,
     std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
@@ -253,6 +256,8 @@ void LoadFaultCountCollatedMaps(
 /// @param physicalMetric Physical metric used by the stored run.
 /// @param decoder Decoder name.
 /// @param noisePlacement Configured placement for noise around ordinary operations.
+/// @param decompositionApproximationTolerance Relative PTM allowance encoded
+///        in the experiment path.
 /// @param referenceNoiseParameter Reference noise parameter.
 /// @param exactByEstimator Exact collated series to augment.
 ////////////////////////////////////////////////////////////
@@ -263,6 +268,7 @@ void AugmentFaultCountCollatedMapsWithTrialCounts(
     const std::string& physicalMetric,
     const std::string& decoder,
     NoisePlacement noisePlacement,
+    double decompositionApproximationTolerance,
     double referenceNoiseParameter,
     std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator);
 

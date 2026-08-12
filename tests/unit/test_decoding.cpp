@@ -484,6 +484,67 @@ TEST_F(DecodingTest, NativeOnlyEncodingChecksDecoderSupport) {
 }
 
 ///////////////////////////////////////////
+/// @brief Approximation tolerance isolates fault-outcome and MWPM topology caches.
+///////////////////////////////////////////
+TEST_F(DecodingTest, ApproximationToleranceSeparatesDecoderCaches) {
+    Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+    Noise exactNoise(
+        "Depolarizing[CircuitLevel]",
+        {0.001, 0.001, 1},
+        "ChannelInfidelity(WRST)",
+        NoisePlacement::after,
+        0.0);
+    Noise approximateNoise(
+        "Depolarizing[CircuitLevel]",
+        {0.001, 0.001, 1},
+        "ChannelInfidelity(WRST)",
+        NoisePlacement::after,
+        0.05);
+    const PauliEigenstate initialization{
+        {QubitCoordinates{0, 0}, {'Z', true}}};
+    const PauliOperator observable{
+        false,
+        {{QubitCoordinates{0, 0}, 'Z'}}};
+    const std::string circuitIdentifier = "ToleranceCacheIdentity";
+
+    const auto exactFaultOutcomePath = BuildFaultOutcomeCachePath(
+        encoding(),
+        exactNoise,
+        circuitIdentifier,
+        initialization,
+        observable);
+    const auto approximateFaultOutcomePath = BuildFaultOutcomeCachePath(
+        encoding(),
+        approximateNoise,
+        circuitIdentifier,
+        initialization,
+        observable);
+    const auto exactTopologyRoot = BuildMWPMTopologyCacheRoot(
+        encoding(),
+        exactNoise,
+        circuitIdentifier,
+        initialization,
+        observable);
+    const auto approximateTopologyRoot = BuildMWPMTopologyCacheRoot(
+        encoding(),
+        approximateNoise,
+        circuitIdentifier,
+        initialization,
+        observable);
+
+    EXPECT_NE(exactFaultOutcomePath, approximateFaultOutcomePath);
+    EXPECT_NE(exactTopologyRoot, approximateTopologyRoot);
+    EXPECT_EQ(
+        exactFaultOutcomePath.string().find(
+            "DecompositionApproximationTolerance"),
+        std::string::npos);
+    EXPECT_NE(
+        approximateFaultOutcomePath.string().find(
+            "DecompositionApproximationTolerance"),
+        std::string::npos);
+}
+
+///////////////////////////////////////////
 /// @brief MWPM warm topology cache avoids reloading fault outcomes.
 ///////////////////////////////////////////
 TEST_F(DecodingTest, MWPMEncodingContextWarmInitDoesNotReloadFaultOutcomes) {

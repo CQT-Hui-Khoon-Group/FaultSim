@@ -32,7 +32,8 @@ void FaultSimulation(
     const bool useFaultCountRange,
     const std::size_t minFaultCount,
     const std::size_t maxFaultCount,
-    NoisePlacement noisePlacement) {
+    NoisePlacement noisePlacement,
+    const double decompositionApproximationTolerance) {
   Experiment experiment(
       circuitName,
       noiseScheme,
@@ -49,7 +50,8 @@ void FaultSimulation(
       minFaultCount,
       maxFaultCount,
       confidenceLevel,
-      noisePlacement);
+      noisePlacement,
+      decompositionApproximationTolerance);
 
   auto noiseParameters = experiment.GetNoiseParameters();
   for (const auto& noiseParameter : noiseParameters) {
@@ -107,7 +109,8 @@ void DirectSimulation(
     const double confidenceLevel,
     const std::vector<std::string>& estimators,
     const bool parallel,
-    NoisePlacement noisePlacement) {
+    NoisePlacement noisePlacement,
+    const double decompositionApproximationTolerance) {
   Experiment experiment(
       circuitName,
       noiseScheme,
@@ -124,7 +127,8 @@ void DirectSimulation(
       1,
       100,
       confidenceLevel,
-      noisePlacement);
+      noisePlacement,
+      decompositionApproximationTolerance);
 
   const auto noiseParameters = experiment.GetNoiseParameters();
   ProgressBar progressBar(noiseParameters.size(), batchSize);

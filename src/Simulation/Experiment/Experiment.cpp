@@ -42,8 +42,9 @@ Experiment::Experiment(
     const std::size_t minFaultCount,
     const std::size_t maxFaultCount,
     const double confidenceLevel,
-    NoisePlacement noisePlacement)
-    : circuit(circuitName, noiseScheme, noiseRange, physicalMetric, encodingScheme, decoderNames, simulatorIdentifier, quickSimulation, noisePlacement),
+    NoisePlacement noisePlacement,
+    const double decompositionApproximationTolerance)
+    : circuit(circuitName, noiseScheme, noiseRange, physicalMetric, encodingScheme, decoderNames, simulatorIdentifier, quickSimulation, noisePlacement, decompositionApproximationTolerance),
       simulatorIdentifier(simulatorIdentifier),
       encodingScheme(encodingScheme),
       noiseScheme(noiseScheme),
@@ -163,7 +164,15 @@ void Experiment::Export() {
   for (const auto& [decoder, decoderData] : batchData) {
     for (const auto& [circuitConfig, batchTrialData] : decoderData) {
       std::filesystem::path exportPath =
-          DATA_PATH / GetExperimentPath(circuitConfig, encodingScheme, noiseScheme, physicalMetric, GetSimulatorIdentifier(), decoder, GetNoisePlacement()) /
+          DATA_PATH / GetExperimentPath(
+              circuitConfig,
+              encodingScheme,
+              noiseScheme,
+              physicalMetric,
+              GetSimulatorIdentifier(),
+              decoder,
+              GetNoisePlacement(),
+              circuit().noise.GetDecompositionApproximationTolerance()) /
           ToScientificString(noiseParameter);
       if (ShouldInvalidateDataCache("Data", "")) {
         ClearCachePath(exportPath);
@@ -1898,7 +1907,7 @@ std::unordered_map<std::string, std::filesystem::path> Experiment::GetExperiment
 
   std::filesystem::path experimentPath = circuit().GetCircuitIdentifier(true);
   experimentPath /= circuit().encoding().GetEncodingIdentifier(true);
-  experimentPath /= circuit().noise.GetNoiseIdentifier(true);
+  experimentPath /= circuit().noise.GetNoiseCacheIdentifier(true);
   experimentPath /= circuit().noise.GetPhysicalMetric(true);
   experimentPath /= "NoisePlacement";
   experimentPath /= circuit().noise.GetNoisePlacementIdentifier();
@@ -1917,10 +1926,14 @@ std::filesystem::path Experiment::GetExperimentPath(
     const std::string& physicalMetric,
     const std::string& simulatorIdentifier,
     const std::string& decoderName,
-    NoisePlacement noisePlacement) {
+    NoisePlacement noisePlacement,
+    const double decompositionApproximationTolerance) {
   std::filesystem::path experimentPath = Circuit::ConstructCircuitIdentifier(circuitConfig, true);
   experimentPath /= Encoding::ConstructEncodingIdentifier(encodingScheme, true);
-  experimentPath /= Noise::ConstructNoiseIdentifier(noiseScheme, true);
+  experimentPath /= Noise::ConstructNoiseCacheIdentifier(
+      noiseScheme,
+      decompositionApproximationTolerance,
+      true);
   experimentPath /= FilesystemPathSanitizer(physicalMetric);
   experimentPath /= "NoisePlacement";
   experimentPath /= Noise::ConstructNoisePlacementIdentifier(noisePlacement);
@@ -1942,7 +1955,8 @@ bool Experiment::CollationUpToDate(
       physicalMetric,
       GetSimulatorIdentifier(),
       decoderName,
-      GetNoisePlacement());
+      GetNoisePlacement(),
+      circuit().noise.GetDecompositionApproximationTolerance());
   std::filesystem::path fitDataFile = collatedDataDir / experimentPath / "Fit_Data.txt";
   if (!std::filesystem::exists(fitDataFile)) {
     return false;
@@ -2101,7 +2115,15 @@ void Experiment::LoadCumulativeStatsForActiveStratum() {
     for (const auto& [circuitConfig, idealExpectation] : circuitIdeals) {
       (void)(idealExpectation);
       const std::filesystem::path statsFilePath =
-          DATA_PATH / GetExperimentPath(circuitConfig, encodingScheme, noiseScheme, physicalMetric, GetSimulatorIdentifier(), decoder, GetNoisePlacement()) /
+          DATA_PATH / GetExperimentPath(
+              circuitConfig,
+              encodingScheme,
+              noiseScheme,
+              physicalMetric,
+              GetSimulatorIdentifier(),
+              decoder,
+              GetNoisePlacement(),
+              circuit().noise.GetDecompositionApproximationTolerance()) /
           ToScientificString(noiseParameter) / (std::to_string(faultCount) + "_cumulative_stats.bin");
 
       if (!std::filesystem::exists(statsFilePath)) {

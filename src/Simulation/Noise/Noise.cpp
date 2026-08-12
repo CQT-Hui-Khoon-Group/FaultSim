@@ -14,15 +14,40 @@
 #include <Simulation/Utility/Numeric.hpp>
 #include <Simulation/Utility/Operations.hpp>
 
+#include <bit>
+#include <cmath>
+#include <cstdint>
 #include <limits>
+
+////////////////////////////////////////////////////////////
+/// @brief Tests tolerance finiteness without fast-math predicates.
+////////////////////////////////////////////////////////////
+static bool IsFiniteApproximationTolerance(
+    double value) {
+  constexpr std::uint64_t exponentMask =
+      0x7ff0000000000000ULL;
+  return (std::bit_cast<std::uint64_t>(value) &
+          exponentMask) !=
+      exponentMask;
+}
 
 Noise::Noise(
     const std::string& noiseScheme,
     const std::tuple<double, double, std::size_t>& noiseRange,
     const std::string& physicalMetric,
-    const NoisePlacement noisePlacement)
+    const NoisePlacement noisePlacement,
+    const double decompositionApproximationTolerance)
     : noiseRange(noiseRange),
-      noisePlacement(noisePlacement) {
+      noisePlacement(noisePlacement),
+      decompositionApproximationTolerance(
+          decompositionApproximationTolerance) {
+  if (!IsFiniteApproximationTolerance(
+          decompositionApproximationTolerance) ||
+      decompositionApproximationTolerance < 0.0 ||
+      decompositionApproximationTolerance > 1.0) {
+    throw std::invalid_argument(
+        "Noise: decomposition approximation tolerance must be finite and in [0, 1].");
+  }
   {
     const auto [metricRoot, metricArgs] = ParseParameterizedIdentifier(physicalMetric);
     if (metricRoot != "ChannelInfidelity") {
@@ -67,6 +92,40 @@ std::string Noise::GetNoiseIdentifier(
     return noiseIdentifier;
   }
   return ConstructNoiseIdentifier(noiseIdentifier, true);
+}
+
+double Noise::GetDecompositionApproximationTolerance() const {
+  return decompositionApproximationTolerance;
+}
+
+std::string Noise::GetNoiseCacheIdentifier(
+    const bool filesystemSafe) const {
+  return ConstructNoiseCacheIdentifier(
+      noiseIdentifier,
+      decompositionApproximationTolerance,
+      filesystemSafe);
+}
+
+std::string Noise::ConstructNoiseCacheIdentifier(
+    const std::string& noiseScheme,
+    const double approximationTolerance,
+    const bool filesystemSafe) {
+  if (!IsFiniteApproximationTolerance(approximationTolerance) ||
+      approximationTolerance < 0.0 ||
+      approximationTolerance > 1.0) {
+    throw std::invalid_argument(
+        "Noise::ConstructNoiseCacheIdentifier: approximation tolerance must be finite and in [0, 1].");
+  }
+  std::string identifier =
+      ConstructNoiseIdentifier(noiseScheme, false);
+  if (approximationTolerance != 0.0) {
+    identifier +=
+        "__DecompositionApproximationTolerance_" +
+        std::to_string(QuantizeDouble(approximationTolerance));
+  }
+  return filesystemSafe
+      ? FilesystemPathSanitizer(identifier)
+      : identifier;
 }
 
 std::string Noise::GetPhysicalMetric(

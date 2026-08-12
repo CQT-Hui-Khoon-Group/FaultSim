@@ -520,7 +520,7 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
 /// @param targetInfidelity The target infidelity for the channel.
 /// @param basisChannelPTMs An unordered map of basis channel labels (string) to their corresponding Pauli Transfer Matrix (PTM) representations.
 /// @param forceIdentityDominantChannel Whether to prefer "I" as the dominant anchor when available.
-/// @return An unordered map from stabilizer operation (string) to probability (double).
+/// @return Signed quasi-probability coefficients keyed by stabilizer operation.
 ////////////////////////////////////////////////////////////
 std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
     const Eigen::MatrixXd& channelPTM,
@@ -529,18 +529,25 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
     bool forceIdentityDominantChannel = true);
 
 ////////////////////////////////////////////////////////////
-/// @brief Decomposes a PTM into a sparse approximate basis-channel distribution via MILP.
+/// @brief Decomposes a PTM into a certified approximate stabilizer-channel quasi-distribution.
 ///
-/// This function follows `CalculateSparseChannelDistribution` but relaxes nonzero,
-/// non-trace-preserving PTM reconstruction entries to a tolerance derived from
-/// `approximationFraction` while preserving exact zero entries, trace-preservation rows, and
-/// coefficient normalization.
+/// The search first certifies sparse identity-diluted stochastic stabilizer
+/// candidates, which attain the global zero-proxy-negativity endpoint when
+/// feasible. Otherwise, a deterministic SCIP outer approximation minimizes
+/// support subject to the exact incumbent's proxy-negativity bound, relative
+/// Frobenius distance, normalization, and iteratively generated Choi
+/// negative-eigenvector cuts. Identity dilution is recalibrated when needed
+/// without changing conditional ratios. The returned map is independently
+/// certified as CPTP and checked against the requested WRST infidelity. When no
+/// approximate candidate passes certification, the exact minimum-negativity
+/// incumbent is returned unchanged.
 ///
 /// @param channelPTM The Pauli Transfer Matrix (PTM) for the channel.
 /// @param targetInfidelity The target infidelity for the channel.
-/// @param approximationFraction Relative Frobenius reconstruction allowance.
+/// @param approximationFraction Relative Frobenius reconstruction allowance in `[0, 1]`.
 /// @param basisChannelPTMs An unordered map of basis channel labels (string) to their corresponding Pauli Transfer Matrix (PTM) representations.
-/// @return An unordered map from stabilizer operation (string) to probability (double).
+/// @return Signed quasi-probability coefficients keyed by stabilizer operation.
+/// @throws std::invalid_argument If the PTM, basis, target, or approximation allowance is invalid.
 ////////////////////////////////////////////////////////////
 std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistribution(
     const Eigen::MatrixXd& channelPTM,
@@ -604,7 +611,7 @@ bool CheckChannelsSpanChannel(
 ///        (string) to quasi-probability (double), defining the allowed stabilizer
 ///        channels for the decomposition.
 /// @param basisChannelPTMs An unordered map of basis channel labels (string) to their corresponding Pauli Transfer Matrix (PTM) representations.
-/// @return An unordered map from stabilizer operation (string) to probability (double).
+/// @return Signed quasi-probability coefficients over the restricted basis.
 ////////////////////////////////////////////////////////////
 std::unordered_map<std::string, double> CalculateRestrictedChannelDistribution(
     const Eigen::MatrixXd& channelPTM,
@@ -613,21 +620,21 @@ std::unordered_map<std::string, double> CalculateRestrictedChannelDistribution(
     const std::unordered_map<std::string, Eigen::MatrixXd>& basisChannelPTMs = {});
 
 ////////////////////////////////////////////////////////////
-/// @brief Converts an exact quasi-probability channel decomposition into a
+/// @brief Converts a quasi-probability channel decomposition into a
 ///        non-negative sampling distribution.
 ///
-/// If the exact distribution is already non-negative, the mapping is returned
+/// If the quasi-distribution is already non-negative, the mapping is returned
 /// unchanged. Otherwise, the identity weight is preserved by magnitude and the
 /// non-identity terms are reweighted proportionally to absolute value so the
 /// final sampling probabilities remain normalized.
 ///
-/// @param exactDistribution An unordered map containing the exact distribution of
+/// @param quasiDistribution An unordered map containing the quasi-distribution of
 ///        operations, mapping operation names (as strings) to their probabilities.
 /// @return An unordered map representing a normalized non-negative sampling
 ///         distribution over operation names.
 ////////////////////////////////////////////////////////////
 std::unordered_map<std::string, double> CalculateSamplingDistribution(
-    const std::unordered_map<std::string, double>& exactDistribution);
+    const std::unordered_map<std::string, double>& quasiDistribution);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Extends a single-qubit channel to an n-qubit channel using tensor products.
