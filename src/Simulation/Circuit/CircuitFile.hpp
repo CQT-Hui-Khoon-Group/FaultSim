@@ -238,6 +238,8 @@ class CircuitFile : public CircuitBase {
     /// @param simulatorIdentifier Quantum simulator backend forwarded to `CircuitBase`.
     /// @param quickSimulation Quick-simulation flag forwarded to `CircuitBase`.
     /// @param noisePlacement Placement used for ordinary noisy operations.
+    /// @param decompositionApproximationTolerance Relative PTM allowance for
+    ///        stabilizer-channel quasi-distribution approximation.
     /// @throws std::invalid_argument From identifier parsing, missing/unsupported circuit file, layout inference,
     ///                                or `Setup` validation failures.
     //////////////////////////////////////////////////////////////////////////////////////////////////
@@ -250,7 +252,8 @@ class CircuitFile : public CircuitBase {
         const std::vector<std::string>& decoderNames,
         const std::string& simulatorIdentifier,
         const bool quickSimulation,
-        NoisePlacement noisePlacement = NoisePlacement::after);
+        NoisePlacement noisePlacement = NoisePlacement::after,
+        double decompositionApproximationTolerance = 0.0);
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Returns a canonical string form of the resolved circuit file path.

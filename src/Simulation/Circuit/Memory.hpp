@@ -59,6 +59,8 @@ class Memory : public CircuitBase {
     /// @param simulatorIdentifier Quantum simulator backend identifier.
     /// @param quickSimulation Whether to use decoding/encoding shortcuts that preserve the expected results.
     /// @param noisePlacement Placement used for ordinary noisy operations.
+    /// @param decompositionApproximationTolerance Relative PTM allowance for
+    ///        stabilizer-channel quasi-distribution approximation.
     /// @throws std::invalid_argument If memoryConfig contains invalid input states.
     ////////////////////////////////////////////////////////////
     Memory(
@@ -70,7 +72,8 @@ class Memory : public CircuitBase {
         const std::vector<std::string>& decoderNames,
         const std::string& simulatorIdentifier,
         const bool quickSimulation,
-        NoisePlacement noisePlacement = NoisePlacement::after);
+        NoisePlacement noisePlacement = NoisePlacement::after,
+        double decompositionApproximationTolerance = 0.0);
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Normalizes a Memory circuit argument into canonical form.

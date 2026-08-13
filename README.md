@@ -131,9 +131,13 @@ The noise system models quantum noise with two components:
 - **`ChannelBase`**: Abstract quantum channel interface
 - **`Depolarizing`**: Pauli noise with configurable ratios
 - **`AmplitudeDamping`**: Energy relaxation noise
-- **`PauliTwirling`**: Pauli-twirled channel approximations
 - **`Nonunitary`** and **`NonunitaryWithFixedRatios`**: General nonunitary channel models
 - **`Unitary`**: Unitary error channels
+- **`NonunitaryWithUnitaryKraus`**: Persisted random-unitary mixtures with configurable branch probabilities
+- **`NonunitaryWithDilutedUnitaryKraus`**: Fixed-angle random-unitary errors diluted by an identity branch
+- **`StochasticStabilizer`**: Persisted nonnegative stabilizer-channel mixtures with exact sampling distributions
+- **`Mixture`**: Recursively weighted convex mixtures of registered channels
+- **`PauliTwirling`**: Pauli-twirled channel approximations
 
 #### Localization (`src/Simulation/Noise/Localization/`)
 - **`LocalizationBase`**: Abstract noise localization interface
@@ -260,6 +264,7 @@ NoisePlacement = After
 Decoders = MWPM
 
 [CodeSim]
+DecompositionApproximationTolerance = 0
 BatchSize = 1000
 ConvergenceThreshold = 0.1
 MinPhysicalMetric = 1e-9
@@ -285,6 +290,12 @@ ClearData =
 `NoisePlacement` accepts `Before` or `After` and defaults to `After` when omitted.
 It controls noise around ordinary operations; reset noise is always applied after
 the ideal reset, and measurement noise is always applied before the ideal measurement.
+`DecompositionApproximationTolerance` defaults to `0`. A positive value in `[0,1]`
+allows a certified relative PTM deviation for stabilizer-channel quasi-distributions;
+the reconstructed channel must remain CPTP and preserve the requested WRST infidelity.
+State-vector and density-matrix evolution continues to use the exact Kraus channel.
+Use `SweepFactors = QuasiDistribution` to visualize the signed decomposition;
+`ExactDistribution` is no longer a supported selector.
 Conceptual circuit diagrams render uniform single-channel noise as @f$\mathcal{N}@f$,
 add channel indices when multiple channel types are localized, and add an @f$r@f$
 superscript when relative location strengths differ.

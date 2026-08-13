@@ -151,7 +151,7 @@ TEST_F(SimulatorTest, NoisePlacementOrdersOrdinaryGatesAndOverridesResetAndMeasu
                                     const CircuitLayout& layout) {
         Noise noise(
             "Unitary(X)[CircuitLevel]",
-            {1.0, 1.0, 1},
+            {0.1, 0.1, 1},
             "ChannelInfidelity(WRST)",
             placement);
         Encoding encoding("None", simulatorIdentifier);
@@ -173,11 +173,30 @@ TEST_F(SimulatorTest, NoisePlacementOrdersOrdinaryGatesAndOverridesResetAndMeasu
             ? noise.localization().GetFaultLocationCount()
             : 0;
         noise.localization().UpdateNoiseParameter(1.0, faultCount);
-        noise.localization().ConstructNoiseMap(encoding, noise);
 
         SampledFaultConfiguration faultConfiguration;
         if (simulatorIdentifier == "StabilizerState") {
-            std::tie(faultConfiguration, std::ignore) = noise.localization().SampleCircuit();
+            // Force the X branch at every site so this placement test does not
+            // depend on channel-decomposition preprocessing or random sampling.
+            const auto& labelIndexMap =
+                GetSerializedFaultOperationLabelIndexMap();
+            const std::uint16_t xLabelIndex = labelIndexMap.at("X");
+            const auto& schedule =
+                noise.localization().GetEncodedLocalizedSchedule();
+            for (std::size_t siteIndex = 0;
+                 siteIndex < schedule.size();
+                 ++siteIndex) {
+                const CircuitLocation& location = schedule[siteIndex].first;
+                auto& cycleFaults =
+                    faultConfiguration[location.cycleIndex];
+                auto& placementFaults =
+                    noise.localization().GetEncodedLocalizedNoisePlacement(
+                        siteIndex) == NoisePlacement::before
+                        ? cycleFaults.first
+                        : cycleFaults.second;
+                placementFaults.first.push_back(siteIndex);
+                placementFaults.second.push_back(xLabelIndex);
+            }
         }
 
         Simulator simulator(

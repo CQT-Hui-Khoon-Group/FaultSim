@@ -176,6 +176,75 @@ TEST_F(ConfiguratorTest, NoisePlacementParsingAndDefault) {
     }
 }
 
+///////////////////////////////////////////
+/// @brief Decomposition approximation tolerance defaults to zero and validates its domain.
+///////////////////////////////////////////
+TEST_F(ConfiguratorTest, DecompositionApproximationToleranceParsing) {
+    const auto WriteIni = [this](
+                              const std::filesystem::path& iniPath,
+                              const std::string& toleranceLine) {
+        std::ofstream ini(iniPath);
+        ini << "[CodeInit]\n"
+            << "CircuitLayouts = Memory(+X)\n"
+            << "LogicalMetric = Infidelity\n"
+            << "PhysicalMetric = ChannelInfidelity(WRST)\n"
+            << "Encodings = None\n"
+            << "Noises = Depolarizing\n"
+            << "Decoders = Native\n"
+            << "Simulators = StabilizerState\n"
+            << "\n[CodeSim]\n"
+            << "BatchSize = 10\n"
+            << toleranceLine
+            << "ConvergenceThreshold = 0.1\n"
+            << "MinPhysicalMetric = 1e-4\n"
+            << "MaxPhysicalMetric = 1e-2\n"
+            << "Resolution = 3\n"
+            << "\n[DataProcessing]\n"
+            << "SweepFactors = ChannelInfidelity\n"
+            << "ResultsDirectory = " << GetTestResultsPath().string() << '\n'
+            << "DataDirectory = " << GetTestDataPath().string() << '\n'
+            << "LogsDirectory = " << GetTestLoggingPath().string() << '\n'
+            << "Simulate = False\n"
+            << "Collate = False\n"
+            << "Visualize = False\n"
+            << "ConfidenceLevel = 95\n"
+            << "PlotExtension = png\n"
+            << "CurveFitting = None\n"
+            << "Estimator = NIS\n";
+    };
+
+    for (const auto& [suffix, line, expected] :
+         std::vector<std::tuple<std::string, std::string, double>>{
+             {"missing", "", 0.0},
+             {"zero", "DecompositionApproximationTolerance = 0\n", 0.0},
+             {"positive", "DecompositionApproximationTolerance = 0.05\n", 0.05}}) {
+        const auto iniPath = testDir / ("decomposition_tolerance_" + suffix + ".ini");
+        WriteIni(iniPath, line);
+        const std::string iniPathString = iniPath.string();
+        const char* argv[] = {"FaultSim", iniPathString.c_str()};
+        Configurator cfg(2, const_cast<char**>(argv));
+        EXPECT_DOUBLE_EQ(cfg.decompositionApproximationTolerance, expected);
+    }
+
+    for (const auto& [suffix, value] :
+         std::vector<std::pair<std::string, std::string>>{
+             {"negative", "-0.01"},
+             {"large", "1.01"},
+             {"nan", "nan"},
+             {"infinite", "inf"}}) {
+    const auto iniPath = testDir / ("invalid_decomposition_tolerance_" + suffix + ".ini");
+    SCOPED_TRACE(suffix);
+    WriteIni(
+            iniPath,
+            "DecompositionApproximationTolerance = " + value + "\n");
+        const std::string iniPathString = iniPath.string();
+        const char* argv[] = {"FaultSim", iniPathString.c_str()};
+        EXPECT_THROW(
+            Configurator(2, const_cast<char**>(argv)),
+            std::invalid_argument);
+    }
+}
+
 TEST_F(ConfiguratorTest, ShippedIniExamplesDeclareAfterNoisePlacement) {
     std::filesystem::path configsDirectory = "Configs";
     if (!std::filesystem::exists(configsDirectory)) {

@@ -86,6 +86,8 @@ class Random : public CircuitBase {
     /// @param quickSimulation Whether to use noise, decoding, and encoding properties to
     ///        speed up the simulation without loss of accuracy.
     /// @param noisePlacement Placement used for ordinary noisy operations.
+    /// @param decompositionApproximationTolerance Relative PTM allowance for
+    ///        stabilizer-channel quasi-distribution approximation.
     ///
     /// @throws std::invalid_argument if the generator tag is unknown, the field
     ///        count is wrong, or any numeric parameter is non-positive.
@@ -99,7 +101,8 @@ class Random : public CircuitBase {
         const std::vector<std::string>& decoderNames,
         const std::string& simulatorIdentifier,
         const bool quickSimulation,
-        NoisePlacement noisePlacement = NoisePlacement::after);
+        NoisePlacement noisePlacement = NoisePlacement::after,
+        double decompositionApproximationTolerance = 0.0);
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Normalizes the argument format of a Random circuit configuration string.

@@ -69,16 +69,23 @@ std::vector<Eigen::MatrixXcd> PauliTwirling::GetKrausOperators(
   return krausOperators;
 }
 
-std::unordered_map<std::string, double> PauliTwirling::GetExactDistribution(
+std::unordered_map<std::string, double> PauliTwirling::GetQuasiDistribution(
     double channelInfidelity,
-    std::size_t numQubits) const {
+    std::size_t numQubits,
+    double approximationTolerance) const {
+  if (approximationTolerance != 0.0) {
+    return ChannelBase::GetQuasiDistribution(
+        channelInfidelity,
+        numQubits,
+        approximationTolerance);
+  }
   const std::int64_t infidelityLane = QuantizeDouble(channelInfidelity);
 
-  if (cachedExactDist[numQubits].contains(infidelityLane)) {
+  if (cachedQuasiDist[numQubits].contains(infidelityLane)) {
     try {
-      return LoadExactDistributionFromFile(channelInfidelity, numQubits);
+      return LoadQuasiDistributionFromFile(channelInfidelity, numQubits);
     } catch (const std::runtime_error&) {
-      cachedExactDist[numQubits].erase(infidelityLane);
+      cachedQuasiDist[numQubits].erase(infidelityLane);
     }
   }
 
@@ -89,8 +96,8 @@ std::unordered_map<std::string, double> PauliTwirling::GetExactDistribution(
       innerKraus,
       numQubits);
 
-  SaveExactDistributionToFile(channelInfidelity, numQubits, distribution);
-  cachedExactDist[numQubits].insert(infidelityLane);
+  SaveQuasiDistributionToFile(channelInfidelity, numQubits, distribution);
+  cachedQuasiDist[numQubits].insert(infidelityLane);
 
   return distribution;
 }

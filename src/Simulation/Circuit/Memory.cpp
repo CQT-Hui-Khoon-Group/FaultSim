@@ -83,8 +83,9 @@ Memory::Memory(
     const std::vector<std::string>& decoderNames,
     const std::string& simulatorIdentifier,
     const bool quickSimulation,
-    const NoisePlacement noisePlacement)
-    : CircuitBase(circuitIdentifier, noiseScheme, noiseRange, physicalMetric, encodingScheme, decoderNames, simulatorIdentifier, quickSimulation, noisePlacement) {
+    const NoisePlacement noisePlacement,
+    const double decompositionApproximationTolerance)
+    : CircuitBase(circuitIdentifier, noiseScheme, noiseRange, physicalMetric, encodingScheme, decoderNames, simulatorIdentifier, quickSimulation, noisePlacement, decompositionApproximationTolerance) {
   auto [_, memoryConfig] = ParseParameterizedIdentifier(circuitIdentifier);
   
   const auto componentCircuitConfigs = GetComponentCircuitConfigurations(memoryConfig);

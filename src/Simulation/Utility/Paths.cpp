@@ -90,7 +90,42 @@ bool ShouldInvalidateDataCache(
     return true;
   }
   if (!args.empty()) {
-    return ShouldInvalidateDataCache(module, args);
+    std::vector<std::string> argumentTerms;
+    std::string currentTerm;
+    std::size_t parenthesisDepth = 0;
+    std::size_t bracketDepth = 0;
+    for (const char character : args) {
+      if (character == '(') {
+        ++parenthesisDepth;
+      } else if (character == ')' &&
+                 parenthesisDepth > 0) {
+        --parenthesisDepth;
+      } else if (character == '[') {
+        ++bracketDepth;
+      } else if (character == ']' &&
+                 bracketDepth > 0) {
+        --bracketDepth;
+      }
+
+      if (character == '|' &&
+          parenthesisDepth == 0 &&
+          bracketDepth == 0) {
+        argumentTerms.push_back(currentTerm);
+        currentTerm.clear();
+      } else {
+        currentTerm += character;
+      }
+    }
+    argumentTerms.push_back(currentTerm);
+    for (const std::string& argumentTerm :
+         argumentTerms) {
+      if (!argumentTerm.empty() &&
+          ShouldInvalidateDataCache(
+              module,
+              argumentTerm)) {
+        return true;
+      }
+    }
   }
   return false;
 }

@@ -679,7 +679,7 @@ TEST_F(VisualizationPipelineTest, OneQubitChannelDiagnosticsMatchAverageMetric) 
         resolution,
         physicalMetric,
         plotExtension,
-        "ExactDistribution",
+        "QuasiDistribution",
         false);
     VisualizeDistributions(
         {noiseScheme},
@@ -711,8 +711,8 @@ TEST_F(VisualizationPipelineTest, OneQubitChannelDiagnosticsMatchAverageMetric) 
           physicalMetric);
   const double channelStrength =
       channel().GetStrength(channelInfidelity, 1);
-  const auto exactDistribution =
-      channel().GetExactDistribution(channelInfidelity, 1);
+  const auto quasiDistribution =
+      channel().GetQuasiDistribution(channelInfidelity, 1);
   const auto samplingDistribution =
       channel().GetSamplingDistribution(channelInfidelity, 1);
 
@@ -746,7 +746,7 @@ TEST_F(VisualizationPipelineTest, OneQubitChannelDiagnosticsMatchAverageMetric) 
       std::max(1e-10, std::abs(faultProbability) * 5e-4));
 
   double negativity = 0.0;
-  for (const auto& [operation, quasiProbability] : exactDistribution) {
+  for (const auto& [operation, quasiProbability] : quasiDistribution) {
     (void)operation;
     if (quasiProbability < 0.0) {
       negativity += std::abs(quasiProbability);
@@ -764,8 +764,8 @@ TEST_F(VisualizationPipelineTest, OneQubitChannelDiagnosticsMatchAverageMetric) 
       std::max(1e-10, std::abs(negativity) * 5e-4));
 
   const double identityWeight =
-      exactDistribution.contains("I")
-          ? exactDistribution.at("I")
+      quasiDistribution.contains("I")
+          ? quasiDistribution.at("I")
           : 0.0;
   const double proxyNegativity =
       negativity / (1.0 - identityWeight);
@@ -786,7 +786,7 @@ TEST_F(VisualizationPipelineTest, OneQubitChannelDiagnosticsMatchAverageMetric) 
           1,
           physicalMetric);
   const auto referenceDistribution =
-      channel().GetExactDistribution(referenceChannelInfidelity, 1);
+      channel().GetQuasiDistribution(referenceChannelInfidelity, 1);
   double referenceNegativity = 0.0;
   for (const auto& [operation, quasiProbability] : referenceDistribution) {
     (void)operation;
@@ -833,7 +833,7 @@ TEST_F(VisualizationPipelineTest, OneQubitChannelDiagnosticsMatchAverageMetric) 
                   ? channel().GetSamplingDistribution(
                         resolvedInfidelity,
                         1)
-                  : channel().GetExactDistribution(
+                  : channel().GetQuasiDistribution(
                         resolvedInfidelity,
                         1);
           for (const auto& [operation, weight] : distribution) {
@@ -868,7 +868,7 @@ TEST_F(VisualizationPipelineTest, OneQubitChannelDiagnosticsMatchAverageMetric) 
         }
       };
 
-  CompareDistributionData("ExactDistribution", false);
+  CompareDistributionData("QuasiDistribution", false);
   CompareDistributionData("SamplingDistribution", true);
 }
 
@@ -916,7 +916,7 @@ TEST_F(VisualizationPipelineTest, ChannelDiagnosticsUseFullNoiseRegistryAndArity
            "Negativity",
            "ProxyNegativity",
            "StratifiedTrialWeight",
-           "ExactDistribution",
+           "QuasiDistribution",
            "SamplingDistribution"}) {
     std::filesystem::remove_all(
         RESULTS_PATH / "Visualizations" / diagnostic / physicalMetricPath);
@@ -968,7 +968,7 @@ TEST_F(VisualizationPipelineTest, ChannelDiagnosticsUseFullNoiseRegistryAndArity
         resolution,
         physicalMetric,
         plotExtension,
-        "ExactDistribution",
+        "QuasiDistribution",
         false);
     VisualizeDistributions(
         noiseSchemes,
@@ -1017,7 +1017,7 @@ TEST_F(VisualizationPipelineTest, ChannelDiagnosticsUseFullNoiseRegistryAndArity
         physicalMetricPath / relativeSeriesPath /
         "StratifiedTrialWeight_Data.txt"));
     EXPECT_TRUE(std::filesystem::exists(
-        RESULTS_PATH / "CollatedData" / "ExactDistribution" /
+        RESULTS_PATH / "CollatedData" / "QuasiDistribution" /
         physicalMetricPath / relativeSeriesPath /
         "3D_Data.txt"));
     EXPECT_TRUE(std::filesystem::exists(
@@ -1061,7 +1061,7 @@ TEST_F(VisualizationPipelineTest, ChannelDiagnosticsUseFullNoiseRegistryAndArity
         physicalMetricPath / relativeSeriesPath /
         "StratifiedTrialWeight_Data.txt"));
     EXPECT_TRUE(std::filesystem::exists(
-        RESULTS_PATH / "CollatedData" / "ExactDistribution" /
+        RESULTS_PATH / "CollatedData" / "QuasiDistribution" /
         physicalMetricPath / relativeSeriesPath /
         "3D_Data.txt"));
     EXPECT_TRUE(std::filesystem::exists(
@@ -1115,7 +1115,7 @@ TEST_F(VisualizationPipelineTest, DistributionSweepWritesCompleteOperationUnionA
       channel().GetChannelIdentifier(true) /
       "1Q";
   const std::filesystem::path dataRoot =
-      RESULTS_PATH / "CollatedData" / "ExactDistribution" /
+      RESULTS_PATH / "CollatedData" / "QuasiDistribution" /
       physicalMetricPath / relativeSeriesPath;
   std::filesystem::remove_all(dataRoot);
 
@@ -1127,7 +1127,7 @@ TEST_F(VisualizationPipelineTest, DistributionSweepWritesCompleteOperationUnionA
         resolution,
         physicalMetric,
         "svg",
-        "ExactDistribution",
+        "QuasiDistribution",
         false);
   }));
 
@@ -1144,7 +1144,7 @@ TEST_F(VisualizationPipelineTest, DistributionSweepWritesCompleteOperationUnionA
             1,
             physicalMetric);
     const auto distribution =
-        channel().GetExactDistribution(
+        channel().GetQuasiDistribution(
             channelInfidelity,
             1);
     for (const auto& [operation, weight] : distribution) {
@@ -1172,6 +1172,41 @@ TEST_F(VisualizationPipelineTest, DistributionSweepWritesCompleteOperationUnionA
         sliceData[0].size(),
         operationUnion.size());
   }
+
+  constexpr double approximationTolerance = 0.05;
+  Noise approximateNoise(
+      noiseScheme,
+      noiseRange,
+      physicalMetric,
+      NoisePlacement::after,
+      approximationTolerance);
+  EXPECT_EQ(
+      approximateNoise.GetNoiseIdentifier(),
+      noise.GetNoiseIdentifier());
+  EXPECT_NE(
+      approximateNoise.GetNoiseCacheIdentifier(),
+      noise.GetNoiseCacheIdentifier());
+  EXPECT_NO_THROW(RunVisualizationQuiet([&] {
+    VisualizeDistributions(
+        {noiseScheme},
+        minPhysicalMetric,
+        maxPhysicalMetric,
+        resolution,
+        physicalMetric,
+        "svg",
+        "QuasiDistribution",
+        false,
+        approximationTolerance);
+  }));
+  const std::filesystem::path approximateDataRoot =
+      RESULTS_PATH / "CollatedData" / "QuasiDistribution" /
+      physicalMetricPath /
+      approximateNoise.GetNoiseCacheIdentifier(true) /
+      "Channel_0" /
+      channel().GetChannelIdentifier(true) /
+      "1Q";
+  EXPECT_TRUE(std::filesystem::exists(
+      approximateDataRoot / "3D_Data.txt"));
 }
 
 ///////////////////////////////////////////
@@ -1198,7 +1233,7 @@ TEST_F(VisualizationPipelineTest, ChannelStrength_RealChannel) {
 ///
 /// Verifies: PNG outputs exist under `Visualizations/FaultProbability/`.
 ///////////////////////////////////////////
-TEST_F(VisualizationPipelineTest, DISABLED_FaultProbability_RealChannel) {
+TEST_F(VisualizationPipelineTest, FaultProbability_RealChannel) {
   const std::filesystem::path resultsRoot = RESULTS_PATH;
   EXPECT_NO_THROW(RunVisualizationQuiet([] {
     VisualizeFaultProbability(
@@ -1213,7 +1248,7 @@ TEST_F(VisualizationPipelineTest, DISABLED_FaultProbability_RealChannel) {
 }
 
 ///////////////////////////////////////////
-/// @brief `Negativity` sweep: exact-distribution negativity across mixed channels.
+/// @brief `Negativity` sweep: quasi-distribution negativity across mixed channels.
 ///
 /// Uses the shared `DEFAULT_NOISES` set to verify nonunitary handling in a mixed-channel run.
 /// Verifies: PNG outputs under `Visualizations/Negativity/`.
@@ -2071,12 +2106,12 @@ TEST_F(VisualizationPipelineTest, RejectionRangesIncludeReferenceDiagnostics) {
 }
 
 ///////////////////////////////////////////
-/// @brief `SamplingDistribution` and `ExactDistribution` sweeps (normalized and full).
+/// @brief `SamplingDistribution` and `QuasiDistribution` sweeps (normalized and full).
 ///
 /// Drives both distribution types via two `-sf` entries; uses resolution 4 to limit slice
 /// count. Verifies: at least two PNGs under `Visualizations/` (multiple subfolders).
 ///////////////////////////////////////////
-TEST_F(VisualizationPipelineTest, DISABLED_SamplingAndExactDistributions_RealChannel) {
+TEST_F(VisualizationPipelineTest, SamplingAndQuasiDistributions_RealChannel) {
   const std::filesystem::path resultsRoot = RESULTS_PATH;
   EXPECT_NO_THROW(RunVisualizationQuiet([&] {
     VisualizeDistributions(
@@ -2104,7 +2139,7 @@ TEST_F(VisualizationPipelineTest, DISABLED_SamplingAndExactDistributions_RealCha
         DISTRIBUTION_RESOLUTION,
         DEFAULT_PHYSICAL_METRIC,
         PLOT_EXTENSION,
-        "ExactDistribution",
+        "QuasiDistribution",
         true);
     VisualizeDistributions(
         DEFAULT_NOISES,
@@ -2113,7 +2148,7 @@ TEST_F(VisualizationPipelineTest, DISABLED_SamplingAndExactDistributions_RealCha
         DISTRIBUTION_RESOLUTION,
         DEFAULT_PHYSICAL_METRIC,
         PLOT_EXTENSION,
-        "ExactDistribution",
+        "QuasiDistribution",
         false);
   }));
   EXPECT_GE(CountPngUnder(resultsRoot / "Visualizations"), 2u);

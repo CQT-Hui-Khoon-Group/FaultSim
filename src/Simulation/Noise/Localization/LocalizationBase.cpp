@@ -199,12 +199,12 @@ void LocalizationBase::ConstructNoiseMap(
     const Noise& noise) {
   vectorizedSampleChannelDistributions.clear();
   operationWeights.clear();
-  exactChannelDistributions.clear();
+  quasiChannelDistributions.clear();
   ConstructNoisePlacementMap(noise);
   localizedFaultLocationSamplingCacheFile =
       GetLocalizationDir() /
       GetLocalizationIdentifier(true) /
-      noise.GetNoiseIdentifier(true) /
+      noise.GetNoiseCacheIdentifier(true) /
       noise.GetPhysicalMetric(true) /
       encoding().GetEncodingIdentifier(true) /
       "LocalizedGroupSampling";
@@ -236,8 +236,14 @@ void LocalizationBase::ConstructNoiseMap(
         !vectorizedSampleChannelDistributions[channelIndex][numQubits].contains(noiseParameterLane)) {
       const auto& channel = noise.GetChannel(channelIndex);
       const double channelInfidelity = channel().ResolveChannelInfidelity(effectiveNoiseParameter, channelQubitArity, noise.GetPhysicalMetric());
-      const auto& samplingDistribution = channel().GetSamplingDistribution(channelInfidelity, channelQubitArity);
-      const auto exactDistribution = channel().GetExactDistribution(channelInfidelity, channelQubitArity);
+      const auto& samplingDistribution = channel().GetSamplingDistribution(
+          channelInfidelity,
+          channelQubitArity,
+          noise.GetDecompositionApproximationTolerance());
+      const auto quasiDistribution = channel().GetQuasiDistribution(
+          channelInfidelity,
+          channelQubitArity,
+          noise.GetDecompositionApproximationTolerance());
       if (channel().IsUnitary()) {
         (void)(channel().GetQuestCompMatr(channelInfidelity, channelQubitArity));
       } else {
@@ -250,13 +256,13 @@ void LocalizationBase::ConstructNoiseMap(
         if (operation != "I") {
           operations.push_back(operation);
           operationProbabilities.push_back(probability);
-          operationWeights[channelIndex][numQubits][noiseParameterLane][operation] = exactDistribution.at(operation) / probability;
-          maxImportanceWeight = std::max(maxImportanceWeight, std::abs(exactDistribution.at(operation) / probability));
+          operationWeights[channelIndex][numQubits][noiseParameterLane][operation] = quasiDistribution.at(operation) / probability;
+          maxImportanceWeight = std::max(maxImportanceWeight, std::abs(quasiDistribution.at(operation) / probability));
         }
       }
 
       vectorizedSampleChannelDistributions[channelIndex][numQubits][noiseParameterLane] = {operations, operationProbabilities};
-      exactChannelDistributions[channelIndex][numQubits][noiseParameterLane] = exactDistribution;
+      quasiChannelDistributions[channelIndex][numQubits][noiseParameterLane] = quasiDistribution;
     }
   }
   
@@ -313,7 +319,10 @@ void LocalizationBase::UpdateLocalizedFaultProbabilities(
       const auto& channel = noise.GetChannel(channelIndex);
       const double channelInfidelity =
           channel().ResolveChannelInfidelity(effectiveNoiseParameter, channelQubitArity, noise.GetPhysicalMetric());
-      const auto& samplingDistribution = channel().GetSamplingDistribution(channelInfidelity, channelQubitArity);
+      const auto& samplingDistribution = channel().GetSamplingDistribution(
+          channelInfidelity,
+          channelQubitArity,
+          noise.GetDecompositionApproximationTolerance());
       double faultProbability = 1.0;
       if (samplingDistribution.contains("I")) {
         faultProbability -= samplingDistribution.at("I");
@@ -1112,7 +1121,10 @@ std::vector<std::pair<std::size_t, double>> LocalizationBase::CalculateFaultDist
       const auto& channel = noise.GetChannel(channelIndex);
       const double channelInfidelity =
           channel().ResolveChannelInfidelity(effectivePhysicalMetricValue, channelQubitArity, noise.GetPhysicalMetric());
-      const auto& samplingDistribution = channel().GetSamplingDistribution(channelInfidelity, channelQubitArity);
+      const auto& samplingDistribution = channel().GetSamplingDistribution(
+          channelInfidelity,
+          channelQubitArity,
+          noise.GetDecompositionApproximationTolerance());
       double faultProbability = 1.0;
       if (samplingDistribution.contains("I")) {
         faultProbability -= samplingDistribution.at("I");
@@ -1187,7 +1199,7 @@ std::vector<std::pair<std::size_t, double>> LocalizationBase::GetFaultDistributi
     const Encoding& encoding,
     double noiseParameter) const {
   // Construct the directory for the localization scheme
-  std::filesystem::path dir = GetLocalizationDir() / GetLocalizationIdentifier(true) / noise.GetNoiseIdentifier(true) /
+  std::filesystem::path dir = GetLocalizationDir() / GetLocalizationIdentifier(true) / noise.GetNoiseCacheIdentifier(true) /
       noise.GetPhysicalMetric(true) / encoding().GetEncodingIdentifier(true) / FilesystemPathSanitizer(circuitIdentifier);
   std::filesystem::create_directories(dir);
   if (ShouldInvalidateCache() ||
@@ -1347,7 +1359,10 @@ std::vector<double> LocalizationBase::CalculateNoiseParameters(
             channelQubitArity,
             noise.GetPhysicalMetric());
         const auto& samplingDistribution =
-            channel().GetSamplingDistribution(channelInfidelity, channelQubitArity);
+            channel().GetSamplingDistribution(
+                channelInfidelity,
+                channelQubitArity,
+                noise.GetDecompositionApproximationTolerance());
         distributions.push_back(samplingDistribution);
 
         const auto identityIt = samplingDistribution.find("I");
@@ -2552,7 +2567,14 @@ std::vector<double> LocalizationBase::CalculateNoiseParameters(
         targetProbes);
     if (worstAcceptance + 1e-12 < minimumRejectionAcceptance) {
       throw std::runtime_error(
-          "LocalizationBase::CalculateNoiseParameters: selected rejection interval violates the minimum acceptance threshold.");
+          "LocalizationBase::CalculateNoiseParameters: selected rejection interval for reference " +
+          ToScientificString(referenceParameter, 12) + " over [" +
+          ToScientificString(acceptanceLowerBoundary, 12) + ", " +
+          ToScientificString(boundaries[index + 1], 12) +
+          "] has worst acceptance " +
+          ToScientificString(worstAcceptance, 12) +
+          ", below the required " +
+          ToScientificString(minimumRejectionAcceptance, 12) + ".");
     }
     selectedReferences.push_back(referenceParameter);
     coveredRanges[QuantizeDouble(referenceParameter)] =
@@ -2587,7 +2609,7 @@ std::vector<double> LocalizationBase::GetNoiseParameters(
   const std::filesystem::path dir =
       GetLocalizationDir() /
       GetLocalizationIdentifier(true) /
-      noise.GetNoiseIdentifier(true) /
+      noise.GetNoiseCacheIdentifier(true) /
       noise.GetPhysicalMetric(true) /
       encoding().GetEncodingIdentifier(true) /
       FilesystemPathSanitizer(circuitIdentifier) /
@@ -2711,7 +2733,10 @@ double LocalizationBase::GetAllIdentityLogProbability(
     const std::size_t channelQubitArity = numQubits;
     const double channelInfidelity =
         channelBase.ResolveChannelInfidelity(effectiveNoiseParameter, channelQubitArity, physicalMetric);
-    const auto& distribution = channelBase.GetSamplingDistribution(channelInfidelity, channelQubitArity);
+    const auto& distribution = channelBase.GetSamplingDistribution(
+        channelInfidelity,
+        channelQubitArity,
+        noise.GetDecompositionApproximationTolerance());
     const auto identityIt = distribution.find("I");
     const double identityProbability = (identityIt != distribution.end()) ? identityIt->second : 0.0;
     if (identityProbability > 0.0) {
@@ -2759,7 +2784,10 @@ double LocalizationBase::GetEventLogProbability(
     const std::size_t channelQubitArity = numQubits;
     const double channelInfidelity =
         channelBase.ResolveChannelInfidelity(effectiveNoiseParameter, channelQubitArity, physicalMetric);
-    const auto& distribution = channelBase.GetSamplingDistribution(channelInfidelity, channelQubitArity);
+    const auto& distribution = channelBase.GetSamplingDistribution(
+        channelInfidelity,
+        channelQubitArity,
+        noise.GetDecompositionApproximationTolerance());
     const auto identityIt = distribution.find("I");
     const double identityProbability = (identityIt != distribution.end()) ? identityIt->second : 0.0;
 
@@ -2833,8 +2861,14 @@ bool LocalizationBase::CheckLocalizedSamplingDistributionEquality(
         channel().ResolveChannelInfidelity(referenceEffectiveNoiseParameter, channelQubitArity, noise.GetPhysicalMetric());
     const double targetChannelInfidelity =
         channel().ResolveChannelInfidelity(targetEffectiveNoiseParameter, channelQubitArity, noise.GetPhysicalMetric());
-    const auto& referenceSamplingDistribution = channel().GetSamplingDistribution(referenceChannelInfidelity, channelQubitArity);
-    const auto& targetSamplingDistribution = channel().GetSamplingDistribution(targetChannelInfidelity, channelQubitArity);
+    const auto& referenceSamplingDistribution = channel().GetSamplingDistribution(
+        referenceChannelInfidelity,
+        channelQubitArity,
+        noise.GetDecompositionApproximationTolerance());
+    const auto& targetSamplingDistribution = channel().GetSamplingDistribution(
+        targetChannelInfidelity,
+        channelQubitArity,
+        noise.GetDecompositionApproximationTolerance());
     const double referenceIdentityWeight = referenceSamplingDistribution.contains("I") ? referenceSamplingDistribution.at("I") : 0.0;
     const double targetIdentityWeight = targetSamplingDistribution.contains("I") ? targetSamplingDistribution.at("I") : 0.0;
     const double referenceFaultProbability = 1.0 - referenceIdentityWeight;
@@ -2912,7 +2946,10 @@ void LocalizationBase::WarmSamplingDistributionsForNoiseParameters(
       const auto& channel = noise.GetChannel(channelIndex);
       const double channelInfidelity =
           channel().ResolveChannelInfidelity(effectiveNoiseParameter, channelQubitArity, noise.GetPhysicalMetric());
-      (void)channel().GetSamplingDistribution(channelInfidelity, channelQubitArity);
+      (void)channel().GetSamplingDistribution(
+          channelInfidelity,
+          channelQubitArity,
+          noise.GetDecompositionApproximationTolerance());
     }
   }
 }

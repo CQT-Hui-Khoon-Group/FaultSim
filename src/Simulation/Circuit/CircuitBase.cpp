@@ -34,10 +34,16 @@ CircuitBase::CircuitBase(
     const std::vector<std::string>& decoderNames,
     const std::string& simulatorIdentifier,
     const bool quickSimulation,
-    const NoisePlacement noisePlacement)
+    const NoisePlacement noisePlacement,
+    const double decompositionApproximationTolerance)
     : circuitIdentifier(circuitConfig),
       quickSimulation(quickSimulation),
-      noise(noiseScheme, noiseRange, physicalMetric, noisePlacement),
+      noise(
+          noiseScheme,
+          noiseRange,
+          physicalMetric,
+          noisePlacement,
+          decompositionApproximationTolerance),
       encoding(encodingScheme, simulatorIdentifier),
       decoding(decoderNames) {}
 
@@ -61,7 +67,7 @@ void CircuitBase::Setup(
   idealCircuitObservableExpectation = CalculateIdealCircuitObservableExpectation();
 
   std::filesystem::path outTex = RESULTS_PATH / "Visualizations" / "CircuitDiagrams" / GetCircuitIdentifier(true) /
-      encoding().GetEncodingIdentifier(true) / noise.GetNoiseIdentifier(true) / noise.GetPhysicalMetric(true) /
+      encoding().GetEncodingIdentifier(true) / noise.GetNoiseCacheIdentifier(true) / noise.GetPhysicalMetric(true) /
       "NoisePlacement" / noise.GetNoisePlacementIdentifier() / ("conceptual_unique.tex");
   const std::filesystem::path outPdf = outTex.parent_path() / (outTex.stem().string() + ".pdf");
   if (Verbose() && (!std::filesystem::exists(outPdf) || RESET_CACHE)) {

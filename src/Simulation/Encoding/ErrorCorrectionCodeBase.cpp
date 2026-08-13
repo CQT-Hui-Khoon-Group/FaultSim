@@ -54,7 +54,7 @@ std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> Erro
 
     if (Verbose()) {
       std::filesystem::path faultTex = LOGGING_PATH / "CircuitDiagrams" / GetEncodingIdentifier(true) /
-          noise.GetNoiseIdentifier(true) /
+          noise.GetNoiseCacheIdentifier(true) /
           noise.GetPhysicalMetric(true) / "NoisePlacement" / noise.GetNoisePlacementIdentifier() /
           ("fault_trial_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tex");
       std::filesystem::create_directories(faultTex.parent_path());
@@ -906,7 +906,8 @@ std::vector<std::string> FaultOutcomeOperationLabels(
       channel().ResolveChannelInfidelity(effectivePhysicalMetricValue, channelQubitArity, noise.GetPhysicalMetric());
   const auto& samplingDistribution = channel().GetSamplingDistribution(
       channelInfidelity,
-      channelQubitArity);
+      channelQubitArity,
+      noise.GetDecompositionApproximationTolerance());
   operationLabels.reserve(samplingDistribution.size());
   for (const auto& [operationLabel, probability] : samplingDistribution) {
     if (operationLabel != "I" && probability > 0.0) {
@@ -1109,10 +1110,16 @@ std::string BuildNoiseChannelCacheKey(
   const auto [channelIdentifier, localizationIdentifier] =
       ParseParameterizedIdentifier(noise.GetNoiseIdentifier(false), "[]");
   (void)localizationIdentifier;
-  if (channelIdentifier.empty()) {
-    return FilesystemPathSanitizer(noise.GetNoiseIdentifier(false));
+  std::string cacheKey = channelIdentifier.empty()
+      ? noise.GetNoiseIdentifier(false)
+      : channelIdentifier;
+  if (noise.GetDecompositionApproximationTolerance() != 0.0) {
+    cacheKey +=
+        "__DecompositionApproximationTolerance_" +
+        std::to_string(QuantizeDouble(
+            noise.GetDecompositionApproximationTolerance()));
   }
-  return FilesystemPathSanitizer(channelIdentifier);
+  return FilesystemPathSanitizer(cacheKey);
 }
 
 std::string BuildFaultOutcomeModelCacheKey(
@@ -1120,7 +1127,14 @@ std::string BuildFaultOutcomeModelCacheKey(
   if (noise.UseTwoQubitChannels()) {
     return BuildNoiseChannelCacheKey(noise);
   }
-  return "SingleQubitStabilizerFaults";
+  std::string cacheKey = "SingleQubitStabilizerFaults";
+  if (noise.GetDecompositionApproximationTolerance() != 0.0) {
+    cacheKey +=
+        "__DecompositionApproximationTolerance_" +
+        std::to_string(QuantizeDouble(
+            noise.GetDecompositionApproximationTolerance()));
+  }
+  return cacheKey;
 }
 
 std::string BuildFaultOutcomeContextCacheKey(

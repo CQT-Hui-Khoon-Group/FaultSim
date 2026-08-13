@@ -56,6 +56,8 @@ class Experiment;
 /// @param maxFaultCount Inclusive maximum fault count when range mode is enabled.
 /// @param forceCollation If true, ignore timestamp freshness and regenerate collated data.
 /// @param noisePlacement Configured placement for noise around ordinary operations.
+/// @param decompositionApproximationTolerance Relative PTM allowance used by
+///        stabilizer-channel decomposition and cache identity.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 void Collation(
     const std::string& circuitConfig,
@@ -78,7 +80,8 @@ void Collation(
     std::size_t minFaultCount = 1,
     std::size_t maxFaultCount = 100,
     bool forceCollation = false,
-    NoisePlacement noisePlacement = NoisePlacement::after);
+    NoisePlacement noisePlacement = NoisePlacement::after,
+    double decompositionApproximationTolerance = 0.0);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Loads or triggers collation of data for a specific circuit configuration.
@@ -107,6 +110,8 @@ void Collation(
 /// @param maxFaultCount Inclusive maximum fault count when range mode is enabled.
 /// @param forceCollation If true, ignore timestamp freshness and regenerate collated data.
 /// @param noisePlacement Configured placement for noise around ordinary operations.
+/// @param decompositionApproximationTolerance Relative PTM allowance used by
+///        stabilizer-channel decomposition and cache identity.
 ///
 /// @return The fitted data for the experiment configuration.
 //////////////////////////////////////////////////////////////////////////////////////////////////
@@ -131,7 +136,8 @@ std::vector<std::vector<double>> GetCollatedData(
     std::size_t minFaultCount = 1,
     std::size_t maxFaultCount = 100,
     bool forceCollation = false,
-    NoisePlacement noisePlacement = NoisePlacement::after);
+    NoisePlacement noisePlacement = NoisePlacement::after,
+    double decompositionApproximationTolerance = 0.0);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Computes collated and fitted results from raw simulation data.
@@ -337,6 +343,8 @@ FitHill(
 /// @param lowerBound Inclusive lower noise-parameter bound.
 /// @param upperBound Inclusive upper noise-parameter bound.
 /// @param noisePlacement Configured placement for noise around ordinary operations.
+/// @param decompositionApproximationTolerance Relative PTM allowance encoded
+///        in the experiment path.
 /// @return Sorted noise parameters with data on disk.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::vector<double> DiscoverDirectChannelInfidelitiesWithDataOnDisk(
@@ -348,6 +356,7 @@ std::vector<double> DiscoverDirectChannelInfidelitiesWithDataOnDisk(
     const std::string& decoderName,
     double lowerBound,
     double upperBound,
-    NoisePlacement noisePlacement = NoisePlacement::after);
+    NoisePlacement noisePlacement = NoisePlacement::after,
+    double decompositionApproximationTolerance = 0.0);
 
 #endif  // COLLATION_HPP

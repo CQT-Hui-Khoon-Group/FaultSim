@@ -27,7 +27,9 @@
 #include <chrono>
 #include <filesystem>
 #include <iostream>
+#include <iomanip>
 #include <limits>
+#include <sstream>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -1090,6 +1092,112 @@ TEST_F(ChannelCalculationsTest, SparseChannelDistributionDefaultsToIdentityDomin
     EXPECT_LE(nonidentityWeight, 10.0 * dominantChannelDistance + 1e-10);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Exact basis endpoints bypass optimization even when identity anchoring is requested.
+////////////////////////////////////////////////////////////
+TEST_F(ChannelCalculationsTest, SparseChannelDistributionReturnsExactBasisEndpoints) {
+    const std::unordered_map<std::string, Eigen::MatrixXd> oneQubitBasis = {
+        {"I", ComputePauliTransferMatrix({I})},
+        {"X", ComputePauliTransferMatrix({X})},
+        {"Y", ComputePauliTransferMatrix({Y})},
+        {"Z", ComputePauliTransferMatrix({Z})}};
+
+    for (const bool forceIdentityDominantChannel : {false, true}) {
+        for (const std::string channelLabel : {"I", "X", "Y", "Z"}) {
+            SCOPED_TRACE(
+                "label=" + channelLabel +
+                " force_identity=" +
+                std::to_string(forceIdentityDominantChannel));
+            const double targetInfidelity = channelLabel == "I" ? 0.0 : 1.0;
+            const auto distribution = CalculateSparseChannelDistribution(
+                oneQubitBasis.at(channelLabel),
+                targetInfidelity,
+                oneQubitBasis,
+                forceIdentityDominantChannel);
+
+            ASSERT_EQ(distribution.size(), 1u);
+            ASSERT_TRUE(distribution.contains(channelLabel));
+            EXPECT_DOUBLE_EQ(distribution.at(channelLabel), 1.0);
+        }
+    }
+
+    const Eigen::MatrixXcd identity2 =
+        Eigen::kroneckerProduct(I, I).eval();
+    const Eigen::MatrixXcd correlatedX =
+        Eigen::kroneckerProduct(X, X).eval();
+    const std::unordered_map<std::string, Eigen::MatrixXd> twoQubitBasis = {
+        {"I", ComputePauliTransferMatrix({identity2})},
+        {"XX", ComputePauliTransferMatrix({correlatedX})}};
+    const auto twoQubitDistribution = CalculateSparseChannelDistribution(
+        twoQubitBasis.at("XX"),
+        1.0,
+        twoQubitBasis,
+        true);
+
+    ASSERT_EQ(twoQubitDistribution.size(), 1u);
+    ASSERT_TRUE(twoQubitDistribution.contains("XX"));
+    EXPECT_DOUBLE_EQ(twoQubitDistribution.at("XX"), 1.0);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A nearby channel continues through decomposition instead of the endpoint fast path.
+////////////////////////////////////////////////////////////
+TEST_F(ChannelCalculationsTest, SparseChannelDistributionDoesNotCollapseNearBasisChannel) {
+    const std::unordered_map<std::string, Eigen::MatrixXd> basis = {
+        {"I", ComputePauliTransferMatrix({I})},
+        {"X", ComputePauliTransferMatrix({X})},
+        {"Y", ComputePauliTransferMatrix({Y})},
+        {"Z", ComputePauliTransferMatrix({Z})}};
+    for (const double xProbability : {1e-4, 1e-9, 1e-12}) {
+        SCOPED_TRACE("x_probability=" + ToScientificString(xProbability));
+        const Eigen::MatrixXd targetPTM =
+            (1.0 - xProbability) * basis.at("I") +
+            xProbability * basis.at("X");
+        const auto distribution = CalculateSparseChannelDistribution(
+            targetPTM,
+            xProbability,
+            basis,
+            true);
+
+        EXPECT_GT(distribution.size(), 1u);
+        EXPECT_TRUE(MatricesApproximatelyEqual(
+            ReconstructFromDistribution(targetPTM, distribution, basis),
+            targetPTM,
+            1e-8));
+    }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A target-relative tolerance recognizes a numerical Clifford transition.
+////////////////////////////////////////////////////////////
+TEST_F(ChannelCalculationsTest, SparseChannelDistributionRecognizesNumericalBasisTransition) {
+    const auto& basis = GetStabilizerChannelPTMs(1);
+    constexpr double targetInfidelity = 0.49999999495000003;
+    const double rotationAngle =
+        2.0 * std::asin(std::sqrt(targetInfidelity));
+    const Eigen::MatrixXcd unitary =
+        std::cos(rotationAngle / 2.0) * I -
+        std::complex<double>(0.0, 1.0) *
+            std::sin(rotationAngle / 2.0) * X;
+    const Eigen::MatrixXd targetPTM =
+        ComputePauliTransferMatrix({unitary});
+    const auto distribution = CalculateSparseChannelDistribution(
+        targetPTM,
+        targetInfidelity,
+        basis,
+        true);
+
+    ASSERT_EQ(distribution.size(), 1u);
+    const Eigen::MatrixXd reconstructed =
+        ReconstructFromDistribution(targetPTM, distribution, basis);
+    const double rootMeanSquaredEntryDifference =
+        (targetPTM - reconstructed).norm() /
+        std::sqrt(static_cast<double>(targetPTM.size()));
+    EXPECT_LE(
+        rootMeanSquaredEntryDifference,
+        targetInfidelity * 1e-8);
+}
+
 TEST_F(ChannelCalculationsTest, DominantProxyTermUsesFinalWeightDistanceBand) {
     std::unordered_map<std::string, Eigen::MatrixXd> basis;
     basis["I"] = ComputePauliTransferMatrix({I});
@@ -2046,8 +2154,16 @@ TEST_F(ChannelCalculationsTest, SparseApproximateChannelDistributionSingleQubit)
         EXPECT_NEAR(sparseWeightSum, 1.0, targetInfidelity / 1000.0);
 
         double approximateWeightSum = 0.0;
+        double approximateL1Norm = 0.0;
+        std::size_t approximateNonidentitySupport = 0;
         for (const auto& [_, weight] : approximateDistribution) {
             approximateWeightSum += weight;
+            approximateL1Norm += std::abs(weight);
+        }
+        for (const auto& [label, weight] : approximateDistribution) {
+            if (label != "I" && std::abs(weight) > 1e-16) {
+                ++approximateNonidentitySupport;
+            }
         }
         EXPECT_NEAR(approximateWeightSum, 1.0, targetInfidelity / 1000.0);
 
@@ -2058,29 +2174,107 @@ TEST_F(ChannelCalculationsTest, SparseApproximateChannelDistributionSingleQubit)
         EXPECT_LE((targetPTM - approximateReconstruction).norm(), allowedFrobeniusError)
             << "Approximate sparse 1-qubit decomposition should remain close to channel "
             << channel().GetChannelIdentifier();
-        for (Eigen::Index row = 0; row < targetPTM.rows(); ++row) {
-            for (Eigen::Index col = 0; col < targetPTM.cols(); ++col) {
-                if (std::abs(targetPTM(row, col)) <= targetInfidelity / 1000.0) {
-                    EXPECT_NEAR(approximateReconstruction(row, col), targetPTM(row, col), 1e-7)
-                        << "Zero PTM entries should remain exact for channel "
-                        << channel().GetChannelIdentifier();
-                }
-            }
+        const auto approximateKraus = ConstructKrausFromChoi(
+            ConstructChoiFromPTM(approximateReconstruction));
+        Eigen::MatrixXcd completeness = Eigen::MatrixXcd::Zero(2, 2);
+        for (const auto& krausOperator : approximateKraus) {
+            completeness += krausOperator.adjoint() * krausOperator;
         }
-
+        EXPECT_LE(
+            (completeness - Eigen::MatrixXcd::Identity(2, 2)).norm(),
+            1e-10);
+        EXPECT_NEAR(
+            CalculateChannelInfidelity(approximateKraus),
+            targetInfidelity,
+            targetInfidelity * 1e-3);
         EXPECT_LE(approximateDistribution.size(), standardDistribution.size())
             << "Approximate sparse 1-qubit decomposition should not use more terms than standard for channel "
+            << channel().GetChannelIdentifier();
+        EXPECT_LE(approximateNonidentitySupport, 2u);
+        EXPECT_NEAR(approximateL1Norm, 1.0, 1e-12)
+            << "A certified stochastic candidate should attain the global zero-negativity endpoint for "
             << channel().GetChannelIdentifier();
     }
 }
 
 ///////////////////////////////////////////
-/// @brief Test approximate sparse MILP decomposition for a two-qubit channel.
+/// @brief Tight and tiny-target approximations retain CPTP and target-relative WRST accuracy.
+///////////////////////////////////////////
+TEST_F(ChannelCalculationsTest, SparseApproximationPreservesWrstAcrossScales) {
+    const auto& basis = GetStabilizerChannelPTMs(1);
+    const std::tuple<double, double, std::size_t> noiseRange{
+        1e-12,
+        1e-1,
+        12};
+    const std::vector<std::tuple<std::string, double, double>> cases = {
+        {"AmplitudeDamping", 1e-12, 0.1},
+        {"Unitary(Z)", 1e-5, 0.01},
+        {"Unitary(Z)", 1e-1, 0.001}};
+
+    for (const auto& [channelIdentifier, targetInfidelity, approximationTolerance] : cases) {
+        SCOPED_TRACE(
+            channelIdentifier + " target=" +
+            ToScientificString(targetInfidelity));
+        Channel channel(channelIdentifier, noiseRange);
+        const Eigen::MatrixXd targetPTM =
+            channel().GetPauliTransferMatrix(targetInfidelity, 1);
+        const auto approximate =
+            CalculateSparseApproximateChannelDistribution(
+                targetPTM,
+                targetInfidelity,
+                approximationTolerance,
+                basis);
+        const Eigen::MatrixXd reconstructed =
+            ReconstructFromDistribution(
+                targetPTM,
+                approximate,
+                basis);
+        EXPECT_LE(
+            (reconstructed - targetPTM).norm() /
+                std::max(1.0, targetPTM.norm()),
+            approximationTolerance + 1e-12);
+        const auto kraus = ConstructKrausFromChoi(
+            ConstructChoiFromPTM(reconstructed));
+        Eigen::MatrixXcd completeness = Eigen::MatrixXcd::Zero(2, 2);
+        for (const auto& krausOperator : kraus) {
+            completeness += krausOperator.adjoint() * krausOperator;
+        }
+        EXPECT_LE(
+            (completeness - Eigen::MatrixXcd::Identity(2, 2)).norm(),
+            1e-10);
+        EXPECT_NEAR(
+            CalculateChannelInfidelity(kraus),
+            targetInfidelity,
+            std::max(
+                64.0 * std::numeric_limits<double>::epsilon(),
+                targetInfidelity * 1e-3));
+    }
+
+    Channel validationChannel("AmplitudeDamping", noiseRange);
+    const Eigen::MatrixXd validationPTM =
+        validationChannel().GetPauliTransferMatrix(1e-3, 1);
+    for (const double invalidTolerance : {
+             -0.01,
+             1.01,
+             std::numeric_limits<double>::quiet_NaN(),
+             std::numeric_limits<double>::infinity()}) {
+        EXPECT_THROW(
+            CalculateSparseApproximateChannelDistribution(
+                validationPTM,
+                1e-3,
+                invalidTolerance,
+                basis),
+            std::invalid_argument);
+    }
+}
+
+///////////////////////////////////////////
+/// @brief Test certified sparse approximate decomposition for two-qubit channels.
 ///
 /// Uses the full two-qubit stabilizer-channel basis and checks that a concrete
-/// two-qubit target converges within the three-minute budget.
+/// two-qubit target reaches a zero-negativity sparse Pareto endpoint.
 ///////////////////////////////////////////
-TEST_F(ChannelCalculationsTest, DISABLED_SparseApproximateChannelDistributionTwoQubit) {
+TEST_F(ChannelCalculationsTest, SparseApproximateChannelDistributionTwoQubit) {
     const auto& stabilizerPTMs2Q = GetStabilizerChannelPTMs(2);
     const std::tuple<double, double, std::size_t> noiseRange{0.001, 0.2, 12};
     const std::size_t numQubits = 2;
@@ -2092,13 +2286,9 @@ TEST_F(ChannelCalculationsTest, DISABLED_SparseApproximateChannelDistributionTwo
     };
 
     for (const std::string& channelScheme : channelSchemes) {
-        std::cout << "Testing channel " << channelScheme << "..." << std::endl;
-
         Channel channel(channelScheme, noiseRange);
         const Eigen::MatrixXd targetPTM = channel().GetPauliTransferMatrix(targetInfidelity, numQubits);
         const auto standardDistribution = CalculateChannelDistribution(targetPTM, targetInfidelity, stabilizerPTMs2Q);
-
-        std::cout << "\tStandard distribution: " << standardDistribution.size() << std::endl;
 
         double standardWeightSum = 0.0;
         for (const auto& [_, weight] : standardDistribution) {
@@ -2112,11 +2302,15 @@ TEST_F(ChannelCalculationsTest, DISABLED_SparseApproximateChannelDistributionTwo
             approximationFraction,
             stabilizerPTMs2Q);
 
-        std::cout << "\tApproximate distribution: " << approximateDistribution.size() << std::endl;
-
         double approximateWeightSum = 0.0;
-        for (const auto& [_, weight] : approximateDistribution) {
+        double approximateL1Norm = 0.0;
+        std::size_t approximateNonidentitySupport = 0;
+        for (const auto& [label, weight] : approximateDistribution) {
             approximateWeightSum += weight;
+            approximateL1Norm += std::abs(weight);
+            if (label != "I" && std::abs(weight) > 1e-16) {
+                ++approximateNonidentitySupport;
+            }
         }
         EXPECT_NEAR(approximateWeightSum, 1.0, targetInfidelity / 1000.0);
 
@@ -2127,16 +2321,147 @@ TEST_F(ChannelCalculationsTest, DISABLED_SparseApproximateChannelDistributionTwo
         EXPECT_LE((targetPTM - approximateReconstruction).norm(), allowedFrobeniusError)
             << "Approximate sparse two-qubit decomposition should remain within the requested "
             << "tolerance for channel " << channel().GetChannelIdentifier();
-        for (Eigen::Index row = 0; row < targetPTM.rows(); ++row) {
-            for (Eigen::Index col = 0; col < targetPTM.cols(); ++col) {
-                if (std::abs(targetPTM(row, col)) <= targetInfidelity / 1000.0) {
-                    EXPECT_NEAR(approximateReconstruction(row, col), targetPTM(row, col), 1e-7)
-                        << "Zero PTM entries should remain exact in the approximate two-qubit "
-                        << "decomposition for channel " << channel().GetChannelIdentifier();
+        const auto kraus = ConstructKrausFromChoi(
+            ConstructChoiFromPTM(approximateReconstruction));
+        Eigen::MatrixXcd completeness = Eigen::MatrixXcd::Zero(4, 4);
+        for (const auto& krausOperator : kraus) {
+            completeness += krausOperator.adjoint() * krausOperator;
+        }
+        EXPECT_LE(
+            (completeness - Eigen::MatrixXcd::Identity(4, 4)).norm(),
+            1e-10);
+        EXPECT_NEAR(
+            CalculateChannelInfidelity(kraus),
+            targetInfidelity,
+            targetInfidelity * 1e-3);
+        EXPECT_LE(approximateNonidentitySupport, 2u);
+        EXPECT_NEAR(approximateL1Norm, 1.0, 1e-12);
+    }
+}
+
+///////////////////////////////////////////
+/// @brief Approximate non-stabilizer reconstructions have positive-semidefinite Choi matrices.
+///////////////////////////////////////////
+TEST_F(ChannelCalculationsTest, ApproximateNonstabilizerReconstructionsAreCptp) {
+    const std::tuple<double, double, std::size_t> noiseRange{
+        1e-5,
+        1e-1,
+        8};
+    const double targetInfidelity = 1e-3;
+    const double approximationTolerance = 0.05;
+    const std::vector<std::string> channelIdentifiers = {
+        "AmplitudeDamping",
+        "Unitary(Z)",
+        "Nonunitary(2|0)",
+        "NonunitaryWithFixedRatios(3|92004|2|1|5)",
+        "NonunitaryWithUnitaryKraus(2|73001|0.9)",
+        "NonunitaryWithDilutedUnitaryKraus(2|74012|PI/4)",
+        "Mixture(1|AmplitudeDamping|1|Unitary(Z))"};
+    std::ostringstream certificationReport;
+    certificationReport << std::scientific << std::setprecision(6);
+
+    for (const std::string& channelIdentifier : channelIdentifiers) {
+        Channel channel(channelIdentifier, noiseRange);
+        for (const std::size_t numQubits : {1u, 2u}) {
+            SCOPED_TRACE(
+                channelIdentifier + " arity=" +
+                std::to_string(numQubits));
+            const auto& basis = GetStabilizerChannelPTMs(numQubits);
+            const Eigen::MatrixXd targetPTM =
+                channel().GetPauliTransferMatrix(
+                    targetInfidelity,
+                    numQubits);
+            const auto approximate =
+                channel().GetQuasiDistribution(
+                    targetInfidelity,
+                    numQubits,
+                    approximationTolerance);
+            const Eigen::MatrixXd reconstructedPTM =
+                ReconstructFromDistribution(
+                    targetPTM,
+                    approximate,
+                    basis);
+            const double relativePTMError =
+                (reconstructedPTM - targetPTM).norm() /
+                std::max(1.0, targetPTM.norm());
+            EXPECT_LE(
+                relativePTMError,
+                approximationTolerance + 1e-12);
+
+            const Eigen::MatrixXcd choi =
+                ConstructChoiFromPTM(reconstructedPTM);
+            EXPECT_LE(
+                (choi - choi.adjoint()).norm(),
+                std::max(1e-14, 1e-11 * std::max(1.0, choi.norm())));
+            const Eigen::MatrixXcd hermitianChoi =
+                0.5 * (choi + choi.adjoint());
+            Eigen::SelfAdjointEigenSolver<Eigen::MatrixXcd> eigenSolver(
+                hermitianChoi);
+            ASSERT_EQ(eigenSolver.info(), Eigen::Success);
+            const double choiTolerance =
+                std::max(1e-14, 1e-10 * std::max(1.0, choi.norm()));
+            const double minimumChoiEigenvalue =
+                eigenSolver.eigenvalues().minCoeff();
+            EXPECT_GE(
+                minimumChoiEigenvalue,
+                -choiTolerance);
+
+            const Eigen::Index dimension =
+                static_cast<Eigen::Index>(1u << numQubits);
+            Eigen::MatrixXcd partialTrace =
+                Eigen::MatrixXcd::Zero(dimension, dimension);
+            for (Eigen::Index inputRow = 0;
+                 inputRow < dimension;
+                 ++inputRow) {
+                for (Eigen::Index inputColumn = 0;
+                     inputColumn < dimension;
+                     ++inputColumn) {
+                    for (Eigen::Index output = 0;
+                         output < dimension;
+                         ++output) {
+                        partialTrace(inputRow, inputColumn) +=
+                            choi(
+                                output + dimension * inputRow,
+                                output + dimension * inputColumn);
+                    }
                 }
             }
+            EXPECT_LE(
+                (partialTrace -
+                 Eigen::MatrixXcd::Identity(dimension, dimension) /
+                     static_cast<double>(dimension)).norm(),
+                1e-10);
+
+            const auto kraus = ConstructKrausFromChoi(choi);
+            Eigen::MatrixXcd completeness =
+                Eigen::MatrixXcd::Zero(dimension, dimension);
+            for (const auto& krausOperator : kraus) {
+                completeness +=
+                    krausOperator.adjoint() * krausOperator;
+            }
+            const double completenessResidual =
+                (completeness -
+                 Eigen::MatrixXcd::Identity(dimension, dimension)).norm();
+            EXPECT_LE(
+                completenessResidual,
+                1e-10);
+            const double achievedInfidelity =
+                CalculateChannelInfidelity(kraus);
+            EXPECT_NEAR(
+                achievedInfidelity,
+                targetInfidelity,
+                targetInfidelity * 1e-3);
+            certificationReport
+                << channelIdentifier << " [" << numQubits << "Q]"
+                << " min_choi=" << minimumChoiEigenvalue
+                << " ptm_error=" << relativePTMError
+                << " kraus_residual=" << completenessResidual
+                << " wrst=" << achievedInfidelity << '\n';
         }
     }
+    RecordProperty(
+        "cptp_certification_report",
+        certificationReport.str());
 }
 
 ///////////////////////////////////////////

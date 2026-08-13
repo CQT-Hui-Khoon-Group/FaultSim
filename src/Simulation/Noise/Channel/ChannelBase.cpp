@@ -29,7 +29,7 @@ constexpr double STABLE_DISTRIBUTION_NORMALIZED_RECONSTRUCTION_TOLERANCE = 1e-7;
 constexpr std::size_t MAXIMUM_DISTRIBUTION_LABEL_LENGTH = 1U << 20U;
 constexpr std::size_t MAXIMUM_DISTRIBUTION_ENTRY_COUNT = 1U << 20U;
 
-bool IsFiniteSerializedDouble(
+bool IsFiniteChannelDouble(
     double value) {
   constexpr std::uint64_t exponentMask =
       0x7ff0000000000000ULL;
@@ -84,7 +84,7 @@ std::unordered_map<std::string, double> LoadDistributionMap(
     if (!file.read(
             reinterpret_cast<char*>(&value),
             sizeof(double)) ||
-        !IsFiniteSerializedDouble(value)) {
+        !IsFiniteChannelDouble(value)) {
       throw std::runtime_error(
           "LoadDistributionMap: invalid value in " +
           filePath.string() + ".");
@@ -141,7 +141,7 @@ void SaveDistributionMap(
       if (name.empty() ||
           name.size() >
               MAXIMUM_DISTRIBUTION_LABEL_LENGTH ||
-          !IsFiniteSerializedDouble(value)) {
+          !IsFiniteChannelDouble(value)) {
         throw std::runtime_error(
             "SaveDistributionMap: invalid distribution entry.");
       }
@@ -196,7 +196,7 @@ double CalculateDistributionProxyL1(
       1.0 -
       distribution.at("I");
   if (!(gamma > 0.0) ||
-      !std::isfinite(gamma)) {
+      !IsFiniteChannelDouble(gamma)) {
     throw std::runtime_error(
         "CalculateDistributionProxyL1: invalid nonidentity scale.");
   }
@@ -276,10 +276,10 @@ ChannelBase::ChannelBase(
         {
             "kraus_cache.bin",
             "ptm_cache.bin",
-            "exact_dist_cache.bin",
+            "quasi_dist_cache.bin",
             "sampling_dist_cache.bin",
             "channel_strength_cache.bin"},
-        {"Kraus", "PTM", "ExactDistributions", "SamplingDistributions", "StableDistributions", "StableDistributionRegions", "PhysicalMetrics"});
+        {"Kraus", "PTM", "QuasiDistributions", "ApproximateQuasiDistributions", "SamplingDistributions", "ApproximateSamplingDistributions", "StableDistributions", "StableDistributionRegions", "PhysicalMetrics"});
   }
 
   auto LoadCacheFile = [](const std::filesystem::path& cacheFilePath, std::unordered_map<std::size_t, std::unordered_set<std::int64_t>>& cacheMap) {
@@ -304,7 +304,7 @@ ChannelBase::ChannelBase(
 
   LoadCacheFile(dir / "kraus_cache.bin", cachedKraus);
   LoadCacheFile(dir / "ptm_cache.bin", cachedPTM);
-  LoadCacheFile(dir / "exact_dist_cache.bin", cachedExactDist);
+  LoadCacheFile(dir / "quasi_dist_cache.bin", cachedQuasiDist);
   LoadCacheFile(dir / "sampling_dist_cache.bin", cachedSamplingDist);
   
   // Load channel strength cache
@@ -475,9 +475,148 @@ Eigen::MatrixXd ChannelBase::GetPauliTransferMatrix(
   return channelPTM;
 }
 
-std::unordered_map<std::string, double> ChannelBase::GetExactDistribution(
+std::unordered_map<std::string, double> ChannelBase::GetQuasiDistribution(
     double channelInfidelity,
-    std::size_t numQubits) const {
+    std::size_t numQubits,
+    double approximationTolerance) const {
+  if (!IsFiniteChannelDouble(approximationTolerance) ||
+      approximationTolerance < 0.0 ||
+      approximationTolerance > 1.0) {
+    throw std::invalid_argument(
+        "ChannelBase::GetQuasiDistribution: approximation tolerance must be finite and in [0, 1].");
+  }
+  if (approximationTolerance > 0.0) {
+    const std::int64_t toleranceLane =
+        QuantizeDouble(approximationTolerance);
+    const std::int64_t infidelityLane =
+        QuantizeDouble(channelInfidelity);
+    auto& approximateCache =
+        cachedApproximateQuasiDistributions[toleranceLane][numQubits];
+    const auto cachedIt = approximateCache.find(infidelityLane);
+    if (cachedIt != approximateCache.end()) {
+      return cachedIt->second;
+    }
+    const auto exactIncumbent =
+        this->GetQuasiDistribution(
+            channelInfidelity,
+            numQubits,
+            0.0);
+    const Eigen::MatrixXd channelPTM =
+        GetPauliTransferMatrix(
+            channelInfidelity,
+            numQubits);
+    const auto CalculateProxyNegativity = [](
+        const std::unordered_map<std::string, double>& quasiDistribution) {
+      const auto identityIt = quasiDistribution.find("I");
+      const double identityWeight =
+          identityIt == quasiDistribution.end()
+              ? 0.0
+              : identityIt->second;
+      const double gamma = 1.0 - identityWeight;
+      if (std::abs(gamma) <= 1e-15) {
+        return 0.0;
+      }
+      double conditionalL1 = 0.0;
+      for (const auto& [label, coefficient] : quasiDistribution) {
+        if (label != "I") {
+          conditionalL1 += std::abs(coefficient / gamma);
+        }
+      }
+      return std::max(0.0, 0.5 * (conditionalL1 - 1.0));
+    };
+    const auto ValidateApproximateDistribution = [&](
+        const std::unordered_map<std::string, double>& quasiDistribution) {
+      try {
+        const auto& basisChannelPTMs =
+            GetStabilizerChannelPTMs(numQubits);
+        Eigen::MatrixXd reconstructedPTM =
+            Eigen::MatrixXd::Zero(
+                channelPTM.rows(),
+                channelPTM.cols());
+        double coefficientSum = 0.0;
+        for (const auto& [label, coefficient] : quasiDistribution) {
+          if (!IsFiniteChannelDouble(coefficient) ||
+              !basisChannelPTMs.contains(label)) {
+            return false;
+          }
+          coefficientSum += coefficient;
+          reconstructedPTM +=
+              coefficient * basisChannelPTMs.at(label);
+        }
+        if (std::abs(coefficientSum - 1.0) > 1e-12 ||
+            (reconstructedPTM - channelPTM).norm() /
+                    std::max(1.0, channelPTM.norm()) >
+                approximationTolerance + 1e-12) {
+          return false;
+        }
+        const auto krausOperators =
+            ConstructKrausFromChoi(
+                ConstructChoiFromPTM(reconstructedPTM));
+        const Eigen::Index hilbertDimension =
+            krausOperators.front().rows();
+        Eigen::MatrixXcd completeness =
+            Eigen::MatrixXcd::Zero(
+                hilbertDimension,
+                hilbertDimension);
+        for (const auto& krausOperator : krausOperators) {
+          completeness +=
+              krausOperator.adjoint() * krausOperator;
+        }
+        if ((completeness -
+             Eigen::MatrixXcd::Identity(
+                 hilbertDimension,
+                 hilbertDimension)).norm() > 1e-10) {
+          return false;
+        }
+        const double achievedInfidelity =
+            CalculateChannelInfidelity(krausOperators);
+        const double infidelityTolerance =
+            std::max(
+                64.0 * std::numeric_limits<double>::epsilon(),
+                1e-3 * channelInfidelity);
+        return IsFiniteChannelDouble(achievedInfidelity) &&
+            std::abs(achievedInfidelity - channelInfidelity) <=
+                infidelityTolerance &&
+            CalculateProxyNegativity(quasiDistribution) <=
+                CalculateProxyNegativity(exactIncumbent) + 1e-12;
+      } catch (const std::exception&) {
+        return false;
+      }
+    };
+    try {
+      auto storedDistribution =
+          LoadApproximateQuasiDistributionFromFile(
+              channelInfidelity,
+              numQubits,
+              approximationTolerance);
+      if (ValidateApproximateDistribution(storedDistribution)) {
+        approximateCache[infidelityLane] = storedDistribution;
+        return storedDistribution;
+      }
+    } catch (const std::runtime_error&) {
+    }
+
+    std::unordered_map<std::string, double> distribution;
+    try {
+      distribution =
+          CalculateSparseApproximateChannelDistribution(
+              channelPTM,
+              channelInfidelity,
+              approximationTolerance);
+    } catch (const std::exception&) {
+      distribution = exactIncumbent;
+    }
+    if (!ValidateApproximateDistribution(distribution)) {
+      distribution = exactIncumbent;
+    }
+    SaveApproximateQuasiDistributionToFile(
+        channelInfidelity,
+        numQubits,
+        approximationTolerance,
+        distribution);
+    approximateCache[infidelityLane] = distribution;
+    return distribution;
+  }
   const std::int64_t infidelityLane = QuantizeDouble(channelInfidelity);
   if (infidelityLane == QuantizeDouble(0.0)) {
     return {{"I", 1.0}};
@@ -503,10 +642,10 @@ std::unordered_map<std::string, double> ChannelBase::GetExactDistribution(
           stableRegions->back()
               .maximumChannelInfidelityLaneExclusive;
 
-  if (cachedExactDist[numQubits].contains(infidelityLane)) {
+  if (cachedQuasiDist[numQubits].contains(infidelityLane)) {
     try {
       auto cachedDistribution =
-          LoadExactDistributionFromFile(
+          LoadQuasiDistributionFromFile(
               channelInfidelity,
               numQubits);
       if (!usesStableRegion) {
@@ -540,9 +679,9 @@ std::unordered_map<std::string, double> ChannelBase::GetExactDistribution(
       if (supportMatches) {
         return cachedDistribution;
       }
-      cachedExactDist[numQubits].erase(infidelityLane);
+      cachedQuasiDist[numQubits].erase(infidelityLane);
     } catch (const std::runtime_error&) {
-      cachedExactDist[numQubits].erase(infidelityLane);
+      cachedQuasiDist[numQubits].erase(infidelityLane);
     }
   }
 
@@ -566,7 +705,7 @@ std::unordered_map<std::string, double> ChannelBase::GetExactDistribution(
             });
     if (regionIt == stableRegions->end()) {
       throw std::runtime_error(
-          "ChannelBase::GetExactDistribution: no stable channel-distribution region owns infidelity lane " +
+          "ChannelBase::GetQuasiDistribution: no stable channel-distribution region owns infidelity lane " +
           std::to_string(infidelityLane) + ".");
     }
 
@@ -583,7 +722,7 @@ std::unordered_map<std::string, double> ChannelBase::GetExactDistribution(
                 regionIt->referenceDistribution);
       } catch (const std::runtime_error& error) {
         throw std::runtime_error(
-            "ChannelBase::GetExactDistribution: stable region [" +
+            "ChannelBase::GetQuasiDistribution: stable region [" +
             std::to_string(
                 regionIt->minimumChannelInfidelityLane) +
             ", " +
@@ -605,8 +744,8 @@ std::unordered_map<std::string, double> ChannelBase::GetExactDistribution(
             channelPTM,
             channelInfidelity);
   }
-  SaveExactDistributionToFile(channelInfidelity, numQubits, distribution);
-  cachedExactDist[numQubits].insert(infidelityLane);
+  SaveQuasiDistributionToFile(channelInfidelity, numQubits, distribution);
+  cachedQuasiDist[numQubits].insert(infidelityLane);
 
   return distribution;
 }
@@ -619,7 +758,7 @@ ChannelBase::GetStableChannelDistributionRegions(
     throw std::invalid_argument(
         "ChannelBase::GetStableChannelDistributionRegions: stable regions are supported only for one- and two-qubit channels.");
   }
-  if (!std::isfinite(maximumChannelInfidelity) ||
+  if (!IsFiniteChannelDouble(maximumChannelInfidelity) ||
       maximumChannelInfidelity <
           MINIMUM_STABLE_DISTRIBUTION_INFIDELITY) {
     throw std::invalid_argument(
@@ -763,7 +902,7 @@ ChannelBase::LoadStableChannelDistributionRegionsFromFile(
           !file.read(
               reinterpret_cast<char*>(&coefficient),
               sizeof(coefficient)) ||
-          !IsFiniteSerializedDouble(coefficient) ||
+          !IsFiniteChannelDouble(coefficient) ||
           !region.referenceDistribution
                .emplace(
                    std::move(label),
@@ -837,14 +976,14 @@ ChannelBase::LoadStableChannelDistributionRegionsFromFile(
         1.0 -
         region.referenceDistribution.at("I");
     if (!(gamma > 0.0) ||
-        !std::isfinite(gamma)) {
+        !IsFiniteChannelDouble(gamma)) {
       throw std::runtime_error(
           "ChannelBase::LoadStableChannelDistributionRegionsFromFile: invalid nonidentity scale.");
     }
     for (const auto& [label, coefficient] :
          region.referenceDistribution) {
       if (!stabilizerPTMs.contains(label) ||
-          !std::isfinite(coefficient) ||
+          !IsFiniteChannelDouble(coefficient) ||
           (label != "I" &&
            std::abs(coefficient / gamma) <
                STABLE_DISTRIBUTION_MINIMUM_NORMALIZED_MAGNITUDE)) {
@@ -885,7 +1024,7 @@ ChannelBase::LoadStableChannelDistributionRegionsFromFile(
     for (const auto& [label, probability] :
          samplingDistribution) {
       (void)(label);
-      if (!std::isfinite(probability) ||
+      if (!IsFiniteChannelDouble(probability) ||
           probability < -1e-12) {
         throw std::runtime_error(
             "ChannelBase::LoadStableChannelDistributionRegionsFromFile: invalid sampling distribution.");
@@ -1274,7 +1413,7 @@ ChannelBase::ConstructStableChannelDistributionRegions(
     const double gamma =
         1.0 - distribution.at("I");
     if (!(gamma > 0.0) ||
-        !std::isfinite(gamma)) {
+        !IsFiniteChannelDouble(gamma)) {
       return std::numeric_limits<double>::infinity();
     }
     Eigen::MatrixXd reconstructedResidual =
@@ -1304,7 +1443,7 @@ ChannelBase::ConstructStableChannelDistributionRegions(
     const double gamma =
         1.0 - unrestricted.at("I");
     if (!(gamma > 0.0) ||
-        !std::isfinite(gamma)) {
+        !IsFiniteChannelDouble(gamma)) {
       throw std::runtime_error(
           "ChannelBase::ConstructStableChannelDistributionRegions: invalid nonidentity scale at infidelity " +
           ToScientificString(infidelity) + ".");
@@ -2317,7 +2456,71 @@ ChannelBase::ConstructStableChannelDistributionRegions(
 
 const std::unordered_map<std::string, double>& ChannelBase::GetSamplingDistribution(
     double channelInfidelity,
-    std::size_t numQubits) const {
+    std::size_t numQubits,
+    double approximationTolerance) const {
+  if (!IsFiniteChannelDouble(approximationTolerance) ||
+      approximationTolerance < 0.0 ||
+      approximationTolerance > 1.0) {
+    throw std::invalid_argument(
+        "ChannelBase::GetSamplingDistribution: approximation tolerance must be finite and in [0, 1].");
+  }
+  if (approximationTolerance > 0.0) {
+    const std::int64_t toleranceLane =
+        QuantizeDouble(approximationTolerance);
+    const std::int64_t infidelityLane =
+        QuantizeDouble(channelInfidelity);
+    auto& approximateCache =
+        cachedApproximateSamplingDistributions[toleranceLane][numQubits];
+    const auto cachedIt = approximateCache.find(infidelityLane);
+    if (cachedIt != approximateCache.end()) {
+      return cachedIt->second;
+    }
+    const auto expectedSamplingDistribution =
+        CalculateSamplingDistribution(
+            GetQuasiDistribution(
+                channelInfidelity,
+                numQubits,
+                approximationTolerance));
+    const auto SamplingDistributionMatches = [&expectedSamplingDistribution](
+        const std::unordered_map<std::string, double>& candidate) {
+      if (candidate.size() != expectedSamplingDistribution.size()) {
+        return false;
+      }
+      double probabilitySum = 0.0;
+      for (const auto& [label, probability] : candidate) {
+        const auto expectedIt = expectedSamplingDistribution.find(label);
+        if (expectedIt == expectedSamplingDistribution.end() ||
+            !IsFiniteChannelDouble(probability) ||
+            probability < 0.0 ||
+            std::abs(probability - expectedIt->second) > 1e-12) {
+          return false;
+        }
+        probabilitySum += probability;
+      }
+      return std::abs(probabilitySum - 1.0) <= 1e-12;
+    };
+    try {
+      auto storedDistribution =
+          LoadApproximateSamplingDistributionFromFile(
+              channelInfidelity,
+              numQubits,
+              approximationTolerance);
+      if (SamplingDistributionMatches(storedDistribution)) {
+        return approximateCache.insert_or_assign(
+            infidelityLane,
+            std::move(storedDistribution)).first->second;
+      }
+    } catch (const std::runtime_error&) {
+    }
+    SaveApproximateSamplingDistributionToFile(
+        channelInfidelity,
+        numQubits,
+        approximationTolerance,
+        expectedSamplingDistribution);
+    return approximateCache.insert_or_assign(
+        infidelityLane,
+        expectedSamplingDistribution).first->second;
+  }
   const std::int64_t infidelityLane = QuantizeDouble(channelInfidelity);
   const std::vector<StableChannelDistributionRegion>*
       stableRegions = nullptr;
@@ -2337,22 +2540,23 @@ const std::unordered_map<std::string, double>& ChannelBase::GetSamplingDistribut
       infidelityLane <
           stableRegions->back()
               .maximumChannelInfidelityLaneExclusive;
-  const auto SupportMatchesExact =
+  const auto SupportMatchesQuasi =
       [&](const std::unordered_map<std::string, double>& distribution) {
     if (!usesStableRegion) {
       return true;
     }
-    const auto exactDistribution =
-        GetExactDistribution(
+    const auto quasiDistribution =
+        GetQuasiDistribution(
             channelInfidelity,
-            numQubits);
+            numQubits,
+            approximationTolerance);
     if (distribution.size() !=
-        exactDistribution.size()) {
+        quasiDistribution.size()) {
       return false;
     }
     for (const auto& [label, probability] : distribution) {
       (void)(probability);
-      if (!exactDistribution.contains(label)) {
+      if (!quasiDistribution.contains(label)) {
         return false;
       }
     }
@@ -2362,7 +2566,7 @@ const std::unordered_map<std::string, double>& ChannelBase::GetSamplingDistribut
   if (cachedQubitIt != cachedSamplingDistributions.end()) {
     const auto cachedDistributionIt = cachedQubitIt->second.find(infidelityLane);
     if (cachedDistributionIt != cachedQubitIt->second.end()) {
-      if (SupportMatchesExact(
+      if (SupportMatchesQuasi(
               cachedDistributionIt->second)) {
         return cachedDistributionIt->second;
       }
@@ -2375,7 +2579,7 @@ const std::unordered_map<std::string, double>& ChannelBase::GetSamplingDistribut
   if (cachedSamplingDist[numQubits].contains(infidelityLane)) {
     try {
       auto samplingDistribution = LoadSamplingDistributionFromFile(channelInfidelity, numQubits);
-      if (SupportMatchesExact(
+      if (SupportMatchesQuasi(
               samplingDistribution)) {
         auto cachedIt = cachedDistributionsForQubitCount.insert_or_assign(
             infidelityLane,
@@ -2388,9 +2592,12 @@ const std::unordered_map<std::string, double>& ChannelBase::GetSamplingDistribut
     }
   }
 
-  const auto& exactDistribution = GetExactDistribution(channelInfidelity, numQubits);
+  const auto quasiDistribution = GetQuasiDistribution(
+      channelInfidelity,
+      numQubits,
+      approximationTolerance);
 
-  auto samplingDistribution = CalculateSamplingDistribution(exactDistribution);
+  auto samplingDistribution = CalculateSamplingDistribution(quasiDistribution);
   SaveSamplingDistributionToFile(channelInfidelity, numQubits, samplingDistribution);
   auto cachedIt = cachedDistributionsForQubitCount.insert_or_assign(
       infidelityLane,
@@ -2422,7 +2629,7 @@ std::tuple<std::vector<Eigen::MatrixXcd>, double> ChannelBase::ComputeKrausOpera
 double ChannelBase::ComputeChannelStrengthAtTargetInfidelity(
     double targetInfidelity,
     std::size_t numQubits) const {
-  if (!std::isfinite(targetInfidelity) ||
+  if (!IsFiniteChannelDouble(targetInfidelity) ||
       targetInfidelity < 0.0 ||
       targetInfidelity > 1.0) {
     throw std::invalid_argument("ChannelBase::ComputeChannelStrengthAtTargetInfidelity: target infidelity must be in [0, 1].");
@@ -2459,7 +2666,7 @@ double ChannelBase::ComputeChannelStrengthAtTargetInfidelity(
 double ChannelBase::ComputeChannelStrengthAtTargetAverageInfidelity(
     double targetInfidelity,
     std::size_t numQubits) const {
-  if (!std::isfinite(targetInfidelity) ||
+  if (!IsFiniteChannelDouble(targetInfidelity) ||
       targetInfidelity < 0.0 ||
       targetInfidelity > 1.0) {
     throw std::invalid_argument("ChannelBase::ComputeChannelStrengthAtTargetAverageInfidelity: target infidelity must be in [0, 1].");
@@ -2702,35 +2909,72 @@ void ChannelBase::SavePTMToFile(
   cachedPTM[numQubits].insert(QuantizeDouble(channelInfidelity));
 }
 
-std::unordered_map<std::string, double> ChannelBase::LoadExactDistributionFromFile(
+std::unordered_map<std::string, double> ChannelBase::LoadQuasiDistributionFromFile(
     double channelInfidelity,
     std::size_t numQubits) const {
-  const std::filesystem::path distDir = GetChannelDir() / GetChannelIdentifier(true) / "ExactDistributions";
+  const std::filesystem::path distDir = GetChannelDir() / GetChannelIdentifier(true) / "QuasiDistributions";
   const std::filesystem::path filePath =
       distDir / (std::to_string(numQubits) + "q_" +
                  std::to_string(QuantizeDouble(channelInfidelity)) + ".bin");
   return LoadDistributionMap(filePath);
 }
 
-void ChannelBase::SaveExactDistributionToFile(
+void ChannelBase::SaveQuasiDistributionToFile(
     double channelInfidelity,
     std::size_t numQubits,
     const std::unordered_map<std::string, double>& distribution) const {
   std::scoped_lock cacheWriteLock(channelCacheWriteMutex);
-  std::filesystem::path filePath = GetChannelDir() / GetChannelIdentifier(true) / "ExactDistributions" /
+  std::filesystem::path filePath = GetChannelDir() / GetChannelIdentifier(true) / "QuasiDistributions" /
       (std::to_string(numQubits) + "q_" + std::to_string(QuantizeDouble(channelInfidelity)) + ".bin");
   SaveDistributionMap(filePath, distribution);
 
-  // Append numQubits and infidelity to the exact distribution cache file
-  std::filesystem::path cacheFilePath = GetChannelDir() / GetChannelIdentifier(true) / "exact_dist_cache.bin";
+  // Append numQubits and infidelity to the quasi-distribution cache file
+  std::filesystem::path cacheFilePath = GetChannelDir() / GetChannelIdentifier(true) / "quasi_dist_cache.bin";
   std::ofstream cacheFile(cacheFilePath, std::ios::binary | std::ios::app);
   if (!cacheFile) {
-    throw std::runtime_error("Failed to open exact distribution cache file for writing: " + cacheFilePath.string());
+    throw std::runtime_error("Failed to open quasi-distribution cache file for writing: " + cacheFilePath.string());
   }
   const std::uint64_t cachedNumQubits = numQubits;
   cacheFile.write(reinterpret_cast<const char*>(&cachedNumQubits), sizeof(std::uint64_t));
   cacheFile.write(reinterpret_cast<const char*>(&channelInfidelity), sizeof(double));
-  cachedExactDist[numQubits].insert(QuantizeDouble(channelInfidelity));
+  cachedQuasiDist[numQubits].insert(QuantizeDouble(channelInfidelity));
+}
+
+std::unordered_map<std::string, double>
+ChannelBase::LoadApproximateQuasiDistributionFromFile(
+    double channelInfidelity,
+    std::size_t numQubits,
+    double approximationTolerance) const {
+  const std::filesystem::path filePath =
+      GetChannelDir() /
+      GetChannelIdentifier(true) /
+      "ApproximateQuasiDistributions" /
+      "V1" /
+      ("Tolerance_" +
+       std::to_string(QuantizeDouble(approximationTolerance))) /
+      (std::to_string(numQubits) + "q_" +
+       std::to_string(QuantizeDouble(channelInfidelity)) +
+       ".bin");
+  return LoadDistributionMap(filePath);
+}
+
+void ChannelBase::SaveApproximateQuasiDistributionToFile(
+    double channelInfidelity,
+    std::size_t numQubits,
+    double approximationTolerance,
+    const std::unordered_map<std::string, double>& distribution) const {
+  std::scoped_lock cacheWriteLock(channelCacheWriteMutex);
+  const std::filesystem::path filePath =
+      GetChannelDir() /
+      GetChannelIdentifier(true) /
+      "ApproximateQuasiDistributions" /
+      "V1" /
+      ("Tolerance_" +
+       std::to_string(QuantizeDouble(approximationTolerance))) /
+      (std::to_string(numQubits) + "q_" +
+       std::to_string(QuantizeDouble(channelInfidelity)) +
+       ".bin");
+  SaveDistributionMap(filePath, distribution);
 }
 
 std::unordered_map<std::string, double> ChannelBase::LoadSamplingDistributionFromFile(
@@ -2762,6 +3006,43 @@ void ChannelBase::SaveSamplingDistributionToFile(
   cacheFile.write(reinterpret_cast<const char*>(&cachedNumQubits), sizeof(std::uint64_t));
   cacheFile.write(reinterpret_cast<const char*>(&channelInfidelity), sizeof(double));
   cachedSamplingDist[numQubits].insert(QuantizeDouble(channelInfidelity));
+}
+
+std::unordered_map<std::string, double>
+ChannelBase::LoadApproximateSamplingDistributionFromFile(
+    double channelInfidelity,
+    std::size_t numQubits,
+    double approximationTolerance) const {
+  const std::filesystem::path filePath =
+      GetChannelDir() /
+      GetChannelIdentifier(true) /
+      "ApproximateSamplingDistributions" /
+      "V1" /
+      ("Tolerance_" +
+       std::to_string(QuantizeDouble(approximationTolerance))) /
+      (std::to_string(numQubits) + "q_" +
+       std::to_string(QuantizeDouble(channelInfidelity)) +
+       ".bin");
+  return LoadDistributionMap(filePath);
+}
+
+void ChannelBase::SaveApproximateSamplingDistributionToFile(
+    double channelInfidelity,
+    std::size_t numQubits,
+    double approximationTolerance,
+    const std::unordered_map<std::string, double>& distribution) const {
+  std::scoped_lock cacheWriteLock(channelCacheWriteMutex);
+  const std::filesystem::path filePath =
+      GetChannelDir() /
+      GetChannelIdentifier(true) /
+      "ApproximateSamplingDistributions" /
+      "V1" /
+      ("Tolerance_" +
+       std::to_string(QuantizeDouble(approximationTolerance))) /
+      (std::to_string(numQubits) + "q_" +
+       std::to_string(QuantizeDouble(channelInfidelity)) +
+       ".bin");
+  SaveDistributionMap(filePath, distribution);
 }
 
 void ChannelBase::LoadResolvedChannelInfidelityCacheFromFile(

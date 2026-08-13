@@ -17,6 +17,7 @@
 #include <Simulation/Utility/Strings.hpp>
 
 #include <cctype>
+#include <cmath>
 
 std::filesystem::path DATA_PATH = "Data";
 std::filesystem::path RESULTS_PATH = "Results";
@@ -237,7 +238,7 @@ Configurator::Configurator(
         "Negativity",
         "ProxyNegativity",
         "SamplingDistribution",
-        "ExactDistribution",
+        "QuasiDistribution",
         "RejectionRanges",
         "StratifiedTrialWeight"};
     for (const auto& sweepFactor : sweepFactors) {
@@ -349,6 +350,57 @@ Configurator::Configurator(
     inipp::get_value(ini.sections[SECTION_CODE_SIM], "BatchSize", batchSizeText);
   }
   batchSize = ParsePositiveSize(batchSizeText, "Configurator CodeSim BatchSize");
+
+  decompositionApproximationTolerance = 0.0;
+  std::string decompositionApproximationToleranceText;
+  if (inipp::get_value(
+          ini.sections[SECTION_CODE_SIM],
+          "DecompositionApproximationTolerance",
+          decompositionApproximationToleranceText)) {
+    const std::string normalizedToleranceText =
+        RemoveWhitespace(decompositionApproximationToleranceText);
+    const bool containsDigit =
+        std::any_of(
+            normalizedToleranceText.begin(),
+            normalizedToleranceText.end(),
+            [](const unsigned char character) {
+              return std::isdigit(character) != 0;
+            });
+    const bool containsOnlyNumericSyntax =
+        std::all_of(
+            normalizedToleranceText.begin(),
+            normalizedToleranceText.end(),
+            [](const unsigned char character) {
+              return std::isdigit(character) != 0 ||
+                  character == '+' || character == '-' ||
+                  character == '.' || character == 'e' ||
+                  character == 'E';
+            });
+    if (!containsDigit || !containsOnlyNumericSyntax) {
+      throw std::invalid_argument(
+          "Configurator: CodeSim DecompositionApproximationTolerance must be a number in [0, 1].");
+    }
+    std::size_t parsedLength = 0;
+    try {
+      decompositionApproximationTolerance =
+          std::stod(
+              normalizedToleranceText,
+              &parsedLength);
+    } catch (const std::exception&) {
+      throw std::invalid_argument(
+          "Configurator: CodeSim DecompositionApproximationTolerance must be a number in [0, 1].");
+    }
+    if (parsedLength != normalizedToleranceText.size()) {
+      throw std::invalid_argument(
+          "Configurator: CodeSim DecompositionApproximationTolerance must be a number in [0, 1].");
+    }
+  }
+  if (!std::isfinite(decompositionApproximationTolerance) ||
+      decompositionApproximationTolerance < 0.0 ||
+      decompositionApproximationTolerance > 1.0) {
+    throw std::invalid_argument(
+        "Configurator: CodeSim DecompositionApproximationTolerance must be finite and in [0, 1].");
+  }
 
   if (program.is_used("-cth")) {
     convergenceThreshold = program.get<double>("-cth");
@@ -629,6 +681,8 @@ Configurator::Configurator(
               << "resultsDir: " << resultsDir << "\n"
               << "loggingDir: " << loggingDir << "\n"
               << "batchSize: " << batchSize << "\n"
+              << "decompositionApproximationTolerance: "
+              << decompositionApproximationTolerance << "\n"
               << "logicalMetric: " << logicalMetric << "\n"
               << "physicalMetric: " << physicalMetric << "\n"
               << "noisePlacement: " << NoisePlacementToString(noisePlacement) << "\n"

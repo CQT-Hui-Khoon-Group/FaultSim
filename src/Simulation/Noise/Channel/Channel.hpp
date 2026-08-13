@@ -4,9 +4,11 @@
 ///
 /// This file contains the definition of the Channel class, which provides a dynamic interface
 /// for managing quantum noise channels in FaultSim simulations. The class acts as a factory
-/// that dynamically selects and instantiates specific noise channel implementations including
-/// depolarizing, amplitude damping, unitary, and nonunitary channels, enabling precise
-/// description of quantum noise processes for error correction and mitigation studies.
+/// that dynamically selects and instantiates `Depolarizing`, `AmplitudeDamping`, `Unitary`,
+/// `Nonunitary`, `NonunitaryWithFixedRatios`, `NonunitaryWithUnitaryKraus`,
+/// `NonunitaryWithDilutedUnitaryKraus`, `StochasticStabilizer`, `Mixture`, and
+/// `PauliTwirling` channels, enabling precise descriptions of quantum noise
+/// processes for error-correction and mitigation studies.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -29,12 +31,16 @@
 ////////////////////////////////////////////////////////////
 /// @brief Channel submodule names accepted by dynamic channel construction.
 ////////////////////////////////////////////////////////////
-inline const std::array<std::string, 6> CHANNEL_SUBMODULES = {
+inline const std::array<std::string, 10> CHANNEL_SUBMODULES = {
     "Depolarizing",
     "AmplitudeDamping",
     "Unitary",
     "Nonunitary",
     "NonunitaryWithFixedRatios",
+    "NonunitaryWithDilutedUnitaryKraus",
+    "NonunitaryWithUnitaryKraus",
+    "StochasticStabilizer",
+    "Mixture",
     "PauliTwirling",
 };
 

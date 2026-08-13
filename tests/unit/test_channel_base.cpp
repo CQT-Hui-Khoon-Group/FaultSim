@@ -6,7 +6,7 @@
 /// - Channel construction and identifier management
 /// - Kraus operator generation per channel (isolates failures by channel type)
 /// - PTM computation per channel (ditto)
-/// - Distribution calculations (exact and sampling)
+/// - Quasi- and sampling-distribution calculations
 /// - Channel strength optimization
 /// - File-based caching and retrieval
 ///
@@ -31,6 +31,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 
 ///////////////////////////////////////////
 /// @brief Test fixture for ChannelBase tests
@@ -387,44 +388,191 @@ TEST_F(ChannelBaseTest, PTMComputationNonunitary) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for exact distribution calculation
+/// @brief Test for quasi-distribution calculation
 ///
-/// This test checks that exact distributions are calculated correctly
+/// This test checks that quasi-distributions are calculated correctly
 /// for different channel types.
 ///////////////////////////////////////////
-TEST_F(ChannelBaseTest, ExactDistributionCalculation) {
+TEST_F(ChannelBaseTest, QuasiDistributionCalculation) {
     double testInfidelity = 0.05;
     int numQubits = 1;
     
-    // Test depolarizing channel exact distribution
-    auto exactDist = depolarizingChannel->GetExactDistribution(testInfidelity, numQubits);
-    EXPECT_FALSE(exactDist.empty()) << "Exact distribution should not be empty";
+    // Test depolarizing channel quasi-distribution
+    auto quasiDist = depolarizingChannel->GetQuasiDistribution(testInfidelity, numQubits);
+    EXPECT_FALSE(quasiDist.empty()) << "Quasi-distribution should not be empty";
     
     // Check that distribution sums to 1
     double sum = 0.0;
-    for (const auto& [operation, weight] : exactDist) {
+    for (const auto& [operation, weight] : quasiDist) {
         sum += weight;
     }
-    EXPECT_NEAR(sum, 1.0, 1e-10) << "Exact distribution should sum to 1";
+    EXPECT_NEAR(sum, 1.0, 1e-10) << "Quasi-distribution should sum to 1";
     
-    // Test amplitude damping channel exact distribution
-    auto amplitudeExactDist = amplitudeDampingChannel->GetExactDistribution(testInfidelity, numQubits);
-    EXPECT_FALSE(amplitudeExactDist.empty()) << "Amplitude damping exact distribution should not be empty";
+    // Test amplitude damping channel quasi-distribution
+    auto amplitudeQuasiDist = amplitudeDampingChannel->GetQuasiDistribution(testInfidelity, numQubits);
+    EXPECT_FALSE(amplitudeQuasiDist.empty()) << "Amplitude damping quasi-distribution should not be empty";
     
     // Check that distribution sums to 1
     sum = 0.0;
-    for (const auto& [operation, weight] : amplitudeExactDist) {
+    for (const auto& [operation, weight] : amplitudeQuasiDist) {
         sum += weight;
     }
-    EXPECT_NEAR(sum, 1.0, 1e-10) << "Amplitude damping exact distribution should sum to 1";
+    EXPECT_NEAR(sum, 1.0, 1e-10) << "Amplitude damping quasi-distribution should sum to 1";
     
-    // Test unitary channel exact distribution
-    auto unitaryExactDist = unitaryChannel->GetExactDistribution(testInfidelity, numQubits);
-    EXPECT_FALSE(unitaryExactDist.empty()) << "Unitary exact distribution should not be empty";
+    // Test unitary channel quasi-distribution
+    auto unitaryQuasiDist = unitaryChannel->GetQuasiDistribution(testInfidelity, numQubits);
+    EXPECT_FALSE(unitaryQuasiDist.empty()) << "Unitary quasi-distribution should not be empty";
     
-    // Test nonunitary channel exact distribution
-    auto nonunitaryExactDist = nonunitaryChannel->GetExactDistribution(testInfidelity, numQubits);
-    EXPECT_FALSE(nonunitaryExactDist.empty()) << "Nonunitary exact distribution should not be empty";
+    // Test nonunitary channel quasi-distribution
+    auto nonunitaryQuasiDist = nonunitaryChannel->GetQuasiDistribution(testInfidelity, numQubits);
+    EXPECT_FALSE(nonunitaryQuasiDist.empty()) << "Nonunitary quasi-distribution should not be empty";
+}
+
+///////////////////////////////////////////
+/// @brief Approximate quasi-distributions are physical, metric-preserving, and isolated by tolerance.
+///////////////////////////////////////////
+TEST_F(ChannelBaseTest, ApproximateQuasiDistributionCertificationAndCaching) {
+    const double targetInfidelity = 1e-3;
+    const double approximationTolerance = 0.05;
+    const std::size_t numQubits = 1;
+    const auto exact = amplitudeDampingChannel->GetQuasiDistribution(
+        targetInfidelity,
+        numQubits,
+        0.0);
+    const auto exactKrausBeforeApproximation =
+        amplitudeDampingChannel->GetKrausOperators(
+            targetInfidelity,
+            numQubits);
+    const auto approximate = amplitudeDampingChannel->GetQuasiDistribution(
+        targetInfidelity,
+        numQubits,
+        approximationTolerance);
+    const auto warmApproximate = amplitudeDampingChannel->GetQuasiDistribution(
+        targetInfidelity,
+        numQubits,
+        approximationTolerance);
+    EXPECT_EQ(approximate, warmApproximate);
+    const auto exactKrausAfterApproximation =
+        amplitudeDampingChannel->GetKrausOperators(
+            targetInfidelity,
+            numQubits);
+    ASSERT_EQ(
+        exactKrausBeforeApproximation.size(),
+        exactKrausAfterApproximation.size());
+    for (std::size_t index = 0;
+         index < exactKrausBeforeApproximation.size();
+         ++index) {
+        EXPECT_TRUE(
+            exactKrausBeforeApproximation[index].isApprox(
+                exactKrausAfterApproximation[index],
+                1e-12));
+    }
+
+    const auto& basis = GetStabilizerChannelPTMs(numQubits);
+    const Eigen::MatrixXd targetPTM =
+        amplitudeDampingChannel->GetPauliTransferMatrix(
+            targetInfidelity,
+            numQubits);
+    Eigen::MatrixXd reconstructedPTM =
+        Eigen::MatrixXd::Zero(
+            targetPTM.rows(),
+            targetPTM.cols());
+    double coefficientSum = 0.0;
+    for (const auto& [label, coefficient] : approximate) {
+        ASSERT_TRUE(basis.contains(label));
+        EXPECT_TRUE(std::isfinite(coefficient));
+        coefficientSum += coefficient;
+        reconstructedPTM += coefficient * basis.at(label);
+    }
+    EXPECT_NEAR(coefficientSum, 1.0, 1e-12);
+    EXPECT_LE(
+        (reconstructedPTM - targetPTM).norm() /
+            std::max(1.0, targetPTM.norm()),
+        approximationTolerance + 1e-12);
+
+    const auto kraus = ConstructKrausFromChoi(
+        ConstructChoiFromPTM(reconstructedPTM));
+    const Eigen::MatrixXcd approximateChoi =
+        ConstructChoiFromPTM(reconstructedPTM);
+    Eigen::MatrixXcd inputPartialTrace = Eigen::MatrixXcd::Zero(2, 2);
+    for (Eigen::Index inputRow = 0; inputRow < 2; ++inputRow) {
+        for (Eigen::Index inputColumn = 0; inputColumn < 2; ++inputColumn) {
+            for (Eigen::Index output = 0; output < 2; ++output) {
+                inputPartialTrace(inputRow, inputColumn) +=
+                    approximateChoi(output + 2 * inputRow, output + 2 * inputColumn);
+            }
+        }
+    }
+    EXPECT_LE(
+        (inputPartialTrace - 0.5 * Eigen::MatrixXcd::Identity(2, 2)).norm(),
+        1e-10);
+    Eigen::MatrixXcd completeness =
+        Eigen::MatrixXcd::Zero(2, 2);
+    for (const auto& operatorMatrix : kraus) {
+        completeness +=
+            operatorMatrix.adjoint() * operatorMatrix;
+    }
+    EXPECT_LE(
+        (completeness - Eigen::MatrixXcd::Identity(2, 2)).norm(),
+        1e-10);
+    EXPECT_NEAR(
+        CalculateChannelInfidelity(kraus),
+        targetInfidelity,
+        targetInfidelity * 1e-3);
+
+    const auto& sampling =
+        amplitudeDampingChannel->GetSamplingDistribution(
+            targetInfidelity,
+            numQubits,
+            approximationTolerance);
+    double probabilitySum = 0.0;
+    for (const auto& [label, probability] : sampling) {
+        (void)label;
+        EXPECT_GE(probability, 0.0);
+        probabilitySum += probability;
+    }
+    EXPECT_NEAR(probabilitySum, 1.0, 1e-12);
+    EXPECT_EQ(
+        amplitudeDampingChannel->GetQuasiDistribution(
+            targetInfidelity,
+            numQubits,
+            0.0),
+        exact);
+
+    const auto channelDirectory =
+        GetChannelDir() /
+        amplitudeDampingChannel->GetChannelIdentifier(true);
+    EXPECT_TRUE(std::filesystem::exists(
+        channelDirectory /
+        "ApproximateQuasiDistributions" /
+        "V1" /
+        ("Tolerance_" + std::to_string(
+            QuantizeDouble(approximationTolerance)))));
+    EXPECT_TRUE(std::filesystem::exists(
+        channelDirectory /
+        "ApproximateSamplingDistributions" /
+        "V1" /
+        ("Tolerance_" + std::to_string(
+            QuantizeDouble(approximationTolerance)))));
+
+    for (const double invalidTolerance : {
+             -0.1,
+             1.1,
+             std::numeric_limits<double>::quiet_NaN(),
+             std::numeric_limits<double>::infinity()}) {
+        EXPECT_THROW(
+            amplitudeDampingChannel->GetQuasiDistribution(
+                targetInfidelity,
+                numQubits,
+                invalidTolerance),
+            std::invalid_argument);
+        EXPECT_THROW(
+            amplitudeDampingChannel->GetSamplingDistribution(
+                targetInfidelity,
+                numQubits,
+                invalidTolerance),
+            std::invalid_argument);
+    }
 }
 
 ///////////////////////////////////////////
@@ -842,9 +990,9 @@ TEST_F(ChannelBaseTest, UnitaryZAverageResolutionUsesSmallAngleBranchForTinyInfi
     EXPECT_GT(resolvedWorstCaseInfidelity, 0.0);
     EXPECT_LE(unitaryZ.GetStrength(resolvedWorstCaseInfidelity, 1), std::acos(-1.0));
     EXPECT_NO_THROW({
-        const auto exactDistribution =
-            unitaryZ.GetExactDistribution(resolvedWorstCaseInfidelity, 1);
-        EXPECT_FALSE(exactDistribution.empty());
+        const auto quasiDistribution =
+            unitaryZ.GetQuasiDistribution(resolvedWorstCaseInfidelity, 1);
+        EXPECT_FALSE(quasiDistribution.empty());
     });
 
     std::filesystem::remove_all(channelCacheDir);
@@ -921,16 +1069,16 @@ TEST_F(ChannelBaseTest, MultiQubitChannelOperations) {
     EXPECT_EQ(ptm.rows(), 16) << "2-qubit PTM should be 16x16";
     EXPECT_EQ(ptm.cols(), 16) << "2-qubit PTM should be 16x16";
     
-    // Test exact distribution for 2 qubits
-    auto exactDist = depolarizingChannel->GetExactDistribution(testInfidelity, numQubits);
-    EXPECT_FALSE(exactDist.empty()) << "2-qubit exact distribution should not be empty";
+    // Test quasi-distribution for 2 qubits
+    auto quasiDist = depolarizingChannel->GetQuasiDistribution(testInfidelity, numQubits);
+    EXPECT_FALSE(quasiDist.empty()) << "2-qubit quasi-distribution should not be empty";
     
     // Check that distribution sums to 1
     double sum = 0.0;
-    for (const auto& [operation, weight] : exactDist) {
+    for (const auto& [operation, weight] : quasiDist) {
         sum += weight;
     }
-    EXPECT_NEAR(sum, 1.0, 1e-10) << "2-qubit exact distribution should sum to 1";
+    EXPECT_NEAR(sum, 1.0, 1e-10) << "2-qubit quasi-distribution should sum to 1";
     
     // Test sampling distribution for 2 qubits
     const auto& samplingDist = depolarizingChannel->GetSamplingDistribution(testInfidelity, numQubits);
@@ -1065,7 +1213,7 @@ TEST_F(ChannelBaseTest, ChannelRepresentationConsistency) {
     // Get all representations
     auto krausOps = depolarizingChannel->GetKrausOperators(testInfidelity, numQubits);
     auto ptm = depolarizingChannel->GetPauliTransferMatrix(testInfidelity, numQubits);
-    auto exactDist = depolarizingChannel->GetExactDistribution(testInfidelity, numQubits);
+    auto quasiDist = depolarizingChannel->GetQuasiDistribution(testInfidelity, numQubits);
     const auto& samplingDist = depolarizingChannel->GetSamplingDistribution(testInfidelity, numQubits);
     
     // Test that PTM can be computed from Kraus operators
@@ -1074,15 +1222,15 @@ TEST_F(ChannelBaseTest, ChannelRepresentationConsistency) {
         << "PTM from GetPauliTransferMatrix should match PTM from Kraus operators";
     
     // Test that distributions are consistent
-    EXPECT_FALSE(exactDist.empty()) << "Exact distribution should not be empty";
+    EXPECT_FALSE(quasiDist.empty()) << "Quasi-distribution should not be empty";
     EXPECT_FALSE(samplingDist.empty()) << "Sampling distribution should not be empty";
     
     // Test that both distributions sum to 1
     double exactSum = 0.0;
-    for (const auto& [operation, weight] : exactDist) {
+    for (const auto& [operation, weight] : quasiDist) {
         exactSum += weight;
     }
-    EXPECT_NEAR(exactSum, 1.0, 1e-10) << "Exact distribution should sum to 1";
+    EXPECT_NEAR(exactSum, 1.0, 1e-10) << "Quasi-distribution should sum to 1";
     
     double samplingSum = 0.0;
     for (const auto& [operation, weight] : samplingDist) {

@@ -14,9 +14,13 @@
 
 #include "AmplitudeDamping.hpp"
 #include "Depolarizing.hpp"
+#include "Mixture.hpp"
 #include "Nonunitary.hpp"
 #include "NonunitaryWithFixedRatios.hpp"
+#include "NonunitaryWithDilutedUnitaryKraus.hpp"
+#include "NonunitaryWithUnitaryKraus.hpp"
 #include "PauliTwirling.hpp"
+#include "StochasticStabilizer.hpp"
 #include "Unitary.hpp"
 
 Channel::Channel(
@@ -35,6 +39,14 @@ Channel::Channel(
     channelBase = std::make_unique<Nonunitary>(channelArgs, noiseRange);
   } else if (channelType == "NonunitaryWithFixedRatios") {
     channelBase = std::make_unique<NonunitaryWithFixedRatios>(channelArgs, noiseRange);
+  } else if (channelType == "NonunitaryWithDilutedUnitaryKraus") {
+    channelBase = std::make_unique<NonunitaryWithDilutedUnitaryKraus>(channelArgs, noiseRange);
+  } else if (channelType == "NonunitaryWithUnitaryKraus") {
+    channelBase = std::make_unique<NonunitaryWithUnitaryKraus>(channelArgs, noiseRange);
+  } else if (channelType == "StochasticStabilizer") {
+    channelBase = std::make_unique<StochasticStabilizer>(channelArgs, noiseRange);
+  } else if (channelType == "Mixture") {
+    channelBase = std::make_unique<Mixture>(channelArgs, noiseRange);
   } else if (channelType == "PauliTwirling") {
     channelBase = std::make_unique<PauliTwirling>(channelArgs, noiseRange);
   }
@@ -70,6 +82,14 @@ std::string Channel::ConstructChannelIdentifier(
     channelArgs = Nonunitary::NormalizeArgumentFormat(channelArgs);
   } else if (channelType == "NonunitaryWithFixedRatios") {
     channelArgs = NonunitaryWithFixedRatios::NormalizeArgumentFormat(channelArgs);
+  } else if (channelType == "NonunitaryWithDilutedUnitaryKraus") {
+    channelArgs = NonunitaryWithDilutedUnitaryKraus::NormalizeArgumentFormat(channelArgs);
+  } else if (channelType == "NonunitaryWithUnitaryKraus") {
+    channelArgs = NonunitaryWithUnitaryKraus::NormalizeArgumentFormat(channelArgs);
+  } else if (channelType == "StochasticStabilizer") {
+    channelArgs = StochasticStabilizer::NormalizeArgumentFormat(channelArgs);
+  } else if (channelType == "Mixture") {
+    channelArgs = Mixture::NormalizeArgumentFormat(channelArgs);
   } else if (channelType == "PauliTwirling") {
     channelArgs = PauliTwirling::NormalizeArgumentFormat(channelArgs);
   }

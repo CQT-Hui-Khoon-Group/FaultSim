@@ -154,24 +154,28 @@ class ChannelBase {
         std::size_t numQubits) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Retrieves the exact distribution for a specified canonical WRST channel infidelity.
+    /// @brief Retrieves the quasi-distribution for a specified canonical WRST channel infidelity.
     ///
     /// For supported one- and two-qubit targets inside the validated domain,
     /// this function selects the unique stable region containing the target and
-    /// solves exactly over that region's restricted stabilizer basis. Targets
-    /// outside the domain retain the arity-appropriate unrestricted solve.
+    /// solves over that region's restricted stabilizer basis. A positive
+    /// approximation tolerance instead requests a certified CPTP reconstruction;
+    /// failure to improve safely returns the zero-tolerance incumbent.
     ///
-    /// @param channelInfidelity Canonical WRST channel infidelity for the exact distribution.
+    /// @param channelInfidelity Canonical WRST channel infidelity for the quasi-distribution.
     /// @param numQubits The number of qubits in the channel.
-    /// @return Exact signed quasi-probability coefficients keyed by operation label.
+    /// @param approximationTolerance Relative PTM reconstruction allowance in `[0, 1]`.
+    /// @return Signed quasi-probability coefficients keyed by operation label.
+    /// @throws std::invalid_argument If @p approximationTolerance is outside `[0, 1]` or nonfinite.
     /// @throws std::runtime_error If decomposition or stable-region construction fails.
     ////////////////////////////////////////////////////////////
-    virtual std::unordered_map<std::string, double> GetExactDistribution(
+    virtual std::unordered_map<std::string, double> GetQuasiDistribution(
         double channelInfidelity,
-        std::size_t numQubits) const;
+        std::size_t numQubits,
+        double approximationTolerance = 0.0) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Retrieves stable exact-distribution regions for an arity.
+    /// @brief Retrieves stable quasi-distribution regions for an arity.
     ///
     /// Returns the in-memory regions when available. Otherwise, validates and
     /// loads the persistent region cache or reconstructs and atomically saves it.
@@ -191,19 +195,22 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves the sampling distribution for a specified canonical WRST channel infidelity.
     ///
-    /// This function converts the exact quasi-probability distribution into a
+    /// This function converts the selected quasi-probability distribution into a
     /// non-negative sampling distribution used for Monte Carlo sampling. If the
-    /// exact distribution is already non-negative, it is returned unchanged;
+    /// quasi-distribution is already non-negative, it is returned unchanged;
     /// otherwise non-identity terms are reweighted proportionally to absolute
     /// coefficient magnitude while preserving normalization.
     ///
     /// @param channelInfidelity Canonical WRST channel infidelity for the sampling distribution.
     /// @param numQubits The number of qubits in the channel.
+    /// @param approximationTolerance Relative PTM reconstruction allowance in `[0, 1]`.
     /// @return A cached unordered map from operation name (string) to probability (double).
+    /// @throws std::invalid_argument If @p approximationTolerance is outside `[0, 1]` or nonfinite.
     ////////////////////////////////////////////////////////////
     virtual const std::unordered_map<std::string, double>& GetSamplingDistribution(
         double channelInfidelity,
-        std::size_t numQubits) const;
+        std::size_t numQubits,
+        double approximationTolerance = 0.0) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves the configured physical noise-parameter range.
@@ -268,7 +275,7 @@ class ChannelBase {
     /// @brief Clears in-memory Kraus-derived caches.
     ///
     /// Drops Eigen Kraus payloads and QuEST Kraus/matrix payloads. Disk cache
-    /// markers, PTM caches, and sampling/exact-distribution caches are preserved.
+    /// markers, PTM caches, and sampling/quasi-distribution caches are preserved.
     ////////////////////////////////////////////////////////////
     void ClearKrausCaches() const;
 
@@ -351,7 +358,6 @@ class ChannelBase {
     ///
     /// @param targetInfidelity Target average channel infidelity.
     /// @param numQubits Channel arity.
-    /// @param maximumChannelInfidelity Largest WRST infidelity to cover.
     /// @return Channel strength that best matches @p targetInfidelity.
     /// @throws std::invalid_argument If the target lies outside @f$[0,1]@f$.
     /// @throws std::runtime_error If the target is unreachable or resolution fails.
@@ -470,26 +476,54 @@ class ChannelBase {
         const Eigen::MatrixXd& channelPTM) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Loads the exact distribution from a file for a specified canonical WRST channel infidelity.
+    /// @brief Loads the quasi-distribution from a file for a specified canonical WRST channel infidelity.
     ///
-    /// @param channelInfidelity Canonical WRST channel infidelity for which to load the exact distribution.
+    /// @param channelInfidelity Canonical WRST channel infidelity for which to load the quasi-distribution.
     /// @param numQubits The number of qubits in the channel.
     /// @return A map of operation names to probabilities.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, double> LoadExactDistributionFromFile(
+    std::unordered_map<std::string, double> LoadQuasiDistributionFromFile(
         double channelInfidelity,
         std::size_t numQubits) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Saves the exact distribution to a file for caching.
+    /// @brief Saves the quasi-distribution to a file for caching.
     ///
-    /// @param channelInfidelity Canonical WRST channel infidelity associated with the exact distribution.
+    /// @param channelInfidelity Canonical WRST channel infidelity associated with the quasi-distribution.
     /// @param numQubits The number of qubits in the channel.
-    /// @param distribution The exact distribution to save.
+    /// @param distribution The quasi-distribution to save.
     ////////////////////////////////////////////////////////////
-    void SaveExactDistributionToFile(
+    void SaveQuasiDistributionToFile(
         double channelInfidelity,
         std::size_t numQubits,
+        const std::unordered_map<std::string, double>& distribution) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Loads a tolerance-specific approximate quasi-distribution.
+    ///
+    /// @param channelInfidelity Canonical WRST channel infidelity.
+    /// @param numQubits Channel arity.
+    /// @param approximationTolerance Relative PTM reconstruction allowance.
+    /// @return Cached signed quasi-probability coefficients.
+    ////////////////////////////////////////////////////////////
+    std::unordered_map<std::string, double>
+    LoadApproximateQuasiDistributionFromFile(
+        double channelInfidelity,
+        std::size_t numQubits,
+        double approximationTolerance) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Saves a tolerance-specific approximate quasi-distribution.
+    ///
+    /// @param channelInfidelity Canonical WRST channel infidelity.
+    /// @param numQubits Channel arity.
+    /// @param approximationTolerance Relative PTM reconstruction allowance.
+    /// @param distribution Signed quasi-probability coefficients to persist.
+    ////////////////////////////////////////////////////////////
+    void SaveApproximateQuasiDistributionToFile(
+        double channelInfidelity,
+        std::size_t numQubits,
+        double approximationTolerance,
         const std::unordered_map<std::string, double>& distribution) const;
 
     ////////////////////////////////////////////////////////////
@@ -516,6 +550,34 @@ class ChannelBase {
         const std::unordered_map<std::string, double>& distribution) const;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Loads a tolerance-specific approximate sampling distribution.
+    ///
+    /// @param channelInfidelity Canonical WRST channel infidelity.
+    /// @param numQubits Channel arity.
+    /// @param approximationTolerance Relative PTM reconstruction allowance.
+    /// @return Cached nonnegative sampling probabilities.
+    ////////////////////////////////////////////////////////////
+    std::unordered_map<std::string, double>
+    LoadApproximateSamplingDistributionFromFile(
+        double channelInfidelity,
+        std::size_t numQubits,
+        double approximationTolerance) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Saves a tolerance-specific approximate sampling distribution.
+    ///
+    /// @param channelInfidelity Canonical WRST channel infidelity.
+    /// @param numQubits Channel arity.
+    /// @param approximationTolerance Relative PTM reconstruction allowance.
+    /// @param distribution Nonnegative sampling probabilities to persist.
+    ////////////////////////////////////////////////////////////
+    void SaveApproximateSamplingDistributionToFile(
+        double channelInfidelity,
+        std::size_t numQubits,
+        double approximationTolerance,
+        const std::unordered_map<std::string, double>& distribution) const;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Constructs stable restricted-basis regions for an arity.
     ///
     /// Builds compact exact supports by normalized candidate pruning, restores
@@ -523,6 +585,7 @@ class ChannelBase {
     /// contiguous half-open regions that pass continuation and interior checks.
     ///
     /// @param numQubits Channel arity.
+    /// @param maximumChannelInfidelity Largest WRST infidelity to cover.
     /// @return Ordered nonoverlapping stable-distribution regions.
     /// @throws std::invalid_argument If @p numQubits is not one or two.
     /// @throws std::runtime_error If exact contiguous coverage cannot be constructed.
@@ -634,10 +697,10 @@ class ChannelBase {
     mutable std::unordered_map<std::size_t, std::unordered_set<std::int64_t>> cachedPTM;
 
     ///////////////////////////////////////////
-    /// @brief Cached infidelity values for which exact distributions were saved.
+    /// @brief Cached infidelity values for which quasi-distributions were saved.
     /// Maps qubit count to set of infidelity values that have been cached.
     ///////////////////////////////////////////
-    mutable std::unordered_map<std::size_t, std::unordered_set<std::int64_t>> cachedExactDist;
+    mutable std::unordered_map<std::size_t, std::unordered_set<std::int64_t>> cachedQuasiDist;
 
     ///////////////////////////////////////////
     /// @brief Cached infidelity values for which sampling distributions were saved.
@@ -652,7 +715,25 @@ class ChannelBase {
     mutable std::unordered_map<std::size_t, std::unordered_map<std::int64_t, std::unordered_map<std::string, double>>> cachedSamplingDistributions;
 
     ///////////////////////////////////////////
-    /// @brief Cached stable exact-distribution regions keyed by channel arity.
+    /// @brief Approximate quasi-distributions keyed by tolerance, arity, and infidelity lane.
+    ///////////////////////////////////////////
+    mutable std::unordered_map<std::int64_t,
+        std::unordered_map<std::size_t,
+            std::unordered_map<std::int64_t,
+                std::unordered_map<std::string, double>>>>
+        cachedApproximateQuasiDistributions;
+
+    ///////////////////////////////////////////
+    /// @brief Approximate sampling distributions keyed by tolerance, arity, and infidelity lane.
+    ///////////////////////////////////////////
+    mutable std::unordered_map<std::int64_t,
+        std::unordered_map<std::size_t,
+            std::unordered_map<std::int64_t,
+                std::unordered_map<std::string, double>>>>
+        cachedApproximateSamplingDistributions;
+
+    ///////////////////////////////////////////
+    /// @brief Cached stable quasi-distribution regions keyed by channel arity.
     ///
     /// Each vector is ordered by its inclusive lower lane and forms a
     /// nonoverlapping partition of the validated WRST-infidelity domain.

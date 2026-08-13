@@ -439,7 +439,8 @@ void VisualizeFaultCountInternal(
                 cfg.physicalMetric,
                 "StabilizerState",
                 decoder,
-                cfg.noisePlacement);
+                cfg.noisePlacement,
+                cfg.decompositionApproximationTolerance);
             if (ShouldInvalidateDataCache("Visualization", "")) {
               ClearCachePath(comboDir);
             }
@@ -458,6 +459,7 @@ void VisualizeFaultCountInternal(
                   cfg.physicalMetric,
                   decoder,
                   cfg.noisePlacement,
+                  cfg.decompositionApproximationTolerance,
                   referenceNoiseParameter,
                   cfg.estimators,
                   exactByEstimator,
@@ -470,6 +472,7 @@ void VisualizeFaultCountInternal(
                     cfg.physicalMetric,
                     decoder,
                     cfg.noisePlacement,
+                    cfg.decompositionApproximationTolerance,
                     referenceNoiseParameter,
                     exactByEstimator);
               }
@@ -513,7 +516,9 @@ void VisualizeFaultCountInternal(
                     cfg.useFaultCountRange,
                     cfg.minFaultCount,
                     cfg.maxFaultCount,
-                    cfg.confidenceLevel);
+                    cfg.confidenceLevel,
+                    cfg.noisePlacement,
+                    cfg.decompositionApproximationTolerance);
                 auto faultDistribution = distributionExperiment.GetFaultDistribution(referenceNoiseParameter);
                 std::string probabilityLabel = "P(k)";
                 const std::filesystem::path collatedComponentPath = inputDir / Experiment::GetExperimentPath(
@@ -523,7 +528,8 @@ void VisualizeFaultCountInternal(
                     cfg.physicalMetric,
                     "StabilizerState",
                     decoder,
-                    cfg.noisePlacement) / ToScientificString(referenceNoiseParameter);
+                    cfg.noisePlacement,
+                    cfg.decompositionApproximationTolerance) / ToScientificString(referenceNoiseParameter);
                 const std::filesystem::path acceptanceDataFile = collatedComponentPath / "Acceptance_Data_Real.txt";
                 if (Encoding::CheckRejectionSupport(componentEncoding) && std::filesystem::exists(acceptanceDataFile)) {
                   const auto acceptanceData = ReadData(acceptanceDataFile);
@@ -576,7 +582,8 @@ void VisualizeFaultCountInternal(
                       cfg.physicalMetric,
                       "StabilizerState",
                       decoder,
-                      cfg.noisePlacement);
+                      cfg.noisePlacement,
+                      cfg.decompositionApproximationTolerance);
                 }
                 const std::filesystem::path targetChannelDir = targetOutputDir / referenceNoiseParameterString;
                 std::filesystem::create_directories(targetChannelDir);
@@ -893,6 +900,7 @@ void LoadFaultCountCollatedMaps(
     const std::string& physicalMetric,
     const std::string& decoder,
     NoisePlacement noisePlacement,
+    double decompositionApproximationTolerance,
     double referenceNoiseParameter,
     const std::vector<std::string>& estimators,
     std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
@@ -906,7 +914,8 @@ void LoadFaultCountCollatedMaps(
         physicalMetric,
         "StabilizerState",
         decoder,
-        noisePlacement) / referenceNoiseParameterString;
+        noisePlacement,
+        decompositionApproximationTolerance) / referenceNoiseParameterString;
 
     for (const auto& estimator : estimators) {
       const std::filesystem::path exactFile = componentPath / (estimator + "_Data_Real.txt");
@@ -1034,6 +1043,7 @@ void AugmentFaultCountCollatedMapsWithTrialCounts(
     const std::string& physicalMetric,
     const std::string& decoder,
     NoisePlacement noisePlacement,
+    double decompositionApproximationTolerance,
     double referenceNoiseParameter,
     std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator) {
   bool needsTrialCountColumn = false;
@@ -1066,7 +1076,8 @@ void AugmentFaultCountCollatedMapsWithTrialCounts(
           physicalMetric,
           "StabilizerState",
           decoder,
-          noisePlacement) / ToScientificString(referenceNoiseParameter);
+          noisePlacement,
+          decompositionApproximationTolerance) / ToScientificString(referenceNoiseParameter);
   if (!std::filesystem::exists(experimentDataDir)) {
     return;
   }

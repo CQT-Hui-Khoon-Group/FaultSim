@@ -65,6 +65,8 @@
 /// @param maxFaultCount Inclusive upper fault-count bound when @p useFaultCountRange is true
 ///        (clamped to the circuit fault-location count).
 /// @param noisePlacement Configured placement for noise around ordinary operations.
+/// @param decompositionApproximationTolerance Relative PTM allowance for
+///        stabilizer-channel quasi-distribution approximation.
 ////////////////////////////////////////////////////////////
 void FaultSimulation(
     const std::string& circuitName,
@@ -86,7 +88,8 @@ void FaultSimulation(
     const bool useFaultCountRange,
     const std::size_t minFaultCount,
     const std::size_t maxFaultCount,
-    NoisePlacement noisePlacement = NoisePlacement::after);
+    NoisePlacement noisePlacement = NoisePlacement::after,
+    double decompositionApproximationTolerance = 0.0);
 
 ////////////////////////////////////////////////////////////
 /// @brief Runs direct per-location channel simulation at each configured noise parameter.
@@ -110,6 +113,8 @@ void FaultSimulation(
 /// @param estimators Enabled fault-count estimators (`IS`, `NIS`, or both).
 /// @param parallel If true, run trial batches in parallel.
 /// @param noisePlacement Configured placement for noise around ordinary operations.
+/// @param decompositionApproximationTolerance Relative PTM allowance for
+///        stabilizer-channel quasi-distribution approximation.
 ////////////////////////////////////////////////////////////
 void DirectSimulation(
     const std::string& circuitName,
@@ -124,6 +129,7 @@ void DirectSimulation(
     const double confidenceLevel,
     const std::vector<std::string>& estimators,
     const bool parallel,
-    NoisePlacement noisePlacement = NoisePlacement::after);
+    NoisePlacement noisePlacement = NoisePlacement::after,
+    double decompositionApproximationTolerance = 0.0);
 
 #endif  // SIMULATION_HPP

@@ -64,7 +64,12 @@ void Simulate(
     for (const auto& simulatorIdentifier : cfg.simulators) {
       for (const auto& noise : cfg.noises) {
         const auto noiseRange = std::make_tuple(cfg.minPhysicalMetric, cfg.maxPhysicalMetric, cfg.resolution);
-        Noise noiseProbe(noise, noiseRange, cfg.physicalMetric, cfg.noisePlacement);
+        Noise noiseProbe(
+            noise,
+            noiseRange,
+            cfg.physicalMetric,
+            cfg.noisePlacement,
+            cfg.decompositionApproximationTolerance);
         if (simulatorIdentifier == "StateVector" && noiseProbe.ContainsNonunitaryEffects()) {
           continue;
         }
@@ -111,7 +116,8 @@ void Simulate(
                       cfg.useFaultCountRange,
                       cfg.minFaultCount,
                       cfg.maxFaultCount,
-                      cfg.noisePlacement);
+                      cfg.noisePlacement,
+                      cfg.decompositionApproximationTolerance);
                 } else {
                   DirectSimulation(
                       resolvedCircuitConfig,
@@ -126,7 +132,8 @@ void Simulate(
                       cfg.confidenceLevel,
                       cfg.estimators,
                       cfg.parallel,
-                      cfg.noisePlacement);
+                      cfg.noisePlacement,
+                      cfg.decompositionApproximationTolerance);
                 }
 
                 if (!Quiet()) {
@@ -177,7 +184,8 @@ void Collate(
                     cfg.minFaultCount,
                     cfg.maxFaultCount,
                     cfg.forceCollation,
-                    cfg.noisePlacement);
+                    cfg.noisePlacement,
+                    cfg.decompositionApproximationTolerance);
               } catch (const std::exception& e) {
                 std::cerr << "\r\033[K\033[1A\033[2KERROR: Could not collate data for this configuration!\n"
                           << "\t" << e.what() << "\n\n";

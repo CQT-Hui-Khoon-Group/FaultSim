@@ -52,7 +52,8 @@ void Visualization(
           cfg.maxPhysicalMetric,
           cfg.resolution,
           CanonicalChannelPhysicalMetric("", "SweepFactors ChannelStrength"),
-          cfg.plotExtension);
+          cfg.plotExtension,
+          cfg.decompositionApproximationTolerance);
     } else if (sweepFactorRoot == "ChannelStrength") {
       RequireExactPhysicalSweepFactor(sweepFactor, sweepFactorRoot, sweepFactorAttribute);
       VisualizeChannelStrength(
@@ -61,7 +62,8 @@ void Visualization(
           cfg.maxPhysicalMetric,
           cfg.resolution,
           CanonicalChannelPhysicalMetric(sweepFactorAttribute, "SweepFactors ChannelStrength"),
-          cfg.plotExtension);
+          cfg.plotExtension,
+          cfg.decompositionApproximationTolerance);
     } else if (sweepFactor == "StratifiedTrialWeight") {
       VisualizeStratifiedTrialWeight(
           cfg.noises,
@@ -69,7 +71,8 @@ void Visualization(
           cfg.maxPhysicalMetric,
           cfg.resolution,
           CanonicalChannelPhysicalMetric("", "SweepFactors StratifiedTrialWeight"),
-          cfg.plotExtension);
+          cfg.plotExtension,
+          cfg.decompositionApproximationTolerance);
     } else if (sweepFactorRoot == "StratifiedTrialWeight") {
       RequireExactPhysicalSweepFactor(sweepFactor, sweepFactorRoot, sweepFactorAttribute);
       VisualizeStratifiedTrialWeight(
@@ -78,7 +81,8 @@ void Visualization(
           cfg.maxPhysicalMetric,
           cfg.resolution,
           CanonicalChannelPhysicalMetric(sweepFactorAttribute, "SweepFactors StratifiedTrialWeight"),
-          cfg.plotExtension);
+          cfg.plotExtension,
+          cfg.decompositionApproximationTolerance);
     } else if (sweepFactor == "Negativity") {
       VisualizeNegativity(
           cfg.noises,
@@ -86,7 +90,8 @@ void Visualization(
           cfg.maxPhysicalMetric,
           cfg.resolution,
           CanonicalChannelPhysicalMetric("", "SweepFactors Negativity"),
-          cfg.plotExtension);
+          cfg.plotExtension,
+          cfg.decompositionApproximationTolerance);
     } else if (sweepFactorRoot == "Negativity") {
       RequireExactPhysicalSweepFactor(sweepFactor, sweepFactorRoot, sweepFactorAttribute);
       VisualizeNegativity(
@@ -95,7 +100,8 @@ void Visualization(
           cfg.maxPhysicalMetric,
           cfg.resolution,
           CanonicalChannelPhysicalMetric(sweepFactorAttribute, "SweepFactors Negativity"),
-          cfg.plotExtension);
+          cfg.plotExtension,
+          cfg.decompositionApproximationTolerance);
     } else if (sweepFactor == "RejectionRanges") {
       VisualizeRejectionRanges(
           cfg,
@@ -113,7 +119,8 @@ void Visualization(
           cfg.resolution,
           CanonicalChannelPhysicalMetric("", "SweepFactors ProxyNegativity"),
           cfg.plotExtension,
-          cfg.verbose);
+          cfg.verbose,
+          cfg.decompositionApproximationTolerance);
     } else if (sweepFactorRoot == "ProxyNegativity") {
       RequireExactPhysicalSweepFactor(sweepFactor, sweepFactorRoot, sweepFactorAttribute);
       VisualizeProxyNegativity(
@@ -123,7 +130,8 @@ void Visualization(
           cfg.resolution,
           CanonicalChannelPhysicalMetric(sweepFactorAttribute, "SweepFactors ProxyNegativity"),
           cfg.plotExtension,
-          cfg.verbose);
+          cfg.verbose,
+          cfg.decompositionApproximationTolerance);
     } else if (sweepFactor == "FaultProbability") {
       VisualizeFaultProbability(
           cfg.noises,
@@ -131,7 +139,8 @@ void Visualization(
           cfg.maxPhysicalMetric,
           cfg.resolution,
           CanonicalChannelPhysicalMetric("", "SweepFactors FaultProbability"),
-          cfg.plotExtension);
+          cfg.plotExtension,
+          cfg.decompositionApproximationTolerance);
     } else if (sweepFactorRoot == "FaultProbability") {
       RequireExactPhysicalSweepFactor(sweepFactor, sweepFactorRoot, sweepFactorAttribute);
       VisualizeFaultProbability(
@@ -140,9 +149,10 @@ void Visualization(
           cfg.maxPhysicalMetric,
           cfg.resolution,
           CanonicalChannelPhysicalMetric(sweepFactorAttribute, "SweepFactors FaultProbability"),
-          cfg.plotExtension);
+          cfg.plotExtension,
+          cfg.decompositionApproximationTolerance);
     } else if (sweepFactorRoot == "SamplingDistribution" ||
-               sweepFactorRoot == "ExactDistribution") {
+               sweepFactorRoot == "QuasiDistribution") {
       RequireExactPhysicalSweepFactor(sweepFactor, sweepFactorRoot, sweepFactorAttribute);
       const std::string diagnosticPhysicalMetric =
           CanonicalChannelPhysicalMetric(sweepFactorAttribute, "SweepFactors " + sweepFactorRoot);
@@ -154,7 +164,8 @@ void Visualization(
           diagnosticPhysicalMetric,
           cfg.plotExtension,
           sweepFactorRoot,
-          true);
+          true,
+          cfg.decompositionApproximationTolerance);
       VisualizeDistributions(
           cfg.noises,
           cfg.minPhysicalMetric,
@@ -163,7 +174,8 @@ void Visualization(
           diagnosticPhysicalMetric,
           cfg.plotExtension,
           sweepFactorRoot,
-          false);
+          false,
+          cfg.decompositionApproximationTolerance);
     } else if (sweepFactorRoot == "FaultCount") {
       if (std::find(cfg.simulators.begin(), cfg.simulators.end(), "StabilizerState") != cfg.simulators.end()) {
         VisualizeFaultCountInternal(cfg, sweepFactorAttribute);
@@ -264,7 +276,8 @@ void VisualizeChannelInfidelitySweepCurves(
         cfg.physicalMetric,
         simulatorIdentifier,
         decoder,
-        cfg.noisePlacement);
+        cfg.noisePlacement,
+        cfg.decompositionApproximationTolerance);
 
     std::filesystem::path imageFilename = outputDir / experimentPath / ("Plot_" + GetTimestamp() + "." + cfg.plotExtension);
     if (ShouldInvalidateDataCache("Visualization", "")) {
@@ -312,7 +325,9 @@ void VisualizeChannelInfidelitySweepCurves(
           encoding,
           {decoder},
           simulatorIdentifier,
-          cfg.quickSimulation);
+          cfg.quickSimulation,
+          cfg.noisePlacement,
+          cfg.decompositionApproximationTolerance);
       const Noise& conversionNoise = conversionCircuit().noise;
       bool termContainsSkippedConversion = false;
       std::size_t validMetricConversionPoints = 0;
@@ -493,14 +508,20 @@ void VisualizeChannelStrength(
     double maxNoiseParameter,
     std::size_t resolution,
     const std::string& physicalMetric,
-    const std::string& plotExtension) {
+    const std::string& plotExtension,
+    const double decompositionApproximationTolerance) {
   const auto noiseRange =
       std::make_tuple(minNoiseParameter, maxNoiseParameter, resolution);
   std::vector<Noise> configuredNoises;
   configuredNoises.reserve(noises.size());
   std::size_t seriesCount = 0;
   for (const std::string& noiseScheme : noises) {
-    configuredNoises.emplace_back(noiseScheme, noiseRange, physicalMetric);
+    configuredNoises.emplace_back(
+        noiseScheme,
+        noiseRange,
+        physicalMetric,
+        NoisePlacement::after,
+        decompositionApproximationTolerance);
     const Noise& noise = configuredNoises.back();
     seriesCount += noise.GetChannelCount() * (noise.UseTwoQubitChannels() ? 2 : 1);
   }
@@ -549,7 +570,7 @@ void VisualizeChannelStrength(
             "Channel Strength | " + physicalMetricLabel + " | " + seriesLabel);
 
         const std::filesystem::path relativeSeriesPath =
-            std::filesystem::path(noise.GetNoiseIdentifier(true)) /
+            std::filesystem::path(noise.GetNoiseCacheIdentifier(true)) /
             ("Channel_" + std::to_string(channelIndex)) /
             channelIdentifierPath /
             (std::to_string(arity) + "Q");
@@ -624,14 +645,20 @@ void VisualizeFaultProbability(
     double maxNoiseParameter,
     std::size_t resolution,
     const std::string& physicalMetric,
-    const std::string& plotExtension) {
+    const std::string& plotExtension,
+    const double decompositionApproximationTolerance) {
   const auto noiseRange =
       std::make_tuple(minNoiseParameter, maxNoiseParameter, resolution);
   std::vector<Noise> configuredNoises;
   configuredNoises.reserve(noises.size());
   std::size_t seriesCount = 0;
   for (const std::string& noiseScheme : noises) {
-    configuredNoises.emplace_back(noiseScheme, noiseRange, physicalMetric);
+    configuredNoises.emplace_back(
+        noiseScheme,
+        noiseRange,
+        physicalMetric,
+        NoisePlacement::after,
+        decompositionApproximationTolerance);
     const Noise& noise = configuredNoises.back();
     seriesCount += noise.GetChannelCount() * (noise.UseTwoQubitChannels() ? 2 : 1);
   }
@@ -680,7 +707,7 @@ void VisualizeFaultProbability(
             "Fault Probability | " + physicalMetricLabel + " | " + seriesLabel);
 
         const std::filesystem::path relativeSeriesPath =
-            std::filesystem::path(noise.GetNoiseIdentifier(true)) /
+            std::filesystem::path(noise.GetNoiseCacheIdentifier(true)) /
             ("Channel_" + std::to_string(channelIndex)) /
             channelIdentifierPath /
             (std::to_string(arity) + "Q");
@@ -707,7 +734,10 @@ void VisualizeFaultProbability(
           const double channelInfidelity =
               channel().ResolveChannelInfidelity(noiseParameter, arity, physicalMetric);
           const auto& samplingDistribution =
-              channel().GetSamplingDistribution(channelInfidelity, arity);
+              channel().GetSamplingDistribution(
+                  channelInfidelity,
+                  arity,
+                  noise.GetDecompositionApproximationTolerance());
 
           double faultProbability = 0.0;
           for (const auto& [operation, probability] : samplingDistribution) {
@@ -763,14 +793,20 @@ void VisualizeNegativity(
     double maxNoiseParameter,
     std::size_t resolution,
     const std::string& physicalMetric,
-    const std::string& plotExtension) {
+    const std::string& plotExtension,
+    const double decompositionApproximationTolerance) {
   const auto noiseRange =
       std::make_tuple(minNoiseParameter, maxNoiseParameter, resolution);
   std::vector<Noise> configuredNoises;
   configuredNoises.reserve(noises.size());
   std::size_t seriesCount = 0;
   for (const std::string& noiseScheme : noises) {
-    configuredNoises.emplace_back(noiseScheme, noiseRange, physicalMetric);
+    configuredNoises.emplace_back(
+        noiseScheme,
+        noiseRange,
+        physicalMetric,
+        NoisePlacement::after,
+        decompositionApproximationTolerance);
     const Noise& noise = configuredNoises.back();
     seriesCount += noise.GetChannelCount() * (noise.UseTwoQubitChannels() ? 2 : 1);
   }
@@ -819,7 +855,7 @@ void VisualizeNegativity(
             "Negativity | " + physicalMetricLabel + " | " + seriesLabel);
 
         const std::filesystem::path relativeSeriesPath =
-            std::filesystem::path(noise.GetNoiseIdentifier(true)) /
+            std::filesystem::path(noise.GetNoiseCacheIdentifier(true)) /
             ("Channel_" + std::to_string(channelIndex)) /
             channelIdentifierPath /
             (std::to_string(arity) + "Q");
@@ -831,18 +867,21 @@ void VisualizeNegativity(
         double channelYMin = std::numeric_limits<double>::max();
         double channelYMax = -std::numeric_limits<double>::max();
         for (const double noiseParameter : noiseParameters) {
-          std::unordered_map<std::string, double> exactDistribution;
+          std::unordered_map<std::string, double> quasiDistribution;
           try {
             const double channelInfidelity =
                 channel().ResolveChannelInfidelity(noiseParameter, arity, physicalMetric);
-            exactDistribution =
-                channel().GetExactDistribution(channelInfidelity, arity);
+            quasiDistribution =
+                channel().GetQuasiDistribution(
+                    channelInfidelity,
+                    arity,
+                    noise.GetDecompositionApproximationTolerance());
           } catch (const std::exception&) {
             continue;
           }
 
           double negativity = 0.0;
-          for (const auto& [operation, quasiProbability] : exactDistribution) {
+          for (const auto& [operation, quasiProbability] : quasiDistribution) {
             (void)operation;
             if (quasiProbability < 0.0) {
               negativity += std::abs(quasiProbability);
@@ -921,14 +960,20 @@ void VisualizeProxyNegativity(
     std::size_t resolution,
     const std::string& physicalMetric,
     const std::string& plotExtension,
-    bool verbose) {
+    bool verbose,
+    const double decompositionApproximationTolerance) {
   const auto noiseRange =
       std::make_tuple(minNoiseParameter, maxNoiseParameter, resolution);
   std::vector<Noise> configuredNoises;
   configuredNoises.reserve(noises.size());
   std::size_t seriesCount = 0;
   for (const std::string& noiseScheme : noises) {
-    configuredNoises.emplace_back(noiseScheme, noiseRange, physicalMetric);
+    configuredNoises.emplace_back(
+        noiseScheme,
+        noiseRange,
+        physicalMetric,
+        NoisePlacement::after,
+        decompositionApproximationTolerance);
     const Noise& noise = configuredNoises.back();
     seriesCount += noise.GetChannelCount() * (noise.UseTwoQubitChannels() ? 2 : 1);
   }
@@ -979,7 +1024,7 @@ void VisualizeProxyNegativity(
             "Proxy Negativity | " + physicalMetricLabel + " | " + seriesLabel);
 
         const std::filesystem::path relativeSeriesPath =
-            std::filesystem::path(noise.GetNoiseIdentifier(true)) /
+            std::filesystem::path(noise.GetNoiseCacheIdentifier(true)) /
             ("Channel_" + std::to_string(channelIndex)) /
             channelIdentifierPath /
             (std::to_string(arity) + "Q");
@@ -991,24 +1036,27 @@ void VisualizeProxyNegativity(
         double channelYMin = std::numeric_limits<double>::max();
         double channelYMax = -std::numeric_limits<double>::max();
         for (const double noiseParameter : noiseParameters) {
-          std::unordered_map<std::string, double> exactDistribution;
+          std::unordered_map<std::string, double> quasiDistribution;
           try {
             const double channelInfidelity =
                 channel().ResolveChannelInfidelity(noiseParameter, arity, physicalMetric);
-            exactDistribution =
-                channel().GetExactDistribution(channelInfidelity, arity);
+            quasiDistribution =
+                channel().GetQuasiDistribution(
+                    channelInfidelity,
+                    arity,
+                    noise.GetDecompositionApproximationTolerance());
           } catch (const std::exception&) {
             continue;
           }
 
           double identityWeight = 0.0;
-          if (exactDistribution.contains("I")) {
-            identityWeight = exactDistribution.at("I");
+          if (quasiDistribution.contains("I")) {
+            identityWeight = quasiDistribution.at("I");
           }
           const double gamma = 1.0 - identityWeight;
 
           double proxyNegativity = 0.0;
-          for (const auto& [operation, quasiProbability] : exactDistribution) {
+          for (const auto& [operation, quasiProbability] : quasiDistribution) {
             (void)operation;
             if (quasiProbability < 0.0) {
               proxyNegativity += std::abs(quasiProbability) / gamma;
@@ -1100,14 +1148,20 @@ void VisualizeStratifiedTrialWeight(
     double maxNoiseParameter,
     std::size_t resolution,
     const std::string& physicalMetric,
-    const std::string& plotExtension) {
+    const std::string& plotExtension,
+    const double decompositionApproximationTolerance) {
   const auto noiseRange =
       std::make_tuple(minNoiseParameter, maxNoiseParameter, resolution);
   std::vector<Noise> configuredNoises;
   configuredNoises.reserve(noises.size());
   std::size_t seriesCount = 0;
   for (const std::string& noiseScheme : noises) {
-    configuredNoises.emplace_back(noiseScheme, noiseRange, physicalMetric);
+    configuredNoises.emplace_back(
+        noiseScheme,
+        noiseRange,
+        physicalMetric,
+        NoisePlacement::after,
+        decompositionApproximationTolerance);
     const Noise& noise = configuredNoises.back();
     seriesCount += noise.GetChannelCount() * (noise.UseTwoQubitChannels() ? 2 : 1);
   }
@@ -1163,33 +1217,36 @@ void VisualizeStratifiedTrialWeight(
             "Stratified Trial Weight | " + physicalMetricLabel + " | " + seriesLabel);
 
         const std::filesystem::path relativeSeriesPath =
-            std::filesystem::path(noise.GetNoiseIdentifier(true)) /
+            std::filesystem::path(noise.GetNoiseCacheIdentifier(true)) /
             ("Channel_" + std::to_string(channelIndex)) /
             channelIdentifierPath /
             (std::to_string(arity) + "Q");
         const std::filesystem::path channelDataDir = dataDir / relativeSeriesPath;
         const std::filesystem::path channelOutputDir = outputDir / relativeSeriesPath;
 
-        std::unordered_map<std::string, double> exactDistribution;
+        std::unordered_map<std::string, double> quasiDistribution;
         try {
           const double channelInfidelity =
               channel().ResolveChannelInfidelity(
                   REFERENCE_NOISE_PARAMETER, arity, physicalMetric);
-          exactDistribution =
-              channel().GetExactDistribution(channelInfidelity, arity);
+          quasiDistribution =
+              channel().GetQuasiDistribution(
+                  channelInfidelity,
+                  arity,
+                  noise.GetDecompositionApproximationTolerance());
         } catch (const std::exception&) {
           progressBar.EndTask();
           continue;
         }
 
         double identityWeight = 0.0;
-        if (exactDistribution.contains("I")) {
-          identityWeight = exactDistribution.at("I");
+        if (quasiDistribution.contains("I")) {
+          identityWeight = quasiDistribution.at("I");
         }
         const double gamma = 1.0 - identityWeight;
 
         double proxyNegativity = 0.0;
-        for (const auto& [operation, quasiProbability] : exactDistribution) {
+        for (const auto& [operation, quasiProbability] : quasiDistribution) {
           (void)operation;
           if (quasiProbability < 0.0) {
             proxyNegativity += std::abs(quasiProbability) / gamma;
@@ -1382,7 +1439,9 @@ void VisualizeRejectionRanges(
               encodingScheme,
               cfg.decoders,
               "StabilizerState",
-              cfg.quickSimulation);
+              cfg.quickSimulation,
+              cfg.noisePlacement,
+              cfg.decompositionApproximationTolerance);
           if (!circuit().noise.RelativePhysicalMetricValues()) {
             ++absoluteConfigurationCount;
             progressBar.EndTask();
@@ -1441,12 +1500,12 @@ void VisualizeRejectionRanges(
               dataDir /
               circuit().GetCircuitIdentifier(true) /
               circuit().encoding().GetEncodingIdentifier(true) /
-              circuit().noise.GetNoiseIdentifier(true);
+              circuit().noise.GetNoiseCacheIdentifier(true);
           const std::filesystem::path seriesOutputDir =
               outputDir /
               circuit().GetCircuitIdentifier(true) /
               circuit().encoding().GetEncodingIdentifier(true) /
-              circuit().noise.GetNoiseIdentifier(true);
+              circuit().noise.GetNoiseCacheIdentifier(true);
           std::filesystem::create_directories(seriesDataDir);
           std::filesystem::create_directories(seriesOutputDir);
           const std::filesystem::path seriesDataFile =
@@ -1629,10 +1688,11 @@ void VisualizeDistributions(
     const std::string& physicalMetric,
     const std::string& plotExtension,
     const std::string& distributionType,
-    bool normalize) {
+    bool normalize,
+    const double decompositionApproximationTolerance) {
   bool isSampling =
       distributionType == "SamplingDistribution";
-  std::string formattedDistributionType = isSampling ? "Sampling Distribution" : "Exact Distribution";
+  std::string formattedDistributionType = isSampling ? "Sampling Distribution" : "Quasi Distribution";
   std::string yAxisLabel = isSampling ? "Probability" : "Quasi-Probability";
   std::string locDistributionType = distributionType;
   if (normalize) {
@@ -1662,7 +1722,12 @@ void VisualizeDistributions(
   configuredNoises.reserve(noises.size());
   std::size_t seriesCount = 0;
   for (const std::string& noiseScheme : noises) {
-    configuredNoises.emplace_back(noiseScheme, noiseRange, physicalMetric);
+    configuredNoises.emplace_back(
+        noiseScheme,
+        noiseRange,
+        physicalMetric,
+        NoisePlacement::after,
+        decompositionApproximationTolerance);
     const Noise& noise = configuredNoises.back();
     seriesCount += noise.GetChannelCount() * (noise.UseTwoQubitChannels() ? 2 : 1);
   }
@@ -1686,7 +1751,7 @@ void VisualizeDistributions(
             formattedDistributionType + " | " + physicalMetricLabel + " | " + seriesLabel);
 
         const std::filesystem::path relativeSeriesPath =
-            std::filesystem::path(noise.GetNoiseIdentifier(true)) /
+            std::filesystem::path(noise.GetNoiseCacheIdentifier(true)) /
             ("Channel_" + std::to_string(channelIndex)) /
             channelIdentifierPath /
             (std::to_string(arity) + "Q");
@@ -1696,7 +1761,7 @@ void VisualizeDistributions(
         std::filesystem::create_directories(channelDataDir);
 
         auto GetDistribution =
-            [&channel, arity, isSampling, normalize, &physicalMetric](
+            [&channel, &noise, arity, isSampling, normalize, &physicalMetric](
                 const double noiseParameter) {
               std::unordered_map<std::string, double> distribution;
               const double channelInfidelity =
@@ -1704,10 +1769,16 @@ void VisualizeDistributions(
                       noiseParameter, arity, physicalMetric);
               if (isSampling) {
                 distribution =
-                    channel().GetSamplingDistribution(channelInfidelity, arity);
+                    channel().GetSamplingDistribution(
+                        channelInfidelity,
+                        arity,
+                        noise.GetDecompositionApproximationTolerance());
               } else {
                 distribution =
-                    channel().GetExactDistribution(channelInfidelity, arity);
+                    channel().GetQuasiDistribution(
+                        channelInfidelity,
+                        arity,
+                        noise.GetDecompositionApproximationTolerance());
               }
 
               if (normalize) {
@@ -1973,7 +2044,10 @@ void VisualizeSweepFactorCurves(
 
         colorIndex = 0;
         for (const auto& noise : cfg.noises) {
-          const auto noiseIdentifier = Noise::ConstructNoiseIdentifier(noise, true);
+          const auto noiseIdentifier = Noise::ConstructNoiseCacheIdentifier(
+              noise,
+              cfg.decompositionApproximationTolerance,
+              true);
 
           for (const auto& [sweepFactorType, componentSweepFactor] : relevantSweepFactorInfo) {
             progressBar.StartTask();
@@ -2021,7 +2095,8 @@ void VisualizeSweepFactorCurves(
                     cfg.physicalMetric,
                     simulator,
                     decoder,
-                    cfg.noisePlacement);
+                    cfg.noisePlacement,
+                    cfg.decompositionApproximationTolerance);
                 const std::filesystem::path dataFilename = inputDir / experimentPath / "Fit_Data.txt";
                 if (!std::filesystem::exists(dataFilename)) {
                   continue;

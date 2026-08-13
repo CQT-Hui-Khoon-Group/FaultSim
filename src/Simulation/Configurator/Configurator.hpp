@@ -152,6 +152,15 @@ class Configurator {
     std::size_t batchSize;
 
     ///////////////////////////////////////////
+    /// @brief Relative PTM tolerance used for approximate stabilizer-channel decompositions.
+    ///
+    /// Zero selects the exact quasi-distribution workflow. Positive values
+    /// enable certified approximate decompositions without changing Kraus-map
+    /// evolution in state-vector or density-matrix simulators.
+    ///////////////////////////////////////////
+    double decompositionApproximationTolerance = 0.0;
+
+    ///////////////////////////////////////////
     /// @brief Maximum configured physical noise parameter to simulate.
     ///////////////////////////////////////////
     double maxPhysicalMetric;
