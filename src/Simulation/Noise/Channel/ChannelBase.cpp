@@ -2949,7 +2949,6 @@ ChannelBase::LoadApproximateQuasiDistributionFromFile(
       GetChannelDir() /
       GetChannelIdentifier(true) /
       "ApproximateQuasiDistributions" /
-      "V1" /
       ("Tolerance_" +
        std::to_string(QuantizeDouble(approximationTolerance))) /
       (std::to_string(numQubits) + "q_" +
@@ -2968,7 +2967,6 @@ void ChannelBase::SaveApproximateQuasiDistributionToFile(
       GetChannelDir() /
       GetChannelIdentifier(true) /
       "ApproximateQuasiDistributions" /
-      "V1" /
       ("Tolerance_" +
        std::to_string(QuantizeDouble(approximationTolerance))) /
       (std::to_string(numQubits) + "q_" +
@@ -3017,7 +3015,6 @@ ChannelBase::LoadApproximateSamplingDistributionFromFile(
       GetChannelDir() /
       GetChannelIdentifier(true) /
       "ApproximateSamplingDistributions" /
-      "V1" /
       ("Tolerance_" +
        std::to_string(QuantizeDouble(approximationTolerance))) /
       (std::to_string(numQubits) + "q_" +
@@ -3036,7 +3033,6 @@ void ChannelBase::SaveApproximateSamplingDistributionToFile(
       GetChannelDir() /
       GetChannelIdentifier(true) /
       "ApproximateSamplingDistributions" /
-      "V1" /
       ("Tolerance_" +
        std::to_string(QuantizeDouble(approximationTolerance))) /
       (std::to_string(numQubits) + "q_" +

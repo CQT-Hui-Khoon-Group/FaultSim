@@ -2340,6 +2340,40 @@ TEST_F(ChannelCalculationsTest, SparseApproximateChannelDistributionTwoQubit) {
 }
 
 ///////////////////////////////////////////
+/// @brief Symmetric two-qubit approximation ties retain deterministic support across nearby targets.
+///////////////////////////////////////////
+TEST_F(ChannelCalculationsTest, SymmetricTwoQubitApproximationSupportIsStableAcrossRoundoffTies) {
+    const auto& stabilizerPTMs2Q = GetStabilizerChannelPTMs(2);
+    const std::tuple<double, double, std::size_t> noiseRange{
+        1e-3,
+        1e-2,
+        3};
+    Channel channel("AmplitudeDamping", noiseRange);
+
+    for (const double targetInfidelity : {
+             1e-3,
+             1.0001e-3,
+             1.0003e-3}) {
+        SCOPED_TRACE(ToScientificString(targetInfidelity));
+        const Eigen::MatrixXd targetPTM =
+            channel().GetPauliTransferMatrix(
+                targetInfidelity,
+                2);
+        const auto approximation =
+            CalculateSparseApproximateChannelDistribution(
+                targetPTM,
+                targetInfidelity,
+                0.1,
+                stabilizerPTMs2Q);
+
+        ASSERT_EQ(approximation.size(), 2u);
+        EXPECT_TRUE(approximation.contains("I"));
+        EXPECT_TRUE(approximation.contains("RIZ"));
+        EXPECT_FALSE(approximation.contains("RZI"));
+    }
+}
+
+///////////////////////////////////////////
 /// @brief Approximate non-stabilizer reconstructions have positive-semidefinite Choi matrices.
 ///////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, ApproximateNonstabilizerReconstructionsAreCptp) {

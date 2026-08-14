@@ -2284,13 +2284,11 @@ TEST_F(ChannelImplementationsStandaloneTest, ApproximateDistributionCachesRegene
     const std::filesystem::path quasiPath =
         channelDirectory /
         "ApproximateQuasiDistributions" /
-        "V1" /
         toleranceDirectory /
         distributionFile;
     const std::filesystem::path samplingPath =
         channelDirectory /
         "ApproximateSamplingDistributions" /
-        "V1" /
         toleranceDirectory /
         distributionFile;
 

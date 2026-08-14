@@ -364,10 +364,11 @@ TEST_F(NoiseTest, DecompositionApproximationToleranceCacheIdentity) {
     EXPECT_NE(
         exactNoise.GetNoiseCacheIdentifier(),
         approximateNoise.GetNoiseCacheIdentifier());
-    EXPECT_NE(
-        approximateNoise.GetNoiseCacheIdentifier().find(
-            "DecompositionApproximationTolerance"),
-        std::string::npos);
+    EXPECT_EQ(
+        approximateNoise.GetNoiseCacheIdentifier(),
+        approximateNoise.GetNoiseIdentifier() +
+            "__DecompositionApproximationTolerance_" +
+            std::to_string(QuantizeDouble(0.05)));
     EXPECT_DOUBLE_EQ(
         approximateNoise.GetDecompositionApproximationTolerance(),
         0.05);

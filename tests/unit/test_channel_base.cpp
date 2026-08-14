@@ -545,13 +545,11 @@ TEST_F(ChannelBaseTest, ApproximateQuasiDistributionCertificationAndCaching) {
     EXPECT_TRUE(std::filesystem::exists(
         channelDirectory /
         "ApproximateQuasiDistributions" /
-        "V1" /
         ("Tolerance_" + std::to_string(
             QuantizeDouble(approximationTolerance)))));
     EXPECT_TRUE(std::filesystem::exists(
         channelDirectory /
         "ApproximateSamplingDistributions" /
-        "V1" /
         ("Tolerance_" + std::to_string(
             QuantizeDouble(approximationTolerance)))));
 

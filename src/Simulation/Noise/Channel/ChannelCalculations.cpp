@@ -345,12 +345,20 @@ FindCertifiedStochasticApproximation(
   };
   std::optional<std::unordered_map<std::string, double>> bestCandidate;
   double bestCandidateError = std::numeric_limits<double>::infinity();
+  const double candidateErrorTieTolerance =
+      64.0 * std::numeric_limits<double>::epsilon() *
+      std::max(1.0, targetPTM.norm());
+  const auto IsStrictlyBetterCandidate = [&](double candidateError) {
+    return !bestCandidate ||
+        candidateError <
+            bestCandidateError - candidateErrorTieTolerance;
+  };
   for (const std::string& label : candidateLabels) {
     const std::array<std::pair<std::string, double>, 1> components = {
         std::pair<std::string, double>{label, 1.0}};
     if (auto candidate = BuildDilutedCandidate(components)) {
       const double candidateError = CandidatePTMError(*candidate);
-      if (candidateError < bestCandidateError) {
+      if (IsStrictlyBetterCandidate(candidateError)) {
         bestCandidate = std::move(candidate);
         bestCandidateError = candidateError;
       }
@@ -378,7 +386,7 @@ FindCertifiedStochasticApproximation(
                 1.0 - leftWeight}};
         if (auto candidate = BuildDilutedCandidate(components)) {
           const double candidateError = CandidatePTMError(*candidate);
-          if (candidateError < bestCandidateError) {
+          if (IsStrictlyBetterCandidate(candidateError)) {
             bestCandidate = std::move(candidate);
             bestCandidateError = candidateError;
           }
