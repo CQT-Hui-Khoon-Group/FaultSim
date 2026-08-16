@@ -249,10 +249,8 @@ std::size_t Noise::GetChannelCount() const {
 }
 
 bool Noise::ContainsNonunitaryEffects() const {
-  for (const auto& channelLabel : channelLabels) {
-    const auto [channelType, channelArgs] = ParseParameterizedIdentifier(channelLabel);
-    (void)(channelArgs);
-    if (!UNITARY_CHANNELS.contains(channelType)) {
+  for (const Channel& channel : channels) {
+    if (!channel().IsUnitary()) {
       return true;
     }
   }

@@ -25,7 +25,6 @@
 #include <string>
 #include <tuple>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -39,13 +38,6 @@
 /// Default directory for noise configuration files.
 /////////////////////////////////////////////////////////////
 inline std::filesystem::path NOISE_CONFIG_DIR = "Configs/Noise/";
-
-/////////////////////////////////////////////////////////////
-/// Channel type identifiers that evolve as unitary Kraus maps only.
-/////////////////////////////////////////////////////////////
-inline const std::unordered_set<std::string> UNITARY_CHANNELS = {
-    "Unitary",
-};
 
 ////////////////////////////////////////////////////////////
 /// @class Noise

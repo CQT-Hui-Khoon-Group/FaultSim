@@ -13,6 +13,7 @@
 #include "Channel.hpp"
 
 #include "AmplitudeDamping.hpp"
+#include "Composition.hpp"
 #include "Depolarizing.hpp"
 #include "Mixture.hpp"
 #include "Nonunitary.hpp"
@@ -47,6 +48,8 @@ Channel::Channel(
     channelBase = std::make_unique<StochasticStabilizer>(channelArgs, noiseRange);
   } else if (channelType == "Mixture") {
     channelBase = std::make_unique<Mixture>(channelArgs, noiseRange);
+  } else if (channelType == "Composition") {
+    channelBase = std::make_unique<Composition>(channelArgs, noiseRange);
   } else if (channelType == "PauliTwirling") {
     channelBase = std::make_unique<PauliTwirling>(channelArgs, noiseRange);
   }
@@ -90,6 +93,8 @@ std::string Channel::ConstructChannelIdentifier(
     channelArgs = StochasticStabilizer::NormalizeArgumentFormat(channelArgs);
   } else if (channelType == "Mixture") {
     channelArgs = Mixture::NormalizeArgumentFormat(channelArgs);
+  } else if (channelType == "Composition") {
+    channelArgs = Composition::NormalizeArgumentFormat(channelArgs);
   } else if (channelType == "PauliTwirling") {
     channelArgs = PauliTwirling::NormalizeArgumentFormat(channelArgs);
   }

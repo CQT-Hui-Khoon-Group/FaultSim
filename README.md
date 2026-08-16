@@ -57,6 +57,7 @@ FaultSim/
 │       │   │   ├── ChannelBase.hpp
 │       │   │   ├── Depolarizing.hpp
 │       │   │   ├── AmplitudeDamping.hpp
+│       │   │   ├── Composition.hpp
 │       │   │   ├── PauliTwirling.hpp
 │       │   │   ├── Nonunitary.hpp
 │       │   │   └── Unitary.hpp
@@ -137,6 +138,7 @@ The noise system models quantum noise with two components:
 - **`NonunitaryWithDilutedUnitaryKraus`**: Fixed-angle random-unitary errors diluted by an identity branch
 - **`StochasticStabilizer`**: Persisted nonnegative stabilizer-channel mixtures with exact sampling distributions
 - **`Mixture`**: Recursively weighted convex mixtures of registered channels
+- **`Composition`**: Ordered compositions whose positive constants set relative child WRST infidelities
 - **`PauliTwirling`**: Pauli-twirled channel approximations
 
 #### Localization (`src/Simulation/Noise/Localization/`)
@@ -286,6 +288,13 @@ Visualize = True
 ClearCache = False
 ClearData =
 ```
+
+Ordered channel composition uses alternating relative-WRST ratios and complete
+child identifiers. For example,
+`Composition(2|AmplitudeDamping|1|Unitary(Z))` applies `Unitary(Z)` first and
+then `AmplitudeDamping`, with child WRST infidelities in a fixed `2:1` ratio.
+The ratios do not multiply channel matrices; FaultSim calibrates their common
+scale so the completed composition reaches the configured physical metric.
 
 `NoisePlacement` accepts `Before` or `After` and defaults to `After` when omitted.
 It controls noise around ordinary operations; reset noise is always applied after

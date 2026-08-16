@@ -12,6 +12,7 @@
 /// - NonunitaryWithDilutedUnitaryKraus channel with fixed-angle identity dilution
 /// - StochasticStabilizer channel with persisted nonnegative stabilizer mixtures
 /// - Mixture channel with recursively composed weighted child channels
+/// - Composition channel with ordered relative-infidelity child channels
 /// - Channel parameter parsing and validation
 /// - Channel-specific mathematical properties
 ///
@@ -33,6 +34,7 @@
 #include <Simulation/Noise/Channel/NonunitaryWithUnitaryKraus.hpp>
 #include <Simulation/Noise/Channel/StochasticStabilizer.hpp>
 #include <Simulation/Noise/Channel/Mixture.hpp>
+#include <Simulation/Noise/Channel/Composition.hpp>
 #include <Simulation/Noise/Channel/PauliTwirling.hpp>
 #include <Simulation/Noise/Channel/ChannelBase.hpp>
 #include <Simulation/Noise/Channel/ChannelCalculations.hpp>
@@ -2224,7 +2226,8 @@ TEST_F(ChannelImplementationsStandaloneTest, NestedApproximateDistributionCaches
     const double approximationTolerance = 0.05;
     const std::vector<std::string> wrappedChannels = {
         "PauliTwirling(AmplitudeDamping)",
-        "Mixture(2|Depolarizing|1|Unitary(Z))"};
+        "Mixture(2|Depolarizing|1|Unitary(Z))",
+        "Composition(2|AmplitudeDamping|1|Unitary(Z))"};
 
     for (const std::string& channelIdentifier : wrappedChannels) {
         Channel channel(channelIdentifier, noiseRange);
@@ -2242,7 +2245,9 @@ TEST_F(ChannelImplementationsStandaloneTest, NestedApproximateDistributionCaches
         CLEAR_DATA_TARGETS = {
             channelIdentifier.starts_with("PauliTwirling")
                 ? "AmplitudeDamping"
-                : "Unitary(Z)"};
+                : channelIdentifier.starts_with("Mixture")
+                    ? "Unitary(Z)"
+                    : "AmplitudeDamping"};
         Channel invalidatingChannel(channelIdentifier, noiseRange);
         CLEAR_DATA_TARGETS = priorClearDataTargets;
         EXPECT_FALSE(std::filesystem::exists(approximateCacheDirectory));
@@ -3514,6 +3519,482 @@ TEST_F(MixedUnitaryChannelTest, MixtureMetricVerificationAcrossComponentFamilies
                         numQubits)),
                 directAverage,
                 std::max(1e-10, directAverage * 1e-3));
+        }
+    }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Composition identifiers preserve order, normalize ratios, and reject malformed inputs.
+////////////////////////////////////////////////////////////
+TEST_F(MixedUnitaryChannelTest, CompositionNormalizationFactoryAndClone) {
+    const std::string canonicalComposition =
+        "2|AmplitudeDamping|1|Unitary(Z)";
+    EXPECT_EQ(
+        Composition::NormalizeArgumentFormat(
+            " 4 | AmplitudeDamping | 2 | Unitary(z) "),
+        canonicalComposition);
+    EXPECT_EQ(
+        Composition::NormalizeArgumentFormat(
+            "0.2|AmplitudeDamping|0.1|Unitary(Z)"),
+        canonicalComposition);
+    EXPECT_EQ(
+        Composition::NormalizeArgumentFormat(
+            "1|Unitary(Z)|2|AmplitudeDamping"),
+        "1|Unitary(Z)|2|AmplitudeDamping");
+    EXPECT_EQ(
+        Composition::NormalizeArgumentFormat(
+            "1|Unitary(Z)|1|Unitary(Z)"),
+        "1|Unitary(Z)|1|Unitary(Z)");
+    EXPECT_NE(
+        Composition::NormalizeArgumentFormat(
+            "2|AmplitudeDamping|1|Unitary(Z)"),
+        Composition::NormalizeArgumentFormat(
+            "1|Unitary(Z)|2|AmplitudeDamping"));
+
+    EXPECT_NO_THROW(
+        (void)Channel::ConstructChannelIdentifier(
+            "Composition(1|Composition(2|Unitary(X)|1|Unitary(Z))|1|Mixture(1|AmplitudeDamping|1|Depolarizing))"));
+
+    for (const std::string& invalidArgs : {
+             std::string(""),
+             std::string("1|AmplitudeDamping"),
+             std::string("1|AmplitudeDamping|1"),
+             std::string("0|AmplitudeDamping|1|Unitary(Z)"),
+             std::string("-1|AmplitudeDamping|1|Unitary(Z)"),
+             std::string("nan|AmplitudeDamping|1|Unitary(Z)"),
+             std::string("inf|AmplitudeDamping|1|Unitary(Z)"),
+             std::string("1,AmplitudeDamping,1,Unitary(Z)"),
+             std::string("1|UnknownChannel|1|Unitary(Z)"),
+             std::string("1|AmplitudeDamping|1|Unitary(Z")}) {
+        EXPECT_THROW(
+            Composition::NormalizeArgumentFormat(invalidArgs),
+            std::invalid_argument)
+            << invalidArgs;
+    }
+
+    ScopedResourcesPath scopedResources(
+        std::filesystem::temp_directory_path() /
+        "FaultSimCompositionFactory");
+    const std::tuple<double, double, std::size_t> noiseRange =
+        {1e-6, 1e-1, 7};
+    Channel composition(
+        "Composition(4|AmplitudeDamping|2|Unitary(z))",
+        noiseRange);
+    EXPECT_EQ(
+        composition().GetChannelIdentifier(),
+        "Composition(" + canonicalComposition + ")");
+    EXPECT_EQ(
+        composition().Clone()->GetChannelIdentifier(),
+        composition().GetChannelIdentifier());
+    const std::string filesystemIdentifier =
+        Channel::ConstructChannelIdentifier(
+            composition().GetChannelIdentifier(),
+            true);
+    EXPECT_EQ(
+        filesystemIdentifier.find_first_of("()|"),
+        std::string::npos);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief One- and two-qubit compositions match direct ordered PTM and state evolution.
+////////////////////////////////////////////////////////////
+TEST_F(MixedUnitaryChannelTest, CompositionMatchesOrderedChildChannels) {
+    ScopedResourcesPath scopedResources(
+        std::filesystem::temp_directory_path() /
+        "FaultSimCompositionDirectConstruction");
+    const std::tuple<double, double, std::size_t> noiseRange =
+        {1e-8, 1e-1, 9};
+    Composition composition(
+        "2|AmplitudeDamping|1|Unitary(X)",
+        noiseRange);
+    AmplitudeDamping amplitudeDamping(
+        "",
+        noiseRange);
+    Unitary unitaryX(
+        "X",
+        noiseRange);
+    ChannelBase& compositionBase = composition;
+    constexpr double latentStrength = 1e-3;
+
+    for (const std::size_t numQubits :
+         {std::size_t{1}, std::size_t{2}}) {
+        const auto dampingKraus =
+            amplitudeDamping.GetKrausOperators(
+                2.0 * latentStrength,
+                numQubits);
+        const auto unitaryKraus =
+            unitaryX.GetKrausOperators(
+                latentStrength,
+                numQubits);
+        EXPECT_NEAR(
+            CalculateChannelInfidelity(dampingKraus),
+            2.0 * latentStrength,
+            2e-6);
+        EXPECT_NEAR(
+            CalculateChannelInfidelity(unitaryKraus),
+            latentStrength,
+            1e-6);
+
+        const auto composedKraus =
+            compositionBase.GenerateKrausOperators(
+                latentStrength,
+                numQubits);
+        ExpectKrausCompletenessIdentity(
+            composedKraus,
+            "Composition direct construction",
+            1e-10);
+        const Eigen::MatrixXd expectedPtm =
+            ComputePauliTransferMatrix(dampingKraus) *
+            ComputePauliTransferMatrix(unitaryKraus);
+        const Eigen::MatrixXd actualPtm =
+            ComputePauliTransferMatrix(composedKraus);
+        EXPECT_TRUE(actualPtm.isApprox(expectedPtm, 1e-9));
+
+        const Eigen::MatrixXcd choi =
+            ConstructChoiFromKraus(composedKraus);
+        const Eigen::MatrixXcd hermitianChoi =
+            0.5 * (choi + choi.adjoint());
+        Eigen::SelfAdjointEigenSolver<Eigen::MatrixXcd>
+            choiSolver(hermitianChoi);
+        ASSERT_EQ(
+            choiSolver.info(),
+            Eigen::Success);
+        EXPECT_GE(
+            choiSolver.eigenvalues().minCoeff(),
+            -1e-10);
+
+        const Eigen::Index dimension =
+            static_cast<Eigen::Index>(
+                std::size_t{1} << numQubits);
+        Eigen::VectorXcd state =
+            Eigen::VectorXcd::Zero(dimension);
+        state(dimension - 1) = 1.0;
+        const Eigen::MatrixXcd rho =
+            state * state.adjoint();
+        const Eigen::MatrixXcd expectedState =
+            ApplyChannel(
+                dampingKraus,
+                ApplyChannel(unitaryKraus, rho));
+        const Eigen::MatrixXcd actualState =
+            ApplyChannel(composedKraus, rho);
+        EXPECT_TRUE(actualState.isApprox(expectedState, 1e-9));
+
+        const double finalWrst =
+            CalculateChannelInfidelity(composedKraus);
+        const double finalAverage =
+            CalculateAverageChannelInfidelity(composedKraus);
+        const double independentWrst = numQubits == 1
+            ? IndependentOneQubitWrst(composedKraus)
+            : IndependentTwoQubitWrst(composedKraus);
+        EXPECT_NEAR(
+            finalWrst,
+            independentWrst,
+            numQubits == 1
+                ? std::max(2e-8, finalWrst * 2e-3)
+                : std::max(2e-6, finalWrst * 2e-2));
+        EXPECT_NEAR(
+            finalAverage,
+            IndependentAverageInfidelity(composedKraus),
+            1e-12);
+
+        const auto calibratedKraus =
+            composition.GetKrausOperators(
+                finalWrst,
+                numQubits);
+        EXPECT_NEAR(
+            CalculateChannelInfidelity(calibratedKraus),
+            finalWrst,
+            std::max(1e-10, finalWrst * 1e-3));
+        const double resolvedWrst =
+            composition.ResolveChannelInfidelity(
+                finalAverage,
+                numQubits,
+                "ChannelInfidelity(AVG)");
+        EXPECT_NEAR(
+            CalculateAverageChannelInfidelity(
+                composition.GetKrausOperators(
+                    resolvedWrst,
+                    numQubits)),
+            finalAverage,
+            std::max(1e-10, finalAverage * 1e-3));
+    }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Composition order is noncommutative and unitary products retain one Kraus operator.
+////////////////////////////////////////////////////////////
+TEST_F(MixedUnitaryChannelTest, CompositionOrderUnitaryClassificationAndFirstCrossing) {
+    ScopedResourcesPath scopedResources(
+        std::filesystem::temp_directory_path() /
+        "FaultSimCompositionUnitaryOrder");
+    const std::tuple<double, double, std::size_t> noiseRange =
+        {1e-6, 1e-1, 9};
+    Composition zxComposition(
+        "1|Unitary(Z)|1|Unitary(X)",
+        noiseRange);
+    Composition xzComposition(
+        "1|Unitary(X)|1|Unitary(Z)",
+        noiseRange);
+    ChannelBase& zxBase = zxComposition;
+    ChannelBase& xzBase = xzComposition;
+    constexpr double latentStrength = 1e-2;
+
+    ASSERT_TRUE(zxComposition.IsUnitary());
+    ASSERT_TRUE(xzComposition.IsUnitary());
+    const auto zxKraus =
+        zxBase.GenerateKrausOperators(
+            latentStrength,
+            1);
+    const auto xzKraus =
+        xzBase.GenerateKrausOperators(
+            latentStrength,
+            1);
+    ASSERT_EQ(zxKraus.size(), 1u);
+    ASSERT_EQ(xzKraus.size(), 1u);
+
+    Unitary unitaryZ("Z", noiseRange);
+    Unitary unitaryX("X", noiseRange);
+    const Eigen::MatrixXcd expectedZx =
+        unitaryZ.GetKrausOperators(latentStrength, 1).front() *
+        unitaryX.GetKrausOperators(latentStrength, 1).front();
+    EXPECT_TRUE(zxKraus.front().isApprox(expectedZx, 1e-10));
+    EXPECT_FALSE(
+        ComputePauliTransferMatrix(zxKraus).isApprox(
+            ComputePauliTransferMatrix(xzKraus),
+            1e-8));
+
+    constexpr double targetWrst = 5e-2;
+    const double resolvedStrength =
+        zxComposition.GetStrength(
+            targetWrst,
+            1);
+    const auto resolvedKraus =
+        zxBase.GenerateKrausOperators(
+            resolvedStrength,
+            1);
+    EXPECT_NEAR(
+        CalculateChannelInfidelity(resolvedKraus),
+        targetWrst,
+        targetWrst * 1e-3);
+    for (std::size_t probeIndex = 1;
+         probeIndex < 128;
+         ++probeIndex) {
+        const double probeStrength =
+            resolvedStrength *
+            static_cast<double>(probeIndex) / 128.0;
+        const double probeMetric =
+            CalculateChannelInfidelity(
+                zxBase.GenerateKrausOperators(
+                    probeStrength,
+                    1));
+        EXPECT_LT(
+            probeMetric,
+            targetWrst + targetWrst * 1e-3);
+    }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Composition integrates with direct simulators and inherited decompositions.
+////////////////////////////////////////////////////////////
+TEST_F(MixedUnitaryChannelTest, CompositionBackendDecompositionAndNestedIntegration) {
+    ScopedResourcesPath scopedResources(
+        std::filesystem::temp_directory_path() /
+        "FaultSimCompositionBackends");
+    const std::tuple<double, double, std::size_t> noiseRange =
+        {1e-3, 1e-3, 1};
+    Noise unitaryNoise(
+        "Composition(1|Unitary(Z)|1|Unitary(X))[CircuitLevel]",
+        noiseRange,
+        "ChannelInfidelity(WRST)");
+    Noise nonunitaryNoise(
+        "Composition(2|AmplitudeDamping|1|Unitary(Z))[CircuitLevel]",
+        noiseRange,
+        "ChannelInfidelity(WRST)");
+    EXPECT_FALSE(unitaryNoise.ContainsNonunitaryEffects());
+    EXPECT_TRUE(nonunitaryNoise.ContainsNonunitaryEffects());
+    EXPECT_NO_THROW(
+        (void)unitaryNoise.GetChannel(0)().GetQuestCompMatr(
+            1e-3,
+            1));
+    EXPECT_NO_THROW(
+        (void)nonunitaryNoise.GetChannel(0)().GetQuestKrausMap(
+            1e-3,
+            1));
+
+    const auto quasiDistribution =
+        nonunitaryNoise.GetChannel(0)().GetQuasiDistribution(
+            1e-3,
+            1);
+    const auto samplingDistribution =
+        nonunitaryNoise.GetChannel(0)().GetSamplingDistribution(
+            1e-3,
+            1);
+    EXPECT_FALSE(quasiDistribution.empty());
+    EXPECT_FALSE(samplingDistribution.empty());
+    EXPECT_NO_THROW(
+        (void)nonunitaryNoise.GetChannel(0)().GetQuasiDistribution(
+            1e-3,
+            1,
+            0.05));
+
+    Channel nestedMixture(
+        "Mixture(1|Composition(2|AmplitudeDamping|1|Unitary(Z))|1|Depolarizing)",
+        noiseRange);
+    Channel twirledComposition(
+        "PauliTwirling(Composition(1|Unitary(Z)|1|Unitary(X)))",
+        noiseRange);
+    EXPECT_NO_THROW(
+        (void)nestedMixture().GetKrausOperators(
+            1e-3,
+            1));
+    EXPECT_NO_THROW(
+        (void)twirledComposition().GetKrausOperators(
+            1e-3,
+            1));
+
+    const CircuitLayout layout = {
+        {{"H", {{0}}}}};
+    const std::unordered_map<std::string, CircuitLayout>
+        circuitLayouts = {
+            {"CompositionBackend", layout}};
+    const std::unordered_map<
+        PauliEigenstate,
+        std::vector<std::pair<PauliOperator, std::string>>>
+        initObs = {
+            {PauliEigenstate{},
+             {{PauliOperator{false, {{{0}, 'Z'}}},
+               "CompositionBackend"}}}};
+
+    for (const std::pair<std::string, std::string>& backendCase : {
+             std::pair<std::string, std::string>{
+                 "StateVector",
+                 "Composition(1|Unitary(Z)|1|Unitary(X))[CircuitLevel]"},
+             std::pair<std::string, std::string>{
+                 "DensityMatrix",
+                 "Composition(2|AmplitudeDamping|1|Unitary(Z))[CircuitLevel]"}}) {
+        Noise backendNoise(
+            backendCase.second,
+            noiseRange,
+            "ChannelInfidelity(WRST)");
+        Encoding encoding(
+            "None",
+            backendCase.first);
+        encoding().Initialize(
+            circuitLayouts,
+            initObs,
+            backendNoise,
+            false,
+            false,
+            backendCase.first);
+        backendNoise.localization().Initialize(
+            encoding,
+            backendNoise);
+        backendNoise.localization().UpdateNoiseParameter(
+            1e-3,
+            0);
+        backendNoise.localization().ConstructNoiseMap(
+            encoding,
+            backendNoise);
+        Simulator simulator(
+            backendCase.first,
+            1,
+            std::mt19937(76001U));
+        EXPECT_NO_THROW(
+            simulator().Evolve(
+                {layout},
+                {},
+                backendNoise));
+    }
+
+    Noise rejectedNoise(
+        "Composition(2|AmplitudeDamping|1|Unitary(Z))[CircuitLevel]",
+        noiseRange,
+        "ChannelInfidelity(WRST)");
+    Encoding rejectedEncoding(
+        "None",
+        "StateVector");
+    rejectedEncoding().Initialize(
+        circuitLayouts,
+        initObs,
+        rejectedNoise,
+        false,
+        false,
+        "StateVector");
+    rejectedNoise.localization().Initialize(
+        rejectedEncoding,
+        rejectedNoise);
+    rejectedNoise.localization().UpdateNoiseParameter(
+        1e-3,
+        0);
+    rejectedNoise.localization().ConstructNoiseMap(
+        rejectedEncoding,
+        rejectedNoise);
+    Simulator rejectedSimulator(
+        "StateVector",
+        1,
+        std::mt19937(76002U));
+    EXPECT_THROW(
+        rejectedSimulator().Evolve(
+            {layout},
+            {},
+            rejectedNoise),
+        std::runtime_error);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Final direct metrics are calibrated across representative composition families.
+////////////////////////////////////////////////////////////
+TEST_F(MixedUnitaryChannelTest, CompositionMetricVerificationAcrossComponentFamilies) {
+    ScopedResourcesPath scopedResources(
+        std::filesystem::temp_directory_path() /
+        "FaultSimCompositionMetricFamilies");
+    const std::tuple<double, double, std::size_t> noiseRange =
+        {1e-6, 1e-1, 7};
+    const std::vector<std::pair<std::string, bool>> cases = {
+        {"Composition(2|AmplitudeDamping|1|Unitary(Z))", false},
+        {"Composition(1|Depolarizing|2|Unitary(Z))", false},
+        {"Composition(1|Nonunitary(2|0)|1|Unitary(Z))", false},
+        {"Composition(1|Unitary(Z)|1|Unitary(X))", true},
+        {"Composition(1|Mixture(1|AmplitudeDamping|1|Depolarizing)|1|Unitary(Y))", false}};
+
+    constexpr double requestedWrst = 1e-3;
+    for (const auto& [identifier, expectedUnitary] : cases) {
+        Channel composition(identifier, noiseRange);
+        EXPECT_EQ(
+            composition().IsUnitary(),
+            expectedUnitary)
+            << identifier;
+        for (const std::size_t numQubits :
+             {std::size_t{1}, std::size_t{2}}) {
+            const auto krausOperators =
+                composition().GetKrausOperators(
+                    requestedWrst,
+                    numQubits);
+            ExpectKrausCompletenessIdentity(
+                krausOperators,
+                identifier,
+                1e-10);
+            const double directWrst =
+                CalculateChannelInfidelity(krausOperators);
+            const double directAverage =
+                CalculateAverageChannelInfidelity(krausOperators);
+            EXPECT_NEAR(
+                directWrst,
+                requestedWrst,
+                std::max(1e-10, requestedWrst * 1e-3));
+            EXPECT_NEAR(
+                directAverage,
+                IndependentAverageInfidelity(krausOperators),
+                1e-12);
+            const double independentWrst = numQubits == 1
+                ? IndependentOneQubitWrst(krausOperators)
+                : IndependentTwoQubitWrst(krausOperators);
+            EXPECT_NEAR(
+                directWrst,
+                independentWrst,
+                numQubits == 1
+                    ? std::max(2e-8, directWrst * 2e-3)
+                    : std::max(2e-6, directWrst * 2e-2));
         }
     }
 }
