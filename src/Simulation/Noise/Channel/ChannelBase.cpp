@@ -15,6 +15,8 @@
 #include "ChannelBase.hpp"
 
 #include <mutex>
+#include <cstdlib>
+#include <cmath>
 
 namespace {
 
@@ -256,6 +258,214 @@ double CalculateMaximumPhysicalChannelInfidelity(
 }
 
 
+// Optional user-supplied stabilizer-channel quasiprobability decomposition.
+//
+// Activate with:
+//   export FAULTSIM_EXTERNAL_DECOMP_CSV=/workspace/CustomDecompositions/faultsim_decomp.csv
+//
+// Supported format:
+//      p,label,coeff
+//      1e-5,I,...
+//      1e-5,Z|Z,...
+//      2e-5,I,...
+std::string TrimExternalCsvField(std::string value) {
+  const auto first = value.find_first_not_of(" \t\r\n");
+  if (first == std::string::npos) {
+    return {};
+  }
+  const auto last = value.find_last_not_of(" \t\r\n");
+  return value.substr(first, last - first + 1);
+}
+
+std::vector<std::string> SplitExternalCsvLine(
+    const std::string& line) {
+  std::vector<std::string> fields;
+  std::size_t begin = 0;
+  while (true) {
+    const std::size_t comma = line.find(',', begin);
+    fields.push_back(
+        TrimExternalCsvField(
+            line.substr(
+                begin,
+                comma == std::string::npos
+                    ? std::string::npos
+                    : comma - begin)));
+    if (comma == std::string::npos) {
+      break;
+    }
+    begin = comma + 1;
+  }
+  return fields;
+}
+
+double ParseExternalCsvDouble(
+    const std::string& text,
+    const std::string& context) {
+  std::size_t consumed = 0;
+  double value = 0.0;
+  try {
+    value = std::stod(text, &consumed);
+  } catch (const std::exception&) {
+    throw std::runtime_error(
+        "External decomposition CSV: invalid number for " +
+        context + ": '" + text + "'.");
+  }
+
+  if (consumed != text.size() ||
+      !std::isfinite(value)) {
+    throw std::runtime_error(
+        "External decomposition CSV: invalid number for " +
+        context + ": '" + text + "'.");
+  }
+  return value;
+}
+
+std::optional<std::filesystem::path>
+GetExternalDecompositionCsvPath() {
+  const char* environmentPath =
+      std::getenv("FAULTSIM_EXTERNAL_DECOMP_CSV");
+  if (environmentPath == nullptr ||
+      environmentPath[0] == '\0') {
+    return std::nullopt;
+  }
+  return std::filesystem::path(environmentPath);
+}
+
+std::unordered_map<std::string, double>
+LoadExternalQuasiDistributionCsv(
+    const std::filesystem::path& filePath,
+    double requestedChannelInfidelity,
+    std::size_t numQubits,
+    const std::unordered_map<std::string, Eigen::MatrixXd>& stabilizerPTMs) {
+  if (numQubits != 2) {
+    throw std::runtime_error(
+        "External decomposition CSV: external CSV decompositions are "
+        "currently restricted to two-qubit channels.");
+  }
+
+  std::ifstream file(filePath);
+  if (!file) {
+    throw std::runtime_error(
+        "External decomposition CSV: unable to open " +
+        filePath.string() + ".");
+  }
+
+  std::string headerLine;
+  if (!std::getline(file, headerLine)) {
+    throw std::runtime_error(
+        "External decomposition CSV: file is empty: " +
+        filePath.string() + ".");
+  }
+
+  const auto header = SplitExternalCsvLine(headerLine);
+  const bool hasParameterColumn =
+      header.size() == 3 &&
+      header[0] == "p" &&
+      header[1] == "label" &&
+      (header[2] == "coeff" || header[2] == "coefficient");
+  const bool hasSingleDistribution =
+      header.size() == 2 &&
+      header[0] == "label" &&
+      (header[1] == "coeff" || header[1] == "coefficient");
+
+  if (!hasParameterColumn && !hasSingleDistribution) {
+    throw std::runtime_error(
+        "External decomposition CSV: expected header 'label,coeff' or "
+        "'p,label,coeff' in " + filePath.string() + ".");
+  }
+
+  const std::int64_t requestedLane =
+      QuantizeDouble(requestedChannelInfidelity);
+  std::unordered_map<std::string, double> distribution;
+
+  std::string line;
+  std::size_t lineNumber = 1;
+  while (std::getline(file, line)) {
+    ++lineNumber;
+    if (TrimExternalCsvField(line).empty()) {
+      continue;
+    }
+
+    const auto fields = SplitExternalCsvLine(line);
+    const std::size_t expectedFieldCount =
+        hasParameterColumn ? 3U : 2U;
+    if (fields.size() != expectedFieldCount) {
+      throw std::runtime_error(
+          "External decomposition CSV: wrong field count on line " +
+          std::to_string(lineNumber) + ".");
+    }
+
+    std::size_t labelIndex = 0;
+    std::size_t coefficientIndex = 1;
+    if (hasParameterColumn) {
+      const double rowParameter =
+          ParseExternalCsvDouble(
+              fields[0],
+              "p on line " + std::to_string(lineNumber));
+      if (QuantizeDouble(rowParameter) != requestedLane) {
+        continue;
+      }
+      labelIndex = 1;
+      coefficientIndex = 2;
+    }
+
+    const std::string& label = fields[labelIndex];
+    if (label.empty()) {
+      throw std::runtime_error(
+          "External decomposition CSV: empty label on line " +
+          std::to_string(lineNumber) + ".");
+    }
+    if (!stabilizerPTMs.contains(label)) {
+      throw std::runtime_error(
+          "External decomposition CSV: unknown stabilizer-channel label '" +
+          label + "' on line " +
+          std::to_string(lineNumber) + ".");
+    }
+
+    const double coefficient =
+        ParseExternalCsvDouble(
+            fields[coefficientIndex],
+            "coefficient on line " +
+                std::to_string(lineNumber));
+
+    if (!distribution.emplace(label, coefficient).second) {
+      throw std::runtime_error(
+          "External decomposition CSV: duplicate label '" + label +
+          "' for the requested p on line " +
+          std::to_string(lineNumber) + ".");
+    }
+  }
+
+  if (distribution.empty()) {
+    throw std::runtime_error(
+        "External decomposition CSV: no decomposition found for channel "
+        "infidelity " + ToScientificString(requestedChannelInfidelity) +
+        " in " + filePath.string() + ".");
+  }
+
+  if (!distribution.contains("I")) {
+    throw std::runtime_error(
+        "External decomposition CSV: decomposition must contain identity "
+        "label 'I'.");
+  }
+
+  double coefficientSum = 0.0;
+  for (const auto& [label, coefficient] : distribution) {
+    (void)label;
+    coefficientSum += coefficient;
+  }
+
+  if (std::abs(coefficientSum - 1.0) > 1e-8) {
+    throw std::runtime_error(
+        "External decomposition CSV: coefficients sum to " +
+        ToScientificString(coefficientSum) +
+        " instead of 1.");
+  }
+
+  return distribution;
+}
+
+
 }
 
 static std::mutex channelCacheWriteMutex;
@@ -479,6 +689,73 @@ std::unordered_map<std::string, double> ChannelBase::GetQuasiDistribution(
     double channelInfidelity,
     std::size_t numQubits,
     double approximationTolerance) const {
+
+  // If FAULTSIM_EXTERNAL_DECOMP_CSV is set, externally generated two-qubit
+  // decompositions override FaultSim's internally optimized exact
+  // quasiprobability distribution.
+  //
+  // We intercept approximationTolerance == 0.0 because this is the normal
+  // exact-distribution path used by FaultSim. The external decomposition may
+  // itself be approximate; below we allow up to 5% relative residual error.
+
+  if (approximationTolerance == 0.0) {
+    const auto externalCsvPath =
+        GetExternalDecompositionCsvPath();
+    if (externalCsvPath.has_value()) {
+      const auto& stabilizerPTMs =
+          GetStabilizerChannelPTMs(numQubits);
+
+      auto externalDistribution =
+          LoadExternalQuasiDistributionCsv(
+              *externalCsvPath,
+              channelInfidelity,
+              numQubits,
+              stabilizerPTMs);
+
+      const Eigen::MatrixXd targetPTM =
+          GetPauliTransferMatrix(
+              channelInfidelity,
+              numQubits);
+      Eigen::MatrixXd reconstructedPTM =
+          Eigen::MatrixXd::Zero(
+              targetPTM.rows(),
+              targetPTM.cols());
+      for (const auto& [label, coefficient] :
+           externalDistribution) {
+        reconstructedPTM +=
+            coefficient * stabilizerPTMs.at(label);
+      }
+
+      // Match the project's optimization convention: measure reconstruction
+      // error relative to the non-identity residual ||target - I|| rather
+      // than ||target||, which would make near-identity channels appear much
+      // more accurate than they really are.
+      const Eigen::MatrixXd& identityPTM =
+          stabilizerPTMs.at("I");
+      const double residualNorm =
+          (targetPTM - identityPTM).norm();
+      const double absoluteReconstructionError =
+          (reconstructedPTM - targetPTM).norm();
+      const double relativeReconstructionError =
+          residualNorm > 1e-15
+              ? absoluteReconstructionError / residualNorm
+              : absoluteReconstructionError;
+
+      constexpr double EXTERNAL_CSV_RECONSTRUCTION_TOLERANCE = 5e-2;
+      if (!IsFiniteChannelDouble(relativeReconstructionError) ||
+          relativeReconstructionError >
+              EXTERNAL_CSV_RECONSTRUCTION_TOLERANCE + 1e-12) {
+        throw std::runtime_error(
+            "External decomposition CSV: relative PTM reconstruction error " +
+            ToScientificString(relativeReconstructionError) +
+            " exceeds allowed tolerance " +
+            ToScientificString(
+                EXTERNAL_CSV_RECONSTRUCTION_TOLERANCE) + ".");
+      }
+
+      return externalDistribution;
+    }
+  }
   if (!IsFiniteChannelDouble(approximationTolerance) ||
       approximationTolerance < 0.0 ||
       approximationTolerance > 1.0) {
