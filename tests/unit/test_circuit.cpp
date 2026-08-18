@@ -2123,11 +2123,21 @@ TEST_F(CircuitTest, MemoryPairMatrixExtractorUsesCanonicalOrder) {
     EXPECT_DOUBLE_EQ(meanMatrix(4, 5), 45.0);
     EXPECT_DOUBLE_EQ(varianceMatrix(4, 5), 145.0);
 
+    componentResults.at("Memory(+Z|-Z)")[2][0] = -5e-12;
+    const Eigen::MatrixXd roundoffVarianceMatrix =
+        Memory::BuildMemoryPairMatrixAtPhysicalMetricIndex(componentResults, 0, 2);
+    EXPECT_DOUBLE_EQ(roundoffVarianceMatrix(4, 5), 0.0);
+    componentResults.at("Memory(+Z|-Z)")[2][0] = -1e-6;
+    EXPECT_THROW(
+        Memory::BuildMemoryPairMatrixAtPhysicalMetricIndex(componentResults, 0, 2),
+        std::invalid_argument);
+
     componentResults.erase("Memory(+Z|-Z)");
     EXPECT_THROW(
         Memory::BuildMemoryPairMatrixAtPhysicalMetricIndex(componentResults, 0, 1),
         std::invalid_argument);
 }
+
 
 ///////////////////////////////////////////
 /// @brief The SCIP worst-state solve respects pair sums and the pure-state constraint.

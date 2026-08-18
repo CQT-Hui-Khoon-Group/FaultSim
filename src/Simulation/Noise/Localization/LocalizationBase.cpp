@@ -200,6 +200,7 @@ void LocalizationBase::ConstructNoiseMap(
   vectorizedSampleChannelDistributions.clear();
   operationWeights.clear();
   quasiChannelDistributions.clear();
+  eventLogProbabilityData.clear();
   ConstructNoisePlacementMap(noise);
   localizedFaultLocationSamplingCacheFile =
       GetLocalizationDir() /
@@ -791,7 +792,6 @@ std::vector<std::size_t> LocalizationBase::SampleFaultLocations(
 bool LocalizationBase::LoadLocalizedFaultLocationSamplingCache(
     const std::filesystem::path& cacheFile,
     LocalizedFaultLocationSamplingState& state) const {
-  constexpr std::uint64_t cacheMagic = 0x4c46534b54424c45ULL;
   const std::size_t groupCount =
       localizedEqualFaultProbabilityGroups.size();
   const std::size_t variableLocationCount =
@@ -802,7 +802,6 @@ bool LocalizationBase::LoadLocalizedFaultLocationSamplingCache(
   try {
     std::ifstream file(cacheFile, std::ios::binary);
     if (!file.is_open() ||
-        ReadBinaryPod<std::uint64_t>(file, cacheFile) != cacheMagic ||
         ReadBinaryPod<std::uint64_t>(file, cacheFile) != encodedLocalizedInfo.size() ||
         ReadBinaryPod<std::uint64_t>(file, cacheFile) != localizedAlwaysFaultCount ||
         ReadBinaryPod<std::uint64_t>(file, cacheFile) != localizedAlwaysNonFaultCount ||
@@ -903,7 +902,6 @@ void LocalizationBase::SaveLocalizedFaultLocationSamplingCache(
     return;
   }
 
-  constexpr std::uint64_t cacheMagic = 0x4c46534b54424c45ULL;
   std::filesystem::create_directories(cacheFile.parent_path());
   std::filesystem::path temporaryFile = cacheFile;
   temporaryFile +=
@@ -919,7 +917,6 @@ void LocalizationBase::SaveLocalizedFaultLocationSamplingCache(
         temporaryFile.string() + ".");
   }
 
-  WriteBinaryPod(file, cacheMagic);
   WriteBinaryPod(
       file,
       static_cast<std::uint64_t>(encodedLocalizedInfo.size()));
@@ -1467,6 +1464,37 @@ std::vector<double> LocalizationBase::CalculateNoiseParameters(
     return std::get<4>(targetData) ? std::get<2>(targetData) : std::size_t{0};
   };
 
+  // Independently optimized sparse approximations can change operation
+  // support between nearby parameters. Such distributions cannot safely
+  // share rejection samples, because a target-only operation has zero
+  // probability under the reference. Use each configured point as its own
+  // exact reference instead of claiming continuous rejection coverage.
+  if (noise.GetDecompositionApproximationTolerance() > 0.0) {
+    const std::vector<double> configuredParameters = GenerateRange(
+        requestedLowerBound,
+        requestedUpperBound,
+        configuredResolution);
+    for (const double parameter : configuredParameters) {
+      if (!std::get<3>(ResolveParameter(parameter))) {
+        throw std::runtime_error(
+            "LocalizationBase::CalculateNoiseParameters: failed to resolve an approximate channel distribution at " +
+            ToScientificString(parameter) + ".");
+      }
+      const std::size_t significantFaultCount =
+          SignificantFaultCount(parameter);
+      coveredRanges[QuantizeDouble(parameter)] = {
+          parameter,
+          parameter,
+          1.0,
+          significantFaultCount,
+          significantFaultCount};
+    }
+    WarmSamplingDistributionsForNoiseParameters(
+        noise,
+        configuredParameters);
+    return configuredParameters;
+  }
+
   if (localizedGroups.size() == 1) {
     const auto& [channelIndex, channelQubitArity, multiplierLane, multiplicity] =
         localizedGroups.front();
@@ -1491,7 +1519,7 @@ std::vector<double> LocalizationBase::CalculateNoiseParameters(
     }
   }
 
-  const auto HaveEqualFixedCountLaw =
+  const auto HaveEqualFixedCountDistribution =
       [&](const auto& referenceData, const auto& targetData) {
     const auto& referenceDistributions = std::get<0>(referenceData);
     const auto& targetDistributions = std::get<0>(targetData);
@@ -1656,7 +1684,7 @@ std::vector<double> LocalizationBase::CalculateNoiseParameters(
       logEnvelopeCache[cacheKey] = std::numeric_limits<double>::infinity();
       return std::numeric_limits<double>::infinity();
     }
-    if (HaveEqualFixedCountLaw(referenceData, targetData)) {
+    if (HaveEqualFixedCountDistribution(referenceData, targetData)) {
       logEnvelopeCache[cacheKey] = 0.0;
       return 0.0;
     }
@@ -2709,11 +2737,20 @@ std::tuple<double, double> LocalizationBase::GetCoveredRange(
   return {noiseParameter, noiseParameter};
 }
 
-double LocalizationBase::GetAllIdentityLogProbability(
+const LocalizationBase::EventLogProbabilityData&
+LocalizationBase::GetEventLogProbabilityData(
     const Noise& noise,
-    const double& noiseParameter) const {
+    const double noiseParameter) const {
+  const std::int64_t noiseParameterLane = QuantizeDouble(noiseParameter);
+  const auto cachedData = eventLogProbabilityData.find(noiseParameterLane);
+  if (cachedData != eventLogProbabilityData.end()) {
+    return cachedData->second;
+  }
+
+  EventLogProbabilityData probabilityData;
+  probabilityData.faultLogRatios.resize(encodedLocalizedInfo.size());
   const std::string physicalMetric = noise.GetPhysicalMetric();
-  double allIdentityLogProbability = 0.0;
+  const auto& labelIndexMap = GetSerializedFaultOperationLabelIndexMap();
 
   for (std::size_t scheduleIndex = 0; scheduleIndex < encodedLocalizedInfo.size(); ++scheduleIndex) {
     const auto& [circuitLocation, channelIndex] = encodedLocalizedInfo[scheduleIndex];
@@ -2739,12 +2776,37 @@ double LocalizationBase::GetAllIdentityLogProbability(
         noise.GetDecompositionApproximationTolerance());
     const auto identityIt = distribution.find("I");
     const double identityProbability = (identityIt != distribution.end()) ? identityIt->second : 0.0;
+    const double identityLogProbability =
+        (identityProbability > 0.0) ? std::log(identityProbability) : 0.0;
     if (identityProbability > 0.0) {
-      allIdentityLogProbability += std::log(identityProbability);
+      probabilityData.allIdentityLogProbability += identityLogProbability;
+    }
+
+    auto& faultLogRatios = probabilityData.faultLogRatios[scheduleIndex];
+    for (const auto& [operationLabel, operationProbability] : distribution) {
+      if (operationLabel == "I" || operationProbability <= 0.0) {
+        continue;
+      }
+      const auto labelIndex = labelIndexMap.find(operationLabel);
+      if (labelIndex == labelIndexMap.end()) {
+        continue;
+      }
+      faultLogRatios[labelIndex->second] =
+          std::log(operationProbability) - identityLogProbability;
     }
   }
 
-  return allIdentityLogProbability;
+  return eventLogProbabilityData.emplace(
+      noiseParameterLane,
+      std::move(probabilityData)).first->second;
+}
+
+double LocalizationBase::GetAllIdentityLogProbability(
+    const Noise& noise,
+    const double& noiseParameter) const {
+  return GetEventLogProbabilityData(
+      noise,
+      noiseParameter).allIdentityLogProbability;
 }
 
 double LocalizationBase::GetEventLogProbability(
@@ -2753,12 +2815,10 @@ double LocalizationBase::GetEventLogProbability(
     const TrialData& trialData,
     double allIdentityLogProbability) const {
   if (allIdentityLogProbability > 0.0) {
-    allIdentityLogProbability =
-        GetAllIdentityLogProbability(noise, noiseParameter);
+    allIdentityLogProbability = GetAllIdentityLogProbability(noise, noiseParameter);
   }
 
-  const auto& labelTable = GetSerializedFaultOperationLabelTable();
-  const std::string physicalMetric = noise.GetPhysicalMetric();
+  const auto& probabilityData = GetEventLogProbabilityData(noise, noiseParameter);
   double eventLogProbability = allIdentityLogProbability;
 
   const auto ApplyFaultProbability = [&](const std::size_t scheduleIndex, const std::uint16_t labelIndex) {
@@ -2767,47 +2827,14 @@ double LocalizationBase::GetEventLogProbability(
           "LocalizationBase::GetEventLogProbability: faulted schedule index is out of range: " +
           std::to_string(scheduleIndex));
     }
-    const auto& [circuitLocation, channelIndex] = encodedLocalizedInfo[scheduleIndex];
-    const double configuredPhysicalMetricValue = encodedLocalizedMultipliers[scheduleIndex];
-    const double effectiveNoiseParameter = relativePhysicalMetricValues ? (configuredPhysicalMetricValue * noiseParameter) : configuredPhysicalMetricValue;
-
-    std::size_t numQubits = circuitLocation.qubits.size();
-    if (numQubits == 2 && useTwoQubitChannels &&
-        TWO_QUBIT_OPERATIONS.contains(circuitLocation.operationType)) {
-      numQubits = 2;
-    } else {
-      numQubits = 1;
-    }
-
-    const auto& channel = noise.GetChannel(channelIndex);
-    const auto& channelBase = channel();
-    const std::size_t channelQubitArity = numQubits;
-    const double channelInfidelity =
-        channelBase.ResolveChannelInfidelity(effectiveNoiseParameter, channelQubitArity, physicalMetric);
-    const auto& distribution = channelBase.GetSamplingDistribution(
-        channelInfidelity,
-        channelQubitArity,
-        noise.GetDecompositionApproximationTolerance());
-    const auto identityIt = distribution.find("I");
-    const double identityProbability = (identityIt != distribution.end()) ? identityIt->second : 0.0;
-
-    const std::string& operationLabel = labelTable.at(labelIndex);
-    const auto operationIt = distribution.find(operationLabel);
-    if (operationIt == distribution.end()) {
+    const auto& faultLogRatios = probabilityData.faultLogRatios[scheduleIndex];
+    const auto faultLogRatio = faultLogRatios.find(labelIndex);
+    if (faultLogRatio == faultLogRatios.end()) {
       eventLogProbability =
           -std::numeric_limits<double>::infinity();
       return;
     }
-    const double operationProbability = operationIt->second;
-    if (operationProbability <= 0.0) {
-      eventLogProbability =
-          -std::numeric_limits<double>::infinity();
-      return;
-    }
-    eventLogProbability += std::log(operationProbability);
-    if (identityProbability > 0.0) {
-      eventLogProbability -= std::log(identityProbability);
-    }
+    eventLogProbability += faultLogRatio->second;
   };
 
   for (const auto& faultConfiguration : trialData.trialFaultConfiguration) {
@@ -2928,6 +2955,7 @@ bool LocalizationBase::CheckLocalizedSamplingDistributionEquality(
 void LocalizationBase::WarmSamplingDistributionsForNoiseParameters(
     const Noise& noise,
     const std::vector<double>& noiseParameters) const {
+  std::set<std::tuple<uint8_t, std::size_t, std::int64_t>> warmedDistributions;
   for (const double noiseParameter : noiseParameters) {
     for (std::size_t index = 0; index < encodedLocalizedInfo.size(); ++index) {
       const auto& [circuitLocation, channelIndex] = encodedLocalizedInfo[index];
@@ -2943,6 +2971,13 @@ void LocalizationBase::WarmSamplingDistributionsForNoiseParameters(
           (configuredChannelInfidelity * noiseParameter) :
           configuredChannelInfidelity;
       const std::size_t channelQubitArity = qubitCount;
+      const auto distributionKey = std::make_tuple(
+          channelIndex,
+          channelQubitArity,
+          QuantizeDouble(effectiveNoiseParameter));
+      if (!warmedDistributions.insert(distributionKey).second) {
+        continue;
+      }
       const auto& channel = noise.GetChannel(channelIndex);
       const double channelInfidelity =
           channel().ResolveChannelInfidelity(effectiveNoiseParameter, channelQubitArity, noise.GetPhysicalMetric());

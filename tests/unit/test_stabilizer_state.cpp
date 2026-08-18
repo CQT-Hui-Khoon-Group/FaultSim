@@ -12,6 +12,7 @@
 #include <gtest/gtest.h>
 #include <Simulation/Simulator/StabilizerState.hpp>
 #include <Simulation/Numerics/Statistics.hpp>
+#include <algorithm>
 #include <vector>
 #include <map>
 #include <set>
@@ -133,6 +134,56 @@ TEST_F(StabilizerStateTest, ResetOperations) {
 
     // Test R_Y gate
     EXPECT_NO_THROW(state.R_Y({0}));
+}
+
+TEST_F(StabilizerStateTest, ForcedResetBranchesPreserveBothBellOutcomes) {
+    const auto ResetBellBranch = [](const bool measuredOne) {
+        StabilizerState state(2, std::mt19937(7));
+        state.H({0});
+        state.CNOT({0, 1});
+        state.BeginConditionedMeasurements({measuredOne});
+        state.RZ({0});
+        const auto partnerOutcome = state.MZ({1});
+        const std::vector<SimulatorBase::MeasurementResult> measurements =
+            state.EndConditionedMeasurements();
+        const std::size_t randomMeasurementCount = std::count_if(
+            measurements.begin(),
+            measurements.end(),
+            [](const SimulatorBase::MeasurementResult& measurement) {
+              return measurement.branchDecisionIndex.has_value();
+            });
+        EXPECT_EQ(measurements.front().plusProbability, 0.5);
+        EXPECT_EQ(measurements.front().minusProbability, 0.5);
+        EXPECT_EQ(measurements.front().measuredOne, measuredOne);
+        return std::pair{partnerOutcome.at(0), randomMeasurementCount};
+    };
+
+    const auto [zeroBranchOutcome, zeroBranchRandomCount] = ResetBellBranch(false);
+    const auto [oneBranchOutcome, oneBranchRandomCount] = ResetBellBranch(true);
+
+    EXPECT_EQ(zeroBranchRandomCount, 1U);
+    EXPECT_EQ(oneBranchRandomCount, 1U);
+    EXPECT_EQ(zeroBranchOutcome, 1);
+    EXPECT_EQ(oneBranchOutcome, -1);
+}
+
+TEST_F(StabilizerStateTest, ConditionedMeasurementsDoNotConsumeDecisionsForDeterministicResults) {
+    StabilizerState state(2, std::mt19937(9));
+    state.H({1});
+
+    state.BeginConditionedMeasurements({true});
+    const std::vector<std::int8_t> outcomes = state.MZ({0, 1});
+    const std::vector<SimulatorBase::MeasurementResult> measurements =
+        state.EndConditionedMeasurements();
+
+    ASSERT_EQ(outcomes.size(), 2U);
+    ASSERT_EQ(measurements.size(), 2U);
+    EXPECT_EQ(outcomes[0], 1);
+    EXPECT_EQ(outcomes[1], -2);
+    EXPECT_FALSE(measurements[0].branchDecisionIndex.has_value());
+    ASSERT_TRUE(measurements[1].branchDecisionIndex.has_value());
+    EXPECT_EQ(measurements[1].branchDecisionIndex.value(), 0U);
+    EXPECT_TRUE(measurements[1].measuredOne);
 }
 
 ////////////////////////////////////////////////////////////

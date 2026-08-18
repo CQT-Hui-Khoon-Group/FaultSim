@@ -108,6 +108,64 @@ TEST_F(ConfiguratorTest, ConfiguratorConstruction) {
     EXPECT_FALSE(circuitArgs.empty());
 }
 
+TEST_F(ConfiguratorTest, RegressionImportanceSamplingEstimatorParsing) {
+    const std::filesystem::path iniPath = testDir / "ris_estimators.ini";
+    std::ofstream ini(iniPath);
+    ini << "[CodeInit]\n"
+        << "CircuitLayouts = Memory(+X)\n"
+        << "LogicalMetric = Infidelity\n"
+        << "PhysicalMetric = ChannelInfidelity(WRST)\n"
+        << "Encodings = None\n"
+        << "Noises = Depolarizing\n"
+        << "Decoders = Native\n"
+        << "Simulators = StabilizerState\n"
+        << "\n[CodeSim]\n"
+        << "BatchSize = 10\n"
+        << "ConvergenceThreshold = 0.1\n"
+        << "MinPhysicalMetric = 1e-4\n"
+        << "MaxPhysicalMetric = 1e-2\n"
+        << "Resolution = 3\n"
+        << "\n[DataProcessing]\n"
+        << "SweepFactors = ChannelInfidelity\n"
+        << "ResultsDirectory = " << GetTestResultsPath().string() << '\n'
+        << "DataDirectory = " << GetTestDataPath().string() << '\n'
+        << "LogsDirectory = " << GetTestLoggingPath().string() << '\n'
+        << "Simulate = False\n"
+        << "Collate = False\n"
+        << "Visualize = False\n"
+        << "ConfidenceLevel = 95\n"
+        << "PlotExtension = png\n"
+        << "CurveFitting = None\n"
+        << "Estimator = is,  rIs , NIS, RIS\n";
+    ini.close();
+
+    const std::string iniPathString = iniPath.string();
+    const char* argv[] = {"FaultSim", iniPathString.c_str()};
+    const Configurator cfg(2, const_cast<char**>(argv));
+    EXPECT_EQ(cfg.estimators, (std::vector<std::string>{"IS", "RIS", "NIS"}));
+
+    std::ifstream validConfig(iniPath);
+    std::stringstream invalidConfigText;
+    invalidConfigText << validConfig.rdbuf();
+    std::string invalidContents = invalidConfigText.str();
+    const std::string validEstimatorLine = "Estimator = is,  rIs , NIS, RIS";
+    ASSERT_NE(invalidContents.find(validEstimatorLine), std::string::npos);
+    invalidContents.replace(
+        invalidContents.find(validEstimatorLine),
+        validEstimatorLine.size(),
+        "Estimator = UNKNOWN");
+    const std::filesystem::path invalidIniPath =
+        testDir / "invalid_estimator.ini";
+    std::ofstream invalidIni(invalidIniPath);
+    invalidIni << invalidContents;
+    invalidIni.close();
+    const std::string invalidIniPathString = invalidIniPath.string();
+    const char* invalidArgv[] = {"FaultSim", invalidIniPathString.c_str()};
+    EXPECT_THROW(
+        Configurator(2, const_cast<char**>(invalidArgv)),
+        std::invalid_argument);
+}
+
 TEST_F(ConfiguratorTest, NoisePlacementParsingAndDefault) {
     EXPECT_EQ(ParseNoisePlacement("Before"), NoisePlacement::before);
     EXPECT_EQ(ParseNoisePlacement("  bEfOrE  "), NoisePlacement::before);

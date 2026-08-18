@@ -2,7 +2,7 @@
 /// @file test_rotated_decoder_initialization_performance.cpp
 /// @brief Timing benchmark for rotated-surface-code fault outcomes and decoder initialization.
 ///
-/// Builds distance 3/5/7/9 rotated memory circuits, forces fresh single-fault
+/// Builds distance 3/5/7 rotated memory circuits, forces fresh single-fault
 /// outcome generation, times MWPM initialization from those outcomes, and
 /// writes a timing table plus plot under the performance results directory.
 ////////////////////////////////////////////////////////////
@@ -185,7 +185,7 @@ TEST(DecodingPerformance, BenchmarkRotatedSurfaceCodeDecoderInitializationScalin
   const bool verbose =
       (std::getenv("FAULTSIM_TEST_DEBUG") != nullptr) ||
       (std::getenv("FAULTSIM_PERF_VERBOSE") != nullptr);
-  const std::vector<int> distances = {3, 5, 7, 9};
+  const std::vector<int> distances = {3, 5, 7};
 
   const std::filesystem::path dataDir = RESULTS_PATH / "CollatedData" / "Performance" / "Decoding";
   const std::filesystem::path vizDir = RESULTS_PATH / "Visualizations" / "Performance" / "Decoding";

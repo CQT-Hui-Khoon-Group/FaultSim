@@ -571,7 +571,7 @@ Configurator::Configurator(
   stringToVector(temp, estimators);
   if (estimators.empty()) {
     throw std::invalid_argument(
-        "Configurator: Estimator must include at least one value (IS, NIS).");
+        "Configurator: Estimator must include at least one value (IS, NIS, RIS).");
   }
   std::vector<std::string> normalizedEstimators;
   for (const auto& estimator : estimators) {
@@ -585,10 +585,14 @@ Configurator::Configurator(
       if (std::find(normalizedEstimators.begin(), normalizedEstimators.end(), "NIS") == normalizedEstimators.end()) {
         normalizedEstimators.push_back("NIS");
       }
+    } else if (normalizedEstimator == "RIS") {
+      if (std::find(normalizedEstimators.begin(), normalizedEstimators.end(), "RIS") == normalizedEstimators.end()) {
+        normalizedEstimators.push_back("RIS");
+      }
     } else {
       throw std::invalid_argument(
           "Configurator: unsupported Estimator value '" + estimator +
-          "'. Supported values are IS, NIS.");
+          "'. Supported values are IS, NIS, RIS.");
     }
   }
   estimators = normalizedEstimators;

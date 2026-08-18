@@ -74,6 +74,7 @@ std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> None
     std::size_t endingIndex = encodedCircuitRef.size();
     if (!noisyInitalization) {
       state = encodedIdealInitalizationStates.at(initialization);
+      state.ReseedMeasurementRNG();
     } else {
       state().Evolve({encodedCircuitRef[0][0]}, faultConfiguration, noise);
       startingIndex++;

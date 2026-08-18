@@ -19,6 +19,7 @@
 #include <Simulation/Numerics/Statistics.hpp>
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -64,6 +65,24 @@ void PrepareStateRandomInResetBasis(
     }
 }
 
+/// @brief Samples repeated random Z measurements from freshly prepared @f$|+\rangle@f$ states.
+///
+/// Each iteration first resets the qubit to @f$|0\rangle@f$. The reset is deterministic after
+/// the preceding Z measurement, so only the subsequent random Z measurement consumes the
+/// backend's measurement RNG.
+std::vector<bool> SamplePlusStateMeasurementSequence(
+    Simulator& simulator,
+    const std::size_t sampleCount) {
+  std::vector<bool> measuredOneOutcomes;
+  measuredOneOutcomes.reserve(sampleCount);
+  for (std::size_t sample = 0; sample < sampleCount; ++sample) {
+    simulator().RZ({0});
+    simulator().H({0});
+    measuredOneOutcomes.push_back(simulator().MZ({0}).at(0) < 0);
+  }
+  return measuredOneOutcomes;
+}
+
 }  // namespace
 
 ///////////////////////////////////////////
@@ -81,6 +100,133 @@ TEST_F(SimulatorTest, SimulatorIdentifierQuery) {
     EXPECT_EQ(Simulator("StabilizerState", 2).GetSimulatorIdentifier(), "StabilizerState");
     EXPECT_EQ(Simulator("StateVector", 2).GetSimulatorIdentifier(), "StateVector");
     EXPECT_EQ(Simulator("DensityMatrix", 2).GetSimulatorIdentifier(), "DensityMatrix");
+}
+
+TEST_F(SimulatorTest, MeasurementRngExplicitSeedsAreBackendLocalAndReproducible) {
+  const std::vector<std::string> simulatorIdentifiers = {
+      "StabilizerState",
+      "StateVector",
+      "DensityMatrix"};
+
+  for (const std::string& simulatorIdentifier : simulatorIdentifiers) {
+    Simulator first(simulatorIdentifier, 1);
+    Simulator second(simulatorIdentifier, 1);
+    Simulator different(simulatorIdentifier, 1);
+    first.ReseedMeasurementRNG(0x0123456789ABCDEFULL);
+    second.ReseedMeasurementRNG(0x0123456789ABCDEFULL);
+    different.ReseedMeasurementRNG(0xFEDCBA9876543210ULL);
+
+    const std::vector<bool> firstSequence =
+        SamplePlusStateMeasurementSequence(first, 128);
+    const std::vector<bool> secondSequence =
+        SamplePlusStateMeasurementSequence(second, 128);
+    const std::vector<bool> differentSequence =
+        SamplePlusStateMeasurementSequence(different, 128);
+
+    EXPECT_EQ(firstSequence, secondSequence)
+        << "simulator=" << simulatorIdentifier;
+    EXPECT_NE(firstSequence, differentSequence)
+        << "simulator=" << simulatorIdentifier;
+  }
+}
+
+TEST_F(SimulatorTest, CachedStateCopiesCanReceiveIndependentMeasurementStreams) {
+  const std::vector<std::string> simulatorIdentifiers = {
+      "StabilizerState",
+      "StateVector",
+      "DensityMatrix"};
+
+  for (const std::string& simulatorIdentifier : simulatorIdentifiers) {
+    Simulator cachedIdealState(simulatorIdentifier, 1);
+    cachedIdealState.ReseedMeasurementRNG(0x13579BDF2468ACE0ULL);
+    cachedIdealState().H({0});
+
+    Simulator unchangedCopyA = cachedIdealState;
+    Simulator unchangedCopyB = cachedIdealState;
+    EXPECT_EQ(unchangedCopyA().MZ({0}), unchangedCopyB().MZ({0}))
+        << "simulator=" << simulatorIdentifier;
+
+    std::set<bool> observedBranches;
+    for (std::uint64_t trialSeed = 0; trialSeed < 64; ++trialSeed) {
+      Simulator trial = cachedIdealState;
+      trial.ReseedMeasurementRNG(trialSeed);
+      observedBranches.insert(trial().MZ({0}).at(0) < 0);
+    }
+    EXPECT_EQ(observedBranches.size(), 2U)
+        << "simulator=" << simulatorIdentifier;
+  }
+}
+
+TEST_F(SimulatorTest, MeasurementRngReseedingPreservesStateAndBookkeeping) {
+  const std::vector<std::string> simulatorIdentifiers = {
+      "StabilizerState",
+      "StateVector",
+      "DensityMatrix"};
+
+  for (const std::string& simulatorIdentifier : simulatorIdentifiers) {
+    Simulator simulator(simulatorIdentifier, 1);
+    simulator().ApplyInstructionCycle({{"MZ", {{0}}}});
+    simulator().H({0});
+
+    const double expectationBefore =
+        simulator().PeekPauliExpectation(SingleQubitPauli('X'));
+    const auto measurementRegisterBefore = simulator().GetMeasurementRegister();
+    const std::uint64_t cycleBefore = simulator().GetCycleIndex();
+
+    EXPECT_NO_THROW(simulator.ReseedMeasurementRNG());
+    EXPECT_NEAR(
+        simulator().PeekPauliExpectation(SingleQubitPauli('X')),
+        expectationBefore,
+        1e-12)
+        << "simulator=" << simulatorIdentifier;
+    EXPECT_EQ(simulator().GetMeasurementRegister(), measurementRegisterBefore)
+        << "simulator=" << simulatorIdentifier;
+    EXPECT_EQ(simulator().GetCycleIndex(), cycleBefore)
+        << "simulator=" << simulatorIdentifier;
+  }
+}
+
+TEST_F(SimulatorTest, DeterministicMeasurementsDoNotAdvanceMeasurementRng) {
+  const std::vector<std::string> simulatorIdentifiers = {
+      "StabilizerState",
+      "StateVector",
+      "DensityMatrix"};
+
+  for (const std::string& simulatorIdentifier : simulatorIdentifiers) {
+    Simulator withDeterministicMeasurement(simulatorIdentifier, 1);
+    Simulator withoutDeterministicMeasurement(simulatorIdentifier, 1);
+    withDeterministicMeasurement.ReseedMeasurementRNG(0xA5A5A5A55A5A5A5AULL);
+    withoutDeterministicMeasurement.ReseedMeasurementRNG(0xA5A5A5A55A5A5A5AULL);
+
+    EXPECT_EQ(withDeterministicMeasurement().MZ({0}).at(0), 1);
+    withDeterministicMeasurement().H({0});
+    withoutDeterministicMeasurement().H({0});
+
+    EXPECT_EQ(
+        withDeterministicMeasurement().MZ({0}).at(0),
+        withoutDeterministicMeasurement().MZ({0}).at(0))
+        << "simulator=" << simulatorIdentifier;
+  }
+}
+
+TEST_F(SimulatorTest, MeasurementSamplingMatchesBalancedBornProbability) {
+  const std::vector<std::string> simulatorIdentifiers = {
+      "StabilizerState",
+      "StateVector",
+      "DensityMatrix"};
+
+  constexpr std::size_t sampleCount = 4096;
+  for (const std::string& simulatorIdentifier : simulatorIdentifiers) {
+    Simulator simulator(simulatorIdentifier, 1);
+    simulator.ReseedMeasurementRNG(0xC001D00D12345678ULL);
+    const std::vector<bool> outcomes =
+        SamplePlusStateMeasurementSequence(simulator, sampleCount);
+    const double measuredOneFrequency =
+        static_cast<double>(std::count(outcomes.begin(), outcomes.end(), true)) /
+        static_cast<double>(sampleCount);
+    EXPECT_NEAR(measuredOneFrequency, 0.5, 0.04)
+        << "simulator=" << simulatorIdentifier;
+  }
 }
 
 TEST_F(SimulatorTest, SingleQubitResetsPrepareRequestedEigenstatesForAllBackends) {

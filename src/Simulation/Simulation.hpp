@@ -48,7 +48,7 @@
 /// @param convergenceThreshold Relative CI threshold for @c Experiment::Converged.
 /// @param confidenceLevel Statistical confidence level for convergence, mass thresholds,
 ///        and @c ModelData Monte Carlo intervals (also stored on the experiment).
-/// @param estimators Enabled fault-count estimators (`IS`, `NIS`, or both).
+/// @param estimators Enabled fault-count estimators (`IS`, `NIS`, `RIS`, or a combination).
 /// @param parallel If true, run trial batches in parallel.
 /// @param quickSimulation Enable encoding/decoding quick-simulation heuristics.
 /// @param useRejectionSampling If true, sparse reference noise parameters and @c Import
@@ -110,7 +110,7 @@ void FaultSimulation(
 /// @param batchSize Trials per batch in @c Experiment::Run.
 /// @param convergenceThreshold Relative CI threshold for @c Experiment::Converged.
 /// @param confidenceLevel Statistical confidence level for convergence and collation.
-/// @param estimators Enabled fault-count estimators (`IS`, `NIS`, or both).
+/// @param estimators Enabled fault-count estimators (`IS`, `NIS`, `RIS`, or a combination).
 /// @param parallel If true, run trial batches in parallel.
 /// @param noisePlacement Configured placement for noise around ordinary operations.
 /// @param decompositionApproximationTolerance Relative PTM allowance for

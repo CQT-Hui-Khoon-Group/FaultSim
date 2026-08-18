@@ -465,6 +465,41 @@ class LocalizationBase {
 
   protected:
     ////////////////////////////////////////////////////////////
+    /// @struct EventLogProbabilityData
+    /// @brief Cached log-probability factors for one configured noise parameter.
+    ///
+    /// A trial probability starts with the all-identity log probability. Each
+    /// sampled nonidentity event then adds the cached log ratio
+    /// @f$\log P(\ell)-\log P(I)@f$ for its schedule location and label.
+    ////////////////////////////////////////////////////////////
+    struct EventLogProbabilityData {
+      ////////////////////////////////////////////////////////////
+      /// @brief Sum of identity log probabilities over all localized locations.
+      ////////////////////////////////////////////////////////////
+      double allIdentityLogProbability = 0.0;
+
+      ////////////////////////////////////////////////////////////
+      /// @brief Per-location map from serialized operation label to fault/identity log ratio.
+      ////////////////////////////////////////////////////////////
+      std::vector<std::unordered_map<std::uint16_t, double>> faultLogRatios = {};
+    };
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns cached event log-probability factors for one physical parameter.
+    ///
+    /// The cache is owned by this localization and is cleared whenever its noise map is rebuilt,
+    /// so entries cannot outlive the channel assignment or localization multipliers that formed
+    /// them.
+    ///
+    /// @param noise Active noise model supplying localized channel distributions.
+    /// @param noiseParameter Configured physical noise parameter to evaluate.
+    /// @return Cached factors associated with the quantized parameter key.
+    ////////////////////////////////////////////////////////////
+    const EventLogProbabilityData& GetEventLogProbabilityData(
+        const Noise& noise,
+        double noiseParameter) const;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Normalizes two-qubit channel localization arguments.
     ///
     /// Supported forms: empty or `0` (single-qubit channels on two-qubit gates),
@@ -690,6 +725,13 @@ class LocalizationBase {
     /// @brief Quasi-distributions by channel, qubit count, and effective noise-parameter lane.
     ///////////////////////////////////////////
     std::unordered_map<uint8_t, std::unordered_map<std::size_t, std::unordered_map<std::int64_t, std::unordered_map<std::string, double>>>> quasiChannelDistributions = {};
+
+    ///////////////////////////////////////////
+    /// @brief In-memory event log-probability tables keyed by quantized noise parameter.
+    ///
+    /// This avoids rebuilding every localized channel distribution for each imported trial.
+    ///////////////////////////////////////////
+    mutable std::unordered_map<std::int64_t, EventLogProbabilityData> eventLogProbabilityData = {};
 
     ///////////////////////////////////////////
     /// @brief Whether to use dedicated two-qubit channels for two-qubit gates.

@@ -70,6 +70,11 @@ static constexpr double MEMORY_SCIP_TIME_LIMIT_SECONDS = 180.0;
 static constexpr double MEMORY_WORST_INFIDELITY_TOLERANCE = 1e-8;
 
 ////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for roundoff below physical uncertainty bounds.
+////////////////////////////////////////////////////////////
+static constexpr double MEMORY_UNCERTAINTY_ROUNDOFF_TOLERANCE = 1e-10;
+
+////////////////////////////////////////////////////////////
 /// @brief Conservative variance fallback used when optimization cannot bound it.
 ////////////////////////////////////////////////////////////
 static constexpr double MEMORY_VARIANCE_BOUND_FALLBACK = 4.0;
@@ -529,12 +534,12 @@ Eigen::MatrixXd Memory::BuildMemoryPairMatrixAtPhysicalMetricIndex(
             circuitConfig);
       }
       const double value = componentDataVectors[valueColumn][physicalMetricIndex];
-      if (valueColumn != 1 && value < -1e-15) {
+      if (valueColumn != 1 && value < -MEMORY_UNCERTAINTY_ROUNDOFF_TOLERANCE) {
         throw std::invalid_argument(
             "Memory::BuildMemoryPairMatrixAtPhysicalMetricIndex: negative variance-like value for " +
             circuitConfig);
       }
-      matrix(stateA, stateB) = value;
+      matrix(stateA, stateB) = (valueColumn != 1) ? std::max(0.0, value) : value;
     }
   }
   return matrix;

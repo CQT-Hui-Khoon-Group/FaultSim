@@ -539,6 +539,8 @@ CircuitLayout SteaneCode::ConstructSingleSyndromeExtractionCircuit(
   record.roundIndex = roundIndex;
   record.measurementCycleIndex = encodedLayoutStepCounter + syndromeExtractionRoundCircuit.size() - 2;
   record.ancillaryQubits = ancillaryQubits;
+  record.detectorIdentity.family = record.syndromeType == 'X' ?
+      DetectorFamily::XCheck : DetectorFamily::ZCheck;
   for (const QubitCoordinates& ancillaryQubit : ancillaryQubits) {
     record.detectorIdentity[ancillaryQubit] = {record.measurementCycleIndex};
   }

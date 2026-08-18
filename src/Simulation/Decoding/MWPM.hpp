@@ -46,6 +46,11 @@ struct MWPMColumnDescriptor {
   std::string operationLabel;
 
   ////////////////////////////////////////////////////////////
+  /// @brief Stable conditioned-measurement branch within the parent event.
+  ////////////////////////////////////////////////////////////
+  std::uint64_t branchId = 0;
+
+  ////////////////////////////////////////////////////////////
   /// @brief Conditional probability of this outcome within its parent event.
   ////////////////////////////////////////////////////////////
   double outcomeProbability = 1.0;
@@ -66,6 +71,11 @@ struct MWPMColumnDescriptor {
 /// and diagnostics.
 ////////////////////////////////////////////////////////////
 struct MWPMEdgeSpec {
+  ////////////////////////////////////////////////////////////
+  /// @brief Detector family whose matching graph owns this edge.
+  ////////////////////////////////////////////////////////////
+  DetectorFamily detectorFamily = DetectorFamily::Generic;
+
   ////////////////////////////////////////////////////////////
   /// @brief First detector-node row in the MWPM graph.
   ////////////////////////////////////////////////////////////
@@ -218,9 +228,23 @@ class MWPM : public DecoderBase {
         const Noise& noise);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Rebuilds the live PyMatching user graph from edge specs/weights.
+    /// @brief Rebuilds the live joint PyMatching graph from edge specs/weights.
     ////////////////////////////////////////////////////////////
     void BuildUserGraph();
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Builds a joint graph for the supplied edge-class weights.
+    ///
+    /// Logically distinct parallel edge classes are routed through private
+    /// auxiliary nodes so PyMatching cannot collapse their observable labels.
+    ///
+    /// @param weights Edge-class weights aligned with @c edgeSpecs.
+    /// @param columnProbabilities Probabilities aligned with decoder columns.
+    /// @return Newly constructed joint graph.
+    ////////////////////////////////////////////////////////////
+    std::unique_ptr<pm::UserGraph> CreateUserGraph(
+        const std::vector<double>& weights,
+        const std::vector<double>& columnProbabilities) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Computes one merged MWPM weight for each cached edge spec.
@@ -231,9 +255,35 @@ class MWPM : public DecoderBase {
     void ComputeMergedEdgeWeights();
 
     ////////////////////////////////////////////////////////////
-    /// @brief Rebuilds exact single-fault lookup from active column weights.
+    /// @brief Computes edge-class weights from arbitrary column probabilities.
+    ///
+    /// @param columnProbabilities Probabilities aligned with decoder columns.
+    /// @return Weights aligned with @c edgeSpecs.
     ////////////////////////////////////////////////////////////
-    void ComputeExactSyndromeCorrections();
+    std::vector<double> ComputeEdgeWeights(
+        const std::vector<double>& columnProbabilities) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Rebuilds the inverse column-to-edge-component index.
+    ////////////////////////////////////////////////////////////
+    void RebuildColumnEdgeIndex();
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Attaches two-pass common-origin probabilities to a joint graph.
+    ///
+    /// Outcome states sharing a @c CircuitLocation are treated as mutually exclusive. Distinct
+    /// locations are combined by parity, and joint edge probabilities are derived from the exact
+    /// set of graph components produced by each @c (operationLabel, branchId) state. The resulting
+    /// metadata is consumed by PyMatching's correlated two-pass search graph.
+    ///
+    /// @param graph Graph whose representative weighted edges are populated.
+    /// @param representativeEdges Graph endpoints aligned with @c edgeSpecs.
+    /// @param columnProbabilities Probabilities aligned with decoder columns.
+    ////////////////////////////////////////////////////////////
+    void PopulateCorrelationMetadata(
+        pm::UserGraph& graph,
+        const std::vector<std::pair<std::uint64_t, std::uint64_t>>& representativeEdges,
+        const std::vector<double>& columnProbabilities) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Loads cached weights for @p noise or recomputes and saves them.
@@ -268,6 +318,10 @@ class MWPM : public DecoderBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Builds current fault-operation probability lookup from @p noise.
+    ///
+    /// One-qubit stochastic-stabilizer channels use their exact Pauli twirl as
+    /// the compositional MWPM prior; all other channels use their configured
+    /// sampling distribution directly.
     ///
     /// @param noise Active noise model whose localization schedule is initialized.
     /// @return Lookup used by @c ResolveColumnProbability.
@@ -321,15 +375,6 @@ class MWPM : public DecoderBase {
         const std::vector<std::uint8_t>& observableParity) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Converts logical-observable row ids to logical flip labels.
-    ///
-    /// @param logicalRows Logical-observable row ids to convert.
-    /// @return Logical qubit coordinates mapped to flipped Pauli observables.
-    ////////////////////////////////////////////////////////////
-    std::unordered_map<QubitCoordinates, std::vector<char>> LogicalRowsToLogicalFlips(
-        const std::set<std::size_t>& logicalRows) const;
-
-    ////////////////////////////////////////////////////////////
     /// @brief Looks up the registered row for a detector.
     ///
     /// @param detector Structured detector identity.
@@ -370,6 +415,11 @@ class MWPM : public DecoderBase {
     ////////////////////////////////////////////////////////////
     /// @brief Splits a multi-detector fault outcome into graph-edge pairs.
     ///
+    /// This is a deterministic graph projection, not an assertion that the produced edges are
+    /// independent. Rows are paired greedily by spacetime distance within one detector family;
+    /// an odd remaining row is paired to the boundary. The column-to-edge index preserves their
+    /// common parent for correlated decoding.
+    ///
     /// @param detectorRows Detector rows toggled by one decoder column.
     /// @return Pair or boundary edges used to represent that column in MWPM.
     ////////////////////////////////////////////////////////////
@@ -409,6 +459,10 @@ class MWPM : public DecoderBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Combines probabilities for decoder columns sharing one edge class.
+    ///
+    /// Probabilities of alternative labels and branches at one physical location are summed.
+    /// Independent locations are then combined as odd-parity mechanisms using
+    /// @f$p_{\mathrm{odd}}=(1-\prod_i(1-2p_i))/2@f$.
     ///
     /// @param columns Column indices represented by the merged edge.
     /// @param columnProbabilities Current probability for each decoder column.
@@ -458,15 +512,6 @@ class MWPM : public DecoderBase {
     static std::string ObservableKey(
         const QubitCoordinates& logicalQubit,
         char observable);
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Builds a deterministic key for a sorted detector-row syndrome.
-    ///
-    /// @param detectorRows Detector row ids, expected in canonical order.
-    /// @return Stable string key for exact-syndrome maps.
-    ////////////////////////////////////////////////////////////
-    static std::string CanonicalDetectorRowSetKey(
-        const std::vector<std::uint64_t>& detectorRows);
 
     ////////////////////////////////////////////////////////////
     /// @brief Builds the MWPM topology cache root for this instance.
@@ -530,9 +575,9 @@ class MWPM : public DecoderBase {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Live PyMatching graph rebuilt from cached topology and weights.
+    /// @brief Live joint PyMatching graph containing disconnected detector families.
     ////////////////////////////////////////////////////////////
-    pm::UserGraph userGraph;
+    std::unique_ptr<pm::UserGraph> userGraph;
 
     ////////////////////////////////////////////////////////////
     /// @brief Detector identity key to PyMatching node row.
@@ -560,6 +605,11 @@ class MWPM : public DecoderBase {
     std::vector<std::set<std::size_t>> logicalObservableMatrix;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Sparse detector rows toggled by each exact outcome column.
+    ////////////////////////////////////////////////////////////
+    std::vector<std::set<std::uint64_t>> detectorRowsByColumn;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Compact per-column metadata used for later noise reweighting.
     ////////////////////////////////////////////////////////////
     std::vector<MWPMColumnDescriptor> columnDescriptors;
@@ -570,14 +620,9 @@ class MWPM : public DecoderBase {
     std::vector<MWPMEdgeSpec> edgeSpecs;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Decoder columns grouped by exact detector-row syndrome.
+    /// @brief Graph edge components produced by each exact outcome column.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, std::vector<std::size_t>> exactSyndromeColumns;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Active exact single-fault corrections with unambiguous logical parity.
-    ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, std::set<std::size_t>> exactSyndromeLogicalRows;
+    std::vector<std::vector<std::size_t>> edgeIndicesByColumn;
 
     ////////////////////////////////////////////////////////////
     /// @brief Current noise-resolved probability for each decoder column.

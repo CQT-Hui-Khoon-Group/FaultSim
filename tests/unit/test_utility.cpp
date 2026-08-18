@@ -199,7 +199,7 @@ TEST_F(UtilityTest, TrialDataConstruction) {
     EXPECT_DOUBLE_EQ(data.trialWeight, 1.5);
     EXPECT_DOUBLE_EQ(data.trialExpectation, 0.8);
     EXPECT_EQ(data.trialFaultConfiguration.size(), 1u);
-    EXPECT_EQ(data.GetNumConfigs(), 2.0);
+    EXPECT_EQ(data.GetNumConfigs(), 1.0);
 }
 
 ///////////////////////////////////////////
@@ -235,7 +235,7 @@ TEST_F(UtilityTest, TrialDataGetNumConfigs) {
     secondFault[1].second.first = {2};
     secondFault[1].second.second = {labelIndexMap.at("RZ")};
     data.trialFaultConfiguration.push_back(secondFault);
-    EXPECT_DOUBLE_EQ(data.GetNumConfigs(), 1.0);
+    EXPECT_DOUBLE_EQ(data.GetNumConfigs(), 2.0);
 }
 
 ///////////////////////////////////////////
@@ -1180,6 +1180,23 @@ TEST_F(UtilityTest, WriteDataAndReadData) {
     EXPECT_DOUBLE_EQ(loaded[0][0], 1.0);
     EXPECT_DOUBLE_EQ(loaded[1][1], 5.0);
     EXPECT_DOUBLE_EQ(loaded[2][2], 9.0);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief WriteData preserves adjacent large integer x-values needed by fault-count aggregation.
+////////////////////////////////////////////////////////////
+TEST_F(UtilityTest, WriteDataPreservesAdjacentLargeFaultCounts) {
+  const std::filesystem::path filename = testDir / "large_fault_counts.txt";
+  const std::vector<std::vector<double>> columns = {
+      {9999.0, 10000.0, 10001.0},
+      {0.1, 0.2, 0.3}};
+
+  WriteData(filename, columns);
+  const auto loaded = ReadData(filename);
+
+  ASSERT_EQ(loaded.size(), columns.size());
+  EXPECT_EQ(loaded[0], columns[0]);
+  EXPECT_EQ(loaded[1], columns[1]);
 }
 
 ///////////////////////////////////////////

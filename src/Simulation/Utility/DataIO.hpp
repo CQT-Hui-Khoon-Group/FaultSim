@@ -85,7 +85,10 @@ std::tuple<double, double, double> InterpolateFromFile(
     std::size_t yUpperCol = 3);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
-/// @brief Restricts component matrices to the common quantized x-grid before aggregation.
+/// @brief Restricts component matrices to their exactly shared x-values before aggregation.
+///
+/// Exact comparison prevents nearby but distinct physical points from being merged. Text data
+/// written by @c WriteData round-trips with enough precision to preserve these double values.
 ///
 /// @param componentResults Component id to columnar data matrix.
 /// @param context Context prefix for validation errors.

@@ -337,7 +337,7 @@ class Configurator {
 
     ///////////////////////////////////////////
     /// @brief Estimators to compute/visualize for fault-count analysis.
-    /// Supported values: "IS", "NIS" (one or both).
+    /// Supported values: "IS", "NIS", "RIS" (one or more).
     ///////////////////////////////////////////
     std::vector<std::string> estimators;
 

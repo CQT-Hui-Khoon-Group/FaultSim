@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <random>
 #include <string>
 
@@ -74,6 +75,15 @@ class Simulator {
     /// @return Reference to this simulator.
     ////////////////////////////////////////////////////////////
     Simulator& operator=(Simulator&&) noexcept = default;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Replaces the active backend's measurement-randomness stream.
+    ///
+    /// @param seed Optional explicit seed; omit it to use fresh entropy.
+    /// @throws std::logic_error If no backend is owned.
+    ////////////////////////////////////////////////////////////
+    void ReseedMeasurementRNG(
+        std::optional<std::uint64_t> seed = std::nullopt);
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns whether a backend is owned (false after default construction or move-from).

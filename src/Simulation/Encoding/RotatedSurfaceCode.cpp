@@ -183,25 +183,33 @@ std::vector<RotatedStabilizerSpec> RotatedSurfaceCode::BuildStabilizerSpecs(
         ++stabilizerId;
       };
 
+  // Interior support is listed NW, NE, SW, SE. scheduleOrder stores the CNOT layer assigned to
+  // each entry, so Z executes SE, SW, NE, NW while X executes SE, NE, SW, NW. These mirrored
+  // N/Z paths orient propagated ancilla hooks toward the compatible rough/smooth boundary.
   for (std::size_t row = 0; row < distance - 1; ++row) {
     for (std::size_t col = 0; col < distance - 1; ++col) {
       AppendSpec(
           ((row + col) % 2 == 0) ? 'Z' : 'X',
           {{row, col}, {row, col + 1}, {row + 1, col}, {row + 1, col + 1}},
-          {0, 1, 2, 3});
+          ((row + col) % 2 == 0) ?
+              std::vector<std::size_t>{3, 2, 1, 0} :
+              std::vector<std::size_t>{3, 1, 2, 0});
     }
   }
+  // The top/bottom boundaries contain Z checks and the left/right boundaries contain X checks.
+  // Each weight-two check keeps the two layers it would occupy in the adjacent interior pattern:
+  // top/left use layers 0-1, while bottom/right use layers 2-3.
   for (std::size_t col = 1; col < distance - 1; col += 2) {
-    AppendSpec('Z', {{0, col}, {0, col + 1}}, {2, 3});
+    AppendSpec('Z', {{0, col}, {0, col + 1}}, {1, 0});
   }
   for (std::size_t col = 0; col < distance - 1; col += 2) {
-    AppendSpec('Z', {{distance - 1, col}, {distance - 1, col + 1}}, {0, 1});
+    AppendSpec('Z', {{distance - 1, col}, {distance - 1, col + 1}}, {3, 2});
   }
   for (std::size_t row = 0; row < distance - 1; row += 2) {
-    AppendSpec('X', {{row, 0}, {row + 1, 0}}, {1, 3});
+    AppendSpec('X', {{row, 0}, {row + 1, 0}}, {1, 0});
   }
   for (std::size_t row = 1; row < distance - 1; row += 2) {
-    AppendSpec('X', {{row, distance - 1}, {row + 1, distance - 1}}, {0, 2});
+    AppendSpec('X', {{row, distance - 1}, {row + 1, distance - 1}}, {3, 2});
   }
   if (stabilizerId != patchGeometry.syndromeQubits.size()) {
     throw std::runtime_error("RotatedSurfaceCode::BuildStabilizerSpecs: stabilizer/syndrome count mismatch.");
@@ -400,6 +408,8 @@ CircuitLayout RotatedSurfaceCode::BuildSyndromeMeasurementCircuit(
       record.measurementCycleIndex = measurementCycleIndex;
       record.ancilla = spec.ancilla;
       record.predictedSign = spec.expectedSign;
+      record.detectorIdentity.family = spec.pauliType == 'X' ?
+          DetectorFamily::XCheck : DetectorFamily::ZCheck;
       record.detectorIdentity[spec.ancilla] = {static_cast<std::uint64_t>(record.roundIndex)};
       measurementRecords.push_back(record);
       detectors.push_back(record.detectorIdentity);
@@ -659,6 +669,17 @@ void RotatedSurfaceCode::EncodeCircuit(
     if (noisyInitalization && !bodyLogical.empty()) {
       bodyLogical.erase(bodyLogical.begin());
     }
+    const bool isIdleLogicalCircuit = std::all_of(
+        bodyLogical.begin(),
+        bodyLogical.end(),
+        [](const InstructionCycle& instructionCycle) {
+          return std::all_of(
+              instructionCycle.begin(),
+              instructionCycle.end(),
+              [](const auto& operation) {
+                return operation.first == "I";
+              });
+        });
     for (const auto& [initialization, observableConfigs] : circuitConfigurations) {
       for (const auto& [observable, circuitId] : observableConfigs) {
         (void)(circuitId);
@@ -678,8 +699,16 @@ void RotatedSurfaceCode::EncodeCircuit(
             }
             AppendRotatedCircuitLayouts(observableLayout, BuildLogicalReadoutCircuit(logicalQubit, axis));
           }
-        } else {
-          observableLayout = {};
+        } else if (isIdleLogicalCircuit) {
+          for (const QubitCoordinates& logicalQubit : logicalQubits) {
+            AppendRotatedCircuitLayouts(
+                observableLayout,
+                BuildSyndromeMeasurementCircuit(
+                    logicalQubitID.at(logicalQubit),
+                    noise,
+                    1,
+                    false));
+          }
         }
         encodedIdealObservableCircuits.emplace(observableKey, std::vector<std::vector<CircuitLayout>>{{observableLayout}});
       }
@@ -716,6 +745,8 @@ Simulator RotatedSurfaceCode::EncodeState(
       simulatorIdentifier,
       numEncodedQubits,
       std::mt19937(RotatedInitializationSeed(initializationState, distance)));
+  encodedState().BeginConditionedMeasurements(
+      std::vector<bool>(2 * numEncodedQubits, false));
   for (const QubitCoordinates& logicalQubit : logicalQubits) {
     char axis = 'Z';
     bool plusEigen = true;
@@ -756,12 +787,14 @@ Simulator RotatedSurfaceCode::EncodeState(
       ApplyLogicalPauliOperation(encodedState, blockId, correctionAxis);
     }
   }
+  (void)encodedState().EndConditionedMeasurements();
   AdvanceRotatedSimulatorCycleIndexPastMeasurements(encodedState);
   return encodedState;
 }
 
 void RotatedSurfaceCode::EnsureSyndromeMeasurementCyclesBound(
-    const Simulator& state) const {
+    const Simulator& state,
+    const PauliEigenstate* referenceInitialization) const {
   const auto& measurementRegister = state().GetMeasurementRegister();
   std::unordered_map<QubitCoordinates, std::vector<std::uint64_t>> cyclesByAncilla;
   for (const auto& [cycleIndex, measurementRound] : measurementRegister) {
@@ -779,6 +812,23 @@ void RotatedSurfaceCode::EnsureSyndromeMeasurementCyclesBound(
   std::unordered_map<QubitCoordinates, std::size_t> recordCountByAncilla;
   for (const RotatedMeasurementRecord& record : measurementRecords) {
     ++recordCountByAncilla[record.ancilla];
+  }
+
+  std::unordered_map<QubitCoordinates, std::size_t> initializationCycleCountByAncilla;
+  if (!noisyInitalization && referenceInitialization != nullptr) {
+    const auto idealStateIt = encodedIdealInitalizationStates.find(*referenceInitialization);
+    if (idealStateIt != encodedIdealInitalizationStates.end()) {
+      for (const auto& [cycleIndex, measurementRound] :
+           idealStateIt->second().GetMeasurementRegister()) {
+        (void)(cycleIndex);
+        for (const auto& [measuredQubit, sign] : measurementRound) {
+          (void)(sign);
+          if (cyclesByAncilla.contains(measuredQubit)) {
+            ++initializationCycleCountByAncilla[measuredQubit];
+          }
+        }
+      }
+    }
   }
 
   std::unordered_map<QubitCoordinates, std::size_t> nextCycleByAncilla;
@@ -802,9 +852,9 @@ void RotatedSurfaceCode::EnsureSyndromeMeasurementCyclesBound(
     }
     const std::vector<std::uint64_t>& cycles = cyclesIt->second;
     const std::size_t recordCount = recordCountByAncilla[record.ancilla];
-    const std::size_t preBodyCycleCount = cycles.size() > recordCount ?
-        cycles.size() - recordCount :
-        0;
+    const std::size_t preBodyCycleCount = referenceInitialization != nullptr ?
+        initializationCycleCountByAncilla[record.ancilla] :
+        (cycles.size() > recordCount ? cycles.size() - recordCount : 0);
     std::size_t& nextCycleIndex = nextCycleByAncilla[record.ancilla];
     const std::size_t cycleIndex = preBodyCycleCount + nextCycleIndex;
     if (cycleIndex < cycles.size()) {
@@ -832,6 +882,7 @@ void RotatedSurfaceCode::EnsureSyndromeMeasurementCyclesBound(
         continue;
       }
       Detector terminalDetector;
+      terminalDetector.family = record.detectorIdentity.family;
       terminalDetector[record.ancilla] = {static_cast<std::uint64_t>(record.roundIndex + 1)};
       mutableThis->detectors.push_back(std::move(terminalDetector));
     }
@@ -867,7 +918,13 @@ std::int8_t RotatedSurfaceCode::ReadTerminalSyndromeSign(
 
 std::vector<Detector> RotatedSurfaceCode::ExtractDetectorFlips(
     const Simulator& state) const {
-  EnsureSyndromeMeasurementCyclesBound(state);
+  return ExtractDetectorFlipsForInitialization(state, nullptr);
+}
+
+std::vector<Detector> RotatedSurfaceCode::ExtractDetectorFlipsForInitialization(
+    const Simulator& state,
+    const PauliEigenstate* referenceInitialization) const {
+  EnsureSyndromeMeasurementCyclesBound(state, referenceInitialization);
   std::vector<Detector> flippedDetectors;
   std::unordered_map<std::string, std::int8_t> previousSyndromeSigns;
   std::unordered_map<std::string, const RotatedMeasurementRecord*> lastRecordByStabilizer;
@@ -909,6 +966,7 @@ std::vector<Detector> RotatedSurfaceCode::ExtractDetectorFlips(
         previousIt != previousSyndromeSigns.end() ? previousIt->second : record->predictedSign;
     if (terminalSign != referenceSign) {
       Detector terminalDetector;
+      terminalDetector.family = record->detectorIdentity.family;
       terminalDetector[record->ancilla] = {static_cast<std::uint64_t>(record->roundIndex + 1)};
       flippedDetectors.push_back(std::move(terminalDetector));
     }
@@ -944,7 +1002,8 @@ std::vector<Detector> RotatedSurfaceCode::CleanDetectorBaseline(
     cleanState().Evolve(encodedCircuit[cycle]);
   }
 
-  std::vector<Detector> baseline = ExtractDetectorFlips(cleanState);
+  std::vector<Detector> baseline =
+      ExtractDetectorFlipsForInitialization(cleanState, &referenceInitialization);
   cleanDetectorBaselineByInitKey[baselineKey] = baseline;
   return baseline;
 }
@@ -952,7 +1011,8 @@ std::vector<Detector> RotatedSurfaceCode::CleanDetectorBaseline(
 std::vector<Detector> RotatedSurfaceCode::ExtractDecoderDetectorFlips(
     const Simulator& state,
     const PauliEigenstate& referenceInitialization) const {
-  const std::vector<Detector> rawDefects = ExtractDetectorFlips(state);
+  const std::vector<Detector> rawDefects =
+      ExtractDetectorFlipsForInitialization(state, &referenceInitialization);
   const std::vector<Detector> cleanBaseline = CleanDetectorBaseline(referenceInitialization);
   return SymmetricDifferenceRotatedDetectors(rawDefects, cleanBaseline);
 }
@@ -1121,7 +1181,18 @@ std::unordered_map<std::string, double> RotatedSurfaceCode::DecodeObservableExpe
     const Simulator& state,
     const PauliEigenstate& initialization,
     const PauliOperator& observable) {
-  const std::vector<Detector> defects = ExtractDecoderDetectorFlips(state, initialization);
+  // Ideal readout is performed on a copy so decoding cannot change the simulated noisy state.
+  // For idle memory, the ideal observable circuit contributes the terminal syndrome round before
+  // detector extraction; the logical Pauli expectation is then corrected only in the Pauli frame.
+  Simulator workState(state);
+  const auto& observableMeasurmentCircuits =
+      encodedIdealObservableCircuits.at({initialization, observable});
+  for (const auto& observableMeasurmentCircuit : observableMeasurmentCircuits) {
+    workState().Evolve(observableMeasurmentCircuit);
+  }
+
+  const std::vector<Detector> defects =
+      ExtractDecoderDetectorFlips(workState, initialization);
 
   std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>> decodedFlipsByDecoder;
   decodedFlipsByDecoder[NATIVE_DECODER_IDENTIFIER] = Decode(defects, state);
@@ -1135,13 +1206,6 @@ std::unordered_map<std::string, double> RotatedSurfaceCode::DecodeObservableExpe
     for (const auto& [decoderIdentifier, correctionFlips] : decoding.Decode(defects)) {
       decodedFlipsByDecoder[decoderIdentifier] = correctionFlips;
     }
-  }
-
-  Simulator workState(state);
-  const auto& observableMeasurmentCircuits =
-      encodedIdealObservableCircuits.at({initialization, observable});
-  for (const auto& observableMeasurmentCircuit : observableMeasurmentCircuits) {
-    workState().Evolve(observableMeasurmentCircuit);
   }
 
   const double pauliExpectation =
@@ -1176,6 +1240,181 @@ const std::vector<FaultEvent>& RotatedSurfaceCode::GetFaultOutcomes(
   const auto contexts = ResolveFaultOutcomeCacheContexts(*this, circuitIdentifier);
   if (contexts.empty()) {
     return ErrorCorrectionCodeBase::GetFaultOutcomes(noise, circuitIdentifier);
+  }
+
+  if (!noisyInitalization && !noisyObservables &&
+      BuildDecodingCircuitCacheKey(circuitIdentifier) == "Memory") {
+    // Ideal memory readout supplies one physical syndrome trajectory but two independent logical
+    // probes. The primary context provides detector effects; +X/X and the default +Z/Z context
+    // determine the Z and X logical-frame components of the same exact physical branch. Joining
+    // by physical event and branchId retains one joint decoder column instead of treating the two
+    // readout bases as independent faults. An empty PauliEigenstate is the encoding convention for
+    // the default +Z logical initialization.
+    PauliEigenstate xInitialization;
+    PauliEigenstate zInitialization;
+    PauliOperator xObservable{false, {}};
+    PauliOperator zObservable{false, {}};
+    for (const QubitCoordinates& logicalQubit : logicalQubits) {
+      xInitialization[logicalQubit] = {'X', true};
+      xObservable.second[logicalQubit] = 'X';
+      zObservable.second[logicalQubit] = 'Z';
+    }
+
+    const auto& [primaryInitialization, primaryObservable, configuredCircuitIdentifier] =
+        contexts.front();
+    EnsureDecoderTrainingInitialization(noise, primaryInitialization);
+    EnsureDecoderTrainingInitialization(noise, xInitialization);
+    EnsureDecoderTrainingInitialization(noise, zInitialization);
+    const auto primaryObservableCircuitsIt =
+        encodedIdealObservableCircuits.find({primaryInitialization, primaryObservable});
+    if (primaryObservableCircuitsIt == encodedIdealObservableCircuits.end()) {
+      throw std::runtime_error(
+          "RotatedSurfaceCode::GetFaultOutcomes: missing ideal memory observable circuit.");
+    }
+    const auto primaryObservableCircuits = primaryObservableCircuitsIt->second;
+    auto* mutableThis = const_cast<RotatedSurfaceCode*>(this);
+    mutableThis->encodedIdealObservableCircuits.try_emplace(
+        std::make_pair(xInitialization, xObservable),
+        primaryObservableCircuits);
+    mutableThis->encodedIdealObservableCircuits.try_emplace(
+        std::make_pair(zInitialization, zObservable),
+        primaryObservableCircuits);
+    const std::vector<FaultEvent> primaryFaultOutcomes = GetFaultOutcomesForContext(
+        noise,
+        configuredCircuitIdentifier,
+        primaryInitialization,
+        primaryObservable);
+    const std::vector<FaultEvent> xFaultOutcomes = GetFaultOutcomesForContext(
+        noise,
+        configuredCircuitIdentifier,
+        xInitialization,
+        xObservable);
+    const std::vector<FaultEvent> zFaultOutcomes = GetFaultOutcomesForContext(
+        noise,
+        configuredCircuitIdentifier,
+        zInitialization,
+        zObservable);
+
+    const auto PhysicalEventKey = [](const FaultEvent& faultEvent) {
+      std::ostringstream key;
+      key << faultEvent.circuitLocation.cycleIndex << '|'
+          << faultEvent.circuitLocation.operationType << '|'
+          << faultEvent.faultOperationType << '|';
+      for (const QubitCoordinates& qubit : faultEvent.circuitLocation.qubits) {
+        key << '(';
+        for (const std::uint16_t coordinate : qubit) {
+          key << coordinate << ',';
+        }
+        key << ')';
+      }
+      return key.str();
+    };
+    const auto RealFaultEvents = [](const std::vector<FaultEvent>& events) {
+      std::vector<const FaultEvent*> realEvents;
+      realEvents.reserve(events.size());
+      for (const FaultEvent& event : events) {
+        const bool syntheticBoundary = !event.outcomes.empty() && std::all_of(
+            event.outcomes.begin(),
+            event.outcomes.end(),
+            [](const FaultOutcome& outcome) {
+              return outcome.probability > 0.0 &&
+                  outcome.probability <= 1e-12 &&
+                  outcome.detectors.size() == 1 &&
+                  outcome.observables.empty();
+            });
+        if (!syntheticBoundary) {
+          realEvents.push_back(&event);
+        }
+      }
+      return realEvents;
+    };
+
+    const std::vector<const FaultEvent*> primaryRealFaults =
+        RealFaultEvents(primaryFaultOutcomes);
+    const std::vector<const FaultEvent*> xRealFaults = RealFaultEvents(xFaultOutcomes);
+    const std::vector<const FaultEvent*> zRealFaults = RealFaultEvents(zFaultOutcomes);
+    if (primaryRealFaults.size() != xRealFaults.size() ||
+        primaryRealFaults.size() != zRealFaults.size()) {
+      throw std::runtime_error(
+          "RotatedSurfaceCode::GetFaultOutcomes: X/Z decoder probes produced "
+          "different physical-fault counts.");
+    }
+
+    std::vector<FaultEvent> combinedFaultOutcomes = primaryFaultOutcomes;
+    std::size_t realEventIndex = 0;
+    for (FaultEvent& combinedFaultEvent : combinedFaultOutcomes) {
+      for (FaultOutcome& combinedOutcome : combinedFaultEvent.outcomes) {
+        combinedOutcome.observables.clear();
+      }
+      const bool syntheticBoundary = !combinedFaultEvent.outcomes.empty() && std::all_of(
+          combinedFaultEvent.outcomes.begin(),
+          combinedFaultEvent.outcomes.end(),
+          [](const FaultOutcome& outcome) {
+            return outcome.probability > 0.0 &&
+                outcome.probability <= 1e-12 &&
+                outcome.detectors.size() == 1;
+          });
+      if (syntheticBoundary) {
+        continue;
+      }
+
+      const FaultEvent& xFaultEvent = *xRealFaults.at(realEventIndex);
+      const FaultEvent& zFaultEvent = *zRealFaults.at(realEventIndex);
+      if (PhysicalEventKey(combinedFaultEvent) != PhysicalEventKey(xFaultEvent) ||
+          PhysicalEventKey(combinedFaultEvent) != PhysicalEventKey(zFaultEvent) ||
+          combinedFaultEvent.outcomes.size() != xFaultEvent.outcomes.size() ||
+          combinedFaultEvent.outcomes.size() != zFaultEvent.outcomes.size()) {
+        throw std::runtime_error(
+            "RotatedSurfaceCode::GetFaultOutcomes: X/Z decoder probes produced "
+            "incompatible branches for the same physical fault.");
+      }
+      const auto BranchesById = [](const FaultEvent& event) {
+        std::map<std::uint64_t, const FaultOutcome*> branches;
+        for (const FaultOutcome& outcome : event.outcomes) {
+          if (!branches.emplace(outcome.branchId, &outcome).second) {
+            throw std::runtime_error(
+                "RotatedSurfaceCode::GetFaultOutcomes: duplicate physical branch id.");
+          }
+        }
+        return branches;
+      };
+      const auto xBranches = BranchesById(xFaultEvent);
+      const auto zBranches = BranchesById(zFaultEvent);
+      for (FaultOutcome& combinedOutcome : combinedFaultEvent.outcomes) {
+        const auto xBranchIt = xBranches.find(combinedOutcome.branchId);
+        const auto zBranchIt = zBranches.find(combinedOutcome.branchId);
+        if (xBranchIt == xBranches.end() || zBranchIt == zBranches.end()) {
+          throw std::runtime_error(
+              "RotatedSurfaceCode::GetFaultOutcomes: X/Z decoder probes are missing "
+              "a matching physical branch id.");
+        }
+        const FaultOutcome& xOutcome = *xBranchIt->second;
+        const FaultOutcome& zOutcome = *zBranchIt->second;
+        if (combinedOutcome.probability != xOutcome.probability ||
+            combinedOutcome.probability != zOutcome.probability) {
+          throw std::runtime_error(
+              "RotatedSurfaceCode::GetFaultOutcomes: X/Z decoder probes produced "
+              "incompatible probabilities for the same physical fault.");
+        }
+        for (const auto& [logicalQubit, corrections] : xOutcome.observables) {
+          (void)corrections;
+          combinedOutcome.observables[logicalQubit].push_back('Z');
+        }
+        for (const auto& [logicalQubit, corrections] : zOutcome.observables) {
+          (void)corrections;
+          std::vector<char>& combinedCorrections = combinedOutcome.observables[logicalQubit];
+          if (std::find(
+                  combinedCorrections.begin(),
+                  combinedCorrections.end(),
+                  'X') == combinedCorrections.end()) {
+            combinedCorrections.push_back('X');
+          }
+        }
+      }
+      ++realEventIndex;
+    }
+    faultOutcomes = std::move(combinedFaultOutcomes);
+    return faultOutcomes;
   }
 
   std::vector<FaultEvent> combinedFaultOutcomes;
@@ -1517,6 +1756,7 @@ void MixRotatedFingerprint(
 RotatedFaultEventFingerprint BuildRotatedDetectorFingerprint(
     const Detector& detector) {
   RotatedFaultEventFingerprint fingerprint;
+  MixRotatedFingerprint(fingerprint, DetectorFamilyToString(detector.family));
   std::vector<QubitCoordinates> qubits;
   qubits.reserve(detector.size());
   for (const auto& [qubit, cycles] : detector) {
@@ -1556,6 +1796,7 @@ RotatedFaultEventFingerprint BuildRotatedFaultEventFingerprint(
     MixRotatedFingerprint(
         outcomeFingerprint,
         static_cast<std::uint64_t>(std::hash<double>{}(outcome.probability)));
+    MixRotatedFingerprint(outcomeFingerprint, outcome.branchId);
 
     std::vector<RotatedFaultEventFingerprint> detectorFingerprints;
     detectorFingerprints.reserve(outcome.detectors.size());

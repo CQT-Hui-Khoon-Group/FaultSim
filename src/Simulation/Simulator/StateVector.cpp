@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <random>
 #include <stdexcept>
 #include <vector>
 
@@ -37,6 +38,11 @@ StateVector::StateVector(const StateVector& other)
     initQuESTEnv();
   }
   qureg = createCloneQureg(other.qureg);
+}
+
+void StateVector::ReseedMeasurementRNG(
+    const std::optional<std::uint64_t> seed) {
+  ReseedRandomEngine(rng, seed);
 }
 
 void StateVector::Evolve(
@@ -210,17 +216,34 @@ void StateVector::Y(const std::vector<std::uint64_t>& qubits) {
 std::vector<std::int8_t> StateVector::MZ(const std::vector<std::uint64_t>& qubits) {
   std::vector<std::int8_t> outcomes;
   outcomes.reserve(qubits.size());
-  constexpr qreal deterministicTolerance = 1e-10;
   for (const auto q : qubits) {
     const int target = CheckedIntegerCast<int>(q, "StateVector::MZ qubit id");
-    qreal probability = 0;
-    qreal measurement = applyQubitMeasurementAndGetProb(qureg, target, &probability);
-    const bool isRandom = probability > deterministicTolerance && probability < 1.0 - deterministicTolerance;
-    if (isRandom) {
-      outcomes.push_back(measurement ? static_cast<std::int8_t>(-2) : static_cast<std::int8_t>(2));
+    double plusProbability = 0.0;
+    double minusProbability = 0.0;
+    plusProbability = calcProbOfQubitOutcome(qureg, target, 0);
+    minusProbability = calcProbOfQubitOutcome(qureg, target, 1);
+    const MeasurementControl control = PrepareMeasurement(
+        plusProbability,
+        minusProbability);
+
+    bool measuredOne = false;
+    if (control.forcedMeasuredOne.has_value()) {
+      measuredOne = control.forcedMeasuredOne.value();
+    } else if (minusProbability <= MEASUREMENT_BRANCH_TOLERANCE) {
+      measuredOne = false;
+    } else if (plusProbability <= MEASUREMENT_BRANCH_TOLERANCE) {
+      measuredOne = true;
     } else {
-      outcomes.push_back(measurement ? static_cast<std::int8_t>(-1) : static_cast<std::int8_t>(1));
+      std::bernoulli_distribution sampleMeasuredOne(
+          std::clamp(minusProbability, 0.0, 1.0));
+      measuredOne = sampleMeasuredOne(rng);
     }
+    applyForcedQubitMeasurement(qureg, target, measuredOne ? 1 : 0);
+    outcomes.push_back(CompleteMeasurement(
+        control,
+        measuredOne,
+        plusProbability,
+        minusProbability));
   }
   return outcomes;
 }

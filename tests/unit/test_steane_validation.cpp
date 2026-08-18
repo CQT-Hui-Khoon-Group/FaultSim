@@ -58,6 +58,7 @@ class SteaneValidationAccessor : public SteaneCode {
       Simulator state(simulatorIdentifier, encodedQubitCount);
       if (!noisyInitalization) {
         state = encodedIdealInitalizationStates.at(initialization);
+        state.ReseedMeasurementRNG();
       }
 
       SampledFaultConfiguration faultConfiguration;
@@ -364,6 +365,15 @@ TEST_F(SteaneValidationTest, MemoryIdealSpam_SampledSingleFaultsCorrectedByNativ
 
   const std::vector<FaultEvent>& faultEvents = encoding().GetFaultOutcomes(noise, circuitId);
   ASSERT_FALSE(faultEvents.empty()) << "Expected phenomenological single-fault branches on encoded memory.";
+  for (const FaultEvent& faultEvent : faultEvents) {
+    for (const FaultOutcome& outcome : faultEvent.outcomes) {
+      for (const Detector& detector : outcome.detectors) {
+        EXPECT_TRUE(
+            detector.family == DetectorFamily::XCheck ||
+            detector.family == DetectorFamily::ZCheck);
+      }
+    }
+  }
 
   Decoding decoding({NATIVE_DECODER_IDENTIFIER});
   decoding.Initialize(faultEvents, noise);

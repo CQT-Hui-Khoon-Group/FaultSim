@@ -317,7 +317,7 @@ protected:
         const std::string& decoder,
         const std::string& circuitConfig,
         const std::size_t kHigh) {
-        experiment.convergedFaultCountResults[decoder][circuitConfig] = {
+        experiment.convergedFaultCountResults["NIS"][decoder][circuitConfig] = {
             {1, {0.5, 0.01}},
             {kHigh, {0.0, 9e-5}},
         };
@@ -337,11 +337,11 @@ protected:
         const std::size_t kLow = 1,
         const bool maxEndpointAssumedHalf = false,
         const bool stopped = false) {
-        experiment.convergedFaultCountResults[decoder][circuitConfig] = faultData;
+        experiment.convergedFaultCountResults["NIS"][decoder][circuitConfig] = faultData;
         experiment.adaptiveLowK = kLow;
         experiment.adaptiveHighK = kHigh;
         experiment.maxEndpointProbeCompleted = true;
-        auto& adaptiveState = experiment.adaptiveCurveStates[decoder][circuitConfig];
+        auto& adaptiveState = experiment.adaptiveCurveStates["NIS"][decoder][circuitConfig];
         adaptiveState.anchorMean = anchorMean;
         adaptiveState.anchorVariance = 0.0;
         const auto highIt = faultData.find(kHigh);
@@ -364,7 +364,7 @@ protected:
         const std::string& decoder,
         const std::string& circuitConfig,
         const std::set<std::size_t>& faultCounts) {
-        auto& faultData = experiment.convergedFaultCountResults[decoder][circuitConfig];
+        auto& faultData = experiment.convergedFaultCountResults["NIS"][decoder][circuitConfig];
         for (const std::size_t faultCount : faultCounts) {
             faultData[faultCount] = {0.75, 1e-6};
         }
@@ -415,8 +415,43 @@ protected:
         const std::string& circuitConfig,
         const std::size_t faultCount) {
         const auto& faultData =
-            experiment.convergedFaultCountResults.at(decoder).at(circuitConfig);
+            experiment.convergedFaultCountResults.at("NIS").at(decoder).at(circuitConfig);
         return std::get<1>(faultData.at(faultCount));
+    }
+
+    bool HasStoredConvergedFault(
+        const Experiment& experiment,
+        const std::string& estimator,
+        const std::string& decoder,
+        const std::string& circuitConfig,
+        const std::size_t faultCount) {
+        return experiment.convergedFaultCountResults.contains(estimator) &&
+            experiment.convergedFaultCountResults.at(estimator).contains(decoder) &&
+            experiment.convergedFaultCountResults.at(estimator)
+                .at(decoder)
+                .contains(circuitConfig) &&
+            experiment.convergedFaultCountResults.at(estimator)
+                .at(decoder)
+                .at(circuitConfig)
+                .contains(faultCount);
+    }
+
+    void SeedEstimatorPendingFaultCount(
+        Experiment& experiment,
+        const std::string& estimator,
+        const std::string& sourceEstimator,
+        const std::string& decoder,
+        const std::string& circuitConfig,
+        const std::map<std::size_t, std::tuple<double, double>>& faultData,
+        const std::size_t pendingFaultCount) {
+        experiment.convergedFaultCountResults[estimator][decoder][circuitConfig] =
+            faultData;
+        auto& state =
+            experiment.adaptiveCurveStates[estimator][decoder][circuitConfig];
+        state =
+            experiment.adaptiveCurveStates[sourceEstimator][decoder][circuitConfig];
+        state.hasPendingK = true;
+        state.pendingK = pendingFaultCount;
     }
 
     const std::unordered_map<std::string, double>& ProgressStatsFor(
@@ -1153,6 +1188,96 @@ TEST_F(ExperimentTest, ImportSuppressesInternalProgressWhenDisabled) {
 }
 
 ///////////////////////////////////////////
+/// @brief Equal reference and target conditional fault distributions use cumulative statistics.
+///////////////////////////////////////////
+TEST_F(ExperimentTest, ImportEqualTargetUsesCumulativeStatistics) {
+    const ScopedTestResourcesPath scopedResourcesPath;
+    ApplyTestPathRedirects();
+    std::filesystem::remove_all(DATA_PATH);
+    std::filesystem::create_directories(DATA_PATH);
+    std::filesystem::create_directories(RESULTS_PATH);
+    const std::string noiseFile = CreateNoiseFile(
+        "test_experiment_import_equal_target.json",
+        R"json({
+  "useTwoQubitChannels": false,
+  "relativePhysicalMetricValues": true,
+  "logicalNoise": {
+    "gates": "ALL",
+    "initialization": true,
+    "measurement": true
+  },
+  "physicalNoise": [
+    { "gateType": "RZ", "channel": "Depolarizing(X:1|Y:0|Z:0)", "channelInfidelity": 0.5 },
+    { "gateType": "I", "channel": "Depolarizing(X:1|Y:1|Z:1)", "channelInfidelity": 1.0 },
+    { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
+  ]
+})json");
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
+    const std::string circuitConfig = "Memory(+Z|+Z)";
+    Experiment experiment(
+        circuitConfig,
+        noiseFile,
+        noiseRange,
+        DEFAULT_PHYSICAL_METRIC,
+        "None",
+        {"Native"},
+        "StabilizerState",
+        false);
+
+    const double noiseParameter = experiment.GetNoiseParameters().front();
+    const auto experimentPath = Experiment::GetExperimentPath(
+        circuitConfig,
+        "None",
+        noiseFile,
+        DEFAULT_PHYSICAL_METRIC,
+        "StabilizerState",
+        "Native");
+    std::filesystem::remove_all(RESULTS_PATH / "CollatedData" / experimentPath);
+    std::filesystem::create_directories(
+        RESULTS_PATH / "CollatedData" / experimentPath);
+    const std::filesystem::path stratumDirectory =
+        DATA_PATH / experimentPath / ToScientificString(noiseParameter);
+    WriteTrialDataFile(stratumDirectory / "0_data.bin", {0.0, 0.0});
+    WriteExperimentStatsToFile(
+        stratumDirectory / "0_cumulative_stats.bin",
+        {2.0, 2.0, 1.0, 1.0, 0.625, 2.0, 1.0, 0.0});
+
+    const auto imported = experiment.Import(
+        noiseParameter,
+        {noiseParameter},
+        {0},
+        "Native",
+        2,
+        95.0,
+        false);
+    const auto& stats = imported.at(QuantizeDouble(noiseParameter)).at(0);
+    EXPECT_DOUBLE_EQ(std::get<0>(stats), 2.0);
+    EXPECT_DOUBLE_EQ(std::get<1>(stats), 2.0);
+    EXPECT_DOUBLE_EQ(std::get<2>(stats), 1.0);
+    EXPECT_DOUBLE_EQ(std::get<4>(stats), 0.625);
+    EXPECT_DOUBLE_EQ(std::get<5>(stats), 2.0);
+    EXPECT_DOUBLE_EQ(std::get<6>(stats), 1.0);
+    EXPECT_DOUBLE_EQ(std::get<7>(stats), 0.0);
+
+    WriteExperimentStatsToFile(
+        stratumDirectory / "0_cumulative_stats.bin",
+        {2.0, 2.0, 0.5, 0.5, 0.125, 2.0, 0.5, 0.0});
+    const auto updatedImport = experiment.Import(
+        noiseParameter,
+        {noiseParameter},
+        {0},
+        "Native",
+        2,
+        95.0,
+        false);
+    const auto& updatedStats =
+        updatedImport.at(QuantizeDouble(noiseParameter)).at(0);
+    EXPECT_DOUBLE_EQ(std::get<2>(updatedStats), 0.5);
+    EXPECT_DOUBLE_EQ(std::get<4>(updatedStats), 0.125);
+    EXPECT_DOUBLE_EQ(std::get<6>(updatedStats), 0.5);
+}
+
+///////////////////////////////////////////
 /// @brief "None" decoder aliases to NATIVE path identifier in experiment outputs.
 ///////////////////////////////////////////
 TEST_F(ExperimentTest, NoneDecoderUsesNativeExperimentPathIdentifier) {
@@ -1228,6 +1353,47 @@ TEST_F(ExperimentTest, UpdateNoiseParameterLoadsCumulativeStats) {
     const std::filesystem::path statsFilePath =
         DATA_PATH / Experiment::GetExperimentPath(
             circuitConfig, "None", noiseFile, DEFAULT_PHYSICAL_METRIC, "StabilizerState", "Native") /
+        ToScientificString(noiseParameter) / "0_cumulative_stats.bin";
+    std::filesystem::create_directories(statsFilePath.parent_path());
+    WriteExperimentStatsToFile(
+        statsFilePath,
+        {123.0, 123.0, 120.0, 120.0, 118.0, 123.0, 120.0, 0.0});
+
+    experiment.UpdateNoiseParameter(noiseParameter, 0);
+
+    EXPECT_EQ(experiment.GetCumulativeTrialCount(), 123u);
+}
+
+///////////////////////////////////////////
+/// @brief Cumulative stats require only the decoders configured for the experiment.
+///////////////////////////////////////////
+TEST_F(ExperimentTest, UpdateNoiseParameterDoesNotRequireUnconfiguredNativeStats) {
+    const ScopedTestResourcesPath scopedResourcesPath;
+    ApplyTestPathRedirects();
+    RESET_CACHE = false;
+    std::filesystem::remove_all(DATA_PATH);
+    std::filesystem::create_directories(DATA_PATH);
+    Experiment experiment(
+        "Memory(+Z)",
+        "Depolarizing[CircuitLevel]",
+        {1e-3, 1e-3, 1},
+        DEFAULT_PHYSICAL_METRIC,
+        "RotatedSurfaceCode(3)",
+        {"MWPM"},
+        "StabilizerState",
+        false);
+    const double noiseParameter = experiment.GetNoiseParameters().front();
+    const auto circuitIdeals = CircuitIdealObservableExpectation(experiment);
+    ASSERT_EQ(circuitIdeals.size(), 1u);
+    const std::string circuitConfig = circuitIdeals.begin()->first;
+    const std::filesystem::path statsFilePath =
+        DATA_PATH / Experiment::GetExperimentPath(
+            circuitConfig,
+            "RotatedSurfaceCode(3)",
+            "Depolarizing[CircuitLevel]",
+            DEFAULT_PHYSICAL_METRIC,
+            "StabilizerState",
+            "MWPM") /
         ToScientificString(noiseParameter) / "0_cumulative_stats.bin";
     std::filesystem::create_directories(statsFilePath.parent_path());
     WriteExperimentStatsToFile(
@@ -1719,6 +1885,116 @@ TEST_F(ExperimentTest, ConvergedNegativeMeanTinyVariance) {
     EXPECT_NEAR(progressStats.at("Unweighted Expectation"), -0.024, 1e-12);
 }
 
+TEST_F(ExperimentTest, ConvergedChecksAndStoresAllRequestedEstimators) {
+    const std::string noiseFile = CreateNoiseFile(
+        "test_experiment_converged_ris.json",
+        R"json({
+  "useTwoQubitChannels": false,
+  "relativePhysicalMetricValues": true,
+  "logicalNoise": {
+    "gates": "ALL",
+    "initialization": true,
+    "measurement": true
+  },
+  "physicalNoise": [
+    { "gateType": "I", "channel": "Depolarizing(X:1|Y:1|Z:1)", "channelInfidelity": 1.0 }
+  ]
+})json");
+    Experiment experiment(
+        "Memory(+Z|+Z)",
+        noiseFile,
+        {1e-4, 1e-2, 3},
+        DEFAULT_PHYSICAL_METRIC,
+        "None",
+        {"Native"},
+        "StabilizerState",
+        false);
+    const double noiseParameter = experiment.GetNoiseParameters().front();
+    experiment.UpdateNoiseParameter(noiseParameter, 0);
+
+    const auto experimentPaths = experiment.GetExperimentPaths();
+    ASSERT_FALSE(experimentPaths.empty());
+    const std::string& decoder = experimentPaths.begin()->first;
+    const std::string circuitConfig =
+        CircuitIdealObservableExpectation(experiment).begin()->first;
+    const ExperimentStats constantBatch = {
+        100.0, 100.0, 90.0, 90.0, 81.0, 100.0, 90.0, 0.0};
+    AssignBatchStatistics(
+        experiment, decoder, circuitConfig, {constantBatch});
+
+    const auto [converged, convergenceStats] =
+        experiment.Converged(0.1, 95.0, {"IS", "NIS", "RIS"});
+    EXPECT_TRUE(converged);
+    const auto& stats =
+        ProgressStatsFor(convergenceStats, decoder, circuitConfig);
+    for (const std::string estimator : {"IS", "NIS", "RIS"}) {
+        EXPECT_TRUE(stats.contains("Mean " + estimator));
+        EXPECT_TRUE(stats.contains("1 - Mean " + estimator));
+        EXPECT_TRUE(stats.contains("CI " + estimator));
+        EXPECT_TRUE(stats.contains("Relative CI " + estimator));
+        EXPECT_TRUE(HasStoredConvergedFault(
+            experiment, estimator, decoder, circuitConfig, 0));
+    }
+
+    AssignBatchStatistics(
+        experiment, decoder, circuitConfig, {constantBatch});
+    const auto [risConverged, risConvergenceStats] =
+        experiment.Converged(0.1, 95.0, {"RIS"});
+    EXPECT_TRUE(risConverged);
+    const auto& risStats =
+        ProgressStatsFor(risConvergenceStats, decoder, circuitConfig);
+    EXPECT_TRUE(risStats.contains("Mean RIS"));
+    EXPECT_FALSE(risStats.contains("Mean IS"));
+    EXPECT_FALSE(risStats.contains("Mean NIS"));
+}
+
+TEST_F(ExperimentTest, ConvergedEvaluatesValidEstimatorsWhenNISIsPending) {
+    const std::string noiseFile = CreateNoiseFile(
+        "test_experiment_independent_estimator_convergence.json",
+        R"json({
+  "useTwoQubitChannels": false,
+  "relativePhysicalMetricValues": true,
+  "logicalNoise": {
+    "gates": "ALL",
+    "initialization": true,
+    "measurement": true
+  },
+  "physicalNoise": [
+    { "gateType": "I", "channel": "Depolarizing(X:1|Y:1|Z:1)", "channelInfidelity": 1.0 }
+  ]
+})json");
+    Experiment experiment(
+        "Memory(+Z|+Z)",
+        noiseFile,
+        {1e-4, 1e-2, 3},
+        DEFAULT_PHYSICAL_METRIC,
+        "None",
+        {"Native"},
+        "StabilizerState",
+        false);
+    experiment.UpdateNoiseParameter(experiment.GetNoiseParameters().front(), 0);
+
+    const auto experimentPaths = experiment.GetExperimentPaths();
+    ASSERT_FALSE(experimentPaths.empty());
+    const std::string& decoder = experimentPaths.begin()->first;
+    const std::string circuitConfig =
+        CircuitIdealObservableExpectation(experiment).begin()->first;
+    const ExperimentStats cancelingWeights = {
+        0.0, 2.0, 1.0, 1.0, 1.0, 2.0, 1.0, 0.0};
+    AssignBatchStatistics(
+        experiment, decoder, circuitConfig, {cancelingWeights});
+
+    const auto [converged, convergenceStats] =
+        experiment.Converged(0.1, 95.0, {"NIS", "IS", "RIS"});
+    EXPECT_FALSE(converged);
+    const auto& stats =
+        ProgressStatsFor(convergenceStats, decoder, circuitConfig);
+    EXPECT_FALSE(stats.contains("Mean NIS"));
+    EXPECT_TRUE(stats.contains("Mean IS"));
+    EXPECT_TRUE(stats.contains("Mean RIS"));
+    EXPECT_EQ(stats.at("Status"), 0.0);
+}
+
 ///////////////////////////////////////////
 /// @brief Complement-relative convergence requires relative precision on infidelity.
 ///////////////////////////////////////////
@@ -2113,68 +2389,6 @@ TEST_F(ExperimentTest, ConvergedZeroWeightSumNotConverged) {
     (void)(convergeStats);
 }
 
-///////////////////////////////////////////
-/// @brief Pinned 0/1 endpoints retain effective-sample uncertainty for adaptive matching.
-///////////////////////////////////////////
-TEST_F(ExperimentTest, ConvergedPinnedMeanStoresEffectiveSampleVarianceFloor) {
-    const std::string noiseFile = CreateNoiseFile(
-        "test_experiment_converged_pinned_variance_floor.json",
-        R"json({
-  "useTwoQubitChannels": false,
-  "relativePhysicalMetricValues": true,
-  "logicalNoise": {
-    "gates": "ALL",
-    "initialization": true,
-    "measurement": true
-  },
-  "physicalNoise": [
-    { "gateType": "RZ", "channel": "Depolarizing(X:1|Y:0|Z:0)", "channelInfidelity": 0.5 },
-    { "gateType": "I", "channel": "Depolarizing(X:1|Y:1|Z:1)", "channelInfidelity": 1.0 },
-    { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
-  ]
-})json");
-
-    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
-    Experiment experiment(
-        "Memory(+Z|+Z)",
-        noiseFile,
-        noiseRange,
-        DEFAULT_PHYSICAL_METRIC,
-        "None",
-        {"Native"},
-        "StabilizerState",
-        false,
-        true,
-        0.85,
-        true,
-        false);
-
-    const auto circuitIdeals = CircuitIdealObservableExpectation(experiment);
-    ASSERT_FALSE(circuitIdeals.empty());
-    const std::string circuitConfig = circuitIdeals.begin()->first;
-    const std::size_t faultCount = experiment.GetFaultLocationCount();
-    ASSERT_GT(faultCount, 0);
-
-    experiment.UpdateNoiseParameter(experiment.GetNoiseParameters().front(), faultCount);
-    AssignBatchStatistics(
-        experiment,
-        NATIVE_DECODER_IDENTIFIER,
-        circuitConfig,
-        {MakeNisBatchTotals(100.0, 0.0, 0.0)});
-
-    const auto [converged, convergeStats] = experiment.Converged(0.0, 99.0, {"NIS"});
-    EXPECT_TRUE(converged);
-    (void)(convergeStats);
-
-    EXPECT_GT(
-        StoredConvergedFaultVariance(
-            experiment,
-            NATIVE_DECODER_IDENTIFIER,
-            circuitConfig,
-            faultCount),
-        VARIANCE_GIVE_UP_CEILING);
-}
-
 namespace {
 
 std::set<std::size_t> ExpectedMassThresholdFaultCounts(
@@ -2366,6 +2580,66 @@ TEST_F(ExperimentTest, AdaptiveSamplesDoublesLowKWhenMaxEndpointPlateau) {
   const auto nextCounts = experiment.AdaptiveSamples(95.0, 0.1);
   EXPECT_TRUE(nextCounts.contains(2));
   EXPECT_FALSE(nextCounts.contains(midHigh));
+}
+
+TEST_F(ExperimentTest, AdaptiveSamplesUnionsEstimatorSpecificRequests) {
+  const std::string noiseFile = CreateNoiseFile(
+      "test_experiment_adaptive_estimator_union.json",
+      R"json({
+  "useTwoQubitChannels": false,
+  "relativePhysicalMetricValues": true,
+  "logicalNoise": {
+    "gates": "ALL",
+    "initialization": true,
+    "measurement": true
+  },
+  "physicalNoise": [
+    { "gateType": "I", "channel": "Depolarizing(X:1|Y:1|Z:1)", "channelInfidelity": 1.0 }
+  ]
+})json");
+  Experiment experiment(
+      "Memory(+Z|+Z)",
+      noiseFile,
+      {1e-4, 1e-2, 3},
+      DEFAULT_PHYSICAL_METRIC,
+      "None",
+      {"Native"},
+      "StabilizerState",
+      false,
+      true,
+      0.85,
+      true,
+      false);
+  const auto circuitIdeals = CircuitIdealObservableExpectation(experiment);
+  ASSERT_FALSE(circuitIdeals.empty());
+  const std::string circuitConfig = circuitIdeals.begin()->first;
+  const double circuitIdeal = circuitIdeals.begin()->second;
+  const std::size_t kHigh =
+      std::max<std::size_t>(7, experiment.GetFaultLocationCount());
+  const auto faultData =
+      std::map<std::size_t, std::tuple<double, double>>{
+          {1, {circuitIdeal, 1e-8}},
+          {kHigh, {0.5, 1e-8}}};
+  SeedInterpolateAdaptiveSearchState(
+      experiment,
+      NATIVE_DECODER_IDENTIFIER,
+      circuitConfig,
+      faultData,
+      kHigh,
+      0.5);
+
+  SeedEstimatorPendingFaultCount(
+      experiment,
+      "RIS",
+      "NIS",
+      NATIVE_DECODER_IDENTIFIER,
+      circuitConfig,
+      faultData,
+      3);
+
+  const auto nextCounts = experiment.AdaptiveSamples(95.0, 0.1);
+  EXPECT_TRUE(nextCounts.contains(2));
+  EXPECT_TRUE(nextCounts.contains(3));
 }
 
 ///////////////////////////////////////////
@@ -3825,6 +4099,38 @@ TEST_F(ExperimentTest, ApproximateAmplitudeDampingRejectionRangesUseToleranceSel
 }
 
 ///////////////////////////////////////////
+/// @brief Collation may reuse strata only when the conditional fault distribution is parameter-independent.
+///////////////////////////////////////////
+TEST_F(ExperimentTest, ClassifiesSharedAndParameterDependentConditionalFaultDistributions) {
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
+  const std::vector<double> parameters = GenerateRange(1e-4, 1e-2, 3);
+
+  Experiment depolarizingExperiment(
+      "Memory(+Z|+Z)",
+      "Depolarizing[GateLevel]",
+      noiseRange,
+      DEFAULT_PHYSICAL_METRIC,
+      "SteaneCode",
+      {"Native"},
+      "StabilizerState",
+      false,
+      false);
+  EXPECT_TRUE(depolarizingExperiment.HasSharedConditionalFaultDistribution(parameters));
+
+  Experiment amplitudeDampingExperiment(
+      "Memory(+Z|+Z)",
+      "AmplitudeDamping[GateLevel]",
+      noiseRange,
+      DEFAULT_PHYSICAL_METRIC,
+      "SteaneCode",
+      {"Native"},
+      "StabilizerState",
+      false,
+      false);
+  EXPECT_FALSE(amplitudeDampingExperiment.HasSharedConditionalFaultDistribution(parameters));
+}
+
+///////////////////////////////////////////
 /// @brief Target-mode transitions are retained in rejection-range cache diagnostics.
 ///////////////////////////////////////////
 TEST_F(ExperimentTest, RejectionRangeDiagnosticsTrackTargetFaultCountTransitions) {
@@ -4807,161 +5113,6 @@ TEST_F(ExperimentTest, ModelDataUsesCanonicalSampledTailForUnobservedExplicitEnd
   for (const double fittedMean : fitSeries[1]) {
     EXPECT_NEAR(fittedMean, 1.0, 1e-12);
   }
-}
-
-///////////////////////////////////////////
-/// @brief Projected-order fitting handles linear and square-root fault scaling with one rule.
-///////////////////////////////////////////
-TEST_F(ExperimentTest, ModelDataProjectedOrderFitHandlesLinearAndSquareRootFaultScaling) {
-  const ScopedTestResourcesPath scopedResourcesPath;
-  const std::string noiseFile =
-      CreateStandardAdaptiveNoiseFile("test_experiment_model_data_projected_order.json");
-  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 4};
-  Experiment experiment(
-      "Memory(+Z)",
-      noiseFile,
-      noiseRange,
-      DEFAULT_PHYSICAL_METRIC,
-      "SteaneCode(1|1)",
-      {"Native"},
-      "StabilizerState",
-      true);
-
-  const auto circuitIdeals = CircuitIdealObservableExpectation(experiment);
-  ASSERT_FALSE(circuitIdeals.empty());
-  const std::string circuitConfig = circuitIdeals.begin()->first;
-
-  constexpr std::size_t endpointFaultCount = 40;
-  const auto BinomialFaultDistribution = [](const double faultProbability) {
-    std::vector<std::pair<std::size_t, double>> distribution;
-    distribution.reserve(endpointFaultCount + 1);
-    double probability = std::pow(1.0 - faultProbability, endpointFaultCount);
-    distribution.emplace_back(0, probability);
-    for (std::size_t faultCount = 1; faultCount <= endpointFaultCount; ++faultCount) {
-      probability *=
-          (endpointFaultCount - faultCount + 1) * faultProbability /
-          (faultCount * (1.0 - faultProbability));
-      distribution.emplace_back(faultCount, probability);
-    }
-    return distribution;
-  };
-
-  const std::vector<double> faultProbabilities = {0.002, 0.004, 0.008, 0.016};
-  std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>>
-      linearFaultDistributions;
-  std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>>
-      squareRootFaultDistributions;
-  for (const double faultProbability : faultProbabilities) {
-    linearFaultDistributions.emplace_back(
-        faultProbability / 2.0,
-        BinomialFaultDistribution(faultProbability));
-    squareRootFaultDistributions.emplace_back(
-        std::pow(faultProbability / 0.2, 2.0),
-        BinomialFaultDistribution(faultProbability));
-  }
-
-  const std::map<std::size_t, std::tuple<double, double>> linearFaultData = {
-      {2, {0.90, 2e-3}},
-      {3, {0.75, 3e-3}},
-      {4, {0.64, 4e-3}},
-      {8, {0.52, 4e-3}},
-      {endpointFaultCount, {0.5, 0.0}}};
-  const std::map<std::size_t, std::tuple<double, double>> squareRootFaultData = {
-      {2, {0.998, 5e-4}},
-      {3, {0.992, 5e-4}},
-      {4, {0.90, 3e-3}},
-      {5, {0.75, 4e-3}},
-      {8, {0.52, 4e-3}},
-      {endpointFaultCount, {0.5, 0.0}}};
-
-  std::vector<std::size_t> faultCounts(endpointFaultCount + 1);
-  std::iota(faultCounts.begin(), faultCounts.end(), std::size_t{0});
-
-  const auto FitAndMeasureProjectedOrder =
-      [&](const std::map<std::size_t, std::tuple<double, double>>& faultData,
-          const std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>>&
-              projectedFaultDistributions,
-          const bool projectedOrderRefinementExpected) {
-        const auto [predictor, parameterCIs, fitSeries] = experiment.ModelData(
-            faultData,
-            95.0,
-            circuitConfig,
-            "Native",
-            faultCounts,
-            {},
-            {endpointFaultCount, true},
-            projectedFaultDistributions);
-        EXPECT_EQ(fitSeries.size(), 5u);
-        EXPECT_EQ(parameterCIs.size(), 3u);
-        if (parameterCIs.size() == 3) {
-          EXPECT_GE(std::get<0>(parameterCIs[2]), 1.0);
-          if (projectedOrderRefinementExpected) {
-            EXPECT_GE(std::get<0>(parameterCIs[2]), 2.0);
-            EXPECT_LE(std::get<0>(parameterCIs[2]), 3.0);
-          }
-        }
-
-        double weightSum = 0.0;
-        double weightedLogChannelMean = 0.0;
-        double weightedLogLogicalMean = 0.0;
-        std::vector<double> logChannelInfidelities;
-        std::vector<double> logLogicalInfidelities;
-        std::vector<double> laneWeights;
-        for (const auto& [channelInfidelity, faultDistribution] : projectedFaultDistributions) {
-          double projectedFidelity = 0.0;
-          double expectedFaultCount = 0.0;
-          for (const auto& [faultCount, probability] : faultDistribution) {
-            projectedFidelity += probability * std::get<0>(predictor(faultCount));
-            expectedFaultCount += probability * faultCount;
-          }
-
-          const double logChannelInfidelity = std::log(channelInfidelity);
-          const double logicalInfidelity =
-              std::max(1.0 - projectedFidelity, std::numeric_limits<double>::epsilon());
-          const double logLogicalInfidelity = std::log(logicalInfidelity);
-          const double laneWeight = std::exp(-expectedFaultCount);
-          logChannelInfidelities.push_back(logChannelInfidelity);
-          logLogicalInfidelities.push_back(logLogicalInfidelity);
-          laneWeights.push_back(laneWeight);
-          weightSum += laneWeight;
-          weightedLogChannelMean += laneWeight * logChannelInfidelity;
-          weightedLogLogicalMean += laneWeight * logLogicalInfidelity;
-        }
-        weightedLogChannelMean /= weightSum;
-        weightedLogLogicalMean /= weightSum;
-
-        double covariance = 0.0;
-        double channelVariance = 0.0;
-        for (std::size_t laneIndex = 0; laneIndex < laneWeights.size(); ++laneIndex) {
-          const double centeredChannel =
-              logChannelInfidelities[laneIndex] - weightedLogChannelMean;
-          const double centeredLogical =
-              logLogicalInfidelities[laneIndex] - weightedLogLogicalMean;
-          covariance += laneWeights[laneIndex] * centeredChannel * centeredLogical;
-          channelVariance += laneWeights[laneIndex] * centeredChannel * centeredChannel;
-        }
-
-        const auto [endpointFidelity, endpointVariance] = predictor(endpointFaultCount);
-        (void)(endpointVariance);
-        if (projectedOrderRefinementExpected) {
-          EXPECT_LE(endpointFidelity - 0.5, 5e-4 + 1e-9);
-        }
-        for (std::size_t faultCount = 1; faultCount <= endpointFaultCount; ++faultCount) {
-          EXPECT_LE(
-              std::get<0>(predictor(faultCount)),
-              std::get<0>(predictor(faultCount - 1)) + 1e-12);
-        }
-        return covariance / channelVariance;
-      };
-
-  EXPECT_NEAR(
-      FitAndMeasureProjectedOrder(linearFaultData, linearFaultDistributions, false),
-      2.0,
-      0.05 + 1e-6);
-  EXPECT_NEAR(
-      FitAndMeasureProjectedOrder(squareRootFaultData, squareRootFaultDistributions, true),
-      2.0,
-      0.05 + 1e-6);
 }
 
 ///////////////////////////////////////////

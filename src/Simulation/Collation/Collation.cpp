@@ -32,6 +32,34 @@
 #include <stdexcept>
 #include <unordered_map>
 
+using CollatedSeries = std::vector<std::vector<double>>;
+using CollatedEstimatorData =
+    std::map<std::string, std::pair<CollatedSeries, CollatedSeries>>;
+
+static CollatedEstimatorData GetCollatedDataByEstimator(
+    const std::string& circuitConfig,
+    const std::string& encodingScheme,
+    const std::string& noiseScheme,
+    const std::tuple<double, double, std::size_t>& noiseRange,
+    const std::string& physicalMetric,
+    const std::string& simulatorIdentifier,
+    const std::string& decoderName,
+    double confidenceLevel,
+    bool quickSimulation,
+    const std::string& curveFittingMode,
+    const std::vector<std::string>& estimators,
+    const std::string& plotExtension,
+    std::size_t batchSize,
+    bool useRejectionSampling,
+    double minimumRejectionAcceptance,
+    bool interpolateFaultCounts,
+    bool useFaultCountRange,
+    std::size_t minFaultCount,
+    std::size_t maxFaultCount,
+    bool forceCollation,
+    NoisePlacement noisePlacement,
+    double decompositionApproximationTolerance);
+
 ////////////////////////////////////////////////////////////
 /// @brief Discovers direct-simulation data below a resolved experiment directory.
 ////////////////////////////////////////////////////////////
@@ -108,9 +136,19 @@ void Collation(
   const bool isCompositeEncoding = (componentEncodings.size() > 1);
   const std::string physicalMetricLabel = PhysicalMetricDisplayLabel(physicalMetric);
 
-  std::unordered_map<std::string, std::vector<std::vector<double>>> componentCircuitResults;
+  std::map<std::string,
+           std::unordered_map<std::string, std::vector<std::vector<double>>>>
+      componentCircuitCollatedResultsByEstimator;
+  std::map<std::string,
+           std::unordered_map<std::string, std::vector<std::vector<double>>>>
+      componentCircuitFitResultsByEstimator;
   for (const auto& componentCircuitConfig : componentCircuitConfigs) {
-    std::unordered_map<std::string, std::vector<std::vector<double>>> componentEncodingResults;
+    std::map<std::string,
+             std::unordered_map<std::string, std::vector<std::vector<double>>>>
+        componentEncodingCollatedResultsByEstimator;
+    std::map<std::string,
+             std::unordered_map<std::string, std::vector<std::vector<double>>>>
+        componentEncodingFitResultsByEstimator;
     for (const auto& componentEncoding : componentEncodings) {
       if (!Quiet()) {
         std::cout << "Collating Data with Simulation Parameters:\n"
@@ -123,7 +161,7 @@ void Collation(
                   << "\tDecoder: " << decoderName << "\n";
       }
 
-      componentEncodingResults[componentEncoding] = GetCollatedData(
+      auto collatedDataByEstimator = GetCollatedDataByEstimator(
           componentCircuitConfig,
           componentEncoding,
           noiseScheme,
@@ -146,6 +184,12 @@ void Collation(
           forceCollation,
           noisePlacement,
           decompositionApproximationTolerance);
+      for (auto& [estimator, series] : collatedDataByEstimator) {
+        componentEncodingCollatedResultsByEstimator[estimator][componentEncoding] =
+            std::move(series.first);
+        componentEncodingFitResultsByEstimator[estimator][componentEncoding] =
+            std::move(series.second);
+      }
       
       if (!Quiet()) {
         std::cout << "\n";
@@ -163,12 +207,6 @@ void Collation(
                   << "\tDecoder: " << decoderName << "\n";
       }
   
-      auto encodingResults = Encoding::AggregateData(
-          encodingScheme,
-          componentEncodingResults,
-          std::tuple<int, int, int>{-1, 2, 3},
-          confidenceLevel);
-  
       std::filesystem::path collatedDataDir = RESULTS_PATH / "CollatedData" / Experiment::GetExperimentPath(
           componentCircuitConfig,
           encodingScheme,
@@ -182,16 +220,58 @@ void Collation(
         ClearCachePath(collatedDataDir);
       }
       std::filesystem::create_directories(collatedDataDir);
-      std::filesystem::path fitDataFile = collatedDataDir / ("Fit_Data.txt");
-      WriteData(fitDataFile, encodingResults);
-  
-      componentCircuitResults[componentCircuitConfig] = std::move(encodingResults);
+      for (auto& [estimator, componentEncodingFitResults] :
+           componentEncodingFitResultsByEstimator) {
+        auto encodingCollatedResults = Encoding::AggregateData(
+            encodingScheme,
+            componentEncodingCollatedResultsByEstimator.at(estimator),
+            std::tuple<int, int, int>{-1, 2, 3},
+            confidenceLevel);
+        auto encodingFitResults = Encoding::AggregateData(
+            encodingScheme,
+            componentEncodingFitResults,
+            std::tuple<int, int, int>{-1, 2, 3},
+            confidenceLevel);
+        const std::string prefix = estimator.empty() ? "" : estimator + "_";
+        WriteData(
+            collatedDataDir / (prefix + "Collated_Data.txt"),
+            encodingCollatedResults);
+        WriteData(
+            collatedDataDir / (prefix + "Fit_Data.txt"),
+            encodingFitResults);
+        if (!estimator.empty() && estimators.size() == 1) {
+          WriteData(
+              collatedDataDir / "Collated_Data.txt",
+              encodingCollatedResults);
+          WriteData(collatedDataDir / "Fit_Data.txt", encodingFitResults);
+        }
+        componentCircuitCollatedResultsByEstimator[estimator]
+            [componentCircuitConfig] = std::move(encodingCollatedResults);
+        componentCircuitFitResultsByEstimator[estimator]
+            [componentCircuitConfig] = std::move(encodingFitResults);
+      }
+
+      if (simulatorIdentifier == "StabilizerState" && estimators.size() > 1) {
+        std::filesystem::remove(collatedDataDir / "Collated_Data.txt");
+        std::filesystem::remove(collatedDataDir / "Fit_Data.txt");
+      }
 
       if (!Quiet()) {
         std::cout << "\n";
       }
     } else {
-      componentCircuitResults[componentCircuitConfig] = std::move(componentEncodingResults.begin()->second);
+      for (auto& [estimator, componentEncodingFitResults] :
+           componentEncodingFitResultsByEstimator) {
+        componentCircuitCollatedResultsByEstimator[estimator]
+            [componentCircuitConfig] =
+            std::move(
+                componentEncodingCollatedResultsByEstimator.at(estimator)
+                    .begin()
+                    ->second);
+        componentCircuitFitResultsByEstimator[estimator]
+            [componentCircuitConfig] =
+            std::move(componentEncodingFitResults.begin()->second);
+      }
     }
   }
 
@@ -206,12 +286,6 @@ void Collation(
                 << "\tDecoder: " << decoderName << "\n";
     }
 
-    auto circuitResults = Circuit::AggregateData(
-        circuitConfig,
-        componentCircuitResults,
-        std::tuple<int, int, int>{-1, 2, 3},
-        confidenceLevel);
-
     std::filesystem::path collatedDataDir = RESULTS_PATH / "CollatedData" / Experiment::GetExperimentPath(
         circuitConfig,
         encodingScheme,
@@ -221,12 +295,40 @@ void Collation(
         decoderName,
         noisePlacement,
         decompositionApproximationTolerance);
-    std::filesystem::path fitDataFile = collatedDataDir / ("Fit_Data.txt");
     if (ShouldInvalidateDataCache("Collation", "")) {
       ClearCachePath(collatedDataDir);
     }
     std::filesystem::create_directories(collatedDataDir);
-    WriteData(fitDataFile, circuitResults);
+    for (const auto& [estimator, componentCircuitFitResults] :
+         componentCircuitFitResultsByEstimator) {
+      auto circuitCollatedResults = Circuit::AggregateData(
+          circuitConfig,
+          componentCircuitCollatedResultsByEstimator.at(estimator),
+          std::tuple<int, int, int>{-1, 2, 3},
+          confidenceLevel);
+      auto circuitFitResults = Circuit::AggregateData(
+          circuitConfig,
+          componentCircuitFitResults,
+          std::tuple<int, int, int>{-1, 2, 3},
+          confidenceLevel);
+      const std::string prefix = estimator.empty() ? "" : estimator + "_";
+      WriteData(
+          collatedDataDir / (prefix + "Collated_Data.txt"),
+          circuitCollatedResults);
+      WriteData(
+          collatedDataDir / (prefix + "Fit_Data.txt"),
+          circuitFitResults);
+      if (!estimator.empty() && estimators.size() == 1) {
+        WriteData(
+            collatedDataDir / "Collated_Data.txt",
+            circuitCollatedResults);
+        WriteData(collatedDataDir / "Fit_Data.txt", circuitFitResults);
+      }
+    }
+    if (simulatorIdentifier == "StabilizerState" && estimators.size() > 1) {
+      std::filesystem::remove(collatedDataDir / "Collated_Data.txt");
+      std::filesystem::remove(collatedDataDir / "Fit_Data.txt");
+    }
 
     if (!Quiet()) {
       std::cout << "\n";
@@ -257,8 +359,63 @@ std::vector<std::vector<double>> GetCollatedData(
     const bool forceCollation,
     NoisePlacement noisePlacement,
     const double decompositionApproximationTolerance) {
+  const auto dataByEstimator = GetCollatedDataByEstimator(
+      circuitConfig,
+      encodingScheme,
+      noiseScheme,
+      noiseRange,
+      physicalMetric,
+      simulatorIdentifier,
+      decoderName,
+      confidenceLevel,
+      quickSimulation,
+      curveFittingMode,
+      estimators,
+      plotExtension,
+      batchSize,
+      useRejectionSampling,
+      minimumRejectionAcceptance,
+      interpolateFaultCounts,
+      useFaultCountRange,
+      minFaultCount,
+      maxFaultCount,
+      forceCollation,
+      noisePlacement,
+      decompositionApproximationTolerance);
+  if (dataByEstimator.size() != 1) {
+    throw std::invalid_argument(
+        "GetCollatedData: multiple estimators produce separate result series; "
+        "use Collation for multi-estimator processing.");
+  }
+  return dataByEstimator.begin()->second.second;
+}
+
+static CollatedEstimatorData GetCollatedDataByEstimator(
+    const std::string& circuitConfig,
+    const std::string& encodingScheme,
+    const std::string& noiseScheme,
+    const std::tuple<double, double, std::size_t>& noiseRange,
+    const std::string& physicalMetric,
+    const std::string& simulatorIdentifier,
+    const std::string& decoderName,
+    const double confidenceLevel,
+    const bool quickSimulation,
+    const std::string& curveFittingMode,
+    const std::vector<std::string>& estimators,
+    const std::string& plotExtension,
+    const std::size_t batchSize,
+    const bool useRejectionSampling,
+    const double minimumRejectionAcceptance,
+    const bool interpolateFaultCounts,
+    const bool useFaultCountRange,
+    const std::size_t minFaultCount,
+    const std::size_t maxFaultCount,
+    const bool forceCollation,
+    NoisePlacement noisePlacement,
+    const double decompositionApproximationTolerance) {
   if (confidenceLevel <= 0.0 || confidenceLevel >= 100.0) {
-    throw std::invalid_argument("GetCollatedData: confidenceLevel must be in (0, 100).");
+    throw std::invalid_argument(
+        "GetCollatedData: confidenceLevel must be in (0, 100).");
   }
   const bool directSimulation = simulatorIdentifier != "StabilizerState";
   const bool effectiveUseRejectionSampling = directSimulation ? false : useRejectionSampling;
@@ -280,9 +437,45 @@ std::vector<std::vector<double>> GetCollatedData(
       confidenceLevel,
       noisePlacement,
       decompositionApproximationTolerance);
+  const std::filesystem::path collatedDataDir =
+      RESULTS_PATH / "CollatedData" / Experiment::GetExperimentPath(
+          circuitConfig,
+          encodingScheme,
+          noiseScheme,
+          physicalMetric,
+          simulatorIdentifier,
+          decoderName,
+          noisePlacement,
+          decompositionApproximationTolerance);
+  bool requiredOutputsExist = false;
+  if (directSimulation) {
+    requiredOutputsExist =
+        std::filesystem::exists(collatedDataDir / "Collated_Data.txt") &&
+        std::filesystem::exists(collatedDataDir / "Fit_Data.txt");
+  } else {
+    requiredOutputsExist = !estimators.empty();
+    for (const auto& estimator : estimators) {
+      requiredOutputsExist =
+          requiredOutputsExist &&
+          std::filesystem::exists(
+              collatedDataDir / (estimator + "_Collated_Data.txt")) &&
+          std::filesystem::exists(
+              collatedDataDir / (estimator + "_Fit_Data.txt"));
+    }
+    if (estimators.size() == 1) {
+      requiredOutputsExist =
+          requiredOutputsExist &&
+          std::filesystem::exists(collatedDataDir / "Collated_Data.txt") &&
+          std::filesystem::exists(collatedDataDir / "Fit_Data.txt");
+    } else if (estimators.size() > 1) {
+      std::filesystem::remove(collatedDataDir / "Collated_Data.txt");
+      std::filesystem::remove(collatedDataDir / "Fit_Data.txt");
+    }
+  }
   const bool collationUpToDate =
       !ShouldInvalidateDataCache("Collation", "") &&
       !forceCollation &&
+      requiredOutputsExist &&
       experiment.CollationUpToDate(circuitConfig, encodingScheme, noiseScheme, decoderName);
 
   if (!collationUpToDate) {
@@ -300,17 +493,19 @@ std::vector<std::vector<double>> GetCollatedData(
         batchSize);
   }
 
-  std::filesystem::path collatedDataDir = RESULTS_PATH / "CollatedData" / Experiment::GetExperimentPath(
-      circuitConfig,
-      encodingScheme,
-      noiseScheme,
-      physicalMetric,
-      simulatorIdentifier,
-      decoderName,
-      noisePlacement,
-      decompositionApproximationTolerance);
-  std::filesystem::path fitDataFile = collatedDataDir / ("Fit_Data.txt");
-  return ReadData(fitDataFile);
+  CollatedEstimatorData dataByEstimator;
+  if (directSimulation) {
+    dataByEstimator[""] = {
+        ReadData(collatedDataDir / "Collated_Data.txt"),
+        ReadData(collatedDataDir / "Fit_Data.txt")};
+    return dataByEstimator;
+  }
+  for (const auto& estimator : estimators) {
+    dataByEstimator[estimator] = {
+        ReadData(collatedDataDir / (estimator + "_Collated_Data.txt")),
+        ReadData(collatedDataDir / (estimator + "_Fit_Data.txt"))};
+  }
+  return dataByEstimator;
 }
 
 std::tuple<double, double, double, double> ComputeDirectEstimator(
@@ -343,7 +538,7 @@ std::tuple<double, double, double, double> ComputeDirectEstimator(
 }
 
 void CollateData(
-    const Experiment& experiment,
+    Experiment& experiment,
     const std::string& circuitConfig,
     const std::string& encodingScheme,
     const std::string& noiseScheme,
@@ -358,8 +553,10 @@ void CollateData(
   (void)plotExtension;
   const bool useIS = std::find(estimators.begin(), estimators.end(), "IS") != estimators.end();
   const bool useNIS = std::find(estimators.begin(), estimators.end(), "NIS") != estimators.end();
-  if (!useIS && !useNIS) {
-    throw std::invalid_argument("CollateData: at least one estimator must be selected (IS and/or NIS).");
+  const bool useRIS = std::find(estimators.begin(), estimators.end(), "RIS") != estimators.end();
+  if (!useIS && !useNIS && !useRIS) {
+    throw std::invalid_argument(
+        "CollateData: at least one estimator must be selected (IS, NIS, and/or RIS).");
   }
 
   std::filesystem::path collatedDataDir =
@@ -373,12 +570,47 @@ void CollateData(
   }
   std::filesystem::create_directories(collatedDataDir);
 
-  std::vector<double> xValues, yValues, yVariances, yLowerCIValues, yUpperCIValues;
-
   const auto& [lowerBound, upperBound, resolution] = noiseRange;
+
+  const auto WritePhysicalSeries = [&](
+      const std::string& estimatorPrefix,
+      const std::vector<double>& xValues,
+      const std::vector<double>& yValues,
+      const std::vector<double>& yVariances,
+      const std::vector<double>& yLowerCIValues,
+      const std::vector<double>& yUpperCIValues) {
+    const std::string prefix = estimatorPrefix.empty() ? "" : estimatorPrefix + "_";
+    const std::vector<std::vector<double>> collatedSeries = {
+        xValues, yValues, yLowerCIValues, yUpperCIValues};
+    WriteData(collatedDataDir / (prefix + "Collated_Data.txt"), collatedSeries);
+
+    std::vector<std::vector<double>> fitSeries;
+    if (curveFittingMode == "None" || xValues.size() < 4) {
+      fitSeries = collatedSeries;
+    } else {
+      if (curveFittingMode != "Hill") {
+        throw std::invalid_argument(
+            "CollateData: unsupported curve fitting mode '" + curveFittingMode +
+            "'. Supported values are None and Hill.");
+      }
+      auto [predictorHill, paramCIs] = FitHill(xValues, yValues, yVariances);
+      (void)(paramCIs);
+      const std::vector<double> interpX =
+          GenerateRange(lowerBound, upperBound, resolution);
+      auto [fitMeanValues, fitVarianceValues, fitLowerCIValues,
+            fitUpperCIValues] =
+          ApplyPredictor(predictorHill, interpX, confidenceLevel);
+      (void)(fitVarianceValues);
+      fitSeries = {
+          interpX, fitMeanValues, fitLowerCIValues, fitUpperCIValues};
+    }
+    WriteData(collatedDataDir / (prefix + "Fit_Data.txt"), fitSeries);
+    return std::make_pair(collatedSeries, fitSeries);
+  };
 
   const bool directSimulation = experiment.GetSimulatorIdentifier() != "StabilizerState";
   if (directSimulation) {
+    std::vector<double> xValues, yValues, yVariances, yLowerCIValues, yUpperCIValues;
     const auto availableChannelInfidelities =
         DiscoverDirectNoiseParametersAtPath(
             DATA_PATH /
@@ -410,12 +642,15 @@ void CollateData(
           ComputeDirectEstimator(stats, confidenceLevel);
 
       xValues.push_back(channelInfidelity);
-      yValues.push_back(1.0 - meanExpectation);
-      yVariances.push_back(varianceExpectation);
-      yLowerCIValues.push_back(1.0 - upperCI);
-      yUpperCIValues.push_back(1.0 - lowerCI);
+      yValues.push_back(std::clamp(1.0 - meanExpectation, 0.0, 1.0));
+      yVariances.push_back(std::max(0.0, varianceExpectation));
+      yLowerCIValues.push_back(std::clamp(1.0 - upperCI, 0.0, 1.0));
+      yUpperCIValues.push_back(std::clamp(1.0 - lowerCI, 0.0, 1.0));
       progressBar.EndTask("Collation");
     }
+    WritePhysicalSeries(
+        "", xValues, yValues, yVariances, yLowerCIValues, yUpperCIValues);
+    return;
   } else {
     const auto noiseParameters = experiment.GetNoiseParameters();
     const auto channelInfidelities = experiment.GetChannelInfidelityList();
@@ -423,14 +658,15 @@ void CollateData(
     const bool encodingSupportsRejection = Encoding::CheckRejectionSupport(encodingScheme);
     std::map<std::int64_t, std::vector<std::pair<std::size_t, double>>>
         faultDistributionsByChannel;
-    std::map<std::int64_t, std::map<std::size_t, std::tuple<double, double>>>
-        faultDataISByChannel;
-    std::map<std::int64_t, std::map<std::size_t, std::tuple<double, double>>>
-        faultDataNISByChannel;
+    std::map<std::string,
+             std::map<std::int64_t,
+                      std::map<std::size_t, std::tuple<double, double>>>>
+        faultDataByEstimator;
 
     if (!encodingSupportsRejection) {
       for (const double channelInfidelity : channelInfidelities) {
-        faultDistributionsByChannel[QuantizeDouble(channelInfidelity)] =
+        const std::int64_t channelKey = QuantizeDouble(channelInfidelity);
+        faultDistributionsByChannel[channelKey] =
             experiment.GetFaultDistribution(channelInfidelity);
       }
     }
@@ -440,6 +676,9 @@ void CollateData(
       const auto relevantFaultCounts = experiment.GetFaultCountsWithDataOnDisk(noiseParameter, decoderName);
       if (relevantFaultCounts.empty()) {
         continue;
+      }
+      if (useIS || useRIS) {
+        experiment.UpdateNoiseParameter(noiseParameter, *relevantFaultCounts.begin());
       }
       const auto allResults = experiment.Import(
           noiseParameter,
@@ -500,8 +739,23 @@ void CollateData(
                   channelInfidelity,
                   channelFaultData,
                   confidenceLevel);
-          faultDataISByChannel[quantizedChannelInfidelity] = std::move(faultDataIS);
+          faultDataByEstimator["IS"][quantizedChannelInfidelity] =
+              std::move(faultDataIS);
           WriteData(realISDataFile, ISValueVectors);
+        }
+
+        if (useRIS) {
+          const std::filesystem::path realRISDataFile =
+              collatedDataDir / channelInfidelityString / "RIS_Data_Real.txt";
+          auto [faultDataRIS, RISValueVectors] =
+              ComputeRISEstimators(
+                  experiment,
+                  channelInfidelity,
+                  channelFaultData,
+                  confidenceLevel);
+          faultDataByEstimator["RIS"][quantizedChannelInfidelity] =
+              std::move(faultDataRIS);
+          WriteData(realRISDataFile, RISValueVectors);
         }
 
         if (useNIS) {
@@ -545,7 +799,8 @@ void CollateData(
               }
             }
           }
-          faultDataNISByChannel[quantizedChannelInfidelity] = std::move(faultDataNIS);
+          faultDataByEstimator["NIS"][quantizedChannelInfidelity] =
+              std::move(faultDataNIS);
         }
       }
     }
@@ -567,46 +822,82 @@ void CollateData(
     std::vector<std::size_t> faultCounts(fitEndpointFaultCount + 1);
     std::iota(faultCounts.begin(), faultCounts.end(), std::size_t{0});
 
-    const double fitChannelInfidelity =
-        *std::min_element(channelInfidelities.begin(), channelInfidelities.end());
-    const std::int64_t quantizedFitChannelInfidelity = QuantizeDouble(fitChannelInfidelity);
-    std::function<std::tuple<double, double>(std::size_t)> strataPredictor;
-    std::vector<std::vector<double>> fitSeriesIS;
-    std::vector<std::vector<double>> fitSeriesNIS;
+    using StrataPredictor = std::function<std::tuple<double, double>(std::size_t)>;
+    using FitSeries = std::vector<std::vector<double>>;
+    std::map<std::string, std::map<std::int64_t, StrataPredictor>>
+        strataPredictorsByEstimator;
+    std::map<std::string, std::map<std::int64_t, FitSeries>>
+        fitSeriesByEstimator;
 
-    if (useIS) {
-      auto [predictorIS, parameterInfoIS, fittedSeriesIS] =
-          experiment.ModelData(
-              faultDataISByChannel.at(quantizedFitChannelInfidelity),
-              confidenceLevel,
-              circuitConfig,
-              decoderName,
-              faultCounts,
-              {},
-              {fitEndpointFaultCount, true},
-              projectedFaultDistributions);
-      (void)(parameterInfoIS);
-      fitSeriesIS = std::move(fittedSeriesIS);
-      if (!useNIS) {
-        strataPredictor = std::move(predictorIS);
+    const bool sharedConditionalFaultDistribution =
+        experiment.HasSharedConditionalFaultDistribution(channelInfidelities);
+    // Reusing one F(k) predictor is valid only when conditioning on k removes all dependence on
+    // the physical parameter. Parameter-dependent channel decompositions instead require one
+    // fitted predictor per point so each fit uses the appropriate conditional distribution.
+    const auto ModelEstimator = [&](
+        const auto& faultDataByChannel,
+        auto& predictorsByChannel,
+        auto& fitSeriesByChannel) {
+      if (faultDataByChannel.empty()) {
+        return;
       }
+
+      if (sharedConditionalFaultDistribution) {
+        const auto& [fitChannelKey, fitChannelData] = *faultDataByChannel.begin();
+        (void)fitChannelKey;
+        auto [predictor, parameterInfo, fittedSeries] =
+            experiment.ModelData(
+                fitChannelData,
+                confidenceLevel,
+                circuitConfig,
+                decoderName,
+                faultCounts,
+                {},
+                {fitEndpointFaultCount, true},
+                projectedFaultDistributions);
+        (void)parameterInfo;
+        for (const auto& [channelKey, channelData] : faultDataByChannel) {
+          (void)channelData;
+          predictorsByChannel[channelKey] = predictor;
+          fitSeriesByChannel[channelKey] = fittedSeries;
+        }
+        return;
+      }
+
+      for (const auto& [channelKey, channelData] : faultDataByChannel) {
+        const double channelInfidelity = RepresentativeDouble(channelKey);
+        const std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>>
+            targetFaultDistribution = {{
+                channelInfidelity,
+                faultDistributionsByChannel.at(channelKey)}};
+        auto [predictor, parameterInfo, fittedSeries] =
+            experiment.ModelData(
+                channelData,
+                confidenceLevel,
+                circuitConfig,
+                decoderName,
+                faultCounts,
+                {},
+                {fitEndpointFaultCount, true},
+                targetFaultDistribution);
+        (void)parameterInfo;
+        predictorsByChannel[channelKey] = std::move(predictor);
+        fitSeriesByChannel[channelKey] = std::move(fittedSeries);
+      }
+    };
+
+    for (const auto& estimator : estimators) {
+      ModelEstimator(
+          faultDataByEstimator.at(estimator),
+          strataPredictorsByEstimator[estimator],
+          fitSeriesByEstimator[estimator]);
     }
 
-    if (useNIS) {
-      auto [predictorNIS, parameterInfoNIS, fittedSeriesNIS] =
-          experiment.ModelData(
-              faultDataNISByChannel.at(quantizedFitChannelInfidelity),
-              confidenceLevel,
-              circuitConfig,
-              decoderName,
-              faultCounts,
-              {},
-              {fitEndpointFaultCount, true},
-              projectedFaultDistributions);
-      (void)(parameterInfoNIS);
-      fitSeriesNIS = std::move(fittedSeriesNIS);
-      strataPredictor = std::move(predictorNIS);
-    }
+    std::map<std::string, std::vector<double>> xValuesByEstimator;
+    std::map<std::string, std::vector<double>> yValuesByEstimator;
+    std::map<std::string, std::vector<double>> yVariancesByEstimator;
+    std::map<std::string, std::vector<double>> yLowerCIValuesByEstimator;
+    std::map<std::string, std::vector<double>> yUpperCIValuesByEstimator;
 
     for (const double channelInfidelity : channelInfidelities) {
       progressBar.StartTask(ToScientificString(channelInfidelity));
@@ -616,55 +907,71 @@ void CollateData(
       if (useIS) {
         WriteData(
             collatedDataDir / channelInfidelityString / "IS_Data_Fit.txt",
-            fitSeriesIS);
+            fitSeriesByEstimator.at("IS").at(quantizedChannelInfidelity));
       }
 
       if (useNIS) {
         WriteData(
             collatedDataDir / channelInfidelityString / "NIS_Data_Fit.txt",
-            fitSeriesNIS);
+            fitSeriesByEstimator.at("NIS").at(quantizedChannelInfidelity));
+      }
+
+      if (useRIS) {
+        WriteData(
+            collatedDataDir / channelInfidelityString / "RIS_Data_Fit.txt",
+            fitSeriesByEstimator.at("RIS").at(quantizedChannelInfidelity));
       }
 
       const auto& faultDistribution =
           faultDistributionsByChannel.at(quantizedChannelInfidelity);
-      const auto [stratifiedMean, stratifiedVariance, stratifiedLowerCI, stratifiedUpperCI] =
-          ComputeStratifiedEstimator(strataPredictor, faultDistribution, confidenceLevel);
-      xValues.push_back(channelInfidelity);
-      yValues.push_back(1.0 - stratifiedMean);
-      yVariances.push_back(stratifiedVariance);
-      yUpperCIValues.push_back(1.0 - stratifiedLowerCI);
-      yLowerCIValues.push_back(1.0 - stratifiedUpperCI);
+      for (const auto& estimator : estimators) {
+        const auto& strataPredictor =
+            strataPredictorsByEstimator.at(estimator).at(
+                quantizedChannelInfidelity);
+        const auto [stratifiedMean, stratifiedVariance, stratifiedLowerCI,
+                    stratifiedUpperCI] =
+            ComputeStratifiedEstimator(
+                strataPredictor, faultDistribution, confidenceLevel);
+        xValuesByEstimator[estimator].push_back(channelInfidelity);
+        yValuesByEstimator[estimator].push_back(
+            1.0 - stratifiedMean);
+        yVariancesByEstimator[estimator].push_back(stratifiedVariance);
+        yUpperCIValuesByEstimator[estimator].push_back(
+            1.0 - stratifiedLowerCI);
+        yLowerCIValuesByEstimator[estimator].push_back(
+            1.0 - stratifiedUpperCI);
+      }
       progressBar.EndTask("Collation");
     }
+
+    std::map<std::string,
+             std::pair<std::vector<std::vector<double>>,
+                       std::vector<std::vector<double>>>>
+        physicalSeriesByEstimator;
+    for (const auto& estimator : estimators) {
+      physicalSeriesByEstimator[estimator] = WritePhysicalSeries(
+          estimator,
+          xValuesByEstimator.at(estimator),
+          yValuesByEstimator.at(estimator),
+          yVariancesByEstimator.at(estimator),
+          yLowerCIValuesByEstimator.at(estimator),
+          yUpperCIValuesByEstimator.at(estimator));
+    }
+
+    const std::filesystem::path legacyCollatedDataFile =
+        collatedDataDir / "Collated_Data.txt";
+    const std::filesystem::path legacyFitDataFile =
+        collatedDataDir / "Fit_Data.txt";
+    if (estimators.size() == 1) {
+      const auto& [collatedSeries, fitSeries] =
+          physicalSeriesByEstimator.at(estimators.front());
+      WriteData(legacyCollatedDataFile, collatedSeries);
+      WriteData(legacyFitDataFile, fitSeries);
+    } else {
+      std::filesystem::remove(legacyCollatedDataFile);
+      std::filesystem::remove(legacyFitDataFile);
+    }
   }
-
-  std::filesystem::path collatedDataFile = collatedDataDir / ("Collated_Data.txt");
-  WriteData(collatedDataFile, {xValues, yValues, yLowerCIValues, yUpperCIValues});
-
-  std::filesystem::path fitDataFile = collatedDataDir / ("Fit_Data.txt");
-  if (curveFittingMode == "None") {
-    WriteData(fitDataFile, {xValues, yValues, yLowerCIValues, yUpperCIValues});
-    return;
-  }
-
-  if (curveFittingMode != "Hill") {
-    throw std::invalid_argument(
-        "CollateData: unsupported curve fitting mode '" + curveFittingMode +
-        "'. Supported values are None and Hill.");
-  }
-
-  if (xValues.size() < 4) {
-    // Hill fitting is underdetermined with fewer than 4 data points.
-    // Persist raw collated series as fit data so downstream visualization can proceed.
-    WriteData(fitDataFile, {xValues, yValues, yLowerCIValues, yUpperCIValues});
-    return;
-  }
-
-  auto [predictorHill, paramCIs] = FitHill(xValues, yValues, yVariances);
-
-  std::vector<double> interpX = GenerateRange(lowerBound, upperBound, resolution);
-  auto [fitMeanValues, fitVarianceValues, fitLowerCIValues, fitUpperCIValues] = ApplyPredictor(predictorHill, interpX, confidenceLevel);
-  WriteData(fitDataFile, {interpX, fitMeanValues, fitLowerCIValues, fitUpperCIValues});
 }
 
 std::tuple<std::vector<double>, std::vector<double>, std::vector<double>, std::vector<double>> ApplyPredictor(
@@ -784,7 +1091,7 @@ ComputeISEstimators(
   std::map<std::size_t, std::tuple<double, double>> faultDataIS;
 
   for (const auto& [faultCount, stats] : faultData) {
-    const auto& [_, __, totalWeightExpectSum, ___, totalSqrWeightSqrExpectSum, totalNumTrials, totalExpectationSum, totalAttemptMass] = stats;
+    const auto& [totalWeightSum, totalSqrWeightSum, totalWeightExpectSum, totalSqrWeightExpectSum, totalSqrWeightSqrExpectSum, totalNumTrials, totalExpectationSum, totalAttemptMass] = stats;
     (void)(totalExpectationSum);
     (void)(totalAttemptMass);
 
@@ -794,9 +1101,13 @@ ComputeISEstimators(
     double upperCIIS = 0.0;
     if (totalNumTrials > 0) {
       double weightMagnitude = experiment.GetTrialWeightDenormalizationFactor(faultCount);
-      std::tie(meanIS, varianceIS, lowerCIIS, upperCIIS) = ComputeISEstimators(
+      std::tie(meanIS, varianceIS, lowerCIIS, upperCIIS) =
+          ComputeMinimumVarianceISEstimators(
           weightMagnitude,
+          totalWeightSum,
+          totalSqrWeightSum,
           totalWeightExpectSum,
+          totalSqrWeightExpectSum,
           totalSqrWeightSqrExpectSum,
           totalNumTrials,
           confidenceLevel);
@@ -813,6 +1124,60 @@ ComputeISEstimators(
   }
 
   return {faultDataIS, {faultCounts, meanISValues, varianceISValues, lowerCIISValues, upperCIISValues, trialCountValues}};
+}
+
+std::tuple<
+    std::map<std::size_t, std::tuple<double, double>>,
+    std::vector<std::vector<double>>>
+ComputeRISEstimators(
+    const Experiment& experiment,
+    const double channelInfidelity,
+    const std::map<std::size_t, ExperimentStats>& faultData,
+    const double confidenceLevel) {
+  (void)(channelInfidelity);
+  std::vector<double> faultCounts, meanValues, varianceValues, lowerCIValues,
+      upperCIValues, trialCountValues;
+  std::map<std::size_t, std::tuple<double, double>> modelData;
+
+  for (const auto& [faultCount, stats] : faultData) {
+    const auto& [totalWeightSum, totalSqrWeightSum, totalWeightExpectSum,
+                 totalSqrWeightExpectSum, totalSqrWeightSqrExpectSum,
+                 totalNumTrials, totalExpectationSum, totalAttemptMass] = stats;
+    (void)(totalExpectationSum);
+    (void)(totalAttemptMass);
+
+    double mean = 0.0;
+    double variance = 0.0;
+    double lowerCI = 0.0;
+    double upperCI = 0.0;
+    if (totalNumTrials > 0.0) {
+      const double weightMagnitude =
+          experiment.GetTrialWeightDenormalizationFactor(faultCount);
+      std::tie(mean, variance, lowerCI, upperCI) =
+          ComputeRegressionISEstimators(
+              weightMagnitude,
+              totalWeightSum,
+              totalSqrWeightSum,
+              totalWeightExpectSum,
+              totalSqrWeightExpectSum,
+              totalSqrWeightSqrExpectSum,
+              totalNumTrials,
+              confidenceLevel);
+      modelData[faultCount] = std::make_tuple(mean, variance);
+    }
+
+    faultCounts.push_back(faultCount);
+    meanValues.push_back(mean);
+    varianceValues.push_back(variance);
+    lowerCIValues.push_back(lowerCI);
+    upperCIValues.push_back(upperCI);
+    trialCountValues.push_back(totalNumTrials > 0.0 ? totalNumTrials : 0.0);
+  }
+
+  return {
+      modelData,
+      {faultCounts, meanValues, varianceValues, lowerCIValues, upperCIValues,
+       trialCountValues}};
 }
 
 std::tuple<
@@ -842,8 +1207,8 @@ ComputeNISEstimators(
           totalSqrWeightSum,
           confidenceLevel);
       const double zScore = NormalDistributionQuantile(confidenceLevel);
-      const double halfCI = zScore * std::sqrt(std::fabs(varianceNIS));
       meanNIS = std::clamp(meanNIS, 0.0, 1.0);
+      const double halfCI = zScore * std::sqrt(std::max(0.0, varianceNIS));
       lowerCINIS = std::clamp(meanNIS - halfCI, 0.0, 1.0);
       upperCINIS = std::clamp(meanNIS + halfCI, 0.0, 1.0);
     }

@@ -37,14 +37,16 @@ class DensityMatrix : public SimulatorBase {
     /// @brief Constructs an @f$n@f$-qubit zero density matrix @f$|0\rangle\langle 0|@f$.
     ///
     /// @param numQubits Number of qubits in the QuEST density register.
-    /// @param rng Random engine for API parity (measurements use QuEST sampling).
+    /// @param rng Random engine used for measurement sampling.
     ////////////////////////////////////////////////////////////
     DensityMatrix(
         uint64_t numQubits = 1,
         std::mt19937 rng = std::mt19937(std::random_device{}()));
 
     ////////////////////////////////////////////////////////////
-    /// @brief Copy constructor (clones QuEST register and bookkeeping).
+    /// @brief Copy constructor (clones the QuEST register, bookkeeping, and RNG state).
+    ///
+    /// Call @c ReseedMeasurementRNG when the copy represents a statistically independent trial.
     ///
     /// @param other State to copy.
     ////////////////////////////////////////////////////////////
@@ -69,6 +71,14 @@ class DensityMatrix : public SimulatorBase {
     /// @return New density-matrix backend with copied state and bookkeeping.
     ////////////////////////////////////////////////////////////
     std::unique_ptr<SimulatorBase> Clone() const override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Reseeds this density matrix's measurement-randomness stream.
+    ///
+    /// @param seed Optional explicit seed; omit it to use fresh entropy.
+    ////////////////////////////////////////////////////////////
+    void ReseedMeasurementRNG(
+        std::optional<std::uint64_t> seed = std::nullopt) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the number of qubits in the QuEST register.
@@ -226,7 +236,7 @@ class DensityMatrix : public SimulatorBase {
         const std::vector<std::size_t>& localizedIndices);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Random engine (API parity; measurements use QuEST).
+    /// @brief Per-instance random engine used to sample measurements.
     ////////////////////////////////////////////////////////////
     std::mt19937 rng;
 

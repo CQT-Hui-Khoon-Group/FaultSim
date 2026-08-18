@@ -16,10 +16,14 @@
 #include "ErrorCorrectionCodeBase.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <cmath>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <mutex>
 #include <set>
 #include <sstream>
@@ -76,6 +80,7 @@ std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> Erro
     std::size_t endingCycleIndex = encodedCircuitRef.size();
     if (!noisyInitalization) {
       state = encodedIdealInitalizationStates.at(initialization);
+      state.ReseedMeasurementRNG();
     }
 
     if (noisyObservables) {
@@ -213,6 +218,12 @@ const std::vector<FaultEvent>& ErrorCorrectionCodeBase::GetFaultOutcomesForConte
     const std::string& circuitIdentifier,
     const PauliEigenstate& initialization,
     const PauliOperator& observable) const {
+  // Fault-outcome construction writes a shared cache artifact and temporarily materializes
+  // decoder-training state. Serialize cold-cache access so concurrent decoder contexts cannot
+  // read a partially written artifact or mutate the same training maps simultaneously.
+  static std::mutex faultOutcomesCacheMutex;
+  const std::lock_guard cacheLock(faultOutcomesCacheMutex);
+
   const std::filesystem::path faultOutcomesPath =
       BuildFaultOutcomeCachePath(*this, noise, circuitIdentifier, initialization, observable);
   const std::string contextKey =
@@ -337,53 +348,266 @@ FaultEvent ErrorCorrectionCodeBase::BuildFaultOutcomeBranch(
     const PauliOperator& observable,
     const std::string& simulatorIdentifier,
     std::mutex& extractionMutex) {
-  Simulator state(simulatorIdentifier, encodedQubitCount);
-  if (!noisyInitalization) {
-    state = encodedIdealInitalizationStates.at(referenceInitialization);
-    const auto& priorMeasurements = state().GetMeasurementRegister();
-    if (!priorMeasurements.empty()) {
-      state().SetCycleIndex(priorMeasurements.rbegin()->first + 1);
-    }
-  } else {
-    state = EncodeState(referenceInitialization, const_cast<Noise&>(noise), simulatorIdentifier);
-  }
-
-  SampledFaultConfiguration faultConfiguration;
-  auto& cycleFaultConfiguration = faultConfiguration[branch.circuitLocation.cycleIndex];
-  auto& cycleFaults = (branch.prePostSlot == 0) ? cycleFaultConfiguration.first : cycleFaultConfiguration.second;
-  cycleFaults.first.push_back(branch.siteIndex);
-  cycleFaults.second.push_back(branch.operationLabelIndex);
-
-  std::size_t endingCycleIndex = encodedCircuit.size();
-  if (noisyObservables && endingCycleIndex > 0) {
-    endingCycleIndex--;
-  }
-  for (std::size_t cycle = 0; cycle < endingCycleIndex; ++cycle) {
-    state().Evolve(encodedCircuit[cycle], faultConfiguration, noise);
-  }
-
-  if (noisyObservables) {
-    state().Evolve(encodedCircuit.back(), faultConfiguration, noise);
-  } else if (observable.second.empty()) {
-    const auto& observableMeasurmentCircuits =
-        encodedIdealObservableCircuits.at({initialization, observable});
-    for (const auto& observableMeasurmentCircuit : observableMeasurmentCircuits) {
-      state().Evolve(observableMeasurmentCircuit);
-    }
-  }
-
   FaultEvent faultEvent;
   faultEvent.faultOperationType = branch.operationLabel;
   faultEvent.circuitLocation = branch.circuitLocation;
 
-  FaultOutcome faultOutcome;
-  faultOutcome.probability = 1.0;
-  {
-    std::lock_guard lock(extractionMutex);
-    faultOutcome.detectors = ExtractDecoderDetectorFlips(state, referenceInitialization);
-    faultOutcome.observables = ExtractObservableFlips(state, referenceInitialization);
+  const auto SimulateBranch = [&](const std::vector<bool>& forcedOutcomes) {
+    Simulator state(simulatorIdentifier, encodedQubitCount);
+    if (!noisyInitalization) {
+      state = encodedIdealInitalizationStates.at(referenceInitialization);
+      const auto& priorMeasurements = state().GetMeasurementRegister();
+      if (!priorMeasurements.empty()) {
+        state().SetCycleIndex(priorMeasurements.rbegin()->first + 1);
+      }
+    } else {
+      state = EncodeState(referenceInitialization, const_cast<Noise&>(noise), simulatorIdentifier);
+    }
+
+    state().BeginConditionedMeasurements(forcedOutcomes);
+
+    SampledFaultConfiguration faultConfiguration;
+    auto& cycleFaultConfiguration = faultConfiguration[branch.circuitLocation.cycleIndex];
+    auto& cycleFaults = branch.prePostSlot == 0 ?
+        cycleFaultConfiguration.first : cycleFaultConfiguration.second;
+    cycleFaults.first.push_back(branch.siteIndex);
+    cycleFaults.second.push_back(branch.operationLabelIndex);
+
+    std::size_t endingCycleIndex = encodedCircuit.size();
+    if (noisyObservables && endingCycleIndex > 0) {
+      endingCycleIndex--;
+    }
+    for (std::size_t cycle = 0; cycle < endingCycleIndex; ++cycle) {
+      state().Evolve(encodedCircuit[cycle], faultConfiguration, noise);
+    }
+
+    if (noisyObservables) {
+      state().Evolve(encodedCircuit.back(), faultConfiguration, noise);
+    } else {
+      const auto& observableMeasurmentCircuits =
+          encodedIdealObservableCircuits.at({initialization, observable});
+      for (const auto& observableMeasurmentCircuit : observableMeasurmentCircuits) {
+        state().Evolve(observableMeasurmentCircuit);
+      }
+    }
+
+    FaultOutcome outcome;
+    {
+      std::lock_guard lock(extractionMutex);
+      outcome.detectors = ExtractDecoderDetectorFlips(state, referenceInitialization);
+      outcome.observables = ExtractObservableFlips(state, referenceInitialization);
+    }
+    return std::pair{
+        std::move(outcome),
+        state().EndConditionedMeasurements()};
+  };
+
+  const auto RandomMeasurements = [](
+      const std::vector<SimulatorBase::MeasurementResult>& measurements) {
+    std::vector<SimulatorBase::MeasurementResult> randomMeasurements;
+    for (const SimulatorBase::MeasurementResult& measurement : measurements) {
+      if (!measurement.branchDecisionIndex.has_value()) {
+        continue;
+      }
+      if (measurement.branchDecisionIndex.value() != randomMeasurements.size()) {
+        throw std::runtime_error(
+            "ErrorCorrectionCodeBase::BuildFaultOutcomeBranch: nonsequential measurement branch index.");
+      }
+      randomMeasurements.push_back(measurement);
+    }
+    return randomMeasurements;
+  };
+  const auto ValidateMeasurementBranches = [](
+      const std::vector<SimulatorBase::MeasurementResult>& expected,
+      const std::vector<SimulatorBase::MeasurementResult>& observed) {
+    if (observed.size() != expected.size()) {
+      throw std::runtime_error(
+          "ErrorCorrectionCodeBase::BuildFaultOutcomeBranch: branch-dependent measurement count.");
+    }
+    constexpr double probabilityTolerance = 1e-10;
+    for (std::size_t index = 0; index < expected.size(); ++index) {
+      if (expected[index].branchDecisionIndex !=
+          observed[index].branchDecisionIndex) {
+        throw std::runtime_error(
+            "ErrorCorrectionCodeBase::BuildFaultOutcomeBranch: branch-dependent random measurement positions.");
+      }
+      if (!expected[index].branchDecisionIndex.has_value()) {
+        continue;
+      }
+      if (std::abs(expected[index].plusProbability - observed[index].plusProbability) >
+              probabilityTolerance ||
+          std::abs(expected[index].minusProbability - observed[index].minusProbability) >
+              probabilityTolerance) {
+        throw std::runtime_error(
+            "ErrorCorrectionCodeBase::BuildFaultOutcomeBranch: branch-dependent measurement probabilities.");
+      }
+    }
+  };
+
+  auto [discoveryOutcome, discoveryMeasurements] = SimulateBranch({});
+  (void)discoveryOutcome;
+  const std::size_t randomMeasurementCount =
+      RandomMeasurements(discoveryMeasurements).size();
+  auto [firstOutcome, zeroBranchMeasurements] = SimulateBranch(
+      std::vector<bool>(randomMeasurementCount, false));
+  const std::vector<SimulatorBase::MeasurementResult> branchMeasurements =
+      RandomMeasurements(zeroBranchMeasurements);
+  ValidateMeasurementBranches(
+      zeroBranchMeasurements,
+      discoveryMeasurements);
+
+  struct OutcomeParity {
+    std::set<std::string> detectorKeys;
+    std::set<std::string> observableKeys;
+  };
+
+  std::map<std::string, Detector> detectorPool;
+  std::map<std::string, std::pair<QubitCoordinates, char>> observablePool;
+  const auto ToggleKey = [](std::set<std::string>& keys, const std::string& key) {
+    if (!keys.erase(key)) {
+      keys.insert(key);
+    }
+  };
+  const auto ObservableKey = [](const QubitCoordinates& qubit, const char letter) {
+    std::ostringstream key;
+    for (const std::uint16_t coordinate : qubit) {
+      key << coordinate << ',';
+    }
+    key << '|' << letter;
+    return key.str();
+  };
+  const auto ToParity = [&](const FaultOutcome& outcome) {
+    OutcomeParity parity;
+    for (const Detector& detector : outcome.detectors) {
+      const std::string key = FaultOutcomeDetectorKey(detector);
+      detectorPool.try_emplace(key, detector);
+      ToggleKey(parity.detectorKeys, key);
+    }
+    for (const auto& [qubit, letters] : outcome.observables) {
+      for (const char letter : letters) {
+        const std::string key = ObservableKey(qubit, letter);
+        observablePool.try_emplace(key, qubit, letter);
+        ToggleKey(parity.observableKeys, key);
+      }
+    }
+    return parity;
+  };
+  const auto XorParity = [&](OutcomeParity lhs, const OutcomeParity& rhs) {
+    for (const std::string& key : rhs.detectorKeys) {
+      ToggleKey(lhs.detectorKeys, key);
+    }
+    for (const std::string& key : rhs.observableKeys) {
+      ToggleKey(lhs.observableKeys, key);
+    }
+    return lhs;
+  };
+  const auto ParityKey = [](const OutcomeParity& parity) {
+    std::ostringstream key;
+    for (const std::string& detectorKey : parity.detectorKeys) {
+      key << 'D' << detectorKey.size() << ':' << detectorKey;
+    }
+    for (const std::string& observableKey : parity.observableKeys) {
+      key << 'O' << observableKey.size() << ':' << observableKey;
+    }
+    return key.str();
+  };
+  const auto FromParity = [&](const OutcomeParity& parity) {
+    FaultOutcome outcome;
+    outcome.detectors.reserve(parity.detectorKeys.size());
+    for (const std::string& key : parity.detectorKeys) {
+      outcome.detectors.push_back(detectorPool.at(key));
+    }
+    for (const std::string& key : parity.observableKeys) {
+      const auto& [qubit, letter] = observablePool.at(key);
+      outcome.observables[qubit].push_back(letter);
+    }
+    return outcome;
+  };
+
+  // A fixed Clifford circuit maps its independent stabilizer-measurement bits
+  // affinely to detector and logical parities.  Evaluate the zero branch and
+  // each basis bit once, then aggregate equal output classes exactly instead
+  // of simulating all 2^m raw measurement strings.
+  const OutcomeParity baselineParity = ToParity(firstOutcome);
+  std::vector<OutcomeParity> basisEffects;
+  basisEffects.reserve(randomMeasurementCount);
+  for (std::size_t decisionIndex = 0;
+       decisionIndex < randomMeasurementCount;
+       ++decisionIndex) {
+    std::vector<bool> forcedOutcomes(randomMeasurementCount, false);
+    forcedOutcomes[decisionIndex] = true;
+    auto [basisOutcome, basisMeasurements] =
+        SimulateBranch(forcedOutcomes);
+    ValidateMeasurementBranches(
+        zeroBranchMeasurements,
+        basisMeasurements);
+    basisEffects.push_back(
+        XorParity(baselineParity, ToParity(basisOutcome)));
   }
-  faultEvent.outcomes.push_back(std::move(faultOutcome));
+
+  if (randomMeasurementCount > 1) {
+    const std::vector<bool> validationBits(randomMeasurementCount, true);
+    auto [validationOutcome, validationMeasurements] =
+        SimulateBranch(validationBits);
+    ValidateMeasurementBranches(
+        zeroBranchMeasurements,
+        validationMeasurements);
+    OutcomeParity predictedParity = baselineParity;
+    for (const OutcomeParity& basisEffect : basisEffects) {
+      predictedParity = XorParity(std::move(predictedParity), basisEffect);
+    }
+    if (ParityKey(predictedParity) != ParityKey(ToParity(validationOutcome))) {
+      throw std::runtime_error(
+          "ErrorCorrectionCodeBase::BuildFaultOutcomeBranch: detector/logical outcomes are not affine in the random measurement decisions.");
+    }
+  }
+
+  using WeightedParity = std::pair<OutcomeParity, double>;
+  std::map<std::string, WeightedParity> outcomeClasses;
+  outcomeClasses.emplace(
+      ParityKey(baselineParity),
+      WeightedParity{baselineParity, 1.0});
+  for (std::size_t decisionIndex = 0;
+       decisionIndex < basisEffects.size();
+       ++decisionIndex) {
+    const OutcomeParity& basisEffect = basisEffects[decisionIndex];
+    const double plusProbability =
+        branchMeasurements[decisionIndex].plusProbability;
+    const double minusProbability =
+        branchMeasurements[decisionIndex].minusProbability;
+    std::map<std::string, WeightedParity> nextClasses;
+    const auto AddClass = [&](OutcomeParity parity, const double probability) {
+      const std::string key = ParityKey(parity);
+      const auto [classIt, inserted] = nextClasses.try_emplace(
+          key,
+          WeightedParity{std::move(parity), probability});
+      if (!inserted) {
+        classIt->second.second += probability;
+      }
+    };
+    for (const auto& [key, weightedParity] : outcomeClasses) {
+      (void)key;
+      AddClass(
+          weightedParity.first,
+          plusProbability * weightedParity.second);
+      OutcomeParity toggledParity =
+          XorParity(weightedParity.first, basisEffect);
+      AddClass(
+          std::move(toggledParity),
+          minusProbability * weightedParity.second);
+    }
+    outcomeClasses = std::move(nextClasses);
+  }
+
+  faultEvent.outcomes.reserve(outcomeClasses.size());
+  std::uint64_t branchId = 0;
+  for (const auto& [key, weightedParity] : outcomeClasses) {
+    (void)key;
+    FaultOutcome outcome = FromParity(weightedParity.first);
+    outcome.probability = weightedParity.second;
+    outcome.branchId = branchId++;
+    faultEvent.outcomes.push_back(std::move(outcome));
+  }
   return faultEvent;
 }
 
@@ -461,20 +685,40 @@ std::vector<FaultEvent> ErrorCorrectionCodeBase::ComputeFaultOutcomes(
       progressBar.EndTask(progressTag);
     }
   } else {
+    std::atomic_bool generationFailed = false;
+    std::exception_ptr generationException;
+    std::mutex generationExceptionMutex;
     tbb::parallel_for(
         tbb::blocked_range<std::size_t>(0, branches.size()),
         [&](const tbb::blocked_range<std::size_t>& range) {
           for (std::size_t branchIndex = range.begin(); branchIndex != range.end(); ++branchIndex) {
-            generatedFaultEvents[branchIndex] = BuildFaultOutcomeBranch(
-                branches[branchIndex],
-                noise,
-                initialization,
-                referenceInitialization,
-                observable,
-                simulatorIdentifier,
-                extractionMutex);
+            if (generationFailed.load(std::memory_order_relaxed)) {
+              break;
+            }
+            try {
+              generatedFaultEvents[branchIndex] = BuildFaultOutcomeBranch(
+                  branches[branchIndex],
+                  noise,
+                  initialization,
+                  referenceInitialization,
+                  observable,
+                  simulatorIdentifier,
+                  extractionMutex);
+            } catch (...) {
+              {
+                const std::lock_guard exceptionLock(generationExceptionMutex);
+                if (!generationException) {
+                  generationException = std::current_exception();
+                }
+              }
+              generationFailed.store(true, std::memory_order_relaxed);
+              break;
+            }
           }
         });
+    if (generationException) {
+      std::rethrow_exception(generationException);
+    }
   }
 
   if (Verbose() && !branches.empty()) {
@@ -543,6 +787,10 @@ std::vector<FaultEvent> ErrorCorrectionCodeBase::LoadFaultOutcomes(
 
     for (std::uint32_t outcomeIndex = 0; outcomeIndex < outcomeCount; ++outcomeIndex) {
       FaultOutcome& faultOutcome = faultEvent.outcomes[outcomeIndex];
+      // Generated outcomes are saved in deterministic parity-key order. The vector index is
+      // therefore the persisted branch identity; changing save order requires serializing the
+      // branch id explicitly instead of reconstructing it here.
+      faultOutcome.branchId = outcomeIndex;
 
       file.read(reinterpret_cast<char*>(&faultOutcome.probability), sizeof(faultOutcome.probability));
 
@@ -552,6 +800,14 @@ std::vector<FaultEvent> ErrorCorrectionCodeBase::LoadFaultOutcomes(
 
       for (std::uint32_t detectorIndex = 0; detectorIndex < detectorCount; ++detectorIndex) {
         Detector detector;
+
+        std::uint32_t detectorFamilyLength = 0;
+        file.read(reinterpret_cast<char*>(&detectorFamilyLength), sizeof(detectorFamilyLength));
+        std::string detectorFamily(detectorFamilyLength, '\0');
+        if (detectorFamilyLength > 0) {
+          file.read(detectorFamily.data(), detectorFamilyLength);
+        }
+        detector.family = ParseDetectorFamily(detectorFamily);
 
         std::uint32_t detectorEntryCount = 0;
         file.read(reinterpret_cast<char*>(&detectorEntryCount), sizeof(detectorEntryCount));
@@ -686,6 +942,15 @@ void ErrorCorrectionCodeBase::SaveFaultOutcomes(
       file.write(reinterpret_cast<const char*>(&detectorCount), sizeof(detectorCount));
 
       for (const Detector& detector : faultOutcome.detectors) {
+        const std::string detectorFamily = DetectorFamilyToString(detector.family);
+        const std::uint32_t detectorFamilyLength = CheckedIntegerCast<std::uint32_t>(
+            detectorFamily.size(),
+            "ErrorCorrectionCodeBase::SaveFaultOutcomes detector family length");
+        file.write(reinterpret_cast<const char*>(&detectorFamilyLength), sizeof(detectorFamilyLength));
+        if (detectorFamilyLength > 0) {
+          file.write(detectorFamily.data(), detectorFamilyLength);
+        }
+
         const std::uint32_t detectorEntryCount = CheckedIntegerCast<std::uint32_t>(
             detector.size(),
             "ErrorCorrectionCodeBase::SaveFaultOutcomes detector entry count");
@@ -796,6 +1061,7 @@ std::string FaultOutcomeDetectorKey(
   std::sort(entries.begin(), entries.end());
 
   std::ostringstream key;
+  key << DetectorFamilyToString(detector.family) << '|';
   for (const auto& [qubit, cycles] : entries) {
     for (const auto coordinate : qubit) {
       key << coordinate << ',';
@@ -1244,5 +1510,5 @@ std::string BuildMWPMTopologyCacheContextKey(
       (encoding.HasNoisyInitalization() ? "InitNoisy" : "InitIdeal") + "|" +
       BuildDensePauliEigenstateCacheKey(encoding.GetLogicalQubits(), initialization) + "|" +
       (encoding.HasNoisyObservables() ? "ObservableNoisy" : "ObservableIdeal") + "|" +
-      observableContext + "|mwpm-topology-v4";
+      observableContext;
 }

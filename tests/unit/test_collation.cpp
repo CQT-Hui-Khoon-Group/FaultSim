@@ -249,6 +249,18 @@ TEST_F(CollationTest, RestrictComponentResultsToCommonXGridKeepsOnlySharedXValue
     EXPECT_DOUBLE_EQ(restricted.at("B")[1][0], 0.30);
 }
 
+TEST_F(CollationTest, RestrictComponentResultsToCommonXGridHandlesLargeFaultCounts) {
+  const std::unordered_map<std::string, std::vector<std::vector<double>>> componentResults = {
+      {"a", {{9999.0, 10000.0, 10001.0}, {0.1, 0.2, 0.3}}},
+      {"b", {{9999.0, 10000.0, 10001.0}, {0.4, 0.5, 0.6}}}};
+
+  const auto restricted =
+      RestrictComponentResultsToCommonXGrid(componentResults, "large fault counts");
+
+  EXPECT_EQ(restricted.at("a")[0], componentResults.at("a")[0]);
+  EXPECT_EQ(restricted.at("b")[0], componentResults.at("b")[0]);
+}
+
 TEST_F(CollationTest, DiscoverDirectChannelInfidelitiesFindsOffGridDataFiles) {
     ApplyTestPathRedirects();
     std::filesystem::remove_all(DATA_PATH);
@@ -365,6 +377,117 @@ TEST_F(CollationTest, DirectCollationUsesAvailableOffGridDataFiles) {
     ASSERT_EQ(fitData[0].size(), 2u);
     EXPECT_DOUBLE_EQ(fitData[0][0], 2e-5);
     EXPECT_DOUBLE_EQ(fitData[0][1], 3e-5);
+}
+
+TEST_F(CollationTest, ISCollationInitializesTrialWeightDenormalization) {
+    ApplyTestPathRedirects();
+    std::filesystem::remove_all(DATA_PATH);
+    std::filesystem::remove_all(RESULTS_PATH / "CollatedData");
+    std::filesystem::create_directories(DATA_PATH);
+    std::filesystem::create_directories(RESULTS_PATH);
+
+    const std::string circuitConfig = "Memory(+Z)";
+    const std::string encodingScheme = "RotatedSurfaceCode(3)";
+    const std::string noiseScheme = "AmplitudeDamping";
+    const std::string simulatorIdentifier = "StabilizerState";
+    const std::string decoderName = "MWPM";
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-3, 1e-3, 1};
+    constexpr std::size_t faultCount = 2;
+
+    Experiment experiment(
+        circuitConfig,
+        noiseScheme,
+        noiseRange,
+        DEFAULT_PHYSICAL_METRIC,
+        encodingScheme,
+        {decoderName},
+        simulatorIdentifier,
+        true,
+        false,
+        0.85,
+        true,
+        true,
+        faultCount,
+        faultCount,
+        95.0);
+    const auto experimentPath = Experiment::GetExperimentPath(
+        circuitConfig,
+        encodingScheme,
+        noiseScheme,
+        DEFAULT_PHYSICAL_METRIC,
+        simulatorIdentifier,
+        decoderName);
+    const auto dataFile =
+        DATA_PATH / experimentPath / "1.000e-03" / "2_data.bin";
+    std::filesystem::create_directories(dataFile.parent_path());
+    {
+        std::ofstream out(dataFile, std::ios::binary);
+        ASSERT_TRUE(out.is_open());
+        TrialData trial;
+        trial.trialWeight = 1.0;
+        trial.trialExpectation = 0.95;
+        trial.Write(out);
+    }
+
+    ScopedStreamSilencer silence;
+    ASSERT_NO_THROW(CollateData(
+        experiment,
+        circuitConfig,
+        encodingScheme,
+        noiseScheme,
+        noiseRange,
+        decoderName,
+        95.0,
+        "None",
+        {"IS"},
+        "png",
+        1));
+
+    const auto isData = ReadData(
+        RESULTS_PATH / "CollatedData" / experimentPath /
+        "1.000e-03" / "IS_Data_Real.txt");
+    ASSERT_GE(isData.size(), 2U);
+    ASSERT_EQ(isData[0].size(), 1U);
+    EXPECT_DOUBLE_EQ(isData[0][0], static_cast<double>(faultCount));
+    const double weightMagnitude =
+        experiment.GetTrialWeightDenormalizationFactor(faultCount);
+    ASSERT_GT(weightMagnitude, 1.0);
+    const double expectedFidelity =
+        1.0 - weightMagnitude * (1.0 - 0.95);
+    EXPECT_NEAR(isData[1][0], expectedFidelity, 1e-12)
+        << "The complementary IS estimator must denormalize the stored trial weight.";
+
+    const auto collatedRoot =
+        RESULTS_PATH / "CollatedData" / experimentPath;
+    EXPECT_TRUE(std::filesystem::exists(collatedRoot / "IS_Collated_Data.txt"));
+    EXPECT_TRUE(std::filesystem::exists(collatedRoot / "IS_Fit_Data.txt"));
+    EXPECT_TRUE(std::filesystem::exists(collatedRoot / "Collated_Data.txt"));
+    EXPECT_TRUE(std::filesystem::exists(collatedRoot / "Fit_Data.txt"));
+
+    ASSERT_NO_THROW(CollateData(
+        experiment,
+        circuitConfig,
+        encodingScheme,
+        noiseScheme,
+        noiseRange,
+        decoderName,
+        95.0,
+        "None",
+        {"IS", "NIS", "RIS"},
+        "png",
+        1));
+    for (const std::string estimator : {"IS", "NIS", "RIS"}) {
+        EXPECT_TRUE(std::filesystem::exists(
+            collatedRoot / (estimator + "_Collated_Data.txt")));
+        EXPECT_TRUE(std::filesystem::exists(
+            collatedRoot / (estimator + "_Fit_Data.txt")));
+        EXPECT_TRUE(std::filesystem::exists(
+            collatedRoot / "1.000e-03" / (estimator + "_Data_Real.txt")));
+        EXPECT_TRUE(std::filesystem::exists(
+            collatedRoot / "1.000e-03" / (estimator + "_Data_Fit.txt")));
+    }
+    EXPECT_FALSE(std::filesystem::exists(collatedRoot / "Collated_Data.txt"));
+    EXPECT_FALSE(std::filesystem::exists(collatedRoot / "Fit_Data.txt"));
 }
 
 ///////////////////////////////////////////
@@ -517,6 +640,27 @@ TEST_F(CollationTest, ComputeStratifiedEstimatorUsesFullFaultDistribution) {
     EXPECT_DOUBLE_EQ(variance, 0.0);
     EXPECT_DOUBLE_EQ(lowerCI, 1.0);
     EXPECT_DOUBLE_EQ(upperCI, 1.0);
+}
+
+TEST_F(CollationTest, StratifiedEstimatorRetainsSignedISStratumValues) {
+    const std::function<std::tuple<double, double>(std::size_t)> predictor =
+        [](const std::size_t faultCount) {
+        if (faultCount == 5) {
+            return std::make_tuple(-2.0, 0.25);
+        }
+        return std::make_tuple(1.0, 0.0);
+        };
+    const std::vector<std::pair<std::size_t, double>> faultDistribution = {
+        {0, 0.9},
+        {5, 0.1}};
+
+    const auto [mean, variance, lowerCI, upperCI] =
+        ComputeStratifiedEstimator(predictor, faultDistribution, 95.0);
+
+    EXPECT_NEAR(mean, 0.7, 1e-12);
+    EXPECT_NEAR(variance, 0.0025, 1e-12);
+    EXPECT_LT(lowerCI, mean);
+    EXPECT_GT(upperCI, mean);
 }
 
 ///////////////////////////////////////////

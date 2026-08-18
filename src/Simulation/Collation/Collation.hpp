@@ -45,7 +45,7 @@ class Experiment;
 /// @param confidenceLevel The confidence level for statistical confidence intervals.
 /// @param quickSimulation Whether to shortcut some computations based on known symmetries.
 /// @param curveFittingMode Collated curve model (@c Hill or @c None).
-/// @param estimators Fault-count estimators to compute (@c IS, @c NIS, or both).
+/// @param estimators Fault-count estimators to compute (@c IS, @c NIS, @c RIS, or a combination).
 /// @param plotExtension The file extension to use when generating visualizations.
 /// @param batchSize Optional batch size hint for regeneration (0 uses config default).
 /// @param useRejectionSampling Forwarded to @c Experiment (sparse references vs full grid).
@@ -99,7 +99,8 @@ void Collation(
 /// @param confidenceLevel Confidence level for interval bounds.
 /// @param quickSimulation Whether to use simulation shortcuts.
 /// @param curveFittingMode Collated curve model (@c Hill or @c None).
-/// @param estimators Fault-count estimators to load or compute.
+/// @param estimators One fault-count estimator to load or compute. Multi-estimator callers
+///        should use @c Collation, which preserves separate output series.
 /// @param plotExtension The file extension for plotting output.
 /// @param batchSize Optional batch size hint when collation must be regenerated.
 /// @param useRejectionSampling Forwarded to @c Experiment when data are regenerated.
@@ -113,7 +114,8 @@ void Collation(
 /// @param decompositionApproximationTolerance Relative PTM allowance used by
 ///        stabilizer-channel decomposition and cache identity.
 ///
-/// @return The fitted data for the experiment configuration.
+/// @return The fitted data for the single requested estimator or direct simulation.
+/// @throws std::invalid_argument If multiple estimator series are requested.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::vector<std::vector<double>> GetCollatedData(
     const std::string& circuitConfig,
@@ -142,14 +144,16 @@ std::vector<std::vector<double>> GetCollatedData(
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Computes collated and fitted results from raw simulation data.
 ///
-/// For StabilizerState data, this function computes raw IS/NIS estimators and complete
-/// fault-count distributions for every channel-infidelity lane. Rejection-supporting encodings
-/// use acceptance-conditioned distributions. One endpoint-aware fault-count fit is constructed
-/// from the lowest channel-infidelity lane and projected over each lane's full fault support.
-/// The resulting logical-infidelity series may then be fitted with a Hill model. Direct-simulator
-/// data bypass fault-count projection. Collated data are exported to the results directory.
+/// For StabilizerState data, this function computes raw IS/NIS/RIS estimators and complete
+/// fault-count distributions for every channel-infidelity point. Rejection-supporting encodings
+/// use acceptance-conditioned distributions. When conditioning on fault count produces the same
+/// distribution at every physical point, one endpoint-aware predictor is reused. Otherwise, each
+/// physical point is fitted from its own strata and projected over only its own fault distribution.
+/// Direct-simulator data bypass fault-count projection. Collated data are exported to the results
+/// directory.
 ///
-/// @param experiment The experiment instance holding simulation context.
+/// @param experiment Mutable experiment context; collation selects the appropriate physical
+///        parameter before importing importance-sampling statistics.
 /// @param circuitConfig The configuration string for the circuit.
 /// @param encodingScheme The encoding method used.
 /// @param noiseScheme The noise model name.
@@ -162,7 +166,7 @@ std::vector<std::vector<double>> GetCollatedData(
 /// @param batchSize Optional batch size hint for regeneration (0 uses config default).
 //////////////////////////////////////////////////////////////////////////////////////////////////
 void CollateData(
-    const Experiment& experiment,
+    Experiment& experiment,
     const std::string& circuitConfig,
     const std::string& encodingScheme,
     const std::string& noiseScheme,
@@ -261,6 +265,27 @@ ComputeISEstimators(
     double channelInfidelity,
     const std::map<std::size_t, ExperimentStats>& faultData,
     const double confidenceLevel);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Computes regression importance-sampling estimators for each fault count value.
+///
+/// Uses the same stored moments as standard IS and estimates the control-variate coefficient
+/// independently in each fault-count stratum.
+///
+/// @param experiment The experiment used to compute weight magnitudes.
+/// @param channelInfidelity Canonical WRST channel infidelity used for estimator weights.
+/// @param faultData A map of faultCount to accumulated experiment statistics.
+/// @param confidenceLevel The confidence level for CI estimation.
+/// @return The per-fault-count mean/variance map and exported data matrix.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+std::tuple<
+    std::map<std::size_t, std::tuple<double, double>>,
+    std::vector<std::vector<double>>>
+ComputeRISEstimators(
+    const Experiment& experiment,
+    double channelInfidelity,
+    const std::map<std::size_t, ExperimentStats>& faultData,
+    double confidenceLevel);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Computes normalized importance sampling (NIS) estimators for each fault count.

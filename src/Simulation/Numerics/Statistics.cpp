@@ -177,6 +177,142 @@ std::tuple<double, double, double, double> ComputeISEstimators(
   return {mean, variance, lowerCI, upperCI};
 }
 
+std::tuple<double, double, double, double> ComputeISComplementEstimators(
+    const double weightMagnitude,
+    const double totalWeightSum,
+    const double totalSqrWeightSum,
+    const double totalWeightExpectSum,
+    const double totalSqrWeightExpectSum,
+    const double totalSqrWeightSqrExpectSum,
+    const double totalNumTrials,
+    const double confidenceLevel) {
+  const double totalWeightComplementSum =
+      totalWeightSum - totalWeightExpectSum;
+  const double totalSqrWeightSqrComplementSum =
+      totalSqrWeightSum - 2.0 * totalSqrWeightExpectSum +
+      totalSqrWeightSqrExpectSum;
+  return ComputeISEstimators(
+      weightMagnitude,
+      totalWeightComplementSum,
+      std::max(0.0, totalSqrWeightSqrComplementSum),
+      totalNumTrials,
+      confidenceLevel);
+}
+
+std::tuple<double, double, double, double> ComputeMinimumVarianceISEstimators(
+    const double weightMagnitude,
+    const double totalWeightSum,
+    const double totalSqrWeightSum,
+    const double totalWeightExpectSum,
+    const double totalSqrWeightExpectSum,
+    const double totalSqrWeightSqrExpectSum,
+    const double totalNumTrials,
+    const double confidenceLevel) {
+  const auto direct = ComputeISEstimators(
+      weightMagnitude,
+      totalWeightExpectSum,
+      totalSqrWeightSqrExpectSum,
+      totalNumTrials,
+      confidenceLevel);
+  const auto complement = ComputeISComplementEstimators(
+      weightMagnitude,
+      totalWeightSum,
+      totalSqrWeightSum,
+      totalWeightExpectSum,
+      totalSqrWeightExpectSum,
+      totalSqrWeightSqrExpectSum,
+      totalNumTrials,
+      confidenceLevel);
+
+  const auto [directMean, directVariance, directLowerCI, directUpperCI] = direct;
+  const auto [complementMean, complementVariance, complementLowerCI, complementUpperCI] =
+      complement;
+  const bool useComplement =
+      std::isfinite(complementVariance) &&
+      (!std::isfinite(directVariance) ||
+       std::fabs(complementVariance) < std::fabs(directVariance));
+  if (!useComplement) {
+    return direct;
+  }
+  return {
+      1.0 - complementMean,
+      complementVariance,
+      1.0 - complementUpperCI,
+      1.0 - complementLowerCI};
+}
+
+std::tuple<double, double, double, double> ComputeRegressionISEstimators(
+    const double weightMagnitude,
+    const double totalWeightSum,
+    const double totalSqrWeightSum,
+    const double totalWeightExpectSum,
+    const double totalSqrWeightExpectSum,
+    const double totalSqrWeightSqrExpectSum,
+    const double totalNumTrials,
+    const double confidenceLevel) {
+  const auto fallback = [&]() {
+    return ComputeMinimumVarianceISEstimators(
+        weightMagnitude,
+        totalWeightSum,
+        totalSqrWeightSum,
+        totalWeightExpectSum,
+        totalSqrWeightExpectSum,
+        totalSqrWeightSqrExpectSum,
+        totalNumTrials,
+        confidenceLevel);
+  };
+  if (totalNumTrials < 2.0) {
+    return fallback();
+  }
+
+  const double centeredWeightSqrSum =
+      totalSqrWeightSum -
+      (totalWeightSum * totalWeightSum / totalNumTrials);
+  const double denominatorScale = std::max({
+      1.0,
+      std::fabs(totalSqrWeightSum),
+      std::fabs(totalWeightSum * totalWeightSum / totalNumTrials)});
+  if (!std::isfinite(centeredWeightSqrSum) ||
+      centeredWeightSqrSum <=
+          64.0 * std::numeric_limits<double>::epsilon() * denominatorScale) {
+    return fallback();
+  }
+
+  const double centeredWeightExpectationSum =
+      totalSqrWeightExpectSum -
+      (totalWeightSum * totalWeightExpectSum / totalNumTrials);
+  const double beta = centeredWeightExpectationSum / centeredWeightSqrSum;
+  if (!std::isfinite(beta)) {
+    return fallback();
+  }
+
+  const double meanWeightedExpectation =
+      weightMagnitude * totalWeightExpectSum / totalNumTrials;
+  const double meanWeightControl =
+      weightMagnitude * totalWeightSum / totalNumTrials - 1.0;
+  const double mean = meanWeightedExpectation - beta * meanWeightControl;
+
+  const double weightMagnitudeSqr = weightMagnitude * weightMagnitude;
+  const double totalAdjustedSqrSum =
+      weightMagnitudeSqr * totalSqrWeightSqrExpectSum -
+      2.0 * beta *
+          (weightMagnitudeSqr * totalSqrWeightExpectSum -
+           weightMagnitude * totalWeightExpectSum) +
+      beta * beta *
+          (weightMagnitudeSqr * totalSqrWeightSum -
+           2.0 * weightMagnitude * totalWeightSum +
+           totalNumTrials);
+  double variance = totalAdjustedSqrSum / totalNumTrials - mean * mean;
+  variance /= totalNumTrials;
+  if (!std::isfinite(mean) || !std::isfinite(variance)) {
+    return fallback();
+  }
+
+  const double halfCI =
+      NormalDistributionQuantile(confidenceLevel) * std::sqrt(std::fabs(variance));
+  return {mean, variance, mean - halfCI, mean + halfCI};
+}
+
 double RelativeConfidenceIntervalWidth(
     double mean,
     double lowerCI,

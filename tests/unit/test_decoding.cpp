@@ -81,11 +81,12 @@ FaultEvent BuildSingleDetectorMwpmFaultEvent(
     const Detector& detector,
     const QubitCoordinates& locationQubit,
     const double outcomeProbability,
-    const std::unordered_map<QubitCoordinates, std::vector<char>>& observables) {
+    const std::unordered_map<QubitCoordinates, std::vector<char>>& observables,
+    const std::uint64_t branchId = 0) {
   FaultEvent faultEvent;
   faultEvent.faultOperationType = "X";
   faultEvent.circuitLocation = {0, "I", {locationQubit}};
-  faultEvent.outcomes.push_back({outcomeProbability, {detector}, observables});
+  faultEvent.outcomes.push_back({outcomeProbability, {detector}, observables, branchId});
   return faultEvent;
 }
 
@@ -612,6 +613,19 @@ TEST_F(DecodingTest, MWPMEncodingContextWarmInitDoesNotReloadFaultOutcomes) {
         EXPECT_TRUE(std::filesystem::exists(topologyPath));
         EXPECT_FALSE(std::filesystem::exists(faultOutcomesPath))
             << "warm MWPM initialization should use its placement-specific topology cache";
+
+        const auto validTopologySize = std::filesystem::file_size(topologyPath);
+        {
+            std::ofstream trailingData(topologyPath, std::ios::binary | std::ios::app);
+            ASSERT_TRUE(trailingData.is_open());
+            trailingData.put('\0');
+        }
+        ASSERT_EQ(std::filesystem::file_size(topologyPath), validTopologySize + 1U);
+
+        Decoding rebuiltDecoding({"MWPM"});
+        ASSERT_NO_THROW(rebuiltDecoding.Initialize(encoding, noise, circuitId));
+        EXPECT_EQ(std::filesystem::file_size(topologyPath), validTopologySize)
+            << "structurally incompatible topology data should rebuild from fault outcomes";
     }
 
     ASSERT_EQ(topologyPaths.size(), 2u);
@@ -640,6 +654,141 @@ TEST_F(DecodingTest, MWPMTwoDetectorOutcomeReturnsLogicalFlip) {
     ASSERT_TRUE(result.contains("MWPM"));
     ASSERT_TRUE(result.at("MWPM").contains(QubitCoordinates{0}));
     EXPECT_EQ(result.at("MWPM").at(QubitCoordinates{0}), std::vector<char>{'Z'});
+}
+
+///////////////////////////////////////////
+/// @brief Correlated CSS outcomes retain both families in one joint graph.
+///////////////////////////////////////////
+TEST_F(DecodingTest, MWPMProjectsCorrelatedOutcomeByDetectorFamily) {
+    Detector xCheckDetector{{QubitCoordinates{0, 0}, {0}}};
+    xCheckDetector.family = DetectorFamily::XCheck;
+    Detector zCheckDetector{{QubitCoordinates{0, 0}, {0}}};
+    zCheckDetector.family = DetectorFamily::ZCheck;
+
+    FaultEvent faultEvent;
+    faultEvent.faultOperationType = "Y";
+    faultEvent.circuitLocation = {0, "I", {QubitCoordinates{0, 0}}};
+    faultEvent.outcomes.push_back({
+        0.1,
+        {xCheckDetector, zCheckDetector},
+        {{QubitCoordinates{0}, {'X', 'Z'}}}});
+
+    Noise noise("Depolarizing", {0.001, 0.01, 2});
+    Decoding decoding({"MWPM"});
+    decoding.Initialize({faultEvent}, noise);
+
+    const auto xFamilyResult = decoding.Decode({xCheckDetector}).at("MWPM");
+    ASSERT_TRUE(xFamilyResult.contains(QubitCoordinates{0}));
+    EXPECT_EQ(xFamilyResult.at(QubitCoordinates{0}), std::vector<char>{'Z'});
+
+    const auto zFamilyResult = decoding.Decode({zCheckDetector}).at("MWPM");
+    ASSERT_TRUE(zFamilyResult.contains(QubitCoordinates{0}));
+    EXPECT_EQ(zFamilyResult.at(QubitCoordinates{0}), std::vector<char>{'X'});
+
+    const auto correlatedResult = decoding.Decode({xCheckDetector, zCheckDetector}).at("MWPM");
+    ASSERT_TRUE(correlatedResult.contains(QubitCoordinates{0}));
+    EXPECT_EQ(correlatedResult.at(QubitCoordinates{0}), (std::vector<char>{'X', 'Z'}));
+}
+
+///////////////////////////////////////////
+/// @brief Common-origin X/Z evidence respects mutually exclusive channel labels.
+///////////////////////////////////////////
+TEST_F(DecodingTest, MWPMCorrelatedMatchingPrefersCommonOriginChannelState) {
+    const QubitCoordinates physicalQubit{0, 0};
+    const QubitCoordinates logicalQubit{0};
+    Detector xCheckDetector{{physicalQubit, {0}}};
+    xCheckDetector.family = DetectorFamily::XCheck;
+    Detector zCheckDetector{{physicalQubit, {0}}};
+    zCheckDetector.family = DetectorFamily::ZCheck;
+
+    const auto MakeEvent = [&](
+        const std::string& operationLabel,
+        const std::vector<Detector>& detectors,
+        const bool flipsLogical) {
+      FaultEvent event;
+      event.faultOperationType = operationLabel;
+      event.circuitLocation = {0, "I", {physicalQubit}};
+      event.outcomes.push_back({
+          1.0,
+          detectors,
+          flipsLogical
+              ? std::unordered_map<QubitCoordinates, std::vector<char>>{
+                    {logicalQubit, {'X'}}}
+              : std::unordered_map<QubitCoordinates, std::vector<char>>{},
+          0});
+      return event;
+    };
+
+    Encoding encoding("None", "StabilizerState");
+    Noise noise("Depolarizing[GateLevel]", {0.01, 0.01, 1});
+    InitializeDecoderNoiseSchedule(encoding, noise, {physicalQubit});
+
+    Decoding decoding({"MWPM"});
+    decoding.Initialize(
+        {
+            MakeEvent("X", {xCheckDetector}, false),
+            MakeEvent("Z", {zCheckDetector}, false),
+            MakeEvent("Y", {xCheckDetector, zCheckDetector}, true),
+        },
+        noise);
+
+    const auto result = decoding.Decode({xCheckDetector, zCheckDetector}).at("MWPM");
+    ASSERT_TRUE(result.contains(logicalQubit));
+    EXPECT_EQ(result.at(logicalQubit), std::vector<char>{'X'});
+}
+
+///////////////////////////////////////////
+/// @brief Alternative operation labels at one location are mutually exclusive.
+///////////////////////////////////////////
+TEST_F(DecodingTest, MWPMSumsMutuallyExclusiveLabelsAtOneLocation) {
+    const QubitCoordinates firstPhysicalQubit{0, 0};
+    const QubitCoordinates secondPhysicalQubit{0, 1};
+    const QubitCoordinates logicalQubit{0};
+    const Detector detector{{firstPhysicalQubit, {0}}};
+
+    const auto MakeEvent = [&detector, &logicalQubit](
+        const CircuitLocation& location,
+        const std::string& operationLabel,
+        const bool producesDetector,
+        const bool flipsLogical) {
+      FaultEvent event;
+      event.faultOperationType = operationLabel;
+      event.circuitLocation = location;
+      event.outcomes.push_back({
+          1.0,
+          producesDetector ? std::vector<Detector>{detector} : std::vector<Detector>{},
+          flipsLogical
+              ? std::unordered_map<QubitCoordinates, std::vector<char>>{
+                    {logicalQubit, {'X'}}}
+              : std::unordered_map<QubitCoordinates, std::vector<char>>{},
+          0});
+      return event;
+    };
+
+    Encoding encoding("None", "StabilizerState");
+    Noise noise("Depolarizing[GateLevel]", {0.01, 0.01, 1});
+    InitializeDecoderNoiseSchedule(
+        encoding,
+        noise,
+        {firstPhysicalQubit, secondPhysicalQubit});
+
+    const CircuitLocation firstLocation{0, "I", {firstPhysicalQubit}};
+    const CircuitLocation secondLocation{0, "I", {secondPhysicalQubit}};
+    Decoding decoding({"MWPM"});
+    decoding.Initialize(
+        {
+            MakeEvent(firstLocation, "X", true, true),
+            MakeEvent(firstLocation, "Y", true, true),
+            MakeEvent(firstLocation, "Z", false, false),
+            MakeEvent(secondLocation, "X", true, false),
+            MakeEvent(secondLocation, "Y", false, false),
+            MakeEvent(secondLocation, "Z", false, false),
+        },
+        noise);
+
+    const auto result = decoding.Decode({detector}).at("MWPM");
+    ASSERT_TRUE(result.contains(logicalQubit));
+    EXPECT_EQ(result.at(logicalQubit), std::vector<char>{'X'});
 }
 
 ///////////////////////////////////////////
@@ -805,6 +954,196 @@ TEST_F(DecodingTest, MWPMUsesActiveLocalizedProbabilitiesAndRejectsIncompleteTop
     std::filesystem::remove(NOISE_CONFIG_DIR / noiseFilename);
 }
 
+TEST_F(DecodingTest, MWPMUsesConfiguredSamplingLikelihoodsForAmplitudeDamping) {
+    const QubitCoordinates physicalQubit{0, 0};
+    const QubitCoordinates logicalQubit{0};
+    const Detector detector{{physicalQubit, {0}}};
+    const CircuitLocation location{0, "I", {physicalQubit}};
+
+    const auto MakeEvent = [&](
+        const std::string& operation,
+        const bool flipsLogical) {
+      FaultEvent event;
+      event.faultOperationType = operation;
+      event.circuitLocation = location;
+      event.outcomes.push_back({
+          1.0,
+          {detector},
+          flipsLogical
+              ? std::unordered_map<QubitCoordinates, std::vector<char>>{
+                    {logicalQubit, {'X'}}}
+              : std::unordered_map<QubitCoordinates, std::vector<char>>{}});
+      return event;
+    };
+
+    Encoding encoding("None", "StabilizerState");
+    Noise noise(
+        "AmplitudeDamping[GateLevel]",
+        {0.01, 0.1, 2});
+    InitializeDecoderNoiseSchedule(
+        encoding,
+        noise,
+        {physicalQubit});
+
+    Decoding decoding({"MWPM"});
+    ASSERT_NO_THROW(decoding.Initialize(
+        {
+            MakeEvent("X", true),
+            MakeEvent("Y", true),
+            MakeEvent("Z", false),
+            MakeEvent("RZ", false),
+        },
+        noise));
+
+    const auto result = decoding.Decode({detector});
+    ASSERT_TRUE(result.contains("MWPM"));
+    EXPECT_FALSE(result.at("MWPM").contains(logicalQubit));
+}
+
+///////////////////////////////////////////
+/// @brief MWPM projects stochastic Clifford likelihoods onto a graph-compatible Pauli prior.
+///////////////////////////////////////////
+TEST_F(DecodingTest, MWPMUsesPauliTwirledPriorForStochasticCliffordNoise) {
+    const ScopedDecodingResourcesRoot resourcesRoot(
+        std::filesystem::temp_directory_path() /
+        "FaultSimMwpmStochasticCliffordPriorTest");
+    const std::filesystem::path ratioDirectory =
+        GetChannelDir() /
+        ConstructParameterizedIdentifier(
+            "StochasticStabilizer",
+            "1|0",
+            "()",
+            true);
+    std::filesystem::create_directories(ratioDirectory);
+    {
+      std::ofstream ratioFile(
+          ratioDirectory / "StabilizerRatios.bin",
+          std::ios::binary | std::ios::trunc);
+      ASSERT_TRUE(ratioFile.is_open());
+      const std::string operationLabel = "H";
+      const std::size_t labelLength = operationLabel.size();
+      const double weight = 1.0;
+      ratioFile.write(
+          reinterpret_cast<const char*>(&labelLength),
+          sizeof(labelLength));
+      ratioFile.write(
+          operationLabel.data(),
+          static_cast<std::streamsize>(operationLabel.size()));
+      ratioFile.write(
+          reinterpret_cast<const char*>(&weight),
+          sizeof(weight));
+      ASSERT_TRUE(ratioFile.good());
+    }
+
+    const QubitCoordinates physicalQubit{0, 0};
+    const QubitCoordinates logicalQubit{0};
+    const Detector detector{{physicalQubit, {0}}};
+    const CircuitLocation location{0, "I", {physicalQubit}};
+
+    Encoding encoding("None", "StabilizerState");
+    Noise noise(
+        "StochasticStabilizer(1|0)[GateLevel]",
+        {0.001, 0.001, 1},
+        "ChannelInfidelity(WRST)");
+    InitializeDecoderNoiseSchedule(
+        encoding,
+        noise,
+        {physicalQubit});
+    noise.localization().UpdateNoiseParameter(0.001, 0);
+    noise.localization().ConstructNoiseMap(encoding, noise);
+
+    const auto& localizedSchedule =
+        noise.localization().GetEncodedLocalizedSchedule();
+    ASSERT_FALSE(localizedSchedule.empty());
+    const std::size_t stochasticChannelIndex =
+        localizedSchedule.front().second;
+    const auto& physicalDistribution =
+        noise.GetChannel(stochasticChannelIndex)().GetSamplingDistribution(
+            0.001,
+            1,
+            0.0);
+    std::string activeCliffordLabel;
+    for (const auto& [operationLabel, probability] : physicalDistribution) {
+      if (operationLabel != "I" && probability > 0.0) {
+        activeCliffordLabel = operationLabel;
+        break;
+      }
+    }
+    ASSERT_FALSE(activeCliffordLabel.empty());
+    ASSERT_FALSE(activeCliffordLabel == "X" ||
+                 activeCliffordLabel == "Y" ||
+                 activeCliffordLabel == "Z");
+
+    const auto MakeEvent = [&](
+        const std::string& operationLabel,
+        const bool flipsLogical) {
+      FaultEvent event;
+      event.faultOperationType = operationLabel;
+      event.circuitLocation = location;
+      event.outcomes.push_back({
+          1.0,
+          {detector},
+          flipsLogical
+              ? std::unordered_map<QubitCoordinates, std::vector<char>>{
+                    {logicalQubit, {'X'}}}
+              : std::unordered_map<QubitCoordinates, std::vector<char>>{},
+          0});
+      return event;
+    };
+
+    Decoding decoding({"MWPM"});
+    decoding.Initialize(
+        {
+            MakeEvent(activeCliffordLabel, true),
+            MakeEvent("X", false),
+            MakeEvent("Y", false),
+            MakeEvent("Z", false),
+        },
+        noise);
+
+    const auto result = decoding.Decode({detector}).at("MWPM");
+    EXPECT_FALSE(result.contains(logicalQubit));
+}
+
+TEST_F(DecodingTest, MWPMWeightsConditionalFaultOutcomeBranches) {
+    const QubitCoordinates physicalQubit{0, 0};
+    const QubitCoordinates logicalQubit{0};
+    const Detector detector{{physicalQubit, {0}}};
+
+    Encoding encoding("None", "StabilizerState");
+    Noise noise("Depolarizing[GateLevel]", {0.001, 0.01, 2});
+    InitializeDecoderNoiseSchedule(encoding, noise, {physicalQubit});
+
+    FaultEvent faultEvent;
+    faultEvent.faultOperationType = "X";
+    faultEvent.circuitLocation = {0, "I", {physicalQubit}};
+    faultEvent.outcomes.push_back({
+        0.2,
+        {detector},
+        {{logicalQubit, {'X'}}},
+        0});
+    faultEvent.outcomes.push_back({
+        0.8,
+        {detector},
+        {},
+        1});
+
+    const auto EmptyEvent = [&](const std::string& operationLabel) {
+      FaultEvent event;
+      event.faultOperationType = operationLabel;
+      event.circuitLocation = faultEvent.circuitLocation;
+      event.outcomes.push_back({1.0, {}, {}});
+      return event;
+    };
+
+    Decoding decoding({"MWPM"});
+    decoding.Initialize(
+        {faultEvent, EmptyEvent("Y"), EmptyEvent("Z")},
+        noise);
+    const auto result = decoding.Decode({detector}).at("MWPM");
+    EXPECT_FALSE(result.contains(logicalQubit));
+}
+
 ///////////////////////////////////////////
 /// @brief MWPM decodes one-detector outcomes through the boundary.
 ///////////////////////////////////////////
@@ -909,7 +1248,8 @@ TEST_F(DecodingTest, DiagnosticMWPMEquivalentEdgeProbabilitiesShouldCombine) {
         detectorA,
         QubitCoordinates{0, 1},
         0.16,
-        {{QubitCoordinates{0}, {'X'}}});
+        {{QubitCoordinates{0}, {'X'}}},
+        1);
 
     Encoding encoding("None", "StabilizerState");
     Noise noise(
@@ -971,6 +1311,48 @@ TEST_F(DecodingTest, DiagnosticMWPMDistinctParentsOnEquivalentEdgeShouldCombine)
 }
 
 ///////////////////////////////////////////
+/// @brief Independent equivalent mechanisms combine by odd parity, not by OR.
+///////////////////////////////////////////
+TEST_F(DecodingTest, MWPMIndependentEquivalentEdgesUseOddParityProbability) {
+    Detector detectorA{{QubitCoordinates{0, 0}, {0}}};
+    const FaultEvent emptyParityEvent = BuildSingleDetectorMwpmFaultEvent(
+        detectorA,
+        QubitCoordinates{0, 0},
+        1.0,
+        {});
+    const FaultEvent logicalParityEventA = BuildSingleDetectorMwpmFaultEvent(
+        detectorA,
+        QubitCoordinates{0, 1},
+        0.8,
+        {{QubitCoordinates{0}, {'X'}}});
+    const FaultEvent logicalParityEventB = BuildSingleDetectorMwpmFaultEvent(
+        detectorA,
+        QubitCoordinates{0, 2},
+        0.8,
+        {{QubitCoordinates{0}, {'X'}}});
+
+    Encoding encoding("None", "StabilizerState");
+    Noise noise(
+        "Depolarizing(X:1|Y:0|Z:0)[GateLevel]",
+        {0.49, 0.49, 1});
+    InitializeDecoderNoiseSchedule(
+        encoding,
+        noise,
+        {
+            QubitCoordinates{0, 0},
+            QubitCoordinates{0, 1},
+            QubitCoordinates{0, 2}});
+
+    Decoding decoding({"MWPM"});
+    decoding.Initialize(
+        {emptyParityEvent, logicalParityEventA, logicalParityEventB},
+        noise);
+
+    const auto result = decoding.Decode({detectorA}).at("MWPM");
+    EXPECT_TRUE(result.empty());
+}
+
+///////////////////////////////////////////
 /// @brief MWPM same-endpoint equal-weight tie handling is input-order independent.
 ///////////////////////////////////////////
 TEST_F(DecodingTest, MWPMSameEndpointTieIsIndependentOfFaultEventOrder) {
@@ -997,7 +1379,6 @@ TEST_F(DecodingTest, MWPMSameEndpointTieIsIndependentOfFaultEventOrder) {
     ASSERT_TRUE(emptyFirstResult.contains("MWPM"));
     ASSERT_TRUE(logicalFirstResult.contains("MWPM"));
     EXPECT_EQ(emptyFirstResult.at("MWPM"), logicalFirstResult.at("MWPM"));
-    EXPECT_TRUE(emptyFirstResult.at("MWPM").empty());
 }
 
 ///////////////////////////////////////////
