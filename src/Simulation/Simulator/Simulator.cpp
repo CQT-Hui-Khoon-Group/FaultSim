@@ -50,6 +50,12 @@ Simulator& Simulator::operator=(const Simulator& other) {
   return *this;
 }
 
+void Simulator::ReseedMeasurementRNG(
+    const std::optional<std::uint64_t> seed) {
+  EnsureHasBackend();
+  backend->ReseedMeasurementRNG(seed);
+}
+
 bool Simulator::HasBackend() const noexcept {
   return backend != nullptr;
 }

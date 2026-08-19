@@ -529,6 +529,11 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     /// @brief Builds stabilizer specifications for a patch.
     ///
+    /// The support of an interior check is ordered northwest, northeast, southwest, southeast.
+    /// Its schedule values are CNOT-layer indices. X and Z checks use mirrored hook-safe orders;
+    /// truncated boundary checks retain the layers of the corresponding interior schedule so a
+    /// single ancilla hook cannot shorten the logical operator crossing the patch.
+    ///
     /// @param patchGeometry Patch geometry to inspect.
     /// @return Stabilizer specifications.
     ////////////////////////////////////////////////////////////
@@ -700,9 +705,22 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @brief Binds registered syndrome records to simulator cycles.
     ///
     /// @param state Simulator measurement register to inspect.
+    /// @param referenceInitialization Exact ideal initialization prefix, when known.
     ////////////////////////////////////////////////////////////
     void EnsureSyndromeMeasurementCyclesBound(
-        const Simulator& state) const;
+        const Simulator& state,
+        const PauliEigenstate* referenceInitialization) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Extracts detector flips with an optional exact initialization prefix.
+    ///
+    /// @param state Simulator after syndrome evolution.
+    /// @param referenceInitialization Exact ideal initialization prefix, when known.
+    /// @return Fired detector identities.
+    ////////////////////////////////////////////////////////////
+    std::vector<Detector> ExtractDetectorFlipsForInitialization(
+        const Simulator& state,
+        const PauliEigenstate* referenceInitialization) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Reads a clean syndrome sign from one record.

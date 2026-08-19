@@ -239,14 +239,14 @@ class Experiment {
     ////////////////////////////////////////////////////////////
     /// @brief Checks whether batch statistics have converged for the active fault stratum.
     ///
-    /// For each enabled estimator in @p estimators (`IS`, `NIS`), compares the relative
+    /// For each enabled estimator in @p estimators (`IS`, `NIS`, `RIS`), compares the relative
     /// confidence-interval half-width to @p convergenceThreshold, with near-zero variance
     /// escape and batch-stability fallback. Requires non-zero NIS weight sum or positive IS
     /// trial count while sampling continues.
     ///
     /// @param convergenceThreshold Maximum relative CI width (0 skips checking).
     /// @param confidenceLevel Two-sided confidence level for estimator CIs.
-    /// @param estimators Enabled estimators (`IS`, `NIS`, or both).
+    /// @param estimators Enabled estimators (`IS`, `NIS`, `RIS`, or a combination).
     /// @return Whether all decoder/circuit strata converged, plus progress statistics.
     ////////////////////////////////////////////////////////////
     std::pair<bool, ProgressStats> Converged(
@@ -412,6 +412,15 @@ class Experiment {
     ////////////////////////////////////////////////////////////
     NoisePlacement GetNoisePlacement() const;
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Checks whether conditional fault distributions are shared across parameters.
+    ///
+    /// @param noiseParameters Physical noise parameters to compare.
+    /// @return True when conditioning on fault count gives the same distribution at every parameter.
+    ////////////////////////////////////////////////////////////
+    bool HasSharedConditionalFaultDistribution(
+        const std::vector<double>& noiseParameters) const;
+
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Importance-sampling denormalization factor for the active fault-count stratum.
     ///
@@ -558,11 +567,15 @@ class Experiment {
     /// Invoked from @c Converged when @c convergenceThreshold == 0 (probe commit),
     /// @c interpolateFaultCounts is on, @p faultCount equals @c adaptiveHighK, and the
     /// endpoint probe has not run yet. Ensures @c convergedFaultCountResults holds each
-    /// max-@c k stratum, then records per-decoder/circuit endpoint state for @c AdaptiveSamples.
+    /// max-@c k stratum, then records per-estimator/decoder/circuit endpoint state for
+    /// @c AdaptiveSamples.
     ///
     /// @param faultCount Active fault count (expected to be @c adaptiveHighK).
+    /// @param estimators Enabled estimators whose endpoint strata must be retained.
     ////////////////////////////////////////////////////////////
-    void RecordMaxFaultEndpointStratum(std::size_t faultCount);
+    void RecordMaxFaultEndpointStratum(
+        std::size_t faultCount,
+        const std::vector<std::string>& estimators);
 
     ////////////////////////////////////////////////////////////
     /// @brief Records the adaptive curve endpoint state for one decoder/circuit curve.
@@ -586,14 +599,17 @@ class Experiment {
     ////////////////////////////////////////////////////////////
     /// @brief Writes current @c batchStatistics into @c convergedFaultCountResults.
     ///
-    /// For each decoder and circuit configuration, reduces the latest batch accumulators
-    /// (NIS or IS) to a @c (mean, variance) pair at the active @c faultCount and stores it
-    /// in @c convergedFaultCountResults. Used when a probe batch is committed before the
-    /// stratum map already contains that fault count (for example by @c RecordMaxFaultEndpointStratum).
+    /// For each enabled estimator, decoder, and circuit configuration, reduces the latest
+    /// batch accumulators to a @c (mean, variance) pair at the active @c faultCount and stores
+    /// it in @c convergedFaultCountResults. Used when a probe batch is committed before the
+    /// stratum map already contains that fault count.
     ///
     /// @param confidenceLevel Two-sided confidence level (0-100) passed to the estimator helpers.
+    /// @param estimators Enabled estimators to stage.
     ////////////////////////////////////////////////////////////
-    void StageActiveStratumFromBatchStatistics(double confidenceLevel);
+    void StageActiveStratumFromBatchStatistics(
+        double confidenceLevel,
+        const std::vector<std::string>& estimators);
 
     ////////////////////////////////////////////////////////////
     /// @brief Loads existing cumulative stats for the active noise/fault stratum.
@@ -643,12 +659,13 @@ class Experiment {
     ////////////////////////////////////////////////////////////
     /// @brief Converged per-fault-count results for the current noise parameter.
     ///
-    /// Keyed as [decoderName][circuitConfig] -> map{ faultCount -> (mean , variance) }.
+    /// Keyed as [estimator][decoderName][circuitConfig] ->
+    /// map{ faultCount -> (mean , variance) }.
     /// Populated in Converged() when convergence is achieved; consumed by
     /// AdaptiveSamples() and exported by Finalize(). Cleared when the
     /// noise parameter changes in UpdateNoiseParameter().
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, std::unordered_map<std::string, std::map<std::size_t, std::tuple<double, double>>>> convergedFaultCountResults;
+    std::unordered_map<std::string, std::unordered_map<std::string, std::unordered_map<std::string, std::map<std::size_t, std::tuple<double, double>>>>> convergedFaultCountResults;
 
     ////////////////////////////////////////////////////////////
     /// @brief Raw trial data collected in the most recent Run() batch.
@@ -713,9 +730,9 @@ class Experiment {
     double confidenceLevel = 95.0;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Per-curve interpolate-mode search state keyed as [decoder][circuitConfig].
+    /// @brief Per-curve interpolate-mode search state keyed as [estimator][decoder][circuitConfig].
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, std::unordered_map<std::string, AdaptiveCurveState>> adaptiveCurveStates;
+    std::unordered_map<std::string, std::unordered_map<std::string, std::unordered_map<std::string, AdaptiveCurveState>>> adaptiveCurveStates;
 
     ////////////////////////////////////////////////////////////
     /// @brief Interpolate-mode low search endpoint (initially @c 1).

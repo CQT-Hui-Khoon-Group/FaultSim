@@ -12,8 +12,11 @@
 #include <Simulation/Utility/Utility.hpp>
 
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <memory>
+#include <optional>
+#include <random>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -31,6 +34,29 @@ class Noise;
 class SimulatorBase {
   public:
     ////////////////////////////////////////////////////////////
+    /// @struct MeasurementResult
+    /// @brief One conditioned or sampled Pauli-measurement result.
+    ///
+    /// The probabilities describe the state immediately before this measurement.
+    /// @c measuredOne denotes the -1 Pauli eigenvalue. Random measurements made while a
+    /// conditioned-measurement session is active receive a zero-based branch-decision index;
+    /// deterministic measurements have no branch index.
+    ////////////////////////////////////////////////////////////
+    struct MeasurementResult {
+      /// @brief Whether the selected result is the -1 Pauli eigenvalue.
+      bool measuredOne = false;
+
+      /// @brief Probability of the +1 Pauli eigenvalue before collapse.
+      double plusProbability = 1.0;
+
+      /// @brief Probability of the -1 Pauli eigenvalue before collapse.
+      double minusProbability = 0.0;
+
+      /// @brief Random-branch decision consumed by this measurement, when applicable.
+      std::optional<std::size_t> branchDecisionIndex;
+    };
+
+    ////////////////////////////////////////////////////////////
     /// @brief Virtual destructor for simulator backends.
     ////////////////////////////////////////////////////////////
     virtual ~SimulatorBase() = default;
@@ -41,6 +67,18 @@ class SimulatorBase {
     /// @return New backend instance with the same logical simulator state.
     ////////////////////////////////////////////////////////////
     virtual std::unique_ptr<SimulatorBase> Clone() const = 0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Replaces the backend's measurement-randomness stream.
+    ///
+    /// This does not modify the represented quantum state or simulator bookkeeping.
+    /// Supplying a seed creates a reproducible backend-local stream; omitting it uses
+    /// fresh entropy from @c std::random_device.
+    ///
+    /// @param seed Optional explicit 64-bit seed.
+    ////////////////////////////////////////////////////////////
+    virtual void ReseedMeasurementRNG(
+        std::optional<std::uint64_t> seed = std::nullopt) = 0;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the number of backend-allocated qubits.
@@ -69,6 +107,29 @@ class SimulatorBase {
     /// @return Recorded measurement outcomes by cycle and logical qubit coordinate.
     ////////////////////////////////////////////////////////////
     virtual const std::map<std::uint64_t, std::unordered_map<QubitCoordinates, std::int8_t>>& GetMeasurementRegister() const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Starts recording measurement probabilities and optionally conditioning branches.
+    ///
+    /// Entries in @p measuredOneOutcomes are consumed only by measurements for which both Pauli
+    /// eigenvalues are available beyond numerical roundoff. @c false selects +1 and @c true
+    /// selects -1. If the sequence is exhausted, later random measurements retain their sampled
+    /// outcomes.
+    ///
+    /// @param measuredOneOutcomes Ordered requested outcomes for random measurements.
+    ////////////////////////////////////////////////////////////
+    void BeginConditionedMeasurements(
+        std::vector<bool> measuredOneOutcomes = {});
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Ends conditioned-measurement recording and returns the recorded results.
+    ///
+    /// Every measurement made during the session is returned in circuit order, including
+    /// deterministic measurements. Calling this method without an active session is an error.
+    ///
+    /// @return Measurement results accumulated since @c BeginConditionedMeasurements.
+    ////////////////////////////////////////////////////////////
+    std::vector<MeasurementResult> EndConditionedMeasurements();
 
     ////////////////////////////////////////////////////////////
     /// @brief Evolves under parallel instruction cycles without backend-specific noise.
@@ -449,6 +510,75 @@ class SimulatorBase {
 
   protected:
     ////////////////////////////////////////////////////////////
+    /// @brief Resolves a 64-bit seed and applies it to a 32-bit Mersenne Twister.
+    ///
+    /// Both 32-bit halves seed @p engine through @c std::seed_seq. Backends with an
+    /// additional random engine can use the returned resolved seed for that engine.
+    ///
+    /// @param engine Random engine to reseed.
+    /// @param requestedSeed Explicit seed, or no value to obtain fresh entropy.
+    /// @return Resolved 64-bit seed.
+    ////////////////////////////////////////////////////////////
+    static std::uint64_t ReseedRandomEngine(
+        std::mt19937& engine,
+        std::optional<std::uint64_t> requestedSeed = std::nullopt);
+
+    ////////////////////////////////////////////////////////////
+    /// @struct MeasurementControl
+    /// @brief Backend-independent decision prepared for one pending measurement.
+    ////////////////////////////////////////////////////////////
+    struct MeasurementControl {
+      /// @brief Requested -1 status, or no value when this measurement should be sampled.
+      std::optional<bool> forcedMeasuredOne;
+
+      /// @brief Random-branch index, present only while a session is active.
+      std::optional<std::size_t> branchDecisionIndex;
+    };
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Whether conditioned-measurement recording is currently active.
+    /// @return True between matching begin/end calls.
+    ////////////////////////////////////////////////////////////
+    bool ConditionedMeasurementsActive() const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Validates probabilities and prepares the optional requested outcome.
+    ///
+    /// @param plusProbability Probability of the +1 Pauli eigenvalue.
+    /// @param minusProbability Probability of the -1 Pauli eigenvalue.
+    /// @return Control information for the backend measurement primitive.
+    ////////////////////////////////////////////////////////////
+    MeasurementControl PrepareMeasurement(
+        double plusProbability,
+        double minusProbability);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Records a completed measurement and returns its FaultSim sign encoding.
+    ///
+    /// @param control Control information returned by @c PrepareMeasurement.
+    /// @param measuredOne Whether the backend selected the -1 eigenvalue.
+    /// @param plusProbability Probability of the +1 eigenvalue before collapse.
+    /// @param minusProbability Probability of the -1 eigenvalue before collapse.
+    /// @return @c +/-1 for deterministic results or @c +/-2 for random results.
+    ////////////////////////////////////////////////////////////
+    std::int8_t CompleteMeasurement(
+        const MeasurementControl& control,
+        bool measuredOne,
+        double plusProbability,
+        double minusProbability);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Roundoff tolerance used when validating backend measurement probabilities.
+    ////////////////////////////////////////////////////////////
+    static constexpr double MEASUREMENT_PROBABILITY_TOLERANCE = 1e-10;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Machine-scale cutoff separating numerical residue from an available branch.
+    ////////////////////////////////////////////////////////////
+    static constexpr double MEASUREMENT_BRANCH_TOLERANCE =
+        64.0 * std::numeric_limits<double>::epsilon();
+
+    ////////////////////////////////////////////////////////////
     /// @brief Resolves a coordinate to a backend qubit ID, registering it if needed.
     ///
     /// @param qubit Logical coordinate to resolve.
@@ -480,6 +610,26 @@ class SimulatorBase {
     /// @brief Current noisy instruction-cycle index.
     ////////////////////////////////////////////////////////////
     std::uint64_t noisyCycleIndex = 0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Whether a conditioned-measurement session is active.
+    ////////////////////////////////////////////////////////////
+    bool conditionedMeasurementsActive = false;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Requested outcomes consumed by successive random measurements.
+    ////////////////////////////////////////////////////////////
+    std::vector<bool> conditionedMeasurementOutcomes;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Next random-branch request index in the active session.
+    ////////////////////////////////////////////////////////////
+    std::size_t conditionedMeasurementIndex = 0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Measurement statistics recorded during the active session.
+    ////////////////////////////////////////////////////////////
+    std::vector<MeasurementResult> conditionedMeasurementResults;
 };
 
 #endif // SIMULATOR_BASE_HPP

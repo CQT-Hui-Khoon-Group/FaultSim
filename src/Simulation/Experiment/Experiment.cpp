@@ -223,7 +223,8 @@ std::pair<bool, ProgressStats> Experiment::Converged(
 
   const bool useIS = std::find(estimators.begin(), estimators.end(), "IS") != estimators.end();
   const bool useNIS = std::find(estimators.begin(), estimators.end(), "NIS") != estimators.end();
-  if (!useIS && !useNIS) {
+  const bool useRIS = std::find(estimators.begin(), estimators.end(), "RIS") != estimators.end();
+  if (!useIS && !useNIS && !useRIS) {
     throw std::invalid_argument("Experiment::Converged - No estimators enabled.");
   }
 
@@ -303,7 +304,7 @@ std::pair<bool, ProgressStats> Experiment::Converged(
   (void)(noiseParameter);
   const double trialWeightDenormalization = GetTrialWeightDenormalizationFactor(faultCount);
 
-  std::unordered_map<std::string, std::unordered_map<std::string, std::tuple<double, double>>> decoderCircuitStats;
+  std::unordered_map<std::string, std::unordered_map<std::string, std::unordered_map<std::string, std::tuple<double, double>>>> estimatorDecoderCircuitStats;
   bool evaluatedStratum = false;
   for (const auto& decoder : circuit().decoding.GetDecoderIdentifiers(true)) {
     if (!batchStatistics.contains(decoder)) {
@@ -332,6 +333,8 @@ std::pair<bool, ProgressStats> Experiment::Converged(
       double previousVarianceNIS = 0.0;
       double previousMeanIS = 0.0;
       double previousVarianceIS = 0.0;
+      double previousMeanRIS = 0.0;
+      double previousVarianceRIS = 0.0;
       if (hasPreviousBatch) {
         auto previousTotals = statistics.front();
         double prevWeightSum = 0.0;
@@ -355,17 +358,31 @@ std::pair<bool, ProgressStats> Experiment::Converged(
         (void)(prevAttemptMass);
         if (useNIS && prevWeightSum != 0.0) {
           std::tie(previousMeanNIS, previousVarianceNIS, std::ignore, std::ignore) = ComputeNISEstimators(
-              prevWeightSum, 
-              prevWeightExpectSum, 
-              prevSqrWeightExpectSum, 
-              prevSqrWeightSqrExpectSum, 
-              prevSqrWeightSum, 
+              prevWeightSum,
+              prevWeightExpectSum,
+              prevSqrWeightExpectSum,
+              prevSqrWeightSqrExpectSum,
+              prevSqrWeightSum,
               confidenceLevel);
         }
         if (useIS && prevNumTrials > 0.0) {
-          std::tie(previousMeanIS, previousVarianceIS, std::ignore, std::ignore) = ComputeISEstimators(
+          std::tie(previousMeanIS, previousVarianceIS, std::ignore, std::ignore) = ComputeMinimumVarianceISEstimators(
               trialWeightDenormalization,
+              prevWeightSum,
+              prevSqrWeightSum,
               prevWeightExpectSum,
+              prevSqrWeightExpectSum,
+              prevSqrWeightSqrExpectSum,
+              prevNumTrials,
+              confidenceLevel);
+        }
+        if (useRIS && prevNumTrials > 0.0) {
+          std::tie(previousMeanRIS, previousVarianceRIS, std::ignore, std::ignore) = ComputeRegressionISEstimators(
+              trialWeightDenormalization,
+              prevWeightSum,
+              prevSqrWeightSum,
+              prevWeightExpectSum,
+              prevSqrWeightExpectSum,
               prevSqrWeightSqrExpectSum,
               prevNumTrials,
               confidenceLevel);
@@ -373,79 +390,131 @@ std::pair<bool, ProgressStats> Experiment::Converged(
       }
 
       bool stratumConverged = true;
-      double stratumMean = 0.0;
-      double stratumVariance = 0.0;
       double stratumStatus = convergedStatus;
       bool hasEstimatorStatus = false;
 
       if (useNIS) {
         if (totalWeightSum == 0.0) {
-          stratumProgressStats["Status"] = pendingStatus;
-          allStrataConverged = false;
-          continue;
+          stratumStatus = hasEstimatorStatus
+              ? CombineStatus(stratumStatus, pendingStatus)
+              : pendingStatus;
+          hasEstimatorStatus = true;
+          if (!commitProbeBatch) {
+            stratumConverged = false;
+          }
+        } else {
+          const auto [meanNIS, varianceNIS, lowerCINIS, upperCINIS] = ComputeNISEstimators(
+              totalWeightSum,
+              totalWeightExpectSum,
+              totalSqrWeightExpectSum,
+              totalSqrWeightSqrExpectSum,
+              totalSqrWeightSum,
+              confidenceLevel);
+          const double relativeCiNIS = RelativeCiAgainstMeanAndComplement(meanNIS, lowerCINIS, upperCINIS);
+          stratumProgressStats["Mean NIS"] = meanNIS;
+          stratumProgressStats["1 - Mean NIS"] = 1.0 - meanNIS;
+          stratumProgressStats["CI NIS"] = CiHalfWidth(meanNIS, lowerCINIS, upperCINIS);
+          stratumProgressStats["Relative CI NIS"] = relativeCiNIS;
+          const double nisStatus = EstimatorStratumStatus(
+              meanNIS,
+              varianceNIS,
+              lowerCINIS,
+              upperCINIS,
+              hasPreviousBatch,
+              previousMeanNIS,
+              previousVarianceNIS);
+          stratumStatus = hasEstimatorStatus ? CombineStatus(stratumStatus, nisStatus) : nisStatus;
+          hasEstimatorStatus = true;
+          if (!commitProbeBatch && nisStatus == pendingStatus) {
+            stratumConverged = false;
+          }
+          estimatorDecoderCircuitStats["NIS"][decoder][circuitConfig] =
+              std::make_tuple(meanNIS, varianceNIS);
         }
-        const auto [meanNIS, varianceNIS, lowerCINIS, upperCINIS] = ComputeNISEstimators(
-            totalWeightSum, 
-            totalWeightExpectSum, 
-            totalSqrWeightExpectSum, 
-            totalSqrWeightSqrExpectSum, 
-            totalSqrWeightSum, 
-            confidenceLevel);
-        const double relativeCiNIS = RelativeCiAgainstMeanAndComplement(meanNIS, lowerCINIS, upperCINIS);
-        stratumProgressStats["Mean NIS"] = meanNIS;
-        stratumProgressStats["1 - Mean NIS"] = 1.0 -meanNIS;
-        stratumProgressStats["CI NIS"] = CiHalfWidth(meanNIS, lowerCINIS, upperCINIS);
-        stratumProgressStats["Relative CI NIS"] = relativeCiNIS;
-        const double nisStatus = EstimatorStratumStatus(
-            meanNIS,
-            varianceNIS,
-            lowerCINIS,
-            upperCINIS,
-            hasPreviousBatch,
-            previousMeanNIS,
-            previousVarianceNIS);
-        stratumStatus = hasEstimatorStatus ? CombineStatus(stratumStatus, nisStatus) : nisStatus;
-        hasEstimatorStatus = true;
-        if (!commitProbeBatch && nisStatus == pendingStatus) {
-          stratumConverged = false;
-        }
-        stratumMean = meanNIS;
-        stratumVariance = varianceNIS;
       }
 
       if (useIS) {
         if (totalNumTrials <= 0.0) {
-          stratumProgressStats["Status"] = pendingStatus;
-          allStrataConverged = false;
-          continue;
+          stratumStatus = hasEstimatorStatus
+              ? CombineStatus(stratumStatus, pendingStatus)
+              : pendingStatus;
+          hasEstimatorStatus = true;
+          if (!commitProbeBatch) {
+            stratumConverged = false;
+          }
+        } else {
+          const auto [meanIS, varianceIS, lowerCIIS, upperCIIS] = ComputeMinimumVarianceISEstimators(
+              trialWeightDenormalization,
+              totalWeightSum,
+              totalSqrWeightSum,
+              totalWeightExpectSum,
+              totalSqrWeightExpectSum,
+              totalSqrWeightSqrExpectSum,
+              totalNumTrials,
+              confidenceLevel);
+          const double relativeCiIS = RelativeCiAgainstMeanAndComplement(meanIS, lowerCIIS, upperCIIS);
+          stratumProgressStats["Mean IS"] = meanIS;
+          stratumProgressStats["1 - Mean IS"] = 1.0 - meanIS;
+          stratumProgressStats["CI IS"] = CiHalfWidth(meanIS, lowerCIIS, upperCIIS);
+          stratumProgressStats["Relative CI IS"] = relativeCiIS;
+          const double isStatus = EstimatorStratumStatus(
+              meanIS,
+              varianceIS,
+              lowerCIIS,
+              upperCIIS,
+              hasPreviousBatch,
+              previousMeanIS,
+              previousVarianceIS);
+          stratumStatus = hasEstimatorStatus ? CombineStatus(stratumStatus, isStatus) : isStatus;
+          hasEstimatorStatus = true;
+          if (!commitProbeBatch && isStatus == pendingStatus) {
+            stratumConverged = false;
+          }
+          estimatorDecoderCircuitStats["IS"][decoder][circuitConfig] =
+              std::make_tuple(meanIS, varianceIS);
         }
-        const auto [meanIS, varianceIS, lowerCIIS, upperCIIS] = ComputeISEstimators(
-            trialWeightDenormalization,
-            totalWeightExpectSum,
-            totalSqrWeightSqrExpectSum,
-            totalNumTrials,
-            confidenceLevel);
-        const double relativeCiIS = RelativeCiAgainstMeanAndComplement(meanIS, lowerCIIS, upperCIIS);
-        stratumProgressStats["Mean IS"] = meanIS;
-        stratumProgressStats["1 - Mean IS"] = 1.0 - meanIS;
-        stratumProgressStats["CI IS"] = CiHalfWidth(meanIS, lowerCIIS, upperCIIS);
-        stratumProgressStats["Relative CI IS"] = relativeCiIS;
-        const double isStatus = EstimatorStratumStatus(
-            meanIS,
-            varianceIS,
-            lowerCIIS,
-            upperCIIS,
-            hasPreviousBatch,
-            previousMeanIS,
-            previousVarianceIS);
-        stratumStatus = hasEstimatorStatus ? CombineStatus(stratumStatus, isStatus) : isStatus;
-        hasEstimatorStatus = true;
-        if (!commitProbeBatch && isStatus == pendingStatus) {
-          stratumConverged = false;
-        }
-        if (!useNIS) {
-          stratumMean = meanIS;
-          stratumVariance = varianceIS;
+      }
+
+      if (useRIS) {
+        if (totalNumTrials <= 0.0) {
+          stratumStatus = hasEstimatorStatus
+              ? CombineStatus(stratumStatus, pendingStatus)
+              : pendingStatus;
+          hasEstimatorStatus = true;
+          if (!commitProbeBatch) {
+            stratumConverged = false;
+          }
+        } else {
+          const auto [meanRIS, varianceRIS, lowerCIRIS, upperCIRIS] = ComputeRegressionISEstimators(
+              trialWeightDenormalization,
+              totalWeightSum,
+              totalSqrWeightSum,
+              totalWeightExpectSum,
+              totalSqrWeightExpectSum,
+              totalSqrWeightSqrExpectSum,
+              totalNumTrials,
+              confidenceLevel);
+          const double relativeCiRIS = RelativeCiAgainstMeanAndComplement(
+              meanRIS, lowerCIRIS, upperCIRIS);
+          stratumProgressStats["Mean RIS"] = meanRIS;
+          stratumProgressStats["1 - Mean RIS"] = 1.0 - meanRIS;
+          stratumProgressStats["CI RIS"] = CiHalfWidth(meanRIS, lowerCIRIS, upperCIRIS);
+          stratumProgressStats["Relative CI RIS"] = relativeCiRIS;
+          const double risStatus = EstimatorStratumStatus(
+              meanRIS,
+              varianceRIS,
+              lowerCIRIS,
+              upperCIRIS,
+              hasPreviousBatch,
+              previousMeanRIS,
+              previousVarianceRIS);
+          stratumStatus = hasEstimatorStatus ? CombineStatus(stratumStatus, risStatus) : risStatus;
+          hasEstimatorStatus = true;
+          if (!commitProbeBatch && risStatus == pendingStatus) {
+            stratumConverged = false;
+          }
+          estimatorDecoderCircuitStats["RIS"][decoder][circuitConfig] =
+              std::make_tuple(meanRIS, varianceRIS);
         }
       }
 
@@ -458,16 +527,6 @@ std::pair<bool, ProgressStats> Experiment::Converged(
         allStrataConverged = false;
       }
 
-      if ((stratumMean <= ANCHOR_MEAN_MATCH_TOLERANCE ||
-              stratumMean >= 1.0 - ANCHOR_MEAN_MATCH_TOLERANCE) &&
-          totalWeightSum > 0.0 && totalSqrWeightSum > 0.0) {
-        const double effectiveSampleCount =
-            totalWeightSum * totalWeightSum / totalSqrWeightSum;
-        stratumVariance = std::max(
-            stratumVariance,
-            0.25 / std::max(1.0, effectiveSampleCount));
-      }
-      decoderCircuitStats[decoder][circuitConfig] = std::make_tuple(stratumMean, stratumVariance);
       batchStatistics.at(decoder).at(circuitConfig).clear();
       batchStatistics.at(decoder).at(circuitConfig).push_back(packedStatTotals);
     }
@@ -478,15 +537,18 @@ std::pair<bool, ProgressStats> Experiment::Converged(
   }
 
   if (allStrataConverged || commitProbeBatch) {
-    for (const auto& [decoderName, circuitStats] : decoderCircuitStats) {
-      for (const auto& [circuitConfig, statistics] : circuitStats) {
-        convergedFaultCountResults[decoderName][circuitConfig][faultCount] = decoderCircuitStats[decoderName][circuitConfig];
+    for (const auto& [estimator, decoderStats] : estimatorDecoderCircuitStats) {
+      for (const auto& [decoderName, circuitStats] : decoderStats) {
+        for (const auto& [circuitConfig, statistics] : circuitStats) {
+          convergedFaultCountResults[estimator][decoderName][circuitConfig][faultCount] =
+              statistics;
+        }
       }
     }
 
     if (interpolateFaultCounts && faultCount == adaptiveHighK &&
         !maxEndpointProbeCompleted) {
-      RecordMaxFaultEndpointStratum(faultCount);
+      RecordMaxFaultEndpointStratum(faultCount, estimators);
     }
   }
 
@@ -1468,12 +1530,16 @@ std::set<std::size_t> Experiment::AdaptiveSamples(
     }
 
     std::set<std::size_t> sampledFaultCounts;
-    for (const auto& [decoderName, circuitFaultData] : convergedFaultCountResults) {
-      (void)(decoderName);
-      for (const auto& [circuitConfig, faultData] : circuitFaultData) {
-        for (const auto& [faultCount, stats] : faultData) {
-          (void)(stats);
-          sampledFaultCounts.insert(faultCount);
+    for (const auto& [estimator, decoderFaultData] : convergedFaultCountResults) {
+      (void)(estimator);
+      for (const auto& [decoderName, circuitFaultData] : decoderFaultData) {
+        (void)(decoderName);
+        for (const auto& [circuitConfig, faultData] : circuitFaultData) {
+          (void)(circuitConfig);
+          for (const auto& [faultCount, stats] : faultData) {
+            (void)(stats);
+            sampledFaultCounts.insert(faultCount);
+          }
         }
       }
     }
@@ -1499,49 +1565,52 @@ std::set<std::size_t> Experiment::AdaptiveSamples(
     bool inspectedAnyCircuit = false;
     bool needsMoreSamplesForComparison = false;
     bool meaningfulChangeDetected = false;
-    for (const auto& [decoderName, circuitFaultData] : convergedFaultCountResults) {
-      for (const auto& [circuitConfig, faultData] : circuitFaultData) {
-        inspectedAnyCircuit = true;
-        if (!faultData.contains(currentFaultCount)) {
-          needsMoreSamplesForComparison = true;
-          continue;
-        }
-
-        std::map<std::size_t, std::tuple<double, double>> baselineFaultData;
-        std::map<std::size_t, std::tuple<double, double>> fullFaultData;
-        for (const auto& [faultCount, stats] : faultData) {
-          if (faultCount < minimumNonIdealFaultCount) {
+    for (const auto& [estimator, decoderFaultData] : convergedFaultCountResults) {
+      (void)(estimator);
+      for (const auto& [decoderName, circuitFaultData] : decoderFaultData) {
+        for (const auto& [circuitConfig, faultData] : circuitFaultData) {
+          inspectedAnyCircuit = true;
+          if (!faultData.contains(currentFaultCount)) {
+            needsMoreSamplesForComparison = true;
             continue;
           }
-          fullFaultData[faultCount] = stats;
-          if (faultCount != currentFaultCount) {
-            baselineFaultData[faultCount] = stats;
+
+          std::map<std::size_t, std::tuple<double, double>> baselineFaultData;
+          std::map<std::size_t, std::tuple<double, double>> fullFaultData;
+          for (const auto& [faultCount, stats] : faultData) {
+            if (faultCount < minimumNonIdealFaultCount) {
+              continue;
+            }
+            fullFaultData[faultCount] = stats;
+            if (faultCount != currentFaultCount) {
+              baselineFaultData[faultCount] = stats;
+            }
           }
-        }
 
-        if (baselineFaultData.empty() || fullFaultData.size() <= baselineFaultData.size()) {
-          needsMoreSamplesForComparison = true;
-          continue;
-        }
+          if (baselineFaultData.empty() || fullFaultData.size() <= baselineFaultData.size()) {
+            needsMoreSamplesForComparison = true;
+            continue;
+          }
 
-        auto [baselinePredictor, baselineParameterCIs, baselineFitSeries] =
-            ModelData(baselineFaultData, confidenceLevel, circuitConfig, decoderName);
-        (void)(baselineParameterCIs);
-        (void)(baselineFitSeries);
-        auto [fullPredictor, fullParameterCIs, fullFitSeries] =
-            ModelData(fullFaultData, confidenceLevel, circuitConfig, decoderName);
-        (void)(fullParameterCIs);
-        (void)(fullFitSeries);
+          auto [baselinePredictor, baselineParameterCIs, baselineFitSeries] =
+              ModelData(baselineFaultData, confidenceLevel, circuitConfig, decoderName);
+          (void)(baselineParameterCIs);
+          (void)(baselineFitSeries);
+          auto [fullPredictor, fullParameterCIs, fullFitSeries] =
+              ModelData(fullFaultData, confidenceLevel, circuitConfig, decoderName);
+          (void)(fullParameterCIs);
+          (void)(fullFitSeries);
 
-        const double meanBefore =
-            StratifiedMean(baselinePredictor, conditionalNonIdealFaultDistribution);
-        const double meanAfter =
-            StratifiedMean(fullPredictor, conditionalNonIdealFaultDistribution);
-        const double relativeChange =
-            std::abs(meanAfter - meanBefore) /
-            std::max(std::abs(meanBefore), CONVERGENCE_RELATIVE_FLOOR);
-        if (relativeChange >= convergenceThreshold) {
-          meaningfulChangeDetected = true;
+          const double meanBefore =
+              StratifiedMean(baselinePredictor, conditionalNonIdealFaultDistribution);
+          const double meanAfter =
+              StratifiedMean(fullPredictor, conditionalNonIdealFaultDistribution);
+          const double relativeChange =
+              std::abs(meanAfter - meanBefore) /
+              std::max(std::abs(meanBefore), CONVERGENCE_RELATIVE_FLOOR);
+          if (relativeChange >= convergenceThreshold) {
+            meaningfulChangeDetected = true;
+          }
         }
       }
     }
@@ -1554,169 +1623,172 @@ std::set<std::size_t> Experiment::AdaptiveSamples(
 
   const auto& circuitIdeals = circuit().GetIdealCircuitObservableExpectation();
 
-  for (const auto& [decoderName, circuitFaultData] : convergedFaultCountResults) {
-    for (const auto& [circuitConfig, faultData] : circuitFaultData) {
-      AdaptiveCurveState& curveState = adaptiveCurveStates[decoderName][circuitConfig];
-      if (curveState.stopped) {
-        continue;
-      }
-
-      std::set<std::size_t> sampledFaultCounts;
-      for (const auto& [faultCount, stats] : faultData) {
-        (void)(stats);
-        sampledFaultCounts.insert(faultCount);
-      }
-
-      if (curveState.hasPendingK) {
-        if (!sampledFaultCounts.contains(curveState.pendingK)) {
-          newFaultCounts.insert(curveState.pendingK);
+  for (const auto& [estimator, decoderFaultData] : convergedFaultCountResults) {
+    for (const auto& [decoderName, circuitFaultData] : decoderFaultData) {
+      for (const auto& [circuitConfig, faultData] : circuitFaultData) {
+        AdaptiveCurveState& curveState =
+            adaptiveCurveStates[estimator][decoderName][circuitConfig];
+        if (curveState.stopped) {
           continue;
         }
-        curveState.hasPendingK = false;
-        curveState.pendingK = 0;
-      }
 
-      if (!sampledFaultCounts.contains(adaptiveLowK) ||
-          !sampledFaultCounts.contains(adaptiveHighK) ||
-          faultData.empty()) {
-        continue;
-      }
+        std::set<std::size_t> sampledFaultCounts;
+        for (const auto& [faultCount, stats] : faultData) {
+          (void)(stats);
+          sampledFaultCounts.insert(faultCount);
+        }
 
-      if (!curveState.endpointRecorded &&
-          !RecordAdaptiveCurveEndpoint(circuitConfig, faultData, circuitIdeals, curveState)) {
-        continue;
-      }
+        if (curveState.hasPendingK) {
+          if (!sampledFaultCounts.contains(curveState.pendingK)) {
+            newFaultCounts.insert(curveState.pendingK);
+            continue;
+          }
+          curveState.hasPendingK = false;
+          curveState.pendingK = 0;
+        }
 
-      const auto idealIt = circuitIdeals.find(circuitConfig);
-      const double referenceIdeal = idealIt != circuitIdeals.end()
-          ? std::clamp(idealIt->second, 0.0, 1.0)
-          : 1.0;
-      const double endpointAnchorMean = curveState.anchorMean;
-
-      if (curveState.hasBisectBracket && curveState.bisectHigh > curveState.bisectLow) {
-        if (curveState.bisectHigh - curveState.bisectLow <= 1) {
-          curveState.stopped = true;
-          curveState.hasBisectBracket = false;
-          curveState.bisectLow = 0;
-          curveState.bisectHigh = 0;
+        if (!sampledFaultCounts.contains(adaptiveLowK) ||
+            !sampledFaultCounts.contains(adaptiveHighK) ||
+            faultData.empty()) {
           continue;
         }
-        const std::size_t midFaultCount = (curveState.bisectLow + curveState.bisectHigh) / 2;
-        if (!sampledFaultCounts.contains(midFaultCount)) {
-          newFaultCounts.insert(midFaultCount);
+
+        if (!curveState.endpointRecorded &&
+            !RecordAdaptiveCurveEndpoint(circuitConfig, faultData, circuitIdeals, curveState)) {
           continue;
         }
-        const auto midIt = faultData.find(midFaultCount);
-        if (midIt != faultData.end()) {
-          const auto [midMean, midVariance] = midIt->second;
+
+        const auto idealIt = circuitIdeals.find(circuitConfig);
+        const double referenceIdeal = idealIt != circuitIdeals.end()
+            ? std::clamp(idealIt->second, 0.0, 1.0)
+            : 1.0;
+        const double endpointAnchorMean = curveState.anchorMean;
+
+        if (curveState.hasBisectBracket && curveState.bisectHigh > curveState.bisectLow) {
+          if (curveState.bisectHigh - curveState.bisectLow <= 1) {
+            curveState.stopped = true;
+            curveState.hasBisectBracket = false;
+            curveState.bisectLow = 0;
+            curveState.bisectHigh = 0;
+            continue;
+          }
+          const std::size_t midFaultCount = (curveState.bisectLow + curveState.bisectHigh) / 2;
+          if (!sampledFaultCounts.contains(midFaultCount)) {
+            newFaultCounts.insert(midFaultCount);
+            continue;
+          }
+          const auto midIt = faultData.find(midFaultCount);
+          if (midIt != faultData.end()) {
+            const auto [midMean, midVariance] = midIt->second;
+            if (MeanMatchesAnchor(
+                    midMean,
+                    midVariance,
+                    endpointAnchorMean,
+                    curveState.anchorVariance,
+                    confidenceLevel,
+                    convergenceThreshold,
+                    curveState.assumedHalfEndpoint)) {
+              curveState.bisectHigh = midFaultCount;
+            } else {
+              curveState.bisectLow = midFaultCount;
+            }
+          }
+          if (curveState.bisectHigh - curveState.bisectLow <= 1) {
+            curveState.stopped = true;
+            curveState.hasBisectBracket = false;
+            curveState.bisectLow = 0;
+            curveState.bisectHigh = 0;
+            continue;
+          }
+          const std::size_t nextMidFaultCount = (curveState.bisectLow + curveState.bisectHigh) / 2;
+          if (nextMidFaultCount > curveState.bisectLow &&
+              nextMidFaultCount < curveState.bisectHigh &&
+              !sampledFaultCounts.contains(nextMidFaultCount)) {
+            newFaultCounts.insert(nextMidFaultCount);
+            continue;
+          }
+        }
+
+        const auto [hasSmallestMatchingBelowHigh, smallestMatchingBelowHigh] = SmallestMatchingFaultCountBelowHigh(
+            faultData,
+            sampledFaultCounts,
+            adaptiveHighK,
+            endpointAnchorMean,
+            curveState.anchorVariance,
+            confidenceLevel,
+            convergenceThreshold,
+            curveState.assumedHalfEndpoint);
+        const auto [hasLargestNonMatchingBelowHigh, largestNonMatchingBelowHigh] = LargestNonMatchingFaultCountBelowHigh(
+            faultData,
+            sampledFaultCounts,
+            adaptiveHighK,
+            endpointAnchorMean,
+            curveState.anchorVariance,
+            confidenceLevel,
+            convergenceThreshold,
+            curveState.assumedHalfEndpoint);
+
+        if (hasSmallestMatchingBelowHigh && hasLargestNonMatchingBelowHigh &&
+            smallestMatchingBelowHigh > largestNonMatchingBelowHigh) {
+          curveState.hasBisectBracket = true;
+          curveState.bisectLow = largestNonMatchingBelowHigh;
+          curveState.bisectHigh = smallestMatchingBelowHigh;
+          const std::size_t bracketMidFaultCount = (curveState.bisectLow + curveState.bisectHigh) / 2;
+          if (bracketMidFaultCount > curveState.bisectLow &&
+              bracketMidFaultCount < curveState.bisectHigh &&
+              !sampledFaultCounts.contains(bracketMidFaultCount)) {
+            newFaultCounts.insert(bracketMidFaultCount);
+            continue;
+          }
+          if (curveState.bisectHigh - curveState.bisectLow <= 1) {
+            curveState.stopped = true;
+            curveState.hasBisectBracket = false;
+            curveState.bisectLow = 0;
+            curveState.bisectHigh = 0;
+            continue;
+          }
+        }
+
+        const std::size_t searchFromFaultCount =
+            (hasLargestNonMatchingBelowHigh && largestNonMatchingBelowHigh >= adaptiveLowK)
+                ? largestNonMatchingBelowHigh
+                : adaptiveLowK;
+        const auto searchFromIt = faultData.find(searchFromFaultCount);
+        if (searchFromIt != faultData.end()) {
+          const auto [searchMean, searchVariance] = searchFromIt->second;
           if (MeanMatchesAnchor(
-                  midMean,
-                  midVariance,
+                  searchMean,
+                  searchVariance,
                   endpointAnchorMean,
                   curveState.anchorVariance,
                   confidenceLevel,
                   convergenceThreshold,
                   curveState.assumedHalfEndpoint)) {
-            curveState.bisectHigh = midFaultCount;
-          } else {
-            curveState.bisectLow = midFaultCount;
+            curveState.stopped = true;
+            continue;
+          }
+          if (ClassifyFaultStratum(searchMean, searchVariance, referenceIdeal) == 3) {
+            curveState.stopped = true;
+            continue;
           }
         }
-        if (curveState.bisectHigh - curveState.bisectLow <= 1) {
-          curveState.stopped = true;
-          curveState.hasBisectBracket = false;
-          curveState.bisectLow = 0;
-          curveState.bisectHigh = 0;
-          continue;
-        }
-        const std::size_t nextMidFaultCount = (curveState.bisectLow + curveState.bisectHigh) / 2;
-        if (nextMidFaultCount > curveState.bisectLow &&
-            nextMidFaultCount < curveState.bisectHigh &&
-            !sampledFaultCounts.contains(nextMidFaultCount)) {
-          newFaultCounts.insert(nextMidFaultCount);
-          continue;
-        }
-      }
 
-      const auto [hasSmallestMatchingBelowHigh, smallestMatchingBelowHigh] = SmallestMatchingFaultCountBelowHigh(
-          faultData,
-          sampledFaultCounts,
-          adaptiveHighK,
-          endpointAnchorMean,
-          curveState.anchorVariance,
-          confidenceLevel,
-          convergenceThreshold,
-          curveState.assumedHalfEndpoint);
-      const auto [hasLargestNonMatchingBelowHigh, largestNonMatchingBelowHigh] = LargestNonMatchingFaultCountBelowHigh(
-          faultData,
-          sampledFaultCounts,
-          adaptiveHighK,
-          endpointAnchorMean,
-          curveState.anchorVariance,
-          confidenceLevel,
-          convergenceThreshold,
-          curveState.assumedHalfEndpoint);
-
-      if (hasSmallestMatchingBelowHigh && hasLargestNonMatchingBelowHigh &&
-          smallestMatchingBelowHigh > largestNonMatchingBelowHigh) {
-        curveState.hasBisectBracket = true;
-        curveState.bisectLow = largestNonMatchingBelowHigh;
-        curveState.bisectHigh = smallestMatchingBelowHigh;
-        const std::size_t bracketMidFaultCount = (curveState.bisectLow + curveState.bisectHigh) / 2;
-        if (bracketMidFaultCount > curveState.bisectLow &&
-            bracketMidFaultCount < curveState.bisectHigh &&
-            !sampledFaultCounts.contains(bracketMidFaultCount)) {
-          newFaultCounts.insert(bracketMidFaultCount);
-          continue;
-        }
-        if (curveState.bisectHigh - curveState.bisectLow <= 1) {
-          curveState.stopped = true;
-          curveState.hasBisectBracket = false;
-          curveState.bisectLow = 0;
-          curveState.bisectHigh = 0;
-          continue;
-        }
-      }
-
-      const std::size_t searchFromFaultCount =
-          (hasLargestNonMatchingBelowHigh && largestNonMatchingBelowHigh >= adaptiveLowK)
-              ? largestNonMatchingBelowHigh
-              : adaptiveLowK;
-      const auto searchFromIt = faultData.find(searchFromFaultCount);
-      if (searchFromIt != faultData.end()) {
-        const auto [searchMean, searchVariance] = searchFromIt->second;
-        if (MeanMatchesAnchor(
-                searchMean,
-                searchVariance,
-                endpointAnchorMean,
-                curveState.anchorVariance,
-                confidenceLevel,
-                convergenceThreshold,
-                curveState.assumedHalfEndpoint)) {
+        if (!hasSmallestMatchingBelowHigh) {
+          const std::size_t doubledFaultCount =
+              std::min(adaptiveHighK - 1, std::max(searchFromFaultCount + 1, searchFromFaultCount * 2));
+          if (doubledFaultCount > searchFromFaultCount && doubledFaultCount < adaptiveHighK &&
+              !sampledFaultCounts.contains(doubledFaultCount)) {
+            curveState.hasPendingK = true;
+            curveState.pendingK = doubledFaultCount;
+            newFaultCounts.insert(doubledFaultCount);
+            continue;
+          }
           curveState.stopped = true;
           continue;
         }
-        if (ClassifyFaultStratum(searchMean, searchVariance, referenceIdeal) == 3) {
-          curveState.stopped = true;
-          continue;
-        }
-      }
 
-      if (!hasSmallestMatchingBelowHigh) {
-        const std::size_t doubledFaultCount =
-            std::min(adaptiveHighK - 1, std::max(searchFromFaultCount + 1, searchFromFaultCount * 2));
-        if (doubledFaultCount > searchFromFaultCount && doubledFaultCount < adaptiveHighK &&
-            !sampledFaultCounts.contains(doubledFaultCount)) {
-          curveState.hasPendingK = true;
-          curveState.pendingK = doubledFaultCount;
-          newFaultCounts.insert(doubledFaultCount);
-          continue;
-        }
         curveState.stopped = true;
-        continue;
       }
-
-      curveState.stopped = true;
     }
   }
 
@@ -1743,38 +1815,16 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
   if (relevantFaultCounts.empty()) {
     throw std::runtime_error("Experiment::Import: relevantFaultCounts must not be empty.");
   }
-  const std::filesystem::path timestampReferenceDataFile =
-      DATA_PATH / experimentPaths.at(normalizedDecoderIdentifier) / ToScientificString(referanceNoiseParameter) /
-      (std::to_string(*relevantFaultCounts.begin()) + "_data.bin");
-  const std::filesystem::path timeStampFile =
-      RESULTS_PATH / "CollatedData" / experimentPaths.at(normalizedDecoderIdentifier) /
-      (ToScientificString(referanceNoiseParameter) + "_timestamp.bin");
-  const std::filesystem::path collatedFaultDataFile =
-      RESULTS_PATH / "CollatedData" / experimentPaths.at(normalizedDecoderIdentifier) /
-      (ToScientificString(referanceNoiseParameter) + "_data.bin");
-
-  if (FileTimestampMatches(timestampReferenceDataFile, timeStampFile) &&
-      std::filesystem::exists(collatedFaultDataFile)) {
-    return ReadStratifiedRejectionResults(collatedFaultDataFile);
-  }
-
-  const double massCoverage = std::clamp(confidenceLevel / 100.0, 0.0, 1.0);
-  std::size_t readBatchSize = trialBatchSize;
-  if (readBatchSize == 0) {
-    readBatchSize = 1;
-  }
   const std::set<double> uniqueTargets(targetNoiseParameters.begin(), targetNoiseParameters.end());
   std::set<double> alwaysAcceptTargetNoiseParameters;
   constexpr double distributionEqualityTolerance = 1e-12;
   for (const auto targetNoiseParameter : uniqueTargets) {
-    if (circuit().noise.localization().CheckLocalizedSamplingDistributionEquality(circuit().noise, referanceNoiseParameter, targetNoiseParameter, distributionEqualityTolerance)) {
+    if (circuit().noise.localization().CheckLocalizedSamplingDistributionEquality(
+            circuit().noise,
+            referanceNoiseParameter,
+            targetNoiseParameter,
+            distributionEqualityTolerance)) {
       alwaysAcceptTargetNoiseParameters.insert(targetNoiseParameter);
-    }
-  }
-  for (const auto targetNoiseParameter : targetNoiseParameters) {
-    for (const auto faultCount : relevantFaultCounts) {
-      allResults[QuantizeDouble(targetNoiseParameter)][faultCount] =
-          std::make_tuple(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
     }
   }
   std::vector<double> rejectTargets;
@@ -1785,6 +1835,43 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
     }
   }
   const bool hasRejectTargets = !rejectTargets.empty();
+  const std::filesystem::path referenceDataDirectory =
+      DATA_PATH / experimentPaths.at(normalizedDecoderIdentifier) /
+      ToScientificString(referanceNoiseParameter);
+  const std::string firstFaultCount =
+      std::to_string(*relevantFaultCounts.begin());
+  const std::filesystem::path cumulativeTimestampReference =
+      referenceDataDirectory / (firstFaultCount + "_cumulative_stats.bin");
+  const std::filesystem::path rawTimestampReference =
+      referenceDataDirectory / (firstFaultCount + "_data.bin");
+  const std::filesystem::path timestampReferenceDataFile =
+      !hasRejectTargets && std::filesystem::exists(cumulativeTimestampReference)
+          ? cumulativeTimestampReference
+          : rawTimestampReference;
+  const std::filesystem::path timeStampFile =
+      RESULTS_PATH / "CollatedData" / experimentPaths.at(normalizedDecoderIdentifier) /
+      (ToScientificString(referanceNoiseParameter) + "_timestamp.bin");
+  const std::filesystem::path collatedFaultDataFile =
+      RESULTS_PATH / "CollatedData" / experimentPaths.at(normalizedDecoderIdentifier) /
+      (ToScientificString(referanceNoiseParameter) + "_data.bin");
+
+  if (hasRejectTargets &&
+      FileTimestampMatches(timestampReferenceDataFile, timeStampFile) &&
+      std::filesystem::exists(collatedFaultDataFile)) {
+    return ReadStratifiedRejectionResults(collatedFaultDataFile);
+  }
+
+  const double massCoverage = std::clamp(confidenceLevel / 100.0, 0.0, 1.0);
+  std::size_t readBatchSize = trialBatchSize;
+  if (readBatchSize == 0) {
+    readBatchSize = 1;
+  }
+  for (const auto targetNoiseParameter : targetNoiseParameters) {
+    for (const auto faultCount : relevantFaultCounts) {
+      allResults[QuantizeDouble(targetNoiseParameter)][faultCount] =
+          std::make_tuple(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    }
+  }
   const std::size_t rejectCount = rejectTargets.size();
   const auto& localization = circuit().noise.localization();
   const auto& noise = circuit().noise;
@@ -1806,12 +1893,32 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
     const std::filesystem::path faultCountDataFile =
         DATA_PATH / experimentPaths.at(normalizedDecoderIdentifier) / ToScientificString(referanceNoiseParameter) /
         (std::to_string(faultCount) + "_data.bin");
-    std::ifstream fin(faultCountDataFile, std::ios::binary);
-    if (!fin.is_open()) {
-      throw std::runtime_error("Experiment::Import: failed to open data file: " + faultCountDataFile.string());
+    ExperimentStats alwaysAcceptStats = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+    bool loadedAlwaysAcceptStats = false;
+    if (!alwaysAcceptTargetNoiseParameters.empty()) {
+      const std::filesystem::path cumulativeStatsFile =
+          DATA_PATH / experimentPaths.at(normalizedDecoderIdentifier) /
+          ToScientificString(referanceNoiseParameter) /
+          (std::to_string(faultCount) + "_cumulative_stats.bin");
+      if (std::filesystem::exists(cumulativeStatsFile)) {
+        // Equal conditional distributions require no per-trial rejection reweighting. Import the
+        // accumulated sufficient statistics directly so previously compacted raw trials remain
+        // usable and their exact sample count is preserved.
+        alwaysAcceptStats = ReadExperimentStatsFromFile(cumulativeStatsFile);
+        loadedAlwaysAcceptStats = true;
+      }
     }
 
-    ExperimentStats alwaysAcceptStats = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+    const bool needsRawTrialData = hasRejectTargets ||
+        (!alwaysAcceptTargetNoiseParameters.empty() && !loadedAlwaysAcceptStats);
+    std::ifstream fin;
+    if (needsRawTrialData) {
+      fin.open(faultCountDataFile, std::ios::binary);
+      if (!fin.is_open()) {
+        throw std::runtime_error("Experiment::Import: failed to open data file: " + faultCountDataFile.string());
+      }
+    }
+
     std::vector<double> referenceEventLogProbabilities;
     std::vector<double> targetEventLogProbabilitiesFlat;
     std::vector<double> trialWeight;
@@ -1822,7 +1929,7 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
 
     TrialData trialData;
     while (trialData.Read(fin)) {
-      if (!alwaysAcceptTargetNoiseParameters.empty()) {
+      if (!alwaysAcceptTargetNoiseParameters.empty() && !loadedAlwaysAcceptStats) {
         const double attemptMass =
             usesProtocolRejection ? 1.0 + trialData.numRejections : 0.0;
         AccumulateExperimentStats(
@@ -1832,39 +1939,45 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
             1.0,
             attemptMass);
       }
-      trialBatch.push_back(trialData);
-      if (trialBatch.size() >= readBatchSize) {
-        AppendImportTrialBatch(
-            trialBatch,
-            hasRejectTargets,
-            usesProtocolRejection,
-            rejectCount,
-            rejectTargets,
-            referanceNoiseParameter,
-            localization,
-            noise,
-            trialWeight,
-            trialExpectation,
-            trialAttemptMass,
-            referenceEventLogProbabilities,
-            targetEventLogProbabilitiesFlat);
+      if (hasRejectTargets) {
+        trialBatch.push_back(trialData);
+        if (trialBatch.size() >= readBatchSize) {
+          AppendImportTrialBatch(
+              trialBatch,
+              hasRejectTargets,
+              usesProtocolRejection,
+              rejectCount,
+              rejectTargets,
+              referanceNoiseParameter,
+              localization,
+              noise,
+              trialWeight,
+              trialExpectation,
+              trialAttemptMass,
+              referenceEventLogProbabilities,
+              targetEventLogProbabilitiesFlat);
+        }
       }
     }
-    AppendImportTrialBatch(
-        trialBatch,
-        hasRejectTargets,
-        usesProtocolRejection,
-        rejectCount,
-        rejectTargets,
-        referanceNoiseParameter,
-        localization,
-        noise,
-        trialWeight,
-        trialExpectation,
-        trialAttemptMass,
-        referenceEventLogProbabilities,
-        targetEventLogProbabilitiesFlat);
-    fin.close();
+    if (hasRejectTargets) {
+      AppendImportTrialBatch(
+          trialBatch,
+          hasRejectTargets,
+          usesProtocolRejection,
+          rejectCount,
+          rejectTargets,
+          referanceNoiseParameter,
+          localization,
+          noise,
+          trialWeight,
+          trialExpectation,
+          trialAttemptMass,
+          referenceEventLogProbabilities,
+          targetEventLogProbabilitiesFlat);
+    }
+    if (fin.is_open()) {
+      fin.close();
+    }
 
     for (const auto targetNoiseParameter : alwaysAcceptTargetNoiseParameters) {
       allResults[QuantizeDouble(targetNoiseParameter)][faultCount] = alwaysAcceptStats;
@@ -1957,11 +2070,6 @@ bool Experiment::CollationUpToDate(
       decoderName,
       GetNoisePlacement(),
       circuit().noise.GetDecompositionApproximationTolerance());
-  std::filesystem::path fitDataFile = collatedDataDir / experimentPath / "Fit_Data.txt";
-  if (!std::filesystem::exists(fitDataFile)) {
-    return false;
-  }
-
   const auto noiseParameters = GetNoiseParameters();
   for (const auto& referenceChannelInfidelity : noiseParameters) {
     const auto relevantFaultCounts = GetFaultCountsWithDataOnDisk(referenceChannelInfidelity, decoderName);
@@ -2018,7 +2126,11 @@ std::vector<double> Experiment::GetChannelInfidelityList(
         QuantizeDouble(listUpperBound);
     const bool includesLowerBound =
         listLowerBoundLane == QuantizeDouble(lowerBound);
-    if ((channelInfidelityLane > listLowerBoundLane ||
+    const bool singletonRange =
+        listLowerBoundLane == listUpperBoundLane;
+    if (((singletonRange &&
+          channelInfidelityLane == listLowerBoundLane) ||
+         channelInfidelityLane > listLowerBoundLane ||
          (includesLowerBound &&
           channelInfidelityLane == listLowerBoundLane)) &&
         channelInfidelityLane <= listUpperBoundLane) {
@@ -2105,7 +2217,7 @@ void Experiment::LoadCumulativeStatsForActiveStratum() {
 
   const auto [noiseParameter, faultCount] = circuit().noise.localization().GetNoiseParameter();
   const auto& circuitIdeals = circuit().GetIdealCircuitObservableExpectation();
-  const auto decoderIdentifiers = circuit().decoding.GetDecoderIdentifiers(true);
+  const auto decoderIdentifiers = circuit().decoding.GetDecoderIdentifiers(false);
   if (circuitIdeals.empty() || decoderIdentifiers.empty()) {
     return;
   }
@@ -2180,6 +2292,25 @@ NoisePlacement Experiment::GetNoisePlacement() const {
   return circuit().noise.GetConfiguredNoisePlacement();
 }
 
+bool Experiment::HasSharedConditionalFaultDistribution(
+    const std::vector<double>& noiseParameters) const {
+  if (noiseParameters.size() < 2) {
+    return true;
+  }
+  constexpr double distributionEqualityTolerance = 1e-12;
+  const double referenceNoiseParameter = noiseParameters.front();
+  for (std::size_t index = 1; index < noiseParameters.size(); ++index) {
+    if (!circuit().noise.localization().CheckLocalizedSamplingDistributionEquality(
+            circuit().noise,
+            referenceNoiseParameter,
+            noiseParameters[index],
+            distributionEqualityTolerance)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 std::size_t Experiment::GetFaultLocationCount() const {
   return circuit().noise.localization().GetFaultLocationCount();
 }
@@ -2188,10 +2319,18 @@ double Experiment::GetTrialWeightDenormalizationFactor(std::size_t faultCount) c
   return circuit().noise.localization().GetTrialWeightDenormalizationFactor(faultCount);
 }
 
-void Experiment::StageActiveStratumFromBatchStatistics(const double confidenceLevel) {
+void Experiment::StageActiveStratumFromBatchStatistics(
+    const double confidenceLevel,
+    const std::vector<std::string>& estimators) {
   const auto [noiseParameter, faultCount] = circuit().noise.localization().GetNoiseParameter();
   (void)(noiseParameter);
   const double trialWeightDenormalization = GetTrialWeightDenormalizationFactor(faultCount);
+  const bool useIS =
+      std::find(estimators.begin(), estimators.end(), "IS") != estimators.end();
+  const bool useNIS =
+      std::find(estimators.begin(), estimators.end(), "NIS") != estimators.end();
+  const bool useRIS =
+      std::find(estimators.begin(), estimators.end(), "RIS") != estimators.end();
 
   for (const auto& decoder : circuit().decoding.GetDecoderIdentifiers(true)) {
     if (!batchStatistics.contains(decoder)) {
@@ -2206,84 +2345,104 @@ void Experiment::StageActiveStratumFromBatchStatistics(const double confidenceLe
       (void)(totalExpectationSum);
       (void)(totalAttemptMass);
 
-      double stratumMean = 0.0;
-      double stratumVariance = 0.0;
-      bool hasStratum = false;
-
-      if (totalWeightSum > 0.0) {
-        std::tie(stratumMean, stratumVariance, std::ignore, std::ignore) = ComputeNISEstimators(
+      if (useNIS && totalWeightSum > 0.0) {
+        auto [mean, variance, lowerCI, upperCI] = ComputeNISEstimators(
             totalWeightSum,
             totalWeightExpectSum,
             totalSqrWeightExpectSum,
             totalSqrWeightSqrExpectSum,
             totalSqrWeightSum,
             confidenceLevel);
-        hasStratum = true;
-      } else if (totalNumTrials > 0.0) {
-        std::tie(stratumMean, stratumVariance, std::ignore, std::ignore) = ComputeISEstimators(
+        (void)(lowerCI);
+        (void)(upperCI);
+        convergedFaultCountResults["NIS"][decoder][circuitConfig][faultCount] =
+            {mean, variance};
+      }
+      if (useIS && totalNumTrials > 0.0) {
+        auto [mean, variance, lowerCI, upperCI] = ComputeMinimumVarianceISEstimators(
             trialWeightDenormalization,
+            totalWeightSum,
+            totalSqrWeightSum,
             totalWeightExpectSum,
+            totalSqrWeightExpectSum,
             totalSqrWeightSqrExpectSum,
             totalNumTrials,
             confidenceLevel);
-        hasStratum = true;
+        (void)(lowerCI);
+        (void)(upperCI);
+        convergedFaultCountResults["IS"][decoder][circuitConfig][faultCount] =
+            {mean, variance};
       }
-
-      if (hasStratum && (stratumMean <= ANCHOR_MEAN_MATCH_TOLERANCE ||
-              stratumMean >= 1.0 - ANCHOR_MEAN_MATCH_TOLERANCE) &&
-          totalWeightSum > 0.0 && totalSqrWeightSum > 0.0) {
-        const double effectiveSampleCount =
-            totalWeightSum * totalWeightSum / totalSqrWeightSum;
-        stratumVariance = std::max(
-            stratumVariance,
-            0.25 / std::max(1.0, effectiveSampleCount));
-      }
-      if (hasStratum) {
-        convergedFaultCountResults[decoder][circuitConfig][faultCount] = {stratumMean, stratumVariance};
+      if (useRIS && totalNumTrials > 0.0) {
+        auto [mean, variance, lowerCI, upperCI] = ComputeRegressionISEstimators(
+            trialWeightDenormalization,
+            totalWeightSum,
+            totalSqrWeightSum,
+            totalWeightExpectSum,
+            totalSqrWeightExpectSum,
+            totalSqrWeightSqrExpectSum,
+            totalNumTrials,
+            confidenceLevel);
+        (void)(lowerCI);
+        (void)(upperCI);
+        convergedFaultCountResults["RIS"][decoder][circuitConfig][faultCount] =
+            {mean, variance};
       }
     }
   }
 }
 
-void Experiment::RecordMaxFaultEndpointStratum(const std::size_t faultCount) {
+void Experiment::RecordMaxFaultEndpointStratum(
+    const std::size_t faultCount,
+    const std::vector<std::string>& estimators) {
   maxEndpointProbeCompleted = true;
-  bool hasEndpointStratum = false;
-  for (const auto& [decoderName, circuitFaultData] : convergedFaultCountResults) {
-    (void)(decoderName);
-    for (const auto& [circuitConfig, faultData] : circuitFaultData) {
-      (void)(circuitConfig);
-      if (faultData.contains(faultCount)) {
-        hasEndpointStratum = true;
-        break;
+  bool hasAllEstimatorEndpoints = true;
+  for (const auto& estimator : estimators) {
+    bool estimatorHasEndpoint = false;
+    if (convergedFaultCountResults.contains(estimator)) {
+      for (const auto& [decoderName, circuitFaultData] :
+           convergedFaultCountResults.at(estimator)) {
+        (void)(decoderName);
+        for (const auto& [circuitConfig, faultData] : circuitFaultData) {
+          (void)(circuitConfig);
+          if (faultData.contains(faultCount)) {
+            estimatorHasEndpoint = true;
+            break;
+          }
+        }
+        if (estimatorHasEndpoint) {
+          break;
+        }
       }
     }
-    if (hasEndpointStratum) {
-      break;
-    }
+    hasAllEstimatorEndpoints = hasAllEstimatorEndpoints && estimatorHasEndpoint;
   }
-  if (!hasEndpointStratum) {
-    StageActiveStratumFromBatchStatistics(confidenceLevel);
+  if (!hasAllEstimatorEndpoints) {
+    StageActiveStratumFromBatchStatistics(confidenceLevel, estimators);
   }
-  for (const auto& [decoderName, circuitFaultData] : convergedFaultCountResults) {
-    for (const auto& [circuitConfig, faultData] : circuitFaultData) {
-      const auto faultIt = faultData.find(faultCount);
-      if (faultIt == faultData.end()) {
-        continue;
+  for (const auto& [estimator, decoderFaultData] : convergedFaultCountResults) {
+    for (const auto& [decoderName, circuitFaultData] : decoderFaultData) {
+      for (const auto& [circuitConfig, faultData] : circuitFaultData) {
+        const auto faultIt = faultData.find(faultCount);
+        if (faultIt == faultData.end()) {
+          continue;
+        }
+        const auto [mean, variance] = faultIt->second;
+        const auto& circuitIdeals = circuit().GetIdealCircuitObservableExpectation();
+        const auto idealIt = circuitIdeals.find(circuitConfig);
+        const double idealAnchor = idealIt != circuitIdeals.end()
+            ? std::clamp(idealIt->second, 0.0, 1.0)
+            : 1.0;
+        const int stratumKind = ClassifyFaultStratum(mean, variance, idealAnchor, true);
+        const double endpointMean = stratumKind == 1 ? (mean < 0.5 ? 0.0 : 1.0) : 0.5;
+        AdaptiveCurveState& curveState =
+            adaptiveCurveStates[estimator][decoderName][circuitConfig];
+        curveState.anchorMean = endpointMean;
+        curveState.anchorVariance = 0.0;
+        curveState.assumedHalfEndpoint = (stratumKind == 3);
+        curveState.constantPlateauEndpoint = (stratumKind == 1 || stratumKind == 2);
+        curveState.endpointRecorded = true;
       }
-      const auto [mean, variance] = faultIt->second;
-      const auto& circuitIdeals = circuit().GetIdealCircuitObservableExpectation();
-      const auto idealIt = circuitIdeals.find(circuitConfig);
-      const double idealAnchor = idealIt != circuitIdeals.end()
-          ? std::clamp(idealIt->second, 0.0, 1.0)
-          : 1.0;
-      const int stratumKind = ClassifyFaultStratum(mean, variance, idealAnchor, true);
-      const double endpointMean = stratumKind == 1 ? (mean < 0.5 ? 0.0 : 1.0) : 0.5;
-      AdaptiveCurveState& curveState = adaptiveCurveStates[decoderName][circuitConfig];
-      curveState.anchorMean = endpointMean;
-      curveState.anchorVariance = 0.0;
-      curveState.assumedHalfEndpoint = (stratumKind == 3);
-      curveState.constantPlateauEndpoint = (stratumKind == 1 || stratumKind == 2);
-      curveState.endpointRecorded = true;
     }
   }
 }

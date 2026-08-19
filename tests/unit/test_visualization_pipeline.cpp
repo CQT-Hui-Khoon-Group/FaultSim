@@ -132,12 +132,15 @@ void WriteChannelInfidelityFitData(
       noisePlacement);
   const std::filesystem::path collatedDir = RESULTS_PATH / "CollatedData" / experimentPath;
   std::filesystem::create_directories(collatedDir);
-  WriteData(
-      collatedDir / "Fit_Data.txt",
-      {{1e-3, 1e-2},
-       {mean, mean + 0.01},
-       {std::max(1e-6, mean - 0.01), mean},
-       {mean + 0.02, mean + 0.03}});
+  const std::vector<std::vector<double>> fitData = {
+      {1e-3, 1e-2},
+      {mean, mean + 0.01},
+      {std::max(1e-6, mean - 0.01), mean},
+      {mean + 0.02, mean + 0.03}};
+  WriteData(collatedDir / "Fit_Data.txt", fitData);
+  if (simulatorIdentifier == "StabilizerState") {
+    WriteData(collatedDir / "NIS_Fit_Data.txt", fitData);
+  }
 }
 
 void RemoveChannelInfidelityFitData(
@@ -1424,6 +1427,19 @@ TEST_F(VisualizationPipelineTest, ChannelInfidelityAveragePlotUsesConfiguredPhys
   const std::string circuitConfig = "Memory(+X)";
   RemoveChannelInfidelityFitData(circuitConfig);
   WriteChannelInfidelityFitData(circuitConfig, 0.10);
+  const auto experimentPath = Experiment::GetExperimentPath(
+      circuitConfig,
+      "None",
+      "Depolarizing",
+      DEFAULT_PHYSICAL_METRIC,
+      "StabilizerState",
+      "NATIVE");
+  WriteData(
+      RESULTS_PATH / "CollatedData" / experimentPath / "RIS_Fit_Data.txt",
+      {{1e-3, 1e-2},
+       {0.11, 0.12},
+       {0.10, 0.11},
+       {0.12, 0.13}});
 
   const std::filesystem::path configPath = testRoot / "channel_infidelity_avg_view.ini";
   {
@@ -1454,6 +1470,7 @@ TEST_F(VisualizationPipelineTest, ChannelInfidelityAveragePlotUsesConfiguredPhys
       << "SweptAxisLogScale = true\n"
       << "DisplayShadedUncertainty = false\n"
       << "SweepFactors = ChannelInfidelity(AVG)\n"
+      << "Estimator = NIS, RIS\n"
       << "PlotExtension = svg\n"
       << "Simulate = false\n"
       << "Collate = false\n"
@@ -1489,6 +1506,9 @@ TEST_F(VisualizationPipelineTest, ChannelInfidelityAveragePlotUsesConfiguredPhys
     return path.filename().string().rfind("Combined_Plot_", 0) == 0;
   });
   ASSERT_EQ(combinedPlots.size(), 1u);
+  const std::string combinedSvg = ReadTextFile(combinedPlots.front());
+  EXPECT_NE(combinedSvg.find("Estimator: NIS"), std::string::npos);
+  EXPECT_NE(combinedSvg.find("Estimator: RIS"), std::string::npos);
 
   const std::string svg = ReadTextFile(combinedPlots.front());
   EXPECT_NE(svg.find("1.0e-05"), std::string::npos);
@@ -1727,6 +1747,12 @@ TEST_F(VisualizationPipelineTest, ChannelInfidelityMetricConversionOmitsEmptyTer
        {0.1, 0.2},
        {0.09, 0.19},
        {0.11, 0.21}});
+  WriteData(
+      collatedDir / "NIS_Fit_Data.txt",
+      {{1e-3, 1e-2},
+       {0.1, 0.2},
+       {0.09, 0.19},
+       {0.11, 0.21}});
 
   const std::filesystem::path visualizationRoot =
       RESULTS_PATH / "Visualizations" / "ChannelInfidelity" /
@@ -1871,6 +1897,12 @@ TEST_F(VisualizationPipelineTest, ChannelInfidelityMetricConversionPreservesRows
        {0.1, 0.2},
        {0.09, 0.19},
        {0.11, 0.21}});
+  WriteData(
+      collatedDir / "NIS_Fit_Data.txt",
+      {{0.0, 1e-3},
+       {0.1, 0.2},
+       {0.09, 0.19},
+       {0.11, 0.21}});
 
   const std::filesystem::path visualizationRoot =
       RESULTS_PATH / "Visualizations" / "ChannelInfidelity" /
@@ -1945,7 +1977,7 @@ TEST_F(VisualizationPipelineTest, ChannelInfidelityMetricConversionPreservesRows
       visualizationRoot / experimentPath;
   const std::filesystem::path convertedData =
       plotDir /
-      ("Fit_Data_" +
+      ("NIS_Fit_Data_" +
        FilesystemPathSanitizer("ChannelInfidelity(AVG)") +
        ".txt");
   ASSERT_TRUE(std::filesystem::exists(convertedData));
@@ -2154,6 +2186,104 @@ TEST_F(VisualizationPipelineTest, SamplingAndQuasiDistributions_RealChannel) {
   EXPECT_GE(CountPngUnder(resultsRoot / "Visualizations"), 2u);
 }
 
+TEST_F(VisualizationPipelineTest, CircuitSweepKeepsEstimatorSeriesSeparate) {
+  const std::filesystem::path testRoot =
+      std::filesystem::temp_directory_path() /
+      "FaultSimCircuitEstimatorSweepViz";
+  std::filesystem::remove_all(testRoot);
+  std::filesystem::create_directories(testRoot);
+
+  const std::vector<std::string> circuits = {
+      "Random(Uniform|2|2|17|1)",
+      "Random(Uniform|3|2|17|1)"};
+  const std::vector<std::pair<std::string, double>> estimators = {
+      {"IS", 0.10}, {"NIS", 0.20}, {"RIS", 0.30}};
+  for (const auto& circuit : circuits) {
+    const auto experimentPath = Experiment::GetExperimentPath(
+        circuit,
+        "None",
+        "Depolarizing",
+        DEFAULT_PHYSICAL_METRIC,
+        "StabilizerState",
+        "NATIVE");
+    const std::filesystem::path collatedDir =
+        RESULTS_PATH / "CollatedData" / experimentPath;
+    std::filesystem::create_directories(collatedDir);
+    for (const auto& [estimator, mean] : estimators) {
+      WriteData(
+          collatedDir / (estimator + "_Fit_Data.txt"),
+          {{1e-3}, {mean}, {mean - 0.01}, {mean + 0.01}});
+    }
+  }
+
+  const std::filesystem::path configPath = testRoot / "circuit_sweep.ini";
+  {
+    std::ofstream cfg(configPath);
+    ASSERT_TRUE(cfg.is_open());
+    cfg
+      << "[CodeInit]\n"
+      << "CircuitLayouts = " << circuits[0] << ", " << circuits[1] << "\n"
+      << "LogicalMetric = Infidelity\n"
+      << "PhysicalMetric = ChannelInfidelity(WRST)\n"
+      << "Encodings = None\n"
+      << "Noises = Depolarizing\n"
+      << "Decoders = NATIVE\n"
+      << "Simulators = StabilizerState\n\n"
+      << "[CodeSim]\n"
+      << "BatchSize = 10\n"
+      << "ConvergenceThreshold = 0.1\n"
+      << "MinPhysicalMetric = 1e-3\n"
+      << "MaxPhysicalMetric = 1e-3\n"
+      << "Resolution = 1\n\n"
+      << "[DataProcessing]\n"
+      << "ConfidenceLevel = 99\n"
+      << "MinLogicalView = 0.0\n"
+      << "MaxLogicalView = 1.0\n"
+      << "MetricAxisLogScale = false\n"
+      << "SweptAxisLogScale = false\n"
+      << "DisplayShadedUncertainty = false\n"
+      << "SweepFactors = Circuit(QubitCount)\n"
+      << "Estimator = IS, NIS, RIS\n"
+      << "PlotExtension = svg\n"
+      << "Simulate = false\n"
+      << "Collate = false\n"
+      << "Visualize = true\n"
+      << "ResultsDirectory = " << RESULTS_PATH.string() << "\n"
+      << "DataDirectory = " << DATA_PATH.string() << "\n"
+      << "LogsDirectory = " << (testRoot / "Logs").string() << "\n\n"
+      << "[General]\n"
+      << "Quiet = true\n"
+      << "Verbose = false\n"
+      << "QuickSimulation = true\n"
+      << "Parallel = false\n";
+  }
+
+  std::vector<std::string> args = {"FaultSim", configPath.string()};
+  std::vector<char*> argv;
+  argv.reserve(args.size());
+  for (auto& arg : args) {
+    argv.push_back(arg.data());
+  }
+  Configurator cfg(argv.size(), argv.data());
+  ApplyTestPathRedirects();
+
+  EXPECT_NO_THROW(RunVisualizationQuiet([&] { Visualization(cfg); }));
+
+  const std::filesystem::path visualizationRoot =
+      RESULTS_PATH / "Visualizations" / "Circuit(QubitCount)" /
+      "NoisePlacement" / "AFTER";
+  const auto svgFiles = FilesWithExtensionUnder(visualizationRoot, ".svg");
+  const auto combined = std::find_if(
+      svgFiles.begin(), svgFiles.end(), [](const auto& path) {
+        return path.filename().string().rfind("Combined_Plot_", 0) == 0;
+      });
+  ASSERT_NE(combined, svgFiles.end());
+  const std::string svg = ReadTextFile(*combined);
+  EXPECT_NE(svg.find("Estimator: IS"), std::string::npos);
+  EXPECT_NE(svg.find("Estimator: NIS"), std::string::npos);
+  EXPECT_NE(svg.find("Estimator: RIS"), std::string::npos);
+}
+
 TEST_F(VisualizationPipelineTest, FaultCountSweep_OverlayPlotPipeline) {
   const std::filesystem::path testRoot = std::filesystem::temp_directory_path() / "FaultSimFaultCountVizPipeline";
   std::filesystem::remove_all(testRoot);
@@ -2188,6 +2318,7 @@ TEST_F(VisualizationPipelineTest, FaultCountSweep_OverlayPlotPipeline) {
       << "SweptAxisLogScale = false\n"
       << "DisplayShadedUncertainty = false\n"
       << "SweepFactors = FaultCount(1:2)\n"
+      << "Estimator = NIS, RIS\n"
       << "PlotExtension = png\n"
       << "Simulate = false\n"
       << "Collate = false\n"
@@ -2235,6 +2366,20 @@ TEST_F(VisualizationPipelineTest, FaultCountSweep_OverlayPlotPipeline) {
        {0.001, 0.002, 0.002, 0.003},
        {0.93, 0.89, 0.82, 0.77},
        {0.97, 0.93, 0.86, 0.81}});
+  WriteData(
+      collatedDir / "RIS_Data_Real.txt",
+      {{1.0, 2.0, 3.0},
+       {0.96, 0.91, 0.81},
+       {0.0008, 0.0018, 0.0028},
+       {0.94, 0.89, 0.79},
+       {0.98, 0.93, 0.83}});
+  WriteData(
+      collatedDir / "RIS_Data_Fit.txt",
+      {{1.0, 2.0, 3.0, 4.0},
+       {0.96, 0.92, 0.85, 0.80},
+       {0.0008, 0.0018, 0.0018, 0.0028},
+       {0.94, 0.90, 0.83, 0.78},
+       {0.98, 0.94, 0.87, 0.82}});
 
   const std::filesystem::path resultsRoot = RESULTS_PATH;
   EXPECT_NO_THROW(RunVisualizationQuiet([&] {
@@ -2249,6 +2394,8 @@ TEST_F(VisualizationPipelineTest, FaultCountSweep_OverlayPlotPipeline) {
       faultCountPlotDir / (safeCircuit + "_NIS_FitExpectation.txt");
   const std::filesystem::path exactExpectationFile =
       faultCountPlotDir / (safeCircuit + "_NIS_ExactExpectation.txt");
+  const std::filesystem::path risFitExpectationFile =
+      faultCountPlotDir / (safeCircuit + "_RIS_FitExpectation.txt");
   const std::filesystem::path probabilityPlotDataFile =
       faultCountPlotDir / (safeCircuit + "_FaultProbability_PlotData.txt");
 
@@ -2262,6 +2409,7 @@ TEST_F(VisualizationPipelineTest, FaultCountSweep_OverlayPlotPipeline) {
   EXPECT_DOUBLE_EQ(fitExpectationData[0][3], 4.0);
 
   ASSERT_TRUE(std::filesystem::exists(exactExpectationFile));
+  ASSERT_TRUE(std::filesystem::exists(risFitExpectationFile));
   const auto exactExpectationData = ReadData(exactExpectationFile);
   ASSERT_GE(exactExpectationData.size(), 4u);
   ASSERT_EQ(exactExpectationData[0].size(), 2u);

@@ -294,6 +294,29 @@ TEST_F(DensityMatrixTest, ApplyOperationRecordsMzInMeasurementRegister) {
   EXPECT_TRUE(outcomes.at(coord) == 1 || outcomes.at(coord) == -1);
 }
 
+TEST_F(DensityMatrixTest, ConditionedResetReportsProbabilitiesAndPreservesBellBranch) {
+  for (const bool measuredOne : {false, true}) {
+    DensityMatrix state(2, rng);
+    state.H({0});
+    state.CNOT({0, 1});
+
+    state.BeginConditionedMeasurements({measuredOne});
+    state.RZ({0});
+    const std::vector<std::int8_t> partnerOutcome = state.MZ({1});
+    const std::vector<SimulatorBase::MeasurementResult> measurements =
+        state.EndConditionedMeasurements();
+
+    ASSERT_EQ(measurements.size(), 2U);
+    EXPECT_EQ(measurements[0].measuredOne, measuredOne);
+    EXPECT_DOUBLE_EQ(measurements[0].plusProbability, 0.5);
+    EXPECT_DOUBLE_EQ(measurements[0].minusProbability, 0.5);
+    ASSERT_TRUE(measurements[0].branchDecisionIndex.has_value());
+    EXPECT_EQ(measurements[0].branchDecisionIndex.value(), 0U);
+    EXPECT_FALSE(measurements[1].branchDecisionIndex.has_value());
+    EXPECT_EQ(partnerOutcome.at(0), measuredOne ? -1 : 1);
+  }
+}
+
 TEST_F(DensityMatrixTest, AppliesMeasurementNoiseBeforeIdealMeasurement) {
   if (!isQuESTEnvInit()) {
     initQuESTEnv();

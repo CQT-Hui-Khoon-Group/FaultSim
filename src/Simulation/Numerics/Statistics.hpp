@@ -183,6 +183,89 @@ std::tuple<double, double, double, double> ComputeISEstimators(
     double confidenceLevel);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Computes an IS estimator for the complementary observable @f$1-f@f$.
+///
+/// Uses the stored moments of @f$f@f$ to form
+/// @f$\sum_i w_i(1-f_i)@f$ and @f$\sum_i w_i^2(1-f_i)^2@f$ without
+/// subtracting a noisy fidelity estimate from one.
+///
+/// @param weightMagnitude Multiplicative denormalization applied to the stored importance weights.
+/// @param totalWeightSum Stored sum @f$\sum_i w_i@f$.
+/// @param totalSqrWeightSum Stored sum @f$\sum_i w_i^2@f$.
+/// @param totalWeightExpectSum Stored sum @f$\sum_i w_i f_i@f$.
+/// @param totalSqrWeightExpectSum Stored sum @f$\sum_i w_i^2 f_i@f$.
+/// @param totalSqrWeightSqrExpectSum Stored sum @f$\sum_i w_i^2 f_i^2@f$.
+/// @param totalNumTrials Number of sampled trials represented by the moments.
+/// @param confidenceLevel Two-sided confidence level, expressed as a percentage.
+/// @return A tuple: {mean complement, variance, lowerCI, upperCI}.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+std::tuple<double, double, double, double> ComputeISComplementEstimators(
+    double weightMagnitude,
+    double totalWeightSum,
+    double totalSqrWeightSum,
+    double totalWeightExpectSum,
+    double totalSqrWeightExpectSum,
+    double totalSqrWeightSqrExpectSum,
+    double totalNumTrials,
+    double confidenceLevel);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Computes standard IS fidelity using the lower-variance complementary representation.
+///
+/// Evaluates both the direct estimator of @f$f@f$ and one minus the direct estimator of
+/// @f$1-f@f$. The result with the smaller estimated variance is returned; exact ties retain
+/// the direct estimator. Both candidates are reconstructed from the supplied sufficient
+/// statistics, so no individual trial data are required.
+///
+/// @param weightMagnitude Multiplicative denormalization applied to stored importance weights.
+/// @param totalWeightSum Stored sum @f$\sum_i w_i@f$.
+/// @param totalSqrWeightSum Stored sum @f$\sum_i w_i^2@f$.
+/// @param totalWeightExpectSum Stored sum @f$\sum_i w_i f_i@f$.
+/// @param totalSqrWeightExpectSum Stored sum @f$\sum_i w_i^2 f_i@f$.
+/// @param totalSqrWeightSqrExpectSum Stored sum @f$\sum_i w_i^2 f_i^2@f$.
+/// @param totalNumTrials Number of sampled trials represented by the moments.
+/// @param confidenceLevel Two-sided confidence level, expressed as a percentage.
+/// @return A tuple: {mean fidelity, variance, lowerCI, upperCI}.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+std::tuple<double, double, double, double> ComputeMinimumVarianceISEstimators(
+    double weightMagnitude,
+    double totalWeightSum,
+    double totalSqrWeightSum,
+    double totalWeightExpectSum,
+    double totalSqrWeightExpectSum,
+    double totalSqrWeightSqrExpectSum,
+    double totalNumTrials,
+    double confidenceLevel);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Computes a same-sample regression importance-sampling fidelity estimator.
+///
+/// Uses the known identity @f$E[W]=1@f$ as a control variate and estimates the regression
+/// coefficient from the same samples. The returned variance is the existing IS plug-in variance
+/// applied to the adjusted observations. When the coefficient cannot be estimated reliably, the
+/// function falls back to ComputeMinimumVarianceISEstimators().
+///
+/// @param weightMagnitude Multiplicative denormalization applied to stored importance weights.
+/// @param totalWeightSum Stored sum @f$\sum_i w_i@f$.
+/// @param totalSqrWeightSum Stored sum @f$\sum_i w_i^2@f$.
+/// @param totalWeightExpectSum Stored sum @f$\sum_i w_i f_i@f$.
+/// @param totalSqrWeightExpectSum Stored sum @f$\sum_i w_i^2 f_i@f$.
+/// @param totalSqrWeightSqrExpectSum Stored sum @f$\sum_i w_i^2 f_i^2@f$.
+/// @param totalNumTrials Number of sampled trials represented by the moments.
+/// @param confidenceLevel Two-sided confidence level, expressed as a percentage.
+/// @return A tuple: {mean fidelity, variance, lowerCI, upperCI}.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+std::tuple<double, double, double, double> ComputeRegressionISEstimators(
+    double weightMagnitude,
+    double totalWeightSum,
+    double totalSqrWeightSum,
+    double totalWeightExpectSum,
+    double totalSqrWeightExpectSum,
+    double totalSqrWeightSqrExpectSum,
+    double totalNumTrials,
+    double confidenceLevel);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Relative half-width of a two-sided confidence interval about the mean.
 ///
 /// Returns @f$\max(|L-\mu|, |U-\mu|) / \max(|\mu|, \mathrm{meanMagnitudeFloor})@f$.

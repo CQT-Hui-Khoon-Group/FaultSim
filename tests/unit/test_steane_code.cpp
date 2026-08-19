@@ -16,6 +16,7 @@
 #include <test_paths.hpp>
 
 #include <cmath>
+#include <filesystem>
 
 namespace {
 
@@ -29,19 +30,20 @@ CircuitLayout BuildSingleQubitIdentityBody() {
 void InitializeSteaneEncoding(
     Encoding& encoding,
     Noise& noise,
-    const CircuitLayout& body) {
+    const CircuitLayout& body,
+    const std::string& circuitIdentifier = "Memory(+Z)") {
   std::unordered_map<std::string, CircuitLayout> circuitLayouts;
-  circuitLayouts["Memory(+Z)"] = body;
+  circuitLayouts[circuitIdentifier] = body;
 
   std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs;
   initObs[PauliEigenstate{{{0}, {'Z', true}}}] = {
-      {PauliOperator{false, {}}, "Memory(+Z)"}};
+      {PauliOperator{false, {}}, circuitIdentifier}};
 
   std::unordered_map<std::string, std::vector<QubitCoordinates>> logicalQubits;
-  logicalQubits["Memory(+Z)"] = {{0}};
+  logicalQubits[circuitIdentifier] = {{0}};
 
   std::unordered_map<std::string, int> circuitInfo;
-  circuitInfo["Memory(+Z)"] = 1;
+  circuitInfo[circuitIdentifier] = 1;
 
   encoding().Initialize(
       circuitLayouts,
@@ -447,16 +449,45 @@ TEST_F(SteaneCodeTest, GateLevelMemoryPauliComponentsExposeAppendixFaultLocation
 }
 
 TEST_F(SteaneCodeTest, MwpmInitializesFromFaultOutcomes) {
+  ApplyTestPathRedirects();
+  constexpr const char* circuitIdentifier =
+      "AffineBranchAggregationTest";
   Encoding encoding("SteaneCode(1|1)", "StabilizerState");
   Noise noise("Depolarizing[Phenomenological]", TEST_NOISE_RANGE);
-  InitializeSteaneEncoding(encoding, noise, BuildSingleQubitIdentityBody());
+  InitializeSteaneEncoding(
+      encoding,
+      noise,
+      BuildSingleQubitIdentityBody(),
+      circuitIdentifier);
 
   ASSERT_GT(
       noise.localization().GetEncodedLocalizedSchedule().size(),
       0U)
       << "Localization should register encoded fault sites before fault-outcome generation";
-  const std::vector<FaultEvent>& faultEvents = encoding().GetFaultOutcomes(noise, "Memory(+Z)");
+  const PauliEigenstate initialization{{{0}, {'Z', true}}};
+  const PauliOperator observable{false, {}};
+  const std::filesystem::path cachePath = BuildFaultOutcomeCachePath(
+      encoding(),
+      noise,
+      circuitIdentifier,
+      initialization,
+      observable);
+  std::filesystem::remove(cachePath);
+  const std::vector<FaultEvent>& faultEvents =
+      encoding().GetFaultOutcomes(noise, circuitIdentifier);
   ASSERT_FALSE(faultEvents.empty()) << "Expected phenomenological localized fault sites on the encoded Steane circuit";
+  for (const FaultEvent& event : faultEvents) {
+    double totalProbability = 0.0;
+    for (std::size_t outcomeIndex = 0;
+         outcomeIndex < event.outcomes.size();
+         ++outcomeIndex) {
+      totalProbability += event.outcomes[outcomeIndex].probability;
+      EXPECT_EQ(event.outcomes[outcomeIndex].branchId, outcomeIndex);
+    }
+    if (totalProbability > 1e-11) {
+      EXPECT_NEAR(totalProbability, 1.0, 1e-12);
+    }
+  }
 
   Decoding decoding({"MWPM"});
   EXPECT_NO_THROW({ decoding.Initialize(faultEvents, noise); });

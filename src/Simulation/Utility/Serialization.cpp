@@ -130,6 +130,7 @@ CircuitLocation ReadBinaryCircuitLocation(
 void WriteBinaryDetector(
     std::ostream& out,
     const Detector& detector) {
+  WriteBinaryString(out, DetectorFamilyToString(detector.family));
   std::vector<std::pair<QubitCoordinates, std::vector<std::uint64_t>>> entries(detector.begin(), detector.end());
   for (auto& [qubit, cycles] : entries) {
     (void)qubit;
@@ -153,6 +154,7 @@ Detector ReadBinaryDetector(
     std::istream& in,
     const std::filesystem::path& path) {
   Detector detector;
+  detector.family = ParseDetectorFamily(ReadBinaryString(in, path));
   const auto entryCount = ReadBinaryPod<std::uint64_t>(in, path);
   for (std::uint64_t entryIndex = 0; entryIndex < entryCount; ++entryIndex) {
     QubitCoordinates qubit = ReadBinaryQubitCoordinates(in, path);

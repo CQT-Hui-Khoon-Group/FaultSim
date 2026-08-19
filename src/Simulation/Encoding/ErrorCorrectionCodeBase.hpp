@@ -266,7 +266,7 @@ class ErrorCorrectionCodeBase : public EncodingBase {
         const PauliOperator& observable);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Simulates one non-identity branch for decoder-training fault outcomes.
+    /// @brief Enumerates exact measurement outcomes for one non-identity fault label.
     ///
     /// @param branch Fault branch metadata to inject into a fresh simulator state.
     /// @param noise Noise model used for circuit evolution.
@@ -275,7 +275,7 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @param observable Logical observable being sampled.
     /// @param simulatorIdentifier Quantum simulator backend.
     /// @param extractionMutex Guards extraction hooks that are not safe to call concurrently.
-    /// @return Fault event produced by the branch.
+    /// @return Fault event containing every distinct conditioned detector/logical outcome class.
     ////////////////////////////////////////////////////////////
     FaultEvent BuildFaultOutcomeBranch(
         const FaultOutcomeBranchSpec& branch,

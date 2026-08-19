@@ -117,7 +117,9 @@ void WriteData(
 
   for (std::size_t row = 0; row < rowCount; row++) {
     for (std::size_t col = 0; col < columns.size(); col++) {
-      out << ToScientificString(columns[col][row]);
+      out << ToScientificString(
+          columns[col][row],
+          std::numeric_limits<double>::max_digits10);
       if (col + 1 < columns.size()) {
         out << "\t";
       }
@@ -301,8 +303,8 @@ std::unordered_map<std::string, std::vector<std::vector<double>>> RestrictCompon
     throw std::invalid_argument(context + ": empty component data.");
   }
 
-  std::unordered_map<std::string, std::map<std::int64_t, std::size_t>> indexByComponentLane;
-  std::set<std::int64_t> commonLanes;
+  std::unordered_map<std::string, std::map<double, std::size_t>> indexByComponentX;
+  std::set<double> commonXValues;
   bool hasReferenceGrid = false;
 
   for (const auto& [componentName, componentData] : componentResults) {
@@ -319,47 +321,50 @@ std::unordered_map<std::string, std::vector<std::vector<double>>> RestrictCompon
       }
     }
 
-    std::map<std::int64_t, std::size_t> componentLaneIndex;
+    // WriteData uses max_digits10, so values originating from one configured grid survive text
+    // round-tripping exactly. Compare those values directly: quantization could otherwise merge
+    // two distinct physical points and silently collate one point under the other's statistics.
+    std::map<double, std::size_t> componentXIndex;
     for (std::size_t rowIndex = 0; rowIndex < rowCount; ++rowIndex) {
-      const auto lane = QuantizeDouble(componentData[0][rowIndex]);
-      if (componentLaneIndex.contains(lane)) {
+      const double xValue = componentData[0][rowIndex];
+      if (componentXIndex.contains(xValue)) {
         throw std::invalid_argument(context + ": component '" + componentName + "' has duplicate x-values.");
       }
-      componentLaneIndex[lane] = rowIndex;
+      componentXIndex[xValue] = rowIndex;
     }
 
-    std::set<std::int64_t> componentLanes;
-    for (const auto& [lane, rowIndex] : componentLaneIndex) {
+    std::set<double> componentXValues;
+    for (const auto& [xValue, rowIndex] : componentXIndex) {
       (void)rowIndex;
-      componentLanes.insert(lane);
+      componentXValues.insert(xValue);
     }
 
     if (!hasReferenceGrid) {
-      commonLanes = std::move(componentLanes);
+      commonXValues = std::move(componentXValues);
       hasReferenceGrid = true;
     } else {
-      std::set<std::int64_t> intersection;
+      std::set<double> intersection;
       std::set_intersection(
-          commonLanes.begin(),
-          commonLanes.end(),
-          componentLanes.begin(),
-          componentLanes.end(),
+          commonXValues.begin(),
+          commonXValues.end(),
+          componentXValues.begin(),
+          componentXValues.end(),
           std::inserter(intersection, intersection.begin()));
-      commonLanes = std::move(intersection);
+      commonXValues = std::move(intersection);
     }
 
-    indexByComponentLane[componentName] = std::move(componentLaneIndex);
+    indexByComponentX[componentName] = std::move(componentXIndex);
   }
 
-  if (commonLanes.empty()) {
+  if (commonXValues.empty()) {
     throw std::invalid_argument(context + ": no common x-values across component data.");
   }
 
   std::unordered_map<std::string, std::vector<std::vector<double>>> restrictedResults;
   for (const auto& [componentName, componentData] : componentResults) {
     std::vector<std::vector<double>> restrictedData(componentData.size());
-    for (const auto lane : commonLanes) {
-      const auto rowIndex = indexByComponentLane.at(componentName).at(lane);
+    for (const double xValue : commonXValues) {
+      const auto rowIndex = indexByComponentX.at(componentName).at(xValue);
       for (std::size_t columnIndex = 0; columnIndex < componentData.size(); ++columnIndex) {
         restrictedData[columnIndex].push_back(componentData[columnIndex][rowIndex]);
       }

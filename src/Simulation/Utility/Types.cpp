@@ -49,6 +49,32 @@ std::string NoisePlacementToString(const NoisePlacement noisePlacement) {
   throw std::invalid_argument("Unsupported NoisePlacement enum value.");
 }
 
+std::string DetectorFamilyToString(const DetectorFamily family) {
+  switch (family) {
+    case DetectorFamily::Generic:
+      return "Generic";
+    case DetectorFamily::XCheck:
+      return "XCheck";
+    case DetectorFamily::ZCheck:
+      return "ZCheck";
+  }
+  throw std::invalid_argument("DetectorFamilyToString: invalid detector family.");
+}
+
+DetectorFamily ParseDetectorFamily(const std::string& value) {
+  if (value == "Generic") {
+    return DetectorFamily::Generic;
+  }
+  if (value == "XCheck") {
+    return DetectorFamily::XCheck;
+  }
+  if (value == "ZCheck") {
+    return DetectorFamily::ZCheck;
+  }
+  throw std::invalid_argument(
+      "ParseDetectorFamily: invalid detector family '" + value + "'.");
+}
+
 QubitCoordinates EncodeFlatQubitIndex(std::uint64_t flatIndex) {
   if (flatIndex == 0U) {
     return QubitCoordinates{0};
@@ -122,17 +148,8 @@ void TrialData::SetFaultConfiguration(const SampledFaultConfiguration& faultConf
 }
 
 double TrialData::GetNumConfigs() const {
-  double total = 1.0;
-  for (const auto& faultConfiguration : trialFaultConfiguration) {
-    std::size_t faultCount = 0;
-    for (const auto& [cycleIndex, cycleFaultConfiguration] : faultConfiguration) {
-      (void)(cycleIndex);
-      faultCount += cycleFaultConfiguration.first.first.size();
-      faultCount += cycleFaultConfiguration.second.first.size();
-    }
-    total *= std::max<std::size_t>(faultCount, 1);
-  }
-  return total;
+  return static_cast<double>(
+      std::max<std::size_t>(trialFaultConfiguration.size(), 1));
 }
 
 std::ostream& TrialData::Write(std::ostream& out) const {

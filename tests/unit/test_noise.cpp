@@ -1557,6 +1557,38 @@ TEST_F(NoiseTest, EventProbabilityIncludesNoFaultSitesForHeterogeneousTrials) {
             allIdentityLogProbability)),
         expectedProbability,
         1e-12);
+
+    const double secondNoiseParameter = 2e-3;
+    const auto AbsoluteXAtSecondParameter = [&](double configuredPhysicalMetricValue) {
+        const auto& distribution = noise.GetChannel(channelIndex)().GetSamplingDistribution(
+            configuredPhysicalMetricValue * secondNoiseParameter,
+            1);
+        return distribution.at("X");
+    };
+    const auto IdentityAtSecondParameter = [&](double configuredPhysicalMetricValue) {
+        const auto& distribution = noise.GetChannel(channelIndex)().GetSamplingDistribution(
+            configuredPhysicalMetricValue * secondNoiseParameter,
+            1);
+        return distribution.at("I");
+    };
+    const double expectedSecondProbability =
+        AbsoluteXAtSecondParameter(weights[0]) *
+        AbsoluteXAtSecondParameter(weights[1]) *
+        IdentityAtSecondParameter(weights[2]);
+    EXPECT_NEAR(
+        std::exp(noise.localization().GetEventLogProbability(
+            noise,
+            secondNoiseParameter,
+            trialData)),
+        expectedSecondProbability,
+        1e-12);
+    EXPECT_NEAR(
+        std::exp(noise.localization().GetEventLogProbability(
+            noise,
+            noiseParameter,
+            trialData)),
+        expectedProbability,
+        1e-12);
 }
 
 ///////////////////////////////////////////

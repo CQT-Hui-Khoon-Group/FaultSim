@@ -319,7 +319,7 @@ void AggregateCompositeFaultCountMaps(
 /// @param exactByEstimator Exact collated data.
 /// @param fitByEstimator Fit collated data.
 /// @param trialCountSourceCircuits Circuits supplying trial-count labels.
-/// @param varianceLookupEstimator Estimator used to find variance data.
+/// @param trialCountLookupEstimator Estimator used to read the shared trial-count metadata.
 /// @param referenceNoiseParameter Reference noise parameter.
 /// @param coverageTarget Target cumulative mass coverage.
 /// @param sweepFactorAttribute Optional `FaultCount(...)` sweep attribute.
@@ -340,7 +340,7 @@ void PlotFaultCountForTarget(
     const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
     const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& fitByEstimator,
     const std::vector<std::string>& trialCountSourceCircuits,
-    const std::string& varianceLookupEstimator,
+    const std::string& trialCountLookupEstimator,
     double referenceNoiseParameter,
     double coverageTarget,
     const std::string& sweepFactorAttribute,

@@ -403,10 +403,14 @@ void VisualizeFaultCountInternal(
     const std::string& sweepFactorAttribute) {
   const bool useIS = std::find(cfg.estimators.begin(), cfg.estimators.end(), "IS") != cfg.estimators.end();
   const bool useNIS = std::find(cfg.estimators.begin(), cfg.estimators.end(), "NIS") != cfg.estimators.end();
-  if (!useIS && !useNIS) {
-    throw std::invalid_argument("VisualizeFaultCount: at least one estimator must be selected (IS and/or NIS).");
+  const bool useRIS = std::find(cfg.estimators.begin(), cfg.estimators.end(), "RIS") != cfg.estimators.end();
+  if (!useIS && !useNIS && !useRIS) {
+    throw std::invalid_argument(
+        "VisualizeFaultCount: at least one estimator must be selected (IS, NIS, and/or RIS).");
   }
-  const std::string varianceLookupEstimator = useNIS ? "NIS" : "IS";
+  // Every estimator file carries the same trial-count column. The first requested
+  // estimator is used only as a source for that shared metadata.
+  const std::string trialCountLookupEstimator = cfg.estimators.front();
 
   const std::tuple<double, double, std::size_t> noiseRange{cfg.minPhysicalMetric, cfg.maxPhysicalMetric, cfg.resolution};
   constexpr double zeroVarianceTolerance = 1e-12;
@@ -607,7 +611,7 @@ void VisualizeFaultCountInternal(
                     exactByEstimator,
                     fitByEstimator,
                     {componentCircuit},
-                    varianceLookupEstimator,
+                    trialCountLookupEstimator,
                     referenceNoiseParameter,
                     coverageTarget,
                     sweepFactorAttribute,
@@ -641,7 +645,7 @@ void VisualizeFaultCountInternal(
                     exactByEstimator,
                     fitByEstimator,
                     componentsWithData,
-                    varianceLookupEstimator,
+                    trialCountLookupEstimator,
                     referenceNoiseParameter,
                     coverageTarget,
                     sweepFactorAttribute,
@@ -1187,7 +1191,7 @@ void PlotFaultCountForTarget(
     const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
     const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& fitByEstimator,
     const std::vector<std::string>& trialCountSourceCircuits,
-    const std::string& varianceLookupEstimator,
+    const std::string& trialCountLookupEstimator,
     double referenceNoiseParameter,
     double coverageTarget,
     const std::string& sweepFactorAttribute,
@@ -1204,30 +1208,52 @@ void PlotFaultCountForTarget(
       "\\n" + cfg.physicalMetric + ": " +
       ToScientificString(referenceNoiseParameter);
 
-  std::unordered_map<std::size_t, double> varianceByFaultCount;
-  std::unordered_map<std::size_t, double> expectationByFaultCount;
-  if (exactByEstimator.contains(varianceLookupEstimator) &&
-      exactByEstimator.at(varianceLookupEstimator).contains(targetCircuit)) {
-    const auto& collatedSeries = exactByEstimator.at(varianceLookupEstimator).at(targetCircuit);
-    varianceByFaultCount = BuildVarianceByFaultCountFromCollatedData(collatedSeries);
+  std::pair<double, double> xRange;
+  bool hasEstimatorRange = false;
+  for (const auto& estimator : cfg.estimators) {
+    if (!exactByEstimator.contains(estimator) ||
+        !exactByEstimator.at(estimator).contains(targetCircuit)) {
+      continue;
+    }
+    const auto& collatedSeries =
+        exactByEstimator.at(estimator).at(targetCircuit);
+    const auto varianceByFaultCount =
+        BuildVarianceByFaultCountFromCollatedData(collatedSeries);
+    std::unordered_map<std::size_t, double> expectationByFaultCount;
     if (collatedSeries.size() >= 2) {
-      const auto pointCount = std::min(collatedSeries[0].size(), collatedSeries[1].size());
+      const auto pointCount =
+          std::min(collatedSeries[0].size(), collatedSeries[1].size());
       for (std::size_t i = 0; i < pointCount; ++i) {
         const auto roundedFaultCount = std::llround(collatedSeries[0][i]);
         if (roundedFaultCount >= 0) {
-          const std::size_t faultCount = roundedFaultCount;
-          expectationByFaultCount[faultCount] = collatedSeries[1][i];
+          expectationByFaultCount[roundedFaultCount] = collatedSeries[1][i];
         }
       }
     }
+    const auto estimatorRange = ComputeSignificantFaultCountRange(
+        probabilitySeries,
+        varianceByFaultCount,
+        expectationByFaultCount,
+        coverageTarget,
+        sweepFactorAttribute,
+        zeroVarianceTolerance);
+    if (!hasEstimatorRange) {
+      xRange = estimatorRange;
+      hasEstimatorRange = true;
+    } else {
+      xRange.first = std::min(xRange.first, estimatorRange.first);
+      xRange.second = std::max(xRange.second, estimatorRange.second);
+    }
   }
-  const auto xRange = ComputeSignificantFaultCountRange(
-      probabilitySeries,
-      varianceByFaultCount,
-      expectationByFaultCount,
-      coverageTarget,
-      sweepFactorAttribute,
-      zeroVarianceTolerance);
+  if (!hasEstimatorRange) {
+    xRange = ComputeSignificantFaultCountRange(
+        probabilitySeries,
+        {},
+        {},
+        coverageTarget,
+        sweepFactorAttribute,
+        zeroVarianceTolerance);
+  }
 
   auto MinPositiveProbabilityInRange = [](const std::vector<std::vector<double>>& series, double xMin, double xMax) {
     if (series.size() < 2) {
@@ -1310,7 +1336,7 @@ void PlotFaultCountForTarget(
   expectationPlot.dataSeriesAxes[0] = "x1y2";
   expectationPlot.faultCountTrialCountLabels = BuildFaultCountTrialCountLabels(
       exactByEstimator,
-      varianceLookupEstimator,
+      trialCountLookupEstimator,
       trialCountSourceCircuits,
       xRange.first,
       xRange.second);
@@ -1327,7 +1353,22 @@ void PlotFaultCountForTarget(
 
   const std::unordered_map<std::string, std::string> estimatorColors{
       {"IS", "#FF0000"},
-      {"NIS", "#0000FF"}};
+      {"NIS", "#0000FF"},
+      {"RIS", "#008000"}};
+  double maxVarianceY = 0.0;
+  const auto UpdateMaxVariance = [&](const auto& series) {
+    if (series.size() < 3) {
+      return;
+    }
+    const auto pointCount = std::min(series[0].size(), series[2].size());
+    for (std::size_t i = 0; i < pointCount; ++i) {
+      if (series[0][i] + 0.5 < xRange.first ||
+          series[0][i] - 0.5 > xRange.second) {
+        continue;
+      }
+      maxVarianceY = std::max(maxVarianceY, series[2][i]);
+    }
+  };
   std::size_t expectationSeriesIndex = 1;
   std::size_t varianceSeriesIndex = 0;
   for (const auto& estimator : cfg.estimators) {
@@ -1339,6 +1380,7 @@ void PlotFaultCountForTarget(
         exactByEstimator.at(estimator).contains(targetCircuit)) {
       const auto plotExactCollated =
           FilterCollatedSeriesToFaultCountRange(exactByEstimator.at(estimator).at(targetCircuit), xRange.first, xRange.second);
+      UpdateMaxVariance(plotExactCollated);
       if (plotExactCollated.size() >= 5 && !plotExactCollated[0].empty()) {
         const std::filesystem::path estimatorExactExpectationFile =
             targetChannelDir / (safeTargetCircuit + "_" + estimator + "_ExactExpectation.txt");
@@ -1369,6 +1411,7 @@ void PlotFaultCountForTarget(
         fitByEstimator.at(estimator).contains(targetCircuit)) {
       const auto plotFitCollated =
           FilterNonNegativeXSeries(fitByEstimator.at(estimator).at(targetCircuit));
+      UpdateMaxVariance(plotFitCollated);
       if (plotFitCollated.size() >= 5 && !plotFitCollated[0].empty()) {
         const std::filesystem::path estimatorFitExpectationFile =
             targetChannelDir / (safeTargetCircuit + "_" + estimator + "_FitExpectation.txt");
@@ -1402,13 +1445,6 @@ void PlotFaultCountForTarget(
   }
 
   if (!variancePlot.dataFileInfo.empty()) {
-    double maxVarianceY = 0.0;
-    for (const auto& [faultCount, variance] : varianceByFaultCount) {
-      if (faultCount + 0.5 < xRange.first || faultCount - 0.5 > xRange.second) {
-        continue;
-      }
-      maxVarianceY = std::max(maxVarianceY, variance);
-    }
     variancePlot.yMin = 0.0;
     variancePlot.yMax = std::max(maxVarianceY * 1.1, 1e-12);
   }

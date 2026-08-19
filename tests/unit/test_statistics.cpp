@@ -111,6 +111,101 @@ TEST_F(StatisticsTest, RelativeConfidenceIntervalWidthNegativeMeanSmallCi) {
     EXPECT_LT(rel, 0.2);
 }
 
+TEST_F(StatisticsTest, ISComplementUsesLogicalLossMomentsDirectly) {
+    const auto [mean, variance, lowerCI, upperCI] =
+        ComputeISComplementEstimators(
+            2.0,
+            1.0,
+            3.0,
+            0.25,
+            2.25,
+            2.0625,
+            3.0,
+            95.0);
+
+    EXPECT_NEAR(mean, 0.5, 1e-12);
+    EXPECT_NEAR(variance, 1.0 / 6.0, 1e-12);
+    EXPECT_LT(lowerCI, mean);
+    EXPECT_GT(upperCI, mean);
+}
+
+TEST_F(StatisticsTest, MinimumVarianceISSelectsDirectFidelity) {
+    const auto [mean, variance, lowerCI, upperCI] =
+        ComputeMinimumVarianceISEstimators(
+            1.0, 3.0, 5.0, 0.0, 0.0, 0.0, 2.0, 95.0);
+
+    EXPECT_DOUBLE_EQ(mean, 0.0);
+    EXPECT_DOUBLE_EQ(variance, 0.0);
+    EXPECT_DOUBLE_EQ(lowerCI, 0.0);
+    EXPECT_DOUBLE_EQ(upperCI, 0.0);
+}
+
+TEST_F(StatisticsTest, MinimumVarianceISSelectsComplementaryInfidelity) {
+    const auto [mean, variance, lowerCI, upperCI] =
+        ComputeMinimumVarianceISEstimators(
+            1.0, 3.0, 5.0, 3.0, 5.0, 5.0, 2.0, 95.0);
+
+    EXPECT_DOUBLE_EQ(mean, 1.0);
+    EXPECT_DOUBLE_EQ(variance, 0.0);
+    EXPECT_DOUBLE_EQ(lowerCI, 1.0);
+    EXPECT_DOUBLE_EQ(upperCI, 1.0);
+}
+
+TEST_F(StatisticsTest, MinimumVarianceISReversesComplementConfidenceBounds) {
+    const auto complement = ComputeISComplementEstimators(
+        2.0, 1.0, 3.0, 0.25, 2.25, 2.0625, 3.0, 95.0);
+    const auto adaptive = ComputeMinimumVarianceISEstimators(
+        2.0, 1.0, 3.0, 0.25, 2.25, 2.0625, 3.0, 95.0);
+
+    EXPECT_DOUBLE_EQ(std::get<0>(adaptive), 1.0 - std::get<0>(complement));
+    EXPECT_DOUBLE_EQ(std::get<1>(adaptive), std::get<1>(complement));
+    EXPECT_DOUBLE_EQ(std::get<2>(adaptive), 1.0 - std::get<3>(complement));
+    EXPECT_DOUBLE_EQ(std::get<3>(adaptive), 1.0 - std::get<2>(complement));
+}
+
+TEST_F(StatisticsTest, MinimumVarianceISTieRetainsDirectFidelity) {
+    const auto [mean, variance, lowerCI, upperCI] =
+        ComputeMinimumVarianceISEstimators(
+            1.0, 4.0, 8.0, 2.0, 4.0, 4.0, 2.0, 95.0);
+
+    EXPECT_DOUBLE_EQ(mean, 1.0);
+    EXPECT_DOUBLE_EQ(variance, 0.5);
+    EXPECT_LT(lowerCI, mean);
+    EXPECT_GT(upperCI, mean);
+}
+
+TEST_F(StatisticsTest, RegressionISMatchesSameSampleControlVariateMoments) {
+    const auto [mean, variance, lowerCI, upperCI] =
+        ComputeRegressionISEstimators(
+            1.0, 3.5, 5.25, 2.5, 4.25, 3.61, 3.0, 95.0);
+
+    constexpr double expectedBeta = 8.0 / 7.0;
+    const double expectedMean =
+        2.5 / 3.0 - expectedBeta * (3.5 / 3.0 - 1.0);
+    EXPECT_NEAR(mean, expectedMean, 1e-12);
+    EXPECT_NEAR(variance, 1.0 / 3150.0, 1e-12);
+    EXPECT_LT(lowerCI, mean);
+    EXPECT_GT(upperCI, mean);
+}
+
+TEST_F(StatisticsTest, RegressionISFallsBackWhenWeightsAreConstant) {
+    const auto regression = ComputeRegressionISEstimators(
+        1.0, 4.0, 8.0, 2.0, 4.0, 4.0, 2.0, 95.0);
+    const auto adaptive = ComputeMinimumVarianceISEstimators(
+        1.0, 4.0, 8.0, 2.0, 4.0, 4.0, 2.0, 95.0);
+
+    EXPECT_EQ(regression, adaptive);
+}
+
+TEST_F(StatisticsTest, RegressionISFallsBackWithOneSample) {
+    const auto regression = ComputeRegressionISEstimators(
+        1.0, 2.0, 4.0, 1.5, 3.0, 2.25, 1.0, 95.0);
+    const auto adaptive = ComputeMinimumVarianceISEstimators(
+        1.0, 2.0, 4.0, 1.5, 3.0, 2.25, 1.0, 95.0);
+
+    EXPECT_EQ(regression, adaptive);
+}
+
 TEST_F(StatisticsTest, FitBinomialIsotonicPinsZeroAndEnforcesMonotonicity) {
     const auto predictor = FitBinomialIsotonic(
         {{0, 10.0}, {1, 8.0}, {2, 4.0}},

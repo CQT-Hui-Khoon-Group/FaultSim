@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <initializer_list>
 #include <map>
 #include <string>
 #include <tuple>
@@ -209,9 +210,155 @@ struct std::hash<CircuitLocation> {
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Detector identity used by decoders.
+/// @enum DetectorFamily
+/// @brief Stabilizer-check family associated with a detector.
+///
+/// Matching decoders use the family to keep CSS detector subgraphs disjoint while retaining
+/// their common parent @c FaultOutcome for correlated inference. Non-CSS encodings may use
+/// @c Generic.
 ////////////////////////////////////////////////////////////
-using Detector = std::unordered_map<QubitCoordinates, std::vector<std::uint64_t>>;
+enum class DetectorFamily : std::uint8_t {
+  /// Detector without a code-specific CSS family.
+  Generic,
+  /// Detector formed from an X-type stabilizer check; it detects Z-type data errors.
+  XCheck,
+  /// Detector formed from a Z-type stabilizer check; it detects X-type data errors.
+  ZCheck
+};
+
+////////////////////////////////////////////////////////////
+/// @brief Converts a detector family to its canonical serialized name.
+///
+/// @param family Detector family to format.
+/// @return One of @c Generic, @c XCheck, or @c ZCheck.
+/// @throws std::invalid_argument If @p family is not a supported enumerator.
+////////////////////////////////////////////////////////////
+std::string DetectorFamilyToString(DetectorFamily family);
+
+////////////////////////////////////////////////////////////
+/// @brief Parses a canonical serialized detector-family name.
+///
+/// @param value Exact family name produced by @c DetectorFamilyToString.
+/// @return Parsed detector family.
+/// @throws std::invalid_argument If @p value is not a supported family name.
+////////////////////////////////////////////////////////////
+DetectorFamily ParseDetectorFamily(const std::string& value);
+
+////////////////////////////////////////////////////////////
+/// @struct Detector
+/// @brief Detector identity together with its check family.
+///
+/// Families let graph decoders project correlated outcomes into compatible
+/// matching graphs without discarding the original joint FaultOutcome.
+////////////////////////////////////////////////////////////
+struct Detector {
+  ////////////////////////////////////////////////////////////
+  /// @brief Qubit/cycle components that uniquely identify the detector event.
+  ////////////////////////////////////////////////////////////
+  std::unordered_map<QubitCoordinates, std::vector<std::uint64_t>> components;
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Stabilizer-check family that owns this detector.
+  ////////////////////////////////////////////////////////////
+  DetectorFamily family = DetectorFamily::Generic;
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Constructs an empty generic detector.
+  ////////////////////////////////////////////////////////////
+  Detector() = default;
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Constructs a generic detector from map-compatible component entries.
+  ///
+  /// This constructor preserves the initializer-list syntax supported by the former detector
+  /// map alias. Set @c family explicitly when constructing a CSS detector.
+  ///
+  /// @param entries Qubit coordinates and associated measurement-cycle indices.
+  ////////////////////////////////////////////////////////////
+  Detector(std::initializer_list<std::pair<QubitCoordinates, std::vector<std::uint64_t>>> entries) {
+    for (const auto& [qubit, cycles] : entries) {
+      components.emplace(qubit, cycles);
+    }
+  }
+
+  /// @brief Returns a mutable iterator to the first detector component.
+  /// @return Mutable component iterator.
+  auto begin() { return components.begin(); }
+
+  /// @brief Returns a constant iterator to the first detector component.
+  /// @return Constant component iterator.
+  auto begin() const { return components.begin(); }
+
+  /// @brief Returns a mutable past-the-end component iterator.
+  /// @return Mutable past-the-end iterator.
+  auto end() { return components.end(); }
+
+  /// @brief Returns a constant past-the-end component iterator.
+  /// @return Constant past-the-end iterator.
+  auto end() const { return components.end(); }
+
+  /// @brief Finds a mutable component by qubit coordinate.
+  /// @param qubit Qubit coordinate to find.
+  /// @return Mutable iterator to the component, or @c end() when absent.
+  auto find(const QubitCoordinates& qubit) { return components.find(qubit); }
+
+  /// @brief Finds a constant component by qubit coordinate.
+  /// @param qubit Qubit coordinate to find.
+  /// @return Constant iterator to the component, or @c end() when absent.
+  auto find(const QubitCoordinates& qubit) const { return components.find(qubit); }
+
+  /// @brief Checks whether this detector has no identity components.
+  /// @return True when @c components is empty.
+  bool empty() const { return components.empty(); }
+
+  /// @brief Returns the number of qubit-coordinate components.
+  /// @return Component count.
+  std::size_t size() const { return components.size(); }
+
+  /// @brief Removes every identity component without changing the detector family.
+  void clear() { components.clear(); }
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Forwards insertion arguments to the component map.
+  ///
+  /// @tparam Args Argument types accepted by the underlying map's @c emplace operation.
+  /// @param args Arguments forwarded to the component map.
+  /// @return The insertion result returned by the underlying map.
+  ////////////////////////////////////////////////////////////
+  template <typename... Args>
+  auto emplace(Args&&... args) {
+    return components.emplace(std::forward<Args>(args)...);
+  }
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Returns the mutable cycle list for one qubit, inserting it when absent.
+  ///
+  /// @param qubit Qubit coordinate to access.
+  /// @return Mutable measurement-cycle list.
+  ////////////////////////////////////////////////////////////
+  std::vector<std::uint64_t>& operator[](const QubitCoordinates& qubit) {
+    return components[qubit];
+  }
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Returns the cycle list for an existing qubit component.
+  ///
+  /// @param qubit Qubit coordinate to access.
+  /// @return Constant measurement-cycle list.
+  /// @throws std::out_of_range If @p qubit is not present.
+  ////////////////////////////////////////////////////////////
+  const std::vector<std::uint64_t>& at(const QubitCoordinates& qubit) const {
+    return components.at(qubit);
+  }
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Compares both the detector components and detector family.
+  ///
+  /// @param other Detector to compare.
+  /// @return True when both identity and family are equal.
+  ////////////////////////////////////////////////////////////
+  bool operator==(const Detector& other) const = default;
+};
 
 ////////////////////////////////////////////////////////////
 /// @struct FaultOutcome
@@ -235,6 +382,16 @@ struct FaultOutcome {
     /// @brief Logical observable flips keyed by qubit coordinate.
     ////////////////////////////////////////////////////////////
     std::unordered_map<QubitCoordinates, std::vector<char>> observables;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Stable index of a distinct conditioned detector/logical outcome class.
+    ///
+    /// Raw stabilizer-measurement strings with the same parity effects are
+    /// combined into one class and contribute to its conditional probability. Generated fault
+    /// outcomes are stored in deterministic parity-key order, so the outcome-vector index is the
+    /// persistent branch identity used by the fault-outcome cache.
+    ////////////////////////////////////////////////////////////
+    std::uint64_t branchId = 0;
 };
 
 ////////////////////////////////////////////////////////////

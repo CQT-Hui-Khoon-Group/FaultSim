@@ -78,9 +78,12 @@ class StabilizerState : public SimulatorBase {
         std::mt19937 rng = std::mt19937(std::random_device{}()));
 
     ///////////////////////////////////////////
-    /// @brief Copy constructor: duplicates the Clifford state, qubit maps, and measurement data.
+    /// @brief Copy constructor: duplicates the state, bookkeeping, and current RNG state.
     ///
-    /// @param other State to copy from (Stim simulator is copied with an independent RNG stream).
+    /// The copied engine is independent but begins at the same point in its stream. Call
+    /// @c ReseedMeasurementRNG when the copy represents a statistically independent trial.
+    ///
+    /// @param other State to copy from.
     ///////////////////////////////////////////
     StabilizerState(const StabilizerState& other);
 
@@ -90,6 +93,14 @@ class StabilizerState : public SimulatorBase {
     /// @return New stabilizer backend with copied state and bookkeeping.
     ///////////////////////////////////////////
     std::unique_ptr<SimulatorBase> Clone() const override;
+
+    ///////////////////////////////////////////
+    /// @brief Reseeds both FaultSim and Stim measurement-randomness engines.
+    ///
+    /// @param seed Optional explicit seed; omit it to use fresh entropy.
+    ///////////////////////////////////////////
+    void ReseedMeasurementRNG(
+        std::optional<std::uint64_t> seed = std::nullopt) override;
 
     ///////////////////////////////////////////
     /// @brief Returns the number of qubits in the Stim tableau state.
@@ -176,7 +187,7 @@ class StabilizerState : public SimulatorBase {
     void ApplyTemplateInstructionCycles(
         const CircuitLocation& circuitLocation,
         const std::string& operation);
-        
+
     ///////////////////////////////////////////
     /// @brief Apply the Hadamard (H) gate to the specified qubits in the state.
     ///

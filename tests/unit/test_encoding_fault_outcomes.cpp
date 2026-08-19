@@ -66,7 +66,7 @@ class FaultOutcomesIoTestAccessor : public ErrorCorrectionCodeBase {
 bool ExpectDetectorsEqual(
     const Detector& lhs,
     const Detector& rhs) {
-  if (lhs.size() != rhs.size()) {
+  if (lhs.family != rhs.family || lhs.size() != rhs.size()) {
     return false;
   }
   for (const auto& [qubitCoordinates, measurementCycles] : lhs) {
@@ -81,7 +81,8 @@ bool ExpectDetectorsEqual(
 bool ExpectFaultOutcomesEqual(
     const FaultOutcome& lhs,
     const FaultOutcome& rhs) {
-  if (std::abs(lhs.probability - rhs.probability) > 1e-12) {
+  if (std::abs(lhs.probability - rhs.probability) > 1e-12 ||
+      lhs.branchId != rhs.branchId) {
     return false;
   }
   if (lhs.detectors.size() != rhs.detectors.size()) {
@@ -136,8 +137,10 @@ void ExpectFaultEventVectorsEqual(
 
 Detector MakeDetector(
     QubitCoordinates qubitCoordinates,
-    std::vector<std::uint64_t> measurementCycles) {
+    std::vector<std::uint64_t> measurementCycles,
+    DetectorFamily family = DetectorFamily::Generic) {
   Detector detector;
+  detector.family = family;
   detector.emplace(std::move(qubitCoordinates), std::move(measurementCycles));
   return detector;
 }
@@ -154,8 +157,8 @@ std::vector<FaultEvent> BuildSampleFaultEvents() {
         {QubitCoordinates{0, 1}, QubitCoordinates{2, 3, 4}}};
     FaultOutcome faultOutcome;
     faultOutcome.probability = 0.25;
-    faultOutcome.detectors.push_back(MakeDetector({1, 2}, {3, 4}));
-    faultOutcome.detectors.push_back(MakeDetector({5, 6}, {8}));
+    faultOutcome.detectors.push_back(MakeDetector({1, 2}, {3, 4}, DetectorFamily::XCheck));
+    faultOutcome.detectors.push_back(MakeDetector({5, 6}, {8}, DetectorFamily::ZCheck));
     faultOutcome.observables.emplace(QubitCoordinates{0}, std::vector<char>{'X', 'Z'});
     faultOutcome.observables.emplace(QubitCoordinates{9, 10}, std::vector<char>{'Y'});
     faultEvent.outcomes.push_back(std::move(faultOutcome));
@@ -171,6 +174,7 @@ std::vector<FaultEvent> BuildSampleFaultEvents() {
     firstOutcome.detectors.push_back(MakeDetector({11}, {42}));
     FaultOutcome secondOutcome;
     secondOutcome.probability = 0.9;
+    secondOutcome.branchId = 1;
     secondOutcome.detectors.push_back(MakeDetector({12, 13}, {7, 8, 9}));
     secondOutcome.observables.emplace(QubitCoordinates{3}, std::vector<char>{'Z'});
     faultEvent.outcomes.push_back(std::move(firstOutcome));

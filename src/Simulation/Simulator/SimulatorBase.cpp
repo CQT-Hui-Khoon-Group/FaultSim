@@ -12,7 +12,30 @@
 #include <Simulation/Noise/Noise.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <random>
 #include <stdexcept>
+#include <utility>
+
+std::uint64_t SimulatorBase::ReseedRandomEngine(
+    std::mt19937& engine,
+    const std::optional<std::uint64_t> requestedSeed) {
+  std::uint64_t seed = 0;
+  if (requestedSeed.has_value()) {
+    seed = requestedSeed.value();
+  } else {
+    std::random_device randomDevice;
+    const std::uint64_t low = static_cast<std::uint32_t>(randomDevice());
+    const std::uint64_t high = static_cast<std::uint32_t>(randomDevice());
+    seed = low | (high << 32);
+  }
+
+  std::seed_seq seedSequence{
+      static_cast<std::uint32_t>(seed),
+      static_cast<std::uint32_t>(seed >> 32)};
+  engine.seed(seedSequence);
+  return seed;
+}
 
 std::uint64_t SimulatorBase::GetCycleIndex() const {
   return cycleIndex;
@@ -24,6 +47,95 @@ void SimulatorBase::SetCycleIndex(const std::uint64_t newCycleIndex) {
 
 const std::map<std::uint64_t, std::unordered_map<QubitCoordinates, std::int8_t>>& SimulatorBase::GetMeasurementRegister() const {
   return measurementRegister;
+}
+
+void SimulatorBase::BeginConditionedMeasurements(
+    std::vector<bool> measuredOneOutcomes) {
+  if (conditionedMeasurementsActive) {
+    throw std::logic_error(
+        "SimulatorBase::BeginConditionedMeasurements: a measurement session is already active.");
+  }
+  conditionedMeasurementsActive = true;
+  conditionedMeasurementOutcomes = std::move(measuredOneOutcomes);
+  conditionedMeasurementIndex = 0;
+  conditionedMeasurementResults.clear();
+}
+
+std::vector<SimulatorBase::MeasurementResult>
+SimulatorBase::EndConditionedMeasurements() {
+  if (!conditionedMeasurementsActive) {
+    throw std::logic_error(
+        "SimulatorBase::EndConditionedMeasurements: no measurement session is active.");
+  }
+  conditionedMeasurementsActive = false;
+  conditionedMeasurementOutcomes.clear();
+  conditionedMeasurementIndex = 0;
+  std::vector<MeasurementResult> results = std::move(conditionedMeasurementResults);
+  conditionedMeasurementResults.clear();
+  return results;
+}
+
+bool SimulatorBase::ConditionedMeasurementsActive() const {
+  return conditionedMeasurementsActive;
+}
+
+SimulatorBase::MeasurementControl SimulatorBase::PrepareMeasurement(
+    const double plusProbability,
+    const double minusProbability) {
+  const auto ProbabilityIsValid = [](const double probability) {
+    return std::isfinite(probability) &&
+        probability >= -MEASUREMENT_PROBABILITY_TOLERANCE &&
+        probability <= 1.0 + MEASUREMENT_PROBABILITY_TOLERANCE;
+  };
+  if (!ProbabilityIsValid(plusProbability) ||
+      !ProbabilityIsValid(minusProbability) ||
+      std::abs((plusProbability + minusProbability) - 1.0) >
+          MEASUREMENT_PROBABILITY_TOLERANCE) {
+    throw std::runtime_error(
+        "SimulatorBase::PrepareMeasurement: invalid measurement probabilities.");
+  }
+
+  MeasurementControl control;
+  const bool random =
+      plusProbability > MEASUREMENT_BRANCH_TOLERANCE &&
+      minusProbability > MEASUREMENT_BRANCH_TOLERANCE;
+  if (!conditionedMeasurementsActive || !random) {
+    return control;
+  }
+
+  control.branchDecisionIndex = conditionedMeasurementIndex;
+  if (conditionedMeasurementIndex < conditionedMeasurementOutcomes.size()) {
+    control.forcedMeasuredOne =
+        conditionedMeasurementOutcomes[conditionedMeasurementIndex];
+  }
+  ++conditionedMeasurementIndex;
+  return control;
+}
+
+std::int8_t SimulatorBase::CompleteMeasurement(
+    const MeasurementControl& control,
+    const bool measuredOne,
+    const double plusProbability,
+    const double minusProbability) {
+  const bool random =
+      plusProbability > MEASUREMENT_BRANCH_TOLERANCE &&
+      minusProbability > MEASUREMENT_BRANCH_TOLERANCE;
+  if (control.forcedMeasuredOne.has_value() &&
+      control.forcedMeasuredOne.value() != measuredOne) {
+    throw std::logic_error(
+        "SimulatorBase::CompleteMeasurement: backend did not apply the requested outcome.");
+  }
+
+  if (conditionedMeasurementsActive) {
+    conditionedMeasurementResults.push_back({
+        measuredOne,
+        std::clamp(plusProbability, 0.0, 1.0),
+        std::clamp(minusProbability, 0.0, 1.0),
+        control.branchDecisionIndex});
+  }
+
+  const std::int8_t magnitude = random ? 2 : 1;
+  return measuredOne ? -magnitude : magnitude;
 }
 
 std::uint64_t SimulatorBase::GetQubitID(const QubitCoordinates& qubit) {

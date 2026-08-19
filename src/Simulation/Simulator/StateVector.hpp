@@ -41,14 +41,16 @@ class StateVector : public SimulatorBase {
     /// @brief Constructs an @f$n@f$-qubit zero statevector.
     ///
     /// @param numQubits Number of qubits in the QuEST register.
-    /// @param rng Random engine for API parity (measurements use QuEST sampling).
+    /// @param rng Random engine used for measurement sampling.
     ////////////////////////////////////////////////////////////
     StateVector(
         uint64_t numQubits = 1,
         std::mt19937 rng = std::mt19937(std::random_device{}()));
 
     ////////////////////////////////////////////////////////////
-    /// @brief Copy constructor (independent QuEST register and RNG stream).
+    /// @brief Copy constructor (independent QuEST register with copied RNG state).
+    ///
+    /// Call @c ReseedMeasurementRNG when the copy represents a statistically independent trial.
     ///
     /// @param other State to copy.
     ////////////////////////////////////////////////////////////
@@ -73,6 +75,14 @@ class StateVector : public SimulatorBase {
     /// @return New statevector backend with copied state and bookkeeping.
     ////////////////////////////////////////////////////////////
     std::unique_ptr<SimulatorBase> Clone() const override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Reseeds this statevector's measurement-randomness stream.
+    ///
+    /// @param seed Optional explicit seed; omit it to use fresh entropy.
+    ////////////////////////////////////////////////////////////
+    void ReseedMeasurementRNG(
+        std::optional<std::uint64_t> seed = std::nullopt) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the number of qubits in the QuEST register.
@@ -221,7 +231,7 @@ class StateVector : public SimulatorBase {
         const std::vector<std::size_t>& localizedIndices);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Random engine (API parity; measurements use QuEST).
+    /// @brief Per-instance random engine used to sample measurements.
     ////////////////////////////////////////////////////////////
     std::mt19937 rng;
 

@@ -250,7 +250,15 @@ void VisualizeChannelInfidelitySweepCurves(
       numPlotTasks += componentCircuitConfigs.size();
     }
   }
-  numPlotTasks *= cfg.decoders.size() * cfg.noises.size() * cfg.encodings.size() * cfg.simulators.size();
+  std::size_t simulatorSeriesCount = 0;
+  for (const auto& simulatorIdentifier : cfg.simulators) {
+    simulatorSeriesCount += simulatorIdentifier == "StabilizerState"
+        ? cfg.estimators.size()
+        : 1;
+  }
+  numPlotTasks *=
+      cfg.decoders.size() * cfg.noises.size() * cfg.encodings.size() *
+      simulatorSeriesCount;
   ProgressBar progressBar(numPlotTasks + 1);
   std::size_t skippedMissingDataTerms = 0;
   std::size_t skippedMalformedDataTerms = 0;
@@ -264,6 +272,7 @@ void VisualizeChannelInfidelitySweepCurves(
       const std::string& noise,
       const std::string& encoding,
       const std::string& simulatorIdentifier,
+      const std::string& estimator,
       const std::string& color,
       int dashType,
       bool appendToCombined) {
@@ -279,12 +288,20 @@ void VisualizeChannelInfidelitySweepCurves(
         cfg.noisePlacement,
         cfg.decompositionApproximationTolerance);
 
-    std::filesystem::path imageFilename = outputDir / experimentPath / ("Plot_" + GetTimestamp() + "." + cfg.plotExtension);
+    const std::string estimatorSuffix =
+        estimator.empty() ? "" : "_" + estimator;
+    std::filesystem::path imageFilename =
+        outputDir / experimentPath /
+        ("Plot" + estimatorSuffix + "_" + GetTimestamp() + "." +
+         cfg.plotExtension);
     if (ShouldInvalidateDataCache("Visualization", "")) {
       ClearCachePath(imageFilename.parent_path());
     }
 
-    std::filesystem::path dataFilename = inputDir / experimentPath / "Fit_Data.txt";
+    const std::string fitDataFilename =
+        estimator.empty() ? "Fit_Data.txt" : estimator + "_Fit_Data.txt";
+    std::filesystem::path dataFilename =
+        inputDir / experimentPath / fitDataFilename;
     if (!std::filesystem::exists(dataFilename)) {
       ++skippedMissingDataTerms;
       progressBar.EndTask("Channel Infidelity | " + physicalAxisLabel);
@@ -358,7 +375,8 @@ void VisualizeChannelInfidelitySweepCurves(
     std::filesystem::create_directories(imageFilename.parent_path());
     if (!plotInfidelity || requestedPhysicalMetric != cfg.physicalMetric) {
       plotDataFilename = imageFilename.parent_path() /
-          ("Fit_Data_" + FilesystemPathSanitizer(requestedPhysicalMetric) +
+          ((estimator.empty() ? "" : estimator + "_") +
+           "Fit_Data_" + FilesystemPathSanitizer(requestedPhysicalMetric) +
            (plotInfidelity ? "" : "_Fidelity") + ".txt");
       WriteData(plotDataFilename, {channelInfidelities, metricMeans, lowerCIs, upperCIs});
     }
@@ -378,6 +396,10 @@ void VisualizeChannelInfidelitySweepCurves(
             MakeMonoSubtitle(true, targetCircuitConfig, true, decoder, true, noise, true, encoding),
             "Simulator: " + simulatorIdentifier),
         "Noise Placement: " + NoisePlacementToString(cfg.noisePlacement));
+    if (!estimator.empty()) {
+      plotCommandConfig.subtitle =
+          AppendPlotTerm(plotCommandConfig.subtitle, "Estimator: " + estimator);
+    }
     plotCommandConfig.xMax = xMax;
     plotCommandConfig.xMin = xMin;
     plotCommandConfig.yMax = yMax;
@@ -412,6 +434,9 @@ void VisualizeChannelInfidelitySweepCurves(
       if (!monoSimulator) {
         monoPlotLabel = AppendPlotTerm(monoPlotLabel, "Simulator: " + simulatorIdentifier);
       }
+      if (!estimator.empty()) {
+        monoPlotLabel = AppendPlotTerm(monoPlotLabel, "Estimator: " + estimator);
+      }
       combinedPlotCommandConfig.dataFileInfo.emplace_back(plotDataFilename.string(), "1:2", monoPlotLabel, color, dashType);
     }
 
@@ -432,30 +457,52 @@ void VisualizeChannelInfidelitySweepCurves(
         for (const auto& encoding : cfg.encodings) {
           for (std::size_t simulatorIndex = 0; simulatorIndex < cfg.simulators.size(); ++simulatorIndex) {
             const auto& simulatorIdentifier = cfg.simulators[simulatorIndex];
-            const std::size_t dashLane = cfg.simulators.size() > 1
-                ? simulatorIndex * cfg.decoders.size() + decoderIndex
-                : decoderIndex;
-            const int dashType = DASH_TYPES[dashLane % DASH_TYPES.size()];
-            RenderChannelInfidelityPlot(
-                circuitConfig,
-                decoder,
-                noise,
-                encoding,
-                simulatorIdentifier,
-                colorShades[colorShadeIndex],
-                dashType,
-                true);
-            if (hasCompositeComponents) {
-              for (const auto& componentCircuitConfig : componentCircuitConfigs) {
-                RenderChannelInfidelityPlot(
-                    componentCircuitConfig,
-                    decoder,
-                    noise,
-                    encoding,
-                    simulatorIdentifier,
-                    colorShades[colorShadeIndex],
-                    dashType,
-                    false);
+            const std::vector<std::string> estimatorSeries =
+                simulatorIdentifier == "StabilizerState"
+                    ? cfg.estimators
+                    : std::vector<std::string>{""};
+            const std::unordered_map<std::string, std::string> estimatorColors{
+                {"IS", "#FF0000"},
+                {"NIS", "#0000FF"},
+                {"RIS", "#008000"}};
+            for (std::size_t estimatorIndex = 0;
+                 estimatorIndex < estimatorSeries.size();
+                 ++estimatorIndex) {
+              const auto& estimator = estimatorSeries[estimatorIndex];
+              const std::size_t dashLane =
+                  simulatorIndex * cfg.decoders.size() *
+                      std::max<std::size_t>(1, estimatorSeries.size()) +
+                  decoderIndex * std::max<std::size_t>(
+                      std::size_t{1}, estimatorSeries.size()) +
+                  estimatorIndex;
+              const int dashType = DASH_TYPES[dashLane % DASH_TYPES.size()];
+              const std::string seriesColor =
+                  estimatorColors.contains(estimator)
+                      ? estimatorColors.at(estimator)
+                      : colorShades[colorShadeIndex];
+              RenderChannelInfidelityPlot(
+                  circuitConfig,
+                  decoder,
+                  noise,
+                  encoding,
+                  simulatorIdentifier,
+                  estimator,
+                  seriesColor,
+                  dashType,
+                  true);
+              if (hasCompositeComponents) {
+                for (const auto& componentCircuitConfig : componentCircuitConfigs) {
+                  RenderChannelInfidelityPlot(
+                      componentCircuitConfig,
+                      decoder,
+                      noise,
+                      encoding,
+                      simulatorIdentifier,
+                      estimator,
+                      seriesColor,
+                      dashType,
+                      false);
+                }
               }
             }
           }
@@ -999,7 +1046,7 @@ void VisualizeProxyNegativity(
   combinedPlotConfig.dependentVariable = "Proxy Negativity";
   combinedPlotConfig.xMin = minNoiseParameter;
   combinedPlotConfig.xMax = maxNoiseParameter;
-  
+
   std::vector<double> noiseParameters = GenerateRange(minNoiseParameter, maxNoiseParameter, resolution);
 
   ProgressBar progressBar(seriesCount + 1);
@@ -1980,6 +2027,13 @@ void VisualizeSweepFactorCurves(
   } else if (sweepFactorRoot == "Encoding") {
     numConfigs /= cfg.encodings.size();
   }
+  std::size_t simulatorSeriesCount = 0;
+  for (const auto& simulator : cfg.simulators) {
+    simulatorSeriesCount += simulator == "StabilizerState"
+        ? cfg.estimators.size()
+        : 1;
+  }
+  numConfigs *= simulatorSeriesCount;
 
   ProgressBar progressBar(numConfigs + channelInfidelities.size());
   for (const auto& channelInfidelity : channelInfidelities) {
@@ -2050,171 +2104,206 @@ void VisualizeSweepFactorCurves(
               true);
 
           for (const auto& [sweepFactorType, componentSweepFactor] : relevantSweepFactorInfo) {
-            progressBar.StartTask();
+            for (const auto& simulator : cfg.simulators) {
+              const std::vector<std::string> estimatorSeries =
+                  simulator == "StabilizerState"
+                      ? cfg.estimators
+                      : std::vector<std::string>{""};
+              for (const auto& estimator : estimatorSeries) {
+                progressBar.StartTask();
 
-            std::filesystem::path configStem;
-            configStem /= sweepFactorType;
-            if (sweepFactorRoot != "Encoding") {
-              configStem /= encodingIdentifier;
-            }
-            if (sweepFactorRoot != "Circuit") {
-              configStem /= circuitIdentifier;
-            }
-            configStem /= noiseIdentifier;
-            configStem /= decoderIdentifier;
-            std::filesystem::path imageFilename = outputDir / configStem / ("Plot_" + ToScientificString(channelInfidelity) + "_" + GetTimestamp() + "." + cfg.plotExtension);
-            std::filesystem::create_directories(imageFilename.parent_path());
+                std::filesystem::path configStem;
+                configStem /= sweepFactorType;
+                if (sweepFactorRoot != "Encoding") {
+                  configStem /= encodingIdentifier;
+                }
+                if (sweepFactorRoot != "Circuit") {
+                  configStem /= circuitIdentifier;
+                }
+                configStem /= noiseIdentifier;
+                configStem /= decoderIdentifier;
+                configStem /= Simulator::ConstructSimulatorIdentifier(simulator, true);
+                if (!estimator.empty()) {
+                  configStem /= estimator;
+                }
+                std::filesystem::path imageFilename = outputDir / configStem / ("Plot_" + ToScientificString(channelInfidelity) + "_" + GetTimestamp() + "." + cfg.plotExtension);
+                std::filesystem::create_directories(imageFilename.parent_path());
 
-            double xMin = std::numeric_limits<double>::max();
-            double xMax = -std::numeric_limits<double>::max();
-            double yMin = std::numeric_limits<double>::max();
-            double yMax = -std::numeric_limits<double>::max();
+                double xMin = std::numeric_limits<double>::max();
+                double xMax = -std::numeric_limits<double>::max();
+                double yMin = std::numeric_limits<double>::max();
+                double yMax = -std::numeric_limits<double>::max();
 
-            std::vector<double> x, y, yLowerCI, yUpperCI;
-            std::map<std::int64_t, std::tuple<double, double, double, int>> aggregatedBySweepValue;
-            for (const auto& [sweepFactorSubtype, component] : componentSweepFactor) {
-              if (sweepFactorRoot == "Circuit") {
-                circuitIdentifier = Circuit::ConstructCircuitIdentifier(sweepFactorSubtype, true);
-              } else if (sweepFactorRoot == "Encoding") {
-                encodingIdentifier = Encoding::ConstructEncodingIdentifier(sweepFactorSubtype, true);
-              }
+                std::vector<double> x, y, yLowerCI, yUpperCI;
+                std::map<std::int64_t, std::tuple<double, double, double, int>> aggregatedBySweepValue;
+                for (const auto& [sweepFactorSubtype, component] : componentSweepFactor) {
+                  if (sweepFactorRoot == "Circuit") {
+                    circuitIdentifier = Circuit::ConstructCircuitIdentifier(sweepFactorSubtype, true);
+                  } else if (sweepFactorRoot == "Encoding") {
+                    encodingIdentifier = Encoding::ConstructEncodingIdentifier(sweepFactorSubtype, true);
+                  }
 
-              xMin = std::min(xMin, component);
-              xMax = std::max(xMax, component);
+                  xMin = std::min(xMin, component);
+                  xMax = std::max(xMax, component);
 
-              const std::string& circuitConfig =
-                  (sweepFactorRoot == "Circuit") ? sweepFactorSubtype : outermostFactor;
-              const std::string& encodingScheme =
-                  (sweepFactorRoot == "Encoding") ? sweepFactorSubtype : outermostFactor;
+                  const std::string& circuitConfig =
+                      (sweepFactorRoot == "Circuit") ? sweepFactorSubtype : outermostFactor;
+                  const std::string& encodingScheme =
+                      (sweepFactorRoot == "Encoding") ? sweepFactorSubtype : outermostFactor;
 
-              for (const auto& simulator : cfg.simulators) {
-                const std::filesystem::path experimentPath = Experiment::GetExperimentPath(
-                    circuitConfig,
-                    encodingScheme,
-                    noise,
-                    cfg.physicalMetric,
-                    simulator,
-                    decoder,
-                    cfg.noisePlacement,
-                    cfg.decompositionApproximationTolerance);
-                const std::filesystem::path dataFilename = inputDir / experimentPath / "Fit_Data.txt";
-                if (!std::filesystem::exists(dataFilename)) {
+                  const std::filesystem::path experimentPath = Experiment::GetExperimentPath(
+                      circuitConfig,
+                      encodingScheme,
+                      noise,
+                      cfg.physicalMetric,
+                      simulator,
+                      decoder,
+                      cfg.noisePlacement,
+                      cfg.decompositionApproximationTolerance);
+                  const std::string fitDataFilename =
+                      estimator.empty()
+                          ? "Fit_Data.txt"
+                          : estimator + "_Fit_Data.txt";
+                  const std::filesystem::path dataFilename =
+                      inputDir / experimentPath / fitDataFilename;
+                  if (!std::filesystem::exists(dataFilename)) {
+                    continue;
+                  }
+                  auto [targetMean, targetLowerCI, targetUpperCI] =
+                      InterpolateFromFile(dataFilename, channelInfidelity);
+                  if (std::isnan(targetMean) ||
+                      std::isnan(targetLowerCI) ||
+                      std::isnan(targetUpperCI)) {
+                    continue;
+                  }
+                  auto& [sumMean, sumLowerCI, sumUpperCI, count] =
+                      aggregatedBySweepValue[QuantizeDouble(component)];
+                  sumMean += targetMean;
+                  sumLowerCI += targetLowerCI;
+                  sumUpperCI += targetUpperCI;
+                  count++;
+                }
+                for (const auto& [sweepLane, stats] : aggregatedBySweepValue) {
+                  const double component = RepresentativeDouble(sweepLane);
+                  const auto [sumMean, sumLowerCI, sumUpperCI, count] = stats;
+                  if (count <= 0) {
+                    continue;
+                  }
+                  const double averagedMean = sumMean / count;
+                  const double averagedLowerCI = sumLowerCI / count;
+                  const double averagedUpperCI = sumUpperCI / count;
+
+                  double plotMean = averagedMean;
+                  double plotLower = averagedLowerCI;
+                  double plotUpper = averagedUpperCI;
+                  MapCollatedInfidelityToSweepPlotMetric(plotInfidelity, plotMean, plotLower, plotUpper);
+
+                  x.push_back(component);
+                  y.push_back(plotMean);
+                  yLowerCI.push_back(plotLower);
+                  yUpperCI.push_back(plotUpper);
+
+                  xMin = std::min(xMin, component);
+                  xMax = std::max(xMax, component);
+                  const double viewLow =
+                      plotInfidelity ? cfg.minLogicalView : (1.0 - cfg.maxLogicalView);
+                  const double viewHigh =
+                      plotInfidelity ? cfg.maxLogicalView : (1.0 - cfg.minLogicalView);
+                  yMin = std::min(yMin, plotLower);
+                  yMin = std::max(yMin, viewLow);
+                  yMax = std::max(yMax, plotUpper);
+                  yMax = std::min(yMax, viewHigh);
+                }
+                if (x.empty()) {
+                  progressBar.EndTask(
+                      "Visualization | " + sweepFactorRoot);
                   continue;
                 }
-                auto [targetMean, targetLowerCI, targetUpperCI] =
-                    InterpolateFromFile(dataFilename, channelInfidelity);
-                if (std::isnan(targetMean) ||
-                    std::isnan(targetLowerCI) ||
-                    std::isnan(targetUpperCI)) {
-                  continue;
+                if (xMin == xMax) {
+                  const double xPadding = std::max(1e-6, std::abs(xMin) * 0.01);
+                  xMin -= xPadding;
+                  xMax += xPadding;
                 }
-                auto& [sumMean, sumLowerCI, sumUpperCI, count] =
-                    aggregatedBySweepValue[QuantizeDouble(component)];
-                sumMean += targetMean;
-                sumLowerCI += targetLowerCI;
-                sumUpperCI += targetUpperCI;
-                count++;
+                if (sweepYLogScale) {
+                  yMin = std::max(1e-16, yMin);
+                }
+
+                combinedXMax = std::max(combinedXMax, xMax);
+                combinedYMax = std::max(combinedYMax, yMax);
+                combinedXMin = std::min(combinedXMin, xMin);
+                combinedYMin = std::min(combinedYMin, yMin);
+
+                std::filesystem::path rootDataFile = outputDir / configStem / ("Composite_Data.txt");
+                WriteData(rootDataFile, {x, y, yLowerCI, yUpperCI});
+
+                PlotCommandConfig plotCommandConfig;
+                plotCommandConfig.plotExtension = cfg.plotExtension;
+                plotCommandConfig.imageFilename = imageFilename.string();
+                plotCommandConfig.dependentVariable = sweepDependentVariable;
+                plotCommandConfig.independentVariable = formattedSweepFactorAttribute;
+                plotCommandConfig.xLogScale = cfg.sweptAxisLogScale;
+                plotCommandConfig.yLogScale = sweepYLogScale;
+                plotCommandConfig.useErrorBarsForUncertainty = !cfg.displayShadedUncertainty;
+                plotCommandConfig.xLabelFormat = "%.0f";
+                if (sweepFactorRoot == "Circuit") {
+                  plotCommandConfig.subtitle = MakeMonoSubtitle(true, sweepFactorType, true, decoder, true, noise, true, outermostFactor);
+                } else if (sweepFactorRoot == "Encoding") {
+                  plotCommandConfig.subtitle = MakeMonoSubtitle(true, outermostFactor, true, decoder, true, noise, true, sweepFactorType);
+                }
+                plotCommandConfig.subtitle +=
+                    (plotCommandConfig.subtitle.empty() ? "" : " | ") +
+                    std::string("Noise Placement: ") + NoisePlacementToString(cfg.noisePlacement);
+                plotCommandConfig.subtitle += " | Simulator: " + simulator;
+                if (!estimator.empty()) {
+                  plotCommandConfig.subtitle += " | Estimator: " + estimator;
+                }
+                plotCommandConfig.xMax = xMax;
+                plotCommandConfig.xMin = xMin;
+                plotCommandConfig.yMax = yMax;
+                plotCommandConfig.yMin = yMin;
+                const std::unordered_map<std::string, std::string> estimatorColors{
+                    {"IS", "#FF0000"},
+                    {"NIS", "#0000FF"},
+                    {"RIS", "#008000"}};
+                const std::string seriesColor =
+                    estimatorColors.contains(estimator)
+                        ? estimatorColors.at(estimator)
+                        : COLORS[colorIndex];
+                plotCommandConfig.dataFileInfo.emplace_back(
+                    rootDataFile.string(),
+                    cfg.displayShadedUncertainty ? "1:3:4" : "1:2:3:4",
+                    "",
+                    seriesColor,
+                    -1);
+                plotCommandConfig.dataFileInfo.emplace_back(rootDataFile.string(), "1:2", "", seriesColor, DASH_TYPES[dashIndex]);
+
+                ExecuteGnuplotCommand(BuildGnuplotCommand(plotCommandConfig));
+
+                combinedPlotCommandConfig.dataFileInfo.emplace_back(
+                    rootDataFile.string(),
+                    cfg.displayShadedUncertainty ? "1:3:4" : "1:2:3:4",
+                    "",
+                    seriesColor,
+                    -1);
+                std::string monoPlotLabel;
+
+                if (sweepFactorRoot == "Circuit") {
+                  monoPlotLabel = MakeMonoSubtitle(!monoCircuit, sweepFactorType, !monoDecoder, decoder, !monoNoise, noise, !monoEncoding, outermostFactor);
+                } else if (sweepFactorRoot == "Encoding") {
+                  monoPlotLabel = MakeMonoSubtitle(!monoCircuit, outermostFactor, !monoDecoder, decoder, !monoNoise, noise, !monoEncoding, sweepFactorType);
+                }
+                monoPlotLabel +=
+                    (monoPlotLabel.empty() ? "" : " | ") +
+                    std::string("Simulator: ") + simulator;
+                if (!estimator.empty()) {
+                  monoPlotLabel += " | Estimator: " + estimator;
+                }
+                combinedPlotCommandConfig.dataFileInfo.emplace_back(rootDataFile.string(), "1:2", monoPlotLabel, seriesColor, DASH_TYPES[dashIndex]);
+
+                progressBar.EndTask();
+                colorIndex = (colorIndex + 1) % COLORS.size();
               }
             }
-            for (const auto& [sweepLane, stats] : aggregatedBySweepValue) {
-              const double component = RepresentativeDouble(sweepLane);
-              const auto [sumMean, sumLowerCI, sumUpperCI, count] = stats;
-              if (count <= 0) {
-                continue;
-              }
-              const double averagedMean = sumMean / count;
-              const double averagedLowerCI = sumLowerCI / count;
-              const double averagedUpperCI = sumUpperCI / count;
-
-              double plotMean = averagedMean;
-              double plotLower = averagedLowerCI;
-              double plotUpper = averagedUpperCI;
-              MapCollatedInfidelityToSweepPlotMetric(plotInfidelity, plotMean, plotLower, plotUpper);
-
-              x.push_back(component);
-              y.push_back(plotMean);
-              yLowerCI.push_back(plotLower);
-              yUpperCI.push_back(plotUpper);
-
-              xMin = std::min(xMin, component);
-              xMax = std::max(xMax, component);
-              const double viewLow =
-                  plotInfidelity ? cfg.minLogicalView : (1.0 - cfg.maxLogicalView);
-              const double viewHigh =
-                  plotInfidelity ? cfg.maxLogicalView : (1.0 - cfg.minLogicalView);
-              yMin = std::min(yMin, plotLower);
-              yMin = std::max(yMin, viewLow);
-              yMax = std::max(yMax, plotUpper);
-              yMax = std::min(yMax, viewHigh);
-            }
-            if (x.empty()) {
-              continue;
-            }
-            if (xMin == xMax) {
-              const double xPadding = std::max(1e-6, std::abs(xMin) * 0.01);
-              xMin -= xPadding;
-              xMax += xPadding;
-            }
-            if (sweepYLogScale) {
-              yMin = std::max(1e-16, yMin);
-            }
-
-            combinedXMax = std::max(combinedXMax, xMax);
-            combinedYMax = std::max(combinedYMax, yMax);
-            combinedXMin = std::min(combinedXMin, xMin);
-            combinedYMin = std::min(combinedYMin, yMin);
-
-            std::filesystem::path rootDataFile = outputDir / configStem / ("Composite_Data.txt");
-            WriteData(rootDataFile, {x, y, yLowerCI, yUpperCI});
-
-            PlotCommandConfig plotCommandConfig;
-            plotCommandConfig.plotExtension = cfg.plotExtension;
-            plotCommandConfig.imageFilename = imageFilename.string();
-            plotCommandConfig.dependentVariable = sweepDependentVariable;
-            plotCommandConfig.independentVariable = formattedSweepFactorAttribute;
-            plotCommandConfig.xLogScale = cfg.sweptAxisLogScale;
-            plotCommandConfig.yLogScale = sweepYLogScale;
-            plotCommandConfig.useErrorBarsForUncertainty = !cfg.displayShadedUncertainty;
-            plotCommandConfig.xLabelFormat = "%.0f";
-            if (sweepFactorRoot == "Circuit") {
-              plotCommandConfig.subtitle = MakeMonoSubtitle(true, sweepFactorType, true, decoder, true, noise, true, outermostFactor);
-            } else if (sweepFactorRoot == "Encoding") {
-              plotCommandConfig.subtitle = MakeMonoSubtitle(true, outermostFactor, true, decoder, true, noise, true, sweepFactorType);
-            }
-            plotCommandConfig.subtitle +=
-                (plotCommandConfig.subtitle.empty() ? "" : " | ") +
-                std::string("Noise Placement: ") + NoisePlacementToString(cfg.noisePlacement);
-            plotCommandConfig.xMax = xMax;
-            plotCommandConfig.xMin = xMin;
-            plotCommandConfig.yMax = yMax;
-            plotCommandConfig.yMin = yMin;
-            plotCommandConfig.dataFileInfo.emplace_back(
-                rootDataFile.string(),
-                cfg.displayShadedUncertainty ? "1:3:4" : "1:2:3:4",
-                "",
-                COLORS[colorIndex],
-                -1);
-            plotCommandConfig.dataFileInfo.emplace_back(rootDataFile.string(), "1:2", "", COLORS[colorIndex], DASH_TYPES[dashIndex]);
-
-            ExecuteGnuplotCommand(BuildGnuplotCommand(plotCommandConfig));
-
-            combinedPlotCommandConfig.dataFileInfo.emplace_back(
-                rootDataFile.string(),
-                cfg.displayShadedUncertainty ? "1:3:4" : "1:2:3:4",
-                "",
-                COLORS[colorIndex],
-                -1);
-            std::string monoPlotLabel;
-
-            if (sweepFactorRoot == "Circuit") {
-              monoPlotLabel = MakeMonoSubtitle(!monoCircuit, sweepFactorType, !monoDecoder, decoder, !monoNoise, noise, !monoEncoding, outermostFactor);
-            } else if (sweepFactorRoot == "Encoding") {
-              monoPlotLabel = MakeMonoSubtitle(!monoCircuit, outermostFactor, !monoDecoder, decoder, !monoNoise, noise, !monoEncoding, sweepFactorType);
-            }
-            combinedPlotCommandConfig.dataFileInfo.emplace_back(rootDataFile.string(), "1:2", monoPlotLabel, COLORS[colorIndex], DASH_TYPES[dashIndex]);
-
-            progressBar.EndTask();
-            colorIndex = (colorIndex + 1) % COLORS.size();
           }
         }
         dashIndex = (dashIndex + 1) % DASH_TYPES.size();
@@ -2255,7 +2344,7 @@ std::string BuildGnuplotCommand(
   gnuplotCommand << "set output '" << cfg.imageFilename << "'\n";
   gnuplotCommand << "set title \"" << cfg.dependentVariable << " vs " << cfg.independentVariable;
   if (!cfg.subtitle.empty()) {
-    gnuplotCommand << "\\n" 
+    gnuplotCommand << "\\n"
                    << cfg.subtitle;
   }
   gnuplotCommand << "\"\n"

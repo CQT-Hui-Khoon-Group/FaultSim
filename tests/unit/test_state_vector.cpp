@@ -158,6 +158,29 @@ TEST_F(StateVectorTest, BellStateMzOutcomesValid) {
   ExpectCorrelatedPauliOutcomes(std::vector<std::int8_t>{meas.at(0), meas.at(1)});
 }
 
+TEST_F(StateVectorTest, ConditionedResetReportsProbabilitiesAndPreservesBellBranch) {
+  for (const bool measuredOne : {false, true}) {
+    StateVector state(2, rng);
+    state.H({0});
+    state.CNOT({0, 1});
+
+    state.BeginConditionedMeasurements({measuredOne});
+    state.RZ({0});
+    const std::vector<std::int8_t> partnerOutcome = state.MZ({1});
+    const std::vector<SimulatorBase::MeasurementResult> measurements =
+        state.EndConditionedMeasurements();
+
+    ASSERT_EQ(measurements.size(), 2U);
+    EXPECT_EQ(measurements[0].measuredOne, measuredOne);
+    EXPECT_DOUBLE_EQ(measurements[0].plusProbability, 0.5);
+    EXPECT_DOUBLE_EQ(measurements[0].minusProbability, 0.5);
+    ASSERT_TRUE(measurements[0].branchDecisionIndex.has_value());
+    EXPECT_EQ(measurements[0].branchDecisionIndex.value(), 0U);
+    EXPECT_FALSE(measurements[1].branchDecisionIndex.has_value());
+    EXPECT_EQ(partnerOutcome.at(0), measuredOne ? -1 : 1);
+  }
+}
+
 TEST_F(StateVectorTest, BellStatePeekPauliExpectations) {
   StateVector state(2, rng);
   std::unordered_map<std::uint64_t, std::int8_t> meas;

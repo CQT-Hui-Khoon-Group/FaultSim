@@ -45,6 +45,12 @@ std::unique_ptr<SimulatorBase> StabilizerState::Clone() const {
   return std::make_unique<StabilizerState>(*this);
 }
 
+void StabilizerState::ReseedMeasurementRNG(
+    const std::optional<std::uint64_t> seed) {
+  const std::uint64_t resolvedSeed = ReseedRandomEngine(rng, seed);
+  state.rng.seed(resolvedSeed);
+}
+
 uint64_t StabilizerState::GetNumQubits() const {
   return state.inv_state.num_qubits;
 }
@@ -413,14 +419,26 @@ void StabilizerState::Y(const std::vector<std::uint64_t>& qubits) {
 }
 
 void StabilizerState::RZ(const std::vector<std::uint64_t>& qubits) {
+  if (ConditionedMeasurementsActive()) {
+    SimulatorBase::RZ(qubits);
+    return;
+  }
   ApplyStimSingleQubitGate(stim::GateType::R, qubits);
 }
 
 void StabilizerState::RX(const std::vector<std::uint64_t>& qubits) {
+  if (ConditionedMeasurementsActive()) {
+    SimulatorBase::RX(qubits);
+    return;
+  }
   ApplyStimSingleQubitGate(stim::GateType::RX, qubits);
 }
 
 void StabilizerState::RY(const std::vector<std::uint64_t>& qubits) {
+  if (ConditionedMeasurementsActive()) {
+    SimulatorBase::RY(qubits);
+    return;
+  }
   ApplyStimSingleQubitGate(stim::GateType::RY, qubits);
 }
 
@@ -623,29 +641,47 @@ std::vector<std::int8_t> StabilizerState::ApplyStimMeasurement(
             "StabilizerState::ApplyStimMeasurement : unsupported Stim measurement gate");
     }
 
-    const std::array<stim::GateTarget, 1> singleTarget = {stim::GateTarget{target}};
-    const stim::CircuitInstruction instruction{gate, {}, singleTarget, ""};
+    const double plusProbability = peekOutcome < 0 ? 0.0 :
+        (peekOutcome > 0 ? 1.0 : 0.5);
+    const double minusProbability = 1.0 - plusProbability;
+    const MeasurementControl control = PrepareMeasurement(
+        plusProbability,
+        minusProbability);
+
+    std::pair<bool, StimPauliString> measurement{false, StimPauliString(0)};
     switch (gate) {
       case stim::GateType::M:
-        state.do_MZ(instruction);
+        measurement = state.measure_kickback_z(stim::GateTarget{target});
         break;
       case stim::GateType::MX:
-        state.do_MX(instruction);
+        measurement = state.measure_kickback_x(stim::GateTarget{target});
         break;
       case stim::GateType::MY:
-        state.do_MY(instruction);
+        measurement = state.measure_kickback_y(stim::GateTarget{target});
         break;
       default:
         throw std::invalid_argument(
             "StabilizerState::ApplyStimMeasurement : unsupported Stim measurement gate");
     }
 
-    const bool measuredOne = state.measurement_record.lookback(1);
-    if (peekOutcome == 0) {
-      outcomes.push_back(measuredOne ? static_cast<std::int8_t>(-2) : static_cast<std::int8_t>(2));
-    } else {
-      outcomes.push_back(measuredOne ? static_cast<std::int8_t>(-1) : static_cast<std::int8_t>(1));
+    bool measuredOne = measurement.first;
+    if (control.forcedMeasuredOne.has_value() &&
+        measuredOne != control.forcedMeasuredOne.value()) {
+      if (measurement.second.num_qubits == 0) {
+        throw std::logic_error(
+            "StabilizerState::ApplyStimMeasurement: cannot change a deterministic measurement.");
+      }
+      // Stim returns a kickback Pauli for an intrinsically random measurement. Applying it
+      // moves the tableau to the opposite post-measurement branch; update Stim's record too.
+      state.paulis(measurement.second);
+      measuredOne = control.forcedMeasuredOne.value();
+      state.measurement_record.storage.back() = measuredOne;
     }
+    outcomes.push_back(CompleteMeasurement(
+        control,
+        measuredOne,
+        plusProbability,
+        minusProbability));
   }
   return outcomes;
 }
