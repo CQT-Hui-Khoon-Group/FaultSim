@@ -38,6 +38,30 @@ bool IsFiniteChannelDouble(
       exponentMask;
 }
 
+// Stable-region producers and consumers use this same normalized support
+// threshold so an accepted in-memory reference remains acceptable on reload.
+bool HasStableReferenceCoefficientMagnitudes(
+    const std::unordered_map<std::string, double>& distribution) {
+  const auto identityIt = distribution.find("I");
+  if (identityIt == distribution.end()) {
+    return false;
+  }
+  const double gamma = 1.0 - identityIt->second;
+  if (!(gamma > 0.0) ||
+      !IsFiniteChannelDouble(gamma)) {
+    return false;
+  }
+  for (const auto& [label, coefficient] : distribution) {
+    if (label != "I" &&
+        (!IsFiniteChannelDouble(coefficient) ||
+         std::abs(coefficient / gamma) <
+             STABLE_DISTRIBUTION_MINIMUM_NORMALIZED_MAGNITUDE)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 std::unordered_map<std::string, double> LoadDistributionMap(
     const std::filesystem::path& filePath) {
   std::ifstream file(filePath, std::ios::binary);
@@ -980,13 +1004,15 @@ ChannelBase::LoadStableChannelDistributionRegionsFromFile(
       throw std::runtime_error(
           "ChannelBase::LoadStableChannelDistributionRegionsFromFile: invalid nonidentity scale.");
     }
+    if (!HasStableReferenceCoefficientMagnitudes(
+            region.referenceDistribution)) {
+      throw std::runtime_error(
+          "ChannelBase::LoadStableChannelDistributionRegionsFromFile: invalid stable-region coefficient.");
+    }
     for (const auto& [label, coefficient] :
          region.referenceDistribution) {
       if (!stabilizerPTMs.contains(label) ||
-          !IsFiniteChannelDouble(coefficient) ||
-          (label != "I" &&
-           std::abs(coefficient / gamma) <
-               STABLE_DISTRIBUTION_MINIMUM_NORMALIZED_MAGNITUDE)) {
+          !IsFiniteChannelDouble(coefficient)) {
         throw std::runtime_error(
             "ChannelBase::LoadStableChannelDistributionRegionsFromFile: invalid stable-region coefficient.");
       }
@@ -1436,6 +1462,118 @@ ChannelBase::ConstructStableChannelDistributionRegions(
         std::max(1.0, targetResidual.norm());
   };
 
+  // Remove numerical-zero support only through a fresh restricted solve. This
+  // preserves labels that are actually required for exact reconstruction.
+  const auto TryRemoveNumericallyZeroReferenceLabels =
+      [&](double infidelity,
+          std::unordered_map<std::string, double> distribution)
+      -> std::optional<std::unordered_map<std::string, double>> {
+    const Eigen::MatrixXd& channelPTM =
+        GetChannelPTM(infidelity);
+    const auto& unrestricted =
+        GetUnrestrictedDistribution(infidelity);
+    const double unrestrictedNegativity =
+        std::max(
+            0.0,
+            0.5 *
+                (CalculateDistributionProxyL1(
+                     unrestricted) -
+                 1.0));
+
+    while (!HasStableReferenceCoefficientMagnitudes(
+        distribution)) {
+      const double gamma =
+          1.0 - distribution.at("I");
+      std::vector<std::pair<std::string, double>>
+          numericallyZeroLabels;
+      for (const auto& [label, coefficient] : distribution) {
+        if (label != "I" &&
+            std::abs(coefficient / gamma) <
+                STABLE_DISTRIBUTION_MINIMUM_NORMALIZED_MAGNITUDE) {
+          numericallyZeroLabels.emplace_back(
+              label,
+              std::abs(coefficient / gamma));
+        }
+      }
+      std::sort(
+          numericallyZeroLabels.begin(),
+          numericallyZeroLabels.end(),
+          [](const auto& lhs, const auto& rhs) {
+            if (lhs.second != rhs.second) {
+              return lhs.second < rhs.second;
+            }
+            return lhs.first < rhs.first;
+          });
+
+      const auto TryReducedSupport =
+          [&](const std::unordered_map<std::string, double>&
+                  reducedSupport)
+          -> std::optional<std::unordered_map<std::string, double>> {
+        if (reducedSupport.size() <= 1) {
+          return std::nullopt;
+        }
+        try {
+          auto reducedDistribution =
+              CalculateRestrictedMinimum(
+                  channelPTM,
+                  infidelity,
+                  BuildBasis(reducedSupport));
+          const double reducedNegativity =
+              std::max(
+                  0.0,
+                  0.5 *
+                      (CalculateDistributionProxyL1(
+                           reducedDistribution) -
+                       1.0));
+          if (NormalizedReconstructionError(
+                  reducedDistribution,
+                  channelPTM) <=
+                  STABLE_DISTRIBUTION_NORMALIZED_RECONSTRUCTION_TOLERANCE &&
+              reducedNegativity <=
+                  STABLE_DISTRIBUTION_NEGATIVITY_FACTOR *
+                          unrestrictedNegativity +
+                      1e-10) {
+            return reducedDistribution;
+          }
+        } catch (const std::runtime_error&) {
+        }
+        return std::nullopt;
+      };
+
+      auto reducedSupport = distribution;
+      for (const auto& [label, magnitude] :
+           numericallyZeroLabels) {
+        (void)magnitude;
+        reducedSupport.erase(label);
+      }
+      if (auto reducedDistribution =
+              TryReducedSupport(reducedSupport)) {
+        distribution =
+            std::move(*reducedDistribution);
+        continue;
+      }
+
+      bool removedLabel = false;
+      for (const auto& [label, magnitude] :
+           numericallyZeroLabels) {
+        (void)magnitude;
+        reducedSupport = distribution;
+        reducedSupport.erase(label);
+        if (auto reducedDistribution =
+                TryReducedSupport(reducedSupport)) {
+          distribution =
+              std::move(*reducedDistribution);
+          removedLabel = true;
+          break;
+        }
+      }
+      if (!removedLabel) {
+        return std::nullopt;
+      }
+    }
+    return distribution;
+  };
+
   const auto ConstructCompactReference =
       [&](double infidelity) {
     const auto& unrestricted =
@@ -1639,7 +1777,16 @@ ChannelBase::ConstructStableChannelDistributionRegions(
         }
       }
     }
-    return exactCandidate;
+    auto cleanedCandidate =
+        TryRemoveNumericallyZeroReferenceLabels(
+            infidelity,
+            std::move(exactCandidate));
+    if (!cleanedCandidate) {
+      throw std::runtime_error(
+          "ChannelBase::ConstructStableChannelDistributionRegions: unable to remove numerically zero reference labels at infidelity " +
+          ToScientificString(infidelity) + ".");
+    }
+    return std::move(*cleanedCandidate);
   };
 
   std::vector<double> validationInfidelities =
@@ -2029,14 +2176,15 @@ ChannelBase::ConstructStableChannelDistributionRegions(
             rhs.validationIndices.front();
       });
 
-  for (auto& draft : drafts) {
-    struct ReferenceCandidate {
-      std::int64_t lane = 0;
-      double minimumMagnitude = 0.0;
-      double negativity = 0.0;
-      std::unordered_map<std::string, double>
-          distribution;
-    };
+  struct ReferenceCandidate {
+    std::int64_t lane = 0;
+    double minimumMagnitude = 0.0;
+    double negativity = 0.0;
+    std::unordered_map<std::string, double>
+        distribution;
+  };
+  const auto TrySelectStableReference =
+      [&](RegionDraft& draft) {
     std::vector<ReferenceCandidate> candidates;
     for (const std::size_t index :
          draft.validationIndices) {
@@ -2052,7 +2200,8 @@ ChannelBase::ConstructStableChannelDistributionRegions(
         candidates.push_back({
             QuantizeDouble(
                 validationInfidelities.at(index)),
-            MinimumNormalizedMagnitude(distribution),
+            MinimumNormalizedMagnitude(
+                distribution),
             std::max(0.0, 0.5 * (proxyL1 - 1.0)),
             std::move(distribution)});
       } catch (const std::runtime_error&) {
@@ -2083,9 +2232,17 @@ ChannelBase::ConstructStableChannelDistributionRegions(
           }
           return lhs.lane < rhs.lane;
         });
-    bool selected = false;
     for (auto& candidate : candidates) {
       try {
+        auto cleanedDistribution =
+            TryRemoveNumericallyZeroReferenceLabels(
+                RepresentativeDouble(candidate.lane),
+                std::move(candidate.distribution));
+        if (!cleanedDistribution) {
+          continue;
+        }
+        candidate.distribution =
+            std::move(*cleanedDistribution);
         for (const std::size_t index :
              draft.validationIndices) {
           (void)SolveTarget(
@@ -2097,28 +2254,66 @@ ChannelBase::ConstructStableChannelDistributionRegions(
             std::move(candidate.distribution);
         draft.referenceLane =
             candidate.lane;
-        selected = true;
-        break;
+        return true;
       } catch (const std::runtime_error&) {
       }
     }
-    if (!selected) {
-      for (const std::size_t index :
-           draft.validationIndices) {
-        try {
-          (void)SolveTarget(
-              index,
-              draft.referenceLane,
-              draft.referenceDistribution);
-        } catch (const std::runtime_error& error) {
-          throw std::runtime_error(
-              "ChannelBase::ConstructStableChannelDistributionRegions: provisional region reference failed at validation infidelity " +
-              ToScientificString(
-                  validationInfidelities.at(index)) +
-              ": " + error.what());
-        }
-      }
+    return false;
+  };
+
+  for (std::size_t draftIndex = 0;
+       draftIndex < drafts.size();) {
+    if (TrySelectStableReference(
+            drafts[draftIndex])) {
+      ++draftIndex;
+      continue;
     }
+
+    const auto& validationIndices =
+        drafts[draftIndex].validationIndices;
+    if (validationIndices.size() == 1) {
+      const double infidelity =
+          validationInfidelities.at(
+              validationIndices.front());
+      try {
+        drafts[draftIndex].referenceDistribution =
+            ConstructCompactReference(infidelity);
+        drafts[draftIndex].referenceLane =
+            QuantizeDouble(infidelity);
+      } catch (const std::runtime_error& error) {
+        throw std::runtime_error(
+            "ChannelBase::ConstructStableChannelDistributionRegions: no numerically stable reference distribution exists at infidelity " +
+            ToScientificString(infidelity) +
+            ": " + error.what());
+      }
+      ++draftIndex;
+      continue;
+    }
+
+    // No reference lane has stable nonzero support across the whole draft.
+    // Split it and independently select a reference for each contiguous half.
+    const std::size_t splitOffset =
+        validationIndices.size() / 2;
+    RegionDraft rightDraft =
+        drafts[draftIndex];
+    rightDraft.validationIndices.assign(
+        validationIndices.begin() +
+            CheckedIntegerCast<std::ptrdiff_t>(
+                splitOffset,
+                "stable reference split offset"),
+        validationIndices.end());
+    drafts[draftIndex].validationIndices.erase(
+        drafts[draftIndex].validationIndices.begin() +
+            CheckedIntegerCast<std::ptrdiff_t>(
+                splitOffset,
+                "stable reference split offset"),
+        drafts[draftIndex].validationIndices.end());
+    drafts.insert(
+        drafts.begin() +
+            CheckedIntegerCast<std::ptrdiff_t>(
+                draftIndex + 1,
+                "stable reference split insertion index"),
+        std::move(rightDraft));
   }
 
   std::vector<std::int64_t> boundaries;
@@ -2242,6 +2437,16 @@ ChannelBase::ConstructStableChannelDistributionRegions(
             throw std::runtime_error(
                 "bridge basis does not reconstruct the normalized residual");
           }
+          auto cleanedBridgeDistribution =
+              TryRemoveNumericallyZeroReferenceLabels(
+                  bridgeInfidelity,
+                  std::move(bridgeDistribution));
+          if (!cleanedBridgeDistribution) {
+            throw std::runtime_error(
+                "bridge basis has numerically zero reference labels");
+          }
+          bridgeDistribution =
+              std::move(*cleanedBridgeDistribution);
         } catch (const std::runtime_error&) {
           bridgeDistribution =
               ConstructCompactReference(
