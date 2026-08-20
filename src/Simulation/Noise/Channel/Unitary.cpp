@@ -656,71 +656,100 @@ void Unitary::GenerateRandomRotation() {
           ConstructStableChannelDistributionRegions(2);
 
       std::vector<std::unordered_map<std::string, double>> nonidentitySamplingDists;
-      for (const auto& infidelity : infidelities) {
-        if (infidelity < minimumStableInfidelity) {
-          continue;
-        }
-
-        auto [krausOperators, channelStrength] = ComputeKrausOperators(infidelity, 1);
-        (void)(channelStrength);
-        auto channelPTM = ComputePauliTransferMatrix(krausOperators);
-        const std::int64_t infidelityLane = QuantizeDouble(infidelity);
-        const auto regionIt = std::find_if(
-            oneQubitStableRegions.begin(),
-            oneQubitStableRegions.end(),
-            [infidelityLane](const StableChannelDistributionRegion& region) {
-              return infidelityLane >= region.minimumChannelInfidelityLane &&
-                  infidelityLane < region.maximumChannelInfidelityLaneExclusive;
-            });
-        if (regionIt == oneQubitStableRegions.end()) {
-          throw std::runtime_error(
-              "Unitary::GenerateRandomRotation: stable regions do not cover a validation target.");
-        }
-        auto distribution = CalculateRestrictedChannelDistribution(
-            channelPTM,
-            infidelity,
-            regionIt->referenceDistribution);
-        auto samplingDist = CalculateSamplingDistribution(distribution);
-        double negativity = 0;
-        double maxWeight = 0;
-        double exactSum = 0.0;
-        double identityWeight = 0.0;
-        if (distribution.contains("I")) {
-          identityWeight = distribution.at("I");
-        }
-        for (const auto& [stabilizerOpName, qprob] : distribution) {
-          if (qprob < 0.0) {
-            negativity += std::abs(qprob);
+      for (const std::size_t numQubits :
+           {std::size_t{1}, std::size_t{2}}) {
+        const auto& stableRegions =
+            numQubits == 1
+                ? oneQubitStableRegions
+                : twoQubitStableRegions;
+        for (const auto& infidelity : infidelities) {
+          if (infidelity < minimumStableInfidelity) {
+            continue;
           }
-          exactSum += qprob;
-          maxWeight = std::max(maxWeight, std::abs(qprob) / samplingDist.at(stabilizerOpName));
-        }
-        double absoluteNonIdentityWeightSum = 1 + 2 * negativity - identityWeight;
 
-        double proxyNegativity = negativity / (1 - identityWeight);
-
-        std::unordered_map<std::string, double> nonidentitySamplingDist;
-        for (const auto& [stabilizerOpName, qprob] : distribution) {
-          if (stabilizerOpName != "I") {
-            nonidentitySamplingDist[stabilizerOpName] = std::abs(qprob) / absoluteNonIdentityWeightSum;
+          auto [krausOperators, channelStrength] =
+              ComputeKrausOperators(
+                  infidelity,
+                  numQubits);
+          (void)(channelStrength);
+          auto channelPTM =
+              ComputePauliTransferMatrix(krausOperators);
+          const std::int64_t infidelityLane =
+              QuantizeDouble(infidelity);
+          const auto regionIt = std::find_if(
+              stableRegions.begin(),
+              stableRegions.end(),
+              [infidelityLane](const StableChannelDistributionRegion& region) {
+                return infidelityLane >= region.minimumChannelInfidelityLane &&
+                    infidelityLane < region.maximumChannelInfidelityLaneExclusive;
+              });
+          if (regionIt == stableRegions.end()) {
+            throw std::runtime_error(
+                "Unitary::GenerateRandomRotation: stable regions do not cover a validation target.");
           }
-        }
-        nonidentitySamplingDists.push_back(nonidentitySamplingDist);
+          auto distribution =
+              CalculateRestrictedChannelDistribution(
+                  channelPTM,
+                  infidelity,
+                  regionIt->referenceDistribution);
+          auto samplingDist =
+              CalculateSamplingDistribution(distribution);
+          double negativity = 0;
+          double maxWeight = 0;
+          double exactSum = 0.0;
+          double identityWeight = 0.0;
+          if (distribution.contains("I")) {
+            identityWeight = distribution.at("I");
+          }
+          for (const auto& [stabilizerOpName, qprob] : distribution) {
+            if (qprob < 0.0) {
+              negativity += std::abs(qprob);
+            }
+            exactSum += qprob;
+            maxWeight =
+                std::max(
+                    maxWeight,
+                    std::abs(qprob) /
+                        samplingDist.at(stabilizerOpName));
+          }
+          double absoluteNonIdentityWeightSum =
+              1 + 2 * negativity - identityWeight;
 
-        (void)(proxyNegativity);
-        if (std::abs(1.0 - exactSum) > infidelity / 100 ||
-            negativity < infidelity / 100) {
-          valid = false;
-        }
-        if (Verbose()) {
-          std::cout << std::scientific << "\tInfidelity: " << infidelity
-                    << " | Negativity: " << negativity
-                    << " | Exact Dist. Precision: " << std::abs(1.0 - exactSum)
-                    << std::fixed << "\n";
+          double proxyNegativity =
+              negativity / (1 - identityWeight);
+
+          std::unordered_map<std::string, double>
+              nonidentitySamplingDist;
+          for (const auto& [stabilizerOpName, qprob] : distribution) {
+            if (stabilizerOpName != "I") {
+              nonidentitySamplingDist[stabilizerOpName] =
+                  std::abs(qprob) /
+                  absoluteNonIdentityWeightSum;
+            }
+          }
+          nonidentitySamplingDists.push_back(
+              nonidentitySamplingDist);
+
+          (void)(proxyNegativity);
+          if (std::abs(1.0 - exactSum) > infidelity / 100 ||
+              negativity < infidelity / 100) {
+            valid = false;
+          }
+          if (Verbose()) {
+            std::cout << std::scientific
+                      << "\tQubits: " << numQubits
+                      << " | Infidelity: " << infidelity
+                      << " | Negativity: " << negativity
+                      << " | Exact Dist. Precision: " << std::abs(1.0 - exactSum)
+                      << std::fixed << "\n";
+          }
+          if (!valid) {
+            lastValidationFailure =
+                "candidate failed Kraus, reconstruction, or negativity validation";
+            break;
+          }
         }
         if (!valid) {
-          lastValidationFailure =
-              "candidate failed Kraus, reconstruction, or negativity validation";
           break;
         }
       }
