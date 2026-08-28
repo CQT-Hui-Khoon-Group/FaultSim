@@ -1170,6 +1170,42 @@ TEST_F(ChannelImplementationsStandaloneTest, DirectStableConstructionIgnoresChan
 }
 
 ///////////////////////////////////////////
+/// @brief Constructed stable regions satisfy runtime continuation and preserve reference labels.
+///////////////////////////////////////////
+TEST_F(ChannelImplementationsStandaloneTest, ConstructedStableRegionsSatisfyRuntimeContinuation) {
+    ScopedResourcesPath scopedResources(
+        std::filesystem::temp_directory_path() /
+        "FaultSimStableRegionRuntimeContinuation");
+    StableDistributionConstructionProbe channel;
+    const auto stableRegions = channel.ConstructStableRegions();
+    const auto& stabilizerPTMs = GetStabilizerChannelPTMs(1);
+
+    ASSERT_FALSE(stableRegions.empty());
+    for (const double infidelity : GenerateRange(1e-8, 1e-1, 65, true)) {
+        const std::int64_t infidelityLane = QuantizeDouble(infidelity);
+        const auto regionIt = std::find_if(
+            stableRegions.begin(),
+            stableRegions.end(),
+            [infidelityLane](const StableChannelDistributionRegion& region) {
+                return infidelityLane >= region.minimumChannelInfidelityLane &&
+                    infidelityLane < region.maximumChannelInfidelityLaneExclusive;
+            });
+        ASSERT_NE(regionIt, stableRegions.end());
+
+        const auto distribution = CalculateRestrictedChannelDistribution(
+            channel.GetPauliTransferMatrix(infidelity, 1),
+            infidelity,
+            regionIt->referenceDistribution,
+            stabilizerPTMs);
+        ASSERT_EQ(distribution.size(), regionIt->referenceDistribution.size());
+        for (const auto& [label, coefficient] : regionIt->referenceDistribution) {
+            (void)coefficient;
+            EXPECT_TRUE(distribution.contains(label));
+        }
+    }
+}
+
+///////////////////////////////////////////
 /// @brief General five-rate two-qubit amplitude damping: CPTP, PTM, and |11> population decay.
 ///////////////////////////////////////////
 TEST_F(ChannelImplementationsTest, AmplitudeDampingGeneralRatesTwoQubit) {

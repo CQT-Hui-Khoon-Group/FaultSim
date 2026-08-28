@@ -3962,8 +3962,6 @@ StabilizeRestrictedDistributionByContinuation(
   }
 
   std::vector<double> solvedColumns;
-  int solverStatus = -1;
-  int solverProblemStatus = -1;
   const auto SolveContinuationModel = [&]() {
     auto modelLowerBounds = lowerBounds;
     auto modelUpperBounds = upperBounds;
@@ -3985,9 +3983,6 @@ StabilizeRestrictedDistributionByContinuation(
     if (!model.isProvenOptimal()) {
       model.primal();
     }
-    solverStatus = model.status();
-    solverProblemStatus =
-        model.problemStatus();
     if (!model.isProvenOptimal() ||
         model.primalColumnSolution() == nullptr) {
       return false;
@@ -4003,66 +3998,68 @@ StabilizeRestrictedDistributionByContinuation(
   // sign branch. A target coefficient may cross zero because rejection only
   // requires the target sampling support to be contained in the selected
   // reference support. Stored region references are validated separately to
-  // contain no numerically zero nonidentity coefficient.
-  if (!SolveContinuationModel()) {
-    throw std::runtime_error(
-        "CalculateRestrictedChannelDistribution: compact continuation LP failed; solver_status=" +
-        std::to_string(solverStatus) +
-        ", problem_status=" +
-        std::to_string(solverProblemStatus) +
-        ".");
-  }
-
-  const Eigen::Map<const Eigen::VectorXd> solution(
-      solvedColumns.data(),
-      variableCount);
-  const Eigen::VectorXd proxyWeights =
-      solution.head(numLabels);
-  const double equationResidual =
-      (affineMatrix * proxyWeights - target).norm();
-  const double proxyWeightSum =
-      proxyWeights.sum();
-  const double proxyL1 =
-      proxyWeights.lpNorm<1>();
-  if (!proxyWeights.allFinite() ||
-      !std::isfinite(equationResidual) ||
-      equationResidual >
-          STABLE_DISTRIBUTION_MINIMAX_VALIDATION_TOLERANCE *
-              std::max(1.0, target.norm()) ||
-      std::abs(proxyWeightSum - 1.0) >
-          STABLE_DISTRIBUTION_MINIMAX_VALIDATION_TOLERANCE ||
-      proxyL1 >
-          maximumProxyL1 +
-              STABLE_DISTRIBUTION_MINIMAX_VALIDATION_TOLERANCE) {
-    throw std::runtime_error(
-        "CalculateRestrictedChannelDistribution: compact continuation LP failed validation; residual=" +
-        ToScientificString(equationResidual) +
-        ", proxy_sum_error=" +
-        ToScientificString(
-            std::abs(proxyWeightSum - 1.0)) +
-        ", proxy_l1=" +
-        ToScientificString(proxyL1) +
-        ", maximum_proxy_l1=" +
-        ToScientificString(maximumProxyL1) +
-        ".");
-  }
-
+  // contain no numerically zero nonidentity coefficient. If the minimax
+  // continuation fails, the restricted minimum remains an exact fallback;
+  // zero-valued reference labels are retained to preserve that support.
   std::unordered_map<std::string, double> stabilized;
   stabilized.reserve(referenceDistribution.size());
-  stabilized["I"] = identityWeight;
-  for (int labelIndex = 0;
-       labelIndex < numLabels;
-       ++labelIndex) {
-    const double coefficient =
-        gamma * proxyWeights(labelIndex);
-    if (!std::isfinite(coefficient)) {
+  if (SolveContinuationModel()) {
+    const Eigen::Map<const Eigen::VectorXd> solution(
+        solvedColumns.data(),
+        variableCount);
+    const Eigen::VectorXd proxyWeights =
+        solution.head(numLabels);
+    const double equationResidual =
+        (affineMatrix * proxyWeights - target).norm();
+    const double proxyWeightSum =
+        proxyWeights.sum();
+    const double proxyL1 =
+        proxyWeights.lpNorm<1>();
+    if (!proxyWeights.allFinite() ||
+        !std::isfinite(equationResidual) ||
+        equationResidual >
+            STABLE_DISTRIBUTION_MINIMAX_VALIDATION_TOLERANCE *
+                std::max(1.0, target.norm()) ||
+        std::abs(proxyWeightSum - 1.0) >
+            STABLE_DISTRIBUTION_MINIMAX_VALIDATION_TOLERANCE ||
+        proxyL1 >
+            maximumProxyL1 +
+                STABLE_DISTRIBUTION_MINIMAX_VALIDATION_TOLERANCE) {
       throw std::runtime_error(
-          "CalculateRestrictedChannelDistribution: continuation produced a nonfinite coefficient.");
+          "CalculateRestrictedChannelDistribution: compact continuation LP failed validation; residual=" +
+          ToScientificString(equationResidual) +
+          ", proxy_sum_error=" +
+          ToScientificString(
+              std::abs(proxyWeightSum - 1.0)) +
+          ", proxy_l1=" +
+          ToScientificString(proxyL1) +
+          ", maximum_proxy_l1=" +
+          ToScientificString(maximumProxyL1) +
+          ".");
     }
-    stabilized[labels[CheckedIntegerCast<std::size_t>(
-        labelIndex,
-        "restricted continuation output label")]] =
-        coefficient;
+
+    stabilized["I"] = identityWeight;
+    for (int labelIndex = 0;
+         labelIndex < numLabels;
+         ++labelIndex) {
+      const double coefficient =
+          gamma * proxyWeights(labelIndex);
+      if (!std::isfinite(coefficient)) {
+        throw std::runtime_error(
+            "CalculateRestrictedChannelDistribution: continuation produced a nonfinite coefficient.");
+      }
+      stabilized[labels[CheckedIntegerCast<std::size_t>(
+          labelIndex,
+          "restricted continuation output label")]] =
+          coefficient;
+    }
+  } else {
+    stabilized = minimumNegativityDistribution;
+    for (const auto& [label, coefficient] :
+         referenceDistribution) {
+      (void)coefficient;
+      stabilized.try_emplace(label, 0.0);
+    }
   }
 
   double coefficientSum = 0.0;
@@ -4078,7 +4075,7 @@ StabilizeRestrictedDistributionByContinuation(
   if (std::abs(coefficientSum - 1.0) > 1e-8 ||
       !reconstructedPTM.isApprox(channelPTM, 1e-8)) {
     throw std::runtime_error(
-        "CalculateRestrictedChannelDistribution: compact continuation changed the represented channel.");
+        "CalculateRestrictedChannelDistribution: restricted distribution changed the represented channel.");
   }
   const auto samplingDistribution =
       CalculateSamplingDistribution(stabilized);
@@ -4089,13 +4086,13 @@ StabilizeRestrictedDistributionByContinuation(
     if (!std::isfinite(probability) ||
         probability < 0.0) {
       throw std::runtime_error(
-          "CalculateRestrictedChannelDistribution: compact continuation produced an invalid sampling distribution.");
+          "CalculateRestrictedChannelDistribution: restricted distribution produced an invalid sampling distribution.");
     }
     samplingSum += probability;
   }
   if (std::abs(samplingSum - 1.0) > 1e-8) {
     throw std::runtime_error(
-        "CalculateRestrictedChannelDistribution: compact continuation sampling distribution is not normalized.");
+        "CalculateRestrictedChannelDistribution: restricted sampling distribution is not normalized.");
   }
   return stabilized;
 }
