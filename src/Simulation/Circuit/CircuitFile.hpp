@@ -333,6 +333,18 @@ class CircuitFile : public CircuitBase {
         const std::string& circuitArgs);
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
+    /// @brief Loads a circuit file and returns logical-register and body-gate counts.
+    ///
+    /// Recognized leading state-preparation cycles and trailing measurement cycles are excluded
+    /// from the logical body gate count. Every remaining nonidentity operation is counted.
+    ///
+    /// @param circuitArgs CircuitFile path argument.
+    /// @return Pair whose first value is logical qubit count and second value is nonidentity body-gate count.
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    static std::pair<std::size_t, std::size_t> GetLogicalQubitAndGateCount(
+        const std::string& circuitArgs);
+
+    //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief True if any logical prep or Pauli measurement site in the loaded layout is noisy under localization.
     ///
     /// Loads the file, applies the same layout preparation as the `CircuitFile` constructor (strip ideal prep,

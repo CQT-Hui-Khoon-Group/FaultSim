@@ -104,6 +104,15 @@ class Memory : public CircuitBase {
         const std::string& circuitArgs);
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
+    /// @brief Returns metadata for the one-qubit identity memory body.
+    ///
+    /// @param circuitArgs Memory arguments, validated using the normal identifier rules.
+    /// @return `{1, 0}`: one logical qubit and no nonidentity body gates.
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    static std::pair<std::size_t, std::size_t> GetLogicalQubitAndGateCount(
+        const std::string& circuitArgs);
+
+    //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief True if logical preparation (cycle 0) or terminal measurement (cycle 2) is noisy for this Memory row.
     ///
     /// Parses `inputState` / `projectionState` from the inner Memory arguments, maps them through

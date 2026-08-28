@@ -29,6 +29,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <thread>
+#include <unordered_set>
 
 void Welcome(
     const Configurator& cfg) {
@@ -77,9 +78,16 @@ void Simulate(
         for (const auto& circuitConfig : cfg.circuitConfigs) {
           const auto resolvedCircuitConfigs = Circuit::ResolveCompositeCircuitConfigurations(circuitConfig, noiseProbe);
           for (const auto& resolvedCircuitConfig : resolvedCircuitConfigs) {
+            std::unordered_set<std::string> simulatedEncodingIdentifiers;
             for (const auto& rawEncoding : cfg.encodings) {
-              const auto componentEncodings = Encoding::GetComponentEncodingSchemes(rawEncoding);
+              const auto componentEncodings = Encoding::GetComponentEncodingSchemes(
+                  rawEncoding,
+                  resolvedCircuitConfig,
+                  noiseRange);
               for (const auto& encoding : componentEncodings) {
+                if (!simulatedEncodingIdentifiers.insert(encoding).second) {
+                  continue;
+                }
                 if (!Quiet()) {
                   std::cout << "Simulation Parameters:\n"
                             << "\tSimulator: " << simulatorIdentifier << "\n"

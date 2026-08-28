@@ -119,6 +119,18 @@ class Circuit {
         const std::string& compositeConfig);
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
+    /// @brief Returns the logical qubit count and nonidentity gate count for one concrete circuit.
+    ///
+    /// Dispatches circuit-specific loading and interpretation to the registered circuit type. The
+    /// returned pair is used when resolving circuit-dependent encoding components before simulation.
+    ///
+    /// @param circuitConfig Full concrete circuit configuration.
+    /// @return Pair whose first value is logical qubit count and second value is nonidentity gate count.
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    static std::pair<std::size_t, std::size_t> GetLogicalQubitAndGateCount(
+        const std::string& circuitConfig);
+
+    //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief True if logical state-preparation and/or measurement (SPAM) is localized as noisy for this component.
     ///
     /// Dispatches to `Memory::`, `Random::`, or `CircuitFile::HasSPAMErrors`, each of which queries

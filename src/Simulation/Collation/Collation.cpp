@@ -131,9 +131,7 @@ void Collation(
     throw std::invalid_argument("Collation: confidenceLevel must be in (0, 100).");
   }
   const auto componentCircuitConfigs = Circuit::GetComponentCircuitConfigurations(circuitConfig);
-  const auto componentEncodings = Encoding::GetComponentEncodingSchemes(encodingScheme);
   const bool isCompositeCircuit = (componentCircuitConfigs.size() > 1);
-  const bool isCompositeEncoding = (componentEncodings.size() > 1);
   const std::string physicalMetricLabel = PhysicalMetricDisplayLabel(physicalMetric);
 
   std::map<std::string,
@@ -143,6 +141,14 @@ void Collation(
            std::unordered_map<std::string, std::vector<std::vector<double>>>>
       componentCircuitFitResultsByEstimator;
   for (const auto& componentCircuitConfig : componentCircuitConfigs) {
+    const auto componentEncodings = Encoding::GetComponentEncodingSchemes(
+        encodingScheme,
+        componentCircuitConfig,
+        noiseRange);
+    const bool aggregateEncoding =
+        componentEncodings.size() != 1 ||
+        componentEncodings.front() !=
+            Encoding::ConstructEncodingIdentifier(encodingScheme);
     std::map<std::string,
              std::unordered_map<std::string, std::vector<std::vector<double>>>>
         componentEncodingCollatedResultsByEstimator;
@@ -196,7 +202,7 @@ void Collation(
       }
     }
 
-    if (isCompositeEncoding) {
+    if (aggregateEncoding) {
       if (!Quiet()) {
         std::cout << "Aggregating Component Encoding Data with Simulation Parameters:\n"
                   << "\tSimulator: " << simulatorIdentifier << "\n"
@@ -224,11 +230,13 @@ void Collation(
            componentEncodingFitResultsByEstimator) {
         auto encodingCollatedResults = Encoding::AggregateData(
             encodingScheme,
+            componentCircuitConfig,
             componentEncodingCollatedResultsByEstimator.at(estimator),
             std::tuple<int, int, int>{-1, 2, 3},
             confidenceLevel);
         auto encodingFitResults = Encoding::AggregateData(
             encodingScheme,
+            componentCircuitConfig,
             componentEncodingFitResults,
             std::tuple<int, int, int>{-1, 2, 3},
             confidenceLevel);

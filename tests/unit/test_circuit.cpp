@@ -1045,6 +1045,30 @@ TEST_F(CircuitTest, CircuitFileAggregateDataRequiresSingleComponent) {
     EXPECT_THROW(CircuitFile::AggregateData("bell_pair.stim", invalidData), std::invalid_argument);
 }
 
+TEST_F(CircuitTest, LogicalQubitAndGateCountDispatchesToCircuitImplementations) {
+    EXPECT_EQ(
+        Circuit::GetLogicalQubitAndGateCount("Memory(+Z|+Z)"),
+        (std::pair<std::size_t, std::size_t>{1, 0}));
+
+    const auto circuitPath = WriteTextFile(
+        testDir / "clinr_metadata.stim",
+        "R 0 1\n"
+        "TICK\n"
+        "H 0\n"
+        "TICK\n"
+        "CX 0 1\n"
+        "TICK\n"
+        "M 0 1\n");
+    const std::string circuitConfig =
+        "CircuitFile(" + circuitPath.string() + ")";
+    EXPECT_EQ(
+        CircuitFile::GetLogicalQubitAndGateCount(circuitPath.string()),
+        (std::pair<std::size_t, std::size_t>{2, 2}));
+    EXPECT_EQ(
+        Circuit::GetLogicalQubitAndGateCount(circuitConfig),
+        (std::pair<std::size_t, std::size_t>{2, 2}));
+}
+
 TEST_F(CircuitTest, CircuitFileRejectsMissingAndUnsupportedFiles) {
     EXPECT_THROW(
         CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath("does_not_exist.stim")),

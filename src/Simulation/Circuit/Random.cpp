@@ -194,6 +194,14 @@ std::vector<std::string> Random::GetComponentCircuitConfigurations(
   return componentCircuitConfigs;
 }
 
+std::pair<std::size_t, std::size_t> Random::GetLogicalQubitAndGateCount(
+    const std::string& randomConfig) {
+  const auto [circuitLayout, numQubits, depth] =
+      GetRandomCircuit(ParseAttributes(randomConfig));
+  (void)depth;
+  return {numQubits, CountCircuitGates(circuitLayout)};
+}
+
 bool Random::HasSPAMErrors(
     const std::string& randomArgs,
     Noise& noise) {

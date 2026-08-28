@@ -12,6 +12,8 @@
 
 #include "Encoding.hpp"
 
+#include <Simulation/Circuit/Circuit.hpp>
+
 #include <stdexcept>
 
 Encoding::Encoding(
@@ -66,10 +68,18 @@ std::string Encoding::ConstructEncodingIdentifier(
 }
 
 std::vector<std::string> Encoding::GetComponentEncodingSchemes(
-    const std::string& encodingScheme) {
+    const std::string& encodingScheme,
+    const std::string& circuitConfig,
+    const std::tuple<double, double, std::size_t>& noiseRange) {
   const auto [encodingType, encodingArgs] = ParseParameterizedIdentifier(encodingScheme);
   if (encodingType == "CliNR") {
-    return CliNR::GetComponentEncodingSchemes(encodingArgs);
+    const auto [numLogicalQubits, gateCount] =
+        Circuit::GetLogicalQubitAndGateCount(circuitConfig);
+    return CliNR::GetComponentEncodingSchemes(
+        encodingArgs,
+        numLogicalQubits,
+        gateCount,
+        noiseRange);
   } else {
     return { ConstructEncodingIdentifier(encodingScheme) };
   }
@@ -87,15 +97,21 @@ bool Encoding::CheckRejectionSupport(
 
 std::vector<std::vector<double>> Encoding::AggregateData(
     const std::string& parentEncodingScheme,
+    const std::string& circuitConfig,
     const std::unordered_map<std::string, std::vector<std::vector<double>>>& componentResults,
     std::tuple<int, int, int> uncertaintyColumns,
     double confidenceLevel) {
   const auto [encodingType, encodingArgs] = ParseParameterizedIdentifier(parentEncodingScheme);
+  if (encodingType == "CliNR") {
+    return CliNR::AggregateData(
+        encodingArgs,
+        circuitConfig,
+        componentResults,
+        uncertaintyColumns,
+        confidenceLevel);
+  }
   if (componentResults.size() == 1) {
     return componentResults.begin()->second;
-  }
-  if (encodingType == "CliNR") {
-    return CliNR::AggregateData(encodingArgs, componentResults, uncertaintyColumns, confidenceLevel);
   }
   throw std::invalid_argument("Encoding::AggregateData: unknown encoding type: " + encodingType);
 }

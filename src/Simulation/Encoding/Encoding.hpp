@@ -89,18 +89,18 @@ class Encoding {
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Expands a possibly composite encoding configuration into per-simulation scheme strings.
     ///
-    /// For schemes that are expanded into several runs (e.g. multiple child indices in the
-    /// argument list), returns one configuration string per run. For a single run, returns
-    /// a one-element list whose entry normalizes the same as `ConstructEncodingIdentifier` for
-    /// that configuration. Dispatch follows the `Circuit::GetComponentCircuitConfigurations`
-    /// pattern: the type-specific implementation determines expansion from the encoding arguments
-    /// only.
+    /// For circuit-dependent schemes such as CliNR, expansion uses the concrete logical circuit and
+    /// configured physical-metric range to produce reusable concrete encoding identifiers.
     ///
     /// @param encodingScheme Top-level user encoding configuration (including type and parentheses).
+    /// @param circuitConfig Concrete circuit configuration used by this simulation.
+    /// @param noiseRange Minimum and maximum physical-metric values and configured resolution.
     /// @return A vector of full encoding strings, one for each `Simulation` / concrete `Encoding` run.
     //////////////////////////////////////////////////////////////////////////////////////////////////
     static std::vector<std::string> GetComponentEncodingSchemes(
-        const std::string& encodingScheme);
+        const std::string& encodingScheme,
+        const std::string& circuitConfig,
+        const std::tuple<double, double, std::size_t>& noiseRange);
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Whether the encoding scheme rejects sampled fault configurations (e.g. CliNR).
@@ -123,6 +123,7 @@ class Encoding {
     /// in `Utility.hpp` and the per-type `AggregateData` statics.
     ///
     /// @param parentEncodingScheme The parent (possibly composite) encoding string; used to select a policy.
+    /// @param circuitConfig Concrete circuit whose component data is being aggregated.
     /// @param componentEncodingResults Map from each child encoding string to its data columns.
     /// @param uncertaintyColumns Tuple of {variance column, lower-CI column, upper-CI column};
     ///        use -1 for absent columns.
@@ -131,6 +132,7 @@ class Encoding {
     //////////////////////////////////////////////////////////////////////////////////////////////////
     static std::vector<std::vector<double>> AggregateData(
         const std::string& parentEncodingScheme,
+        const std::string& circuitConfig,
         const std::unordered_map<std::string, std::vector<std::vector<double>>>& componentEncodingResults,
         std::tuple<int, int, int> uncertaintyColumns = std::tuple<int, int, int>{-1, -1, -1},
         double confidenceLevel = 95.0);

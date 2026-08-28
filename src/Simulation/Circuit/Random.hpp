@@ -123,6 +123,18 @@ class Random : public CircuitBase {
         const std::string& randomConfig);
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
+    /// @brief Loads one concrete random circuit and returns its qubit and gate counts.
+    ///
+    /// Uses the same generated or cached circuit body as simulation, and counts every nonidentity
+    /// operation using `CountCircuitGates`.
+    ///
+    /// @param randomConfig Concrete Random arguments.
+    /// @return Pair whose first value is logical qubit count and second value is nonidentity gate count.
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    static std::pair<std::size_t, std::size_t> GetLogicalQubitAndGateCount(
+        const std::string& randomConfig);
+
+    //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief True if logical cycle 0 (register prep / Pauli resets) or the final cycle (Pauli readout) is noisy.
     ///
     /// Builds the logical layout implied for SPAM checks (RZ prefix, random body, MZ suffix per component).

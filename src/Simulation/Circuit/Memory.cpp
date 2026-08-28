@@ -229,6 +229,12 @@ std::vector<std::string> Memory::GetComponentCircuitConfigurations(
   return componentConfigs;
 }
 
+std::pair<std::size_t, std::size_t> Memory::GetLogicalQubitAndGateCount(
+    const std::string& circuitArgs) {
+  (void)NormalizeArgumentFormat(circuitArgs);
+  return {1, 0};
+}
+
 bool Memory::HasSPAMErrors(
     const std::string& circuitArgs,
     Noise& noise) {

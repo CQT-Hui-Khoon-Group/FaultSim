@@ -17,6 +17,7 @@
 ////////////////////////////////////////////////////////////
 
 #include <gtest/gtest.h>
+#include <Simulation/Circuit/Circuit.hpp>
 #include <Simulation/Circuit/Random.hpp>
 #include <Simulation/Numerics/Statistics.hpp>
 #include <Simulation/Noise/Noise.hpp>
@@ -278,6 +279,25 @@ TEST(RandomCircuit, GetRandomCircuit_FromAttributes) {
     EXPECT_EQ(depth, 5);
     EXPECT_FALSE(layout.empty());
   }
+}
+
+TEST(RandomCircuit, LogicalQubitAndGateCountUsesGeneratedCircuitBody) {
+  const std::string randomConfig = "Brickwork|3|5|92002";
+  const auto [layout, numQubits, depth] =
+      Random::GetRandomCircuit(Random::ParseAttributes(randomConfig));
+  (void)depth;
+
+  EXPECT_EQ(
+      Random::GetLogicalQubitAndGateCount(randomConfig),
+      (std::pair<std::size_t, std::size_t>{
+          numQubits,
+          CountCircuitGates(layout)}));
+  EXPECT_EQ(
+      Circuit::GetLogicalQubitAndGateCount(
+          "Random(" + randomConfig + ")"),
+      (std::pair<std::size_t, std::size_t>{
+          numQubits,
+          CountCircuitGates(layout)}));
 }
 
 ///////////////////////////////////////////

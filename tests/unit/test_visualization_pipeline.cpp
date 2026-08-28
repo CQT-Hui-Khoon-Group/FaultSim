@@ -2423,3 +2423,112 @@ TEST_F(VisualizationPipelineTest, FaultCountSweep_OverlayPlotPipeline) {
   EXPECT_DOUBLE_EQ(probabilityPlotData[0][0], 1.0);
   EXPECT_DOUBLE_EQ(probabilityPlotData[0][1], 2.0);
 }
+
+TEST_F(VisualizationPipelineTest, FaultCountSweepCliNRAveragesOnlyApplicableStabilizerSets) {
+  const std::filesystem::path testRoot =
+      std::filesystem::temp_directory_path() /
+      "FaultSimCliNRFaultCountVizPipeline";
+  std::filesystem::remove_all(testRoot);
+  std::filesystem::create_directories(testRoot);
+
+  const std::filesystem::path configPath = testRoot / "faultcount_clinr.ini";
+  {
+    std::ofstream cfg(configPath);
+    ASSERT_TRUE(cfg.is_open());
+    cfg
+      << "[CodeInit]\n"
+      << "CircuitLayouts = Memory(+Z)\n"
+      << "LogicalMetric = Infidelity\n"
+      << "PhysicalMetric = ChannelInfidelity(WRST)\n"
+      << "Encodings = CliNR(2|1:2)\n"
+      << "Noises = Depolarizing\n"
+      << "Decoders = NATIVE\n\n"
+      << "[CodeSim]\n"
+      << "BatchSize = 10\n"
+      << "ConvergenceThreshold = 0.1\n"
+      << "MinPhysicalMetric = 1e-3\n"
+      << "MaxPhysicalMetric = 1e-3\n"
+      << "Resolution = 1\n\n"
+      << "[DataProcessing]\n"
+      << "ConfidenceLevel = 99\n"
+      << "MinLogicalView = 0.0\n"
+      << "MaxLogicalView = 1.0\n"
+      << "MetricAxisLogScale = false\n"
+      << "SweptAxisLogScale = false\n"
+      << "DisplayShadedUncertainty = false\n"
+      << "SweepFactors = FaultCount(1:2)\n"
+      << "Estimator = NIS\n"
+      << "PlotExtension = png\n"
+      << "Simulate = false\n"
+      << "Collate = false\n"
+      << "Visualize = true\n"
+      << "ResultsDirectory = " << RESULTS_PATH.string() << "\n"
+      << "DataDirectory = " << DATA_PATH.string() << "\n"
+      << "LogsDirectory = " << (testRoot / "Logs").string() << "\n\n"
+      << "[General]\n"
+      << "Quiet = true\n"
+      << "Verbose = false\n"
+      << "QuickSimulation = true\n"
+      << "Parallel = false\n";
+  }
+
+  std::vector<std::string> args = {"FaultSim", configPath.string()};
+  std::vector<char*> argv;
+  argv.reserve(args.size());
+  for (auto& arg : args) {
+    argv.push_back(arg.data());
+  }
+  Configurator cfg(argv.size(), argv.data());
+  ApplyTestPathRedirects();
+
+  const std::string circuitConfig = "Memory(+Z)";
+  const std::vector<std::pair<std::string, double>> componentMeans = {
+      {"CliNR(1|1)", 0.9},
+      {"CliNR(1|2)", 0.7}};
+  for (const auto& [componentEncoding, mean] : componentMeans) {
+    const auto experimentPath = Experiment::GetExperimentPath(
+        circuitConfig,
+        componentEncoding,
+        "Depolarizing",
+        cfg.physicalMetric,
+        "StabilizerState",
+        "NATIVE",
+        cfg.noisePlacement,
+        cfg.decompositionApproximationTolerance);
+    const std::filesystem::path collatedDir =
+        RESULTS_PATH / "CollatedData" / experimentPath /
+        ToScientificString(1e-3);
+    std::filesystem::create_directories(collatedDir);
+    const std::vector<std::vector<double>> series = {
+        {1.0, 2.0},
+        {mean, mean - 0.1},
+        {1e-4, 1e-4},
+        {mean - 0.02, mean - 0.12},
+        {mean + 0.02, mean - 0.08}};
+    WriteData(collatedDir / "NIS_Data_Real.txt", series);
+    WriteData(collatedDir / "NIS_Data_Fit.txt", series);
+  }
+
+  EXPECT_NO_THROW(RunVisualizationQuiet([&] { Visualization(cfg); }));
+
+  const auto parentExperimentPath = Experiment::GetExperimentPath(
+      circuitConfig,
+      cfg.encodings.front(),
+      "Depolarizing",
+      cfg.physicalMetric,
+      "StabilizerState",
+      "NATIVE",
+      cfg.noisePlacement,
+      cfg.decompositionApproximationTolerance);
+  const std::filesystem::path faultCountPlotDir =
+      RESULTS_PATH / "Visualizations" / "FaultCount" /
+      parentExperimentPath / ToScientificString(1e-3);
+  const std::string safeCircuit = SanitizeFilenameToken(circuitConfig);
+  const auto averagedExact = ReadData(
+      faultCountPlotDir /
+      (safeCircuit + "_NIS_ExactExpectation.txt"));
+  ASSERT_GE(averagedExact.size(), 2u);
+  ASSERT_EQ(averagedExact[1].size(), 2u);
+  EXPECT_NEAR(averagedExact[1][0], 0.8, 1e-12);
+  EXPECT_NEAR(averagedExact[1][1], 0.7, 1e-12);
+}

@@ -7,14 +7,10 @@
 /// CliNR provides noise reduction for Clifford circuits using gate teleportation
 /// and random stabilizer measurements with lower overhead than full error correction.
 ///
-/// Identifier forms: `CliNR(overhead)`, `CliNR(overhead|k)`, or `CliNR(overhead|a:b)` for set
-/// indices k or the inclusive range [a,b]. Simulation expands bare `CliNR(overhead)` into
-/// indices 1..NUM_RAND_STABILIZER_SETS. Random stabilizers are persisted under
-/// `Resources/Encodings/CliNR(overhead)/circuit/NumSubcircuits_t/`
-/// `RandomStabilizerSet_k/Subcircuit_i.bin` (overhead text matches the normalized identifier,
-/// e.g. 2.0). The PRNG that draws random stabilizers keys off the legacy
-/// `ConstructEncodingIdentifier` text (e.g. `CliNR(2|k)` from `o <<` gate overhead) so Pauli
-/// draws match earlier releases.
+/// Parent identifier forms are `CliNR(overhead)` and `CliNR(overhead|a:b)`. Simulation resolves
+/// them into concrete `CliNR(t|i)` identifiers, where @c t is the subcircuit count and @c i is the
+/// stabilizer-set index. Random stabilizers are shared by every parent that resolves to the same
+/// concrete circuit, subcircuit count, stabilizer-set index, and subcircuit index.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -35,8 +31,8 @@
 #include <vector>
 
 ////////////////////////////////////////////////////////////
-/// @brief Default number of random stabilizer set indices (1 to N inclusive) when
-///        the user specifies only the gate-overhead, e.g. CliNR(2.0) with no range.
+/// @brief Default number of random stabilizer-set indices (1 to N inclusive) when
+///        a parent request specifies only its overhead, for example @c CliNR(2).
 ////////////////////////////////////////////////////////////
 const std::size_t NUM_RAND_STABILIZER_SETS = 5;
 
@@ -61,9 +57,9 @@ class Decoding;
 class CliNR : public EncodingBase {
   public:
     ////////////////////////////////////////////////////////////
-    /// @brief Constructor for the CliNR class.
+    /// @brief Constructs one resolved CliNR protocol instance.
     ///
-    /// @param encodingArgs The text inside the CliNR parentheses.
+    /// @param encodingArgs Concrete @c t|i arguments from a resolved @c CliNR(t|i) identifier.
     /// @param simulatorIdentifier Quantum simulator backend (@c StabilizerState, @c StateVector, @c DensityMatrix).
     ////////////////////////////////////////////////////////////
     CliNR(
@@ -97,11 +93,10 @@ class CliNR : public EncodingBase {
     ~CliNR() = default;  
 
     ////////////////////////////////////////////////////////////
-    /// @brief Sets up CliNR parameters before logical circuits are encoded.
+    /// @brief Sets up the circuit-derived CliNR parameters before encoding.
     ///
-    /// Analyzes the logical circuits and determines the optimal
-    /// number of subcircuits and random stabilizers to measure.
-    /// Stores the calculated parameters in the class member variables.
+    /// Determines the random-stabilizer count and encoded-qubit count. The subcircuit count is
+    /// already fixed by the concrete @c CliNR(t|i) identifier supplied to the constructor.
     ///
     /// @param noise The noise object that determines some structures of the encoding.
     ////////////////////////////////////////////////////////////
@@ -175,19 +170,46 @@ class CliNR : public EncodingBase {
         const std::string& encodingArgs);
 
     ////////////////////////////////////////////////////////////
-    /// @brief List of per-run encoding strings to execute when a configuration expands to
-    ///        several stabilizer set indices. See `Encoding::GetComponentEncodingSchemes`.
+    /// @brief Resolves a parent CliNR request into concrete subcircuit/set identifiers.
     ///
     /// @param encodingArgs The encoding argument list as parsed from the top-level `CliNR` scheme.
+    /// @param numLogicalQubits Number of logical circuit qubits.
+    /// @param gateCount Number of nonidentity logical circuit gates.
+    /// @param noiseRange Minimum and maximum physical-metric values and configured resolution.
     /// @return A vector of full `CliNR(...)` configuration strings, one per run.
     ////////////////////////////////////////////////////////////
     static std::vector<std::string> GetComponentEncodingSchemes(
-        const std::string& encodingArgs);
+        const std::string& encodingArgs,
+        std::size_t numLogicalQubits,
+        std::size_t gateCount,
+        const std::tuple<double, double, std::size_t>& noiseRange);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Averages per-component data matrices (uniform weight) for multi-set CliNR collation.
+    /// @brief Calculates the concrete CliNR subcircuit count for one physical-metric value.
     ///
-    /// @param encodingArgs The `CliNR` encoding args from the parent configuration (unused; reserved).
+    /// Implements @f$t=\max(1,\lceil pns/(12\kappa)\rceil)@f$ using the numerically derived
+    /// scale constant.
+    ///
+    /// @param gateOverhead Parent CliNR overhead label @f$\kappa@f$.
+    /// @param numLogicalQubits Logical qubit count @f$n@f$.
+    /// @param gateCount Nonidentity logical gate count @f$s@f$.
+    /// @param physicalMetricValue Physical-metric value @f$p@f$.
+    /// @return Positive concrete subcircuit count.
+    ////////////////////////////////////////////////////////////
+    static std::size_t CalculateNumSubcircuits(
+        double gateOverhead,
+        std::size_t numLogicalQubits,
+        std::size_t gateCount,
+        double physicalMetricValue);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Reconstructs one parent CliNR curve from concrete `(t|i)` component matrices.
+    ///
+    /// Stabilizer sets are averaged separately for each subcircuit count. Each physical-metric row
+    /// then selects the subcircuit count required by the parent overhead and concrete circuit.
+    ///
+    /// @param encodingArgs Parent CliNR arguments containing overhead and stabilizer-set range.
+    /// @param circuitConfig Concrete circuit whose component data is being aggregated.
     /// @param componentEncodingResults One matrix per child encoding string.
     /// @param uncertaintyColumns Tuple of {variance column, lower-CI column, upper-CI column};
     ///        use -1 for absent columns. Variance is propagated with squared uniform weights.
@@ -196,6 +218,7 @@ class CliNR : public EncodingBase {
     ////////////////////////////////////////////////////////////
     static std::vector<std::vector<double>> AggregateData(
         const std::string& encodingArgs,
+        const std::string& circuitConfig,
         const std::unordered_map<std::string, std::vector<std::vector<double>>>& componentEncodingResults,
         std::tuple<int, int, int> uncertaintyColumns = std::tuple<int, int, int>{-1, -1, -1},
         double confidenceLevel = 95.0);
@@ -295,6 +318,18 @@ class CliNR : public EncodingBase {
         const std::string& encodingArgs);
 
     ////////////////////////////////////////////////////////////
+    /// @brief Parses a concrete `CliNR(t|i)` identifier.
+    ///
+    /// Both values must be positive integers. Integral floating-point text such as `2.0` is
+    /// accepted and normalized to `2`; fractional values are rejected.
+    ///
+    /// @param encodingArgs Text inside the concrete `CliNR(...)` identifier.
+    /// @return Concrete subcircuit count and stabilizer-set index.
+    ////////////////////////////////////////////////////////////
+    static std::pair<std::size_t, std::size_t> ParseResolvedAttributes(
+        const std::string& encodingArgs);
+
+    ////////////////////////////////////////////////////////////
     /// @brief Maps block-0 physical measurement outcomes to logical qubit keys.
     ///
     /// @param logicalQubits Logical qubit coordinates in pipeline order.
@@ -329,19 +364,16 @@ class CliNR : public EncodingBase {
         std::size_t subcircuitIndex);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Calculates CliNR protocol parameters for optimal noise reduction.
+    /// @brief Calculates circuit-derived CliNR protocol parameters.
     ///
-    /// Determines the stabilizer-check count from the active logical gate count and evaluates the
-    /// numerically derived subcircuit-count estimate at both ends of the configured noise range.
-    /// Both endpoints must require the same number of subcircuits.
+    /// Determines the stabilizer-check count and encoded-qubit count from the logical circuit.
+    /// The concrete subcircuit count is supplied by the resolved encoding identifier.
     ///
     /// @param circuitLayout The logical circuit layout to analyze
-    /// @param noise The noise object to extract noise range parameters
-    /// @return A tuple containing (numSubcircuits, numRandomStabilizers, numEncodedQubits)
+    /// @return A pair containing (numRandomStabilizers, numEncodedQubits)
     ////////////////////////////////////////////////////////////
-    std::tuple<std::size_t, std::size_t, std::uint64_t> CalculateCliNRParameters(
-        const CircuitLayout& circuitLayout,
-        const Noise& noise);
+    std::pair<std::size_t, std::uint64_t> CalculateCliNRParameters(
+        const CircuitLayout& circuitLayout);
 
     ////////////////////////////////////////////////////////////
     /// @brief Constructs an encoded observable circuit for a given observable.
@@ -422,20 +454,10 @@ class CliNR : public EncodingBase {
         const std::vector<QubitCoordinates>& logicalQubits);
       
     ////////////////////////////////////////////////////////////
-    /// @brief Configured CliNR gate-overhead threshold.
-    ///
-    /// Used as the overhead label in the numerically derived subcircuit estimate
-    /// `ceil(noiseParameter * n * s / (12 * gateOverheadThreshold))`.
-    ////////////////////////////////////////////////////////////
-    double gateOverheadThreshold;
-
-    ////////////////////////////////////////////////////////////
     /// @brief Number of CliNR body splits used when encoding the logical circuit.
     ///
-    /// Set in `Setup` from `CalculateCliNRParameters` using the numerically derived estimate
-    /// `ceil(noiseParameter * n * s / (12 * gateOverheadThreshold))`, with a minimum of one.
-    /// The configured minimum and maximum noise parameters must produce the same value.
-    /// A value of `1` means the logical body is not split into multiple CliNR rounds.
+    /// Set directly from the concrete `CliNR(t|i)` identifier. A value of `1` means the logical
+    /// body is not split into multiple CliNR rounds.
     ////////////////////////////////////////////////////////////
     std::size_t numSubcircuits = 0;
 

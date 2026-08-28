@@ -131,17 +131,14 @@ double RunSingleCliNRShot(
 ///////////////////////////////////////////
 /// @brief Returns the representative CliNR encoding schemes exercised in these tests.
 ///
-/// Bare overhead strings; `Encoding` supplies a default `|1` so each scheme is a
-/// single runnable `CliNR` with stabilizer set 1. (Sweep `1..N` is for
-/// `GetComponentEncodingSchemes` / multi-run configs, not a bare `Encoding(...)`.)
-///
-/// The values span several gate-overhead thresholds so integration tests cover
-/// more than one normalized CliNR configuration.
+/// The concrete identifiers span several stabilizer-set indices while keeping one subcircuit so
+/// integration tests isolate random-set behavior from explicit body splitting.
 ///
 /// @return Static list of CliNR encoding identifiers used by this file.
 ///////////////////////////////////////////
 const std::vector<std::string>& CliNREncodingSchemes() {
-  static const std::vector<std::string> schemes = {"CliNR(2.0|1)", "CliNR(4.0|1)", "CliNR(6.0|1)"};
+  static const std::vector<std::string> schemes = {
+      "CliNR(1|1)", "CliNR(1|2)", "CliNR(1|3)"};
   return schemes;
 }
 
@@ -239,14 +236,14 @@ std::string SanitizePathToken(const std::string& raw) {
 /// that call `Random::GenerateRandomUniformCliffordCircuit` for a fixed name each run
 /// would otherwise read stale products from a previous run.
 ///
-/// @param encodingScheme The full encoding id (e.g. `CliNR(2.0|1)`); sanitized to match
-///        `CliNR::GetRandomStabilizers` / `GetEncodingIdentifier(true)` path segments.
+/// @param encodingScheme The full encoding id; retained for call-site symmetry.
 /// @param circuitConfigName The `circuitLayouts` key (e.g. `RandomUniformClifford_Ideal`).
 ///////////////////////////////////////////
 void RemoveCliNRStabilizerCacheForEncodingAndCircuitName(
     const std::string& encodingScheme,
     const std::string& circuitConfigName) {
-  const std::filesystem::path path = GetEncodingsPath() / FilesystemPathSanitizer(encodingScheme) /
+  (void)encodingScheme;
+  const std::filesystem::path path = GetEncodingsPath() / "CliNR" /
       FilesystemPathSanitizer(circuitConfigName);
   std::error_code ec;
   (void)std::filesystem::remove_all(path, ec);
@@ -431,10 +428,10 @@ TEST_F(CliNREncodingStabilizerFileTest, StabilizerFileReadEmptyCountNoRecords) {
 /// @brief Clear-cache does not bypass saved CliNR random stabilizers.
 ///////////////////////////////////////////
 TEST_F(CliNREncodingStabilizerFileTest, ClearCacheLoadsSavedRandomStabilizers) {
-  const std::string encodingScheme = "CliNR(2.0|1)";
+  const std::string encodingScheme = "CliNR(1|1)";
   const std::string circuitId = "CliNRClearCacheSavedStabilizer";
   const std::filesystem::path stabilizerPath =
-      GetEncodingsPath() / FilesystemPathSanitizer(encodingScheme) /
+      GetEncodingsPath() / "CliNR" /
       FilesystemPathSanitizer(circuitId) / "NumSubcircuits_1" /
       "RandomStabilizerSet_1" / "Subcircuit_0.bin";
 
@@ -467,10 +464,10 @@ TEST_F(CliNREncodingStabilizerFileTest, ClearCacheLoadsSavedRandomStabilizers) {
 ///////////////////////////////////////////
 TEST_F(CliNREncodingStabilizerFileTest, ClearDataCliNRRegeneratesSavedRandomStabilizers) {
   const auto priorTargets = CLEAR_DATA_TARGETS;
-  const std::string encodingScheme = "CliNR(2.0|2)";
+  const std::string encodingScheme = "CliNR(1|2)";
   const std::string circuitId = "CliNRClearDataSavedStabilizer";
   const std::filesystem::path stabilizerPath =
-      GetEncodingsPath() / FilesystemPathSanitizer(encodingScheme) /
+      GetEncodingsPath() / "CliNR" /
       FilesystemPathSanitizer(circuitId) / "NumSubcircuits_1" /
       "RandomStabilizerSet_2" / "Subcircuit_0.bin";
 
@@ -502,10 +499,10 @@ TEST_F(CliNREncodingStabilizerFileTest, ClearDataCliNRRegeneratesSavedRandomStab
 /// @brief A cached list with the wrong check count is regenerated under the current layout.
 ///////////////////////////////////////////
 TEST_F(CliNREncodingStabilizerFileTest, WrongCachedStabilizerCountRegenerates) {
-  const std::string encodingScheme = "CliNR(2.0|3)";
+  const std::string encodingScheme = "CliNR(1|3)";
   const std::string circuitId = "CliNRWrongCachedStabilizerCount";
   const std::filesystem::path stabilizerPath =
-      GetEncodingsPath() / FilesystemPathSanitizer(encodingScheme) /
+      GetEncodingsPath() / "CliNR" /
       FilesystemPathSanitizer(circuitId) / "NumSubcircuits_1" /
       "RandomStabilizerSet_3" / "Subcircuit_0.bin";
 
@@ -536,7 +533,7 @@ TEST_F(CliNREncodingStabilizerFileTest, WrongCachedStabilizerCountRegenerates) {
 /// @brief Test CliNR construction and identifier parsing
 ///////////////////////////////////////////
 TEST(CliNREncoding, ConstructionAndIdentifier) {
-  // Provide numeric parameter for gate overhead threshold
+  // Integral floating-point text is accepted for a concrete subcircuit count.
   EXPECT_NO_THROW({ Encoding enc("CliNR(1.0|1)"); });
 
   // Identifier normalization for CliNR
@@ -558,11 +555,14 @@ TEST(CliNREncoding, ConstructionAndIdentifier) {
 TEST(CliNREncoding, ConstructorRejectsUnparameterizedOrRange) {
   EXPECT_THROW(Encoding("CliNR(2.0)"), std::invalid_argument);
   EXPECT_THROW(Encoding("CliNR(2.0|1:5)"), std::invalid_argument);
-  EXPECT_NO_THROW({ Encoding enc("CliNR(2.0|1)"); (void)enc; });
+  EXPECT_NO_THROW({ Encoding enc("CliNR(2|1)"); (void)enc; });
+
+  Encoding encoding("CliNR(2.0|1)");
+  EXPECT_EQ(encoding().GetEncodingIdentifier(), "CliNR(2|1)");
 }
 
 ///////////////////////////////////////////
-/// @brief CliNR::NormalizeArgumentFormat is idempotent and stable for fixed overhead.
+/// @brief CliNR::NormalizeArgumentFormat is idempotent for a concrete identifier.
 ///////////////////////////////////////////
 TEST(CliNREncoding, NormalizeArgumentFormatIdempotent) {
   const std::string one = CliNR::NormalizeArgumentFormat("2.0|1");
@@ -572,26 +572,70 @@ TEST(CliNREncoding, NormalizeArgumentFormatIdempotent) {
 }
 
 ///////////////////////////////////////////
-/// @brief CliNR::AggregateData delegates to uniform per-key table averaging.
+/// @brief CliNR aggregation averages stabilizer sets within one subcircuit-count group.
 ///////////////////////////////////////////
 TEST(CliNREncoding, AggregateDataUniformAverage) {
   std::unordered_map<std::string, std::vector<std::vector<double>>> componentResults;
-  componentResults["a"] = {{1.0, 2.0}, {10.0, 20.0}};
-  componentResults["b"] = {{2.0, 3.0}, {30.0, 40.0}};
-  const std::vector<std::vector<double>> out = CliNR::AggregateData("CliNR(1.0|1)", componentResults);
+  componentResults["CliNR(1|1)"] = {{1.0, 2.0}, {10.0, 20.0}};
+  componentResults["CliNR(1|2)"] = {{1.0, 2.0}, {30.0, 40.0}};
+  const std::vector<std::vector<double>> out = CliNR::AggregateData(
+      "1.0|1:2",
+      "Memory(+Z|+Z)",
+      componentResults);
   ASSERT_EQ(out.size(), 2u);
-  ASSERT_EQ(out[0].size(), 1u);
-  EXPECT_DOUBLE_EQ(out[0][0], 2.0);
-  EXPECT_DOUBLE_EQ(out[1][0], 25.0);
+  ASSERT_EQ(out[0].size(), 2u);
+  EXPECT_EQ(out[0], (std::vector<double>{1.0, 2.0}));
+  EXPECT_EQ(out[1], (std::vector<double>{20.0, 30.0}));
 }
 
 TEST(CliNREncoding, AggregateDataThrowsWhenNoCommonXGrid) {
   std::unordered_map<std::string, std::vector<std::vector<double>>> componentResults;
-  componentResults["a"] = {{1.0}, {10.0}};
-  componentResults["b"] = {{2.0}, {20.0}};
+  componentResults["CliNR(1|1)"] = {{1.0}, {10.0}};
+  componentResults["CliNR(1|2)"] = {{2.0}, {20.0}};
 
   EXPECT_THROW(
-      CliNR::AggregateData("CliNR(1.0|1)", componentResults),
+      CliNR::AggregateData(
+          "1.0|1:2",
+          "Memory(+Z|+Z)",
+          componentResults),
+      std::invalid_argument);
+}
+
+TEST(CliNREncoding, AggregateDataRejectsIncompleteStabilizerSetGroup) {
+  const std::unordered_map<std::string, std::vector<std::vector<double>>>
+      componentResults = {
+          {"CliNR(1|1)", {{1e-3}, {0.9}}}};
+
+  EXPECT_THROW(
+      CliNR::AggregateData(
+          "1.0|1:2",
+          "Memory(+Z|+Z)",
+          componentResults),
+      std::invalid_argument);
+}
+
+TEST(CliNREncoding, AggregateDataRequiresIntermediateSubcircuitGroups) {
+  const std::string circuitConfig = "Random(Brickwork|2|2|92001)";
+  const auto [numLogicalQubits, gateCount] =
+      Circuit::GetLogicalQubitAndGateCount(circuitConfig);
+  const double firstPhysicalMetric =
+      0.5 * CLI_NR_NUMERICALLY_DERIVED_SUBCIRCUIT_SCALE /
+      (numLogicalQubits * gateCount);
+  const double thirdPhysicalMetric =
+      2.5 * CLI_NR_NUMERICALLY_DERIVED_SUBCIRCUIT_SCALE /
+      (numLogicalQubits * gateCount);
+  const std::unordered_map<std::string, std::vector<std::vector<double>>>
+      componentResults = {
+          {"CliNR(1|1)",
+           {{firstPhysicalMetric, thirdPhysicalMetric}, {0.9, 0.8}}},
+          {"CliNR(3|1)",
+           {{firstPhysicalMetric, thirdPhysicalMetric}, {0.7, 0.6}}}};
+
+  EXPECT_THROW(
+      CliNR::AggregateData(
+          "1.0|1:1",
+          circuitConfig,
+          componentResults),
       std::invalid_argument);
 }
 
@@ -600,11 +644,12 @@ TEST(CliNREncoding, AggregateDataThrowsWhenNoCommonXGrid) {
 ///////////////////////////////////////////
 TEST(CliNREncoding, AggregateDataReconstructsCIFromCIOnlyInputs) {
   std::unordered_map<std::string, std::vector<std::vector<double>>> componentResults;
-  componentResults["a"] = {{0.0}, {0.5}, {0.4}, {0.6}};
-  componentResults["b"] = {{0.0}, {0.7}, {0.5}, {0.9}};
+  componentResults["CliNR(1|1)"] = {{0.0}, {0.5}, {0.4}, {0.6}};
+  componentResults["CliNR(1|2)"] = {{0.0}, {0.7}, {0.5}, {0.9}};
 
   const auto out = CliNR::AggregateData(
-      "CliNR(1.0|1)",
+      "1.0|1:2",
+      "Memory(+Z|+Z)",
       componentResults,
       std::tuple<int, int, int>{-1, 2, 3},
       95.0);
@@ -619,11 +664,42 @@ TEST(CliNREncoding, AggregateDataReconstructsCIFromCIOnlyInputs) {
 }
 
 ///////////////////////////////////////////
+/// @brief Parent aggregation selects the fitted/raw component group required at each physical point.
+///////////////////////////////////////////
+TEST(CliNREncoding, AggregateDataSelectsNumSubcircuitsPerPhysicalMetricValue) {
+  const std::string circuitConfig = "Random(Brickwork|2|2|92001)";
+  const auto [numLogicalQubits, gateCount] =
+      Circuit::GetLogicalQubitAndGateCount(circuitConfig);
+  ASSERT_GT(gateCount, 0u);
+  const double firstPhysicalMetric =
+      0.5 * CLI_NR_NUMERICALLY_DERIVED_SUBCIRCUIT_SCALE /
+      (numLogicalQubits * gateCount);
+  const double secondPhysicalMetric =
+      1.5 * CLI_NR_NUMERICALLY_DERIVED_SUBCIRCUIT_SCALE /
+      (numLogicalQubits * gateCount);
+
+  const std::unordered_map<std::string, std::vector<std::vector<double>>>
+      componentResults = {
+          {"CliNR(1|1)",
+           {{firstPhysicalMetric, secondPhysicalMetric}, {0.9, 0.8}}},
+          {"CliNR(2|1)",
+           {{firstPhysicalMetric, secondPhysicalMetric}, {0.7, 0.6}}}};
+  const auto out = CliNR::AggregateData(
+      "1.0|1:1",
+      circuitConfig,
+      componentResults);
+
+  ASSERT_EQ(out.size(), 2u);
+  EXPECT_EQ(out[0], (std::vector<double>{firstPhysicalMetric, secondPhysicalMetric}));
+  EXPECT_EQ(out[1], (std::vector<double>{0.9, 0.6}));
+}
+
+///////////////////////////////////////////
 /// @brief CliNR rejects ambiguous composite logical-circuit layout maps.
 ///////////////////////////////////////////
 TEST(CliNREncoding, InitializeRequiresExactlyOneCircuitLayout) {
   Noise noise("Depolarizing", {1e-3, 1e-3, 1});
-  Encoding encoding("CliNR(2.0|1)");
+  Encoding encoding("CliNR(2|1)");
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
       {"First", BuildRegisterWideIdentityBody(1, 1)},
       {"Second", BuildRegisterWideIdentityBody(1, 1)}};
@@ -641,9 +717,9 @@ TEST(CliNREncoding, InitializeRequiresExactlyOneCircuitLayout) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test CliNR run path for multiple gate-overhead parameters.
+/// @brief Test CliNR run path for multiple concrete stabilizer sets.
 ///////////////////////////////////////////
-TEST(CliNREncoding, MultipleCliNRParametersIdealCaseAlwaysUnityExpectation) {
+TEST(CliNREncoding, MultipleCliNRStabilizerSetsIdealCaseAlwaysUnityExpectation) {
   std::vector<std::size_t> qubitCounts = {5, 10, 15, 20};
   for (const auto& qubitCount : qubitCounts) {
     for (const auto& encodingScheme : CliNREncodingSchemes()) {
@@ -877,7 +953,7 @@ TEST_P(CliNRSimulatorBackendTest, SmallMemoryCircuitAllBackends) {
   const std::string& simulatorIdentifier = GetParam();
   constexpr std::size_t numQubits = 3;
   const std::string circuitId = "Memory(+Z)";
-  const std::string encodingScheme = "CliNR(2.0|1)";
+  const std::string encodingScheme = "CliNR(2|1)";
   const std::string noiseScheme = "Unitary(Z)[GateLevel]";
 
   std::unordered_map<std::string, CircuitLayout> circuitLayouts;
@@ -1092,10 +1168,8 @@ std::vector<std::size_t> CollectCliNRSubcircuitIndices(const CliNR& clinr) {
 std::size_t CountCliNRSubcircuits(
     const std::string& encodingScheme,
     const std::string& circuitId,
-    const CircuitLayout& circuitLayout,
-    double minNoiseParameter = 1e-4,
-    double maxNoiseParameter = 1e-4) {
-  Noise noise("Depolarizing", {minNoiseParameter, maxNoiseParameter, 1});
+    const CircuitLayout& circuitLayout) {
+  Noise noise("Depolarizing", {1e-4, 1e-4, 1});
   Encoding encoding(encodingScheme);
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{circuitId, circuitLayout}};
   const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObsConfigs = {
@@ -1327,7 +1401,7 @@ TEST_F(CliNREncodingStabilizerFileTest, RandomizedBellBasesReachGeneratedSets) {
        stabilizerSet <= numStabilizerSets;
        ++stabilizerSet) {
     const std::string encodingScheme =
-        "CliNR(100.0|" + std::to_string(stabilizerSet) + ")";
+        "CliNR(1|" + std::to_string(stabilizerSet) + ")";
     Noise noise("Depolarizing", {1e-4, 1e-4, 1});
     Encoding encoding(encodingScheme);
     encoding().Initialize(circuitLayouts, initObsConfigs, noise, false, false);
@@ -1362,15 +1436,15 @@ TEST_F(CliNREncodingStabilizerFileTest, RandomizedBellBasesReachGeneratedSets) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief CliNR subcircuit count should not increase as gate-overhead budget grows.
+/// @brief Concrete CliNR identifiers use their explicit subcircuit count.
 ////////////////////////////////////////////////////////////
-TEST(CliNRSubcircuitSizing, GateOverheadConfigurationsAreMonotoneAcrossCircuitSizes) {
+TEST(CliNRSubcircuitSizing, ConcreteIdentifiersControlSubcircuitCount) {
   const std::array<std::string, 3> encodingSchemes = {
-      "CliNR(2.0|1)",
-      "CliNR(4.0|1)",
-      "CliNR(6.0|1)"};
+      "CliNR(1|1)",
+      "CliNR(2|1)",
+      "CliNR(3|1)"};
 
-  for (std::size_t qubitCount = 10; qubitCount <= 80; qubitCount += 10) {
+  for (std::size_t qubitCount : {2u, 4u}) {
     const int circuitDepth = qubitCount;
     SCOPED_TRACE(
         "qubitCount=" + std::to_string(qubitCount) +
@@ -1379,18 +1453,15 @@ TEST(CliNRSubcircuitSizing, GateOverheadConfigurationsAreMonotoneAcrossCircuitSi
     const CircuitLayout circuitLayout =
         Random::GenerateBrickworkCliffordCircuit(qubitCount, circuitDepth);
 
-    const std::size_t clinr2xSubcircuits = CountCliNRSubcircuits(encodingSchemes[0], circuitId, circuitLayout);
-    const std::size_t clinr4xSubcircuits = CountCliNRSubcircuits(encodingSchemes[1], circuitId, circuitLayout);
-    const std::size_t clinr6xSubcircuits = CountCliNRSubcircuits(encodingSchemes[2], circuitId, circuitLayout);
-
-    EXPECT_GE(clinr2xSubcircuits, clinr4xSubcircuits)
-        << "subcircuits: 2x=" << clinr2xSubcircuits
-        << ", 4x=" << clinr4xSubcircuits
-        << ", 6x=" << clinr6xSubcircuits;
-    EXPECT_GE(clinr4xSubcircuits, clinr6xSubcircuits)
-        << "subcircuits: 2x=" << clinr2xSubcircuits
-        << ", 4x=" << clinr4xSubcircuits
-        << ", 6x=" << clinr6xSubcircuits;
+    EXPECT_EQ(
+        CountCliNRSubcircuits(encodingSchemes[0], circuitId, circuitLayout),
+        1u);
+    EXPECT_EQ(
+        CountCliNRSubcircuits(encodingSchemes[1], circuitId, circuitLayout),
+        2u);
+    EXPECT_EQ(
+        CountCliNRSubcircuits(encodingSchemes[2], circuitId, circuitLayout),
+        3u);
   }
 }
 
@@ -1423,56 +1494,39 @@ TEST(CliNRSubcircuitSizing, CircuitGateCountRejectsOddTwoQubitTargets) {
 /// @brief The numerically derived formula produces exact expected subcircuit counts.
 ////////////////////////////////////////////////////////////
 TEST(CliNRSubcircuitSizing, NumericallyDerivedFormulaMatchesExpectedCounts) {
-  const CircuitLayout circuitLayout = BuildSequentialGateCountCircuit(4, 120);
-  const std::string circuitId2x = "CliNRNumericalSubcircuitFormula2x";
-  const std::string circuitId4x = "CliNRNumericalSubcircuitFormula4x";
-
   EXPECT_EQ(
-      CountCliNRSubcircuits("CliNR(2.0|1)", circuitId2x, circuitLayout, 0.1, 0.1),
-      2);
+      CliNR::CalculateNumSubcircuits(2.0, 4, 120, 0.1),
+      2u);
   EXPECT_EQ(
-      CountCliNRSubcircuits("CliNR(4.0|1)", circuitId4x, circuitLayout, 0.1, 0.1),
-      1);
-
-  const std::filesystem::path cacheRoot =
-      GetEncodingsPath() / FilesystemPathSanitizer("CliNR(2.0|1)") /
-      FilesystemPathSanitizer(circuitId2x) / "NumSubcircuits_2" /
-      "RandomStabilizerSet_1";
-  EXPECT_TRUE(std::filesystem::exists(cacheRoot / "Subcircuit_0.bin"));
-  EXPECT_TRUE(std::filesystem::exists(cacheRoot / "Subcircuit_1.bin"));
-
-  RemoveCliNRStabilizerCacheForEncodingAndCircuitName("CliNR(2.0|1)", circuitId2x);
-  RemoveCliNRStabilizerCacheForEncodingAndCircuitName("CliNR(4.0|1)", circuitId4x);
+      CliNR::CalculateNumSubcircuits(4.0, 4, 120, 0.1),
+      1u);
+  EXPECT_EQ(
+      CliNR::CalculateNumSubcircuits(2.0, 4, 0, 0.1),
+      1u);
+  EXPECT_THROW(
+      CliNR::CalculateNumSubcircuits(
+          1.0,
+          std::numeric_limits<std::size_t>::max(),
+          std::numeric_limits<std::size_t>::max(),
+          std::numeric_limits<double>::max()),
+      std::overflow_error);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief A noise range is accepted only when both endpoints require the same split count.
+/// @brief Parent expansion includes every subcircuit count between endpoint requirements.
 ////////////////////////////////////////////////////////////
-TEST(CliNRSubcircuitSizing, NoiseRangeRequiresCommonSubcircuitCount) {
-  const CircuitLayout circuitLayout = BuildSequentialGateCountCircuit(4, 120);
-  const std::string acceptedCircuitId = "CliNRCommonSubcircuitRange";
-  const std::string rejectedCircuitId = "CliNRChangingSubcircuitRange";
-
+TEST(CliNRSubcircuitSizing, NoiseRangeResolvesEveryIntermediateSubcircuitCount) {
+  const auto components = CliNR::GetComponentEncodingSchemes(
+      "2.0|1:2",
+      4,
+      120,
+      {0.04, 0.15, 2});
   EXPECT_EQ(
-      CountCliNRSubcircuits(
-          "CliNR(2.0|1)", acceptedCircuitId, circuitLayout, 0.06, 0.1),
-      2);
-  try {
-    (void)CountCliNRSubcircuits(
-        "CliNR(2.0|1)", rejectedCircuitId, circuitLayout, 0.04, 0.1);
-    FAIL() << "Expected a noise range with different endpoint split counts to be rejected.";
-  } catch (const std::runtime_error& error) {
-    const std::string message = error.what();
-    EXPECT_NE(message.find("0.04"), std::string::npos);
-    EXPECT_NE(message.find("0.1"), std::string::npos);
-    EXPECT_NE(message.find("1 subcircuits"), std::string::npos);
-    EXPECT_NE(message.find("2 subcircuits"), std::string::npos);
-  }
-
-  RemoveCliNRStabilizerCacheForEncodingAndCircuitName(
-      "CliNR(2.0|1)", acceptedCircuitId);
-  RemoveCliNRStabilizerCacheForEncodingAndCircuitName(
-      "CliNR(2.0|1)", rejectedCircuitId);
+      components,
+      (std::vector<std::string>{
+          "CliNR(1|1)", "CliNR(1|2)",
+          "CliNR(2|1)", "CliNR(2|2)",
+          "CliNR(3|1)", "CliNR(3|2)"}));
 }
 
 ////////////////////////////////////////////////////////////
@@ -1484,7 +1538,7 @@ TEST(CliNRSubcircuitSizing, NoiseRangeRequiresCommonSubcircuitCount) {
 ////////////////////////////////////////////////////////////
 TEST(CliNRSubcircuitSizing, ParameterGateCountExcludesInactiveQubits) {
   constexpr std::size_t numQubits = 4;
-  const std::string encodingScheme = "CliNR(100.0|1)";
+  const std::string encodingScheme = "CliNR(1|1)";
   const std::string circuitId = "CliNRActiveOperationCount";
   CircuitLayout circuitLayout;
   circuitLayout.reserve(12);
@@ -1623,7 +1677,7 @@ TEST(CliNRStabilizerCheck, SignFlipsIffInjectedPauliAnticommutes) {
   constexpr std::size_t numQubits = 4;
   constexpr int circuitDepth = 8;
   const std::string circuitId = "CliNRStabilizerCheckTest";
-  const std::string encodingScheme = "CliNR(2.0|1)";
+  const std::string encodingScheme = "CliNR(2|1)";
   const std::string simulatorIdentifier = "StabilizerState";
   const std::string noiseScheme = "Unitary(Z)[GateLevel]";
 
