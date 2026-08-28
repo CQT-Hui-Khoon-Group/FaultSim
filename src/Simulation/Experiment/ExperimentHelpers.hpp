@@ -39,7 +39,7 @@ class Noise;
 /// - totalSqrWeightSqrExpectSum
 /// - totalNumTrials
 /// - totalExpectationSum
-/// - totalAttemptMass
+/// - totalConfigurationAttempts
 //////////////////////////////////////////////////////////////////////////////////////////////////
 using ExperimentStats = std::tuple<double, double, double, double, double, double, double, double>;
 
@@ -50,14 +50,14 @@ using ExperimentStats = std::tuple<double, double, double, double, double, doubl
 /// @param trialWeight Importance weight for the trial.
 /// @param trialExpectation Observable expectation recorded for the trial.
 /// @param trialCountContribution Increment for the trial-count slot.
-/// @param attemptMassContribution Increment for protocol-rejection attempt mass.
+/// @param configurationAttemptContribution Increment for the number of attempted configurations.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 void AccumulateExperimentStats(
     ExperimentStats& stats,
     double trialWeight,
     double trialExpectation,
     double trialCountContribution = 1.0,
-    double attemptMassContribution = 0.0);
+    double configurationAttemptContribution = 0.0);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Writes experiment statistics to a binary file.
@@ -116,7 +116,7 @@ bool StratifiedResultsFileMatchesStatsValueCount(
 /// @brief Detects the stats record width stored in a stratified result file.
 ///
 /// Current files store eight double values per `ExperimentStats` record, while
-/// legacy imports may store seven values without the attempt-mass slot.
+/// legacy imports may store seven values without the configuration-attempt slot.
 ///
 /// @param filename Stratified rejection result file to inspect.
 /// @return Supported stats value count, either `8` or legacy `7`.
@@ -408,7 +408,6 @@ void AccumulateTrialStats(
 ///
 /// @param trialBatch Pending trials read from disk, cleared after processing.
 /// @param hasRejectTargets Whether any target requires importance-ratio rejection.
-/// @param usesProtocolRejection Whether rejection attempt mass should be recorded.
 /// @param rejectCount Number of rejection targets.
 /// @param rejectTargets Noise parameters used as rejection targets.
 /// @param referanceNoiseParameter Reference noise parameter at which trials were simulated.
@@ -416,14 +415,13 @@ void AccumulateTrialStats(
 /// @param noise Noise model providing channel sampling distributions.
 /// @param trialWeight Per-trial importance weights.
 /// @param trialExpectation Per-trial observable expectations.
-/// @param trialAttemptMass Per-trial attempt mass for protocol rejection.
+/// @param configurationAccepted Per-row accepted status; appended entries are true.
 /// @param referenceEventLogProbabilities Per-trial reference event log probabilities.
 /// @param targetEventLogProbabilitiesFlat Row-major `trial x rejectCount` target log probabilities.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 void AppendImportTrialBatch(
     std::vector<TrialData>& trialBatch,
     bool hasRejectTargets,
-    bool usesProtocolRejection,
     std::size_t rejectCount,
     const std::vector<double>& rejectTargets,
     const double& referanceNoiseParameter,
@@ -431,7 +429,34 @@ void AppendImportTrialBatch(
     const Noise& noise,
     std::vector<double>& trialWeight,
     std::vector<double>& trialExpectation,
-    std::vector<double>& trialAttemptMass,
+    std::vector<std::uint8_t>& configurationAccepted,
+    std::vector<double>& referenceEventLogProbabilities,
+    std::vector<double>& targetEventLogProbabilitiesFlat);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Appends rejected configurations and fills their probability buffers.
+/// @param configurationBatch Pending rejected configurations, cleared after processing.
+/// @param rejectCount Number of rejection targets.
+/// @param rejectTargets Noise parameters used as rejection targets.
+/// @param referanceNoiseParameter Reference noise parameter at which configurations were sampled.
+/// @param localization Localization model for event log probabilities.
+/// @param noise Noise model providing channel sampling distributions.
+/// @param trialWeight Per-row trial weights; rejected rows receive zero.
+/// @param trialExpectation Per-row expectations; rejected rows receive zero.
+/// @param configurationAccepted Per-row accepted status; appended entries are false.
+/// @param referenceEventLogProbabilities Per-row reference event log probabilities.
+/// @param targetEventLogProbabilitiesFlat Row-major `row x rejectCount` target log probabilities.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+void AppendImportRejectedConfigurationBatch(
+    std::vector<SampledFaultConfiguration>& configurationBatch,
+    std::size_t rejectCount,
+    const std::vector<double>& rejectTargets,
+    const double& referanceNoiseParameter,
+    const LocalizationBase& localization,
+    const Noise& noise,
+    std::vector<double>& trialWeight,
+    std::vector<double>& trialExpectation,
+    std::vector<std::uint8_t>& configurationAccepted,
     std::vector<double>& referenceEventLogProbabilities,
     std::vector<double>& targetEventLogProbabilitiesFlat);
 
@@ -462,8 +487,9 @@ std::vector<double> ComputeImportRejectionCutoffs(
 /// @param targetEventLogProbabilitiesFlat Row-major `trial x rejectCount` target log probabilities.
 /// @param trialWeight Per-trial importance weights at the reference noise parameter.
 /// @param trialExpectation Per-trial observable expectations.
-/// @param trialAttemptMass Per-trial attempt mass for protocol rejection.
-/// @return Per-target seven-slot sufficient statistics for collation.
+/// @param configurationAccepted Per-row accepted or rejected status.
+/// @param countConfigurationAttempts Whether retained rows contribute to the attempt-count slot.
+/// @return Per-target sufficient statistics for collation.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::vector<ExperimentStats> AccumulateImportRejectionStats(
     std::size_t rowCount,
@@ -473,6 +499,7 @@ std::vector<ExperimentStats> AccumulateImportRejectionStats(
     const std::vector<double>& targetEventLogProbabilitiesFlat,
     const std::vector<double>& trialWeight,
     const std::vector<double>& trialExpectation,
-    const std::vector<double>& trialAttemptMass);
+    const std::vector<std::uint8_t>& configurationAccepted,
+    bool countConfigurationAttempts);
 
 #endif  // EXPERIMENT_HELPERS_HPP

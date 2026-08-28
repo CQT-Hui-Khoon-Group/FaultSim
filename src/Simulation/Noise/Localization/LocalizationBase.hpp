@@ -326,6 +326,20 @@ class LocalizationBase {
         double allIdentityLogProbability = 1.0) const;
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
+    /// @brief Computes the log probability of one sampled fault configuration.
+    /// @param noise Quantum noise model used in the simulation.
+    /// @param noiseParameter Value in the configured physical metric.
+    /// @param faultConfiguration Fault locations and labels for one attempted configuration.
+    /// @param allIdentityLogProbability Optional reusable all-identity log probability.
+    /// @return Natural logarithm of the sampled configuration probability.
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    double GetEventLogProbability(
+        const Noise& noise,
+        const double& noiseParameter,
+        const SampledFaultConfiguration& faultConfiguration,
+        double allIdentityLogProbability = 1.0) const;
+
+    //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Computes the reusable log probability of the all-identity event.
     ///
     /// Walks all encoded localized locations and sums log identity probabilities

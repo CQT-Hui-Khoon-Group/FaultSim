@@ -24,7 +24,7 @@ void AccumulateExperimentStats(
     const double trialWeight,
     const double trialExpectation,
     const double trialCountContribution,
-    const double attemptMassContribution) {
+    const double configurationAttemptContribution) {
   std::get<0>(stats) += trialWeight;
   std::get<1>(stats) += trialWeight * trialWeight;
   std::get<2>(stats) += trialWeight * trialExpectation;
@@ -32,7 +32,7 @@ void AccumulateExperimentStats(
   std::get<4>(stats) += trialWeight * trialWeight * trialExpectation * trialExpectation;
   std::get<5>(stats) += trialCountContribution;
   std::get<6>(stats) += trialExpectation * trialCountContribution;
-  std::get<7>(stats) += attemptMassContribution;
+  std::get<7>(stats) += configurationAttemptContribution;
 }
 
 void WriteExperimentStatsToFile(
@@ -60,11 +60,11 @@ ExperimentStats ReadExperimentStatsFromFile(const std::filesystem::path& path) {
   }
 
   constexpr std::uintmax_t legacyBatchStatsFileSize = 6 * sizeof(double);
-  constexpr std::uintmax_t legacyAttemptMassStatsFileSize = 7 * sizeof(double);
+  constexpr std::uintmax_t legacyConfigurationAttemptStatsFileSize = 7 * sizeof(double);
   constexpr std::uintmax_t currentStatsFileSize = 8 * sizeof(double);
   const std::uintmax_t statsFileSize = std::filesystem::file_size(path);
   if (statsFileSize != legacyBatchStatsFileSize &&
-      statsFileSize != legacyAttemptMassStatsFileSize &&
+      statsFileSize != legacyConfigurationAttemptStatsFileSize &&
       statsFileSize != currentStatsFileSize) {
     throw std::runtime_error("ReadExperimentStatsFromFile - Unexpected stats file size: " + path.string());
   }
@@ -86,7 +86,7 @@ ExperimentStats ReadExperimentStatsFromFile(const std::filesystem::path& path) {
   fin.read(reinterpret_cast<char*>(&std::get<5>(data)), sizeof(double));
   if (statsFileSize == legacyBatchStatsFileSize) {
     std::get<6>(data) = std::get<2>(data);
-  } else if (statsFileSize == legacyAttemptMassStatsFileSize) {
+  } else if (statsFileSize == legacyConfigurationAttemptStatsFileSize) {
     fin.read(reinterpret_cast<char*>(&std::get<7>(data)), sizeof(double));
     std::get<6>(data) = std::get<2>(data);
   } else if (statsFileSize == currentStatsFileSize) {
@@ -150,7 +150,7 @@ void WriteStratifiedRejectionResults(
           totalSqrWeightSqrExpectSum,
           totalNumTrials,
           totalExpectationSum,
-          totalAttemptMass] = statsTuple;
+          totalConfigurationAttempts] = statsTuple;
 
       out.write(reinterpret_cast<const char*>(&totalWeightSum), sizeof(double));
       out.write(reinterpret_cast<const char*>(&totalSqrWeightSum), sizeof(double));
@@ -159,7 +159,7 @@ void WriteStratifiedRejectionResults(
       out.write(reinterpret_cast<const char*>(&totalSqrWeightSqrExpectSum), sizeof(double));
       out.write(reinterpret_cast<const char*>(&totalNumTrials), sizeof(double));
       out.write(reinterpret_cast<const char*>(&totalExpectationSum), sizeof(double));
-      out.write(reinterpret_cast<const char*>(&totalAttemptMass), sizeof(double));
+      out.write(reinterpret_cast<const char*>(&totalConfigurationAttempts), sizeof(double));
     }
   }
 }
@@ -629,7 +629,6 @@ void AccumulateTrialStats(
 void AppendImportTrialBatch(
     std::vector<TrialData>& trialBatch,
     const bool hasRejectTargets,
-    const bool usesProtocolRejection,
     const std::size_t rejectCount,
     const std::vector<double>& rejectTargets,
     const double& referanceNoiseParameter,
@@ -637,7 +636,7 @@ void AppendImportTrialBatch(
     const Noise& noise,
     std::vector<double>& trialWeight,
     std::vector<double>& trialExpectation,
-    std::vector<double>& trialAttemptMass,
+    std::vector<std::uint8_t>& configurationAccepted,
     std::vector<double>& referenceEventLogProbabilities,
     std::vector<double>& targetEventLogProbabilitiesFlat) {
   if (trialBatch.empty()) {
@@ -647,9 +646,7 @@ void AppendImportTrialBatch(
   const std::size_t batchRows = trialBatch.size();
   trialWeight.resize(baseRow + batchRows);
   trialExpectation.resize(baseRow + batchRows);
-  if (usesProtocolRejection) {
-    trialAttemptMass.resize(baseRow + batchRows);
-  }
+  configurationAccepted.resize(baseRow + batchRows, 1);
   if (hasRejectTargets) {
     referenceEventLogProbabilities.resize(baseRow + batchRows);
     targetEventLogProbabilitiesFlat.resize((baseRow + batchRows) * rejectCount);
@@ -674,9 +671,6 @@ void AppendImportTrialBatch(
     const TrialData& trial = trialBatch[localRow];
     trialWeight[row] = trial.trialWeight;
     trialExpectation[row] = trial.trialExpectation;
-    if (usesProtocolRejection) {
-      trialAttemptMass[row] = 1.0 + trial.numRejections;
-    }
     if (!hasRejectTargets) {
       return;
     }
@@ -695,6 +689,59 @@ void AppendImportTrialBatch(
     }
   });
   trialBatch.clear();
+}
+
+void AppendImportRejectedConfigurationBatch(
+    std::vector<SampledFaultConfiguration>& configurationBatch,
+    const std::size_t rejectCount,
+    const std::vector<double>& rejectTargets,
+    const double& referanceNoiseParameter,
+    const LocalizationBase& localization,
+    const Noise& noise,
+    std::vector<double>& trialWeight,
+    std::vector<double>& trialExpectation,
+    std::vector<std::uint8_t>& configurationAccepted,
+    std::vector<double>& referenceEventLogProbabilities,
+    std::vector<double>& targetEventLogProbabilitiesFlat) {
+  if (configurationBatch.empty()) {
+    return;
+  }
+  const std::size_t baseRow = trialWeight.size();
+  const std::size_t batchRows = configurationBatch.size();
+  trialWeight.resize(baseRow + batchRows, 0.0);
+  trialExpectation.resize(baseRow + batchRows, 0.0);
+  configurationAccepted.resize(baseRow + batchRows, 0);
+  referenceEventLogProbabilities.resize(baseRow + batchRows);
+  targetEventLogProbabilitiesFlat.resize((baseRow + batchRows) * rejectCount);
+
+  const double referenceAllIdentityLogProbability =
+      localization.GetAllIdentityLogProbability(noise, referanceNoiseParameter);
+  std::vector<double> targetAllIdentityLogProbabilities(rejectCount);
+  for (std::size_t j = 0; j < rejectCount; ++j) {
+    targetAllIdentityLogProbabilities[j] =
+        localization.GetAllIdentityLogProbability(noise, rejectTargets[j]);
+  }
+
+  std::vector<std::size_t> rowIndex(batchRows);
+  std::iota(rowIndex.begin(), rowIndex.end(), 0);
+  std::for_each(std::execution::par_unseq, rowIndex.begin(), rowIndex.end(), [&](const std::size_t localRow) {
+    const std::size_t row = baseRow + localRow;
+    const auto& configuration = configurationBatch[localRow];
+    referenceEventLogProbabilities[row] = localization.GetEventLogProbability(
+        noise,
+        referanceNoiseParameter,
+        configuration,
+        referenceAllIdentityLogProbability);
+    for (std::size_t j = 0; j < rejectCount; ++j) {
+      targetEventLogProbabilitiesFlat[row * rejectCount + j] =
+          localization.GetEventLogProbability(
+              noise,
+              rejectTargets[j],
+              configuration,
+              targetAllIdentityLogProbabilities[j]);
+    }
+  });
+  configurationBatch.clear();
 }
 
 std::vector<double> ComputeImportRejectionCutoffs(
@@ -762,7 +809,8 @@ std::vector<ExperimentStats> AccumulateImportRejectionStats(
     const std::vector<double>& targetEventLogProbabilitiesFlat,
     const std::vector<double>& trialWeight,
     const std::vector<double>& trialExpectation,
-    const std::vector<double>& trialAttemptMass) {
+    const std::vector<std::uint8_t>& configurationAccepted,
+    const bool countConfigurationAttempts) {
   std::vector<ExperimentStats> rejectStats(rejectCount, {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0});
   std::vector<std::size_t> targetIndex(rejectCount);
   std::iota(targetIndex.begin(), targetIndex.end(), 0);
@@ -796,8 +844,16 @@ std::vector<ExperimentStats> AccumulateImportRejectionStats(
       }
       const double acceptProbability = std::exp(logW - logImportRejectionCutoffs[j]);
       if (uniform(rng) <= acceptProbability) {
-        const double attemptMass = trialAttemptMass.empty() ? 0.0 : trialAttemptMass[i];
-        AccumulateExperimentStats(localStats, trialWeight[i], trialExpectation[i], 1.0, attemptMass);
+        if (configurationAccepted[i] != 0) {
+          AccumulateExperimentStats(
+              localStats,
+              trialWeight[i],
+              trialExpectation[i],
+              1.0,
+              countConfigurationAttempts ? 1.0 : 0.0);
+        } else if (countConfigurationAttempts) {
+          std::get<7>(localStats) += 1.0;
+        }
       }
     }
     rejectStats[j] = localStats;

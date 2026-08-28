@@ -37,14 +37,13 @@ class SimulatorBase {
     /// @struct MeasurementResult
     /// @brief One conditioned or sampled Pauli-measurement result.
     ///
-    /// The probabilities describe the state immediately before this measurement.
-    /// @c measuredOne denotes the -1 Pauli eigenvalue. Random measurements made while a
-    /// conditioned-measurement session is active receive a zero-based branch-decision index;
-    /// deterministic measurements have no branch index.
+    /// The probabilities describe the state immediately before this measurement. Random
+    /// measurements made while a conditioned-measurement session is active receive a zero-based
+    /// branch-decision index; deterministic measurements have no branch index.
     ////////////////////////////////////////////////////////////
     struct MeasurementResult {
-      /// @brief Whether the selected result is the -1 Pauli eigenvalue.
-      bool measuredOne = false;
+      /// @brief Selected Pauli-measurement eigenvalue, either +1 or -1.
+      std::int8_t measurementEigenvalue = 1;
 
       /// @brief Probability of the +1 Pauli eigenvalue before collapse.
       double plusProbability = 1.0;
@@ -54,6 +53,17 @@ class SimulatorBase {
 
       /// @brief Random-branch decision consumed by this measurement, when applicable.
       std::optional<std::size_t> branchDecisionIndex;
+
+      /// @brief Whether this measurement was performed internally to implement a reset.
+      bool resetMeasurement = false;
+
+      ////////////////////////////////////////////////////////////
+      /// @brief Returns whether this measurement had two possible outcomes.
+      /// @return True when the measurement consumed a random branch decision.
+      ////////////////////////////////////////////////////////////
+      bool IsRandom() const {
+        return branchDecisionIndex.has_value();
+      }
     };
 
     ////////////////////////////////////////////////////////////
@@ -111,15 +121,14 @@ class SimulatorBase {
     ////////////////////////////////////////////////////////////
     /// @brief Starts recording measurement probabilities and optionally conditioning branches.
     ///
-    /// Entries in @p measuredOneOutcomes are consumed only by measurements for which both Pauli
-    /// eigenvalues are available beyond numerical roundoff. @c false selects +1 and @c true
-    /// selects -1. If the sequence is exhausted, later random measurements retain their sampled
-    /// outcomes.
+    /// Entries in @p measurementEigenvalues are consumed only by measurements for which both
+    /// Pauli eigenvalues are available beyond numerical roundoff. Each entry must be +1 or -1.
+    /// If the sequence is exhausted, later random measurements retain their sampled outcomes.
     ///
-    /// @param measuredOneOutcomes Ordered requested outcomes for random measurements.
+    /// @param measurementEigenvalues Ordered requested eigenvalues for random measurements.
     ////////////////////////////////////////////////////////////
     void BeginConditionedMeasurements(
-        std::vector<bool> measuredOneOutcomes = {});
+        std::vector<std::int8_t> measurementEigenvalues = {});
 
     ////////////////////////////////////////////////////////////
     /// @brief Ends conditioned-measurement recording and returns the recorded results.
@@ -528,8 +537,11 @@ class SimulatorBase {
     /// @brief Backend-independent decision prepared for one pending measurement.
     ////////////////////////////////////////////////////////////
     struct MeasurementControl {
-      /// @brief Requested -1 status, or no value when this measurement should be sampled.
-      std::optional<bool> forcedMeasuredOne;
+      /// @brief Requested eigenvalue, or no value when this measurement should be sampled.
+      std::optional<std::int8_t> forcedMeasurementEigenvalue;
+
+      /// @brief Whether the measurement is internal to a reset operation.
+      bool resetMeasurement = false;
 
       /// @brief Random-branch index, present only while a session is active.
       std::optional<std::size_t> branchDecisionIndex;
@@ -556,14 +568,14 @@ class SimulatorBase {
     /// @brief Records a completed measurement and returns its FaultSim sign encoding.
     ///
     /// @param control Control information returned by @c PrepareMeasurement.
-    /// @param measuredOne Whether the backend selected the -1 eigenvalue.
+    /// @param measurementEigenvalue Eigenvalue selected by the backend, either +1 or -1.
     /// @param plusProbability Probability of the +1 eigenvalue before collapse.
     /// @param minusProbability Probability of the -1 eigenvalue before collapse.
     /// @return @c +/-1 for deterministic results or @c +/-2 for random results.
     ////////////////////////////////////////////////////////////
     std::int8_t CompleteMeasurement(
         const MeasurementControl& control,
-        bool measuredOne,
+        std::int8_t measurementEigenvalue,
         double plusProbability,
         double minusProbability);
 
@@ -619,7 +631,7 @@ class SimulatorBase {
     ////////////////////////////////////////////////////////////
     /// @brief Requested outcomes consumed by successive random measurements.
     ////////////////////////////////////////////////////////////
-    std::vector<bool> conditionedMeasurementOutcomes;
+    std::vector<std::int8_t> conditionedMeasurementOutcomes;
 
     ////////////////////////////////////////////////////////////
     /// @brief Next random-branch request index in the active session.
@@ -630,6 +642,11 @@ class SimulatorBase {
     /// @brief Measurement statistics recorded during the active session.
     ////////////////////////////////////////////////////////////
     std::vector<MeasurementResult> conditionedMeasurementResults;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Nesting depth of reset operations implemented through measurement and feedback.
+    ////////////////////////////////////////////////////////////
+    std::size_t resetMeasurementDepth = 0;
 };
 
 #endif // SIMULATOR_BASE_HPP

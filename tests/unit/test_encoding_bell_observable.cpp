@@ -72,10 +72,10 @@ double RunSingleShot(
     const std::string& simulatorIdentifier = "StabilizerState") {
   Decoding decoding({NATIVE_DECODER_IDENTIFIER});
   const auto results = enc().Run(noise, decoding, simulatorIdentifier);
-  if (!results.contains(NATIVE_DECODER_IDENTIFIER)) {
+  if (!results.acceptedTrials.contains(NATIVE_DECODER_IDENTIFIER)) {
     throw std::runtime_error("RunSingleShot: missing native decoder key");
   }
-  const auto& byCircuit = results.at(NATIVE_DECODER_IDENTIFIER);
+  const auto& byCircuit = results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER);
   if (!byCircuit.contains(circuitConfig)) {
     throw std::runtime_error("RunSingleShot: missing circuit result for config: " + circuitConfig);
   }

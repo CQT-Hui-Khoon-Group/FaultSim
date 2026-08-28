@@ -201,7 +201,7 @@ double RunSteaneUnitaryMemoryExpectation(
       simulatorIdentifier,
       true);
   const auto results = memory.Run(simulatorIdentifier);
-  return results.at(NATIVE_DECODER_IDENTIFIER).at(circuitId).trialExpectation;
+  return results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(circuitId).trialExpectation;
 }
 
 }  // namespace
@@ -246,9 +246,9 @@ TEST_F(SteaneCodeTest, IdealInitializationYieldsUnitFidelity) {
 
   Decoding decoding({"Native"});
   const auto results = encoding().Run(noise, decoding);
-  ASSERT_TRUE(results.contains(NATIVE_DECODER_IDENTIFIER));
-  ASSERT_TRUE(results.at(NATIVE_DECODER_IDENTIFIER).contains("Memory(+Z)"));
-  EXPECT_DOUBLE_EQ(results.at(NATIVE_DECODER_IDENTIFIER).at("Memory(+Z)").trialExpectation, 1.0);
+  ASSERT_TRUE(results.acceptedTrials.contains(NATIVE_DECODER_IDENTIFIER));
+  ASSERT_TRUE(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).contains("Memory(+Z)"));
+  EXPECT_DOUBLE_EQ(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("Memory(+Z)").trialExpectation, 1.0);
 }
 
 TEST_F(SteaneCodeTest, IdealObservableCircuitsAppendMeasurementsOnlyForEmptyObservable) {
@@ -514,7 +514,7 @@ TEST_F(SteaneCodeTest, DecodeObservablesIncludesMwpmDecoder) {
       << "Expected phenomenological localized fault sites on the encoded Steane circuit";
   const auto results = encoding().Run(noise, decoding);
 
-  EXPECT_TRUE(results.contains("MWPM"));
-  EXPECT_TRUE(results.contains(NATIVE_DECODER_IDENTIFIER));
-  EXPECT_FALSE(results.at("MWPM").empty());
+  EXPECT_TRUE(results.acceptedTrials.contains("MWPM"));
+  EXPECT_TRUE(results.acceptedTrials.contains(NATIVE_DECODER_IDENTIFIER));
+  EXPECT_FALSE(results.acceptedTrials.at("MWPM").empty());
 }

@@ -164,21 +164,34 @@ TEST_F(StateVectorTest, ConditionedResetReportsProbabilitiesAndPreservesBellBran
     state.H({0});
     state.CNOT({0, 1});
 
-    state.BeginConditionedMeasurements({measuredOne});
+    state.BeginConditionedMeasurements({measuredOne ? std::int8_t{-1} : std::int8_t{1}});
     state.RZ({0});
     const std::vector<std::int8_t> partnerOutcome = state.MZ({1});
     const std::vector<SimulatorBase::MeasurementResult> measurements =
         state.EndConditionedMeasurements();
 
     ASSERT_EQ(measurements.size(), 2U);
-    EXPECT_EQ(measurements[0].measuredOne, measuredOne);
+    EXPECT_EQ(measurements[0].measurementEigenvalue, measuredOne ? -1 : 1);
     EXPECT_DOUBLE_EQ(measurements[0].plusProbability, 0.5);
     EXPECT_DOUBLE_EQ(measurements[0].minusProbability, 0.5);
     ASSERT_TRUE(measurements[0].branchDecisionIndex.has_value());
+    EXPECT_TRUE(measurements[0].IsRandom());
+    EXPECT_TRUE(measurements[0].resetMeasurement);
     EXPECT_EQ(measurements[0].branchDecisionIndex.value(), 0U);
     EXPECT_FALSE(measurements[1].branchDecisionIndex.has_value());
+    EXPECT_FALSE(measurements[1].IsRandom());
+    EXPECT_FALSE(measurements[1].resetMeasurement);
     EXPECT_EQ(partnerOutcome.at(0), measuredOne ? -1 : 1);
   }
+}
+
+TEST_F(StateVectorTest, ConditionedMeasurementsRejectInvalidEigenvalues) {
+  StateVector state(1, rng);
+  EXPECT_THROW(
+      state.BeginConditionedMeasurements({std::int8_t{0}}),
+      std::invalid_argument);
+  EXPECT_NO_THROW(state.BeginConditionedMeasurements({std::int8_t{-1}, std::int8_t{1}}));
+  EXPECT_NO_THROW((void)state.EndConditionedMeasurements());
 }
 
 TEST_F(StateVectorTest, BellStatePeekPauliExpectations) {

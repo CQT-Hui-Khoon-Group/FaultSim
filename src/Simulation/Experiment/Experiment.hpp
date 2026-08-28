@@ -677,6 +677,14 @@ class Experiment {
     std::unordered_map<std::string, std::unordered_map<std::string, std::vector<TrialData>>> batchData;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Rejected fault configurations collected in the most recent Run() batch.
+    ///
+    /// Keyed as [decoderName][circuitConfig] -> configurations. Run() fills this alongside
+    /// @c batchData; Export() persists the records and clears the batch.
+    ////////////////////////////////////////////////////////////
+    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<SampledFaultConfiguration>>> batchRejectedConfigurations;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Per-batch statistics accumulators for convergence checks.
     ///
     /// Keyed as [decoderName][circuitConfig] -> vector of tuples,
@@ -687,7 +695,8 @@ class Experiment {
     ///   totalSqrWeightExpectSum,
     ///   totalSqrWeightSqrExpectSum,
     ///   totalNumTrials,
-    ///   totalExpectationSum ).
+    ///   totalExpectationSum,
+    ///   totalConfigurationAttempts ).
     /// Appended by Export(); reduced and evaluated in Converged().
     ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, std::unordered_map<std::string, std::vector<ExperimentStats>>> batchStatistics;

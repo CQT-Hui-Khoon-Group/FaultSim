@@ -57,7 +57,7 @@ class None : public EncodingBase {
     /// @return Trial data keyed by decoder id then circuit/observable configuration (always the
     ///         native decoder entry for None).
     ///////////////////////////////////////////
-    std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> Run(
+    EncodingRunResult Run(
         Noise& noise,
         Decoding& decoding,
         const std::string& simulatorIdentifier = "StabilizerState") override;

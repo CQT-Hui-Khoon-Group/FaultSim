@@ -141,10 +141,10 @@ double RunSingleNoneShot(
     const std::string& simulatorIdentifier = "StabilizerState") {
   Decoding decoding({NATIVE_DECODER_IDENTIFIER});
   const auto results = enc().Run(noise, decoding, simulatorIdentifier);
-  if (!results.contains(NATIVE_DECODER_IDENTIFIER)) {
+  if (!results.acceptedTrials.contains(NATIVE_DECODER_IDENTIFIER)) {
     throw std::runtime_error("RunSingleNoneShot: missing native decoder key");
   }
-  const auto& byCircuit = results.at(NATIVE_DECODER_IDENTIFIER);
+  const auto& byCircuit = results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER);
   if (!byCircuit.contains(circuitConfig)) {
     throw std::runtime_error("RunSingleNoneShot: missing circuit result for config: " + circuitConfig);
   }
@@ -292,8 +292,9 @@ TEST(NoneEncoding, InitializeEncodeRun_NoNoiseOnInitOrObs) {
   auto results = enc().Run(noise, decoding);
 
   // Validate result shape and expected configuration label
-  ASSERT_TRUE(results.contains(NATIVE_DECODER_IDENTIFIER));
-  const auto& byCircuit = results.at(NATIVE_DECODER_IDENTIFIER);
+  ASSERT_TRUE(results.acceptedTrials.contains(NATIVE_DECODER_IDENTIFIER));
+  EXPECT_TRUE(results.rejectedConfigurations.empty());
+  const auto& byCircuit = results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER);
   ASSERT_FALSE(byCircuit.empty());
   ASSERT_TRUE(byCircuit.contains("Memory(+X)"));
   const TrialData& trial = byCircuit.at("Memory(+X)");

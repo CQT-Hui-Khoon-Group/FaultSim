@@ -700,16 +700,16 @@ void CollateData(
           std::vector<double> rawAcceptanceRates;
           std::vector<double> fittedAcceptanceRates;
           for (const auto& [faultCount, stats] : channelFaultData) {
-            const double attemptMass = std::get<7>(stats);
-            if (!(attemptMass > 0.0)) {
+            const double configurationAttempts = std::get<7>(stats);
+            if (!(configurationAttempts > 0.0)) {
               continue;
             }
             const double numAccepted = std::get<5>(stats);
             successesByFaultCount.emplace_back(faultCount, numAccepted);
-            trialsByFaultCount.emplace_back(faultCount, attemptMass);
+            trialsByFaultCount.emplace_back(faultCount, configurationAttempts);
             acceptanceFaultCounts.push_back(faultCount);
             acceptanceFaultCountValues.push_back(faultCount);
-            rawAcceptanceRates.push_back(numAccepted / attemptMass);
+            rawAcceptanceRates.push_back(numAccepted / configurationAttempts);
           }
           const auto acceptancePredictor =
               FitBinomialIsotonic(successesByFaultCount, trialsByFaultCount);
@@ -1091,9 +1091,9 @@ ComputeISEstimators(
   std::map<std::size_t, std::tuple<double, double>> faultDataIS;
 
   for (const auto& [faultCount, stats] : faultData) {
-    const auto& [totalWeightSum, totalSqrWeightSum, totalWeightExpectSum, totalSqrWeightExpectSum, totalSqrWeightSqrExpectSum, totalNumTrials, totalExpectationSum, totalAttemptMass] = stats;
+    const auto& [totalWeightSum, totalSqrWeightSum, totalWeightExpectSum, totalSqrWeightExpectSum, totalSqrWeightSqrExpectSum, totalNumTrials, totalExpectationSum, totalConfigurationAttempts] = stats;
     (void)(totalExpectationSum);
-    (void)(totalAttemptMass);
+    (void)(totalConfigurationAttempts);
 
     double meanIS = 0.0;
     double varianceIS = 0.0;
@@ -1142,9 +1142,9 @@ ComputeRISEstimators(
   for (const auto& [faultCount, stats] : faultData) {
     const auto& [totalWeightSum, totalSqrWeightSum, totalWeightExpectSum,
                  totalSqrWeightExpectSum, totalSqrWeightSqrExpectSum,
-                 totalNumTrials, totalExpectationSum, totalAttemptMass] = stats;
+                 totalNumTrials, totalExpectationSum, totalConfigurationAttempts] = stats;
     (void)(totalExpectationSum);
-    (void)(totalAttemptMass);
+    (void)(totalConfigurationAttempts);
 
     double mean = 0.0;
     double variance = 0.0;
@@ -1190,9 +1190,9 @@ ComputeNISEstimators(
   std::map<std::size_t, std::tuple<double, double>> faultDataNIS;
 
   for (const auto& [faultCount, stats] : faultData) {
-    const auto& [totalWeightSum, totalSqrWeightSum, totalWeightExpectSum, totalSqrWeightExpectSum, totalSqrWeightSqrExpectSum, totalNumTrials, totalExpectationSum, totalAttemptMass] = stats;
+    const auto& [totalWeightSum, totalSqrWeightSum, totalWeightExpectSum, totalSqrWeightExpectSum, totalSqrWeightSqrExpectSum, totalNumTrials, totalExpectationSum, totalConfigurationAttempts] = stats;
     (void)(totalExpectationSum);
-    (void)(totalAttemptMass);
+    (void)(totalConfigurationAttempts);
 
     double meanNIS = 0.0;
     double varianceNIS = 0.0;

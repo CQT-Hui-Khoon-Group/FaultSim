@@ -141,7 +141,7 @@ TEST_F(StabilizerStateTest, ForcedResetBranchesPreserveBothBellOutcomes) {
         StabilizerState state(2, std::mt19937(7));
         state.H({0});
         state.CNOT({0, 1});
-        state.BeginConditionedMeasurements({measuredOne});
+        state.BeginConditionedMeasurements({measuredOne ? std::int8_t{-1} : std::int8_t{1}});
         state.RZ({0});
         const auto partnerOutcome = state.MZ({1});
         const std::vector<SimulatorBase::MeasurementResult> measurements =
@@ -154,7 +154,9 @@ TEST_F(StabilizerStateTest, ForcedResetBranchesPreserveBothBellOutcomes) {
             });
         EXPECT_EQ(measurements.front().plusProbability, 0.5);
         EXPECT_EQ(measurements.front().minusProbability, 0.5);
-        EXPECT_EQ(measurements.front().measuredOne, measuredOne);
+        EXPECT_EQ(measurements.front().measurementEigenvalue, measuredOne ? -1 : 1);
+        EXPECT_TRUE(measurements.front().resetMeasurement);
+        EXPECT_FALSE(measurements.back().resetMeasurement);
         return std::pair{partnerOutcome.at(0), randomMeasurementCount};
     };
 
@@ -171,7 +173,7 @@ TEST_F(StabilizerStateTest, ConditionedMeasurementsDoNotConsumeDecisionsForDeter
     StabilizerState state(2, std::mt19937(9));
     state.H({1});
 
-    state.BeginConditionedMeasurements({true});
+    state.BeginConditionedMeasurements({std::int8_t{-1}});
     const std::vector<std::int8_t> outcomes = state.MZ({0, 1});
     const std::vector<SimulatorBase::MeasurementResult> measurements =
         state.EndConditionedMeasurements();
@@ -183,7 +185,7 @@ TEST_F(StabilizerStateTest, ConditionedMeasurementsDoNotConsumeDecisionsForDeter
     EXPECT_FALSE(measurements[0].branchDecisionIndex.has_value());
     ASSERT_TRUE(measurements[1].branchDecisionIndex.has_value());
     EXPECT_EQ(measurements[1].branchDecisionIndex.value(), 0U);
-    EXPECT_TRUE(measurements[1].measuredOne);
+    EXPECT_EQ(measurements[1].measurementEigenvalue, -1);
 }
 
 ////////////////////////////////////////////////////////////

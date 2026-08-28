@@ -26,7 +26,7 @@ None::None(
   (void)None::NormalizeArgumentFormat(encodingArgs);
 }
 
-std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> None::Run(
+EncodingRunResult None::Run(
     Noise& noise,
     Decoding& decoding,
     const std::string& simulatorIdentifier) {
@@ -35,7 +35,7 @@ std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> None
     throw std::runtime_error("None must be initialized before running");
   }
 
-  std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> results;
+  EncodingRunResult results;
 
   const auto& encodedCircuitRef = encodedCircuit;
   const bool isStabilizerSimulation = (simulatorIdentifier == "StabilizerState");
@@ -116,7 +116,7 @@ std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> None
       }
 
       trialData.trialExpectation = trialSample;
-      results[NATIVE_DECODER_IDENTIFIER][circuitConfig] = trialData;
+      results.acceptedTrials[NATIVE_DECODER_IDENTIFIER][circuitConfig] = trialData;
     }
   }
 

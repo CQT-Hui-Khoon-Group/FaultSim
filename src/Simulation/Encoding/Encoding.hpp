@@ -103,7 +103,7 @@ class Encoding {
         const std::string& encodingScheme);
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
-    /// @brief Whether the encoding scheme uses protocol-level trial rejection (e.g. CliNR).
+    /// @brief Whether the encoding scheme rejects sampled fault configurations (e.g. CliNR).
     ///
     /// @param encodingScheme Full encoding configuration string.
     /// @return True when rejection statistics must be tracked for conditional estimators.

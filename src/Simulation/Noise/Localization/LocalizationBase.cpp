@@ -2817,6 +2817,25 @@ double LocalizationBase::GetEventLogProbability(
   if (allIdentityLogProbability > 0.0) {
     allIdentityLogProbability = GetAllIdentityLogProbability(noise, noiseParameter);
   }
+  double eventLogProbability = allIdentityLogProbability;
+  for (const auto& faultConfiguration : trialData.trialFaultConfiguration) {
+    eventLogProbability += GetEventLogProbability(
+        noise,
+        noiseParameter,
+        faultConfiguration,
+        0.0);
+  }
+  return eventLogProbability;
+}
+
+double LocalizationBase::GetEventLogProbability(
+    const Noise& noise,
+    const double& noiseParameter,
+    const SampledFaultConfiguration& faultConfiguration,
+    double allIdentityLogProbability) const {
+  if (allIdentityLogProbability > 0.0) {
+    allIdentityLogProbability = GetAllIdentityLogProbability(noise, noiseParameter);
+  }
 
   const auto& probabilityData = GetEventLogProbabilityData(noise, noiseParameter);
   double eventLogProbability = allIdentityLogProbability;
@@ -2837,19 +2856,17 @@ double LocalizationBase::GetEventLogProbability(
     eventLogProbability += faultLogRatio->second;
   };
 
-  for (const auto& faultConfiguration : trialData.trialFaultConfiguration) {
-    for (const auto& [cycleIndex, cycleFaultConfiguration] : faultConfiguration) {
-      (void)(cycleIndex);
-      for (std::size_t faultIndex = 0; faultIndex < cycleFaultConfiguration.first.first.size(); ++faultIndex) {
-        ApplyFaultProbability(
-            cycleFaultConfiguration.first.first[faultIndex],
-            cycleFaultConfiguration.first.second[faultIndex]);
-      }
-      for (std::size_t faultIndex = 0; faultIndex < cycleFaultConfiguration.second.first.size(); ++faultIndex) {
-        ApplyFaultProbability(
-            cycleFaultConfiguration.second.first[faultIndex],
-            cycleFaultConfiguration.second.second[faultIndex]);
-      }
+  for (const auto& [cycleIndex, cycleFaultConfiguration] : faultConfiguration) {
+    (void)(cycleIndex);
+    for (std::size_t faultIndex = 0; faultIndex < cycleFaultConfiguration.first.first.size(); ++faultIndex) {
+      ApplyFaultProbability(
+          cycleFaultConfiguration.first.first[faultIndex],
+          cycleFaultConfiguration.first.second[faultIndex]);
+    }
+    for (std::size_t faultIndex = 0; faultIndex < cycleFaultConfiguration.second.first.size(); ++faultIndex) {
+      ApplyFaultProbability(
+          cycleFaultConfiguration.second.first[faultIndex],
+          cycleFaultConfiguration.second.second[faultIndex]);
     }
   }
 

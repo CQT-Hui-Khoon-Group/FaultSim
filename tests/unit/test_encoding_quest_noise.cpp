@@ -104,10 +104,10 @@ double RunNativeExpectation(
     const std::string& simulatorIdentifier) {
   Decoding decoding({NATIVE_DECODER_IDENTIFIER});
   const auto results = encoding().Run(noise, decoding, simulatorIdentifier);
-  if (!results.contains(NATIVE_DECODER_IDENTIFIER)) {
+  if (!results.acceptedTrials.contains(NATIVE_DECODER_IDENTIFIER)) {
     throw std::runtime_error("RunNativeExpectation: missing native decoder key");
   }
-  const auto& byCircuit = results.at(NATIVE_DECODER_IDENTIFIER);
+  const auto& byCircuit = results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER);
   if (!byCircuit.contains(BRICKWORK_CIRCUIT_ID)) {
     throw std::runtime_error("RunNativeExpectation: missing brickwork circuit result");
   }

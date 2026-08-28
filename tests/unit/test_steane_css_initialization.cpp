@@ -179,9 +179,9 @@ TEST_F(SteaneCssInitializationTest, IdealRun_AllSixPauliLabels_SameBasisFidelity
 
     Decoding decoding({NATIVE_DECODER_IDENTIFIER});
     const auto results = encoding().Run(noise, decoding, "StabilizerState");
-    ASSERT_TRUE(results.contains(NATIVE_DECODER_IDENTIFIER));
-    ASSERT_TRUE(results.at(NATIVE_DECODER_IDENTIFIER).contains(circuitId));
-    EXPECT_DOUBLE_EQ(results.at(NATIVE_DECODER_IDENTIFIER).at(circuitId).trialExpectation, 1.0);
+    ASSERT_TRUE(results.acceptedTrials.contains(NATIVE_DECODER_IDENTIFIER));
+    ASSERT_TRUE(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).contains(circuitId));
+    EXPECT_DOUBLE_EQ(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(circuitId).trialExpectation, 1.0);
   }
 }
 

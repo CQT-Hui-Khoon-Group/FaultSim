@@ -275,7 +275,7 @@ double RunTrialExpectationViaEncoding(
     Decoding& decoding,
     const std::string& circuitId) {
   const auto results = encoding().Run(noise, decoding);
-  return results.at(NATIVE_DECODER_IDENTIFIER).at(circuitId).trialExpectation;
+  return results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(circuitId).trialExpectation;
 }
 
 ////////////////////////////////////////////////////////////

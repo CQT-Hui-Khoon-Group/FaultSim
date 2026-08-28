@@ -77,7 +77,7 @@ void WriteTrialDataFile(
         TrialData trial;
         trial.trialWeight = 1.0;
         trial.trialExpectation = expectation;
-        trial.numRejections = 0;
+        trial.configurationAcceptanceProbability = 1.0;
         trial.Write(out);
     }
 }
@@ -198,6 +198,67 @@ TEST(ExperimentHelpersTest, ImportCutoffsConsumeLogProbabilitiesBelowOrdinaryRan
 }
 
 ///////////////////////////////////////////
+/// @brief Rejected configurations round-trip as an untagged sequence in their dedicated file.
+///////////////////////////////////////////
+TEST(ExperimentHelpersTest, RejectedConfigurationsRoundTripInDedicatedFile) {
+    const auto& labelIndices = GetSerializedFaultOperationLabelIndexMap();
+    SampledFaultConfiguration first;
+    first[2].first.first = {3};
+    first[2].first.second = {labelIndices.at("X")};
+    SampledFaultConfiguration second;
+    second[7].second.first = {5};
+    second[7].second.second = {labelIndices.at("RZ")};
+
+    const std::vector<SampledFaultConfiguration> expected = {
+        first,
+        second,
+        SampledFaultConfiguration{}};
+
+    std::stringstream stream;
+    for (const auto& configuration : expected) {
+        WriteSampledFaultConfiguration(stream, configuration);
+    }
+    stream.seekg(0);
+
+    std::vector<SampledFaultConfiguration> observed;
+    while (stream.peek() != std::char_traits<char>::eof()) {
+        SampledFaultConfiguration configuration;
+        ASSERT_TRUE(ReadSampledFaultConfiguration(stream, configuration));
+        observed.push_back(std::move(configuration));
+    }
+
+    EXPECT_EQ(observed, expected);
+}
+
+///////////////////////////////////////////
+/// @brief Imported accepted and rejected rows contribute separately to trials and attempts.
+///////////////////////////////////////////
+TEST(ExperimentHelpersTest, ImportRejectionStatsCountAcceptedTrialsAndAllAttempts) {
+    const std::vector<double> referenceLogProbabilities = {0.0, 0.0, 0.0};
+    const std::vector<double> targetLogProbabilities = {0.0, 0.0, 0.0};
+    const std::vector<double> trialWeights = {2.0, 0.0, 3.0};
+    const std::vector<double> trialExpectations = {1.0, 0.0, 0.5};
+    const std::vector<std::uint8_t> accepted = {1, 0, 1};
+
+    const auto stats = AccumulateImportRejectionStats(
+        3,
+        1,
+        {0.0},
+        referenceLogProbabilities,
+        targetLogProbabilities,
+        trialWeights,
+        trialExpectations,
+        accepted,
+        true);
+
+    ASSERT_EQ(stats.size(), 1U);
+    EXPECT_DOUBLE_EQ(std::get<0>(stats.front()), 5.0);
+    EXPECT_DOUBLE_EQ(std::get<2>(stats.front()), 3.5);
+    EXPECT_DOUBLE_EQ(std::get<5>(stats.front()), 2.0);
+    EXPECT_DOUBLE_EQ(std::get<7>(stats.front()), 3.0);
+}
+
+///////////////////////////////////////////
 /// @brief The shared logistic evaluator matches the fixed-asymptote equation.
 ///////////////////////////////////////////
 TEST(ExperimentHelpersTest, EvaluateFixedAsymptoteLogisticMatchesEquation) {
@@ -310,6 +371,23 @@ protected:
         const std::string& circuitConfig,
         std::vector<ExperimentStats> batches) {
         experiment.batchStatistics[decoder][circuitConfig] = std::move(batches);
+    }
+
+    void AssignBatchTrialData(
+        Experiment& experiment,
+        const std::string& decoder,
+        const std::string& circuitConfig,
+        std::vector<TrialData> trials) {
+        experiment.batchData[decoder][circuitConfig] = std::move(trials);
+    }
+
+    void AssignBatchRejectedConfigurations(
+        Experiment& experiment,
+        const std::string& decoder,
+        const std::string& circuitConfig,
+        std::vector<SampledFaultConfiguration> configurations) {
+        experiment.batchRejectedConfigurations[decoder][circuitConfig] =
+            std::move(configurations);
     }
 
     void SeedConvergedEndpointsForHalvingTest(
@@ -1612,6 +1690,115 @@ TEST_F(ExperimentTest, ExportDoesNotLoadOldCumulativeStatsItself) {
 }
 
 ///////////////////////////////////////////
+/// @brief Rejection-supporting exports keep accepted trials and all attempted configurations.
+///////////////////////////////////////////
+TEST_F(ExperimentTest, ExportStoresRejectedConfigurationsAndAttemptCount) {
+    ApplyTestPathRedirects();
+    RESET_CACHE = false;
+    std::filesystem::remove_all(DATA_PATH);
+    std::filesystem::create_directories(DATA_PATH);
+    Experiment experiment(
+        "Memory(+Z)",
+        "Depolarizing",
+        {1e-3, 1e-3, 1},
+        DEFAULT_PHYSICAL_METRIC,
+        "CliNR(2.0|1)",
+        {"Native"},
+        "StabilizerState",
+        false);
+    const double noiseParameter = experiment.GetNoiseParameters().front();
+    const auto circuitIdeals = CircuitIdealObservableExpectation(experiment);
+    ASSERT_EQ(circuitIdeals.size(), 1U);
+    const std::string circuitConfig = circuitIdeals.begin()->first;
+    experiment.UpdateNoiseParameter(noiseParameter, 1);
+
+    TrialData accepted;
+    accepted.trialWeight = 1.0;
+    accepted.trialExpectation = 0.75;
+    accepted.configurationAcceptanceProbability = 0.4;
+    SampledFaultConfiguration acceptedConfiguration;
+    acceptedConfiguration[1].first.first = {2};
+    acceptedConfiguration[1].first.second = {
+        GetSerializedFaultOperationLabelIndexMap().at("X")};
+    accepted.SetFaultConfiguration(acceptedConfiguration);
+    AssignBatchTrialData(
+        experiment,
+        NATIVE_DECODER_IDENTIFIER,
+        circuitConfig,
+        {accepted});
+
+    SampledFaultConfiguration rejectedA;
+    rejectedA[3].first.first = {4};
+    rejectedA[3].first.second = {
+        GetSerializedFaultOperationLabelIndexMap().at("Y")};
+    SampledFaultConfiguration rejectedB;
+    rejectedB[5].second.first = {6};
+    rejectedB[5].second.second = {
+        GetSerializedFaultOperationLabelIndexMap().at("RZ")};
+    AssignBatchRejectedConfigurations(
+        experiment,
+        NATIVE_DECODER_IDENTIFIER,
+        circuitConfig,
+        {rejectedA, rejectedB});
+
+    experiment.Export();
+
+    const std::filesystem::path outputDirectory =
+        DATA_PATH / Experiment::GetExperimentPath(
+            circuitConfig,
+            "CliNR(2.0|1)",
+            "Depolarizing",
+            DEFAULT_PHYSICAL_METRIC,
+            "StabilizerState",
+            "Native") /
+        ToScientificString(noiseParameter);
+    std::ifstream acceptedIn(outputDirectory / "1_data.bin", std::ios::binary);
+    TrialData loadedAccepted;
+    ASSERT_TRUE(loadedAccepted.Read(acceptedIn));
+    EXPECT_DOUBLE_EQ(loadedAccepted.configurationAcceptanceProbability, 0.4);
+
+    std::ifstream rejectedIn(
+        outputDirectory / "1_rejected_configurations.bin",
+        std::ios::binary);
+    ASSERT_TRUE(rejectedIn.is_open());
+    std::vector<SampledFaultConfiguration> loadedRejected;
+    while (rejectedIn.peek() != std::char_traits<char>::eof()) {
+        SampledFaultConfiguration configuration;
+        ASSERT_TRUE(ReadSampledFaultConfiguration(rejectedIn, configuration));
+        loadedRejected.push_back(std::move(configuration));
+    }
+    EXPECT_EQ(
+        loadedRejected,
+        (std::vector<SampledFaultConfiguration>{rejectedA, rejectedB}));
+
+    const ExperimentStats stats = ReadExperimentStatsFromFile(
+        outputDirectory / "1_cumulative_stats.bin");
+    EXPECT_DOUBLE_EQ(std::get<5>(stats), 1.0);
+    EXPECT_DOUBLE_EQ(std::get<7>(stats), 3.0);
+
+    std::filesystem::create_directories(
+        RESULTS_PATH / "CollatedData" / Experiment::GetExperimentPath(
+            circuitConfig,
+            "CliNR(2.0|1)",
+            "Depolarizing",
+            DEFAULT_PHYSICAL_METRIC,
+            "StabilizerState",
+            "Native"));
+    const auto imported = experiment.Import(
+        noiseParameter,
+        {noiseParameter},
+        {1},
+        "Native",
+        1,
+        95.0,
+        false);
+    const ExperimentStats& importedStats =
+        imported.at(QuantizeDouble(noiseParameter)).at(1);
+    EXPECT_DOUBLE_EQ(std::get<5>(importedStats), 1.0);
+    EXPECT_DOUBLE_EQ(std::get<7>(importedStats), 3.0);
+}
+
+///////////////////////////////////////////
 /// @brief Loaded cumulative stats plus a new batch are written once.
 ///////////////////////////////////////////
 TEST_F(ExperimentTest, ExportAddsNewBatchToPreloadedCumulativeStatsOnce) {
@@ -1858,10 +2045,10 @@ TEST_F(ExperimentTest, ConvergedNegativeMeanTinyVariance) {
     experiment.UpdateNoiseParameter(noiseParameters.front(), 3);
 
     const auto batchTotals = MakeNisBatchTotals(1000.0, -0.024, 5.4e-7);
-    const auto [totalWeightSum, totalSqrWeightSum, totalWeightExpectSum, totalSqrWeightExpectSum, totalSqrWeightSqrExpectSum, totalNumTrials, totalExpectationSum, totalAttemptMass] = batchTotals;
+    const auto [totalWeightSum, totalSqrWeightSum, totalWeightExpectSum, totalSqrWeightExpectSum, totalSqrWeightSqrExpectSum, totalNumTrials, totalExpectationSum, totalConfigurationAttempts] = batchTotals;
     (void)(totalNumTrials);
     (void)(totalExpectationSum);
-    (void)(totalAttemptMass);
+    (void)(totalConfigurationAttempts);
     const auto [meanNIS, varianceNIS, lowerCINIS, upperCINIS] = ComputeNISEstimators(
         totalWeightSum,
         totalWeightExpectSum,

@@ -10,10 +10,11 @@
 /// Identifier forms: `CliNR(overhead)`, `CliNR(overhead|k)`, or `CliNR(overhead|a:b)` for set
 /// indices k or the inclusive range [a,b]. Simulation expands bare `CliNR(overhead)` into
 /// indices 1..NUM_RAND_STABILIZER_SETS. Random stabilizers are persisted under
-/// Resources/Encodings/CliNR(overhead)/circuit/Random_Stabilizer_Set_k.bin (overhead text
-/// matches the normalized identifier, e.g. 2.0). The PRNG that draws random stabilizers keys
-/// off the legacy `ConstructEncodingIdentifier` text (e.g. `CliNR(2|k)` from `o <<` gate
-/// overhead) so Pauli draws match earlier releases.
+/// `Resources/Encodings/CliNR(overhead)/circuit/NumSubcircuits_t/`
+/// `RandomStabilizerSet_k/Subcircuit_i.bin` (overhead text matches the normalized identifier,
+/// e.g. 2.0). The PRNG that draws random stabilizers keys off the legacy
+/// `ConstructEncodingIdentifier` text (e.g. `CliNR(2|k)` from `o <<` gate overhead) so Pauli
+/// draws match earlier releases.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -39,6 +40,11 @@
 ////////////////////////////////////////////////////////////
 const std::size_t NUM_RAND_STABILIZER_SETS = 5;
 
+////////////////////////////////////////////////////////////
+/// @brief Numerically derived scale in the CliNR subcircuit-count estimate.
+////////////////////////////////////////////////////////////
+inline constexpr double CLI_NR_NUMERICALLY_DERIVED_SUBCIRCUIT_SCALE = 12.0;
+
 // Forward Declaration
 class Noise;
 class Decoding;
@@ -63,6 +69,27 @@ class CliNR : public EncodingBase {
     CliNR(
         const std::string& encodingArgs,
         const std::string& simulatorIdentifier = "StabilizerState");
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Initializes CliNR for exactly one logical circuit layout.
+    ///
+    /// CliNR constructs one ordered subcircuit sequence and therefore cannot silently select one
+    /// entry from a composite layout map.
+    ///
+    /// @param circuitLayouts Logical circuit layout; exactly one entry is required.
+    /// @param initalStateObservableConfigs Initialization and observable rows.
+    /// @param noise Noise model used to construct the encoded circuit.
+    /// @param noisyLogicalInitialization Whether logical initialization is noisy.
+    /// @param noisyLogicalObservables Whether logical observables are noisy.
+    /// @param simulatorIdentifier Simulator backend used for encoded ideal states.
+    ////////////////////////////////////////////////////////////
+    void Initialize(
+        const std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
+        const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>& initalStateObservableConfigs,
+        Noise& noise,
+        bool noisyLogicalInitialization,
+        bool noisyLogicalObservables,
+        const std::string& simulatorIdentifier = "StabilizerState") override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Destructor for the CliNR class.
@@ -92,7 +119,7 @@ class CliNR : public EncodingBase {
     /// @param simulatorIdentifier Backend used for the trial simulation.
     /// @return A map containing trial data for each circuit and observable configuration.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> Run(
+    EncodingRunResult Run(
         Noise& noise,
         Decoding& decoding,
         const std::string& simulatorIdentifier = "StabilizerState") override;
@@ -129,7 +156,7 @@ class CliNR : public EncodingBase {
     virtual std::unique_ptr<EncodingBase> Clone() const override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Whether this encoding type uses protocol-level trial rejection.
+    /// @brief Whether this encoding type rejects sampled fault configurations.
     ///
     /// @return True because CliNR rejects trials through stabilizer checks.
     ////////////////////////////////////////////////////////////
@@ -174,8 +201,7 @@ class CliNR : public EncodingBase {
         double confidenceLevel = 95.0);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Loads random stabilizer Pauli list from a binary file (see cache under
-    ///        `Resources/.../Random_Stabilizer_Set_k.bin` in the file comment above).
+    /// @brief Loads a random stabilizer Pauli list from a binary cache file.
     /// @param path File to read; if it cannot be opened, returns an empty vector.
     /// @return Stabilizer list, or empty if the file is missing; throws if the file is shorter than
     ///         the declared record count.
@@ -289,8 +315,12 @@ class CliNR : public EncodingBase {
         const PauliOperator& observable) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Random Pauli list by sampling post-entangled stabilizer generators without
-    ///        replacement. Used when no cache file exists.
+    /// @brief Random stabilizers sampled from randomized independent Bell-pair bases.
+    ///
+    /// For each Bell pair, randomly uses one of the independent bases
+    /// @f$\{XX,ZZ\}@f$, @f$\{-YY,ZZ\}@f$, or @f$\{XX,-YY\}@f$ after propagation
+    /// through the block-2 Clifford. The requested stabilizers are then sampled without
+    /// replacement. Used when no cache file exists.
     ///
     /// @param subcircuitIndex CliNR body subcircuit index.
     /// @return Random stabilizer list for the requested subcircuit.
@@ -301,10 +331,9 @@ class CliNR : public EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Calculates CliNR protocol parameters for optimal noise reduction.
     ///
-    /// This private member function implements the core CliNR algorithm to determine the optimal
-    /// number of subcircuits and random stabilizers based on the gate overhead condition
-    /// and noise parameters. The coefficients are derived from the CliNR paper to ensure
-    /// the protocol satisfies the gate overhead constraint while maximizing noise reduction.
+    /// Determines the stabilizer-check count from the active logical gate count and evaluates the
+    /// numerically derived subcircuit-count estimate at both ends of the configured noise range.
+    /// Both endpoints must require the same number of subcircuits.
     ///
     /// @param circuitLayout The logical circuit layout to analyze
     /// @param noise The noise object to extract noise range parameters
@@ -393,20 +422,19 @@ class CliNR : public EncodingBase {
         const std::vector<QubitCoordinates>& logicalQubits);
       
     ////////////////////////////////////////////////////////////
-    /// @brief The gate overhead threshold for the CliNR protocol.
+    /// @brief Configured CliNR gate-overhead threshold.
     ///
-    /// This parameter controls the maximum allowed gate overhead, which determines
-    /// the optimal number of subcircuits. It's a core parameter of the CliNR protocol
-    /// that balances noise reduction against computational overhead.
+    /// Used as the overhead label in the numerically derived subcircuit estimate
+    /// `ceil(noiseParameter * n * s / (12 * gateOverheadThreshold))`.
     ////////////////////////////////////////////////////////////
     double gateOverheadThreshold;
 
     ////////////////////////////////////////////////////////////
     /// @brief Number of CliNR body splits used when encoding the logical circuit.
     ///
-    /// Set in `Setup` from `CalculateCliNRParameters`: the implementation scans candidate split counts
-    /// `t = 1, ..., circuitDepth - 1` on the logical body and picks the smallest `t` whose gate-overhead
-    /// estimates at both ends of the configured noise range satisfy `gateOverheadThreshold`.
+    /// Set in `Setup` from `CalculateCliNRParameters` using the numerically derived estimate
+    /// `ceil(noiseParameter * n * s / (12 * gateOverheadThreshold))`, with a minimum of one.
+    /// The configured minimum and maximum noise parameters must produce the same value.
     /// A value of `1` means the logical body is not split into multiple CliNR rounds.
     ////////////////////////////////////////////////////////////
     std::size_t numSubcircuits = 0;

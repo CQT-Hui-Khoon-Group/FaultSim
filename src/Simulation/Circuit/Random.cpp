@@ -278,7 +278,7 @@ CircuitLayout Random::GenerateRandomCliffordUnitaryCircuit(
 
   auto cliffordUnitary = qi.attr("random_clifford")(numQubits);
   auto cliffordUnitaryCircuit = cliffordUnitary.attr("to_circuit")();
-  auto transpiledCircuit = Transpile(cliffordUnitaryCircuit, pybind11::arg("basis_gates") = GATE_SET, pybind11::arg("optimization_level") = 0);
+  auto transpiledCircuit = Transpile(cliffordUnitaryCircuit, pybind11::arg("basis_gates") = GATE_SET, pybind11::arg("optimization_level") = 1);
   auto dag = converters.attr("circuit_to_dag")(transpiledCircuit);
 
   CircuitLayout circuitLayout;

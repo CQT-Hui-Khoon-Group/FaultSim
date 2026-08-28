@@ -38,6 +38,7 @@
 #include <stdexcept>
 #include <fstream>
 #include <iomanip>
+#include <map>
 #include <sstream>
 #include <unordered_map>
 #include <unordered_set>
@@ -92,21 +93,39 @@ static CircuitLayout BuildRegisterWideIdentityBody(std::size_t numQubits, std::s
 /// @param simulatorIdentifier Simulator backend used for the shot.
 /// @return The trial expectation value for the requested circuit.
 ///////////////////////////////////////////
-double RunSingleCliNRShot(
+EncodingRunResult RunSingleCliNRResult(
     Encoding& enc,
     Noise& noise,
     const std::string& circuitConfig,
     const std::string& simulatorIdentifier = "StabilizerState") {
   Decoding decoding({NATIVE_DECODER_IDENTIFIER});
-  const auto results = enc().Run(noise, decoding, simulatorIdentifier);
-  if (!results.contains(NATIVE_DECODER_IDENTIFIER)) {
-    throw std::runtime_error("RunSingleCliNRShot: missing native decoder key");
+  EncodingRunResult results = enc().Run(noise, decoding, simulatorIdentifier);
+  if (!results.acceptedTrials.contains(NATIVE_DECODER_IDENTIFIER)) {
+    throw std::runtime_error("RunSingleCliNRResult: missing native decoder key");
   }
-  const auto& byCircuit = results.at(NATIVE_DECODER_IDENTIFIER);
+  const auto& byCircuit = results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER);
   if (!byCircuit.contains(circuitConfig)) {
-    throw std::runtime_error("RunSingleCliNRShot: missing circuit result for config: " + circuitConfig);
+    throw std::runtime_error("RunSingleCliNRResult: missing circuit result for config: " + circuitConfig);
   }
-  return byCircuit.at(circuitConfig).trialExpectation;
+  return results;
+}
+
+///////////////////////////////////////////
+/// @brief Runs one CliNR shot and returns its accepted expectation.
+///////////////////////////////////////////
+double RunSingleCliNRShot(
+    Encoding& enc,
+    Noise& noise,
+    const std::string& circuitConfig,
+    const std::string& simulatorIdentifier = "StabilizerState") {
+  const auto results = RunSingleCliNRResult(
+      enc,
+      noise,
+      circuitConfig,
+      simulatorIdentifier);
+  return results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER)
+      .at(circuitConfig)
+      .trialExpectation;
 }
 
 ///////////////////////////////////////////
@@ -416,7 +435,8 @@ TEST_F(CliNREncodingStabilizerFileTest, ClearCacheLoadsSavedRandomStabilizers) {
   const std::string circuitId = "CliNRClearCacheSavedStabilizer";
   const std::filesystem::path stabilizerPath =
       GetEncodingsPath() / FilesystemPathSanitizer(encodingScheme) /
-      FilesystemPathSanitizer(circuitId) / "0" / "Random_Stabilizer_Set_1.bin";
+      FilesystemPathSanitizer(circuitId) / "NumSubcircuits_1" /
+      "RandomStabilizerSet_1" / "Subcircuit_0.bin";
 
   PauliOperator savedStabilizer;
   savedStabilizer.first = false;
@@ -451,7 +471,8 @@ TEST_F(CliNREncodingStabilizerFileTest, ClearDataCliNRRegeneratesSavedRandomStab
   const std::string circuitId = "CliNRClearDataSavedStabilizer";
   const std::filesystem::path stabilizerPath =
       GetEncodingsPath() / FilesystemPathSanitizer(encodingScheme) /
-      FilesystemPathSanitizer(circuitId) / "0" / "Random_Stabilizer_Set_2.bin";
+      FilesystemPathSanitizer(circuitId) / "NumSubcircuits_1" /
+      "RandomStabilizerSet_2" / "Subcircuit_0.bin";
 
   PauliOperator savedStabilizer;
   savedStabilizer.first = false;
@@ -475,6 +496,40 @@ TEST_F(CliNREncodingStabilizerFileTest, ClearDataCliNRRegeneratesSavedRandomStab
 
   const auto& clinr = dynamic_cast<const CliNR&>(encoding());
   EXPECT_NE(clinr.GetPostEntangledRandomStabilizers(0), savedStabilizers);
+}
+
+///////////////////////////////////////////
+/// @brief A cached list with the wrong check count is regenerated under the current layout.
+///////////////////////////////////////////
+TEST_F(CliNREncodingStabilizerFileTest, WrongCachedStabilizerCountRegenerates) {
+  const std::string encodingScheme = "CliNR(2.0|3)";
+  const std::string circuitId = "CliNRWrongCachedStabilizerCount";
+  const std::filesystem::path stabilizerPath =
+      GetEncodingsPath() / FilesystemPathSanitizer(encodingScheme) /
+      FilesystemPathSanitizer(circuitId) / "NumSubcircuits_1" /
+      "RandomStabilizerSet_3" / "Subcircuit_0.bin";
+
+  const std::vector<PauliOperator> wrongCountStabilizers = {
+      PauliOperator{false, {{{99, 98}, 'X'}}},
+      PauliOperator{false, {{{99, 97}, 'Z'}}}};
+  CliNR::WriteStabilizersToFile(stabilizerPath, wrongCountStabilizers);
+
+  const CircuitLayout circuitLayout = BuildRegisterWideIdentityBody(1, 2);
+  const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
+      {circuitId, circuitLayout}};
+  const std::unordered_map<
+      PauliEigenstate,
+      std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+      {PauliEigenstate{}, {{PauliOperator{}, circuitId}}}};
+
+  Encoding encoding(encodingScheme, "StabilizerState");
+  Noise noise("Depolarizing", {1e-3, 1e-3, 1});
+  encoding().Initialize(circuitLayouts, initObs, noise, false, false, "StabilizerState");
+
+  const auto& clinr = dynamic_cast<const CliNR&>(encoding());
+  EXPECT_EQ(clinr.GetPostEntangledRandomStabilizers(0).size(), 1);
+  EXPECT_NE(clinr.GetPostEntangledRandomStabilizers(0), wrongCountStabilizers);
+  RemoveCliNRStabilizerCacheForEncodingAndCircuitName(encodingScheme, circuitId);
 }
 
 ///////////////////////////////////////////
@@ -564,6 +619,28 @@ TEST(CliNREncoding, AggregateDataReconstructsCIFromCIOnlyInputs) {
 }
 
 ///////////////////////////////////////////
+/// @brief CliNR rejects ambiguous composite logical-circuit layout maps.
+///////////////////////////////////////////
+TEST(CliNREncoding, InitializeRequiresExactlyOneCircuitLayout) {
+  Noise noise("Depolarizing", {1e-3, 1e-3, 1});
+  Encoding encoding("CliNR(2.0|1)");
+  const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
+      {"First", BuildRegisterWideIdentityBody(1, 1)},
+      {"Second", BuildRegisterWideIdentityBody(1, 1)}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObsConfigs = {
+      {PauliEigenstate{}, {{PauliOperator{}, "First"}}}};
+
+  EXPECT_THROW(
+      encoding().Initialize(
+          circuitLayouts,
+          initObsConfigs,
+          noise,
+          false,
+          false),
+      std::invalid_argument);
+}
+
+///////////////////////////////////////////
 /// @brief Test CliNR run path for multiple gate-overhead parameters.
 ///////////////////////////////////////////
 TEST(CliNREncoding, MultipleCliNRParametersIdealCaseAlwaysUnityExpectation) {
@@ -591,8 +668,13 @@ TEST(CliNREncoding, MultipleCliNRParametersIdealCaseAlwaysUnityExpectation) {
         EXPECT_NO_THROW({ noise.localization().Initialize(enc, noise); });
         EXPECT_NO_THROW({ noise.localization().ConstructNoiseMap(enc, noise); });
 
-        const double trialExpectation = RunSingleCliNRShot(enc, noise, circuitConfig);
-        EXPECT_DOUBLE_EQ(trialExpectation, 1.0);
+        const auto runResult = RunSingleCliNRResult(enc, noise, circuitConfig);
+        const TrialData& trial = runResult.acceptedTrials
+            .at(NATIVE_DECODER_IDENTIFIER)
+            .at(circuitConfig);
+        EXPECT_DOUBLE_EQ(trial.trialExpectation, 1.0);
+        EXPECT_DOUBLE_EQ(trial.configurationAcceptanceProbability, 1.0);
+        EXPECT_TRUE(runResult.rejectedConfigurations.empty());
       }
     }
   }
@@ -1010,8 +1092,10 @@ std::vector<std::size_t> CollectCliNRSubcircuitIndices(const CliNR& clinr) {
 std::size_t CountCliNRSubcircuits(
     const std::string& encodingScheme,
     const std::string& circuitId,
-    const CircuitLayout& circuitLayout) {
-  Noise noise("Depolarizing", {1e-4, 1e-4, 1});
+    const CircuitLayout& circuitLayout,
+    double minNoiseParameter = 1e-4,
+    double maxNoiseParameter = 1e-4) {
+  Noise noise("Depolarizing", {minNoiseParameter, maxNoiseParameter, 1});
   Encoding encoding(encodingScheme);
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{circuitId, circuitLayout}};
   const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObsConfigs = {
@@ -1022,6 +1106,26 @@ std::size_t CountCliNRSubcircuits(
 
   const auto& clinr = dynamic_cast<const CliNR&>(encoding());
   return CollectCliNRSubcircuitIndices(clinr).size();
+}
+
+///////////////////////////////////////////
+/// @brief Constructs a sequential active-gate circuit with a known logical gate count.
+///
+/// @param numQubits Number of logical qubits cycled through as targets.
+/// @param gateCount Number of one-qubit H gates to emit.
+/// @return Sequential circuit containing exactly @p gateCount active gates.
+///////////////////////////////////////////
+CircuitLayout BuildSequentialGateCountCircuit(
+    std::size_t numQubits,
+    std::size_t gateCount) {
+  CircuitLayout circuitLayout;
+  circuitLayout.reserve(gateCount);
+  for (std::size_t gateIndex = 0; gateIndex < gateCount; ++gateIndex) {
+    const QubitCoordinates qubit = {
+        {static_cast<std::uint16_t>(gateIndex % numQubits)}};
+    circuitLayout.push_back({{"H", {qubit}}});
+  }
+  return circuitLayout;
 }
 
 ///////////////////////////////////////////
@@ -1115,7 +1219,147 @@ PauliOperator BuildInjectedPauliOperator(
   return PauliOperator{false, {{qubitCoord, pauliLetter}}};
 }
 
+///////////////////////////////////////////
+/// @brief Computes the binary symplectic rank of Pauli operators over GF(2).
+///
+/// Operator signs are intentionally ignored because stabilizer independence depends only on
+/// the binary X/Z support vectors.
+///
+/// @param paulis Pauli operators whose support vectors form the matrix rows.
+/// @return Rank of the binary symplectic support matrix.
+///////////////////////////////////////////
+std::size_t TestPauliBinaryRank(
+    const std::vector<PauliOperator>& paulis) {
+  std::map<QubitCoordinates, std::size_t> qubitIndices;
+  for (const auto& pauli : paulis) {
+    for (const auto& [qubit, letter] : pauli.second) {
+      (void)letter;
+      if (!qubitIndices.contains(qubit)) {
+        qubitIndices[qubit] = qubitIndices.size();
+      }
+    }
+  }
+
+  const std::size_t numColumns = 2 * qubitIndices.size();
+  std::vector<std::vector<bool>> rows(
+      paulis.size(),
+      std::vector<bool>(numColumns, false));
+  for (std::size_t row = 0; row < paulis.size(); ++row) {
+    for (const auto& [qubit, letter] : paulis[row].second) {
+      const std::size_t qubitIndex = qubitIndices.at(qubit);
+      rows[row][qubitIndex] = letter == 'X' || letter == 'Y';
+      rows[row][qubitIndices.size() + qubitIndex] = letter == 'Z' || letter == 'Y';
+    }
+  }
+
+  std::size_t rank = 0;
+  for (std::size_t column = 0; column < numColumns && rank < rows.size(); ++column) {
+    auto pivot = std::find_if(
+        rows.begin() + rank,
+        rows.end(),
+        [column](const auto& row) {
+          return row[column];
+        });
+    if (pivot == rows.end()) {
+      continue;
+    }
+    std::iter_swap(rows.begin() + rank, pivot);
+    for (std::size_t row = rank + 1; row < rows.size(); ++row) {
+      if (!rows[row][column]) {
+        continue;
+      }
+      for (std::size_t remainingColumn = column;
+           remainingColumn < numColumns;
+           ++remainingColumn) {
+        rows[row][remainingColumn] =
+            rows[row][remainingColumn] != rows[rank][remainingColumn];
+      }
+    }
+    ++rank;
+  }
+  return rank;
+}
+
 }  // namespace
+
+////////////////////////////////////////////////////////////
+/// @brief Multiplying the two Bell generators produces the correctly signed YY stabilizer.
+////////////////////////////////////////////////////////////
+TEST(CliNRStabilizerSelection, BellGeneratorProductIsNegativeYY) {
+  const QubitCoordinates block1Qubit = {0, 1};
+  const QubitCoordinates block2Qubit = {0, 2};
+  const PauliOperator xx = {
+      false,
+      {{block1Qubit, 'X'}, {block2Qubit, 'X'}}};
+  const PauliOperator zz = {
+      false,
+      {{block1Qubit, 'Z'}, {block2Qubit, 'Z'}}};
+  const PauliOperator negativeYY = {
+      true,
+      {{block1Qubit, 'Y'}, {block2Qubit, 'Y'}}};
+
+  EXPECT_EQ(MultiplyPauliOperators(xx, zz), negativeYY);
+  EXPECT_EQ(TestPauliBinaryRank({xx, zz}), 2);
+  EXPECT_EQ(TestPauliBinaryRank({negativeYY, zz}), 2);
+  EXPECT_EQ(TestPauliBinaryRank({xx, negativeYY}), 2);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Generated CliNR sets contain X, Z, and product-Y candidates and remain independent.
+////////////////////////////////////////////////////////////
+TEST_F(CliNREncodingStabilizerFileTest, RandomizedBellBasesReachGeneratedSets) {
+  constexpr std::size_t numQubits = 4;
+  constexpr std::size_t gateCount = 32;
+  constexpr std::size_t numStabilizerSets = 32;
+  const std::string circuitId = "CliNRRandomizedBellBasisSelection";
+  const CircuitLayout circuitLayout =
+      BuildSequentialGateCountCircuit(numQubits, gateCount);
+  const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
+      {circuitId, circuitLayout}};
+  const std::unordered_map<
+      PauliEigenstate,
+      std::vector<std::pair<PauliOperator, std::string>>>
+      initObsConfigs = {
+          {PauliEigenstate{}, {{PauliOperator{}, circuitId}}}};
+  std::unordered_set<char> observedBlock1Paulis;
+
+  for (std::size_t stabilizerSet = 1;
+       stabilizerSet <= numStabilizerSets;
+       ++stabilizerSet) {
+    const std::string encodingScheme =
+        "CliNR(100.0|" + std::to_string(stabilizerSet) + ")";
+    Noise noise("Depolarizing", {1e-4, 1e-4, 1});
+    Encoding encoding(encodingScheme);
+    encoding().Initialize(circuitLayouts, initObsConfigs, noise, false, false);
+
+    const auto& clinr = dynamic_cast<const CliNR&>(encoding());
+    const auto subcircuitIndices = CollectCliNRSubcircuitIndices(clinr);
+    ASSERT_EQ(subcircuitIndices.size(), 1);
+    const auto& stabilizers =
+        clinr.GetPostEntangledRandomStabilizers(subcircuitIndices.front());
+    ASSERT_EQ(stabilizers.size(), 3);
+    EXPECT_EQ(TestPauliBinaryRank(stabilizers), stabilizers.size());
+
+    for (const auto& stabilizer : stabilizers) {
+      const auto block1Term = std::find_if(
+          stabilizer.second.begin(),
+          stabilizer.second.end(),
+          [](const auto& term) {
+            return !term.first.empty() && term.first.back() == 1;
+          });
+      ASSERT_NE(block1Term, stabilizer.second.end());
+      EXPECT_TRUE(
+          block1Term->second == 'X' ||
+          block1Term->second == 'Y' ||
+          block1Term->second == 'Z');
+      observedBlock1Paulis.insert(block1Term->second);
+    }
+  }
+
+  EXPECT_TRUE(observedBlock1Paulis.contains('X'));
+  EXPECT_TRUE(observedBlock1Paulis.contains('Y'));
+  EXPECT_TRUE(observedBlock1Paulis.contains('Z'));
+}
 
 ////////////////////////////////////////////////////////////
 /// @brief CliNR subcircuit count should not increase as gate-overhead budget grows.
@@ -1148,6 +1392,224 @@ TEST(CliNRSubcircuitSizing, GateOverheadConfigurationsAreMonotoneAcrossCircuitSi
         << ", 4x=" << clinr4xSubcircuits
         << ", 6x=" << clinr6xSubcircuits;
   }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Active-only and idle-inclusive gate counts use the requested convention.
+////////////////////////////////////////////////////////////
+TEST(CliNRSubcircuitSizing, CircuitGateCountOptionallyIncludesIdleQubits) {
+  const CircuitLayout circuitLayout = {
+      {{"H", {{{0}}}}, {"I", {{{1}}, {{2}}}}},
+      {{"CNOT", {{{0}}, {{1}}}}, {"I", {{{2}}}}}};
+
+  EXPECT_EQ(CountCircuitGates(circuitLayout), 2);
+  EXPECT_EQ(CountCircuitGates(circuitLayout, true), 5);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Two-qubit gate counting rejects an unpaired target coordinate.
+////////////////////////////////////////////////////////////
+TEST(CliNRSubcircuitSizing, CircuitGateCountRejectsOddTwoQubitTargets) {
+  const CircuitLayout malformedCircuit = {
+      {{"CNOT", {{{0}}, {{1}}, {{2}}}}}};
+
+  EXPECT_THROW((void)CountCircuitGates(malformedCircuit), std::invalid_argument);
+  EXPECT_THROW(
+      (void)SplitCircuitIntoSubcircuits(malformedCircuit, 2),
+      std::invalid_argument);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief The numerically derived formula produces exact expected subcircuit counts.
+////////////////////////////////////////////////////////////
+TEST(CliNRSubcircuitSizing, NumericallyDerivedFormulaMatchesExpectedCounts) {
+  const CircuitLayout circuitLayout = BuildSequentialGateCountCircuit(4, 120);
+  const std::string circuitId2x = "CliNRNumericalSubcircuitFormula2x";
+  const std::string circuitId4x = "CliNRNumericalSubcircuitFormula4x";
+
+  EXPECT_EQ(
+      CountCliNRSubcircuits("CliNR(2.0|1)", circuitId2x, circuitLayout, 0.1, 0.1),
+      2);
+  EXPECT_EQ(
+      CountCliNRSubcircuits("CliNR(4.0|1)", circuitId4x, circuitLayout, 0.1, 0.1),
+      1);
+
+  const std::filesystem::path cacheRoot =
+      GetEncodingsPath() / FilesystemPathSanitizer("CliNR(2.0|1)") /
+      FilesystemPathSanitizer(circuitId2x) / "NumSubcircuits_2" /
+      "RandomStabilizerSet_1";
+  EXPECT_TRUE(std::filesystem::exists(cacheRoot / "Subcircuit_0.bin"));
+  EXPECT_TRUE(std::filesystem::exists(cacheRoot / "Subcircuit_1.bin"));
+
+  RemoveCliNRStabilizerCacheForEncodingAndCircuitName("CliNR(2.0|1)", circuitId2x);
+  RemoveCliNRStabilizerCacheForEncodingAndCircuitName("CliNR(4.0|1)", circuitId4x);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A noise range is accepted only when both endpoints require the same split count.
+////////////////////////////////////////////////////////////
+TEST(CliNRSubcircuitSizing, NoiseRangeRequiresCommonSubcircuitCount) {
+  const CircuitLayout circuitLayout = BuildSequentialGateCountCircuit(4, 120);
+  const std::string acceptedCircuitId = "CliNRCommonSubcircuitRange";
+  const std::string rejectedCircuitId = "CliNRChangingSubcircuitRange";
+
+  EXPECT_EQ(
+      CountCliNRSubcircuits(
+          "CliNR(2.0|1)", acceptedCircuitId, circuitLayout, 0.06, 0.1),
+      2);
+  try {
+    (void)CountCliNRSubcircuits(
+        "CliNR(2.0|1)", rejectedCircuitId, circuitLayout, 0.04, 0.1);
+    FAIL() << "Expected a noise range with different endpoint split counts to be rejected.";
+  } catch (const std::runtime_error& error) {
+    const std::string message = error.what();
+    EXPECT_NE(message.find("0.04"), std::string::npos);
+    EXPECT_NE(message.find("0.1"), std::string::npos);
+    EXPECT_NE(message.find("1 subcircuits"), std::string::npos);
+    EXPECT_NE(message.find("2 subcircuits"), std::string::npos);
+  }
+
+  RemoveCliNRStabilizerCacheForEncodingAndCircuitName(
+      "CliNR(2.0|1)", acceptedCircuitId);
+  RemoveCliNRStabilizerCacheForEncodingAndCircuitName(
+      "CliNR(2.0|1)", rejectedCircuitId);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief CliNR counts only active H, S, and two-qubit gates when choosing its check count.
+///
+/// The circuit contains twelve active operations on four logical qubits. Inactive qubits in
+/// each cycle are scheduling gaps, not identity operations, so @f$s=12@f$ and the protocol
+/// selects @f$\lceil\ln(s/n)\rceil=2@f$ random stabilizers per subcircuit.
+////////////////////////////////////////////////////////////
+TEST(CliNRSubcircuitSizing, ParameterGateCountExcludesInactiveQubits) {
+  constexpr std::size_t numQubits = 4;
+  const std::string encodingScheme = "CliNR(100.0|1)";
+  const std::string circuitId = "CliNRActiveOperationCount";
+  CircuitLayout circuitLayout;
+  circuitLayout.reserve(12);
+
+  for (std::size_t operationIndex = 0; operationIndex < 12; ++operationIndex) {
+    const QubitCoordinates first = {
+        {static_cast<std::uint16_t>(operationIndex % numQubits)}};
+    if (operationIndex % 3 == 0) {
+      circuitLayout.push_back({{"H", {first}}});
+    } else if (operationIndex % 3 == 1) {
+      circuitLayout.push_back({{"S", {first}}});
+    } else {
+      const QubitCoordinates second = {
+          {static_cast<std::uint16_t>((operationIndex + 1) % numQubits)}};
+      circuitLayout.push_back({{"CX", {first, second}}});
+    }
+  }
+
+  Noise noise("Depolarizing", {1e-4, 1e-4, 1});
+  Encoding encoding(encodingScheme);
+  const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
+      {circuitId, circuitLayout}};
+  const std::unordered_map<
+      PauliEigenstate,
+      std::vector<std::pair<PauliOperator, std::string>>> initObsConfigs = {
+      {PauliEigenstate{}, {{PauliOperator{}, circuitId}}}};
+
+  RemoveCliNRStabilizerCacheForEncodingAndCircuitName(encodingScheme, circuitId);
+  encoding().Initialize(circuitLayouts, initObsConfigs, noise, false, false);
+
+  const auto& clinr = dynamic_cast<const CliNR&>(encoding());
+  EXPECT_EQ(clinr.GetPostEntangledRandomStabilizers(0).size(), 2);
+  RemoveCliNRStabilizerCacheForEncodingAndCircuitName(encodingScheme, circuitId);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Gate-balanced splitting counts one two-qubit pair as one circuit operation.
+////////////////////////////////////////////////////////////
+TEST(CliNRSubcircuitSizing, SplitCountsTwoQubitGateOnce) {
+  const CircuitLayout circuitLayout = {
+      {{"CX", {{{0}}, {{1}}}}},
+      {{"H", {{{0}}}}},
+      {{"S", {{{1}}}}}};
+
+  const std::vector<CircuitLayout> subcircuits =
+      SplitCircuitIntoSubcircuits(circuitLayout, 2);
+
+  ASSERT_EQ(subcircuits.size(), 2);
+  ASSERT_EQ(subcircuits[0].size(), 2);
+  ASSERT_EQ(subcircuits[1].size(), 1);
+  EXPECT_EQ(subcircuits[0][0], circuitLayout[0]);
+  EXPECT_EQ(subcircuits[0][1], circuitLayout[1]);
+  EXPECT_EQ(subcircuits[1][0], circuitLayout[2]);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Exact gate splitting divides a parallel layer at the requested chunk boundary.
+////////////////////////////////////////////////////////////
+TEST(CliNRSubcircuitSizing, ExactGateSplitCanDivideParallelLayer) {
+  const CircuitLayout circuitLayout = {
+      {{"H", {{{0}}, {{1}}, {{2}}, {{3}}, {{4}}}}},
+      {{"S", {{{0}}, {{1}}, {{2}}}}}};
+
+  const std::vector<CircuitLayout> subcircuits =
+      SplitCircuitIntoSubcircuits(circuitLayout, 3);
+
+  ASSERT_EQ(subcircuits.size(), 3);
+  EXPECT_EQ(CountCircuitGates(subcircuits[0]), 3);
+  EXPECT_EQ(CountCircuitGates(subcircuits[1]), 3);
+  EXPECT_EQ(CountCircuitGates(subcircuits[2]), 2);
+  ASSERT_EQ(subcircuits[0].size(), 1);
+  ASSERT_EQ(subcircuits[1].size(), 2);
+  ASSERT_EQ(subcircuits[2].size(), 1);
+  EXPECT_EQ(subcircuits[0][0].at("H").size(), 3);
+  EXPECT_EQ(subcircuits[1][0].at("H").size(), 2);
+  EXPECT_EQ(subcircuits[1][1].at("S").size(), 1);
+  EXPECT_EQ(subcircuits[2][0].at("S").size(), 2);
+
+  StabilizerState originalState(5);
+  StabilizerState splitState(5);
+  originalState.Evolve({circuitLayout});
+  for (const CircuitLayout& subcircuit : subcircuits) {
+    splitState.Evolve({subcircuit});
+  }
+  EXPECT_EQ(
+      StabilizerGeneratorsMultiset(originalState),
+      StabilizerGeneratorsMultiset(splitState));
+}
+
+////////////////////////////////////////////////////////////
+/// @brief More requested chunks than gates leaves deterministic empty trailing chunks.
+////////////////////////////////////////////////////////////
+TEST(CliNRSubcircuitSizing, ExactGateSplitAllowsEmptyTrailingChunks) {
+  const CircuitLayout circuitLayout = {
+      {{"H", {{{0}}}}},
+      {{"S", {{{1}}}}}};
+
+  const std::vector<CircuitLayout> subcircuits =
+      SplitCircuitIntoSubcircuits(circuitLayout, 4);
+
+  ASSERT_EQ(subcircuits.size(), 4);
+  EXPECT_EQ(CountCircuitGates(subcircuits[0]), 1);
+  EXPECT_EQ(CountCircuitGates(subcircuits[1]), 1);
+  EXPECT_TRUE(subcircuits[2].empty());
+  EXPECT_TRUE(subcircuits[3].empty());
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Depth splitting retains its existing whole-cycle partitioning behavior.
+////////////////////////////////////////////////////////////
+TEST(CliNRSubcircuitSizing, DepthSplitKeepsWholeCycles) {
+  const CircuitLayout circuitLayout = {
+      {{"H", {{{0}}, {{1}}, {{2}}}}},
+      {{"S", {{{0}}}}},
+      {{"H", {{{1}}}}}};
+
+  const std::vector<CircuitLayout> subcircuits =
+      SplitCircuitIntoSubcircuits(circuitLayout, 2, true);
+
+  ASSERT_EQ(subcircuits.size(), 2);
+  ASSERT_EQ(subcircuits[0].size(), 2);
+  ASSERT_EQ(subcircuits[1].size(), 1);
+  EXPECT_EQ(subcircuits[0][0], circuitLayout[0]);
+  EXPECT_EQ(subcircuits[0][1], circuitLayout[1]);
+  EXPECT_EQ(subcircuits[1][0], circuitLayout[2]);
 }
 
 ////////////////////////////////////////////////////////////

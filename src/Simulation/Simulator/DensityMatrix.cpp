@@ -233,8 +233,8 @@ std::vector<std::int8_t> DensityMatrix::MZ(const std::vector<std::uint64_t>& qub
         minusProbability);
 
     bool measuredOne = false;
-    if (control.forcedMeasuredOne.has_value()) {
-      measuredOne = control.forcedMeasuredOne.value();
+    if (control.forcedMeasurementEigenvalue.has_value()) {
+      measuredOne = control.forcedMeasurementEigenvalue.value() < 0;
     } else if (minusProbability <= MEASUREMENT_BRANCH_TOLERANCE) {
       measuredOne = false;
     } else if (plusProbability <= MEASUREMENT_BRANCH_TOLERANCE) {
@@ -247,7 +247,7 @@ std::vector<std::int8_t> DensityMatrix::MZ(const std::vector<std::uint64_t>& qub
     applyForcedQubitMeasurement(qureg, target, measuredOne ? 1 : 0);
     outcomes.push_back(CompleteMeasurement(
         control,
-        measuredOne,
+        measuredOne ? std::int8_t{-1} : std::int8_t{1},
         plusProbability,
         minusProbability));
   }

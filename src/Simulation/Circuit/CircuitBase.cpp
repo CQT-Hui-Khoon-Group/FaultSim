@@ -87,7 +87,7 @@ void CircuitBase::Setup(
   }
 }
 
-std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> CircuitBase::Run(
+EncodingRunResult CircuitBase::Run(
     const std::string& simulatorIdentifier) {
   return encoding().Run(noise, decoding, simulatorIdentifier);
 }

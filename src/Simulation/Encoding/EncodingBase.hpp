@@ -37,6 +37,26 @@
 class Noise;
 
 ////////////////////////////////////////////////////////////
+/// @struct EncodingRunResult
+/// @brief Accepted trials and rejected fault configurations produced by one encoding run.
+///
+/// Both maps are keyed first by decoder identifier and then by circuit-configuration identifier.
+/// Rejections retain the same keys because an encoding may make decoder-dependent acceptance
+/// decisions. Encodings without rejection leave @c rejectedConfigurations empty.
+////////////////////////////////////////////////////////////
+struct EncodingRunResult {
+    ////////////////////////////////////////////////////////////
+    /// @brief Accepted trial data keyed by decoder and circuit configuration.
+    ////////////////////////////////////////////////////////////
+    std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> acceptedTrials;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Rejected sampled fault configurations keyed by decoder and circuit configuration.
+    ////////////////////////////////////////////////////////////
+    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<SampledFaultConfiguration>>> rejectedConfigurations;
+};
+
+////////////////////////////////////////////////////////////
 /// @class EncodingBase
 /// @brief Abstract base class for different types of encodings.
 ///
@@ -109,7 +129,7 @@ class EncodingBase {
     /// @param simulatorIdentifier Quantum simulator backend for trial evolution (@c StabilizerState, @c StateVector, @c DensityMatrix).
     /// @return A map containing trial data for each circuit and observable configuration.
     ////////////////////////////////////////////////////////////
-    virtual std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> Run(
+    virtual EncodingRunResult Run(
         Noise& noise,
         Decoding& decoding,
         const std::string& simulatorIdentifier = "StabilizerState");

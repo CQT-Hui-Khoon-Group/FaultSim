@@ -102,7 +102,14 @@ class RotatedValidationAccessor : public RotatedSurfaceCode {
     }
     const bool conditionMeasurements = !conditionedMeasurementOutcomes.empty();
     if (conditionMeasurements) {
-      state().BeginConditionedMeasurements(conditionedMeasurementOutcomes);
+      std::vector<std::int8_t> conditionedMeasurementEigenvalues;
+      conditionedMeasurementEigenvalues.reserve(conditionedMeasurementOutcomes.size());
+      for (const bool measuredOne : conditionedMeasurementOutcomes) {
+        conditionedMeasurementEigenvalues.push_back(
+            measuredOne ? std::int8_t{-1} : std::int8_t{1});
+      }
+      state().BeginConditionedMeasurements(
+          std::move(conditionedMeasurementEigenvalues));
     }
 
     std::size_t endingCycleIndex = encodedCircuit.size();
@@ -1055,9 +1062,9 @@ TEST_F(RotatedSurfaceCodeTest, FaultFreeMemoryProducesUnitFidelityAndNoSkippedWo
 
   Decoding decoding({"Native"});
   const auto results = encoding().Run(noise, decoding);
-  ASSERT_TRUE(results.contains(NATIVE_DECODER_IDENTIFIER));
-  ASSERT_TRUE(results.at(NATIVE_DECODER_IDENTIFIER).contains("Memory(+Z)"));
-  EXPECT_DOUBLE_EQ(results.at(NATIVE_DECODER_IDENTIFIER).at("Memory(+Z)").trialExpectation, 1.0);
+  ASSERT_TRUE(results.acceptedTrials.contains(NATIVE_DECODER_IDENTIFIER));
+  ASSERT_TRUE(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).contains("Memory(+Z)"));
+  EXPECT_DOUBLE_EQ(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("Memory(+Z)").trialExpectation, 1.0);
 }
 
 TEST_F(RotatedSurfaceCodeTest, IdealInitializationUsesBackendIndependentMeasurementConditioning) {
@@ -1776,9 +1783,9 @@ TEST_F(RotatedSurfaceCodeTest, LogicalHadamardMapsZPreparationToXObservable) {
 
   Decoding decoding({"Native"});
   const auto results = encoding().Run(noise, decoding);
-  ASSERT_TRUE(results.contains(NATIVE_DECODER_IDENTIFIER));
-  ASSERT_TRUE(results.at(NATIVE_DECODER_IDENTIFIER).contains("HMapsZToX"));
-  EXPECT_DOUBLE_EQ(results.at(NATIVE_DECODER_IDENTIFIER).at("HMapsZToX").trialExpectation, 1.0);
+  ASSERT_TRUE(results.acceptedTrials.contains(NATIVE_DECODER_IDENTIFIER));
+  ASSERT_TRUE(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).contains("HMapsZToX"));
+  EXPECT_DOUBLE_EQ(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("HMapsZToX").trialExpectation, 1.0);
 }
 
 TEST_F(RotatedSurfaceCodeTest, TransversalPhaseDoesNotImplementLogicalYObservable) {
@@ -1794,9 +1801,9 @@ TEST_F(RotatedSurfaceCodeTest, TransversalPhaseDoesNotImplementLogicalYObservabl
 
   Decoding decoding({"Native"});
   const auto results = encoding().Run(noise, decoding);
-  ASSERT_TRUE(results.contains(NATIVE_DECODER_IDENTIFIER));
-  ASSERT_TRUE(results.at(NATIVE_DECODER_IDENTIFIER).contains("SMapsXToY"));
-  EXPECT_DOUBLE_EQ(results.at(NATIVE_DECODER_IDENTIFIER).at("SMapsXToY").trialExpectation, 0.5);
+  ASSERT_TRUE(results.acceptedTrials.contains(NATIVE_DECODER_IDENTIFIER));
+  ASSERT_TRUE(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).contains("SMapsXToY"));
+  EXPECT_DOUBLE_EQ(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("SMapsXToY").trialExpectation, 0.5);
 }
 
 TEST_F(RotatedSurfaceCodeTest, CnotCreatesBellStabilizerExpectation) {
@@ -1817,9 +1824,9 @@ TEST_F(RotatedSurfaceCodeTest, CnotCreatesBellStabilizerExpectation) {
 
   Decoding decoding({"Native"});
   const auto results = encoding().Run(noise, decoding);
-  ASSERT_TRUE(results.contains(NATIVE_DECODER_IDENTIFIER));
-  ASSERT_TRUE(results.at(NATIVE_DECODER_IDENTIFIER).contains("BellXX"));
-  EXPECT_DOUBLE_EQ(results.at(NATIVE_DECODER_IDENTIFIER).at("BellXX").trialExpectation, 1.0);
+  ASSERT_TRUE(results.acceptedTrials.contains(NATIVE_DECODER_IDENTIFIER));
+  ASSERT_TRUE(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).contains("BellXX"));
+  EXPECT_DOUBLE_EQ(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("BellXX").trialExpectation, 1.0);
 }
 
 TEST_F(RotatedSurfaceCodeTest, CnotRouteRecordsSpaceTimePathAndRotationFusion) {
@@ -2074,7 +2081,7 @@ TEST_F(RotatedSurfaceCodeTest, DecodeObservablesIncludesMwpmResults) {
   InitializeRotatedDecoding(encoding, noise, decoding, circuitId);
   const auto results = encoding().Run(noise, decoding);
 
-  EXPECT_TRUE(results.contains(NATIVE_DECODER_IDENTIFIER));
-  EXPECT_TRUE(results.contains("MWPM"));
-  EXPECT_FALSE(results.at("MWPM").empty());
+  EXPECT_TRUE(results.acceptedTrials.contains(NATIVE_DECODER_IDENTIFIER));
+  EXPECT_TRUE(results.acceptedTrials.contains("MWPM"));
+  EXPECT_FALSE(results.acceptedTrials.at("MWPM").empty());
 }

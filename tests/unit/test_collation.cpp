@@ -97,7 +97,7 @@ void WriteDirectTrialFile(
         TrialData trial;
         trial.trialWeight = 1.0;
         trial.trialExpectation = expectation;
-        trial.numRejections = 0;
+        trial.configurationAcceptanceProbability = 1.0;
         trial.Write(out);
     }
 }

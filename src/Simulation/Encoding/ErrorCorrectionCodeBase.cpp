@@ -41,7 +41,7 @@ ErrorCorrectionCodeBase::ErrorCorrectionCodeBase(
   distancePreservingDecoderIdentifiers.insert("MWPM");
 }
 
-std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> ErrorCorrectionCodeBase::Run(
+EncodingRunResult ErrorCorrectionCodeBase::Run(
     Noise& noise,
     Decoding& decoding,
     const std::string& simulatorIdentifier) {
@@ -49,7 +49,7 @@ std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> Erro
     throw std::runtime_error("ErrorCorrectionCodeBase must be initialized before running");
   }
 
-  std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> results;
+  EncodingRunResult results;
 
   const auto& encodedCircuitRef = encodedCircuit;
   const auto& [faultConfiguration, trialWeight] = noise.localization().SampleCircuit();
@@ -107,7 +107,7 @@ std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> Erro
             trialSample = std::abs(1.0 + (eigenspaceSign * trialSample)) / 2.0;
           }
           trialData.trialExpectation = trialSample;
-          results[decoderIdentifier][circuitConfig] = trialData;
+        results.acceptedTrials[decoderIdentifier][circuitConfig] = trialData;
         }
       } else if (observable.second.empty()) {
         const auto& observableMeasurmentCircuits =  encodedIdealObservableCircuits.at({initialization, observable});
@@ -117,7 +117,7 @@ std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> Erro
         const auto& decoderLogicalRegister = DecodeLogicalRegisters(decoding, state, observable);
         for (const auto& [decoderIdentifier, logicalRegister] : decoderLogicalRegister) {
           trialData.trialExpectation = ComputeSampleFidelity(initialization, logicalQubits, logicalRegister);
-          results[decoderIdentifier][circuitConfig] = trialData;
+          results.acceptedTrials[decoderIdentifier][circuitConfig] = trialData;
         }
       } else {
         const auto& decoderLogicalExpectations = DecodeObservableExpectations(decoding, state, initialization, observable);
@@ -125,7 +125,7 @@ std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> Erro
           double logicalExpectation = decoderLogicalExpectations.at(decoderIdentifier);
           const int eigenspaceSign = observable.first ? -1 : 1;
           trialData.trialExpectation = std::abs(1.0 + (eigenspaceSign * logicalExpectation)) / 2.0;
-          results[decoderIdentifier][circuitConfig] = trialData;
+          results.acceptedTrials[decoderIdentifier][circuitConfig] = trialData;
         }
       }
     }
@@ -364,7 +364,12 @@ FaultEvent ErrorCorrectionCodeBase::BuildFaultOutcomeBranch(
       state = EncodeState(referenceInitialization, const_cast<Noise&>(noise), simulatorIdentifier);
     }
 
-    state().BeginConditionedMeasurements(forcedOutcomes);
+    std::vector<std::int8_t> forcedEigenvalues;
+    forcedEigenvalues.reserve(forcedOutcomes.size());
+    for (const bool measuredOne : forcedOutcomes) {
+      forcedEigenvalues.push_back(measuredOne ? std::int8_t{-1} : std::int8_t{1});
+    }
+    state().BeginConditionedMeasurements(std::move(forcedEigenvalues));
 
     SampledFaultConfiguration faultConfiguration;
     auto& cycleFaultConfiguration = faultConfiguration[branch.circuitLocation.cycleIndex];

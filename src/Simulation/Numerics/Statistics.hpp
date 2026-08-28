@@ -86,7 +86,7 @@ double NormalDistributionQuantile(
 /// The returned predictor is piecewise-constant in k (right-continuous extension).
 ///
 /// @param successesByFaultCount Pairs (k, accepted trial count) for sampled strata.
-/// @param trialsByFaultCount Pairs (k, attempt mass sum(1+numRejections)) for sampled strata.
+/// @param trialsByFaultCount Pairs of fault count and recorded configuration-attempt count.
 /// @return Callable mapping fault count k to fitted P(A|k) in [0,1].
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::function<double(std::size_t)> FitBinomialIsotonic(

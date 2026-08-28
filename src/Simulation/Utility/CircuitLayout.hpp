@@ -75,11 +75,28 @@ CircuitLayout ConstructInterleavedCircuit(const std::vector<CircuitLayout>& circ
 std::set<QubitCoordinates> GetQubitCoordinates(const CircuitLayout& circuitLayout);
 
 ////////////////////////////////////////////////////////////
-/// @brief Splits a circuit layout into approximately equal subcircuits.
+/// @brief Counts circuit gates, optionally including explicit and implicit idle slots.
+///
+/// By default, each nonidentity one-qubit target and each two-qubit target pair counts once.
+/// When @p includeIdleQubits is true, each circuit qubit not used by a nonidentity operation in
+/// a cycle contributes one additional idle gate for that cycle.
+///
+/// @param circuitLayout Circuit layout to inspect.
+/// @param includeIdleQubits Whether to count inactive qubits in every cycle.
+/// @return Number of active gates and, when requested, idle-qubit slots.
+/// @throws std::invalid_argument If a two-qubit operation has an odd target count.
+////////////////////////////////////////////////////////////
+std::size_t CountCircuitGates(
+    const CircuitLayout& circuitLayout,
+    bool includeIdleQubits = false);
+
+////////////////////////////////////////////////////////////
+/// @brief Splits a circuit layout into equal gate-count or cycle-count subcircuits.
 ///
 /// @param circuitLayout The circuit layout to split.
 /// @param numSubcircuits The number of subcircuits to create.
-/// @param splitByDepth If true, split by depth instead of non-identity operation count.
+/// @param splitByDepth If true, preserve whole cycles and balance by depth. Otherwise, balance
+///        exactly by nonidentity gate count and allow a boundary to divide a parallel cycle.
 /// @return Subcircuit layouts.
 ////////////////////////////////////////////////////////////
 std::vector<CircuitLayout> SplitCircuitIntoSubcircuits(

@@ -103,7 +103,7 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @param simulatorIdentifier Quantum simulator backend for trial evolution.
     /// @return Trial data keyed by decoder id then circuit configuration id.
     ////////////////////////////////////////////////////////////
-    virtual std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> Run(
+    EncodingRunResult Run(
         Noise& noise,
         Decoding& decoding,
         const std::string& simulatorIdentifier = "StabilizerState") override;

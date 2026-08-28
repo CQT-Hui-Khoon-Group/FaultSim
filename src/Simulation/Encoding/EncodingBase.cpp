@@ -72,7 +72,7 @@ void EncodingBase::Setup(
   (void)(noise);
 }
 
-std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> EncodingBase::Run(
+EncodingRunResult EncodingBase::Run(
     Noise& noise,
     Decoding& decoding,
     const std::string& simulatorIdentifier) {

@@ -79,7 +79,7 @@ static double RunSteaneMemoryShot(
 
   Decoding decoding({NATIVE_DECODER_IDENTIFIER});
   const auto results = encoding().Run(noise, decoding, simulatorIdentifier);
-  return results.at(NATIVE_DECODER_IDENTIFIER).at(circuitId).trialExpectation;
+  return results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(circuitId).trialExpectation;
 }
 
 static double SampleMeanExpectation(

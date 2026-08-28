@@ -257,7 +257,7 @@ TEST_F(UtilityTest, TrialDataSerialization) {
     TrialData original;
     original.trialWeight = 2.5;
     original.trialExpectation = 0.9;
-    original.numRejections = 7;
+    original.configurationAcceptanceProbability = 0.375;
 
     const auto& labelIndexMap = GetSerializedFaultOperationLabelIndexMap();
     SampledFaultConfiguration faultConfiguration;
@@ -276,7 +276,9 @@ TEST_F(UtilityTest, TrialDataSerialization) {
     
     EXPECT_DOUBLE_EQ(loaded.trialWeight, original.trialWeight);
     EXPECT_DOUBLE_EQ(loaded.trialExpectation, original.trialExpectation);
-    EXPECT_EQ(loaded.numRejections, original.numRejections);
+    EXPECT_DOUBLE_EQ(
+        loaded.configurationAcceptanceProbability,
+        original.configurationAcceptanceProbability);
     EXPECT_EQ(loaded.trialFaultConfiguration, original.trialFaultConfiguration);
 }
 
@@ -1420,9 +1422,9 @@ TEST_F(UtilityTest, WriteAndReadTuple) {
 }
 
 ///////////////////////////////////////////
-/// @brief Legacy seven-value cumulative stats store attempt mass in slot 6.
+/// @brief Legacy seven-value cumulative stats store configuration attempts in slot 6.
 ///////////////////////////////////////////
-TEST_F(UtilityTest, ReadLegacySevenValueExperimentStatsMapsAttemptMass) {
+TEST_F(UtilityTest, ReadLegacySevenValueExperimentStatsMapsConfigurationAttempts) {
     std::filesystem::path filename = testDir / "legacy_tuple_data.bin";
     const std::array<double, 7> legacyValues = {1.1, 2.2, 3.3, 4.4, 5.5, 6.6, 7.7};
     {

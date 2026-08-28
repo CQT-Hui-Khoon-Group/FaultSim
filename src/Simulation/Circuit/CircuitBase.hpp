@@ -114,7 +114,7 @@ class CircuitBase {
     /// @return A map where the key is the decoder name and the value is a map from circuit
     ///         configuration identifier to its TrialData for this trial.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> Run(
+    EncodingRunResult Run(
         const std::string& simulatorIdentifier);
 
     ////////////////////////////////////////////////////////////////

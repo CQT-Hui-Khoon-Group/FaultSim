@@ -224,7 +224,7 @@ double RunEncodingExpectation(
 
   Decoding decoding({NATIVE_DECODER_IDENTIFIER});
   const auto results = encoding().Run(noise, decoding, SIMULATOR_IDENTIFIER);
-  return results.at(NATIVE_DECODER_IDENTIFIER).at(circuitId).trialExpectation;
+  return results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(circuitId).trialExpectation;
 }
 
 class SteaneDetectorTestAccessor : public SteaneCode {

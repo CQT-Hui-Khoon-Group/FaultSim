@@ -428,6 +428,26 @@ using SampledFaultConfiguration = std::unordered_map<
         std::pair<std::vector<std::size_t>, std::vector<std::uint16_t>>>>;
 
 ////////////////////////////////////////////////////////////
+/// @brief Serializes one sampled fault configuration.
+/// @param out Output stream.
+/// @param faultConfiguration Fault locations and labels to write.
+/// @return Reference to @p out after writing.
+////////////////////////////////////////////////////////////
+std::ostream& WriteSampledFaultConfiguration(
+    std::ostream& out,
+    const SampledFaultConfiguration& faultConfiguration);
+
+////////////////////////////////////////////////////////////
+/// @brief Deserializes one sampled fault configuration.
+/// @param in Input stream.
+/// @param faultConfiguration Destination cleared and populated on success.
+/// @return True when a complete configuration was read; false on end-of-file or malformed input.
+////////////////////////////////////////////////////////////
+bool ReadSampledFaultConfiguration(
+    std::istream& in,
+    SampledFaultConfiguration& faultConfiguration);
+
+////////////////////////////////////////////////////////////
 /// @struct TrialData
 /// @brief Stores the output of a single Monte Carlo trial in the simulation.
 ///
@@ -446,9 +466,13 @@ struct TrialData {
     double trialExpectation;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Number of rejection-sampling attempts before accepting the trial.
+    /// @brief Probability that this fault configuration passes all configuration checks.
+    ///
+    /// This is the product of the conditional probabilities of the accepted measurement outcomes
+    /// for this configuration. It is metadata about the accepted configuration and is not the
+    /// outer importance-sampling weight.
     ////////////////////////////////////////////////////////////
-    std::uint64_t numRejections = 0;
+    double configurationAcceptanceProbability = 1.0;
 
     ////////////////////////////////////////////////////////////
     /// @brief Sampled fault configurations recorded for this trial.
