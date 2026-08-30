@@ -2,11 +2,9 @@
 /// @file Encoding.hpp
 /// @brief Dynamic interface for quantum error correction codes and error mitigation protocols.
 ///
-/// This file contains the definition of the Encoding class, which provides a dynamic interface
-/// for managing quantum error correction codes and error mitigation protocols in FaultSim.
-/// The class acts as a factory that dynamically selects and instantiates specific encoding
-/// implementations including surface codes, Steane codes, and error mitigation schemes,
-/// providing unified access to encoding functionality across different quantum error correction approaches.
+/// This file defines the runtime encoding facade. It normalizes encoding identifiers,
+/// owns the selected `EncodingBase` implementation, and delegates construction,
+/// component expansion, aggregation, initialization, and execution to registered encodings.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -63,8 +61,8 @@ class Encoding {
     /// This constructor initializes the Encoding object based on the provided
     /// encoding scheme identifier.
     ///
-    /// @param encodingScheme The encoding scheme to be used (e.g., "RotatedSurfaceCode(3)").
-    /// @param simulatorIdentifier Quantum simulator backend (@c StabilizerState, @c StateVector, @c DensityMatrix).
+    /// @param encodingScheme Registered encoding identifier and optional arguments.
+    /// @param simulatorIdentifier Registered quantum-simulator backend identifier.
     /// @throws std::invalid_argument if the encoding scheme is not implemented.
     ////////////////////////////////////////////////////////////
     Encoding(
@@ -89,8 +87,9 @@ class Encoding {
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Expands a possibly composite encoding configuration into per-simulation scheme strings.
     ///
-    /// For circuit-dependent schemes such as CliNR, expansion uses the concrete logical circuit and
-    /// configured physical-metric range to produce reusable concrete encoding identifiers.
+    /// Registered encodings may expand a parent configuration using the concrete logical circuit and
+    /// configured physical-metric range. Encodings without an expansion policy return one canonical
+    /// component containing the requested encoding.
     ///
     /// @param encodingScheme Top-level user encoding configuration (including type and parentheses).
     /// @param circuitConfig Concrete circuit configuration used by this simulation.
@@ -103,7 +102,7 @@ class Encoding {
         const std::tuple<double, double, std::size_t>& noiseRange);
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
-    /// @brief Whether the encoding scheme rejects sampled fault configurations (e.g. CliNR).
+    /// @brief Whether the encoding scheme can reject sampled fault configurations.
     ///
     /// @param encodingScheme Full encoding configuration string.
     /// @return True when rejection statistics must be tracked for conditional estimators.
@@ -115,12 +114,8 @@ class Encoding {
     /// @brief Combines per-component result matrices (from several child encodings) into one matrix.
     ///
     /// Used when a parent configuration maps to several runs that must be fused for collation or
-    /// visualization. The exact combination rule (uniform average, custom weights, etc.) is
-    /// determined by the specific encoding implementation; the default path applies uniform
-    /// averaging of identically shaped numeric tables. When uncertainty columns are supplied as
-    /// {variance, lower CI, upper CI}, variance is propagated with squared component weights and
-    /// CI columns are reconstructed from the aggregate variance. See `UniformAverageKeyedDataVectors`
-    /// in `Utility.hpp` and the per-type `AggregateData` statics.
+    /// visualization. Registered composite encodings provide their own combination policy. A single
+    /// component is returned unchanged; multiple components without a registered policy are rejected.
     ///
     /// @param parentEncodingScheme The parent (possibly composite) encoding string; used to select a policy.
     /// @param circuitConfig Concrete circuit whose component data is being aggregated.
@@ -128,7 +123,9 @@ class Encoding {
     /// @param uncertaintyColumns Tuple of {variance column, lower-CI column, upper-CI column};
     ///        use -1 for absent columns.
     /// @param confidenceLevel Confidence level used for CI/variance conversion.
-    /// @return One combined matrix, same structure as a single child when shapes match.
+    /// @return One combined matrix, or the only component matrix unchanged.
+    /// @throws std::invalid_argument If several components are supplied without a registered
+    ///         aggregation policy.
     //////////////////////////////////////////////////////////////////////////////////////////////////
     static std::vector<std::vector<double>> AggregateData(
         const std::string& parentEncodingScheme,
@@ -140,14 +137,14 @@ class Encoding {
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Extracts and formats sweep-factor information for encodings.
     ///
-    /// Given a set of encoding schemes and a sweep-factor attribute (e.g., "Distance"),
-    /// this function returns a formatted attribute label and a nested map describing
-    /// the relationship between encoding types and their relevant subtypes/components.
-    /// Used for organizing data and labeling plots in multi-factor visualizations.
+    /// This entry point is reserved for encoding sweep-factor extraction. The current
+    /// implementation does not provide a registered extraction policy and therefore
+    /// rejects every non-empty encoding list.
     ///
     /// @param encodingSchemes List of encoding scheme identifiers (e.g., names or configs).
     /// @param encodingAttribute Encoding attribute to be swept (e.g., "Distance").
-    /// @return Pair of (formatted attribute name, nested map of encoding info).
+    /// @return Pair of formatted attribute name and extracted encoding information when implemented.
+    /// @throws std::invalid_argument For every currently registered encoding type.
     //////////////////////////////////////////////////////////////////////////////////////////////////
     static std::pair<std::string, std::unordered_map<std::string, std::unordered_map<std::string, double>>> GetRelevantEncodingInfo(
         const std::vector<std::string>& encodingSchemes,

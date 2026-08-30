@@ -46,6 +46,7 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(FAULTSIM_CLP REQUIRED IMPORTED_TARGET clp)
 pkg_check_modules(FAULTSIM_COINUTILS REQUIRED IMPORTED_TARGET coinutils)
 pkg_check_modules(FAULTSIM_NLOPT REQUIRED IMPORTED_TARGET nlopt)
+pkg_check_modules(FAULTSIM_ZSTD REQUIRED IMPORTED_TARGET libzstd)
 
 pkg_check_modules(FAULTSIM_GLPK_PC QUIET IMPORTED_TARGET glpk)
 add_library(faultsim_glpk INTERFACE)
@@ -333,6 +334,7 @@ set(FAULTSIM_PKG_DEPS
   PkgConfig::FAULTSIM_CLP
   PkgConfig::FAULTSIM_COINUTILS
   PkgConfig::FAULTSIM_NLOPT
+  PkgConfig::FAULTSIM_ZSTD
   ${FAULTSIM_SCIP_TARGET}
 )
 set(ALL_LIBRARIES

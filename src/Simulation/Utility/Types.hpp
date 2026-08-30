@@ -429,6 +429,23 @@ using SampledFaultConfiguration = std::unordered_map<
 
 ////////////////////////////////////////////////////////////
 /// @brief Serializes one sampled fault configuration.
+///
+/// This uncompressed stream representation writes unsigned variable-length integers in this
+/// layout:
+/// @code
+/// varuint cycleCount
+/// repeat cycleCount times:
+///   varuint cycleIndex
+///   varuint beforeCycleFaultCount
+///   varuint beforeCycleScheduleIndex[beforeCycleFaultCount]
+///   varuint beforeCycleLabelIndex[beforeCycleFaultCount]
+///   varuint afterCycleFaultCount
+///   varuint afterCycleScheduleIndex[afterCycleFaultCount]
+///   varuint afterCycleLabelIndex[afterCycleFaultCount]
+/// @endcode
+/// Cycle iteration follows the input map order; unlike the compressed experiment format, this
+/// helper does not canonicalize or delta-encode the configuration.
+///
 /// @param out Output stream.
 /// @param faultConfiguration Fault locations and labels to write.
 /// @return Reference to @p out after writing.
@@ -439,6 +456,11 @@ std::ostream& WriteSampledFaultConfiguration(
 
 ////////////////////////////////////////////////////////////
 /// @brief Deserializes one sampled fault configuration.
+///
+/// Reads exactly one configuration in the layout documented by
+/// WriteSampledFaultConfiguration(). The function leaves @p in failed when a field is truncated,
+/// malformed, or outside its destination integer range.
+///
 /// @param in Input stream.
 /// @param faultConfiguration Destination cleared and populated on success.
 /// @return True when a complete configuration was read; false on end-of-file or malformed input.
@@ -494,12 +516,21 @@ struct TrialData {
     ////////////////////////////////////////////////////////////
     /// @brief Serializes this trial record to a stream.
     ///
+    /// Writes three host-representation @c double values (@c trialWeight,
+    /// @c trialExpectation, and @c configurationAcceptanceProbability), followed by a variable-
+    /// length configuration count and that many WriteSampledFaultConfiguration() records. This is
+    /// the uncompressed record representation; production experiment files use the compact
+    /// compressed batch helpers in @c ExperimentHelpers.hpp.
+    ///
     /// @param out Output stream.
     /// @return Reference to @p out after writing.
     ////////////////////////////////////////////////////////////
     std::ostream& Write(std::ostream& out) const;
     ////////////////////////////////////////////////////////////
     /// @brief Deserializes this trial record from a stream.
+    ///
+    /// Reads one record in the layout documented by Write(). Clean end-of-file before a record and
+    /// malformed or truncated records leave the stream in a failed state.
     ///
     /// @param in Input stream.
     /// @return Reference to @p in after reading.

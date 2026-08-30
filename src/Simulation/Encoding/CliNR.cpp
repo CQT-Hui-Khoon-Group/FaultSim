@@ -2,10 +2,10 @@
 /// @file CliNR.cpp
 /// @brief Implementation of the CliNR (Clifford Noise Reduction) encoding scheme.
 ///
-/// This file implements the CliNR protocol as described in the paper
+/// This file implements FaultSim's CliNR variant, inspired by the protocol in
 /// "Low-cost noise reduction for Clifford circuits" by Delfosse and Tham.
-/// CliNR provides noise reduction for Clifford circuits using gate teleportation
-/// and random stabilizer measurements with lower overhead than full error correction.
+/// It provides noise reduction for Clifford circuits using gate teleportation and
+/// random stabilizer measurements, with project-specific parameter-selection rules.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces

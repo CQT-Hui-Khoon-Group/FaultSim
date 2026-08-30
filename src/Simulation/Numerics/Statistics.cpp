@@ -1,6 +1,6 @@
 ////////////////////////////////////////////////////////////
 /// @file Statistics.cpp
-/// @brief Implementation of high-performance statistical analysis and computational tools for quantum error correction simulations.
+/// @brief Implementation of high-performance statistical tools for FaultSim experiments.
 ///
 /// This file contains the implementation of statistical functions for quantum error correction analysis
 /// including mean, variance, covariance, skewness, kurtosis, confidence intervals, bootstrapping,

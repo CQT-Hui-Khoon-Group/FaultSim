@@ -1,6 +1,6 @@
 ////////////////////////////////////////////////////////////
 /// @file Experiment.cpp
-/// @brief Implementation of the Experiment class for quantum error correction experiments.
+/// @brief Implementation of the Experiment class for configured circuit experiments.
 ///
 /// This file contains the implementation of the Experiment class, which represents a quantum
 /// error correction circuit used for simulation in the FaultSim program. The Experiment class
@@ -173,8 +173,8 @@ void Experiment::Export() {
   const bool storesRejectedConfigurations =
       Encoding::CheckRejectionSupport(encodingScheme);
 
-  for (const auto& [decoder, decoderData] : batchData) {
-    for (const auto& [circuitConfig, batchTrialData] : decoderData) {
+  for (auto& [decoder, decoderData] : batchData) {
+    for (auto& [circuitConfig, batchTrialData] : decoderData) {
       std::filesystem::path exportPath =
           DATA_PATH / GetExperimentPath(
               circuitConfig,
@@ -191,10 +191,10 @@ void Experiment::Export() {
       }
       std::filesystem::create_directories(exportPath);
 
-      std::filesystem::path dataFilePath = exportPath / (std::to_string(faultCount) + "_data.bin");
+      std::filesystem::path dataFilePath = exportPath / (std::to_string(faultCount) + "_data.bin.zst");
       const std::filesystem::path rejectedDataFilePath =
           exportPath /
-          (std::to_string(faultCount) + "_rejected_configurations.bin");
+          (std::to_string(faultCount) + "_rejected_configurations.bin.zst");
       const bool dataFileExisted = std::filesystem::exists(dataFilePath);
       const bool rejectedDataFileExisted = std::filesystem::exists(rejectedDataFilePath);
       const std::uintmax_t originalDataSize = dataFileExisted
@@ -226,12 +226,12 @@ void Experiment::Export() {
 
       ExperimentStats statisticsAccumulator = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
       try {
+        std::erase_if(
+            batchTrialData,
+            [](const TrialData& trialData) {
+              return trialData.trialWeight == 0.0;
+            });
         for (const auto& trialData : batchTrialData) {
-          if (trialData.trialWeight == 0.0) {
-            continue;
-          }
-
-          trialData.Write(fout);
           AccumulateExperimentStats(
               statisticsAccumulator,
               trialData.trialWeight,
@@ -239,14 +239,19 @@ void Experiment::Export() {
               trialData.GetNumConfigs(),
               storesRejectedConfigurations ? 1.0 : 0.0);
         }
+        if (!batchTrialData.empty()) {
+          WriteCompressedTrialDataBatch(fout, batchTrialData);
+        }
 
         if (storesRejectedConfigurations) {
           const auto decoderIt = batchRejectedConfigurations.find(decoder);
           if (decoderIt != batchRejectedConfigurations.end()) {
             const auto circuitIt = decoderIt->second.find(circuitConfig);
             if (circuitIt != decoderIt->second.end()) {
-              for (const auto& rejectedConfiguration : circuitIt->second) {
-                WriteSampledFaultConfiguration(rejectedOut, rejectedConfiguration);
+              if (!circuitIt->second.empty()) {
+                WriteCompressedRejectedConfigurationBatch(
+                    rejectedOut,
+                    circuitIt->second);
               }
               std::get<7>(statisticsAccumulator) += circuitIt->second.size();
             }
@@ -851,8 +856,8 @@ std::set<std::size_t> Experiment::GetFaultCountsWithDataOnDisk(
   }
 
   const std::size_t numFaultLocations = GetFaultLocationCount();
-  constexpr const char kDataBinSuffix[] = "_data.bin";
-  constexpr std::size_t kDataBinSuffixLength = 9;
+  constexpr const char kDataBinSuffix[] = "_data.bin.zst";
+  constexpr std::size_t kDataBinSuffixLength = 13;
 
   for (const auto& entry : std::filesystem::directory_iterator(channelDir)) {
     if (!entry.is_regular_file()) {
@@ -1921,10 +1926,10 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
   const std::filesystem::path cumulativeTimestampReference =
       referenceDataDirectory / (firstFaultCount + "_cumulative_stats.bin");
   const std::filesystem::path rawTimestampReference =
-      referenceDataDirectory / (firstFaultCount + "_data.bin");
+      referenceDataDirectory / (firstFaultCount + "_data.bin.zst");
   const std::filesystem::path rejectedTimestampReference =
       referenceDataDirectory /
-      (firstFaultCount + "_rejected_configurations.bin");
+      (firstFaultCount + "_rejected_configurations.bin.zst");
   std::filesystem::path timestampReferenceDataFile =
       !hasRejectTargets && std::filesystem::exists(cumulativeTimestampReference)
           ? cumulativeTimestampReference
@@ -1984,11 +1989,11 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
 
     const std::filesystem::path faultCountDataFile =
         DATA_PATH / experimentPaths.at(normalizedDecoderIdentifier) / ToScientificString(referanceNoiseParameter) /
-        (std::to_string(faultCount) + "_data.bin");
+        (std::to_string(faultCount) + "_data.bin.zst");
     const std::filesystem::path rejectedConfigurationDataFile =
         DATA_PATH / experimentPaths.at(normalizedDecoderIdentifier) /
         ToScientificString(referanceNoiseParameter) /
-        (std::to_string(faultCount) + "_rejected_configurations.bin");
+        (std::to_string(faultCount) + "_rejected_configurations.bin.zst");
     ExperimentStats alwaysAcceptStats = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
     bool loadedAlwaysAcceptStats = false;
     if (!alwaysAcceptTargetNoiseParameters.empty()) {
@@ -2023,32 +2028,34 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
     std::vector<TrialData> trialBatch;
     trialBatch.reserve(readBatchSize);
 
-    TrialData trialData;
-    while (trialData.Read(fin)) {
-      if (!alwaysAcceptTargetNoiseParameters.empty() && !loadedAlwaysAcceptStats) {
-        AccumulateExperimentStats(
-            alwaysAcceptStats,
-            trialData.trialWeight,
-            trialData.trialExpectation,
-            1.0,
-            tracksConfigurationAcceptance ? 1.0 : 0.0);
-      }
-      if (hasRejectTargets) {
-        trialBatch.push_back(trialData);
-        if (trialBatch.size() >= readBatchSize) {
-          AppendImportTrialBatch(
-              trialBatch,
-              hasRejectTargets,
-              rejectCount,
-              rejectTargets,
-              referanceNoiseParameter,
-              localization,
-              noise,
-              trialWeight,
-              trialExpectation,
-              configurationAccepted,
-              referenceEventLogProbabilities,
-              targetEventLogProbabilitiesFlat);
+    std::vector<TrialData> compressedTrialBatch;
+    while (needsRawTrialData && ReadCompressedTrialDataBatch(fin, compressedTrialBatch)) {
+      for (auto& trialData : compressedTrialBatch) {
+        if (!alwaysAcceptTargetNoiseParameters.empty() && !loadedAlwaysAcceptStats) {
+          AccumulateExperimentStats(
+              alwaysAcceptStats,
+              trialData.trialWeight,
+              trialData.trialExpectation,
+              1.0,
+              tracksConfigurationAcceptance ? 1.0 : 0.0);
+        }
+        if (hasRejectTargets) {
+          trialBatch.push_back(std::move(trialData));
+          if (trialBatch.size() >= readBatchSize) {
+            AppendImportTrialBatch(
+                trialBatch,
+                hasRejectTargets,
+                rejectCount,
+                rejectTargets,
+                referanceNoiseParameter,
+                localization,
+                noise,
+                trialWeight,
+                trialExpectation,
+                configurationAccepted,
+                referenceEventLogProbabilities,
+                targetEventLogProbabilitiesFlat);
+          }
         }
       }
     }
@@ -2080,21 +2087,8 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
             "Experiment::Import: failed to open rejected-configuration file: " +
             rejectedConfigurationDataFile.string());
       }
-      while (rejectedIn.peek() != std::char_traits<char>::eof()) {
-        std::vector<SampledFaultConfiguration> configurations;
-        configurations.reserve(readBatchSize);
-        for (std::size_t recordIndex = 0;
-             recordIndex < readBatchSize &&
-                 rejectedIn.peek() != std::char_traits<char>::eof();
-             ++recordIndex) {
-          SampledFaultConfiguration configuration;
-          if (!ReadSampledFaultConfiguration(rejectedIn, configuration)) {
-            throw std::runtime_error(
-                "Experiment::Import: corrupt or truncated rejected-configuration file: " +
-                rejectedConfigurationDataFile.string());
-          }
-          configurations.push_back(std::move(configuration));
-        }
+      std::vector<SampledFaultConfiguration> configurations;
+      while (ReadCompressedRejectedConfigurationBatch(rejectedIn, configurations)) {
         if (!alwaysAcceptTargetNoiseParameters.empty() && !loadedAlwaysAcceptStats) {
           std::get<7>(alwaysAcceptStats) += configurations.size();
         }
@@ -2214,13 +2208,13 @@ bool Experiment::CollationUpToDate(
       return false;
     }
 
-    std::filesystem::path dataFile = DATA_PATH / experimentPath / ToScientificString(referenceChannelInfidelity) / (std::to_string(*relevantFaultCounts.begin()) + "_data.bin");
+    std::filesystem::path dataFile = DATA_PATH / experimentPath / ToScientificString(referenceChannelInfidelity) / (std::to_string(*relevantFaultCounts.begin()) + "_data.bin.zst");
     if (Encoding::CheckRejectionSupport(encodingScheme)) {
       const std::filesystem::path rejectedDataFile =
           DATA_PATH / experimentPath /
           ToScientificString(referenceChannelInfidelity) /
           (std::to_string(*relevantFaultCounts.begin()) +
-           "_rejected_configurations.bin");
+           "_rejected_configurations.bin.zst");
       if (!std::filesystem::exists(rejectedDataFile)) {
         return false;
       }

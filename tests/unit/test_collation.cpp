@@ -21,6 +21,7 @@
 #include <gtest/gtest.h>
 #include <Simulation/Collation/Collation.hpp>
 #include <Simulation/Experiment/Experiment.hpp>
+#include <Simulation/Experiment/ExperimentHelpers.hpp>
 #include <Simulation/Numerics/Statistics.hpp>
 #include <Simulation/Utility/Types.hpp>
 #include <Simulation/Utility/Utility.hpp>
@@ -93,13 +94,16 @@ void WriteDirectTrialFile(
     std::filesystem::create_directories(dataFile.parent_path());
     std::ofstream out(dataFile, std::ios::binary);
     ASSERT_TRUE(out.is_open());
+    std::vector<TrialData> trials;
+    trials.reserve(expectations.size());
     for (const double expectation : expectations) {
         TrialData trial;
         trial.trialWeight = 1.0;
         trial.trialExpectation = expectation;
         trial.configurationAcceptanceProbability = 1.0;
-        trial.Write(out);
+        trials.push_back(std::move(trial));
     }
+    WriteCompressedTrialDataBatch(out, trials);
 }
 
 }  // namespace
@@ -288,11 +292,11 @@ TEST_F(CollationTest, DiscoverDirectChannelInfidelitiesFindsOffGridDataFiles) {
         decoderName,
         NoisePlacement::before);
 
-    WriteDirectTrialFile(experimentDir / "2.000e-05" / "0_data.bin", {0.999});
-    WriteDirectTrialFile(experimentDir / "3.000e-05" / "0_data.bin", {0.998});
-    WriteDirectTrialFile(beforeExperimentDir / "2.500e-05" / "0_data.bin", {0.997});
+    WriteDirectTrialFile(experimentDir / "2.000e-05" / "0_data.bin.zst", {0.999});
+    WriteDirectTrialFile(experimentDir / "3.000e-05" / "0_data.bin.zst", {0.998});
+    WriteDirectTrialFile(beforeExperimentDir / "2.500e-05" / "0_data.bin.zst", {0.997});
     std::filesystem::create_directories(experimentDir / "4.000e-05");
-    std::ofstream emptyDataFile(experimentDir / "4.000e-05" / "0_data.bin", std::ios::binary);
+    std::ofstream emptyDataFile(experimentDir / "4.000e-05" / "0_data.bin.zst", std::ios::binary);
     ASSERT_TRUE(emptyDataFile.is_open());
     std::filesystem::create_directories(experimentDir / "not-a-number");
 
@@ -355,8 +359,8 @@ TEST_F(CollationTest, DirectCollationUsesAvailableOffGridDataFiles) {
         false);
     const auto experimentDir = DATA_PATH / experimentPath;
 
-    WriteDirectTrialFile(experimentDir / "2.000e-05" / "0_data.bin", {0.9990, 0.9988});
-    WriteDirectTrialFile(experimentDir / "3.000e-05" / "0_data.bin", {0.9980, 0.9978});
+    WriteDirectTrialFile(experimentDir / "2.000e-05" / "0_data.bin.zst", {0.9990, 0.9988});
+    WriteDirectTrialFile(experimentDir / "3.000e-05" / "0_data.bin.zst", {0.9980, 0.9978});
 
     ScopedStreamSilencer silence;
     ASSERT_NO_THROW(CollateData(
@@ -418,15 +422,17 @@ TEST_F(CollationTest, ISCollationInitializesTrialWeightDenormalization) {
         simulatorIdentifier,
         decoderName);
     const auto dataFile =
-        DATA_PATH / experimentPath / "1.000e-03" / "2_data.bin";
+        DATA_PATH / experimentPath / "1.000e-03" / "2_data.bin.zst";
     std::filesystem::create_directories(dataFile.parent_path());
     {
         std::ofstream out(dataFile, std::ios::binary);
         ASSERT_TRUE(out.is_open());
-        TrialData trial;
+        std::vector<TrialData> trials(1);
+        TrialData& trial = trials.front();
         trial.trialWeight = 1.0;
         trial.trialExpectation = 0.95;
-        trial.Write(out);
+        trial.configurationAcceptanceProbability = 1.0;
+        WriteCompressedTrialDataBatch(out, trials);
     }
 
     ScopedStreamSilencer silence;

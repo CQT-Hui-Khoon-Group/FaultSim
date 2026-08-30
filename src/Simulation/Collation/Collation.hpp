@@ -1,9 +1,9 @@
 /////////////////////////////////////////////////////////////////////////////////////////
 /// @file Collation.hpp
-/// @brief Statistical analysis and data processing functions for quantum error correction results.
+/// @brief Statistical analysis and data processing functions for FaultSim results.
 ///
 /// This file declares collation functions for statistical analysis and data processing of
-/// quantum error correction simulation results.
+/// configured circuit-simulation results.
 /// The functions perform importance sampling estimation, confidence interval computation,
 /// Hill function fitting, and data aggregation across multiple circuit configurations,
 /// providing processed results for visualization and further analysis.
@@ -33,7 +33,7 @@ class Experiment;
 ///
 /// If the circuit is a composite of multiple component circuits, this function gathers
 /// results for each component, aggregates them using Circuit::AggregateData, and saves
-/// the final interpolated logical infidelity curve.
+/// the final raw and, when requested, fitted logical-infidelity series.
 ///
 /// @param circuitConfig The top-level circuit configuration string (may represent a composition).
 /// @param encodingScheme The quantum information encoding method.
@@ -144,12 +144,12 @@ std::vector<std::vector<double>> GetCollatedData(
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Computes collated and fitted results from raw simulation data.
 ///
-/// For StabilizerState data, this function computes raw IS/NIS/RIS estimators and complete
+/// For fault-stratified simulation data, this function computes raw IS/NIS/RIS estimators and complete
 /// fault-count distributions for every channel-infidelity point. Rejection-supporting encodings
 /// use acceptance-conditioned distributions. When conditioning on fault count produces the same
 /// distribution at every physical point, one endpoint-aware predictor is reused. Otherwise, each
 /// physical point is fitted from its own strata and projected over only its own fault distribution.
-/// Direct-simulator data bypass fault-count projection. Collated data are exported to the results
+/// Direct-evolution data bypass fault-count projection. Collated data are exported to the results
 /// directory.
 ///
 /// @param experiment Mutable experiment context; collation selects the appropriate physical
@@ -357,7 +357,7 @@ FitHill(
     const std::vector<double>& variances);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
-/// @brief Finds direct-simulation noise-parameter folders with non-empty @c 0_data.bin files.
+/// @brief Finds direct-simulation noise-parameter folders with non-empty @c 0_data.bin.zst files.
 ///
 /// @param circuitConfig Circuit configuration string.
 /// @param encodingScheme Encoding identifier.

@@ -1,6 +1,6 @@
 ////////////////////////////////////////////////////////////
 /// @file Experiment.hpp
-/// @brief Defines the Experiment class for quantum error correction simulation workflows.
+/// @brief Defines the Experiment class for configured Clifford-circuit simulation workflows.
 ///
 /// This file contains the definition of the Experiment class, which manages quantum
 /// error correction experimental workflows including circuit execution, statistical analysis,
@@ -67,9 +67,9 @@ inline constexpr double ANCHOR_MEAN_MATCH_TOLERANCE = 1e-3;
 
 ////////////////////////////////////////////////////////////
 /// @class Experiment
-/// @brief Represents a quantum error correction experiment for simulation.
+/// @brief Represents a configured fault-simulation experiment.
 ///
-/// The Experiment class represents a quantum error correction experiment
+/// The Experiment class represents a configured circuit experiment
 /// that can be used for simulation in the FaultSim program.
 /// It handles encoding the quantum state, running the simulation with a given number of faults,
 /// and provides methods to get a range of faults from minimum to maximum noise strengths.
@@ -127,10 +127,12 @@ class Experiment {
     ////////////////////////////////////////////////////////////
     /// @brief Runs a batch of simulations with the given noise parameter.
     ///
-    /// This method runs a batch of simulations of the quantum circuit with a specified
-    /// noise parameter. It saves the results to the member variable batchData.
+    /// The requested count is the number of encoding runs, each of which produces accepted trial
+    /// data. Rejection-capable encodings may internally attempt additional fault configurations;
+    /// those rejected configurations are retained separately in @c batchRejectedConfigurations.
+    /// Both batch containers are replaced at the start of each call.
     ///
-    /// @param batchSize The number of trials to collect data for.
+    /// @param batchSize Number of encoding runs to execute.
     /// @param parallel Indicator for parallel execution (if true) or serial execution (if false).
     ////////////////////////////////////////////////////////////
     void Run(
@@ -200,7 +202,7 @@ class Experiment {
     std::set<std::size_t> GetRelevantFaultCounts(double noiseParameter) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Fault counts that have a non-empty @c {k}_data.bin under @c DATA_PATH for this experiment.
+    /// @brief Fault counts that have a non-empty @c {k}_data.bin.zst under @c DATA_PATH for this experiment.
     ///
     /// Used by collation and @c CollationUpToDate (see @c GetRelevantFaultCounts for simulation scheduling).
     ///
@@ -227,12 +229,14 @@ class Experiment {
     std::vector<double> GetChannelInfidelityList(double noiseParameter = -1) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Exports the simulation results to a file.
+    /// @brief Persists the most recently collected simulation batch.
     ///
-    /// This method exports the simulation results to a file.
-    /// The data will be eraised from the results member and a
-    /// summary of the batch statistics will be added to the member
-    /// batchStatistics.
+    /// Accepted trials are appended to @c {faultCount}_data.bin.zst and rejected fault
+    /// configurations to @c {faultCount}_rejected_configurations.bin.zst in their resolved
+    /// experiment directories. One compressed frame is written per non-empty in-memory batch.
+    /// The method also appends sufficient statistics to @c batchStatistics and clears the rejected
+    /// configuration batch after persistence. Accepted @c batchData remains available until the
+    /// next Run() call replaces it.
     ////////////////////////////////////////////////////////////
     void Export();
 
@@ -463,10 +467,10 @@ class Experiment {
 
   private:
     ////////////////////////////////////////////////////////////
-    /// @brief Per-decoder/circuit interpolate-mode search state.
+    /// @brief Per-estimator/decoder/circuit interpolate-mode search state.
     ///
-    /// Stores the current endpoint classification and bisection bracket used by
-    /// `AdaptiveSamples` for one decoder/circuit curve.
+    /// Stores the endpoint classification, outstanding doubling probe, and transition
+    /// bracket used by `AdaptiveSamples` for one fitted fault-count curve.
     ////////////////////////////////////////////////////////////
     struct AdaptiveCurveState {
       ////////////////////////////////////////////////////////////
@@ -500,19 +504,21 @@ class Experiment {
       bool endpointRecorded = false;
 
       ////////////////////////////////////////////////////////////
-      /// @brief Next fault count requested but not yet committed.
+      /// @brief Whether a doubled-search fault count must be observed before advancing.
       ////////////////////////////////////////////////////////////
       bool hasPendingK = false;
+      /// @brief Doubled-search fault count requested but not yet committed.
       std::size_t pendingK = 0;
 
       ////////////////////////////////////////////////////////////
-      /// @brief Lower endpoint of the active bisection bracket.
+      /// @brief Whether the curve has a classified transition bracket.
       ////////////////////////////////////////////////////////////
       bool hasBisectBracket = false;
+      /// @brief Greatest sampled fault count classified as not matching the endpoint.
       std::size_t bisectLow = 0;
 
       ////////////////////////////////////////////////////////////
-      /// @brief Upper endpoint of the active bisection bracket.
+      /// @brief Smallest sampled fault count classified as matching the endpoint.
       ////////////////////////////////////////////////////////////
       std::size_t bisectHigh = 0;
     };
@@ -679,8 +685,10 @@ class Experiment {
     ////////////////////////////////////////////////////////////
     /// @brief Rejected fault configurations collected in the most recent Run() batch.
     ///
-    /// Keyed as [decoderName][circuitConfig] -> configurations. Run() fills this alongside
-    /// @c batchData; Export() persists the records and clears the batch.
+    /// Keyed as [resultIdentifier][circuitConfig] -> configurations. The outer key identifies the
+    /// result stream to which each rejection applies and may represent shared native behavior or a
+    /// decoder-specific result. Run() fills this alongside @c batchData, and Export() persists and
+    /// clears it.
     ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, std::unordered_map<std::string, std::vector<SampledFaultConfiguration>>> batchRejectedConfigurations;
 

@@ -154,8 +154,8 @@ void Decoding::RefreshDecoderWeights(
 }
 
 std::vector<std::string> Decoding::GetDecoderIdentifiers(
-    bool includeNative) const {
-  if (!includeNative) {
+    bool ensureNative) const {
+  if (!ensureNative) {
     return decoderIdentifiers;
   }
   std::vector<std::string> decoderIdentifiersWithNative = decoderIdentifiers;

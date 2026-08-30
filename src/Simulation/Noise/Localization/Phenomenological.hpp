@@ -3,8 +3,8 @@
 /// @brief Defines the Phenomenological class for noise localization
 ///        in a phenomenological error model.
 ///
-/// This derived class implements the Phenomenological localization strategy,
-/// where noise is applied at the measurement level in each round of error correction.
+/// This derived class localizes encoded noise only to absolute circuit cycle zero.
+/// Later encoded cycles are excluded by @c IsNoisyOperation.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -17,12 +17,11 @@
 
 ////////////////////////////////////////////////////////////
 /// @class Phenomenological
-/// @brief Implements phenomenological noise localization, applying
-///        noise at the syndrome measurement level in each error
-///        correction round.
+/// @brief Localizes encoded noise to absolute circuit cycle zero.
 ///
-/// Localizes faults to measurement-round syndrome data rather than every
-/// physical gate in the encoded circuit.
+/// Active operations in cycle zero are localized, and encoded qubits not active
+/// in that cycle receive idle locations. Locations in every later encoded cycle
+/// are rejected by @c IsNoisyOperation.
 ////////////////////////////////////////////////////////////
 class Phenomenological : public LocalizationBase {
   public:
@@ -49,7 +48,8 @@ class Phenomenological : public LocalizationBase {
     ////////////////////////////////////////////////////////////
     /// @brief Initializes the Phenomenological localization strategy.
     ///
-    /// Noise is applied at the measurement level at each error correction round.
+    /// Builds candidate locations across the encoded layout, but retains encoded
+    /// locations only when their absolute cycle index is zero.
     ///
     /// @param encoding The Encoding object representing the circuit layout.
     /// @param noise The noise configuration and channel registry used within the localization.

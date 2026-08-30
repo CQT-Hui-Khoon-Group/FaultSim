@@ -47,11 +47,6 @@
 #include <unordered_set>
 #include <vector>
 
-////////////////////////////////////////////////////////////
-/// @brief Destination where channel calculations are saved.
-///
-/// @return Path to the channel resource/cache directory.
-////////////////////////////////////////////////////////////
 /// @brief Directory path for persisted channel cache resources.
 ///
 /// @return Path to the channel resource directory.
@@ -67,9 +62,11 @@ inline std::filesystem::path GetChannelDir() {
 ///
 /// Bounds are quantized channel-infidelity lanes. The lower
 /// lane is inclusive and the upper lane is exclusive.
-/// `referenceDistribution` is an exact signed
-/// quasi-probability decomposition at
-/// `referenceChannelInfidelityLane`.
+/// `referenceDistribution` is an exact signed quasi-probability decomposition at
+/// `referenceChannelInfidelityLane`. Every retained nonidentity reference coefficient must remain
+/// above the loader's normalized-magnitude tolerance. Construction removes and re-solves
+/// negligible support, selects another reference lane, or splits the region when one numerically
+/// stable reference cannot cover the complete interval.
 ////////////////////////////////////////////////////////////
 struct StableChannelDistributionRegion {
   ////////////////////////////////////////////////////////////

@@ -1,9 +1,9 @@
 ////////////////////////////////////////////////////////////
 /// @file Noise.hpp
-/// @brief Defines the Noise class for applying noise to quantum error correction circuits.
+/// @brief Defines the composed channel registry and localization policy used by simulations.
 ///
-/// This file contains the definition of the Noise class, which manages various noise models
-/// and applies them to quantum error correction circuits during simulation.
+/// The `Noise` class owns the configured channel registry, localization policy, physical-metric
+/// range, placement policy, and canonical identifiers consumed by circuit simulation.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -49,11 +49,11 @@ inline const std::unordered_set<std::string> UNITARY_CHANNELS = {
 
 ////////////////////////////////////////////////////////////
 /// @class Noise
-/// @brief Manages various noise models for quantum error correction circuits.
+/// @brief Owns a configured set of channels and their circuit-localization policy.
 ///
-/// The `Noise` class holds different noise models (e.g., depolarizing, Pauli noise),
-/// applies them to a quantum circuit during simulation, and provides methods to
-/// add new noise models or retrieve applied noise statistics.
+/// The `Noise` class resolves channel and localization specifications into the objects and
+/// metadata needed by circuit execution. It also tracks the active physical-metric value and
+/// operation-placement rules used when constructing and sampling localized noise.
 ////////////////////////////////////////////////////////////
 class Noise {
   public:

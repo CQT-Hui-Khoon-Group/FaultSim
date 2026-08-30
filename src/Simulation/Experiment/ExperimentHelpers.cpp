@@ -9,8 +9,11 @@
 #include <Simulation/Experiment/ExperimentHelpers.hpp>
 #include <Simulation/Experiment/Experiment.hpp>
 
+#include <zstd.h>
+
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <execution>
 #include <fstream>
 #include <limits>
@@ -18,6 +21,387 @@
 #include <random>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
+
+namespace {
+
+constexpr int zstandardCompressionLevel = 15;
+
+void AppendVarUint(std::vector<std::uint8_t>& payload, std::uint64_t value) {
+  while (value >= 0x80) {
+    payload.push_back(static_cast<std::uint8_t>(value) | 0x80);
+    value >>= 7;
+  }
+  payload.push_back(static_cast<std::uint8_t>(value));
+}
+
+std::uint64_t ReadVarUint(
+    const std::vector<std::uint8_t>& payload,
+    std::size_t& offset,
+    const std::string_view fieldName) {
+  std::uint64_t value = 0;
+  for (unsigned shift = 0; shift < 64; shift += 7) {
+    if (offset >= payload.size()) {
+      throw std::runtime_error(
+          "Compressed experiment data ends while reading " + std::string(fieldName) + ".");
+    }
+    const std::uint8_t byte = payload[offset++];
+    if (shift == 63 && (byte & 0x7f) > 1) {
+      throw std::runtime_error(
+          "Compressed experiment data contains an overflowing " + std::string(fieldName) + ".");
+    }
+    value |= static_cast<std::uint64_t>(byte & 0x7f) << shift;
+    if ((byte & 0x80) == 0) {
+      return value;
+    }
+  }
+  throw std::runtime_error(
+      "Compressed experiment data contains an invalid " + std::string(fieldName) + ".");
+}
+
+template <typename T>
+void AppendPod(std::vector<std::uint8_t>& payload, const T& value) {
+  const std::size_t oldSize = payload.size();
+  payload.resize(oldSize + sizeof(T));
+  std::memcpy(payload.data() + oldSize, &value, sizeof(T));
+}
+
+template <typename T>
+T ReadPod(
+    const std::vector<std::uint8_t>& payload,
+    std::size_t& offset,
+    const std::string_view fieldName) {
+  if (payload.size() - std::min(offset, payload.size()) < sizeof(T)) {
+    throw std::runtime_error(
+        "Compressed experiment data ends while reading " + std::string(fieldName) + ".");
+  }
+  T value;
+  std::memcpy(&value, payload.data() + offset, sizeof(T));
+  offset += sizeof(T);
+  return value;
+}
+
+std::size_t ReadSize(
+    const std::vector<std::uint8_t>& payload,
+    std::size_t& offset,
+    const std::string_view fieldName) {
+  const std::uint64_t value = ReadVarUint(payload, offset, fieldName);
+  if (value > std::numeric_limits<std::size_t>::max()) {
+    throw std::runtime_error(
+        "Compressed experiment data contains an oversized " + std::string(fieldName) + ".");
+  }
+  return static_cast<std::size_t>(value);
+}
+
+void AppendCompactCycleFaults(
+    std::vector<std::uint8_t>& payload,
+    const std::pair<std::vector<std::size_t>, std::vector<std::uint16_t>>& cycleFaults) {
+  if (cycleFaults.first.size() != cycleFaults.second.size()) {
+    throw std::runtime_error(
+        "Cannot serialize a fault configuration with mismatched location and label counts.");
+  }
+  std::vector<std::pair<std::size_t, std::uint16_t>> orderedFaults;
+  orderedFaults.reserve(cycleFaults.first.size());
+  for (std::size_t index = 0; index < cycleFaults.first.size(); ++index) {
+    orderedFaults.emplace_back(cycleFaults.first[index], cycleFaults.second[index]);
+  }
+  std::sort(orderedFaults.begin(), orderedFaults.end());
+
+  AppendVarUint(payload, orderedFaults.size());
+  std::size_t previousScheduleIndex = 0;
+  for (std::size_t index = 0; index < orderedFaults.size(); ++index) {
+    const auto [scheduleIndex, labelIndex] = orderedFaults[index];
+    const std::size_t scheduleDelta = index == 0
+        ? scheduleIndex
+        : scheduleIndex - previousScheduleIndex;
+    AppendVarUint(payload, scheduleDelta);
+    AppendVarUint(payload, labelIndex);
+    previousScheduleIndex = scheduleIndex;
+  }
+}
+
+void AppendCompactFaultConfiguration(
+    std::vector<std::uint8_t>& payload,
+    const SampledFaultConfiguration& faultConfiguration) {
+  std::vector<std::uint64_t> cycleIndices;
+  cycleIndices.reserve(faultConfiguration.size());
+  for (const auto& [cycleIndex, cycleFaults] : faultConfiguration) {
+    (void)cycleFaults;
+    cycleIndices.push_back(cycleIndex);
+  }
+  std::sort(cycleIndices.begin(), cycleIndices.end());
+
+  AppendVarUint(payload, cycleIndices.size());
+  std::uint64_t previousCycleIndex = 0;
+  for (std::size_t index = 0; index < cycleIndices.size(); ++index) {
+    const std::uint64_t cycleIndex = cycleIndices[index];
+    const std::uint64_t cycleDelta = index == 0
+        ? cycleIndex
+        : cycleIndex - previousCycleIndex;
+    AppendVarUint(payload, cycleDelta);
+    const auto& cycleFaults = faultConfiguration.at(cycleIndex);
+    AppendCompactCycleFaults(payload, cycleFaults.first);
+    AppendCompactCycleFaults(payload, cycleFaults.second);
+    previousCycleIndex = cycleIndex;
+  }
+}
+
+std::pair<std::vector<std::size_t>, std::vector<std::uint16_t>> ReadCompactCycleFaults(
+    const std::vector<std::uint8_t>& payload,
+    std::size_t& offset) {
+  const std::size_t faultCount = ReadSize(payload, offset, "cycle fault count");
+  if (faultCount > payload.size() - offset) {
+    throw std::runtime_error(
+        "Compressed experiment data contains an impossible cycle fault count.");
+  }
+  std::pair<std::vector<std::size_t>, std::vector<std::uint16_t>> cycleFaults;
+  cycleFaults.first.reserve(faultCount);
+  cycleFaults.second.reserve(faultCount);
+  std::size_t previousScheduleIndex = 0;
+  for (std::size_t index = 0; index < faultCount; ++index) {
+    const std::size_t scheduleDelta = ReadSize(payload, offset, "fault schedule delta");
+    if (index != 0 && scheduleDelta > std::numeric_limits<std::size_t>::max() - previousScheduleIndex) {
+      throw std::runtime_error(
+          "Compressed experiment data contains an overflowing fault schedule index.");
+    }
+    const std::size_t scheduleIndex = index == 0
+        ? scheduleDelta
+        : previousScheduleIndex + scheduleDelta;
+    const std::uint64_t labelIndex = ReadVarUint(payload, offset, "fault label index");
+    if (labelIndex > std::numeric_limits<std::uint16_t>::max()) {
+      throw std::runtime_error(
+          "Compressed experiment data contains an oversized fault label index.");
+    }
+    cycleFaults.first.push_back(scheduleIndex);
+    cycleFaults.second.push_back(static_cast<std::uint16_t>(labelIndex));
+    previousScheduleIndex = scheduleIndex;
+  }
+  return cycleFaults;
+}
+
+SampledFaultConfiguration ReadCompactFaultConfiguration(
+    const std::vector<std::uint8_t>& payload,
+    std::size_t& offset) {
+  const std::size_t cycleCount = ReadSize(payload, offset, "fault-configuration cycle count");
+  if (cycleCount > payload.size() - offset) {
+    throw std::runtime_error(
+        "Compressed experiment data contains an impossible cycle count.");
+  }
+  SampledFaultConfiguration faultConfiguration;
+  faultConfiguration.reserve(cycleCount);
+  std::uint64_t previousCycleIndex = 0;
+  for (std::size_t index = 0; index < cycleCount; ++index) {
+    const std::uint64_t cycleDelta = ReadVarUint(payload, offset, "fault cycle delta");
+    if (index != 0 && cycleDelta > std::numeric_limits<std::uint64_t>::max() - previousCycleIndex) {
+      throw std::runtime_error(
+          "Compressed experiment data contains an overflowing fault cycle index.");
+    }
+    const std::uint64_t cycleIndex = index == 0
+        ? cycleDelta
+        : previousCycleIndex + cycleDelta;
+    auto preCycleFaults = ReadCompactCycleFaults(payload, offset);
+    auto postCycleFaults = ReadCompactCycleFaults(payload, offset);
+    if (!faultConfiguration.emplace(
+            cycleIndex,
+            std::make_pair(std::move(preCycleFaults), std::move(postCycleFaults))).second) {
+      throw std::runtime_error(
+          "Compressed experiment data contains a duplicate fault cycle.");
+    }
+    previousCycleIndex = cycleIndex;
+  }
+  return faultConfiguration;
+}
+
+void WriteCompressedPayload(
+    std::ostream& out,
+    const std::vector<std::uint8_t>& payload) {
+  std::vector<std::uint8_t> compressed(ZSTD_compressBound(payload.size()));
+  const std::size_t compressedSize = ZSTD_compress(
+      compressed.data(),
+      compressed.size(),
+      payload.data(),
+      payload.size(),
+      zstandardCompressionLevel);
+  if (ZSTD_isError(compressedSize)) {
+    throw std::runtime_error(
+        "Zstandard compression failed: " +
+        std::string(ZSTD_getErrorName(compressedSize)));
+  }
+  const std::uint64_t storedCompressedSize = compressedSize;
+  out.write(reinterpret_cast<const char*>(&storedCompressedSize), sizeof(storedCompressedSize));
+  out.write(reinterpret_cast<const char*>(compressed.data()), static_cast<std::streamsize>(compressedSize));
+  if (!out) {
+    throw std::runtime_error("Failed to append compressed experiment data.");
+  }
+}
+
+bool ReadCompressedPayload(
+    std::istream& in,
+    std::vector<std::uint8_t>& payload) {
+  payload.clear();
+  if (in.peek() == std::char_traits<char>::eof()) {
+    return false;
+  }
+
+  std::uint64_t storedCompressedSize = 0;
+  in.read(reinterpret_cast<char*>(&storedCompressedSize), sizeof(storedCompressedSize));
+  if (!in) {
+    throw std::runtime_error(
+        "Compressed experiment data contains a truncated frame-size prefix.");
+  }
+  if (storedCompressedSize == 0 ||
+      storedCompressedSize > std::numeric_limits<std::size_t>::max() ||
+      storedCompressedSize > static_cast<std::uint64_t>(std::numeric_limits<std::streamsize>::max())) {
+    throw std::runtime_error(
+        "Compressed experiment data contains an invalid frame size.");
+  }
+
+  std::vector<std::uint8_t> compressed(static_cast<std::size_t>(storedCompressedSize));
+  in.read(
+      reinterpret_cast<char*>(compressed.data()),
+      static_cast<std::streamsize>(compressed.size()));
+  if (!in) {
+    throw std::runtime_error(
+        "Compressed experiment data contains a truncated Zstandard frame.");
+  }
+  const std::size_t actualFrameSize = ZSTD_findFrameCompressedSize(
+      compressed.data(),
+      compressed.size());
+  if (ZSTD_isError(actualFrameSize) || actualFrameSize != compressed.size()) {
+    throw std::runtime_error(
+        "Compressed experiment data contains an invalid Zstandard frame.");
+  }
+  const unsigned long long decompressedSize = ZSTD_getFrameContentSize(
+      compressed.data(),
+      compressed.size());
+  if (decompressedSize == ZSTD_CONTENTSIZE_ERROR ||
+      decompressedSize == ZSTD_CONTENTSIZE_UNKNOWN ||
+      decompressedSize > std::numeric_limits<std::size_t>::max()) {
+    throw std::runtime_error(
+        "Compressed experiment data does not contain a valid payload size.");
+  }
+
+  payload.resize(static_cast<std::size_t>(decompressedSize));
+  const std::size_t decodedSize = ZSTD_decompress(
+      payload.data(),
+      payload.size(),
+      compressed.data(),
+      compressed.size());
+  if (ZSTD_isError(decodedSize) || decodedSize != payload.size()) {
+    throw std::runtime_error(
+        "Zstandard decompression failed: " +
+        std::string(ZSTD_getErrorName(decodedSize)));
+  }
+  return true;
+}
+
+void RequirePayloadEnd(
+    const std::vector<std::uint8_t>& payload,
+    const std::size_t offset) {
+  if (offset != payload.size()) {
+    throw std::runtime_error(
+        "Compressed experiment data contains trailing payload bytes.");
+  }
+}
+
+}  // namespace
+
+void WriteCompressedTrialDataBatch(
+    std::ostream& out,
+    const std::vector<TrialData>& trialData) {
+  std::vector<std::uint8_t> payload;
+  AppendVarUint(payload, trialData.size());
+  for (const auto& trial : trialData) {
+    AppendPod(payload, trial.trialWeight);
+    AppendPod(payload, trial.trialExpectation);
+    AppendPod(payload, trial.configurationAcceptanceProbability);
+    AppendVarUint(payload, trial.trialFaultConfiguration.size());
+    for (const auto& faultConfiguration : trial.trialFaultConfiguration) {
+      AppendCompactFaultConfiguration(payload, faultConfiguration);
+    }
+  }
+  WriteCompressedPayload(out, payload);
+}
+
+bool ReadCompressedTrialDataBatch(
+    std::istream& in,
+    std::vector<TrialData>& trialData) {
+  trialData.clear();
+  std::vector<std::uint8_t> payload;
+  if (!ReadCompressedPayload(in, payload)) {
+    return false;
+  }
+  std::size_t offset = 0;
+  const std::size_t trialCount = ReadSize(payload, offset, "trial count");
+  if (trialCount > payload.size() - offset) {
+    throw std::runtime_error(
+        "Compressed experiment data contains an impossible trial count.");
+  }
+  trialData.reserve(trialCount);
+  for (std::size_t index = 0; index < trialCount; ++index) {
+    TrialData trial;
+    trial.trialWeight = ReadPod<double>(payload, offset, "trial weight");
+    trial.trialExpectation = ReadPod<double>(payload, offset, "trial expectation");
+    trial.configurationAcceptanceProbability = ReadPod<double>(
+        payload,
+        offset,
+        "configuration acceptance probability");
+    const std::size_t configurationCount = ReadSize(
+        payload,
+        offset,
+        "trial fault-configuration count");
+    if (configurationCount > payload.size() - offset) {
+      throw std::runtime_error(
+          "Compressed experiment data contains an impossible trial configuration count.");
+    }
+    trial.trialFaultConfiguration.reserve(configurationCount);
+    for (std::size_t configurationIndex = 0;
+         configurationIndex < configurationCount;
+         ++configurationIndex) {
+      trial.trialFaultConfiguration.push_back(
+          ReadCompactFaultConfiguration(payload, offset));
+    }
+    trialData.push_back(std::move(trial));
+  }
+  RequirePayloadEnd(payload, offset);
+  return true;
+}
+
+void WriteCompressedRejectedConfigurationBatch(
+    std::ostream& out,
+    const std::vector<SampledFaultConfiguration>& configurations) {
+  std::vector<std::uint8_t> payload;
+  AppendVarUint(payload, configurations.size());
+  for (const auto& configuration : configurations) {
+    AppendCompactFaultConfiguration(payload, configuration);
+  }
+  WriteCompressedPayload(out, payload);
+}
+
+bool ReadCompressedRejectedConfigurationBatch(
+    std::istream& in,
+    std::vector<SampledFaultConfiguration>& configurations) {
+  configurations.clear();
+  std::vector<std::uint8_t> payload;
+  if (!ReadCompressedPayload(in, payload)) {
+    return false;
+  }
+  std::size_t offset = 0;
+  const std::size_t configurationCount = ReadSize(
+      payload,
+      offset,
+      "rejected-configuration count");
+  if (configurationCount > payload.size() - offset) {
+    throw std::runtime_error(
+        "Compressed experiment data contains an impossible rejected-configuration count.");
+  }
+  configurations.reserve(configurationCount);
+  for (std::size_t index = 0; index < configurationCount; ++index) {
+    configurations.push_back(ReadCompactFaultConfiguration(payload, offset));
+  }
+  RequirePayloadEnd(payload, offset);
+  return true;
+}
 
 void AccumulateExperimentStats(
     ExperimentStats& stats,

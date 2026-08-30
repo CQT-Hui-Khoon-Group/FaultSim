@@ -93,11 +93,18 @@ std::size_t CountCircuitGates(
 ////////////////////////////////////////////////////////////
 /// @brief Splits a circuit layout into equal gate-count or cycle-count subcircuits.
 ///
+/// In gate-count mode, for @c s gates and @c t subcircuits, the first @c s%t subcircuits receive
+/// @c floor(s/t)+1 gates and the remainder receive @c floor(s/t). Cycles remain chronological, but
+/// a boundary may divide a parallel cycle. Operations within a cycle are processed deterministically
+/// by operation name and stored target order.
+///
 /// @param circuitLayout The circuit layout to split.
 /// @param numSubcircuits The number of subcircuits to create.
 /// @param splitByDepth If true, preserve whole cycles and balance by depth. Otherwise, balance
 ///        exactly by nonidentity gate count and allow a boundary to divide a parallel cycle.
 /// @return Subcircuit layouts.
+/// @throws std::invalid_argument If @p numSubcircuits is zero, or a two-qubit operation has an odd
+///         target count in gate-count mode.
 ////////////////////////////////////////////////////////////
 std::vector<CircuitLayout> SplitCircuitIntoSubcircuits(
     const CircuitLayout& circuitLayout,

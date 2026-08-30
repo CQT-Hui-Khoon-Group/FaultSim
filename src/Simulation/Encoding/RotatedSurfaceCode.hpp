@@ -322,7 +322,8 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param noise Fault localization and channel sampling for trial evolution.
     /// @param decoding Decoder registry used for native and MWPM corrections.
     /// @param simulatorIdentifier Quantum simulator backend for trial evolution.
-    /// @return Trial data keyed by decoder id then circuit configuration id.
+    /// @return Accepted trial data keyed by decoder then circuit configuration; the rejected map
+    ///         is empty because rotated-surface-code trials are not configuration-rejected.
     ////////////////////////////////////////////////////////////
     EncodingRunResult Run(
         Noise& noise,

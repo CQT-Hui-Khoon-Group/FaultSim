@@ -1,6 +1,6 @@
 ////////////////////////////////////////////////////////////
 /// @file Statistics.hpp
-/// @brief High-performance statistical analysis and computational tools for quantum error correction simulations.
+/// @brief High-performance statistical analysis and computational tools for FaultSim experiments.
 ///
 /// This file defines statistical functions for quantum error correction analysis,
 /// including mean, variance, covariance, skewness, kurtosis, confidence intervals, bootstrapping,

@@ -101,7 +101,8 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @param noise Fault localization and channel sampling for trial evolution.
     /// @param decoding Decoder registry (native and/or MWPM, etc.).
     /// @param simulatorIdentifier Quantum simulator backend for trial evolution.
-    /// @return Trial data keyed by decoder id then circuit configuration id.
+    /// @return Accepted trial data keyed by decoder then circuit configuration; the rejected map
+    ///         is empty because this base does not reject sampled configurations.
     ////////////////////////////////////////////////////////////
     EncodingRunResult Run(
         Noise& noise,

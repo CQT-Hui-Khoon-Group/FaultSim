@@ -139,10 +139,11 @@ class Memory : public CircuitBase {
         Noise& noise);
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
-    /// @brief Aggregates Memory circuit results into a single interpolated curve.
+    /// @brief Aggregates Memory component result matrices into one result series.
     ///
     /// This function combines component result matrices corresponding to different
-    /// Memory circuit configurations, producing a single curve. The aggregation depends
+    /// Memory circuit configurations, producing a single series. Inputs may be raw collated data
+    /// or fitted data; this function does not itself perform interpolation or fitting. Aggregation depends
     /// on the specified behavior:
     ///   - "WRST": Uses worst-case weighting derived from a quadratic optimization.
     ///   - "AVG": Uniformly averages across all components.
@@ -155,7 +156,7 @@ class Memory : public CircuitBase {
     /// @param uncertaintyColumns Tuple of {variance column, lower-CI column, upper-CI column};
     ///        use -1 for absent columns. Variance is propagated with squared aggregation weights.
     /// @param confidenceLevel Confidence level used to decompose CI-only inputs and reconstruct CIs.
-    /// @return A single aggregated matrix representing the interpolated curve.
+    /// @return A single aggregated result matrix.
     /// @throws std::runtime_error If optimization fails for worst-case weighting.
     //////////////////////////////////////////////////////////////////////////////////////////////////
     static std::vector<std::vector<double>> AggregateData(

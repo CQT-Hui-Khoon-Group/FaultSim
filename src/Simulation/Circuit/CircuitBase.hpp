@@ -58,7 +58,7 @@ class CircuitBase {
     /// @param physicalMetric Physical metric represented by values in @p noiseRange.
     /// @param encodingScheme The encoding scheme for the logical qubits.
     /// @param decoderNames The list of decoderNames to be used in the simulation.
-    /// @param simulatorIdentifier Backend id forwarded to encoding construction/setup only (@c StabilizerState, @c StateVector, @c DensityMatrix).
+    /// @param simulatorIdentifier Registered quantum-simulator backend identifier forwarded to encoding setup.
     /// @param quickSimulation Whether to use decoding/encoding shortcuts that preserve the expected results.
     /// @param noisePlacement Placement used for ordinary noisy operations.
     /// @param decompositionApproximationTolerance Relative PTM allowance for
@@ -95,7 +95,7 @@ class CircuitBase {
     ///                                     non-empty (see `EncodingBase::Initialize`).
     /// @param noisyLogicalInitialization Whether logical initialization is treated as noisy for encoding.
     /// @param noisyLogicalObservables Whether logical terminal measurement is treated as noisy for encoding.
-    /// @param simulatorIdentifier Quantum simulator backend for encoding setup (@c StabilizerState, @c StateVector, @c DensityMatrix).
+    /// @param simulatorIdentifier Registered quantum-simulator backend identifier used for encoding setup.
     ////////////////////////////////////////////////////////////
     void Setup(
         const std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
@@ -107,12 +107,13 @@ class CircuitBase {
     ////////////////////////////////////////////////////////////
     /// @brief Runs the circuit simulation with a given noise parameter.
     ///
-    /// Executes a single trial under the current localization's noise parameter and returns
-    /// a nested map of results by decoder and circuit configuration.
+    /// Executes one encoding run under the active noise parameter. A rejection-capable encoding
+    /// may sample several fault configurations before producing accepted trial data; the result
+    /// retains both the accepted data and every rejected configuration.
     ///
-    /// @param simulatorIdentifier Quantum simulator backend for trial evolution (@c StabilizerState, @c StateVector, @c DensityMatrix).
-    /// @return A map where the key is the decoder name and the value is a map from circuit
-    ///         configuration identifier to its TrialData for this trial.
+    /// @param simulatorIdentifier Registered quantum-simulator backend used for trial evolution.
+    /// @return Accepted trial data and rejected sampled configurations, each keyed by result
+    ///         identifier and circuit configuration as documented by `EncodingRunResult`.
     ////////////////////////////////////////////////////////////
     EncodingRunResult Run(
         const std::string& simulatorIdentifier);

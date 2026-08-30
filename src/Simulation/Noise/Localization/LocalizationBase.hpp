@@ -46,6 +46,12 @@ inline std::filesystem::path GetLocalizationDir() {
 //////////////////////////////////////////////////////////
 inline const bool USE_TWO_QUBIT_CHANNELS = false;
 
+////////////////////////////////////////////////////////////
+/// @brief Multiplicative interval tolerance used when refining rejection-range boundaries.
+///
+/// Refinement stops once the absolute log-ratio between the upper and lower physical-parameter
+/// bounds is no greater than this value.
+////////////////////////////////////////////////////////////
 inline constexpr double REJECTION_RANGE_BOUNDARY_LOG_TOLERANCE = 1e-6;
 
 class Noise;
@@ -65,11 +71,44 @@ void VisualizeRejectionRanges(
 /// It contains no schedule indices or channel objects.
 ////////////////////////////////////////////////////////////
 struct LocalizedFaultLocationSamplingState {
+  ////////////////////////////////////////////////////////////
+  /// @brief Per-group log masses for selecting each possible number of faults.
+  ///
+  /// Entry `[g][m]` is the combinatorial log mass for selecting @c m fault locations
+  /// from equal-probability group @c g, including the group's fault log-odds.
+  ////////////////////////////////////////////////////////////
   std::vector<std::vector<double>> faultGroupLogMasses;
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Per-group log masses for selecting each possible number of nonfaults.
+  ///
+  /// Entry `[g][m]` is the combinatorial log mass for selecting @c m nonfault locations
+  /// from equal-probability group @c g, using the inverse fault log-odds.
+  ////////////////////////////////////////////////////////////
   std::vector<std::vector<double>> nonFaultGroupLogMasses;
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Suffix log masses used while allocating a fixed number of faults across groups.
+  ///
+  /// Entry `[g][m]` is the total log mass for selecting @c m faults from groups after @c g.
+  ////////////////////////////////////////////////////////////
   std::vector<std::vector<double>> faultSuffixLogMasses;
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Suffix log masses used while allocating a fixed number of nonfaults across groups.
+  ///
+  /// Entry `[g][m]` is the total log mass for selecting @c m nonfaults from groups after @c g.
+  ////////////////////////////////////////////////////////////
   std::vector<std::vector<double>> nonFaultSuffixLogMasses;
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Largest fixed fault-selection count covered by the fault tables.
+  ////////////////////////////////////////////////////////////
   std::size_t preparedFaultDepth = 0;
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Largest fixed nonfault-selection count covered by the nonfault tables.
+  ////////////////////////////////////////////////////////////
   std::size_t preparedNonFaultDepth = 0;
 };
 

@@ -22,7 +22,7 @@ Thank you for your interest in contributing to FaultSim! This document outlines 
 ### C++ Standards
 
 - **C++ Standard**: C++23
-- **Compiler**: GCC 14+, Clang 16+, or MSVC 2022
+- **Compiler**: GCC 14+ or Clang 16+
 - **Build System**: CMake 4.1+
 
 ### Code Structure
@@ -39,7 +39,6 @@ Thank you for your interest in contributing to FaultSim! This document outlines 
 /// decisions or architectural considerations.
 ///
 /// Author: Your Name
-/// Date: Month Year
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -113,15 +112,13 @@ class MyComponent : public MyBaseComponent {
 /// including all method definitions and internal helper functions.
 ///
 /// Author: Your Name
-/// Date: Month Year
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
 #include "MyComponent.hpp"
 
 ReturnType MyComponent::MethodName(
-    const ParamType& paramName) 
-    : MyBaseComponent(paramName) {
+    const ParamType& paramName) {
   // Implementation here
   return returnValue;
 }
@@ -190,7 +187,6 @@ Every public interface must include:
 /// including all method definitions and internal helper functions.
 ///
 /// Author: Your Name
-/// Date: Month Year
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 ```
@@ -356,12 +352,17 @@ Use the pattern: `COMPONENT_NAME_HPP`
 ```
 
 ### Include Order
-1. Project headers
-2. Third-party library headers
-3. Standard library headers
+
+Use the repository's `.clang-format` configuration as the authority. Its include groups are:
+
+1. The corresponding header for a source file, when applicable
+2. Project headers written as `<Simulation/...>`
+3. GoogleTest headers in tests
+4. Remaining angle-bracket headers, including third-party and standard-library headers
+5. Remaining quoted local headers
 
 ```cpp
-#include "EncodingBase.hpp"
+#include <Simulation/Encoding/EncodingBase.hpp>
 
 #include <alglib/interpolation.h>
 #include <Eigen/Dense>
@@ -380,6 +381,29 @@ Use the pattern: `COMPONENT_NAME_HPP`
 #include <tuple>
 #include <regex>
 #include <map>
+```
+
+Run `clang-format` on modified C++ files rather than manually maintaining include ordering.
+
+## 🧪 Testing Requirements
+
+Configure the project with the repository virtual environment, build the excluded test target explicitly, and run both registered CTest entries:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+cmake -S . -B build
+cmake --build build --target tests -j
+ctest --test-dir build --output-on-failure
+```
+
+CTest supplies the configured virtual environment's site-packages through `PYTHONPATH`. When running `./build/FaultSimTests` directly, activate `.venv` and set `PYTHONPATH` as described in `README.md`.
+
+When public documentation changes, also verify the documentation target:
+
+```bash
+cmake --build build --target docs
 ```
 
 ## 🔄 Pull Request Process
@@ -410,7 +434,8 @@ Brief description of the changes and their purpose.
 - [ ] Documentation update
 
 ## Testing
-- [ ] Manual testing completed
+- [ ] Relevant targeted tests completed
+- [ ] Full CTest suite completed
 
 ## Documentation
 - [ ] Code documentation updated
@@ -450,11 +475,13 @@ Closes #(issue number)
    cd FaultSim
    ```
 
-3. **Set up build environment**
+3. **Install the native prerequisites listed in `README.md`, then set up the Python and build environments**
    ```bash
-   mkdir build && cd build
-   cmake ..
-   make -j$(nproc)
+   python3 -m venv .venv
+   source .venv/bin/activate
+   python -m pip install -r requirements.txt
+   cmake -S . -B build
+   cmake --build build -j
    ```
 
 4. **Create a feature branch**

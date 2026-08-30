@@ -1100,6 +1100,11 @@ TEST_F(ConfiguratorTest, ConfigurationFileErrorHandling) {
     // Test handling of non-existent configuration files
     std::filesystem::path nonExistentPath = testDir / "non_existent_config.txt";
     EXPECT_FALSE(std::filesystem::exists(nonExistentPath));
+    const std::string nonExistentPathString = nonExistentPath.string();
+    const char* nonExistentArgv[] = {"FaultSim", nonExistentPathString.c_str()};
+    EXPECT_THROW(
+        Configurator(2, const_cast<char**>(nonExistentArgv)),
+        std::runtime_error);
     
     // Test handling of empty configuration files
     std::filesystem::path emptyConfigPath = testDir / "empty_config.txt";
@@ -1112,6 +1117,11 @@ TEST_F(ConfiguratorTest, ConfigurationFileErrorHandling) {
     emptyFileRead.close();
     
     EXPECT_TRUE(emptyLine.empty());
+    const std::string emptyConfigPathString = emptyConfigPath.string();
+    const char* emptyConfigArgv[] = {"FaultSim", emptyConfigPathString.c_str()};
+    EXPECT_THROW(
+        Configurator(2, const_cast<char**>(emptyConfigArgv)),
+        std::invalid_argument);
     
     // Test handling of malformed configuration files
     std::filesystem::path malformedConfigPath = testDir / "malformed_config.txt";

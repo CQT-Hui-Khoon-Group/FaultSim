@@ -40,9 +40,11 @@ class Noise;
 /// @struct EncodingRunResult
 /// @brief Accepted trials and rejected fault configurations produced by one encoding run.
 ///
-/// Both maps are keyed first by decoder identifier and then by circuit-configuration identifier.
-/// Rejections retain the same keys because an encoding may make decoder-dependent acceptance
-/// decisions. Encodings without rejection leave @c rejectedConfigurations empty.
+/// Both maps use the same two-level result layout: an outer result identifier followed by the
+/// circuit-configuration identifier. For accepted trials, the outer identifier is the decoder that
+/// produced the logical result. For rejected configurations, it identifies the result stream to
+/// which the rejection applies; an encoding may use a shared native result identifier or a
+/// decoder-specific identifier. Encodings without rejection leave @c rejectedConfigurations empty.
 ////////////////////////////////////////////////////////////
 struct EncodingRunResult {
     ////////////////////////////////////////////////////////////
@@ -51,7 +53,7 @@ struct EncodingRunResult {
     std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> acceptedTrials;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Rejected sampled fault configurations keyed by decoder and circuit configuration.
+    /// @brief Rejected configurations keyed by result identifier and circuit configuration.
     ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, std::unordered_map<std::string, std::vector<SampledFaultConfiguration>>> rejectedConfigurations;
 };
@@ -72,7 +74,7 @@ class EncodingBase {
     /// when derived encodings materialize initialization and logical operations.
     ///
     /// @param encodingIdentifier The identifier for the encoding scheme.
-    /// @param simulatorIdentifier Quantum simulator backend for encode/init materialization (@c StabilizerState, @c StateVector, @c DensityMatrix).
+    /// @param simulatorIdentifier Registered quantum-simulator backend identifier used for encoded-state materialization.
     ////////////////////////////////////////////////////////////
     explicit EncodingBase(
         const std::string& encodingIdentifier,
@@ -99,7 +101,7 @@ class EncodingBase {
     /// @param noise The noise object that determines some structures of the encoded circuit.
     /// @param noisyLogicalInitialization True when logical initialization was treated as noisy during circuit preparation.
     /// @param noisyLogicalObservables True when logical terminal measurement was treated as noisy during circuit preparation.
-    /// @param simulatorIdentifier Quantum simulator backend for encode/init materialization (@c StabilizerState, @c StateVector, @c DensityMatrix).
+    /// @param simulatorIdentifier Registered quantum-simulator backend identifier used for encoded-state materialization.
     ////////////////////////////////////////////////////////////
     virtual void Initialize(
         const std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
@@ -126,8 +128,8 @@ class EncodingBase {
     ///
     /// @param noise The noise object that determines some structures of the encoding.
     /// @param decoding The decoding object that determines some structures of the encoding.
-    /// @param simulatorIdentifier Quantum simulator backend for trial evolution (@c StabilizerState, @c StateVector, @c DensityMatrix).
-    /// @return A map containing trial data for each circuit and observable configuration.
+    /// @param simulatorIdentifier Registered quantum-simulator backend identifier used for trial evolution.
+    /// @return Accepted trial data and, for rejection-capable encodings, rejected configurations.
     ////////////////////////////////////////////////////////////
     virtual EncodingRunResult Run(
         Noise& noise,
@@ -165,7 +167,7 @@ class EncodingBase {
     ///
     /// @param initializationState The initialization state to encode.
     /// @param noise The noise object that determines some structures of the encoded circuit.
-    /// @param simulatorIdentifier Quantum simulator backend for encode/init materialization (@c StabilizerState, @c StateVector, @c DensityMatrix).
+    /// @param simulatorIdentifier Registered quantum-simulator backend identifier used for encoded-state materialization.
     /// @return Simulator holding the encoded ideal register for this initialization.
     ////////////////////////////////////////////////////////////
     virtual Simulator EncodeState(

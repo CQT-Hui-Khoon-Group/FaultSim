@@ -54,8 +54,8 @@ class None : public EncodingBase {
     ///        weight for evolving the (pass-through) encoded circuit.
     /// @param decoding Unused for None; retained for `EncodingBase::Run` interface consistency.
     /// @param simulatorIdentifier Backend used for direct logical-circuit evolution.
-    /// @return Trial data keyed by decoder id then circuit/observable configuration (always the
-    ///         native decoder entry for None).
+    /// @return Accepted trial data keyed by decoder then circuit/observable configuration (always
+    ///         the native entry for None); the rejected map is empty.
     ///////////////////////////////////////////
     EncodingRunResult Run(
         Noise& noise,

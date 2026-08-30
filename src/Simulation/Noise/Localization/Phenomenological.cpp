@@ -84,8 +84,8 @@ void Phenomenological::Initialize(
           continue;
         }
 
-        // Skip cycle unless it is the first cycle of the subcircuit or
-        // it contains a reset operation on a measured qubit.
+        // Skip this subcircuit cycle unless it is cycle zero or contains a
+        // non-reset operation on a qubit measured somewhere in the segment.
         bool skipCycle = true;
         if (cycle == 0) {
           skipCycle = false;

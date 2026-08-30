@@ -2,11 +2,9 @@
 /// @file Localization.hpp
 /// @brief Dynamic interface for noise localization strategies and spatial-temporal noise distribution.
 ///
-/// This file contains the definition of the Localization class, which provides a dynamic interface
-/// for managing noise localization strategies in FaultSim simulations. The class acts as a factory
-/// that dynamically selects and instantiates specific localization implementations including
-/// circuit-level, code-capacity, and phenomenological models, enabling control over
-/// noise homogeneity across qubits, time, space, and quantum gates.
+/// This file defines the runtime localization facade. It normalizes localization identifiers,
+/// constructs registered `LocalizationBase` implementations, and provides uniform access to
+/// policies that place channel instances across circuit locations.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -65,8 +63,7 @@ class Localization {
     /// This constructor initializes the Localization object based on the provided
     /// localization scheme and configuration arguments.
     ///
-    /// @param localizationScheme The localization scheme to be used, formatted as
-    ///                           "LocalizationType(args)" (e.g., "CircuitLevel(param1)").
+/// @param localizationScheme Registered localization identifier and optional arguments.
     /// @throws std::invalid_argument If the specified localization type is not implemented.
     ////////////////////////////////////////////////////////////
     Localization(

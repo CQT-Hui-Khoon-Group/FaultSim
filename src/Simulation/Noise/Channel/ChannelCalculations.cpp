@@ -71,7 +71,14 @@ static Eigen::MatrixXd ReconstructDistributionPTM(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Calculates proxy negativity after separating identity dilution.
+/// @brief Calculates conditional quasiprobability negativity after removing identity dilution.
+///
+/// For nonidentity mass @f$\gamma=1-c_I@f$, this returns
+/// @f$\max(0,(\sum_{j\ne I}|c_j/\gamma|-1)/2)@f$. A purely identity
+/// distribution has zero proxy negativity.
+///
+/// @param distribution Labeled basis-channel coefficients.
+/// @return Conditional nonidentity negativity proxy.
 ////////////////////////////////////////////////////////////
 static double CalculateDistributionProxyNegativity(
     const std::unordered_map<std::string, double>& distribution) {
@@ -93,6 +100,18 @@ static double CalculateDistributionProxyNegativity(
 
 ////////////////////////////////////////////////////////////
 /// @brief Independently certifies a proposed approximate CPTP reconstruction.
+///
+/// Certification checks finite known coefficients, normalization, relative PTM error,
+/// Hermiticity, complete positivity, trace preservation, Kraus completeness, target
+/// infidelity, and non-increasing proxy negativity relative to the exact incumbent.
+///
+/// @param candidate Approximate labeled channel distribution to certify.
+/// @param exactIncumbent Exact decomposition used as the allowed-negativity baseline.
+/// @param basisChannelPTMs PTM representation of every supported basis label.
+/// @param targetPTM Channel PTM being approximated.
+/// @param targetInfidelity Required worst-case channel infidelity.
+/// @param approximationTolerance Maximum permitted relative PTM error.
+/// @return True only when every independent validity check passes.
 ////////////////////////////////////////////////////////////
 static bool CertifyApproximateDistribution(
     const std::unordered_map<std::string, double>& candidate,
@@ -242,6 +261,14 @@ static bool CertifyApproximateDistribution(
 /// infidelity linearly.  This permits direct calibration of one- and two-term
 /// stochastic stabilizer mixtures without assuming a channel-family metric
 /// formula.  Every candidate is still checked by the independent certifier.
+///
+/// @param targetPTM Channel PTM being approximated.
+/// @param targetInfidelity Required worst-case channel infidelity.
+/// @param approximationTolerance Maximum permitted relative PTM error.
+/// @param numQubits Channel arity used to restrict the candidate basis search.
+/// @param exactIncumbent Exact decomposition used as the allowed-negativity baseline.
+/// @param basisChannelPTMs PTM representation of every supported basis label.
+/// @return Best certified one- or two-term conditional mixture, or @c std::nullopt.
 ////////////////////////////////////////////////////////////
 static std::optional<std::unordered_map<std::string, double>>
 FindCertifiedStochasticApproximation(
@@ -390,7 +417,19 @@ FindCertifiedStochasticApproximation(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Recalibrates identity dilution while preserving conditional ratios.
+/// @brief Recalibrates identity dilution while preserving conditional nonidentity ratios.
+///
+/// The nonidentity coefficients are normalized into a fixed conditional channel. Its
+/// identity dilution is then chosen to reproduce @p targetInfidelity, after which the
+/// resulting distribution must pass the independent approximation certifier.
+///
+/// @param candidate Approximate distribution whose conditional ratios are retained.
+/// @param exactIncumbent Exact decomposition used as the allowed-negativity baseline.
+/// @param basisChannelPTMs PTM representation of every supported basis label.
+/// @param targetPTM Channel PTM being approximated.
+/// @param targetInfidelity Required worst-case channel infidelity.
+/// @param approximationTolerance Maximum permitted relative PTM error.
+/// @return Certified recalibrated distribution, or @c std::nullopt.
 ////////////////////////////////////////////////////////////
 static std::optional<std::unordered_map<std::string, double>>
 CalibrateApproximateDistributionInfidelity(

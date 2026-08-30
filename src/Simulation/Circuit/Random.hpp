@@ -44,10 +44,10 @@ inline std::filesystem::path GetRandomCircuitDir() {
 /// @class Random
 /// @brief Represents a random Clifford circuit for simulation.
 ///
-/// The Random class generates a random Clifford quantum circuit based on
-/// the number of qubits, circuit depth, and an optional flag indicating
-/// whether CNOT gates are restricted to nearest neighbors. It constructs
-/// the corresponding layout and registers all qubits for Z-basis measurement.
+/// Generates cached random Clifford circuits using a selected generator. Layered generators
+/// accept a circuit depth, the uniform generator optionally restricts CNOT placement, and the
+/// unitary generator compiles a sampled Clifford into the configured Clifford gate basis. The
+/// resulting layout registers all qubits for Z-basis measurement.
 ////////////////////////////////////////////////////////////
 class Random : public CircuitBase {
   public:
@@ -68,7 +68,7 @@ class Random : public CircuitBase {
     ///     compiled into H, S, and CNOT gates.
     ///
     ///   ids can either be a single integer or a range of integers given as start:end (inclusive).
-    ///   For example, "Uniform|5|32|17|1" produces a length-32 circuit on 5 qubits, uniformly sampling Clifford gates each cycle;
+    ///   For example, "Uniform|5|32|1|17" produces circuit 17 with 32 cycles on 5 qubits, uniformly sampling Clifford gates each cycle with nearest-neighbor CNOT placement;
     ///   and "Brickwork|5|32|17:20" produces/loads 4 circuits with ids 17, 18, 19, and 20; each of which is a length-32 circuit on 5 qubits,
     ///   with brick-pattern CNOTs for 32 cycles.
     ///
@@ -89,8 +89,8 @@ class Random : public CircuitBase {
     /// @param decompositionApproximationTolerance Relative PTM allowance for
     ///        stabilizer-channel quasi-distribution approximation.
     ///
-    /// @throws std::invalid_argument if the generator tag is unknown, the field
-    ///        count is wrong, or any numeric parameter is non-positive.
+    /// @throws std::invalid_argument If the generator tag or field count is invalid, the qubit
+    ///        count or a layered-generator depth is zero, or a numeric field is malformed.
     ////////////////////////////////////////////////////////////////
     Random(
         const std::string& circuitIdentifier,
@@ -176,10 +176,11 @@ class Random : public CircuitBase {
         const std::string& attributeName);
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
-    /// @brief Aggregates Random circuit results into a single interpolated curve.
+    /// @brief Aggregates Random component result matrices into one result series.
     ///
     /// This function combines component result matrices corresponding to different
-    /// Random circuit configurations, producing a single curve. The aggregation behavior is:
+    /// Random circuit configurations, producing a single series. Inputs may be raw collated data
+    /// or fitted data; this function does not itself perform interpolation or fitting. The aggregation behavior is:
     ///   - "AVG": Uniformly averages across all components.
     /// If only one component is present, it is returned as-is.
     ///
@@ -191,7 +192,7 @@ class Random : public CircuitBase {
     /// @param uncertaintyColumns Tuple of {variance column, lower-CI column, upper-CI column};
     ///        use -1 for absent columns. Variance is propagated with squared uniform weights.
     /// @param confidenceLevel Confidence level used to decompose CI-only inputs and reconstruct CIs.
-    /// @return A single aggregated matrix representing the interpolated curve.
+    /// @return A single aggregated result matrix.
     //////////////////////////////////////////////////////////////////////////////////////////////////
     static std::vector<std::vector<double>> AggregateData(
         const std::string& randomConfig,
@@ -265,7 +266,7 @@ class Random : public CircuitBase {
     ///
     /// Supports Uniform, Brickwork, and Unitary tags. Maps each parameter to a user-friendly name.
     ///
-    /// @param randomConfig Generator tag and parameters separated by '|' (e.g. "Uniform|5|32|17|1").
+    /// @param randomConfig Generator tag and parameters separated by '|' (e.g. "Uniform|5|32|1|17").
     /// @return Vector of (attribute name, value as string) pairs.
     /// @throws std::invalid_argument if the config string is malformed.
     //////////////////////////////////////////////////////////////////////////////////////////////////

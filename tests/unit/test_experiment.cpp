@@ -17,6 +17,8 @@
 #include <Simulation/Utility/Utility.hpp>
 #include <Simulation/Numerics/Statistics.hpp>
 #include <test_paths.hpp>
+#include <zstd.h>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -73,13 +75,37 @@ void WriteTrialDataFile(
     std::filesystem::create_directories(dataFile.parent_path());
     std::ofstream out(dataFile, std::ios::binary);
     ASSERT_TRUE(out.is_open());
+    std::vector<TrialData> trials;
+    trials.reserve(expectations.size());
     for (const double expectation : expectations) {
         TrialData trial;
         trial.trialWeight = 1.0;
         trial.trialExpectation = expectation;
         trial.configurationAcceptanceProbability = 1.0;
-        trial.Write(out);
+        trials.push_back(std::move(trial));
     }
+    WriteCompressedTrialDataBatch(out, trials);
+}
+
+std::string CompressTestPayload(const std::vector<std::uint8_t>& payload) {
+    std::vector<std::uint8_t> compressed(ZSTD_compressBound(payload.size()));
+    const std::size_t compressedSize = ZSTD_compress(
+        compressed.data(),
+        compressed.size(),
+        payload.data(),
+        payload.size(),
+        15);
+    if (ZSTD_isError(compressedSize)) {
+        throw std::runtime_error(ZSTD_getErrorName(compressedSize));
+    }
+    const std::uint64_t storedCompressedSize = compressedSize;
+    std::string framedData(sizeof(storedCompressedSize) + compressedSize, '\0');
+    std::memcpy(framedData.data(), &storedCompressedSize, sizeof(storedCompressedSize));
+    std::memcpy(
+        framedData.data() + sizeof(storedCompressedSize),
+        compressed.data(),
+        compressedSize);
+    return framedData;
 }
 
 struct RejectionRangeCacheEntry {
@@ -228,6 +254,163 @@ TEST(ExperimentHelpersTest, RejectedConfigurationsRoundTripInDedicatedFile) {
     }
 
     EXPECT_EQ(observed, expected);
+}
+
+///////////////////////////////////////////
+/// @brief Accepted trial batches preserve estimator fields and canonical fault data exactly.
+///////////////////////////////////////////
+TEST(ExperimentHelpersTest, CompressedTrialBatchRoundTripsExactly) {
+    const auto& labelIndices = GetSerializedFaultOperationLabelIndexMap();
+    SampledFaultConfiguration configuration;
+    configuration[9].first.first = {12, 3};
+    configuration[9].first.second = {
+        labelIndices.at("Z"),
+        labelIndices.at("X")};
+    configuration[2].second.first = {8};
+    configuration[2].second.second = {labelIndices.at("RZ")};
+
+    TrialData first;
+    first.trialWeight = 0.125;
+    first.trialExpectation = -0.75;
+    first.configurationAcceptanceProbability = 0.375;
+    first.trialFaultConfiguration = {configuration, SampledFaultConfiguration{}};
+    TrialData second;
+    second.trialWeight = 2.5;
+    second.trialExpectation = 0.25;
+    second.configurationAcceptanceProbability = 1.0;
+
+    std::stringstream stream(std::ios::in | std::ios::out | std::ios::binary);
+    WriteCompressedTrialDataBatch(stream, {first, second});
+    stream.seekg(0);
+
+    std::vector<TrialData> observed;
+    ASSERT_TRUE(ReadCompressedTrialDataBatch(stream, observed));
+    ASSERT_EQ(observed.size(), 2u);
+    EXPECT_DOUBLE_EQ(observed[0].trialWeight, first.trialWeight);
+    EXPECT_DOUBLE_EQ(observed[0].trialExpectation, first.trialExpectation);
+    EXPECT_DOUBLE_EQ(
+        observed[0].configurationAcceptanceProbability,
+        first.configurationAcceptanceProbability);
+    ASSERT_EQ(observed[0].trialFaultConfiguration.size(), 2u);
+    const auto& observedConfiguration = observed[0].trialFaultConfiguration[0];
+    EXPECT_EQ(observedConfiguration.at(2), configuration.at(2));
+    EXPECT_EQ(observedConfiguration.at(9).first.first, (std::vector<std::size_t>{3, 12}));
+    EXPECT_EQ(
+        observedConfiguration.at(9).first.second,
+        (std::vector<std::uint16_t>{labelIndices.at("X"), labelIndices.at("Z")}));
+    EXPECT_TRUE(observed[0].trialFaultConfiguration[1].empty());
+    EXPECT_DOUBLE_EQ(observed[1].trialWeight, second.trialWeight);
+    EXPECT_DOUBLE_EQ(observed[1].trialExpectation, second.trialExpectation);
+    EXPECT_DOUBLE_EQ(
+        observed[1].configurationAcceptanceProbability,
+        second.configurationAcceptanceProbability);
+    EXPECT_TRUE(observed[1].trialFaultConfiguration.empty());
+    EXPECT_FALSE(ReadCompressedTrialDataBatch(stream, observed));
+    EXPECT_TRUE(observed.empty());
+}
+
+///////////////////////////////////////////
+/// @brief Appended compressed frames remain independently readable in write order.
+///////////////////////////////////////////
+TEST(ExperimentHelpersTest, CompressedTrialBatchesAppendAsIndependentFrames) {
+    TrialData first;
+    first.trialWeight = 1.0;
+    first.trialExpectation = 0.9;
+    first.configurationAcceptanceProbability = 1.0;
+    TrialData second;
+    second.trialWeight = 2.0;
+    second.trialExpectation = 0.4;
+    second.configurationAcceptanceProbability = 0.5;
+
+    std::stringstream stream(std::ios::in | std::ios::out | std::ios::binary);
+    WriteCompressedTrialDataBatch(stream, {first});
+    WriteCompressedTrialDataBatch(stream, {second});
+    stream.seekg(0);
+
+    std::vector<TrialData> observed;
+    ASSERT_TRUE(ReadCompressedTrialDataBatch(stream, observed));
+    ASSERT_EQ(observed.size(), 1u);
+    EXPECT_DOUBLE_EQ(observed.front().trialExpectation, 0.9);
+    ASSERT_TRUE(ReadCompressedTrialDataBatch(stream, observed));
+    ASSERT_EQ(observed.size(), 1u);
+    EXPECT_DOUBLE_EQ(observed.front().trialExpectation, 0.4);
+    EXPECT_FALSE(ReadCompressedTrialDataBatch(stream, observed));
+}
+
+///////////////////////////////////////////
+/// @brief A rejection export is one frame even when it contains more than 1,000 records.
+///////////////////////////////////////////
+TEST(ExperimentHelpersTest, CompressedRejectedBatchHasNoRecordCap) {
+    const auto labelIndex = GetSerializedFaultOperationLabelIndexMap().at("X");
+    std::vector<SampledFaultConfiguration> expected(1201);
+    for (std::size_t index = 0; index < expected.size(); ++index) {
+        expected[index][index].first.first = {index + 1};
+        expected[index][index].first.second = {labelIndex};
+    }
+
+    std::stringstream stream(std::ios::in | std::ios::out | std::ios::binary);
+    WriteCompressedRejectedConfigurationBatch(stream, expected);
+    stream.seekg(0);
+
+    std::vector<SampledFaultConfiguration> observed;
+    ASSERT_TRUE(ReadCompressedRejectedConfigurationBatch(stream, observed));
+    EXPECT_EQ(observed, expected);
+    EXPECT_FALSE(ReadCompressedRejectedConfigurationBatch(stream, observed));
+}
+
+///////////////////////////////////////////
+/// @brief Truncated compressed prefixes and frames fail instead of yielding partial records.
+///////////////////////////////////////////
+TEST(ExperimentHelpersTest, CompressedBatchRejectsTruncatedData) {
+    std::stringstream truncatedPrefix(std::ios::in | std::ios::out | std::ios::binary);
+    const std::uint32_t partialPrefix = 4;
+    truncatedPrefix.write(
+        reinterpret_cast<const char*>(&partialPrefix),
+        sizeof(partialPrefix));
+    truncatedPrefix.seekg(0);
+    std::vector<TrialData> trials;
+    EXPECT_THROW(
+        ReadCompressedTrialDataBatch(truncatedPrefix, trials),
+        std::runtime_error);
+
+    TrialData trial;
+    trial.trialWeight = 1.0;
+    trial.trialExpectation = 0.5;
+    trial.configurationAcceptanceProbability = 1.0;
+    std::stringstream complete(std::ios::in | std::ios::out | std::ios::binary);
+    WriteCompressedTrialDataBatch(complete, {trial});
+    std::string truncatedFrame = complete.str();
+    truncatedFrame.pop_back();
+    std::stringstream truncated(truncatedFrame, std::ios::in | std::ios::binary);
+    EXPECT_THROW(
+        ReadCompressedTrialDataBatch(truncated, trials),
+        std::runtime_error);
+}
+
+///////////////////////////////////////////
+/// @brief Invalid Zstandard frames and trailing compact bytes are rejected.
+///////////////////////////////////////////
+TEST(ExperimentHelpersTest, CompressedBatchRejectsMalformedData) {
+    const std::uint64_t invalidFrameSize = 4;
+    std::string invalidFrame(sizeof(invalidFrameSize) + invalidFrameSize, '\0');
+    std::memcpy(invalidFrame.data(), &invalidFrameSize, sizeof(invalidFrameSize));
+    invalidFrame.replace(sizeof(invalidFrameSize), invalidFrameSize, "junk");
+    std::stringstream invalidStream(invalidFrame, std::ios::in | std::ios::binary);
+    std::vector<TrialData> trials;
+    EXPECT_THROW(
+        ReadCompressedTrialDataBatch(invalidStream, trials),
+        std::runtime_error);
+
+    const std::string trailingPayload = CompressTestPayload({0, 1});
+    std::stringstream trailingStream(
+        trailingPayload,
+        std::ios::in | std::ios::binary);
+    std::vector<SampledFaultConfiguration> configurations;
+    EXPECT_THROW(
+        ReadCompressedRejectedConfigurationBatch(
+            trailingStream,
+            configurations),
+        std::runtime_error);
 }
 
 ///////////////////////////////////////////
@@ -1110,7 +1293,7 @@ TEST_F(ExperimentTest, ParallelRunTwiceReusesWorkers) {
 }
 
 ///////////////////////////////////////////
-/// @brief Disk scan collects numeric non-empty @c {k}_data.bin trial files only.
+/// @brief Disk scan collects numeric non-empty @c {k}_data.bin.zst trial files only.
 ///////////////////////////////////////////
 TEST_F(ExperimentTest, GetFaultCountsWithDataOnDiskCollectsTrialFiles) {
     const ScopedTestResourcesPath scopedResourcesPath;
@@ -1155,11 +1338,11 @@ TEST_F(ExperimentTest, GetFaultCountsWithDataOnDiskCollectsTrialFiles) {
         std::ofstream out(dataDir / filename);
         out << "trial";
     };
-    WriteNonEmptyTrialFile("1_data.bin");
-    WriteNonEmptyTrialFile("3_data.bin");
-    WriteNonEmptyTrialFile("foo_data.bin");
+    WriteNonEmptyTrialFile("1_data.bin.zst");
+    WriteNonEmptyTrialFile("3_data.bin.zst");
+    WriteNonEmptyTrialFile("foo_data.bin.zst");
     WriteNonEmptyTrialFile("2_cumulative_stats.bin");
-    { std::ofstream emptyFile(dataDir / "0_data.bin"); }
+    { std::ofstream emptyFile(dataDir / "0_data.bin.zst"); }
 
     const auto faultCountsOnDisk =
         experiment.GetFaultCountsWithDataOnDisk(noiseParameter, "Native");
@@ -1181,7 +1364,7 @@ TEST_F(ExperimentTest, GetFaultCountsWithDataOnDiskCollectsTrialFiles) {
         2,
         2,
         95.0);
-    WriteNonEmptyTrialFile("2_data.bin");
+    WriteNonEmptyTrialFile("2_data.bin.zst");
     const auto rangeFaultCounts =
         rangeExperiment.GetFaultCountsWithDataOnDisk(noiseParameter, "Native");
     EXPECT_EQ(rangeFaultCounts, (std::set<std::size_t>{2}));
@@ -1231,7 +1414,7 @@ TEST_F(ExperimentTest, ImportSuppressesInternalProgressWhenDisabled) {
         "Native");
     std::filesystem::remove_all(RESULTS_PATH / "CollatedData" / experimentPath);
     WriteTrialDataFile(
-        DATA_PATH / experimentPath / ToScientificString(noiseParameter) / "0_data.bin",
+        DATA_PATH / experimentPath / ToScientificString(noiseParameter) / "0_data.bin.zst",
         {0.999, 0.998});
     std::filesystem::create_directories(RESULTS_PATH / "CollatedData" / experimentPath);
     const double targetNoiseParameter =
@@ -1315,7 +1498,7 @@ TEST_F(ExperimentTest, ImportEqualTargetUsesCumulativeStatistics) {
         RESULTS_PATH / "CollatedData" / experimentPath);
     const std::filesystem::path stratumDirectory =
         DATA_PATH / experimentPath / ToScientificString(noiseParameter);
-    WriteTrialDataFile(stratumDirectory / "0_data.bin", {0.0, 0.0});
+    WriteTrialDataFile(stratumDirectory / "0_data.bin.zst", {0.0, 0.0});
     WriteExperimentStatsToFile(
         stratumDirectory / "0_cumulative_stats.bin",
         {2.0, 2.0, 1.0, 1.0, 0.625, 2.0, 1.0, 0.0});
@@ -1752,21 +1935,18 @@ TEST_F(ExperimentTest, ExportStoresRejectedConfigurationsAndAttemptCount) {
             "StabilizerState",
             "Native") /
         ToScientificString(noiseParameter);
-    std::ifstream acceptedIn(outputDirectory / "1_data.bin", std::ios::binary);
-    TrialData loadedAccepted;
-    ASSERT_TRUE(loadedAccepted.Read(acceptedIn));
-    EXPECT_DOUBLE_EQ(loadedAccepted.configurationAcceptanceProbability, 0.4);
+    std::ifstream acceptedIn(outputDirectory / "1_data.bin.zst", std::ios::binary);
+    std::vector<TrialData> loadedAccepted;
+    ASSERT_TRUE(ReadCompressedTrialDataBatch(acceptedIn, loadedAccepted));
+    ASSERT_EQ(loadedAccepted.size(), 1u);
+    EXPECT_DOUBLE_EQ(loadedAccepted.front().configurationAcceptanceProbability, 0.4);
 
     std::ifstream rejectedIn(
-        outputDirectory / "1_rejected_configurations.bin",
+        outputDirectory / "1_rejected_configurations.bin.zst",
         std::ios::binary);
     ASSERT_TRUE(rejectedIn.is_open());
     std::vector<SampledFaultConfiguration> loadedRejected;
-    while (rejectedIn.peek() != std::char_traits<char>::eof()) {
-        SampledFaultConfiguration configuration;
-        ASSERT_TRUE(ReadSampledFaultConfiguration(rejectedIn, configuration));
-        loadedRejected.push_back(std::move(configuration));
-    }
+    ASSERT_TRUE(ReadCompressedRejectedConfigurationBatch(rejectedIn, loadedRejected));
     EXPECT_EQ(
         loadedRejected,
         (std::vector<SampledFaultConfiguration>{rejectedA, rejectedB}));
@@ -1895,7 +2075,7 @@ TEST_F(ExperimentTest, ClearCacheExportPreservesExistingTrialData) {
     const std::filesystem::path dataFilePath =
         DATA_PATH / Experiment::GetExperimentPath(
             circuitConfig, "None", noiseFile, DEFAULT_PHYSICAL_METRIC, "StabilizerState", "Native") /
-        ToScientificString(noiseParameter) / "0_data.bin";
+        ToScientificString(noiseParameter) / "0_data.bin.zst";
     std::filesystem::create_directories(dataFilePath.parent_path());
     const std::string sentinel = "existing-trial-data";
     {
@@ -1956,7 +2136,7 @@ TEST_F(ExperimentTest, ClearDataExportRemovesExistingTrialData) {
     const std::filesystem::path dataFilePath =
         DATA_PATH / Experiment::GetExperimentPath(
             circuitConfig, "None", noiseFile, DEFAULT_PHYSICAL_METRIC, "StabilizerState", "Native") /
-        ToScientificString(noiseParameter) / "0_data.bin";
+        ToScientificString(noiseParameter) / "0_data.bin.zst";
     std::filesystem::create_directories(dataFilePath.parent_path());
     const std::string sentinel = "existing-trial-data";
     {
@@ -4510,7 +4690,7 @@ TEST_F(ExperimentTest, MixedArityAverageAndWrstRejectionRangesResolve) {
     WriteTrialDataFile(
         DATA_PATH / experimentPath /
             ToScientificString(references.front()) /
-            "0_data.bin",
+            "0_data.bin.zst",
         {1.0, 1.0});
     const auto imported = experiment.Import(
         references.front(),

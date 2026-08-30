@@ -2,11 +2,9 @@
 /// @file Circuit.hpp
 /// @brief Dynamic interface for arbitrary quantum circuit simulation and management.
 ///
-/// This file contains the definition of the Circuit class, which provides a dynamic interface
-/// for constructing and simulating arbitrary quantum circuits in the FaultSim program. The class
-/// acts as a factory and wrapper that dynamically selects and instantiates specific circuit
-/// implementations based on configuration strings, supporting memory circuits, random Clifford
-/// circuits, file-backed layouts, and other integrated quantum circuit types.
+/// This file defines the runtime circuit facade. It normalizes circuit identifiers,
+/// constructs registered `CircuitBase` implementations, and delegates circuit-specific
+/// expansion, metadata, compatibility, aggregation, and execution behavior.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -49,9 +47,8 @@ inline const std::array<std::string, 3> CIRCUIT_SUBMODULES = {
 /// @brief High-level interface for simulating parameterized quantum circuits.
 ///
 /// The Circuit class serves as a dynamic front-end to the FaultSim simulation framework,
-/// enabling users to configure a quantum circuit from a name string, apply noise models,
-/// run decoding routines, and manage simulation metadata. Circuits can be as simple
-/// as memory state preparations or parameterized random clifford circuits.
+/// enabling users to configure a registered quantum circuit from an identifier, apply noise,
+/// run decoding routines, and manage simulation metadata.
 ///
 /// This class wraps a unique pointer to an abstract `CircuitBase` implementation and
 /// dispatches simulation logic through that polymorphic interface.
@@ -61,17 +58,16 @@ class Circuit {
     ////////////////////////////////////////////////////////////////
     /// @brief Constructs a Circuit object based on a descriptor string.
     ///
-    /// This constructor parses the @p circuitConfig argument to determine which specific
-    /// type of circuit to instantiate. The argument can include optional arguments
-    /// (e.g. "Random(4|10|42|nn)") and must match a registered circuit type.
+    /// This constructor parses @p circuitConfig to select a registered circuit implementation.
+    /// The identifier may contain implementation-specific arguments.
     ///
-    /// @param circuitConfig A descriptor of the quantum circuit (e.g. "Memory(+X|+Z)" or "Random(5|20|42)").
-    /// @param noiseScheme The noise model to be used (e.g. "Depolarizing", "Unitary(0)" etc.).
+    /// @param circuitConfig Registered circuit identifier and optional arguments.
+    /// @param noiseScheme Configured noise specification.
     /// @param noiseRange A tuple specifying the min, max, and resolution of the configured physical noise parameter.
     /// @param physicalMetric Physical metric represented by values in @p noiseRange.
-    /// @param encodingScheme The name of the encoding to apply (can be "None").
+    /// @param encodingScheme Registered encoding identifier.
     /// @param decoderNames A list of decoder backends to use.
-    /// @param simulatorIdentifier Quantum simulator backend (@c StabilizerState, @c StateVector, @c DensityMatrix).
+    /// @param simulatorIdentifier Registered quantum-simulator backend identifier.
     /// @param quickSimulation Enables optimization heuristics if true.
     /// @param noisePlacement Placement used for ordinary noisy operations.
     /// @param decompositionApproximationTolerance Relative PTM allowance for
@@ -133,10 +129,9 @@ class Circuit {
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief True if logical state-preparation and/or measurement (SPAM) is localized as noisy for this component.
     ///
-    /// Dispatches to `Memory::`, `Random::`, or `CircuitFile::HasSPAMErrors`, each of which queries
-    /// `noise.localization().IsNoisyOperation(..., "Logical")` on the relevant logical locations for that circuit type.
+    /// Delegates the logical preparation/measurement-site test to the registered circuit type.
     ///
-    /// @param componentCircuitConfig Full component identifier (e.g. `Memory(+X|+Z)`).
+    /// @param componentCircuitConfig Full component circuit identifier.
     /// @param noise Noise model providing localization.
     /// @return True if the component's logical preparation or measurement sites are noisy.
     //////////////////////////////////////////////////////////////////////////////////////////////////
@@ -147,9 +142,8 @@ class Circuit {
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Per-type merge hint for keeping a multi-component configuration as one simulation string.
     ///
-    /// Dispatches to `Memory::`, `Random::`, or `CircuitFile::ComponentsShareCircuitBody` using the same
-    /// `ConstructCircuitIdentifier` normalization as composite resolution elsewhere. Current implementations:
-    /// `Memory` reports merge-eligible (`true`); `Random` and `CircuitFile` report not merge-eligible (`false`).
+    /// Delegates to the registered circuit type after applying the same identifier normalization used
+    /// during composite expansion.
     ///
     /// @param circuitConfig Full circuit configuration string (same form as `ResolveCompositeCircuitConfigurations`).
     /// @param noise Noise model (passed through for a uniform signature; not all implementations use it).
@@ -178,9 +172,9 @@ class Circuit {
         Noise& noise);
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
-    /// @brief Aggregates multiple fitted datasets into a single interpolated curve.
+    /// @brief Aggregates result matrices from the components of a circuit configuration.
     ///
-    /// Combines collated results from multiple component circuits into one result set. When
+    /// Combines raw or fitted results from multiple component circuits into one result set. When
     /// uncertainty columns are provided as {variance, lower CI, upper CI}, variance is propagated
     /// with squared component weights and CI columns are reconstructed from the aggregate variance.
     ///

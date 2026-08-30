@@ -1,6 +1,6 @@
 ////////////////////////////////////////////////////////////
 /// @file Simulator.hpp
-/// @brief Runtime facade over stabilizer, statevector, and density-matrix backends.
+/// @brief Runtime facade over registered quantum-simulation backends.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -37,7 +37,7 @@ class Simulator {
     ////////////////////////////////////////////////////////////
     /// @brief Constructs a simulator backend from a configuration identifier.
     ///
-    /// @param simulatorIdentifier @c StabilizerState, @c StateVector, or @c DensityMatrix.
+/// @param simulatorIdentifier Registered simulator-backend identifier.
     /// @param numQubits Number of qubits for the register.
     /// @param rng Random engine forwarded to the constructed backend.
     /// @throws std::invalid_argument If @p simulatorIdentifier is not recognized.
@@ -111,14 +111,14 @@ class Simulator {
     ////////////////////////////////////////////////////////////
     /// @brief Returns the backend identifier string.
     ///
-    /// @return @c StabilizerState, @c StateVector, or @c DensityMatrix.
+/// @return Canonical identifier of the active backend.
     ////////////////////////////////////////////////////////////
     const std::string& GetSimulatorIdentifier() const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Normalizes a simulator backend id for paths and display.
     ///
-    /// @param simulatorIdentifier Backend id (@c StabilizerState, @c StateVector, @c DensityMatrix).
+/// @param simulatorIdentifier Registered backend identifier.
     /// @param filesystemSafe If true, replace characters unsafe for directory names.
     /// @return Canonical simulator identifier string.
     ////////////////////////////////////////////////////////////

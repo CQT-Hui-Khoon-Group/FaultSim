@@ -1,9 +1,9 @@
 ////////////////////////////////////////////////////////////
 /// @file Collation.cpp
-/// @brief Statistical analysis and data processing implementation for quantum error correction results.
+/// @brief Statistical analysis and data processing implementation for FaultSim results.
 ///
 /// This file implements collation functions for statistical analysis and data processing of
-/// quantum error correction simulation results.
+/// configured circuit-simulation results.
 /// The functions perform importance sampling estimation, confidence interval computation,
 /// Hill function fitting, and data aggregation across multiple circuit configurations,
 /// providing processed results for visualization and further analysis.
@@ -32,10 +32,29 @@
 #include <stdexcept>
 #include <unordered_map>
 
+////////////////////////////////////////////////////////////
+/// @brief Column-major physical-metric series.
+///
+/// Columns are physical-metric value, logical mean, lower confidence bound,
+/// and upper confidence bound, in that order.
+////////////////////////////////////////////////////////////
 using CollatedSeries = std::vector<std::vector<double>>;
+
+////////////////////////////////////////////////////////////
+/// @brief Raw and fitted physical-metric series keyed by estimator identifier.
+///
+/// Each mapped pair stores the raw collated series first and its fitted series second.
+/// Direct-evolution data use an empty estimator identifier because IS estimators do not apply.
+////////////////////////////////////////////////////////////
 using CollatedEstimatorData =
     std::map<std::string, std::pair<CollatedSeries, CollatedSeries>>;
 
+////////////////////////////////////////////////////////////
+/// @brief Loads or regenerates separate raw and fitted series for every requested estimator.
+///
+/// @return Estimator-keyed raw/fitted series. Direct-evolution data contain one entry with
+///         an empty estimator identifier.
+////////////////////////////////////////////////////////////
 static CollatedEstimatorData GetCollatedDataByEstimator(
     const std::string& circuitConfig,
     const std::string& encodingScheme,
@@ -88,7 +107,7 @@ static std::vector<double> DiscoverDirectNoiseParametersAtPath(
         noiseParameter > upperBound) {
       continue;
     }
-    const auto dataFile = entry.path() / "0_data.bin";
+    const auto dataFile = entry.path() / "0_data.bin.zst";
     if (std::filesystem::exists(dataFile) &&
         std::filesystem::file_size(dataFile) > 0) {
       valuesByLane[QuantizeDouble(noiseParameter)] =
