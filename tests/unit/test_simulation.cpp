@@ -731,7 +731,7 @@ TEST_F(SimulationTest, DirectSimulationRunsOneBatchAfterPreloadedConvergenceStat
         false);
 
     const auto stats = ReadExperimentStatsFromFile(statsFilePath);
-    EXPECT_DOUBLE_EQ(std::get<5>(stats), 8.0);
+    EXPECT_DOUBLE_EQ(stats.totalNumTrials, 8.0);
     LOGGING = priorLogging;
 }
 
@@ -781,8 +781,8 @@ TEST_F(SimulationTest, DirectSimulationKeepsBeforeAndAfterRawDataSeparate) {
     EXPECT_NE(beforeStats, afterStats);
     ASSERT_TRUE(std::filesystem::exists(beforeStats));
     ASSERT_TRUE(std::filesystem::exists(afterStats));
-    EXPECT_DOUBLE_EQ(std::get<5>(ReadExperimentStatsFromFile(beforeStats)), 1.0);
-    EXPECT_DOUBLE_EQ(std::get<5>(ReadExperimentStatsFromFile(afterStats)), 1.0);
+    EXPECT_DOUBLE_EQ(ReadExperimentStatsFromFile(beforeStats).totalNumTrials, 1.0);
+    EXPECT_DOUBLE_EQ(ReadExperimentStatsFromFile(afterStats).totalNumTrials, 1.0);
     LOGGING = priorLogging;
 }
 

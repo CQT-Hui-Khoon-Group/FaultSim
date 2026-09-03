@@ -1180,7 +1180,7 @@ void AugmentFaultCountCollatedMapsWithTrialCounts(
       continue;
     }
     const auto stats = ReadExperimentStatsFromFile(statsFilePath);
-    const double totalNumTrials = std::get<5>(stats);
+    const double totalNumTrials = stats.totalNumTrials;
     if (totalNumTrials > 0.0) {
       trialCountByFaultCount[faultCount] = totalNumTrials;
     }

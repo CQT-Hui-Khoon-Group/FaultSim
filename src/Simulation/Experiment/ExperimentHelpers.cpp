@@ -409,14 +409,15 @@ void AccumulateExperimentStats(
     const double trialExpectation,
     const double trialCountContribution,
     const double configurationAttemptContribution) {
-  std::get<0>(stats) += trialWeight;
-  std::get<1>(stats) += trialWeight * trialWeight;
-  std::get<2>(stats) += trialWeight * trialExpectation;
-  std::get<3>(stats) += trialWeight * trialWeight * trialExpectation;
-  std::get<4>(stats) += trialWeight * trialWeight * trialExpectation * trialExpectation;
-  std::get<5>(stats) += trialCountContribution;
-  std::get<6>(stats) += trialExpectation * trialCountContribution;
-  std::get<7>(stats) += configurationAttemptContribution;
+  stats.totalWeightSum += trialWeight;
+  stats.totalSqrWeightSum += trialWeight * trialWeight;
+  stats.totalWeightExpectSum += trialWeight * trialExpectation;
+  stats.totalSqrWeightExpectSum += trialWeight * trialWeight * trialExpectation;
+  stats.totalSqrWeightSqrExpectSum +=
+      trialWeight * trialWeight * trialExpectation * trialExpectation;
+  stats.totalNumTrials += trialCountContribution;
+  stats.totalExpectationSum += trialExpectation * trialCountContribution;
+  stats.totalConfigurationAttempts += configurationAttemptContribution;
 }
 
 void WriteExperimentStatsToFile(
@@ -427,14 +428,14 @@ void WriteExperimentStatsToFile(
     throw std::runtime_error("WriteExperimentStatsToFile - Failed to open file: " + path.string());
   }
 
-  fout.write(reinterpret_cast<const char*>(&std::get<0>(data)), sizeof(double));
-  fout.write(reinterpret_cast<const char*>(&std::get<1>(data)), sizeof(double));
-  fout.write(reinterpret_cast<const char*>(&std::get<2>(data)), sizeof(double));
-  fout.write(reinterpret_cast<const char*>(&std::get<3>(data)), sizeof(double));
-  fout.write(reinterpret_cast<const char*>(&std::get<4>(data)), sizeof(double));
-  fout.write(reinterpret_cast<const char*>(&std::get<5>(data)), sizeof(double));
-  fout.write(reinterpret_cast<const char*>(&std::get<6>(data)), sizeof(double));
-  fout.write(reinterpret_cast<const char*>(&std::get<7>(data)), sizeof(double));
+  fout.write(reinterpret_cast<const char*>(&data.totalWeightSum), sizeof(double));
+  fout.write(reinterpret_cast<const char*>(&data.totalSqrWeightSum), sizeof(double));
+  fout.write(reinterpret_cast<const char*>(&data.totalWeightExpectSum), sizeof(double));
+  fout.write(reinterpret_cast<const char*>(&data.totalSqrWeightExpectSum), sizeof(double));
+  fout.write(reinterpret_cast<const char*>(&data.totalSqrWeightSqrExpectSum), sizeof(double));
+  fout.write(reinterpret_cast<const char*>(&data.totalNumTrials), sizeof(double));
+  fout.write(reinterpret_cast<const char*>(&data.totalExpectationSum), sizeof(double));
+  fout.write(reinterpret_cast<const char*>(&data.totalConfigurationAttempts), sizeof(double));
 }
 
 ExperimentStats ReadExperimentStatsFromFile(const std::filesystem::path& path) {
@@ -453,56 +454,39 @@ ExperimentStats ReadExperimentStatsFromFile(const std::filesystem::path& path) {
     throw std::runtime_error("ReadExperimentStatsFromFile - Unexpected stats file size: " + path.string());
   }
 
-  ExperimentStats data = {
-      0.0,
-      0.0,
-      0.0,
-      0.0,
-      0.0,
-      0.0,
-      0.0,
-      0.0};
-  fin.read(reinterpret_cast<char*>(&std::get<0>(data)), sizeof(double));
-  fin.read(reinterpret_cast<char*>(&std::get<1>(data)), sizeof(double));
-  fin.read(reinterpret_cast<char*>(&std::get<2>(data)), sizeof(double));
-  fin.read(reinterpret_cast<char*>(&std::get<3>(data)), sizeof(double));
-  fin.read(reinterpret_cast<char*>(&std::get<4>(data)), sizeof(double));
-  fin.read(reinterpret_cast<char*>(&std::get<5>(data)), sizeof(double));
+  ExperimentStats data;
+  fin.read(reinterpret_cast<char*>(&data.totalWeightSum), sizeof(double));
+  fin.read(reinterpret_cast<char*>(&data.totalSqrWeightSum), sizeof(double));
+  fin.read(reinterpret_cast<char*>(&data.totalWeightExpectSum), sizeof(double));
+  fin.read(reinterpret_cast<char*>(&data.totalSqrWeightExpectSum), sizeof(double));
+  fin.read(reinterpret_cast<char*>(&data.totalSqrWeightSqrExpectSum), sizeof(double));
+  fin.read(reinterpret_cast<char*>(&data.totalNumTrials), sizeof(double));
   if (statsFileSize == legacyBatchStatsFileSize) {
-    std::get<6>(data) = std::get<2>(data);
+    data.totalExpectationSum = data.totalWeightExpectSum;
   } else if (statsFileSize == legacyConfigurationAttemptStatsFileSize) {
-    fin.read(reinterpret_cast<char*>(&std::get<7>(data)), sizeof(double));
-    std::get<6>(data) = std::get<2>(data);
+    fin.read(reinterpret_cast<char*>(&data.totalConfigurationAttempts), sizeof(double));
+    data.totalExpectationSum = data.totalWeightExpectSum;
   } else if (statsFileSize == currentStatsFileSize) {
-    fin.read(reinterpret_cast<char*>(&std::get<6>(data)), sizeof(double));
-    fin.read(reinterpret_cast<char*>(&std::get<7>(data)), sizeof(double));
+    fin.read(reinterpret_cast<char*>(&data.totalExpectationSum), sizeof(double));
+    fin.read(reinterpret_cast<char*>(&data.totalConfigurationAttempts), sizeof(double));
   }
   return data;
 }
 
 ExperimentStats SumExperimentStats(
     const std::vector<ExperimentStats>& stats) {
-  double s0 = 0.0;
-  double s1 = 0.0;
-  double s2 = 0.0;
-  double s3 = 0.0;
-  double s4 = 0.0;
-  double s5 = 0.0;
-  double s6 = 0.0;
-  double s7 = 0.0;
-
+  ExperimentStats total;
   for (const auto& stat : stats) {
-    s0 += std::get<0>(stat);
-    s1 += std::get<1>(stat);
-    s2 += std::get<2>(stat);
-    s3 += std::get<3>(stat);
-    s4 += std::get<4>(stat);
-    s5 += std::get<5>(stat);
-    s6 += std::get<6>(stat);
-    s7 += std::get<7>(stat);
+    total.totalWeightSum += stat.totalWeightSum;
+    total.totalSqrWeightSum += stat.totalSqrWeightSum;
+    total.totalWeightExpectSum += stat.totalWeightExpectSum;
+    total.totalSqrWeightExpectSum += stat.totalSqrWeightExpectSum;
+    total.totalSqrWeightSqrExpectSum += stat.totalSqrWeightSqrExpectSum;
+    total.totalNumTrials += stat.totalNumTrials;
+    total.totalExpectationSum += stat.totalExpectationSum;
+    total.totalConfigurationAttempts += stat.totalConfigurationAttempts;
   }
-
-  return {s0, s1, s2, s3, s4, s5, s6, s7};
+  return total;
 }
 
 void WriteStratifiedRejectionResults(
@@ -523,27 +507,16 @@ void WriteStratifiedRejectionResults(
     std::size_t innerSize = faultCountMap.size();
     out.write(reinterpret_cast<const char*>(&innerSize), sizeof(std::size_t));
 
-    for (const auto& [faultCount, statsTuple] : faultCountMap) {
+    for (const auto& [faultCount, stats] : faultCountMap) {
       out.write(reinterpret_cast<const char*>(&faultCount), sizeof(std::size_t));
-
-      const auto& [
-          totalWeightSum,
-          totalSqrWeightSum,
-          totalWeightExpectSum,
-          totalSqrWeightExpectSum,
-          totalSqrWeightSqrExpectSum,
-          totalNumTrials,
-          totalExpectationSum,
-          totalConfigurationAttempts] = statsTuple;
-
-      out.write(reinterpret_cast<const char*>(&totalWeightSum), sizeof(double));
-      out.write(reinterpret_cast<const char*>(&totalSqrWeightSum), sizeof(double));
-      out.write(reinterpret_cast<const char*>(&totalWeightExpectSum), sizeof(double));
-      out.write(reinterpret_cast<const char*>(&totalSqrWeightExpectSum), sizeof(double));
-      out.write(reinterpret_cast<const char*>(&totalSqrWeightSqrExpectSum), sizeof(double));
-      out.write(reinterpret_cast<const char*>(&totalNumTrials), sizeof(double));
-      out.write(reinterpret_cast<const char*>(&totalExpectationSum), sizeof(double));
-      out.write(reinterpret_cast<const char*>(&totalConfigurationAttempts), sizeof(double));
+      out.write(reinterpret_cast<const char*>(&stats.totalWeightSum), sizeof(double));
+      out.write(reinterpret_cast<const char*>(&stats.totalSqrWeightSum), sizeof(double));
+      out.write(reinterpret_cast<const char*>(&stats.totalWeightExpectSum), sizeof(double));
+      out.write(reinterpret_cast<const char*>(&stats.totalSqrWeightExpectSum), sizeof(double));
+      out.write(reinterpret_cast<const char*>(&stats.totalSqrWeightSqrExpectSum), sizeof(double));
+      out.write(reinterpret_cast<const char*>(&stats.totalNumTrials), sizeof(double));
+      out.write(reinterpret_cast<const char*>(&stats.totalExpectationSum), sizeof(double));
+      out.write(reinterpret_cast<const char*>(&stats.totalConfigurationAttempts), sizeof(double));
     }
   }
 }
@@ -617,29 +590,21 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> ReadStratifiedRej
 
     for (std::size_t j = 0; j < innerSize; ++j) {
       std::size_t faultCount = 0;
-      ExperimentStats stats = {
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0};
+      ExperimentStats stats;
 
       in.read(reinterpret_cast<char*>(&faultCount), sizeof(std::size_t));
-      in.read(reinterpret_cast<char*>(&std::get<0>(stats)), sizeof(double));
-      in.read(reinterpret_cast<char*>(&std::get<1>(stats)), sizeof(double));
-      in.read(reinterpret_cast<char*>(&std::get<2>(stats)), sizeof(double));
-      in.read(reinterpret_cast<char*>(&std::get<3>(stats)), sizeof(double));
-      in.read(reinterpret_cast<char*>(&std::get<4>(stats)), sizeof(double));
-      in.read(reinterpret_cast<char*>(&std::get<5>(stats)), sizeof(double));
+      in.read(reinterpret_cast<char*>(&stats.totalWeightSum), sizeof(double));
+      in.read(reinterpret_cast<char*>(&stats.totalSqrWeightSum), sizeof(double));
+      in.read(reinterpret_cast<char*>(&stats.totalWeightExpectSum), sizeof(double));
+      in.read(reinterpret_cast<char*>(&stats.totalSqrWeightExpectSum), sizeof(double));
+      in.read(reinterpret_cast<char*>(&stats.totalSqrWeightSqrExpectSum), sizeof(double));
+      in.read(reinterpret_cast<char*>(&stats.totalNumTrials), sizeof(double));
       if (statsValueCount == 7) {
-        in.read(reinterpret_cast<char*>(&std::get<7>(stats)), sizeof(double));
-        std::get<6>(stats) = std::get<2>(stats);
+        in.read(reinterpret_cast<char*>(&stats.totalConfigurationAttempts), sizeof(double));
+        stats.totalExpectationSum = stats.totalWeightExpectSum;
       } else {
-        in.read(reinterpret_cast<char*>(&std::get<6>(stats)), sizeof(double));
-        in.read(reinterpret_cast<char*>(&std::get<7>(stats)), sizeof(double));
+        in.read(reinterpret_cast<char*>(&stats.totalExpectationSum), sizeof(double));
+        in.read(reinterpret_cast<char*>(&stats.totalConfigurationAttempts), sizeof(double));
       }
 
       allResults[lane][faultCount] = stats;
@@ -1195,7 +1160,7 @@ std::vector<ExperimentStats> AccumulateImportRejectionStats(
     const std::vector<double>& trialExpectation,
     const std::vector<std::uint8_t>& configurationAccepted,
     const bool countConfigurationAttempts) {
-  std::vector<ExperimentStats> rejectStats(rejectCount, {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0});
+  std::vector<ExperimentStats> rejectStats(rejectCount);
   std::vector<std::size_t> targetIndex(rejectCount);
   std::iota(targetIndex.begin(), targetIndex.end(), 0);
 
@@ -1209,7 +1174,7 @@ std::vector<ExperimentStats> AccumulateImportRejectionStats(
       return std::mt19937_64(rd());
     }());
     std::uniform_real_distribution<double> uniform(0.0, 1.0);
-    auto localStats = ExperimentStats{0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+    ExperimentStats localStats;
     for (std::size_t i = 0; i < rowCount; ++i) {
       const double referenceLogProbability =
           referenceEventLogProbabilities[i];
@@ -1236,7 +1201,7 @@ std::vector<ExperimentStats> AccumulateImportRejectionStats(
               1.0,
               countConfigurationAttempts ? 1.0 : 0.0);
         } else if (countConfigurationAttempts) {
-          std::get<7>(localStats) += 1.0;
+          localStats.totalConfigurationAttempts += 1.0;
         }
       }
     }

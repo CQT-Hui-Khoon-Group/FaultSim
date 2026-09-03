@@ -234,11 +234,12 @@ std::vector<std::vector<double>> ReadData(const std::filesystem::path& filename)
   return columns;
 }
 
-std::tuple<double, double, double> InterpolateFromFile(
+EstimatorStats InterpolateFromFile(
     const std::filesystem::path& filename,
     double targetX,
     std::size_t xCol,
     std::size_t yCol,
+    std::size_t varianceCol,
     std::size_t yLowerCol,
     std::size_t yUpperCol) {
   std::ifstream file(filename);
@@ -246,10 +247,12 @@ std::tuple<double, double, double> InterpolateFromFile(
     throw std::runtime_error("InterpolateFromFile: Could not open file: " + filename.string());
   }
 
-  const std::size_t maxRelColumn = std::max({xCol, yCol, yLowerCol, yUpperCol});
+  const std::size_t maxRelColumn =
+      std::max({xCol, yCol, varianceCol, yLowerCol, yUpperCol});
 
   double prevX = std::numeric_limits<double>::quiet_NaN();
   double prevY = 0.0,
+         prevVariance = 0.0,
          prevLower = 0.0,
          prevUpper = 0.0;
 
@@ -268,11 +271,12 @@ std::tuple<double, double, double> InterpolateFromFile(
 
     double curX = row[xCol];
     double curY = row[yCol];
+    double curVariance = row[varianceCol];
     double curLower = row[yLowerCol];
     double curUpper = row[yUpperCol];
 
     if (curX == targetX) {
-      return {curY, curLower, curUpper};  // exact match
+      return {curY, curVariance, curLower, curUpper};
     }
 
     if (!std::isnan(prevX) &&
@@ -283,12 +287,14 @@ std::tuple<double, double, double> InterpolateFromFile(
 
       return {
           InterpolateBetweenBracketValues(prevY, curY),
+          InterpolateBetweenBracketValues(prevVariance, curVariance),
           InterpolateBetweenBracketValues(prevLower, curLower),
           InterpolateBetweenBracketValues(prevUpper, curUpper)};
     }
 
     prevX = curX;
     prevY = curY;
+    prevVariance = curVariance;
     prevLower = curLower;
     prevUpper = curUpper;
   }
@@ -416,9 +422,7 @@ std::vector<std::vector<double>> UniformAverageKeyedDataVectors(
   ValidateUncertaintyColumn(varianceCol, numDataVectors, "variance", "UniformAverageKeyedDataVectors");
   ValidateUncertaintyColumn(lowerCICol, numDataVectors, "lower CI", "UniformAverageKeyedDataVectors");
   ValidateUncertaintyColumn(upperCICol, numDataVectors, "upper CI", "UniformAverageKeyedDataVectors");
-  const double zScore = (!hasVariance && hasLowerCI) || (hasVariance && hasLowerCI)
-      ? NormalDistributionQuantile(confidenceLevel)
-      : 0.0;
+  const double zScore = hasLowerCI ? NormalDistributionQuantile(confidenceLevel) : 0.0;
 
   std::vector<std::vector<double>> out(numDataVectors, std::vector<double>(numDataPoints, 0.0));
   for (const auto& [key, rows] : alignedPerKeyData) {
@@ -439,26 +443,59 @@ std::vector<std::vector<double>> UniformAverageKeyedDataVectors(
   }
   if (hasVariance || hasLowerCI) {
     for (std::size_t k = 0; k < numDataPoints; k++) {
-      double aggregateVariance = 0.0;
+      double withinVariance = 0.0;
+      double withinLowerVariance = 0.0;
+      double withinUpperVariance = 0.0;
+      double averageEstimatorVariance = 0.0;
+      double componentMeanSquaredDeviation = 0.0;
       for (const auto& [key, rows] : alignedPerKeyData) {
         (void)(key);
-        double componentVariance = 0.0;
-        if (hasVariance) {
-          componentVariance = rows[varianceCol][k];
-        } else {
-          const double componentHalfCI =
-              0.5 * std::fabs(rows[upperCICol][k] - rows[lowerCICol][k]);
-          componentVariance = (componentHalfCI / zScore) * (componentHalfCI / zScore);
+        const double componentMean = rows[1][k];
+        double lowerEquivalentVariance = 0.0;
+        double upperEquivalentVariance = 0.0;
+        if (hasLowerCI) {
+          lowerEquivalentVariance =
+              std::pow((componentMean - rows[lowerCICol][k]) / zScore, 2);
+          upperEquivalentVariance =
+              std::pow((rows[upperCICol][k] - componentMean) / zScore, 2);
         }
-        aggregateVariance += w * w * std::max(0.0, componentVariance);
+
+        const double componentVariance = hasVariance
+            ? std::max(0.0, rows[varianceCol][k])
+            : 0.5 * (lowerEquivalentVariance + upperEquivalentVariance);
+        if (!hasLowerCI) {
+          lowerEquivalentVariance = componentVariance;
+          upperEquivalentVariance = componentVariance;
+        }
+
+        withinVariance += w * w * componentVariance;
+        withinLowerVariance += w * w * lowerEquivalentVariance;
+        withinUpperVariance += w * w * upperEquivalentVariance;
+        averageEstimatorVariance += w * componentVariance;
+        const double meanDifference = componentMean - out[1][k];
+        componentMeanSquaredDeviation += meanDifference * meanDifference;
       }
+
+      const double observedComponentMeanVariance =
+          componentMeanSquaredDeviation /
+          static_cast<double>(alignedPerKeyData.size() - 1);
+      const double betweenComponentVariance =
+          std::max(0.0, observedComponentMeanVariance - averageEstimatorVariance);
+      const double betweenMeanVariance =
+          betweenComponentVariance / static_cast<double>(alignedPerKeyData.size());
+      const double aggregateVariance = withinVariance + betweenMeanVariance;
       if (hasVariance) {
         out[varianceCol][k] = aggregateVariance;
       }
       if (hasLowerCI) {
-        const double aggregateHalfCI = zScore * std::sqrt(std::max(0.0, aggregateVariance));
-        out[lowerCICol][k] = std::clamp(out[1][k] - aggregateHalfCI, 0.0, 1.0);
-        out[upperCICol][k] = std::clamp(out[1][k] + aggregateHalfCI, 0.0, 1.0);
+        const double aggregateLowerHalfCI =
+            zScore * std::sqrt(std::max(0.0, withinLowerVariance + betweenMeanVariance));
+        const double aggregateUpperHalfCI =
+            zScore * std::sqrt(std::max(0.0, withinUpperVariance + betweenMeanVariance));
+        out[lowerCICol][k] =
+            std::clamp(out[1][k] - aggregateLowerHalfCI, 0.0, 1.0);
+        out[upperCICol][k] =
+            std::clamp(out[1][k] + aggregateUpperHalfCI, 0.0, 1.0);
       }
     }
   }

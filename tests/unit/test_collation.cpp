@@ -265,6 +265,142 @@ TEST_F(CollationTest, RestrictComponentResultsToCommonXGridHandlesLargeFaultCoun
   EXPECT_EQ(restricted.at("b")[0], componentResults.at("b")[0]);
 }
 
+///////////////////////////////////////////
+/// @brief Identical component means retain only propagated estimator uncertainty.
+///////////////////////////////////////////
+TEST_F(CollationTest, UniformAveragePropagatesWithinComponentVariance) {
+    constexpr double confidenceLevel = 95.0;
+    const double zScore = NormalDistributionQuantile(confidenceLevel);
+    const double componentVariance = 0.01;
+    const double componentHalfCI = zScore * std::sqrt(componentVariance);
+    const std::unordered_map<std::string, std::vector<std::vector<double>>> componentResults = {
+        {"A", {{1e-3}, {0.5}, {componentVariance}, {0.5 - componentHalfCI}, {0.5 + componentHalfCI}}},
+        {"B", {{1e-3}, {0.5}, {componentVariance}, {0.5 - componentHalfCI}, {0.5 + componentHalfCI}}}};
+
+    const auto averaged = UniformAverageKeyedDataVectors(
+        componentResults,
+        std::tuple<int, int, int>{2, 3, 4},
+        confidenceLevel);
+
+    const double expectedVariance = componentVariance / 2.0;
+    EXPECT_NEAR(averaged[1][0], 0.5, 1e-12);
+    EXPECT_NEAR(averaged[2][0], expectedVariance, 1e-12);
+    EXPECT_NEAR(averaged[3][0], 0.5 - zScore * std::sqrt(expectedVariance), 1e-12);
+    EXPECT_NEAR(averaged[4][0], 0.5 + zScore * std::sqrt(expectedVariance), 1e-12);
+}
+
+///////////////////////////////////////////
+/// @brief Component dispersion adds uncertainty after removing known estimator variance.
+///////////////////////////////////////////
+TEST_F(CollationTest, UniformAverageAddsBetweenComponentVariance) {
+    constexpr double confidenceLevel = 95.0;
+    const double zScore = NormalDistributionQuantile(confidenceLevel);
+    const double componentVariance = 0.01;
+    const double componentHalfCI = zScore * std::sqrt(componentVariance);
+    const std::unordered_map<std::string, std::vector<std::vector<double>>> componentResults = {
+        {"A", {{1e-3}, {0.3}, {componentVariance}, {0.3 - componentHalfCI}, {0.3 + componentHalfCI}}},
+        {"B", {{1e-3}, {0.7}, {componentVariance}, {0.7 - componentHalfCI}, {0.7 + componentHalfCI}}}};
+
+    const auto averaged = UniformAverageKeyedDataVectors(
+        componentResults,
+        std::tuple<int, int, int>{2, 3, 4},
+        confidenceLevel);
+
+    const double observedComponentVariance = 0.08;
+    const double expectedBetweenMeanVariance =
+        (observedComponentVariance - componentVariance) / 2.0;
+    const double expectedVariance = componentVariance / 2.0 + expectedBetweenMeanVariance;
+    EXPECT_NEAR(averaged[1][0], 0.5, 1e-12);
+    EXPECT_NEAR(averaged[2][0], expectedVariance, 1e-12);
+}
+
+///////////////////////////////////////////
+/// @brief Lower and upper component confidence widths remain asymmetric after averaging.
+///////////////////////////////////////////
+TEST_F(CollationTest, UniformAveragePropagatesAsymmetricConfidenceWidths) {
+    constexpr double confidenceLevel = 95.0;
+    const double zScore = NormalDistributionQuantile(confidenceLevel);
+    const double lowerVariance = 0.0025;
+    const double upperVariance = 0.01;
+    const double reportedVariance = 0.5 * (lowerVariance + upperVariance);
+    const std::vector<std::vector<double>> component = {
+        {1e-3},
+        {0.5},
+        {reportedVariance},
+        {0.5 - zScore * std::sqrt(lowerVariance)},
+        {0.5 + zScore * std::sqrt(upperVariance)}};
+    const std::unordered_map<std::string, std::vector<std::vector<double>>> componentResults = {
+        {"A", component},
+        {"B", component}};
+
+    const auto averaged = UniformAverageKeyedDataVectors(
+        componentResults,
+        std::tuple<int, int, int>{2, 3, 4},
+        confidenceLevel);
+
+    EXPECT_NEAR(
+        0.5 - averaged[3][0],
+        zScore * std::sqrt(lowerVariance / 2.0),
+        1e-12);
+    EXPECT_NEAR(
+        averaged[4][0] - 0.5,
+        zScore * std::sqrt(upperVariance / 2.0),
+        1e-12);
+}
+
+///////////////////////////////////////////
+/// @brief A one-component aggregate preserves every stored statistic exactly.
+///////////////////////////////////////////
+TEST_F(CollationTest, UniformAveragePreservesSingleComponent) {
+    const std::vector<std::vector<double>> component = {
+        {1e-3}, {0.4}, {0.02}, {0.31}, {0.52}};
+    const std::unordered_map<std::string, std::vector<std::vector<double>>> componentResults = {
+        {"only", component}};
+
+    EXPECT_EQ(
+        UniformAverageKeyedDataVectors(
+            componentResults,
+            std::tuple<int, int, int>{2, 3, 4},
+            95.0),
+        component);
+}
+
+///////////////////////////////////////////
+/// @brief Nested component averaging propagates both ensemble levels.
+///////////////////////////////////////////
+TEST_F(CollationTest, UniformAverageNestedAggregationMatchesHandCalculation) {
+    constexpr double confidenceLevel = 95.0;
+    const double zScore = NormalDistributionQuantile(confidenceLevel);
+    const auto AggregateCircuit = [zScore, confidenceLevel](double firstMean, double secondMean) {
+        const std::unordered_map<std::string, std::vector<std::vector<double>>> components = {
+            {"first", {{1e-3}, {firstMean}, {0.0}, {firstMean}, {firstMean}}},
+            {"second", {{1e-3}, {secondMean}, {0.0}, {secondMean}, {secondMean}}}};
+        return UniformAverageKeyedDataVectors(
+            components,
+            std::tuple<int, int, int>{2, 3, 4},
+            confidenceLevel);
+    };
+
+    const auto firstCircuit = AggregateCircuit(0.2, 0.4);
+    const auto secondCircuit = AggregateCircuit(0.6, 0.8);
+    ASSERT_NEAR(firstCircuit[2][0], 0.01, 1e-12);
+    ASSERT_NEAR(secondCircuit[2][0], 0.01, 1e-12);
+
+    const std::unordered_map<std::string, std::vector<std::vector<double>>> circuits = {
+        {"first", firstCircuit},
+        {"second", secondCircuit}};
+    const auto averaged = UniformAverageKeyedDataVectors(
+        circuits,
+        std::tuple<int, int, int>{2, 3, 4},
+        confidenceLevel);
+
+    constexpr double expectedVariance = 0.04;
+    EXPECT_NEAR(averaged[1][0], 0.5, 1e-12);
+    EXPECT_NEAR(averaged[2][0], expectedVariance, 1e-12);
+    EXPECT_NEAR(averaged[3][0], 0.5 - zScore * std::sqrt(expectedVariance), 1e-12);
+    EXPECT_NEAR(averaged[4][0], 0.5 + zScore * std::sqrt(expectedVariance), 1e-12);
+}
+
 TEST_F(CollationTest, DiscoverDirectChannelInfidelitiesFindsOffGridDataFiles) {
     ApplyTestPathRedirects();
     std::filesystem::remove_all(DATA_PATH);
@@ -377,7 +513,7 @@ TEST_F(CollationTest, DirectCollationUsesAvailableOffGridDataFiles) {
         2));
 
     const auto fitData = ReadData(RESULTS_PATH / "CollatedData" / experimentPath / "Fit_Data.txt");
-    ASSERT_GE(fitData.size(), 1u);
+    ASSERT_EQ(fitData.size(), 5u);
     ASSERT_EQ(fitData[0].size(), 2u);
     EXPECT_DOUBLE_EQ(fitData[0][0], 2e-5);
     EXPECT_DOUBLE_EQ(fitData[0][1], 3e-5);
@@ -469,6 +605,8 @@ TEST_F(CollationTest, ISCollationInitializesTrialWeightDenormalization) {
     EXPECT_TRUE(std::filesystem::exists(collatedRoot / "IS_Fit_Data.txt"));
     EXPECT_TRUE(std::filesystem::exists(collatedRoot / "Collated_Data.txt"));
     EXPECT_TRUE(std::filesystem::exists(collatedRoot / "Fit_Data.txt"));
+    EXPECT_EQ(ReadData(collatedRoot / "IS_Collated_Data.txt").size(), 5u);
+    EXPECT_EQ(ReadData(collatedRoot / "IS_Fit_Data.txt").size(), 5u);
 
     ASSERT_NO_THROW(CollateData(
         experiment,
@@ -491,6 +629,12 @@ TEST_F(CollationTest, ISCollationInitializesTrialWeightDenormalization) {
             collatedRoot / "1.000e-03" / (estimator + "_Data_Real.txt")));
         EXPECT_TRUE(std::filesystem::exists(
             collatedRoot / "1.000e-03" / (estimator + "_Data_Fit.txt")));
+        EXPECT_EQ(
+            ReadData(collatedRoot / (estimator + "_Collated_Data.txt")).size(),
+            5u);
+        EXPECT_EQ(
+            ReadData(collatedRoot / (estimator + "_Fit_Data.txt")).size(),
+            5u);
     }
     EXPECT_FALSE(std::filesystem::exists(collatedRoot / "Collated_Data.txt"));
     EXPECT_FALSE(std::filesystem::exists(collatedRoot / "Fit_Data.txt"));

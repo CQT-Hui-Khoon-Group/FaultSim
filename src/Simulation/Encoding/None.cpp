@@ -17,6 +17,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <set>
 #include <stdexcept>
 
 None::None(
@@ -145,6 +146,22 @@ void None::EncodeCircuit(
   if (noisyInitalization) {
     std::vector<CircuitLayout> initializationSubcircuit = {initializationCircuitLayout};
     encodedCircuitLocal.push_back(initializationSubcircuit);
+  }
+
+  for (auto& cycle : bodyCircuitLayout) {
+    std::set<QubitCoordinates> inactive(logicalQubitsRef.begin(), logicalQubitsRef.end());
+
+    for (const auto& [operation, qubits] : cycle) {
+      (void)operation;
+      for (const auto& qubit : qubits) {
+        inactive.erase(qubit);
+      }
+    }
+
+    if (!inactive.empty()) {
+      auto& identities = cycle["I"];
+      identities.insert(identities.end(), inactive.begin(), inactive.end());
+    }
   }
 
   std::vector<CircuitLayout> bodySubcircuits = {bodyCircuitLayout};

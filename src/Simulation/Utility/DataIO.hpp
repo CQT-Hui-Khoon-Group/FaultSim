@@ -9,6 +9,7 @@
 #ifndef DATA_IO_HPP
 #define DATA_IO_HPP
 
+#include <Simulation/Numerics/Statistics.hpp>
 #include <Simulation/Utility/Types.hpp>
 
 #include <cstddef>
@@ -72,17 +73,19 @@ std::vector<std::vector<double>> ReadData(const std::filesystem::path& filename)
 /// @param targetX Target x-coordinate.
 /// @param xCol Column index containing x values.
 /// @param yCol Column index containing central y values.
+/// @param varianceCol Column index containing estimator variances.
 /// @param yLowerCol Column index containing lower interval values.
 /// @param yUpperCol Column index containing upper interval values.
-/// @return Interpolated `(y, lower, upper)` tuple.
+/// @return Interpolated estimator statistics.
 //////////////////////////////////////////////////////////////////////////////////////////////////
-std::tuple<double, double, double> InterpolateFromFile(
+EstimatorStats InterpolateFromFile(
     const std::filesystem::path& filename,
     double targetX,
     std::size_t xCol = 0,
     std::size_t yCol = 1,
-    std::size_t yLowerCol = 2,
-    std::size_t yUpperCol = 3);
+    std::size_t varianceCol = 2,
+    std::size_t yLowerCol = 3,
+    std::size_t yUpperCol = 4);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Restricts component matrices to their exactly shared x-values before aggregation.
@@ -116,6 +119,11 @@ void ValidateUncertaintyColumn(
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Unweighted average of identically shaped data matrices keyed by string.
+///
+/// Estimator uncertainty is propagated through the average. When multiple components are
+/// present, the returned uncertainty also includes the estimated dispersion between their
+/// underlying means after subtracting the average uncertainty already carried by the component
+/// estimators. Lower and upper confidence widths are propagated separately.
 ///
 /// @param perKeyData Data matrices keyed by component identifier.
 /// @param uncertaintyColumns Tuple of {variance column, lower-CI column, upper-CI column}.

@@ -276,11 +276,16 @@ class Experiment {
     /// @param explicitEndpointFaultCount Optional inclusive right endpoint for the fitted
     ///        fault-count domain as @c {k, enabled}. When disabled, the largest observed
     ///        @p faultData key is used.
-    /// @param projectedFaultDistributions Channel infidelities paired with the complete
-    ///        fault-count distributions used to enforce a decoder-supported logical order.
+    /// @param projectedFaultDistributions Physical-metric values paired with complete fault-count
+    ///        distributions used to construct logical estimates and enforce a decoder-supported
+    ///        logical order.
+    /// @param conditionalFaultDistributionSamplesByPhysicalMetric Optional bootstrap samples of
+    ///        the conditional fault distribution, keyed by quantized physical-metric value.
     ///
     /// @return
-    ///     - Point predictor: @c k -> @c {nominal logistic mean, 0} (adaptive / stratified use).
+    ///     - Logical estimator statistics keyed by quantized physical-metric value. Each value
+    ///       contains the nominal mean, fitted variance, and potentially asymmetric confidence
+    ///       bounds obtained from complete fitted-curve samples.
     ///     - Parameter CIs: @c {B,C,G} each as @c {value, half-width} from the fit covariance.
     ///     - Fit series: @c {k, mean, variance, lower, upper} for @c *_Data_Fit.txt (empty if
     ///       @p faultCounts is empty). Bands come from Monte Carlo samples of fitted @c B,C,G
@@ -291,7 +296,7 @@ class Experiment {
     ///       as an exact `0.5` anchor. The observed @p faultData values are not modified.
     //////////////////////////////////////////////////////////////////////////////////////////////////
     std::tuple<
-        std::function<std::tuple<double, double>(std::size_t)>,
+        std::map<std::int64_t, EstimatorStats>,
         std::vector<std::tuple<double, double>>,
         std::vector<std::vector<double>>>
     ModelData(
@@ -303,7 +308,11 @@ class Experiment {
         std::vector<std::pair<std::size_t, double>> faultCountFitWeights = {},
         std::pair<std::size_t, bool> explicitEndpointFaultCount = {0, false},
         const std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>>&
-            projectedFaultDistributions = {}) const;
+            projectedFaultDistributions = {},
+        const std::map<
+            std::int64_t,
+            std::vector<std::vector<std::pair<std::size_t, double>>>>&
+            conditionalFaultDistributionSamplesByPhysicalMetric = {}) const;
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Returns fault counts that still need simulation for the active noise parameter.
@@ -316,7 +325,9 @@ class Experiment {
     ///   stratum changes the conditional non-ideal stratified mean by at least
     ///   @p convergenceThreshold.
     /// - Interpolate mode: compares low @c k means to the converged @c k_max anchor, doubles
-    ///   until a match or variance ceiling, bisects the bracket, and skips max-side halving on plateau.
+    ///   until a match or variance ceiling, and bisects unresolved transition brackets. Sampling
+    ///   stops early when a confidence-bounded tail lies within one percentage point of an
+    ///   established constant endpoint plateau.
     ///   Max-@c k endpoints that are not low-variance canonical values near `0`, `0.5`, or `1`
     ///   are matched as assumed-half endpoints.
     ///
@@ -448,13 +459,7 @@ class Experiment {
     /// @param trialBatchSize           Batch size used when reading or regenerating trial data.
     /// @param confidenceLevel          Confidence level used when reducing imported statistics.
     /// @param showProgress             Whether to display progress while importing and resampling trials.
-    /// @return A map from each target noise parameter to a sub-map from fault count to a tuple of:
-    ///         - totalWeightSum,
-    ///         - totalSqrWeightSum,
-    ///         - totalWeightExpectSum,
-    ///         - totalSqrWeightExpectSum,
-    ///         - totalSqrWeightSqrExpectSum,
-    ///         - totalNumTrials.
+    /// @return Statistics keyed first by target noise parameter and then by fault count.
     //////////////////////////////////////////////////////////////////////////////////////////////////
     std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Import(
         const double& referanceNoiseParameter,
@@ -695,17 +700,8 @@ class Experiment {
     ////////////////////////////////////////////////////////////
     /// @brief Per-batch statistics accumulators for convergence checks.
     ///
-    /// Keyed as [decoderName][circuitConfig] -> vector of tuples,
-    /// where each tuple packs the batch totals in the order:
-    /// ( totalWeightSum,
-    ///   totalSqrWeightSum,
-    ///   totalWeightExpectSum,
-    ///   totalSqrWeightExpectSum,
-    ///   totalSqrWeightSqrExpectSum,
-    ///   totalNumTrials,
-    ///   totalExpectationSum,
-    ///   totalConfigurationAttempts ).
-    /// Appended by Export(); reduced and evaluated in Converged().
+    /// Keyed as [decoderName][circuitConfig]. Export() appends one @c ExperimentStats record per
+    /// completed batch, and Converged() reduces and evaluates those records.
     ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, std::unordered_map<std::string, std::vector<ExperimentStats>>> batchStatistics;
 

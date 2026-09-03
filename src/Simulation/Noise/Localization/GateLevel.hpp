@@ -4,7 +4,8 @@
 ///
 /// This file contains the definition of the GateLevel class, which
 /// implements a gate-level localization strategy that applies noise
-/// only at active gate locations and excludes idle qubit locations.
+/// at explicit gate locations, including explicit identities, without
+/// introducing implicit waiting-idle locations.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -17,11 +18,13 @@
 
 ////////////////////////////////////////////////////////////
 /// @class GateLevel
-/// @brief Implements gate-level noise localization, applying
-///        noise only to active gate locations.
+/// @brief Implements noise localization at explicit gate locations.
 ///
-/// Excludes idle qubit locations while preserving per-operation channel arity
-/// and optional single- and two-qubit physical-metric scaling.
+/// Preserves per-operation channel arity and optional single- and two-qubit
+/// physical-metric scaling. The optional trailing `SPAM` argument enables
+/// encoded resets and measurements while logical benchmark queries remain
+/// ideal. Explicit body resets and measurements are treated as encoded
+/// operations; this strategy does not infer qubit roles or benchmark boundaries.
 ////////////////////////////////////////////////////////////
 class GateLevel : public LocalizationBase {
   public:
@@ -30,7 +33,10 @@ class GateLevel : public LocalizationBase {
     ///
     /// This constructor initializes the GateLevel localization strategy.
     /// Arguments use `0`, `1`, `1|<two-qubit multiplier>`, or
-    /// `1|<single-qubit multiplier>|<two-qubit multiplier>`.
+    /// `1|<single-qubit multiplier>|<two-qubit multiplier>`. Append `|SPAM`
+    /// to enable encoded reset and measurement noise, disabled by default.
+    /// These operations use the ordinary single-qubit physical-metric multiplier;
+    /// existing placement rules put noise after resets and before measurements.
     ///
     /// @param localizationArgs Parsed localization argument string.
     ////////////////////////////////////////////////////////////
@@ -40,17 +46,23 @@ class GateLevel : public LocalizationBase {
     ////////////////////////////////////////////////////////////
     /// @brief Normalizes the argument format for GateLevel localization.
     ///
+    /// Normalizes numeric channel arguments and preserves an optional trailing
+    /// `|SPAM` token in the identifier so caches distinguish the two schedules.
+    /// For example, `1|10|SPAM` becomes `1|0.1|1|SPAM`.
+    ///
     /// @param localizationArgs The localization arguments to normalize.
     /// @return The normalized localization arguments.
+    /// @throws std::invalid_argument If the numeric arguments or token placement are invalid.
     ////////////////////////////////////////////////////////////
     static std::string NormalizeArgumentFormat(const std::string& localizationArgs);
 
     ////////////////////////////////////////////////////////////
     /// @brief Initializes the GateLevel localization strategy.
     ///
-    /// Sets up the noise map based on the provided encoding and channel,
-    /// creating distributions for each active operation in the circuit while
-    /// excluding idle qubit locations.
+    /// Builds the localized schedule, physical-metric multipliers, and noise
+    /// placements from explicit encoded operations. Resets and measurements
+    /// are included only when `SPAM` is enabled. Explicit identities are
+    /// included, but no additional cycles or waiting-idle locations are created.
     ///
     /// @param encoding The Encoding object representing the circuit layout.
     /// @param noise The noise configuration and channel registry used within the localization.
@@ -62,8 +74,9 @@ class GateLevel : public LocalizationBase {
     ////////////////////////////////////////////////////////////
     /// @brief Determines if an operation is noisy based on the localization scheme.
     ///
-    /// This function checks if a given operation is considered noisy
-    /// according to the specific localization scheme.
+    /// Operations beginning with `R` or `M` are noisy only when `SPAM` is
+    /// enabled and the operation level is `Encoded`. Other operations,
+    /// including explicit identities, remain noisy at either level.
     ///
     /// @param circuitLocation The circuit location of the operation.
     /// @param operationLevel The level of the operation (Logical or Encoded).
@@ -81,6 +94,12 @@ class GateLevel : public LocalizationBase {
     /// @return A unique pointer to a new GateLevel instance.
     ////////////////////////////////////////////////////////////
     std::unique_ptr<LocalizationBase> Clone() const override;
+
+  private:
+    ////////////////////////////////////////////////////////////
+    /// @brief Enables noise on encoded resets and measurements, excluding logical benchmark SPAM.
+    ////////////////////////////////////////////////////////////
+    bool includeSPAM = false;
 };
 
 #endif  // GATELEVEL_HPP

@@ -1260,22 +1260,24 @@ TEST_F(UtilityTest, InterpolateFromFile) {
     // Create test data file
     std::filesystem::path filename = testDir / "interpolation_data.txt";
     std::ofstream file(filename);
-    file << "0.0 1.0 0.8 1.2\n";
-    file << "1.0 2.0 1.8 2.2\n";
-    file << "2.0 4.0 3.8 4.2\n";
+    file << "0.0 1.0 0.01 0.8 1.2\n";
+    file << "1.0 2.0 0.02 1.8 2.2\n";
+    file << "2.0 4.0 0.04 3.8 4.2\n";
     file.close();
     
     // Test exact match
     auto result1 = InterpolateFromFile(filename, 1.0);
-    EXPECT_DOUBLE_EQ(std::get<0>(result1), 2.0);
-    EXPECT_DOUBLE_EQ(std::get<1>(result1), 1.8);
-    EXPECT_DOUBLE_EQ(std::get<2>(result1), 2.2);
+    EXPECT_DOUBLE_EQ(result1.mean, 2.0);
+    EXPECT_DOUBLE_EQ(result1.variance, 0.02);
+    EXPECT_DOUBLE_EQ(result1.lowerCI, 1.8);
+    EXPECT_DOUBLE_EQ(result1.upperCI, 2.2);
     
     // Test interpolation
     auto result2 = InterpolateFromFile(filename, 0.5);
-    EXPECT_DOUBLE_EQ(std::get<0>(result2), 1.5);
-    EXPECT_DOUBLE_EQ(std::get<1>(result2), 1.3);
-    EXPECT_DOUBLE_EQ(std::get<2>(result2), 1.7);
+    EXPECT_DOUBLE_EQ(result2.mean, 1.5);
+    EXPECT_DOUBLE_EQ(result2.variance, 0.015);
+    EXPECT_DOUBLE_EQ(result2.lowerCI, 1.3);
+    EXPECT_DOUBLE_EQ(result2.upperCI, 1.7);
 }
 
 ///////////////////////////////////////////
@@ -1286,8 +1288,8 @@ TEST_F(UtilityTest, InterpolateFromFile) {
 TEST_F(UtilityTest, InterpolateFromFileOutOfRange) {
     std::filesystem::path filename = testDir / "interpolation_data.txt";
     std::ofstream file(filename);
-    file << "1.0 2.0 1.8 2.2\n";
-    file << "2.0 4.0 3.8 4.2\n";
+    file << "1.0 2.0 0.02 1.8 2.2\n";
+    file << "2.0 4.0 0.04 3.8 4.2\n";
     file.close();
     
     EXPECT_THROW(InterpolateFromFile(filename, 0.5), std::runtime_error);
@@ -1382,11 +1384,11 @@ TEST_F(UtilityTest, WriteAndReadStratifiedRejectionResults) {
     EXPECT_EQ(loaded[QuantizeDouble(0.1)].size(), 2);
     EXPECT_EQ(loaded[QuantizeDouble(0.2)].size(), 1);
     
-    auto& tuple1 = loaded[QuantizeDouble(0.1)][1];
-    EXPECT_DOUBLE_EQ(std::get<0>(tuple1), 1.0);
-    EXPECT_DOUBLE_EQ(std::get<5>(tuple1), 6.0);
-    EXPECT_DOUBLE_EQ(std::get<6>(tuple1), 7.0);
-    EXPECT_DOUBLE_EQ(std::get<7>(tuple1), 8.0);
+    const auto& stats = loaded[QuantizeDouble(0.1)][1];
+    EXPECT_DOUBLE_EQ(stats.totalWeightSum, 1.0);
+    EXPECT_DOUBLE_EQ(stats.totalNumTrials, 6.0);
+    EXPECT_DOUBLE_EQ(stats.totalExpectationSum, 7.0);
+    EXPECT_DOUBLE_EQ(stats.totalConfigurationAttempts, 8.0);
 }
 
 ///////////////////////////////////////////
@@ -1415,10 +1417,10 @@ TEST_F(UtilityTest, WriteAndReadTuple) {
     
     // Test ReadExperimentStatsFromFile
     auto loaded = ReadExperimentStatsFromFile(filename);
-    EXPECT_DOUBLE_EQ(std::get<0>(loaded), 1.1);
-    EXPECT_DOUBLE_EQ(std::get<5>(loaded), 6.6);
-    EXPECT_DOUBLE_EQ(std::get<6>(loaded), 7.7);
-    EXPECT_DOUBLE_EQ(std::get<7>(loaded), 8.8);
+    EXPECT_DOUBLE_EQ(loaded.totalWeightSum, 1.1);
+    EXPECT_DOUBLE_EQ(loaded.totalNumTrials, 6.6);
+    EXPECT_DOUBLE_EQ(loaded.totalExpectationSum, 7.7);
+    EXPECT_DOUBLE_EQ(loaded.totalConfigurationAttempts, 8.8);
 }
 
 ///////////////////////////////////////////
@@ -1436,10 +1438,10 @@ TEST_F(UtilityTest, ReadLegacySevenValueExperimentStatsMapsConfigurationAttempts
     }
 
     const auto loaded = ReadExperimentStatsFromFile(filename);
-    EXPECT_DOUBLE_EQ(std::get<0>(loaded), 1.1);
-    EXPECT_DOUBLE_EQ(std::get<5>(loaded), 6.6);
-    EXPECT_DOUBLE_EQ(std::get<6>(loaded), 3.3);
-    EXPECT_DOUBLE_EQ(std::get<7>(loaded), 7.7);
+    EXPECT_DOUBLE_EQ(loaded.totalWeightSum, 1.1);
+    EXPECT_DOUBLE_EQ(loaded.totalNumTrials, 6.6);
+    EXPECT_DOUBLE_EQ(loaded.totalExpectationSum, 3.3);
+    EXPECT_DOUBLE_EQ(loaded.totalConfigurationAttempts, 7.7);
 }
 
 ///////////////////////////////////////////
@@ -1466,14 +1468,14 @@ TEST_F(UtilityTest, SumTuples) {
     };
     
     auto result = SumExperimentStats(tuples);
-    EXPECT_DOUBLE_EQ(std::get<0>(result), 6.0);
-    EXPECT_DOUBLE_EQ(std::get<1>(result), 12.0);
-    EXPECT_DOUBLE_EQ(std::get<2>(result), 18.0);
-    EXPECT_DOUBLE_EQ(std::get<3>(result), 24.0);
-    EXPECT_DOUBLE_EQ(std::get<4>(result), 30.0);
-    EXPECT_DOUBLE_EQ(std::get<5>(result), 36.0);
-    EXPECT_DOUBLE_EQ(std::get<6>(result), 42.0);
-    EXPECT_DOUBLE_EQ(std::get<7>(result), 48.0);
+    EXPECT_DOUBLE_EQ(result.totalWeightSum, 6.0);
+    EXPECT_DOUBLE_EQ(result.totalSqrWeightSum, 12.0);
+    EXPECT_DOUBLE_EQ(result.totalWeightExpectSum, 18.0);
+    EXPECT_DOUBLE_EQ(result.totalSqrWeightExpectSum, 24.0);
+    EXPECT_DOUBLE_EQ(result.totalSqrWeightSqrExpectSum, 30.0);
+    EXPECT_DOUBLE_EQ(result.totalNumTrials, 36.0);
+    EXPECT_DOUBLE_EQ(result.totalExpectationSum, 42.0);
+    EXPECT_DOUBLE_EQ(result.totalConfigurationAttempts, 48.0);
 }
 
 ///////////////////////////////////////////

@@ -35,6 +35,7 @@
 #include <numeric>
 #include <set>
 #include <tuple>
+#include <unordered_map>
 
 void Visualization(
     const Configurator& cfg) {
@@ -308,15 +309,15 @@ void VisualizeChannelInfidelitySweepCurves(
       return;
     }
     auto dataVectors = ReadData(dataFilename);
-    if (dataVectors.size() < 4 || dataVectors[0].empty()) {
+    if (dataVectors.size() < 5 || dataVectors[0].empty()) {
       ++skippedMalformedDataTerms;
       progressBar.EndTask("Channel Infidelity | " + physicalAxisLabel);
       return;
     }
     std::vector<double> channelInfidelities = dataVectors[0];
     std::vector<double> metricMeans = dataVectors[1];
-    std::vector<double> lowerCIs = dataVectors[2];
-    std::vector<double> upperCIs = dataVectors[3];
+    std::vector<double> lowerCIs = dataVectors[3];
+    std::vector<double> upperCIs = dataVectors[4];
     if (metricMeans.size() != channelInfidelities.size() ||
         lowerCIs.size() != channelInfidelities.size() ||
         upperCIs.size() != channelInfidelities.size()) {
@@ -372,6 +373,8 @@ void VisualizeChannelInfidelitySweepCurves(
     }
 
     std::filesystem::path plotDataFilename = dataFilename;
+    std::string shadedUncertaintyColumns = "1:4:5";
+    std::string errorBarUncertaintyColumns = "1:2:4:5";
     std::filesystem::create_directories(imageFilename.parent_path());
     if (!plotInfidelity || requestedPhysicalMetric != cfg.physicalMetric) {
       plotDataFilename = imageFilename.parent_path() /
@@ -379,6 +382,8 @@ void VisualizeChannelInfidelitySweepCurves(
            "Fit_Data_" + FilesystemPathSanitizer(requestedPhysicalMetric) +
            (plotInfidelity ? "" : "_Fidelity") + ".txt");
       WriteData(plotDataFilename, {channelInfidelities, metricMeans, lowerCIs, upperCIs});
+      shadedUncertaintyColumns = "1:3:4";
+      errorBarUncertaintyColumns = "1:2:3:4";
     }
 
     double xMin = cfg.minPhysicalView;
@@ -410,7 +415,9 @@ void VisualizeChannelInfidelitySweepCurves(
     plotCommandConfig.displayLinearReference = displayLinearReference;
     plotCommandConfig.dataFileInfo.emplace_back(
         plotDataFilename.string(),
-        cfg.displayShadedUncertainty ? "1:3:4" : "1:2:3:4",
+        cfg.displayShadedUncertainty
+            ? shadedUncertaintyColumns
+            : errorBarUncertaintyColumns,
         "",
         color,
         -1);
@@ -426,7 +433,9 @@ void VisualizeChannelInfidelitySweepCurves(
 
       combinedPlotCommandConfig.dataFileInfo.emplace_back(
           plotDataFilename.string(),
-          cfg.displayShadedUncertainty ? "1:3:4" : "1:2:3:4",
+          cfg.displayShadedUncertainty
+              ? shadedUncertaintyColumns
+              : errorBarUncertaintyColumns,
           "",
           color,
           -1);
@@ -2135,7 +2144,10 @@ void VisualizeSweepFactorCurves(
                 double yMax = -std::numeric_limits<double>::max();
 
                 std::vector<double> x, y, yLowerCI, yUpperCI;
-                std::map<std::int64_t, std::tuple<double, double, double, int>> aggregatedBySweepValue;
+                std::map<
+                    std::int64_t,
+                    std::unordered_map<std::string, std::vector<std::vector<double>>>>
+                    componentResultsBySweepValue;
                 for (const auto& [sweepFactorSubtype, component] : componentSweepFactor) {
                   if (sweepFactorRoot == "Circuit") {
                     circuitIdentifier = Circuit::ConstructCircuitIdentifier(sweepFactorSubtype, true);
@@ -2169,33 +2181,33 @@ void VisualizeSweepFactorCurves(
                   if (!std::filesystem::exists(dataFilename)) {
                     continue;
                   }
-                  auto [targetMean, targetLowerCI, targetUpperCI] =
+                  const EstimatorStats targetStats =
                       InterpolateFromFile(dataFilename, channelInfidelity);
-                  if (std::isnan(targetMean) ||
-                      std::isnan(targetLowerCI) ||
-                      std::isnan(targetUpperCI)) {
+                  if (std::isnan(targetStats.mean) ||
+                      std::isnan(targetStats.variance) ||
+                      std::isnan(targetStats.lowerCI) ||
+                      std::isnan(targetStats.upperCI)) {
                     continue;
                   }
-                  auto& [sumMean, sumLowerCI, sumUpperCI, count] =
-                      aggregatedBySweepValue[QuantizeDouble(component)];
-                  sumMean += targetMean;
-                  sumLowerCI += targetLowerCI;
-                  sumUpperCI += targetUpperCI;
-                  count++;
+                  componentResultsBySweepValue[QuantizeDouble(component)].emplace(
+                      sweepFactorSubtype,
+                      std::vector<std::vector<double>>{
+                          {component},
+                          {targetStats.mean},
+                          {targetStats.variance},
+                          {targetStats.lowerCI},
+                          {targetStats.upperCI}});
                 }
-                for (const auto& [sweepLane, stats] : aggregatedBySweepValue) {
+                for (const auto& [sweepLane, componentResults] : componentResultsBySweepValue) {
                   const double component = RepresentativeDouble(sweepLane);
-                  const auto [sumMean, sumLowerCI, sumUpperCI, count] = stats;
-                  if (count <= 0) {
-                    continue;
-                  }
-                  const double averagedMean = sumMean / count;
-                  const double averagedLowerCI = sumLowerCI / count;
-                  const double averagedUpperCI = sumUpperCI / count;
+                  const auto aggregatedResults = UniformAverageKeyedDataVectors(
+                      componentResults,
+                      std::tuple<int, int, int>{2, 3, 4},
+                      cfg.confidenceLevel);
 
-                  double plotMean = averagedMean;
-                  double plotLower = averagedLowerCI;
-                  double plotUpper = averagedUpperCI;
+                  double plotMean = aggregatedResults[1][0];
+                  double plotLower = aggregatedResults[3][0];
+                  double plotUpper = aggregatedResults[4][0];
                   MapCollatedInfidelityToSweepPlotMetric(plotInfidelity, plotMean, plotLower, plotUpper);
 
                   x.push_back(component);

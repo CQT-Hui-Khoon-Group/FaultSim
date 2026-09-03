@@ -655,7 +655,15 @@ TEST(CliNREncoding, AggregateDataReconstructsCIFromCIOnlyInputs) {
       95.0);
 
   const double expectedMean = 0.6;
-  const double expectedHalfCI = std::sqrt(0.25 * (0.1 * 0.1 + 0.2 * 0.2));
+  const double zScore = NormalDistributionQuantile(95.0);
+  const double averageEstimatorVariance =
+      0.5 * ((0.1 / zScore) * (0.1 / zScore) + (0.2 / zScore) * (0.2 / zScore));
+  const double withinVariance = 0.5 * averageEstimatorVariance;
+  const double observedComponentVariance = 0.02;
+  const double betweenMeanVariance =
+      0.5 * (observedComponentVariance - averageEstimatorVariance);
+  const double expectedHalfCI =
+      zScore * std::sqrt(withinVariance + betweenMeanVariance);
   ASSERT_EQ(out.size(), 4u);
   ASSERT_EQ(out[0].size(), 1u);
   EXPECT_DOUBLE_EQ(out[1][0], expectedMean);

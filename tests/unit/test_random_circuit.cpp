@@ -29,6 +29,7 @@
 #include <cstdint>
 #include <limits>
 #include <string>
+#include <unordered_set>
 
 namespace {
 
@@ -187,9 +188,12 @@ TEST(RandomCircuit, AggregateData_Average) {
 /// @brief Aggregation propagates variance with squared uniform weights and rebuilds CIs.
 ///////////////////////////////////////////
 TEST(RandomCircuit, AggregateData_PropagatesVarianceAndConfidenceIntervals) {
+  const double zScore = NormalDistributionQuantile(95.0);
   std::unordered_map<std::string, std::vector<std::vector<double>>> components;
-  components["Brickwork|3|2|7"] = {{0.0}, {0.2}, {0.0004}, {0.0}, {1.0}};
-  components["Brickwork|3|2|8"] = {{0.0}, {0.4}, {0.0009}, {0.0}, {1.0}};
+  components["Brickwork|3|2|7"] = {
+      {0.0}, {0.2}, {0.0004}, {0.2 - zScore * 0.02}, {0.2 + zScore * 0.02}};
+  components["Brickwork|3|2|8"] = {
+      {0.0}, {0.4}, {0.0009}, {0.4 - zScore * 0.03}, {0.4 + zScore * 0.03}};
 
   const auto agg = Random::AggregateData(
       "Random(AVG)",
@@ -198,9 +202,13 @@ TEST(RandomCircuit, AggregateData_PropagatesVarianceAndConfidenceIntervals) {
       95.0);
 
   const double expectedMean = 0.3;
-  const double expectedVariance = 0.25 * (0.0004 + 0.0009);
-  const double expectedHalfCI =
-      NormalDistributionQuantile(95.0) * std::sqrt(expectedVariance);
+  const double withinVariance = 0.25 * (0.0004 + 0.0009);
+  const double observedComponentVariance = 0.02;
+  const double averageEstimatorVariance = 0.5 * (0.0004 + 0.0009);
+  const double betweenMeanVariance =
+      0.5 * (observedComponentVariance - averageEstimatorVariance);
+  const double expectedVariance = withinVariance + betweenMeanVariance;
+  const double expectedHalfCI = zScore * std::sqrt(expectedVariance);
 
   ASSERT_EQ(agg.size(), 5u);
   ASSERT_EQ(agg[0].size(), 1u);
@@ -389,6 +397,99 @@ TEST(RandomCircuit, ConstructAndClone) {
       false);
   std::unique_ptr<CircuitBase> copy = rnd.Clone();
   ASSERT_NE(copy, nullptr);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief GateLevel SPAM adds protocol sites without changing random bodies or ideal benchmarks.
+///
+/// Checks both pass-through and CliNR construction, including Bell-resource
+/// preparation, check-ancilla SPAM, and teleportation readout on blocks A and B.
+////////////////////////////////////////////////////////////
+TEST(
+    RandomCircuit, GateLevelSPAMPreservesIdealBenchmark) {
+  const std::string randomArgs = "Brickwork|3|2|920040";
+  const std::string circuitIdentifier = "Random(" + randomArgs + ")";
+  const auto [body, numQubits, depth] = Random::GetRandomCircuit(Random::ParseAttributes(randomArgs));
+  (void)depth;
+  const std::tuple<double, double, std::size_t> noiseRange{1e-3, 1e-3, 1};
+  for (const std::string encodingIdentifier : {"None", "CliNR(1|920041)"}) {
+    Random ordinary(circuitIdentifier, "Depolarizing[GateLevel(1|10)]", noiseRange, DEFAULT_PHYSICAL_METRIC, encodingIdentifier, {"Native"}, "StabilizerState", false);
+    Random spam(circuitIdentifier, "Depolarizing[GateLevel(1|10|SPAM)]", noiseRange, DEFAULT_PHYSICAL_METRIC, encodingIdentifier, {"Native"}, "StabilizerState", false);
+    EXPECT_FALSE(Random::HasSPAMErrors(randomArgs, spam.noise));
+    EXPECT_FALSE(spam.encoding().HasNoisyInitalization());
+    EXPECT_FALSE(spam.encoding().HasNoisyObservables());
+    EXPECT_EQ(ordinary.encoding().GetLogicalCircuit(), body);
+    EXPECT_EQ(spam.encoding().GetLogicalCircuit(), body);
+    const auto& encodedCircuit = spam.encoding().GetEncodedCircuit();
+    EXPECT_EQ(encodedCircuit, ordinary.encoding().GetEncodedCircuit());
+    EXPECT_EQ(spam.GetIdealCircuitObservableExpectation(), ordinary.GetIdealCircuitObservableExpectation());
+    for (const auto& [identifier, expectation] : spam.GetIdealCircuitObservableExpectation()) {
+      EXPECT_NEAR(expectation, 1.0, 1e-12) << identifier;
+    }
+
+    std::unordered_set<CircuitLocation> expectedSPAMSites;
+    std::size_t cycleOffset = 0;
+    for (const auto& batch : encodedCircuit) {
+      std::size_t batchDepth = 0;
+      for (const auto& subcircuit : batch) {
+        batchDepth = std::max(batchDepth, subcircuit.size());
+        for (std::size_t cycle = 0; cycle < subcircuit.size(); ++cycle) {
+          for (const auto& [operation, qubits] : subcircuit[cycle]) {
+            if (SINGLE_QUBIT_RESET_PRIMITIVE_TO_PAULI_EIGENSTATE.contains(operation) ||
+                SINGLE_QUBIT_MEASUREMENT_PRIMITIVE_TO_BASIS.contains(operation)) {
+              for (const auto& qubit : qubits) {
+                expectedSPAMSites.insert({cycleOffset + cycle, operation, {qubit}});
+              }
+            }
+          }
+        }
+      }
+      cycleOffset += batchDepth;
+    }
+    std::unordered_set<CircuitLocation> actualSPAMSites;
+    std::vector<std::pair<CircuitLocation, uint8_t>> ordinarySites;
+    for (const auto& site : spam.noise.localization().GetEncodedLocalizedSchedule()) {
+      if (expectedSPAMSites.contains(site.first)) {
+        actualSPAMSites.insert(site.first);
+      } else {
+        ordinarySites.push_back(site);
+      }
+    }
+    EXPECT_EQ(actualSPAMSites, expectedSPAMSites);
+    EXPECT_EQ(ordinarySites, ordinary.noise.localization().GetEncodedLocalizedSchedule());
+    EXPECT_EQ(spam.noise.localization().GetFaultLocationCount(), ordinarySites.size() + expectedSPAMSites.size());
+
+    if (encodingIdentifier == "None") {
+      EXPECT_TRUE(expectedSPAMSites.empty());
+      ASSERT_EQ(encodedCircuit.size(), 1u);
+    } else {
+      ASSERT_EQ(encodedCircuit.size(), 4u);
+      const std::size_t teleportReadoutCycle = cycleOffset - 1;
+      for (const auto& qubit : GetQubitCoordinates(body)) {
+        auto blockA = qubit;
+        auto blockB = qubit;
+        auto blockC = qubit;
+        blockA.push_back(0);
+        blockB.push_back(1);
+        blockC.push_back(2);
+        EXPECT_TRUE(actualSPAMSites.contains({0, "RX", {blockB}}));
+        EXPECT_TRUE(actualSPAMSites.contains({0, "RZ", {blockC}}));
+        EXPECT_TRUE(actualSPAMSites.contains({teleportReadoutCycle, "MZ", {blockA}}));
+        EXPECT_TRUE(actualSPAMSites.contains({teleportReadoutCycle, "MZ", {blockB}}));
+      }
+      std::size_t checkResets = 0;
+      std::size_t checkMeasurements = 0;
+      for (const auto& location : actualSPAMSites) {
+        if (location.qubits == std::vector<QubitCoordinates>{{0}}) {
+          checkResets += location.operationType == "RX";
+          checkMeasurements += location.operationType == "MZ";
+        }
+      }
+      EXPECT_GT(checkResets, 0u);
+      EXPECT_EQ(checkResets, checkMeasurements);
+      EXPECT_EQ(actualSPAMSites.size(), 4 * numQubits + checkResets + checkMeasurements);
+    }
+  }
 }
 
 ///////////////////////////////////////////

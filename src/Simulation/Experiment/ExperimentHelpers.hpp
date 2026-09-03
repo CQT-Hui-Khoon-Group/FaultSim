@@ -29,19 +29,18 @@ class LocalizationBase;
 class Noise;
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
-/// @brief Experiment statistics used by simulation batches and imported/reweighted results.
-///
-/// Slot order:
-/// - totalWeightSum
-/// - totalSqrWeightSum
-/// - totalWeightExpectSum
-/// - totalSqrWeightExpectSum
-/// - totalSqrWeightSqrExpectSum
-/// - totalNumTrials
-/// - totalExpectationSum
-/// - totalConfigurationAttempts
+/// @brief Accumulated moments and counts used by simulation batches and imported results.
 //////////////////////////////////////////////////////////////////////////////////////////////////
-using ExperimentStats = std::tuple<double, double, double, double, double, double, double, double>;
+struct ExperimentStats {
+  double totalWeightSum = 0.0;              ///< Sum of trial importance weights.
+  double totalSqrWeightSum = 0.0;           ///< Sum of squared importance weights.
+  double totalWeightExpectSum = 0.0;        ///< Sum of weighted trial expectations.
+  double totalSqrWeightExpectSum = 0.0;     ///< Sum of squared weights times expectations.
+  double totalSqrWeightSqrExpectSum = 0.0;  ///< Sum of squared weighted expectations.
+  double totalNumTrials = 0.0;              ///< Number of accepted trials represented.
+  double totalExpectationSum = 0.0;         ///< Sum of unweighted trial expectations.
+  double totalConfigurationAttempts = 0.0;  ///< Accepted and rejected configuration attempts.
+};
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Appends one compressed batch of accepted trial records to a stream.
@@ -148,10 +147,10 @@ bool ReadCompressedRejectedConfigurationBatch(
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Accumulates one trial into experiment statistics.
 ///
-/// @param stats Statistics tuple updated in place.
+/// @param stats Statistics record updated in place.
 /// @param trialWeight Importance weight for the trial.
 /// @param trialExpectation Observable expectation recorded for the trial.
-/// @param trialCountContribution Increment for the trial-count slot.
+/// @param trialCountContribution Increment for @c ExperimentStats::totalNumTrials.
 /// @param configurationAttemptContribution Increment for the number of attempted configurations.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 void AccumulateExperimentStats(
@@ -164,8 +163,8 @@ void AccumulateExperimentStats(
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Writes experiment statistics to a binary file.
 ///
-/// Writes the eight @c double values in @c ExperimentStats slot order using their host binary
-/// representation. The destination is replaced rather than appended.
+/// Writes the eight @c double members of @c ExperimentStats in declaration order using their host
+/// binary representation. The destination is replaced rather than appended.
 ///
 /// @param path Output binary file path.
 /// @param data Experiment statistics to serialize.
@@ -224,7 +223,7 @@ bool StratifiedResultsFileMatchesStatsValueCount(
 /// @brief Detects the stats record width stored in a stratified result file.
 ///
 /// Current files store eight double values per `ExperimentStats` record, while
-/// legacy imports may store seven values without the configuration-attempt slot.
+/// legacy imports may store seven values without @c totalConfigurationAttempts.
 ///
 /// @param filename Stratified rejection result file to inspect.
 /// @return Supported stats value count, either `8` or legacy `7`.
@@ -497,10 +496,10 @@ std::pair<bool, std::size_t> SmallestMatchingFaultCountBelowHigh(
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Accumulates one trial into experiment statistics.
 ///
-/// @param stats Statistics tuple updated in place.
+/// @param stats Statistics record updated in place.
 /// @param trialWeight Importance weight for the trial.
 /// @param trialExpectation Observable expectation recorded for the trial.
-/// @param trialCountContribution Increment for the trial-count slot.
+/// @param trialCountContribution Increment for @c ExperimentStats::totalNumTrials.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 void AccumulateTrialStats(
     ExperimentStats& stats,

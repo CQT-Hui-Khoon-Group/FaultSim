@@ -135,6 +135,7 @@ void WriteChannelInfidelityFitData(
   const std::vector<std::vector<double>> fitData = {
       {1e-3, 1e-2},
       {mean, mean + 0.01},
+      {1e-4, 1e-4},
       {std::max(1e-6, mean - 0.01), mean},
       {mean + 0.02, mean + 0.03}};
   WriteData(collatedDir / "Fit_Data.txt", fitData);
@@ -1438,6 +1439,7 @@ TEST_F(VisualizationPipelineTest, ChannelInfidelityAveragePlotUsesConfiguredPhys
       RESULTS_PATH / "CollatedData" / experimentPath / "RIS_Fit_Data.txt",
       {{1e-3, 1e-2},
        {0.11, 0.12},
+       {1e-4, 1e-4},
        {0.10, 0.11},
        {0.12, 0.13}});
 
@@ -1745,12 +1747,14 @@ TEST_F(VisualizationPipelineTest, ChannelInfidelityMetricConversionOmitsEmptyTer
       collatedDir / "Fit_Data.txt",
       {{1e-3, 1e-2},
        {0.1, 0.2},
+       {1e-4, 1e-4},
        {0.09, 0.19},
        {0.11, 0.21}});
   WriteData(
       collatedDir / "NIS_Fit_Data.txt",
       {{1e-3, 1e-2},
        {0.1, 0.2},
+       {1e-4, 1e-4},
        {0.09, 0.19},
        {0.11, 0.21}});
 
@@ -1895,12 +1899,14 @@ TEST_F(VisualizationPipelineTest, ChannelInfidelityMetricConversionPreservesRows
       collatedDir / "Fit_Data.txt",
       {{0.0, 1e-3},
        {0.1, 0.2},
+       {1e-4, 1e-4},
        {0.09, 0.19},
        {0.11, 0.21}});
   WriteData(
       collatedDir / "NIS_Fit_Data.txt",
       {{0.0, 1e-3},
        {0.1, 0.2},
+       {1e-4, 1e-4},
        {0.09, 0.19},
        {0.11, 0.21}});
 
@@ -2212,7 +2218,7 @@ TEST_F(VisualizationPipelineTest, CircuitSweepKeepsEstimatorSeriesSeparate) {
     for (const auto& [estimator, mean] : estimators) {
       WriteData(
           collatedDir / (estimator + "_Fit_Data.txt"),
-          {{1e-3}, {mean}, {mean - 0.01}, {mean + 0.01}});
+          {{1e-3}, {mean}, {1e-4}, {mean - 0.01}, {mean + 0.01}});
     }
   }
 

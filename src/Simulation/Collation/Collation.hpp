@@ -250,7 +250,7 @@ std::tuple<double, double, double, double> ComputeStratifiedEstimator(
 ///
 /// @param experiment The experiment used to compute weight magnitudes.
 /// @param channelInfidelity Canonical WRST channel infidelity used for estimator weights.
-/// @param faultData A map of faultCount to IS statistics tuple (6 values).
+/// @param faultData Accumulated IS statistics keyed by fault count.
 /// @param confidenceLevel The confidence level for CI estimation.
 ///
 /// @return A tuple:
@@ -293,7 +293,7 @@ ComputeRISEstimators(
 /// Computes mean and variance from raw NIS statistics. Returns structured output for both
 /// programmatic use and visualization.
 ///
-/// @param faultData A map of fault count to NIS statistics tuple (6 values).
+/// @param faultData Accumulated NIS statistics keyed by fault count.
 /// @param confidenceLevel The confidence level for CI estimation.
 ///
 /// @return A tuple:

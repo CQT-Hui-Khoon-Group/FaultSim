@@ -224,7 +224,7 @@ void Experiment::Export() {
         }
       }
 
-      ExperimentStats statisticsAccumulator = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+      ExperimentStats statisticsAccumulator;
       try {
         std::erase_if(
             batchTrialData,
@@ -253,7 +253,7 @@ void Experiment::Export() {
                     rejectedOut,
                     circuitIt->second);
               }
-              std::get<7>(statisticsAccumulator) += circuitIt->second.size();
+              statisticsAccumulator.totalConfigurationAttempts += circuitIt->second.size();
             }
           }
         }
@@ -404,8 +404,13 @@ std::pair<bool, ProgressStats> Experiment::Converged(
       }
 
       const auto packedStatTotals = SumExperimentStats(statistics);
-      auto [totalWeightSum, totalSqrWeightSum, totalWeightExpectSum, totalSqrWeightExpectSum, totalSqrWeightSqrExpectSum, totalNumTrials, totalExpectationSum, totalConfigurationAttempts] = packedStatTotals;
-      (void)(totalConfigurationAttempts);
+      const double totalWeightSum = packedStatTotals.totalWeightSum;
+      const double totalSqrWeightSum = packedStatTotals.totalSqrWeightSum;
+      const double totalWeightExpectSum = packedStatTotals.totalWeightExpectSum;
+      const double totalSqrWeightExpectSum = packedStatTotals.totalSqrWeightExpectSum;
+      const double totalSqrWeightSqrExpectSum = packedStatTotals.totalSqrWeightSqrExpectSum;
+      const double totalNumTrials = packedStatTotals.totalNumTrials;
+      const double totalExpectationSum = packedStatTotals.totalExpectationSum;
       const bool hasPreviousBatch = (statistics.size() >= 2);
       if (totalNumTrials > 0.0) {
         const double meanExpectation = totalExpectationSum / totalNumTrials;
@@ -419,26 +424,13 @@ std::pair<bool, ProgressStats> Experiment::Converged(
       double previousMeanRIS = 0.0;
       double previousVarianceRIS = 0.0;
       if (hasPreviousBatch) {
-        auto previousTotals = statistics.front();
-        double prevWeightSum = 0.0;
-        double prevSqrWeightSum = 0.0;
-        double prevWeightExpectSum = 0.0;
-        double prevSqrWeightExpectSum = 0.0;
-        double prevSqrWeightSqrExpectSum = 0.0;
-        double prevNumTrials = 0.0;
-        double prevExpectationSum = 0.0;
-        double previousConfigurationAttempts = 0.0;
-        std::tie(
-            prevWeightSum,
-            prevSqrWeightSum,
-            prevWeightExpectSum,
-            prevSqrWeightExpectSum,
-            prevSqrWeightSqrExpectSum,
-            prevNumTrials,
-            prevExpectationSum,
-            previousConfigurationAttempts) = previousTotals;
-        (void)(prevExpectationSum);
-        (void)(previousConfigurationAttempts);
+        const ExperimentStats& previousTotals = statistics.front();
+        const double prevWeightSum = previousTotals.totalWeightSum;
+        const double prevSqrWeightSum = previousTotals.totalSqrWeightSum;
+        const double prevWeightExpectSum = previousTotals.totalWeightExpectSum;
+        const double prevSqrWeightExpectSum = previousTotals.totalSqrWeightExpectSum;
+        const double prevSqrWeightSqrExpectSum = previousTotals.totalSqrWeightSqrExpectSum;
+        const double prevNumTrials = previousTotals.totalNumTrials;
         if (useNIS && prevWeightSum != 0.0) {
           std::tie(previousMeanNIS, previousVarianceNIS, std::ignore, std::ignore) = ComputeNISEstimators(
               prevWeightSum,
@@ -910,7 +902,7 @@ std::set<std::size_t> Experiment::GetFaultCountsWithDataOnDisk(
 }
 
 std::tuple<
-    std::function<std::tuple<double, double>(std::size_t)>,
+    std::map<std::int64_t, EstimatorStats>,
     std::vector<std::tuple<double, double>>,
     std::vector<std::vector<double>>>
 Experiment::ModelData(
@@ -922,7 +914,11 @@ Experiment::ModelData(
     std::vector<std::pair<std::size_t, double>> faultCountFitWeights,
     const std::pair<std::size_t, bool> explicitEndpointFaultCount,
     const std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>>&
-        projectedFaultDistributions) const {
+        projectedFaultDistributions,
+    const std::map<
+        std::int64_t,
+        std::vector<std::vector<std::pair<std::size_t, double>>>>&
+        conditionalFaultDistributionSamplesByPhysicalMetric) const {
   const std::size_t shiftFaultCountLeft = IdealFaultCountUpperBound();
   const auto& circuitIdeals = circuit().GetIdealCircuitObservableExpectation();
   const auto idealIt = circuitIdeals.find(circuitConfig);
@@ -1343,34 +1339,38 @@ Experiment::ModelData(
   const double predictorShiftB = predictorFit.shiftB;
   const double predictorScaleC = predictorFit.scaleC;
   const double predictorSteepnessG = predictorFit.steepnessG;
-  auto Predictor =
+  const auto EvaluateNominalFit =
       [EvaluateLogistic,
        asymptoteTop,
        shiftFaultCountLeft,
        predictorAsymptoteBottom,
        predictorShiftB,
        predictorScaleC,
-       predictorSteepnessG](const std::size_t faultCount) -> std::tuple<double, double> {
+       predictorSteepnessG](const std::size_t faultCount) {
         if (faultCount <= shiftFaultCountLeft) {
-          return {std::clamp(asymptoteTop, 0.0, 1.0), 0.0};
+          return std::clamp(asymptoteTop, 0.0, 1.0);
         }
-        return {
+        return std::clamp(
             EvaluateLogistic(
                 faultCount,
                 predictorAsymptoteBottom,
                 predictorShiftB,
                 predictorScaleC,
                 predictorSteepnessG),
-            0.0};
+            0.0,
+            1.0);
       };
 
+  constexpr std::size_t sampleCount = ESTIMATOR_UNCERTAINTY_SAMPLE_COUNT;
+  const double tailFraction =
+      std::clamp((100.0 - confidenceLevel) / 200.0, 0.0, 0.5);
+  const std::size_t faultCountSize = faultCounts.size();
+  std::vector<std::vector<double>> fitSamplesByFaultIndex(faultCountSize);
+  bool fitSamplesAvailable = false;
   std::vector<std::vector<double>> fitSeries;
   if (!faultCounts.empty()) {
     const LogisticFitResult& fitForSeries = predictorFit;
-    constexpr std::size_t mcSampleCount = 2000;
     const double zScore = NormalDistributionQuantile(confidenceLevel);
-    const double tailFraction =
-        std::clamp((100.0 - confidenceLevel) / 200.0, 0.0, 0.5);
     const auto CovarianceDiagonalIsValid = [&fitForSeries]() {
       if (!fitForSeries.succeeded || !fitForSeries.covarianceAvailable ||
           fitForSeries.rowCount < 3 ||
@@ -1388,7 +1388,6 @@ Experiment::ModelData(
       return true;
     }();
 
-    const std::size_t faultCountSize = faultCounts.size();
     std::vector<double> xValues;
     std::vector<double> meanValues;
     std::vector<double> varianceValues;
@@ -1400,11 +1399,9 @@ Experiment::ModelData(
     lowerCIValues.reserve(faultCountSize);
     upperCIValues.reserve(faultCountSize);
 
-    std::vector<std::vector<double>> samplesByFaultIndex(faultCountSize);
-    bool curveSamplesAvailable = false;
     if (CovarianceDiagonalIsValid) {
-      for (auto& samples : samplesByFaultIndex) {
-        samples.reserve(mcSampleCount);
+      for (auto& samples : fitSamplesByFaultIndex) {
+        samples.reserve(sampleCount);
       }
 
       const Eigen::Matrix3d covariance =
@@ -1433,8 +1430,10 @@ Experiment::ModelData(
           std::mt19937 rng(randomDevice());
           std::normal_distribution<double> normalDist(0.0, 1.0);
           std::size_t acceptedSampleCount = 0;
-          constexpr std::size_t maxSampleAttempts = mcSampleCount * 100;
-          for (std::size_t attempt = 0; attempt < maxSampleAttempts && acceptedSampleCount < mcSampleCount; ++attempt) {
+          constexpr std::size_t maxSampleAttempts = sampleCount * 100;
+          for (std::size_t attempt = 0;
+               attempt < maxSampleAttempts && acceptedSampleCount < sampleCount;
+               ++attempt) {
             const Eigen::Vector3d standardNormalSample(
                 normalDist(rng),
                 normalDist(rng),
@@ -1474,7 +1473,7 @@ Experiment::ModelData(
 
             for (std::size_t faultIndex = 0; faultIndex < faultCountSize; ++faultIndex) {
               const std::size_t faultCount = faultCounts[faultIndex];
-              samplesByFaultIndex[faultIndex].push_back(
+              fitSamplesByFaultIndex[faultIndex].push_back(
                   EvaluateLogistic(
                       faultCount,
                       fitForSeries.asymptoteBottom,
@@ -1484,13 +1483,13 @@ Experiment::ModelData(
             }
             acceptedSampleCount++;
           }
-          curveSamplesAvailable = acceptedSampleCount == mcSampleCount;
+          fitSamplesAvailable = acceptedSampleCount == sampleCount;
         }
       }
 
-      if (!curveSamplesAvailable) {
+      if (!fitSamplesAvailable) {
         for (std::size_t faultIndex = 0; faultIndex < faultCountSize; ++faultIndex) {
-          samplesByFaultIndex[faultIndex].clear();
+          fitSamplesByFaultIndex[faultIndex].clear();
         }
       }
     }
@@ -1516,15 +1515,15 @@ Experiment::ModelData(
           1.0);
       double lowerCI = mean;
       double upperCI = mean;
-      if (curveSamplesAvailable) {
-        auto& faultSamples = samplesByFaultIndex[faultIndex];
-        std::sort(faultSamples.begin(), faultSamples.end());
+      if (fitSamplesAvailable) {
+        auto sortedFaultSamples = fitSamplesByFaultIndex[faultIndex];
+        std::sort(sortedFaultSamples.begin(), sortedFaultSamples.end());
         const std::size_t lowerIndex =
-            std::floor(tailFraction * (faultSamples.size() - 1));
+            std::floor(tailFraction * (sortedFaultSamples.size() - 1));
         const std::size_t upperIndex =
-            std::ceil((1.0 - tailFraction) * (faultSamples.size() - 1));
-        lowerCI = std::clamp(faultSamples[lowerIndex], 0.0, 1.0);
-        upperCI = std::clamp(faultSamples[upperIndex], 0.0, 1.0);
+            std::ceil((1.0 - tailFraction) * (sortedFaultSamples.size() - 1));
+        lowerCI = std::clamp(sortedFaultSamples[lowerIndex], 0.0, 1.0);
+        upperCI = std::clamp(sortedFaultSamples[upperIndex], 0.0, 1.0);
       }
 
       lowerCI = std::min(std::clamp(lowerCI, 0.0, 1.0), mean);
@@ -1545,7 +1544,84 @@ Experiment::ModelData(
     fitSeries = {xValues, meanValues, varianceValues, lowerCIValues, upperCIValues};
   }
 
-  return {Predictor, parameterCIs, fitSeries};
+  std::map<std::size_t, std::size_t> faultIndexByCount;
+  for (std::size_t faultIndex = 0; faultIndex < faultCounts.size(); ++faultIndex) {
+    faultIndexByCount.emplace(faultCounts[faultIndex], faultIndex);
+  }
+
+  std::map<std::int64_t, EstimatorStats> logicalEstimatorStatsByPhysicalMetric;
+  for (const auto& [physicalMetricValue, faultDistribution] : projectedFaultDistributions) {
+    const std::int64_t physicalMetricKey = QuantizeDouble(physicalMetricValue);
+    EstimatorStats logicalStats;
+    for (const auto& [faultCount, faultProbability] : faultDistribution) {
+      logicalStats.mean += faultProbability * EvaluateNominalFit(faultCount);
+    }
+    logicalStats.lowerCI = logicalStats.mean;
+    logicalStats.upperCI = logicalStats.mean;
+
+    const auto conditionalSamplesIt =
+        conditionalFaultDistributionSamplesByPhysicalMetric.find(physicalMetricKey);
+    const bool conditionalSamplesAvailable =
+        conditionalSamplesIt != conditionalFaultDistributionSamplesByPhysicalMetric.end() &&
+        !conditionalSamplesIt->second.empty();
+    std::size_t logicalSampleCount = fitSamplesAvailable ? sampleCount : 0;
+    if (conditionalSamplesAvailable) {
+      const std::size_t conditionalSampleCount = conditionalSamplesIt->second.size();
+      if (logicalSampleCount != 0 && logicalSampleCount != conditionalSampleCount) {
+        throw std::runtime_error(
+            "Experiment::ModelData: fitted-curve and conditional-distribution sample counts differ");
+      }
+      logicalSampleCount = conditionalSampleCount;
+    }
+
+    std::vector<double> logicalEstimateSamples(logicalSampleCount, 0.0);
+    for (std::size_t sampleIndex = 0; sampleIndex < logicalSampleCount; ++sampleIndex) {
+      const auto& sampledFaultDistribution = conditionalSamplesAvailable
+          ? conditionalSamplesIt->second[sampleIndex]
+          : faultDistribution;
+      for (const auto& [faultCount, faultProbability] : sampledFaultDistribution) {
+        double sampledFidelity = EvaluateNominalFit(faultCount);
+        if (fitSamplesAvailable) {
+          const auto faultIndexIt = faultIndexByCount.find(faultCount);
+          if (faultIndexIt == faultIndexByCount.end()) {
+            throw std::runtime_error(
+                "Experiment::ModelData: projected fault count is outside the fitted grid");
+          }
+          sampledFidelity = fitSamplesByFaultIndex[faultIndexIt->second][sampleIndex];
+        }
+        logicalEstimateSamples[sampleIndex] += faultProbability * sampledFidelity;
+      }
+    }
+
+    if (logicalEstimateSamples.size() > 1) {
+      const double sampleMean =
+          std::accumulate(logicalEstimateSamples.begin(), logicalEstimateSamples.end(), 0.0) /
+          logicalEstimateSamples.size();
+      double squaredDeviationSum = 0.0;
+      for (const double sample : logicalEstimateSamples) {
+        const double deviation = sample - sampleMean;
+        squaredDeviationSum += deviation * deviation;
+      }
+      logicalStats.variance =
+          squaredDeviationSum / static_cast<double>(logicalEstimateSamples.size() - 1);
+
+      std::sort(logicalEstimateSamples.begin(), logicalEstimateSamples.end());
+      const std::size_t lowerIndex =
+          std::floor(tailFraction * (logicalEstimateSamples.size() - 1));
+      const std::size_t upperIndex =
+          std::ceil((1.0 - tailFraction) * (logicalEstimateSamples.size() - 1));
+      logicalStats.lowerCI = std::min(
+          std::clamp(logicalEstimateSamples[lowerIndex], 0.0, 1.0),
+          logicalStats.mean);
+      logicalStats.upperCI = std::max(
+          std::clamp(logicalEstimateSamples[upperIndex], 0.0, 1.0),
+          logicalStats.mean);
+    }
+
+    logicalEstimatorStatsByPhysicalMetric.emplace(physicalMetricKey, logicalStats);
+  }
+
+  return {logicalEstimatorStatsByPhysicalMetric, parameterCIs, fitSeries};
 }
 
 bool Experiment::RecordAdaptiveCurveEndpoint(
@@ -1648,6 +1724,8 @@ std::set<std::size_t> Experiment::AdaptiveSamples(
     bool inspectedAnyCircuit = false;
     bool needsMoreSamplesForComparison = false;
     bool meaningfulChangeDetected = false;
+    const std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>>
+        adaptiveFaultDistribution = {{0.0, conditionalNonIdealFaultDistribution}};
     for (const auto& [estimator, decoderFaultData] : convergedFaultCountResults) {
       (void)(estimator);
       for (const auto& [decoderName, circuitFaultData] : decoderFaultData) {
@@ -1675,19 +1753,34 @@ std::set<std::size_t> Experiment::AdaptiveSamples(
             continue;
           }
 
-          auto [baselinePredictor, baselineParameterCIs, baselineFitSeries] =
-              ModelData(baselineFaultData, confidenceLevel, circuitConfig, decoderName);
+          auto [baselineLogicalStats, baselineParameterCIs, baselineFitSeries] =
+              ModelData(
+                  baselineFaultData,
+                  confidenceLevel,
+                  circuitConfig,
+                  decoderName,
+                  {},
+                  {},
+                  {0, false},
+                  adaptiveFaultDistribution);
           (void)(baselineParameterCIs);
           (void)(baselineFitSeries);
-          auto [fullPredictor, fullParameterCIs, fullFitSeries] =
-              ModelData(fullFaultData, confidenceLevel, circuitConfig, decoderName);
+          auto [fullLogicalStats, fullParameterCIs, fullFitSeries] =
+              ModelData(
+                  fullFaultData,
+                  confidenceLevel,
+                  circuitConfig,
+                  decoderName,
+                  {},
+                  {},
+                  {0, false},
+                  adaptiveFaultDistribution);
           (void)(fullParameterCIs);
           (void)(fullFitSeries);
 
-          const double meanBefore =
-              StratifiedMean(baselinePredictor, conditionalNonIdealFaultDistribution);
-          const double meanAfter =
-              StratifiedMean(fullPredictor, conditionalNonIdealFaultDistribution);
+          const std::int64_t adaptivePhysicalMetricKey = QuantizeDouble(0.0);
+          const double meanBefore = baselineLogicalStats.at(adaptivePhysicalMetricKey).mean;
+          const double meanAfter = fullLogicalStats.at(adaptivePhysicalMetricKey).mean;
           const double relativeChange =
               std::abs(meanAfter - meanBefore) /
               std::max(std::abs(meanBefore), CONVERGENCE_RELATIVE_FLOOR);
@@ -1746,6 +1839,25 @@ std::set<std::size_t> Experiment::AdaptiveSamples(
             ? std::clamp(idealIt->second, 0.0, 1.0)
             : 1.0;
         const double endpointAnchorMean = curveState.anchorMean;
+        constexpr double maximumUnresolvedPlateauAmplitude = 1e-2;
+
+        auto plateauCandidateIt = faultData.lower_bound(adaptiveHighK);
+        if (curveState.constantPlateauEndpoint && plateauCandidateIt != faultData.begin()) {
+          --plateauCandidateIt;
+          const auto [plateauMean, plateauVariance] = plateauCandidateIt->second;
+          const double plateauHalfCI =
+              NormalDistributionQuantile(confidenceLevel) *
+              std::sqrt(std::max(0.0, plateauVariance));
+          const double unresolvedPlateauAmplitude =
+              std::abs(plateauMean - endpointAnchorMean) + plateauHalfCI;
+          if (unresolvedPlateauAmplitude <= maximumUnresolvedPlateauAmplitude) {
+            curveState.stopped = true;
+            curveState.hasBisectBracket = false;
+            curveState.bisectLow = 0;
+            curveState.bisectHigh = 0;
+            continue;
+          }
+        }
 
         if (curveState.hasBisectBracket && curveState.bisectHigh > curveState.bisectLow) {
           if (curveState.bisectHigh - curveState.bisectLow <= 1) {
@@ -1965,8 +2077,7 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
   }
   for (const auto targetNoiseParameter : targetNoiseParameters) {
     for (const auto faultCount : relevantFaultCounts) {
-      allResults[QuantizeDouble(targetNoiseParameter)][faultCount] =
-          std::make_tuple(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+      allResults[QuantizeDouble(targetNoiseParameter)][faultCount] = ExperimentStats{};
     }
   }
   const std::size_t rejectCount = rejectTargets.size();
@@ -1994,7 +2105,7 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
         DATA_PATH / experimentPaths.at(normalizedDecoderIdentifier) /
         ToScientificString(referanceNoiseParameter) /
         (std::to_string(faultCount) + "_rejected_configurations.bin.zst");
-    ExperimentStats alwaysAcceptStats = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+    ExperimentStats alwaysAcceptStats;
     bool loadedAlwaysAcceptStats = false;
     if (!alwaysAcceptTargetNoiseParameters.empty()) {
       const std::filesystem::path cumulativeStatsFile =
@@ -2090,7 +2201,7 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
       std::vector<SampledFaultConfiguration> configurations;
       while (ReadCompressedRejectedConfigurationBatch(rejectedIn, configurations)) {
         if (!alwaysAcceptTargetNoiseParameters.empty() && !loadedAlwaysAcceptStats) {
-          std::get<7>(alwaysAcceptStats) += configurations.size();
+          alwaysAcceptStats.totalConfigurationAttempts += configurations.size();
         }
         if (hasRejectTargets) {
           AppendImportRejectedConfigurationBatch(
@@ -2343,7 +2454,7 @@ std::uint64_t Experiment::GetCumulativeTrialCount() const {
     for (const auto& [circuitConfig, statistics] : circuitStatistics) {
       (void)(circuitConfig);
       const auto packedStatTotals = SumExperimentStats(statistics);
-      const double totalNumTrials = std::get<5>(packedStatTotals);
+      const double totalNumTrials = packedStatTotals.totalNumTrials;
       if (totalNumTrials > 0.0) {
         cumulativeTrialCount = std::max(
             cumulativeTrialCount,
@@ -2396,7 +2507,7 @@ void Experiment::LoadCumulativeStatsForActiveStratum() {
         return;
       }
 
-      if (std::get<5>(stats) <= 0.0) {
+      if (stats.totalNumTrials <= 0.0) {
         batchStatistics.clear();
         return;
       }
@@ -2486,9 +2597,12 @@ void Experiment::StageActiveStratumFromBatchStatistics(
         continue;
       }
       const auto packedStatTotals = SumExperimentStats(statistics);
-      auto [totalWeightSum, totalSqrWeightSum, totalWeightExpectSum, totalSqrWeightExpectSum, totalSqrWeightSqrExpectSum, totalNumTrials, totalExpectationSum, totalConfigurationAttempts] = packedStatTotals;
-      (void)(totalExpectationSum);
-      (void)(totalConfigurationAttempts);
+      const double totalWeightSum = packedStatTotals.totalWeightSum;
+      const double totalSqrWeightSum = packedStatTotals.totalSqrWeightSum;
+      const double totalWeightExpectSum = packedStatTotals.totalWeightExpectSum;
+      const double totalSqrWeightExpectSum = packedStatTotals.totalSqrWeightExpectSum;
+      const double totalSqrWeightSqrExpectSum = packedStatTotals.totalSqrWeightSqrExpectSum;
+      const double totalNumTrials = packedStatTotals.totalNumTrials;
 
       if (useNIS && totalWeightSum > 0.0) {
         auto [mean, variance, lowerCI, upperCI] = ComputeNISEstimators(

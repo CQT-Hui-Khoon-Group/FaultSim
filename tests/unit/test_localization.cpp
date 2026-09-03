@@ -703,8 +703,8 @@ TEST_F(LocalizationTest, GateLevelImplementation) {
 /// This test checks the GateLevel-specific helper behavior introduced for the
 /// new localization scheme. It checks canonical argument normalization, rejection
 /// of malformed arguments, and the intended logical/encoded noise filtering:
-/// gate operations are noisy, resets and measurements are ideal at both logical
-/// and encoded levels, and idling is excluded entirely.
+/// gate operations and explicit identities are noisy, while resets and
+/// measurements are ideal at both levels when SPAM is not enabled.
 ///////////////////////////////////////////
 TEST_F(LocalizationTest, GateLevelNormalizationAndFiltering) {
     EXPECT_EQ(GateLevel::NormalizeArgumentFormat(""), "0")
@@ -776,13 +776,121 @@ TEST_F(LocalizationTest, GateLevelNormalizationAndFiltering) {
     EXPECT_FALSE(gateLevel.IsNoisyOperation({0, "MZ", {{0}}}, "Logical"))
         << "Logical measurements should not be noisy under GateLevel";
     EXPECT_TRUE(gateLevel.IsNoisyOperation({0, "I", {{0}}}, "Encoded"))
-        << "Idle encoded locations should be excluded by GateLevel";
+        << "Explicit identities should remain noisy under GateLevel";
     EXPECT_FALSE(gateLevel.IsNoisyOperation({0, "RZ", {{0}}}, "Encoded"))
         << "Encoded resets should not be noisy under GateLevel";
     EXPECT_FALSE(gateLevel.IsNoisyOperation({0, "MZ", {{0}}}, "Encoded"))
         << "Encoded measurements should not be noisy under GateLevel";
     EXPECT_TRUE(gateLevel.IsNoisyOperation({0, "CNOT", {{0}, {1}}}, "Encoded"))
         << "Active encoded gates should remain noisy under GateLevel";
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Encoded SPAM survives normalization and cloning without changing logical filtering.
+////////////////////////////////////////////////////////////
+TEST_F(
+    LocalizationTest, GateLevelSPAMNormalizationAndFiltering) {
+  EXPECT_EQ(GateLevel::NormalizeArgumentFormat(" 1 | 10 | SPAM "), "1|0.1|1|SPAM");
+  for (const std::string arguments : {"0|SPAM", "1|SPAM", "1|10|SPAM", "1|0|1|SPAM", "1|1|0|SPAM"}) {
+    const std::string normalized = GateLevel::NormalizeArgumentFormat(arguments);
+    EXPECT_EQ(GateLevel::NormalizeArgumentFormat(normalized), normalized);
+    EXPECT_EQ(Localization::ConstructLocalizationIdentifier("GateLevel(" + arguments + ")"), "GateLevel(" + normalized + ")");
+  }
+  for (const std::string arguments : {"SPAM", "1|SPAM|10", "1|10|SPAM|SPAM", "1|10|spam", "0|10|SPAM", "1|0|0|SPAM"}) {
+    EXPECT_THROW(GateLevel::NormalizeArgumentFormat(arguments), std::invalid_argument) << arguments;
+  }
+
+  GateLevel ordinary("1|10");
+  GateLevel spam("1|10|SPAM");
+  const auto clone = spam.Clone();
+  EXPECT_NE(ordinary.GetLocalizationIdentifier(), spam.GetLocalizationIdentifier());
+  EXPECT_EQ(clone->GetLocalizationIdentifier(), "GateLevel(1|0.1|1|SPAM)");
+  std::vector<std::string> spamOperations;
+  for (const auto& [operation, eigenstate] : SINGLE_QUBIT_RESET_PRIMITIVE_TO_PAULI_EIGENSTATE) {
+    (void)eigenstate;
+    spamOperations.push_back(operation);
+  }
+  for (const auto& [operation, basis] : SINGLE_QUBIT_MEASUREMENT_PRIMITIVE_TO_BASIS) {
+    (void)basis;
+    spamOperations.push_back(operation);
+  }
+  for (const auto& operation : spamOperations) {
+    const CircuitLocation location{0, operation, {{0}}};
+    EXPECT_FALSE(ordinary.IsNoisyOperation(location, "Logical")) << operation;
+    EXPECT_FALSE(ordinary.IsNoisyOperation(location, "Encoded")) << operation;
+    EXPECT_FALSE(spam.IsNoisyOperation(location, "Logical")) << operation;
+    EXPECT_TRUE(spam.IsNoisyOperation(location, "Encoded")) << operation;
+    EXPECT_TRUE(spam.IsNoisyOperation(location)) << operation;
+    EXPECT_FALSE(clone->IsNoisyOperation(location, "Logical")) << operation;
+    EXPECT_TRUE(clone->IsNoisyOperation(location, "Encoded")) << operation;
+  }
+  for (const std::string operation : {"H", "CNOT", "I"}) {
+    for (const std::string level : {"Logical", "Encoded"}) {
+      EXPECT_TRUE(spam.IsNoisyOperation({0, operation, {{0}}}, level));
+      EXPECT_TRUE(ordinary.IsNoisyOperation({0, operation, {{0}}}, level));
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Encoded SPAM uses ordinary one-qubit strength and fixed reset/readout placement.
+///
+/// Exact Pauli probabilities verify the outcome-flip rate in all three bases
+/// without stochastic measurement sampling or an extra measurement multiplier.
+////////////////////////////////////////////////////////////
+TEST_F(
+    LocalizationTest, GateLevelSPAMStrengthAndPlacement) {
+  const CircuitLayout layout = {
+      {{"RX", {{0}}}, {"RY", {{1}}}, {"RZ", {{2}}}},
+      {{"H", {{0}, {1}, {2}}}},
+      {{"CNOT", {{0}, {1}}}, {"I", {{2}}}},
+      {{"MX", {{0}}}, {"MY", {{1}}}, {"MZ", {{2}}}}};
+  const std::unordered_map<std::string, CircuitLayout> layouts = {{"SPAMPlacement", layout}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+      {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "SPAMPlacement"}}}};
+  const double physicalMetricValue = 1e-3;
+  for (const std::string physicalMetric : {"ChannelInfidelity(WRST)", "ChannelInfidelity(AVG)"}) {
+    for (const auto placement : {NoisePlacement::before, NoisePlacement::after}) {
+      Noise noise("Depolarizing[GateLevel(1|10|SPAM)]", {physicalMetricValue, physicalMetricValue, 1}, physicalMetric, placement);
+      Encoding encoding("None");
+      encoding().Initialize(layouts, initObs, noise, false, false);
+      noise.localization().Initialize(encoding, noise);
+      ASSERT_EQ(encoding().GetEncodedCircuit().size(), 1u);
+      EXPECT_EQ(encoding().GetEncodedCircuit().front().front(), layout);
+      const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
+      const auto& multipliers = noise.localization().GetEncodedLocalizedMultipliers();
+      ASSERT_EQ(schedule.size(), 11u);
+      ASSERT_EQ(multipliers.size(), schedule.size());
+      std::size_t resetCount = 0;
+      std::size_t measurementCount = 0;
+      for (std::size_t index = 0; index < schedule.size(); ++index) {
+        const auto& [location, channelIndex] = schedule[index];
+        const auto& operation = location.operationType;
+        EXPECT_DOUBLE_EQ(multipliers[index], operation == "CNOT" ? 1.0 : 0.1);
+        NoisePlacement expectedPlacement = placement;
+        if (SINGLE_QUBIT_RESET_PRIMITIVE_TO_PAULI_EIGENSTATE.contains(operation)) {
+          expectedPlacement = NoisePlacement::after;
+          ++resetCount;
+        } else if (SINGLE_QUBIT_MEASUREMENT_PRIMITIVE_TO_BASIS.contains(operation)) {
+          expectedPlacement = NoisePlacement::before;
+          ++measurementCount;
+          const auto& channel = noise.GetChannel(channelIndex);
+          const double channelInfidelity = channel().ResolveChannelInfidelity(multipliers[index] * physicalMetricValue, 1, physicalMetric);
+          const auto distribution = channel().GetSamplingDistribution(channelInfidelity, 1);
+          double flipProbability = 0.0;
+          for (const auto& [pauli, probability] : distribution) {
+            if (pauli != "I" && pauli != operation.substr(1)) {
+              flipProbability += probability;
+            }
+          }
+          EXPECT_NEAR(flipProbability, 1e-4, 1e-12) << operation << " " << physicalMetric;
+        }
+        EXPECT_EQ(noise.localization().GetEncodedLocalizedNoisePlacement(index), expectedPlacement) << operation;
+      }
+      EXPECT_EQ(resetCount, 3u);
+      EXPECT_EQ(measurementCount, 3u);
+    }
+  }
 }
 
 ///////////////////////////////////////////
@@ -1427,62 +1535,63 @@ TEST_F(LocalizationTest, FaultDistributionUsesResolvedLocationProbabilities) {
     }
 }
 
-TEST_F(LocalizationTest, EqualLocationProbabilitiesMatchBinomialDistribution) {
-    const CircuitLayout layout = {
-        {{"H", {{0}}}},
-        {{"X", {{1}}}}
-    };
-    const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
-        {"EqualProbabilityCircuit", layout}
-    };
-    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
-        {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}}, "EqualProbabilityCircuit"}}}
-    };
-    const std::tuple<double, double, std::size_t> noiseRange = {1e-3, 1e-3, 1};
-    Noise noise(
-        "Depolarizing[GateLevel]",
-        noiseRange,
-        DEFAULT_PHYSICAL_METRIC);
-    Encoding encoding("None");
-    encoding().Initialize(
-        circuitLayouts,
-        initObs,
-        noise,
-        false,
-        false);
-    noise.localization().Initialize(encoding, noise);
+///////////////////////////////////////////
+/// @brief Equal gate and idle probabilities produce a binomial law over the padded locations.
+///////////////////////////////////////////
+TEST_F(
+    LocalizationTest, EqualLocationProbabilitiesMatchBinomialDistribution) {
+  const CircuitLayout layout = {
+      {{"H", {{0}}}},
+      {{"X", {{1}}}}};
+  const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
+      {"EqualProbabilityCircuit", layout}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+      {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}}, "EqualProbabilityCircuit"}}}};
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-3, 1e-3, 1};
+  Noise noise(
+      "Depolarizing[GateLevel]",
+      noiseRange,
+      DEFAULT_PHYSICAL_METRIC);
+  Encoding encoding("None");
+  encoding().Initialize(
+      circuitLayouts,
+      initObs,
+      noise,
+      false,
+      false);
+  noise.localization().Initialize(encoding, noise);
 
-    const auto faultProbabilities =
-        CollectPerLocationFaultProbabilities(
-            noise.localization(),
-            noise,
-            1e-3);
-    ASSERT_EQ(faultProbabilities.size(), 2u);
-    ASSERT_NEAR(
-        faultProbabilities[0],
-        faultProbabilities[1],
-        1e-12);
+  const auto faultProbabilities =
+      CollectPerLocationFaultProbabilities(
+          noise.localization(),
+          noise,
+          1e-3);
+  ASSERT_EQ(faultProbabilities.size(), 4u);
+  for (const double probability : faultProbabilities) {
+    ASSERT_NEAR(probability, faultProbabilities[0], 1e-12);
+  }
 
-    const double faultProbability = faultProbabilities[0];
-    const std::unordered_map<std::size_t, double> expected = {
-        {0, std::pow(1.0 - faultProbability, 2)},
-        {1, 2.0 * faultProbability * (1.0 - faultProbability)},
-        {2, faultProbability * faultProbability}
-    };
-    const auto distribution =
-        noise.localization().CalculateFaultDistribution(
-            noise,
-            1e-3);
+  const double faultProbability = faultProbabilities[0];
+  const std::unordered_map<std::size_t, double> expected = {
+      {0, std::pow(1.0 - faultProbability, 4)},
+      {1, 4.0 * faultProbability * std::pow(1.0 - faultProbability, 3)},
+      {2, 6.0 * std::pow(faultProbability, 2) * std::pow(1.0 - faultProbability, 2)},
+      {3, 4.0 * std::pow(faultProbability, 3) * (1.0 - faultProbability)},
+      {4, std::pow(faultProbability, 4)}};
+  const auto distribution =
+      noise.localization().CalculateFaultDistribution(
+          noise,
+          1e-3);
 
-    ASSERT_EQ(distribution.size(), expected.size());
-    for (const auto& [faultCount, probability] : distribution) {
-        ASSERT_TRUE(expected.contains(faultCount));
-        EXPECT_NEAR(
-            probability,
-            expected.at(faultCount),
-            1e-12)
-            << "fault count " << faultCount;
-    }
+  ASSERT_EQ(distribution.size(), expected.size());
+  for (const auto& [faultCount, probability] : distribution) {
+    ASSERT_TRUE(expected.contains(faultCount));
+    EXPECT_NEAR(
+        probability,
+        expected.at(faultCount),
+        1e-12)
+        << "fault count " << faultCount;
+  }
 }
 
 TEST_F(LocalizationTest, NoisePlacementPartitionsSitesWithoutChangingLocalizationData) {
@@ -1722,50 +1831,46 @@ TEST_F(LocalizationTest, MixedArityFixedCountSamplingUsesConditionalOdds) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for GateLevel encoded localization versus CircuitLevel
+/// @brief None exposes body idles to GateLevel without duplicating CircuitLevel locations.
 ///
 /// This test constructs the same deterministic cached Random circuit under both
-/// GateLevel and CircuitLevel localizations. The circuit contains one idle qubit
-/// in its second cycle, so CircuitLevel should localize one extra idle fault
-/// location while GateLevel should exclude it.
+/// GateLevel and CircuitLevel localizations. None makes the idle qubit in its second
+/// cycle explicit, so both one-qubit localizations must contain six fault locations.
 ///////////////////////////////////////////
-TEST_F(LocalizationTest, GateLevelExcludesIdleEncodedLocations) {
-    const std::string randomConfig = "Brickwork|3|2|920001";
-    const auto cachePath = GetRandomCachePathForLocalizationTest(randomConfig);
-    SaveLocalizationTestRandomCircuit(
-        randomConfig,
-        {
-            {{"H", {{0}, {1}, {2}}}},
-            {{"CNOT", {{0}, {1}}}}
-        });
+TEST_F(
+    LocalizationTest, NoneMaterializesIdleLocationsForGateLevel) {
+  const std::string randomConfig = "Brickwork|3|2|920001";
+  const auto cachePath = GetRandomCachePathForLocalizationTest(randomConfig);
+  SaveLocalizationTestRandomCircuit(
+      randomConfig,
+      {{{"H", {{0}, {1}, {2}}}},
+          {{"CNOT", {{0}, {1}}}}});
 
-    Circuit gateLevelCircuit(
-        "Random(" + randomConfig + ")",
-        "Depolarizing[GateLevel]",
-        std::make_tuple(0.001, 0.001, 1),
-        DEFAULT_PHYSICAL_METRIC,
-        "None",
-        std::vector<std::string>{"Native"},
-        "StabilizerState",
-        false);
-    Circuit circuitLevelCircuit(
-        "Random(" + randomConfig + ")",
-        "Depolarizing[CircuitLevel]",
-        std::make_tuple(0.001, 0.001, 1),
-        DEFAULT_PHYSICAL_METRIC,
-        "None",
-        std::vector<std::string>{"Native"},
-        "StabilizerState",
-        false);
+  Circuit gateLevelCircuit(
+      "Random(" + randomConfig + ")",
+      "Depolarizing[GateLevel]",
+      std::make_tuple(0.001, 0.001, 1),
+      DEFAULT_PHYSICAL_METRIC,
+      "None",
+      std::vector<std::string>{"Native"},
+      "StabilizerState",
+      false);
+  Circuit circuitLevelCircuit(
+      "Random(" + randomConfig + ")",
+      "Depolarizing[CircuitLevel]",
+      std::make_tuple(0.001, 0.001, 1),
+      DEFAULT_PHYSICAL_METRIC,
+      "None",
+      std::vector<std::string>{"Native"},
+      "StabilizerState",
+      false);
 
-    const std::size_t gateLevelCount = gateLevelCircuit().noise.localization().GetFaultLocationCount();
-    const std::size_t circuitLevelCount = circuitLevelCircuit().noise.localization().GetFaultLocationCount();
-    EXPECT_LT(gateLevelCount, circuitLevelCount)
-        << "GateLevel should localize fewer fault locations than CircuitLevel when idle qubits are present";
-    EXPECT_EQ(circuitLevelCount - gateLevelCount, 1U)
-        << "The only difference for this cached circuit should be the single idle qubit location";
+  const std::size_t gateLevelCount = gateLevelCircuit().noise.localization().GetFaultLocationCount();
+  const std::size_t circuitLevelCount = circuitLevelCircuit().noise.localization().GetFaultLocationCount();
+  EXPECT_EQ(gateLevelCount, 6U);
+  EXPECT_EQ(circuitLevelCount, 6U);
 
-    std::filesystem::remove(cachePath);
+  std::filesystem::remove(cachePath);
 }
 
 ///////////////////////////////////////////
