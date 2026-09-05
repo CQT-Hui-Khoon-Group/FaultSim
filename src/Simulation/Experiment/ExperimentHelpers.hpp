@@ -395,13 +395,31 @@ bool InvertInformationMatrix(
     Eigen::Matrix3d& covariance);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Tests whether a physical fidelity endpoint satisfies the stratum precision criterion.
+///
+/// Stability or stalled sampling does not establish endpoint precision. A zero relative
+/// threshold accepts only the absolute CI exception used by convergence.
+///
+/// @param mean Estimated fidelity in [0,1].
+/// @param variance Variance of the fidelity estimator.
+/// @param confidenceLevel Two-sided normal confidence level in percent.
+/// @param convergenceThreshold Relative CI half-width threshold.
+/// @return Whether the endpoint is physical, finite, and sufficiently precise.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+bool IsResolvedFidelityEndpoint(
+    double mean,
+    double variance,
+    double confidenceLevel,
+    double convergenceThreshold);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Classifies a fault-count stratum from mean and variance of logical success.
 ///
 /// Return codes: `0` informative, `1` pinned near 0 or 1, `2` low-variance plateau,
 /// and `3` high variance. In canonical-endpoint mode, return codes `1` and `2`
 /// are emitted only for low-variance means within @c ANCHOR_MEAN_MATCH_TOLERANCE
-/// of `0`/`1` and `0.5`, respectively; every other endpoint returns `3` so the
-/// caller can assume an endpoint mean of `0.5`.
+/// of `0`/`1` and `0.5`, respectively; other values return `3`. This diagnostic
+/// classification does not establish endpoint precision; use IsResolvedFidelityEndpoint.
 ///
 /// @param mean Sample mean of the Pauli-projector observable in `[0,1]`.
 /// @param variance Sample variance of the observable.

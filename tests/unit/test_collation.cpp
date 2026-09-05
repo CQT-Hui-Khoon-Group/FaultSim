@@ -867,6 +867,66 @@ TEST_F(CollationTest, ComputeNISEstimatorsVersion1) {
 }
 
 ///////////////////////////////////////////
+/// @brief NIS reference moments retain the endpoint mean and variance through collation.
+///////////////////////////////////////////
+TEST_F(CollationTest, NISEndpointRecoveryRetainsMeasuredStatistics) {
+    ApplyTestPathRedirects();
+    const std::string circuitConfig = "Random(Brickwork|2|5|173)";
+    const std::string noiseScheme = "Depolarizing[GateLevel]";
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-3, 1e-3, 1};
+    Experiment experiment(circuitConfig, noiseScheme, noiseRange, DEFAULT_PHYSICAL_METRIC,
+        "None", {"Native"}, "StabilizerState", false, false);
+    const auto path = experiment.GetExperimentPaths().at("NATIVE");
+    const auto dataDirectory = DATA_PATH / path;
+    const auto collatedDirectory = RESULTS_PATH / "CollatedData" / path;
+    std::filesystem::remove_all(dataDirectory);
+    std::filesystem::remove_all(collatedDirectory);
+    const auto endpoint = experiment.GetFaultLocationCount();
+    ASSERT_GT(endpoint, 2u);
+    for (std::size_t k : {1u, 2u}) {
+        experiment.UpdateNoiseParameter(1e-3, k);
+        experiment.Run(32, false);
+        experiment.Export();
+    }
+    ExperimentStats referenceStats;
+    referenceStats.totalNumTrials = 1000.0;
+    referenceStats.totalWeightSum = 1000.0;
+    referenceStats.totalSqrWeightSum = 1000.0;
+    referenceStats.totalWeightExpectSum = 720.0;
+    referenceStats.totalSqrWeightExpectSum = 720.0;
+    referenceStats.totalSqrWeightSqrExpectSum = 518.41;
+    referenceStats.totalExpectationSum = 720.0;
+    const auto referenceDirectory = dataDirectory / ToScientificString(1e-3);
+    WriteExperimentStatsToFile(
+        referenceDirectory / (std::to_string(endpoint) + "_cumulative_stats.bin"), referenceStats);
+    EXPECT_FALSE(std::filesystem::exists(referenceDirectory / (std::to_string(endpoint) + "_data.bin.zst")));
+    std::filesystem::create_directories(collatedDirectory);
+    const auto imported = experiment.Import(1e-3, {1e-3}, {1, 2}, "Native", 32, 95.0, false);
+    auto [faultData, realSeries] = ComputeNISEstimators(imported.at(QuantizeDouble(1e-3)), 95.0);
+    const auto [endpointMean, endpointVariance, lowerCI, upperCI] = ComputeNISEstimators(
+        referenceStats.totalWeightSum, referenceStats.totalWeightExpectSum,
+        referenceStats.totalSqrWeightExpectSum, referenceStats.totalSqrWeightSqrExpectSum,
+        referenceStats.totalSqrWeightSum, 95.0);
+    EXPECT_NEAR(endpointMean, 0.72, 1e-12);
+    EXPECT_NEAR(endpointVariance, 1e-8, 1e-12);
+    faultData[endpoint] = {endpointMean, endpointVariance};
+    const auto [expectedStats, parameters, expectedFit] = experiment.ModelData(
+        faultData, 95.0, circuitConfig, NATIVE_DECODER_IDENTIFIER, {endpoint}, {}, {endpoint, true},
+        {}, {}, 0.01);
+    CollateData(experiment, circuitConfig, "None", noiseScheme, noiseRange,
+        "Native", 95.0, "None", {"NIS"}, "png", 32, 0.01);
+    const auto fit = ReadData(collatedDirectory / ToScientificString(1e-3) / "NIS_Data_Fit.txt");
+    ASSERT_EQ(fit.size(), 5u);
+    EXPECT_NEAR(fit[1].back(), expectedFit[1].back(), 1e-10);
+    EXPECT_GT(fit[2].back(), 0.0);
+
+    CollateData(experiment, circuitConfig, "None", noiseScheme, noiseRange,
+        "Native", 95.0, "None", {"NIS"}, "png", 32, 0.0);
+    const auto fallbackFit = ReadData(collatedDirectory / ToScientificString(1e-3) / "NIS_Data_Fit.txt");
+    EXPECT_LT(fallbackFit[1].back(), fit[1].back());
+}
+
+///////////////////////////////////////////
 /// @brief Diagnostic probe: zero-trial NIS endpoints must not seed fitted model data.
 ///////////////////////////////////////////
 TEST_F(CollationTest, DiagnosticNISOmitsZeroTrialEndpointFromModelData) {

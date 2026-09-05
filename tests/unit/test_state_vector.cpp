@@ -86,12 +86,7 @@ TEST_P(StateVectorNQubitsTest, TwoQubitGates) {
 
 TEST_P(StateVectorNQubitsTest, RandomCliffordEvolve) {
   const int n = GetParam();
-  CircuitLayout layout;
-  try {
-    layout = Random::GenerateRandomCliffordUnitaryCircuit(n);
-  } catch (const std::exception& e) {
-    GTEST_SKIP() << "Random Clifford unitary generation unavailable (Qiskit/Python): " << e.what();
-  }
+  const CircuitLayout layout = Random::GenerateRandomCliffordUnitaryCircuit(n, 1, 73);
   StateVector state(n, rng);
   EXPECT_NO_THROW(state.Evolve({layout}));
 }

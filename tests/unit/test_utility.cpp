@@ -1297,6 +1297,35 @@ TEST_F(UtilityTest, InterpolateFromFileOutOfRange) {
 }
 
 ///////////////////////////////////////////
+/// @brief Rounded singleton coordinates retain their stored estimator statistics.
+///////////////////////////////////////////
+TEST_F(UtilityTest, InterpolateFromFileRoundedSingleton) {
+    const auto filename = testDir / "rounded_singleton.txt";
+    const double target = 1e-3;
+    for (double direction : {0.0, 1.0}) {
+        WriteData(filename, {{std::nextafter(target, direction)}, {0.6}, {0.01}, {0.4}, {0.9}});
+        const auto result = InterpolateFromFile(filename, target);
+        EXPECT_DOUBLE_EQ(result.mean, 0.6);
+        EXPECT_DOUBLE_EQ(result.variance, 0.01);
+        EXPECT_DOUBLE_EQ(result.lowerCI, 0.4);
+        EXPECT_DOUBLE_EQ(result.upperCI, 0.9);
+        EXPECT_THROW(InterpolateFromFile(filename, 2e-3), std::runtime_error);
+    }
+}
+
+///////////////////////////////////////////
+/// @brief Rounded boundary coordinates match rows without requiring extrapolation.
+///////////////////////////////////////////
+TEST_F(UtilityTest, InterpolateFromFileRoundedEndpoints) {
+    const auto filename = testDir / "rounded_endpoints.txt";
+    WriteData(filename, {{std::nextafter(1e-3, 1.0), std::nextafter(2e-3, 0.0)},
+        {0.6, 0.7}, {0.01, 0.02}, {0.4, 0.5}, {0.9, 0.95}});
+    EXPECT_DOUBLE_EQ(InterpolateFromFile(filename, 1e-3).mean, 0.6);
+    EXPECT_DOUBLE_EQ(InterpolateFromFile(filename, 2e-3).mean, 0.7);
+    EXPECT_THROW(InterpolateFromFile(filename, 3e-3), std::runtime_error);
+}
+
+///////////////////////////////////////////
 /// @brief Test for file timestamp functionality
 ///
 /// This test checks the file timestamp system that tracks

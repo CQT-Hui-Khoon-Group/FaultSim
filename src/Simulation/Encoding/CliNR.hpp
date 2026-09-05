@@ -19,16 +19,17 @@
 #ifndef CLINR_HPP
 #define CLINR_HPP
 
-#include "EncodingBase.hpp"
-
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <random>
 #include <string>
 #include <utility>
 #include <vector>
+
+#include "EncodingBase.hpp"
 
 ////////////////////////////////////////////////////////////
 /// @brief Default number of random stabilizer-set indices (1 to N inclusive) when
@@ -78,6 +79,10 @@ class CliNR : public EncodingBase {
     /// @param noisyLogicalInitialization Whether logical initialization is noisy.
     /// @param noisyLogicalObservables Whether logical observables are noisy.
     /// @param simulatorIdentifier Simulator backend used for encoded ideal states.
+    /// @param declaredLogicalQubitCount Optional positive flat-register width, forwarded to
+    ///        EncodingBase::Initialize and used for protocol parameters even when body wires are untouched.
+    /// @throws std::invalid_argument If there is not exactly one layout, or base initialization
+    ///         rejects the configuration maps, declared width, or flat register coordinates.
     ////////////////////////////////////////////////////////////
     void Initialize(
         const std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
@@ -85,7 +90,8 @@ class CliNR : public EncodingBase {
         Noise& noise,
         bool noisyLogicalInitialization,
         bool noisyLogicalObservables,
-        const std::string& simulatorIdentifier = "StabilizerState") override;
+        const std::string& simulatorIdentifier = "StabilizerState",
+        std::optional<std::uint64_t> declaredLogicalQubitCount = std::nullopt) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Destructor for the CliNR class.
@@ -369,11 +375,15 @@ class CliNR : public EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Calculates circuit-derived CliNR protocol parameters.
     ///
-    /// Determines the stabilizer-check count and encoded-qubit count from the logical circuit.
+    /// Excludes separate noisy logical preparation/readout boundary cycles before counting
+    /// nonidentity body gates s. With n logical qubits, uses max(1, ceil(ln(s/n))) checks
+    /// when s > 0, and one check for an empty body. The encoded register has 3n+1 qubits.
+    /// Uses the logicalQubitCount established by initialization, including untouched wires.
     /// The concrete subcircuit count is supplied by the resolved encoding identifier.
     ///
-    /// @param circuitLayout The logical circuit layout to analyze
-    /// @return A pair containing (numRandomStabilizers, numEncodedQubits)
+    /// @param circuitLayout The logical circuit layout to analyze.
+    /// @return A pair containing (numRandomStabilizers, numEncodedQubits).
+    /// @throws std::runtime_error If the initialized logical qubit count is zero.
     ////////////////////////////////////////////////////////////
     std::pair<std::size_t, std::uint64_t> CalculateCliNRParameters(
         const CircuitLayout& circuitLayout);

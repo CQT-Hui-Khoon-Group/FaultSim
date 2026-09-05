@@ -25,6 +25,7 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <tuple>
@@ -88,10 +89,18 @@ class EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Initialization for the derived encoding class.
     ///
-    /// This takes the member logical circuits and constructs the encoded circuits
-    /// and other member variables.
+    /// Stores the supplied logical circuits and initialization/observable rows, resets derived
+    /// state, and constructs the encoded circuits. The base implementation selects the first
+    /// layout in the map as its logical body; callers must supply compatible component layouts
+    /// or use an encoding with its own component handling.
     ///
-    /// @param circuitLayouts Logical layouts keyed by component circuit identifiers. Must match across all
+    /// When a register width is declared, all indices from zero through width-1 are retained,
+    /// even for an empty body or qubits untouched by its gates. Every operation coordinate in
+    /// every supplied layout must be the canonical EncodeFlatQubitIndex representation of an
+    /// index in that range. Without a declared width, qubits are inferred from the selected
+    /// body's support. This parameter does not insert gates into the logical layouts.
+    ///
+    /// @param circuitLayouts Non-empty map of logical layouts keyed by component circuit identifiers. Must match across all
     ///        `(initialization, observable, circuit)` rows (same logical register and layout augmentation as used
     ///        when the circuit prepared these maps for simulation).
     /// @param initalStateObservableConfigs Map from `PauliEigenstate` (implicit +Z on omitted coordinates) to rows
@@ -102,6 +111,9 @@ class EncodingBase {
     /// @param noisyLogicalInitialization True when logical initialization was treated as noisy during circuit preparation.
     /// @param noisyLogicalObservables True when logical terminal measurement was treated as noisy during circuit preparation.
     /// @param simulatorIdentifier Registered quantum-simulator backend identifier used for encoded-state materialization.
+    /// @param declaredLogicalQubitCount Optional positive flat-register width, including untouched qubits.
+    /// @throws std::invalid_argument If either configuration map is empty, the declared width is zero,
+    ///         or a layout coordinate is noncanonical or outside the declared flat register.
     ////////////////////////////////////////////////////////////
     virtual void Initialize(
         const std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
@@ -109,7 +121,8 @@ class EncodingBase {
         Noise& noise,
         bool noisyLogicalInitialization,
         bool noisyLogicalObservables,
-        const std::string& simulatorIdentifier = "StabilizerState");
+        const std::string& simulatorIdentifier = "StabilizerState",
+        std::optional<std::uint64_t> declaredLogicalQubitCount = std::nullopt);
 
     ////////////////////////////////////////////////////////////
     /// @brief Sets up encoding-specific parameters before logical circuits are encoded.

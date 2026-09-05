@@ -17,6 +17,7 @@
 #include <atomic>
 #include <bit>
 #include <chrono>
+#include <cctype>
 #include <cmath>
 #include <execution>
 #include <fstream>
@@ -1249,6 +1250,17 @@ std::vector<double> LocalizationBase::CalculateNoiseParameters(
     const Noise& noise,
     const Encoding& encoding,
     double minimumRejectionAcceptance) const {
+  return CalculateNoiseParameterCoverage(
+      circuitIdentifier, noise, encoding, minimumRejectionAcceptance,
+      noise.GetChannelInfidelityRange());
+}
+
+std::vector<double> LocalizationBase::CalculateNoiseParameterCoverage(
+    const std::string& circuitIdentifier,
+    const Noise& noise,
+    const Encoding& encoding,
+    double minimumRejectionAcceptance,
+    const std::tuple<double, double, std::size_t>& constructionRange) const {
   (void)circuitIdentifier;
   if (noise.GetChannelCount() == 0) {
     throw std::runtime_error("LocalizationBase::CalculateNoiseParameters: no channels configured.");
@@ -1263,7 +1275,7 @@ std::vector<double> LocalizationBase::CalculateNoiseParameters(
   }
 
   const auto [requestedLowerBound, requestedUpperBound, configuredResolution] =
-      noise.GetChannelInfidelityRange();
+      constructionRange;
   coveredRanges.clear();
 
   if (!relativePhysicalMetricValues || encodedLocalizedInfo.empty()) {
@@ -2624,73 +2636,214 @@ std::vector<double> LocalizationBase::GetNoiseParameters(
     const std::string& circuitIdentifier,
     const Noise& noise,
     const Encoding& encoding,
-    double minimumRejectionAcceptance) const {
-  const auto [minimumPhysicalMetric, maximumPhysicalMetric, resolution] =
-      noise.GetChannelInfidelityRange();
+    double minimumRejectionAcceptance,
+    const std::optional<std::vector<double>>& availableReferences) const {
+  if (!std::isfinite(minimumRejectionAcceptance) || minimumRejectionAcceptance <= 0.0 || minimumRejectionAcceptance > 1.0) {
+    throw std::invalid_argument("LocalizationBase::GetNoiseParameters: minimum rejection acceptance must be in (0, 1].");
+  }
+  const auto [minimumPhysicalMetric, maximumPhysicalMetric, resolution] = noise.GetChannelInfidelityRange();
+  const auto targets = GenerateRange(minimumPhysicalMetric, maximumPhysicalMetric, resolution);
+  referenceAssignments.clear();
+  coveredRanges.clear();
   if (!relativePhysicalMetricValues) {
-    coveredRanges.clear();
-    coveredRanges[QuantizeDouble(minimumPhysicalMetric)] =
-        {minimumPhysicalMetric, maximumPhysicalMetric, 1.0, 0, 0};
-    return {minimumPhysicalMetric};
-  }
-
-  const std::filesystem::path dir =
-      GetLocalizationDir() /
-      GetLocalizationIdentifier(true) /
-      noise.GetNoiseCacheIdentifier(true) /
-      noise.GetPhysicalMetric(true) /
-      encoding().GetEncodingIdentifier(true) /
-      FilesystemPathSanitizer(circuitIdentifier) /
-      ("Range_" + std::to_string(QuantizeDouble(minimumPhysicalMetric)) +
-       "_" + std::to_string(QuantizeDouble(maximumPhysicalMetric)) +
-       "_Acceptance_" +
-       std::to_string(QuantizeDouble(minimumRejectionAcceptance)));
-  std::filesystem::create_directories(dir);
-  if (ShouldInvalidateCache() ||
-      ShouldInvalidateDataCache("Localization", GetLocalizationIdentifier(false))) {
-    ClearCachePath(dir);
-    std::filesystem::create_directories(dir);
-  }
-
-  const std::string filename = (dir / "NoiseParameters.bin").string();
-  std::vector<double> noiseParameters;
-  if (std::filesystem::exists(filename)) {
-    noiseParameters = LoadNoiseParameters(filename);
-  } else {
-    noiseParameters = CalculateNoiseParameters(
-        circuitIdentifier,
-        noise,
-        encoding,
-        minimumRejectionAcceptance);
-    SaveNoiseParameters(filename, noiseParameters);
-  }
-
-  const auto configuredNoiseParameters =
-      GenerateRange(minimumPhysicalMetric, maximumPhysicalMetric, resolution);
-  std::erase_if(noiseParameters, [&](double noiseParameter) {
-    const auto rangeIt = coveredRanges.find(QuantizeDouble(noiseParameter));
-    if (rangeIt == coveredRanges.end()) {
-      return true;
+    const double reference = availableReferences && !availableReferences->empty()
+        ? availableReferences->front() : minimumPhysicalMetric;
+    if (availableReferences && availableReferences->empty()) {
+      throw std::runtime_error("LocalizationBase::GetNoiseParameters: no reference data available for absolute localization.");
     }
-    const auto& [
-        minimumCovered,
-        maximumCovered,
-        worstAcceptance,
-        lowerFaultCount,
-        upperFaultCount] = rangeIt->second;
-    (void)worstAcceptance;
-    (void)lowerFaultCount;
-    (void)upperFaultCount;
-    return std::none_of(
-        configuredNoiseParameters.begin(),
-        configuredNoiseParameters.end(),
-        [&](double configuredNoiseParameter) {
-          return minimumCovered <= configuredNoiseParameter &&
-              maximumCovered >= configuredNoiseParameter;
-        });
-  });
+    coveredRanges[QuantizeDouble(reference)] = {minimumPhysicalMetric, maximumPhysicalMetric, 1.0, 0, 0};
+    for (const double target : targets) {
+      referenceAssignments[QuantizeDouble(target)] = QuantizeDouble(reference);
+    }
+    return {reference};
+  }
 
-  return noiseParameters;
+  const std::filesystem::path circuitDirectory =
+      GetLocalizationDir() / GetLocalizationIdentifier(true) /
+      noise.GetNoiseCacheIdentifier(true) / noise.GetPhysicalMetric(true) /
+      encoding().GetEncodingIdentifier(true) / FilesystemPathSanitizer(circuitIdentifier);
+  const std::string acceptanceSuffix =
+      "_Acceptance_" + std::to_string(QuantizeDouble(minimumRejectionAcceptance));
+  const std::filesystem::path coverageDirectory =
+      circuitDirectory / ("Acceptance_" + std::to_string(QuantizeDouble(minimumRejectionAcceptance)));
+  const bool invalidate = ShouldInvalidateCache() ||
+      ShouldInvalidateDataCache("Localization", GetLocalizationIdentifier(false));
+  if (invalidate) {
+    ClearCachePath(coverageDirectory);
+    if (std::filesystem::exists(circuitDirectory)) {
+      for (const auto& entry : std::filesystem::directory_iterator(circuitDirectory)) {
+        const auto name = entry.path().filename().string();
+        if (entry.is_directory() && name.starts_with("Range_") && name.ends_with(acceptanceSuffix)) {
+          ClearCachePath(entry.path());
+        }
+      }
+    }
+  }
+  std::filesystem::create_directories(coverageDirectory);
+
+  std::vector<std::pair<std::size_t, std::filesystem::path>> partitions;
+  for (const auto& entry : std::filesystem::directory_iterator(coverageDirectory)) {
+    const auto stem = entry.path().stem().string();
+    if (entry.is_regular_file() && entry.path().extension() == ".bin" &&
+        !stem.empty() && std::all_of(stem.begin(), stem.end(), [](unsigned char c) { return std::isdigit(c); })) {
+      partitions.emplace_back(ParseSize(stem, "rejection coverage partition"), entry.path());
+    }
+  }
+  std::sort(partitions.begin(), partitions.end());
+  std::size_t nextPartition = partitions.empty() ? 0 : partitions.back().first + 1;
+
+  // Import complete legacy partitions once, with broader coverage taking precedence.
+  // Numbered snapshots retain this order when later requests append new coverage.
+  if (partitions.empty() && !invalidate) {
+    std::vector<std::tuple<double, std::filesystem::path>> legacyPartitions;
+    for (const auto& entry : std::filesystem::directory_iterator(circuitDirectory)) {
+      const auto name = entry.path().filename().string();
+      const auto file = entry.path() / "NoiseParameters.bin";
+      if (!entry.is_directory() || !name.starts_with("Range_") ||
+          !name.ends_with(acceptanceSuffix) || !std::filesystem::exists(file)) {
+        continue;
+      }
+      const auto references = LoadNoiseParameters(file.string());
+      double lower = std::numeric_limits<double>::infinity();
+      double upper = -std::numeric_limits<double>::infinity();
+      for (const double reference : references) {
+        const auto& range = coveredRanges.at(QuantizeDouble(reference));
+        lower = std::min(lower, std::get<0>(range));
+        upper = std::max(upper, std::get<1>(range));
+      }
+      legacyPartitions.emplace_back(-(upper - lower), file);
+    }
+    std::sort(legacyPartitions.begin(), legacyPartitions.end());
+    for (const auto& [width, file] : legacyPartitions) {
+      (void)width;
+      const auto references = LoadNoiseParameters(file.string());
+      const auto destination = coverageDirectory / (std::to_string(nextPartition) + ".bin");
+      SaveNoiseParameters(destination.string(), references);
+      partitions.emplace_back(nextPartition++, destination);
+    }
+  }
+
+  decltype(coveredRanges) establishedRanges;
+  std::set<std::string> availableDirectories;
+  std::set<std::string> knownReferenceDirectories;
+  if (availableReferences) {
+    for (const double reference : *availableReferences) {
+      availableDirectories.insert(ToScientificString(reference));
+    }
+  }
+  const auto AssignPartition = [&](const std::vector<double>& references) {
+    auto orderedReferences = references;
+    std::sort(orderedReferences.begin(), orderedReferences.end(), [&](double left, double right) {
+      return std::tie(std::get<0>(coveredRanges.at(QuantizeDouble(left))), left) <
+          std::tie(std::get<0>(coveredRanges.at(QuantizeDouble(right))), right);
+    });
+    for (std::size_t index = 0; index < orderedReferences.size(); ++index) {
+      const double reference = orderedReferences[index];
+      knownReferenceDirectories.insert(ToScientificString(reference));
+      const auto lane = QuantizeDouble(reference);
+      const auto& range = coveredRanges.at(lane);
+      const auto [lower, upper, acceptance, lowerK, upperK] = range;
+      if (acceptance + 1e-12 < minimumRejectionAcceptance) {
+        throw std::runtime_error("LocalizationBase::GetNoiseParameters: cached rejection coverage does not meet the requested acceptance.");
+      }
+      // Intervals within each saved partition are lower-exclusive except the first.
+      const auto lowerLane = QuantizeDouble(lower) + (index > 0 && QuantizeDouble(lower) != QuantizeDouble(upper) ? 1 : 0);
+      const auto upperLane = QuantizeDouble(upper);
+      if (availableReferences && !availableDirectories.contains(ToScientificString(reference))) {
+        continue;
+      }
+      for (const double target : targets) {
+        const auto targetLane = QuantizeDouble(target);
+        if (targetLane >= lowerLane && targetLane <= upperLane) {
+          referenceAssignments.try_emplace(targetLane, lane);
+        }
+      }
+      auto [it, inserted] = establishedRanges.try_emplace(lane, range);
+      if (!inserted) {
+        auto& [storedLower, storedUpper, storedAcceptance, storedLowerK, storedUpperK] = it->second;
+        // Only overlapping validated intervals may be combined for diagnostics.
+        if (QuantizeDouble(lower) <= QuantizeDouble(storedUpper) &&
+            QuantizeDouble(upper) >= QuantizeDouble(storedLower)) {
+          if (lower < storedLower) {
+            storedLower = lower;
+            storedLowerK = lowerK;
+          }
+          if (upper > storedUpper) {
+            storedUpper = upper;
+            storedUpperK = upperK;
+          }
+          storedAcceptance = std::min(storedAcceptance, acceptance);
+        }
+      }
+    }
+  };
+
+  for (const auto& [index, file] : partitions) {
+    (void)index;
+    const auto references = LoadNoiseParameters(file.string());
+    AssignPartition(references);
+  }
+
+  std::vector<double> missingTargets;
+  for (const double target : targets) {
+    const auto lane = QuantizeDouble(target);
+    if (!referenceAssignments.contains(lane) && availableReferences &&
+        availableDirectories.contains(ToScientificString(target)) &&
+        !knownReferenceDirectories.contains(ToScientificString(target))) {
+      referenceAssignments[lane] = lane;
+      establishedRanges.try_emplace(lane, target, target, 1.0, 0, 0);
+    }
+    if (!referenceAssignments.contains(lane)) {
+      missingTargets.push_back(target);
+    }
+  }
+  if (!missingTargets.empty() && availableReferences) {
+    coveredRanges = std::move(establishedRanges);
+    throw std::runtime_error(
+        "LocalizationBase::GetNoiseParameters: no reference with raw data covers requested physical metric " +
+        ToScientificString(missingTargets.front(), 12) + " for circuit " + circuitIdentifier + ".");
+  }
+
+  // Construct consecutive uncovered target groups; earlier assignments remain authoritative.
+  for (std::size_t first = 0; first < targets.size();) {
+    if (referenceAssignments.contains(QuantizeDouble(targets[first]))) {
+      ++first;
+      continue;
+    }
+    std::size_t last = first;
+    while (last + 1 < targets.size() && !referenceAssignments.contains(QuantizeDouble(targets[last + 1]))) {
+      ++last;
+    }
+    const auto references = CalculateNoiseParameterCoverage(
+        circuitIdentifier, noise, encoding, minimumRejectionAcceptance,
+        {targets[first], targets[last], last - first + 1});
+    const auto destination = coverageDirectory / (std::to_string(nextPartition++) + ".bin");
+    SaveNoiseParameters(destination.string(), references);
+    AssignPartition(references);
+    for (std::size_t index = first; index <= last; ++index) {
+      if (!referenceAssignments.contains(QuantizeDouble(targets[index]))) {
+        throw std::runtime_error("LocalizationBase::GetNoiseParameters: constructed partition leaves a requested target uncovered.");
+      }
+    }
+    first = last + 1;
+  }
+  coveredRanges = std::move(establishedRanges);
+
+  std::set<std::int64_t> selectedLanes;
+  for (const auto& [target, reference] : referenceAssignments) {
+    (void)target;
+    selectedLanes.insert(reference);
+  }
+  std::vector<double> selectedReferences;
+  for (const auto lane : selectedLanes) {
+    selectedReferences.push_back(RepresentativeDouble(lane));
+  }
+  WarmSamplingDistributionsForNoiseParameters(noise, selectedReferences);
+  return selectedReferences;
+}
+
+double LocalizationBase::GetReferenceNoiseParameter(double physicalMetricValue) const {
+  return RepresentativeDouble(referenceAssignments.at(QuantizeDouble(physicalMetricValue)));
 }
 
 std::tuple<double, std::size_t> LocalizationBase::GetNoiseParameter() const {
@@ -3073,17 +3226,29 @@ std::vector<double> LocalizationBase::LoadNoiseParameters(
     throw std::runtime_error("Failed to open file: " + filename);
   }
 
-  std::size_t numParameters;
+  const auto fileSize = std::filesystem::file_size(filename);
+  std::size_t numParameters = 0;
   file.read(reinterpret_cast<char*>(&numParameters), sizeof(std::size_t));
+  if (!file || numParameters == 0 || numParameters > fileSize / sizeof(double)) {
+    throw std::runtime_error("Invalid rejection reference count in " + filename);
+  }
   for (std::size_t i = 0; i < numParameters; i++) {
-    double parameter;
+    double parameter = 0.0;
     file.read(reinterpret_cast<char*>(&parameter), sizeof(double));
+    if (!file || !std::isfinite(parameter) || parameter < 0.0) {
+      throw std::runtime_error("Invalid rejection reference in " + filename);
+    }
     noiseParameters.push_back(parameter);
   }
 
   coveredRanges.clear();
-  std::size_t rangeSize;
+  std::size_t rangeSize = 0;
   file.read(reinterpret_cast<char*>(&rangeSize), sizeof(std::size_t));
+  constexpr std::size_t rangeBytes = 4 * sizeof(double) + 2 * sizeof(std::size_t);
+  if (!file || rangeSize != numParameters || rangeSize > fileSize / rangeBytes ||
+      fileSize != 2 * sizeof(std::size_t) + numParameters * sizeof(double) + rangeSize * rangeBytes) {
+    throw std::runtime_error("Invalid rejection coverage size in " + filename);
+  }
   for (std::size_t i = 0; i < rangeSize; i++) {
     double referenceParameter, lowerBound, upperBound, worstAcceptance;
     std::size_t lowerFaultCount, upperFaultCount;
@@ -3097,6 +3262,14 @@ std::vector<double> LocalizationBase::LoadNoiseParameters(
     file.read(
         reinterpret_cast<char*>(&upperFaultCount),
         sizeof(std::size_t));
+    if (!file || !std::isfinite(referenceParameter) || !std::isfinite(lowerBound) ||
+        !std::isfinite(upperBound) || !std::isfinite(worstAcceptance) || lowerBound < 0.0 ||
+        lowerBound > upperBound || worstAcceptance < 0.0 || worstAcceptance > 1.0 ||
+        QuantizeDouble(referenceParameter) < QuantizeDouble(lowerBound) ||
+        QuantizeDouble(referenceParameter) > QuantizeDouble(upperBound) ||
+        coveredRanges.contains(QuantizeDouble(referenceParameter))) {
+      throw std::runtime_error("Invalid rejection coverage entry in " + filename);
+    }
     coveredRanges[QuantizeDouble(referenceParameter)] = {
         lowerBound,
         upperBound,
@@ -3107,13 +3280,20 @@ std::vector<double> LocalizationBase::LoadNoiseParameters(
 
   file.close();
 
+  std::set<std::int64_t> referenceLanes;
+  for (const double reference : noiseParameters) {
+    if (!coveredRanges.contains(QuantizeDouble(reference)) || !referenceLanes.insert(QuantizeDouble(reference)).second) {
+      throw std::runtime_error("Rejection reference/coverage mismatch in " + filename);
+    }
+  }
   return noiseParameters;
 }
 
 void LocalizationBase::SaveNoiseParameters(
     const std::string& filename,
     const std::vector<double>& data) const {
-  std::ofstream file(filename, std::ios::binary);
+  const std::string temporaryFilename = filename + ".tmp";
+  std::ofstream file(temporaryFilename, std::ios::binary);
   if (!file.is_open()) {
     throw std::runtime_error("Failed to open file: " + filename);
   }
@@ -3152,4 +3332,9 @@ void LocalizationBase::SaveNoiseParameters(
   }
 
   file.close();
+  if (!file) {
+    std::filesystem::remove(temporaryFilename);
+    throw std::runtime_error("Failed to write rejection coverage: " + filename);
+  }
+  std::filesystem::rename(temporaryFilename, filename);
 }

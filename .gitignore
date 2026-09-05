@@ -19,3 +19,5 @@ Run.sh
 .vscode/
 Testing/
 /tmp/
+# Fresh native-only verification build (no Python-linked objects).
+/build-native/

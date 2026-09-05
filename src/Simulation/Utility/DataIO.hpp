@@ -69,6 +69,10 @@ std::vector<std::vector<double>> ReadData(const std::filesystem::path& filename)
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Interpolates data from a file to find values at a target x-coordinate.
 ///
+/// Coordinates in the same QuantizeDouble lane return the stored row unchanged,
+/// including singleton files. Other targets require two bracketing rows and use
+/// linear interpolation independently for the mean, variance, and CI endpoints.
+///
 /// @param filename Source text data file.
 /// @param targetX Target x-coordinate.
 /// @param xCol Column index containing x values.
@@ -77,6 +81,8 @@ std::vector<std::vector<double>> ReadData(const std::filesystem::path& filename)
 /// @param yLowerCol Column index containing lower interval values.
 /// @param yUpperCol Column index containing upper interval values.
 /// @return Interpolated estimator statistics.
+/// @throws std::runtime_error If the file cannot be read, required columns are
+/// missing, or no matching row or interpolation bracket exists.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 EstimatorStats InterpolateFromFile(
     const std::filesystem::path& filename,

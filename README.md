@@ -43,6 +43,7 @@ FaultSim/
 │       │   ├── CircuitBase.hpp   # Abstract circuit interface
 │       │   ├── Memory.hpp        # Memory state preparation
 │       │   ├── Random.hpp        # Random Clifford circuits
+│       │   ├── CliffordUnitaryCircuitGeneration.hpp  # Native Clifford generation helpers
 │       │   └── CircuitFile.hpp   # File-backed circuit layouts
 │       ├── Encoding/             # Error-correction and mitigation encodings
 │       │   ├── EncodingBase.hpp  # Abstract encoding interface
@@ -177,7 +178,6 @@ The simulator system provides three selectable quantum state representations:
 
 - **C++23** compatible compiler (GCC 14+ or Clang 16+)
 - **CMake** 4.1 or higher
-- **Python 3** development components and **Qiskit**; Qiskit is the only Python package dependency
 - **Eigen3** (linear algebra)
 - **TBB** (parallel runtime)
 - **pkg-config** (native package discovery)
@@ -187,7 +187,7 @@ The simulator system provides three selectable quantum state representations:
 - **libzstd** (compressed experiment data)
 - **GNUplot** for visualization output
 
-CMake fetches the remaining C++ dependencies, including argparse, inipp, nlohmann-json, ALGLIB, SCS, SCIP, QuEST, PyMatching/libstim, pybind11, and GoogleTest.
+CMake fetches the remaining C++ dependencies, including argparse, inipp, nlohmann-json, ALGLIB, SCS, SCIP, QuEST, PyMatching/libstim and GoogleTest. No Python interpreter, development headers, Qiskit, or pybind11 is required.
 
 Optional documentation tools:
 
@@ -201,11 +201,6 @@ Optional documentation tools:
 # Enter an existing FaultSim checkout
 cd FaultSim
 
-# Install the Python dependency (Qiskit)
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-
 # Build the project
 cmake -S . -B build
 cmake --build build -j
@@ -214,22 +209,89 @@ cmake --build build -j
 cmake --build build --target docs
 ```
 
+If upgrading a checkout that previously embedded Python, use a fresh build directory
+(for example, replace `build` with `build-native` in these commands). This avoids
+reusing the old build configuration; no Python environment setup is needed.
+
 ### Testing
 
-CTest supplies the configured virtual environment's site-packages through `PYTHONPATH`:
+Build and run the native tests:
 
 ```bash
 cmake --build build --target tests -j
 ctest --test-dir build --output-on-failure
 ```
 
-When running the test binary directly, activate the virtual environment and set `PYTHONPATH` explicitly:
+The test binary also runs directly without environment setup. Run it from the build
+directory to use the same working directory as CTest:
 
 ```bash
-source .venv/bin/activate
-export PYTHONPATH="$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')${PYTHONPATH:+:$PYTHONPATH}"
-./build/FaultSimTests
+(cd build && ./FaultSimTests)
 ```
+
+### Native Clifford unitary generation
+
+`Random(Unitary|N|ID)` now uses the native generator in
+`src/Simulation/Circuit/CliffordUnitaryCircuitGeneration.hpp/.cpp`.
+It samples retained Bravyi–Maslov-based layers, expands them directly into the
+full H/S/CX sequence, optionally cancels dependency-adjacent HH and CX/CX pairs,
+and assigns earliest legal execution cycles. It does not resynthesize a tableau.
+
+```cpp
+#include <Simulation/Circuit/CliffordUnitaryCircuitGeneration.hpp>
+
+auto random = GenerateCliffordUnitaryCircuit(85);       // level 1, fresh seed
+auto fixed = GenerateCliffordUnitaryCircuit(85, 1, 123); // reproducible native seed
+auto raw = GenerateCliffordUnitaryCircuit(85, 0, 123);   // same sample, no optimization
+```
+
+The stages can also be called separately: `SampleBravyiMaslovLayers` returns the
+packed choices, `ConstructCliffordCircuit` expands them into `QuantumOperation`
+records, `OptimizeCliffordCircuit` modifies that sequence in place, and
+`AssignExecutionCycles` returns the layout. Each operation record stores an H/S/CX
+index and its target indices (control first for CX). The layer fields and their
+storage constraints are documented in the generator header.
+
+Only levels 0 and 1 are supported; other levels throw. Level 0 validates and keeps
+the sequence. Level 1 cancels HH and identical oriented CX/CX pairs when they are
+adjacent on their participating wires, even with disjoint gates between them.
+It does not reduce SSSS, commute gates sharing a wire, or perform general Clifford
+synthesis. These levels do **not** promise Qiskit-equivalent transpilation or gate
+counts. Seeds use `mt19937_64` with LSB-first bits and are not NumPy/Qiskit-seed-compatible.
+Sampling and construction take O(n²) time, with O(n²) bits of packed layer storage
+and up to O(n²) emitted gates. Optimization and scheduling take O(G+n) time for
+G emitted gates and n register qubits.
+
+The quantum-Mallows selection uses the kth **smallest** available index. The
+permutation convention is `permutation[destination] = source`. The construction
+follows the canonical-layer approach of Bravyi–Maslov,
+[arXiv:2003.09412, Appendices C and D](https://arxiv.org/abs/2003.09412).
+The lower-triangular delta bits enable the documented increasing-control CNOT
+sequence; gamma bits enable CZ and S gates. The full ordering is Borel 2,
+Paulis, permutation, Hadamards, Borel 1.
+
+The returned layout contains no artificial identities, preparation, measurement,
+or noise. It may be empty for identity. Random forwards the configured register
+width through circuit and encoding initialization, preserving untouched wires
+without changing serialized layouts. A supplied width must be positive, and all
+layout coordinates must be canonical flat indices within that register. Other
+circuit callers may omit that optional width and retain support-based inference.
+
+Cache filenames, formats, identifiers, and ID ranges are unchanged. IDs identify
+cached circuits; they are not RNG seeds. Existing caches continue to load; native
+generation applies on cache misses. Regenerating a circuit under an existing ID
+changes the circuit that ID represents, so its dependent encoding resources and
+simulation results must also be regenerated before reuse. Keep existing caches
+and their results together until you intentionally replace them; do not mix old
+and newly generated data under the same ID. Switching generators does not itself
+migrate, version, or delete caches.
+
+The native tests verify all signed X/Z generator images against independently
+interpreted layers, exact small-group sampling weights and coverage, register
+width, cache round-trips, and large-register generation. Python/Qiskit are not
+needed for any of these checks. The native generation benchmark separately reports
+elapsed time, gate count, and depth for 128–1024 qubits at both optimization levels;
+timings are measurements, not correctness thresholds.
 
 ### Basic Usage
 

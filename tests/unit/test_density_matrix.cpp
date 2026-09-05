@@ -176,12 +176,7 @@ TEST_F(DensityMatrixTest, CliffordUnitaryBodyThenMzReadout) {
     initQuESTEnv();
   }
   constexpr std::size_t numQubits = 3;
-  CircuitLayout body;
-  try {
-    body = Random::GenerateRandomCliffordUnitaryCircuit(numQubits);
-  } catch (const std::exception& e) {
-    GTEST_SKIP() << "Random Clifford unitary generation unavailable (Qiskit/Python): " << e.what();
-  }
+  const CircuitLayout body = Random::GenerateRandomCliffordUnitaryCircuit(numQubits, 1, 73);
   const auto registerQubits = BuildLineRegister(numQubits);
 
   DensityMatrix dm(numQubits, rng);
@@ -193,12 +188,7 @@ TEST_F(DensityMatrixTest, CliffordMzReadoutMatchesStateVector) {
     initQuESTEnv();
   }
   constexpr std::size_t numQubits = 2;
-  CircuitLayout body;
-  try {
-    body = Random::GenerateRandomCliffordUnitaryCircuit(numQubits);
-  } catch (const std::exception& e) {
-    GTEST_SKIP() << "Random Clifford unitary generation unavailable (Qiskit/Python): " << e.what();
-  }
+  const CircuitLayout body = Random::GenerateRandomCliffordUnitaryCircuit(numQubits, 1, 73);
   const auto registerQubits = BuildLineRegister(numQubits);
   const CircuitLayout observable = BuildInverseBodyWithMzReadout(body, registerQubits);
 
@@ -371,12 +361,7 @@ TEST_P(DensityMatrixNQubitsTest, TwoQubitGates) {
 
 TEST_P(DensityMatrixNQubitsTest, RandomCliffordEvolve) {
   const int n = GetParam();
-  CircuitLayout layout;
-  try {
-    layout = Random::GenerateRandomCliffordUnitaryCircuit(n);
-  } catch (const std::exception& e) {
-    GTEST_SKIP() << "Random Clifford unitary generation unavailable (Qiskit/Python): " << e.what();
-  }
+  const CircuitLayout layout = Random::GenerateRandomCliffordUnitaryCircuit(n, 1, 73);
   DensityMatrix dm(n, rng);
   EXPECT_NO_THROW(dm.Evolve({layout}));
 }
@@ -398,12 +383,7 @@ TEST_P(DensityMatrixNQubitsTest, CliffordBodyThenMzReadout) {
     initQuESTEnv();
   }
   const std::size_t numQubits = GetParam();
-  CircuitLayout body;
-  try {
-    body = Random::GenerateRandomCliffordUnitaryCircuit(numQubits);
-  } catch (const std::exception& e) {
-    GTEST_SKIP() << "Random Clifford unitary generation unavailable (Qiskit/Python): " << e.what();
-  }
+  const CircuitLayout body = Random::GenerateRandomCliffordUnitaryCircuit(numQubits, 1, 73);
   const auto registerQubits = BuildLineRegister(numQubits);
 
   DensityMatrix dm(numQubits, rng);

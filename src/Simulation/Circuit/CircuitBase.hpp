@@ -16,15 +16,16 @@
 
 #include <Simulation/Decoding/Decoding.hpp>
 #include <Simulation/Encoding/Encoding.hpp>
-#include <Simulation/Simulator/Simulator.hpp>
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Progress/ProgressBar.hpp>
+#include <Simulation/Simulator/Simulator.hpp>
 
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <ranges>
 #include <regex>
 #include <sstream>
@@ -96,13 +97,17 @@ class CircuitBase {
     /// @param noisyLogicalInitialization Whether logical initialization is treated as noisy for encoding.
     /// @param noisyLogicalObservables Whether logical terminal measurement is treated as noisy for encoding.
     /// @param simulatorIdentifier Registered quantum-simulator backend identifier used for encoding setup.
+    /// @param declaredLogicalQubitCount Optional positive flat-register width forwarded to encoding
+    ///        initialization. Includes untouched qubits without padding the supplied logical layouts.
+    ///        Omission retains support-based inference; see EncodingBase::Initialize for coordinate rules.
     ////////////////////////////////////////////////////////////
     void Setup(
         const std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
         const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>& initalStateObservableConfigs,
         bool noisyLogicalInitialization,
         bool noisyLogicalObservables,
-        const std::string& simulatorIdentifier);
+        const std::string& simulatorIdentifier,
+        std::optional<std::uint64_t> declaredLogicalQubitCount = std::nullopt);
 
     ////////////////////////////////////////////////////////////
     /// @brief Runs the circuit simulation with a given noise parameter.

@@ -12,6 +12,7 @@
 #include <zstd.h>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <execution>
@@ -812,6 +813,25 @@ bool InvertInformationMatrix(
     }
   }
   return false;
+}
+
+bool IsResolvedFidelityEndpoint(
+    double mean,
+    double variance,
+    double confidenceLevel,
+    double convergenceThreshold) {
+  // Inspect IEEE exponent bits because fast-math may assume std::isfinite is always true.
+  const auto IsFinite = [](double value) {
+    return (std::bit_cast<std::uint64_t>(value) & 0x7ff0000000000000ULL) != 0x7ff0000000000000ULL;
+  };
+  if (!IsFinite(mean) || mean < 0.0 || mean > 1.0 ||
+      !IsFinite(variance) || variance < 0.0) {
+    return false;
+  }
+  const double halfCI = NormalDistributionQuantile(confidenceLevel) * std::sqrt(variance);
+  const double scale = std::max(std::min(mean, 1.0 - mean), CONVERGENCE_RELATIVE_FLOOR);
+  return halfCI <= ABSOLUTE_CI_NEAR_ZERO_CEILING ||
+      (convergenceThreshold > 0.0 && halfCI / scale <= convergenceThreshold);
 }
 
 int ClassifyFaultStratum(

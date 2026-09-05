@@ -8,7 +8,7 @@
 /// - Random circuit generation strategies (Uniform, Brickwork)
 /// - Aggregation utilities for collating component results
 /// - Constructor and Clone member behaviors
-/// - Optional Unitary generator call (skipped if Python/Qiskit unavailable)
+/// - Native Unitary generation, with no optional runtime dependency
 ///
 /// Tests favor black-box behavior via public interfaces and avoid modifying source files.
 ///
@@ -34,17 +34,6 @@
 namespace {
 
 constexpr const char* DEFAULT_PHYSICAL_METRIC = "ChannelInfidelity(WRST)";
-
-////////////////////////////////////////////////////////////
-/// @brief Returns whether verbose debug logging is enabled for Random circuit tests.
-///
-/// Controlled by the `FAULTSIM_TEST_DEBUG` environment variable so CI stays quiet by default.
-///
-/// @return True if `FAULTSIM_TEST_DEBUG` is set to any non-empty value.
-////////////////////////////////////////////////////////////
-bool TestDebugOutputEnabled() {
-  return std::getenv("FAULTSIM_TEST_DEBUG") != nullptr;
-}
 
 ////////////////////////////////////////////////////////////
 /// @brief Reads a positive integer from the environment, or returns a default.
@@ -493,20 +482,17 @@ TEST(
 }
 
 ///////////////////////////////////////////
-/// @brief Optional: Unitary generator via Python/Qiskit (skipped if unavailable)
+/// @brief Native Unitary generation is mandatory; empty identity output is valid.
 ///////////////////////////////////////////
-TEST(RandomCircuit, GenerateRandomCliffordUnitaryCircuit_Optional) {
-  // Try to generate a tiny unitary; skip if Python/Qiskit not available in environment
-  try {
-    auto layout = Random::GenerateRandomCliffordUnitaryCircuit(2);
-    // Basic sanity for a small unitary-generated layout
-    ASSERT_FALSE(layout.empty());
-  } catch (const std::exception& e) {
-    // Print detailed diagnostic only in explicit debug mode.
-    if (TestDebugOutputEnabled()) {
-      std::cerr << "Unitary generator error: " << e.what() << std::endl;
+TEST(
+    RandomCircuit, GenerateRandomCliffordUnitaryCircuit) {
+  const auto layout = Random::GenerateRandomCliffordUnitaryCircuit(2, 1, 73);
+  ExpectLayoutQubitIndicesInRange(layout, 2);
+  for (const auto& cycle : layout) {
+    for (const auto& [operation, qubits] : cycle) {
+      (void)qubits;
+      EXPECT_TRUE(operation == "H" || operation == "S" || operation == "CX");
     }
-    GTEST_SKIP() << std::string("Skipping unitary generator test: ") + e.what();
   }
 }
 
@@ -532,21 +518,15 @@ TEST(RandomCircuit, CliffordRoundTripWithInverse) {
   for (const auto& c : cases) {
     for (std::size_t nq : c.qubits) {
       if (c.type == "Unitary") {
-        try {
-          auto layout = Random::GenerateRandomCliffordUnitaryCircuit(nq);
-          StabilizerState psi0(nq), psi(nq);
-          psi = psi0;
-          psi.Evolve({layout});
-          auto inv = ConstructInverseCircuit(layout);
-          psi.Evolve({inv});
-          double ip = psi.InnerProduct(psi0);
-          EXPECT_NEAR(ip, 1.0, 1e-12) << "Unitary round-trip failed for nq=" << nq;
-        } catch (const std::exception& e) {
-          if (TestDebugOutputEnabled()) {
-            std::cerr << "Skipping Unitary round-trip for nq=" << nq << ": " << e.what() << std::endl;
-          }
-          GTEST_SKIP() << std::string("Skipping Unitary: ") + e.what();
-        }
+        auto layout = Random::GenerateRandomCliffordUnitaryCircuit(nq, 1, 73);
+        StabilizerState psi0(nq), psi(nq);
+        psi = psi0;
+        psi.Evolve({layout});
+        auto inv = ConstructInverseCircuit(layout);
+        psi.Evolve({inv});
+        double ip = psi.InnerProduct(psi0);
+        EXPECT_NEAR(ip, 1.0, 1e-12) << "Unitary round-trip failed for nq=" << nq;
+
       } else if (c.type == "Uniform") {
         for (std::size_t d : c.depths) {
           for (bool nn : {false, true}) {

@@ -191,7 +191,7 @@ Every public interface must include:
 ////////////////////////////////////////////////////////////
 ```
 
-#### For Classes
+#### For Classes and Structs
 ```cpp
 ////////////////////////////////////////////////////////////
 /// @class ClassName
@@ -202,7 +202,13 @@ Every public interface must include:
 ////////////////////////////////////////////////////////////
 ```
 
-### For class members
+Use `@struct` for a struct. Describe what a record represents and document each field,
+including units, index ordering, and storage constraints where relevant. Type aliases
+must explain the meaning and order of their elements; constants must explain what
+their values represent. Keep these contracts aligned with the implementation rather
+than implying validation, fallbacks, or library equivalence that the code does not provide.
+
+### For Class and Struct Members
 
 ```cpp
   private:
@@ -387,18 +393,27 @@ Run `clang-format` on modified C++ files rather than manually maintaining includ
 
 ## 🧪 Testing Requirements
 
-Configure the project with the repository virtual environment, build the excluded test target explicitly, and run both registered CTest entries:
+Configure the native project, build the excluded test target explicitly, and run both registered CTest entries:
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
 cmake -S . -B build
 cmake --build build --target tests -j
 ctest --test-dir build --output-on-failure
 ```
 
-CTest supplies the configured virtual environment's site-packages through `PYTHONPATH`. When running `./build/FaultSimTests` directly, activate `.venv` and set `PYTHONPATH` as described in `README.md`.
+The application and tests require no Python, Qiskit, or pybind11. Run the test binary
+directly with `(cd build && ./FaultSimTests)` to retain CTest's working directory.
+When upgrading a previously Python-enabled checkout, use a fresh build directory
+such as `build-native` consistently in the configure, build, and test commands.
+
+Native Clifford tests compare signed Pauli-generator images against independent
+retained-layer interpretations, rather than only comparing the state prepared from
+all-zero input. They also check exact small-group coverage and sampling weights,
+declared register width for empty or partially touched bodies, and cache reuse.
+Keep these tests mandatory, not optional runtime-dependent skips. Native seeded
+outputs need not match legacy NumPy/Qiskit outputs; test their own reproducibility
+and unitary action. The large-register benchmark reports timing without imposing
+a machine-dependent timing threshold.
 
 When public documentation changes, also verify the documentation target:
 
@@ -475,11 +490,8 @@ Closes #(issue number)
    cd FaultSim
    ```
 
-3. **Install the native prerequisites listed in `README.md`, then set up the Python and build environments**
+3. **Install the native prerequisites listed in `README.md`, then configure the native build**
    ```bash
-   python3 -m venv .venv
-   source .venv/bin/activate
-   python -m pip install -r requirements.txt
    cmake -S . -B build
    cmake --build build -j
    ```

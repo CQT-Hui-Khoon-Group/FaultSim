@@ -79,12 +79,7 @@ TEST(DensityMatrixPerformance, BenchmarkRandomCliffordCircuits) {
   for (std::size_t numQubits = 1; numQubits <= maxQubitCount; ++numQubits) {
     std::vector<double> allRuntimes;
     for (std::size_t circuitIdx = 0; circuitIdx < numCircuitsPerQubitCount; ++circuitIdx) {
-      CircuitLayout circuit;
-      try {
-        circuit = Random::GenerateRandomCliffordUnitaryCircuit(numQubits);
-      } catch (const std::exception&) {
-        continue;
-      }
+      auto circuit = Random::GenerateRandomCliffordUnitaryCircuit(numQubits, 1, circuitIdx);
       circuit.emplace_back();
       for (std::size_t q = 0; q < numQubits; ++q) {
         circuit.back()["MZ"].push_back(EncodeFlatQubitIndex(q));
@@ -122,7 +117,5 @@ TEST(DensityMatrixPerformance, BenchmarkRandomCliffordCircuits) {
       break;
     }
   }
-  if (!wroteAnyData) {
-    GTEST_SKIP() << "Random Clifford unitary generation unavailable (Qiskit/Python).";
-  }
+  EXPECT_TRUE(wroteAnyData) << "Native generation benchmark must produce data.";
 }

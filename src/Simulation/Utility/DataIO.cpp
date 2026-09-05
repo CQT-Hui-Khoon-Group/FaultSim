@@ -275,7 +275,7 @@ EstimatorStats InterpolateFromFile(
     double curLower = row[yLowerCol];
     double curUpper = row[yUpperCol];
 
-    if (curX == targetX) {
+    if (QuantizeDouble(curX) == QuantizeDouble(targetX)) {
       return {curY, curVariance, curLower, curUpper};
     }
 

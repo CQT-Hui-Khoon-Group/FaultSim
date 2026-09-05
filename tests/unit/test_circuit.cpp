@@ -2335,14 +2335,8 @@ TEST_F(CircuitTest, RandomComponentConfigurations) {
 ///////////////////////////////////////////
 TEST_F(CircuitTest, RandomAttributeExtraction) {
     const std::string uniformConfig = "Uniform|5|10|1|42";
-    try {
-        auto [uniformId, qubitCount] = Random::ExtractAttribute(uniformConfig, "QubitCount");
-        EXPECT_EQ(qubitCount, 5) << "QubitCount should be extracted correctly";
-    } catch (const std::exception& e) {
-        EXPECT_TRUE(std::string(e.what()).find("qiskit") != std::string::npos ||
-                   std::string(e.what()).find("ModuleNotFoundError") != std::string::npos)
-            << "Unexpected error from ExtractAttribute: " << e.what();
-    }
+    auto [uniformId, qubitCount] = Random::ExtractAttribute(uniformConfig, "QubitCount");
+    EXPECT_EQ(qubitCount, 5) << "QubitCount should be extracted correctly";
 }
 
 ///////////////////////////////////////////

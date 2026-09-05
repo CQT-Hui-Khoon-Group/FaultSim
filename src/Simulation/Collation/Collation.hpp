@@ -58,6 +58,7 @@ class Experiment;
 /// @param noisePlacement Configured placement for noise around ordinary operations.
 /// @param decompositionApproximationTolerance Relative PTM allowance used by
 ///        stabilizer-channel decomposition and cache identity.
+/// @param convergenceThreshold Relative precision required to retain a measured fidelity endpoint.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 void Collation(
     const std::string& circuitConfig,
@@ -81,7 +82,8 @@ void Collation(
     std::size_t maxFaultCount = 100,
     bool forceCollation = false,
     NoisePlacement noisePlacement = NoisePlacement::after,
-    double decompositionApproximationTolerance = 0.0);
+    double decompositionApproximationTolerance = 0.0,
+    double convergenceThreshold = 0.01);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Loads or triggers collation of data for a specific circuit configuration.
@@ -113,6 +115,7 @@ void Collation(
 /// @param noisePlacement Configured placement for noise around ordinary operations.
 /// @param decompositionApproximationTolerance Relative PTM allowance used by
 ///        stabilizer-channel decomposition and cache identity.
+/// @param convergenceThreshold Relative precision required to retain a measured fidelity endpoint.
 ///
 /// @return The fitted data for the single requested estimator or direct simulation.
 /// @throws std::invalid_argument If multiple estimator series are requested.
@@ -139,7 +142,8 @@ std::vector<std::vector<double>> GetCollatedData(
     std::size_t maxFaultCount = 100,
     bool forceCollation = false,
     NoisePlacement noisePlacement = NoisePlacement::after,
-    double decompositionApproximationTolerance = 0.0);
+    double decompositionApproximationTolerance = 0.0,
+    double convergenceThreshold = 0.01);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Computes collated and fitted results from raw simulation data.
@@ -164,6 +168,7 @@ std::vector<std::vector<double>> GetCollatedData(
 /// @param estimators Fault-count estimators to compute.
 /// @param plotExtension Extension used for plot output files.
 /// @param batchSize Optional batch size hint for regeneration (0 uses config default).
+/// @param convergenceThreshold Relative precision required to retain a measured fidelity endpoint.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 void CollateData(
     Experiment& experiment,
@@ -176,7 +181,8 @@ void CollateData(
     const std::string& curveFittingMode,
     const std::vector<std::string>& estimators,
     const std::string& plotExtension,
-    std::size_t batchSize);
+    std::size_t batchSize,
+    double convergenceThreshold = 0.01);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Applies a statistical predictor to input values and computes confidence intervals.

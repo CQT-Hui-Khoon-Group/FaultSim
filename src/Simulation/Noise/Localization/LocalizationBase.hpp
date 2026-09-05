@@ -23,6 +23,7 @@
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <ranges>
 #include <regex>
 #include <stdexcept>
@@ -282,21 +283,38 @@ class LocalizationBase {
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves the noise parameters for the circuit.
     ///
-    /// This function generates a vector of doubles representing noise strengths or fault counts.
-    /// If cached results exist, it loads them from a file; otherwise, it computes, saves, and returns them.
-    /// Only the most relevant noise parameters are selected based on a probability threshold.
+    /// Loads established rejection partitions independently of the requested output range.
+    /// Each configured target is assigned once, and only references owning a target are returned.
+    /// Missing coverage is constructed and appended without changing existing assignments.
+    /// Partitions are stored as numbered binary snapshots in the circuit's Acceptance_<lane>
+    /// directory. Existing Range_*_Acceptance_<lane>/NoiseParameters.bin files are imported
+    /// on first use. Snapshot order defines precedence; the requested resolution only filters
+    /// established coverage. Explicit invalidation clears both layouts for this acceptance setting.
     ///
     /// @param circuitIdentifier Initialized circuit identifier used to isolate the cache.
     /// @param noise The noise object used in the simulation.
     /// @param encoding Encoding whose correction capacity defines significant fault counts.
     /// @param minimumRejectionAcceptance Minimum full-envelope acceptance for reference reuse.
+    /// @param availableReferences When supplied, restricts selection to references with raw data;
+    ///        values are matched using the existing scientific-notation directory names while
+    ///        sampling retains the cached reference precision. Missing coverage throws instead
+    ///        of constructing unsampled references.
     /// @return A vector of doubles representing selected noise parameters.
     ////////////////////////////////////////////////////////////
     std::vector<double> GetNoiseParameters(
         const std::string& circuitIdentifier,
         const Noise& noise,
         const Encoding& encoding,
-        double minimumRejectionAcceptance) const;
+        double minimumRejectionAcceptance,
+        const std::optional<std::vector<double>>& availableReferences = std::nullopt) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns the reference assigned to a configured physical-metric target.
+    /// @param physicalMetricValue Target selected by the most recent GetNoiseParameters call.
+    /// @return Reference physical-metric value used to sample that target.
+    /// @throws std::out_of_range If the target has no established assignment.
+    ////////////////////////////////////////////////////////////
+    double GetReferenceNoiseParameter(double physicalMetricValue) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves the noise parameter, if applicable.
@@ -518,6 +536,21 @@ class LocalizationBase {
 
   protected:
     ////////////////////////////////////////////////////////////
+    /// @brief Constructs one rejection partition over an explicitly supplied uncovered range.
+    /// @param circuitIdentifier Initialized circuit identifier.
+    /// @param noise Noise model used to evaluate sampling distributions.
+    /// @param encoding Encoding defining significant fault counts.
+    /// @param minimumRejectionAcceptance Minimum required rejection acceptance.
+    /// @param constructionRange Physical-metric bounds and candidate resolution for this partition.
+    /// @return References in the constructed partition; replaces coveredRanges.
+    ////////////////////////////////////////////////////////////
+    std::vector<double> CalculateNoiseParameterCoverage(
+        const std::string& circuitIdentifier,
+        const Noise& noise,
+        const Encoding& encoding,
+        double minimumRejectionAcceptance,
+        const std::tuple<double, double, std::size_t>& constructionRange) const;
+    ////////////////////////////////////////////////////////////
     /// @struct EventLogProbabilityData
     /// @brief Cached log-probability factors for one configured noise parameter.
     ///
@@ -625,7 +658,10 @@ class LocalizationBase {
     ////////////////////////////////////////////////////////////
     /// @brief Loads noise parameters from a cached file.
     ///
-    /// Reads a list of noise parameters from a file and returns them as a vector.
+    /// Reads and validates a native binary partition: size_t reference count, reference doubles,
+    /// size_t interval count, then one record per reference containing four doubles
+    /// (reference, lower bound, upper bound, worst acceptance) and two size_t fault-count
+    /// diagnostics. Replaces coveredRanges; intervals retain the original partition boundaries.
     ///
     /// @param filename The path to the file containing stored noise parameters.
     /// @return A vector of doubles representing noise parameters.
@@ -636,7 +672,9 @@ class LocalizationBase {
     ////////////////////////////////////////////////////////////
     /// @brief Saves noise parameters to a file for caching.
     ///
-    /// Writes a list of noise parameters to a file for future retrieval.
+    /// Writes the partition format documented by LoadNoiseParameters to a temporary file and
+    /// atomically renames it after a successful close. Each snapshot retains its original
+    /// boundaries; snapshots are not joined across unvalidated gaps.
     ///
     /// @param filename The path to the file where noise parameters will be saved.
     /// @param data A vector of noise parameters to be written to the file.
@@ -709,6 +747,12 @@ class LocalizationBase {
     mutable std::unordered_map<
         std::int64_t,
         std::tuple<double, double, double, std::size_t, std::size_t>> coveredRanges = {};
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Quantized configured target to reference assignments for the active selection.
+    /// Shared boundaries and overlapping cached partitions assign each target exactly once.
+    ////////////////////////////////////////////////////////////
+    mutable std::unordered_map<std::int64_t, std::int64_t> referenceAssignments;
 
     friend void VisualizeRejectionRanges(
         const Configurator& cfg,

@@ -419,7 +419,8 @@ void CliNR::Initialize(
     Noise& noise,
     const bool noisyLogicalInitialization,
     const bool noisyLogicalObservables,
-    const std::string& simulatorIdentifier) {
+    const std::string& simulatorIdentifier,
+    std::optional<std::uint64_t> declaredLogicalQubitCount) {
   if (circuitLayouts.size() != 1) {
     throw std::invalid_argument(
         "CliNR::Initialize: exactly one logical circuit layout is required.");
@@ -430,7 +431,8 @@ void CliNR::Initialize(
       noise,
       noisyLogicalInitialization,
       noisyLogicalObservables,
-      simulatorIdentifier);
+      simulatorIdentifier,
+      declaredLogicalQubitCount);
 }
 
 EncodingRunResult CliNR::Run(
@@ -755,10 +757,9 @@ std::pair<std::size_t, std::uint64_t> CliNR::CalculateCliNRParameters(
   }
 
   constexpr std::size_t CLI_NR_ENCODING_OVERHEAD = 3;  // 3n qubits for encoding.
-  
-  // Extract circuit parameters from the layout
-  auto qubitCoordinates = GetQubitCoordinates(bodyCircuitLayout);
-  const std::size_t numLogicalQubits = qubitCoordinates.size();
+
+  // The initialized register can include wires absent from the body (even identity).
+  const std::uint64_t numLogicalQubits = logicalQubitCount;
   if (numLogicalQubits == 0) {
     throw std::runtime_error("CliNR::CalculateCliNRParameters: logical circuit has no qubits.");
   }

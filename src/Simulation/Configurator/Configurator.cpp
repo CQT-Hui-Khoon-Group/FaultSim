@@ -570,6 +570,7 @@ Configurator::Configurator(
     inipp::get_value(ini.sections[SECTION_DATA_PROCESSING], "ConfidenceLevel", confidenceLevel);
   }
 
+  plotExtension = "png";
   if (program.is_used("-pe")) {
     plotExtension = program.get<std::string>("-pe");
   } else {

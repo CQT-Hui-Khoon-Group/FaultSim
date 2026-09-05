@@ -1,0 +1,609 @@
+////////////////////////////////////////////////////////////
+/// @file test_clifford_unitary_circuit_generation.cpp
+/// @brief Native Clifford construction, uniformity, unitary, and integration regressions.
+/// Tabsize: 2 spaces
+////////////////////////////////////////////////////////////
+
+#include <Simulation/Circuit/CliffordUnitaryCircuitGeneration.hpp>
+#include <Simulation/Circuit/Random.hpp>
+#include <Simulation/Encoding/Encoding.hpp>
+#include <Simulation/Noise/Noise.hpp>
+#include <Simulation/Simulator/StabilizerState.hpp>
+#include <Simulation/Utility/Utility.hpp>
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cstdint>
+#include <gtest/gtest.h>
+#include <iostream>
+#include <limits>
+#include <map>
+#include <numeric>
+#include <random>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <test_paths.hpp>
+#include <type_traits>
+#include <unordered_set>
+
+namespace {
+
+  void Check(
+      bool condition, const char* message) {
+    EXPECT_TRUE(condition) << message;
+  }
+
+  template <typename Function>
+  void Rejects(
+      Function function) {
+    EXPECT_THROW(function(), std::invalid_argument);
+  }
+
+  // Independent signed Pauli propagation, deliberately not shared with the library.
+  // Only used at small n; no dense quantum state or matrix is needed.
+  using PauliImage = std::array<std::uint64_t, 3>;
+
+  std::vector<PauliImage> SignedImages(
+      std::size_t n, const std::vector<QuantumOperation>& operations) {
+    std::vector<PauliImage> images(2 * n, {0, 0, 0});
+    for (std::size_t q = 0; q < n; ++q) {
+      images[q][0] = std::uint64_t{1} << q;
+      images[n + q][1] = std::uint64_t{1} << q;
+    }
+    for (const auto& [operation, targets] : operations) {
+      const auto a = targets[0];
+      for (auto& [x, z, sign] : images) {
+        const auto xa = (x >> a) & 1U;
+        const auto za = (z >> a) & 1U;
+        if (operation == OPERATION_H) {
+          sign ^= xa & za;
+          x ^= (xa ^ za) << a;
+          z ^= (xa ^ za) << a;
+        } else if (operation == OPERATION_S) {
+          sign ^= xa & za;
+          z ^= xa << a;
+        } else {
+          const auto b = targets[1];
+          const auto xb = (x >> b) & 1U;
+          const auto zb = (z >> b) & 1U;
+          sign ^= xa & zb & (xb ^ za ^ 1U);
+          x ^= xa << b;
+          z ^= zb << a;
+        }
+      }
+    }
+    return images;
+  }
+
+  BravyiMaslovLayers IdentityLayers(
+      std::uint32_t n) {
+    auto result = SampleBravyiMaslovLayers(n, 0);
+    for (auto* data : {&result.hadamards, &result.gamma1, &result.delta1, &result.gamma2, &result.delta2, &result.pauliX, &result.pauliZ}) {
+      std::fill(data->begin(), data->end(), 0);
+    }
+    const auto stride = (n + 63U) / 64U;
+    for (std::uint32_t q = 0; q < n; ++q) {
+      result.permutation[q] = q;
+      result.delta1[q * stride + q / 64] |= std::uint64_t{1} << (q % 64);
+      result.delta2[q * stride + q / 64] |= std::uint64_t{1} << (q % 64);
+    }
+    return result;
+  }
+
+  TEST(
+      CliffordUnitaryCircuitGeneration, Construction) {
+    auto layers = IdentityLayers(3);
+    Check(ConstructCliffordCircuit(layers).empty(), "Identity layers should emit no operations");
+    layers.permutation = {1, 2, 0};
+    const std::vector<QuantumOperation> permutation = {
+        {OPERATION_CX, {0, 1}}, {OPERATION_CX, {1, 0}}, {OPERATION_CX, {0, 1}}, {OPERATION_CX, {1, 2}}, {OPERATION_CX, {2, 1}}, {OPERATION_CX, {1, 2}}};
+    Check(ConstructCliffordCircuit(layers) == permutation, "Three-cycle permutation orientation/order");
+    const auto images = SignedImages(3, permutation);
+    for (std::size_t q = 0; q < 3; ++q) {
+      Check(images[layers.permutation[q]][0] == (std::uint64_t{1} << q), "Permutation X image");
+      Check(images[layers.permutation[q] + 3][1] == (std::uint64_t{1} << q), "Permutation Z image");
+    }
+    for (unsigned int bits = 0; bits < 4; ++bits) {
+      auto local = IdentityLayers(1);
+      local.pauliX[0] = bits & 1U;
+      local.pauliZ[0] = (bits >> 1) & 1U;
+      const auto operations = ConstructCliffordCircuit(local);
+      const auto signs = SignedImages(1, operations);
+      Check(signs[0] == PauliImage{1, 0, (bits >> 1) & 1U}, "Pauli expansion X sign");
+      Check(signs[1] == PauliImage{0, 1, bits & 1U}, "Pauli expansion Z sign");
+      Check(operations.size() == 4U * (bits & 1U) + 2U * ((bits >> 1) & 1U), "Pauli gate count");
+    }
+    auto cz = IdentityLayers(2);
+    cz.gamma2 = {2, 1};
+    Check(ConstructCliffordCircuit(cz) == std::vector<QuantumOperation>{{OPERATION_H, {1}}, {OPERATION_CX, {0, 1}}, {OPERATION_H, {1}}}, "CZ decomposition");
+  }
+
+  TEST(
+      CliffordUnitaryCircuitGeneration, OptimizerAndSchedule) {
+    std::vector<QuantumOperation> operations = {
+        {OPERATION_H, {0}}, {OPERATION_S, {1}}, {OPERATION_H, {0}}};
+    auto original = operations;
+    OptimizeCliffordCircuit(3, operations, 0);
+    Check(operations == original, "Level 0 must preserve input exactly");
+    OptimizeCliffordCircuit(3, operations, 1);
+    Check(operations == std::vector<QuantumOperation>{{OPERATION_S, {1}}}, "Disjoint cancellation");
+    operations = {{OPERATION_CX, {0, 1}}, {OPERATION_H, {0}}, {OPERATION_H, {0}}, {OPERATION_CX, {0, 1}}};
+    OptimizeCliffordCircuit(2, operations);
+    Check(operations.empty(), "Cancellation cascade");
+    operations = {{OPERATION_CX, {0, 1}}, {OPERATION_CX, {1, 0}}};
+    original = operations;
+    OptimizeCliffordCircuit(2, operations);
+    Check(operations == original, "Reversed CX must not cancel");
+    operations = {{OPERATION_H, {0}}, {OPERATION_S, {0}}, {OPERATION_H, {0}}};
+    original = operations;
+    OptimizeCliffordCircuit(1, operations);
+    Check(operations == original, "Shared-wire blocker");
+    operations.assign(4, {OPERATION_S, {0}});
+    OptimizeCliffordCircuit(1, operations);
+    Check(operations.size() == 4, "SSSS must remain unchanged despite ideal identity");
+    const auto layout = AssignExecutionCycles(3, {{OPERATION_H, {0}}, {OPERATION_S, {1}}, {OPERATION_CX, {0, 1}}});
+    Check(layout.size() == 2, "ASAP depth");
+    Check(layout[0].at("H") == std::vector<QubitCoordinates>{{0}}, "H schedule");
+    Check(layout[0].at("S") == std::vector<QubitCoordinates>{{1}}, "S schedule");
+    Check(layout[1].at("CX") == std::vector<QubitCoordinates>{{0}, {1}}, "CX pair order");
+    Check(AssignExecutionCycles(12, {}).empty(), "Empty circuit retains width externally");
+    const auto largeCoordinate = AssignExecutionCycles(65537, {{OPERATION_H, {65536}}});
+    Check(largeCoordinate[0].at("H")[0] == QubitCoordinates{0, 1}, "Base-65536 coordinate encoding");
+    Check(AssignExecutionCycles(65536, {{OPERATION_H, {65535}}})[0].at("H")[0] == QubitCoordinates{65535}, "Single-limb boundary");
+  }
+
+  TEST(
+      CliffordUnitaryCircuitGeneration, Validation) {
+    Rejects([] { SampleBravyiMaslovLayers(0); });
+    Rejects([] { SampleBravyiMaslovLayers(std::uint64_t{1} << 32); });
+    Rejects([] { GenerateCliffordUnitaryCircuit(2, 2); });
+    for (const auto& operation : std::vector<QuantumOperation>{
+             {99, {0}}, {OPERATION_H, {}}, {OPERATION_H, {0, 1}}, {OPERATION_CX, {0}}, {OPERATION_CX, {0, 0}}, {OPERATION_S, {2}}}) {
+      Rejects([&] { AssignExecutionCycles(2, {operation}); });
+      auto operations = std::vector<QuantumOperation>{operation};
+      const auto original = operations;
+      Rejects([&] { OptimizeCliffordCircuit(2, operations); });
+      Check(operations == original, "Invalid input should not be partially modified");
+    }
+    auto bad = IdentityLayers(2);
+    bad.permutation = {0, 0};
+    Rejects([&] { ConstructCliffordCircuit(bad); });
+    bad = IdentityLayers(2);
+    bad.hadamards[0] = 8;
+    Rejects([&] { ConstructCliffordCircuit(bad); });
+    bad = IdentityLayers(2);
+    bad.gamma2[0] = 2;
+    Rejects([&] { ConstructCliffordCircuit(bad); });
+    bad = IdentityLayers(2);
+    bad.delta2[0] |= 2;
+    Rejects([&] { ConstructCliffordCircuit(bad); });
+    bad = IdentityLayers(2);
+    bad.gamma1[0] = 1;
+    Rejects([&] { ConstructCliffordCircuit(bad); });
+    bad = IdentityLayers(2);
+    bad.delta1.pop_back();
+    Rejects([&] { ConstructCliffordCircuit(bad); });
+  }
+
+  TEST(
+      CliffordUnitaryCircuitGeneration, RandomProperties) {
+    for (const auto n : {1U, 2U, 3U, 5U, 10U, 20U}) {
+      for (std::uint64_t seed = 0; seed < 50; ++seed) {
+        const auto layers = SampleBravyiMaslovLayers(n, seed);
+        auto raw = ConstructCliffordCircuit(layers);
+        Check(raw == ConstructCliffordCircuit(SampleBravyiMaslovLayers(n, seed)), "Native seed reproducibility");
+        const auto ideal = SignedImages(n, raw);
+        OptimizeCliffordCircuit(n, raw);
+        Check(SignedImages(n, raw) == ideal, "Optimizer must preserve all signed generators");
+        const auto optimized = raw;
+        OptimizeCliffordCircuit(n, raw);
+        Check(raw == optimized, "Optimizer idempotence");
+        Check(GenerateCliffordUnitaryCircuit(n, 1, seed) == AssignExecutionCycles(n, raw),
+            "Convenience entry point argument order and output");
+      }
+    }
+    // Random H/S/CX words exercise dependencies beyond the canonical generator.
+    std::mt19937_64 random(781);
+    for (unsigned int sample = 0; sample < 200; ++sample) {
+      std::vector<QuantumOperation> operations;
+      for (unsigned int i = 0; i < 200; ++i) {
+        const auto op = static_cast<std::uint32_t>(random() % 3);
+        const auto a = static_cast<std::uint32_t>(random() % 5);
+        if (op == OPERATION_CX) {
+          operations.push_back({op, {a, (a + 1U + static_cast<std::uint32_t>(random() % 4)) % 5}});
+        } else {
+          operations.push_back({op, {a}});
+        }
+      }
+      const auto before = SignedImages(5, operations);
+      OptimizeCliffordCircuit(5, operations);
+      Check(before == SignedImages(5, operations), "Random-word signed equivalence");
+    }
+    // Fixed-seed distribution regression: n=1 has 24 equally likely Cliffords.
+    // The test is intentionally loose (8 standard deviations), not a proof of uniformity.
+    std::map<std::vector<PauliImage>, unsigned int> frequencies;
+    unsigned int hadamards = 0;
+    constexpr unsigned int samples = 24000;
+    for (unsigned int seed = 0; seed < samples; ++seed) {
+      auto layers = SampleBravyiMaslovLayers(1, seed);
+      hadamards += static_cast<unsigned int>(layers.hadamards[0]);
+      ++frequencies[SignedImages(1, ConstructCliffordCircuit(layers))];
+    }
+    Check(frequencies.size() == 24, "Single-qubit sampler must cover all Cliffords");
+    for (const auto& [image, count] : frequencies) {
+      (void)image;
+      Check(count > 750 && count < 1250, "Single-qubit distribution regression");
+    }
+    Check(hadamards > 15000 && hadamards < 17000, "Quantum-Mallows n=1 has P(H)=2/3");
+    // At the first n=2 draw the corrected ascending-rank Mallows weights are 1:2:4:8.
+    // This checks the actual RNG-to-rank mapping; exact group enumeration is below.
+    std::array<unsigned int, 4> mallowsCounts{};
+    for (unsigned int seed = 0; seed < 60000; ++seed) {
+      const auto layers = SampleBravyiMaslovLayers(2, seed);
+      const auto h = layers.hadamards[0] & 1U;
+      const auto k = 1U + layers.permutation[0];
+      const auto exponent = h ? 4U - k : k - 1U;
+      ++mallowsCounts[exponent];
+    }
+    for (unsigned int exponent = 0; exponent < 4; ++exponent) {
+      const auto expected = 4000U << exponent;
+      Check(mallowsCounts[exponent] > expected - 1200 && mallowsCounts[exponent] < expected + 1200, "Corrected two-qubit Mallows weights");
+    }
+    for (const auto n : {63U, 64U, 65U, 127U, 128U, 1024U}) {
+      const auto layers = SampleBravyiMaslovLayers(n, 73);
+      Check(layers.hadamards.size() == (n + 63U) / 64U, "Packed-bit vector width");
+      Check(layers.gamma1.size() == n * ((n + 63U) / 64U), "Packed matrix stride");
+    }
+    // Execute the omitted-seed overloads. Identity and repeated samples are legal,
+    // so neither non-emptiness nor inequality is a valid random-seed assertion.
+    (void)GenerateCliffordUnitaryCircuit(5);
+    (void)GenerateCliffordUnitaryCircuit(5, 0);
+  }
+
+}  // namespace
+
+static_assert(std::is_same_v<QuantumOperation,
+    std::pair<std::uint32_t, std::vector<std::uint32_t>>>);
+
+namespace {
+
+  bool PackedBit(
+      const std::vector<std::uint64_t>& bits, std::size_t index) {
+    return (bits.at(index / 64) >> (index % 64)) & 1U;
+  }
+
+  bool LayerBit(
+      const std::vector<std::uint64_t>& matrix, std::size_t n, std::size_t row, std::size_t column) {
+    return PackedBit(matrix, row * ((n + 63) / 64) * 64 + column);
+  }
+
+  std::vector<PauliOperator> PauliGenerators(
+      std::size_t n) {
+    std::vector<PauliOperator> result;
+    for (char letter : {'X', 'Z'}) {
+      for (std::size_t q = 0; q < n; ++q) {
+        result.push_back({false, {{EncodeFlatQubitIndex(q), letter}}});
+      }
+    }
+    return result;
+  }
+
+  // Independent retained-layer interpretation: direct CZ, X and Z gates, and
+  // coordinate relabeling instead of the production H/S/CX decompositions/SWAPs.
+  void AppendReferenceBorel(
+      CircuitLayout& layout, std::size_t n, const std::vector<std::uint64_t>& gamma, const std::vector<std::uint64_t>& delta) {
+    for (std::size_t control = 0; control < n; ++control) {
+      for (std::size_t target = control + 1; target < n; ++target) {
+        if (LayerBit(delta, n, target, control)) {
+          layout.push_back({{"CX", {EncodeFlatQubitIndex(control), EncodeFlatQubitIndex(target)}}});
+        }
+      }
+    }
+    for (std::size_t a = 0; a < n; ++a) {
+      for (std::size_t b = a + 1; b < n; ++b) {
+        if (LayerBit(gamma, n, a, b)) {
+          layout.push_back({{"CZ", {EncodeFlatQubitIndex(a), EncodeFlatQubitIndex(b)}}});
+        }
+      }
+      if (LayerBit(gamma, n, a, a)) {
+        layout.push_back({{"S", {EncodeFlatQubitIndex(a)}}});
+      }
+    }
+  }
+
+  std::vector<PauliOperator> IntendedSignedImages(
+      const BravyiMaslovLayers& layers) {
+    const auto n = layers.numQubits;
+    CircuitLayout prefix;
+    AppendReferenceBorel(prefix, n, layers.gamma2, layers.delta2);
+    for (std::size_t q = 0; q < n; ++q) {
+      if (PackedBit(layers.pauliZ, q)) {
+        prefix.push_back({{"Z", {EncodeFlatQubitIndex(q)}}});
+      }
+      if (PackedBit(layers.pauliX, q)) {
+        prefix.push_back({{"X", {EncodeFlatQubitIndex(q)}}});
+      }
+    }
+    auto images = StabilizerState::ConjugatePauliOperators(PauliGenerators(n), prefix);
+    std::vector<std::size_t> destinationOf(n);
+    for (std::size_t destination = 0; destination < n; ++destination) {
+      destinationOf[layers.permutation[destination]] = destination;
+    }
+    for (auto& image : images) {
+      std::map<QubitCoordinates, char> relabeled;
+      for (const auto& [coordinate, letter] : image.second) {
+        relabeled.emplace(EncodeFlatQubitIndex(destinationOf.at(DecodeFlatQubitIndex(coordinate))), letter);
+      }
+      image.second = std::move(relabeled);
+    }
+    CircuitLayout suffix;
+    for (std::size_t q = 0; q < n; ++q) {
+      if (PackedBit(layers.hadamards, q)) {
+        suffix.push_back({{"H", {EncodeFlatQubitIndex(q)}}});
+      }
+    }
+    AppendReferenceBorel(suffix, n, layers.gamma1, layers.delta1);
+    return StabilizerState::ConjugatePauliOperators(images, suffix);
+  }
+
+  // Small-n exhaustive enumeration of the canonical free bits, not random draws.
+  struct FreeLayerBit {
+      unsigned int field;
+      std::size_t row;
+      std::size_t column;
+      bool symmetric;
+  };
+
+  std::vector<FreeLayerBit> FreeBits(
+      const BravyiMaslovLayers& layers) {
+    std::vector<FreeLayerBit> bits;
+    const std::size_t n = layers.numQubits;
+    for (std::size_t i = 0; i < n; ++i) {
+      bits.push_back({2, i, i, false});
+      if (PackedBit(layers.hadamards, i)) {
+        bits.push_back({0, i, i, false});
+      }
+      for (std::size_t j = 0; j < i; ++j) {
+        bits.push_back({2, i, j, true});
+        bits.push_back({3, i, j, false});
+        const bool hi = PackedBit(layers.hadamards, i);
+        const bool hj = PackedBit(layers.hadamards, j);
+        const bool less = layers.permutation[i] < layers.permutation[j];
+        if ((hi && hj) || (hi && !hj && less) || (!hi && hj && !less)) {
+          bits.push_back({0, i, j, true});
+        }
+        if ((!hi && hj) || (hi && hj && !less) || (!hi && !hj && less)) {
+          bits.push_back({1, i, j, false});
+        }
+      }
+    }
+    return bits;
+  }
+
+  unsigned int MallowsExponent(
+      const BravyiMaslovLayers& layers) {
+    std::vector<std::uint32_t> remaining(layers.numQubits);
+    std::iota(remaining.begin(), remaining.end(), 0U);
+    unsigned int exponent = 0;
+    for (std::size_t i = 0; i < layers.numQubits; ++i) {
+      const auto it = std::find(remaining.begin(), remaining.end(), layers.permutation[i]);
+      const auto k = static_cast<unsigned int>(it - remaining.begin() + 1);
+      exponent += PackedBit(layers.hadamards, i) ? 2 * remaining.size() - k : k - 1;
+      remaining.erase(it);
+    }
+    return exponent;
+  }
+
+  std::uint64_t ImageKey(
+      std::size_t n, const std::vector<PauliImage>& images, bool signedImages) {
+    std::uint64_t result = 0;
+    for (const auto& [x, z, sign] : images) {
+      result = (result << (2 * n)) | x | (z << n);
+      if (signedImages) {
+        result = (result << 1) | sign;
+      }
+    }
+    return result;
+  }
+
+  void CheckExhaustiveGroup(
+      std::size_t n, bool includePaulis, std::uint64_t expectedSize) {
+    std::unordered_set<std::uint64_t> distinct;
+    distinct.reserve(expectedSize);
+    std::uint64_t total = 0;
+    auto layers = IdentityLayers(n);
+    std::vector<std::uint32_t> permutation = layers.permutation;
+    do {
+      for (std::uint64_t h = 0; h < (1ULL << n); ++h) {
+        layers = IdentityLayers(n);
+        layers.permutation = permutation;
+        layers.hadamards[0] = h;
+        const auto bits = FreeBits(layers);
+        const auto firstFree = std::count_if(bits.begin(), bits.end(), [](const auto& b) { return b.field < 2; });
+        // Exact weights: P(h,p)=2^exponent/product(4^m-1); free bits contribute
+        // 2^-(firstFree+n*n+2*n). Thus every signed parameterization has weight
+        // exactly 1/[2^(n*n+2*n)*product(4^m-1)] iff exponent == firstFree.
+        ASSERT_EQ(MallowsExponent(layers), firstFree);
+        std::array<std::vector<std::uint64_t>*, 4> fields = {
+            &layers.gamma1, &layers.delta1, &layers.gamma2, &layers.delta2};
+        for (std::uint64_t assignment = 0; assignment < (1ULL << bits.size()); ++assignment) {
+          // Gray-code iteration changes one free bit between adjacent assignments.
+          if (assignment != 0) {
+            const auto& bit = bits[std::countr_zero(assignment)];
+            auto& matrix = *fields[bit.field];
+            matrix[bit.row] ^= 1ULL << bit.column;
+            if (bit.symmetric) {
+              matrix[bit.column] ^= 1ULL << bit.row;
+            }
+          }
+          const std::uint64_t pauliCount = includePaulis ? 1ULL << (2 * n) : 1;
+          for (std::uint64_t pauli = 0; pauli < pauliCount; ++pauli) {
+            layers.pauliX[0] = pauli & ((1ULL << n) - 1);
+            layers.pauliZ[0] = pauli >> n;
+            const auto images = SignedImages(n, ConstructCliffordCircuit(layers));
+            distinct.insert(ImageKey(n, images, includePaulis));
+            ++total;
+          }
+        }
+      }
+    } while (std::next_permutation(permutation.begin(), permutation.end()));
+    EXPECT_EQ(total, expectedSize);
+    EXPECT_EQ(distinct.size(), expectedSize);  // Equal weights + bijection, not just coverage.
+  }
+
+}  // namespace
+
+TEST(
+    CliffordUnitaryCircuitGeneration, IntendedUnitaryAcrossRegistersAndLevels) {
+  for (auto n : {1U, 2U, 3U, 5U, 10U, 20U, 35U, 63U, 64U, 65U, 85U, 127U, 128U}) {
+    for (std::uint64_t seed = 0; seed < 20; ++seed) {
+      SCOPED_TRACE("n=" + std::to_string(n) + " seed=" + std::to_string(seed));
+      const auto layers = SampleBravyiMaslovLayers(n, seed);
+      const auto expected = IntendedSignedImages(layers);
+      for (auto level : {0U, 1U}) {
+        const auto layout = GenerateCliffordUnitaryCircuit(n, level, seed);
+        EXPECT_EQ(StabilizerState::ConjugatePauliOperators(PauliGenerators(n), layout), expected);
+        EXPECT_EQ(Random::GenerateRandomCliffordUnitaryCircuit(n, level, seed), layout);
+        for (const auto& cycle : layout) {
+          ASSERT_FALSE(cycle.empty());
+          std::set<QubitCoordinates> occupied;
+          for (const auto& [operation, coordinates] : cycle) {
+            ASSERT_TRUE(operation == "H" || operation == "S" || operation == "CX");
+            if (operation == "CX") {
+              EXPECT_EQ(coordinates.size() % 2, 0u);
+            }
+            for (const auto& coordinate : coordinates) {
+              EXPECT_LT(DecodeFlatQubitIndex(coordinate), n);
+              EXPECT_TRUE(occupied.insert(coordinate).second);
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+TEST(
+    CliffordUnitaryCircuitGeneration, ExhaustiveUniformSignedOneAndTwoQubitGroups) {
+  CheckExhaustiveGroup(1, true, 24);
+  CheckExhaustiveGroup(2, true, 11520);
+}
+
+TEST(
+    CliffordUnitaryCircuitGeneration, ExhaustiveThreeQubitSymplecticGroup) {
+  // Pauli choices independently supply all 2^(2n) sign patterns.
+  CheckExhaustiveGroup(3, false, 1451520);
+}
+
+TEST(
+    CliffordUnitaryCircuitGeneration, ExactMallowsWeightIdentityThroughSixQubits) {
+  for (std::size_t n = 1; n <= 6; ++n) {
+    auto layers = IdentityLayers(n);
+    do {
+      for (std::uint64_t h = 0; h < (1ULL << n); ++h) {
+        layers.hadamards[0] = h;
+        const auto bits = FreeBits(layers);
+        const auto firstFree = std::count_if(bits.begin(), bits.end(), [](const auto& b) { return b.field < 2; });
+        ASSERT_EQ(MallowsExponent(layers), firstFree) << "n=" << n;
+      }
+    } while (std::next_permutation(layers.permutation.begin(), layers.permutation.end()));
+  }
+}
+
+TEST(
+    CliffordUnitaryCircuitGeneration, SeedZeroMaxAndDefaultOverloads) {
+  for (auto seed : {0ULL, std::numeric_limits<unsigned long long>::max()}) {
+    EXPECT_EQ(GenerateCliffordUnitaryCircuit(65, 1, seed), GenerateCliffordUnitaryCircuit(65, 1, seed));
+  }
+  EXPECT_NO_THROW(Random::GenerateRandomCliffordUnitaryCircuit(1));
+  EXPECT_NO_THROW(Random::GenerateRandomCliffordUnitaryCircuit(1, 0));
+  EXPECT_THROW(Random::GenerateRandomCliffordUnitaryCircuit(2, 3), std::invalid_argument);
+}
+
+TEST(
+    CliffordUnitaryCircuitGeneration, DeclaredWidthSurvivesEmptyAndUntouchedBodies) {
+  const std::string circuitId = "NativeWidthFixture";
+  const std::vector<QubitCoordinates> registerQubits = {{0}, {1}, {2}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> configs = {
+      {PauliEigenstate{}, {{PauliOperator{}, circuitId}}}};
+  for (const auto& body : std::vector<CircuitLayout>{{}, {{{"H", {{0}}}}}}) {
+    for (const std::string scheme : {"None", "CliNR(1|960101)"}) {
+      Noise noise("Depolarizing[GateLevel(1|10)]", {1e-4, 1e-4, 1});
+      Encoding encoding(scheme);
+      encoding().Initialize({{circuitId, body}}, configs, noise, false, false, "StabilizerState", 3);
+      EXPECT_EQ(encoding().GetLogicalQubitCount(), 3u);
+      EXPECT_EQ(encoding().GetEncodedQubitCount(), scheme == "None" ? 3u : 10u);
+      EXPECT_EQ(encoding().GetLogicalCircuit(), body);
+      EXPECT_EQ(encoding().GetLogicalQubits(), registerQubits);
+    }
+  }
+  Noise noise("Depolarizing", {1e-4, 1e-4, 1});
+  Encoding encoding("None");
+  const std::unordered_map<std::string, CircuitLayout> outside = {{circuitId, {{{"H", {{3}}}}}}};
+  EXPECT_THROW(encoding().Initialize(outside, configs, noise, false, false, "StabilizerState", 3), std::invalid_argument);
+  const std::unordered_map<std::string, CircuitLayout> identity = {{circuitId, {}}};
+  EXPECT_THROW(encoding().Initialize(identity, configs, noise, false, false, "StabilizerState", 0), std::invalid_argument);
+  EXPECT_THROW(encoding().Initialize({}, configs, noise, false, false), std::invalid_argument);
+  const std::unordered_map<std::string, CircuitLayout> malformed = {{circuitId, {{{"H", {{0, 0, 0, 0, 1}}}}}}};
+  EXPECT_THROW(encoding().Initialize(malformed, configs, noise, false, false, "StabilizerState", 3), std::invalid_argument);
+  // One-qubit identity is a valid uniform sample, not grounds to resample.
+  for (const std::string scheme : {"None", "CliNR(1|960113)"}) {
+    Encoding single(scheme);
+    single().Initialize(identity, configs, noise, false, false, "StabilizerState", 1);
+    EXPECT_EQ(single().GetLogicalQubitCount(), 1u);
+    EXPECT_EQ(single().GetEncodedQubitCount(), scheme == "None" ? 1u : 4u);
+    EXPECT_TRUE(single().GetLogicalCircuit().empty());
+  }
+}
+
+TEST(
+    CliffordUnitaryCircuitGeneration, CachedRegisterWidthAndUnitaryIdRanges) {
+  // The global test environment redirects Resources and Results into Testing/.
+  WriteTestNoiseConfigFile("native_clifford_logical_spam.json", R"json({
+    "useTwoQubitChannels": false,
+    "relativePhysicalMetricValues": true,
+    "logicalNoise": {"gates": "NONE", "initialization": true, "measurement": true},
+    "physicalNoise": [
+      {"gateType": "RZ", "channel": "Depolarizing", "channelInfidelity": 1.0},
+      {"gateType": "MZ", "channel": "Depolarizing", "channelInfidelity": 1.0}
+    ]
+  })json");
+  std::filesystem::create_directories(GetRandomCircuitDir());
+  for (std::uint64_t id = 960110; id <= 960111; ++id) {
+    const CircuitLayout body = id == 960110 ? CircuitLayout{} : CircuitLayout{{{"H", {{0}}}}};
+    const std::string args = "Unitary|3|" + std::to_string(id);
+    const auto file = GetRandomCircuitDir() / ("Unitary_3_" + std::to_string(id) + ".bin");
+    SaveCircuitLayout(body, file);
+    const auto [loaded, width, depth] = Random::GetRandomCircuit(Random::ParseAttributes(args));
+    EXPECT_EQ(loaded, body);
+    EXPECT_EQ(width, 3u);
+    EXPECT_EQ(depth, body.size());
+    for (const std::string scheme : {"None", "CliNR(1|960112)"}) {
+      Random circuit("Random(" + args + ")", "Depolarizing[GateLevel(1|10)]", {1e-4, 1e-4, 1}, "ChannelInfidelity(WRST)", scheme, {"Native"}, "StabilizerState", false);
+      EXPECT_EQ(circuit.encoding().GetLogicalQubitCount(), 3u);
+      EXPECT_EQ(circuit.encoding().GetLogicalCircuit(), body);
+      for (const auto& [identifier, expectation] : circuit.GetIdealCircuitObservableExpectation()) {
+        EXPECT_NEAR(expectation, 1.0, 1e-12) << identifier;
+      }
+    }
+    EXPECT_EQ(LoadCircuitLayout(file), body);
+    // Explicit logical SPAM initializes and reads out every wire, even when
+    // the cached unitary body is completely empty. Built-in GateLevel and
+    // CircuitLevel deliberately keep logical boundary SPAM ideal.
+    for (const std::string scheme : {"None", "CliNR(1|960114)"}) {
+      Random circuit("Random(" + args + ")", "Depolarizing[LocalizationFile(native_clifford_logical_spam.json)]", {1e-4, 1e-4, 1}, "ChannelInfidelity(WRST)", scheme, {"Native"}, "StabilizerState", false);
+      EXPECT_TRUE(Random::HasSPAMErrors(args, circuit.noise));
+      const auto& logical = circuit.encoding().GetLogicalCircuit();
+      ASSERT_FALSE(logical.empty());
+      EXPECT_EQ(logical.front().at("RZ").size(), 3u);
+      EXPECT_EQ(logical.back().at("MZ").size(), 3u);
+      EXPECT_EQ(circuit.encoding().GetLogicalQubitCount(), 3u);
+    }
+  }
+  const auto components = Random::GetComponentCircuitConfigurations("Unitary|3|1:10");
+  ASSERT_EQ(components.size(), 10u);
+  EXPECT_EQ(components.front(), "Random(Unitary|3|1)");
+  EXPECT_EQ(components.back(), "Random(Unitary|3|10)");
+}

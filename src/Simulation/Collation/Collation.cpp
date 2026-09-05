@@ -79,7 +79,8 @@ static CollatedEstimatorData GetCollatedDataByEstimator(
     std::size_t maxFaultCount,
     bool forceCollation,
     NoisePlacement noisePlacement,
-    double decompositionApproximationTolerance);
+    double decompositionApproximationTolerance,
+    double convergenceThreshold);
 
 ////////////////////////////////////////////////////////////
 /// @brief Discovers direct-simulation data below a resolved experiment directory.
@@ -201,7 +202,8 @@ void Collation(
     const std::size_t maxFaultCount,
     const bool forceCollation,
     NoisePlacement noisePlacement,
-    const double decompositionApproximationTolerance) {
+    const double decompositionApproximationTolerance,
+    const double convergenceThreshold) {
   if (confidenceLevel <= 0.0 || confidenceLevel >= 100.0) {
     throw std::invalid_argument("Collation: confidenceLevel must be in (0, 100).");
   }
@@ -264,7 +266,8 @@ void Collation(
           maxFaultCount,
           forceCollation,
           noisePlacement,
-          decompositionApproximationTolerance);
+          decompositionApproximationTolerance,
+          convergenceThreshold);
       for (auto& [estimator, series] : collatedDataByEstimator) {
         componentEncodingCollatedResultsByEstimator[estimator][componentEncoding] =
             std::move(series.first);
@@ -441,7 +444,8 @@ std::vector<std::vector<double>> GetCollatedData(
     const std::size_t maxFaultCount,
     const bool forceCollation,
     NoisePlacement noisePlacement,
-    const double decompositionApproximationTolerance) {
+    const double decompositionApproximationTolerance,
+    const double convergenceThreshold) {
   const auto dataByEstimator = GetCollatedDataByEstimator(
       circuitConfig,
       encodingScheme,
@@ -464,7 +468,8 @@ std::vector<std::vector<double>> GetCollatedData(
       maxFaultCount,
       forceCollation,
       noisePlacement,
-      decompositionApproximationTolerance);
+      decompositionApproximationTolerance,
+      convergenceThreshold);
   if (dataByEstimator.size() != 1) {
     throw std::invalid_argument(
         "GetCollatedData: multiple estimators produce separate result series; "
@@ -495,7 +500,8 @@ static CollatedEstimatorData GetCollatedDataByEstimator(
     const std::size_t maxFaultCount,
     const bool forceCollation,
     NoisePlacement noisePlacement,
-    const double decompositionApproximationTolerance) {
+    const double decompositionApproximationTolerance,
+    const double convergenceThreshold) {
   if (confidenceLevel <= 0.0 || confidenceLevel >= 100.0) {
     throw std::invalid_argument(
         "GetCollatedData: confidenceLevel must be in (0, 100).");
@@ -573,7 +579,8 @@ static CollatedEstimatorData GetCollatedDataByEstimator(
         curveFittingMode,
         estimators,
         plotExtension,
-        batchSize);
+        batchSize,
+        convergenceThreshold);
   }
 
   CollatedEstimatorData dataByEstimator;
@@ -631,7 +638,8 @@ void CollateData(
     const std::string& curveFittingMode,
     const std::vector<std::string>& estimators,
     const std::string& plotExtension,
-    const std::size_t batchSize) {
+    const std::size_t batchSize,
+    const double convergenceThreshold) {
   (void)noiseScheme;
   (void)plotExtension;
   const bool useIS = std::find(estimators.begin(), estimators.end(), "IS") != estimators.end();
@@ -738,7 +746,7 @@ void CollateData(
         "", xValues, yValues, yVariances, yLowerCIValues, yUpperCIValues);
     return;
   } else {
-    const auto noiseParameters = experiment.GetNoiseParameters();
+    const auto noiseParameters = experiment.GetNoiseParameters(decoderName);
     const auto channelInfidelities = experiment.GetChannelInfidelityList();
     ProgressBar progressBar(resolution);
     const bool encodingSupportsRejection = Encoding::CheckRejectionSupport(encodingScheme);
@@ -765,7 +773,9 @@ void CollateData(
       const auto coveredChannelInfidelities = experiment.GetChannelInfidelityList(noiseParameter);
       const auto relevantFaultCounts = experiment.GetFaultCountsWithDataOnDisk(noiseParameter, decoderName);
       if (relevantFaultCounts.empty()) {
-        continue;
+        throw std::runtime_error(
+            "CollateData: no raw fault-count data for selected reference " +
+            ToScientificString(noiseParameter, 12) + " and decoder " + decoderName + ".");
       }
       if (useIS || useRIS) {
         experiment.UpdateNoiseParameter(noiseParameter, *relevantFaultCounts.begin());
@@ -872,25 +882,22 @@ void CollateData(
                 ToScientificString(noiseParameter) /
                 (std::to_string(fitEndpointFaultCount) + "_cumulative_stats.bin");
 
-            if (std::filesystem::exists(referenceEndpointStatsFile)) {
+            if (std::filesystem::exists(referenceEndpointStatsFile) &&
+                experiment.HasSharedConditionalFaultDistribution({noiseParameter, channelInfidelity})) {
               const auto referenceStats = ReadExperimentStatsFromFile(referenceEndpointStatsFile);
-              const double referenceTrials = referenceStats.totalNumTrials;
-              const double referenceExpectationSum = referenceStats.totalExpectationSum;
-
-              if (referenceTrials > 0.0) {
-                const double referenceMean =
-                    std::clamp(referenceExpectationSum / referenceTrials, 0.0, 1.0);
-                const double referenceVariance =
-                    referenceMean * (1.0 - referenceMean) / referenceTrials;
-                const int endpointKind =
-                    ClassifyFaultStratum(referenceMean, referenceVariance, 1.0, true);
-
-                if (endpointKind == 1) {
-                  faultDataNIS[fitEndpointFaultCount] = {
-                      (referenceMean < 0.5) ? 0.0 : 1.0,
-                      0.0};
-                } else if (endpointKind == 2) {
-                  faultDataNIS[fitEndpointFaultCount] = {0.5, 0.0};
+              if (referenceStats.totalNumTrials > 0.0 && referenceStats.totalWeightSum > 0.0) {
+                const auto [referenceMean, referenceVariance, lowerCI, upperCI] = ComputeNISEstimators(
+                    referenceStats.totalWeightSum,
+                    referenceStats.totalWeightExpectSum,
+                    referenceStats.totalSqrWeightExpectSum,
+                    referenceStats.totalSqrWeightSqrExpectSum,
+                    referenceStats.totalSqrWeightSum,
+                    confidenceLevel);
+                (void)lowerCI;
+                (void)upperCI;
+                if (std::isfinite(referenceMean) && referenceMean >= 0.0 && referenceMean <= 1.0 &&
+                    std::isfinite(referenceVariance) && referenceVariance >= 0.0) {
+                  faultDataNIS[fitEndpointFaultCount] = {referenceMean, referenceVariance};
                 }
               }
             }
@@ -950,7 +957,8 @@ void CollateData(
                 {},
                 {fitEndpointFaultCount, true},
                 projectedFaultDistributions,
-                conditionalFaultDistributionSamplesByPhysicalMetric);
+                conditionalFaultDistributionSamplesByPhysicalMetric,
+                convergenceThreshold);
         (void)parameterInfo;
         estimatorStatsByPhysicalMetric = std::move(logicalEstimatorStats);
         for (const auto& [channelKey, channelData] : faultDataByChannel) {
@@ -976,7 +984,8 @@ void CollateData(
                 {},
                 {fitEndpointFaultCount, true},
                 targetFaultDistribution,
-                conditionalFaultDistributionSamplesByPhysicalMetric);
+                conditionalFaultDistributionSamplesByPhysicalMetric,
+                convergenceThreshold);
         (void)parameterInfo;
         for (auto& [physicalMetricKey, estimatorStats] : logicalEstimatorStats) {
           estimatorStatsByPhysicalMetric[physicalMetricKey] = std::move(estimatorStats);

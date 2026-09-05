@@ -1974,9 +1974,7 @@ TEST_F(NoiseTest, LocalizationNoiseParametersCacheInvalidatesOnResetFlag) {
         GetLocalizationDir() / noise.localization().GetLocalizationIdentifier(true) /
         noise.GetNoiseIdentifier(true) / noise.GetPhysicalMetric(true) /
         encoding().GetEncodingIdentifier(true) / "SingleGate" /
-        ("Range_" + std::to_string(QuantizeDouble(1e-4)) +
-         "_" + std::to_string(QuantizeDouble(1e-2)) +
-         "_Acceptance_" +
+        ("Acceptance_" +
          std::to_string(QuantizeDouble(0.85)));
     const auto staleFile = cacheDir / "stale_noise_parameters.bin";
     {

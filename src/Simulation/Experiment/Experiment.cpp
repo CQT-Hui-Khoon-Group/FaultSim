@@ -23,6 +23,7 @@
 #include <filesystem>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <random>
 #include <stdexcept>
 
@@ -623,7 +624,7 @@ std::pair<bool, ProgressStats> Experiment::Converged(
 
     if (interpolateFaultCounts && faultCount == adaptiveHighK &&
         !maxEndpointProbeCompleted) {
-      RecordMaxFaultEndpointStratum(faultCount, estimators);
+      RecordMaxFaultEndpointStratum(faultCount, estimators, confidenceLevel, convergenceThreshold);
     }
   }
 
@@ -918,7 +919,8 @@ Experiment::ModelData(
     const std::map<
         std::int64_t,
         std::vector<std::vector<std::pair<std::size_t, double>>>>&
-        conditionalFaultDistributionSamplesByPhysicalMetric) const {
+        conditionalFaultDistributionSamplesByPhysicalMetric,
+    const double convergenceThreshold) const {
   const std::size_t shiftFaultCountLeft = IdealFaultCountUpperBound();
   const auto& circuitIdeals = circuit().GetIdealCircuitObservableExpectation();
   const auto idealIt = circuitIdeals.find(circuitConfig);
@@ -967,6 +969,7 @@ Experiment::ModelData(
     return normalizedWeights;
   };
 
+  /// @brief Fitted shape, endpoint statistics, and weighted observations for one logistic curve.
   struct LogisticFitResult {
     double asymptoteBottom = 0.5;
     double shiftB = 0.0;
@@ -975,6 +978,8 @@ Experiment::ModelData(
     bool hasEndpointAnchor = false;
     std::size_t endpointFaultCount = 0;
     double endpointMean = 0.5;
+    /// @brief Estimator variance retained for a resolved right-asymptote observation.
+    double endpointVariance = 0.0;
     bool endpointAnchorAssumed = false;
     std::size_t rowCount = 0;
     bool succeeded = false;
@@ -988,7 +993,8 @@ Experiment::ModelData(
   };
 
   const auto FitLogisticModel =
-      [&](const std::map<std::size_t, std::tuple<double, double>>& sourceFaultData) {
+      [&](const std::map<std::size_t, std::tuple<double, double>>& sourceFaultData,
+          std::optional<bool> resolvedEndpoint = std::nullopt) {
         LogisticFitResult fit;
         std::map<std::size_t, std::tuple<double, double>> fitSourceFaultData = sourceFaultData;
         bool hasMaxSampledFaultCount = false;
@@ -1007,27 +1013,21 @@ Experiment::ModelData(
         if (hasFitEndpointFaultCount) {
           const auto endpointIt = fitSourceFaultData.find(fitEndpointFaultCount);
           const bool endpointWasObserved = endpointIt != fitSourceFaultData.end();
-          int stratumKind = 3;
-          double endpointObservedMean = 0.5;
-          if (endpointWasObserved) {
-            const auto [maxMean, maxVariance] = endpointIt->second;
-            endpointObservedMean = maxMean;
-            stratumKind = ClassifyFaultStratum(maxMean, maxVariance, asymptoteTop, true);
-          } else if (hasMaxSampledFaultCount) {
-            const auto [maxMean, maxVariance] = fitSourceFaultData.at(maxSampledFaultCount);
-            endpointObservedMean = maxMean;
-            stratumKind = ClassifyFaultStratum(maxMean, maxVariance, asymptoteTop, true);
-          }
-
-          fit.endpointMean = 0.5;
-          if (stratumKind == 1) {
-            fit.endpointMean = (endpointObservedMean < 0.5) ? 0.0 : 1.0;
-          }
+          const bool resolved = endpointWasObserved && resolvedEndpoint.value_or(
+              IsResolvedFidelityEndpoint(
+                  std::get<0>(endpointIt->second),
+                  std::get<1>(endpointIt->second),
+                  confidenceLevel,
+                  convergenceThreshold));
+          fit.endpointAnchorAssumed = !resolved;
+          fit.endpointMean = resolved ? std::get<0>(endpointIt->second) : 0.5;
+          fit.endpointVariance = resolved ? std::get<1>(endpointIt->second) : 0.0;
           fit.asymptoteBottom = fit.endpointMean;
           fit.hasEndpointAnchor = true;
           fit.endpointFaultCount = fitEndpointFaultCount;
-          fit.endpointAnchorAssumed = !endpointWasObserved || stratumKind == 3;
-          fitSourceFaultData[fitEndpointFaultCount] = {fit.endpointMean, 0.0};
+          if (!resolved) {
+            fitSourceFaultData[fitEndpointFaultCount] = {0.5, 0.0};
+          }
         }
 
         const auto normalizedFitWeightByFaultCount = NormalizedFitWeight(fitSourceFaultData);
@@ -1157,18 +1157,21 @@ Experiment::ModelData(
   constexpr double normalizedConstraintTarget = 1.0;
   constexpr double normalizedConstraintTolerance = 1e-4;
 
-  if (applyProjectedOrderFit) {
-    projectedOrderContext.faultCounts = predictorFit.fittedFaultCounts;
-    projectedOrderContext.observedFidelities = predictorFit.observedFidelities;
-    projectedOrderContext.squaredResidualWeights = predictorFit.squaredResidualWeights;
+  const auto ApplyProjectedOrderFit = [&](LogisticFitResult& fit) {
+    if (!applyProjectedOrderFit) {
+      return;
+    }
+    projectedOrderContext.faultCounts = fit.fittedFaultCounts;
+    projectedOrderContext.observedFidelities = fit.observedFidelities;
+    projectedOrderContext.squaredResidualWeights = fit.squaredResidualWeights;
     projectedOrderContext.projectedFaultDistributions = projectedFaultDistributions;
     projectedOrderContext.shiftFaultCountLeft = shiftFaultCountLeft;
-    projectedOrderContext.endpointFaultCount = predictorFit.endpointFaultCount;
+    projectedOrderContext.endpointFaultCount = fit.endpointFaultCount;
     projectedOrderContext.asymptoteTop = asymptoteTop;
-    projectedOrderContext.asymptoteBottom = predictorFit.asymptoteBottom;
+    projectedOrderContext.asymptoteBottom = fit.asymptoteBottom;
     projectedOrderContext.targetOrder = targetOrder;
     projectedOrderContext.projectedOrderTolerance = 0.01;
-    projectedOrderContext.enforceEndpoint = predictorFit.hasEndpointAnchor;
+    projectedOrderContext.enforceEndpoint = fit.hasEndpointAnchor;
 
     alglib::real_1d_array parameters;
     parameters.setlength(3);
@@ -1213,7 +1216,7 @@ Experiment::ModelData(
     alglib::real_1d_array parameterScales;
     parameterScales.setlength(3);
     parameterScales[0] = std::max(1.0, maximumShiftB);
-    parameterScales[1] = std::max(1.0, predictorFit.scaleC);
+    parameterScales[1] = std::max(1.0, fit.scaleC);
     parameterScales[2] = std::max(1.0, projectedOrderContext.targetOrder);
 
     alglib::real_1d_array nonlinearLowerBounds = "[-1.0, -inf]";
@@ -1252,11 +1255,12 @@ Experiment::ModelData(
           "Experiment::ModelData: projected-order fit violates its constraints");
     }
 
-    predictorFit.shiftB = parameters[0];
-    predictorFit.scaleC = parameters[1];
-    predictorFit.steepnessG = parameters[2];
+    fit.shiftB = parameters[0];
+    fit.scaleC = parameters[1];
+    fit.steepnessG = parameters[2];
     projectedOrderFitApplied = true;
-  }
+  };
+  ApplyProjectedOrderFit(predictorFit);
 
   if (predictorFit.succeeded) {
     Eigen::Matrix3d information = Eigen::Matrix3d::Zero();
@@ -1399,7 +1403,66 @@ Experiment::ModelData(
     lowerCIValues.reserve(faultCountSize);
     upperCIValues.reserve(faultCountSize);
 
-    if (CovarianceDiagonalIsValid) {
+    const bool bootstrapEndpoint = fitForSeries.succeeded &&
+        !fitForSeries.endpointAnchorAssumed && fitForSeries.endpointVariance > 0.0;
+    if (bootstrapEndpoint) {
+      std::random_device randomDevice;
+      std::mt19937 rng(randomDevice());
+      std::normal_distribution<double> normalDist(0.0, 1.0);
+      std::array<std::vector<double>, 3> parameterSamples;
+      std::size_t acceptedSampleCount = 0;
+      constexpr std::size_t maxSampleAttempts = sampleCount * 100;
+      for (std::size_t attempt = 0;
+           attempt < maxSampleAttempts && acceptedSampleCount < sampleCount;
+           ++attempt) {
+        auto sampledFaultData = faultData;
+        for (auto& [faultCount, stats] : sampledFaultData) {
+          auto& [mean, variance] = stats;
+          if (faultCount > shiftFaultCountLeft && std::isfinite(mean) &&
+              mean >= 0.0 && mean <= 1.0 && std::isfinite(variance) && variance > 0.0) {
+            mean = std::clamp(mean + std::sqrt(variance) * normalDist(rng), 0.0, 1.0);
+          }
+        }
+        LogisticFitResult sampledFit;
+        try {
+          sampledFit = FitLogisticModel(sampledFaultData, true);
+          ApplyProjectedOrderFit(sampledFit);
+        } catch (const alglib::ap_error&) {
+          continue;
+        } catch (const std::runtime_error&) {
+          continue;
+        }
+        if (!sampledFit.succeeded || sampledFit.report.terminationtype <= 0 ||
+            !std::isfinite(sampledFit.shiftB) ||
+            !std::isfinite(sampledFit.scaleC) || !std::isfinite(sampledFit.steepnessG)) {
+          continue;
+        }
+        for (std::size_t faultIndex = 0; faultIndex < faultCountSize; ++faultIndex) {
+          fitSamplesByFaultIndex[faultIndex].push_back(EvaluateLogistic(
+              faultCounts[faultIndex], sampledFit.asymptoteBottom,
+              sampledFit.shiftB, sampledFit.scaleC, sampledFit.steepnessG));
+        }
+        parameterSamples[0].push_back(sampledFit.shiftB);
+        parameterSamples[1].push_back(sampledFit.scaleC);
+        parameterSamples[2].push_back(sampledFit.steepnessG);
+        ++acceptedSampleCount;
+      }
+      if (acceptedSampleCount != sampleCount) {
+        throw std::runtime_error("Experiment::ModelData: insufficient valid endpoint bootstrap refits.");
+      }
+      const std::array<double, 3> nominalParameters = {
+          fitForSeries.shiftB, fitForSeries.scaleC, fitForSeries.steepnessG};
+      for (std::size_t index = 0; index < parameterSamples.size(); ++index) {
+        const double mean = std::accumulate(
+            parameterSamples[index].begin(), parameterSamples[index].end(), 0.0) / sampleCount;
+        double variance = 0.0;
+        for (const double value : parameterSamples[index]) {
+          variance += (value - mean) * (value - mean);
+        }
+        parameterCIs[index] = {nominalParameters[index], zScore * std::sqrt(variance / (sampleCount - 1))};
+      }
+      fitSamplesAvailable = true;
+    } else if (CovarianceDiagonalIsValid) {
       for (auto& samples : fitSamplesByFaultIndex) {
         samples.reserve(sampleCount);
       }
@@ -1625,26 +1688,21 @@ Experiment::ModelData(
 }
 
 bool Experiment::RecordAdaptiveCurveEndpoint(
-    const std::string& circuitConfig,
     const std::map<std::size_t, std::tuple<double, double>>& faultData,
-    const std::unordered_map<std::string, double>& circuitIdeals,
-    AdaptiveCurveState& curveState) const {
+    AdaptiveCurveState& curveState,
+    double confidenceLevel,
+    double convergenceThreshold) const {
   const auto highEndpointIt = faultData.find(adaptiveHighK);
   if (highEndpointIt == faultData.end()) {
     return false;
   }
 
   const auto [mean, variance] = highEndpointIt->second;
-  const auto idealIt = circuitIdeals.find(circuitConfig);
-  const double idealAnchor = idealIt != circuitIdeals.end()
-      ? std::clamp(idealIt->second, 0.0, 1.0)
-      : 1.0;
-  const int stratumKind = ClassifyFaultStratum(mean, variance, idealAnchor, true);
-  const double endpointMean = stratumKind == 1 ? (mean < 0.5 ? 0.0 : 1.0) : 0.5;
-  curveState.anchorMean = endpointMean;
-  curveState.anchorVariance = 0.0;
-  curveState.assumedHalfEndpoint = (stratumKind == 3);
-  curveState.constantPlateauEndpoint = (stratumKind == 1 || stratumKind == 2);
+  const bool resolved = IsResolvedFidelityEndpoint(mean, variance, confidenceLevel, convergenceThreshold);
+  curveState.anchorMean = resolved ? mean : 0.5;
+  curveState.anchorVariance = resolved ? variance : 0.0;
+  curveState.assumedHalfEndpoint = !resolved;
+  curveState.constantPlateauEndpoint = resolved;
   curveState.endpointRecorded = true;
   return true;
 }
@@ -1762,7 +1820,9 @@ std::set<std::size_t> Experiment::AdaptiveSamples(
                   {},
                   {},
                   {0, false},
-                  adaptiveFaultDistribution);
+                  adaptiveFaultDistribution,
+                  {},
+                  convergenceThreshold);
           (void)(baselineParameterCIs);
           (void)(baselineFitSeries);
           auto [fullLogicalStats, fullParameterCIs, fullFitSeries] =
@@ -1774,7 +1834,9 @@ std::set<std::size_t> Experiment::AdaptiveSamples(
                   {},
                   {},
                   {0, false},
-                  adaptiveFaultDistribution);
+                  adaptiveFaultDistribution,
+                  {},
+                  convergenceThreshold);
           (void)(fullParameterCIs);
           (void)(fullFitSeries);
 
@@ -1830,7 +1892,7 @@ std::set<std::size_t> Experiment::AdaptiveSamples(
         }
 
         if (!curveState.endpointRecorded &&
-            !RecordAdaptiveCurveEndpoint(circuitConfig, faultData, circuitIdeals, curveState)) {
+            !RecordAdaptiveCurveEndpoint(faultData, curveState, confidenceLevel, convergenceThreshold)) {
           continue;
         }
 
@@ -1849,7 +1911,8 @@ std::set<std::size_t> Experiment::AdaptiveSamples(
               NormalDistributionQuantile(confidenceLevel) *
               std::sqrt(std::max(0.0, plateauVariance));
           const double unresolvedPlateauAmplitude =
-              std::abs(plateauMean - endpointAnchorMean) + plateauHalfCI;
+              std::abs(plateauMean - endpointAnchorMean) + plateauHalfCI +
+              NormalDistributionQuantile(confidenceLevel) * std::sqrt(curveState.anchorVariance);
           if (unresolvedPlateauAmplitude <= maximumUnresolvedPlateauAmplitude) {
             curveState.stopped = true;
             curveState.hasBisectBracket = false;
@@ -2312,7 +2375,12 @@ bool Experiment::CollationUpToDate(
       decoderName,
       GetNoisePlacement(),
       circuit().noise.GetDecompositionApproximationTolerance());
-  const auto noiseParameters = GetNoiseParameters();
+  std::vector<double> noiseParameters;
+  try {
+    noiseParameters = GetNoiseParameters(decoderName);
+  } catch (const std::runtime_error&) {
+    return false;
+  }
   for (const auto& referenceChannelInfidelity : noiseParameters) {
     const auto relevantFaultCounts = GetFaultCountsWithDataOnDisk(referenceChannelInfidelity, decoderName);
     if (relevantFaultCounts.empty()) {
@@ -2345,51 +2413,19 @@ bool Experiment::CollationUpToDate(
 
 std::vector<double> Experiment::GetChannelInfidelityList(
     double noiseParameter) const {
-  auto [lowerBound, upperBound, resolution] = circuit().noise.GetChannelInfidelityRange();
-  std::vector<double> channelInfidelities = GenerateRange(lowerBound, upperBound, resolution);
-
-  double listLowerBound = lowerBound;
-  double listUpperBound = upperBound;
-  if (noiseParameter != -1) {
-    std::tie(listLowerBound, listUpperBound) = circuit().noise.localization().GetCoveredRange(noiseParameter);
-  }
-  if (Verbose()) {
-    std::cout << "Lower Bound: " << listLowerBound << "\n";
-    std::cout << "Upper Bound: " << listUpperBound << "\n";
-  }
-
-  for (const auto& channelInfidelity : channelInfidelities) {
-    if (Verbose()) {
-      std::cout << channelInfidelity << "\n";
-    }
-  }
+  const auto [lowerBound, upperBound, resolution] = circuit().noise.GetChannelInfidelityRange();
+  const auto channelInfidelities = GenerateRange(lowerBound, upperBound, resolution);
   if (noiseParameter == -1) {
     return channelInfidelities;
   }
-
   if (!useRejectionSampling) {
     return {noiseParameter};
   }
 
   std::vector<double> coveredInfidelities;
-  coveredInfidelities.reserve(channelInfidelities.size());
-  for (const auto& channelInfidelity : channelInfidelities) {
-    const std::int64_t channelInfidelityLane =
-        QuantizeDouble(channelInfidelity);
-    const std::int64_t listLowerBoundLane =
-        QuantizeDouble(listLowerBound);
-    const std::int64_t listUpperBoundLane =
-        QuantizeDouble(listUpperBound);
-    const bool includesLowerBound =
-        listLowerBoundLane == QuantizeDouble(lowerBound);
-    const bool singletonRange =
-        listLowerBoundLane == listUpperBoundLane;
-    if (((singletonRange &&
-          channelInfidelityLane == listLowerBoundLane) ||
-         channelInfidelityLane > listLowerBoundLane ||
-         (includesLowerBound &&
-          channelInfidelityLane == listLowerBoundLane)) &&
-        channelInfidelityLane <= listUpperBoundLane) {
+  for (const double channelInfidelity : channelInfidelities) {
+    if (QuantizeDouble(circuit().noise.localization().GetReferenceNoiseParameter(channelInfidelity)) ==
+        QuantizeDouble(noiseParameter)) {
       coveredInfidelities.push_back(channelInfidelity);
     }
   }
@@ -2518,18 +2554,49 @@ void Experiment::LoadCumulativeStatsForActiveStratum() {
   batchStatistics = std::move(loadedStatistics);
 }
 
-std::vector<double> Experiment::GetNoiseParameters() const {
+std::vector<double> Experiment::GetNoiseParameters(const std::string& decoderName) const {
   if (!useRejectionSampling) {
     const auto [lowerBound, upperBound, resolution] =
         circuit().noise.GetChannelInfidelityRange();
     return GenerateRange(lowerBound, upperBound, resolution);
   }
 
+  std::optional<std::vector<double>> availableReferences;
+  if (!decoderName.empty()) {
+    availableReferences.emplace();
+    const auto paths = GetExperimentPaths();
+    const auto decoder = Decoding::ConstructDecoderIdentifier(decoderName);
+    if (paths.contains(decoder)) {
+      const auto directory = DATA_PATH / paths.at(decoder);
+      if (std::filesystem::exists(directory)) {
+        for (const auto& entry : std::filesystem::directory_iterator(directory)) {
+          if (!entry.is_directory()) {
+            continue;
+          }
+          const auto name = entry.path().filename().string();
+          std::size_t consumed = 0;
+          double reference;
+          try {
+            reference = std::stod(name, &consumed);
+          } catch (const std::exception&) {
+            continue;
+          }
+          if (consumed == name.size() && std::isfinite(reference) && reference >= 0.0 &&
+              !GetFaultCountsWithDataOnDisk(reference, decoder).empty()) {
+            availableReferences->push_back(reference);
+          }
+        }
+      }
+    }
+    std::sort(availableReferences->begin(), availableReferences->end());
+  }
+
   return circuit().noise.localization().GetNoiseParameters(
       circuit().GetCircuitIdentifier(true),
       circuit().noise,
       circuit().encoding,
-      minimumRejectionAcceptance);
+      minimumRejectionAcceptance,
+      availableReferences);
 }
 
 std::vector<std::pair<std::size_t, double>> Experiment::GetFaultDistribution(double noiseParameter) const {
@@ -2653,7 +2720,9 @@ void Experiment::StageActiveStratumFromBatchStatistics(
 
 void Experiment::RecordMaxFaultEndpointStratum(
     const std::size_t faultCount,
-    const std::vector<std::string>& estimators) {
+    const std::vector<std::string>& estimators,
+    double confidenceLevel,
+    double convergenceThreshold) {
   maxEndpointProbeCompleted = true;
   bool hasAllEstimatorEndpoints = true;
   for (const auto& estimator : estimators) {
@@ -2687,19 +2756,13 @@ void Experiment::RecordMaxFaultEndpointStratum(
           continue;
         }
         const auto [mean, variance] = faultIt->second;
-        const auto& circuitIdeals = circuit().GetIdealCircuitObservableExpectation();
-        const auto idealIt = circuitIdeals.find(circuitConfig);
-        const double idealAnchor = idealIt != circuitIdeals.end()
-            ? std::clamp(idealIt->second, 0.0, 1.0)
-            : 1.0;
-        const int stratumKind = ClassifyFaultStratum(mean, variance, idealAnchor, true);
-        const double endpointMean = stratumKind == 1 ? (mean < 0.5 ? 0.0 : 1.0) : 0.5;
+        const bool resolved = IsResolvedFidelityEndpoint(mean, variance, confidenceLevel, convergenceThreshold);
         AdaptiveCurveState& curveState =
             adaptiveCurveStates[estimator][decoderName][circuitConfig];
-        curveState.anchorMean = endpointMean;
-        curveState.anchorVariance = 0.0;
-        curveState.assumedHalfEndpoint = (stratumKind == 3);
-        curveState.constantPlateauEndpoint = (stratumKind == 1 || stratumKind == 2);
+        curveState.anchorMean = resolved ? mean : 0.5;
+        curveState.anchorVariance = resolved ? variance : 0.0;
+        curveState.assumedHalfEndpoint = !resolved;
+        curveState.constantPlateauEndpoint = resolved;
         curveState.endpointRecorded = true;
       }
     }

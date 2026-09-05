@@ -207,19 +207,10 @@ TEST(StabilizerPerformance, BenchmarkRandomCliffordCircuits) {
                   << ": generating..." << std::flush;
       }
 
-      CircuitLayout circuit;
-      try {
-        circuit = Random::GenerateRandomCliffordUnitaryCircuit(numQubits);
-        circuit.emplace_back();
-        for (std::size_t q = 0; q < numQubits; ++q) {
-          circuit.back()["MZ"].push_back(EncodeFlatQubitIndex(q));
-        }
-      } catch (const std::exception& e) {
-        if (verbose) {
-          std::cerr << "\n  Warning: Failed to generate circuit " << (circuitIdx + 1)
-                    << " for " << numQubits << " qubits: " << e.what() << std::endl;
-        }
-        continue;
+      auto circuit = Random::GenerateRandomCliffordUnitaryCircuit(numQubits, 1, circuitIdx);
+      circuit.emplace_back();
+      for (std::size_t q = 0; q < numQubits; ++q) {
+        circuit.back()["MZ"].push_back(EncodeFlatQubitIndex(q));
       }
 
       std::size_t layoutBytes = ApproximateCircuitLayoutBytes(circuit);

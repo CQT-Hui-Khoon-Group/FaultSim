@@ -196,7 +196,8 @@ void Collate(
                     cfg.maxFaultCount,
                     cfg.forceCollation,
                     cfg.noisePlacement,
-                    cfg.decompositionApproximationTolerance);
+                    cfg.decompositionApproximationTolerance,
+                    cfg.convergenceThreshold);
               } catch (const std::exception& e) {
                 std::cerr << "\r\033[K\033[1A\033[2KERROR: Could not collate data for this configuration!\n"
                           << "\t" << e.what() << "\n\n";
