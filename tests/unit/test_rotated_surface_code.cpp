@@ -1397,7 +1397,7 @@ TEST_F(RotatedSurfaceCodeTest, UsesMirroredHookSafeCnotScheduleIncludingBoundari
 ////////////////////////////////////////////////////////////
 /// @brief Verify fault-free memory returns a native result with unit fidelity.
 ////////////////////////////////////////////////////////////
-TEST_F(RotatedSurfaceCodeTest, FaultFreeMemoryProducesUnitFidelityAndNoSkippedWorkflow) {
+TEST_F(RotatedSurfaceCodeTest, FaultFreeMemoryProducesUnitFidelity) {
   Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
   Noise noise("Depolarizing[CodeCapacity]", ROTATED_TEST_NOISE_RANGE);
   InitializeRotatedEncoding(
@@ -1418,7 +1418,7 @@ TEST_F(RotatedSurfaceCodeTest, FaultFreeMemoryProducesUnitFidelityAndNoSkippedWo
 ////////////////////////////////////////////////////////////
 /// @brief Verify ideal initialization completes on the StateVector backend.
 ////////////////////////////////////////////////////////////
-TEST_F(RotatedSurfaceCodeTest, IdealInitializationUsesBackendIndependentMeasurementConditioning) {
+TEST_F(RotatedSurfaceCodeTest, StateVectorIdealInitializationSucceeds) {
   Encoding encoding("RotatedSurfaceCode(3)", "StateVector");
   Noise noise("Depolarizing[CodeCapacity]", ROTATED_TEST_NOISE_RANGE);
   const PauliEigenstate initialization{{{0}, {'Z', true}}};
@@ -1526,7 +1526,7 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelProjectionFaultOutcomesAreColdCacheDe
 ////////////////////////////////////////////////////////////
 /// @brief Verify concurrent fault-outcome cache misses return matching outcome digests.
 ////////////////////////////////////////////////////////////
-TEST_F(RotatedSurfaceCodeTest, ConcurrentFaultOutcomeCacheMissesProduceOneValidArtifact) {
+TEST_F(RotatedSurfaceCodeTest, ConcurrentFaultOutcomeCacheMissesReturnMatchingOutcomes) {
   const ScopedRotatedResourcesRoot resourcesRoot(
       GetTestResourcesPath() / "RotatedConcurrentFaultOutcomeCacheTest");
   const auto BuildDigest = [] {
@@ -1665,7 +1665,7 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelProjectionFaultOutcomesDependOnNoiseP
 ////////////////////////////////////////////////////////////
 /// @brief Verify MWPM corrects selected idle-data faults through t for all memory components.
 ////////////////////////////////////////////////////////////
-TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmMemoryCorrectsFaultCountsThroughT) {
+TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmMemoryCorrectsSampledIdleDataFaultsThroughT) {
   constexpr double noiseParameter = 1e-3;
   const std::tuple<double, double, std::size_t> fixedNoiseRange{noiseParameter, noiseParameter, 1};
   const std::vector<std::string> memoryComponents =
@@ -1744,7 +1744,7 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmMemoryCorrectsFaultCountsThroughT
 ////////////////////////////////////////////////////////////
 /// @brief Verify the AVG decoder context corrects selected idle-data faults through t.
 ////////////////////////////////////////////////////////////
-TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmAverageMemoryCompositeCorrectsFaultCountsThroughT) {
+TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmAverageMemoryCorrectsSampledIdleDataFaultsThroughT) {
   constexpr double noiseParameter = 1e-3;
   const std::tuple<double, double, std::size_t> fixedNoiseRange{noiseParameter, noiseParameter, 1};
   const std::vector<std::string> memoryComponents =
@@ -1808,7 +1808,7 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmAverageMemoryCompositeCorrectsFau
 ////////////////////////////////////////////////////////////
 /// @brief Verify MWPM corrects all returned nonsynthetic single-fault outcomes at distance three.
 ////////////////////////////////////////////////////////////
-TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmCorrectsEverySingleStabilizerFaultAtDistanceThree) {
+TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmCorrectsAllEnumeratedSingleFaultOutcomesAtDistanceThree) {
   const ScopedRotatedResourcesRoot resourcesRoot(
       GetTestResourcesPath() / "RotatedSingleStabilizerFaultTest");
   constexpr double noiseParameter = 1e-3;
@@ -2071,7 +2071,7 @@ TEST_F(RotatedSurfaceCodeTest, DISABLED_CircuitLevelMwpmCorrectsSampledStabilize
 ////////////////////////////////////////////////////////////
 /// @brief Check near-randomized readout in the all-sites singleton-XOR approximation.
 ////////////////////////////////////////////////////////////
-TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmKMaxMemorySamplesAreNonIdeal) {
+TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmSingletonXorKMaxSamplesAreNonIdeal) {
   constexpr double noiseParameter = 1e-3;
   constexpr int samplesPerComponent = 20;
   constexpr double randomizedTolerance = 0.351;
@@ -2230,7 +2230,7 @@ TEST_F(RotatedSurfaceCodeTest, CnotCreatesBellStabilizerExpectation) {
 ////////////////////////////////////////////////////////////
 /// @brief Check CNOT route diagnostic endpoints, path length, and rotation flag.
 ////////////////////////////////////////////////////////////
-TEST_F(RotatedSurfaceCodeTest, CnotRouteRecordsSpaceTimePathAndRotationFusion) {
+TEST_F(RotatedSurfaceCodeTest, CnotRouteRecordsSpaceTimePathAndRotationFusionFlag) {
   Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
   Noise noise("Depolarizing[CodeCapacity]", ROTATED_TEST_NOISE_RANGE);
   CircuitLayout body = {

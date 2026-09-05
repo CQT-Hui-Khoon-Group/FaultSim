@@ -275,7 +275,7 @@ TEST_F(SteaneCssInitializationTest, IdealRun_AllSixPauliLabels_SameBasisFidelity
 ////////////////////////////////////////////////////////////
 /// @brief Check that explicit +Z initialization contains transversal RZ preparation and at least six MZ targets.
 ////////////////////////////////////////////////////////////
-TEST_F(SteaneCssInitializationTest, NoisyResetCircuit_PlusZ_ProductPrepThenXThenZSyndrome) {
+TEST_F(SteaneCssInitializationTest, NoisyResetCircuit_PlusZ_HasProductPrepAndSyndromeMeasurements) {
   const PauliEigenstate initializationState = BuildLogicalPrepState("+Z");
   Encoding encoding("SteaneCode(1|1)", "StabilizerState");
   Noise noise = MakeNoiselessDepolarizing();
@@ -300,7 +300,7 @@ TEST_F(SteaneCssInitializationTest, NoisyResetCircuit_PlusZ_ProductPrepThenXThen
 ////////////////////////////////////////////////////////////
 /// @brief Check that explicit +X initialization contains transversal RX preparation and at least six MZ targets, but no transversal RZ.
 ////////////////////////////////////////////////////////////
-TEST_F(SteaneCssInitializationTest, NoisyResetCircuit_PlusX_ProductPrepThenZThenXSyndrome) {
+TEST_F(SteaneCssInitializationTest, NoisyResetCircuit_PlusX_HasProductPrepAndSyndromeMeasurements) {
   const PauliEigenstate initializationState = BuildLogicalPrepState("+X");
   Encoding encoding("SteaneCode(1|1)", "StabilizerState");
   Noise noise = MakeNoiselessDepolarizing();
@@ -320,7 +320,7 @@ TEST_F(SteaneCssInitializationTest, NoisyResetCircuit_PlusX_ProductPrepThenZThen
 ////////////////////////////////////////////////////////////
 /// @brief Check that explicit +Y initialization contains transversal RX preparation and at least seven St targets.
 ////////////////////////////////////////////////////////////
-TEST_F(SteaneCssInitializationTest, NoisyResetCircuit_PlusY_IncludesTransversalStAfterXPrep) {
+TEST_F(SteaneCssInitializationTest, NoisyResetCircuit_PlusY_ContainsXPrepAndStOperations) {
   const PauliEigenstate initializationState = BuildLogicalPrepState("+Y");
   Encoding encoding("SteaneCode(1|1)", "StabilizerState");
   Noise noise = MakeNoiselessDepolarizing();

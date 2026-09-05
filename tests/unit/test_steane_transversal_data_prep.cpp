@@ -551,7 +551,7 @@ class SteaneTransversalDataPrepTest : public ::testing::Test {
 ////////////////////////////////////////////////////////////
 /// @brief Record both preparation means and require unit same-basis fidelity only for encoded initialization.
 ////////////////////////////////////////////////////////////
-TEST_F(SteaneTransversalDataPrepTest, SameBasis_TransversalVsEncodedLogicalInitialization) {
+TEST_F(SteaneTransversalDataPrepTest, SameBasis_EncodedInitializationIsUnityAndTransversalMeanIsRecorded) {
   Encoding encoding("SteaneCode(1|1)", "StabilizerState");
   Noise noise = MakeNoiselessDepolarizing();
   const SteaneTransversalExperimentContext context = BuildExperimentContext(encoding, noise);
@@ -583,9 +583,9 @@ TEST_F(SteaneTransversalDataPrepTest, SameBasis_TransversalVsEncodedLogicalIniti
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify same basis transversal is generally not unit fidelity.
+/// @brief The fixed-seed transversal result differs from encoded preparation for at least one label.
 ////////////////////////////////////////////////////////////
-TEST_F(SteaneTransversalDataPrepTest, SameBasis_TransversalIsGenerallyNotUnitFidelity) {
+TEST_F(SteaneTransversalDataPrepTest, SameBasis_SeededTransversalDiffersFromEncodedForAtLeastOneLabel) {
   Encoding encoding("SteaneCode(1|1)", "StabilizerState");
   Noise noise = MakeNoiselessDepolarizing();
   const SteaneTransversalExperimentContext context = BuildExperimentContext(encoding, noise);
@@ -694,7 +694,7 @@ TEST_F(SteaneTransversalDataPrepTest, SyndromeParities_YTransversalPrep_NotAllPl
 ////////////////////////////////////////////////////////////
 /// @brief Require the seeded transversal +X preparation/+Z readout mean to differ substantially from one half.
 ////////////////////////////////////////////////////////////
-TEST_F(SteaneTransversalDataPrepTest, CrossBasis_TransversalReadoutIsUniform) {
+TEST_F(SteaneTransversalDataPrepTest, CrossBasis_FixedSeedTransversalReadoutMeanIsNotHalf) {
   Encoding encoding("SteaneCode(1|1)", "StabilizerState");
   Noise noise = MakeNoiselessDepolarizing();
   const SteaneTransversalExperimentContext context = BuildExperimentContext(encoding, noise);

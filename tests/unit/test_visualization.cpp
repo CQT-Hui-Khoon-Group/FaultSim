@@ -506,7 +506,7 @@ TEST_F(VisualizationTest, MakeMonoSubtitlePartial) {
 ///////////////////////////////////////////
 /// @brief GetTimestamp function
 ///////////////////////////////////////////
-TEST_F(VisualizationTest, GetTimestamp) {
+TEST_F(VisualizationTest, TimestampHasCalendarAndMicrosecondFormat) {
     std::string timestamp1 = GetTimestamp();
     std::string timestamp2 = GetTimestamp();
     
@@ -709,7 +709,7 @@ TEST_F(VisualizationTest, BuildRejectionRangesGnuplotCommandUsesGeneratedLogTick
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify build gnuplot command generated log tics render with gnuplot.
+/// @brief Verify generated logarithmic ticks render to a nonempty file with the PNG signature.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandGeneratedLogTicsRenderWithGnuplot) {
     if (std::system("command -v gnuplot >/dev/null 2>&1") != 0) {
@@ -737,7 +737,13 @@ TEST_F(VisualizationTest, BuildGnuplotCommandGeneratedLogTicsRenderWithGnuplot) 
 
     ExecuteGnuplotCommand(BuildGnuplotCommand(config));
 
-    EXPECT_TRUE(std::filesystem::exists(imageFile));
+    ASSERT_TRUE(std::filesystem::exists(imageFile));
+    ASSERT_GT(std::filesystem::file_size(imageFile), 8u);
+    std::ifstream image(imageFile, std::ios::binary);
+    std::string signature(8, '\0');
+    image.read(signature.data(), 8);
+    ASSERT_EQ(image.gcount(), 8);
+    EXPECT_EQ(signature, std::string("\x89PNG\r\n\x1a\n", 8));
 }
 
 ///////////////////////////////////////////
@@ -911,7 +917,7 @@ TEST_F(VisualizationTest, ColorEdgeCases) {
 ////////////////////////////////////////////////////////////
 /// @brief Verify compute significant fault count range zero variance exclusion.
 ////////////////////////////////////////////////////////////
-TEST_F(VisualizationTest, ComputeSignificantFaultCountRangeZeroVarianceExclusion) {
+TEST_F(VisualizationTest, AutomaticFaultCountRangeRetainsZeroVarianceStrata) {
     const std::vector<std::vector<double>> probabilitySeries = {
         {0.0, 1.0, 2.0, 3.0},
         {0.4, 0.3, 0.2, 0.1}};
@@ -1048,7 +1054,7 @@ TEST_F(VisualizationTest, AggregateCompositeFaultCountMapsDoesNotComplementNonWo
 ////////////////////////////////////////////////////////////
 /// @brief Verify build fault count trial count labels aggregates overlapping components.
 ////////////////////////////////////////////////////////////
-TEST_F(VisualizationTest, BuildFaultCountTrialCountLabelsAggregatesOverlappingComponents) {
+TEST_F(VisualizationTest, TrialCountLabelsAverageOverlappingComponentCounts) {
     const std::vector<std::vector<double>> componentA = {
         {0.0, 1.0, 2.0},
         {1.0, 0.5, 0.1},

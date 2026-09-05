@@ -151,7 +151,7 @@ namespace {
   }
 
   ////////////////////////////////////////////////////////////
-  /// @brief Check local cancellations and scheduling without changing signed generator images.
+  /// @brief Check cancellation examples, dependency blocking, and execution-cycle assignment.
   ////////////////////////////////////////////////////////////
   TEST(
       CliffordUnitaryCircuitGeneration, OptimizerAndSchedule) {

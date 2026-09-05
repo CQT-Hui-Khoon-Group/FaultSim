@@ -62,13 +62,14 @@ protected:
     }
 
     ///////////////////////////////////////////
-    /// @brief Creates a stabilizer state with deterministic RNG state for reproducible tests.
+    /// @brief Construct an all-zero register with coordinates matching backend indices.
     ///
     /// @param numQubits Number of qubits in the test state.
-    /// @return A reproducibly initialized stabilizer state.
+    /// @return State initialized using the fixture RNG and registered coordinates.
     ///////////////////////////////////////////
     StabilizerState CreateKnownState(std::size_t numQubits) {
-        StabilizerState state(numQubits, rng);
+        StabilizerState state(0, rng);
+        for (std::uint16_t qubit = 0; qubit < numQubits; ++qubit) state.AddQubits({{qubit}});
         return state;
     }
 
@@ -190,7 +191,7 @@ TEST_F(StabilizerStateComprehensiveTest, BasicConstruction) {
 ///
 /// Checks Pauli dispatch and compares X² with the initial one-qubit state.
 ///////////////////////////////////////////
-TEST_F(StabilizerStateComprehensiveTest, PauliGates) {
+TEST_F(StabilizerStateComprehensiveTest, PauliDispatchAndXSquaredOnZeroState) {
     StabilizerState state(1, rng);
     
     // Test X gate
@@ -223,48 +224,60 @@ TEST_F(StabilizerStateComprehensiveTest, PauliGates) {
 ///////////////////////////////////////////
 /// @brief Test Hadamard gate and its properties
 ///
-/// Exercises H on one and three qubits, including two successive calls.
-/// The resulting state after H² is not compared with its initial state here.
+/// Checks +X after H, +Z after H², and +X on each qubit after parallel H gates.
 ///////////////////////////////////////////
-TEST_F(StabilizerStateComprehensiveTest, HadamardGate) {
-    StabilizerState state(1, rng);
+TEST_F(StabilizerStateComprehensiveTest, HadamardPreparesPlusAndSquaresToIdentity) {
+    StabilizerState state = CreateKnownState(1);
     
     // Test H gate
     EXPECT_NO_THROW(state.H({0}));
+    EXPECT_DOUBLE_EQ(state.PeekPauliExpectation({false, {{{0}, 'X'}}}), 1.0);
     
     // Test H² = I property
-    StabilizerState state2(1, rng);
+    StabilizerState state2 = CreateKnownState(1);
     state2.H({0});
     state2.H({0}); // H² = I
+    EXPECT_DOUBLE_EQ(state2.PeekPauliExpectation({false, {{{0}, 'Z'}}}), 1.0);
     
     // Test multiple qubits
-    StabilizerState state3(3, rng);
+    StabilizerState state3 = CreateKnownState(3);
     EXPECT_NO_THROW(state3.H({0, 1, 2}));
+    for (const std::uint16_t qubit : {0, 1, 2}) {
+        EXPECT_DOUBLE_EQ(state3.PeekPauliExpectation({false, {{{qubit}, 'X'}}}), 1.0);
+    }
 }
 
 ///////////////////////////////////////////
 /// @brief Test S gate and its properties
 ///
-/// Exercises S and St, including four successive S calls; no S⁴ state comparison is made.
+/// Checks the +X → +Y → -X → -Y → +X orbit and reversal by St.
 ///////////////////////////////////////////
-TEST_F(StabilizerStateComprehensiveTest, SGate) {
-    StabilizerState state(1, rng);
+TEST_F(StabilizerStateComprehensiveTest, SRotatesPauliEigenstatesAndStReverses) {
+    StabilizerState state = CreateKnownState(1);
+    state.H({0});
     
     // Test S gate
     EXPECT_NO_THROW(state.S({0}));
+    EXPECT_DOUBLE_EQ(state.PeekPauliExpectation({false, {{{0}, 'Y'}}}), 1.0);
     
     // Test S⁴ = I property
-    StabilizerState state2(1, rng);
+    StabilizerState state2 = CreateKnownState(1);
+    state2.H({0});
     state2.S({0});
+    EXPECT_DOUBLE_EQ(state2.PeekPauliExpectation({false, {{{0}, 'Y'}}}), 1.0);
     state2.S({0});
+    EXPECT_DOUBLE_EQ(state2.PeekPauliExpectation({false, {{{0}, 'X'}}}), -1.0);
     state2.S({0});
+    EXPECT_DOUBLE_EQ(state2.PeekPauliExpectation({false, {{{0}, 'Y'}}}), -1.0);
     state2.S({0}); // S⁴ = I
+    EXPECT_DOUBLE_EQ(state2.PeekPauliExpectation({false, {{{0}, 'X'}}}), 1.0);
     
     // Test St gate (S†)
     EXPECT_NO_THROW(state.St({0}));
+    EXPECT_DOUBLE_EQ(state.PeekPauliExpectation({false, {{{0}, 'X'}}}), 1.0);
     
     // Test multiple qubits
-    StabilizerState state3(3, rng);
+    StabilizerState state3 = CreateKnownState(3);
     EXPECT_NO_THROW(state3.S({0, 1, 2}));
     EXPECT_NO_THROW(state3.St({0, 1, 2}));
 }
@@ -310,28 +323,32 @@ TEST_F(StabilizerStateComprehensiveTest, VAndWGates) {
 ///////////////////////////////////////////
 /// @brief Test square root gates
 ///
-/// Exercises SqrtX and SqrtXt. The constructed SqrtX² and X states are not compared here.
+/// Checks the -Y eigenstate after SqrtX, recovery by SqrtXt, and -Z after SqrtX².
 ///////////////////////////////////////////
-TEST_F(StabilizerStateComprehensiveTest, SquareRootGates) {
-    StabilizerState state(1, rng);
+TEST_F(StabilizerStateComprehensiveTest, SquareRootXSquaresToXAndInverseRestoresState) {
+    StabilizerState state = CreateKnownState(1);
     
     // Test SqrtX gate
     EXPECT_NO_THROW(state.SqrtX({0}));
+    EXPECT_DOUBLE_EQ(state.PeekPauliExpectation({false, {{{0}, 'Y'}}}), -1.0);
     
     // Test SqrtXt gate (SqrtX†)
     EXPECT_NO_THROW(state.SqrtXt({0}));
+    EXPECT_DOUBLE_EQ(state.PeekPauliExpectation({false, {{{0}, 'Z'}}}), 1.0);
     
     // Test that SqrtX² = X
-    StabilizerState state1(1, rng);
-    StabilizerState state2(1, rng);
+    StabilizerState state1 = CreateKnownState(1);
+    StabilizerState state2 = CreateKnownState(1);
     
     state1.SqrtX({0});
     state1.SqrtX({0}); // SqrtX²
     
     state2.X({0});
+    EXPECT_DOUBLE_EQ(state1.PeekPauliExpectation({false, {{{0}, 'Z'}}}), -1.0);
+    EXPECT_DOUBLE_EQ(state2.PeekPauliExpectation({false, {{{0}, 'Z'}}}), -1.0);
     
     // Test multiple qubits
-    StabilizerState state3(3, rng);
+    StabilizerState state3 = CreateKnownState(3);
     EXPECT_NO_THROW(state3.SqrtX({0, 1, 2}));
     EXPECT_NO_THROW(state3.SqrtXt({0, 1, 2}));
 }
@@ -341,7 +358,7 @@ TEST_F(StabilizerStateComprehensiveTest, SquareRootGates) {
 ///
 /// Checks that the listed composite operations complete without exceptions.
 ///////////////////////////////////////////
-TEST_F(StabilizerStateComprehensiveTest, CompositeGates) {
+TEST_F(StabilizerStateComprehensiveTest, CompositeGateDispatchSmoke) {
     StabilizerState state(1, rng);
     
     // Test VX dispatch (X followed by V).
@@ -407,7 +424,7 @@ TEST_F(StabilizerStateComprehensiveTest, CompositeGates) {
 ///
 /// Checks CNOT, CZ, and XCY dispatch without comparing resulting states.
 ///////////////////////////////////////////
-TEST_F(StabilizerStateComprehensiveTest, TwoQubitGates) {
+TEST_F(StabilizerStateComprehensiveTest, CnotCzAndXcyDispatchSmoke) {
     StabilizerState state(2, rng);
     
     // Test CNOT gate
@@ -429,34 +446,43 @@ TEST_F(StabilizerStateComprehensiveTest, TwoQubitGates) {
 ///////////////////////////////////////////
 /// @brief Test reset operations
 ///
-/// Checks that the listed reset operations complete without exceptions.
+/// Checks the requested eigenvalue after each signed Pauli reset and parallel +Y reset.
 ///////////////////////////////////////////
-TEST_F(StabilizerStateComprehensiveTest, ResetOperations) {
-    StabilizerState state(1, rng);
+TEST_F(StabilizerStateComprehensiveTest, PauliResetsPrepareRequestedEigenstates) {
+    StabilizerState state = CreateKnownState(1);
     
     // Test +Z reset
     EXPECT_NO_THROW(state.RZ({0}));
+    EXPECT_DOUBLE_EQ(state.PeekPauliExpectation({false, {{{0}, 'Z'}}}), 1.0);
     
     // Test -Z reset
     EXPECT_NO_THROW(state.R_Z({0}));
+    EXPECT_DOUBLE_EQ(state.PeekPauliExpectation({false, {{{0}, 'Z'}}}), -1.0);
     
     // Test +X reset
     EXPECT_NO_THROW(state.RX({0}));
+    EXPECT_DOUBLE_EQ(state.PeekPauliExpectation({false, {{{0}, 'X'}}}), 1.0);
     
     // Test -X reset
     EXPECT_NO_THROW(state.R_X({0}));
+    EXPECT_DOUBLE_EQ(state.PeekPauliExpectation({false, {{{0}, 'X'}}}), -1.0);
     
     // Test +Y reset
     EXPECT_NO_THROW(state.RY({0}));
+    EXPECT_DOUBLE_EQ(state.PeekPauliExpectation({false, {{{0}, 'Y'}}}), 1.0);
     
     // Test -Y reset
     EXPECT_NO_THROW(state.R_Y({0}));
+    EXPECT_DOUBLE_EQ(state.PeekPauliExpectation({false, {{{0}, 'Y'}}}), -1.0);
     
     // Test multiple qubits
-    StabilizerState state2(3, rng);
+    StabilizerState state2 = CreateKnownState(3);
     EXPECT_NO_THROW(state2.RZ({0, 1, 2}));
     EXPECT_NO_THROW(state2.RX({0, 1, 2}));
     EXPECT_NO_THROW(state2.RY({0, 1, 2}));
+    for (const std::uint16_t qubit : {0, 1, 2}) {
+        EXPECT_DOUBLE_EQ(state2.PeekPauliExpectation({false, {{{qubit}, 'Y'}}}), 1.0);
+    }
 }
 
 ///////////////////////////////////////////
@@ -740,7 +766,7 @@ TEST_F(StabilizerStateComprehensiveTest, GateEquivalences) {
 ///
 /// No invalid-index operation is executed by this test.
 ///////////////////////////////////////////
-TEST_F(StabilizerStateComprehensiveTest, ErrorHandling) {
+TEST_F(StabilizerStateComprehensiveTest, EmptyOperationsAndValidIndexAreAccepted) {
     // Test operations on empty state
     StabilizerState state(0, rng);
     
@@ -832,7 +858,7 @@ TEST_F(StabilizerStateComprehensiveTest, ComplexCircuitConstruction) {
 ///////////////////////////////////////////
 /// @brief Smoke-test ten-qubit gates and measurement result sizes; runtime is not measured.
 ///////////////////////////////////////////
-TEST_F(StabilizerStateComprehensiveTest, PerformanceWithLargerSystems) {
+TEST_F(StabilizerStateComprehensiveTest, TenQubitGateAndMeasurementSmoke) {
     // Test with 10 qubits
     StabilizerState state(10, rng);
     

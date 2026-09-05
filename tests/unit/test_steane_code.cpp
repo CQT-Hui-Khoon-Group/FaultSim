@@ -518,7 +518,7 @@ TEST_F(SteaneCodeTest, NativeMeasuredBodyDecodeToleratesMissingInitializationMea
 ////////////////////////////////////////////////////////////
 /// @brief Check the syndrome schedule's four-qubit H layers and total Z-measurement count.
 ////////////////////////////////////////////////////////////
-TEST_F(SteaneCodeTest, SyndromeScheduleUsesZThenXOrdering) {
+TEST_F(SteaneCodeTest, SyndromeScheduleHasTwoHadamardLayersAndMeasurements) {
   Encoding encoding("SteaneCode(1|3)", "StabilizerState");
   Noise noise("Depolarizing[GateLevel]", TEST_NOISE_RANGE);
   InitializeSteaneEncoding(encoding, noise, {{{"H", {{0}}}}});

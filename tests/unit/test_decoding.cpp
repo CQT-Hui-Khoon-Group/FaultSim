@@ -248,39 +248,9 @@ private:
 };
 
 ///////////////////////////////////////////
-/// @brief Decoder name parsing and noise-range validation
-///
-/// Verifies that public decoder identifiers parse cleanly and that configured
-/// noise ranges satisfy the numeric bounds expected by decoder setup.
-///////////////////////////////////////////
-TEST_F(DecodingTest, DecodingClassFunctionality) {
-    // Test that we can create supported decoding parameters
-    std::vector<std::string> decoderNames = {"MWPM", "Native"};
-    std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
-    
-    // Test that decoder names are valid for actual use
-    EXPECT_FALSE(decoderNames.empty());
-    EXPECT_EQ(decoderNames.size(), 2);
-    
-    // Test that we can parse decoder names
-    for (const auto& decoder : decoderNames) {
-        auto [type, args] = ParseParameterizedIdentifier(decoder);
-        EXPECT_EQ(type, decoder);
-        EXPECT_TRUE(args.empty());
-    }
-    
-    // Test noise range validation
-    auto [min, max, resolution] = noiseRange;
-    EXPECT_GE(min, 0.0);
-    EXPECT_LE(max, 1.0);
-    EXPECT_GT(resolution, 0);
-    EXPECT_LE(min, max);
-}
-
-///////////////////////////////////////////
 /// @brief Parse bare decoder names and arbitrary parameterized names without factory validation.
 ///////////////////////////////////////////
-TEST_F(DecodingTest, DecoderNameParsingFunctionality) {
+TEST_F(DecodingTest, GenericParserExtractsDecoderNamesAndArgumentText) {
     // Test that we can parse supported decoder names
     std::vector<std::string> validDecoderNames = {
         "MWPM",
@@ -310,7 +280,7 @@ TEST_F(DecodingTest, DecoderNameParsingFunctionality) {
 ///////////////////////////////////////////
 /// @brief Noise range validation
 ///////////////////////////////////////////
-TEST_F(DecodingTest, NoiseRangeFunctionality) {
+TEST_F(DecodingTest, DepolarizingNoiseConstructsAcrossConfiguredRanges) {
     // Test that noise ranges work with actual Noise class
     std::vector<std::tuple<double, double, std::size_t>> testRanges = {
         {0.001, 0.01, 5},
@@ -335,121 +305,9 @@ TEST_F(DecodingTest, NoiseRangeFunctionality) {
 }
 
 ///////////////////////////////////////////
-/// @brief Parse each name in several decoder-name lists.
-///////////////////////////////////////////
-TEST_F(DecodingTest, DecoderCombinationFunctionality) {
-    // Test various decoder combinations
-    std::vector<std::vector<std::string>> decoderCombinations = {
-        {"MWPM"},
-        {"Native"},
-        {"MWPM", "Native"}
-    };
-    
-    for (const auto& combination : decoderCombinations) {
-        EXPECT_FALSE(combination.empty());
-        
-        // Test that each decoder in the combination is valid
-        for (const auto& decoder : combination) {
-            EXPECT_FALSE(decoder.empty());
-            
-            // Test that we can parse each decoder name
-            auto [type, args] = ParseParameterizedIdentifier(decoder);
-            EXPECT_EQ(type, decoder);
-            EXPECT_TRUE(args.empty());
-        }
-    }
-}
-
-///////////////////////////////////////////
-/// @brief Check test-local linear-grid arithmetic for several noise ranges.
-///////////////////////////////////////////
-TEST_F(DecodingTest, NoiseParameterGenerationFunctionality) {
-    // Test various noise ranges and resolutions
-    std::vector<std::tuple<double, double, std::size_t>> testRanges = {
-        {0.001, 0.01, 5},
-        {0.01, 0.1, 10},
-        {0.1, 1.0, 20}
-    };
-    
-    for (const auto& range : testRanges) {
-        auto [min, max, resolution] = range;
-        
-        // Test that we can generate noise parameters
-        std::vector<double> noiseParams;
-        double stepSize = (max - min) / (resolution - 1);
-        
-        for (std::size_t i = 0; i < resolution; ++i) {
-            double param = min + i * stepSize;
-            noiseParams.push_back(param);
-        }
-        
-        EXPECT_EQ(noiseParams.size(), resolution);
-        EXPECT_DOUBLE_EQ(noiseParams.front(), min);
-        EXPECT_DOUBLE_EQ(noiseParams.back(), max);
-        
-        // Test that parameters are monotonically increasing
-        for (std::size_t i = 1; i < noiseParams.size(); ++i) {
-            EXPECT_GE(noiseParams[i], noiseParams[i-1]);
-        }
-    }
-}
-
-///////////////////////////////////////////
-/// @brief Compare literal decoder-name strings, including case variants.
-///////////////////////////////////////////
-TEST_F(DecodingTest, DecoderNameUniquenessFunctionality) {
-    // Test that different decoder names are unique
-    std::vector<std::string> decoderNames = {"MWPM", "Native"};
-    
-    for (std::size_t i = 0; i < decoderNames.size(); ++i) {
-        for (std::size_t j = i + 1; j < decoderNames.size(); ++j) {
-            EXPECT_NE(decoderNames[i], decoderNames[j]);
-        }
-    }
-    
-    // Test case sensitivity
-    std::vector<std::string> caseSensitiveNames = {"MWPM", "mwpm", "Mwpm", "mWpM"};
-    for (std::size_t i = 0; i < caseSensitiveNames.size(); ++i) {
-        for (std::size_t j = i + 1; j < caseSensitiveNames.size(); ++j) {
-            EXPECT_NE(caseSensitiveNames[i], caseSensitiveNames[j]);
-        }
-    }
-}
-
-///////////////////////////////////////////
-/// @brief Noise range mathematical properties
-///////////////////////////////////////////
-TEST_F(DecodingTest, NoiseRangeMathematicalProperties) {
-    // Test that noise ranges are mathematically valid
-    std::vector<std::tuple<double, double, std::size_t>> testRanges = {
-        {0.001, 0.1, 10},
-        {0.01, 0.5, 20},
-        {0.1, 0.9, 50}
-    };
-    
-    for (const auto& range : testRanges) {
-        auto [min, max, resolution] = range;
-        
-        // Test mathematical properties
-        EXPECT_GE(min, 0.0);
-        EXPECT_LE(max, 1.0);
-        EXPECT_GT(resolution, 0);
-        EXPECT_LE(min, max);
-        
-        // Test that resolution makes sense for the range
-        double rangeSize = max - min;
-        EXPECT_GE(rangeSize, 0.0);
-        
-        // Test that we can generate noise values within the range
-        double stepSize = rangeSize / (resolution - 1);
-        EXPECT_GE(stepSize, 0.0);
-    }
-}
-
-///////////////////////////////////////////
 /// @brief Check test-local naming patterns and generic parsing, not decoder registration.
 ///////////////////////////////////////////
-TEST_F(DecodingTest, DecoderNameValidationPatterns) {
+TEST_F(DecodingTest, GenericParserAcceptsBareDecoderLikeNames) {
     // Test valid naming patterns
     std::vector<std::string> validPatterns = {
         "MWPM",
@@ -489,7 +347,7 @@ TEST_F(DecodingTest, DecoderIdentifierNormalizationMapsNoneAndNative) {
 ///////////////////////////////////////////
 /// @brief Ensuring the native decoder is present does not duplicate its identifier.
 ///////////////////////////////////////////
-TEST_F(DecodingTest, GetDecoderIdentifiersIncludeNativeDoesNotDuplicateNative) {
+TEST_F(DecodingTest, GetDecoderIdentifiersEnsureNativeDoesNotDuplicateNative) {
     Decoding decodingWithNone({"None"});
     const auto idsFromNone = decodingWithNone.GetDecoderIdentifiers(true);
     EXPECT_EQ(idsFromNone.size(), 1u);
@@ -680,7 +538,7 @@ TEST_F(DecodingTest, MWPMEncodingContextWarmInitDoesNotReloadFaultOutcomes) {
 }
 
 ///////////////////////////////////////////
-/// @brief MWPM decodes a two-detector fault outcome into logical flips.
+/// @brief MWPM returns the exact two-detector correction without retaining syndrome state between calls.
 ///////////////////////////////////////////
 TEST_F(DecodingTest, MWPMTwoDetectorOutcomeReturnsLogicalFlip) {
     Detector detectorA{{QubitCoordinates{0, 0}, {0}}};
@@ -694,10 +552,15 @@ TEST_F(DecodingTest, MWPMTwoDetectorOutcomeReturnsLogicalFlip) {
     Decoding decoding({"MWPM"});
     decoding.Initialize({faultEvent}, noise);
 
+    EXPECT_TRUE(decoding.Decode({}).at("MWPM").empty());
     const auto result = decoding.Decode({detectorA, detectorB});
     ASSERT_TRUE(result.contains("MWPM"));
+    ASSERT_EQ(result.at("MWPM").size(), 1u);
     ASSERT_TRUE(result.at("MWPM").contains(QubitCoordinates{0}));
     EXPECT_EQ(result.at("MWPM").at(QubitCoordinates{0}), std::vector<char>{'Z'});
+    EXPECT_TRUE(decoding.Decode({}).at("MWPM").empty());
+    EXPECT_EQ(decoding.Decode({detectorB, detectorA}), result);
+    EXPECT_EQ(decoding.Decode({detectorA, detectorB}), result);
 }
 
 ///////////////////////////////////////////
@@ -1285,7 +1148,7 @@ TEST_F(DecodingTest, MWPMSameEndpointLowerWeightLogicalParityWins) {
 ///////////////////////////////////////////
 /// @brief Equivalent branches at one location sum their mutually exclusive probabilities.
 ///////////////////////////////////////////
-TEST_F(DecodingTest, DiagnosticMWPMEquivalentEdgeProbabilitiesShouldCombine) {
+TEST_F(DecodingTest, MWPMEquivalentExclusiveBranchesOutweighCompetingEdge) {
     Detector detectorA{{QubitCoordinates{0, 0}, {0}}};
     const FaultEvent emptyParityEvent = BuildSingleDetectorMwpmFaultEvent(
         detectorA,
@@ -1324,9 +1187,9 @@ TEST_F(DecodingTest, DiagnosticMWPMEquivalentEdgeProbabilitiesShouldCombine) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify diagnostic MWPM distinct parents on equivalent edge should combine.
+/// @brief Independent equivalent parents jointly outweigh the competing empty-parity edge.
 ////////////////////////////////////////////////////////////
-TEST_F(DecodingTest, DiagnosticMWPMDistinctParentsOnEquivalentEdgeShouldCombine) {
+TEST_F(DecodingTest, MWPMEquivalentIndependentParentsOutweighCompetingEdge) {
     Detector detectorA{{QubitCoordinates{0, 0}, {0}}};
     const FaultEvent emptyParityEvent = BuildSingleDetectorMwpmFaultEvent(
         detectorA,

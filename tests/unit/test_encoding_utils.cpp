@@ -71,7 +71,7 @@ TEST(EncodingUtils, GetComponentEncodingSchemesCliNR) {
 ////////////////////////////////////////////////////////////
 /// @brief Verify CliNR identifier normalization and invalid-attribute rejection.
 ////////////////////////////////////////////////////////////
-TEST(EncodingUtils, ConstructEncodingIdentifierCliNRPathKey) {
+TEST(EncodingUtils, ConstructEncodingIdentifierCliNRNormalizesAndRejectsInvalidAttributes) {
   EXPECT_EQ(Encoding::ConstructEncodingIdentifier("CliNR(1.0|1:2)"), "CliNR(1.0|1:2)");
   EXPECT_EQ(Encoding::ConstructEncodingIdentifier("CliNR(1.0|1:1)"), "CliNR(1.0|1:1)");
   EXPECT_EQ(Encoding::ConstructEncodingIdentifier("CliNR(1.0|1)"), "CliNR(1|1)");

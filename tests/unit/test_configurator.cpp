@@ -98,15 +98,36 @@ protected:
 };
 
 ///////////////////////////////////////////
-/// @brief Check generic identifier splitting without constructing Configurator.
+/// @brief Construct a configuration and verify PNG defaults and INI/CLI extension precedence.
 ///////////////////////////////////////////
 TEST_F(ConfiguratorTest, ConfiguratorConstruction) {
-    // Note: Configurator requires argc/argv parameters, so we test parameter parsing instead
-    // Test that we can parse parameterized identifiers
-    std::string circuitConfig = "Memory(+X)";
-    auto [circuitType, circuitArgs] = ParseParameterizedIdentifier(circuitConfig);
-    EXPECT_EQ(circuitType, "Memory");
-    EXPECT_FALSE(circuitArgs.empty());
+    const auto iniPath = testDir / "plot_extension.ini";
+    {
+        std::ofstream ini(iniPath);
+        ini << "[CodeInit]\nCircuitLayouts = Memory(+X)\nEncodings = None\n"
+            << "Noises = Depolarizing\nDecoders = Native\nSimulators = StabilizerState\n"
+            << "LogicalMetric = Infidelity\nPhysicalMetric = ChannelInfidelity(WRST)\n"
+            << "[CodeSim]\nBatchSize = 10\nConvergenceThreshold = 0.1\n"
+            << "MinPhysicalMetric = 1e-4\nMaxPhysicalMetric = 1e-3\nResolution = 2\n"
+            << "[DataProcessing]\nSweepFactors = ChannelInfidelity\nConfidenceLevel = 95\n"
+            << "Simulate = False\nCollate = False\nVisualize = False\n"
+            << "ResultsDirectory = " << GetTestResultsPath().string() << '\n'
+            << "DataDirectory = " << GetTestDataPath().string() << '\n'
+            << "LogsDirectory = " << GetTestLoggingPath().string() << '\n';
+    }
+    const std::string filename = iniPath.string();
+    const char* argv[] = {"FaultSim", filename.c_str()};
+    const Configurator defaults(2, const_cast<char**>(argv));
+    EXPECT_EQ(defaults.plotExtension, "png");
+    {
+        std::ofstream ini(iniPath, std::ios::app);
+        ini << "PlotExtension = svg\n";
+    }
+    const Configurator configured(2, const_cast<char**>(argv));
+    EXPECT_EQ(configured.plotExtension, "svg");
+    const char* overrideArgv[] = {"FaultSim", filename.c_str(), "-pe", "pdf"};
+    const Configurator overridden(4, const_cast<char**>(overrideArgv));
+    EXPECT_EQ(overridden.plotExtension, "pdf");
 }
 
 ////////////////////////////////////////////////////////////
@@ -537,33 +558,11 @@ TEST_F(ConfiguratorTest, LegacyMetricKeysThrow) {
     }
 }
 
-///////////////////////////////////////////
-/// @brief Check that the four fixture text files exist; their contents are not read here.
-///////////////////////////////////////////
-TEST_F(ConfiguratorTest, ConfigurationFileReading) {
-    // Note: Configurator requires argc/argv parameters, so we test file operations instead
-    
-    // Test reading circuit configuration
-    std::filesystem::path circuitConfigPath = testDir / "test_circuit_config.txt";
-    EXPECT_TRUE(std::filesystem::exists(circuitConfigPath));
-    
-    // Test reading encoding configuration
-    std::filesystem::path encodingConfigPath = testDir / "test_encoding_config.txt";
-    EXPECT_TRUE(std::filesystem::exists(encodingConfigPath));
-    
-    // Test reading noise configuration
-    std::filesystem::path noiseConfigPath = testDir / "test_noise_config.txt";
-    EXPECT_TRUE(std::filesystem::exists(noiseConfigPath));
-    
-    // Test reading decoder configuration
-    std::filesystem::path decoderConfigPath = testDir / "test_decoder_config.txt";
-    EXPECT_TRUE(std::filesystem::exists(decoderConfigPath));
-}
 
 ///////////////////////////////////////////
 /// @brief Check generic type/argument extraction for example component identifiers.
 ///////////////////////////////////////////
-TEST_F(ConfiguratorTest, ParameterParsingFunctionality) {
+TEST_F(ConfiguratorTest, ExampleIdentifiersSplitIntoTypeAndArguments) {
     // Test circuit parameter parsing
     std::string circuitConfig = "Memory(+X)";
     auto [circuitType, circuitArgs] = ParseParameterizedIdentifier(circuitConfig);
@@ -592,7 +591,7 @@ TEST_F(ConfiguratorTest, ParameterParsingFunctionality) {
 ///////////////////////////////////////////
 /// @brief Inspect parsed example identifiers without validating them through Configurator or component constructors.
 ///////////////////////////////////////////
-TEST_F(ConfiguratorTest, ConfigurationValidation) {
+TEST_F(ConfiguratorTest, ExampleComponentIdentifiersExposeExpectedArguments) {
     // Test valid circuit configurations
     std::vector<std::string> validCircuits = {
         "Memory(+X)",
@@ -663,239 +662,14 @@ TEST_F(ConfiguratorTest, ConfigurationValidation) {
     }
 }
 
-///////////////////////////////////////////
-/// @brief Recognize invalid example strings locally without exercising production rejection or exceptions.
-///////////////////////////////////////////
-TEST_F(ConfiguratorTest, ErrorHandlingInvalidConfigurations) {
-    // Test invalid circuit configurations
-    std::vector<std::string> invalidCircuits = {
-        "InvalidCircuit",
-        "Memory(InvalidState)",
-        "Random(Invalid)"
-    };
-    
-    for (const auto& circuit : invalidCircuits) {
-        auto [type, args] = ParseParameterizedIdentifier(circuit);
-        
-        if (type == "Memory" && args.find("Invalid") != std::string::npos) {
-            EXPECT_TRUE(true); // Invalid state detected
-        } else if (type == "Random" && args.find("Invalid") != std::string::npos) {
-            EXPECT_TRUE(true); // Invalid random circuit argument detected
-        } else if (type == "InvalidCircuit") {
-            EXPECT_TRUE(true); // Invalid circuit type detected
-        }
-    }
-    
-    // Test invalid encoding configurations
-    std::vector<std::string> invalidEncodings = {
-        "InvalidEncoding",
-        "RotatedSurfaceCode(invalid=5)",
-        "SteaneCode(invalid)"
-    };
-    
-    for (const auto& encoding : invalidEncodings) {
-        auto [type, args] = ParseParameterizedIdentifier(encoding);
-        
-        if (type == "InvalidEncoding") {
-            EXPECT_TRUE(true); // Invalid encoding type detected
-        } else if (type == "RotatedSurfaceCode" && args.find("invalid") != std::string::npos) {
-            EXPECT_TRUE(true); // Invalid parameter detected
-        }
-    }
-    
-    // Test invalid noise configurations
-    std::vector<std::string> invalidNoiseSchemes = {
-        "InvalidNoise",
-        "Depolarizing(Invalid:1)",
-        "Unitary(Invalid)"
-    };
-    
-    for (const auto& noise : invalidNoiseSchemes) {
-        auto [type, args] = ParseParameterizedIdentifier(noise);
-        
-        if (type == "InvalidNoise") {
-            EXPECT_TRUE(true); // Invalid noise type detected
-        } else if (type == "Depolarizing" && args.find("Invalid") != std::string::npos) {
-            EXPECT_TRUE(true); // Invalid parameter detected
-        } else if (type == "Unitary" && args == "Invalid") {
-            EXPECT_TRUE(true); // Invalid parameter detected
-        }
-    }
-    
-    // Test invalid decoder configurations
-    std::vector<std::string> invalidDecoders = {
-        "InvalidDecoder",
-        "MWPM(Invalid)",
-        "Native(Invalid)"
-    };
-    
-    for (const auto& decoder : invalidDecoders) {
-        auto [type, args] = ParseParameterizedIdentifier(decoder);
-        
-        if (type == "InvalidDecoder") {
-            EXPECT_TRUE(true); // Invalid decoder type detected
-        } else if (type == "MWPM" && args.find("Invalid") != std::string::npos) {
-            EXPECT_TRUE(true); // Invalid parameter detected
-        }
-    }
-}
 
-///////////////////////////////////////////
-/// @brief Read fixture text lines and check expected type names without parsing them as configurations.
-///////////////////////////////////////////
-TEST_F(ConfiguratorTest, ConfigurationFileFormatValidation) {
-    // Test that configuration files have the correct format
-    std::filesystem::path circuitConfigPath = testDir / "test_circuit_config.txt";
-    std::ifstream circuitFile(circuitConfigPath);
-    std::string circuitLine;
-    std::getline(circuitFile, circuitLine);
-    circuitFile.close();
-    
-    EXPECT_FALSE(circuitLine.empty());
-    EXPECT_TRUE(circuitLine.find("Memory") != std::string::npos);
-    
-    // Test that encoding config has the correct format
-    std::filesystem::path encodingConfigPath = testDir / "test_encoding_config.txt";
-    std::ifstream encodingFile(encodingConfigPath);
-    std::string encodingLine;
-    std::getline(encodingFile, encodingLine);
-    encodingFile.close();
-    
-    EXPECT_FALSE(encodingLine.empty());
-    EXPECT_TRUE(encodingLine.find("RotatedSurfaceCode") != std::string::npos);
-    
-    // Test that noise config has the correct format
-    std::filesystem::path noiseConfigPath = testDir / "test_noise_config.txt";
-    std::ifstream noiseFile(noiseConfigPath);
-    std::string noiseLine;
-    std::getline(noiseFile, noiseLine);
-    noiseFile.close();
-    
-    EXPECT_FALSE(noiseLine.empty());
-    EXPECT_TRUE(noiseLine.find("Depolarizing") != std::string::npos);
-    
-    // Test that decoder config has the correct format
-    std::filesystem::path decoderConfigPath = testDir / "test_decoder_config.txt";
-    std::ifstream decoderFile(decoderConfigPath);
-    std::string decoderLine;
-    std::getline(decoderFile, decoderLine);
-    decoderFile.close();
-    
-    EXPECT_FALSE(decoderLine.empty());
-    EXPECT_TRUE(decoderLine.find("MWPM") != std::string::npos);
-}
 
-///////////////////////////////////////////
-/// @brief Check exact type and argument strings returned by generic identifier splitting.
-///////////////////////////////////////////
-TEST_F(ConfiguratorTest, ConfigurationParameterExtraction) {
-    // Test circuit parameter extraction
-    std::string circuitConfig = "Memory(+X)";
-    auto [circuitType, circuitArgs] = ParseParameterizedIdentifier(circuitConfig);
-    
-    EXPECT_EQ(circuitType, "Memory");
-    EXPECT_EQ(circuitArgs, "+X");
-    
-    // Test encoding parameter extraction
-    std::string encodingConfig = "RotatedSurfaceCode(qubits=5,depth=10)";
-    auto [encodingType, encodingArgs] = ParseParameterizedIdentifier(encodingConfig);
-    
-    EXPECT_EQ(encodingType, "RotatedSurfaceCode");
-    EXPECT_EQ(encodingArgs, "qubits=5,depth=10");
-    
-    // Test noise parameter extraction
-    std::string noiseConfig = "Depolarizing(X:1|Y:1|Z:1)";
-    auto [noiseType, noiseArgs] = ParseParameterizedIdentifier(noiseConfig);
-    
-    EXPECT_EQ(noiseType, "Depolarizing");
-    EXPECT_EQ(noiseArgs, "X:1|Y:1|Z:1");
-    
-    // Test decoder parameter extraction
-    std::string decoderConfig = "MWPM";
-    auto [decoderType, decoderArgs] = ParseParameterizedIdentifier(decoderConfig);
-    
-    EXPECT_EQ(decoderType, "MWPM");
-    EXPECT_TRUE(decoderArgs.empty());
-}
 
-///////////////////////////////////////////
-/// @brief Inspect fields of example identifier strings without constructing the corresponding components.
-///////////////////////////////////////////
-TEST_F(ConfiguratorTest, ConfigurationParameterValidation) {
-    // Test circuit parameter validation
-    std::vector<std::string> circuitConfigs = {
-        "Memory(+X)",
-        "Memory(-Y)",
-        "Memory(+Z)"
-    };
-    
-    for (const auto& config : circuitConfigs) {
-        auto [type, args] = ParseParameterizedIdentifier(config);
-        EXPECT_EQ(type, "Memory");
-        EXPECT_FALSE(args.empty());
-        EXPECT_TRUE(args == "+X" || args == "-X" || args == "+Y" || args == "-Y" || args == "+Z" || args == "-Z");
-    }
-    
-    // Test encoding parameter validation
-    std::vector<std::string> encodingConfigs = {
-        "RotatedSurfaceCode(qubits=5,depth=10)",
-        "RotatedSurfaceCode(qubits=3,depth=5)",
-        "SteaneCode",
-        "None"
-    };
-    
-    for (const auto& config : encodingConfigs) {
-        auto [type, args] = ParseParameterizedIdentifier(config);
-        EXPECT_FALSE(type.empty());
-        
-        if (type == "RotatedSurfaceCode") {
-            EXPECT_FALSE(args.empty());
-            EXPECT_TRUE(args.find("qubits=") != std::string::npos);
-            EXPECT_TRUE(args.find("depth=") != std::string::npos);
-        }
-    }
-    
-    // Test noise parameter validation
-    std::vector<std::string> noiseConfigs = {
-        "Depolarizing(X:1|Y:1|Z:1)",
-        "AmplitudeDamping",
-        "Unitary(X)",
-        "Unitary(Y)",
-        "Unitary(Z)"
-    };
-    
-    for (const auto& config : noiseConfigs) {
-        auto [type, args] = ParseParameterizedIdentifier(config);
-        EXPECT_FALSE(type.empty());
-        
-        if (type == "Depolarizing") {
-            EXPECT_FALSE(args.empty());
-            EXPECT_TRUE(args.find("X:") != std::string::npos);
-            EXPECT_TRUE(args.find("Y:") != std::string::npos);
-            EXPECT_TRUE(args.find("Z:") != std::string::npos);
-        } else if (type == "Unitary") {
-            EXPECT_FALSE(args.empty());
-            EXPECT_TRUE(args == "X" || args == "Y" || args == "Z");
-        }
-    }
-    
-    // Test decoder parameter validation
-    std::vector<std::string> decoderConfigs = {
-        "MWPM",
-        "Native"
-    };
-    
-    for (const auto& config : decoderConfigs) {
-        auto [type, args] = ParseParameterizedIdentifier(config);
-        EXPECT_EQ(type, config);
-        EXPECT_TRUE(args.empty());
-    }
-}
 
 ///////////////////////////////////////////
 /// @brief Read fixture text lines and split their identifiers with ParseParameterizedIdentifier.
 ///////////////////////////////////////////
-TEST_F(ConfiguratorTest, ConfigurationFileReadingAndParsingIntegration) {
+TEST_F(ConfiguratorTest, FixtureTextIdentifiersSplitIntoExpectedFields) {
     // Test reading and parsing circuit configuration
     std::filesystem::path circuitConfigPath = testDir / "test_circuit_config.txt";
     std::ifstream circuitFile(circuitConfigPath);
@@ -944,7 +718,7 @@ TEST_F(ConfiguratorTest, ConfigurationFileReadingAndParsingIntegration) {
 ///////////////////////////////////////////
 /// @brief Split example identifiers across combinations without validating component compatibility.
 ///////////////////////////////////////////
-TEST_F(ConfiguratorTest, ConfigurationParameterCombinationValidation) {
+TEST_F(ConfiguratorTest, ExampleComponentNamesParseAcrossCombinations) {
     // Test that different parameter combinations work together
     std::vector<std::string> circuitConfigs = {
         "Memory(+X)",
@@ -1012,7 +786,7 @@ TEST_F(ConfiguratorTest, ConfigurationParameterCombinationValidation) {
 ///////////////////////////////////////////
 /// @brief Reject missing and empty configurations; separately check a malformed text file's contents.
 ///////////////////////////////////////////
-TEST_F(ConfiguratorTest, ConfigurationFileErrorHandling) {
+TEST_F(ConfiguratorTest, MissingAndEmptyConfigurationFilesThrow) {
     // Test handling of non-existent configuration files
     std::filesystem::path nonExistentPath = testDir / "non_existent_config.txt";
     EXPECT_FALSE(std::filesystem::exists(nonExistentPath));
@@ -1057,7 +831,7 @@ TEST_F(ConfiguratorTest, ConfigurationFileErrorHandling) {
 ///////////////////////////////////////////
 /// @brief Check identifier splitting for example boundary-value strings without constructing components.
 ///////////////////////////////////////////
-TEST_F(ConfiguratorTest, ConfigurationParameterEdgeCases) {
+TEST_F(ConfiguratorTest, BoundaryValueIdentifierStringsPreserveArguments) {
     // Test edge case circuit configurations
     std::vector<std::string> edgeCaseCircuits = {
         "Memory(+X)",

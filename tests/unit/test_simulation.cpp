@@ -132,7 +132,7 @@ protected:
 ///////////////////////////////////////////
 /// @brief Check example parameters, generic identifier splitting, and Noise construction without running Simulation.
 ///////////////////////////////////////////
-TEST_F(SimulationTest, SimulationFunctionComprehensive) {
+TEST_F(SimulationTest, ExampleIdentifiersParseAndNoiseConstructs) {
     // Test valid parameters for the Simulation function
     std::string circuitName = "Memory(+X)";
     std::string encodingScheme = "RotatedSurfaceCode(qubits=5,depth=10)";
@@ -185,7 +185,7 @@ TEST_F(SimulationTest, SimulationFunctionComprehensive) {
 ///////////////////////////////////////////
 /// @brief Check example literals and identifier splitting without constructing an Experiment.
 ///////////////////////////////////////////
-TEST_F(SimulationTest, ExperimentClassComprehensive) {
+TEST_F(SimulationTest, ExampleExperimentIdentifiersSplitIntoComponents) {
     std::string circuitName = "Random(Uniform|3|5|1|0)";
     std::string noiseScheme = "Depolarizing";
     std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
@@ -221,7 +221,7 @@ TEST_F(SimulationTest, ExperimentClassComprehensive) {
 ///////////////////////////////////////////
 /// @brief Construct several noise schemes and ranges and check their identifiers.
 ///////////////////////////////////////////
-TEST_F(SimulationTest, NoiseClassComprehensive) {
+TEST_F(SimulationTest, NoiseSchemesConstructWithExpectedIdentifiers) {
     std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
     (void)noiseRange;
     
@@ -270,7 +270,7 @@ TEST_F(SimulationTest, NoiseClassComprehensive) {
 ///////////////////////////////////////////
 /// @brief Split example circuit identifiers without constructing or validating Circuit objects.
 ///////////////////////////////////////////
-TEST_F(SimulationTest, CircuitClassComprehensive) {
+TEST_F(SimulationTest, ExampleMemoryIdentifiersExposeStateArguments) {
     std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
     (void)noiseRange;
     std::vector<std::string> decoderNames = {"MWPM"};
@@ -321,7 +321,7 @@ TEST_F(SimulationTest, CircuitClassComprehensive) {
 ///////////////////////////////////////////
 /// @brief Check generic type/argument splitting for example circuit, encoding, and noise strings.
 ///////////////////////////////////////////
-TEST_F(SimulationTest, ParameterParsingComprehensive) {
+TEST_F(SimulationTest, ExampleComponentIdentifiersExposeArguments) {
     // Test circuit parameter parsing
     std::vector<std::string> testCircuits = {
         "Memory(+X)",
@@ -392,7 +392,7 @@ TEST_F(SimulationTest, ParameterParsingComprehensive) {
 ///////////////////////////////////////////
 /// @brief Check arithmetic means and example batch/threshold literals; no confidence intervals or convergence are computed.
 ///////////////////////////////////////////
-TEST_F(SimulationTest, StatisticalFunctionalityComprehensive) {
+TEST_F(SimulationTest, ArithmeticMeansStayBoundedForExampleDatasets) {
     // Test confidence interval calculations with various data sets
     std::vector<std::vector<double>> testDataSets = {
         {1.0, 2.0, 3.0, 4.0, 5.0},
@@ -456,7 +456,7 @@ TEST_F(SimulationTest, StatisticalFunctionalityComprehensive) {
 ///////////////////////////////////////////
 /// @brief Check decoder identifier splitting and uniqueness of example lists without executing decoding.
 ///////////////////////////////////////////
-TEST_F(SimulationTest, DecoderFunctionalityComprehensive) {
+TEST_F(SimulationTest, DecoderIdentifiersParseWithoutArguments) {
     // Test valid decoder names
     std::vector<std::string> validDecoders = {
         "MWPM",

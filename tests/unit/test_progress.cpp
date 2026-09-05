@@ -257,30 +257,6 @@ TEST_F(ProgressBarTest, AddTasks) {
     progress.EndTask("Task2");
 }
 
-///////////////////////////////////////////
-/// @brief Exercise quiet-mode task and batch calls separated by delays; elapsed values are not asserted.
-///////////////////////////////////////////
-TEST_F(ProgressBarTest, TimingFunctionality) {
-    ProgressBar progress(2);
-    
-    // Test that timing is initialized
-    EXPECT_NO_THROW(progress.StartTask("Task1"));
-    
-    // Small delay to check measurable time difference
-    std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    
-    progress.EndTask("Task1");
-    
-    // Test timing during batch execution
-    ProgressBar batchProgress(1, 10);
-    batchProgress.StartTask("BatchTask");
-    batchProgress.StartBatch();
-    
-    std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    
-    batchProgress.UpdateBatch(MakeProgressStats({{"test", 1.0}}), 5);
-    batchProgress.EndTask("BatchTask");
-}
 
 ///////////////////////////////////////////
 /// @brief Test statistics handling
@@ -346,7 +322,7 @@ TEST_F(ProgressBarTest, EdgeCases) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test quiet mode behavior
+/// @brief Quiet mode suppresses task and batch output.
 ///////////////////////////////////////////
 TEST_F(ProgressBarTest, QuietModeBehavior) {
     // Set quiet mode
@@ -354,18 +330,20 @@ TEST_F(ProgressBarTest, QuietModeBehavior) {
     
     ProgressBar quietProgress(2);
     
-    // All operations should work without output
-    EXPECT_NO_THROW(quietProgress.StartTask("QuietTask"));
-    EXPECT_NO_THROW(quietProgress.EndTask("QuietTask"));
-    EXPECT_NO_THROW(quietProgress.StartTask("QuietTask2"));
-    EXPECT_NO_THROW(quietProgress.EndTask("QuietTask2"));
-    
-    // Test batch operations in quiet mode
-    ProgressBar quietBatch(1, 10);
-    quietBatch.StartTask("QuietBatch");
-    quietBatch.StartBatch();
-    quietBatch.UpdateBatch(MakeProgressStats({{"test", 1.0}}), 5);
-    quietBatch.EndTask("QuietBatch");
+    const std::string output = CaptureStdout([&] {
+      EXPECT_NO_THROW(quietProgress.StartTask("QuietTask"));
+      EXPECT_NO_THROW(quietProgress.EndTask("QuietTask"));
+      EXPECT_NO_THROW(quietProgress.StartTask("QuietTask2"));
+      EXPECT_NO_THROW(quietProgress.EndTask("QuietTask2"));
+
+      // Test batch operations in quiet mode
+      ProgressBar quietBatch(1, 10);
+      quietBatch.StartTask("QuietBatch");
+      quietBatch.StartBatch();
+      quietBatch.UpdateBatch(MakeProgressStats({{"test", 1.0}}), 5);
+      quietBatch.EndTask("QuietBatch");
+    });
+    EXPECT_TRUE(output.empty());
 }
 
 ///////////////////////////////////////////
@@ -428,9 +406,9 @@ TEST_F(ProgressBarTest, UpdateBatchSeedsCumulativeTotalsBeforeNextStartBatch) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify batch table uses bracketed headings and aligned rows.
+/// @brief Verify table headings, labels and status text appear without extra blank lines.
 ////////////////////////////////////////////////////////////
-TEST_F(ProgressBarTest, BatchTableUsesBracketedHeadingsAndAlignedRows) {
+TEST_F(ProgressBarTest, BatchTableContainsHeadingsLabelsAndStatusWithoutBlankLines) {
     ScopedLoggingLevel logging(Logging::INFO);
     const std::string output = CaptureStdout([&]() {
         ProgressBar progress(1, 100);
@@ -556,32 +534,11 @@ TEST_F(ProgressBarTest, BatchSizeZeroDoesNotPrintBatchBlock) {
     EXPECT_EQ(output.find("<Status>"), std::string::npos);
 }
 
-///////////////////////////////////////////
-/// @brief Test progress bar display
-///////////////////////////////////////////
-TEST_F(ProgressBarTest, ProgressBarDisplay) {
-    // Test with different progress values
-    ProgressBar progress(1);
-    
-    // Test 0% progress
-    progress.StartTask("DisplayTest");
-    
-    // Test 100% progress
-    progress.EndTask("DisplayTest");
-    
-    // Test with multiple tasks
-    ProgressBar multiProgress(4);
-    multiProgress.StartTask("Task1");
-    multiProgress.EndTask("Task1");
-    
-    multiProgress.StartTask("Task2");
-    multiProgress.EndTask("Task2");
-}
 
 ///////////////////////////////////////////
 /// @brief Require 1,000 quiet-mode batch updates to complete within one millisecond.
 ///////////////////////////////////////////
-TEST_F(ProgressBarTest, PerformanceManyOperations) {
+TEST_F(ProgressBarTest, ThousandQuietBatchUpdatesCompleteWithinOneMillisecond) {
     ProgressBar progress(1, 1000);
     progress.StartTask("PerformanceTest");
     
@@ -606,7 +563,7 @@ TEST_F(ProgressBarTest, PerformanceManyOperations) {
 ///////////////////////////////////////////
 /// @brief Exercise construction, use, and destruction of 100 quiet-mode progress bars.
 ///////////////////////////////////////////
-TEST_F(ProgressBarTest, MemoryUsage) {
+TEST_F(ProgressBarTest, ManyProgressBarsCanBeConstructedUsedAndDestroyed) {
     // Lifetime smoke test; no memory usage or leak detection is performed here.
     std::vector<std::unique_ptr<ProgressBar>> progressBars;
     
@@ -630,24 +587,6 @@ TEST_F(ProgressBarTest, MemoryUsage) {
     EXPECT_TRUE(true);
 }
 
-///////////////////////////////////////////
-/// @brief Exercise repeated sequential progress updates within one task.
-///////////////////////////////////////////
-TEST_F(ProgressBarTest, BasicThreadSafety) {
-    ProgressBar progress(10, 100);
-    
-    // Despite the historical test name, no concurrent calls are made here.
-    
-    progress.StartTask("ThreadTest");
-    progress.StartBatch();
-    
-    // Update the same batch sequentially.
-    for (std::size_t i = 0; i < 10; ++i) {
-        progress.UpdateBatch(MakeProgressStats({{"thread", i}}), 10);
-    }
-    
-    progress.EndTask("ThreadTest");
-}
 
 ///////////////////////////////////////////
 /// @brief Test integration with logging system

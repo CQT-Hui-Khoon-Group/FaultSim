@@ -472,14 +472,29 @@ TEST_F(SimulatorTest, NoisePlacementOrdersOrdinaryGatesAndOverridesResetAndMeasu
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify copy from encoded ideal simulator.
+/// @brief Assignment copies entangled state data independently for every simulator backend.
 ////////////////////////////////////////////////////////////
-TEST_F(SimulatorTest, CopyFromEncodedIdealSimulator) {
-    Simulator ideal("StabilizerState", 2);
-    Simulator trial("StabilizerState", 2);
+TEST_F(SimulatorTest, CopyAssignmentPreservesIndependentEntangledStateForEveryBackend) {
+  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
+    SCOPED_TRACE(backend);
+    Simulator ideal(backend, 2);
+    const CircuitLayout bell = {{{"H", {{0}}}}, {{"CNOT", {{0}, {1}}}}};
+    ideal().Evolve({bell});
+    Simulator trial;
     trial = ideal;
-    EXPECT_EQ(trial.GetSimulatorIdentifier(), "StabilizerState");
-    EXPECT_EQ(trial().GetNumQubits(), ideal().GetNumQubits());
+    EXPECT_EQ(trial.GetSimulatorIdentifier(), backend);
+    EXPECT_EQ(trial().GetNumQubits(), 2U);
+    const PauliOperator xx{false, {{{0}, 'X'}, {{1}, 'X'}}};
+    const PauliOperator zz{false, {{{0}, 'Z'}, {{1}, 'Z'}}};
+    EXPECT_NEAR(trial().PeekPauliExpectation(xx), 1, 1e-12);
+    EXPECT_NEAR(trial().PeekPauliExpectation(zz), 1, 1e-12);
+    ideal().Z({0});
+    EXPECT_NEAR(ideal().PeekPauliExpectation(xx), -1, 1e-12);
+    EXPECT_NEAR(trial().PeekPauliExpectation(xx), 1, 1e-12);
+    trial().X({1});
+    EXPECT_NEAR(trial().PeekPauliExpectation(zz), -1, 1e-12);
+    EXPECT_NEAR(ideal().PeekPauliExpectation(zz), 1, 1e-12);
+  }
 }
 
 ////////////////////////////////////////////////////////////
@@ -534,7 +549,7 @@ TEST_F(SimulatorTest, SimulatorInvalidIdentifier) {
 ///////////////////////////////////////////
 /// @brief Smoke-test stabilizer construction for positive qubit counts one through five.
 ///////////////////////////////////////////
-TEST_F(SimulatorTest, SimulatorParameterValidation) {
+TEST_F(SimulatorTest, StabilizerConstructionAcceptsOneThroughFiveQubits) {
     // Test StabilizerState parameter validation
     EXPECT_NO_THROW(StabilizerState(1)); // 1 qubit
     EXPECT_NO_THROW(StabilizerState(2)); // 2 qubits
@@ -571,42 +586,11 @@ TEST_F(SimulatorTest, SimulatorStatisticalComputations) {
     }
 }
 
-///////////////////////////////////////////
-/// @brief Check finite bounded means while iterating unused confidence-level labels.
-///
-/// Despite its historical name, this test does not construct confidence intervals.
-///////////////////////////////////////////
-TEST_F(SimulatorTest, SimulatorConfidenceIntervalCalculations) {
-    // Only Mean is exercised here; confidence labels do not affect the calculation.
-    std::vector<std::vector<double>> testDataSets = {
-        {1.0, 2.0, 3.0, 4.0, 5.0},
-        {0.1, 0.2, 0.3, 0.4, 0.5},
-        {10.0, 20.0, 30.0, 40.0, 50.0}
-    };
-    
-    std::vector<double> confidenceLevels = {50.0, 80.0, 90.0, 95.0, 99.0, 99.9};
-    
-    for (const auto& data : testDataSets) {
-        for (const auto& confidence : confidenceLevels) {
-            (void)confidence; // Suppress unused variable warning
-            // Test basic statistics using available functions
-            double mean = Mean(data);
-            EXPECT_GE(mean, 0.0);
-            EXPECT_TRUE(std::isfinite(mean));
-            
-            // Test that mean is within reasonable bounds
-            double minVal = *std::min_element(data.begin(), data.end());
-            double maxVal = *std::max_element(data.begin(), data.end());
-            EXPECT_GE(mean, minVal);
-            EXPECT_LE(mean, maxVal);
-        }
-    }
-}
 
 ///////////////////////////////////////////
 /// @brief Check Mean on all-one vectors with representative batch lengths.
 ///////////////////////////////////////////
-TEST_F(SimulatorTest, SimulatorBatchExecutionParameters) {
+TEST_F(SimulatorTest, MeanOfOnesAcrossVectorLengths) {
     // Exercise several positive vector lengths, without invoking batch execution.
     std::vector<std::size_t> validBatchSizes = {1, 10, 100, 1000, 10000};
     
@@ -620,23 +604,6 @@ TEST_F(SimulatorTest, SimulatorBatchExecutionParameters) {
     }
 }
 
-///////////////////////////////////////////
-/// @brief Check example threshold bounds and a fixed mean; no convergence path is exercised.
-///////////////////////////////////////////
-TEST_F(SimulatorTest, SimulatorConvergenceThresholdValidation) {
-    // Test convergence threshold validation
-    std::vector<double> validThresholds = {1e-9, 1e-6, 1e-3, 0.01, 0.1, 1.0};
-    
-    for (double threshold : validThresholds) {
-        EXPECT_GT(threshold, 0.0);
-        EXPECT_LE(threshold, 1.0);
-        
-        // The threshold is not passed to this fixed-data mean calculation.
-        std::vector<double> testData = {1.0, 2.0, 3.0, 4.0, 5.0};
-        double mean = Mean(testData);
-        EXPECT_NEAR(mean, 3.0, 1e-10);
-    }
-}
 
 ///////////////////////////////////////////
 /// @brief simulator error handling and edge cases
@@ -660,7 +627,7 @@ TEST_F(SimulatorTest, SimulatorErrorHandlingAndEdgeCases) {
 ///////////////////////////////////////////
 /// @brief Check unweighted and uniformly weighted means on 10,000 values, without timing.
 ///////////////////////////////////////////
-TEST_F(SimulatorTest, SimulatorPerformanceAndScalability) {
+TEST_F(SimulatorTest, UniformWeightedMeanMatchesMeanForTenThousandValues) {
     // Test with large dataset
     std::vector<double> largeData;
     for (std::size_t i = 0; i < 10000; ++i) {
@@ -761,15 +728,23 @@ TEST(SimulatorTemplatedOperation, Rghz3MatchesManualGhzGenerators) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify rghz3 two groups smoke.
+/// @brief Grouped GHZ reset prepares two independent three-qubit GHZ states.
 ////////////////////////////////////////////////////////////
-TEST(SimulatorTemplatedOperation, Rghz3TwoGroupsSmoke) {
+TEST(SimulatorTemplatedOperation, Rghz3TwoGroupsHaveIndependentGhzCorrelations) {
   std::mt19937 rng;
   rng.seed(99);
   StabilizerState state = MakeRegisteredState(6, rng);
   std::unordered_map<std::uint64_t, std::int8_t> meas;
   EXPECT_NO_THROW(state.ApplyOperation("RGHZ3", {0, 1, 2, 3, 4, 5}, meas));
   EXPECT_EQ(state.GetStabilizerGenerators().size(), 6u);
+  for (const std::uint16_t first : {0, 3}) {
+    const std::uint16_t second = first + 1;
+    const std::uint16_t third = first + 2;
+    EXPECT_DOUBLE_EQ(state.PeekPauliExpectation({false, {{{first}, 'X'}, {{second}, 'X'}, {{third}, 'X'}}}), 1);
+    EXPECT_DOUBLE_EQ(state.PeekPauliExpectation({false, {{{first}, 'Z'}, {{second}, 'Z'}}}), 1);
+    EXPECT_DOUBLE_EQ(state.PeekPauliExpectation({false, {{{second}, 'Z'}, {{third}, 'Z'}}}), 1);
+  }
+  EXPECT_DOUBLE_EQ(state.PeekPauliExpectation({false, {{{0}, 'Z'}, {{3}, 'Z'}}}), 0);
 }
 
 ////////////////////////////////////////////////////////////
@@ -826,7 +801,7 @@ TEST(SimulatorTemplatedOperation, UnknownOperationThrows) {
 ////////////////////////////////////////////////////////////
 /// @brief Smoke-test stabilizer gate dispatch and independently check a fixed-data mean.
 ////////////////////////////////////////////////////////////
-TEST_F(SimulatorTest, SimulatorIntegrationWithOtherComponents) {
+TEST_F(SimulatorTest, GateDispatchAndIndependentMeanSmoke) {
     // Test integration with StabilizerState
     StabilizerState state(2);
     std::unordered_map<std::uint64_t, std::int8_t> measurementRegister;

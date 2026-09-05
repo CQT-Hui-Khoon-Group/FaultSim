@@ -63,9 +63,9 @@ double MedianSeconds(
 ///
 /// @param numQubits Number of qubits in the test register.
 /// @param depth Number of circuit cycles.
-/// @return Circuit containing depth H cycles; despite the helper name, these are not I gates.
+/// @return Circuit containing depth register-wide Hadamard cycles.
 ////////////////////////////////////////////////////////////
-CircuitLayout BuildIdentityCycles(
+CircuitLayout BuildHadamardCycles(
     std::size_t numQubits,
     std::size_t depth) {
   std::vector<QubitCoordinates> reg;
@@ -102,7 +102,7 @@ void InitializeNoneEncodingForProfiling(
   std::unordered_map<std::string, std::vector<QubitCoordinates>> logicalQubits;
   std::unordered_map<std::string, std::size_t> circuitInfo;
 
-  circuitLayouts[circuitId] = BuildIdentityCycles(numQubits, circuitDepth);
+  circuitLayouts[circuitId] = BuildHadamardCycles(numQubits, circuitDepth);
   PauliEigenstate init;
   for (std::size_t q = 0; q < numQubits; ++q) {
     init[{static_cast<std::uint16_t>(q)}] = {'Z', true};
@@ -124,7 +124,7 @@ void InitializeNoneEncodingForProfiling(
 ////////////////////////////////////////////////////////////
 /// @brief Compare noisy and gates-only evolution timings and estimate StateVector overhead per localized slot.
 ////////////////////////////////////////////////////////////
-TEST(QuestKrausConversionPerformance, MicroAndIntegrationProfile) {
+TEST(QuestKrausConversionPerformance, BenchmarkNoisyEvolutionAndEstimatedPerSlotOverhead) {
   ApplyTestPathRedirects();
 
   constexpr std::size_t warmup = 3;
@@ -145,7 +145,7 @@ TEST(QuestKrausConversionPerformance, MicroAndIntegrationProfile) {
                        : totalLocalizedApplies;
 
   const CircuitLayout body =
-      BuildIdentityCycles(numQubitsIntegration, circuitDepth);
+      BuildHadamardCycles(numQubitsIntegration, circuitDepth);
   const SampledFaultConfiguration emptyFaultConfiguration;
 
   const double secondsSvEvolveNoise = MedianSeconds(

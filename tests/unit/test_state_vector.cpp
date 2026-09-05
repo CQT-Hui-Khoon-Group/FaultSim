@@ -80,40 +80,76 @@ class StateVectorNQubitsTest : public StateVectorTest,
                                public ::testing::WithParamInterface<int> {};
 
 ////////////////////////////////////////////////////////////
-/// @brief Smoke-test single-qubit Clifford dispatch and Z measurement without exceptions.
+/// @brief Check signed Bloch components after each dispatched gate and preserve spectator qubits.
 ////////////////////////////////////////////////////////////
-TEST_P(StateVectorNQubitsTest, SingleQubitCliffordGates) {
+TEST_P(StateVectorNQubitsTest, SingleQubitCliffordDispatchMatchesBlochVector) {
   const std::size_t numQubits = GetParam();
   StateVector state(numQubits, rng);
   std::unordered_map<std::uint64_t, std::int8_t> meas;
-  EXPECT_NO_THROW(state.ApplyOperation("H", {0}, meas));
-  EXPECT_NO_THROW(state.ApplyOperation("S", {0}, meas));
-  EXPECT_NO_THROW(state.ApplyOperation("X", {0}, meas));
-  EXPECT_NO_THROW(state.ApplyOperation("Z", {0}, meas));
-  EXPECT_NO_THROW(state.ApplyOperation("MZ", {0}, meas));
-}
-
-////////////////////////////////////////////////////////////
-/// @brief Smoke-test CNOT and CZ dispatch when the register has at least two qubits.
-////////////////////////////////////////////////////////////
-TEST_P(StateVectorNQubitsTest, TwoQubitGates) {
-  if (GetParam() < 2) {
-    return;
+  const auto expectBloch = [&](double x, double y, double z) {
+    EXPECT_NEAR(state.PeekPauliExpectation({false, {{{0}, 'X'}}}), x, 1e-12);
+    EXPECT_NEAR(state.PeekPauliExpectation({false, {{{0}, 'Y'}}}), y, 1e-12);
+    EXPECT_NEAR(state.PeekPauliExpectation({false, {{{0}, 'Z'}}}), z, 1e-12);
+  };
+  expectBloch(0, 0, 1);
+  state.ApplyOperation("H", {0}, meas);
+  expectBloch(1, 0, 0);
+  state.ApplyOperation("S", {0}, meas);
+  expectBloch(0, 1, 0);
+  state.ApplyOperation("X", {0}, meas);
+  expectBloch(0, -1, 0);
+  state.ApplyOperation("Z", {0}, meas);
+  expectBloch(0, 1, 0);
+  state.ApplyOperation("St", {0}, meas);
+  state.ApplyOperation("H", {0}, meas);
+  expectBloch(0, 0, 1);
+  state.ApplyOperation("MZ", {0}, meas);
+  ASSERT_TRUE(meas.contains(0));
+  EXPECT_EQ(meas.at(0), 1);
+  for (std::uint16_t q = 1; q < numQubits; ++q) {
+    EXPECT_NEAR(state.PeekPauliExpectation({false, {{{q}, 'Z'}}}), 1, 1e-12);
   }
-  StateVector state(static_cast<std::uint64_t>(GetParam()), rng);
-  std::unordered_map<std::uint64_t, std::int8_t> meas;
-  EXPECT_NO_THROW(state.ApplyOperation("CNOT", {0, 1}, meas));
-  EXPECT_NO_THROW(state.ApplyOperation("CZ", {0, 1}, meas));
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify random Clifford evolve.
+/// @brief CNOT creates Bell correlations and CZ reverses their transverse signs.
 ////////////////////////////////////////////////////////////
-TEST_P(StateVectorNQubitsTest, RandomCliffordEvolve) {
+TEST_P(StateVectorNQubitsTest, CnotAndCzProduceSignedBellCorrelations) {
+  if (GetParam() < 2) {
+    GTEST_SKIP() << "Two-qubit gate requires two qubits.";
+  }
+  StateVector state(GetParam(), rng);
+  std::unordered_map<std::uint64_t, std::int8_t> meas;
+  state.ApplyOperation("H", {0}, meas);
+  state.ApplyOperation("CNOT", {0, 1}, meas);
+  const PauliOperator xx{false, {{{0}, 'X'}, {{1}, 'X'}}};
+  const PauliOperator yy{false, {{{0}, 'Y'}, {{1}, 'Y'}}};
+  const PauliOperator zz{false, {{{0}, 'Z'}, {{1}, 'Z'}}};
+  EXPECT_NEAR(state.PeekPauliExpectation(xx), 1, 1e-12);
+  EXPECT_NEAR(state.PeekPauliExpectation(yy), -1, 1e-12);
+  EXPECT_NEAR(state.PeekPauliExpectation(zz), 1, 1e-12);
+  EXPECT_NEAR(state.PeekPauliExpectation({false, {{{0}, 'Z'}}}), 0, 1e-12);
+  state.ApplyOperation("CZ", {0, 1}, meas);
+  EXPECT_NEAR(state.PeekPauliExpectation(xx), -1, 1e-12);
+  EXPECT_NEAR(state.PeekPauliExpectation(yy), 1, 1e-12);
+  EXPECT_NEAR(state.PeekPauliExpectation(zz), 1, 1e-12);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Random Clifford evolution reproduces every tableau generator's expected Pauli sign.
+////////////////////////////////////////////////////////////
+TEST_P(StateVectorNQubitsTest, RandomCliffordEvolveMatchesTableauStabilizers) {
   const int n = GetParam();
   const CircuitLayout layout = Random::GenerateRandomCliffordUnitaryCircuit(n, 1, 73);
   StateVector state(n, rng);
-  EXPECT_NO_THROW(state.Evolve({layout}));
+  StabilizerState reference(n, rng);
+  state.Evolve({layout});
+  reference.Evolve({layout});
+  const auto generators = reference.GetStabilizerGenerators();
+  ASSERT_EQ(generators.size(), n);
+  for (const auto& generator : generators) {
+    EXPECT_NEAR(state.PeekPauliExpectation({false, generator.second}), generator.first ? -1 : 1, 1e-10);
+  }
 }
 
 ////////////////////////////////////////////////////////////

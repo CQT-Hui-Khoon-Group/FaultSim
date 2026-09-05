@@ -386,7 +386,7 @@ TEST(CircuitVisualization, ConceptualResolvedPlacementControlsOrdinaryGateAndRes
 ////////////////////////////////////////////////////////////
 /// @brief A mixed cycle with pre/post noise exports TeX and optionally compiles to PDF.
 ////////////////////////////////////////////////////////////
-TEST(CircuitVisualization, ConceptualMixedCycleRendersBeforeAndAfterNoiseColumns) {
+TEST(CircuitVisualization, ConceptualMixedCycleWithPreAndPostNoiseExports) {
   const std::filesystem::path outTex = ArtifactTexPath("conceptual_mixed_noise_order");
   const CircuitLayout layout = {
       {{"H", {{0, 0}}}, {"RZ", {{1, 0}}}, {"MZ", {{2, 0}}}}};
@@ -554,7 +554,7 @@ TEST(CircuitVisualization, ConceptualNoiseLabelsReflectOnlyMeaningfulChannelAndS
 ////////////////////////////////////////////////////////////
 /// @brief Verify timestep dividers in a three-wire conceptual TeX export.
 ////////////////////////////////////////////////////////////
-TEST(CircuitVisualization, ConceptualThreeWiresTimestepDividersAndPdf) {
+TEST(CircuitVisualization, ConceptualThreeWiresTimestepDividers) {
   const std::filesystem::path outTex = ArtifactTexPath("conceptual_three_wire");
 
   InstructionCycle c0;
@@ -710,7 +710,7 @@ TEST(CircuitVisualization, FaultTrialPostGateFaultRemainsBeforeSliceBoundary) {
 ////////////////////////////////////////////////////////////
 /// @brief Verify fault trial under logging path produces pdf.
 ////////////////////////////////////////////////////////////
-TEST(CircuitVisualization, FaultTrialUnderLoggingPathProducesPdf) {
+TEST(CircuitVisualization, FaultTrialUnderLoggingPathExportsTexAndOptionalPdf) {
   const Logging savedLog = LOGGING;
   const std::filesystem::path savedLoggingPath = LOGGING_PATH;
   const std::filesystem::path mirrorRoot = "Testing" / LOGGING_PATH;
@@ -931,7 +931,7 @@ TEST(CircuitVisualization, ControlledGateRenderingForCxCyCz) {
 ////////////////////////////////////////////////////////////
 /// @brief Export a seeded small schedule to TeX and optionally compile its PDF.
 ////////////////////////////////////////////////////////////
-TEST(CircuitVisualization, RandomizedSmallScheduleRoundTripFile) {
+TEST(CircuitVisualization, SeededSmallScheduleExportsTexAndOptionalPdf) {
   std::mt19937 rng(42);
   std::uniform_int_distribution<std::uint16_t> dQ(0, 2);
 

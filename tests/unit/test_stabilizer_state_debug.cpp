@@ -384,25 +384,24 @@ TEST_F(StabilizerStateDebugTest, BasicGateProperties) {
 ///////////////////////////////////////////
 /// @brief Test measurement consistency
 ///
-/// Checks result size and deterministic encoding (±1) for prepared Pauli eigenstates.
-/// The expected eigenvalue sign is not asserted in this test.
+/// Checks result size and the prepared eigenvalue sign in each Pauli basis.
 ///////////////////////////////////////////
-TEST_F(StabilizerStateDebugTest, MeasurementConsistency) {
+TEST_F(StabilizerStateDebugTest, PauliEigenstateMeasurementsReturnPreparedSigns) {
     // Test measuring |0⟩ in Z basis should give +1
     StabilizerState state1(1, rng);
     // |0⟩ is the default state
     
     auto results = state1.MZ({0});
-    EXPECT_EQ(results.size(), 1);
-    EXPECT_TRUE(results[0] == 1 || results[0] == -1) << "Z measurement should return +1 or -1";
+    ASSERT_EQ(results.size(), 1);
+    EXPECT_EQ(results[0], 1);
     
     // Test measuring |+⟩ in X basis should give +1
     StabilizerState state2(1, rng);
     state2.H({0}); // |+⟩
     
     auto results2 = state2.MX({0});
-    EXPECT_EQ(results2.size(), 1);
-    EXPECT_TRUE(results2[0] == 1 || results2[0] == -1) << "X measurement should return +1 or -1";
+    ASSERT_EQ(results2.size(), 1);
+    EXPECT_EQ(results2[0], 1);
     
     // Test measuring |-⟩ in X basis should give -1
     StabilizerState state3(1, rng);
@@ -410,8 +409,8 @@ TEST_F(StabilizerStateDebugTest, MeasurementConsistency) {
     state3.Z({0}); // |-⟩
     
     auto results3 = state3.MX({0});
-    EXPECT_EQ(results3.size(), 1);
-    EXPECT_TRUE(results3[0] == 1 || results3[0] == -1) << "X measurement should return +1 or -1";
+    ASSERT_EQ(results3.size(), 1);
+    EXPECT_EQ(results3[0], -1);
     
     // Test measuring |+i⟩ in Y basis should give +1
     StabilizerState state4(1, rng);
@@ -419,6 +418,6 @@ TEST_F(StabilizerStateDebugTest, MeasurementConsistency) {
     state4.S({0}); // |+i⟩
     
     auto results4 = state4.MY({0});
-    EXPECT_EQ(results4.size(), 1);
-    EXPECT_TRUE(results4[0] == 1 || results4[0] == -1) << "Y measurement should return +1 or -1";
+    ASSERT_EQ(results4.size(), 1);
+    EXPECT_EQ(results4[0], 1);
 }

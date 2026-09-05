@@ -2345,9 +2345,12 @@ TEST_F(VisualizationPipelineTest, SamplingAndQuasiDistributions_RealChannel) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify circuit sweep keeps estimator series separate.
+/// @brief Verify circuit sweeps retain each estimator's numeric curve and confidence bounds.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationPipelineTest, CircuitSweepKeepsEstimatorSeriesSeparate) {
+  const std::filesystem::path sweepRoot = RESULTS_PATH / "Visualizations" /
+      "Circuit(QubitCount)" / "NoisePlacement" / "AFTER";
+  std::filesystem::remove_all(sweepRoot);
   const std::filesystem::path testRoot =
       std::filesystem::temp_directory_path() /
       "FaultSimCircuitEstimatorSweepViz";
@@ -2443,6 +2446,25 @@ TEST_F(VisualizationPipelineTest, CircuitSweepKeepsEstimatorSeriesSeparate) {
   EXPECT_NE(svg.find("Estimator: IS"), std::string::npos);
   EXPECT_NE(svg.find("Estimator: NIS"), std::string::npos);
   EXPECT_NE(svg.find("Estimator: RIS"), std::string::npos);
+  const auto dataFiles = FilesWithExtensionUnder(visualizationRoot, ".txt");
+  for (const auto& [estimator, mean] : estimators) {
+    const auto dataFile = std::find_if(dataFiles.begin(), dataFiles.end(), [&](const auto& path) {
+      return path.filename() == "Composite_Data.txt" && path.parent_path().filename() == estimator;
+    });
+    ASSERT_NE(dataFile, dataFiles.end()) << estimator;
+    const auto data = ReadData(*dataFile);
+    ASSERT_EQ(data.size(), 4u);
+    for (const auto& column : data) {
+      ASSERT_EQ(column.size(), 2u);
+    }
+    EXPECT_DOUBLE_EQ(data[0][0], 2.0);
+    EXPECT_DOUBLE_EQ(data[0][1], 3.0);
+    for (std::size_t row = 0; row < 2; ++row) {
+      EXPECT_NEAR(data[1][row], mean, 1e-12) << estimator;
+      EXPECT_NEAR(data[2][row], mean - 0.01, 1e-12) << estimator;
+      EXPECT_NEAR(data[3][row], mean + 0.01, 1e-12) << estimator;
+    }
+  }
 }
 
 ////////////////////////////////////////////////////////////
@@ -2591,7 +2613,7 @@ TEST_F(VisualizationPipelineTest, FaultCountSweep_OverlayPlotPipeline) {
 ////////////////////////////////////////////////////////////
 /// @brief Verify a CliNR parent fault-count plot averages its two applicable stabilizer-set fixtures.
 ////////////////////////////////////////////////////////////
-TEST_F(VisualizationPipelineTest, FaultCountSweepCliNRAveragesOnlyApplicableStabilizerSets) {
+TEST_F(VisualizationPipelineTest, FaultCountSweepCliNRAveragesApplicableStabilizerSets) {
   const std::filesystem::path testRoot =
       std::filesystem::temp_directory_path() /
       "FaultSimCliNRFaultCountVizPipeline";

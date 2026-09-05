@@ -2615,56 +2615,44 @@ TEST_F(ChannelCalculationsTest, ApproximateNonstabilizerReconstructionsAreCptp) 
 }
 
 ///////////////////////////////////////////
-/// @brief Compare sparse and standard decomposition support sizes over channel families.
+/// @brief Recover a known correlated Pauli mixture using a bounded two-qubit basis.
 ///
-/// This disabled test uses two-qubit channels and verifies:
-/// - both decomposition methods reconstruct the target PTM,
-/// - sparse decomposition uses no more significant terms than standard decomposition.
+/// The three independently constructed diagonal PTMs are linearly independent,
+/// so their mixture has unique coefficients. The interior target exercises the
+/// sparse solver rather than its exact-basis endpoint shortcut.
 ///////////////////////////////////////////
-TEST_F(ChannelCalculationsTest, DISABLED_SparseChannelDistributionTwoQubit) {
-    const auto& stabilizerPTMs2Q = GetStabilizerChannelPTMs(2);
-    const std::tuple<double, double, std::size_t> noiseRange{0.001, 0.2, 12};
-    const std::size_t numQubits = 2;
-    const double targetInfidelity = 1e-3;
-    const double reconstructionTolerance = targetInfidelity / 1000.0;
-    const std::vector<std::string> channelSchemes = {
-        "AmplitudeDamping",
-        "Depolarizing(X:1|Y:1|Z:1)",
-        "Unitary(Z)",
-        "Unitary(0)",
-        "Nonunitary(2|0)"
-    };
-    for (const std::string& channelScheme : channelSchemes) {
-        Channel channel(channelScheme, noiseRange);
-        const Eigen::MatrixXd channelPTM = channel().GetPauliTransferMatrix(targetInfidelity, numQubits);
-
-        const auto standardDistribution = CalculateChannelDistribution(channelPTM, targetInfidelity, stabilizerPTMs2Q);
-        const Eigen::MatrixXd standardReconstruction = ReconstructFromDistribution(channelPTM, standardDistribution, stabilizerPTMs2Q);
-        EXPECT_TRUE(MatricesApproximatelyEqual(standardReconstruction, channelPTM, reconstructionTolerance))
-            << "Standard two-qubit Clifford decomposition should reconstruct PTM for channel "
-            << channel().GetChannelIdentifier();
-        double standardWeightSum = 0.0;
-        for (const auto& [_, weight] : standardDistribution) {
-            standardWeightSum += weight;
+TEST_F(ChannelCalculationsTest, SparseTwoQubitDistributionRecoversKnownPauliMixture) {
+    const Eigen::MatrixXd identityPTM = Eigen::MatrixXd::Identity(16, 16);
+    Eigen::MatrixXd xxPTM = Eigen::MatrixXd::Zero(16, 16);
+    Eigen::MatrixXd zzPTM = Eigen::MatrixXd::Zero(16, 16);
+    const int xSigns[] = {1, 1, -1, -1};
+    const int zSigns[] = {1, -1, -1, 1};
+    for (int first = 0; first < 4; ++first) {
+        for (int second = 0; second < 4; ++second) {
+            const int index = 4 * first + second;
+            xxPTM(index, index) = xSigns[first] * xSigns[second];
+            zzPTM(index, index) = zSigns[first] * zSigns[second];
         }
-        EXPECT_NEAR(standardWeightSum, 1.0, reconstructionTolerance);
-        std::cout << "\t[Passed] Standard Decomposition for Two-Qubit Channel " << channelScheme << " : " << standardDistribution.size() << "\n";
-
-        const auto sparseDistribution = CalculateSparseChannelDistribution(channelPTM, targetInfidelity, stabilizerPTMs2Q);
-        const Eigen::MatrixXd sparseReconstruction = ReconstructFromDistribution(channelPTM, sparseDistribution, stabilizerPTMs2Q);
-        EXPECT_TRUE(MatricesApproximatelyEqual(sparseReconstruction, channelPTM, reconstructionTolerance))
-            << "Sparse two-qubit Clifford decomposition should reconstruct PTM for channel "
-            << channel().GetChannelIdentifier();
-        double sparseWeightSum = 0.0;
-        for (const auto& [_, weight] : sparseDistribution) {
-            sparseWeightSum += weight;
-        }
-        EXPECT_NEAR(sparseWeightSum, 1.0, reconstructionTolerance);
-        std::cout << "\t[Passed] Sparse Decomposition for Two-Qubit Channel " << channelScheme << " : " << sparseDistribution.size() << "\n";
-
-        EXPECT_LE(sparseDistribution.size(), standardDistribution.size())
-            << "Sparse two-qubit Clifford decomposition should not use more terms than standard for channel "
-            << channel().GetChannelIdentifier();
-        std::cout << "[Passed] Channel " << channelScheme << "\n";
     }
+
+    const std::unordered_map<std::string, Eigen::MatrixXd> basis = {
+        {"I", identityPTM}, {"XX", xxPTM}, {"ZZ", zzPTM}};
+    const Eigen::MatrixXd targetPTM = 0.97 * identityPTM + 0.01 * xxPTM + 0.02 * zzPTM;
+    const auto distribution = CalculateSparseChannelDistribution(targetPTM, 0.03, basis);
+
+    ASSERT_EQ(distribution.size(), 3u);
+    ASSERT_TRUE(distribution.contains("I"));
+    ASSERT_TRUE(distribution.contains("XX"));
+    ASSERT_TRUE(distribution.contains("ZZ"));
+    EXPECT_NEAR(distribution.at("I"), 0.97, 1e-10);
+    EXPECT_NEAR(distribution.at("XX"), 0.01, 1e-10);
+    EXPECT_NEAR(distribution.at("ZZ"), 0.02, 1e-10);
+    double weightSum = 0.0;
+    Eigen::MatrixXd reconstruction = Eigen::MatrixXd::Zero(16, 16);
+    for (const auto& [label, weight] : distribution) {
+        weightSum += weight;
+        reconstruction += weight * basis.at(label);
+    }
+    EXPECT_NEAR(weightSum, 1.0, 1e-10);
+    EXPECT_LT((reconstruction - targetPTM).cwiseAbs().maxCoeff(), 1e-10);
 }

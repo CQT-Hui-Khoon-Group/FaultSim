@@ -663,17 +663,11 @@ TEST_F(UtilityTest, ParseParameterizedIdentifierWhitespace) {
 ///////////////////////////////////////////
 /// @brief Reject one-character bracket specifications.
 ///////////////////////////////////////////
-TEST_F(UtilityTest, ParseParameterizedIdentifierInvalidBrackets) {
+TEST_F(UtilityTest, ParseParameterizedIdentifierRejectsSingleCharacterBracketSpecifications) {
     EXPECT_THROW(ParseParameterizedIdentifier("Memory(+X", "("), std::invalid_argument);
     EXPECT_THROW(ParseParameterizedIdentifier("Memory+X)", ")"), std::invalid_argument);
 }
 
-///////////////////////////////////////////
-/// @brief Reject a bracket specification missing its closing delimiter.
-///////////////////////////////////////////
-TEST_F(UtilityTest, ParseParameterizedIdentifierInvalidBracketType) {
-    EXPECT_THROW(ParseParameterizedIdentifier("Memory(+X", "("), std::invalid_argument);
-}
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify comma splitting returns each of four fields in order.
@@ -1116,9 +1110,9 @@ TEST_F(UtilityTest, WriteAndReadStratifiedRejectionResults) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify ExperimentStats binary I/O preserves selected named statistics fields.
+/// @brief Verify ExperimentStats binary I/O preserves every named statistics field.
 ////////////////////////////////////////////////////////////
-TEST_F(UtilityTest, WriteAndReadTuple) {
+TEST_F(UtilityTest, WriteAndReadExperimentStats) {
     ExperimentStats data{1.1, 2.2, 3.3, 4.4, 5.5, 6.6, 7.7, 8.8};
     std::filesystem::path filename = testDir / "tuple_data.bin";
     
@@ -1129,6 +1123,10 @@ TEST_F(UtilityTest, WriteAndReadTuple) {
     // Test ReadExperimentStatsFromFile
     auto loaded = ReadExperimentStatsFromFile(filename);
     EXPECT_DOUBLE_EQ(loaded.totalWeightSum, 1.1);
+    EXPECT_DOUBLE_EQ(loaded.totalSqrWeightSum, 2.2);
+    EXPECT_DOUBLE_EQ(loaded.totalWeightExpectSum, 3.3);
+    EXPECT_DOUBLE_EQ(loaded.totalSqrWeightExpectSum, 4.4);
+    EXPECT_DOUBLE_EQ(loaded.totalSqrWeightSqrExpectSum, 5.5);
     EXPECT_DOUBLE_EQ(loaded.totalNumTrials, 6.6);
     EXPECT_DOUBLE_EQ(loaded.totalExpectationSum, 7.7);
     EXPECT_DOUBLE_EQ(loaded.totalConfigurationAttempts, 8.8);
@@ -1158,7 +1156,7 @@ TEST_F(UtilityTest, ReadLegacySevenValueExperimentStatsMapsConfigurationAttempts
 ////////////////////////////////////////////////////////////
 /// @brief Verify SumExperimentStats adds all eight named statistics fields across three records.
 ////////////////////////////////////////////////////////////
-TEST_F(UtilityTest, SumTuples) {
+TEST_F(UtilityTest, SumExperimentStatsAddsEveryField) {
     std::vector<ExperimentStats> tuples = {
         {1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0},
         {2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0},

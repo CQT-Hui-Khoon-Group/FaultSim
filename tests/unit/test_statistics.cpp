@@ -43,12 +43,12 @@ TEST_F(StatisticsTest, BasicMeanCalculation) {
 }
 
 ///////////////////////////////////////////
-/// @brief Weighted mean with monotone weights
+/// @brief Weighted mean matches the hand-calculated ratio for increasing weights.
 ///////////////////////////////////////////
 TEST_F(StatisticsTest, WeightedMeanCalculation) {
     std::vector<double> weights = {1.0, 2.0, 3.0, 4.0, 5.0};
     double weightedMean = Mean(testData, weights);
-    EXPECT_GT(weightedMean, 3.0);  // Should be higher than unweighted mean
+    EXPECT_NEAR(weightedMean, 55.0 / 15.0, 1e-12);
 }
 
 ///////////////////////////////////////////
@@ -205,8 +205,9 @@ TEST_F(StatisticsTest, RegressionISMatchesSameSampleControlVariateMoments) {
         2.5 / 3.0 - expectedBeta * (3.5 / 3.0 - 1.0);
     EXPECT_NEAR(mean, expectedMean, 1e-12);
     EXPECT_NEAR(variance, 1.0 / 3150.0, 1e-12);
-    EXPECT_LT(lowerCI, mean);
-    EXPECT_GT(upperCI, mean);
+    const double halfWidth = 1.959963984540054 * std::sqrt(1.0 / 3150.0);
+    EXPECT_NEAR(lowerCI, expectedMean - halfWidth, 1e-10);
+    EXPECT_NEAR(upperCI, expectedMean + halfWidth, 1e-10);
 }
 
 ////////////////////////////////////////////////////////////
@@ -234,9 +235,9 @@ TEST_F(StatisticsTest, RegressionISFallsBackWithOneSample) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify fit binomial isotonic pins zero and enforces monotonicity.
+/// @brief Verify isotonic acceptance preserves monotone input and bounds tail predictions.
 ////////////////////////////////////////////////////////////
-TEST_F(StatisticsTest, FitBinomialIsotonicPinsZeroAndEnforcesMonotonicity) {
+TEST_F(StatisticsTest, FitBinomialIsotonicPreservesMonotoneAcceptanceAndBoundsTail) {
     const auto predictor = FitBinomialIsotonic(
         {{0, 10.0}, {1, 8.0}, {2, 4.0}},
         {{0, 10.0}, {1, 10.0}, {2, 10.0}});
@@ -261,4 +262,52 @@ TEST_F(StatisticsTest, BuildConditionalFaultDistributionRenormalizes) {
     }
     EXPECT_NEAR(massSum, 1.0, 1e-12);
     EXPECT_NEAR(conditional.front().second, 2.0 / 3.0, 1e-12);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Violating acceptance rates pool by attempt counts, with zero faults pinned independently of input.
+////////////////////////////////////////////////////////////
+TEST_F(StatisticsTest, IsotonicAcceptancePoolsUnequalWeightsAndPinsZero) {
+  const auto predictor = FitBinomialIsotonic(
+      {{3, 1}, {2, 8}, {0, 0}, {1, 1}},
+      {{2, 10}, {0, 10}, {3, 10}, {1, 2}});
+  EXPECT_DOUBLE_EQ(predictor(0), 1);
+  EXPECT_NEAR(predictor(1), 9.0 / 12.0, 1e-12);
+  EXPECT_NEAR(predictor(2), 9.0 / 12.0, 1e-12);
+  EXPECT_NEAR(predictor(3), 0.1, 1e-12);
+  EXPECT_NEAR(predictor(100), 0.1, 1e-12);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief NIS moments reproduce a direct residual calculation and are invariant to uniform weight scaling.
+////////////////////////////////////////////////////////////
+TEST_F(StatisticsTest, NISMatchesRawResidualVarianceAndWeightScaling) {
+  const std::vector<double> values = {-0.4, 0.2, 0.9};
+  const std::vector<double> weights = {0.5, 1, 2};
+  constexpr double expectedMean = 1.8 / 3.5;
+  double expectedVariance = 0;
+  for (std::size_t i = 0; i < values.size(); ++i) {
+    const double residual = weights[i] * (values[i] - expectedMean) / 3.5;
+    expectedVariance += residual * residual;
+  }
+  for (const double scale : {1.0, 7.0}) {
+    double weightSum = 0, weightExpectSum = 0, sqrWeightExpectSum = 0;
+    double sqrWeightSqrExpectSum = 0, sqrWeightSum = 0;
+    for (std::size_t i = 0; i < values.size(); ++i) {
+      const double w = scale * weights[i], x = values[i];
+      weightSum += w;
+      weightExpectSum += w * x;
+      sqrWeightExpectSum += w * w * x;
+      sqrWeightSqrExpectSum += w * w * x * x;
+      sqrWeightSum += w * w;
+    }
+    const auto [mean, variance, lower, upper] = ComputeNISEstimators(
+        weightSum, weightExpectSum, sqrWeightExpectSum, sqrWeightSqrExpectSum, sqrWeightSum, 95);
+    EXPECT_NEAR(mean, expectedMean, 1e-12);
+    EXPECT_NEAR(variance, expectedVariance, 1e-12);
+    const double halfWidth = 1.959963984540054 * std::sqrt(expectedVariance);
+    EXPECT_NEAR(lower, expectedMean - halfWidth, 1e-10);
+    EXPECT_NEAR(upper, expectedMean + halfWidth, 1e-10);
+  }
+  EXPECT_THROW(ComputeNISEstimators(0, 0, 0, 0, 0, 95), std::runtime_error);
 }

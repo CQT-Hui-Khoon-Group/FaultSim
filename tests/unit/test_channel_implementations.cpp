@@ -1753,7 +1753,7 @@ TEST_F(ChannelImplementationsStandaloneTest, UnitaryTwoQubitDefaultUsesPauliPair
 ////////////////////////////////////////////////////////////
 /// @brief Verify a freshly generated indexed unitary reuses valid one- and two-qubit stable-region caches.
 ////////////////////////////////////////////////////////////
-TEST_F(ChannelImplementationsStandaloneTest, FreshRandomUnitaryTwoQubitSeedPassesDecompositionValidation) {
+TEST_F(ChannelImplementationsStandaloneTest, RandomUnitaryTwoQubitCacheIndexPassesDecompositionValidation) {
     const std::string testSeed = "92006";
     ScopedResourcesPath scopedResources(
         std::filesystem::temp_directory_path() /
@@ -2945,9 +2945,9 @@ TEST(NonunitaryWithFixedRatiosGenerationTest, OneAndTwoQubitMetricMappingsAreLin
 ///////////////////////////////////////////
 /// @brief Check nonempty Kraus and PTM representations for several channel types.
 ///
-/// Despite its historical name, this test does not query quasi-distributions.
+/// Quasi-distribution behavior is checked separately.
 ///////////////////////////////////////////
-TEST_F(ChannelImplementationsTest, ChannelQuasiDistributions) {
+TEST_F(ChannelImplementationsTest, KrausAndPtmDimensionsAcrossChannelFamilies) {
     // Exercise Kraus and PTM access independently of quasi-distribution assertions.
     
     double testInfidelity = 0.05;
@@ -3200,7 +3200,7 @@ TEST_F(ChannelImplementationsTest, MultiQubitChannelOperations) {
 /// Checks that resolved strengths lie in (0, 1) for the selected target;
 /// metric round trips are covered by separate tests.
 ///////////////////////////////////////////
-TEST_F(ChannelImplementationsTest, ChannelStrengthOptimization) {
+TEST_F(ChannelImplementationsTest, ResolvedStrengthIsWithinUnitInterval) {
     double targetInfidelity = 0.05;
     int numQubits = 1;
     

@@ -652,7 +652,7 @@ TEST_F(LocalizationTest, LocalizationOperatorAccess) {
 ///////////////////////////////////////////
 /// @brief Verify base-object access and distinct object addresses for built-in localizations.
 ///////////////////////////////////////////
-TEST_F(LocalizationTest, LocalizationBaseInterface) {
+TEST_F(LocalizationTest, BuiltInLocalizationsExposeDistinctBaseObjects) {
     // Test that LocalizationBase can be used polymorphically
     Localization circuitLevel("CircuitLevel");
     Localization gateLevel("GateLevel");
@@ -678,35 +678,7 @@ TEST_F(LocalizationTest, LocalizationBaseInterface) {
     EXPECT_NE(&codeCapacity(), &phenomenological()) << "Different localization types should be different objects";
 }
 
-///////////////////////////////////////////
-/// @brief Verify factory construction and base-object access for CircuitLevel.
-///////////////////////////////////////////
-TEST_F(LocalizationTest, CircuitLevelImplementation) {
-    // Test CircuitLevel construction
-    Localization circuitLevel("CircuitLevel");
-    EXPECT_NO_THROW({
-        auto& base = circuitLevel();
-        (void)base;
-    }) << "CircuitLevel should be constructible";
-    
-    // Test CircuitLevel specific functionality
-    // Note: This would require access to CircuitLevel specific methods
-    // For now, we test that the object can be created and accessed
-    EXPECT_TRUE(true) << "CircuitLevel implementation should be accessible";
-}
 
-///////////////////////////////////////////
-/// @brief Verify factory construction and base-object access for GateLevel.
-///////////////////////////////////////////
-TEST_F(LocalizationTest, GateLevelImplementation) {
-    Localization gateLevel("GateLevel");
-    EXPECT_NO_THROW({
-        auto& base = gateLevel();
-        (void)base;
-    }) << "GateLevel should be constructible";
-
-    EXPECT_TRUE(true) << "GateLevel implementation should be accessible";
-}
 
 ///////////////////////////////////////////
 /// @brief Test for GateLevel parameter normalization and logical filtering rules
@@ -1179,7 +1151,7 @@ TEST_F(LocalizationTest, ApproximationTolerancePropagatesIntoLocalizedFaultSampl
 ////////////////////////////////////////////////////////////
 /// @brief Verify the sampling probe groups its quantized synthetic probabilities.
 ////////////////////////////////////////////////////////////
-TEST_F(LocalizationTest, FixedCountSamplingCanonicalizesAndGroupsProbabilities) {
+TEST_F(LocalizationTest, SamplingProbeGroupsQuantizedProbabilities) {
     const std::int64_t sharedLane = QuantizeDouble(0.2);
     InspectableGateLevel localization;
     localization.ConfigureFaultLocationProbabilities({
@@ -2026,39 +1998,7 @@ TEST_F(LocalizationTest, NoneRandomCircuitStrengthLocalizedFaultProbabilitiesAre
     std::filesystem::remove(cachePath);
 }
 
-///////////////////////////////////////////
-/// @brief Verify factory construction and base-object access for CodeCapacity.
-///////////////////////////////////////////
-TEST_F(LocalizationTest, CodeCapacityImplementation) {
-    // Test CodeCapacity construction
-    Localization codeCapacity("CodeCapacity");
-    EXPECT_NO_THROW({
-        auto& base = codeCapacity();
-        (void)base;
-    }) << "CodeCapacity should be constructible";
-    
-    // Test CodeCapacity specific functionality
-    // Note: This would require access to CodeCapacity specific methods
-    // For now, we test that the object can be created and accessed
-    EXPECT_TRUE(true) << "CodeCapacity implementation should be accessible";
-}
 
-///////////////////////////////////////////
-/// @brief Verify factory construction and base-object access for Phenomenological.
-///////////////////////////////////////////
-TEST_F(LocalizationTest, PhenomenologicalImplementation) {
-    // Test Phenomenological construction
-    Localization phenomenological("Phenomenological");
-    EXPECT_NO_THROW({
-        auto& base = phenomenological();
-        (void)base;
-    }) << "Phenomenological should be constructible";
-    
-    // Test Phenomenological specific functionality
-    // Note: This would require access to Phenomenological specific methods
-    // For now, we test that the object can be created and accessed
-    EXPECT_TRUE(true) << "Phenomenological implementation should be accessible";
-}
 
 ///////////////////////////////////////////
 /// @brief Test for Localization error handling
@@ -2641,7 +2581,7 @@ TEST_F(LocalizationTest, LocalizedChannelSamplingModelsEqualHeterogeneousSameGlo
 ///////////////////////////////////////////
 /// @brief Mismatched global scales break equivalence even when a default single-channel check could agree.
 ///////////////////////////////////////////
-TEST_F(LocalizationTest, LocalizedChannelSamplingModelsEqualHeterogeneousDifferentGlobalParameter) {
+TEST_F(LocalizationTest, LocalizedChannelSamplingModelsRejectDifferentHeterogeneousParameters) {
     const std::string noiseFile = CreateNoiseFile(
         "test_localized_equiv_hetero_diff.json",
         R"json({

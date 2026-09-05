@@ -367,7 +367,7 @@ TEST(ExperimentHelpersTest, ImportCutoffsConsumeLogProbabilitiesBelowOrdinaryRan
 ///////////////////////////////////////////
 /// @brief The low-level configuration serializer round-trips consecutive uncompressed records in a stream.
 ///////////////////////////////////////////
-TEST(ExperimentHelpersTest, RejectedConfigurationsRoundTripInDedicatedFile) {
+TEST(ExperimentHelpersTest, RejectedConfigurationsRoundTripThroughCompactStream) {
     const auto& labelIndices = GetSerializedFaultOperationLabelIndexMap();
     SampledFaultConfiguration first;
     first[2].first.first = {3};
@@ -1220,7 +1220,7 @@ TEST_F(ExperimentTest, ExperimentPathIncludesPhysicalMetricSegment) {
 ///////////////////////////////////////////
 /// @brief Check example literals and identifier splitting without constructing Experiment.
 ///////////////////////////////////////////
-TEST_F(ExperimentTest, ExperimentConstructionComprehensive) {
+TEST_F(ExperimentTest, ExampleIdentifiersSplitIntoTypeAndArguments) {
     // Test basic parameter parsing without creating Experiment objects
     std::string circuitName = "Memory(+X)";
     std::string noiseScheme = "Depolarizing";
@@ -1251,76 +1251,12 @@ TEST_F(ExperimentTest, ExperimentConstructionComprehensive) {
     }
 }
 
-///////////////////////////////////////////
-/// @brief Check manually calculated linear grids for example noise ranges.
-///////////////////////////////////////////
-TEST_F(ExperimentTest, NoiseParameterGenerationComprehensive) {
-    // Test basic noise range validation without creating Experiment objects
-    std::vector<std::tuple<double, double, std::size_t>> testRanges = {
-        {0.001, 0.01, 5},
-        {0.01, 0.1, 10},
-        {0.1, 1.0, 20},
-        {0.0, 1.0, 100},
-        {1e-6, 1e-3, 10}
-    };
-    
-    for (const auto& noiseRange : testRanges) {
-        auto [min, max, resolution] = noiseRange;
-        
-        // Test that the range parameters are valid
-        EXPECT_GE(min, 0.0);
-        EXPECT_LE(max, 1.0);
-        EXPECT_GT(resolution, 0);
-        EXPECT_LE(min, max);
-        
-        // Test that we can generate a simple range manually
-        if (resolution > 1) {
-            double stepSize = (max - min) / (resolution - 1);
-            EXPECT_GT(stepSize, 0.0);
-            
-            // Test first and last values
-            double firstValue = min;
-            double lastValue = min + (resolution - 1) * stepSize;
-            EXPECT_DOUBLE_EQ(firstValue, min);
-            EXPECT_NEAR(lastValue, max, 1e-10);
-        } else {
-            // Single point case
-            EXPECT_DOUBLE_EQ(min, max);
-        }
-    }
-}
 
-///////////////////////////////////////////
-/// @brief Check example fault-count and noise-parameter bounds without constructing a distribution.
-///////////////////////////////////////////
-TEST_F(ExperimentTest, FaultDistributionAnalysisComprehensive) {
-    // Test basic fault count validation without creating Experiment objects
-    std::vector<std::size_t> testFaultCounts = {0, 1, 5, 10, 100, 1000};
-    
-    for (const std::size_t faultCount : testFaultCounts) {
-        // Test that fault counts are reasonable
-        EXPECT_LE(faultCount, 10000); // Reasonable upper bound
-        
-        // Test that we can perform basic operations on fault counts
-        if (faultCount > 0) {
-            EXPECT_GT(faultCount, 0);
-        }
-    }
-    
-    // Test basic noise parameter validation
-    std::vector<double> testNoiseParams = {0.001, 0.01, 0.05, 0.1, 0.5, 1.0};
-    
-    for (double noiseParam : testNoiseParams) {
-        EXPECT_GE(noiseParam, 0.0);
-        EXPECT_LE(noiseParam, 1.0);
-        EXPECT_TRUE(std::isfinite(noiseParam));
-    }
-}
 
 ///////////////////////////////////////////
 /// @brief Check weighted and unweighted arithmetic means on example datasets.
 ///////////////////////////////////////////
-TEST_F(ExperimentTest, StatisticalComputationsComprehensive) {
+TEST_F(ExperimentTest, WeightedAndUnweightedMeansAreFinite) {
     // Test with various data sets without creating Experiment objects
     std::vector<std::vector<double>> testDataSets = {
         {1.0, 2.0, 3.0, 4.0, 5.0},
@@ -1367,7 +1303,7 @@ TEST_F(ExperimentTest, StatisticalComputationsComprehensive) {
 ///////////////////////////////////////////
 /// @brief Check arithmetic-mean bounds; the listed confidence levels are unused.
 ///////////////////////////////////////////
-TEST_F(ExperimentTest, ConfidenceIntervalCalculationsComprehensive) {
+TEST_F(ExperimentTest, ArithmeticMeansStayWithinInputBounds) {
     // Test with various data sets and confidence levels without creating Experiment objects
     std::vector<std::vector<double>> testDataSets = {
         {1.0, 2.0, 3.0, 4.0, 5.0},
@@ -1397,52 +1333,11 @@ TEST_F(ExperimentTest, ConfidenceIntervalCalculationsComprehensive) {
     }
 }
 
-///////////////////////////////////////////
-/// @brief Check batch-size literals and finite arithmetic means without executing batches.
-///////////////////////////////////////////
-TEST_F(ExperimentTest, BatchExecutionParametersComprehensive) {
-    // Test basic batch parameter validation without creating Experiment objects
-    std::vector<std::size_t> testBatchSizes = {1, 10, 100, 1000};
-    
-    for (std::size_t batchSize : testBatchSizes) {
-        EXPECT_GT(batchSize, 0U);
-        EXPECT_LE(batchSize, 10000U); // Reasonable upper bound
-        
-        // Test that we can perform basic operations on batch sizes
-        
-        // Test parallel execution flags
-        std::vector<bool> parallelFlags = {false, true};
-        for (bool parallel : parallelFlags) {
-            EXPECT_TRUE(parallel == false || parallel == true);
-        }
-    }
-    
-    // Test basic statistical validation
-    std::vector<std::vector<double>> testDataSets = {
-        {1.0, 2.0, 3.0, 4.0, 5.0},
-        {0.1, 0.2, 0.3, 0.4, 0.5}
-    };
-    
-    for (const auto& data : testDataSets) {
-        EXPECT_FALSE(data.empty());
-        EXPECT_GE(data.size(), 2); // Need at least 2 points for variance
-        
-        // Test basic statistics
-        double sum = 0.0;
-        for (double value : data) {
-            sum += value;
-            EXPECT_TRUE(std::isfinite(value));
-        }
-        
-        double mean = sum / data.size();
-        EXPECT_TRUE(std::isfinite(mean));
-    }
-}
 
 ///////////////////////////////////////////
 /// @brief Split example identifiers without constructing or validating component combinations.
 ///////////////////////////////////////////
-TEST_F(ExperimentTest, ParameterCombinationValidationComprehensive) {
+TEST_F(ExperimentTest, ExampleComponentNamesParseAcrossCombinations) {
     // Test that parameter combinations work together
     std::vector<std::string> circuitNames = {
         "Random(Uniform|5|10|1|0)",
@@ -1506,63 +1401,11 @@ TEST_F(ExperimentTest, ParameterCombinationValidationComprehensive) {
     }
 }
 
-///////////////////////////////////////////
-/// @brief Check finite example values and manually calculated grid endpoints.
-///////////////////////////////////////////
-TEST_F(ExperimentTest, EdgeCasesAndBoundaryConditionsComprehensive) {
-    // Test edge case parameter values without creating Experiment objects
-    std::vector<double> edgeCaseNoise = {1e-9, 1e-6, 0.999, 0.9999};
-    
-    for (double noise : edgeCaseNoise) {
-        EXPECT_GE(noise, 0.0);
-        EXPECT_LE(noise, 1.0);
-        
-        // Test that edge cases work with basic mathematical operations
-        EXPECT_TRUE(std::isfinite(noise));
-        EXPECT_TRUE(std::isfinite(noise * 2));
-        EXPECT_TRUE(std::isfinite(noise * 3));
-    }
-    
-    // Test boundary resolution values
-    std::vector<std::size_t> boundaryResolutions = {1, 2, 100, 1000};
-    
-    for (std::size_t resolution : boundaryResolutions) {
-        EXPECT_GT(resolution, 0);
-        
-        // Test that resolution works with basic range generation
-        std::tuple<double, double, std::size_t> testRange = {0.001, 0.1, resolution};
-        auto [min, max, res] = testRange;
-        EXPECT_EQ(res, resolution);
-        
-        if (resolution > 1) {
-            double stepSize = (max - min) / (resolution - 1);
-            EXPECT_GT(stepSize, 0.0);
-            
-            // Test that we can generate the correct number of points
-            std::vector<double> generatedParams;
-            for (std::size_t i = 0; i < resolution; ++i) {
-                double param = min + i * stepSize;
-                generatedParams.push_back(param);
-            }
-            
-            EXPECT_EQ(generatedParams.size(), resolution);
-            EXPECT_DOUBLE_EQ(generatedParams.front(), min);
-            EXPECT_DOUBLE_EQ(generatedParams.back(), max);
-        }
-    }
-    
-    // Test with minimal valid parameters
-    std::tuple<double, double, std::size_t> minimalRange = {0.1, 0.1, 1};
-    auto [min, max, res] = minimalRange;
-    EXPECT_EQ(res, 1);
-    EXPECT_DOUBLE_EQ(min, max);
-    EXPECT_DOUBLE_EQ(min, 0.1);
-}
 
 ///////////////////////////////////////////
 /// @brief Construct file-configured multi-channel noise and inspect its fault distribution and stratum scaling.
 ///////////////////////////////////////////
-TEST_F(ExperimentTest, FileConfiguredMultiChannelNoiseWorksEndToEnd) {
+TEST_F(ExperimentTest, FileConfiguredMultiChannelNoiseNormalizesFaultDistribution) {
     const std::string noiseFile = CreateNoiseFile(
         "test_experiment_multi_channel.json",
         R"json({
@@ -1611,9 +1454,9 @@ TEST_F(ExperimentTest, FileConfiguredMultiChannelNoiseWorksEndToEnd) {
 }
 
 ///////////////////////////////////////////
-/// @brief Execute two consecutive parallel Run calls without exceptions; worker identity is not inspected.
+/// @brief Verify consecutive parallel batches export exactly their requested trials without duplication.
 ///////////////////////////////////////////
-TEST_F(ExperimentTest, ParallelRunTwiceReusesWorkers) {
+TEST_F(ExperimentTest, ConsecutiveParallelRunsPreserveSampleAccounting) {
     const std::string noiseFile = CreateNoiseFile(
         "test_experiment_parallel_run_workers.json",
         R"json({
@@ -1642,9 +1485,33 @@ TEST_F(ExperimentTest, ParallelRunTwiceReusesWorkers) {
         false);
 
     const double noiseParameter = experiment.GetNoiseParameters().front();
+    const auto circuitIdeals = CircuitIdealObservableExpectation(experiment);
+    ASSERT_EQ(circuitIdeals.size(), 1u);
+    const auto stratumPath = DATA_PATH / Experiment::GetExperimentPath(
+        circuitIdeals.begin()->first, "None", noiseFile, DEFAULT_PHYSICAL_METRIC,
+        "StabilizerState", "Native") / ToScientificString(noiseParameter);
+    std::filesystem::remove_all(stratumPath);
     experiment.UpdateNoiseParameter(noiseParameter, 0);
-    EXPECT_NO_THROW(experiment.Run(8, true));
-    EXPECT_NO_THROW(experiment.Run(8, true));
+    for (const std::size_t count : {8u, 5u}) {
+        experiment.Run(count, true);
+        experiment.Export();
+    }
+    const auto stats = ReadExperimentStatsFromFile(stratumPath / "0_cumulative_stats.bin");
+    EXPECT_DOUBLE_EQ(stats.totalNumTrials, 13.0);
+    EXPECT_DOUBLE_EQ(stats.totalWeightSum, 13.0);
+    EXPECT_DOUBLE_EQ(stats.totalExpectationSum, 13.0);
+    std::ifstream input(stratumPath / "0_data.bin.zst", std::ios::binary);
+    ASSERT_TRUE(input.is_open());
+    std::vector<TrialData> trials;
+    for (const std::size_t count : {8u, 5u}) {
+        ASSERT_TRUE(ReadCompressedTrialDataBatch(input, trials));
+        ASSERT_EQ(trials.size(), count);
+        for (const auto& trial : trials) {
+            EXPECT_DOUBLE_EQ(trial.trialWeight, 1.0);
+            EXPECT_DOUBLE_EQ(trial.trialExpectation, 1.0);
+        }
+    }
+    EXPECT_FALSE(ReadCompressedTrialDataBatch(input, trials));
 }
 
 ///////////////////////////////////////////

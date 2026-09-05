@@ -16,6 +16,7 @@
 #include <Simulation/Simulator/DensityMatrix.hpp>
 #include <Simulation/Simulator/SimulatorBase.hpp>
 #include <Simulation/Simulator/StateVector.hpp>
+#include <Simulation/Simulator/StabilizerState.hpp>
 #include <Simulation/Utility/Utility.hpp>
 
 #include <quest.h>
@@ -308,7 +309,7 @@ TEST_F(DensityMatrixTest, PeekPauliExpectationUsesBackendQubitIds) {
 ////////////////////////////////////////////////////////////
 /// @brief Verify apply operation records mz in measurement register.
 ////////////////////////////////////////////////////////////
-TEST_F(DensityMatrixTest, ApplyOperationRecordsMzInMeasurementRegister) {
+TEST_F(DensityMatrixTest, MzDispatchAndInstructionCycleRecordOutcomes) {
   if (!isQuESTEnvInit()) {
     initQuESTEnv();
   }
@@ -395,40 +396,76 @@ class DensityMatrixNQubitsTest : public DensityMatrixTest,
                                  public ::testing::WithParamInterface<int> {};
 
 ////////////////////////////////////////////////////////////
-/// @brief Smoke-test single-qubit Clifford dispatch and Z measurement without exceptions.
+/// @brief Check signed Bloch components after each dispatched gate and preserve spectator qubits.
 ////////////////////////////////////////////////////////////
-TEST_P(DensityMatrixNQubitsTest, SingleQubitCliffordGates) {
+TEST_P(DensityMatrixNQubitsTest, SingleQubitCliffordDispatchMatchesBlochVector) {
   const std::size_t numQubits = GetParam();
   DensityMatrix dm(numQubits, rng);
   std::unordered_map<std::uint64_t, std::int8_t> meas;
-  EXPECT_NO_THROW(dm.ApplyOperation("H", {0}, meas));
-  EXPECT_NO_THROW(dm.ApplyOperation("S", {0}, meas));
-  EXPECT_NO_THROW(dm.ApplyOperation("X", {0}, meas));
-  EXPECT_NO_THROW(dm.ApplyOperation("Z", {0}, meas));
-  EXPECT_NO_THROW(dm.ApplyOperation("MZ", {0}, meas));
+  const auto expectBloch = [&](double x, double y, double z) {
+    EXPECT_NEAR(dm.PeekPauliExpectation({false, {{{0}, 'X'}}}), x, 1e-12);
+    EXPECT_NEAR(dm.PeekPauliExpectation({false, {{{0}, 'Y'}}}), y, 1e-12);
+    EXPECT_NEAR(dm.PeekPauliExpectation({false, {{{0}, 'Z'}}}), z, 1e-12);
+  };
+  expectBloch(0, 0, 1);
+  dm.ApplyOperation("H", {0}, meas);
+  expectBloch(1, 0, 0);
+  dm.ApplyOperation("S", {0}, meas);
+  expectBloch(0, 1, 0);
+  dm.ApplyOperation("X", {0}, meas);
+  expectBloch(0, -1, 0);
+  dm.ApplyOperation("Z", {0}, meas);
+  expectBloch(0, 1, 0);
+  dm.ApplyOperation("St", {0}, meas);
+  dm.ApplyOperation("H", {0}, meas);
+  expectBloch(0, 0, 1);
+  dm.ApplyOperation("MZ", {0}, meas);
+  ASSERT_TRUE(meas.contains(0));
+  EXPECT_EQ(meas.at(0), 1);
+  for (std::uint16_t q = 1; q < numQubits; ++q) {
+    EXPECT_NEAR(dm.PeekPauliExpectation({false, {{{q}, 'Z'}}}), 1, 1e-12);
+  }
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Smoke-test CNOT and CZ dispatch when the register has at least two qubits.
+/// @brief CNOT creates Bell correlations and CZ reverses their transverse signs.
 ////////////////////////////////////////////////////////////
-TEST_P(DensityMatrixNQubitsTest, TwoQubitGates) {
+TEST_P(DensityMatrixNQubitsTest, CnotAndCzProduceSignedBellCorrelations) {
   if (GetParam() < 2) {
-    return;
+    GTEST_SKIP() << "Two-qubit gate requires two qubits.";
   }
   DensityMatrix dm(GetParam(), rng);
   std::unordered_map<std::uint64_t, std::int8_t> meas;
-  EXPECT_NO_THROW(dm.ApplyOperation("CNOT", {0, 1}, meas));
-  EXPECT_NO_THROW(dm.ApplyOperation("CZ", {0, 1}, meas));
+  dm.ApplyOperation("H", {0}, meas);
+  dm.ApplyOperation("CNOT", {0, 1}, meas);
+  const PauliOperator xx{false, {{{0}, 'X'}, {{1}, 'X'}}};
+  const PauliOperator yy{false, {{{0}, 'Y'}, {{1}, 'Y'}}};
+  const PauliOperator zz{false, {{{0}, 'Z'}, {{1}, 'Z'}}};
+  EXPECT_NEAR(dm.PeekPauliExpectation(xx), 1, 1e-12);
+  EXPECT_NEAR(dm.PeekPauliExpectation(yy), -1, 1e-12);
+  EXPECT_NEAR(dm.PeekPauliExpectation(zz), 1, 1e-12);
+  EXPECT_NEAR(dm.PeekPauliExpectation({false, {{{0}, 'Z'}}}), 0, 1e-12);
+  dm.ApplyOperation("CZ", {0, 1}, meas);
+  EXPECT_NEAR(dm.PeekPauliExpectation(xx), -1, 1e-12);
+  EXPECT_NEAR(dm.PeekPauliExpectation(yy), 1, 1e-12);
+  EXPECT_NEAR(dm.PeekPauliExpectation(zz), 1, 1e-12);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify random Clifford evolve.
+/// @brief Random Clifford evolution reproduces every tableau generator's expected Pauli sign.
 ////////////////////////////////////////////////////////////
-TEST_P(DensityMatrixNQubitsTest, RandomCliffordEvolve) {
+TEST_P(DensityMatrixNQubitsTest, RandomCliffordEvolveMatchesTableauStabilizers) {
   const int n = GetParam();
   const CircuitLayout layout = Random::GenerateRandomCliffordUnitaryCircuit(n, 1, 73);
   DensityMatrix dm(n, rng);
-  EXPECT_NO_THROW(dm.Evolve({layout}));
+  StabilizerState reference(n, rng);
+  dm.Evolve({layout});
+  reference.Evolve({layout});
+  const auto generators = reference.GetStabilizerGenerators();
+  ASSERT_EQ(generators.size(), n);
+  for (const auto& generator : generators) {
+    EXPECT_NEAR(dm.PeekPauliExpectation({false, generator.second}), generator.first ? -1 : 1, 1e-10);
+  }
 }
 
 ////////////////////////////////////////////////////////////

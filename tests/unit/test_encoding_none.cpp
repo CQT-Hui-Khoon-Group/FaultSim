@@ -450,7 +450,7 @@ TEST(NoneEncoding, InitializeEncodeRun_NoNoiseOnInitOrObs) {
 ///////////////////////////////////////////
 /// @brief Initialize, encode, and run with a zero-strength amplitude-damping model and ideal SPAM.
 ///////////////////////////////////////////
-TEST(NoneEncoding, InitializeWithNoisyInitAndObservable) {
+TEST(NoneEncoding, ZeroAmplitudeDampingWithIdealSpamRuns) {
   std::tuple<double, double, std::size_t> noiseRange{0.0, 0.0, 1};
   Noise noise("AmplitudeDamping", noiseRange);
 
@@ -474,7 +474,7 @@ TEST(NoneEncoding, InitializeWithNoisyInitAndObservable) {
 ///////////////////////////////////////////
 /// @brief Verify unit fidelity for a noiseless register-wide identity body.
 ///////////////////////////////////////////
-TEST(NoneEncoding, IdealCaseAlwaysUnityExpectation) {
+TEST(NoneEncoding, NoiselessIdentityBodyHasUnitFidelity) {
   std::tuple<double, double, std::size_t> noiseRange{0.0, 0.0, 1};
   Noise noise("Depolarizing", noiseRange);
   noise.localization().UpdateNoiseParameter(0.0, 0);
@@ -557,9 +557,9 @@ TEST(NoneEncoding, FaultCountSweepNoBreaks) {
 }
 
 ///////////////////////////////////////////
-/// @brief Sweep fault count and check expectation trend as faults increase.
+/// @brief Bound sampled means to [0, 1] and allow at most a small endpoint increase.
 ///////////////////////////////////////////
-TEST(NoneEncoding, FaultCountSweepTracksExpectationWithIncreasingFaults) {
+TEST(NoneEncoding, FaultCountSweepBoundsMeansAndFinalIncrease) {
   std::tuple<double, double, std::size_t> noiseRange{1e-3, 1e-3, 1};
   Noise noise("Depolarizing", noiseRange);
   Encoding enc("None");

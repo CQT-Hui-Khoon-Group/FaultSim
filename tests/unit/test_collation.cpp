@@ -84,19 +84,6 @@ private:
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Evaluate the force-or-stale decision used by freshness tests.
-///
-/// @param forceCollation Whether collation is explicitly forced.
-/// @param timestampsUpToDate Whether existing outputs are current.
-/// @return True when forced or when timestamps are not current.
-////////////////////////////////////////////////////////////
-bool ShouldRunCollationForFreshnessTest(
-    const bool forceCollation,
-    const bool timestampsUpToDate) {
-    return forceCollation || !timestampsUpToDate;
-}
-
-////////////////////////////////////////////////////////////
 /// @brief Write the mixed reset/body/measurement noise fixture for direct collation.
 ///
 /// @param filename Fixture filename.
@@ -281,6 +268,29 @@ TEST_F(CollationTest, FitHill) {
     
     EXPECT_NEAR(y_pred, 0.15, 0.1);  // Should be close to input data
     EXPECT_GT(halfCI, 0.0);  // Confidence interval should be positive
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Recover an exact rational Hill curve at training and held-out coordinates.
+///
+/// The curve matches the fitter's initial parameters, isolating prediction and fit-result
+/// handling from optimizer basin selection. This is not a general parameter-identifiability test.
+////////////////////////////////////////////////////////////
+TEST_F(CollationTest, FitHillRecoversExactRationalCurve) {
+    const std::vector<double> x = {0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0};
+    std::vector<double> y;
+    for (const double value : x) {
+        y.push_back(0.5 * value / (1.0 + value));
+    }
+    ScopedStreamSilencer silence;
+    const auto [predictor, parameters] = FitHill(x, y, std::vector<double>(x.size(), 1e-4));
+    ASSERT_EQ(parameters.size(), 4u);
+    for (const double value : {0.05, 0.15, 0.5, 0.75, 1.5, 3.0, 10.0}) {
+        const auto [mean, variance] = predictor(value);
+        EXPECT_NEAR(mean, 0.5 * value / (1.0 + value), 1e-6);
+        EXPECT_TRUE(std::isfinite(variance));
+        EXPECT_GE(variance, -1e-12);
+    }
 }
 
 ////////////////////////////////////////////////////////////
@@ -859,38 +869,7 @@ TEST_F(CollationTest, StratifiedEstimatorRetainsSignedISStratumValues) {
     EXPECT_GT(upperCI, mean);
 }
 
-///////////////////////////////////////////
-/// @brief Check insertion and lookup of example moment records without calling an IS estimator.
-///////////////////////////////////////////
-TEST_F(CollationTest, ComputeISEstimatorsVersion1) {
-    // This function requires an Experiment object, which is complex to mock
-    // We'll test the basic structure and error handling
-    
-    std::map<std::size_t, ExperimentStats> faultData;
-    faultData[1] = {0.1, 0.01, 0.08, 0.12, 0.09, 0.11, 0.07, 0.0};
-    faultData[2] = {0.2, 0.04, 0.16, 0.24, 0.18, 0.22, 0.14, 0.0};
-    
-    // Note: This function requires an Experiment object and channel infidelity
-    // We'll test the basic structure without calling the complex function
-    EXPECT_EQ(faultData.size(), 2);
-    EXPECT_TRUE(faultData.find(1) != faultData.end());
-    EXPECT_TRUE(faultData.find(2) != faultData.end());
-}
 
-///////////////////////////////////////////
-/// @brief Check insertion and lookup of example moment records without calling a NIS estimator.
-///////////////////////////////////////////
-TEST_F(CollationTest, ComputeNISEstimatorsVersion1) {
-    std::map<std::size_t, ExperimentStats> faultData;
-    faultData[1] = {0.1, 0.01, 0.08, 0.12, 0.09, 0.11, 0.07, 0.0};
-    faultData[2] = {0.2, 0.04, 0.16, 0.24, 0.18, 0.22, 0.14, 0.0};
-    
-    // Note: This function requires a confidence level parameter
-    // We'll test the basic structure without calling the complex function
-    EXPECT_EQ(faultData.size(), 2);
-    EXPECT_TRUE(faultData.find(1) != faultData.end());
-    EXPECT_TRUE(faultData.find(2) != faultData.end());
-}
 
 ///////////////////////////////////////////
 /// @brief NIS reference moments retain the endpoint mean and variance through collation.
@@ -1014,38 +993,7 @@ TEST_F(CollationTest, ComputeDirectEstimatorUsesExactExpectationMoments) {
     EXPECT_GT(upperVaried, meanVaried);
 }
 
-///////////////////////////////////////////
-/// @brief Check a second example moment map without calling an IS estimator.
-///////////////////////////////////////////
-TEST_F(CollationTest, ComputeISEstimatorsVersion2) {
-    // This version requires an Experiment object, which is complex to mock
-    // We'll test the basic structure and error handling
-    
-    std::map<std::size_t, ExperimentStats> faultData;
-    faultData[1] = {0.1, 0.01, 0.08, 0.12, 0.09, 0.11, 0.07, 0.0};
-    faultData[2] = {0.2, 0.04, 0.16, 0.24, 0.18, 0.22, 0.14, 0.0};
-    
-    // Note: This function requires an Experiment object
-    // We'll test the basic structure without calling the complex function
-    EXPECT_EQ(faultData.size(), 2);
-    EXPECT_TRUE(faultData.find(1) != faultData.end());
-    EXPECT_TRUE(faultData.find(2) != faultData.end());
-}
 
-///////////////////////////////////////////
-/// @brief Check a second example moment map without calling a NIS estimator.
-///////////////////////////////////////////
-TEST_F(CollationTest, ComputeNISEstimatorsVersion2) {
-    std::map<std::size_t, ExperimentStats> faultData;
-    faultData[1] = {0.1, 0.01, 0.08, 0.12, 0.09, 0.11, 0.07, 0.0};
-    faultData[2] = {0.2, 0.04, 0.16, 0.24, 0.18, 0.22, 0.14, 0.0};
-    
-    // Note: This function requires an Experiment object
-    // We'll test the basic structure without calling the complex function
-    EXPECT_EQ(faultData.size(), 2);
-    EXPECT_TRUE(faultData.find(1) != faultData.end());
-    EXPECT_TRUE(faultData.find(2) != faultData.end());
-}
 
 ///////////////////////////////////////////
 /// @brief Test for fault distribution analysis
@@ -1087,43 +1035,39 @@ TEST_F(CollationTest, FaultDistributionAnalysis) {
     EXPECT_NEAR(std::get<0>(result3), 0.2, 0.01);  // mean = 0.25*0.1 + 0.5*0.2 + 0.25*0.3 = 0.2
 }
 
-///////////////////////////////////////////
-/// @brief Check positive interval widths at three confidence levels; widths are not compared between levels.
-///////////////////////////////////////////
-TEST_F(CollationTest, ConfidenceIntervalCalculations) {
-    // Test with different confidence levels (given as 99.0, not 0.99)
-    std::vector<double> confidenceLevels = {90.0, 95.0, 99.0};
-    
-    std::function<std::tuple<double, double>(double)> Predictor = [](double x) -> std::tuple<double, double> {
-        return {x, 0.1};  // mean = x, variance = 0.1
+////////////////////////////////////////////////////////////
+/// @brief Check normal confidence bounds against independent quantiles and verify endpoint clipping.
+////////////////////////////////////////////////////////////
+TEST_F(CollationTest, ApplyPredictorMatchesNormalQuantilesAndClipsBounds) {
+    const std::function<std::tuple<double, double>(double)> predictor = [](double mean) {
+        return std::make_tuple(mean, 0.01);
     };
-    
-    std::vector<double> inputValues = {1.0};
-    
-    for (double cl : confidenceLevels) {
-        auto result = ApplyPredictor(Predictor, inputValues, cl);
-        
-        auto means = std::get<0>(result);
-        auto lowerCI = std::get<2>(result);
-        auto upperCI = std::get<3>(result);
-        
-        EXPECT_EQ(means.size(), 1);
-        EXPECT_EQ(lowerCI.size(), 1);
-        EXPECT_EQ(upperCI.size(), 1);
-        
-        // Higher confidence levels should give wider intervals
-        double intervalWidth = upperCI[0] - lowerCI[0];
-        if (cl == 90.0) {
-            // Store interval width for comparison
-            double width90 = intervalWidth;
-            EXPECT_GT(width90, 0.0);
-        } else if (cl == 95.0) {
-            double width95 = intervalWidth;
-            EXPECT_GT(width95, 0.0);
-        } else if (cl == 99.0) {
-            double width99 = intervalWidth;
-            EXPECT_GT(width99, 0.0);
+    const std::vector<std::pair<double, double>> confidenceQuantiles = {
+        {90.0, 1.6448536269514722},
+        {95.0, 1.959963984540054},
+        {99.0, 2.5758293035489004}};
+    double previousWidth = 0.0;
+    for (const auto& [confidence, quantile] : confidenceQuantiles) {
+        const auto [means, variances, lower, upper] =
+            ApplyPredictor(predictor, std::vector<double>{0.5, 0.0, 1.0}, confidence);
+        ASSERT_EQ(means.size(), 3u);
+        ASSERT_EQ(variances.size(), 3u);
+        ASSERT_EQ(lower.size(), 3u);
+        ASSERT_EQ(upper.size(), 3u);
+        for (const double variance : variances) {
+            EXPECT_DOUBLE_EQ(variance, 0.01);
         }
+        EXPECT_DOUBLE_EQ(means[0], 0.5);
+        EXPECT_DOUBLE_EQ(means[1], 0.0);
+        EXPECT_DOUBLE_EQ(means[2], 1.0);
+        EXPECT_NEAR(lower[0], 0.5 - quantile * 0.1, 1e-10);
+        EXPECT_NEAR(upper[0], 0.5 + quantile * 0.1, 1e-10);
+        EXPECT_DOUBLE_EQ(lower[1], 0.0);
+        EXPECT_NEAR(upper[1], quantile * 0.1, 1e-10);
+        EXPECT_NEAR(lower[2], 1.0 - quantile * 0.1, 1e-10);
+        EXPECT_DOUBLE_EQ(upper[2], 1.0);
+        EXPECT_GT(upper[0] - lower[0], previousWidth);
+        previousWidth = upper[0] - lower[0];
     }
 }
 
@@ -1141,7 +1085,7 @@ TEST_F(CollationTest, ConfidenceIntervalCalculations) {
 /// edge cases and provides appropriate error messages without
 /// producing undocumented behavior.
 ///////////////////////////////////////////
-TEST_F(CollationTest, EdgeCases) {
+TEST_F(CollationTest, FitHillRejectsInsufficientOrMismatchedInputs) {
     // Test with empty data
     std::vector<double> emptyX, emptyY, emptyVar;
     EXPECT_THROW(FitHill(emptyX, emptyY, emptyVar), std::exception);
@@ -1158,7 +1102,7 @@ TEST_F(CollationTest, EdgeCases) {
 ///////////////////////////////////////////
 /// @brief Check retained positive variances and ordered bounds for three predictor inputs.
 ///////////////////////////////////////////
-TEST_F(CollationTest, StatisticalProperties) {
+TEST_F(CollationTest, ApplyPredictorPreservesPositiveVariancesAndOrderedBounds) {
     // Test that variance is always positive
     std::function<std::tuple<double, double>(double)> Predictor = [](double x) -> std::tuple<double, double> {
         return {x, std::abs(x) + 0.1};  // Ensure positive variance
@@ -1190,7 +1134,7 @@ TEST_F(CollationTest, StatisticalProperties) {
 ///////////////////////////////////////////
 /// @brief Evaluate HillFunction at very small and large coefficients without requiring a finite result.
 ///////////////////////////////////////////
-TEST_F(CollationTest, HillFunctionParameterBounds) {
+TEST_F(CollationTest, HillFunctionExtremeCoefficientsDoNotThrow) {
     // Test with extreme parameter values
     alglib::real_1d_array coeffs;
     coeffs.setlength(4);
@@ -1217,138 +1161,14 @@ TEST_F(CollationTest, HillFunctionParameterBounds) {
     EXPECT_NO_THROW(HillFunction(coeffs, x, y, nullptr));
 }
 
-///////////////////////////////////////////
-/// @brief Validate parameter values used by the main Collation entry point.
-///
-/// This unit test does not invoke `Collation`, because a meaningful call needs
-/// simulation data files. It checks the representative parameters that would be
-/// supplied to the orchestration function so the fixture documents valid ranges
-/// without claiming to exercise file I/O or collation output.
-///////////////////////////////////////////
-TEST_F(CollationTest, MainCollationFunction) {
-    // Test basic collation with valid parameters
-    std::string circuitConfig = "Memory(+X)";
-    std::string encodingScheme = "CliNR(2)";
-    std::string noiseScheme = "Depolarizing";
-    std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
-    std::string decoderName = "MWPM";
-    double confidenceLevel = 95.0;
-    bool quickSimulation = false;
-    std::string plotExtension = "png";
-    
-    // The actual Collation function requires data files; this unit test validates
-    // representative inputs without running the full collation pipeline.
-    EXPECT_FALSE(circuitConfig.empty()) << "Circuit config should not be empty";
-    EXPECT_FALSE(encodingScheme.empty()) << "Encoding scheme should not be empty";
-    EXPECT_FALSE(noiseScheme.empty()) << "Noise scheme should not be empty";
-    EXPECT_FALSE(decoderName.empty()) << "Decoder name should not be empty";
-    EXPECT_GT(confidenceLevel, 0.0) << "Confidence level should be positive";
-    EXPECT_LT(confidenceLevel, 100.0) << "Confidence level should be < 100";
-    EXPECT_FALSE(plotExtension.empty()) << "Plot extension should not be empty";
-    
-    // Validate noise range parameters
-    auto [minNoise, maxNoise, numSteps] = noiseRange;
-    EXPECT_GT(minNoise, 0.0) << "Minimum noise should be positive";
-    EXPECT_GT(maxNoise, minNoise) << "Maximum noise should be greater than minimum";
-    EXPECT_GT(numSteps, 0) << "Number of steps should be positive";
-    
-    // Suppress unused variable warnings
-    (void)quickSimulation;
-    
-}
 
-///////////////////////////////////////////
-/// @brief Validate parameter values used by GetCollatedData.
-///
-/// This unit test does not retrieve or generate data files. It checks the
-/// representative inputs passed to GetCollatedData so the fixture remains useful
-/// without overclaiming coverage of the file-backed data lifecycle.
-///////////////////////////////////////////
-TEST_F(CollationTest, GetCollatedDataFunction) {
-    // Test data retrieval with valid parameters
-    std::string circuitConfig = "Memory(+X)";
-    std::string encodingScheme = "CliNR(2)";
-    std::string noiseScheme = "Depolarizing";
-    std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
-    std::string decoderName = "MWPM";
-    double confidenceLevel = 95.0;
-    bool quickSimulation = false;
-    std::string plotExtension = "png";
-    
-    // The actual GetCollatedData path requires data files; this unit test validates
-    // representative inputs without running the file-backed workflow.
-    EXPECT_FALSE(circuitConfig.empty()) << "Circuit config should not be empty";
-    EXPECT_FALSE(encodingScheme.empty()) << "Encoding scheme should not be empty";
-    EXPECT_FALSE(noiseScheme.empty()) << "Noise scheme should not be empty";
-    EXPECT_FALSE(decoderName.empty()) << "Decoder name should not be empty";
-    EXPECT_GT(confidenceLevel, 0.0) << "Confidence level should be positive";
-    EXPECT_LT(confidenceLevel, 100.0) << "Confidence level should be < 100";
-    EXPECT_FALSE(plotExtension.empty()) << "Plot extension should not be empty";
-    
-    // Validate noise range parameters
-    auto [minNoise, maxNoise, numSteps] = noiseRange;
-    EXPECT_GT(minNoise, 0.0) << "Minimum noise should be positive";
-    EXPECT_GT(maxNoise, minNoise) << "Maximum noise should be greater than minimum";
-    EXPECT_GT(numSteps, 0) << "Number of steps should be positive";
-    
-    // Suppress unused variable warnings
-    (void)quickSimulation;
-    
-}
 
-////////////////////////////////////////////////////////////
-/// @brief Verify the test-local force-or-stale predicate, not the production filesystem freshness check.
-////////////////////////////////////////////////////////////
-TEST_F(CollationTest, ForceCollationBypassesFreshnessSkipLogic) {
-    EXPECT_FALSE(ShouldRunCollationForFreshnessTest(false, true))
-        << "Current timestamps should skip collation when force collation is disabled.";
-    EXPECT_TRUE(ShouldRunCollationForFreshnessTest(false, false))
-        << "Stale timestamps should run collation.";
-    EXPECT_TRUE(ShouldRunCollationForFreshnessTest(true, true))
-        << "Force collation should run even when timestamps are current.";
-    EXPECT_TRUE(ShouldRunCollationForFreshnessTest(true, false))
-        << "Force collation should run when timestamps are stale.";
-}
 
-///////////////////////////////////////////
-/// @brief Validate parameter values used by CollateData.
-///
-/// This unit test does not perform statistical collation or file output. It
-/// checks representative literals for CollateData without validating component
-/// compatibility or exercising the file-backed workflow.
-///////////////////////////////////////////
-TEST_F(CollationTest, CollateDataFunction) {
-    // Test representative parameters without constructing a full Experiment artifact.
-    std::string circuitConfig = "Memory(+X)";
-    std::string encodingScheme = "CliNR(2)";
-    std::string noiseScheme = "Depolarizing";
-    std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
-    std::string decoderName = "MWPM";
-    double confidenceLevel = 95.0;
-    std::string plotExtension = "png";
-    
-    // The actual CollateData path requires data files; this unit test validates
-    // representative inputs without running the full collation workflow.
-    EXPECT_FALSE(circuitConfig.empty()) << "Circuit config should not be empty";
-    EXPECT_FALSE(encodingScheme.empty()) << "Encoding scheme should not be empty";
-    EXPECT_FALSE(noiseScheme.empty()) << "Noise scheme should not be empty";
-    EXPECT_FALSE(decoderName.empty()) << "Decoder name should not be empty";
-    EXPECT_GT(confidenceLevel, 0.0) << "Confidence level should be positive";
-    EXPECT_LT(confidenceLevel, 100.0) << "Confidence level should be < 100";
-    EXPECT_FALSE(plotExtension.empty()) << "Plot extension should not be empty";
-    
-    // Validate noise range parameters
-    auto [minNoise, maxNoise, numSteps] = noiseRange;
-    EXPECT_GT(minNoise, 0.0) << "Minimum noise should be positive";
-    EXPECT_GT(maxNoise, minNoise) << "Maximum noise should be greater than minimum";
-    EXPECT_GT(numSteps, 0) << "Number of steps should be positive";
-    
-}
 
 ///////////////////////////////////////////
 /// @brief Check example parameter predicates and reject confidence levels 0 and 100 through Collation.
 ///////////////////////////////////////////
-TEST_F(CollationTest, CollationParameterValidation) {
+TEST_F(CollationTest, CollationRejectsZeroAndHundredPercentConfidence) {
     // Validate parameter predicates without invoking the file-backed collation path.
     
     // Test with empty circuit configuration
@@ -1428,67 +1248,4 @@ TEST_F(CollationTest, CollationParameterValidation) {
             {"IS", "NIS"},
             "png"),
         std::invalid_argument);
-}
-
-///////////////////////////////////////////
-/// @brief Inspect example configuration strings and parameter literals without invoking Collation.
-///////////////////////////////////////////
-TEST_F(CollationTest, CollationIntegration) {
-    // Test integration with different circuit types
-    std::vector<std::string> circuitConfigs = {
-        "Memory(+X)",
-        "Memory(-Y)",
-        "Memory(+Z)",
-        "Random(Uniform|3|5|1|42)"
-    };
-    
-    std::string encodingScheme = "CliNR(2)";
-    std::string noiseScheme = "Depolarizing";
-    std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
-    std::string decoderName = "MWPM";
-    double confidenceLevel = 95.0;
-    bool quickSimulation = false;
-    std::string plotExtension = "png";
-    
-    // Test that different circuit configurations are valid
-    for (const auto& circuitConfig : circuitConfigs) {
-        EXPECT_FALSE(circuitConfig.empty()) << "Circuit config should not be empty: " << circuitConfig;
-        EXPECT_TRUE(circuitConfig.find("Memory") != std::string::npos || 
-                   circuitConfig.find("Random") != std::string::npos)
-            << "Circuit config should be valid type: " << circuitConfig;
-    }
-    
-    // Test integration with different encoding schemes
-    std::vector<std::string> encodingSchemes = {
-        "CliNR(1)",
-        "CliNR(5)",
-        "None"
-    };
-    
-    for (const auto& encoding : encodingSchemes) {
-        EXPECT_FALSE(encoding.empty()) << "Encoding scheme should not be empty: " << encoding;
-        EXPECT_TRUE(encoding.find("CliNR") != std::string::npos || 
-                   encoding == "None")
-            << "Encoding scheme should be valid type: " << encoding;
-    }
-    
-    // Validate common parameters
-    EXPECT_FALSE(encodingScheme.empty()) << "Encoding scheme should not be empty";
-    EXPECT_FALSE(noiseScheme.empty()) << "Noise scheme should not be empty";
-    EXPECT_FALSE(decoderName.empty()) << "Decoder name should not be empty";
-    EXPECT_GT(confidenceLevel, 0.0) << "Confidence level should be positive";
-    EXPECT_LT(confidenceLevel, 100.0) << "Confidence level should be < 100";
-    EXPECT_FALSE(plotExtension.empty()) << "Plot extension should not be empty";
-    
-    // Validate noise range parameters
-    auto [minNoise, maxNoise, numSteps] = noiseRange;
-    EXPECT_GT(minNoise, 0.0) << "Minimum noise should be positive";
-    EXPECT_GT(maxNoise, minNoise) << "Maximum noise should be greater than minimum";
-    EXPECT_GT(numSteps, 0) << "Number of steps should be positive";
-    
-    // Suppress unused variable warnings
-    (void)quickSimulation;
-    
-    // Full collation integration requires experiment data files; this unit test
-    // validates the representative parameter matrix without running that workflow.
 }

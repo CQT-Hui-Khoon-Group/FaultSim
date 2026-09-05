@@ -892,7 +892,7 @@ TEST(CliNREncoding, FaultCountSweepNoBreaks) {
 /// The identity body is fixed; stabilizer selection and fault samples remain random.
 /// These bounds do not require monotonic decay between consecutive fault counts.
 ///////////////////////////////////////////
-TEST(CliNREncoding, FaultCountSweepShowsGradualExpectationDecrease) {
+TEST(CliNREncoding, FaultCountSweepBoundsFinalMeanAndFittedSlope) {
   const std::string circuitConfig = "FaultSweep_Gradual_RegisterIdentity";
   RemoveCliNRStabilizerCacheForSchemesAndCircuitName(CliNREncodingSchemes(), circuitConfig);
   for (const auto& encodingScheme : CliNREncodingSchemes()) {
@@ -1160,7 +1160,7 @@ CircuitLayout BuildPropagatedCorrectionCircuit(
 ////////////////////////////////////////////////////////////
 /// @brief Compare unsigned stabilizer generators after propagated and sandwich corrections.
 ////////////////////////////////////////////////////////////
-TEST(CliNRPropagatedCorrection, PropagatedCircuitMatchesThreeStepSandwich) {
+TEST(CliNRPropagatedCorrection, PropagatedCircuitMatchesUnsignedPauliActionOfThreeStepSandwich) {
   const QubitCoordinates logicalQubit{{0}};
   const QubitCoordinates block2Qubit{{0}, 2};
 

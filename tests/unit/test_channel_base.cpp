@@ -750,7 +750,7 @@ TEST_F(ChannelBaseTest, SamplingDistributionCalculation) {
 /// Checks that each resolved strength lies in (0, 1), and that a repeated
 /// depolarizing request returns the same value; it does not round-trip the metric.
 ///////////////////////////////////////////
-TEST_F(ChannelBaseTest, ChannelStrengthOptimization) {
+TEST_F(ChannelBaseTest, ResolvedStrengthIsBoundedAndRepeatable) {
     double targetInfidelity = 0.05;
     int numQubits = 1;
     

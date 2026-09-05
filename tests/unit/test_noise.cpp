@@ -300,7 +300,7 @@ protected:
 /// The test structure uses nested loops to systematically cover the parameter
 /// space, checking coverage of construction scenarios.
 ///////////////////////////////////////////
-TEST_F(NoiseTest, NoiseClassConstructionComprehensive) {
+TEST_F(NoiseTest, ConstructsConfiguredNoiseFamiliesAndRanges) {
     // Test various noise schemes with different ranges
     std::vector<std::string> noiseSchemes = {
         "Depolarizing(X:1|Y:1|Z:1)",
@@ -461,7 +461,7 @@ TEST_F(NoiseTest, DecompositionApproximationToleranceCacheIdentity) {
 /// The test is structured to catch both identifier generation bugs and
 /// parameter parsing issues that could affect noise model identification.
 ///////////////////////////////////////////
-TEST_F(NoiseTest, NoiseIdentifierGenerationComprehensive) {
+TEST_F(NoiseTest, NoiseIdentifiersContainTypesAndAreRepeatable) {
     std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
     
     // Test that different noise schemes produce different identifiers
@@ -526,7 +526,7 @@ TEST_F(NoiseTest, NoiseIdentifierGenerationComprehensive) {
 /// The test structure separates valid and invalid channel types to check
 /// both successful construction and expected error handling are tested.
 ///////////////////////////////////////////
-TEST_F(NoiseTest, ChannelClassConstructionComprehensive) {
+TEST_F(NoiseTest, ConstructsKnownChannelsAndRejectsUnknownTypes) {
     std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
     
     // Test all supported channel types
@@ -596,7 +596,7 @@ TEST_F(NoiseTest, ChannelClassConstructionComprehensive) {
 /// The test structure separates basic channels from parameterized ones to
 /// test different parsing scenarios systematically.
 ///////////////////////////////////////////
-TEST_F(NoiseTest, ChannelIdentifierConstructionComprehensive) {
+TEST_F(NoiseTest, ChannelIdentifiersPreserveArgumentsAndAreRepeatable) {
     // Test basic channel names without parameters
     std::vector<std::string> basicChannels = {
         "Depolarizing",
@@ -666,7 +666,7 @@ TEST_F(NoiseTest, ChannelIdentifierConstructionComprehensive) {
 /// The test structure separates valid ranges from edge cases to check
 /// coverage of boundary conditions and normal operation.
 ///////////////////////////////////////////
-TEST_F(NoiseTest, NoiseRangeValidationComprehensive) {
+TEST_F(NoiseTest, DepolarizingAcceptsBoundaryAndSmallRangeTuples) {
     // Test valid ranges across different scales
     std::vector<std::tuple<double, double, std::size_t>> validRanges = {
         {0.001, 0.01, 5},      // Small range - typical for high-fidelity gates
@@ -730,7 +730,7 @@ TEST_F(NoiseTest, NoiseRangeValidationComprehensive) {
 /// The test structure groups channels by type to test parsing logic
 /// systematically and ensure parameter handling.
 ///////////////////////////////////////////
-TEST_F(NoiseTest, ChannelParameterParsingComprehensive) {
+TEST_F(NoiseTest, GenericIdentifierParserExtractsChannelArguments) {
     // Test Depolarizing with various parameter formats
     std::vector<std::string> depolarizingFormats = {
         "Depolarizing(X:1|Y:1|Z:1)",      // Balanced errors
@@ -863,7 +863,7 @@ TEST_F(NoiseTest, ChannelParameterParsingComprehensive) {
 /// The test structure uses multiple range configurations to check
 /// mathematical validation across different scenarios.
 ///////////////////////////////////////////
-TEST_F(NoiseTest, NoiseRangeMathematicalPropertiesComprehensive) {
+TEST_F(NoiseTest, NoiseRangeGetterSupportsFiniteLocalLinearGrids) {
     // Test various noise ranges with different mathematical properties
     std::vector<std::tuple<double, double, std::size_t>> testRanges = {
         {0.001, 0.01, 5},      // Small range, low resolution - typical for high-fidelity gates
@@ -887,6 +887,7 @@ TEST_F(NoiseTest, NoiseRangeMathematicalPropertiesComprehensive) {
         
         // Test that we can generate noise parameters using the Noise class
         Noise noise("Depolarizing", range);
+        EXPECT_EQ(noise.GetChannelInfidelityRange(), range);
         auto [channelMin, channelMax, channelRes] = noise.GetChannelInfidelityRange();
         std::vector<double> noiseParams;
         if (channelRes > 1) {
@@ -986,7 +987,7 @@ TEST_F(NoiseTest, ChannelConversionSequence) {
 /// The test structure systematically tests resolution values to check
 /// parameter generation across different scales.
 ///////////////////////////////////////////
-TEST_F(NoiseTest, NoiseResolutionFunctionalityComprehensive) {
+TEST_F(NoiseTest, ConfiguredResolutionsSupportLocalLinearGrids) {
     // Test various resolution values with actual noise generation
     std::vector<std::size_t> testResolutions = {1, 2, 5, 10, 50, 100, 1000};
     
@@ -1000,6 +1001,7 @@ TEST_F(NoiseTest, NoiseResolutionFunctionalityComprehensive) {
         
         // Test that we can create a Noise object with this range
         Noise noise("Depolarizing", testRange);
+        EXPECT_EQ(noise.GetChannelInfidelityRange(), testRange);
         auto [channelMin, channelMax, channelRes] = noise.GetChannelInfidelityRange();
         std::vector<double> noiseParams;
         if (channelRes > 1) {
@@ -1073,7 +1075,7 @@ TEST_F(NoiseTest, NoiseResolutionFunctionalityComprehensive) {
 /// The test structure focuses on boundary conditions to check
 /// handling of edge cases in noise parameter generation.
 ///////////////////////////////////////////
-TEST_F(NoiseTest, NoiseRangeBoundsFunctionalityComprehensive) {
+TEST_F(NoiseTest, BoundaryRangesSupportLocalLinearGrids) {
     // Test various boundary conditions
     std::vector<std::tuple<double, double, std::size_t>> testBounds = {
         {0.0, 0.1, 5},      // Min at 0.0 - minimum boundary
@@ -1100,6 +1102,7 @@ TEST_F(NoiseTest, NoiseRangeBoundsFunctionalityComprehensive) {
         if (resolution > 1) {
             // Test that we can create a Noise object with these bounds
             Noise noise("Depolarizing", bounds);
+            EXPECT_EQ(noise.GetChannelInfidelityRange(), bounds);
             auto [channelMin, channelMax, channelRes] = noise.GetChannelInfidelityRange();
             std::vector<double> noiseParams;
             if (channelRes > 1) {
@@ -1514,9 +1517,9 @@ TEST_F(NoiseTest, EventProbabilityUsesRecordedChannelIdentity) {
 }
 
 ///////////////////////////////////////////
-/// @brief Heterogeneous fixed-k trials include identity factors on unsampled schedule sites.
+/// @brief Fixed-k trials include identity factors on unsampled schedule sites.
 ///////////////////////////////////////////
-TEST_F(NoiseTest, EventProbabilityIncludesNoFaultSitesForHeterogeneousTrials) {
+TEST_F(NoiseTest, EventProbabilityIncludesUnsampledIdentitySites) {
     const std::string noiseFile = CreateNoiseFile(
         "test_noise_heterogeneous_event_probability.json",
         R"json({
@@ -1845,9 +1848,11 @@ TEST_F(NoiseTest, FaultDistributionHonorsConfiguredInfidelityModeAndSeparatesCac
 }
 
 ///////////////////////////////////////////
-/// @brief Integration regression: localization sampling responds to noise-parameter updates.
+/// @brief Compare refreshed one-fault sampling with exact conditional location odds.
+///
+/// Normalizes p / (1 - p) for the two locations and checks empirical frequencies.
 ///////////////////////////////////////////
-TEST_F(NoiseTest, LocalizationSamplingRespondsToNoiseParameterUpdates) {
+TEST_F(NoiseTest, LocalizationSamplingMatchesConditionalOddsAfterUpdates) {
     const std::string noiseFile = CreateNoiseFile(
         "test_noise_localization_sampling_refresh.json",
         R"json({
@@ -1904,7 +1909,9 @@ TEST_F(NoiseTest, LocalizationSamplingRespondsToNoiseParameterUpdates) {
             noise.GetChannelIndex(Channel::ConstructChannelIdentifier("AmplitudeDamping")));
         const double pH = 1.0 - depolarizingChannel().GetSamplingDistribution(noiseParameter, 1).at("I");
         const double pI = 1.0 - amplitudeChannel().GetSamplingDistribution(noiseParameter, 1).at("I");
-        return pH / (pH + pI);
+        const double hOdds = pH / (1.0 - pH);
+        const double iOdds = pI / (1.0 - pI);
+        return hOdds / (hOdds + iOdds);
     };
 
     const double lowNoise = 1e-3;

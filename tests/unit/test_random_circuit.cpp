@@ -126,7 +126,7 @@ TEST(RandomCircuit, ParseAttributes_Invalid) {
 ///////////////////////////////////////////
 /// @brief Normalization accepts the supplied standard forms without throwing.
 ///////////////////////////////////////////
-TEST(RandomCircuit, NormalizeArgumentFormat_Idempotent) {
+TEST(RandomCircuit, NormalizeArgumentFormat_AcceptsStandardForms) {
   // These strings already follow the documented compact specs
   EXPECT_NO_THROW({ (void)Random::NormalizeArgumentFormat("Uniform|5|3|17|1"); });
   EXPECT_NO_THROW({ (void)Random::NormalizeArgumentFormat("Brickwork|4|8|21"); });
@@ -211,41 +211,67 @@ TEST(RandomCircuit, AggregateData_PropagatesVarianceAndConfidenceIntervals) {
 }
 
 ///////////////////////////////////////////
-/// @brief Uniform random Clifford: structural properties and constraints
+/// @brief Equal component means retain only within-estimator variance and asymmetric CI sides.
+///
+/// With two equal weights, variances and squared CI offsets scale by 1/4.
+/// Equal means contribute no between-instance dispersion.
+///////////////////////////////////////////
+TEST(RandomCircuit, AggregateDataEqualMeansPreservesAsymmetricUncertainty) {
+  const std::unordered_map<std::string, std::vector<std::vector<double>>> components = {
+      {"Brickwork|3|2|7", {{0.001}, {0.4}, {0.0004}, {0.39}, {0.43}}},
+      {"Brickwork|3|2|8", {{0.001}, {0.4}, {0.0009}, {0.38}, {0.44}}}};
+  const auto aggregated = Random::AggregateData("Random(AVG)", components, {2, 3, 4}, 95.0);
+  ASSERT_EQ(aggregated.size(), 5u);
+  for (const auto& row : aggregated) {
+    ASSERT_EQ(row.size(), 1u);
+  }
+  EXPECT_DOUBLE_EQ(aggregated[0][0], 0.001);
+  EXPECT_DOUBLE_EQ(aggregated[1][0], 0.4);
+  EXPECT_NEAR(aggregated[2][0], (0.0004 + 0.0009) / 4.0, 1e-15);
+  EXPECT_NEAR(aggregated[3][0], 0.4 - std::sqrt(0.01 * 0.01 + 0.02 * 0.02) / 2.0, 1e-12);
+  EXPECT_NEAR(aggregated[4][0], 0.4 + std::sqrt(0.03 * 0.03 + 0.04 * 0.04) / 2.0, 1e-12);
+}
+
+///////////////////////////////////////////
+/// @brief Uniform layers cover each qubit once, with valid gates and ring-neighbor CNOTs.
 ///////////////////////////////////////////
 TEST(RandomCircuit, GenerateRandomUniformCliffordCircuit_Structure) {
   int N = 5, D = 6;
   bool nn = true;
   auto layout = Random::GenerateRandomUniformCliffordCircuit(N, D, nn);
-  // At most D cycles
   const std::size_t expectedDepth = D;
-  EXPECT_LE(layout.size(), expectedDepth);
-  // Check visited targets for reuse and require distinct CNOT endpoints.
+  ASSERT_EQ(layout.size(), expectedDepth);
   for (const auto& cycle : layout) {
-    std::set<std::uint16_t> used;
+    std::set<std::uint64_t> used;
     for (const auto& [op, qubits] : cycle) {
+      ASSERT_TRUE(op == "CNOT" || SQ_CLIFFORD_OPERATIONS.contains(op));
+      if (op == "CNOT") {
+        ASSERT_EQ(qubits.size() % 2, 0u);
+      }
       for (std::size_t i = 0; i < qubits.size(); ++i) {
-        const std::uint16_t q = qubits[i][0];
+        ASSERT_FALSE(qubits[i].empty());
+        const std::uint64_t q = DecodeFlatQubitIndex(qubits[i]);
+        EXPECT_LT(q, N);
         EXPECT_TRUE(used.insert(q).second) << "Qubit used multiple times in a single cycle";
-        // For two-qubit CX, ensure pairs consume two distinct qubits
-        if (op == "CNOT" && (i + 1) < qubits.size()) {
-          const std::uint16_t q2 = qubits[i + 1][0];
-          EXPECT_NE(q, q2);
-          ++i;  // advance pair
+        if (op == "CNOT" && i % 2 == 0) {
+          ASSERT_FALSE(qubits[i + 1].empty());
+          const std::uint64_t q2 = DecodeFlatQubitIndex(qubits[i + 1]);
+          EXPECT_TRUE((q + 1) % N == q2 || (q2 + 1) % N == q);
         }
       }
     }
+    EXPECT_EQ(used.size(), N);
   }
 }
 
 ///////////////////////////////////////////
-/// @brief Brickwork generation preserves depth and uses valid target indices.
+/// @brief Brickwork generation preserves depth and alternates the two ring-CNOT matchings.
 ///////////////////////////////////////////
-TEST(RandomCircuit, GenerateBrickworkCliffordCircuit_Structure) {
+TEST(RandomCircuit, GenerateBrickworkCliffordCircuit_HasRequestedDepthAndValidTargets) {
   int N = 4, D = 6;
   auto layout = Random::GenerateBrickworkCliffordCircuit(N, D);
   const std::size_t expectedDepth = D;
-  EXPECT_EQ(layout.size(), expectedDepth);
+  ASSERT_EQ(layout.size(), expectedDepth);
   // Basic sanity: each cycle has at least one operation, qubit indices in range
   for (const auto& cycle : layout) {
     ASSERT_FALSE(cycle.empty());
@@ -257,6 +283,9 @@ TEST(RandomCircuit, GenerateBrickworkCliffordCircuit_Structure) {
       }
     }
   }
+  EXPECT_EQ(layout[1], (InstructionCycle{{"CNOT", {{0}, {1}, {2}, {3}}}}));
+  EXPECT_EQ(layout[3], (InstructionCycle{{"CNOT", {{1}, {2}, {3}, {0}}}}));
+  EXPECT_EQ(layout[5], layout[1]);
 }
 
 ///////////////////////////////////////////

@@ -1388,7 +1388,7 @@ TEST_F(CircuitTest, CircuitParameterParsing) {
 ///////////////////////////////////////////
 /// @brief Check generic parsing of the supplied Memory and Random identifiers.
 ///////////////////////////////////////////
-TEST_F(CircuitTest, CircuitConfigurationValidation) {
+TEST_F(CircuitTest, GenericParserRecognizesMemoryAndRandomIdentifiers) {
     // Test valid Memory circuit configurations
     std::vector<std::string> validMemoryCircuits = {
         "Memory(+X)",
@@ -1420,139 +1420,9 @@ TEST_F(CircuitTest, CircuitConfigurationValidation) {
 }
 
 ///////////////////////////////////////////
-/// @brief Parse unsupported circuit names and state labels without constructing circuits.
-///
-/// The local conditionals recognize selected strings; no production rejection
-/// or exception behavior is asserted by this test.
-///////////////////////////////////////////
-TEST_F(CircuitTest, ErrorHandlingInvalidCircuitConfigurations) {
-    // Test invalid Memory circuit configurations
-    std::vector<std::string> invalidMemoryCircuits = {
-        "Memory(InvalidState)",
-        "Memory(+W)",
-        "Memory(-W)"
-    };
-    
-    for (const auto& circuit : invalidMemoryCircuits) {
-        auto [type, args] = ParseParameterizedIdentifier(circuit);
-        
-        if (type == "Memory" && args.find("Invalid") != std::string::npos) {
-            EXPECT_TRUE(true); // Local string match only.
-        } else if (type == "Memory" && args.find("W") != std::string::npos) {
-            EXPECT_TRUE(true); // Local string match only.
-        }
-    }
-    
-    // Test invalid circuit types
-    std::vector<std::string> invalidCircuitTypes = {
-        "InvalidCircuit",
-        "RandomCircuit",
-        "CustomCircuit"
-    };
-    
-    for (const auto& circuit : invalidCircuitTypes) {
-        auto [type, args] = ParseParameterizedIdentifier(circuit);
-        
-        if (type == "InvalidCircuit" || type == "RandomCircuit" || type == "CustomCircuit") {
-            EXPECT_TRUE(true); // Local string match only.
-        }
-    }
-}
-
-///////////////////////////////////////////
-/// @brief Test for circuit parameter extraction and parsing
-///
-/// This test checks the detailed parameter extraction functionality for
-/// circuit configurations. It tests the ability to extract specific parameters
-/// from circuit configuration strings, including:
-/// - Memory circuit parameter extraction (+X, +Y, +Z operations)
-/// - Random circuit parameter handling
-/// - Exact type and argument string extraction
-///
-/// The test checks that the circuit system can correctly parse and extract
-/// individual parameters from circuit configuration strings, which is essential
-/// for expected circuit initialization and configuration.
-///////////////////////////////////////////
-TEST_F(CircuitTest, CircuitParameterExtraction) {
-    // Test Memory circuit parameter extraction
-    std::string memoryConfig = "Memory(+X)";
-    auto [memoryType, memoryArgs] = ParseParameterizedIdentifier(memoryConfig);
-    
-    EXPECT_EQ(memoryType, "Memory");
-    EXPECT_EQ(memoryArgs, "+X");
-    
-    // Test Random circuit parameter extraction
-    std::string randomConfig = "Random(Unitary|2|1)";
-    auto [randomType, randomArgs] = ParseParameterizedIdentifier(randomConfig);
-    
-    EXPECT_EQ(randomType, "Random");
-    EXPECT_EQ(randomArgs, "Unitary|2|1");
-}
-
-///////////////////////////////////////////
-/// @brief Check parsed type and nonempty arguments for supplied valid identifiers.
-///
-/// Memory labels are compared locally; the generic parser does not validate
-/// circuit-specific arguments here.
-///////////////////////////////////////////
-TEST_F(CircuitTest, CircuitParameterValidation) {
-    // Test Memory circuit parameter validation
-    std::vector<std::string> memoryConfigs = {
-        "Memory(+X)",
-        "Memory(-Y)",
-        "Memory(+Z)"
-    };
-    
-    for (const auto& config : memoryConfigs) {
-        auto [type, args] = ParseParameterizedIdentifier(config);
-        EXPECT_EQ(type, "Memory");
-        EXPECT_FALSE(args.empty());
-        EXPECT_TRUE(args == "+X" || args == "-X" || args == "+Y" || args == "-Y" || args == "+Z" || args == "-Z");
-    }
-    
-    // Test Random circuit parameter validation
-    std::vector<std::string> randomConfigs = {
-        "Random(Unitary|2|1)",
-        "Random(Brickwork|2|4|1)"
-    };
-    
-    for (const auto& config : randomConfigs) {
-        auto [type, args] = ParseParameterizedIdentifier(config);
-        EXPECT_EQ(type, "Random");
-        EXPECT_FALSE(args.empty());
-    }
-}
-
-///////////////////////////////////////////
-/// @brief Parse a sequence of Memory and Random identifiers and check their strings.
-///////////////////////////////////////////
-TEST_F(CircuitTest, CircuitParameterCombinationValidation) {
-    // Test that different circuit parameter combinations work together
-    std::vector<std::string> circuitConfigs = {
-        "Memory(+X)",
-        "Memory(-Y)",
-        "Memory(+Z)",
-        "Random(Unitary|2|1)"
-    };
-    
-    for (const auto& circuit : circuitConfigs) {
-        auto [type, args] = ParseParameterizedIdentifier(circuit);
-        
-        EXPECT_FALSE(type.empty());
-        
-        if (type == "Memory") {
-            EXPECT_FALSE(args.empty());
-            EXPECT_TRUE(args == "+X" || args == "-X" || args == "+Y" || args == "-Y" || args == "+Z" || args == "-Z");
-        } else if (type == "Random") {
-            EXPECT_FALSE(args.empty());
-        }
-    }
-}
-
-///////////////////////////////////////////
 /// @brief Parse all six signed Pauli memory labels and two Random examples.
 ///////////////////////////////////////////
-TEST_F(CircuitTest, CircuitParameterEdgeCases) {
+TEST_F(CircuitTest, GenericParserRecognizesSixPauliLabelsAndRandomExamples) {
     // Test edge case Memory circuit configurations
     std::vector<std::string> edgeCaseMemoryCircuits = {
         "Memory(+X)",
@@ -1618,80 +1488,6 @@ TEST_F(CircuitTest, CircuitParameterParsingEdgeCases) {
 }
 
 ///////////////////////////////////////////
-/// @brief Check generic parsing of six memory labels and two Random identifiers.
-///////////////////////////////////////////
-TEST_F(CircuitTest, CircuitParameterValidationEdgeCases) {
-    // Test validation with edge case Pauli operators
-    std::vector<std::string> edgeCasePauliCircuits = {
-        "Memory(+X)",
-        "Memory(-X)",
-        "Memory(+Y)",
-        "Memory(-Y)",
-        "Memory(+Z)",
-        "Memory(-Z)"
-    };
-    
-    for (const auto& circuit : edgeCasePauliCircuits) {
-        auto [type, args] = ParseParameterizedIdentifier(circuit);
-        EXPECT_EQ(type, "Memory");
-        EXPECT_FALSE(args.empty());
-        EXPECT_TRUE(args == "+X" || args == "-X" || args == "+Y" || args == "-Y" || args == "+Z" || args == "-Z");
-    }
-    
-    // Test validation with edge case Random configurations
-    std::vector<std::string> edgeCaseRandomCircuits = {
-        "Random(Unitary|2|1)",
-        "Random(Uniform|2|4|1|1)"
-    };
-    
-    for (const auto& circuit : edgeCaseRandomCircuits) {
-        auto [type, args] = ParseParameterizedIdentifier(circuit);
-        EXPECT_EQ(type, "Random");
-        EXPECT_FALSE(args.empty());
-    }
-}
-
-///////////////////////////////////////////
-/// @brief Parse unsupported labels and names for local string checks.
-///
-/// No constructor is called and no production error handling is asserted.
-///////////////////////////////////////////
-TEST_F(CircuitTest, CircuitParameterErrorHandling) {
-    // Test error handling for invalid Pauli operators
-    std::vector<std::string> invalidPauliCircuits = {
-        "Memory(+W)",
-        "Memory(-W)",
-        "Memory(+A)",
-        "Memory(-A)"
-    };
-    
-    for (const auto& circuit : invalidPauliCircuits) {
-        auto [type, args] = ParseParameterizedIdentifier(circuit);
-        
-        if (type == "Memory" && args.find("W") != std::string::npos) {
-            EXPECT_TRUE(true); // Local string match only.
-        } else if (type == "Memory" && args.find("A") != std::string::npos) {
-            EXPECT_TRUE(true); // Local string match only.
-        }
-    }
-    
-    // Test error handling for invalid circuit types
-    std::vector<std::string> invalidCircuitTypes = {
-        "InvalidCircuit",
-        "RandomCircuit",
-        "CustomCircuit"
-    };
-    
-    for (const auto& circuit : invalidCircuitTypes) {
-        auto [type, args] = ParseParameterizedIdentifier(circuit);
-        
-        if (type == "InvalidCircuit" || type == "RandomCircuit" || type == "CustomCircuit") {
-            EXPECT_TRUE(true); // Local string match only.
-        }
-    }
-}
-
-///////////////////////////////////////////
 /// @brief Require 1,000 generic parses of Memory(+X) to finish within one millisecond.
 ///////////////////////////////////////////
 TEST_F(CircuitTest, CircuitParameterParsingPerformance) {
@@ -1716,7 +1512,7 @@ TEST_F(CircuitTest, CircuitParameterParsingPerformance) {
 ///////////////////////////////////////////
 /// @brief Require 4,000 generic identifier parses to finish within ten milliseconds.
 ///////////////////////////////////////////
-TEST_F(CircuitTest, CircuitParameterValidationPerformance) {
+TEST_F(CircuitTest, MixedCircuitIdentifierParsingPerformance) {
     // Time generic identifier parsing, not circuit-specific validation.
     auto start = std::chrono::high_resolution_clock::now();
     
@@ -1915,7 +1711,7 @@ TEST_F(CircuitTest, CircuitInfoExtraction) {
 /// @brief Check identifiers and quick-simulation flags after copy construction,
 ///        then identifiers after move construction and assignment.
 ///////////////////////////////////////////
-TEST_F(CircuitTest, CircuitCopySemantics) {
+TEST_F(CircuitTest, CircuitCopyAndMovePreserveIdentifiersAndFlags) {
     // Test copy constructor
     Circuit original(
         "Memory(+X)",
@@ -2104,7 +1900,7 @@ TEST_F(CircuitTest, MemoryComponentConfigurations) {
 /// @brief Test for Memory::AggregateData static method
 ///
 /// This test checks the static method that aggregates Memory circuit results
-/// on shared x-values. It checks AVG values and WRST output dimensions.
+/// on shared x-values. It checks AVG values and an analytic WRST quadratic form.
 ///
 /// The test covers various aggregation scenarios to check 
 /// data aggregation functionality.
@@ -2137,11 +1933,14 @@ TEST_F(CircuitTest, MemoryDataAggregation) {
         }
     }
     
-    // Check WRST aggregation produces the expected output dimensions.
+    // For a pure Bloch state, the fixed pair sums imply sum(c_i^2) = 2/3.
+    // The fixture matrix is a constant matrix plus 0.1 times the identity.
     auto worstAggregated = Memory::AggregateData(worstConfig, worstData);
-    EXPECT_FALSE(worstAggregated.empty()) << "WRST aggregation should produce results";
-    EXPECT_EQ(worstAggregated.size(), 2) << "Should return 2 data vectors";
-    EXPECT_EQ(worstAggregated[0].size(), 2) << "Should return 2 data points per vector";
+    ASSERT_EQ(worstAggregated.size(), 2u);
+    ASSERT_EQ(worstAggregated[1].size(), 2u);
+    EXPECT_EQ(worstAggregated[0], (std::vector<double>{0.1, 0.2}));
+    EXPECT_NEAR(worstAggregated[1][0], 1.0 + 0.1 * 2.0 / 3.0, 1e-6);
+    EXPECT_NEAR(worstAggregated[1][1], 2.0 + 0.1 * 2.0 / 3.0, 1e-6);
 }
 
 ///////////////////////////////////////////
@@ -2280,7 +2079,7 @@ TEST_F(CircuitTest, MemoryMinimumVarianceDecompositionPreservesSelectedState) {
 ///////////////////////////////////////////
 /// @brief Memory WRST aggregation returns a finite mean and nonnegative variance.
 ///////////////////////////////////////////
-TEST_F(CircuitTest, MemoryWorstDataAggregationPropagatesVarianceWithSquaredCoefficients) {
+TEST_F(CircuitTest, MemoryWorstDataAggregationReturnsFiniteMeanAndNonnegativeVariance) {
     std::unordered_map<std::string, std::vector<std::vector<double>>> componentResults;
     const std::vector<std::string> states = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
 
@@ -2390,7 +2189,7 @@ TEST_F(CircuitTest, RandomComponentConfigurations) {
 ///////////////////////////////////////////
 /// @brief Extract the qubit count from one Uniform circuit identifier.
 ///////////////////////////////////////////
-TEST_F(CircuitTest, RandomAttributeExtraction) {
+TEST_F(CircuitTest, RandomUniformQubitCountExtraction) {
     const std::string uniformConfig = "Uniform|5|10|1|42";
     auto [uniformId, qubitCount] = Random::ExtractAttribute(uniformConfig, "QubitCount");
     EXPECT_EQ(qubitCount, 5) << "QubitCount should be extracted correctly";
@@ -2400,8 +2199,8 @@ TEST_F(CircuitTest, RandomAttributeExtraction) {
 /// @brief Test for Random::AggregateData static method
 ///
 /// This test checks the static method that aggregates Random circuit results
-/// on aligned x-grids. It checks single-component dimensions and nonempty
-/// multi-component results for Uniform and Brickwork examples.
+/// on aligned x-grids. It checks exact single-component preservation and
+/// pointwise arithmetic means for Uniform and Brickwork examples.
 ///
 /// The test covers various aggregation scenarios to check 
 /// data aggregation functionality.
@@ -2413,8 +2212,7 @@ TEST_F(CircuitTest, RandomDataAggregation) {
     singleData["Uniform|5|10|1|42"] = {{1.0, 2.0, 3.0}, {4.0, 5.0, 6.0}};
     
     auto singleAggregated = Random::AggregateData(singleConfig, singleData);
-    EXPECT_EQ(singleAggregated.size(), 2) << "Single component should return original data";
-    EXPECT_EQ(singleAggregated[0].size(), 3) << "Data dimensions should be preserved";
+    EXPECT_EQ(singleAggregated, singleData.at("Uniform|5|10|1|42"));
     
     // Test multiple component aggregation
     std::string multiConfig = "Uniform|5|10|1|42:44";
@@ -2424,7 +2222,13 @@ TEST_F(CircuitTest, RandomDataAggregation) {
     multiData["Uniform|5|10|1|44"] = {{1.0, 2.0}, {5.0, 6.0}};
     
     auto multiAggregated = Random::AggregateData(multiConfig, multiData);
-    EXPECT_FALSE(multiAggregated.empty()) << "Multiple components should be aggregated";
+    ASSERT_EQ(multiAggregated.size(), 2u);
+    ASSERT_EQ(multiAggregated[0].size(), 2u);
+    ASSERT_EQ(multiAggregated[1].size(), 2u);
+    EXPECT_NEAR(multiAggregated[0][0], 1.0, 1e-12);
+    EXPECT_NEAR(multiAggregated[0][1], 2.0, 1e-12);
+    EXPECT_NEAR(multiAggregated[1][0], 4.0, 1e-12);
+    EXPECT_NEAR(multiAggregated[1][1], 5.0, 1e-12);
     
     // Test Brickwork aggregation
     std::string brickworkConfig = "Brickwork|3|15|17:19";
@@ -2434,5 +2238,11 @@ TEST_F(CircuitTest, RandomDataAggregation) {
     brickworkData["Brickwork|3|15|19"] = {{1.0, 2.0}, {5.0, 6.0}};
     
     auto brickworkAggregated = Random::AggregateData(brickworkConfig, brickworkData);
-    EXPECT_FALSE(brickworkAggregated.empty()) << "Brickwork aggregation should produce results";
+    ASSERT_EQ(brickworkAggregated.size(), 2u);
+    ASSERT_EQ(brickworkAggregated[0].size(), 2u);
+    ASSERT_EQ(brickworkAggregated[1].size(), 2u);
+    EXPECT_NEAR(brickworkAggregated[0][0], 1.0, 1e-12);
+    EXPECT_NEAR(brickworkAggregated[0][1], 2.0, 1e-12);
+    EXPECT_NEAR(brickworkAggregated[1][0], 4.0, 1e-12);
+    EXPECT_NEAR(brickworkAggregated[1][1], 5.0, 1e-12);
 }

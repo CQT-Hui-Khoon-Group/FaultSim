@@ -236,7 +236,7 @@ TEST_P(CliNREncodingBellObservableTest, PhiPlus_PlusZZ_NoiselessExpectationOne) 
 /// @brief Register the CliNR identifiers used by the Bell-observable tests.
 ////////////////////////////////////////////////////////////
 INSTANTIATE_TEST_SUITE_P(
-    GateOverhead,
+    SubcircuitCount,
     CliNREncodingBellObservableTest,
     ::testing::Values("CliNR(2.0|1)", "CliNR(4.0|1)"),
     [](const ::testing::TestParamInfo<std::string>& info) {

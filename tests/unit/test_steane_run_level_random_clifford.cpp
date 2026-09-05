@@ -591,7 +591,7 @@ TEST_F(SteaneRunLevelRandomCliffordTest, RandomCliffordPhenomenologicalFaultOutc
 ////////////////////////////////////////////////////////////
 /// @brief Compare Steane and direct execution with explicit reset preparation at zero noise.
 ////////////////////////////////////////////////////////////
-TEST_F(SteaneRunLevelRandomCliffordTest, NoiselessNoisyInitializationMatchesIdealInitialization) {
+TEST_F(SteaneRunLevelRandomCliffordTest, NoiselessExplicitResetInitializationMatchesNone) {
   for (std::size_t numQubits = 1; numQubits <= 4; ++numQubits) {
     const std::size_t depth = numQubits;
     const std::string circuitId = "NoisyInitSteaneVsNone_N" + std::to_string(numQubits);

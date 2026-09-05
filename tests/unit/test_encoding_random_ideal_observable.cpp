@@ -301,7 +301,7 @@ TEST(RandomCircuitIdealObservable, SteaneCodeMatchesNone) {
 ////////////////////////////////////////////////////////////
 /// @brief Compare CliNR and direct ideal expectations for the three supplied identifiers.
 ////////////////////////////////////////////////////////////
-TEST(RandomCircuitIdealObservable, CliNRMatchesNoneAtOverheads246) {
+TEST(RandomCircuitIdealObservable, CliNRMatchesNoneAtSubcircuitCounts246) {
   ExpectEncodingMatchesNoneForSeededRandomCircuits(
       "CliNRVsNone",
       {"CliNR(2.0|1)", "CliNR(4.0|1)", "CliNR(6.0|1)"},

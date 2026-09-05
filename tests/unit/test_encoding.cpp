@@ -106,7 +106,7 @@ TEST_F(EncodingTest, DecoderDistancePreservationRequiresExplicitRegistration) {
 ///////////////////////////////////////////
 /// @brief Initialize direct encoding for a one-qubit identity circuit.
 ///////////////////////////////////////////
-TEST_F(EncodingTest, NoneEncodingInitializeAndRun) {
+TEST_F(EncodingTest, NoneEncodingInitializes) {
     // Construct a trivial 1-qubit identity circuit layout
     CircuitLayout trivialLayout = { { { {"I", {{0}} } } } };
     std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
@@ -232,7 +232,7 @@ TEST_F(EncodingTest, EncodingParameterParsing) {
 ///////////////////////////////////////////
 /// @brief Parse encoding names and argument strings, including surface-code distances 3, 5, and 7.
 ///////////////////////////////////////////
-TEST_F(EncodingTest, EncodingConfigurationValidation) {
+TEST_F(EncodingTest, GenericParserRecognizesEncodingNamesAndDistanceArguments) {
     // Test valid RotatedSurfaceCode configurations
     std::vector<std::string> validRotatedSurfaceCodeConfigs = {
         "RotatedSurfaceCode(3)",
@@ -270,44 +270,6 @@ TEST_F(EncodingTest, EncodingConfigurationValidation) {
 }
 
 ///////////////////////////////////////////
-/// @brief Exercise identifier parsing on unsupported names and argument text.
-///
-/// The conditional assertions do not verify that encoding construction rejects
-/// these inputs; no encoding object is constructed here.
-///////////////////////////////////////////
-TEST_F(EncodingTest, ErrorHandlingInvalidEncodingConfigurations) {
-    // Test invalid RotatedSurfaceCode configurations
-    std::vector<std::string> invalidRotatedSurfaceCodeConfigs = {
-        "RotatedSurfaceCode(invalid=5)",
-        "RotatedSurfaceCode(qubits=invalid)",
-        "RotatedSurfaceCode(depth=invalid)"
-    };
-    
-    for (const auto& encoding : invalidRotatedSurfaceCodeConfigs) {
-        auto [type, args] = ParseParameterizedIdentifier(encoding);
-        
-        if (type == "RotatedSurfaceCode" && args.find("invalid") != std::string::npos) {
-            EXPECT_TRUE(true); // Invalid parameter detected
-        }
-    }
-    
-    // Test invalid encoding types
-    std::vector<std::string> invalidEncodingTypes = {
-        "InvalidEncoding",
-        "RandomEncoding",
-        "CustomEncoding"
-    };
-    
-    for (const auto& encoding : invalidEncodingTypes) {
-        auto [type, args] = ParseParameterizedIdentifier(encoding);
-        
-        if (type == "InvalidEncoding" || type == "RandomEncoding" || type == "CustomEncoding") {
-            EXPECT_TRUE(true); // Invalid encoding type detected
-        }
-    }
-}
-
-///////////////////////////////////////////
 /// @brief Verify that generic parsing preserves argument text without interpreting its fields.
 ///////////////////////////////////////////
 TEST_F(EncodingTest, EncodingParameterExtraction) {
@@ -336,7 +298,7 @@ TEST_F(EncodingTest, EncodingParameterExtraction) {
 ///////////////////////////////////////////
 /// @brief Check parsed argument substrings and empty/default argument text.
 ///////////////////////////////////////////
-TEST_F(EncodingTest, EncodingParameterValidation) {
+TEST_F(EncodingTest, GenericParserPreservesNamedAndDefaultArgumentText) {
     // Test RotatedSurfaceCode parameter validation
     std::vector<std::string> rotatedSurfaceCodeConfigs = {
         "RotatedSurfaceCode(qubits=5,depth=10)",
@@ -378,38 +340,9 @@ TEST_F(EncodingTest, EncodingParameterValidation) {
 }
 
 ///////////////////////////////////////////
-/// @brief Parse a mixed list of identifiers and check the resulting argument text.
-///////////////////////////////////////////
-TEST_F(EncodingTest, EncodingParameterCombinationValidation) {
-    // Test that different encoding parameter combinations work together
-    std::vector<std::string> encodingConfigs = {
-        "RotatedSurfaceCode(qubits=5,depth=10)",
-        "RotatedSurfaceCode(qubits=3,depth=5)",
-        "SteaneCode",
-        "None"
-    };
-    
-    for (const auto& encoding : encodingConfigs) {
-        auto [type, args] = ParseParameterizedIdentifier(encoding);
-        
-        EXPECT_FALSE(type.empty());
-        
-        if (type == "RotatedSurfaceCode") {
-            EXPECT_FALSE(args.empty());
-            EXPECT_TRUE(args.find("qubits=") != std::string::npos);
-            EXPECT_TRUE(args.find("depth=") != std::string::npos);
-        } else if (type == "SteaneCode") {
-            EXPECT_TRUE(args.empty() || args == "default");
-        } else if (type == "None") {
-            EXPECT_TRUE(args.empty() || args == "default");
-        }
-    }
-}
-
-///////////////////////////////////////////
 /// @brief Check that generic parsing preserves small and large numeric argument strings.
 ///////////////////////////////////////////
-TEST_F(EncodingTest, EncodingParameterEdgeCases) {
+TEST_F(EncodingTest, GenericParserPreservesNumericArgumentText) {
     // Test edge case RotatedSurfaceCode configurations
     std::vector<std::string> edgeCaseRotatedSurfaceCodeConfigs = {
         "RotatedSurfaceCode(qubits=1,depth=1)",
@@ -485,86 +418,6 @@ TEST_F(EncodingTest, EncodingParameterParsingEdgeCases) {
 }
 
 ///////////////////////////////////////////
-/// @brief Check argument substrings for several numeric values without validating an encoding.
-///////////////////////////////////////////
-TEST_F(EncodingTest, EncodingParameterValidationEdgeCases) {
-    // Test validation with edge case qubit counts
-    std::vector<std::string> edgeCaseQubitConfigs = {
-        "RotatedSurfaceCode(qubits=1,depth=1)",
-        "RotatedSurfaceCode(qubits=3,depth=5)",
-        "RotatedSurfaceCode(qubits=5,depth=10)",
-        "RotatedSurfaceCode(qubits=7,depth=15)",
-        "RotatedSurfaceCode(qubits=100,depth=1000)"
-    };
-    
-    for (const auto& encoding : edgeCaseQubitConfigs) {
-        auto [type, args] = ParseParameterizedIdentifier(encoding);
-        EXPECT_EQ(type, "RotatedSurfaceCode");
-        EXPECT_FALSE(args.empty());
-        EXPECT_TRUE(args.find("qubits=") != std::string::npos);
-        EXPECT_TRUE(args.find("depth=") != std::string::npos);
-    }
-    
-    // Test validation with edge case SteaneCode configurations
-    std::vector<std::string> edgeCaseSteaneCodeConfigs = {
-        "SteaneCode",
-        "SteaneCode(default)"
-    };
-    
-    for (const auto& encoding : edgeCaseSteaneCodeConfigs) {
-        auto [type, args] = ParseParameterizedIdentifier(encoding);
-        EXPECT_EQ(type, "SteaneCode");
-        EXPECT_TRUE(args.empty() || args == "default");
-    }
-}
-
-///////////////////////////////////////////
-/// @brief Exercise generic parsing with nonnumeric, zero, and negative argument text.
-///
-/// Conditional assertions recognize the fixture strings; they do not test
-/// validation errors from encoding construction.
-///////////////////////////////////////////
-TEST_F(EncodingTest, EncodingParameterErrorHandling) {
-    // Test error handling for invalid qubit counts
-    std::vector<std::string> invalidQubitConfigs = {
-        "RotatedSurfaceCode(qubits=invalid,depth=10)",
-        "RotatedSurfaceCode(qubits=0,depth=10)",
-        "RotatedSurfaceCode(qubits=-1,depth=10)"
-    };
-    
-    for (const auto& encoding : invalidQubitConfigs) {
-        auto [type, args] = ParseParameterizedIdentifier(encoding);
-        
-        if (type == "RotatedSurfaceCode" && args.find("invalid") != std::string::npos) {
-            EXPECT_TRUE(true); // Invalid qubit count detected
-        } else if (type == "RotatedSurfaceCode" && args.find("qubits=0") != std::string::npos) {
-            EXPECT_TRUE(true); // Invalid qubit count detected
-        } else if (type == "RotatedSurfaceCode" && args.find("qubits=-1") != std::string::npos) {
-            EXPECT_TRUE(true); // Invalid qubit count detected
-        }
-    }
-    
-    // Test error handling for invalid depth values
-    std::vector<std::string> invalidDepthConfigs = {
-        "RotatedSurfaceCode(qubits=5,depth=invalid)",
-        "RotatedSurfaceCode(qubits=5,depth=0)",
-        "RotatedSurfaceCode(qubits=5,depth=-1)"
-    };
-    
-    for (const auto& encoding : invalidDepthConfigs) {
-        auto [type, args] = ParseParameterizedIdentifier(encoding);
-        
-        if (type == "RotatedSurfaceCode" && args.find("depth=invalid") != std::string::npos) {
-            EXPECT_TRUE(true); // Invalid depth detected
-        } else if (type == "RotatedSurfaceCode" && args.find("depth=0") != std::string::npos) {
-            EXPECT_TRUE(true); // Invalid depth detected
-        } else if (type == "RotatedSurfaceCode" && args.find("depth=-1") != std::string::npos) {
-            EXPECT_TRUE(true); // Invalid depth detected
-        }
-    }
-}
-
-///////////////////////////////////////////
 /// @brief encoding parameter parsing performance
 ///////////////////////////////////////////
 TEST_F(EncodingTest, EncodingParameterParsingPerformance) {
@@ -589,7 +442,7 @@ TEST_F(EncodingTest, EncodingParameterParsingPerformance) {
 ///////////////////////////////////////////
 /// @brief Require 4,000 generic identifier parses to complete within 10 milliseconds.
 ///////////////////////////////////////////
-TEST_F(EncodingTest, EncodingParameterValidationPerformance) {
+TEST_F(EncodingTest, MixedEncodingIdentifierParsingPerformance) {
     // Time generic parsing without constructing encodings.
     auto start = std::chrono::high_resolution_clock::now();
     

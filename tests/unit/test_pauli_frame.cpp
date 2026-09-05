@@ -239,6 +239,8 @@ TEST(PauliFrame, TwoQubitOpsBasic) {
     SetPauli(f, 1, 'I');
     InstructionCycle ic1{{"CZ", {{0}, {1}}}};
     f.ApplyInstructionCycle(ic1);
+    EXPECT_EQ(GetPauliAt(f, QubitCoordinates{0}), 'X');
+    EXPECT_EQ(GetPauliAt(f, QubitCoordinates{1}), 'Z');
     InstructionCycle ic2{{"CZ", {{0}, {1}}}};
     f.ApplyInstructionCycle(ic2);
     EXPECT_EQ(GetPauliAt(f, QubitCoordinates{0}), 'X');
@@ -248,14 +250,16 @@ TEST(PauliFrame, TwoQubitOpsBasic) {
   // CY self-inverse
   {
     PauliFrame f(2);
-    SetPauli(f, 0, 'Z');
-    SetPauli(f, 1, 'Y');
+    SetPauli(f, 0, 'X');
+    SetPauli(f, 1, 'I');
     InstructionCycle ic1{{"CY", {{0}, {1}}}};
     f.ApplyInstructionCycle(ic1);
+    EXPECT_EQ(GetPauliAt(f, QubitCoordinates{0}), 'X');
+    EXPECT_EQ(GetPauliAt(f, QubitCoordinates{1}), 'Y');
     InstructionCycle ic2{{"CY", {{0}, {1}}}};
     f.ApplyInstructionCycle(ic2);
-    EXPECT_EQ(GetPauliAt(f, QubitCoordinates{0}), 'Z');
-    EXPECT_EQ(GetPauliAt(f, QubitCoordinates{1}), 'Y');
+    EXPECT_EQ(GetPauliAt(f, QubitCoordinates{0}), 'X');
+    EXPECT_EQ(GetPauliAt(f, QubitCoordinates{1}), 'I');
   }
 
   // XCY self-inverse
