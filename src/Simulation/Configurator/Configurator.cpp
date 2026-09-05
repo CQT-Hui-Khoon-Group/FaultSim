@@ -72,7 +72,7 @@ Configurator::Configurator(
     char** argv) {
   argparse::ArgumentParser program(PROGRAM_NAME, VERSION);
 
-  program.add_description("General purpose fault-tolerant simulation of topological error correction codes.");
+  program.add_description("General-purpose simulation of noisy Clifford circuits and fault-tolerance protocols.");
   program.add_epilog("______          _ _   _____ _           \n|  ___|        | | | /  ___(_)          \n| |_ __ _ _   _| | |_\\ `--. _ _ __ ___  \n|  _/ _` | | | | | __|`--. \\ | '_ ` _ \\ \n| || (_| | |_| | | |_/\\__/ / | | | | | |\n\\_| \\__,_|\\__,_|_|\\__\\____/|_|_| |_| |_|");
 
   program.add_argument("CONFIG_FILE")
@@ -213,6 +213,10 @@ Configurator::Configurator(
 
   configFile = program.get<std::string>("CONFIG_FILE");
   std::ifstream fin(configFile);
+  if (!fin) {
+    throw std::runtime_error(
+        "Configurator: unable to open configuration file: " + configFile);
+  }
   inipp::Ini<char> ini;
   ini.parse(fin);
 
@@ -220,7 +224,12 @@ Configurator::Configurator(
   if (program.is_used("-e")) {
     encodings = program.get<std::vector<std::string>>("-e");
   } else {
+    temp.clear();
     inipp::get_value(ini.sections[SECTION_CODE_INIT], "Encodings", temp);
+    if (RemoveWhitespace(temp).empty()) {
+      throw std::invalid_argument(
+          "Configurator: CodeInit Encodings must contain at least one identifier.");
+    }
     stringToVector(temp, encodings);
   }
 
@@ -264,7 +273,12 @@ Configurator::Configurator(
   if (program.is_used("-ns")) {
     noises = program.get<std::vector<std::string>>("-ns");
   } else {
+    temp.clear();
     inipp::get_value(ini.sections[SECTION_CODE_INIT], "Noises", temp);
+    if (RemoveWhitespace(temp).empty()) {
+      throw std::invalid_argument(
+          "Configurator: CodeInit Noises must contain at least one identifier.");
+    }
     stringToVector(temp, noises);
   }
 
@@ -275,7 +289,12 @@ Configurator::Configurator(
   if (program.is_used("-c")) {
     circuitConfigs = program.get<std::vector<std::string>>("-c");
   } else {
+    temp.clear();
     inipp::get_value(ini.sections[SECTION_CODE_INIT], "CircuitLayouts", temp);
+    if (RemoveWhitespace(temp).empty()) {
+      throw std::invalid_argument(
+          "Configurator: CodeInit CircuitLayouts must contain at least one identifier.");
+    }
     stringToVector(temp, circuitConfigs);
   }
 
@@ -331,7 +350,12 @@ Configurator::Configurator(
   if (program.is_used("-dc")) {
     decoders = program.get<std::vector<std::string>>("-dc");
   } else {
+    temp.clear();
     inipp::get_value(ini.sections[SECTION_CODE_INIT], "Decoders", temp);
+    if (RemoveWhitespace(temp).empty()) {
+      throw std::invalid_argument(
+          "Configurator: CodeInit Decoders must contain at least one identifier.");
+    }
     stringToVector(temp, decoders);
   }
 
@@ -546,6 +570,7 @@ Configurator::Configurator(
     inipp::get_value(ini.sections[SECTION_DATA_PROCESSING], "ConfidenceLevel", confidenceLevel);
   }
 
+  plotExtension = "png";
   if (program.is_used("-pe")) {
     plotExtension = program.get<std::string>("-pe");
   } else {
@@ -671,8 +696,6 @@ Configurator::Configurator(
               << "visualize: " << visualize << "\n"
               << "quiet: " << quiet << "\n"
               << "verbose: " << verbose << "\n"
-              << "avgDataStates: " << avgDataStates << "\n"
-              << "worstCaseState: " << worstCaseState << "\n"
               << "quickSimulation: " << quickSimulation << "\n"
               << "parallel: " << parallel << "\n"
               << "clearCache: " << RESET_CACHE << "\n"

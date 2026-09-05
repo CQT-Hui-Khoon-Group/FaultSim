@@ -39,8 +39,16 @@
 
 namespace {
 
+////////////////////////////////////////////////////////////
+/// @brief RAII resource-directory redirection with fixture-directory cleanup.
+////////////////////////////////////////////////////////////
 class ScopedResourcesPath {
 public:
+    ////////////////////////////////////////////////////////////
+    /// @brief Save the resource/cache settings and select this scope's test directory, clearing its existing contents.
+    ///
+    /// @param resourcesPath Isolated resource directory used by the fixture.
+    ////////////////////////////////////////////////////////////
     explicit ScopedResourcesPath(
         std::filesystem::path resourcesPath)
         : priorResourcesPath(RESOURCES_PATH),
@@ -50,13 +58,22 @@ public:
         RESOURCES_PATH = this->resourcesPath;
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Restore the saved resource/cache settings and remove this scope's fixture directory.
+    ////////////////////////////////////////////////////////////
     ~ScopedResourcesPath() {
         RESOURCES_PATH = priorResourcesPath;
         std::filesystem::remove_all(resourcesPath);
     }
 
 private:
+    ////////////////////////////////////////////////////////////
+    /// @brief Resource root saved for restoration.
+    ////////////////////////////////////////////////////////////
     std::filesystem::path priorResourcesPath;
+    ////////////////////////////////////////////////////////////
+    /// @brief Resource directory owned by this test scope.
+    ////////////////////////////////////////////////////////////
     std::filesystem::path resourcesPath;
 };
 
@@ -203,11 +220,14 @@ void AppendSampledFault(
 /// - Standardized noise configuration setup
 /// - Proper cleanup to prevent test interference
 ///
-/// The fixture ensures each test starts with a clean state and has access
-/// to consistent test data, making tests reproducible and isolated.
+/// Teardown removes fixture files. Channel caches and random channel generation are not reset
+/// by this fixture, so it does not guarantee a clean cache or reproducible random channels.
 ///////////////////////////////////////////
 class NoiseTest : public ::testing::Test {
 protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Initialize the per-test fixtures and test environment.
+    ////////////////////////////////////////////////////////////
     void SetUp() override {
         // Create temporary test directory for noise configs
         testDir = std::filesystem::temp_directory_path() / "FaultSimNoiseTest";
@@ -217,6 +237,9 @@ protected:
         CreateTestNoiseConfig();
     }
     
+    ////////////////////////////////////////////////////////////
+    /// @brief Release per-test fixtures and restore the saved test environment.
+    ////////////////////////////////////////////////////////////
     void TearDown() override {
         // Clean up test directory
         std::filesystem::remove_all(testDir);
@@ -239,6 +262,13 @@ protected:
         configFile.close();
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Write a test noise configuration and register its path for fixture cleanup.
+    ///
+    /// @param filename Fixture filename.
+    /// @param contents Complete configuration text.
+    /// @return Path returned by WriteTestNoiseConfigFile.
+    ////////////////////////////////////////////////////////////
     std::string CreateNoiseFile(
         const std::string& filename,
         const std::string& contents) {
@@ -247,7 +277,13 @@ protected:
         return writtenPath;
     }
     
+    ////////////////////////////////////////////////////////////
+    /// @brief Directory holding per-test fixture files.
+    ////////////////////////////////////////////////////////////
     std::filesystem::path testDir;
+    ////////////////////////////////////////////////////////////
+    /// @brief Noise fixture paths retained for teardown cleanup.
+    ////////////////////////////////////////////////////////////
     std::vector<std::string> createdNoiseFiles;
 };
 
@@ -258,13 +294,13 @@ protected:
 /// noise schemes and parameter ranges. It tests:
 /// - Multiple noise types (Depolarizing, AmplitudeDamping, Unitary, Nonunitary)
 /// - Various parameter ranges from very small (0.001) to full range (0.0-1.0)
-/// - Different resolution values to check scalability
-/// - Parameter validation and bounds checking
+/// - Different configured resolution values
+/// The test validates its own input tuples; it does not test rejection of invalid ranges.
 ///
 /// The test structure uses nested loops to systematically cover the parameter
 /// space, checking coverage of construction scenarios.
 ///////////////////////////////////////////
-TEST_F(NoiseTest, NoiseClassConstructionComprehensive) {
+TEST_F(NoiseTest, ConstructsConfiguredNoiseFamiliesAndRanges) {
     // Test various noise schemes with different ranges
     std::vector<std::string> noiseSchemes = {
         "Depolarizing(X:1|Y:1|Z:1)",
@@ -304,6 +340,9 @@ TEST_F(NoiseTest, NoiseClassConstructionComprehensive) {
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify resolves configured placement with reset and measurement overrides.
+////////////////////////////////////////////////////////////
 TEST_F(NoiseTest, ResolvesConfiguredPlacementWithResetAndMeasurementOverrides) {
     const std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.01, 2};
     Noise beforeNoise(
@@ -415,17 +454,15 @@ TEST_F(NoiseTest, DecompositionApproximationToleranceCacheIdentity) {
 ///////////////////////////////////////////
 /// @brief Test for noise identifier generation and uniqueness
 ///
-/// This test checks that different noise schemes produce distinct and consistent
-/// identifiers. It validates:
-/// - Identifier generation for all supported noise types
-/// - Uniqueness across different schemes (with tolerance for normalization)
+/// This test checks nonempty identifiers containing the requested type names. It validates:
+/// - Identifier generation for the listed noise types
 /// - Consistency across multiple construction calls
-/// - Proper parsing of parameterized identifiers
+/// Distinct schemes are not required to have distinct identifiers by these assertions.
 ///
 /// The test is structured to catch both identifier generation bugs and
 /// parameter parsing issues that could affect noise model identification.
 ///////////////////////////////////////////
-TEST_F(NoiseTest, NoiseIdentifierGenerationComprehensive) {
+TEST_F(NoiseTest, NoiseIdentifiersContainTypesAndAreRepeatable) {
     std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
     
     // Test that different noise schemes produce different identifiers
@@ -483,15 +520,14 @@ TEST_F(NoiseTest, NoiseIdentifierGenerationComprehensive) {
 ///
 /// This test checks the Channel class hierarchy and ensures expected
 /// channel type handling. It tests:
-/// - Construction of all supported channel types
-/// - Parameter validation and bounds checking
+/// - Construction of the listed channel types and valid ranges
 /// - Error handling for invalid channel types
 /// - Identifier construction consistency
 ///
 /// The test structure separates valid and invalid channel types to check
 /// both successful construction and expected error handling are tested.
 ///////////////////////////////////////////
-TEST_F(NoiseTest, ChannelClassConstructionComprehensive) {
+TEST_F(NoiseTest, ConstructsKnownChannelsAndRejectsUnknownTypes) {
     std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
     
     // Test all supported channel types
@@ -556,12 +592,12 @@ TEST_F(NoiseTest, ChannelClassConstructionComprehensive) {
 /// - Basic channel names generate expected identifiers
 /// - Parameterized channels include their arguments in identifiers
 /// - Identifiers are consistent across multiple calls
-/// - Argument parsing matches expected behavior for all channel types
+/// - Argument text is retained for the listed parameterized examples
 ///
 /// The test structure separates basic channels from parameterized ones to
 /// test different parsing scenarios systematically.
 ///////////////////////////////////////////
-TEST_F(NoiseTest, ChannelIdentifierConstructionComprehensive) {
+TEST_F(NoiseTest, ChannelIdentifiersPreserveArgumentsAndAreRepeatable) {
     // Test basic channel names without parameters
     std::vector<std::string> basicChannels = {
         "Depolarizing",
@@ -621,8 +657,8 @@ TEST_F(NoiseTest, ChannelIdentifierConstructionComprehensive) {
 ///////////////////////////////////////////
 /// @brief Test for noise range validation and edge cases
 ///
-/// This test checks that noise ranges are validated and that
-/// edge cases are handled correctly. It tests:
+/// This test checks successful channel construction for the following input ranges;
+/// its bounds assertions validate the fixture values, not constructor rejection behavior:
 /// - Valid ranges across different scales
 /// - Boundary conditions (0.0, 1.0, single points)
 /// - High-resolution scenarios
@@ -631,7 +667,7 @@ TEST_F(NoiseTest, ChannelIdentifierConstructionComprehensive) {
 /// The test structure separates valid ranges from edge cases to check
 /// coverage of boundary conditions and normal operation.
 ///////////////////////////////////////////
-TEST_F(NoiseTest, NoiseRangeValidationComprehensive) {
+TEST_F(NoiseTest, DepolarizingAcceptsBoundaryAndSmallRangeTuples) {
     // Test valid ranges across different scales
     std::vector<std::tuple<double, double, std::size_t>> validRanges = {
         {0.001, 0.01, 5},      // Small range - typical for high-fidelity gates
@@ -690,12 +726,12 @@ TEST_F(NoiseTest, NoiseRangeValidationComprehensive) {
 /// - Depolarizing channels with various parameter formats
 /// - Unitary channels with different rotation axes
 /// - Nonunitary channels with count and label parameters
-/// - Parameter format validation and error handling
+/// The generic identifier parser is exercised; channel constructors and invalid inputs are not.
 ///
 /// The test structure groups channels by type to test parsing logic
 /// systematically and ensure parameter handling.
 ///////////////////////////////////////////
-TEST_F(NoiseTest, ChannelParameterParsingComprehensive) {
+TEST_F(NoiseTest, GenericIdentifierParserExtractsChannelArguments) {
     // Test Depolarizing with various parameter formats
     std::vector<std::string> depolarizingFormats = {
         "Depolarizing(X:1|Y:1|Z:1)",      // Balanced errors
@@ -729,9 +765,9 @@ TEST_F(NoiseTest, ChannelParameterParsingComprehensive) {
         "Unitary(X)",    // X-axis rotation
         "Unitary(Y)",    // Y-axis rotation
         "Unitary(Z)",    // Z-axis rotation
-        "Unitary(0)",    // Numeric X-axis
-        "Unitary(1)",    // Numeric Y-axis
-        "Unitary(2)"     // Numeric Z-axis
+        "Unitary(0)",    // Random-axis cache index 0
+        "Unitary(1)",    // Random-axis cache index 1
+        "Unitary(2)"     // Random-axis cache index 2
     };
     
     for (const auto& format : unitaryFormats) {
@@ -819,8 +855,7 @@ TEST_F(NoiseTest, ChannelParameterParsingComprehensive) {
 ///////////////////////////////////////////
 /// @brief Test for noise range mathematical properties and generation
 ///
-/// This test checks the mathematical properties of noise ranges and ensures
-/// that noise parameters can be generated correctly. It tests:
+/// This test constructs a linear grid locally from Noise's returned range tuple. It checks:
 /// - Range validation and bounds checking
 /// - Parameter generation for different resolutions
 /// - Mathematical consistency of generated parameters
@@ -829,7 +864,7 @@ TEST_F(NoiseTest, ChannelParameterParsingComprehensive) {
 /// The test structure uses multiple range configurations to check
 /// mathematical validation across different scenarios.
 ///////////////////////////////////////////
-TEST_F(NoiseTest, NoiseRangeMathematicalPropertiesComprehensive) {
+TEST_F(NoiseTest, NoiseRangeGetterSupportsFiniteLocalLinearGrids) {
     // Test various noise ranges with different mathematical properties
     std::vector<std::tuple<double, double, std::size_t>> testRanges = {
         {0.001, 0.01, 5},      // Small range, low resolution - typical for high-fidelity gates
@@ -853,6 +888,7 @@ TEST_F(NoiseTest, NoiseRangeMathematicalPropertiesComprehensive) {
         
         // Test that we can generate noise parameters using the Noise class
         Noise noise("Depolarizing", range);
+        EXPECT_EQ(noise.GetChannelInfidelityRange(), range);
         auto [channelMin, channelMax, channelRes] = noise.GetChannelInfidelityRange();
         std::vector<double> noiseParams;
         if (channelRes > 1) {
@@ -864,8 +900,7 @@ TEST_F(NoiseTest, NoiseRangeMathematicalPropertiesComprehensive) {
             noiseParams.push_back(channelMin);
         }
         
-        // The GetNoiseParameters method returns a sparse set, so we test that it's not empty
-        // and contains reasonable values
+        // Check the locally constructed grid; localization coverage generation is not called.
         EXPECT_FALSE(noiseParams.empty()) 
             << "Should generate noise parameters for range: " << min << " to " << max;
         
@@ -884,9 +919,9 @@ TEST_F(NoiseTest, NoiseRangeMathematicalPropertiesComprehensive) {
 ///////////////////////////////////////////
 /// @brief Test for channel conversion sequence: Kraus to PTM to Choi to Kraus to Choi to PTM to Choi
 ///
-/// This test checks the complete channel conversion sequence as requested by the user.
+/// This test checks the channel conversion sequence and its action on a test state.
 /// The PTM matrices should be the same and the Choi matrices should be the same.
-/// The Kraus operators will likely be different since they don't uniquely define a channel.
+/// Kraus representations are nonunique, so operator-by-operator equality is not required.
 ///////////////////////////////////////////
 TEST_F(NoiseTest, ChannelConversionSequence) {
     // Create a test depolarizing channel
@@ -943,8 +978,8 @@ TEST_F(NoiseTest, ChannelConversionSequence) {
 ///////////////////////////////////////////
 /// @brief Test for noise resolution functionality and parameter generation
 ///
-/// This test checks that noise resolution settings match expected behavior and that
-/// the correct number of parameters are generated. It tests:
+/// This test constructs linear grids locally from the configured range; it does not call
+/// the production noise-coverage generator. It checks:
 /// - Different resolution values from 1 to 1000
 /// - Parameter generation consistency
 /// - Step size calculations
@@ -953,7 +988,7 @@ TEST_F(NoiseTest, ChannelConversionSequence) {
 /// The test structure systematically tests resolution values to check
 /// parameter generation across different scales.
 ///////////////////////////////////////////
-TEST_F(NoiseTest, NoiseResolutionFunctionalityComprehensive) {
+TEST_F(NoiseTest, ConfiguredResolutionsSupportLocalLinearGrids) {
     // Test various resolution values with actual noise generation
     std::vector<std::size_t> testResolutions = {1, 2, 5, 10, 50, 100, 1000};
     
@@ -967,6 +1002,7 @@ TEST_F(NoiseTest, NoiseResolutionFunctionalityComprehensive) {
         
         // Test that we can create a Noise object with this range
         Noise noise("Depolarizing", testRange);
+        EXPECT_EQ(noise.GetChannelInfidelityRange(), testRange);
         auto [channelMin, channelMax, channelRes] = noise.GetChannelInfidelityRange();
         std::vector<double> noiseParams;
         if (channelRes > 1) {
@@ -978,7 +1014,7 @@ TEST_F(NoiseTest, NoiseResolutionFunctionalityComprehensive) {
             noiseParams.push_back(channelMin);
         }
         
-        // The GetNoiseParameters method returns a sparse set, so we test that it's not empty
+        // Check that the locally constructed linear grid is nonempty.
         EXPECT_FALSE(noiseParams.empty()) 
             << "Should generate noise parameters for resolution: " << resolution;
         
@@ -1030,8 +1066,8 @@ TEST_F(NoiseTest, NoiseResolutionFunctionalityComprehensive) {
 ///////////////////////////////////////////
 /// @brief Test for noise range bounds functionality and boundary conditions
 ///
-/// This test checks that noise range bounds are handled correctly and that
-/// boundary conditions work as expected. It tests:
+/// This test validates fixture bounds and locally constructs linear grids from Noise's range
+/// when resolution exceeds one; single-point cases only check the input tuple. It covers:
 /// - Minimum and maximum boundary values (0.0, 1.0)
 /// - Near-boundary values for precision testing
 /// - Single-point ranges at various positions
@@ -1040,7 +1076,7 @@ TEST_F(NoiseTest, NoiseResolutionFunctionalityComprehensive) {
 /// The test structure focuses on boundary conditions to check
 /// handling of edge cases in noise parameter generation.
 ///////////////////////////////////////////
-TEST_F(NoiseTest, NoiseRangeBoundsFunctionalityComprehensive) {
+TEST_F(NoiseTest, BoundaryRangesSupportLocalLinearGrids) {
     // Test various boundary conditions
     std::vector<std::tuple<double, double, std::size_t>> testBounds = {
         {0.0, 0.1, 5},      // Min at 0.0 - minimum boundary
@@ -1067,6 +1103,7 @@ TEST_F(NoiseTest, NoiseRangeBoundsFunctionalityComprehensive) {
         if (resolution > 1) {
             // Test that we can create a Noise object with these bounds
             Noise noise("Depolarizing", bounds);
+            EXPECT_EQ(noise.GetChannelInfidelityRange(), bounds);
             auto [channelMin, channelMax, channelRes] = noise.GetChannelInfidelityRange();
             std::vector<double> noiseParams;
             if (channelRes > 1) {
@@ -1078,7 +1115,7 @@ TEST_F(NoiseTest, NoiseRangeBoundsFunctionalityComprehensive) {
                 noiseParams.push_back(channelMin);
             }
             
-            // The GetNoiseParameters method returns a sparse set, so we test that it's not empty
+            // Check that the locally constructed linear grid is nonempty.
             EXPECT_FALSE(noiseParams.empty()) 
                 << "Should generate noise parameters for bounds: " << min << " to " << max;
             
@@ -1481,9 +1518,9 @@ TEST_F(NoiseTest, EventProbabilityUsesRecordedChannelIdentity) {
 }
 
 ///////////////////////////////////////////
-/// @brief Heterogeneous fixed-k trials include identity factors on unsampled schedule sites.
+/// @brief Fixed-k trials include identity factors on unsampled schedule sites.
 ///////////////////////////////////////////
-TEST_F(NoiseTest, EventProbabilityIncludesNoFaultSitesForHeterogeneousTrials) {
+TEST_F(NoiseTest, EventProbabilityIncludesUnsampledIdentitySites) {
     const std::string noiseFile = CreateNoiseFile(
         "test_noise_heterogeneous_event_probability.json",
         R"json({
@@ -1812,9 +1849,11 @@ TEST_F(NoiseTest, FaultDistributionHonorsConfiguredInfidelityModeAndSeparatesCac
 }
 
 ///////////////////////////////////////////
-/// @brief Integration regression: localization sampling responds to noise-parameter updates.
+/// @brief Compare refreshed one-fault sampling with exact conditional location odds.
+///
+/// Normalizes p / (1 - p) for the two locations and checks empirical frequencies.
 ///////////////////////////////////////////
-TEST_F(NoiseTest, LocalizationSamplingRespondsToNoiseParameterUpdates) {
+TEST_F(NoiseTest, LocalizationSamplingMatchesConditionalOddsAfterUpdates) {
     const std::string noiseFile = CreateNoiseFile(
         "test_noise_localization_sampling_refresh.json",
         R"json({
@@ -1871,7 +1910,9 @@ TEST_F(NoiseTest, LocalizationSamplingRespondsToNoiseParameterUpdates) {
             noise.GetChannelIndex(Channel::ConstructChannelIdentifier("AmplitudeDamping")));
         const double pH = 1.0 - depolarizingChannel().GetSamplingDistribution(noiseParameter, 1).at("I");
         const double pI = 1.0 - amplitudeChannel().GetSamplingDistribution(noiseParameter, 1).at("I");
-        return pH / (pH + pI);
+        const double hOdds = pH / (1.0 - pH);
+        const double iOdds = pI / (1.0 - pI);
+        return hOdds / (hOdds + iOdds);
     };
 
     const double lowNoise = 1e-3;
@@ -1975,9 +2016,7 @@ TEST_F(NoiseTest, LocalizationNoiseParametersCacheInvalidatesOnResetFlag) {
         GetLocalizationDir() / noise.localization().GetLocalizationIdentifier(true) /
         noise.GetNoiseIdentifier(true) / noise.GetPhysicalMetric(true) /
         encoding().GetEncodingIdentifier(true) / "SingleGate" /
-        ("Range_" + std::to_string(QuantizeDouble(1e-4)) +
-         "_" + std::to_string(QuantizeDouble(1e-2)) +
-         "_Acceptance_" +
+        ("Acceptance_" +
          std::to_string(QuantizeDouble(0.85)));
     const auto staleFile = cacheDir / "stale_noise_parameters.bin";
     {

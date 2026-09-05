@@ -18,17 +18,52 @@
 
 namespace {
 
+////////////////////////////////////////////////////////////
+/// @brief Initial WRST infidelity used to propose a stable support.
+////////////////////////////////////////////////////////////
 constexpr double STABLE_DISTRIBUTION_REFERENCE_INFIDELITY = 1e-3;
+////////////////////////////////////////////////////////////
+/// @brief Lower WRST infidelity bound for stable-region construction.
+////////////////////////////////////////////////////////////
 constexpr double MINIMUM_STABLE_DISTRIBUTION_INFIDELITY = 1e-8;
+////////////////////////////////////////////////////////////
+/// @brief Number of initial logarithmic validation points.
+////////////////////////////////////////////////////////////
 constexpr std::size_t STABLE_DISTRIBUTION_VALIDATION_RESOLUTION = 33;
+////////////////////////////////////////////////////////////
+/// @brief Relative normalized-weight cutoff when proposing reduced support.
+////////////////////////////////////////////////////////////
 constexpr double STABLE_DISTRIBUTION_RELATIVE_CANDIDATE_THRESHOLD = 1e-3;
+////////////////////////////////////////////////////////////
+/// @brief Minimum absolute nonidentity coefficient divided by 1-c_I at a reference.
+////////////////////////////////////////////////////////////
 constexpr double STABLE_DISTRIBUTION_MINIMUM_NORMALIZED_MAGNITUDE = 1e-12;
+////////////////////////////////////////////////////////////
+/// @brief Allowed multiplicative increase over minimum conditional negativity.
+////////////////////////////////////////////////////////////
 constexpr double STABLE_DISTRIBUTION_NEGATIVITY_FACTOR = 1.05;
+////////////////////////////////////////////////////////////
+/// @brief Log-ratio tolerance for refining stable-region boundaries.
+////////////////////////////////////////////////////////////
 constexpr double STABLE_DISTRIBUTION_BOUNDARY_LOG_TOLERANCE = 1e-6;
+////////////////////////////////////////////////////////////
+/// @brief Maximum relative reconstruction error for the normalized nonidentity channel.
+////////////////////////////////////////////////////////////
 constexpr double STABLE_DISTRIBUTION_NORMALIZED_RECONSTRUCTION_TOLERANCE = 1e-7;
+////////////////////////////////////////////////////////////
+/// @brief Maximum accepted cached label length in bytes.
+////////////////////////////////////////////////////////////
 constexpr std::size_t MAXIMUM_DISTRIBUTION_LABEL_LENGTH = 1U << 20U;
+////////////////////////////////////////////////////////////
+/// @brief Maximum accepted entry count when loading a distribution cache.
+////////////////////////////////////////////////////////////
 constexpr std::size_t MAXIMUM_DISTRIBUTION_ENTRY_COUNT = 1U << 20U;
 
+////////////////////////////////////////////////////////////
+/// @brief Tests binary64 finiteness without fast-math predicates.
+/// @param value Value to inspect.
+/// @return True unless the exponent denotes infinity or NaN.
+////////////////////////////////////////////////////////////
 bool IsFiniteChannelDouble(
     double value) {
   constexpr std::uint64_t exponentMask =
@@ -38,8 +73,11 @@ bool IsFiniteChannelDouble(
       exponentMask;
 }
 
-// Stable-region producers and consumers use this same normalized support
-// threshold so an accepted in-memory reference remains acceptable on reload.
+////////////////////////////////////////////////////////////
+/// @brief Checks normalized nonidentity magnitudes shared by reference construction and loading.
+/// @param distribution Signed coefficients including identity.
+/// @return True for positive finite 1-c_I and finite nonidentity magnitudes at least 1e-12.
+////////////////////////////////////////////////////////////
 bool HasStableReferenceCoefficientMagnitudes(
     const std::unordered_map<std::string, double>& distribution) {
   const auto identityIt = distribution.find("I");
@@ -62,6 +100,13 @@ bool HasStableReferenceCoefficientMagnitudes(
   return true;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Loads a host-binary labeled coefficient map with structural checks.
+/// @param filePath File containing size_t entry count, then size_t label length,
+///        label bytes, and double coefficient for each entry.
+/// @return Unique labels with finite coefficients; no trailing bytes are accepted.
+/// @throws std::runtime_error For I/O errors, oversized fields, or malformed data.
+////////////////////////////////////////////////////////////
 std::unordered_map<std::string, double> LoadDistributionMap(
     const std::filesystem::path& filePath) {
   std::ifstream file(filePath, std::ios::binary);
@@ -136,6 +181,12 @@ std::unordered_map<std::string, double> LoadDistributionMap(
   return distribution;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Writes a coefficient map to a sibling temporary file, then renames it into place.
+/// @param filePath Destination cache file; parent directories are created as needed.
+/// @param distribution Labels and finite coefficients in the LoadDistributionMap() format.
+/// @throws std::runtime_error For invalid entries or write/rename failures.
+////////////////////////////////////////////////////////////
 void SaveDistributionMap(
     const std::filesystem::path& filePath,
     const std::unordered_map<std::string, double>& distribution) {
@@ -210,6 +261,12 @@ void SaveDistributionMap(
 }
 
 
+////////////////////////////////////////////////////////////
+/// @brief Sums absolute nonidentity coefficients normalized by 1-c_I.
+/// @param distribution Signed coefficient map containing identity.
+/// @return Conditional nonidentity L1 norm.
+/// @throws std::runtime_error If identity is missing or 1-c_I is not positive and finite.
+////////////////////////////////////////////////////////////
 double CalculateDistributionProxyL1(
     const std::unordered_map<std::string, double>& distribution) {
   if (!distribution.contains("I")) {
@@ -237,6 +294,13 @@ double CalculateDistributionProxyL1(
   return proxyL1;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Finds the upper usable strength by bisection when Kraus generation throws.
+/// @tparam GenerateKrausOperators Callable accepting strength and returning Kraus operators.
+/// @param maximumStrength Candidate upper strength bound; zero must be valid.
+/// @param generateKrausOperators Generator whose exceptions mark unusable strengths.
+/// @return WRST infidelity of the last successfully generated channel.
+////////////////////////////////////////////////////////////
 template <typename GenerateKrausOperators>
 double CalculateMaximumPhysicalChannelInfidelity(
     double maximumStrength,
@@ -282,6 +346,9 @@ double CalculateMaximumPhysicalChannelInfidelity(
 
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Serializes Kraus, PTM, distribution-map, and resolved-strength cache writes within the process.
+////////////////////////////////////////////////////////////
 static std::mutex channelCacheWriteMutex;
 
 ChannelBase::ChannelBase(
@@ -1820,9 +1887,21 @@ ChannelBase::ConstructStableChannelDistributionRegions(
         validationInfidelities.end());
   }
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Candidate contiguous validation region before final reference selection.
+  ////////////////////////////////////////////////////////////
   struct RegionDraft {
+    ////////////////////////////////////////////////////////////
+    /// @brief Indices into the sorted validation-infidelity grid covered by this draft.
+    ////////////////////////////////////////////////////////////
     std::vector<std::size_t> validationIndices;
+    ////////////////////////////////////////////////////////////
+    /// @brief Quantized infidelity at which the draft's reference coefficients were solved.
+    ////////////////////////////////////////////////////////////
     std::int64_t referenceLane = 0;
+    ////////////////////////////////////////////////////////////
+    /// @brief Signed reference coefficients defining the draft's restricted support.
+    ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, double>
         referenceDistribution;
   };
@@ -1892,10 +1971,9 @@ ChannelBase::ConstructStableChannelDistributionRegions(
     const double targetInfidelity =
         validationInfidelities.at(
             validationIndex);
-    // If the current compact basis still reconstructs the target exactly, the
-    // continuation failure marks a coefficient-zero/sign transition. Close
-    // this stable-support region; adding witness labels cannot remove that
-    // transition and would only inflate the basis.
+    // If the compact basis still reconstructs the target, close this region
+    // without expanding its basis. Failed continuation alone does not establish
+    // that additional witness labels are needed.
     try {
       const auto exactTargetDistribution =
           CalculateRestrictedMinimum(
@@ -2176,10 +2254,25 @@ ChannelBase::ConstructStableChannelDistributionRegions(
             rhs.validationIndices.front();
       });
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Possible reference ranked by normalized support magnitude and negativity.
+  ////////////////////////////////////////////////////////////
   struct ReferenceCandidate {
+    ////////////////////////////////////////////////////////////
+    /// @brief Quantized WRST infidelity for this candidate.
+    ////////////////////////////////////////////////////////////
     std::int64_t lane = 0;
+    ////////////////////////////////////////////////////////////
+    /// @brief Smallest absolute normalized nonidentity coefficient.
+    ////////////////////////////////////////////////////////////
     double minimumMagnitude = 0.0;
+    ////////////////////////////////////////////////////////////
+    /// @brief Conditional nonidentity quasiprobability negativity.
+    ////////////////////////////////////////////////////////////
     double negativity = 0.0;
+    ////////////////////////////////////////////////////////////
+    /// @brief Signed coefficients solved at the candidate lane.
+    ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, double>
         distribution;
   };

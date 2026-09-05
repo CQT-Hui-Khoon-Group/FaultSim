@@ -2,8 +2,8 @@
 /// @file PauliFrame.tpp
 /// @brief Template implementations for `PauliFrame` member functions.
 ///
-/// This file contains the templated overload of `AddQubits` that accepts any
-/// iterable container of `QubitCoordinates`. It is included at the end of
+/// This file contains the templated overload of `AddQubits` for containers
+/// parameterized by `QubitCoordinates` followed by type arguments. It is included at the end of
 /// `PauliFrame.hpp` to ensure templates are visible to translation units.
 ///
 /// Author: Mark Myers II with the aid of Cursor
@@ -24,5 +24,4 @@ void PauliFrame::AddQubits(
   }
   AddQubits(additionalQubits);
 }
-
 

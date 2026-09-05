@@ -3,8 +3,8 @@
 /// @brief Implementation of the GateLevel class for gate-level noise localization.
 ///
 /// This file contains the implementation of the GateLevel class methods,
-/// which implement a localization strategy that applies noise only to
-/// active gate locations while excluding idle qubit locations.
+/// which apply noise to explicit gates and identities, with optional encoded
+/// preparation/readout noise and no implicit waiting-idle locations.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -19,15 +19,31 @@ GateLevel::GateLevel(
     : LocalizationBase(ConstructParameterizedIdentifier("GateLevel", NormalizeArgumentFormat(localizationArgs))) {
   requiresFaultTolerance = true;
 
-  const std::string normalizedArgs = NormalizeArgumentFormat(localizationArgs);
+  std::string normalizedArgs = NormalizeArgumentFormat(localizationArgs);
+  const std::string spamSuffix = "|SPAM";
+  includeSPAM = normalizedArgs.ends_with(spamSuffix);
+
+  if (includeSPAM) {
+    normalizedArgs.resize(normalizedArgs.size() - spamSuffix.size());
+  }
+
   const auto [useTwoQubitChannelsFlag, singleQubitMultiplier, twoQubitMultiplier] = ParseTwoQubitChannelArguments(normalizedArgs);
   useTwoQubitChannels = useTwoQubitChannelsFlag;
   singleQubitPhysicalMetricMultiplier = singleQubitMultiplier;
   twoQubitPhysicalMetricMultiplier = twoQubitMultiplier;
 }
 
-std::string GateLevel::NormalizeArgumentFormat(const std::string& localizationArgs) {
-  return NormalizeTwoQubitChannelArgumentFormat(localizationArgs);
+std::string GateLevel::NormalizeArgumentFormat(
+    const std::string& localizationArgs) {
+  std::string multiplierArgs = RemoveWhitespace(localizationArgs);
+  const std::string spamSuffix = "|SPAM";
+  const bool hasSPAM = multiplierArgs.ends_with(spamSuffix);
+
+  if (hasSPAM) {
+    multiplierArgs.resize(multiplierArgs.size() - spamSuffix.size());
+  }
+
+  return NormalizeTwoQubitChannelArgumentFormat(multiplierArgs) + (hasSPAM ? spamSuffix : "");
 }
 
 void GateLevel::Initialize(
@@ -99,11 +115,10 @@ void GateLevel::Initialize(
 bool GateLevel::IsNoisyOperation(
     const CircuitLocation circuitLocation,
     const std::string& operationLevel) const {
-  (void)(operationLevel);
   if (!circuitLocation.operationType.empty()) {
     const char operationPrefix = circuitLocation.operationType[0];
     if (operationPrefix == 'M' || operationPrefix == 'R') {
-      return false;
+      return includeSPAM && operationLevel == "Encoded";
     }
   }
   return true;

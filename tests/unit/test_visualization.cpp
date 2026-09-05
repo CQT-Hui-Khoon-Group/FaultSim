@@ -26,20 +26,36 @@
 ///////////////////////////////////////////
 class VisualizationTest : public ::testing::Test {
 protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Initialize the per-test fixtures and test environment.
+    ////////////////////////////////////////////////////////////
     void SetUp() override {
         // Create temporary test directory
         testDir = std::filesystem::temp_directory_path() / "FaultSimVisualizationTest";
         std::filesystem::create_directories(testDir);
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Remove the temporary directory and generated artifacts.
+    ////////////////////////////////////////////////////////////
     void TearDown() override {
         // Clean up test directory
         std::filesystem::remove_all(testDir);
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Directory holding per-test fixture files.
+    ////////////////////////////////////////////////////////////
     std::filesystem::path testDir;
 };
 
+////////////////////////////////////////////////////////////
+/// @brief Assert equal column/row sizes and compare every numeric cell within tolerance.
+///
+/// @param actual Observed column-major series.
+/// @param expected Expected column-major series.
+/// @param tolerance Comparison tolerance.
+////////////////////////////////////////////////////////////
 static void ExpectSeriesNear(
     const std::vector<std::vector<double>>& actual,
     const std::vector<std::vector<double>>& expected,
@@ -56,8 +72,6 @@ static void ExpectSeriesNear(
 
 ///////////////////////////////////////////
 /// @brief PLOT_EXTENSIONS constant
-///
-/// Verifies PLOT_EXTENSIONS constant using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, PlotExtensions) {
     EXPECT_EQ(PLOT_EXTENSIONS.at("png"), "pngcairo");
@@ -69,8 +83,6 @@ TEST_F(VisualizationTest, PlotExtensions) {
 
 ///////////////////////////////////////////
 /// @brief COLORS constant
-///
-/// Verifies COLORS constant using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, Colors) {
     EXPECT_EQ(COLORS.size(), 9);
@@ -87,8 +99,6 @@ TEST_F(VisualizationTest, Colors) {
 
 ///////////////////////////////////////////
 /// @brief DASH_TYPES constant
-///
-/// Verifies DASH_TYPES constant using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, DashTypes) {
     EXPECT_EQ(DASH_TYPES.size(), 6);
@@ -99,8 +109,6 @@ TEST_F(VisualizationTest, DashTypes) {
 
 ///////////////////////////////////////////
 /// @brief BINS constant
-///
-/// Verifies BINS constant using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, Bins) {
     EXPECT_EQ(BINS, 50);
@@ -108,8 +116,6 @@ TEST_F(VisualizationTest, Bins) {
 
 ///////////////////////////////////////////
 /// @brief PlotCommandConfig struct
-///
-/// Verifies PlotCommandConfig struct using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, PlotCommandConfigDefaultValues) {
     PlotCommandConfig config;
@@ -128,8 +134,7 @@ TEST_F(VisualizationTest, PlotCommandConfigDefaultValues) {
     EXPECT_EQ(config.y2Label, "Fault Probability");
     EXPECT_FALSE(config.y2LogScale);
     EXPECT_EQ(config.barFillPattern, 6);
-    // Check that range values are not set to meaningful defaults (they should be NaN or 0)
-    // The exact behavior depends on how the struct is initialized
+    // Unspecified range defaults must not compare equal to zero.
     EXPECT_FALSE(config.xMin == 0.0);  // Should not be 0
     EXPECT_FALSE(config.xMax == 0.0);  // Should not be 0
     EXPECT_FALSE(config.yMin == 0.0);  // Should not be 0
@@ -139,8 +144,6 @@ TEST_F(VisualizationTest, PlotCommandConfigDefaultValues) {
 
 ///////////////////////////////////////////
 /// @brief PlotCommandConfig custom values
-///
-/// Verifies PlotCommandConfig custom values using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, PlotCommandConfigCustomValues) {
     PlotCommandConfig config;
@@ -197,8 +200,6 @@ TEST_F(VisualizationTest, PlotCommandConfigCustomValues) {
 
 ///////////////////////////////////////////
 /// @brief PlotCommandConfig data-file entries
-///
-/// Verifies PlotCommandConfig data-file entries using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, PlotCommandConfigDataFileInfo) {
     PlotCommandConfig config;
@@ -226,8 +227,6 @@ TEST_F(VisualizationTest, PlotCommandConfigDataFileInfo) {
 
 ///////////////////////////////////////////
 /// @brief HEXtoRGB function
-///
-/// Verifies HEXtoRGB function using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, HEXtoRGBBasic) {
     auto rgb = HEXtoRGB("#FF0000");
@@ -248,8 +247,6 @@ TEST_F(VisualizationTest, HEXtoRGBBasic) {
 
 ///////////////////////////////////////////
 /// @brief HEXtoRGB mixed color values
-///
-/// Verifies HEXtoRGB mixed color values using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, HEXtoRGBMixed) {
     auto rgb = HEXtoRGB("#FFAA00");
@@ -265,8 +262,6 @@ TEST_F(VisualizationTest, HEXtoRGBMixed) {
 
 ///////////////////////////////////////////
 /// @brief HEXtoRGB edge cases
-///
-/// Verifies HEXtoRGB edge cases using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, HEXtoRGBEdgeCases) {
     auto rgb = HEXtoRGB("#000000");
@@ -282,8 +277,6 @@ TEST_F(VisualizationTest, HEXtoRGBEdgeCases) {
 
 ///////////////////////////////////////////
 /// @brief RGBtoHEX function
-///
-/// Verifies RGBtoHEX function using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, RGBtoHEXBasic) {
     std::tuple<int, int, int> rgb{255, 0, 0};
@@ -301,8 +294,6 @@ TEST_F(VisualizationTest, RGBtoHEXBasic) {
 
 ///////////////////////////////////////////
 /// @brief RGBtoHEX mixed color values
-///
-/// Verifies RGBtoHEX mixed color values using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, RGBtoHEXMixed) {
     std::tuple<int, int, int> rgb{255, 170, 0};
@@ -316,8 +307,6 @@ TEST_F(VisualizationTest, RGBtoHEXMixed) {
 
 ///////////////////////////////////////////
 /// @brief RGBtoHEX edge cases
-///
-/// Verifies RGBtoHEX edge cases using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, RGBtoHEXEdgeCases) {
     std::tuple<int, int, int> rgb{0, 0, 0};
@@ -331,8 +320,6 @@ TEST_F(VisualizationTest, RGBtoHEXEdgeCases) {
 
 ///////////////////////////////////////////
 /// @brief RGBtoHSV function
-///
-/// Verifies RGBtoHSV function using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, RGBtoHSVBasic) {
     auto hsv = RGBtoHSV({255, 0, 0});  // Red
@@ -353,8 +340,6 @@ TEST_F(VisualizationTest, RGBtoHSVBasic) {
 
 ///////////////////////////////////////////
 /// @brief RGBtoHSV mixed color values
-///
-/// Verifies RGBtoHSV mixed color values using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, RGBtoHSVMixed) {
     auto hsv = RGBtoHSV({255, 255, 0});  // Yellow
@@ -370,8 +355,6 @@ TEST_F(VisualizationTest, RGBtoHSVMixed) {
 
 ///////////////////////////////////////////
 /// @brief RGBtoHSV edge cases
-///
-/// Verifies RGBtoHSV edge cases using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, RGBtoHSVEdgeCases) {
     auto hsv = RGBtoHSV({0, 0, 0});  // Black
@@ -387,8 +370,6 @@ TEST_F(VisualizationTest, RGBtoHSVEdgeCases) {
 
 ///////////////////////////////////////////
 /// @brief HSVtoRGB function
-///
-/// Verifies HSVtoRGB function using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, HSVtoRGBBasic) {
     auto rgb = HSVtoRGB({0.0, 1.0, 1.0});  // Red
@@ -409,8 +390,6 @@ TEST_F(VisualizationTest, HSVtoRGBBasic) {
 
 ///////////////////////////////////////////
 /// @brief HSVtoRGB mixed color values
-///
-/// Verifies HSVtoRGB mixed color values using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, HSVtoRGBMixed) {
     auto rgb = HSVtoRGB({60.0, 1.0, 1.0});  // Yellow
@@ -426,8 +405,6 @@ TEST_F(VisualizationTest, HSVtoRGBMixed) {
 
 ///////////////////////////////////////////
 /// @brief HSVtoRGB edge cases
-///
-/// Verifies HSVtoRGB edge cases using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, HSVtoRGBEdgeCases) {
     auto rgb = HSVtoRGB({0.0, 0.0, 0.0});  // Black
@@ -443,8 +420,6 @@ TEST_F(VisualizationTest, HSVtoRGBEdgeCases) {
 
 ///////////////////////////////////////////
 /// @brief GetColorShades function
-///
-/// Verifies GetColorShades function using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, GetColorShades) {
     std::string baseColor = "#FF0000";  // Red
@@ -465,8 +440,6 @@ TEST_F(VisualizationTest, GetColorShades) {
 
 ///////////////////////////////////////////
 /// @brief GetColorShades single shade
-///
-/// Verifies GetColorShades single shade using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, GetColorShadesSingle) {
     std::string baseColor = "#00FF00";  // Green
@@ -478,8 +451,6 @@ TEST_F(VisualizationTest, GetColorShadesSingle) {
 
 ///////////////////////////////////////////
 /// @brief GetColorShades multiple shades
-///
-/// Verifies GetColorShades multiple shades using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, GetColorShadesMany) {
     std::string baseColor = "#0000FF";  // Blue
@@ -497,8 +468,6 @@ TEST_F(VisualizationTest, GetColorShadesMany) {
 
 ///////////////////////////////////////////
 /// @brief MakeMonoSubtitle function
-///
-/// Verifies MakeMonoSubtitle function using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, MakeMonoSubtitleNone) {
     std::string subtitle = MakeMonoSubtitle(false, "Circuit1", false, "Decoder1", 
@@ -508,8 +477,6 @@ TEST_F(VisualizationTest, MakeMonoSubtitleNone) {
 
 ///////////////////////////////////////////
 /// @brief MakeMonoSubtitle single field
-///
-/// Verifies MakeMonoSubtitle single field using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, MakeMonoSubtitleSingle) {
     std::string subtitle = MakeMonoSubtitle(true, "Circuit1", false, "Decoder1", 
@@ -519,8 +486,6 @@ TEST_F(VisualizationTest, MakeMonoSubtitleSingle) {
 
 ///////////////////////////////////////////
 /// @brief MakeMonoSubtitle multiple fields
-///
-/// Verifies MakeMonoSubtitle multiple fields using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, MakeMonoSubtitleMultiple) {
     std::string subtitle = MakeMonoSubtitle(true, "Circuit1", true, "Decoder1", 
@@ -531,8 +496,6 @@ TEST_F(VisualizationTest, MakeMonoSubtitleMultiple) {
 
 ///////////////////////////////////////////
 /// @brief MakeMonoSubtitle partial fields
-///
-/// Verifies MakeMonoSubtitle partial fields using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, MakeMonoSubtitlePartial) {
     std::string subtitle = MakeMonoSubtitle(false, "Circuit1", true, "Decoder1", 
@@ -542,14 +505,12 @@ TEST_F(VisualizationTest, MakeMonoSubtitlePartial) {
 
 ///////////////////////////////////////////
 /// @brief GetTimestamp function
-///
-/// Verifies GetTimestamp function using explicit assertions in this test.
 ///////////////////////////////////////////
-TEST_F(VisualizationTest, GetTimestamp) {
+TEST_F(VisualizationTest, TimestampHasCalendarAndMicrosecondFormat) {
     std::string timestamp1 = GetTimestamp();
     std::string timestamp2 = GetTimestamp();
     
-    // Timestamps should be different (unless generated in the same microsecond)
+    // Check the first timestamp's format; uniqueness is not asserted.
     // Format should be: MM-DD-YYYY-HH-MM-SS-XXXXXX (where XXXXXX is microseconds)
     EXPECT_EQ(timestamp1.length(), 26);  // 2-2-4-2-2-2-6 + 6 hyphens = 26
     
@@ -564,8 +525,6 @@ TEST_F(VisualizationTest, GetTimestamp) {
 
 ///////////////////////////////////////////
 /// @brief BuildGnuplotCommand function
-///
-/// Verifies BuildGnuplotCommand function using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandBasic) {
     PlotCommandConfig config;
@@ -583,6 +542,9 @@ TEST_F(VisualizationTest, BuildGnuplotCommandBasic) {
     EXPECT_TRUE(command.find("plot") != std::string::npos);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify build gnuplot command log scales.
+////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandLogScales) {
     PlotCommandConfig linearBoth;
     linearBoth.imageFilename = "test.png";
@@ -603,6 +565,9 @@ TEST_F(VisualizationTest, BuildGnuplotCommandLogScales) {
     EXPECT_NE(cmdLog.find("set logscale y"), std::string::npos);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify build gnuplot command uses decade labels for multi decade log x axis.
+////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandUsesDecadeLabelsForMultiDecadeLogXAxis) {
     PlotCommandConfig config;
     config.imageFilename = "test.png";
@@ -626,6 +591,9 @@ TEST_F(VisualizationTest, BuildGnuplotCommandUsesDecadeLabelsForMultiDecadeLogXA
     EXPECT_EQ(command.find("\"2.0e-02\""), std::string::npos);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify build gnuplot command labels only range ends for single decade log x axis.
+////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandLabelsOnlyRangeEndsForSingleDecadeLogXAxis) {
     PlotCommandConfig config;
     config.imageFilename = "test.png";
@@ -648,6 +616,9 @@ TEST_F(VisualizationTest, BuildGnuplotCommandLabelsOnlyRangeEndsForSingleDecadeL
     EXPECT_EQ(command.find("\"8.0e-02\""), std::string::npos);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify build gnuplot command applies generated log tics to y axis.
+////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandAppliesGeneratedLogTicsToYAxis) {
     PlotCommandConfig config;
     config.imageFilename = "test.png";
@@ -668,6 +639,9 @@ TEST_F(VisualizationTest, BuildGnuplotCommandAppliesGeneratedLogTicsToYAxis) {
     EXPECT_EQ(command.find("\"2.0e-03\""), std::string::npos);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify build gnuplot command applies generated log tics to y2 axis.
+////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandAppliesGeneratedLogTicsToY2Axis) {
     PlotCommandConfig config;
     config.imageFilename = "test.png";
@@ -689,6 +663,9 @@ TEST_F(VisualizationTest, BuildGnuplotCommandAppliesGeneratedLogTicsToY2Axis) {
     EXPECT_NE(command.find("\"\" 0.002 1"), std::string::npos);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify build gnuplot command preserves explicit ticks on log axis.
+////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandPreservesExplicitTicksOnLogAxis) {
     PlotCommandConfig config;
     config.imageFilename = "test.png";
@@ -707,6 +684,9 @@ TEST_F(VisualizationTest, BuildGnuplotCommandPreservesExplicitTicksOnLogAxis) {
     EXPECT_EQ(command.find("set xtics (\"1.0e-05\""), std::string::npos);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify build rejection ranges gnuplot command uses generated log ticks.
+////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, BuildRejectionRangesGnuplotCommandUsesGeneratedLogTicks) {
     const std::string command = BuildRejectionRangesGnuplotCommand(
         "plot.png",
@@ -728,6 +708,9 @@ TEST_F(VisualizationTest, BuildRejectionRangesGnuplotCommandUsesGeneratedLogTick
     EXPECT_EQ(command.find("$9, $10, $8"), std::string::npos);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify generated logarithmic ticks render to a nonempty file with the PNG signature.
+////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandGeneratedLogTicsRenderWithGnuplot) {
     if (std::system("command -v gnuplot >/dev/null 2>&1") != 0) {
         GTEST_SKIP() << "gnuplot not found on PATH";
@@ -754,13 +737,17 @@ TEST_F(VisualizationTest, BuildGnuplotCommandGeneratedLogTicsRenderWithGnuplot) 
 
     ExecuteGnuplotCommand(BuildGnuplotCommand(config));
 
-    EXPECT_TRUE(std::filesystem::exists(imageFile));
+    ASSERT_TRUE(std::filesystem::exists(imageFile));
+    ASSERT_GT(std::filesystem::file_size(imageFile), 8u);
+    std::ifstream image(imageFile, std::ios::binary);
+    std::string signature(8, '\0');
+    image.read(signature.data(), 8);
+    ASSERT_EQ(image.gcount(), 8);
+    EXPECT_EQ(signature, std::string("\x89PNG\r\n\x1a\n", 8));
 }
 
 ///////////////////////////////////////////
 /// @brief BuildGnuplotCommand with box plots
-///
-/// Verifies BuildGnuplotCommand with box plots using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandWithBoxes) {
     PlotCommandConfig config;
@@ -776,8 +763,6 @@ TEST_F(VisualizationTest, BuildGnuplotCommandWithBoxes) {
 
 ///////////////////////////////////////////
 /// @brief BuildGnuplotCommand with multiple series
-///
-/// Verifies BuildGnuplotCommand with multiple series using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandMultipleSeries) {
     PlotCommandConfig config;
@@ -793,6 +778,9 @@ TEST_F(VisualizationTest, BuildGnuplotCommandMultipleSeries) {
     EXPECT_TRUE(command.find("data2.txt") != std::string::npos);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify build gnuplot command preserves same color with different dash types.
+////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandPreservesSameColorWithDifferentDashTypes) {
     PlotCommandConfig config;
     config.imageFilename = "test.png";
@@ -811,6 +799,9 @@ TEST_F(VisualizationTest, BuildGnuplotCommandPreservesSameColorWithDifferentDash
     EXPECT_NE(command.find("Simulator: DensityMatrix"), std::string::npos);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify build gnuplot command linear reference is unlabeled black dashed.
+////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandLinearReferenceIsUnlabeledBlackDashed) {
     PlotCommandConfig config;
     config.imageFilename = "test.png";
@@ -827,6 +818,9 @@ TEST_F(VisualizationTest, BuildGnuplotCommandLinearReferenceIsUnlabeledBlackDash
     EXPECT_EQ(command.find("Linear Reference"), std::string::npos);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify build gnuplot command dual axis bars and error bars.
+////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandDualAxisBarsAndErrorBars) {
     PlotCommandConfig config;
     config.imageFilename = "test.png";
@@ -855,9 +849,7 @@ TEST_F(VisualizationTest, BuildGnuplotCommandDualAxisBarsAndErrorBars) {
 }
 
 ///////////////////////////////////////////
-/// @brief ExecuteGnuplotCommand function
-///
-/// Verifies ExecuteGnuplotCommand function using explicit assertions in this test.
+/// @brief Smoke-test gnuplot execution, allowing reported gnuplot or pipe errors.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, ExecuteGnuplotCommand) {
     // Test with a simple gnuplot command that should not fail.
@@ -871,7 +863,7 @@ TEST_F(VisualizationTest, ExecuteGnuplotCommand) {
     // This might fail if gnuplot is not installed, but should not crash
     try {
         ExecuteGnuplotCommand(command);
-        // If we get here, gnuplot executed successfully
+        // A normal return is accepted; this test does not check the output artifact.
     } catch (const std::exception& e) {
         // If gnuplot is not available, that's okay for testing
         EXPECT_TRUE(std::string(e.what()).find("gnuplot") != std::string::npos ||
@@ -881,8 +873,6 @@ TEST_F(VisualizationTest, ExecuteGnuplotCommand) {
 
 ///////////////////////////////////////////
 /// @brief color conversion round-trip
-///
-/// Verifies color conversion round-trip using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, ColorConversionRoundTrip) {
     // Test RGB -> HEX -> RGB round trip
@@ -897,8 +887,6 @@ TEST_F(VisualizationTest, ColorConversionRoundTrip) {
 
 ///////////////////////////////////////////
 /// @brief HSV Conversion Round Trip
-///
-/// Verifies HSV Conversion Round Trip using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, HSVConversionRoundTrip) {
     // Test RGB -> HSV -> RGB round trip (with some tolerance for rounding)
@@ -914,8 +902,6 @@ TEST_F(VisualizationTest, HSVConversionRoundTrip) {
 
 ///////////////////////////////////////////
 /// @brief edge cases for color functions
-///
-/// Verifies edge cases for color functions using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, ColorEdgeCases) {
     // Test with edge case RGB values
@@ -928,7 +914,10 @@ TEST_F(VisualizationTest, ColorEdgeCases) {
     EXPECT_DOUBLE_EQ(std::get<2>(hsv), 1.0);  // Value should be 1 for white
 }
 
-TEST_F(VisualizationTest, ComputeSignificantFaultCountRangeZeroVarianceExclusion) {
+////////////////////////////////////////////////////////////
+/// @brief Verify compute significant fault count range zero variance exclusion.
+////////////////////////////////////////////////////////////
+TEST_F(VisualizationTest, AutomaticFaultCountRangeRetainsZeroVarianceStrata) {
     const std::vector<std::vector<double>> probabilitySeries = {
         {0.0, 1.0, 2.0, 3.0},
         {0.4, 0.3, 0.2, 0.1}};
@@ -945,6 +934,9 @@ TEST_F(VisualizationTest, ComputeSignificantFaultCountRangeZeroVarianceExclusion
     EXPECT_DOUBLE_EQ(range.second, 3.5);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify can aggregate fault count across components requires matching grids.
+////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, CanAggregateFaultCountAcrossComponentsRequiresMatchingGrids) {
     std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>> exactByEstimator;
     std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>> fitByEstimator;
@@ -965,6 +957,9 @@ TEST_F(VisualizationTest, CanAggregateFaultCountAcrossComponentsRequiresMatching
         exactByEstimator, fitByEstimator, {"Random(Unitary|5|1)", "Random(Unitary|10|1)"}, {"NIS"}));
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify aggregate composite fault count maps keeps memory worst fault count output in fidelity space.
+////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, AggregateCompositeFaultCountMapsKeepsMemoryWorstFaultCountOutputInFidelitySpace) {
     std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>> exactByEstimator;
     std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>> fitByEstimator;
@@ -1020,6 +1015,9 @@ TEST_F(VisualizationTest, AggregateCompositeFaultCountMapsKeepsMemoryWorstFaultC
     ExpectSeriesNear(fitByEstimator.at("NIS").at(referenceComponentConfig), referenceComponentSeries);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify aggregate composite fault count maps does not complement non worst memory.
+////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, AggregateCompositeFaultCountMapsDoesNotComplementNonWorstMemory) {
     std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>> exactByEstimator;
     std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>> fitByEstimator;
@@ -1053,7 +1051,10 @@ TEST_F(VisualizationTest, AggregateCompositeFaultCountMapsDoesNotComplementNonWo
     EXPECT_NEAR(exactByEstimator.at("NIS").at("Memory(-X)")[1][0], 0.80, 1e-12);
 }
 
-TEST_F(VisualizationTest, BuildFaultCountTrialCountLabelsAggregatesOverlappingComponents) {
+////////////////////////////////////////////////////////////
+/// @brief Verify build fault count trial count labels aggregates overlapping components.
+////////////////////////////////////////////////////////////
+TEST_F(VisualizationTest, TrialCountLabelsAverageOverlappingComponentCounts) {
     const std::vector<std::vector<double>> componentA = {
         {0.0, 1.0, 2.0},
         {1.0, 0.5, 0.1},
@@ -1087,6 +1088,9 @@ TEST_F(VisualizationTest, BuildFaultCountTrialCountLabelsAggregatesOverlappingCo
     EXPECT_EQ(labels[1].second, "220");
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify build fault count trial count labels skips zero trial strata.
+////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, BuildFaultCountTrialCountLabelsSkipsZeroTrialStrata) {
     const std::vector<std::vector<double>> collated = {
         {0.0, 1.0},
@@ -1110,6 +1114,9 @@ TEST_F(VisualizationTest, BuildFaultCountTrialCountLabelsSkipsZeroTrialStrata) {
     EXPECT_EQ(labels[0].second, "100");
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify sort and filter probability series for fault count bars.
+////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, SortAndFilterProbabilitySeriesForFaultCountBars) {
     const std::vector<std::vector<double>> unsortedSeries = {
         {1.0, 2.0, 0.0, 3.0},
@@ -1135,6 +1142,9 @@ TEST_F(VisualizationTest, SortAndFilterProbabilitySeriesForFaultCountBars) {
     EXPECT_DOUBLE_EQ(filteredSeries[0][2], 2.0);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify compute significant fault count range fixed top k and threshold.
+////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, ComputeSignificantFaultCountRangeFixedTopKAndThreshold) {
     const std::vector<std::vector<double>> probabilitySeries = {
         {0.0, 1.0, 2.0, 3.0, 4.0},

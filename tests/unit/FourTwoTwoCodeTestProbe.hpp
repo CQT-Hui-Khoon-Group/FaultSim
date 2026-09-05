@@ -32,28 +32,68 @@ class FourTwoTwoCodeTestProbe : public FourTwoTwoCode {
     /// @return Hook invocation count.
     std::size_t GetFinalizeAttemptCallCount() const;
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Sets deterministic rejections independently for every initialization.
+    /// @param count Initial attempts rejected per initialization.
+    ////////////////////////////////////////////////////////////
+    void SetRejectionsPerInitialization(std::size_t count);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Sets the probability returned after deterministic rejections are exhausted.
+    /// @param probability Acceptance probability, including invalid values for validation tests.
+    ////////////////////////////////////////////////////////////
+    void SetAcceptanceProbability(double probability);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns the number of attempts made for a logical preparation.
+    /// @param initialization Logical preparation to inspect.
+    /// @return Attempt count, or zero when the initialization has not run.
+    ////////////////////////////////////////////////////////////
+    std::size_t GetAttemptCount(const PauliEigenstate& initialization) const;
+
     /// @brief Invokes the production two-check acceptance implementation.
     /// @param state Encoded simulator state.
     /// @param initialization Logical preparation reference.
-    /// @return Production acceptance decision.
-    bool CheckFourTwoTwoAcceptance(
+    /// @param noise Noise configuration for the production hook.
+    /// @return Probability of passing the ideal closing checks.
+    double CheckFourTwoTwoAcceptance(
         Simulator& state,
-        const PauliEigenstate& initialization) const;
+        const PauliEigenstate& initialization,
+        Noise& noise) const;
 
   protected:
-    /// @brief Deterministically rejects the configured number of attempts.
+    /// @brief Evolves an attempt and deterministically rejects the configured number of calls.
     /// @param state Encoded simulator state.
     /// @param initialization Logical preparation reference.
-    /// @return False until the configured rejection count is exhausted.
-    bool FinalizeAttemptAndCheckAcceptance(
+    /// @param faultConfiguration Sampled faults passed to the default body evolution.
+    /// @param noise Configured noise.
+    /// @param endingCycleIndex Exclusive body end.
+    /// @return Zero until deterministic rejections are exhausted, then the configured probability.
+    double EvolveAttemptAndConditionOnAcceptance(
         Simulator& state,
-        const PauliEigenstate& initialization) const override;
+        const PauliEigenstate& initialization,
+        const SampledFaultConfiguration& faultConfiguration,
+        Noise& noise,
+        std::size_t endingCycleIndex) const override;
 
   private:
     /// @brief Remaining forced rejections.
     mutable std::size_t remainingRejectedAttempts = 0;
     /// @brief Total test-hook invocations.
     mutable std::size_t finalizeAttemptCallCount = 0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Initial attempts rejected separately for each logical preparation.
+    ////////////////////////////////////////////////////////////
+    std::size_t rejectionsPerInitialization = 0;
+    ////////////////////////////////////////////////////////////
+    /// @brief Probability returned for attempts after deterministic rejections.
+    ////////////////////////////////////////////////////////////
+    double acceptanceProbability = 1.0;
+    ////////////////////////////////////////////////////////////
+    /// @brief Attempt counts keyed by logical preparation.
+    ////////////////////////////////////////////////////////////
+    mutable std::unordered_map<PauliEigenstate, std::size_t> attemptCounts;
 };
 
 #endif

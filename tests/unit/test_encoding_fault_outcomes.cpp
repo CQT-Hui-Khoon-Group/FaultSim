@@ -16,11 +16,25 @@
 #include <fstream>
 #include <vector>
 
+////////////////////////////////////////////////////////////
+/// @brief Concrete I/O-only encoding probe; decoding and extraction overrides return empty results.
+////////////////////////////////////////////////////////////
 class FaultOutcomesIoTestAccessor : public ErrorCorrectionCodeBase {
   public:
+    ////////////////////////////////////////////////////////////
+    /// @brief Construct the minimal concrete error-correction object used only for outcome I/O.
+    ////////////////////////////////////////////////////////////
     FaultOutcomesIoTestAccessor()
         : ErrorCorrectionCodeBase("SteaneCode(1|3)") {}
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Provide the unused decoding override required by the I/O-only fixture.
+    ///
+    /// @param decoding Decoder collection used by the fixture. Unused in this fixture.
+    /// @param state Simulator state to inspect or evolve. Unused in this fixture.
+    /// @param observable Signed logical Pauli observable. Unused in this fixture.
+    /// @return Empty decoder/register map; all inputs are unused.
+    ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>> DecodeLogicalRegisters(
         Decoding& decoding,
         const Simulator& state,
@@ -31,6 +45,15 @@ class FaultOutcomesIoTestAccessor : public ErrorCorrectionCodeBase {
       return {};
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Provide the unused expectation override required by the I/O-only fixture.
+    ///
+    /// @param decoding Decoder collection used by the fixture. Unused in this fixture.
+    /// @param state Simulator state to inspect or evolve. Unused in this fixture.
+    /// @param initialization Logical preparation map. Unused in this fixture.
+    /// @param observable Signed logical Pauli observable. Unused in this fixture.
+    /// @return Empty expectation map; all inputs are unused.
+    ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, double> DecodeObservableExpectations(
         Decoding& decoding,
         const Simulator& state,
@@ -44,12 +67,25 @@ class FaultOutcomesIoTestAccessor : public ErrorCorrectionCodeBase {
     }
 
   protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Provide the unused detector override required by the I/O-only fixture.
+    ///
+    /// @param state Simulator state to inspect or evolve. Unused in this fixture.
+    /// @return Empty detector vector; state is unused.
+    ////////////////////////////////////////////////////////////
     std::vector<Detector> ExtractDetectorFlips(
         const Simulator& state) const override {
       (void)(state);
       return {};
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Provide the unused logical-flip override required by the I/O-only fixture.
+    ///
+    /// @param state Simulator state to inspect or evolve. Unused in this fixture.
+    /// @param referenceInitialization Reference logical preparation; unused by the I/O stub.
+    /// @return Empty logical-flip map; inputs are unused.
+    ////////////////////////////////////////////////////////////
     std::unordered_map<QubitCoordinates, std::vector<char>> ExtractObservableFlips(
         const Simulator& state,
         const PauliEigenstate& referenceInitialization) const override {
@@ -63,6 +99,13 @@ class FaultOutcomesIoTestAccessor : public ErrorCorrectionCodeBase {
     using ErrorCorrectionCodeBase::SaveFaultOutcomes;
 };
 
+////////////////////////////////////////////////////////////
+/// @brief Compare detector family, coordinates, and measurement cycles.
+///
+/// @param lhs First record or sequence.
+/// @param rhs Second record or sequence.
+/// @return True when both detector records match.
+////////////////////////////////////////////////////////////
 bool ExpectDetectorsEqual(
     const Detector& lhs,
     const Detector& rhs) {
@@ -78,6 +121,13 @@ bool ExpectDetectorsEqual(
   return true;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Compare outcome probabilities within 1e-12 and compare branch, detector, and logical labels.
+///
+/// @param lhs First record or sequence.
+/// @param rhs Second record or sequence.
+/// @return True when all compared outcome fields match.
+////////////////////////////////////////////////////////////
 bool ExpectFaultOutcomesEqual(
     const FaultOutcome& lhs,
     const FaultOutcome& rhs) {
@@ -105,6 +155,13 @@ bool ExpectFaultOutcomesEqual(
   return true;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Compare fault labels, physical locations, and ordered outcomes.
+///
+/// @param lhs First record or sequence.
+/// @param rhs Second record or sequence.
+/// @return True when both fault events match.
+////////////////////////////////////////////////////////////
 bool ExpectFaultEventsEqual(
     const FaultEvent& lhs,
     const FaultEvent& rhs) {
@@ -125,6 +182,12 @@ bool ExpectFaultEventsEqual(
   return true;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Assert element-by-element equality of ordered fault-event vectors.
+///
+/// @param lhs First record or sequence.
+/// @param rhs Second record or sequence.
+////////////////////////////////////////////////////////////
 void ExpectFaultEventVectorsEqual(
     const std::vector<FaultEvent>& lhs,
     const std::vector<FaultEvent>& rhs) {
@@ -135,6 +198,14 @@ void ExpectFaultEventVectorsEqual(
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Construct a detector from one coordinate and its measurement cycles.
+///
+/// @param qubitCoordinates Detector qubit coordinate.
+/// @param measurementCycles Measurement-cycle indices defining the detector.
+/// @param family Detector family.
+/// @return Detector carrying the requested family and incidence.
+////////////////////////////////////////////////////////////
 Detector MakeDetector(
     QubitCoordinates qubitCoordinates,
     std::vector<std::uint64_t> measurementCycles,
@@ -145,6 +216,11 @@ Detector MakeDetector(
   return detector;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Build nontrivial detector/logical outcome records for binary round-trip tests.
+///
+/// @return Fault-event fixture spanning multiple labels, detector families, and branches.
+////////////////////////////////////////////////////////////
 std::vector<FaultEvent> BuildSampleFaultEvents() {
   std::vector<FaultEvent> faultEvents;
 
@@ -185,26 +261,47 @@ std::vector<FaultEvent> BuildSampleFaultEvents() {
   return faultEvents;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Fixture providing an isolated directory for fault-outcome cache round trips.
+////////////////////////////////////////////////////////////
 class FaultOutcomesIoTest : public ::testing::Test {
   protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Initialize the per-test fixtures and test environment.
+    ////////////////////////////////////////////////////////////
     void SetUp() override {
       ApplyTestPathRedirects();
       cacheDir = GetEncodingsPath() / "FaultOutcomesIoTest";
       std::filesystem::create_directories(cacheDir);
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Remove this fixture's cache directory.
+    ////////////////////////////////////////////////////////////
     void TearDown() override {
       std::filesystem::remove_all(cacheDir);
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Resolve a filename beneath this fixture's outcome-cache directory.
+    ///
+    /// @param filename Fixture filename.
+    /// @return Fixture cache path.
+    ////////////////////////////////////////////////////////////
     std::filesystem::path CachePath(
         const std::string& filename) const {
       return cacheDir / filename;
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Directory holding this fixture's fault-outcome cache files.
+    ////////////////////////////////////////////////////////////
     std::filesystem::path cacheDir;
 };
 
+////////////////////////////////////////////////////////////
+/// @brief Verify round trip empty fault outcomes.
+////////////////////////////////////////////////////////////
 TEST_F(FaultOutcomesIoTest, RoundTripEmptyFaultOutcomes) {
   const std::filesystem::path cachePath = CachePath("FaultOutcomes_empty.bin");
   const std::vector<FaultEvent> originalFaultEvents;
@@ -217,6 +314,9 @@ TEST_F(FaultOutcomesIoTest, RoundTripEmptyFaultOutcomes) {
   ExpectFaultEventVectorsEqual(loadedFaultEvents, originalFaultEvents);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify round trip sample fault outcomes.
+////////////////////////////////////////////////////////////
 TEST_F(FaultOutcomesIoTest, RoundTripSampleFaultOutcomes) {
   const std::filesystem::path cachePath = CachePath("FaultOutcomes_sample.bin");
   const std::vector<FaultEvent> originalFaultEvents = BuildSampleFaultEvents();
@@ -227,6 +327,9 @@ TEST_F(FaultOutcomesIoTest, RoundTripSampleFaultOutcomes) {
   ExpectFaultEventVectorsEqual(loadedFaultEvents, originalFaultEvents);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify overwrite existing cache file.
+////////////////////////////////////////////////////////////
 TEST_F(FaultOutcomesIoTest, OverwriteExistingCacheFile) {
   const std::filesystem::path cachePath = CachePath("FaultOutcomes_overwrite.bin");
   const std::vector<FaultEvent> firstFaultEvents = BuildSampleFaultEvents();
@@ -240,6 +343,9 @@ TEST_F(FaultOutcomesIoTest, OverwriteExistingCacheFile) {
   ExpectFaultEventVectorsEqual(loadedFaultEvents, secondFaultEvents);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify rejects corrupt file.
+////////////////////////////////////////////////////////////
 TEST_F(FaultOutcomesIoTest, RejectsCorruptFile) {
   const std::filesystem::path cachePath = CachePath("FaultOutcomes_corrupt.bin");
   std::ofstream file(cachePath, std::ios::binary);

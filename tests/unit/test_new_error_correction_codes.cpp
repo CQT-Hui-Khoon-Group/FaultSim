@@ -16,6 +16,7 @@
 #include <gtest/gtest.h>
 
 #include <tuple>
+#include <limits>
 
 TEST(NewErrorCorrectionCodeFactory, CanonicalIdentifiersAndRejectionSupport) {
   Encoding fourTwoTwo("FourTwoTwoCode");
@@ -229,14 +230,12 @@ TEST(FourTwoTwoCodeRun, AllSixCleanReplicatedPreparationsHaveUnitFidelity) {
       noise.localization().Initialize(encoding, noise);
       Decoding decoding({"Native"});
       const auto result = encoding().Run(noise, decoding);
-      ASSERT_TRUE(result.contains(NATIVE_DECODER_IDENTIFIER));
-      ASSERT_TRUE(result.at(NATIVE_DECODER_IDENTIFIER).contains(circuitIdentifier));
+      ASSERT_TRUE(result.acceptedTrials.contains(NATIVE_DECODER_IDENTIFIER));
+      ASSERT_TRUE(result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).contains(circuitIdentifier));
       EXPECT_DOUBLE_EQ(
-          result.at(NATIVE_DECODER_IDENTIFIER).at(circuitIdentifier).trialExpectation,
+          result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(circuitIdentifier).trialExpectation,
           1.0);
-      EXPECT_EQ(
-          result.at(NATIVE_DECODER_IDENTIFIER).at(circuitIdentifier).numRejections,
-          0);
+      EXPECT_TRUE(result.rejectedConfigurations.empty());
     }
   }
 }
@@ -311,7 +310,7 @@ TEST(FourTwoTwoCodeGates, SupportedLogicalGatesMatchReferenceEigenstates) {
     Decoding decoding({"Native"});
     const auto result = encoding().Run(noise, decoding);
     EXPECT_DOUBLE_EQ(
-        result.at(NATIVE_DECODER_IDENTIFIER).at(circuitIdentifier).trialExpectation,
+        result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(circuitIdentifier).trialExpectation,
         1.0);
   }
 
@@ -339,7 +338,7 @@ TEST(FourTwoTwoCodeGates, SupportedLogicalGatesMatchReferenceEigenstates) {
     Decoding decoding({"Native"});
     EXPECT_DOUBLE_EQ(
         encoding().Run(noise, decoding)
-            .at(NATIVE_DECODER_IDENTIFIER)
+            .acceptedTrials.at(NATIVE_DECODER_IDENTIFIER)
             .at(circuitIdentifier)
             .trialExpectation,
         1.0);
@@ -367,7 +366,7 @@ TEST(FourTwoTwoCodeGates, SupportedLogicalGatesMatchReferenceEigenstates) {
   Decoding swapDecoding({"Native"});
   EXPECT_DOUBLE_EQ(
       swapEncoding().Run(swapNoise, swapDecoding)
-          .at(NATIVE_DECODER_IDENTIFIER)
+          .acceptedTrials.at(NATIVE_DECODER_IDENTIFIER)
           .at(swapCircuitIdentifier)
           .trialExpectation,
       1.0);
@@ -402,10 +401,10 @@ TEST(RepetitionCodeRun, BothAxesAndAllSixCleanPreparationsHaveUnitFidelity) {
           noise.localization().Initialize(encoding, noise);
           Decoding decoding({"Native"});
           const auto result = encoding().Run(noise, decoding);
-          ASSERT_TRUE(result.contains(NATIVE_DECODER_IDENTIFIER));
-          ASSERT_TRUE(result.at(NATIVE_DECODER_IDENTIFIER).contains(circuitIdentifier));
+          ASSERT_TRUE(result.acceptedTrials.contains(NATIVE_DECODER_IDENTIFIER));
+          ASSERT_TRUE(result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).contains(circuitIdentifier));
           EXPECT_DOUBLE_EQ(
-              result.at(NATIVE_DECODER_IDENTIFIER).at(circuitIdentifier).trialExpectation,
+              result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(circuitIdentifier).trialExpectation,
               1.0);
         }
       }
@@ -507,7 +506,7 @@ TEST(RepetitionCodeGates, SupportedLogicalGatesMatchReferenceEigenstates) {
       Decoding decoding({"Native"});
       EXPECT_DOUBLE_EQ(
           encoding().Run(noise, decoding)
-              .at(NATIVE_DECODER_IDENTIFIER)
+              .acceptedTrials.at(NATIVE_DECODER_IDENTIFIER)
               .at(circuitIdentifier)
               .trialExpectation,
           1.0);
@@ -536,7 +535,7 @@ TEST(RepetitionCodeGates, SupportedLogicalGatesMatchReferenceEigenstates) {
       Decoding decoding({"Native"});
       EXPECT_DOUBLE_EQ(
           encoding().Run(noise, decoding)
-              .at(NATIVE_DECODER_IDENTIFIER)
+              .acceptedTrials.at(NATIVE_DECODER_IDENTIFIER)
               .at(circuitIdentifier)
               .trialExpectation,
           1.0);
@@ -564,7 +563,7 @@ TEST(RepetitionCodeGates, SupportedLogicalGatesMatchReferenceEigenstates) {
     Decoding swapDecoding({"Native"});
     EXPECT_DOUBLE_EQ(
         swapEncoding().Run(swapNoise, swapDecoding)
-            .at(NATIVE_DECODER_IDENTIFIER)
+            .acceptedTrials.at(NATIVE_DECODER_IDENTIFIER)
             .at(swapCircuitIdentifier)
             .trialExpectation,
         1.0);
@@ -820,7 +819,7 @@ TEST(NewErrorCorrectionCodeNoisySpam, NoiselessPhysicalSpamPreservesAllPreparedS
           Decoding decoding({"Native"});
           EXPECT_DOUBLE_EQ(
               encoding().Run(noise, decoding)
-                  .at(NATIVE_DECODER_IDENTIFIER)
+                  .acceptedTrials.at(NATIVE_DECODER_IDENTIFIER)
                   .at(circuitIdentifier)
                   .trialExpectation,
               1.0);
@@ -830,7 +829,7 @@ TEST(NewErrorCorrectionCodeNoisySpam, NoiselessPhysicalSpamPreservesAllPreparedS
   }
 }
 
-TEST(ErrorCorrectionRetry, StoresOnlyAcceptedAttemptAndCountsRejections) {
+TEST(ErrorCorrectionRetry, StoresAcceptedAttemptAndRejectedConfigurations) {
   const std::tuple<double, double, std::size_t> range = {0.0, 0.0, 1};
   FourTwoTwoCodeTestProbe probe;
   Noise noise("Depolarizing[CodeCapacity]", range);
@@ -850,22 +849,86 @@ TEST(ErrorCorrectionRetry, StoresOnlyAcceptedAttemptAndCountsRejections) {
   probe.ForceRejectedAttempts(3);
   Decoding decoding({"Native"});
   const auto result = probe.Run(noise, decoding);
-  ASSERT_TRUE(result.contains(NATIVE_DECODER_IDENTIFIER));
-  ASSERT_TRUE(result.at(NATIVE_DECODER_IDENTIFIER).contains(circuitIdentifier));
+  ASSERT_TRUE(result.acceptedTrials.contains(NATIVE_DECODER_IDENTIFIER));
+  ASSERT_TRUE(result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).contains(circuitIdentifier));
+  ASSERT_TRUE(result.rejectedConfigurations.contains(NATIVE_DECODER_IDENTIFIER));
+  ASSERT_TRUE(result.rejectedConfigurations.at(NATIVE_DECODER_IDENTIFIER).contains(circuitIdentifier));
   EXPECT_EQ(
-      result.at(NATIVE_DECODER_IDENTIFIER).at(circuitIdentifier).numRejections,
-      3);
+      result.rejectedConfigurations.at(NATIVE_DECODER_IDENTIFIER).at(circuitIdentifier).size(),
+      3u);
   EXPECT_EQ(
-      result.at(NATIVE_DECODER_IDENTIFIER)
+      result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER)
           .at(circuitIdentifier)
           .trialFaultConfiguration.size(),
       1);
   EXPECT_EQ(probe.GetFinalizeAttemptCallCount(), 4);
   EXPECT_DOUBLE_EQ(
-      result.at(NATIVE_DECODER_IDENTIFIER).at(circuitIdentifier).trialExpectation,
+      result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(circuitIdentifier).trialExpectation,
       1.0);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Rejections affect only their initialization and retain every completed result.
+////////////////////////////////////////////////////////////
+TEST(ErrorCorrectionRetry, InitializationsRetryIndependently) {
+  FourTwoTwoCodeTestProbe probe;
+  Noise noise("Depolarizing[CodeCapacity]", {0.0, 0.0, 1});
+  const PauliEigenstate first{{{0}, {'Z', true}}};
+  const PauliEigenstate second{{{0}, {'X', true}}};
+  const CircuitLayout layout = {{{"I", {{0}}}}};
+  const std::unordered_map<std::string, CircuitLayout> circuits = {{"First", layout}, {"Second", layout}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> configurations = {
+      {first, {{{false, {{{0}, 'Z'}}}, "First"}}},
+      {second, {{{false, {{{0}, 'X'}}}, "Second"}}}};
+  probe.Initialize(circuits, configurations, noise, false, false, "StabilizerState");
+  probe.SetRejectionsPerInitialization(2);
+  Decoding decoding({"Native"});
+  const auto result = probe.Run(noise, decoding);
+  ASSERT_EQ(result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).size(), 2u);
+  EXPECT_EQ(probe.GetAttemptCount(first), 3u);
+  EXPECT_EQ(probe.GetAttemptCount(second), 3u);
+  for (const std::string id : {"First", "Second"}) {
+    EXPECT_DOUBLE_EQ(result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(id).trialExpectation, 1.0);
+    EXPECT_DOUBLE_EQ(result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(id).configurationAcceptanceProbability, 1.0);
+    EXPECT_EQ(result.rejectedConfigurations.at(NATIVE_DECODER_IDENTIFIER).at(id).size(), 2u);
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Retention follows the hook probability and stores that probability on accepted trials.
+////////////////////////////////////////////////////////////
+TEST(ErrorCorrectionRetry, SamplesAcceptanceProbabilityAndRejectsInvalidValues) {
+  FourTwoTwoCodeTestProbe probe;
+  Noise noise("Depolarizing[CodeCapacity]", {0.0, 0.0, 1});
+  const PauliEigenstate initialization{{{0}, {'Z', true}}};
+  const std::unordered_map<std::string, CircuitLayout> circuits = {{"Probability", {{{"I", {{0}}}}}}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> configurations = {
+      {initialization, {{{false, {}}, "Probability"}}}};
+  probe.Initialize(circuits, configurations, noise, false, false, "StabilizerState");
+  Decoding decoding({"Native"});
+  probe.SetAcceptanceProbability(0.25);
+  std::size_t rejected = 0;
+  constexpr std::size_t accepted = 400;
+  for (std::size_t sample = 0; sample < accepted; ++sample) {
+    const auto result = probe.Run(noise, decoding);
+    const auto& trial = result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("Probability");
+    EXPECT_DOUBLE_EQ(trial.configurationAcceptanceProbability, 0.25);
+    EXPECT_DOUBLE_EQ(trial.trialExpectation, 1.0);
+    if (!result.rejectedConfigurations.empty()) {
+      rejected += result.rejectedConfigurations.at(NATIVE_DECODER_IDENTIFIER).at("Probability").size();
+    }
+  }
+  EXPECT_EQ(probe.GetAttemptCount(initialization), accepted + rejected);
+  EXPECT_NEAR(1.0 * accepted / (accepted + rejected), 0.25, 0.06);
+  for (const double invalid : {-0.1, 1.1, std::numeric_limits<double>::quiet_NaN()}) {
+    probe.SetAcceptanceProbability(invalid);
+    EXPECT_THROW(probe.Run(noise, decoding), std::runtime_error);
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Ideal closing checks accept clean states and reject deterministic negative syndromes.
+////////////////////////////////////////////////////////////
 TEST(FourTwoTwoCodeAcceptance, CleanStateAcceptsAndOneNegativeCheckRejects) {
   const std::tuple<double, double, std::size_t> range = {0.0, 0.0, 1};
   FourTwoTwoCodeTestProbe probe;
@@ -885,25 +948,50 @@ TEST(FourTwoTwoCodeAcceptance, CleanStateAcceptsAndOneNegativeCheckRejects) {
       "StabilizerState");
 
   Simulator clean = probe.EncodeState(initialization, noise, "StabilizerState");
-  EXPECT_TRUE(probe.CheckFourTwoTwoAcceptance(clean, initialization));
+  EXPECT_DOUBLE_EQ(probe.CheckFourTwoTwoAcceptance(clean, initialization, noise), 1.0);
 
   Simulator negativeZCheck =
       probe.EncodeState(initialization, noise, "StabilizerState");
   negativeZCheck().Evolve({CircuitLayout{{{"X", {{0, 0}}}}}});
-  EXPECT_FALSE(
-      probe.CheckFourTwoTwoAcceptance(negativeZCheck, initialization));
+  EXPECT_DOUBLE_EQ(
+      probe.CheckFourTwoTwoAcceptance(negativeZCheck, initialization, noise), 0.0);
 
   Simulator negativeXCheck =
       probe.EncodeState(initialization, noise, "StabilizerState");
   negativeXCheck().Evolve({CircuitLayout{{{"Z", {{0, 0}}}}}});
-  EXPECT_FALSE(
-      probe.CheckFourTwoTwoAcceptance(negativeXCheck, initialization));
+  EXPECT_DOUBLE_EQ(
+      probe.CheckFourTwoTwoAcceptance(negativeXCheck, initialization, noise), 0.0);
 
   Simulator replicaDisagreement =
       probe.EncodeState(initialization, noise, "StabilizerState");
   replicaDisagreement().Evolve({CircuitLayout{{{"X", {{0, 0}, {1, 0}}}}}});
-  EXPECT_TRUE(
-      probe.CheckFourTwoTwoAcceptance(replicaDisagreement, initialization));
+  EXPECT_DOUBLE_EQ(
+      probe.CheckFourTwoTwoAcceptance(replicaDisagreement, initialization, noise), 1.0);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A coherent detectable component has probability one half and projects onto the code space.
+////////////////////////////////////////////////////////////
+TEST(FourTwoTwoCodeAcceptance, ConditionsRandomClosingChecksAcrossBackends) {
+  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
+    SCOPED_TRACE(backend);
+    FourTwoTwoCodeTestProbe probe(backend);
+    Noise noise("Depolarizing[CodeCapacity]", {0.0, 0.0, 1});
+    const PauliEigenstate initialization{{{0}, {'Z', true}}};
+    const std::unordered_map<std::string, CircuitLayout> circuits = {{"Closing", {{{"I", {{0}}}}}}};
+    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> configurations = {
+        {initialization, {{{false, {}}, "Closing"}}}};
+    probe.Initialize(circuits, configurations, noise, false, false, backend);
+    Simulator state = probe.EncodeState(initialization, noise, backend);
+    state().Evolve({CircuitLayout{{{"S", {{0, 0}}}}}});
+    EXPECT_NEAR(probe.CheckFourTwoTwoAcceptance(state, initialization, noise), 0.5, 1e-12);
+    for (const char axis : {'X', 'Z'}) {
+      const PauliOperator stabilizer{false, {{{0, 0}, axis}, {{1, 0}, axis}, {{2, 0}, axis}, {{3, 0}, axis}}};
+      EXPECT_NEAR(state().PeekPauliExpectation(stabilizer), 1.0, 1e-12);
+    }
+    state().BeginPostselectedMeasurements({});
+    EXPECT_DOUBLE_EQ(state().EndPostselectedMeasurements(), 1.0);
+  }
 }
 
 TEST(RepetitionCodeMwpm, BuildsFaultOutcomesForBothCheckAxes) {

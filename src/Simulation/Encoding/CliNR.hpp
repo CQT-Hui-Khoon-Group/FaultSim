@@ -2,18 +2,15 @@
 /// @file CliNR.hpp
 /// @brief Implementation of the CliNR (Clifford Noise Reduction) encoding scheme.
 ///
-/// This header implements the CliNR protocol as described in the paper
+/// This header declares FaultSim's CliNR variant, inspired by the protocol in
 /// "Low-cost noise reduction for Clifford circuits" by Delfosse and Tham.
-/// CliNR provides noise reduction for Clifford circuits using gate teleportation
-/// and random stabilizer measurements with lower overhead than full error correction.
+/// It provides noise reduction for Clifford circuits using gate teleportation and
+/// random stabilizer measurements, with project-specific parameter-selection rules.
 ///
-/// Identifier forms: `CliNR(overhead)`, `CliNR(overhead|k)`, or `CliNR(overhead|a:b)` for set
-/// indices k or the inclusive range [a,b]. Simulation expands bare `CliNR(overhead)` into
-/// indices 1..NUM_RAND_STABILIZER_SETS. Random stabilizers are persisted under
-/// Resources/Encodings/CliNR(overhead)/circuit/Random_Stabilizer_Set_k.bin (overhead text
-/// matches the normalized identifier, e.g. 2.0). The PRNG that draws random stabilizers keys
-/// off the legacy `ConstructEncodingIdentifier` text (e.g. `CliNR(2|k)` from `o <<` gate
-/// overhead) so Pauli draws match earlier releases.
+/// Parent identifier forms are `CliNR(overhead)` and `CliNR(overhead|a:b)`. Simulation resolves
+/// them into concrete `CliNR(t|i)` identifiers, where @c t is the subcircuit count and @c i is the
+/// stabilizer-set index. Random stabilizers are shared by every parent that resolves to the same
+/// concrete circuit, subcircuit count, stabilizer-set index, and subcircuit index.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -22,22 +19,28 @@
 #ifndef CLINR_HPP
 #define CLINR_HPP
 
-#include "EncodingBase.hpp"
-
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <random>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "EncodingBase.hpp"
+
 ////////////////////////////////////////////////////////////
-/// @brief Default number of random stabilizer set indices (1 to N inclusive) when
-///        the user specifies only the gate-overhead, e.g. CliNR(2.0) with no range.
+/// @brief Default number of random stabilizer-set indices (1 to N inclusive) when
+///        a parent request specifies only its overhead, for example @c CliNR(2).
 ////////////////////////////////////////////////////////////
 const std::size_t NUM_RAND_STABILIZER_SETS = 5;
+
+////////////////////////////////////////////////////////////
+/// @brief Numerically derived scale in the CliNR subcircuit-count estimate.
+////////////////////////////////////////////////////////////
+inline constexpr double CLI_NR_NUMERICALLY_DERIVED_SUBCIRCUIT_SCALE = 12.0;
 
 // Forward Declaration
 class Noise;
@@ -49,15 +52,15 @@ class Decoding;
 ///
 /// CliNR reduces noise in Clifford circuits by splitting them into sub-circuits,
 /// implementing gates via teleportation, and using random stabilizer measurements
-/// for fault detection. Uses only 3n + r qubits where n is the number of logical
-/// qubits and r is the number of random stabilizers to measure.
+/// for fault detection. It uses 3n + 1 qubits: three n-qubit blocks and one
+/// verification ancilla reused across the random stabilizer checks.
 ////////////////////////////////////////////////////////////
 class CliNR : public EncodingBase {
   public:
     ////////////////////////////////////////////////////////////
-    /// @brief Constructor for the CliNR class.
+    /// @brief Constructs one resolved CliNR protocol instance.
     ///
-    /// @param encodingArgs The text inside the CliNR parentheses.
+    /// @param encodingArgs Concrete @c t|i arguments from a resolved @c CliNR(t|i) identifier.
     /// @param simulatorIdentifier Quantum simulator backend (@c StabilizerState, @c StateVector, @c DensityMatrix).
     ////////////////////////////////////////////////////////////
     CliNR(
@@ -65,16 +68,41 @@ class CliNR : public EncodingBase {
         const std::string& simulatorIdentifier = "StabilizerState");
 
     ////////////////////////////////////////////////////////////
+    /// @brief Initializes CliNR for exactly one logical circuit layout.
+    ///
+    /// CliNR constructs one ordered subcircuit sequence and therefore cannot silently select one
+    /// entry from a composite layout map.
+    ///
+    /// @param circuitLayouts Logical circuit layout; exactly one entry is required.
+    /// @param initalStateObservableConfigs Initialization and observable rows.
+    /// @param noise Noise model used to construct the encoded circuit.
+    /// @param noisyLogicalInitialization Whether logical initialization is noisy.
+    /// @param noisyLogicalObservables Whether logical observables are noisy.
+    /// @param simulatorIdentifier Simulator backend used for encoded ideal states.
+    /// @param declaredLogicalQubitCount Optional positive flat-register width, forwarded to
+    ///        EncodingBase::Initialize and used for protocol parameters even when body wires are untouched.
+    /// @throws std::invalid_argument If there is not exactly one layout, or base initialization
+    ///         rejects the configuration maps, declared width, or flat register coordinates.
+    ////////////////////////////////////////////////////////////
+    void Initialize(
+        const std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
+        const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>& initalStateObservableConfigs,
+        Noise& noise,
+        bool noisyLogicalInitialization,
+        bool noisyLogicalObservables,
+        const std::string& simulatorIdentifier = "StabilizerState",
+        std::optional<std::uint64_t> declaredLogicalQubitCount = std::nullopt) override;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Destructor for the CliNR class.
     ////////////////////////////////////////////////////////////
     ~CliNR() = default;  
 
     ////////////////////////////////////////////////////////////
-    /// @brief Sets up CliNR parameters before logical circuits are encoded.
+    /// @brief Sets up the circuit-derived CliNR parameters before encoding.
     ///
-    /// Analyzes the logical circuits and determines the optimal
-    /// number of subcircuits and random stabilizers to measure.
-    /// Stores the calculated parameters in the class member variables.
+    /// Determines the random-stabilizer count and encoded-qubit count. The subcircuit count is
+    /// already fixed by the concrete @c CliNR(t|i) identifier supplied to the constructor.
     ///
     /// @param noise The noise object that determines some structures of the encoding.
     ////////////////////////////////////////////////////////////
@@ -84,15 +112,19 @@ class CliNR : public EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Runs the CliNR encoding with the given noise and decoding.
     ///
-    /// This function runs the CliNR protocol for the provided noise and decoding objects.
-    /// It returns a nested map of trial data for each decoder and circuit configuration.
+    /// For each initialization, retries until all stabilizer checks pass. Stabilizer simulation
+    /// draws a fresh complete fault configuration per attempt; other backends evolve the channel
+    /// directly with unit trial weight. Failed configurations are returned under the native result
+    /// identifier; the accepted trial stores its importance weight, logical expectation, and the
+    /// product of its conditional check-outcome probabilities.
+    /// Corrections and block swaps are applied ideally. There is no attempt limit.
     ///
     /// @param noise The noise object that determines some structures of the encoding.
-    /// @param decoding The decoding object that determines some structures of the encoding.
+    /// @param decoding Unused; results use the native decoder identifier.
     /// @param simulatorIdentifier Backend used for the trial simulation.
-    /// @return A map containing trial data for each circuit and observable configuration.
+    /// @return Accepted native trial data and every rejected fault configuration encountered.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> Run(
+    EncodingRunResult Run(
         Noise& noise,
         Decoding& decoding,
         const std::string& simulatorIdentifier = "StabilizerState") override;
@@ -114,7 +146,7 @@ class CliNR : public EncodingBase {
     /// @param initializationState The initialization state to encode.
     /// @param noise The noise object that determines some structures of the encoded circuit.
     /// @param simulatorIdentifier Backend used to allocate the encoded state.
-    /// @return The encoded stabilizer state.
+    /// @return State on the selected backend with block 0 prepared and other blocks initially in +Z.
     ////////////////////////////////////////////////////////////
     Simulator EncodeState(
         const PauliEigenstate& initializationState,
@@ -129,7 +161,7 @@ class CliNR : public EncodingBase {
     virtual std::unique_ptr<EncodingBase> Clone() const override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Whether this encoding type uses protocol-level trial rejection.
+    /// @brief Whether this encoding type rejects sampled fault configurations.
     ///
     /// @return True because CliNR rejects trials through stabilizer checks.
     ////////////////////////////////////////////////////////////
@@ -148,37 +180,70 @@ class CliNR : public EncodingBase {
         const std::string& encodingArgs);
 
     ////////////////////////////////////////////////////////////
-    /// @brief List of per-run encoding strings to execute when a configuration expands to
-    ///        several stabilizer set indices. See `Encoding::GetComponentEncodingSchemes`.
+    /// @brief Resolves a parent CliNR request into concrete subcircuit/set identifiers.
     ///
     /// @param encodingArgs The encoding argument list as parsed from the top-level `CliNR` scheme.
-    /// @return A vector of full `CliNR(...)` configuration strings, one per run.
+    /// @param numLogicalQubits Number of logical circuit qubits.
+    /// @param gateCount Number of nonidentity logical circuit gates.
+    /// @param noiseRange Minimum and maximum physical-metric values and configured resolution;
+    ///        only the endpoints determine the required inclusive range of @c t values.
+    /// @return Concrete @c CliNR(t|i) identifiers for every required @c t and requested set index.
     ////////////////////////////////////////////////////////////
     static std::vector<std::string> GetComponentEncodingSchemes(
-        const std::string& encodingArgs);
+        const std::string& encodingArgs,
+        std::size_t numLogicalQubits,
+        std::size_t gateCount,
+        const std::tuple<double, double, std::size_t>& noiseRange);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Averages per-component data matrices (uniform weight) for multi-set CliNR collation.
+    /// @brief Calculates the concrete CliNR subcircuit count for one physical-metric value.
     ///
-    /// @param encodingArgs The `CliNR` encoding args from the parent configuration (unused; reserved).
+    /// Implements @f$t=\max(1,\lceil pns/(12\kappa)\rceil)@f$ using the numerically derived
+    /// scale constant.
+    ///
+    /// @param gateOverhead Parent CliNR overhead label @f$\kappa@f$.
+    /// @param numLogicalQubits Logical qubit count @f$n@f$.
+    /// @param gateCount Nonidentity logical gate count @f$s@f$.
+    /// @param physicalMetricValue Physical-metric value @f$p@f$.
+    /// @return Positive concrete subcircuit count.
+    ////////////////////////////////////////////////////////////
+    static std::size_t CalculateNumSubcircuits(
+        double gateOverhead,
+        std::size_t numLogicalQubits,
+        std::size_t gateCount,
+        double physicalMetricValue);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Reconstructs one parent CliNR curve from concrete `(t|i)` component matrices.
+    ///
+    /// Stabilizer sets are averaged separately for each subcircuit count. Each physical-metric row
+    /// then selects the subcircuit count required by the parent overhead and concrete circuit.
+    /// Requires all requested set indices at every integer t between the required endpoint counts,
+    /// no additional t values, and identical physical grids after within-t averaging.
+    ///
+    /// @param encodingArgs Parent CliNR arguments containing overhead and stabilizer-set range.
+    /// @param circuitConfig Concrete circuit whose component data is being aggregated.
     /// @param componentEncodingResults One matrix per child encoding string.
     /// @param uncertaintyColumns Tuple of {variance column, lower-CI column, upper-CI column};
-    ///        use -1 for absent columns. Variance is propagated with squared uniform weights.
+    ///        use -1 for absent columns. UniformAverageKeyedDataVectors propagates within-component
+    ///        uncertainty and estimated between-set dispersion.
     /// @param confidenceLevel Confidence level used to decompose CI-only inputs and reconstruct CIs.
-    /// @return Averaged data with the same shape as one child matrix.
+    /// @return Parent matrix whose row at each physical-metric value comes from the averaged
+    ///         component matrix for the corresponding calculated subcircuit count.
     ////////////////////////////////////////////////////////////
     static std::vector<std::vector<double>> AggregateData(
         const std::string& encodingArgs,
+        const std::string& circuitConfig,
         const std::unordered_map<std::string, std::vector<std::vector<double>>>& componentEncodingResults,
         std::tuple<int, int, int> uncertaintyColumns = std::tuple<int, int, int>{-1, -1, -1},
         double confidenceLevel = 95.0);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Loads random stabilizer Pauli list from a binary file (see cache under
-    ///        `Resources/.../Random_Stabilizer_Set_k.bin` in the file comment above).
+    /// @brief Loads a random stabilizer Pauli list from a binary cache file.
     /// @param path File to read; if it cannot be opened, returns an empty vector.
     /// @return Stabilizer list, or empty if the file is missing; throws if the file is shorter than
     ///         the declared record count.
+    /// Counts, Pauli labels, independence, and trailing bytes are not validated.
     ////////////////////////////////////////////////////////////
     static std::vector<PauliOperator> ReadStabilizersFromFile(
         const std::filesystem::path& path);
@@ -186,9 +251,9 @@ class CliNR : public EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Writes a random stabilizer Pauli list to a binary file (parent directories created).
     ///        On-disk: `uint32_t` count, then for each `PauliOperator` a `uint8_t` sign (`0` = +1,
-    ///        `1` = -1 eigenvalue), `uint32_t`
-    ///        term count, and per term: coordinate dimension, that many `int` coordinates, one
-    ///        `char` Pauli label.
+    ///        `1` = -1 eigenvalue), `uint32_t` term count, and per term: a `uint32_t`
+    ///        coordinate dimension, that many `uint16_t` coordinates, and one `char` Pauli label.
+    ///        Integers use native byte order; writes after opening are not checked.
     /// @param path Destination path (truncated if present).
     /// @param data One `PauliOperator` per stabilizer line.
     ////////////////////////////////////////////////////////////
@@ -209,6 +274,8 @@ class CliNR : public EncodingBase {
     /// @brief Constructs a stabilizer check circuit for the given stabilizer list.
     ///
     /// Does not mutate encoding state; order of @p stabilizers matches measurement slots.
+    /// Uses RX, one native controlled-Pauli per stored term in coordinate order, H, then MZ.
+    /// Global signs are checked classically by Run(), not encoded into these gates.
     ///
     /// @param stabilizers Post-entangled random stabilizers to measure.
     /// @return Controlled-Pauli check layout on ancilla @c {0}.
@@ -259,8 +326,9 @@ class CliNR : public EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Parses inner CliNR args: positive gate-overhead, and a non-empty list of
     ///        stabilizer set indices. Bare overhead expands to 1..NUM_RAND_STABILIZER_SETS
-    ///        (default sweep). Explicit `|k` or `|a:b` use positive integers with a <= b; there
+    ///        (default sweep). Explicit `|a:b` uses positive integers with a <= b; there
     ///        is no upper cap tied to NUM_RAND_STABILIZER_SETS.
+    ///        A single index without a colon is rejected by this parent parser.
     ///
     /// @param encodingArgs Text inside the `CliNR(...)` identifier.
     /// @return Gate-overhead value and selected stabilizer-set indices.
@@ -269,11 +337,23 @@ class CliNR : public EncodingBase {
         const std::string& encodingArgs);
 
     ////////////////////////////////////////////////////////////
+    /// @brief Parses a concrete `CliNR(t|i)` identifier.
+    ///
+    /// Both values must be positive integers. The subcircuit count accepts integral floating-point
+    /// text such as `2.0`; the set index is parsed with ParsePositiveSize().
+    ///
+    /// @param encodingArgs Text inside the concrete `CliNR(...)` identifier.
+    /// @return Concrete subcircuit count and stabilizer-set index.
+    ////////////////////////////////////////////////////////////
+    static std::pair<std::size_t, std::size_t> ParseResolvedAttributes(
+        const std::string& encodingArgs);
+
+    ////////////////////////////////////////////////////////////
     /// @brief Maps block-0 physical measurement outcomes to logical qubit keys.
     ///
     /// @param logicalQubits Logical qubit coordinates in pipeline order.
     /// @param measurementRegister Measurement outcomes keyed by encoded block-0 coordinate.
-    /// @return Logical measurement outcomes keyed by logical coordinate.
+    /// @return Available logical outcomes; missing block-0 measurements are omitted.
     ////////////////////////////////////////////////////////////
     static std::unordered_map<QubitCoordinates, std::int8_t> DecodeLogicalRegister(
         const std::vector<QubitCoordinates>& logicalQubits,
@@ -281,6 +361,7 @@ class CliNR : public EncodingBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Maps a logical Pauli observable to block-0 encoded coordinates.
+    /// The returned operator omits the input global sign; Run() applies that sign separately.
     ///
     /// @param observable Logical Pauli on the CliNR register.
     /// @return Joint encoded Pauli for @c PeekPauliExpectation.
@@ -289,8 +370,12 @@ class CliNR : public EncodingBase {
         const PauliOperator& observable) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Random Pauli list by sampling post-entangled stabilizer generators without
-    ///        replacement. Used when no cache file exists.
+    /// @brief Random stabilizers sampled from randomized independent Bell-pair bases.
+    ///
+    /// For each Bell pair, randomly uses one of the independent bases
+    /// @f$\{XX,ZZ\}@f$, @f$\{-YY,ZZ\}@f$, or @f$\{XX,-YY\}@f$ after propagation
+    /// through the block-2 Clifford. The requested stabilizers are then sampled without
+    /// replacement. Used when no cache file exists.
     ///
     /// @param subcircuitIndex CliNR body subcircuit index.
     /// @return Random stabilizer list for the requested subcircuit.
@@ -299,20 +384,20 @@ class CliNR : public EncodingBase {
         std::size_t subcircuitIndex);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Calculates CliNR protocol parameters for optimal noise reduction.
+    /// @brief Calculates circuit-derived CliNR protocol parameters.
     ///
-    /// This private member function implements the core CliNR algorithm to determine the optimal
-    /// number of subcircuits and random stabilizers based on the gate overhead condition
-    /// and noise parameters. The coefficients are derived from the CliNR paper to ensure
-    /// the protocol satisfies the gate overhead constraint while maximizing noise reduction.
+    /// Excludes separate noisy logical preparation/readout boundary cycles before counting
+    /// nonidentity body gates s. With n logical qubits, uses max(1, ceil(ln(s/n))) checks
+    /// when s > 0, and one check for an empty body. The encoded register has 3n+1 qubits.
+    /// Uses the logicalQubitCount established by initialization, including untouched wires.
+    /// The concrete subcircuit count is supplied by the resolved encoding identifier.
     ///
-    /// @param circuitLayout The logical circuit layout to analyze
-    /// @param noise The noise object to extract noise range parameters
-    /// @return A tuple containing (numSubcircuits, numRandomStabilizers, numEncodedQubits)
+    /// @param circuitLayout The logical circuit layout to analyze.
+    /// @return A pair containing (numRandomStabilizers, numEncodedQubits).
+    /// @throws std::runtime_error If the initialized logical qubit count is zero.
     ////////////////////////////////////////////////////////////
-    std::tuple<std::size_t, std::size_t, std::uint64_t> CalculateCliNRParameters(
-        const CircuitLayout& circuitLayout,
-        const Noise& noise);
+    std::pair<std::size_t, std::uint64_t> CalculateCliNRParameters(
+        const CircuitLayout& circuitLayout);
 
     ////////////////////////////////////////////////////////////
     /// @brief Constructs an encoded observable circuit for a given observable.
@@ -320,9 +405,10 @@ class CliNR : public EncodingBase {
     /// Fidelity (`observable` empty): inverse body on block 0 plus terminal measurements.
     /// Ideal Pauli (non-empty): empty layout; @c Run peeks on the post-encoding state.
     ///
-    /// @param initialization The initialization label ("X", "Y", or "Z"; empty for none)
-    /// @param observable The observable label ("X", "Y", or "Z"; empty for none)
-    /// @return A circuit layout containing the encoded observable measurement and the sign of the observable
+    /// @param initialization Per-logical-qubit preparation axes and eigenvalue signs.
+    /// @param observable Signed logical Pauli operator; an empty Pauli map requests fidelity.
+    /// @return Encoded observable-circuit alternatives. For a nonempty ideal Pauli, the outer
+    ///         vector is empty because @c Run evaluates the observable directly.
     ////////////////////////////////////////////////////////////
     std::vector<std::vector<CircuitLayout>> ConstructEncodedObservableCircuit(
         const PauliEigenstate& initialization,
@@ -344,8 +430,8 @@ class CliNR : public EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Precomputes propagated Z- and X-type teleport correction Paulis per logical qubit.
     ///
-    /// For each logical qubit, conjugates bare block-2 @f$Z@f$ and @f$X@f$ through the inverse
-    /// Clifford tableau of @p cliffordCircuitLayout.
+    /// For each logical qubit, applies forward Clifford conjugation @f$CPC^\dagger@f$ to
+    /// bare block-2 @f$Z@f$ and @f$X@f$ using @p cliffordCircuitLayout.
     ///
     /// @param logicalQubits Logical qubit coordinates in pipeline order.
     /// @param cliffordCircuitLayout Block-2 Clifford body layout for this subcircuit.
@@ -356,8 +442,18 @@ class CliNR : public EncodingBase {
         const CircuitLayout& cliffordCircuitLayout) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief In-memory, then on-disk, then `GenerateRandomStabilizers` (random picks from
-    ///        post-entangled stabilizer generators) for the Resources stabilizer file path.
+    /// @brief Retrieves and caches the random stabilizers for one concrete CliNR subcircuit.
+    ///
+    /// Lookup proceeds through the in-memory map, then the binary cache, and finally
+    /// @c GenerateRandomStabilizers. The cache path is:
+    /// @code
+    /// Resources/Encodings/CliNR/<circuit>/NumSubcircuits_<t>/
+    ///   RandomStabilizerSet_<i>/Subcircuit_<subcircuitIndex>.bin
+    /// @endcode
+    /// This layout lets parent overhead configurations reuse an identical resolved @c CliNR(t|i)
+    /// stabilizer set.
+    /// Read failures or a mismatched stabilizer count cause regeneration; cached operator
+    /// contents are not checked against the current circuit beyond that count.
     ///
     /// @param subcircuitIndex The subcircuit index within the logical pipeline.
     /// @return One `PauliOperator` per random stabilizer slot (order matches the check circuit)
@@ -368,8 +464,8 @@ class CliNR : public EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Constructs a correction circuit based on teleportation measurement outcomes.
     ///
-    /// This function builds a one-cycle layout that applies propagated Pauli corrections
-    /// (precomputed per subcircuit) from teleportation measurement outcomes on blocks 0 and 1.
+    /// Adds one cycle per logical qubit with a negative teleportation outcome on block 0 or 1,
+    /// containing the corresponding propagated Z and/or X terms. Global Pauli phases are ignored.
     ///
     /// @param subcircuitIndex CliNR body subcircuit index for propagated correction Paulis.
     /// @param teleportRoundRegister The measurement register from teleportation.
@@ -393,21 +489,10 @@ class CliNR : public EncodingBase {
         const std::vector<QubitCoordinates>& logicalQubits);
       
     ////////////////////////////////////////////////////////////
-    /// @brief The gate overhead threshold for the CliNR protocol.
-    ///
-    /// This parameter controls the maximum allowed gate overhead, which determines
-    /// the optimal number of subcircuits. It's a core parameter of the CliNR protocol
-    /// that balances noise reduction against computational overhead.
-    ////////////////////////////////////////////////////////////
-    double gateOverheadThreshold;
-
-    ////////////////////////////////////////////////////////////
     /// @brief Number of CliNR body splits used when encoding the logical circuit.
     ///
-    /// Set in `Setup` from `CalculateCliNRParameters`: the implementation scans candidate split counts
-    /// `t = 1, ..., circuitDepth - 1` on the logical body and picks the smallest `t` whose gate-overhead
-    /// estimates at both ends of the configured noise range satisfy `gateOverheadThreshold`.
-    /// A value of `1` means the logical body is not split into multiple CliNR rounds.
+    /// Set directly from the concrete `CliNR(t|i)` identifier. A value of `1` means the logical
+    /// body is not split into multiple CliNR rounds.
     ////////////////////////////////////////////////////////////
     std::size_t numSubcircuits = 0;
 

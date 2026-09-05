@@ -93,6 +93,23 @@ std::vector<std::string> Circuit::GetComponentCircuitConfigurations(
   }
 }
 
+std::pair<std::size_t, std::size_t> Circuit::GetLogicalQubitAndGateCount(
+    const std::string& circuitConfig) {
+  const auto [circuitType, circuitArgs] =
+      ParseParameterizedIdentifier(ConstructCircuitIdentifier(circuitConfig));
+
+  if (circuitType == "Memory") {
+    return Memory::GetLogicalQubitAndGateCount(circuitArgs);
+  } else if (circuitType == "Random") {
+    return Random::GetLogicalQubitAndGateCount(circuitArgs);
+  } else if (circuitType == "CircuitFile") {
+    return CircuitFile::GetLogicalQubitAndGateCount(circuitArgs);
+  }
+  throw std::invalid_argument(
+      "Circuit::GetLogicalQubitAndGateCount: unknown circuit type: " +
+      circuitType);
+}
+
 std::vector<std::vector<double>> Circuit::AggregateData(
     const std::string& circuitConfig,
     const std::unordered_map<std::string, std::vector<std::vector<double>>>& componentResults,

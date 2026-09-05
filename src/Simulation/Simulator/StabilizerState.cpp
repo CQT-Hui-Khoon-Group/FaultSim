@@ -646,7 +646,8 @@ std::vector<std::int8_t> StabilizerState::ApplyStimMeasurement(
     const double minusProbability = 1.0 - plusProbability;
     const MeasurementControl control = PrepareMeasurement(
         plusProbability,
-        minusProbability);
+        minusProbability,
+        target);
 
     std::pair<bool, StimPauliString> measurement{false, StimPauliString(0)};
     switch (gate) {
@@ -665,8 +666,8 @@ std::vector<std::int8_t> StabilizerState::ApplyStimMeasurement(
     }
 
     bool measuredOne = measurement.first;
-    if (control.forcedMeasuredOne.has_value() &&
-        measuredOne != control.forcedMeasuredOne.value()) {
+    if (control.forcedMeasurementEigenvalue.has_value() &&
+        measuredOne != (control.forcedMeasurementEigenvalue.value() < 0)) {
       if (measurement.second.num_qubits == 0) {
         throw std::logic_error(
             "StabilizerState::ApplyStimMeasurement: cannot change a deterministic measurement.");
@@ -674,12 +675,12 @@ std::vector<std::int8_t> StabilizerState::ApplyStimMeasurement(
       // Stim returns a kickback Pauli for an intrinsically random measurement. Applying it
       // moves the tableau to the opposite post-measurement branch; update Stim's record too.
       state.paulis(measurement.second);
-      measuredOne = control.forcedMeasuredOne.value();
+      measuredOne = control.forcedMeasurementEigenvalue.value() < 0;
       state.measurement_record.storage.back() = measuredOne;
     }
     outcomes.push_back(CompleteMeasurement(
         control,
-        measuredOne,
+        measuredOne ? std::int8_t{-1} : std::int8_t{1},
         plusProbability,
         minusProbability));
   }

@@ -12,6 +12,7 @@
 #include <Simulation/Noise/Noise.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <random>
 #include <stdexcept>
@@ -50,13 +51,19 @@ const std::map<std::uint64_t, std::unordered_map<QubitCoordinates, std::int8_t>>
 }
 
 void SimulatorBase::BeginConditionedMeasurements(
-    std::vector<bool> measuredOneOutcomes) {
-  if (conditionedMeasurementsActive) {
+    std::vector<std::int8_t> measurementEigenvalues) {
+  if (conditionedMeasurementsActive || postselectedMeasurementsActive) {
     throw std::logic_error(
         "SimulatorBase::BeginConditionedMeasurements: a measurement session is already active.");
   }
+  if (std::ranges::any_of(measurementEigenvalues, [](const std::int8_t eigenvalue) {
+        return eigenvalue != -1 && eigenvalue != 1;
+      })) {
+    throw std::invalid_argument(
+        "SimulatorBase::BeginConditionedMeasurements: measurement eigenvalues must be +1 or -1.");
+  }
   conditionedMeasurementsActive = true;
-  conditionedMeasurementOutcomes = std::move(measuredOneOutcomes);
+  conditionedMeasurementOutcomes = std::move(measurementEigenvalues);
   conditionedMeasurementIndex = 0;
   conditionedMeasurementResults.clear();
 }
@@ -76,14 +83,43 @@ SimulatorBase::EndConditionedMeasurements() {
 }
 
 bool SimulatorBase::ConditionedMeasurementsActive() const {
-  return conditionedMeasurementsActive;
+  return conditionedMeasurementsActive || postselectedMeasurementsActive;
+}
+
+void SimulatorBase::BeginPostselectedMeasurements(
+    const std::unordered_map<QubitCoordinates, std::int8_t>& requiredEigenvalues) {
+  if (conditionedMeasurementsActive || postselectedMeasurementsActive) {
+    throw std::logic_error("SimulatorBase::BeginPostselectedMeasurements: a measurement session is already active.");
+  }
+  for (const auto& [qubit, eigenvalue] : requiredEigenvalues) {
+    (void)(qubit);
+    if (eigenvalue != -1 && eigenvalue != 1) {
+      throw std::invalid_argument("SimulatorBase::BeginPostselectedMeasurements: eigenvalues must be +1 or -1.");
+    }
+  }
+  postselectedMeasurementEigenvalues = requiredEigenvalues;
+  postselectedMeasurementProbability = 1.0;
+  postselectedMeasurementsActive = true;
+}
+
+double SimulatorBase::EndPostselectedMeasurements() {
+  if (!postselectedMeasurementsActive) {
+    throw std::logic_error("SimulatorBase::EndPostselectedMeasurements: no postselection session is active.");
+  }
+  const double probability = postselectedMeasurementProbability;
+  postselectedMeasurementsActive = false;
+  postselectedMeasurementEigenvalues.clear();
+  postselectedMeasurementProbability = 1.0;
+  return probability;
 }
 
 SimulatorBase::MeasurementControl SimulatorBase::PrepareMeasurement(
     const double plusProbability,
-    const double minusProbability) {
+    const double minusProbability,
+    const std::uint64_t qubitID) {
   const auto ProbabilityIsValid = [](const double probability) {
-    return std::isfinite(probability) &&
+    // Preserve non-finite validation even when the backend is built with fast-math.
+    return (std::bit_cast<std::uint64_t>(probability) & 0x7ff0000000000000ULL) != 0x7ff0000000000000ULL &&
         probability >= -MEASUREMENT_PROBABILITY_TOLERANCE &&
         probability <= 1.0 + MEASUREMENT_PROBABILITY_TOLERANCE;
   };
@@ -96,6 +132,24 @@ SimulatorBase::MeasurementControl SimulatorBase::PrepareMeasurement(
   }
 
   MeasurementControl control;
+  control.resetMeasurement = resetMeasurementDepth > 0;
+  if (postselectedMeasurementsActive && !control.resetMeasurement &&
+      postselectedMeasurementProbability > 0.0) {
+    const auto coordinate = qubitIDToCoordinate.find(qubitID);
+    if (coordinate != qubitIDToCoordinate.end()) {
+      const auto required = postselectedMeasurementEigenvalues.find(coordinate->second);
+      if (required != postselectedMeasurementEigenvalues.end()) {
+        const double probability = std::clamp(required->second > 0 ? plusProbability : minusProbability, 0.0, 1.0);
+        if (probability <= MEASUREMENT_BRANCH_TOLERANCE) {
+          postselectedMeasurementProbability = 0.0;
+        } else {
+          postselectedMeasurementProbability *= probability;
+          control.forcedMeasurementEigenvalue = required->second;
+        }
+      }
+    }
+    return control;
+  }
   const bool random =
       plusProbability > MEASUREMENT_BRANCH_TOLERANCE &&
       minusProbability > MEASUREMENT_BRANCH_TOLERANCE;
@@ -105,7 +159,7 @@ SimulatorBase::MeasurementControl SimulatorBase::PrepareMeasurement(
 
   control.branchDecisionIndex = conditionedMeasurementIndex;
   if (conditionedMeasurementIndex < conditionedMeasurementOutcomes.size()) {
-    control.forcedMeasuredOne =
+    control.forcedMeasurementEigenvalue =
         conditionedMeasurementOutcomes[conditionedMeasurementIndex];
   }
   ++conditionedMeasurementIndex;
@@ -114,28 +168,33 @@ SimulatorBase::MeasurementControl SimulatorBase::PrepareMeasurement(
 
 std::int8_t SimulatorBase::CompleteMeasurement(
     const MeasurementControl& control,
-    const bool measuredOne,
+    const std::int8_t measurementEigenvalue,
     const double plusProbability,
     const double minusProbability) {
   const bool random =
       plusProbability > MEASUREMENT_BRANCH_TOLERANCE &&
       minusProbability > MEASUREMENT_BRANCH_TOLERANCE;
-  if (control.forcedMeasuredOne.has_value() &&
-      control.forcedMeasuredOne.value() != measuredOne) {
+  if (measurementEigenvalue != -1 && measurementEigenvalue != 1) {
+    throw std::invalid_argument(
+        "SimulatorBase::CompleteMeasurement: measurement eigenvalue must be +1 or -1.");
+  }
+  if (control.forcedMeasurementEigenvalue.has_value() &&
+      control.forcedMeasurementEigenvalue.value() != measurementEigenvalue) {
     throw std::logic_error(
         "SimulatorBase::CompleteMeasurement: backend did not apply the requested outcome.");
   }
 
   if (conditionedMeasurementsActive) {
     conditionedMeasurementResults.push_back({
-        measuredOne,
+        measurementEigenvalue,
         std::clamp(plusProbability, 0.0, 1.0),
         std::clamp(minusProbability, 0.0, 1.0),
-        control.branchDecisionIndex});
+        control.branchDecisionIndex,
+        control.resetMeasurement});
   }
 
   const std::int8_t magnitude = random ? 2 : 1;
-  return measuredOne ? -magnitude : magnitude;
+  return measurementEigenvalue * magnitude;
 }
 
 std::uint64_t SimulatorBase::GetQubitID(const QubitCoordinates& qubit) {
@@ -441,7 +500,15 @@ std::vector<std::int8_t> SimulatorBase::MY(const std::vector<std::uint64_t>& qub
 }
 
 void SimulatorBase::RZ(const std::vector<std::uint64_t>& qubits) {
-  const auto outcomes = MZ(qubits);
+  ++resetMeasurementDepth;
+  std::vector<std::int8_t> outcomes;
+  try {
+    outcomes = MZ(qubits);
+  } catch (...) {
+    --resetMeasurementDepth;
+    throw;
+  }
+  --resetMeasurementDepth;
   for (std::size_t i = 0; i < outcomes.size(); i++) {
     if (outcomes[i] < 0) {
       X({qubits[i]});

@@ -1,9 +1,9 @@
 ////////////////////////////////////////////////////////////
 /// @file Experiment.hpp
-/// @brief Defines the Experiment class for quantum error correction simulation workflows.
+/// @brief Defines the Experiment class for configured Clifford-circuit simulation workflows.
 ///
 /// This file contains the definition of the Experiment class, which manages quantum
-/// error correction experimental workflows including circuit execution, statistical analysis,
+/// circuit-simulation workflows including execution, statistical analysis,
 /// convergence monitoring, and data management from parameter setup through result collection
 /// and adaptive sampling strategies.
 ///
@@ -51,12 +51,12 @@
 inline constexpr double CONVERGENCE_RELATIVE_FLOOR = 1e-12;
 
 ////////////////////////////////////////////////////////////
-/// @brief Absolute CI half-width treated as converged when means are near zero.
+/// @brief Absolute CI half-width accepted regardless of the relative-precision criterion.
 ////////////////////////////////////////////////////////////
 inline constexpr double ABSOLUTE_CI_NEAR_ZERO_CEILING = 1e-12;
 
 ////////////////////////////////////////////////////////////
-/// @brief Variance ceiling above which adaptive endpoint matching gives up.
+/// @brief Variance threshold used by stratum classification and stalled-batch checks.
 ////////////////////////////////////////////////////////////
 inline constexpr double VARIANCE_GIVE_UP_CEILING = 1e-4;
 
@@ -67,9 +67,9 @@ inline constexpr double ANCHOR_MEAN_MATCH_TOLERANCE = 1e-3;
 
 ////////////////////////////////////////////////////////////
 /// @class Experiment
-/// @brief Represents a quantum error correction experiment for simulation.
+/// @brief Represents a configured fault-simulation experiment.
 ///
-/// The Experiment class represents a quantum error correction experiment
+/// The Experiment class represents a configured circuit experiment
 /// that can be used for simulation in the FaultSim program.
 /// It handles encoding the quantum state, running the simulation with a given number of faults,
 /// and provides methods to get a range of faults from minimum to maximum noise strengths.
@@ -127,11 +127,15 @@ class Experiment {
     ////////////////////////////////////////////////////////////
     /// @brief Runs a batch of simulations with the given noise parameter.
     ///
-    /// This method runs a batch of simulations of the quantum circuit with a specified
-    /// noise parameter. It saves the results to the member variable batchData.
+    /// The requested count is the number of encoding runs to attempt. Exceptions are retried
+    /// up to 100 times per run; exhausted runs are reported and skipped, so fewer results may
+    /// be collected. Rejection-capable encodings may internally attempt additional fault configurations;
+    /// those rejected configurations are retained separately in @c batchRejectedConfigurations.
+    /// Both batch containers are replaced when worker results are gathered.
     ///
-    /// @param batchSize The number of trials to collect data for.
+    /// @param batchSize Number of encoding runs to execute.
     /// @param parallel Indicator for parallel execution (if true) or serial execution (if false).
+    /// @throws std::invalid_argument If @p batchSize is zero.
     ////////////////////////////////////////////////////////////
     void Run(
         std::size_t batchSize,
@@ -143,9 +147,11 @@ class Experiment {
     /// When @c useRejectionSampling is true, returns sparse references from localization;
     /// otherwise returns @c GenerateRange(min, max, resolution) from the circuit noise range.
     ///
+    /// @param decoderName When nonempty, selects only references with nonempty raw strata for
+    ///        this decoder; uncovered targets throw rather than creating unsampled references.
     /// @return Noise parameters at which reference trials are simulated or collated.
     ////////////////////////////////////////////////////////////
-    std::vector<double> GetNoiseParameters() const;
+    std::vector<double> GetNoiseParameters(const std::string& decoderName = "") const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves the fault distribution for a given noise parameter.
@@ -163,7 +169,9 @@ class Experiment {
     /// @brief Updates the noise parameter and fault count for the experiment.
     ///
     /// This function updates both the noise parameter and fault count in the circuit object,
-    /// setting it for the next batch of simulations.
+    /// setting it and all existing worker copies for the next batch. Clears active batch
+    /// statistics and loads cumulative statistics for the selected stratum. A changed noise
+    /// parameter also resets adaptive search state and refreshes noise maps and decoder weights.
     ///
     /// @param noiseParameter The configured physical noise-parameter value.
     /// @param faultCount The number of faults being simulated.
@@ -200,9 +208,11 @@ class Experiment {
     std::set<std::size_t> GetRelevantFaultCounts(double noiseParameter) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Fault counts that have a non-empty @c {k}_data.bin under @c DATA_PATH for this experiment.
+    /// @brief Fault counts that have a non-empty @c {k}_data.bin.zst under @c DATA_PATH for this experiment.
     ///
-    /// Used by collation and @c CollationUpToDate (see @c GetRelevantFaultCounts for simulation scheduling).
+    /// Filters to the configured fault-count window, or to the number of fault locations
+    /// when no explicit window is set. Used by collation and @c CollationUpToDate; see
+    /// @c GetRelevantFaultCounts for simulation scheduling.
     ///
     /// @param referenceNoiseParameter Reference noise-parameter folder name (same as @c Import).
     /// @param decoderIdentifier Decoder used for the path segment (e.g. @c Native).
@@ -217,8 +227,9 @@ class Experiment {
     ///
     /// This function returns a vector of doubles representing the physical noise-parameter
     /// values that the experiment will consider for simulation. If a specific noise
-    /// parameter is provided, it filters the list to include only the values that fall
-    /// within the range covered by this noise parameter.
+    /// parameter is provided with rejection sampling enabled, it returns only targets assigned
+    /// to that reference by the most recent GetNoiseParameters call. Each target belongs to
+    /// exactly one reference, including shared boundaries and overlapping cached partitions.
     ///
     /// @param noiseParameter (Optional) A specific noise parameter to filter the list.
     ///                       Default value is -1, which means the full range will be returned.
@@ -227,12 +238,15 @@ class Experiment {
     std::vector<double> GetChannelInfidelityList(double noiseParameter = -1) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Exports the simulation results to a file.
+    /// @brief Persists the most recently collected simulation batch.
     ///
-    /// This method exports the simulation results to a file.
-    /// The data will be eraised from the results member and a
-    /// summary of the batch statistics will be added to the member
-    /// batchStatistics.
+    /// Accepted trials are appended to @c {faultCount}_data.bin.zst and rejected fault
+    /// configurations to @c {faultCount}_rejected_configurations.bin.zst in their resolved
+    /// experiment directories. One compressed frame is written per non-empty in-memory batch.
+    /// Zero-weight accepted records are removed before writing. The method also appends
+    /// sufficient statistics to @c batchStatistics and clears the rejected
+    /// configuration batch after persistence. Accepted @c batchData remains available until the
+    /// next Run() call replaces it.
     ////////////////////////////////////////////////////////////
     void Export();
 
@@ -240,14 +254,17 @@ class Experiment {
     /// @brief Checks whether batch statistics have converged for the active fault stratum.
     ///
     /// For each enabled estimator in @p estimators (`IS`, `NIS`, `RIS`), compares the relative
-    /// confidence-interval half-width to @p convergenceThreshold, with near-zero variance
-    /// escape and batch-stability fallback. Requires non-zero NIS weight sum or positive IS
-    /// trial count while sampling continues.
+    /// confidence-interval half-width, scaled by the smaller absolute mean/complement, to
+    /// @p convergenceThreshold. An absolute-width exception, stable cumulative moments, or
+    /// increasing high variance with an unphysical mean can also stop sampling. Statistics
+    /// are collapsed to one cumulative record. A zero threshold commits a probe without
+    /// requiring precision; this is not evidence of statistical convergence.
     ///
     /// @param convergenceThreshold Maximum relative CI width (0 skips checking).
     /// @param confidenceLevel Two-sided confidence level for estimator CIs.
     /// @param estimators Enabled estimators (`IS`, `NIS`, `RIS`, or a combination).
-    /// @return Whether all decoder/circuit strata converged, plus progress statistics.
+    /// @return Whether all evaluated strata may stop (or a zero-threshold probe is committed),
+    ///         plus progress statistics. Missing decoder statistics are skipped.
     ////////////////////////////////////////////////////////////
     std::pair<bool, ProgressStats> Converged(
         double convergenceThreshold,
@@ -258,36 +275,52 @@ class Experiment {
     /// @brief Fits a weighted logistic model to fault-count data with fixed asymptotes.
     ///
     /// The left asymptote is the circuit ideal for @p circuitConfig. The right asymptote is
-    /// selected from canonical endpoint behavior. When @p decoderIdentifier preserves code
-    /// distance and complete @p projectedFaultDistributions are supplied, the final parameters
-    /// minimize weighted fault-data error subject to the decoder-supported projected logical
-    /// order and endpoint constraints.
+    /// selected from endpoint precision. Projected-order constraints are applied only when
+    /// the decoder advertises distance preservation and the estimated fault-probability
+    /// scaling leaves a suppression-order deficit. This requires at least two projected
+    /// distributions and distinct asymptotes; otherwise the ordinary logistic fit is used.
     ///
     /// @param faultData        faultCount -> {mean , variance}.
     /// @param confidenceLevel  two-sided confidence level (0 < level < 100).
     /// @param circuitConfig    component id selecting the ideal left asymptote.
     /// @param decoderIdentifier Decoder name or canonical identifier used for the fitted fault-count data.
-    /// @param faultCounts      @c k grid for fit export; empty omits the third return value.
+    /// @param faultCounts      @c k grid for fit export and curve uncertainty samples. Empty
+    ///                         disables curve sampling and leaves the fit series empty.
     /// @param faultCountFitWeights Optional @c {k, weight} pairs for the fit objective.
     /// @param explicitEndpointFaultCount Optional inclusive right endpoint for the fitted
     ///        fault-count domain as @c {k, enabled}. When disabled, the largest observed
     ///        @p faultData key is used.
-    /// @param projectedFaultDistributions Channel infidelities paired with the complete
-    ///        fault-count distributions used to enforce a decoder-supported logical order.
+    /// @param projectedFaultDistributions Physical-metric values paired with complete fault-count
+    ///        distributions used to construct logical estimates and enforce a decoder-supported
+    ///        logical order.
+    /// @param conditionalFaultDistributionSamplesByPhysicalMetric Optional bootstrap samples of
+    ///        the conditional fault distribution, keyed by quantized physical-metric value.
+    /// @param convergenceThreshold Relative endpoint precision threshold; zero permits only
+    ///        the absolute CI exception. Defaults to a one-percent relative threshold.
     ///
     /// @return
-    ///     - Point predictor: @c k -> @c {nominal logistic mean, 0} (adaptive / stratified use).
-    ///     - Parameter CIs: @c {B,C,G} each as @c {value, half-width} from the fit covariance.
+    ///     - Logical estimator statistics keyed by quantized physical-metric value. Each value
+    ///       contains the nominal fidelity, sample variance, and potentially asymmetric bounds
+    ///       from available fitted-curve and conditional-distribution samples. With neither
+    ///       source available, variance is zero and bounds equal the nominal mean.
+    ///     - Parameter CIs: @c {B,C,G} each as @c {value, half-width} from the fit covariance
+    ///       or the empirical parameter variances of endpoint bootstrap refits.
     ///     - Fit series: @c {k, mean, variance, lower, upper} for @c *_Data_Fit.txt (empty if
-    ///       @p faultCounts is empty). Bands come from Monte Carlo samples of fitted @c B,C,G
-    ///       clamped to the fit constraints; the variance column is reconstructed from the
+    ///       @p faultCounts is empty). Bands come from constrained samples of fitted curves;
+    ///       the variance column is reconstructed from the
     ///       exported CI half-width so downstream component aggregation can combine bands.
-    ///       The endpoint @c k is canonicalized for fitting: only low-variance
-    ///       endpoints near `0`, `0.5`, or `1` are retained, while all other endpoints are treated
-    ///       as an exact `0.5` anchor. The observed @p faultData values are not modified.
+    ///       Resolved physical endpoints retain their measured means and variances. Their
+    ///       uncertainty is propagated by parametric bootstrap refits of the observed rows,
+    ///       with sampled fidelities restricted to [0,1] and nominal reliability held fixed.
+    ///       Missing or unresolved endpoints use an assumed exact 0.5 anchor; a missing explicit
+    ///       endpoint never borrows a smaller-k observation. The input data are not modified.
+    ///       If covariance-based curve sampling cannot produce the required sample count,
+    ///       its uncertainty contribution is omitted; endpoint-bootstrap exhaustion throws.
+    /// @throws std::runtime_error If projected optimization fails or insufficient valid
+    ///        endpoint bootstrap refits are available for uncertainty propagation.
     //////////////////////////////////////////////////////////////////////////////////////////////////
     std::tuple<
-        std::function<std::tuple<double, double>(std::size_t)>,
+        std::map<std::int64_t, EstimatorStats>,
         std::vector<std::tuple<double, double>>,
         std::vector<std::vector<double>>>
     ModelData(
@@ -299,7 +332,12 @@ class Experiment {
         std::vector<std::pair<std::size_t, double>> faultCountFitWeights = {},
         std::pair<std::size_t, bool> explicitEndpointFaultCount = {0, false},
         const std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>>&
-            projectedFaultDistributions = {}) const;
+            projectedFaultDistributions = {},
+        const std::map<
+            std::int64_t,
+            std::vector<std::vector<std::pair<std::size_t, double>>>>&
+            conditionalFaultDistributionSamplesByPhysicalMetric = {},
+        double convergenceThreshold = 0.01) const;
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Returns fault counts that still need simulation for the active noise parameter.
@@ -312,9 +350,11 @@ class Experiment {
     ///   stratum changes the conditional non-ideal stratified mean by at least
     ///   @p convergenceThreshold.
     /// - Interpolate mode: compares low @c k means to the converged @c k_max anchor, doubles
-    ///   until a match or variance ceiling, bisects the bracket, and skips max-side halving on plateau.
-    ///   Max-@c k endpoints that are not low-variance canonical values near `0`, `0.5`, or `1`
-    ///   are matched as assumed-half endpoints.
+    ///   until a match or variance ceiling, and bisects unresolved transition brackets. Sampling
+    ///   stops early when a confidence-bounded tail lies within one percentage point of an
+    ///   established constant endpoint plateau.
+    ///   Max-@c k endpoints that fail the configured precision criterion are matched as
+    ///   assumed-half endpoints; resolved anchors retain their measured variances.
     ///
     /// @param confidenceLevel Confidence level for fits and estimator comparisons.
     /// @param convergenceThreshold Relative change threshold for mass-mode mean changes and
@@ -364,17 +404,16 @@ class Experiment {
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Checks whether the collated experiment data is up-to-date.
     ///
-    /// This function verifies that for a given experiment configuration (defined by the circuit,
-    /// encoding scheme, noise scheme, and decoder), the relevant raw data files used in collation
-    /// have not changed since the last collation. It does so by comparing the last-modified
-    /// timestamp of each raw data file with a previously saved timestamp file. If any mismatch is
-    /// found, the function returns false, indicating that collation should be re-run.
+    /// For each reference, compares a saved timestamp against the lowest available fault-count
+    /// file, using the later accepted/rejected-file timestamp when rejection is supported.
+    /// Missing coverage, strata, rejection files, or mismatched timestamps return false.
+    /// This is a representative-file check, not a check of every stratum or output file.
     ///
     /// @param circuitConfig The circuit configuration string (e.g., "Memory(AVG)").
     /// @param encodingScheme The quantum encoding scheme used in the experiment.
     /// @param noiseScheme The noise model applied during simulation.
     /// @param decoderName The decoder applied to simulation outputs.
-    /// @return True if all data files are unchanged since last collation; false otherwise.
+    /// @return Whether all representative-file timestamps match.
     //////////////////////////////////////////////////////////////////////////////////////////////////
     bool CollationUpToDate(
         const std::string& circuitConfig,
@@ -416,7 +455,8 @@ class Experiment {
     /// @brief Checks whether conditional fault distributions are shared across parameters.
     ///
     /// @param noiseParameters Physical noise parameters to compare.
-    /// @return True when conditioning on fault count gives the same distribution at every parameter.
+    /// @return True when localized conditional sampling distributions agree within 1e-12;
+    ///         also true for fewer than two parameters. This does not compare P(k) itself.
     ////////////////////////////////////////////////////////////
     bool HasSharedConditionalFaultDistribution(
         const std::vector<double>& noiseParameters) const;
@@ -432,25 +472,21 @@ class Experiment {
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Bulk-imports and importance-resamples trial data for multiple target noise parameters.
     ///
-    /// Reads raw simulation trial data for each specified fault count at the `referenceNoiseParameter`,
-    /// then applies rejection sampling (importance resampling) to reweight those same trials for each
-    /// noise level in `targetNoiseParameters`.  Per-target/fault-count results are cached on disk
-    /// (with timestamp files) to skip already-collated data on subsequent calls.
+    /// Reuses cumulative statistics when localized conditional distributions agree. Otherwise
+    /// reads accepted and, when supported, rejected configurations and applies empirical
+    /// probability-ratio rejection for each target. Results are cached per reference, with a
+    /// representative timestamp from the first requested stratum. Cache reuse does not separately
+    /// validate the requested target set, fault-count set, or confidence level.
     ///
     /// @param referanceNoiseParameter  Reference noise parameter at which the original trials were simulated.
     /// @param targetNoiseParameters    A list of noise parameters for which to reweight the reference data.
     /// @param relevantFaultCounts      A set of fault-count values whose trial data should be processed.
     /// @param decoder                  Identifier of the decoder backend used to locate the raw data files.
-    /// @param trialBatchSize           Batch size used when reading or regenerating trial data.
-    /// @param confidenceLevel          Confidence level used when reducing imported statistics.
+    /// @param trialBatchSize           Accepted-row processing batch size; zero becomes one.
+    ///                                Compressed frames are decoded whole; no trials are generated.
+    /// @param confidenceLevel          Percentage of empirical importance-ratio mass used for the cutoff.
     /// @param showProgress             Whether to display progress while importing and resampling trials.
-    /// @return A map from each target noise parameter to a sub-map from fault count to a tuple of:
-    ///         - totalWeightSum,
-    ///         - totalSqrWeightSum,
-    ///         - totalWeightExpectSum,
-    ///         - totalSqrWeightExpectSum,
-    ///         - totalSqrWeightSqrExpectSum,
-    ///         - totalNumTrials.
+    /// @return Statistics keyed first by quantized target noise parameter and then by fault count.
     //////////////////////////////////////////////////////////////////////////////////////////////////
     std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Import(
         const double& referanceNoiseParameter,
@@ -463,14 +499,14 @@ class Experiment {
 
   private:
     ////////////////////////////////////////////////////////////
-    /// @brief Per-decoder/circuit interpolate-mode search state.
+    /// @brief Per-estimator/decoder/circuit interpolate-mode search state.
     ///
-    /// Stores the current endpoint classification and bisection bracket used by
-    /// `AdaptiveSamples` for one decoder/circuit curve.
+    /// Stores the endpoint classification, outstanding doubling probe, and transition
+    /// bracket used by `AdaptiveSamples` for one fitted fault-count curve.
     ////////////////////////////////////////////////////////////
     struct AdaptiveCurveState {
       ////////////////////////////////////////////////////////////
-      /// @brief Mean of the current low-fault-count anchor.
+      /// @brief Mean of the observed or assumed high-fault-count anchor.
       ////////////////////////////////////////////////////////////
       double anchorMean = -1.0;
 
@@ -480,12 +516,12 @@ class Experiment {
       double anchorVariance = 0.0;
 
       ////////////////////////////////////////////////////////////
-      /// @brief Whether the high-fault endpoint was canonicalized to one-half.
+      /// @brief Whether the unresolved high-fault endpoint is assumed to be one-half.
       ////////////////////////////////////////////////////////////
       bool assumedHalfEndpoint = false;
 
       ////////////////////////////////////////////////////////////
-      /// @brief Whether the endpoint appears to sit on a constant plateau.
+      /// @brief Whether the endpoint is sufficiently precise for plateau-stop checks.
       ////////////////////////////////////////////////////////////
       bool constantPlateauEndpoint = false;
 
@@ -500,19 +536,25 @@ class Experiment {
       bool endpointRecorded = false;
 
       ////////////////////////////////////////////////////////////
-      /// @brief Next fault count requested but not yet committed.
+      /// @brief Whether a doubled-search fault count must be observed before advancing.
       ////////////////////////////////////////////////////////////
       bool hasPendingK = false;
+      ////////////////////////////////////////////////////////////
+      /// @brief Doubled-search fault count requested but not yet committed.
+      ////////////////////////////////////////////////////////////
       std::size_t pendingK = 0;
 
       ////////////////////////////////////////////////////////////
-      /// @brief Lower endpoint of the active bisection bracket.
+      /// @brief Whether the curve has a classified transition bracket.
       ////////////////////////////////////////////////////////////
       bool hasBisectBracket = false;
+      ////////////////////////////////////////////////////////////
+      /// @brief Greatest sampled fault count classified as not matching the endpoint.
+      ////////////////////////////////////////////////////////////
       std::size_t bisectLow = 0;
 
       ////////////////////////////////////////////////////////////
-      /// @brief Upper endpoint of the active bisection bracket.
+      /// @brief Smallest sampled fault count classified as matching the endpoint.
       ////////////////////////////////////////////////////////////
       std::size_t bisectHigh = 0;
     };
@@ -564,37 +606,39 @@ class Experiment {
     ////////////////////////////////////////////////////////////
     /// @brief Records interpolate-mode endpoint shape after a max-@c k probe commits.
     ///
-    /// Invoked from @c Converged when @c convergenceThreshold == 0 (probe commit),
-    /// @c interpolateFaultCounts is on, @p faultCount equals @c adaptiveHighK, and the
-    /// endpoint probe has not run yet. Ensures @c convergedFaultCountResults holds each
-    /// max-@c k stratum, then records per-estimator/decoder/circuit endpoint state for
-    /// @c AdaptiveSamples.
+    /// Invoked from @c Converged on a stopping decision or zero-threshold probe commit when
+    /// interpolation is enabled and the high endpoint has not been recorded. If an enabled
+    /// estimator has no endpoint entry, stages available batch statistics, then records
+    /// endpoint state for every estimator/decoder/circuit entry present.
     ///
     /// @param faultCount Active fault count (expected to be @c adaptiveHighK).
     /// @param estimators Enabled estimators whose endpoint strata must be retained.
+    /// @param confidenceLevel Confidence level for endpoint precision.
+    /// @param convergenceThreshold Relative endpoint precision threshold.
     ////////////////////////////////////////////////////////////
     void RecordMaxFaultEndpointStratum(
         std::size_t faultCount,
-        const std::vector<std::string>& estimators);
+        const std::vector<std::string>& estimators,
+        double confidenceLevel,
+        double convergenceThreshold);
 
     ////////////////////////////////////////////////////////////
     /// @brief Records the adaptive curve endpoint state for one decoder/circuit curve.
     ///
-    /// Looks up @c adaptiveHighK in @p faultData, classifies whether the endpoint is a
-    /// low-variance canonical value near `0`, `0.5`, or `1`, and stores either that canonical
-    /// endpoint or an exact assumed `0.5` endpoint in @p curveState.
+    /// Looks up @c adaptiveHighK in @p faultData and retains its measured mean and variance
+    /// when the precision criterion passes; otherwise records an assumed exact 0.5 endpoint.
     ///
-    /// @param circuitConfig Circuit configuration key used to find the ideal anchor.
     /// @param faultData Converged mean/variance values keyed by fault count.
-    /// @param circuitIdeals Ideal observable expectations keyed by circuit configuration.
     /// @param curveState Adaptive curve state to update.
+    /// @param confidenceLevel Confidence level for endpoint precision.
+    /// @param convergenceThreshold Relative endpoint precision threshold.
     /// @return Whether the max-@c k endpoint was available and recorded.
     ////////////////////////////////////////////////////////////
     bool RecordAdaptiveCurveEndpoint(
-        const std::string& circuitConfig,
         const std::map<std::size_t, std::tuple<double, double>>& faultData,
-        const std::unordered_map<std::string, double>& circuitIdeals,
-        AdaptiveCurveState& curveState) const;
+        AdaptiveCurveState& curveState,
+        double confidenceLevel,
+        double convergenceThreshold) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Writes current @c batchStatistics into @c convergedFaultCountResults.
@@ -662,7 +706,7 @@ class Experiment {
     /// Keyed as [estimator][decoderName][circuitConfig] ->
     /// map{ faultCount -> (mean , variance) }.
     /// Populated in Converged() when convergence is achieved; consumed by
-    /// AdaptiveSamples() and exported by Finalize(). Cleared when the
+    /// AdaptiveSamples(). Cleared when the
     /// noise parameter changes in UpdateNoiseParameter().
     ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, std::unordered_map<std::string, std::unordered_map<std::string, std::map<std::size_t, std::tuple<double, double>>>>> convergedFaultCountResults;
@@ -677,18 +721,20 @@ class Experiment {
     std::unordered_map<std::string, std::unordered_map<std::string, std::vector<TrialData>>> batchData;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Rejected fault configurations collected in the most recent Run() batch.
+    ///
+    /// Keyed as [resultIdentifier][circuitConfig] -> configurations. The outer key identifies the
+    /// result stream to which each rejection applies and may represent shared native behavior or a
+    /// decoder-specific result. Run() fills this alongside @c batchData, and Export() persists and
+    /// clears it.
+    ////////////////////////////////////////////////////////////
+    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<SampledFaultConfiguration>>> batchRejectedConfigurations;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Per-batch statistics accumulators for convergence checks.
     ///
-    /// Keyed as [decoderName][circuitConfig] -> vector of tuples,
-    /// where each tuple packs the batch totals in the order:
-    /// ( totalWeightSum,
-    ///   totalSqrWeightSum,
-    ///   totalWeightExpectSum,
-    ///   totalSqrWeightExpectSum,
-    ///   totalSqrWeightSqrExpectSum,
-    ///   totalNumTrials,
-    ///   totalExpectationSum ).
-    /// Appended by Export(); reduced and evaluated in Converged().
+    /// Keyed as [decoderName][circuitConfig]. Export() appends one @c ExperimentStats record per
+    /// completed batch, and Converged() reduces and evaluates those records.
     ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, std::unordered_map<std::string, std::vector<ExperimentStats>>> batchStatistics;
 

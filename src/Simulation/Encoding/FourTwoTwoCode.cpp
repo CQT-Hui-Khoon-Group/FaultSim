@@ -825,53 +825,27 @@ FourTwoTwoCode::ExtractObservableFlips(
   return flips;
 }
 
-bool FourTwoTwoCode::FinalizeAttemptAndCheckAcceptance(
+double FourTwoTwoCode::EvolveAttemptAndConditionOnAcceptance(
     Simulator& state,
-    const PauliEigenstate& initialization) const {
-  (void)(initialization);
-  if (!syndromeMeasurementRecords.empty()) {
-    FourTwoTwoCode* mutableThis = const_cast<FourTwoTwoCode*>(this);
-    mutableThis->syndromeCycleBindingComplete = false;
-    EnsureSyndromeMeasurementCyclesBound(state);
-    for (const FourTwoTwoSyndromeMeasurementRecord& record :
-         syndromeMeasurementRecords) {
-      if (ReadSyndromeSign(state, record) < 0) {
-        return false;
-      }
-    }
-  }
-
-  state().Evolve({idealClosingSyndromeCircuit});
-  const auto& registerByCycle = state().GetMeasurementRegister();
+    const PauliEigenstate& initialization,
+    const SampledFaultConfiguration& faultConfiguration,
+    Noise& noise,
+    const std::size_t endingCycleIndex) const {
+  std::unordered_map<QubitCoordinates, std::int8_t> requiredEigenvalues;
   for (std::size_t block = 0; block < logicalQubitCount; ++block) {
-    const QubitCoordinates xAncilla = GetXAncilla(block);
-    const QubitCoordinates zAncilla = GetZAncilla(block);
-    bool xFound = false;
-    bool zFound = false;
-    std::int8_t xSign = 1;
-    std::int8_t zSign = 1;
-    for (auto cycle = registerByCycle.rbegin(); cycle != registerByCycle.rend(); ++cycle) {
-      if (!xFound && cycle->second.contains(xAncilla)) {
-        xSign = cycle->second.at(xAncilla) < 0 ? -1 : 1;
-        xFound = true;
-      }
-      if (!zFound && cycle->second.contains(zAncilla)) {
-        zSign = cycle->second.at(zAncilla) < 0 ? -1 : 1;
-        zFound = true;
-      }
-      if (xFound && zFound) {
-        break;
-      }
-    }
-    if (!xFound || !zFound) {
-      throw std::runtime_error(
-          "FourTwoTwoCode::FinalizeAttemptAndCheckAcceptance: closing checks were not measured");
-    }
-    if (xSign < 0 || zSign < 0) {
-      return false;
-    }
+    requiredEigenvalues.emplace(GetXAncilla(block), 1);
+    requiredEigenvalues.emplace(GetZAncilla(block), 1);
   }
-  return true;
+  state().BeginPostselectedMeasurements(requiredEigenvalues);
+  try {
+    ErrorCorrectionCodeBase::EvolveAttemptAndConditionOnAcceptance(
+        state, initialization, faultConfiguration, noise, endingCycleIndex);
+    state().Evolve({idealClosingSyndromeCircuit});
+  } catch (...) {
+    state().EndPostselectedMeasurements();
+    throw;
+  }
+  return state().EndPostselectedMeasurements();
 }
 
 std::unique_ptr<EncodingBase> FourTwoTwoCode::Clone() const {

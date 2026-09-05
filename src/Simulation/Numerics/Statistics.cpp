@@ -1,12 +1,11 @@
 ////////////////////////////////////////////////////////////
 /// @file Statistics.cpp
-/// @brief Implementation of high-performance statistical analysis and computational tools for quantum error correction simulations.
+/// @brief Statistical estimators, probability distributions, and sampling implementations.
 ///
 /// This file contains the implementation of statistical functions for quantum error correction analysis
-/// including mean, variance, covariance, skewness, kurtosis, confidence intervals, bootstrapping,
-/// importance sampling estimation, and ratio estimation. The functions are optimized for large-scale
-/// Monte Carlo simulations and importance sampling, fully parallelized using C++ STL execution policies
-/// for efficient quantum error correction performance analysis.
+/// including weighted means, probability distributions, confidence intervals, and
+/// importance-sampling estimators. Selected reductions use STL parallel policies;
+/// iterative probability and fitting calculations are sequential.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -335,12 +334,31 @@ std::function<double(std::size_t)> FitBinomialIsotonic(
     aggregated[faultCount].second += trials;
   }
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Pooled binomial observations with a common fitted acceptance rate.
+  ////////////////////////////////////////////////////////////
   struct IsotonicBlock {
+    ////////////////////////////////////////////////////////////
+    /// @brief First fault count in this pooled block.
+    ////////////////////////////////////////////////////////////
     std::size_t kMin = 0;
+    ////////////////////////////////////////////////////////////
+    /// @brief Last fault count in this pooled block.
+    ////////////////////////////////////////////////////////////
     std::size_t kMax = 0;
+    ////////////////////////////////////////////////////////////
+    /// @brief Sum of accepted counts in the block.
+    ////////////////////////////////////////////////////////////
     double successes = 0.0;
+    ////////////////////////////////////////////////////////////
+    /// @brief Sum of attempted counts in the block.
+    ////////////////////////////////////////////////////////////
     double trials = 0.0;
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns successes/trials, or zero when trials is not positive.
+    /// @return Pooled acceptance rate; zero for a nonpositive attempt count.
+    ////////////////////////////////////////////////////////////
     double Rate() const {
       if (!(trials > 0.0)) {
         return 0.0;

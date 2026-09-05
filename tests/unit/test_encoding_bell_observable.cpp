@@ -1,9 +1,9 @@
 ////////////////////////////////////////////////////////////
 /// @file test_encoding_bell_observable.cpp
-/// @brief Bell-state preparation with +ZZ observable expectation tests for None and CliNR.
+/// @brief Bell-state signed-ZZ probability tests for None and CliNR.
 ///
-/// Verifies that noiseless runs return trialExpectation == 1.0 when the logical
-/// circuit prepares |Phi+> and the observable is +Z0 Z1.
+/// Verifies trialExpectation == 1.0 for the +ZZ projector on |Phi+>, and 0.0
+/// for the -ZZ projector in the direct-encoding case.
 ////////////////////////////////////////////////////////////
 
 #include <gtest/gtest.h>
@@ -20,8 +20,16 @@
 
 namespace {
 
+////////////////////////////////////////////////////////////
+/// @brief Circuit key used for the positive Bell/ZZ fixture.
+////////////////////////////////////////////////////////////
 constexpr const char* BELL_PLUS_ZZ_CIRCUIT_ID = "BellPhiPlus_PlusZZ";
 
+////////////////////////////////////////////////////////////
+/// @brief Build H on qubit {0} followed by CNOT from {0} to {1}.
+///
+/// @return Bell-preparation circuit body.
+////////////////////////////////////////////////////////////
 CircuitLayout BuildLogicalBellPrepBody() {
   CircuitLayout layout;
   layout.push_back({{"H", {{0}}}});
@@ -29,18 +37,42 @@ CircuitLayout BuildLogicalBellPrepBody() {
   return layout;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Build positive ZZ on the two logical qubits.
+///
+/// @return Pauli operator with a positive global sign.
+////////////////////////////////////////////////////////////
 PauliOperator MakeObservablePlusZZ() {
   return PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}};
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Build negative ZZ on the two logical qubits.
+///
+/// @return Pauli operator with a negative global sign.
+////////////////////////////////////////////////////////////
 PauliOperator MakeObservableMinusZZ() {
   return PauliOperator{true, {{{0}, 'Z'}, {{1}, 'Z'}}};
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Build the two logical coordinates {0} and {1}.
+///
+/// @return Two-coordinate register.
+////////////////////////////////////////////////////////////
 std::vector<QubitCoordinates> MakeTwoLogicalQubits() {
   return {{{0}}, {{1}}};
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Populate circuit, initialization/observable, register, and count maps for the Bell fixture.
+///
+/// @param circuitLayouts Circuit identifiers mapped to their instruction layouts.
+/// @param initObs Preparation maps mapped to observable/circuit pairs.
+/// @param logicalQubits Logical register coordinates keyed by circuit identifier.
+/// @param circuitInfo Circuit identifiers mapped to declared logical-qubit counts.
+/// @param body Logical circuit body.
+////////////////////////////////////////////////////////////
 void BuildBellPlusZZInitializeInputs(
     std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
     std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>& initObs,
@@ -58,6 +90,11 @@ void BuildBellPlusZZInitializeInputs(
   circuitInfo[BELL_PLUS_ZZ_CIRCUIT_ID] = 2;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Construct the fixture's depolarizing noise with a zero physical parameter and zero faults.
+///
+/// @return Zero-strength noise object.
+////////////////////////////////////////////////////////////
 Noise MakeNoiselessDepolarizing() {
   std::tuple<double, double, std::size_t> noiseRange{0.0, 0.0, 1};
   Noise noise("Depolarizing", noiseRange);
@@ -65,6 +102,15 @@ Noise MakeNoiselessDepolarizing() {
   return noise;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Run one accepted native-decoder trial and require its circuit entry to exist.
+///
+/// @param enc Encoding wrapper used by the fixture.
+/// @param noise Noise object used by the fixture.
+/// @param circuitConfig Circuit configuration identifier.
+/// @param simulatorIdentifier Simulator backend identifier.
+/// @return Accepted trial's signed-observable +1 outcome probability.
+////////////////////////////////////////////////////////////
 double RunSingleShot(
     Encoding& enc,
     Noise& noise,
@@ -72,16 +118,22 @@ double RunSingleShot(
     const std::string& simulatorIdentifier = "StabilizerState") {
   Decoding decoding({NATIVE_DECODER_IDENTIFIER});
   const auto results = enc().Run(noise, decoding, simulatorIdentifier);
-  if (!results.contains(NATIVE_DECODER_IDENTIFIER)) {
+  if (!results.acceptedTrials.contains(NATIVE_DECODER_IDENTIFIER)) {
     throw std::runtime_error("RunSingleShot: missing native decoder key");
   }
-  const auto& byCircuit = results.at(NATIVE_DECODER_IDENTIFIER);
+  const auto& byCircuit = results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER);
   if (!byCircuit.contains(circuitConfig)) {
     throw std::runtime_error("RunSingleShot: missing circuit result for config: " + circuitConfig);
   }
   return byCircuit.at(circuitConfig).trialExpectation;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Remove the encoding/circuit fixture path beneath the encoding resource directory.
+///
+/// @param encodingScheme Encoding identifier.
+/// @param circuitConfigName Circuit configuration identifier used in the resource path.
+////////////////////////////////////////////////////////////
 void RemoveCliNRStabilizerCache(
     const std::string& encodingScheme,
     const std::string& circuitConfigName) {
@@ -93,6 +145,9 @@ void RemoveCliNRStabilizerCache(
 
 }  // namespace
 
+////////////////////////////////////////////////////////////
+/// @brief Verify unit probability for the +ZZ projector on a noiseless Bell state.
+////////////////////////////////////////////////////////////
 TEST(NoneEncodingBellObservable, PhiPlus_PlusZZ_NoiselessExpectationOne) {
   Noise noise = MakeNoiselessDepolarizing();
   Encoding enc("None");
@@ -115,6 +170,9 @@ TEST(NoneEncodingBellObservable, PhiPlus_PlusZZ_NoiselessExpectationOne) {
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify zero probability for the -ZZ projector on a noiseless Bell state.
+////////////////////////////////////////////////////////////
 TEST(NoneEncodingBellObservable, PhiPlus_MinusZZ_NoiselessExpectationZero) {
   Noise noise = MakeNoiselessDepolarizing();
   Encoding enc("None");
@@ -140,8 +198,14 @@ TEST(NoneEncodingBellObservable, PhiPlus_MinusZZ_NoiselessExpectationZero) {
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Bell-observable tests parameterized by the CliNR encoding identifier.
+////////////////////////////////////////////////////////////
 class CliNREncodingBellObservableTest : public ::testing::TestWithParam<std::string> {};
 
+////////////////////////////////////////////////////////////
+/// @brief Verify CliNR preserves the noiseless Bell state's +ZZ probability.
+////////////////////////////////////////////////////////////
 TEST_P(CliNREncodingBellObservableTest, PhiPlus_PlusZZ_NoiselessExpectationOne) {
   const std::string& encodingScheme = GetParam();
   SCOPED_TRACE("encodingScheme=" + encodingScheme);
@@ -168,8 +232,11 @@ TEST_P(CliNREncodingBellObservableTest, PhiPlus_PlusZZ_NoiselessExpectationOne) 
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Register the CliNR identifiers used by the Bell-observable tests.
+////////////////////////////////////////////////////////////
 INSTANTIATE_TEST_SUITE_P(
-    GateOverhead,
+    SubcircuitCount,
     CliNREncodingBellObservableTest,
     ::testing::Values("CliNR(2.0|1)", "CliNR(4.0|1)"),
     [](const ::testing::TestParamInfo<std::string>& info) {

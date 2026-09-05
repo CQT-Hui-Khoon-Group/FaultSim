@@ -123,6 +123,9 @@ class NonunitaryWithDilutedUnitaryKraus : public ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Writes the indexed axis ensemble to disk.
     ///
+    /// Stores a native uint64 count followed by three native doubles (x, y,
+    /// z) per axis. Opening and writing failures throw.
+    ///
     /// @param filePath Destination binary file.
     ////////////////////////////////////////////////////////////
     void SaveRandomAxesToFile(
@@ -131,14 +134,17 @@ class NonunitaryWithDilutedUnitaryKraus : public ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Loads and validates the indexed axis ensemble.
     ///
+    /// Requires the configured count, finite unit vectors within tolerance,
+    /// and no trailing bytes in the saved native format.
+    ///
     /// @param filePath Source binary file.
     ////////////////////////////////////////////////////////////
     void LoadRandomAxesFromFile(
         const std::filesystem::path& filePath);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Clears only this class's caches that depend on the
-    ///        current `(count|index)` ensemble.
+    /// @brief Attempts to clear channel-directory entries matching this class's
+    ///        current `(count|index)` cache-name prefix.
     ////////////////////////////////////////////////////////////
     void InvalidateEnsembleCaches() const;
 

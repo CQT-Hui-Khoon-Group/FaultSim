@@ -11,9 +11,9 @@
 /// - Configuration file I/O operations
 /// - Error handling and validation
 ///
-/// The tests are designed to check configuration management
-/// for quantum error correction research, covering both theoretical
-/// correctness and practical implementation details.
+/// INI/CLI tests construct Configurator and inspect normalized settings or
+/// expected exceptions. Older identifier and file smoke tests exercise only
+/// generic string splitting or filesystem operations, not component validation.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -36,12 +36,14 @@
 /// - Standardized test configuration files for various components
 /// - Proper cleanup to prevent test interference
 ///
-/// The fixture ensures each test starts with a clean state and has access
-/// to consistent test data, making tests reproducible and isolated.
-/// The temporary directory is used for testing file-based configuration operations.
+/// Setup overwrites the example files; teardown removes the temporary directory
+/// and restores the shared test path globals.
 ///////////////////////////////////////////
 class ConfiguratorTest : public ::testing::Test {
 protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Initialize the per-test fixtures and test environment.
+    ////////////////////////////////////////////////////////////
     void SetUp() override {
         // Create temporary test directory
         testDir = std::filesystem::temp_directory_path() / "FaultSimConfiguratorTest";
@@ -51,12 +53,18 @@ protected:
         CreateTestConfigs();
     }
     
+    ////////////////////////////////////////////////////////////
+    /// @brief Release per-test fixtures and restore the saved test environment.
+    ////////////////////////////////////////////////////////////
     void TearDown() override {
         // Clean up test directory
         std::filesystem::remove_all(testDir);
         ApplyTestPathRedirects();
     }
     
+    ////////////////////////////////////////////////////////////
+    /// @brief Write the fixture's configuration example files.
+    ////////////////////////////////////////////////////////////
     void CreateTestConfigs() {
         // Create test circuit config
         std::filesystem::path circuitConfigPath = testDir / "test_circuit_config.txt";
@@ -83,31 +91,48 @@ protected:
         decoderFile.close();
     }
     
+    ////////////////////////////////////////////////////////////
+    /// @brief Directory holding per-test fixture files.
+    ////////////////////////////////////////////////////////////
     std::filesystem::path testDir;
 };
 
 ///////////////////////////////////////////
-/// @brief Test for configurator construction and basic functionality
-///
-/// This test checks the basic construction and initialization of the
-/// configurator system. It tests:
-/// - Parameter parsing functionality
-/// - Configuration identifier parsing
-/// - Basic configuration validation
-///
-/// The test checks that the configurator can be initialized
-/// and can parse basic configuration parameters without errors.
-/// This is fundamental for the configuration management system.
+/// @brief Construct a configuration and verify PNG defaults and INI/CLI extension precedence.
 ///////////////////////////////////////////
 TEST_F(ConfiguratorTest, ConfiguratorConstruction) {
-    // Note: Configurator requires argc/argv parameters, so we test parameter parsing instead
-    // Test that we can parse parameterized identifiers
-    std::string circuitConfig = "Memory(+X)";
-    auto [circuitType, circuitArgs] = ParseParameterizedIdentifier(circuitConfig);
-    EXPECT_EQ(circuitType, "Memory");
-    EXPECT_FALSE(circuitArgs.empty());
+    const auto iniPath = testDir / "plot_extension.ini";
+    {
+        std::ofstream ini(iniPath);
+        ini << "[CodeInit]\nCircuitLayouts = Memory(+X)\nEncodings = None\n"
+            << "Noises = Depolarizing\nDecoders = Native\nSimulators = StabilizerState\n"
+            << "LogicalMetric = Infidelity\nPhysicalMetric = ChannelInfidelity(WRST)\n"
+            << "[CodeSim]\nBatchSize = 10\nConvergenceThreshold = 0.1\n"
+            << "MinPhysicalMetric = 1e-4\nMaxPhysicalMetric = 1e-3\nResolution = 2\n"
+            << "[DataProcessing]\nSweepFactors = ChannelInfidelity\nConfidenceLevel = 95\n"
+            << "Simulate = False\nCollate = False\nVisualize = False\n"
+            << "ResultsDirectory = " << GetTestResultsPath().string() << '\n'
+            << "DataDirectory = " << GetTestDataPath().string() << '\n'
+            << "LogsDirectory = " << GetTestLoggingPath().string() << '\n';
+    }
+    const std::string filename = iniPath.string();
+    const char* argv[] = {"FaultSim", filename.c_str()};
+    const Configurator defaults(2, const_cast<char**>(argv));
+    EXPECT_EQ(defaults.plotExtension, "png");
+    {
+        std::ofstream ini(iniPath, std::ios::app);
+        ini << "PlotExtension = svg\n";
+    }
+    const Configurator configured(2, const_cast<char**>(argv));
+    EXPECT_EQ(configured.plotExtension, "svg");
+    const char* overrideArgv[] = {"FaultSim", filename.c_str(), "-pe", "pdf"};
+    const Configurator overridden(4, const_cast<char**>(overrideArgv));
+    EXPECT_EQ(overridden.plotExtension, "pdf");
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify regression importance sampling estimator parsing.
+////////////////////////////////////////////////////////////
 TEST_F(ConfiguratorTest, RegressionImportanceSamplingEstimatorParsing) {
     const std::filesystem::path iniPath = testDir / "ris_estimators.ini";
     std::ofstream ini(iniPath);
@@ -166,6 +191,9 @@ TEST_F(ConfiguratorTest, RegressionImportanceSamplingEstimatorParsing) {
         std::invalid_argument);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify noise placement parsing and default.
+////////////////////////////////////////////////////////////
 TEST_F(ConfiguratorTest, NoisePlacementParsingAndDefault) {
     EXPECT_EQ(ParseNoisePlacement("Before"), NoisePlacement::before);
     EXPECT_EQ(ParseNoisePlacement("  bEfOrE  "), NoisePlacement::before);
@@ -303,6 +331,9 @@ TEST_F(ConfiguratorTest, DecompositionApproximationToleranceParsing) {
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify shipped ini examples declare after noise placement.
+////////////////////////////////////////////////////////////
 TEST_F(ConfiguratorTest, ShippedIniExamplesDeclareAfterNoisePlacement) {
     std::filesystem::path configsDirectory = "Configs";
     if (!std::filesystem::exists(configsDirectory)) {
@@ -327,6 +358,9 @@ TEST_F(ConfiguratorTest, ShippedIniExamplesDeclareAfterNoisePlacement) {
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify logical and physical metrics parse and canonicalize.
+////////////////////////////////////////////////////////////
 TEST_F(ConfiguratorTest, LogicalAndPhysicalMetricsParseAndCanonicalize) {
     const auto WriteIni = [this](
                               const std::filesystem::path& iniPath,
@@ -384,6 +418,9 @@ TEST_F(ConfiguratorTest, LogicalAndPhysicalMetricsParseAndCanonicalize) {
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify invalid metric forms throw.
+////////////////////////////////////////////////////////////
 TEST_F(ConfiguratorTest, InvalidMetricFormsThrow) {
     const auto WriteIni = [this](
                               const std::filesystem::path& iniPath,
@@ -437,6 +474,9 @@ TEST_F(ConfiguratorTest, InvalidMetricFormsThrow) {
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify legacy metric keys throw.
+////////////////////////////////////////////////////////////
 TEST_F(ConfiguratorTest, LegacyMetricKeysThrow) {
     const auto WriteIni = [this](
                               const std::filesystem::path& iniPath,
@@ -518,55 +558,11 @@ TEST_F(ConfiguratorTest, LegacyMetricKeysThrow) {
     }
 }
 
-///////////////////////////////////////////
-/// @brief Test for configuration file reading operations
-///
-/// This test checks the configuration file reading functionality
-/// used for loading configuration data from files. It tests:
-/// - File existence validation
-/// - Configuration file accessibility
-/// - File I/O operations
-/// - Configuration data integrity
-///
-/// The test checks that the configurator can read
-/// configuration files and validate their existence and accessibility.
-/// This is crucial for file-based configuration management.
-///////////////////////////////////////////
-TEST_F(ConfiguratorTest, ConfigurationFileReading) {
-    // Note: Configurator requires argc/argv parameters, so we test file operations instead
-    
-    // Test reading circuit configuration
-    std::filesystem::path circuitConfigPath = testDir / "test_circuit_config.txt";
-    EXPECT_TRUE(std::filesystem::exists(circuitConfigPath));
-    
-    // Test reading encoding configuration
-    std::filesystem::path encodingConfigPath = testDir / "test_encoding_config.txt";
-    EXPECT_TRUE(std::filesystem::exists(encodingConfigPath));
-    
-    // Test reading noise configuration
-    std::filesystem::path noiseConfigPath = testDir / "test_noise_config.txt";
-    EXPECT_TRUE(std::filesystem::exists(noiseConfigPath));
-    
-    // Test reading decoder configuration
-    std::filesystem::path decoderConfigPath = testDir / "test_decoder_config.txt";
-    EXPECT_TRUE(std::filesystem::exists(decoderConfigPath));
-}
 
 ///////////////////////////////////////////
-/// @brief Test for parameter parsing functionality
-///
-/// This test checks the parameter parsing functionality used for
-/// extracting configuration parameters from configuration strings. It tests:
-/// - Circuit parameter parsing (Memory operations)
-/// - Encoding parameter parsing (RotatedSurfaceCode parameters)
-/// - Noise parameter parsing (Depolarizing parameters)
-/// - Decoder parameter parsing (MWPM decoder)
-///
-/// The test checks that the configurator can correctly parse and extract
-/// parameters from various configuration strings, which is essential
-/// for expected configuration management and validation.
+/// @brief Check generic type/argument extraction for example component identifiers.
 ///////////////////////////////////////////
-TEST_F(ConfiguratorTest, ParameterParsingFunctionality) {
+TEST_F(ConfiguratorTest, ExampleIdentifiersSplitIntoTypeAndArguments) {
     // Test circuit parameter parsing
     std::string circuitConfig = "Memory(+X)";
     auto [circuitType, circuitArgs] = ParseParameterizedIdentifier(circuitConfig);
@@ -593,20 +589,9 @@ TEST_F(ConfiguratorTest, ParameterParsingFunctionality) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for configuration validation
-///
-/// This test checks the configuration validation functionality used
-/// for checking configuration correctness and consistency. It tests:
-/// - Valid circuit configurations (Memory operations)
-/// - Valid encoding configurations (RotatedSurfaceCode parameters)
-/// - Valid noise configurations (Depolarizing parameters)
-/// - Valid decoder configurations (MWPM decoder)
-///
-/// The test checks that the configurator can validate
-/// configuration parameters and distinguish between valid and invalid
-/// configurations. This is crucial for maintaining configuration integrity.
+/// @brief Inspect parsed example identifiers without validating them through Configurator or component constructors.
 ///////////////////////////////////////////
-TEST_F(ConfiguratorTest, ConfigurationValidation) {
+TEST_F(ConfiguratorTest, ExampleComponentIdentifiersExposeExpectedArguments) {
     // Test valid circuit configurations
     std::vector<std::string> validCircuits = {
         "Memory(+X)",
@@ -677,294 +662,14 @@ TEST_F(ConfiguratorTest, ConfigurationValidation) {
     }
 }
 
-///////////////////////////////////////////
-/// @brief Test for error handling with invalid configurations
-///
-/// This test checks the configurator's error handling capabilities
-/// for invalid configuration inputs. It tests:
-/// - Invalid circuit configurations (InvalidCircuit, InvalidState)
-/// - Invalid encoding configurations (InvalidEncoding, invalid parameters)
-/// - Invalid noise configurations (InvalidNoise, invalid parameters)
-/// - Invalid decoder configurations (InvalidDecoder)
-///
-/// The test checks that the configurator reports malformed
-/// input and can distinguish between valid and invalid configurations.
-/// This is important for error handling in the configuration system.
-///////////////////////////////////////////
-TEST_F(ConfiguratorTest, ErrorHandlingInvalidConfigurations) {
-    // Test invalid circuit configurations
-    std::vector<std::string> invalidCircuits = {
-        "InvalidCircuit",
-        "Memory(InvalidState)",
-        "Random(Invalid)"
-    };
-    
-    for (const auto& circuit : invalidCircuits) {
-        auto [type, args] = ParseParameterizedIdentifier(circuit);
-        
-        if (type == "Memory" && args.find("Invalid") != std::string::npos) {
-            EXPECT_TRUE(true); // Invalid state detected
-        } else if (type == "Random" && args.find("Invalid") != std::string::npos) {
-            EXPECT_TRUE(true); // Invalid random circuit argument detected
-        } else if (type == "InvalidCircuit") {
-            EXPECT_TRUE(true); // Invalid circuit type detected
-        }
-    }
-    
-    // Test invalid encoding configurations
-    std::vector<std::string> invalidEncodings = {
-        "InvalidEncoding",
-        "RotatedSurfaceCode(invalid=5)",
-        "SteaneCode(invalid)"
-    };
-    
-    for (const auto& encoding : invalidEncodings) {
-        auto [type, args] = ParseParameterizedIdentifier(encoding);
-        
-        if (type == "InvalidEncoding") {
-            EXPECT_TRUE(true); // Invalid encoding type detected
-        } else if (type == "RotatedSurfaceCode" && args.find("invalid") != std::string::npos) {
-            EXPECT_TRUE(true); // Invalid parameter detected
-        }
-    }
-    
-    // Test invalid noise configurations
-    std::vector<std::string> invalidNoiseSchemes = {
-        "InvalidNoise",
-        "Depolarizing(Invalid:1)",
-        "Unitary(Invalid)"
-    };
-    
-    for (const auto& noise : invalidNoiseSchemes) {
-        auto [type, args] = ParseParameterizedIdentifier(noise);
-        
-        if (type == "InvalidNoise") {
-            EXPECT_TRUE(true); // Invalid noise type detected
-        } else if (type == "Depolarizing" && args.find("Invalid") != std::string::npos) {
-            EXPECT_TRUE(true); // Invalid parameter detected
-        } else if (type == "Unitary" && args == "Invalid") {
-            EXPECT_TRUE(true); // Invalid parameter detected
-        }
-    }
-    
-    // Test invalid decoder configurations
-    std::vector<std::string> invalidDecoders = {
-        "InvalidDecoder",
-        "MWPM(Invalid)",
-        "Native(Invalid)"
-    };
-    
-    for (const auto& decoder : invalidDecoders) {
-        auto [type, args] = ParseParameterizedIdentifier(decoder);
-        
-        if (type == "InvalidDecoder") {
-            EXPECT_TRUE(true); // Invalid decoder type detected
-        } else if (type == "MWPM" && args.find("Invalid") != std::string::npos) {
-            EXPECT_TRUE(true); // Invalid parameter detected
-        }
-    }
-}
+
+
+
 
 ///////////////////////////////////////////
-/// @brief Test for configuration file format validation
-///
-/// This test checks the configuration file format validation functionality
-/// used for checking configuration files have the correct format. It tests:
-/// - Circuit configuration file format validation
-/// - Encoding configuration file format validation
-/// - Noise configuration file format validation
-/// - Decoder configuration file format validation
-///
-/// The test checks that the configurator can validate
-/// configuration file formats and detect malformed configuration files.
-/// This is important for maintaining configuration file integrity.
+/// @brief Read fixture text lines and split their identifiers with ParseParameterizedIdentifier.
 ///////////////////////////////////////////
-TEST_F(ConfiguratorTest, ConfigurationFileFormatValidation) {
-    // Test that configuration files have the correct format
-    std::filesystem::path circuitConfigPath = testDir / "test_circuit_config.txt";
-    std::ifstream circuitFile(circuitConfigPath);
-    std::string circuitLine;
-    std::getline(circuitFile, circuitLine);
-    circuitFile.close();
-    
-    EXPECT_FALSE(circuitLine.empty());
-    EXPECT_TRUE(circuitLine.find("Memory") != std::string::npos);
-    
-    // Test that encoding config has the correct format
-    std::filesystem::path encodingConfigPath = testDir / "test_encoding_config.txt";
-    std::ifstream encodingFile(encodingConfigPath);
-    std::string encodingLine;
-    std::getline(encodingFile, encodingLine);
-    encodingFile.close();
-    
-    EXPECT_FALSE(encodingLine.empty());
-    EXPECT_TRUE(encodingLine.find("RotatedSurfaceCode") != std::string::npos);
-    
-    // Test that noise config has the correct format
-    std::filesystem::path noiseConfigPath = testDir / "test_noise_config.txt";
-    std::ifstream noiseFile(noiseConfigPath);
-    std::string noiseLine;
-    std::getline(noiseFile, noiseLine);
-    noiseFile.close();
-    
-    EXPECT_FALSE(noiseLine.empty());
-    EXPECT_TRUE(noiseLine.find("Depolarizing") != std::string::npos);
-    
-    // Test that decoder config has the correct format
-    std::filesystem::path decoderConfigPath = testDir / "test_decoder_config.txt";
-    std::ifstream decoderFile(decoderConfigPath);
-    std::string decoderLine;
-    std::getline(decoderFile, decoderLine);
-    decoderFile.close();
-    
-    EXPECT_FALSE(decoderLine.empty());
-    EXPECT_TRUE(decoderLine.find("MWPM") != std::string::npos);
-}
-
-///////////////////////////////////////////
-/// @brief Test for configuration parameter extraction
-///
-/// This test checks the configuration parameter extraction functionality
-/// used for extracting specific parameters from configuration strings. It tests:
-/// - Circuit parameter extraction (Memory operations)
-/// - Encoding parameter extraction (RotatedSurfaceCode parameters)
-/// - Noise parameter extraction (Depolarizing parameters)
-/// - Decoder parameter extraction (MWPM decoder)
-///
-/// The test checks that the configurator can correctly extract
-/// individual parameters from configuration strings, which is essential
-/// for expected configuration processing and validation.
-///////////////////////////////////////////
-TEST_F(ConfiguratorTest, ConfigurationParameterExtraction) {
-    // Test circuit parameter extraction
-    std::string circuitConfig = "Memory(+X)";
-    auto [circuitType, circuitArgs] = ParseParameterizedIdentifier(circuitConfig);
-    
-    EXPECT_EQ(circuitType, "Memory");
-    EXPECT_EQ(circuitArgs, "+X");
-    
-    // Test encoding parameter extraction
-    std::string encodingConfig = "RotatedSurfaceCode(qubits=5,depth=10)";
-    auto [encodingType, encodingArgs] = ParseParameterizedIdentifier(encodingConfig);
-    
-    EXPECT_EQ(encodingType, "RotatedSurfaceCode");
-    EXPECT_EQ(encodingArgs, "qubits=5,depth=10");
-    
-    // Test noise parameter extraction
-    std::string noiseConfig = "Depolarizing(X:1|Y:1|Z:1)";
-    auto [noiseType, noiseArgs] = ParseParameterizedIdentifier(noiseConfig);
-    
-    EXPECT_EQ(noiseType, "Depolarizing");
-    EXPECT_EQ(noiseArgs, "X:1|Y:1|Z:1");
-    
-    // Test decoder parameter extraction
-    std::string decoderConfig = "MWPM";
-    auto [decoderType, decoderArgs] = ParseParameterizedIdentifier(decoderConfig);
-    
-    EXPECT_EQ(decoderType, "MWPM");
-    EXPECT_TRUE(decoderArgs.empty());
-}
-
-///////////////////////////////////////////
-/// @brief Test for configuration parameter validation
-///
-/// This test checks the configuration parameter validation functionality
-/// used for checking parameter correctness and consistency. It tests:
-/// - Circuit parameter validation (Memory operations)
-/// - Encoding parameter validation (RotatedSurfaceCode parameters)
-/// - Noise parameter validation (Depolarizing parameters)
-/// - Decoder parameter validation (MWPM decoder)
-///
-/// The test checks that the configurator can validate
-/// configuration parameters and maintain parameter integrity
-/// across different configuration types.
-///////////////////////////////////////////
-TEST_F(ConfiguratorTest, ConfigurationParameterValidation) {
-    // Test circuit parameter validation
-    std::vector<std::string> circuitConfigs = {
-        "Memory(+X)",
-        "Memory(-Y)",
-        "Memory(+Z)"
-    };
-    
-    for (const auto& config : circuitConfigs) {
-        auto [type, args] = ParseParameterizedIdentifier(config);
-        EXPECT_EQ(type, "Memory");
-        EXPECT_FALSE(args.empty());
-        EXPECT_TRUE(args == "+X" || args == "-X" || args == "+Y" || args == "-Y" || args == "+Z" || args == "-Z");
-    }
-    
-    // Test encoding parameter validation
-    std::vector<std::string> encodingConfigs = {
-        "RotatedSurfaceCode(qubits=5,depth=10)",
-        "RotatedSurfaceCode(qubits=3,depth=5)",
-        "SteaneCode",
-        "None"
-    };
-    
-    for (const auto& config : encodingConfigs) {
-        auto [type, args] = ParseParameterizedIdentifier(config);
-        EXPECT_FALSE(type.empty());
-        
-        if (type == "RotatedSurfaceCode") {
-            EXPECT_FALSE(args.empty());
-            EXPECT_TRUE(args.find("qubits=") != std::string::npos);
-            EXPECT_TRUE(args.find("depth=") != std::string::npos);
-        }
-    }
-    
-    // Test noise parameter validation
-    std::vector<std::string> noiseConfigs = {
-        "Depolarizing(X:1|Y:1|Z:1)",
-        "AmplitudeDamping",
-        "Unitary(X)",
-        "Unitary(Y)",
-        "Unitary(Z)"
-    };
-    
-    for (const auto& config : noiseConfigs) {
-        auto [type, args] = ParseParameterizedIdentifier(config);
-        EXPECT_FALSE(type.empty());
-        
-        if (type == "Depolarizing") {
-            EXPECT_FALSE(args.empty());
-            EXPECT_TRUE(args.find("X:") != std::string::npos);
-            EXPECT_TRUE(args.find("Y:") != std::string::npos);
-            EXPECT_TRUE(args.find("Z:") != std::string::npos);
-        } else if (type == "Unitary") {
-            EXPECT_FALSE(args.empty());
-            EXPECT_TRUE(args == "X" || args == "Y" || args == "Z");
-        }
-    }
-    
-    // Test decoder parameter validation
-    std::vector<std::string> decoderConfigs = {
-        "MWPM",
-        "Native"
-    };
-    
-    for (const auto& config : decoderConfigs) {
-        auto [type, args] = ParseParameterizedIdentifier(config);
-        EXPECT_EQ(type, config);
-        EXPECT_TRUE(args.empty());
-    }
-}
-
-///////////////////////////////////////////
-/// @brief Test for configuration file reading and parsing integration
-///
-/// This test checks the integration between configuration file reading
-/// and parsing functionality. It tests:
-/// - Circuit configuration file reading and parsing
-/// - Encoding configuration file reading and parsing
-/// - Noise configuration file reading and parsing
-/// - Decoder configuration file reading and parsing
-///
-/// The test checks that the configurator can integrate
-/// file reading operations with parameter parsing, providing
-/// a complete configuration management workflow.
-///////////////////////////////////////////
-TEST_F(ConfiguratorTest, ConfigurationFileReadingAndParsingIntegration) {
+TEST_F(ConfiguratorTest, FixtureTextIdentifiersSplitIntoExpectedFields) {
     // Test reading and parsing circuit configuration
     std::filesystem::path circuitConfigPath = testDir / "test_circuit_config.txt";
     std::ifstream circuitFile(circuitConfigPath);
@@ -1011,22 +716,9 @@ TEST_F(ConfiguratorTest, ConfigurationFileReadingAndParsingIntegration) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for configuration parameter combination validation
-///
-/// This test checks the configuration parameter combination validation
-/// functionality used for checking parameter combinations work together
-/// correctly. It tests:
-/// - Circuit parameter combinations (Memory operations)
-/// - Encoding parameter combinations (RotatedSurfaceCode, SteaneCode, None)
-/// - Noise parameter combinations (Depolarizing, AmplitudeDamping, Unitary)
-/// - Decoder parameter combinations (MWPM, Native)
-///
-/// The test checks that the configurator can handle complex parameter
-/// combinations and maintain consistency across different configuration
-/// types. This is important for simulation scenarios that require
-/// multiple configuration components.
+/// @brief Split example identifiers across combinations without validating component compatibility.
 ///////////////////////////////////////////
-TEST_F(ConfiguratorTest, ConfigurationParameterCombinationValidation) {
+TEST_F(ConfiguratorTest, ExampleComponentNamesParseAcrossCombinations) {
     // Test that different parameter combinations work together
     std::vector<std::string> circuitConfigs = {
         "Memory(+X)",
@@ -1092,14 +784,17 @@ TEST_F(ConfiguratorTest, ConfigurationParameterCombinationValidation) {
 }
 
 ///////////////////////////////////////////
-/// @brief configuration file error handling
-///
-/// Verifies configuration file error handling using explicit assertions in this test.
+/// @brief Reject missing and empty configurations; separately check a malformed text file's contents.
 ///////////////////////////////////////////
-TEST_F(ConfiguratorTest, ConfigurationFileErrorHandling) {
+TEST_F(ConfiguratorTest, MissingAndEmptyConfigurationFilesThrow) {
     // Test handling of non-existent configuration files
     std::filesystem::path nonExistentPath = testDir / "non_existent_config.txt";
     EXPECT_FALSE(std::filesystem::exists(nonExistentPath));
+    const std::string nonExistentPathString = nonExistentPath.string();
+    const char* nonExistentArgv[] = {"FaultSim", nonExistentPathString.c_str()};
+    EXPECT_THROW(
+        Configurator(2, const_cast<char**>(nonExistentArgv)),
+        std::runtime_error);
     
     // Test handling of empty configuration files
     std::filesystem::path emptyConfigPath = testDir / "empty_config.txt";
@@ -1112,6 +807,11 @@ TEST_F(ConfiguratorTest, ConfigurationFileErrorHandling) {
     emptyFileRead.close();
     
     EXPECT_TRUE(emptyLine.empty());
+    const std::string emptyConfigPathString = emptyConfigPath.string();
+    const char* emptyConfigArgv[] = {"FaultSim", emptyConfigPathString.c_str()};
+    EXPECT_THROW(
+        Configurator(2, const_cast<char**>(emptyConfigArgv)),
+        std::invalid_argument);
     
     // Test handling of malformed configuration files
     std::filesystem::path malformedConfigPath = testDir / "malformed_config.txt";
@@ -1129,11 +829,9 @@ TEST_F(ConfiguratorTest, ConfigurationFileErrorHandling) {
 }
 
 ///////////////////////////////////////////
-/// @brief configuration parameter edge cases
-///
-/// Verifies configuration parameter edge cases using explicit assertions in this test.
+/// @brief Check identifier splitting for example boundary-value strings without constructing components.
 ///////////////////////////////////////////
-TEST_F(ConfiguratorTest, ConfigurationParameterEdgeCases) {
+TEST_F(ConfiguratorTest, BoundaryValueIdentifierStringsPreserveArguments) {
     // Test edge case circuit configurations
     std::vector<std::string> edgeCaseCircuits = {
         "Memory(+X)",
@@ -1208,6 +906,9 @@ TEST_F(ConfiguratorTest, ConfigurationParameterEdgeCases) {
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify simulators ini and cli parsing.
+////////////////////////////////////////////////////////////
 TEST_F(ConfiguratorTest, SimulatorsIniAndCliParsing) {
     const std::filesystem::path iniPath = testDir / "simulators.ini";
     {
@@ -1260,6 +961,9 @@ TEST_F(ConfiguratorTest, SimulatorsIniAndCliParsing) {
     EXPECT_EQ(cliCfg.simulators[1], "StateVector");
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify force collation defaults ini and cli parsing.
+////////////////////////////////////////////////////////////
 TEST_F(ConfiguratorTest, ForceCollationDefaultsIniAndCliParsing) {
     const auto WriteIni = [this](
                               const std::filesystem::path& iniPath,
@@ -1333,6 +1037,9 @@ TEST_F(ConfiguratorTest, ForceCollationDefaultsIniAndCliParsing) {
     EXPECT_TRUE(shortCliCfg.collate);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify clear data ini and cli parsing.
+////////////////////////////////////////////////////////////
 TEST_F(ConfiguratorTest, ClearDataIniAndCliParsing) {
     const auto WriteIni = [this](
                               const std::filesystem::path& iniPath,

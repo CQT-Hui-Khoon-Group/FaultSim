@@ -2,11 +2,9 @@
 /// @file Localization.hpp
 /// @brief Dynamic interface for noise localization strategies and spatial-temporal noise distribution.
 ///
-/// This file contains the definition of the Localization class, which provides a dynamic interface
-/// for managing noise localization strategies in FaultSim simulations. The class acts as a factory
-/// that dynamically selects and instantiates specific localization implementations including
-/// circuit-level, code-capacity, and phenomenological models, enabling control over
-/// noise homogeneity across qubits, time, space, and quantum gates.
+/// This file defines the runtime localization facade. It normalizes localization identifiers,
+/// constructs registered `LocalizationBase` implementations, and provides uniform access to
+/// policies that place channel instances across circuit locations.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -65,8 +63,7 @@ class Localization {
     /// This constructor initializes the Localization object based on the provided
     /// localization scheme and configuration arguments.
     ///
-    /// @param localizationScheme The localization scheme to be used, formatted as
-    ///                           "LocalizationType(args)" (e.g., "CircuitLevel(param1)").
+    /// @param localizationScheme Registered identifier and optional arguments; empty selects CircuitLevel.
     /// @throws std::invalid_argument If the specified localization type is not implemented.
     ////////////////////////////////////////////////////////////
     Localization(
@@ -75,9 +72,9 @@ class Localization {
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Constructs a unique identifier string for a noise localization scheme.
     ///
-    /// Converts a localization scheme name or configuration into a standardized string suitable
-    /// for use in file and directory names, as well as plot labels. Each localization scheme
-    /// receives a unique, consistent identifier for tracking in the simulation workflow.
+    /// Normalizes arguments for registered schemes and optionally sanitizes the result for paths.
+    /// An empty scheme selects CircuitLevel. Unknown scheme names are preserved here and rejected
+    /// only when constructing the localization implementation.
     ///
     /// Note:
     ///   - Supported localization schemes may include parameters and are normalized into canonical

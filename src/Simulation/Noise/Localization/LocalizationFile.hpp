@@ -30,12 +30,12 @@
 class LocalizationFile : public LocalizationBase {
   public:
     ////////////////////////////////////////////////////////////
-    /// @brief Constructs a LocalizationFile object from an identifier.
+    /// @brief Loads the JSON configuration named by the localization argument.
     ///
-    /// The identifier is expected to have the form `LocalizationFile(name.json)`,
-    /// where the argument names a file under `Configs/Noise/`.
+    /// The facade accepts `LocalizationFile(name.json)` and passes only `name.json` here.
+    /// Relative filenames are resolved against NOISE_CONFIG_DIR; absolute paths remain absolute.
     ///
-    /// @param localizationArgs Configuration filename inside the noise config directory.
+    /// @param localizationArgs Configuration filename or absolute path.
     ////////////////////////////////////////////////////////////
     LocalizationFile(
         const std::string& localizationArgs);
@@ -44,12 +44,13 @@ class LocalizationFile : public LocalizationBase {
     /// @brief Normalizes LocalizationFile arguments.
     ///
     /// @param localizationArgs The localization arguments to normalize.
-    /// @return The normalized localization arguments.
+    /// @return The nonempty argument unchanged.
+    /// @throws std::invalid_argument If the argument is empty.
     ////////////////////////////////////////////////////////////
     static std::string NormalizeArgumentFormat(const std::string& localizationArgs);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Initializes the file-driven localization.
+    /// @brief Builds encoded noise locations from gate rules, including implicit idle identities.
     ///
     /// @param encoding The Encoding object representing the encoded circuit layout.
     /// @param noise The Noise object providing the instantiated channel registry.
@@ -72,7 +73,7 @@ class LocalizationFile : public LocalizationBase {
     ////////////////////////////////////////////////////////////
     /// @brief Returns the required channel identifiers referenced by the file.
     ///
-    /// @return Deduplicated list of normalized channel identifiers.
+    /// @return Sorted, deduplicated list of normalized channel identifiers.
     ////////////////////////////////////////////////////////////
     std::vector<std::string> GetRequiredChannelIdentifiers() const override;
 
@@ -85,7 +86,13 @@ class LocalizationFile : public LocalizationBase {
 
   private:
     ////////////////////////////////////////////////////////////
-    /// @brief Parses the JSON file backing this localization.
+    /// @brief Loads logical selectors, physical gate rules, and optional channel-arity/relative-strength flags.
+    ///
+    /// Requires logicalNoise.gates, logicalNoise.initialization, logicalNoise.measurement,
+    /// and a nonempty physicalNoise array with gateType, channel, and channelInfidelity fields.
+    /// Physical weights must be finite and nonnegative; duplicate gate rules are rejected.
+    /// Optional useTwoQubitChannels defaults to USE_TWO_QUBIT_CHANNELS and
+    /// relativePhysicalMetricValues defaults to true.
     ////////////////////////////////////////////////////////////
     void ParseConfigurationFile();
 

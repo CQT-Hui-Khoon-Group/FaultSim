@@ -1,12 +1,11 @@
 ////////////////////////////////////////////////////////////
 /// @file Main.cpp
-/// @brief Program entry point and orchestration for FaultSim quantum error correction simulation.
+/// @brief Program entry point and orchestration for FaultSim Clifford-circuit simulation.
 ///
 /// This file contains the main function, which serves as the entry point for the FaultSim
-/// quantum error correction simulation program. The main function orchestrates the configured
-/// simulation workflow including configuration initialization, simulation execution,
-/// result collation, data visualization, and program termination with top-level
-/// exception handling.
+/// simulation program. The main function orchestrates the configured workflow including
+/// configuration initialization, simulation execution, result collation, data visualization,
+/// and program termination with top-level exception handling.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -29,11 +28,12 @@
 #include <cstdlib>
 #include <iostream>
 #include <thread>
+#include <unordered_set>
 
 void Welcome(
     const Configurator& cfg) {
   if (!Quiet()) {
-    std::cout << "\nWelcome to FaultSim! A general-purpose fault-tolerant simulator for topological error correction codes.\n"
+    std::cout << "\nWelcome to FaultSim! A general-purpose simulator for noisy Clifford circuits, with specialized support for fault-tolerance protocols.\n"
               << "The configuration file, \"" << cfg.configFile << "\", was successfully loaded.\n\n"
               << "We will now be running the designated procedures.\n\n";
   }
@@ -71,15 +71,26 @@ void Simulate(
             cfg.noisePlacement,
             cfg.decompositionApproximationTolerance);
         if (simulatorIdentifier == "StateVector" && noiseProbe.ContainsNonunitaryEffects()) {
+          if (!Quiet()) {
+            std::cout << "Skipping StateVector simulation for Noise \"" << noise
+                      << "\": StateVector supports only unitary noise channels.\n";
+          }
           continue;
         }
 
         for (const auto& circuitConfig : cfg.circuitConfigs) {
           const auto resolvedCircuitConfigs = Circuit::ResolveCompositeCircuitConfigurations(circuitConfig, noiseProbe);
           for (const auto& resolvedCircuitConfig : resolvedCircuitConfigs) {
+            std::unordered_set<std::string> simulatedEncodingIdentifiers;
             for (const auto& rawEncoding : cfg.encodings) {
-              const auto componentEncodings = Encoding::GetComponentEncodingSchemes(rawEncoding);
+              const auto componentEncodings = Encoding::GetComponentEncodingSchemes(
+                  rawEncoding,
+                  resolvedCircuitConfig,
+                  noiseRange);
               for (const auto& encoding : componentEncodings) {
+                if (!simulatedEncodingIdentifiers.insert(encoding).second) {
+                  continue;
+                }
                 if (!Quiet()) {
                   std::cout << "Simulation Parameters:\n"
                             << "\tSimulator: " << simulatorIdentifier << "\n"
@@ -185,7 +196,8 @@ void Collate(
                     cfg.maxFaultCount,
                     cfg.forceCollation,
                     cfg.noisePlacement,
-                    cfg.decompositionApproximationTolerance);
+                    cfg.decompositionApproximationTolerance,
+                    cfg.convergenceThreshold);
               } catch (const std::exception& e) {
                 std::cerr << "\r\033[K\033[1A\033[2KERROR: Could not collate data for this configuration!\n"
                           << "\t" << e.what() << "\n\n";
@@ -227,7 +239,8 @@ void Conclude() {
 ///
 /// @param argc Argument count supplied by the shell.
 /// @param argv Argument vector supplied by the shell.
-/// @return Process exit code.
+/// @return Failure if an exception reaches this handler; success otherwise. Per-configuration
+///         collation errors are handled within Collate() and do not change this exit code.
 ////////////////////////////////////////////////////////////
 int main(
     int argc,

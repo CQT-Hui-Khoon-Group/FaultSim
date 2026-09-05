@@ -152,27 +152,108 @@ double TrialData::GetNumConfigs() const {
       std::max<std::size_t>(trialFaultConfiguration.size(), 1));
 }
 
+std::ostream& WriteSampledFaultConfiguration(
+    std::ostream& out,
+    const SampledFaultConfiguration& faultConfiguration) {
+  WriteVarUint(out, faultConfiguration.size());
+  for (const auto& [cycleIndex, cycleFaultConfiguration] : faultConfiguration) {
+    WriteVarUint(out, cycleIndex);
+    const auto WriteCycleFaults = [&](const std::pair<std::vector<std::size_t>, std::vector<std::uint16_t>>& cycleFaults) {
+      WriteVarUint(out, cycleFaults.first.size());
+      for (const std::size_t scheduleIndex : cycleFaults.first) {
+        WriteVarUint(out, scheduleIndex);
+      }
+      for (const std::uint16_t labelIndex : cycleFaults.second) {
+        WriteVarUint(out, labelIndex);
+      }
+    };
+    WriteCycleFaults(cycleFaultConfiguration.first);
+    WriteCycleFaults(cycleFaultConfiguration.second);
+  }
+  return out;
+}
+
+bool ReadSampledFaultConfiguration(
+    std::istream& in,
+    SampledFaultConfiguration& faultConfiguration) {
+  faultConfiguration.clear();
+  std::uint64_t numCycles = 0;
+  if (!ReadVarUint(in, numCycles)) {
+    return false;
+  }
+  for (std::uint64_t cycleFaultConfigurationIndex = 0;
+       cycleFaultConfigurationIndex < numCycles;
+       ++cycleFaultConfigurationIndex) {
+    std::uint64_t cycleIndex = 0;
+    if (!ReadVarUint(in, cycleIndex)) {
+      return false;
+    }
+    std::pair<std::vector<std::size_t>, std::vector<std::uint16_t>> preCycleFaults;
+    std::pair<std::vector<std::size_t>, std::vector<std::uint16_t>> postCycleFaults;
+    const auto ReadCycleFaults =
+        [&](std::pair<std::vector<std::size_t>, std::vector<std::uint16_t>>& cycleFaults) -> bool {
+      std::uint64_t faultCount = 0;
+      if (!ReadVarUint(in, faultCount)) {
+        return false;
+      }
+      std::size_t faultCountSize = 0;
+      try {
+        faultCountSize = CheckedIntegerCast<std::size_t>(
+            faultCount,
+            "ReadSampledFaultConfiguration fault count");
+      } catch (const std::overflow_error&) {
+        in.setstate(std::ios::failbit);
+        return false;
+      }
+      cycleFaults.first.resize(faultCountSize);
+      cycleFaults.second.resize(faultCountSize);
+      for (std::size_t faultIndex = 0; faultIndex < faultCountSize; ++faultIndex) {
+        std::uint64_t scheduleIndex = 0;
+        if (!ReadVarUint(in, scheduleIndex)) {
+          return false;
+        }
+        try {
+          cycleFaults.first[faultIndex] = CheckedIntegerCast<std::size_t>(
+              scheduleIndex,
+              "ReadSampledFaultConfiguration schedule index");
+        } catch (const std::overflow_error&) {
+          in.setstate(std::ios::failbit);
+          return false;
+        }
+      }
+      for (std::size_t faultIndex = 0; faultIndex < faultCountSize; ++faultIndex) {
+        std::uint64_t labelIndex = 0;
+        if (!ReadVarUint(in, labelIndex)) {
+          return false;
+        }
+        try {
+          cycleFaults.second[faultIndex] = CheckedIntegerCast<std::uint16_t>(
+              labelIndex,
+              "ReadSampledFaultConfiguration label index");
+        } catch (const std::overflow_error&) {
+          in.setstate(std::ios::failbit);
+          return false;
+        }
+      }
+      return true;
+    };
+    if (!ReadCycleFaults(preCycleFaults) || !ReadCycleFaults(postCycleFaults)) {
+      return false;
+    }
+    faultConfiguration.emplace(
+        cycleIndex,
+        std::make_pair(std::move(preCycleFaults), std::move(postCycleFaults)));
+  }
+  return true;
+}
+
 std::ostream& TrialData::Write(std::ostream& out) const {
   out.write(reinterpret_cast<const char*>(&trialWeight), sizeof(trialWeight));
   out.write(reinterpret_cast<const char*>(&trialExpectation), sizeof(trialExpectation));
-  WriteVarUint(out, numRejections);
+  out.write(reinterpret_cast<const char*>(&configurationAcceptanceProbability), sizeof(configurationAcceptanceProbability));
   WriteVarUint(out, trialFaultConfiguration.size());
   for (const auto& faultConfiguration : trialFaultConfiguration) {
-    WriteVarUint(out, faultConfiguration.size());
-    for (const auto& [cycleIndex, cycleFaultConfiguration] : faultConfiguration) {
-      WriteVarUint(out, cycleIndex);
-      const auto WriteCycleFaults = [&](const std::pair<std::vector<std::size_t>, std::vector<std::uint16_t>>& cycleFaults) {
-        WriteVarUint(out, cycleFaults.first.size());
-        for (const std::size_t scheduleIndex : cycleFaults.first) {
-          WriteVarUint(out, scheduleIndex);
-        }
-        for (const std::uint16_t labelIndex : cycleFaults.second) {
-          WriteVarUint(out, labelIndex);
-        }
-      };
-      WriteCycleFaults(cycleFaultConfiguration.first);
-      WriteCycleFaults(cycleFaultConfiguration.second);
-    }
+    WriteSampledFaultConfiguration(out, faultConfiguration);
   }
   return out;
 }
@@ -185,8 +266,8 @@ std::istream& TrialData::Read(std::istream& in) {
   }
   in.read(reinterpret_cast<char*>(&trialWeight), sizeof(trialWeight));
   in.read(reinterpret_cast<char*>(&trialExpectation), sizeof(trialExpectation));
-  numRejections = 0;
-  if (!ReadVarUint(in, numRejections)) {
+  in.read(reinterpret_cast<char*>(&configurationAcceptanceProbability), sizeof(configurationAcceptanceProbability));
+  if (!in) {
     return in;
   }
   std::uint64_t outerSize = 0;
@@ -204,71 +285,8 @@ std::istream& TrialData::Read(std::istream& in) {
   }
   trialFaultConfiguration.resize(outerSizeCount);
   for (auto& faultConfiguration : trialFaultConfiguration) {
-    std::uint64_t numCycles = 0;
-    if (!ReadVarUint(in, numCycles)) {
+    if (!ReadSampledFaultConfiguration(in, faultConfiguration)) {
       return in;
-    }
-    for (std::uint64_t cycleFaultConfigurationIndex = 0; cycleFaultConfigurationIndex < numCycles;
-         ++cycleFaultConfigurationIndex) {
-      std::uint64_t cycleIndex = 0;
-      if (!ReadVarUint(in, cycleIndex)) {
-        return in;
-      }
-      std::pair<std::vector<std::size_t>, std::vector<std::uint16_t>> preCycleFaults;
-      std::pair<std::vector<std::size_t>, std::vector<std::uint16_t>> postCycleFaults;
-      const auto ReadCycleFaults =
-          [&](std::pair<std::vector<std::size_t>, std::vector<std::uint16_t>>& cycleFaults) -> bool {
-        std::uint64_t faultCount = 0;
-        if (!ReadVarUint(in, faultCount)) {
-          return false;
-        }
-        std::size_t faultCountSize = 0;
-        try {
-          faultCountSize = CheckedIntegerCast<std::size_t>(
-              faultCount,
-              "TrialData::Read cycle fault count");
-        } catch (const std::overflow_error&) {
-          in.setstate(std::ios::failbit);
-          return false;
-        }
-        cycleFaults.first.resize(faultCountSize);
-        cycleFaults.second.resize(faultCountSize);
-        for (std::size_t faultIndex = 0; faultIndex < faultCountSize; ++faultIndex) {
-          std::uint64_t scheduleIndex = 0;
-          if (!ReadVarUint(in, scheduleIndex)) {
-            return false;
-          }
-          try {
-            cycleFaults.first[faultIndex] = CheckedIntegerCast<std::size_t>(
-                scheduleIndex,
-                "TrialData::Read fault schedule index");
-          } catch (const std::overflow_error&) {
-            in.setstate(std::ios::failbit);
-            return false;
-          }
-        }
-        for (std::size_t faultIndex = 0; faultIndex < faultCountSize; ++faultIndex) {
-          std::uint64_t labelIndex = 0;
-          if (!ReadVarUint(in, labelIndex)) {
-            return false;
-          }
-          try {
-            cycleFaults.second[faultIndex] = CheckedIntegerCast<std::uint16_t>(
-                labelIndex,
-                "TrialData::Read fault label index");
-          } catch (const std::overflow_error&) {
-            in.setstate(std::ios::failbit);
-            return false;
-          }
-        }
-        return true;
-      };
-      if (!ReadCycleFaults(preCycleFaults) || !ReadCycleFaults(postCycleFaults)) {
-        return in;
-      }
-      faultConfiguration.emplace(
-          cycleIndex,
-          std::make_pair(std::move(preCycleFaults), std::move(postCycleFaults)));
     }
   }
   return in;

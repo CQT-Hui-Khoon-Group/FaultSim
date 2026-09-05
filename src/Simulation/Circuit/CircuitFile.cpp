@@ -230,6 +230,41 @@ std::vector<std::string> CircuitFile::GetComponentCircuitConfigurations(
   return {ConstructParameterizedIdentifier("CircuitFile", NormalizeArgumentFormat(circuitArgs))};
 }
 
+std::pair<std::size_t, std::size_t> CircuitFile::GetLogicalQubitAndGateCount(
+    const std::string& circuitArgs) {
+  const CircuitLayout circuitLayout =
+      LoadCircuitFile(ResolveCircuitFilePath(circuitArgs));
+  const std::set<QubitCoordinates> logicalQubits =
+      GetQubitCoordinates(circuitLayout);
+  if (logicalQubits.empty()) {
+    throw std::invalid_argument(
+        "CircuitFile::GetLogicalQubitAndGateCount: circuit has no logical qubits");
+  }
+
+  const std::size_t initializationCycleCount =
+      PauliEigenstateAndLeadingPrepCycleCount(
+          circuitLayout,
+          logicalQubits).second;
+  std::size_t measurementCycleCount = 0;
+  for (std::size_t cycleIndex = circuitLayout.size();
+       cycleIndex > initializationCycleCount;
+       --cycleIndex) {
+    std::string operation;
+    if (!TryExtractSingleCycleUnaryOperation(
+            circuitLayout[cycleIndex - 1],
+            CIRCUIT_FILE_LOGICAL_MEASUREMENT_PRIMITIVE_NAMES,
+            operation)) {
+      break;
+    }
+    ++measurementCycleCount;
+  }
+
+  const auto bodyBegin = circuitLayout.begin() + initializationCycleCount;
+  const auto bodyEnd = circuitLayout.end() - measurementCycleCount;
+  const CircuitLayout bodyCircuitLayout(bodyBegin, bodyEnd);
+  return {logicalQubits.size(), CountCircuitGates(bodyCircuitLayout)};
+}
+
 bool CircuitFile::HasSPAMErrors(
     const std::string& circuitArgs,
     Noise& noise) {

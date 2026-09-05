@@ -70,6 +70,9 @@ CombinedPlotResult TryGenerateSimulatorPerformanceCombinedPlot() {
   return CombinedPlotResult::generated;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Generate a combined plot from available backend benchmark results; skip when none exist.
+////////////////////////////////////////////////////////////
 TEST(SimulatorPerformanceCombinedPlot, OverlayAvailableBackends) {
   const CombinedPlotResult result = TryGenerateSimulatorPerformanceCombinedPlot();
   if (result == CombinedPlotResult::skippedNoData) {

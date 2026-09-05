@@ -24,21 +24,42 @@ std::size_t FourTwoTwoCodeTestProbe::GetFinalizeAttemptCallCount() const {
   return finalizeAttemptCallCount;
 }
 
-bool FourTwoTwoCodeTestProbe::CheckFourTwoTwoAcceptance(
-    Simulator& state,
-    const PauliEigenstate& initialization) const {
-  return FourTwoTwoCode::FinalizeAttemptAndCheckAcceptance(state, initialization);
+void FourTwoTwoCodeTestProbe::SetRejectionsPerInitialization(const std::size_t count) {
+  rejectionsPerInitialization = count;
+  attemptCounts.clear();
 }
 
-bool FourTwoTwoCodeTestProbe::FinalizeAttemptAndCheckAcceptance(
+void FourTwoTwoCodeTestProbe::SetAcceptanceProbability(const double probability) {
+  acceptanceProbability = probability;
+}
+
+std::size_t FourTwoTwoCodeTestProbe::GetAttemptCount(const PauliEigenstate& initialization) const {
+  const auto found = attemptCounts.find(initialization);
+  return found == attemptCounts.end() ? 0 : found->second;
+}
+
+double FourTwoTwoCodeTestProbe::CheckFourTwoTwoAcceptance(
     Simulator& state,
-    const PauliEigenstate& initialization) const {
-  (void)(state);
-  (void)(initialization);
+    const PauliEigenstate& initialization,
+    Noise& noise) const {
+  return FourTwoTwoCode::EvolveAttemptAndConditionOnAcceptance(state, initialization, {}, noise, 0);
+}
+
+double FourTwoTwoCodeTestProbe::EvolveAttemptAndConditionOnAcceptance(
+    Simulator& state,
+    const PauliEigenstate& initialization,
+    const SampledFaultConfiguration& faultConfiguration,
+    Noise& noise,
+    const std::size_t endingCycleIndex) const {
+  ErrorCorrectionCodeBase::EvolveAttemptAndConditionOnAcceptance(
+      state, initialization, faultConfiguration, noise, endingCycleIndex);
   ++finalizeAttemptCallCount;
+  if (++attemptCounts[initialization] <= rejectionsPerInitialization) {
+    return 0.0;
+  }
   if (remainingRejectedAttempts > 0) {
     --remainingRejectedAttempts;
-    return false;
+    return 0.0;
   }
-  return true;
+  return acceptanceProbability;
 }

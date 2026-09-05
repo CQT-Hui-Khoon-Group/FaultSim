@@ -22,7 +22,7 @@ Thank you for your interest in contributing to FaultSim! This document outlines 
 ### C++ Standards
 
 - **C++ Standard**: C++23
-- **Compiler**: GCC 14+, Clang 16+, or MSVC 2022
+- **Compiler**: GCC 14+ or Clang 16+
 - **Build System**: CMake 4.1+
 
 ### Code Structure
@@ -39,7 +39,6 @@ Thank you for your interest in contributing to FaultSim! This document outlines 
 /// decisions or architectural considerations.
 ///
 /// Author: Your Name
-/// Date: Month Year
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -113,15 +112,13 @@ class MyComponent : public MyBaseComponent {
 /// including all method definitions and internal helper functions.
 ///
 /// Author: Your Name
-/// Date: Month Year
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
 #include "MyComponent.hpp"
 
 ReturnType MyComponent::MethodName(
-    const ParamType& paramName) 
-    : MyBaseComponent(paramName) {
+    const ParamType& paramName) {
   // Implementation here
   return returnValue;
 }
@@ -176,6 +173,24 @@ auto TransformValue = [](const auto& param) {
 
 ## 📚 Documentation Standards
 
+### Documentation Block Format
+
+Throughout `src` and `tests`, place documentation in standalone `///` blocks
+immediately before the documented declaration, definition, or test. Enclose every
+block with matching slash-only separator lines, including single-line descriptions:
+
+```cpp
+////////////////////////////////////////////////////////////
+/// @brief Description of the documented item.
+////////////////////////////////////////////////////////////
+```
+
+Apply this format to file headers, classes, structs, functions, tests, helpers,
+members, enum values, type aliases, and globals/constants. Indent the entire block
+to match its declaration. Give each member its own preceding block; do not use
+trailing `///<` comments or unframed `/// @brief` lines. Ordinary implementation
+comments explaining local logic may continue to use `//` without separators.
+
 ### Required Documentation Tags
 
 Every public interface must include:
@@ -190,12 +205,11 @@ Every public interface must include:
 /// including all method definitions and internal helper functions.
 ///
 /// Author: Your Name
-/// Date: Month Year
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 ```
 
-#### For Classes
+#### For Classes and Structs
 ```cpp
 ////////////////////////////////////////////////////////////
 /// @class ClassName
@@ -206,11 +220,19 @@ Every public interface must include:
 ////////////////////////////////////////////////////////////
 ```
 
-### For class members
+Use `@struct` for a struct. Describe what a record represents and document each field,
+including units, index ordering, and storage constraints where relevant. Type aliases
+must explain the meaning and order of their elements; constants must explain what
+their values represent. Keep these contracts aligned with the implementation rather
+than implying validation, fallbacks, or library equivalence that the code does not provide.
+
+### For Class and Struct Members
 
 ```cpp
   private:
+    ////////////////////////////////////////////////////////////
     /// @brief description of member variable aMember
+    ////////////////////////////////////////////////////////////
     int aMember;
 ```
 
@@ -243,21 +265,23 @@ Every public interface must include:
 ### Documentation Examples
 
 #### Good Documentation
+
+The following illustrates a hypothetical API contract; document actual functions
+according to their implementation, including their fidelity convention.
+
 ```cpp
 ////////////////////////////////////////////////////////////
 /// @brief Computes the fidelity between two quantum states.
 ///
-/// This function calculates the fidelity \f$F(\rho,\sigma) = Tr(\sqrt{\rho}\sigma\sqrt{\rho})\f$
-/// between two quantum states represented as density matrices.
-/// The computation uses the matrix square root and is optimized
-/// for Hermitian matrices.
+/// Uses the squared Uhlmann fidelity convention:
+/// \f$F(\rho,\sigma) = (\operatorname{Tr}\sqrt{\sqrt{\rho}\sigma\sqrt{\rho}})^2\f$.
+/// Both inputs must be normalized density matrices.
 ///
 /// @param rho First density matrix (must be Hermitian and positive semidefinite).
 /// @param sigma Second density matrix (must be Hermitian and positive semidefinite).
 /// @return Fidelity value in the range [0,1], where 1 indicates identical states.
 /// @throws std::invalid_argument if matrices have different dimensions.
 /// @throws std::runtime_error if matrix operations fail (e.g., non-positive eigenvalues).
-/// @note This function is computationally expensive for large matrices.
 ////////////////////////////////////////////////////////////
 double ComputeFidelity(
     const Eigen::MatrixXcd& rho, 
@@ -356,12 +380,17 @@ Use the pattern: `COMPONENT_NAME_HPP`
 ```
 
 ### Include Order
-1. Project headers
-2. Third-party library headers
-3. Standard library headers
+
+Use the repository's `.clang-format` configuration as the authority. Its include groups are:
+
+1. The corresponding header for a source file, when applicable
+2. Project headers written as `<Simulation/...>`
+3. Quoted GoogleTest headers (`"gtest/..."`) in tests
+4. Remaining angle-bracket headers, including third-party and standard-library headers
+5. Remaining quoted local headers
 
 ```cpp
-#include "EncodingBase.hpp"
+#include <Simulation/Encoding/EncodingBase.hpp>
 
 #include <alglib/interpolation.h>
 #include <Eigen/Dense>
@@ -381,6 +410,49 @@ Use the pattern: `COMPONENT_NAME_HPP`
 #include <regex>
 #include <map>
 ```
+
+Use `clang-format` for code-formatting changes rather than manually maintaining include ordering.
+For documentation-only changes, avoid reformatting unrelated code: this configuration
+can also insert braces and remove parentheses.
+
+## 🧪 Testing Requirements
+
+Configure the native project, build the excluded test target explicitly, and run both registered CTest entries:
+
+```bash
+cmake -S . -B build
+cmake --build build --target tests -j
+ctest --test-dir build --output-on-failure
+```
+
+The application and tests require no Python, Qiskit, or pybind11. Run the test binary
+directly with `(cd build && ./FaultSimTests)` to retain CTest's working directory.
+When upgrading a previously Python-enabled checkout, use a fresh build directory
+such as `build-native` consistently in the configure, build, and test commands.
+
+Native Clifford tests compare signed Pauli-generator images against independent
+retained-layer interpretations, rather than only comparing the state prepared from
+all-zero input. They also check exact small-group coverage and sampling weights,
+declared register width for empty or partially touched bodies, and cache reuse.
+Keep these tests mandatory, not optional runtime-dependent skips. Native seeded
+outputs need not match legacy NumPy/Qiskit outputs; test their own reproducibility
+and unitary action. The large-register benchmark reports timing without imposing
+a machine-dependent timing threshold.
+
+When public documentation changes, also verify the documentation target:
+
+```bash
+cmake --build build --target docs
+```
+
+Review the output for warnings as well as checking the exit status. The default
+Doxygen configuration uses `EXTRACT_ALL = YES`, which suppresses missing-member
+warnings. For a documentation audit, use a temporary configuration with
+`EXTRACT_ALL = NO`, `EXTRACT_PRIVATE = YES`, and `EXTRACT_ANON_NSPACES = YES` to
+check internal helpers too. Local function-scope records still need source review.
+Treat implementation behavior as authoritative: document assumptions, fallback
+conditions, return-value ordering, and serialization details without adding runtime
+changes merely to make an existing comment true.
 
 ## 🔄 Pull Request Process
 
@@ -410,7 +482,8 @@ Brief description of the changes and their purpose.
 - [ ] Documentation update
 
 ## Testing
-- [ ] Manual testing completed
+- [ ] Relevant targeted tests completed
+- [ ] Full CTest suite completed
 
 ## Documentation
 - [ ] Code documentation updated
@@ -450,11 +523,10 @@ Closes #(issue number)
    cd FaultSim
    ```
 
-3. **Set up build environment**
+3. **Install the native prerequisites listed in `README.md`, then configure the native build**
    ```bash
-   mkdir build && cd build
-   cmake ..
-   make -j$(nproc)
+   cmake -S . -B build
+   cmake --build build -j
    ```
 
 4. **Create a feature branch**

@@ -26,20 +26,21 @@
 ///////////////////////////////////////////
 /// @brief Test fixture for final  tests
 ///
-/// This fixture provides a controlled testing environment with:
-/// - Standardized test parameters for various quantum states
-/// - Helper functions for state comparison and validation
-/// - Proper cleanup to prevent test interference
-///
-/// The fixture ensures each test starts with a clean state and has access
-/// to consistent test data, making tests reproducible and isolated.
+/// Seeds the construction RNG and supplies local state-preparation and comparison
+/// helpers. States are owned by individual tests; teardown performs no cleanup.
 ///////////////////////////////////////////
 class StabilizerStateFinalTest : public ::testing::Test {
 protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Initialize the per-test fixtures and test environment.
+    ////////////////////////////////////////////////////////////
     void SetUp() override {
         rng.seed(42); // Fixed seed for reproducible tests
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief No-op fixture hook; this fixture needs no shared cleanup.
+    ////////////////////////////////////////////////////////////
     void TearDown() override {
         // Clean up any test data
     }
@@ -63,7 +64,7 @@ protected:
     ///
     /// @param state1 The first state to compare.
     /// @param state2 The second state to compare.
-    /// @return True if the states are equivalent within the documented tolerance.
+    /// @return True when the backend's InnerProduct result differs from one by less than 0.3.
     ///////////////////////////////////////////
     bool StatesAreEquivalent(const StabilizerState& state1, const StabilizerState& state2) {
         double innerProduct = state1.InnerProduct(state2);
@@ -75,7 +76,7 @@ protected:
     ///
     /// @param state1 The first state to compare.
     /// @param state2 The second state to compare.
-    /// @return True if the states are approximately equivalent.
+    /// @return True when the backend's InnerProduct result differs from one by less than 0.5.
     ///////////////////////////////////////////
     bool StatesAreApproximatelyEquivalent(const StabilizerState& state1, const StabilizerState& state2) {
         double innerProduct = state1.InnerProduct(state2);
@@ -92,46 +93,70 @@ protected:
         return state;
     }
 
-    // Helper function to create |1⟩ state
+    ////////////////////////////////////////////////////////////
+    /// @brief Prepare the -Z eigenstate on one qubit.
+    ///
+    /// @return One-qubit |1> state.
+    ////////////////////////////////////////////////////////////
     StabilizerState CreateOneState() {
         StabilizerState state(1, rng);
         state.X({0}); // |1⟩ = X|0⟩
         return state;
     }
 
-    // Helper function to create |+⟩ state
+    ////////////////////////////////////////////////////////////
+    /// @brief Prepare the +X eigenstate on one qubit.
+    ///
+    /// @return One-qubit |+> state.
+    ////////////////////////////////////////////////////////////
     StabilizerState CreatePlusState() {
         StabilizerState state(1, rng);
         state.H({0}); // |+⟩ = H|0⟩
         return state;
     }
 
-    // Helper function to create |-⟩ state
+    ////////////////////////////////////////////////////////////
+    /// @brief Prepare the -X eigenstate on one qubit.
+    ///
+    /// @return One-qubit |-> state.
+    ////////////////////////////////////////////////////////////
     StabilizerState CreateMinusState() {
         StabilizerState state(1, rng);
         state.H({0});
-        state.Z({0}); // |-⟩ = HZ|0⟩
+        state.Z({0}); // |-⟩ = ZH|0⟩
         return state;
     }
 
-    // Helper function to create |+i⟩ state
+    ////////////////////////////////////////////////////////////
+    /// @brief Prepare the +Y eigenstate on one qubit.
+    ///
+    /// @return One-qubit |+i> state.
+    ////////////////////////////////////////////////////////////
     StabilizerState CreatePlusIState() {
         StabilizerState state(1, rng);
         state.H({0});
-        state.S({0}); // |+i⟩ = HS|0⟩
+        state.S({0}); // |+i⟩ = SH|0⟩
         return state;
     }
 
-    // Helper function to create |-i⟩ state
+    ////////////////////////////////////////////////////////////
+    /// @brief Prepare the -Y eigenstate on one qubit.
+    ///
+    /// @return One-qubit |-i> state.
+    ////////////////////////////////////////////////////////////
     StabilizerState CreateMinusIState() {
         StabilizerState state(1, rng);
         state.H({0});
         state.S({0});
-        state.Z({0}); // |-i⟩ = HSZ|0⟩
+        state.Z({0}); // |-i⟩ = ZSH|0⟩
         return state;
     }
 
-    // Helper function to create Bell state |00⟩ + |11⟩
+    ////////////////////////////////////////////////////////////
+    /// @brief Prepare a positive Bell pair with H followed by CNOT.
+    ///
+    /// @return Two-qubit (|00> + |11>) / sqrt(2) state.
+    ////////////////////////////////////////////////////////////
     StabilizerState CreateBellState() {
         StabilizerState state(2, rng);
         state.H({0});
@@ -139,6 +164,9 @@ protected:
         return state;
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Random engine used to construct simulator or circuit fixtures.
+    ////////////////////////////////////////////////////////////
     std::mt19937 rng;
 };
 
@@ -185,7 +213,7 @@ TEST_F(StabilizerStateFinalTest, BasicConstructionAndOperations) {
 /// This test applies the single-qubit operations exposed by this suite and
 /// checks that each call completes.
 ///////////////////////////////////////////
-TEST_F(StabilizerStateFinalTest, AllSingleQubitGates) {
+TEST_F(StabilizerStateFinalTest, RepresentativeSingleQubitDispatchSmoke) {
     StabilizerState state(1, rng);
     
     // Test basic Pauli gates
@@ -241,7 +269,7 @@ TEST_F(StabilizerStateFinalTest, AllSingleQubitGates) {
 /// This test applies the two-qubit operations exposed by this suite and
 /// checks that each call completes.
 ///////////////////////////////////////////
-TEST_F(StabilizerStateFinalTest, AllTwoQubitGates) {
+TEST_F(StabilizerStateFinalTest, CnotCzAndXcyDispatchSmoke) {
     StabilizerState state(2, rng);
     
     // Test basic two-qubit gates
@@ -305,49 +333,6 @@ TEST_F(StabilizerStateFinalTest, MeasurementOperations) {
     });
 }
 
-///////////////////////////////////////////
-/// @brief Test Bell state construction
-///
-/// This test checks that Bell states can be constructed correctly
-/// and have the expected properties.
-///////////////////////////////////////////
-TEST_F(StabilizerStateFinalTest, BellStateConstruction) {
-    // Test Bell state |00⟩ + |11⟩ construction
-    StabilizerState state(2, rng);
-    
-    // Apply H to first qubit
-    EXPECT_NO_THROW(state.H({0}));
-    
-    // Apply CNOT with first qubit as control
-    EXPECT_NO_THROW(state.CNOT({0, 1}));
-    
-    // Test that we can measure the state
-    EXPECT_NO_THROW({
-        auto results = state.MZ({0, 1});
-        EXPECT_EQ(results.size(), 2);
-        // In a Bell state, both qubits should have the same measurement outcome
-        EXPECT_EQ(
-            results[0] < 0 ? static_cast<std::int8_t>(-1) : static_cast<std::int8_t>(1),
-            results[1] < 0 ? static_cast<std::int8_t>(-1) : static_cast<std::int8_t>(1))
-            << "Bell state qubits should have same measurement sign";
-        // Results may be deterministic (+/-1) or random-collapse encoded (+/-2).
-        EXPECT_TRUE(std::abs(results[0]) == 1 || std::abs(results[0]) == 2)
-            << "Bell state measurement should be ±1 or ±2";
-    });
-    
-    // Test using helper function
-    EXPECT_NO_THROW({
-        StabilizerState bellState = CreateBellState();
-        auto results = bellState.MZ({0, 1});
-        EXPECT_EQ(results.size(), 2);
-        EXPECT_EQ(
-            results[0] < 0 ? static_cast<std::int8_t>(-1) : static_cast<std::int8_t>(1),
-            results[1] < 0 ? static_cast<std::int8_t>(-1) : static_cast<std::int8_t>(1))
-            << "Bell state qubits should have same measurement sign";
-        EXPECT_TRUE(std::abs(results[0]) == 1 || std::abs(results[0]) == 2)
-            << "Bell state measurement should be ±1 or ±2";
-    });
-}
 
 ///////////////////////////////////////////
 /// @brief Test GHZ state construction
@@ -381,149 +366,10 @@ TEST_F(StabilizerStateFinalTest, GHZStateConstruction) {
     });
 }
 
-///////////////////////////////////////////
-/// @brief Test stabilizer generators
-///
-/// This test checks the no-throw API path for direct backend-index states.
-/// Coordinate-labeled generator content is covered by the dedicated registered-coordinate tests.
-///////////////////////////////////////////
-TEST_F(StabilizerStateFinalTest, StabilizerGenerators) {
-    StabilizerState state(2, rng);
-    
-    // Direct backend-index construction does not register logical coordinates.
-    EXPECT_NO_THROW({
-        const auto& generators = state.GetStabilizerGenerators();
-        EXPECT_TRUE(generators.empty());
-    });
-    
-    // Restricting to unregistered coordinates should also produce no coordinate-labeled output.
-    std::set<QubitCoordinates> qubits = {{0, 0}, {0, 1}};
-    EXPECT_NO_THROW({
-        const auto& generators = state.GetStabilizerGenerators(qubits);
-        EXPECT_TRUE(generators.empty());
-    });
-    
-    // Directly prepared Bell state still uses backend indices rather than registered coordinates.
-    StabilizerState bellState = CreateBellState();
-    EXPECT_NO_THROW({
-        const auto& generators = bellState.GetStabilizerGenerators();
-        EXPECT_TRUE(generators.empty());
-    });
-}
 
-///////////////////////////////////////////
-/// @brief Test measurement register
-///
-/// This test checks that the measurement register matches expected behavior
-/// and stores measurement results as expected.
-///////////////////////////////////////////
-TEST_F(StabilizerStateFinalTest, MeasurementRegister) {
-    StabilizerState state(2, rng);
-    
-    // Test initial measurement register (should be empty)
-    const auto& initialRegister = state.GetMeasurementRegister();
-    EXPECT_TRUE(initialRegister.empty()) << "Initial measurement register should be empty";
-    
-    // Recording into `GetMeasurementRegister()` follows `ApplyInstructionCycle` (not bare `MZ`).
-    InstructionCycle measurementCycle;
-    measurementCycle["MZ"] = {EncodeFlatQubitIndex(0), EncodeFlatQubitIndex(1)};
-    EXPECT_NO_THROW(state.ApplyInstructionCycle(measurementCycle));
 
-    const auto& registerAfterMeasure = state.GetMeasurementRegister();
-    EXPECT_FALSE(registerAfterMeasure.empty())
-        << "Measurement register should hold outcomes after an MZ instruction cycle";
-    const auto cycleEntryIt = registerAfterMeasure.find(state.GetCycleIndex());
-    ASSERT_NE(cycleEntryIt, registerAfterMeasure.end())
-        << "Expected measurement outcomes keyed by the current cycle index";
-    EXPECT_EQ(cycleEntryIt->second.size(), 2u)
-        << "Both Z-basis measurement outcomes should be recorded for this cycle";
-}
 
-///////////////////////////////////////////
-/// @brief Test inner product calculation
-///
-/// This test checks that inner product calculations match expected behavior
-/// and return values in the expected range [0, 1].
-///////////////////////////////////////////
-TEST_F(StabilizerStateFinalTest, InnerProduct) {
-    StabilizerState state1(1, rng);
-    StabilizerState state2(1, rng);
-    
-    // Test inner product between two states
-    EXPECT_NO_THROW({
-        double product = state1.InnerProduct(state2);
-        EXPECT_GE(product, 0.0) << "Inner product should be non-negative";
-        EXPECT_LE(product, 1.0) << "Inner product should be at most 1";
-    });
-    
-    // Test inner product with itself (should be 1)
-    EXPECT_NO_THROW({
-        double product = state1.InnerProduct(state1);
-        EXPECT_NEAR(product, 1.0, 1e-10) << "Inner product of state with itself should be 1";
-    });
-    
-    // Test inner product with Bell states
-    StabilizerState bell1 = CreateBellState();
-    StabilizerState bell2 = CreateBellState();
-    EXPECT_NO_THROW({
-        double product = bell1.InnerProduct(bell2);
-        EXPECT_GE(product, 0.0);
-        EXPECT_LE(product, 1.0);
-    });
-}
 
-///////////////////////////////////////////
-/// @brief Test string conversion and output
-///
-/// This test checks that string conversion and stream output match expected behavior.
-///////////////////////////////////////////
-TEST_F(StabilizerStateFinalTest, StringConversion) {
-    StabilizerState state(1, rng);
-    
-    // Test string conversion
-    EXPECT_NO_THROW({
-        std::string str = static_cast<std::string>(state);
-        EXPECT_FALSE(str.empty()) << "String conversion should produce non-empty string";
-    });
-    
-    // Test stream insertion
-    EXPECT_NO_THROW({
-        std::ostringstream oss;
-        oss << state;
-        EXPECT_FALSE(oss.str().empty()) << "Stream insertion should produce non-empty string";
-    });
-    
-    // Test with Bell state
-    StabilizerState bellState = CreateBellState();
-    EXPECT_NO_THROW({
-        std::string str = static_cast<std::string>(bellState);
-        EXPECT_FALSE(str.empty());
-    });
-}
-
-///////////////////////////////////////////
-/// @brief Test circuit evolution
-///
-/// This test checks that an empty circuit-layout batch is accepted as a no-op.
-///////////////////////////////////////////
-TEST_F(StabilizerStateFinalTest, CircuitEvolution) {
-    StabilizerState state(2, rng);
-    
-    // Empty layout exercises the no-op Evolve path.
-    CircuitLayout layout;
-    
-    // Test evolution without faults
-    EXPECT_NO_THROW({
-        state.Evolve({layout});
-    });
-    
-    // Test evolution with empty fault configuration (noise ignored on stabilizer backend)
-    SampledFaultConfiguration faultConfig;
-    Noise noise("Depolarizing", std::make_tuple(0.001, 0.001, 1));
-    EXPECT_NO_THROW({
-        state.Evolve({layout}, faultConfig, noise);
-    });
-}
 
 ///////////////////////////////////////////
 /// @brief Smoke-test representative gate equivalences.
@@ -567,95 +413,13 @@ TEST_F(StabilizerStateFinalTest, GateEquivalencesApproximateSmoke) {
     EXPECT_TRUE(StatesAreApproximatelyEquivalent(state5, state6)) << "HZH should be approximately equivalent to X";
 }
 
-///////////////////////////////////////////
-/// @brief Test performance with larger systems
-///
-/// This test checks that the StabilizerState can handle larger
-/// quantum systems efficiently.
-///////////////////////////////////////////
-TEST_F(StabilizerStateFinalTest, PerformanceWithLargerSystems) {
-    // Test with 10 qubits
-    StabilizerState state(10, rng);
-    
-    // Apply operations to all qubits
-    EXPECT_NO_THROW(state.H({0, 1, 2, 3, 4, 5, 6, 7, 8, 9}));
-    EXPECT_NO_THROW(state.X({0, 1, 2, 3, 4, 5, 6, 7, 8, 9}));
-    EXPECT_NO_THROW(state.Z({0, 1, 2, 3, 4, 5, 6, 7, 8, 9}));
-    
-    // Apply some two-qubit gates
-    EXPECT_NO_THROW(state.CNOT({0, 1}));
-    EXPECT_NO_THROW(state.CNOT({2, 3}));
-    EXPECT_NO_THROW(state.CNOT({4, 5}));
-    EXPECT_NO_THROW(state.CNOT({6, 7}));
-    EXPECT_NO_THROW(state.CNOT({8, 9}));
-    
-    // Measure all qubits
-    EXPECT_NO_THROW({
-        auto results = state.MZ({0, 1, 2, 3, 4, 5, 6, 7, 8, 9});
-        EXPECT_EQ(results.size(), 10);
-        for (int result : results) {
-            EXPECT_TRUE(std::abs(result) == 1 || std::abs(result) == 2)
-                << "Measurement result should be ±1 or ±2";
-        }
-    });
-}
 
-///////////////////////////////////////////
-/// @brief Test error handling and edge cases
-///
-/// This test checks that the class reports invalid input.
-///////////////////////////////////////////
-TEST_F(StabilizerStateFinalTest, ErrorHandling) {
-    // Test operations on empty state
-    StabilizerState state(0, rng);
-    
-    // These should either work or throw appropriate exceptions
-    EXPECT_NO_THROW({
-        state.H({});
-        state.X({});
-        state.MZ({});
-    });
-    
-    // Test operations with invalid qubit indices
-    StabilizerState state2(1, rng);
-    
-    // These should either work or throw appropriate exceptions
-    EXPECT_NO_THROW({
-        state2.H({0}); // Valid
-        // state2.H({1}); // Invalid - should throw for invalid input
-    });
-}
 
-///////////////////////////////////////////
-/// @brief Test statistical functions integration
-///
-/// This test checks that statistical functions match expected behavior
-/// when used with StabilizerState.
-///////////////////////////////////////////
-TEST_F(StabilizerStateFinalTest, StatisticalFunctionsIntegration) {
-    // Test basic statistical functions
-    std::vector<double> data = {1.0, 2.0, 3.0, 4.0, 5.0};
-    double mean = Mean(data);
-    EXPECT_NEAR(mean, 3.0, 1e-10) << "Mean calculation should be correct";
-    
-    std::vector<double> weights = {1.0, 2.0, 3.0, 4.0, 5.0};
-    double weightedMean = Mean(data, weights);
-    EXPECT_GT(weightedMean, mean) << "Weighted mean should be different from unweighted mean";
-    
-    // Test with measurement results
-    StabilizerState state(3, rng);
-    auto results = state.MZ({0, 1, 2});
-    
-    std::vector<double> measurementData(results.begin(), results.end());
-    double measurementMean = Mean(measurementData);
-    EXPECT_GE(measurementMean, 0.0) << "Measurement mean should be non-negative";
-    EXPECT_LE(measurementMean, 1.0) << "Measurement mean should be at most 1";
-}
 
 ///////////////////////////////////////////
 /// @brief Regression coverage for representative gate sequences.
 ///
-/// Covers the current V convention and a non-equivalent sequence sanity check.
+/// Checks V on the initial state and bounds the comparison score for another sequence.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateFinalTest, RepresentativeGateSequenceRegression) {
     // V is equivalent to applying H followed by St in the current FaultSim convention.

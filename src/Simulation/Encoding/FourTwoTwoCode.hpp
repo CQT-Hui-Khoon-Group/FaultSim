@@ -131,13 +131,21 @@ class FourTwoTwoCode : public ErrorCorrectionCodeBase {
         const Simulator& state,
         const PauliEigenstate& referenceInitialization) const override;
 
-    /// @brief Runs the ideal closing checks and accepts only trivial XXXX/ZZZZ signs.
-    /// @param state State after noisy body evolution.
+    ////////////////////////////////////////////////////////////
+    /// @brief Conditions noisy and ideal closing syndrome checks on positive XXXX/ZZZZ signs.
+    /// @param state Prepared state updated to the passing trajectory when possible.
     /// @param initialization Logical preparation reference.
-    /// @return Whether the attempt is accepted.
-    bool FinalizeAttemptAndCheckAcceptance(
+    /// @param faultConfiguration Fault configuration applied to the noisy body.
+    /// @param noise Configured noise and placement policy.
+    /// @param endingCycleIndex Exclusive end of the body before observable readout.
+    /// @return Product of the conditional probabilities of all passing syndrome checks.
+    ////////////////////////////////////////////////////////////
+    double EvolveAttemptAndConditionOnAcceptance(
         Simulator& state,
-        const PauliEigenstate& initialization) const override;
+        const PauliEigenstate& initialization,
+        const SampledFaultConfiguration& faultConfiguration,
+        Noise& noise,
+        std::size_t endingCycleIndex) const override;
 
   private:
     /// @brief Returns the four data coordinates for a block.

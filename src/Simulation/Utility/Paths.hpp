@@ -87,10 +87,13 @@ bool ShouldInvalidateDataCache(
     const std::string& identifier);
 
 ////////////////////////////////////////////
-/// @brief Clears a cache path at most once during the current process.
+/// @brief Attempts to clear a cache path at most once during the current process.
+///
+/// Paths are tracked by normalized absolute spelling. Removal errors are ignored;
+/// an unsuccessful attempt is still recorded and will not be retried.
 ///
 /// @param path Cache file or directory to clear.
-/// @return True if this call performed the clear, false if this path had already been cleared.
+/// @return True for the first attempt, false if the path was previously attempted.
 ////////////////////////////////////////////
 bool ClearCachePath(
     const std::filesystem::path& path);
@@ -120,6 +123,9 @@ bool FileTimestampMatches(
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Writes a file's modification timestamp to a timestamp file.
+///
+/// Stores one native binary std::time_t value after converting the file clock to
+/// system-clock time. This is not a portable timestamp format.
 ///
 /// @param referenceFile The file whose timestamp to store.
 /// @param timestampFile The file to store the timestamp in.

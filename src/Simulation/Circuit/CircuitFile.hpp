@@ -50,7 +50,7 @@ inline std::filesystem::path GetCircuitFileDir() {
 ///
 /// Used to resolve user-supplied circuit paths relative to the project when loading files.
 ///
-/// @return Absolute `std::filesystem::path` to the project root directory.
+/// @return Project-root path inferred from __FILE__; absolute when the compiler records an absolute source path.
 ////////////////////////////////////////////////////////////
 std::filesystem::path GetProjectRootPath();
 
@@ -84,7 +84,8 @@ std::string StripMatchingQuotes(
 ////////////////////////////////////////////////////////////
 /// @brief Splits a comma-separated list into trimmed substrings.
 ///
-/// Empty segments produce empty strings in the result vector.
+/// Empty interior segments are retained. Empty input and a trailing delimiter do
+/// not add a final empty field.
 ///
 /// @param value Comma-separated text (no nested comma escaping).
 /// @return Vector of trimmed fields.
@@ -220,9 +221,10 @@ class CircuitFile : public CircuitBase {
     /// Expects `circuitIdentifier` to be a `CircuitFile(...)` parameterized string; the inner argument is
     /// treated as a filesystem path and resolved via `ResolveCircuitFilePath`, then parsed with
     /// `LoadCircuitFile`. Initialization and observable rows for `Setup` are derived from the **file** layout
-    /// using `InitializationAndObservableLabelsFromLogicalLayout` (implicit `+Z` when no register-wide leading
-    /// reset; empty observable when there is no register-wide terminal Pauli measurement, otherwise inferred
-    /// `+Z`/`+X`/`+Y`). Mixed leading prep primitives or mixed terminal measurement primitives throw.
+    /// using `InitializationAndObservableLabelsFromLogicalLayout`: absent preparation means implicit `+Z`,
+    /// and absent terminal measurement means fidelity. Consecutive unary prep cycles must cover the register;
+    /// terminal readout may cover only part of it. Different qubits may use different Pauli bases;
+    /// conflicting assignments on the same qubit throw.
     ///
     /// Before `Setup`, the layout may be adjusted: register-wide leading resets are removed when logical
     /// initialization is not noisy; when the observable is empty (no file readout / fidelity mode) but the
@@ -259,7 +261,8 @@ class CircuitFile : public CircuitBase {
     /// @brief Returns a canonical string form of the resolved circuit file path.
     ///
     /// Applies `ResolveCircuitFilePath` to `circuitArgs`, then `lexically_normal().generic_string()` so that
-    /// equivalent paths on disk collapse to one form. Used when building stable `CircuitFile(...)` component
+    /// redundant lexical segments are removed; symlinks and relative/absolute aliases are not unified.
+    /// Used when building `CircuitFile(...)` component
     /// identifiers (e.g. `GetComponentCircuitConfigurations`).
     ///
     /// @param circuitArgs Raw path token from the `CircuitFile(...)` argument (same convention as `ResolveCircuitFilePath`).
@@ -333,6 +336,18 @@ class CircuitFile : public CircuitBase {
         const std::string& circuitArgs);
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
+    /// @brief Loads a circuit file and returns logical-register and body-gate counts.
+    ///
+    /// Recognized leading state-preparation cycles and trailing measurement cycles are excluded
+    /// from the logical body gate count. Every remaining nonidentity operation is counted.
+    ///
+    /// @param circuitArgs CircuitFile path argument.
+    /// @return Pair whose first value is logical qubit count and second value is nonidentity body-gate count.
+    //////////////////////////////////////////////////////////////////////////////////////////////////
+    static std::pair<std::size_t, std::size_t> GetLogicalQubitAndGateCount(
+        const std::string& circuitArgs);
+
+    //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief True if any logical prep or Pauli measurement site in the loaded layout is noisy under localization.
     ///
     /// Loads the file, applies the same layout preparation as the `CircuitFile` constructor (strip ideal prep,
@@ -402,8 +417,8 @@ class CircuitFile : public CircuitBase {
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Leading unary Pauli reset inference: returns `(PauliEigenstate, prep cycle count)`.
     ///
-    /// The eigenstate map lists every logical coordinate touched by the peeled leading reset cycles; an empty map
-    /// means implicit `+Z` on the full register with `0` prep cycles consumed. The cycle count is the number of
+    /// The eigenstate map lists the inferred register state, with all-`+Z` represented by an empty map
+    /// even when explicit prep cycles were consumed. The cycle count is the number of
     /// leading layout cycles consumed as prep when inference completes with full-register coverage.
     ///
     /// @param layout Logical layout to inspect from the leading cycles.

@@ -52,14 +52,16 @@ void CircuitBase::Setup(
     const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>& initalStateObservableConfigs,
     bool noisyLogicalInitialization,
     bool noisyLogicalObservables,
-    const std::string& simulatorIdentifier) {
+    const std::string& simulatorIdentifier,
+    std::optional<std::uint64_t> declaredLogicalQubitCount) {
   encoding().Initialize(
       circuitLayouts,
       initalStateObservableConfigs,
       noise,
       noisyLogicalInitialization,
       noisyLogicalObservables,
-      simulatorIdentifier);
+      simulatorIdentifier,
+      declaredLogicalQubitCount);
   noise.localization().Initialize(encoding, noise);
   if (encoding().CheckDecoderSupport(decoding.GetDecoderIdentifiers())) {
     decoding.Initialize(encoding, noise, circuitIdentifier);
@@ -87,7 +89,7 @@ void CircuitBase::Setup(
   }
 }
 
-std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> CircuitBase::Run(
+EncodingRunResult CircuitBase::Run(
     const std::string& simulatorIdentifier) {
   return encoding().Run(noise, decoding, simulatorIdentifier);
 }

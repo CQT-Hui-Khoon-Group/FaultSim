@@ -45,7 +45,7 @@ static constexpr std::array<std::pair<std::size_t, std::size_t>, 3> MEMORY_STATE
 }};
 
 ////////////////////////////////////////////////////////////
-/// @brief Relative tolerance when comparing reference memory noise parameters.
+/// @brief Minimum relative spread of component infidelities for reference-point selection.
 ////////////////////////////////////////////////////////////
 static constexpr double MEMORY_REFERENCE_RELATIVE_TOLERANCE = 0.02;
 
@@ -75,7 +75,7 @@ static constexpr double MEMORY_WORST_INFIDELITY_TOLERANCE = 1e-8;
 static constexpr double MEMORY_UNCERTAINTY_ROUNDOFF_TOLERANCE = 1e-10;
 
 ////////////////////////////////////////////////////////////
-/// @brief Conservative variance fallback used when optimization cannot bound it.
+/// @brief Fallback absolute coefficient bound when a diagonal variance is negligible.
 ////////////////////////////////////////////////////////////
 static constexpr double MEMORY_VARIANCE_BOUND_FALLBACK = 4.0;
 
@@ -227,6 +227,12 @@ std::vector<std::string> Memory::GetComponentCircuitConfigurations(
     return {ConstructParameterizedIdentifier("Memory", Memory::NormalizeArgumentFormat(circuitArgs))};
   }
   return componentConfigs;
+}
+
+std::pair<std::size_t, std::size_t> Memory::GetLogicalQubitAndGateCount(
+    const std::string& circuitArgs) {
+  (void)NormalizeArgumentFormat(circuitArgs);
+  return {1, 0};
 }
 
 bool Memory::HasSPAMErrors(

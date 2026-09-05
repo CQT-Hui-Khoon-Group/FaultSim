@@ -177,7 +177,9 @@ class StateVector : public SimulatorBase {
     /// @brief Measures simulator qubit indices in the Z basis.
     ///
     /// @param qubits Backend qubit IDs to measure.
-    /// @return Measurement outcomes in the same order as @p qubits.
+    /// @return Signed outcomes in qubit order: +/-1 for deterministic measurements,
+    ///         +/-2 when both branches exceed MEASUREMENT_BRANCH_TOLERANCE. Ordinary
+    ///         outcomes use Born probabilities; active controls may select a branch.
     ////////////////////////////////////////////////////////////
     std::vector<std::int8_t> MZ(const std::vector<std::uint64_t>& qubits) override;
 
@@ -186,7 +188,8 @@ class StateVector : public SimulatorBase {
     ///
     /// Builds @f$P@f$ on the register and evaluates the real expectation.
     ///
-    /// @param pauli Signed Pauli on registered coordinates.
+    /// @param pauli Pauli support; its stored sign is ignored. Unknown coordinates
+    ///        may be registered by GetQubitID even though this method is const.
     /// @return Real Pauli expectation in @f$[-1, 1]@f$.
     ////////////////////////////////////////////////////////////
     double PeekPauliExpectation(const PauliOperator& pauli) const override;
@@ -241,7 +244,7 @@ class StateVector : public SimulatorBase {
     Qureg qureg{};
 
     ////////////////////////////////////////////////////////////
-    /// @brief Qubit count passed at construction (register size; not coordinate map size).
+    /// @brief Allocated register width, updated when qubits are appended; not coordinate-map size.
     ////////////////////////////////////////////////////////////
     uint64_t allocatedQubits = 0;
 };

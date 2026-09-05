@@ -57,7 +57,7 @@ extern std::filesystem::path DATA_PATH;
 extern std::filesystem::path RESULTS_PATH;
 
 ////////////////////////////////////////////
-/// Global switch to clear cached artifacts at startup.
+/// Global switch requesting removal when each eligible cache path is first accessed.
 ////////////////////////////////////////////
 extern bool RESET_CACHE;
 
@@ -127,16 +127,6 @@ class Configurator {
     bool verbose;
 
     ///////////////////////////////////////////
-    /// @brief Whether averaging of data states is enabled.
-    ///////////////////////////////////////////
-    bool avgDataStates;
-
-    ///////////////////////////////////////////
-    /// @brief Whether worst-case state simulation is enabled.
-    ///////////////////////////////////////////
-    bool worstCaseState;
-
-    ///////////////////////////////////////////
     /// @brief Whether quick simulation mode is enabled.
     ///////////////////////////////////////////
     bool quickSimulation;
@@ -161,12 +151,12 @@ class Configurator {
     double decompositionApproximationTolerance = 0.0;
 
     ///////////////////////////////////////////
-    /// @brief Maximum configured physical noise parameter to simulate.
+    /// @brief Maximum configured physical-metric value to simulate.
     ///////////////////////////////////////////
     double maxPhysicalMetric;
 
     ///////////////////////////////////////////
-    /// @brief Minimum configured physical noise parameter to simulate.
+    /// @brief Minimum configured physical-metric value to simulate.
     ///////////////////////////////////////////
     double minPhysicalMetric;
 
@@ -176,8 +166,8 @@ class Configurator {
     std::size_t resolution;
 
     ///////////////////////////////////////////
-    /// @brief If true, sparse reference noise parameters plus Import rejection sampling
-    /// (see @c UseRejectionSampling in @c [CodeSim]); if false, simulate each grid point.
+    /// @brief Whether to reuse reference-parameter samples through rejection sampling during import.
+    /// If false, collect samples separately at each configured physical-metric point.
     ///////////////////////////////////////////
     bool useRejectionSampling;
 
@@ -214,7 +204,7 @@ class Configurator {
     double convergenceThreshold;
 
     ///////////////////////////////////////////
-    /// @brief Confidence level for simulation.
+    /// @brief Two-sided confidence level expressed as a percentage.
     ///////////////////////////////////////////
     double confidenceLevel;
 
@@ -261,7 +251,7 @@ class Configurator {
     bool displayLinearReference;
 
     ///////////////////////////////////////////
-    /// @brief Error correction code identifiers to simulate.
+    /// @brief Encoding identifiers to simulate.
     ///////////////////////////////////////////
     std::vector<std::string> encodings;
 
@@ -273,8 +263,8 @@ class Configurator {
     ///////////////////////////////////////////
     /// @brief Placement of noise relative to ordinary ideal operations.
     ///
-    /// Resets always receive noise after the ideal reset and measurements
-    /// always receive noise before the ideal measurement.
+    /// For locations selected as noisy, resets receive noise after the ideal reset
+    /// and measurements receive noise before the ideal measurement.
     ///////////////////////////////////////////
     NoisePlacement noisePlacement;
 
@@ -325,7 +315,8 @@ class Configurator {
     std::string loggingDir;
 
     ///////////////////////////////////////////
-    /// @brief File extension for plots generated during visualization.
+    /// @brief Plot file extension; defaults to png when omitted from the INI file.
+    /// The command-line -pe option takes precedence over PlotExtension.
     ///////////////////////////////////////////
     std::string plotExtension;
 
@@ -346,11 +337,15 @@ class Configurator {
     ///
     /// This constructor parses command-line arguments and loads configuration
     /// files to populate simulation parameters for FaultSim.
+    /// It also updates global data/results/logging paths, cache-clear settings, and logging mode.
+    ///
+    /// Command-line parse errors are printed with usage text and terminate the process
+    /// with exit status 1. Configuration-file errors are reported as exceptions.
     ///
     /// @param argc Number of command-line arguments.
     /// @param argv Array of command-line argument strings.
-    /// @throws std::runtime_error If command-line argument parsing fails.
-    /// @throws std::invalid_argument If required configuration values are missing or invalid.
+    /// @throws std::runtime_error If the configuration file cannot be opened.
+    /// @throws std::invalid_argument If a checked configuration value is missing or invalid.
     ////////////////////////////////////////////////////////////
     Configurator(
         int argc,
@@ -360,8 +355,9 @@ class Configurator {
 ////////////////////////////////////////////////////////////
 /// @brief Parses a comma-separated string into a vector.
 ///
-/// This function splits a string containing comma-separated values into individual
-/// elements and converts them into the appropriate type T.
+/// Clears the output, splits on commas, removes whitespace from each token, and extracts
+/// each value through a string stream (or stringToBool for bool). Extraction success and
+/// trailing characters are not checked; callers must supply valid tokens.
 ///
 /// @tparam T Type of vector elements.
 /// @param input Input string containing comma-separated values.
@@ -375,8 +371,8 @@ void stringToVector(
 ////////////////////////////////////////////////////////////
 /// @brief Converts a string to a boolean value.
 ///
-/// This function converts a string (e.g., "true", "false", "1", "0")
-/// to a boolean value.
+/// Returns true only for the exact strings "true", "True", "yes", and "Yes".
+/// All other strings, including "1", return false; no normalization is performed here.
 ///
 /// @param input Input string representing a boolean value.
 /// @return Converted boolean value.

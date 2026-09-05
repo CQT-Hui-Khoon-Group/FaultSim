@@ -2,10 +2,10 @@
 /// @file CliNR.cpp
 /// @brief Implementation of the CliNR (Clifford Noise Reduction) encoding scheme.
 ///
-/// This file implements the CliNR protocol as described in the paper
+/// This file implements FaultSim's CliNR variant, inspired by the protocol in
 /// "Low-cost noise reduction for Clifford circuits" by Delfosse and Tham.
-/// CliNR provides noise reduction for Clifford circuits using gate teleportation
-/// and random stabilizer measurements with lower overhead than full error correction.
+/// It provides noise reduction for Clifford circuits using gate teleportation and
+/// random stabilizer measurements, with project-specific parameter-selection rules.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -34,8 +34,8 @@
 #include <fstream>
 #include <limits>
 #include <map>
-#include <numeric>
 #include <random>
+#include <set>
 #include <sstream>
 #include <tuple>
 #include <unordered_map>
@@ -44,35 +44,109 @@
 CliNR::CliNR(
     const std::string& encodingArgs,
     const std::string& simulatorIdentifier)
-    : EncodingBase(ConstructParameterizedIdentifier("CliNR", encodingArgs), simulatorIdentifier) {
-  const auto [gateOverheadArg, stabilizerSetArg] = ParseAttributes(encodingArgs);
-  gateOverheadThreshold = gateOverheadArg;
-  if (stabilizerSetArg.size() == 1) {
-    stabilizerSetIndex = stabilizerSetArg[0];
-  } else {
-    throw std::invalid_argument("CliNR::CliNR: cannot initalize CliNR with multiple stabilizer sets: " + encodingArgs);
-  }
+    : EncodingBase(
+          ConstructParameterizedIdentifier(
+              "CliNR",
+              NormalizeArgumentFormat(encodingArgs)),
+          simulatorIdentifier) {
+  const auto [numSubcircuitsArg, stabilizerSetIndexArg] =
+      ParseResolvedAttributes(encodingArgs);
+  numSubcircuits = numSubcircuitsArg;
+  stabilizerSetIndex = stabilizerSetIndexArg;
 }
 
 std::string CliNR::NormalizeArgumentFormat(
     const std::string& encodingArgs) {
+  const auto [left, right] = SplitStringFirstDelimiter(encodingArgs, '|');
+  (void)left;
+  if (!right.empty() && right.find(':') == std::string::npos) {
+    const auto [numSubcircuitsArg, stabilizerSetIndexArg] =
+        ParseResolvedAttributes(encodingArgs);
+    return std::to_string(numSubcircuitsArg) + "|" +
+        std::to_string(stabilizerSetIndexArg);
+  }
+
   const auto [gateOverheadArg, stabilizerSetArg] = ParseAttributes(encodingArgs);
   std::string normalizedArgs = ToFixedPrecisionString(gateOverheadArg);
-  normalizedArgs += "|" + std::to_string(stabilizerSetArg[0]);
-  if (stabilizerSetArg.size() > 1) {
-    normalizedArgs += ":" + std::to_string(stabilizerSetArg.back());
-  }
+  normalizedArgs += "|" + std::to_string(stabilizerSetArg.front()) + ":" +
+      std::to_string(stabilizerSetArg.back());
   return normalizedArgs;
 }
 
 std::vector<std::string> CliNR::GetComponentEncodingSchemes(
-    const std::string& encodingArgs) {
-  const auto [gateOverheadArg, stabilizerSetArg] = ParseAttributes(encodingArgs);
+    const std::string& encodingArgs,
+    const std::size_t numLogicalQubits,
+    const std::size_t gateCount,
+    const std::tuple<double, double, std::size_t>& noiseRange) {
+  const auto [left, right] = SplitStringFirstDelimiter(encodingArgs, '|');
+  (void)left;
+  if (!right.empty() && right.find(':') == std::string::npos) {
+    const auto [numSubcircuitsArg, stabilizerSetIndexArg] =
+        ParseResolvedAttributes(encodingArgs);
+    return {ConstructParameterizedIdentifier(
+        "CliNR",
+        std::to_string(numSubcircuitsArg) + "|" +
+            std::to_string(stabilizerSetIndexArg))};
+  }
+
+  const auto [gateOverhead, stabilizerSetIndices] = ParseAttributes(encodingArgs);
+  const auto [minimumPhysicalMetricValue, maximumPhysicalMetricValue, resolution] = noiseRange;
+  (void)resolution;
+  const std::size_t firstEndpointNumSubcircuits = CalculateNumSubcircuits(
+      gateOverhead,
+      numLogicalQubits,
+      gateCount,
+      minimumPhysicalMetricValue);
+  const std::size_t secondEndpointNumSubcircuits = CalculateNumSubcircuits(
+      gateOverhead,
+      numLogicalQubits,
+      gateCount,
+      maximumPhysicalMetricValue);
+  const std::size_t minimumNumSubcircuits =
+      std::min(firstEndpointNumSubcircuits, secondEndpointNumSubcircuits);
+  const std::size_t maximumNumSubcircuits =
+      std::max(firstEndpointNumSubcircuits, secondEndpointNumSubcircuits);
+
   std::vector<std::string> componentEncodingSchemes;
-  for (const auto& stabilizerSet : stabilizerSetArg) {
-    componentEncodingSchemes.push_back(ConstructParameterizedIdentifier("CliNR", ToFixedPrecisionString(gateOverheadArg) + "|" + std::to_string(stabilizerSet)));
+  for (std::size_t numSubcircuitsArg = minimumNumSubcircuits;; ++numSubcircuitsArg) {
+    for (const std::size_t stabilizerSetIndexArg : stabilizerSetIndices) {
+      componentEncodingSchemes.push_back(ConstructParameterizedIdentifier(
+          "CliNR",
+          std::to_string(numSubcircuitsArg) + "|" +
+              std::to_string(stabilizerSetIndexArg)));
+    }
+    if (numSubcircuitsArg == maximumNumSubcircuits) {
+      break;
+    }
   }
   return componentEncodingSchemes;
+}
+
+std::size_t CliNR::CalculateNumSubcircuits(
+    const double gateOverhead,
+    const std::size_t numLogicalQubits,
+    const std::size_t gateCount,
+    const double physicalMetricValue) {
+  if (!std::isfinite(gateOverhead) || gateOverhead <= 0.0) {
+    throw std::invalid_argument("CliNR::CalculateNumSubcircuits: gate overhead must be positive");
+  }
+  if (numLogicalQubits == 0) {
+    throw std::invalid_argument("CliNR::CalculateNumSubcircuits: logical qubit count must be positive");
+  }
+  if (!std::isfinite(physicalMetricValue) || physicalMetricValue < 0.0) {
+    throw std::invalid_argument("CliNR::CalculateNumSubcircuits: physical metric value must be nonnegative");
+  }
+
+  const double estimatedNumSubcircuits =
+      physicalMetricValue * numLogicalQubits * gateCount /
+      (CLI_NR_NUMERICALLY_DERIVED_SUBCIRCUIT_SCALE * gateOverhead);
+  if (!std::isfinite(estimatedNumSubcircuits) ||
+      estimatedNumSubcircuits > std::numeric_limits<std::size_t>::max()) {
+    throw std::overflow_error(
+        "CliNR::CalculateNumSubcircuits: calculated subcircuit count is too large");
+  }
+  const std::size_t roundedNumSubcircuits = std::ceil(estimatedNumSubcircuits);
+  return std::max(std::size_t{1}, roundedNumSubcircuits);
 }
 
 bool CliNR::CheckRejectionSupport() {
@@ -99,10 +173,9 @@ std::pair<double, std::vector<std::size_t>> CliNR::ParseAttributes(
   }
 
   if (right.find(':') == std::string::npos) {
-    const std::size_t k = ParsePositiveSize(
-        right,
-        "CliNR::ParseAttributes stabilizer set index");
-    return {g, {k}};
+    throw std::invalid_argument(
+        "CliNR::ParseAttributes: parent stabilizer sets require an inclusive range: " +
+        encodingArgs);
   }
 
   const auto [aStr, bStr] = SplitStringFirstDelimiter(right, ':');
@@ -126,6 +199,34 @@ std::pair<double, std::vector<std::size_t>> CliNR::ParseAttributes(
     }
   }
   return {g, std::move(sets)};
+}
+
+std::pair<std::size_t, std::size_t> CliNR::ParseResolvedAttributes(
+    const std::string& encodingArgs) {
+  const auto [numSubcircuitsText, stabilizerSetText] =
+      SplitStringFirstDelimiter(encodingArgs, '|');
+  if (numSubcircuitsText.empty() || stabilizerSetText.empty() ||
+      stabilizerSetText.find(':') != std::string::npos) {
+    throw std::invalid_argument(
+        "CliNR::ParseResolvedAttributes: expected concrete CliNR(t|i): " +
+        encodingArgs);
+  }
+
+  const double parsedNumSubcircuits = ParsePositiveFloatingPoint(
+      numSubcircuitsText,
+      "CliNR::ParseResolvedAttributes subcircuit count");
+  if (std::floor(parsedNumSubcircuits) != parsedNumSubcircuits ||
+      parsedNumSubcircuits > std::numeric_limits<std::size_t>::max()) {
+    throw std::invalid_argument(
+        "CliNR::ParseResolvedAttributes: subcircuit count must be a positive integer: " +
+        numSubcircuitsText);
+  }
+
+  return {
+      static_cast<std::size_t>(parsedNumSubcircuits),
+      ParsePositiveSize(
+          stabilizerSetText,
+          "CliNR::ParseResolvedAttributes stabilizer set index")};
 }
 
 std::unordered_map<QubitCoordinates, std::int8_t> CliNR::DecodeLogicalRegister(
@@ -157,14 +258,184 @@ PauliOperator CliNR::EncodeObservable(
 
 std::vector<std::vector<double>> CliNR::AggregateData(
     const std::string& encodingArgs,
+    const std::string& circuitConfig,
     const std::unordered_map<std::string, std::vector<std::vector<double>>>& componentEncodingResults,
     std::tuple<int, int, int> uncertaintyColumns,
     double confidenceLevel) {
-  (void)(encodingArgs);
-  return UniformAverageKeyedDataVectors(componentEncodingResults, uncertaintyColumns, confidenceLevel);
+  if (componentEncodingResults.empty()) {
+    throw std::invalid_argument("CliNR::AggregateData: no component results");
+  }
+
+  const auto [gateOverhead, requestedStabilizerSetIndices] =
+      ParseAttributes(encodingArgs);
+  const std::set<std::size_t> requestedStabilizerSets(
+      requestedStabilizerSetIndices.begin(),
+      requestedStabilizerSetIndices.end());
+  const auto [numLogicalQubits, gateCount] =
+      Circuit::GetLogicalQubitAndGateCount(circuitConfig);
+
+  std::map<
+      std::size_t,
+      std::unordered_map<std::string, std::vector<std::vector<double>>>>
+      componentResultsByNumSubcircuits;
+  std::map<std::size_t, std::set<std::size_t>>
+      observedStabilizerSetsByNumSubcircuits;
+  for (const auto& [componentEncoding, componentResults] :
+       componentEncodingResults) {
+    const auto [componentType, componentArgs] =
+        ParseParameterizedIdentifier(componentEncoding);
+    if (componentType != "CliNR") {
+      throw std::invalid_argument(
+          "CliNR::AggregateData: unexpected component encoding: " +
+          componentEncoding);
+    }
+    const auto [numSubcircuitsArg, stabilizerSetIndexArg] =
+        ParseResolvedAttributes(componentArgs);
+    if (!requestedStabilizerSets.contains(stabilizerSetIndexArg)) {
+      throw std::invalid_argument(
+          "CliNR::AggregateData: unexpected stabilizer-set index in component: " +
+          componentEncoding);
+    }
+    if (!observedStabilizerSetsByNumSubcircuits[numSubcircuitsArg]
+             .insert(stabilizerSetIndexArg)
+             .second) {
+      throw std::invalid_argument(
+          "CliNR::AggregateData: duplicate concrete component: " +
+          componentEncoding);
+    }
+    componentResultsByNumSubcircuits[numSubcircuitsArg].emplace(
+        componentEncoding,
+        componentResults);
+  }
+
+  std::map<std::size_t, std::vector<std::vector<double>>>
+      averagedResultsByNumSubcircuits;
+  for (const auto& [numSubcircuitsArg, componentResultsForNumSubcircuits] :
+       componentResultsByNumSubcircuits) {
+    if (observedStabilizerSetsByNumSubcircuits.at(numSubcircuitsArg) !=
+        requestedStabilizerSets) {
+      throw std::invalid_argument(
+          "CliNR::AggregateData: missing stabilizer-set component for t=" +
+          std::to_string(numSubcircuitsArg));
+    }
+    averagedResultsByNumSubcircuits.emplace(
+        numSubcircuitsArg,
+        UniformAverageKeyedDataVectors(
+            componentResultsForNumSubcircuits,
+            uncertaintyColumns,
+            confidenceLevel));
+  }
+
+  const auto& referenceResults =
+      averagedResultsByNumSubcircuits.begin()->second;
+  if (referenceResults.empty() || referenceResults.front().empty()) {
+    throw std::invalid_argument("CliNR::AggregateData: empty component result matrix");
+  }
+  const std::size_t numColumns = referenceResults.size();
+  const std::size_t numRows = referenceResults.front().size();
+  std::set<double> physicalMetricValues;
+  for (const double physicalMetricValue : referenceResults.front()) {
+    if (!physicalMetricValues.insert(physicalMetricValue).second) {
+      throw std::invalid_argument(
+          "CliNR::AggregateData: duplicate physical-metric row");
+    }
+  }
+  for (const auto& [numSubcircuitsArg, averagedResults] :
+       averagedResultsByNumSubcircuits) {
+    (void)numSubcircuitsArg;
+    if (averagedResults.size() != numColumns) {
+      throw std::invalid_argument(
+          "CliNR::AggregateData: incompatible component result columns");
+    }
+    for (const auto& column : averagedResults) {
+      if (column.size() != numRows) {
+        throw std::invalid_argument(
+            "CliNR::AggregateData: incompatible component result rows");
+      }
+    }
+    if (averagedResults.front() != referenceResults.front()) {
+      throw std::invalid_argument(
+          "CliNR::AggregateData: mismatched physical-metric values");
+    }
+  }
+
+  std::vector<std::size_t> selectedNumSubcircuits;
+  selectedNumSubcircuits.reserve(numRows);
+  std::size_t minimumRequiredNumSubcircuits =
+      std::numeric_limits<std::size_t>::max();
+  std::size_t maximumRequiredNumSubcircuits = 0;
+  for (const double physicalMetricValue : referenceResults.front()) {
+    const std::size_t numSubcircuitsArg = CalculateNumSubcircuits(
+        gateOverhead,
+        numLogicalQubits,
+        gateCount,
+        physicalMetricValue);
+    selectedNumSubcircuits.push_back(numSubcircuitsArg);
+    minimumRequiredNumSubcircuits =
+        std::min(minimumRequiredNumSubcircuits, numSubcircuitsArg);
+    maximumRequiredNumSubcircuits =
+        std::max(maximumRequiredNumSubcircuits, numSubcircuitsArg);
+  }
+
+  for (std::size_t numSubcircuitsArg = minimumRequiredNumSubcircuits;;
+       ++numSubcircuitsArg) {
+    if (!averagedResultsByNumSubcircuits.contains(numSubcircuitsArg)) {
+      throw std::invalid_argument(
+          "CliNR::AggregateData: missing required t=" +
+          std::to_string(numSubcircuitsArg));
+    }
+    if (numSubcircuitsArg == maximumRequiredNumSubcircuits) {
+      break;
+    }
+  }
+  if (averagedResultsByNumSubcircuits.begin()->first !=
+          minimumRequiredNumSubcircuits ||
+      averagedResultsByNumSubcircuits.rbegin()->first !=
+          maximumRequiredNumSubcircuits) {
+    throw std::invalid_argument(
+        "CliNR::AggregateData: component subcircuit count is outside the required range");
+  }
+
+  std::vector<std::vector<double>> parentResults(numColumns);
+  for (auto& column : parentResults) {
+    column.reserve(numRows);
+  }
+  for (std::size_t rowIndex = 0; rowIndex < numRows; ++rowIndex) {
+    const auto& selectedResults =
+        averagedResultsByNumSubcircuits.at(
+            selectedNumSubcircuits[rowIndex]);
+    for (std::size_t columnIndex = 0; columnIndex < numColumns;
+         ++columnIndex) {
+      parentResults[columnIndex].push_back(
+          selectedResults[columnIndex][rowIndex]);
+    }
+  }
+  return parentResults;
 }
 
-std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> CliNR::Run(
+void CliNR::Initialize(
+    const std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
+    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>& initializationObservableConfigs,
+    Noise& noise,
+    const bool noisyLogicalInitialization,
+    const bool noisyLogicalObservables,
+    const std::string& simulatorIdentifier,
+    std::optional<std::uint64_t> declaredLogicalQubitCount) {
+  if (circuitLayouts.size() != 1) {
+    throw std::invalid_argument(
+        "CliNR::Initialize: exactly one logical circuit layout is required.");
+  }
+  EncodingBase::Initialize(
+      circuitLayouts,
+      initializationObservableConfigs,
+      noise,
+      noisyLogicalInitialization,
+      noisyLogicalObservables,
+      simulatorIdentifier,
+      declaredLogicalQubitCount);
+}
+
+EncodingRunResult CliNR::Run(
     Noise& noise,
     Decoding& decoding,
     const std::string& simulatorIdentifier) {
@@ -173,26 +444,25 @@ std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> CliN
     throw std::runtime_error("CliNR must be initialized before running");
   }
 
-  const QubitCoordinates checkQubit = {0};
-  std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> results;
+  EncodingRunResult results;
 
   const auto& encodedCircuitRef = encodedCircuit;
   const bool isStabilizerSimulation = (simulatorIdentifier == "StabilizerState");
-  TrialData trialData;
-  SampledFaultConfiguration faultConfiguration;
-  double trialWeight = 1.0;
+  SampledFaultConfiguration lastAcceptedFaultConfiguration;
 
-  bool reject = false;
-  std::size_t numRejections = 0;
-  do {
-    if (isStabilizerSimulation) {
-      std::tie(faultConfiguration, trialWeight) = noise.localization().SampleCircuit();
-    }
+  for (const auto& [initialization, observableConfigs] : circuitConfigurations) {
+    bool accepted = false;
+    while (!accepted) {
+      SampledFaultConfiguration faultConfiguration;
+      double trialWeight = 1.0;
+      if (isStabilizerSimulation) {
+        std::tie(faultConfiguration, trialWeight) = noise.localization().SampleCircuit();
+      }
 
-    reject = false;
-    for (const auto& [initialization, observableConfigs] : circuitConfigurations) {
       const std::uint64_t numEncodedQubits = encodedQubitCount;
       Simulator state(simulatorIdentifier, numEncodedQubits);
+      double configurationAcceptanceProbability = 1.0;
+      bool reject = false;
 
       std::size_t currentIndex = 0;
       if (!noisyInitalization) {
@@ -212,28 +482,34 @@ std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> CliN
         state().Evolve({cliffordSubcircuit}, faultConfiguration, noise);
 
         const auto& stabilizerCheckCircuit = encodedCircuitRef[currentIndex++][0];
+        state().BeginConditionedMeasurements();
         state().Evolve({stabilizerCheckCircuit}, faultConfiguration, noise);
-
-        const auto& checkRoundRegister = state().GetMeasurementRegister();
-        if (checkRoundRegister.empty()) {
-          throw std::runtime_error("CliNR::Run: Stabilizer check produced no measurement outcomes");
-        }
+        const std::vector<SimulatorBase::MeasurementResult> measurementResults =
+            state().EndConditionedMeasurements();
         const auto& randomStabilizers = postEntangledRandomStabilizers.at(subcircuitIndex);
-
-        std::size_t randomStabilizerIndex = randomStabilizers.size();
-        for (auto iter = checkRoundRegister.rbegin();
-             iter != checkRoundRegister.rend() && randomStabilizerIndex > 0;
-             iter++) {
-          --randomStabilizerIndex;
-          const std::int8_t measurementOutcome = iter->second.at(checkQubit);
-          const std::int8_t measurementSign = measurementOutcome < 0 ? static_cast<std::int8_t>(-1) : static_cast<std::int8_t>(1);
-          const int randomStabilizerSign = (randomStabilizers[randomStabilizerIndex].first ? -1 : 1);
-          if (measurementSign != randomStabilizerSign) {
+        std::vector<const SimulatorBase::MeasurementResult*> stabilizerMeasurements;
+        stabilizerMeasurements.reserve(randomStabilizers.size());
+        for (const auto& measurement : measurementResults) {
+          if (!measurement.resetMeasurement) {
+            stabilizerMeasurements.push_back(&measurement);
+          }
+        }
+        if (stabilizerMeasurements.size() != randomStabilizers.size()) {
+          throw std::runtime_error(
+              "CliNR::Run: stabilizer-check measurement count does not match the configured checks.");
+        }
+        for (std::size_t stabilizerIndex = 0;
+             stabilizerIndex < randomStabilizers.size();
+             ++stabilizerIndex) {
+          const std::int8_t requiredEigenvalue =
+              randomStabilizers[stabilizerIndex].first ? std::int8_t{-1} : std::int8_t{1};
+          const auto& measurement = *stabilizerMeasurements[stabilizerIndex];
+          configurationAcceptanceProbability *= requiredEigenvalue > 0
+              ? measurement.plusProbability
+              : measurement.minusProbability;
+          if (measurement.measurementEigenvalue != requiredEigenvalue) {
             reject = true;
-            numRejections++;
             break;
-          } else if (std::abs(measurementOutcome) == 2) {
-            numRejections++; // If the measurement was random; then the exists a shot where the measurement doesn't align and would have been rejected.
           }
         }
         if (reject) {
@@ -255,12 +531,20 @@ std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> CliN
         state().Evolve({encodedSwapCircuit});
       }
       if (reject) {
-        break;
+        for (const auto& [observable, circuitConfig] : observableConfigs) {
+          (void)(observable);
+          results.rejectedConfigurations[NATIVE_DECODER_IDENTIFIER][circuitConfig].push_back(
+              faultConfiguration);
+        }
+        continue;
       }
 
+      accepted = true;
+      lastAcceptedFaultConfiguration = faultConfiguration;
+      TrialData trialData;
       trialData.trialWeight = trialWeight;
       trialData.SetFaultConfiguration(faultConfiguration);
-      trialData.numRejections = numRejections;
+      trialData.configurationAcceptanceProbability = configurationAcceptanceProbability;
       for (const auto& [observable, circuitConfig] : observableConfigs) {
         double trialSample = 1.0;
 
@@ -290,10 +574,10 @@ std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> CliN
         }
 
         trialData.trialExpectation = trialSample;
-        results[NATIVE_DECODER_IDENTIFIER][circuitConfig] = trialData;
+        results.acceptedTrials[NATIVE_DECODER_IDENTIFIER][circuitConfig] = trialData;
       }
     }
-  } while (reject);
+  }
 
   if (Verbose() && isStabilizerSimulation) {
     std::filesystem::path faultTex = LOGGING_PATH / "CircuitDiagrams" / GetEncodingIdentifier(true) /
@@ -310,7 +594,7 @@ std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> CliN
         noisyInitalization,
         numSubcircuits,
         encodedSwapCircuit);
-    faultParams.faultConfiguration = &faultConfiguration;
+    faultParams.faultConfiguration = &lastAcceptedFaultConfiguration;
     faultParams.encodedLocalizedSchedule = &noise.localization().GetEncodedLocalizedSchedule();
     ExportCircuitDiagram(faultParams);
   }
@@ -320,7 +604,9 @@ std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> CliN
 
 void CliNR::Setup(
     Noise& noise) {
-  std::tie(numSubcircuits, numRandomStabilizers, encodedQubitCount) = CalculateCliNRParameters(logicalCircuit, noise);
+  (void)noise;
+  std::tie(numRandomStabilizers, encodedQubitCount) =
+      CalculateCliNRParameters(logicalCircuit);
 }
 
 void CliNR::EncodeCircuit(
@@ -459,9 +745,8 @@ std::unique_ptr<EncodingBase> CliNR::Clone() const {
   return std::make_unique<CliNR>(*this);
 }
 
-std::tuple<std::size_t, std::size_t, std::uint64_t> CliNR::CalculateCliNRParameters(
-    const CircuitLayout& circuitLayout,
-    const Noise& noise) {
+std::pair<std::size_t, std::uint64_t> CliNR::CalculateCliNRParameters(
+    const CircuitLayout& circuitLayout) {
   CircuitLayout bodyCircuitLayout = circuitLayout;
 
   if (noisyInitalization) {
@@ -471,87 +756,26 @@ std::tuple<std::size_t, std::size_t, std::uint64_t> CliNR::CalculateCliNRParamet
     bodyCircuitLayout.pop_back();
   }
 
-  // CliNR protocol core parameters derived from the finite expected-cost bound in Appendix B.
-  constexpr std::size_t CLI_NR_COMPLETION_OVERHEAD = 5;   // 5n operations after successful verification.
-  constexpr std::size_t CLI_NR_ENCODING_OVERHEAD = 3;     // 3n qubits for encoding
-  
-  // Extract noise range parameters from the noise object
-  auto [minNoiseRange, maxNoiseRange, resolution] = noise.GetChannelInfidelityRange();
-  
-  // Extract circuit parameters from the layout
-  auto qubitCoordinates = GetQubitCoordinates(bodyCircuitLayout);
-  const std::size_t numLogicalQubits = qubitCoordinates.size();
+  constexpr std::size_t CLI_NR_ENCODING_OVERHEAD = 3;  // 3n qubits for encoding.
+
+  // The initialized register can include wires absent from the body (even identity).
+  const std::uint64_t numLogicalQubits = logicalQubitCount;
   if (numLogicalQubits == 0) {
     throw std::runtime_error("CliNR::CalculateCliNRParameters: logical circuit has no qubits.");
   }
-  std::size_t gateCount = 0;
-  std::size_t identityGateCount = 0;
-  for (const auto& instructionCycle : bodyCircuitLayout) {
-    std::set<QubitCoordinates> usedQubits;
-    for (const auto& [operation, qubits] : instructionCycle) {
-      if (operation == "I" || operation.empty()) {
-        continue;
-      }
-      if (TWO_QUBIT_OPERATIONS.contains(operation)) {
-        gateCount += qubits.size() / 2;
-      } else {
-        gateCount += qubits.size();
-      }
-      for (const auto& qubit : qubits) {
-        usedQubits.insert(qubit);
-      }
-    }
-    identityGateCount += numLogicalQubits - usedQubits.size();
-  }
-  gateCount += identityGateCount;
+  const std::size_t gateCount = CountCircuitGates(bodyCircuitLayout);
   
-  // Calculate fault locations and random stabilizers using CliNR formula
-  std::size_t numRandomStabilizers = 1;
-  const double randomStabilizerEstimate =
-      std::log2(static_cast<double>(gateCount) / numLogicalQubits);
-  if (randomStabilizerEstimate > 1.0) {
-    numRandomStabilizers = std::floor(randomStabilizerEstimate);
-  }
-  std::size_t numSubcircuits = 1;
-  
-  // CliNR algorithm: find optimal number of subcircuits that satisfies gate overhead condition
-  for (std::size_t t = 1; t < bodyCircuitLayout.size(); t++) {
-    const std::size_t splitGateCount = (gateCount + t - 1) / t;
-    
-    // CliNR base cost formula: 3n + split_faults + (n+4)*r.
-    // The numerical CliNR construction samples propagated Bell stabilizer generators,
-    // whose support is bounded by n+1 rather than the theorem's worst-case 2n.
-    const std::size_t stabilizerMeasurementCost = numLogicalQubits + 4;
-    const std::size_t cliNRBaseCost = (CLI_NR_ENCODING_OVERHEAD * numLogicalQubits) +
-                                      splitGateCount +
-                                      (stabilizerMeasurementCost * numRandomStabilizers);
-    
-    // Expected gate overhead for t subcircuits:
-    // t * (5n + m0 / (1 - p)^m0) / s.
-    double gateOverheadUpper = t *
-                               ((CLI_NR_COMPLETION_OVERHEAD * numLogicalQubits) +
-                                (cliNRBaseCost / std::pow(1.0 - maxNoiseRange, cliNRBaseCost))) /
-                               gateCount;
-    
-    double gateOverheadLower = t *
-                               ((CLI_NR_COMPLETION_OVERHEAD * numLogicalQubits) +
-                                (cliNRBaseCost / std::pow(1.0 - minNoiseRange, cliNRBaseCost))) /
-                               gateCount;
-
-    // Check if both noise bounds satisfy the CliNR gate overhead condition
-    if (gateOverheadUpper <= gateOverheadThreshold) {
-      if (gateOverheadLower > gateOverheadThreshold) {
-        throw std::runtime_error("CliNR::CalculateCliNRParameters: Gate overhead condition not satisfied. Noise range too large.");
-      }
-      numSubcircuits = t;
-      break;  // Found optimal number of subcircuits
-    }
-  }
+  // Calculate the number of checks from the nonidentity gate-to-qubit ratio.
+  const double gateToQubitRatio = 1.0 * gateCount / numLogicalQubits;
+  const std::size_t numRandomStabilizers =
+      gateToQubitRatio > 1.0
+          ? std::ceil(std::log(gateToQubitRatio))
+          : 1;
 
   // Calculate total encoded qubits using CliNR formula: 3n + 1
   const std::uint64_t numEncodedQubits = (CLI_NR_ENCODING_OVERHEAD * numLogicalQubits) + 1;
   
-  return {numSubcircuits, numRandomStabilizers, numEncodedQubits};
+  return {numRandomStabilizers, numEncodedQubits};
 }
 
 std::vector<std::vector<CircuitLayout>> CliNR::ConstructEncodedObservableCircuit(
@@ -596,7 +820,7 @@ CircuitLayout CliNR::ConstructBellStatePreparationCircuit(
     encodedQubit1.push_back(1);  // Block 1
     encodedQubit2.push_back(2);  // Block 2
 
-    // Reset all resource preparation qubits to |0>
+    // Prepare block 1 in |+> and block 2 in |0>.
     bellstatePrepCircuit[0]["RX"].push_back(encodedQubit1);
     bellstatePrepCircuit[0]["RZ"].push_back(encodedQubit2);
 
@@ -792,17 +1016,25 @@ std::vector<PauliOperator> CliNR::GetRandomStabilizers(
     return postEntangledRandomStabilizers.at(subcircuitIndex);
   }
 
-  std::string circuitIdentifier = circuitConfigurations.begin()->second[0].second;
-  std::filesystem::path stabilizerFilePath = GetEncodingsPath() / GetEncodingIdentifier(true) /
-      FilesystemPathSanitizer(circuitIdentifier) / std::to_string(subcircuitIndex) /
-      ("Random_Stabilizer_Set_" + std::to_string(stabilizerSetIndex) + ".bin");
+  const std::string circuitIdentifier = circuitConfigurations.begin()->second[0].second;
+  const std::filesystem::path stabilizerFilePath =
+      GetEncodingsPath() / "CliNR" /
+      FilesystemPathSanitizer(circuitIdentifier) /
+      ("NumSubcircuits_" + std::to_string(numSubcircuits)) /
+      ("RandomStabilizerSet_" + std::to_string(stabilizerSetIndex)) /
+      ("Subcircuit_" + std::to_string(subcircuitIndex) + ".bin");
 
   try {
     if (ShouldInvalidateDataCache("Encoding", GetEncodingIdentifier(false))) {
       ClearCachePath(stabilizerFilePath);
     }
     if (std::filesystem::exists(stabilizerFilePath)) {
-      const auto randomStabilizers = ReadStabilizersFromFile(stabilizerFilePath);
+      auto randomStabilizers = ReadStabilizersFromFile(stabilizerFilePath);
+      if (randomStabilizers.size() != numRandomStabilizers) {
+        throw std::runtime_error(
+            "CliNR::GetRandomStabilizers: cached stabilizer count does not match "
+            "the current configuration");
+      }
       postEntangledRandomStabilizers[subcircuitIndex] = std::move(randomStabilizers);
       return postEntangledRandomStabilizers.at(subcircuitIndex);
     }
@@ -893,6 +1125,70 @@ std::vector<PauliOperator> CliNR::GenerateRandomStabilizers(
   if (numR > 0 && stabilizerGenerators.empty()) {
     throw std::runtime_error("CliNR::GenerateRandomStabilizers: empty stabilizer generator list");
   }
+
+  std::map<QubitCoordinates, std::pair<const PauliOperator*, const PauliOperator*>>
+      generatorPairs;
+  for (const auto& generator : stabilizerGenerators) {
+    const auto block1Term = std::find_if(
+        generator.second.begin(),
+        generator.second.end(),
+        [](const auto& term) {
+          return !term.first.empty() && term.first.back() == 1;
+        });
+    if (block1Term == generator.second.end() ||
+        (block1Term->second != 'X' && block1Term->second != 'Z')) {
+      throw std::runtime_error(
+          "CliNR::GenerateRandomStabilizers: invalid Bell stabilizer generator");
+    }
+
+    QubitCoordinates logicalQubit = block1Term->first;
+    logicalQubit.pop_back();
+    auto& generatorPair = generatorPairs[logicalQubit];
+    if (block1Term->second == 'X') {
+      if (generatorPair.first != nullptr) {
+        throw std::runtime_error(
+            "CliNR::GenerateRandomStabilizers: duplicate X Bell generator");
+      }
+      generatorPair.first = &generator;
+    } else {
+      if (generatorPair.second != nullptr) {
+        throw std::runtime_error(
+            "CliNR::GenerateRandomStabilizers: duplicate Z Bell generator");
+      }
+      generatorPair.second = &generator;
+    }
+  }
+
   std::mt19937 gen(std::random_device{}());
-  return PickRandomStabilizers(stabilizerGenerators, numR, gen);
+  std::uniform_int_distribution<std::size_t> basisDistribution(0, 2);
+  std::vector<PauliOperator> randomizedBasis;
+  randomizedBasis.reserve(stabilizerGenerators.size());
+  for (const auto& [logicalQubit, generatorPair] : generatorPairs) {
+    (void)logicalQubit;
+    const auto* xGenerator = generatorPair.first;
+    const auto* zGenerator = generatorPair.second;
+    if (xGenerator == nullptr || zGenerator == nullptr) {
+      throw std::runtime_error(
+          "CliNR::GenerateRandomStabilizers: incomplete Bell generator pair");
+    }
+
+    const PauliOperator productGenerator =
+        MultiplyPauliOperators(*xGenerator, *zGenerator);
+    switch (basisDistribution(gen)) {
+      case 0:
+        randomizedBasis.push_back(*xGenerator);
+        randomizedBasis.push_back(*zGenerator);
+        break;
+      case 1:
+        randomizedBasis.push_back(productGenerator);
+        randomizedBasis.push_back(*zGenerator);
+        break;
+      case 2:
+        randomizedBasis.push_back(*xGenerator);
+        randomizedBasis.push_back(productGenerator);
+        break;
+    }
+  }
+
+  return PickRandomStabilizers(randomizedBasis, numR, gen);
 }

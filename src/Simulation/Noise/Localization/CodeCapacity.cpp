@@ -2,9 +2,8 @@
 /// @file CodeCapacity.cpp
 /// @brief Implementation of the CodeCapacity class for noise localization in a code capacity model.
 ///
-/// This file contains the implementation of the CodeCapacity class methods,
-/// which implements the CodeCapacity localization strategy where noise
-/// is only applied at the initialization stage without time-dependent evolution.
+/// Localizes noise to the first cycle of each top-level encoded segment,
+/// excluding qubits measured anywhere in that segment.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces

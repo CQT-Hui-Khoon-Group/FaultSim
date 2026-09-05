@@ -32,8 +32,8 @@
 /// On two-qubit locations, each @f$\mathcal{S}_i@f$ is replaced by the
 /// configured normalized mixture of @f$\mathcal{S}_i\otimes\mathcal{I}@f$,
 /// @f$\mathcal{I}\otimes\mathcal{S}_i@f$, and one compatible persisted
-/// correlated stabilizer channel. WRST and AVG conversions exploit only the
-/// directly verified linear scaling of this construction.
+/// correlated stabilizer channel. For one and two qubits, WRST and AVG conversions use
+/// linear identity-dilution scaling with slopes calculated at unit strength.
 ////////////////////////////////////////////////////////////
 class StochasticStabilizer : public ChannelBase {
   public:
@@ -164,7 +164,7 @@ class StochasticStabilizer : public ChannelBase {
     void SetStabilizerRatios();
 
     ////////////////////////////////////////////////////////////
-    /// @brief Clears every cached variant sharing this `(n|index)` ensemble.
+    /// @brief Clears this object's caches and attempts to remove disk paths prefixed by the ensemble identifier.
     ////////////////////////////////////////////////////////////
     void InvalidateEnsembleCaches() const;
 
@@ -175,6 +175,9 @@ class StochasticStabilizer : public ChannelBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Saves the selected labels and weights.
+    ///
+    /// Writes sorted records until EOF: native size_t label length, label bytes, native double
+    /// conditional weight. There is no record-count header or byte-order conversion.
     ///
     /// @param filePath Destination seed file.
     ////////////////////////////////////////////////////////////
@@ -203,7 +206,7 @@ class StochasticStabilizer : public ChannelBase {
     void EnsureTwoQubitCorrelatedLabels() const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Validates that correlated labels use only the selected stabilizer set.
+    /// @brief Validates selected single-qubit labels while allowing identity, CNOT, iSWAP, and SWAP primitives.
     ///
     /// @return True when every selected label has one compatible correlated label.
     ////////////////////////////////////////////////////////////
@@ -212,6 +215,9 @@ class StochasticStabilizer : public ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Saves the correlated-label map.
     ///
+    /// Writes sorted key/value records until EOF; each string is a native size_t byte length
+    /// followed by its bytes. There is no record-count header or byte-order conversion.
+    ///
     /// @param filePath Destination seed file.
     ////////////////////////////////////////////////////////////
     void SaveTwoQubitCorrelatedLabelsToFile(
@@ -219,6 +225,9 @@ class StochasticStabilizer : public ChannelBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Loads the correlated-label map.
+    ///
+    /// Checks string lengths, duplicate keys, and entry count. Compatibility with the selected
+    /// ensemble is checked separately by ValidateTwoQubitCorrelatedLabels.
     ///
     /// @param filePath Source seed file.
     ////////////////////////////////////////////////////////////

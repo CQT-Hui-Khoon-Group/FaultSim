@@ -2,10 +2,9 @@
 /// @file Decoding.hpp
 /// @brief Defines the Decoding class for managing quantum error correction decoders.
 ///
-/// This file contains the definition of the Decoding class, which manages
-/// multiple quantum error correction decoders. It allows running all decoders
-/// on the provided fault graph and defects, and returning their respective
-/// corrections.
+/// This file defines the runtime decoding facade. It constructs registered decoders,
+/// manages shared and circuit-context instances, and maps observed detector defects
+/// to predicted logical-observable flips for each requested decoder.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -22,9 +21,11 @@
 
 #include "DecoderBase.hpp"
 #include "MWPM.hpp"
+////////////////////////////////////////////////////////////
 ///******************************************///
 /// ^^^Include additional decoder files here ///
 ///******************************************///
+////////////////////////////////////////////////////////////
 
 ////////////////////////////////////////////////////////////
 /// @brief Built-in decoder identifier for native encoding-level correction.
@@ -46,16 +47,16 @@ class Noise;
 /// @class Decoding
 /// @brief Manages multiple quantum error correction decoders.
 ///
-/// The `Decoding` class holds multiple decoders (e.g., MWPM),
-/// and runs all of them on a fault graph and detected defects.
-/// It returns the correction edges for each decoder in a map.
+/// The `Decoding` class owns the registered decoder implementations selected by the
+/// user and returns each decoder's predicted logical-observable flips for the same
+/// observed detector defects.
 ////////////////////////////////////////////////////////////
 class Decoding {
   public:
     ////////////////////////////////////////////////////////////
     /// @brief Constructs a Decoding object with the available decoder names.
     ///
-    /// This constructor only stores the decoder names for later initialization.
+    /// Normalizes native aliases and stores identifiers for later initialization.
     ///
     /// @param decoderNames A vector of strings representing the decoder types to initialize.
     ////////////////////////////////////////////////////////////
@@ -79,8 +80,8 @@ class Decoding {
     ////////////////////////////////////////////////////////////
     /// @brief Initializes all decoders using encoding/circuit context.
     ///
-    /// Decoder implementations may load decoder-specific derived caches and
-    /// fall back to encoding-owned fault outcomes only when needed.
+    /// Decoder implementations may load decoder-specific derived caches or construct
+    /// their state from encoding-owned fault outcomes, according to their registered policy.
     ///
     /// @param encoding Encoding wrapper for the active circuit.
     /// @param noise Noise object used to resolve operation probabilities.
@@ -135,7 +136,8 @@ class Decoding {
     /// observable contexts.
     ///
     /// @param encoding Concrete encoding that owns the context fault outcomes.
-    /// @param noise Active noise model used to initialize or refresh the context decoder.
+    /// @param noise Noise model used when constructing a missing context decoder.
+    ///        Existing instances are reused unchanged; refresh the facade when the noise changes.
     /// @param circuitIdentifier Component circuit identifier for decoder-derived caches.
     /// @param defects Structured detector identities observed in a shot.
     /// @return Decoder corrections for the requested context.
@@ -163,20 +165,20 @@ class Decoding {
     ///
     /// This function returns the list of decoder names stored in the object.
     ///
-    /// @param includeNative Whether to include the native decoder sentinel.
-    /// @return A vector of strings containing the names of the decoders.
+    /// @param ensureNative Whether to append the native decoder sentinel when it is not already
+    ///        present. When false, the configured identifiers are returned unchanged.
+    /// @return Configured decoder identifiers, optionally guaranteed to contain the native sentinel.
     ////////////////////////////////////////////////////////////
     std::vector<std::string> GetDecoderIdentifiers(
-        bool includeNative = false) const;
+        bool ensureNative = false) const;
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Constructs a standardized decoder identifier.
     ///
-    /// This function returns the input decoder name as-is, ensuring a consistent
-    /// entry point for future extensions that might prepend or transform identifiers
-    /// based on decoding options or settings.
+    /// Maps case-insensitive native/none aliases to the native sentinel. Other names
+    /// are preserved without validation, with optional filename sanitization.
     ///
-    /// @param decoderName The name of the decoder (e.g., "MWPM" or "Native").
+    /// @param decoderName Registered decoder name or native-correction identifier.
     /// @param filesystemSafe Whether to sanitize the identifier for path usage.
     /// @return A string representing the unique decoder identifier.
     //////////////////////////////////////////////////////////////////////////////////////////////////
@@ -185,15 +187,13 @@ class Decoding {
         bool filesystemSafe = false);
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
-    /// @brief Constructs a list of unique identifier strings for the provided decoders.
+    /// @brief Normalizes each provided decoder identifier without deduplicating.
     ///
-    /// Converts a vector of decoder names or configurations into a list of standardized identifier
-    /// strings, one for each decoder. These are used for file naming, directory structure, and
-    /// plotting. Each identifier is unique and consistent across the simulation pipeline.
+    /// Preserves input order and multiplicity, including aliases that normalize to the same identifier.
     ///
     /// @param decoderNames Vector of decoder names or configurations.
     /// @param filesystemSafe Whether to sanitize identifiers for path usage.
-    /// @return Vector of unique decoder identifier strings, one per decoder.
+    /// @return Normalized identifiers, one per input entry.
     //////////////////////////////////////////////////////////////////////////////////////////////////
     static std::vector<std::string> ConstructDecoderIdentifiers(
         const std::vector<std::string>& decoderNames,
@@ -203,8 +203,8 @@ class Decoding {
     ////////////////////////////////////////////////////////////
     /// @brief Returns whether a context decoder should be built lazily.
     ///
-    /// Memory circuits without noisy initialization or observables can share the
-    /// parent decoder until a component-specific context is requested.
+    /// Aggregate memory circuits with ideal initialization and observables skip
+    /// parent-decoder construction and build component contexts on demand.
     ///
     /// @param encoding Concrete encoding used to inspect noise placement.
     /// @param circuitIdentifier Circuit layout identifier.
@@ -219,7 +219,8 @@ class Decoding {
     ///
     /// @param encoding Concrete encoding used to inspect noise placement.
     /// @param circuitIdentifier Circuit layout identifier.
-    /// @return Filesystem-safe context key.
+    /// @return Context key grouped by memory readout axis for ideal boundaries;
+    ///         otherwise the sanitized circuit identifier.
     ////////////////////////////////////////////////////////////
     static std::string BuildContextDecoderKey(
         const EncodingBase& encoding,

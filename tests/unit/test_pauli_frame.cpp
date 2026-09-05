@@ -5,9 +5,8 @@
 /// This file contains a test suite for `PauliFrame` that validates:
 /// - Construction and qubit count management
 /// - Coordinate→ID mapping and dynamic growth
-/// - Packed bit addressing and out-of-bounds checks
-/// - All single-qubit Clifford operations (including S/St, SqrtX/SqrtXt)
-/// - All two-qubit Clifford operations (CNOT/CX, CZ, CY, XCY, SWAP)
+/// - Pauli-bit toggles and single-qubit Clifford inverse pairs
+/// - Representative two-qubit operations (CNOT, CZ, CY, XCY, SWAP)
 /// - InstructionCycle application path
 ///
 /// Each test is documented to describe what is being verified and why.
@@ -43,13 +42,13 @@ namespace {
   }
 
   /////////////////////////////////////////////////////////////
-  /// @brief Helper: set a specific Pauli on a given qubit.
+  /// @brief Toggle a requested Pauli into an initially identity frame entry.
   ///
   /// Applies X/Z to produce the requested letter from I.
   ///
   /// @param frame Pauli frame modified in place.
   /// @param qubitID Integer qubit coordinate used for the target frame entry.
-  /// @param pauli Pauli letter to assign (`I`, `X`, `Y`, or `Z`).
+  /// @param pauli Pauli letter to toggle (`I`, `X`, `Y`, or `Z`), ignoring phase.
   /////////////////////////////////////////////////////////////
   void SetPauli(PauliFrame& frame, std::uint64_t qubitID, char pauli) {
     const std::uint16_t q = static_cast<std::uint16_t>(qubitID);
@@ -169,7 +168,7 @@ TEST(PauliFrame, SingleQubitOpsBasic) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @test Inverse pairs return state to original for all supported gates.
+/// @test Single-qubit inverse pairs restore the original frame letters.
 ///
 /// Verifies: op followed by its inverse (from INVERSE_CLIFFORD_OPERATIONS)
 /// returns the frame letters to initial setting over inputs I, X, Y, Z.
@@ -240,6 +239,8 @@ TEST(PauliFrame, TwoQubitOpsBasic) {
     SetPauli(f, 1, 'I');
     InstructionCycle ic1{{"CZ", {{0}, {1}}}};
     f.ApplyInstructionCycle(ic1);
+    EXPECT_EQ(GetPauliAt(f, QubitCoordinates{0}), 'X');
+    EXPECT_EQ(GetPauliAt(f, QubitCoordinates{1}), 'Z');
     InstructionCycle ic2{{"CZ", {{0}, {1}}}};
     f.ApplyInstructionCycle(ic2);
     EXPECT_EQ(GetPauliAt(f, QubitCoordinates{0}), 'X');
@@ -249,14 +250,16 @@ TEST(PauliFrame, TwoQubitOpsBasic) {
   // CY self-inverse
   {
     PauliFrame f(2);
-    SetPauli(f, 0, 'Z');
-    SetPauli(f, 1, 'Y');
+    SetPauli(f, 0, 'X');
+    SetPauli(f, 1, 'I');
     InstructionCycle ic1{{"CY", {{0}, {1}}}};
     f.ApplyInstructionCycle(ic1);
+    EXPECT_EQ(GetPauliAt(f, QubitCoordinates{0}), 'X');
+    EXPECT_EQ(GetPauliAt(f, QubitCoordinates{1}), 'Y');
     InstructionCycle ic2{{"CY", {{0}, {1}}}};
     f.ApplyInstructionCycle(ic2);
-    EXPECT_EQ(GetPauliAt(f, QubitCoordinates{0}), 'Z');
-    EXPECT_EQ(GetPauliAt(f, QubitCoordinates{1}), 'Y');
+    EXPECT_EQ(GetPauliAt(f, QubitCoordinates{0}), 'X');
+    EXPECT_EQ(GetPauliAt(f, QubitCoordinates{1}), 'I');
   }
 
   // XCY self-inverse
@@ -304,4 +307,3 @@ TEST(PauliFrame, Rghz3TwoGroups) {
   PauliFrame f(6);
   EXPECT_NO_THROW(f.ApplyOperation("RGHZ3", {{0}, {1}, {2}, {3}, {4}, {5}}));
 }
-

@@ -1,9 +1,9 @@
 ////////////////////////////////////////////////////////////
 /// @file test_statistics.cpp
-/// @brief Unit tests for `Statistics.hpp` mean and related helpers in FaultSim
+/// @brief Tests for means, importance-sampling estimators, and acceptance helpers.
 ///
-/// Exercises unweighted and weighted means, empty-input error handling, and
-/// representative numeric edge cases used by the simulation stack.
+/// Covers IS/RIS moments and fallback behavior, relative confidence widths,
+/// isotonic acceptance prediction, and conditional fault-count normalization.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -21,17 +21,21 @@
 ///////////////////////////////////////////
 class StatisticsTest : public ::testing::Test {
 protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Initialize the fixed dataset used by the mean tests.
+    ////////////////////////////////////////////////////////////
     void SetUp() override {
         testData = {1.0, 2.0, 3.0, 4.0, 5.0};
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Scalar observations used by statistics tests.
+    ////////////////////////////////////////////////////////////
     std::vector<double> testData;
 };
 
 ///////////////////////////////////////////
 /// @brief Unweighted mean over a simple increasing sequence
-///
-/// Verifies Unweighted mean over a simple increasing sequence using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(StatisticsTest, BasicMeanCalculation) {
     double mean = Mean(testData);
@@ -39,20 +43,16 @@ TEST_F(StatisticsTest, BasicMeanCalculation) {
 }
 
 ///////////////////////////////////////////
-/// @brief Weighted mean with monotone weights
-///
-/// Verifies Weighted mean with monotone weights using explicit assertions in this test.
+/// @brief Weighted mean matches the hand-calculated ratio for increasing weights.
 ///////////////////////////////////////////
 TEST_F(StatisticsTest, WeightedMeanCalculation) {
     std::vector<double> weights = {1.0, 2.0, 3.0, 4.0, 5.0};
     double weightedMean = Mean(testData, weights);
-    EXPECT_GT(weightedMean, 3.0);  // Should be higher than unweighted mean
+    EXPECT_NEAR(weightedMean, 55.0 / 15.0, 1e-12);
 }
 
 ///////////////////////////////////////////
 /// @brief Mean rejects an empty sample
-///
-/// Verifies Mean rejects an empty sample using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(StatisticsTest, MeanWithEmptyData) {
     std::vector<double> emptyData;
@@ -61,8 +61,6 @@ TEST_F(StatisticsTest, MeanWithEmptyData) {
 
 ///////////////////////////////////////////
 /// @brief Mean of a single-element vector
-///
-/// Verifies Mean of a single-element vector using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(StatisticsTest, MeanWithSingleValue) {
     std::vector<double> singleValue = {42.0};
@@ -72,8 +70,6 @@ TEST_F(StatisticsTest, MeanWithSingleValue) {
 
 ///////////////////////////////////////////
 /// @brief Mean over all-negative values
-///
-/// Verifies Mean over all-negative values using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(StatisticsTest, MeanWithNegativeValues) {
     std::vector<double> negativeData = {-1.0, -2.0, -3.0, -4.0, -5.0};
@@ -83,8 +79,6 @@ TEST_F(StatisticsTest, MeanWithNegativeValues) {
 
 ///////////////////////////////////////////
 /// @brief Mean over symmetric positive and negative values
-///
-/// Verifies Mean over symmetric positive and negative values using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(StatisticsTest, MeanWithMixedValues) {
     std::vector<double> mixedData = {-2.0, -1.0, 0.0, 1.0, 2.0};
@@ -92,6 +86,9 @@ TEST_F(StatisticsTest, MeanWithMixedValues) {
     EXPECT_NEAR(mean, 0.0, 1e-10);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify that symmetric relative width equals the half-width divided by the mean.
+////////////////////////////////////////////////////////////
 TEST_F(StatisticsTest, RelativeConfidenceIntervalWidthSymmetric) {
     const double mean = 0.5;
     const double halfCI = 0.05;
@@ -99,18 +96,27 @@ TEST_F(StatisticsTest, RelativeConfidenceIntervalWidthSymmetric) {
     EXPECT_NEAR(rel, 0.1, 1e-12);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify that a near-zero mean produces a large relative confidence width.
+////////////////////////////////////////////////////////////
 TEST_F(StatisticsTest, RelativeConfidenceIntervalWidthNearZeroMean) {
     const double mean = 1e-15;
     const double rel = RelativeConfidenceIntervalWidth(mean, -0.002, 0.002, 1e-12);
     EXPECT_GT(rel, 1.0);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify that a negative mean uses its magnitude when scaling confidence width.
+////////////////////////////////////////////////////////////
 TEST_F(StatisticsTest, RelativeConfidenceIntervalWidthNegativeMeanSmallCi) {
     const double mean = -0.024;
     const double rel = RelativeConfidenceIntervalWidth(mean, -0.026, -0.022);
     EXPECT_LT(rel, 0.2);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify IS complement uses logical loss moments directly.
+////////////////////////////////////////////////////////////
 TEST_F(StatisticsTest, ISComplementUsesLogicalLossMomentsDirectly) {
     const auto [mean, variance, lowerCI, upperCI] =
         ComputeISComplementEstimators(
@@ -129,6 +135,9 @@ TEST_F(StatisticsTest, ISComplementUsesLogicalLossMomentsDirectly) {
     EXPECT_GT(upperCI, mean);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify minimum variance IS selects direct fidelity.
+////////////////////////////////////////////////////////////
 TEST_F(StatisticsTest, MinimumVarianceISSelectsDirectFidelity) {
     const auto [mean, variance, lowerCI, upperCI] =
         ComputeMinimumVarianceISEstimators(
@@ -140,6 +149,9 @@ TEST_F(StatisticsTest, MinimumVarianceISSelectsDirectFidelity) {
     EXPECT_DOUBLE_EQ(upperCI, 0.0);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify minimum variance IS selects complementary infidelity.
+////////////////////////////////////////////////////////////
 TEST_F(StatisticsTest, MinimumVarianceISSelectsComplementaryInfidelity) {
     const auto [mean, variance, lowerCI, upperCI] =
         ComputeMinimumVarianceISEstimators(
@@ -151,6 +163,9 @@ TEST_F(StatisticsTest, MinimumVarianceISSelectsComplementaryInfidelity) {
     EXPECT_DOUBLE_EQ(upperCI, 1.0);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify minimum variance IS reverses complement confidence bounds.
+////////////////////////////////////////////////////////////
 TEST_F(StatisticsTest, MinimumVarianceISReversesComplementConfidenceBounds) {
     const auto complement = ComputeISComplementEstimators(
         2.0, 1.0, 3.0, 0.25, 2.25, 2.0625, 3.0, 95.0);
@@ -163,6 +178,9 @@ TEST_F(StatisticsTest, MinimumVarianceISReversesComplementConfidenceBounds) {
     EXPECT_DOUBLE_EQ(std::get<3>(adaptive), 1.0 - std::get<2>(complement));
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify minimum variance IS tie retains direct fidelity.
+////////////////////////////////////////////////////////////
 TEST_F(StatisticsTest, MinimumVarianceISTieRetainsDirectFidelity) {
     const auto [mean, variance, lowerCI, upperCI] =
         ComputeMinimumVarianceISEstimators(
@@ -174,6 +192,9 @@ TEST_F(StatisticsTest, MinimumVarianceISTieRetainsDirectFidelity) {
     EXPECT_GT(upperCI, mean);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify regression IS matches same sample control variate moments.
+////////////////////////////////////////////////////////////
 TEST_F(StatisticsTest, RegressionISMatchesSameSampleControlVariateMoments) {
     const auto [mean, variance, lowerCI, upperCI] =
         ComputeRegressionISEstimators(
@@ -184,10 +205,14 @@ TEST_F(StatisticsTest, RegressionISMatchesSameSampleControlVariateMoments) {
         2.5 / 3.0 - expectedBeta * (3.5 / 3.0 - 1.0);
     EXPECT_NEAR(mean, expectedMean, 1e-12);
     EXPECT_NEAR(variance, 1.0 / 3150.0, 1e-12);
-    EXPECT_LT(lowerCI, mean);
-    EXPECT_GT(upperCI, mean);
+    const double halfWidth = 1.959963984540054 * std::sqrt(1.0 / 3150.0);
+    EXPECT_NEAR(lowerCI, expectedMean - halfWidth, 1e-10);
+    EXPECT_NEAR(upperCI, expectedMean + halfWidth, 1e-10);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify regression IS falls back when weights are constant.
+////////////////////////////////////////////////////////////
 TEST_F(StatisticsTest, RegressionISFallsBackWhenWeightsAreConstant) {
     const auto regression = ComputeRegressionISEstimators(
         1.0, 4.0, 8.0, 2.0, 4.0, 4.0, 2.0, 95.0);
@@ -197,6 +222,9 @@ TEST_F(StatisticsTest, RegressionISFallsBackWhenWeightsAreConstant) {
     EXPECT_EQ(regression, adaptive);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify regression IS falls back with one sample.
+////////////////////////////////////////////////////////////
 TEST_F(StatisticsTest, RegressionISFallsBackWithOneSample) {
     const auto regression = ComputeRegressionISEstimators(
         1.0, 2.0, 4.0, 1.5, 3.0, 2.25, 1.0, 95.0);
@@ -206,7 +234,10 @@ TEST_F(StatisticsTest, RegressionISFallsBackWithOneSample) {
     EXPECT_EQ(regression, adaptive);
 }
 
-TEST_F(StatisticsTest, FitBinomialIsotonicPinsZeroAndEnforcesMonotonicity) {
+////////////////////////////////////////////////////////////
+/// @brief Verify isotonic acceptance preserves monotone input and bounds tail predictions.
+////////////////////////////////////////////////////////////
+TEST_F(StatisticsTest, FitBinomialIsotonicPreservesMonotoneAcceptanceAndBoundsTail) {
     const auto predictor = FitBinomialIsotonic(
         {{0, 10.0}, {1, 8.0}, {2, 4.0}},
         {{0, 10.0}, {1, 10.0}, {2, 10.0}});
@@ -216,6 +247,9 @@ TEST_F(StatisticsTest, FitBinomialIsotonicPinsZeroAndEnforcesMonotonicity) {
     EXPECT_GE(predictor(2), predictor(5));
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify build conditional fault distribution renormalizes.
+////////////////////////////////////////////////////////////
 TEST_F(StatisticsTest, BuildConditionalFaultDistributionRenormalizes) {
     const std::vector<std::pair<std::size_t, double>> faultDistribution = {{0, 0.5}, {1, 0.5}};
     const auto conditional = BuildConditionalFaultDistribution(
@@ -228,4 +262,52 @@ TEST_F(StatisticsTest, BuildConditionalFaultDistributionRenormalizes) {
     }
     EXPECT_NEAR(massSum, 1.0, 1e-12);
     EXPECT_NEAR(conditional.front().second, 2.0 / 3.0, 1e-12);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Violating acceptance rates pool by attempt counts, with zero faults pinned independently of input.
+////////////////////////////////////////////////////////////
+TEST_F(StatisticsTest, IsotonicAcceptancePoolsUnequalWeightsAndPinsZero) {
+  const auto predictor = FitBinomialIsotonic(
+      {{3, 1}, {2, 8}, {0, 0}, {1, 1}},
+      {{2, 10}, {0, 10}, {3, 10}, {1, 2}});
+  EXPECT_DOUBLE_EQ(predictor(0), 1);
+  EXPECT_NEAR(predictor(1), 9.0 / 12.0, 1e-12);
+  EXPECT_NEAR(predictor(2), 9.0 / 12.0, 1e-12);
+  EXPECT_NEAR(predictor(3), 0.1, 1e-12);
+  EXPECT_NEAR(predictor(100), 0.1, 1e-12);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief NIS moments reproduce a direct residual calculation and are invariant to uniform weight scaling.
+////////////////////////////////////////////////////////////
+TEST_F(StatisticsTest, NISMatchesRawResidualVarianceAndWeightScaling) {
+  const std::vector<double> values = {-0.4, 0.2, 0.9};
+  const std::vector<double> weights = {0.5, 1, 2};
+  constexpr double expectedMean = 1.8 / 3.5;
+  double expectedVariance = 0;
+  for (std::size_t i = 0; i < values.size(); ++i) {
+    const double residual = weights[i] * (values[i] - expectedMean) / 3.5;
+    expectedVariance += residual * residual;
+  }
+  for (const double scale : {1.0, 7.0}) {
+    double weightSum = 0, weightExpectSum = 0, sqrWeightExpectSum = 0;
+    double sqrWeightSqrExpectSum = 0, sqrWeightSum = 0;
+    for (std::size_t i = 0; i < values.size(); ++i) {
+      const double w = scale * weights[i], x = values[i];
+      weightSum += w;
+      weightExpectSum += w * x;
+      sqrWeightExpectSum += w * w * x;
+      sqrWeightSqrExpectSum += w * w * x * x;
+      sqrWeightSum += w * w;
+    }
+    const auto [mean, variance, lower, upper] = ComputeNISEstimators(
+        weightSum, weightExpectSum, sqrWeightExpectSum, sqrWeightSqrExpectSum, sqrWeightSum, 95);
+    EXPECT_NEAR(mean, expectedMean, 1e-12);
+    EXPECT_NEAR(variance, expectedVariance, 1e-12);
+    const double halfWidth = 1.959963984540054 * std::sqrt(expectedVariance);
+    EXPECT_NEAR(lower, expectedMean - halfWidth, 1e-10);
+    EXPECT_NEAR(upper, expectedMean + halfWidth, 1e-10);
+  }
+  EXPECT_THROW(ComputeNISEstimators(0, 0, 0, 0, 0, 95), std::runtime_error);
 }

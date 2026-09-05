@@ -172,6 +172,10 @@ class DensityMatrix : public SimulatorBase {
     ////////////////////////////////////////////////////////////
     /// @brief Resets simulator qubit indices to the +Z eigenstate.
     ///
+    /// Uses a deterministic damping channel in ordinary execution. Conditioned
+    /// execution delegates to the base measurement-and-correction reset so branch
+    /// decisions are tracked.
+    ///
     /// @param qubits Backend qubit IDs to reset.
     ////////////////////////////////////////////////////////////
     void RZ(const std::vector<std::uint64_t>& qubits) override;
@@ -180,7 +184,9 @@ class DensityMatrix : public SimulatorBase {
     /// @brief Measures simulator qubit indices in the Z basis.
     ///
     /// @param qubits Backend qubit IDs to measure.
-    /// @return Measurement outcomes in the same order as @p qubits.
+    /// @return Signed outcomes in qubit order: +/-1 for deterministic measurements,
+    ///         +/-2 when both branches exceed MEASUREMENT_BRANCH_TOLERANCE. Ordinary
+    ///         outcomes use Born probabilities; active controls may select a branch.
     ////////////////////////////////////////////////////////////
     std::vector<std::int8_t> MZ(const std::vector<std::uint64_t>& qubits) override;
 
@@ -189,7 +195,8 @@ class DensityMatrix : public SimulatorBase {
     ///
     /// Builds @f$P@f$ on the register and evaluates @f$\mathrm{Tr}(\rho P)@f$.
     ///
-    /// @param pauli Signed Pauli on registered coordinates.
+    /// @param pauli Pauli support; its stored sign is ignored. Unknown coordinates
+    ///        may be registered by GetQubitID even though this method is const.
     /// @return Real Pauli expectation in @f$[-1, 1]@f$.
     ////////////////////////////////////////////////////////////
     double PeekPauliExpectation(const PauliOperator& pauli) const override;

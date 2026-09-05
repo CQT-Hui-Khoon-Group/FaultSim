@@ -17,6 +17,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <set>
 #include <stdexcept>
 
 None::None(
@@ -26,7 +27,7 @@ None::None(
   (void)None::NormalizeArgumentFormat(encodingArgs);
 }
 
-std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> None::Run(
+EncodingRunResult None::Run(
     Noise& noise,
     Decoding& decoding,
     const std::string& simulatorIdentifier) {
@@ -35,7 +36,7 @@ std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> None
     throw std::runtime_error("None must be initialized before running");
   }
 
-  std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> results;
+  EncodingRunResult results;
 
   const auto& encodedCircuitRef = encodedCircuit;
   const bool isStabilizerSimulation = (simulatorIdentifier == "StabilizerState");
@@ -116,7 +117,7 @@ std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> None
       }
 
       trialData.trialExpectation = trialSample;
-      results[NATIVE_DECODER_IDENTIFIER][circuitConfig] = trialData;
+      results.acceptedTrials[NATIVE_DECODER_IDENTIFIER][circuitConfig] = trialData;
     }
   }
 
@@ -145,6 +146,22 @@ void None::EncodeCircuit(
   if (noisyInitalization) {
     std::vector<CircuitLayout> initializationSubcircuit = {initializationCircuitLayout};
     encodedCircuitLocal.push_back(initializationSubcircuit);
+  }
+
+  for (auto& cycle : bodyCircuitLayout) {
+    std::set<QubitCoordinates> inactive(logicalQubitsRef.begin(), logicalQubitsRef.end());
+
+    for (const auto& [operation, qubits] : cycle) {
+      (void)operation;
+      for (const auto& qubit : qubits) {
+        inactive.erase(qubit);
+      }
+    }
+
+    if (!inactive.empty()) {
+      auto& identities = cycle["I"];
+      identities.insert(identities.end(), inactive.begin(), inactive.end());
+    }
   }
 
   std::vector<CircuitLayout> bodySubcircuits = {bodyCircuitLayout};

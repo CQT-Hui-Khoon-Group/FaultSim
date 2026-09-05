@@ -46,6 +46,7 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(FAULTSIM_CLP REQUIRED IMPORTED_TARGET clp)
 pkg_check_modules(FAULTSIM_COINUTILS REQUIRED IMPORTED_TARGET coinutils)
 pkg_check_modules(FAULTSIM_NLOPT REQUIRED IMPORTED_TARGET nlopt)
+pkg_check_modules(FAULTSIM_ZSTD REQUIRED IMPORTED_TARGET libzstd)
 
 pkg_check_modules(FAULTSIM_GLPK_PC QUIET IMPORTED_TARGET glpk)
 add_library(faultsim_glpk INTERFACE)
@@ -138,58 +139,10 @@ if(APPLE AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
   target_compile_definitions(alglib PRIVATE __STDC_WANT_LIB_EXT1__=1)
 endif()
 
-# PyMatching runs find_package(Python/pybind11); resolve .venv Python and FetchContent pybind11 first so
-# Homebrew / system pybind11 is not used when a managed copy exists.
-if(EXISTS "${CMAKE_SOURCE_DIR}/.venv/bin/python")
-  set(Python3_EXECUTABLE "${CMAKE_SOURCE_DIR}/.venv/bin/python" CACHE FILEPATH "Python interpreter (Qiskit)" FORCE)
-elseif(EXISTS "${CMAKE_SOURCE_DIR}/.venv/Scripts/python.exe")
-  set(Python3_EXECUTABLE "${CMAKE_SOURCE_DIR}/.venv/Scripts/python.exe" CACHE FILEPATH "Python interpreter (Qiskit)" FORCE)
-endif()
-if(APPLE AND Python3_EXECUTABLE)
-  set(Python3_FIND_FRAMEWORK NEVER)
-endif()
-find_package(Python3 REQUIRED COMPONENTS Interpreter Development)
-set(Python_EXECUTABLE "${Python3_EXECUTABLE}" CACHE FILEPATH "Alias for FetchContent subprojects (e.g. stim) that call find_package(Python)" FORCE)
-
-execute_process(
-  COMMAND "${Python3_EXECUTABLE}" -c "import qiskit"
-  RESULT_VARIABLE QISKIT_IMPORT_OK
-  OUTPUT_QUIET
-  ERROR_QUIET
-)
-if(NOT QISKIT_IMPORT_OK EQUAL 0)
-  message(FATAL_ERROR
-    "Qiskit not importable with: ${Python3_EXECUTABLE}\n"
-    "  Create a venv at the project root and: pip install -r requirements.txt\n"
-    "  Or set -DPython3_EXECUTABLE= to a Python that has qiskit.")
-endif()
-
-execute_process(
-  COMMAND "${Python3_EXECUTABLE}" -c "import sysconfig; print(sysconfig.get_path('purelib'))"
-  OUTPUT_VARIABLE FAULTSIM_PYTHON_PURELIB
-  OUTPUT_STRIP_TRAILING_WHITESPACE
-)
-
-file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/generated")
-set(_faultsim_pythonpaths_hpp [[#pragma once
-
-namespace faultsim {
-inline constexpr const char* PythonSitePackages() {
-  return "@FAULTSIM_PYTHON_PURELIB@";
-}
-}
-]])
-string(REPLACE "@FAULTSIM_PYTHON_PURELIB@" "${FAULTSIM_PYTHON_PURELIB}" _faultsim_pythonpaths_hpp "${_faultsim_pythonpaths_hpp}")
-file(WRITE "${CMAKE_BINARY_DIR}/generated/PythonPaths.hpp" "${_faultsim_pythonpaths_hpp}")
-
-set(PYBIND11_FINDPYTHON ON)
-set(PYBIND11_VERSION "v2.13.6")
-FetchContent_Declare(
-  pybind11_fc
-  GIT_REPOSITORY https://github.com/pybind/pybind11.git
-  GIT_TAG ${PYBIND11_VERSION}
-)
-FetchContent_MakeAvailable(pybind11_fc)
+# Consume native libraries only: disable optional Python bindings in dependencies.
+set(CMAKE_DISABLE_FIND_PACKAGE_Python TRUE)
+set(CMAKE_DISABLE_FIND_PACKAGE_Python3 TRUE)
+set(CMAKE_DISABLE_FIND_PACKAGE_pybind11 TRUE)
 
 set(SCS_GIT_TAG "3.2.11" CACHE STRING "cvxgrp/scs git tag" FORCE)
 FetchContent_Declare(
@@ -333,6 +286,7 @@ set(FAULTSIM_PKG_DEPS
   PkgConfig::FAULTSIM_CLP
   PkgConfig::FAULTSIM_COINUTILS
   PkgConfig::FAULTSIM_NLOPT
+  PkgConfig::FAULTSIM_ZSTD
   ${FAULTSIM_SCIP_TARGET}
 )
 set(ALL_LIBRARIES
@@ -342,8 +296,6 @@ set(ALL_LIBRARIES
   ${FAULTSIM_PKG_DEPS}
   faultsim_quest
   nlohmann_json::nlohmann_json
-  pybind11::embed
-  Python3::Python
   libpymatching
   libstim
   scsdir
@@ -405,8 +357,6 @@ target_compile_options(FaultSim PRIVATE
   ${FAULTSIM_PERFORMANCE_OPTIONS}
 )
 
-message(STATUS "Python3 for Qiskit/embed: ${Python3_EXECUTABLE}")
-
 enable_testing()
 
 file(GLOB_RECURSE TEST_SOURCES CONFIGURE_DEPENDS
@@ -430,7 +380,7 @@ target_include_directories(FaultSimTests PRIVATE
   ${CMAKE_BINARY_DIR}/generated
 )
 # FetchContent gtest must resolve before Homebrew's gtest/gtest.h. GCC/clang search all -I before any -isystem.
-# NO_SYSTEM_FROM_IMPORTED would turn Eigen/pybind -isystem dirs into -I, putting /opt/homebrew/include ahead of
+# NO_SYSTEM_FROM_IMPORTED would turn Eigen -isystem dirs into -I, putting /opt/homebrew/include ahead of
 # GTest's -isystem bundled headers — same MakeAndRegisterTestInfo link failure as mixing Homebrew headers + FC libs.
 target_include_directories(FaultSimTests BEFORE PRIVATE
   "${gtest_SOURCE_DIR}/include"
@@ -472,20 +422,15 @@ add_custom_target(tests
 
 add_dependencies(FaultSimTests FaultSimLib FaultSim)
 
-set(FAULTSIM_TEST_ENVIRONMENT "PYTHONPATH=${FAULTSIM_PYTHON_PURELIB}")
-
 add_test(
   NAME FaultSimTests
   COMMAND FaultSimTests --gtest_filter=-SimulatorPerformanceCombinedPlot.*)
-set_tests_properties(FaultSimTests PROPERTIES
-  ENVIRONMENT "${FAULTSIM_TEST_ENVIRONMENT}")
 
 add_test(
   NAME FaultSimSimulatorPerformanceCombinedPlot
   COMMAND FaultSimTests --gtest_filter=SimulatorPerformanceCombinedPlot.*)
 set_tests_properties(FaultSimSimulatorPerformanceCombinedPlot PROPERTIES
-  DEPENDS FaultSimTests
-  ENVIRONMENT "${FAULTSIM_TEST_ENVIRONMENT}")
+  DEPENDS FaultSimTests)
 
 find_package(Doxygen QUIET)
 if(DOXYGEN_FOUND)

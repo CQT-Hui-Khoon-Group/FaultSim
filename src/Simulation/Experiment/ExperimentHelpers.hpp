@@ -29,38 +29,167 @@ class LocalizationBase;
 class Noise;
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
-/// @brief Experiment statistics used by simulation batches and imported/reweighted results.
-///
-/// Slot order:
-/// - totalWeightSum
-/// - totalSqrWeightSum
-/// - totalWeightExpectSum
-/// - totalSqrWeightExpectSum
-/// - totalSqrWeightSqrExpectSum
-/// - totalNumTrials
-/// - totalExpectationSum
-/// - totalAttemptMass
+/// @brief Accumulated moments and counts used by simulation batches and imported results.
 //////////////////////////////////////////////////////////////////////////////////////////////////
-using ExperimentStats = std::tuple<double, double, double, double, double, double, double, double>;
+struct ExperimentStats {
+  ////////////////////////////////////////////////////////////
+  /// @brief Sum of trial importance weights.
+  ////////////////////////////////////////////////////////////
+  double totalWeightSum = 0.0;
+  ////////////////////////////////////////////////////////////
+  /// @brief Sum of squared importance weights.
+  ////////////////////////////////////////////////////////////
+  double totalSqrWeightSum = 0.0;
+  ////////////////////////////////////////////////////////////
+  /// @brief Sum of weighted trial expectations.
+  ////////////////////////////////////////////////////////////
+  double totalWeightExpectSum = 0.0;
+  ////////////////////////////////////////////////////////////
+  /// @brief Sum of squared weights times expectations.
+  ////////////////////////////////////////////////////////////
+  double totalSqrWeightExpectSum = 0.0;
+  ////////////////////////////////////////////////////////////
+  /// @brief Sum of squared weighted expectations.
+  ////////////////////////////////////////////////////////////
+  double totalSqrWeightSqrExpectSum = 0.0;
+  ////////////////////////////////////////////////////////////
+  /// @brief Number of accepted trials represented.
+  ////////////////////////////////////////////////////////////
+  double totalNumTrials = 0.0;
+  ////////////////////////////////////////////////////////////
+  /// @brief Sum of unweighted trial expectations.
+  ////////////////////////////////////////////////////////////
+  double totalExpectationSum = 0.0;
+  ////////////////////////////////////////////////////////////
+  /// @brief Accepted and rejected configuration attempts.
+  ////////////////////////////////////////////////////////////
+  double totalConfigurationAttempts = 0.0;
+};
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Appends one compressed batch of accepted trial records to a stream.
+///
+/// Each call appends one independently compressed block. A complete accepted-trial file is the
+/// concatenation of zero or more blocks with this outer layout:
+/// @code
+/// uint64_t compressedByteCount
+/// byte     zstandardFrame[compressedByteCount]
+/// @endcode
+/// The size prefix uses the host binary representation and does not include its own size. The
+/// decompressed frame contains:
+/// @code
+/// varuint trialCount
+/// repeat trialCount times:
+///   double  trialWeight
+///   double  trialExpectation
+///   double  configurationAcceptanceProbability
+///   varuint faultConfigurationCount
+///   repeat faultConfigurationCount times: compactFaultConfiguration
+/// @endcode
+/// Each compact fault configuration is canonicalized before writing. Cycles are sorted by cycle
+/// index, and each before-cycle and after-cycle fault list is sorted by
+/// `(scheduleIndex, labelIndex)`. Its layout is:
+/// @code
+/// varuint cycleCount
+/// repeat cycleCount times:
+///   varuint cycleIndexDelta
+///   compactCycleFaultList beforeCycleFaults
+///   compactCycleFaultList afterCycleFaults
+///
+/// compactCycleFaultList:
+///   varuint faultCount
+///   repeat faultCount times:
+///     varuint scheduleIndexDelta
+///     varuint labelIndex
+/// @endcode
+/// The first index in each sequence is stored directly; later indices are stored as deltas from
+/// the preceding index. `varuint` is an unsigned base-128 integer whose high bit indicates that
+/// another byte follows. Fixed-width values use their host binary representation.
+///
+/// @param out Binary output stream positioned at the append location.
+/// @param trialData Complete accepted-trial batch to write as one frame.
+/// @throws std::runtime_error if compact serialization, compression, or stream output fails.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+void WriteCompressedTrialDataBatch(
+    std::ostream& out,
+    const std::vector<TrialData>& trialData);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Reads one compressed batch of accepted trial records from a stream.
+///
+/// Each call consumes exactly one size-prefixed frame in the format documented by
+/// WriteCompressedTrialDataBatch(). The decoded frame must contain exactly one complete payload;
+/// truncated frames, malformed compact records, and trailing decompressed bytes are rejected.
+/// Repeated calls therefore traverse every appended block in an accepted-trial file.
+///
+/// @param in Binary input stream positioned at a frame-size prefix or clean end-of-file.
+/// @param trialData Destination cleared and populated with the decoded batch.
+/// @return True when one complete batch was read; false when the initial stream peek reports EOF.
+/// @throws std::runtime_error for truncated, invalid, or malformed data.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+bool ReadCompressedTrialDataBatch(
+    std::istream& in,
+    std::vector<TrialData>& trialData);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Appends one compressed batch of rejected fault configurations to a stream.
+///
+/// The outer file layout is the same sequence of size-prefixed Zstandard frames documented by
+/// WriteCompressedTrialDataBatch(). The decompressed frame contains:
+/// @code
+/// varuint configurationCount
+/// repeat configurationCount times: compactFaultConfiguration
+/// @endcode
+/// `compactFaultConfiguration` uses the canonical cycle, before/after fault-list, delta, and
+/// unsigned base-128 integer encoding documented by WriteCompressedTrialDataBatch().
+///
+/// @param out Binary output stream positioned at the append location.
+/// @param configurations Complete rejected-configuration batch to write as one frame.
+/// @throws std::runtime_error if compact serialization, compression, or stream output fails.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+void WriteCompressedRejectedConfigurationBatch(
+    std::ostream& out,
+    const std::vector<SampledFaultConfiguration>& configurations);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Reads one compressed batch of rejected fault configurations from a stream.
+///
+/// Each call consumes exactly one size-prefixed frame in the format documented by
+/// WriteCompressedRejectedConfigurationBatch(). The decoded frame must contain exactly one
+/// complete payload; truncated frames, malformed compact records, and trailing decompressed bytes
+/// are rejected. Repeated calls therefore traverse every appended block in a rejection file.
+///
+/// @param in Binary input stream positioned at a frame-size prefix or clean end-of-file.
+/// @param configurations Destination cleared and populated with the decoded batch.
+/// @return True when one complete batch was read; false when the initial stream peek reports EOF.
+/// @throws std::runtime_error for truncated, invalid, or malformed data.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+bool ReadCompressedRejectedConfigurationBatch(
+    std::istream& in,
+    std::vector<SampledFaultConfiguration>& configurations);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Accumulates one trial into experiment statistics.
 ///
-/// @param stats Statistics tuple updated in place.
+/// @param stats Statistics record updated in place.
 /// @param trialWeight Importance weight for the trial.
 /// @param trialExpectation Observable expectation recorded for the trial.
-/// @param trialCountContribution Increment for the trial-count slot.
-/// @param attemptMassContribution Increment for protocol-rejection attempt mass.
+/// @param trialCountContribution Increment for @c ExperimentStats::totalNumTrials; also scales
+///        the unweighted expectation contribution, but not the weighted moments.
+/// @param configurationAttemptContribution Increment for the number of attempted configurations.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 void AccumulateExperimentStats(
     ExperimentStats& stats,
     double trialWeight,
     double trialExpectation,
     double trialCountContribution = 1.0,
-    double attemptMassContribution = 0.0);
+    double configurationAttemptContribution = 0.0);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Writes experiment statistics to a binary file.
+///
+/// Writes the eight @c double members of @c ExperimentStats in declaration order using their host
+/// binary representation. The destination is replaced rather than appended.
 ///
 /// @param path Output binary file path.
 /// @param data Experiment statistics to serialize.
@@ -72,8 +201,15 @@ void WriteExperimentStatsToFile(
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Reads experiment statistics from a binary file.
 ///
+/// Reads the eight host-representation @c double values written by
+/// WriteExperimentStatsToFile(). Also accepts legacy six-value records and seven-value
+/// records whose final value is the configuration-attempt count. For both legacy forms,
+/// the unweighted expectation sum is initialized from the weighted expectation sum;
+/// the six-value form leaves the attempt count at zero.
+///
 /// @param path Input binary file path.
 /// @return Deserialized experiment statistics.
+/// @throws std::runtime_error If opening fails or the file size does not match a supported layout.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 ExperimentStats ReadExperimentStatsFromFile(
     const std::filesystem::path& path);
@@ -89,6 +225,11 @@ ExperimentStats SumExperimentStats(
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Writes stratified rejection sampling results to a binary file.
+///
+/// Replaces the destination with a host-representation @c size_t target count, then for
+/// each target a representative @c double parameter and @c size_t stratum count. Each
+/// stratum stores a @c size_t fault count followed by the eight @c double statistics in
+/// declaration order. Quantized target keys are converted using RepresentativeDouble().
 ///
 /// @param filename Output binary file path.
 /// @param allResults Results keyed by target noise parameter and fault count.
@@ -116,7 +257,8 @@ bool StratifiedResultsFileMatchesStatsValueCount(
 /// @brief Detects the stats record width stored in a stratified result file.
 ///
 /// Current files store eight double values per `ExperimentStats` record, while
-/// legacy imports may store seven values without the attempt-mass slot.
+/// legacy imports may store seven values without @c totalExpectationSum. Their last
+/// value is @c totalConfigurationAttempts.
 ///
 /// @param filename Stratified rejection result file to inspect.
 /// @return Supported stats value count, either `8` or legacy `7`.
@@ -128,8 +270,12 @@ std::size_t StratifiedResultsStatsValueCount(
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Reads stratified rejection sampling results from a binary file.
 ///
+/// Reads the layout written by WriteStratifiedRejectionResults(), quantizing target
+/// parameters back to map keys. Legacy seven-value records use the weighted expectation
+/// sum for the missing unweighted expectation sum. Duplicate keys replace earlier records.
+///
 /// @param filename Input binary file path.
-/// @return Results keyed by target noise parameter and fault count.
+/// @return Results keyed by quantized target noise parameter and fault count.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> ReadStratifiedRejectionResults(
     const std::filesystem::path& filename);
@@ -230,12 +376,12 @@ struct ProjectedOrderFitContext {
 };
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
-/// @brief Four-parameter logistic callback with fixed lower and upper asymptotes.
+/// @brief Logistic callback with three fitted parameters and two fixed asymptotes.
 ///
 /// @param coeffs Model coefficients in the order `{B, C, G}`.
 /// @param abscissa One-dimensional input `x`.
 /// @param ordinate Output value filled by the callback.
-/// @param context Pointer to two doubles `{A, D}` for lower and upper asymptotes.
+/// @param context Pointer to two doubles in the order `{asymptoteTop, asymptoteBottom}`.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 void LogisticFixedAsymptotes(
     const alglib::real_1d_array& coeffs,
@@ -288,13 +434,31 @@ bool InvertInformationMatrix(
     Eigen::Matrix3d& covariance);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Tests whether a physical fidelity endpoint satisfies the stratum precision criterion.
+///
+/// Stability or stalled sampling does not establish endpoint precision. A zero relative
+/// threshold accepts only the absolute CI exception used by convergence.
+///
+/// @param mean Estimated fidelity in [0,1].
+/// @param variance Variance of the fidelity estimator.
+/// @param confidenceLevel Two-sided normal confidence level in percent.
+/// @param convergenceThreshold Relative CI half-width threshold.
+/// @return Whether the endpoint is physical, finite, and sufficiently precise.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+bool IsResolvedFidelityEndpoint(
+    double mean,
+    double variance,
+    double confidenceLevel,
+    double convergenceThreshold);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Classifies a fault-count stratum from mean and variance of logical success.
 ///
 /// Return codes: `0` informative, `1` pinned near 0 or 1, `2` low-variance plateau,
 /// and `3` high variance. In canonical-endpoint mode, return codes `1` and `2`
 /// are emitted only for low-variance means within @c ANCHOR_MEAN_MATCH_TOLERANCE
-/// of `0`/`1` and `0.5`, respectively; every other endpoint returns `3` so the
-/// caller can assume an endpoint mean of `0.5`.
+/// of `0`/`1` and `0.5`, respectively; other values return `3`. This diagnostic
+/// classification does not establish endpoint precision; use IsResolvedFidelityEndpoint.
 ///
 /// @param mean Sample mean of the Pauli-projector observable in `[0,1]`.
 /// @param variance Sample variance of the observable.
@@ -321,6 +485,10 @@ double StratifiedMean(
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Returns whether a stratum mean matches the adaptive high-fault anchor.
+///
+/// Accepts absolute closeness, overlapping normal intervals, or a sufficiently small
+/// relative difference. In assumed-half mode, only containment of 0.5 in the candidate
+/// interval is checked.
 ///
 /// @param mean Stratum mean in `[0,1]`.
 /// @param variance Estimator variance for @p mean.
@@ -389,10 +557,10 @@ std::pair<bool, std::size_t> SmallestMatchingFaultCountBelowHigh(
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Accumulates one trial into experiment statistics.
 ///
-/// @param stats Statistics tuple updated in place.
+/// @param stats Statistics record updated in place.
 /// @param trialWeight Importance weight for the trial.
 /// @param trialExpectation Observable expectation recorded for the trial.
-/// @param trialCountContribution Increment for the trial-count slot.
+/// @param trialCountContribution Increment for @c ExperimentStats::totalNumTrials.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 void AccumulateTrialStats(
     ExperimentStats& stats,
@@ -403,12 +571,14 @@ void AccumulateTrialStats(
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Appends imported trials and fills per-row probability buffers.
 ///
-/// Reuses per-parameter all-identity log probabilities when computing event log probabilities
-/// for import rejection targets.
+/// Each accepted trial contributes one row to the shared import-rejection population. Its stored
+/// estimator values are retained, @p configurationAccepted receives true, and its reference and
+/// target configuration log probabilities are calculated when @p hasRejectTargets is true.
+/// Per-parameter all-identity log probabilities are reused across rows. The input batch is cleared
+/// after its records are appended.
 ///
 /// @param trialBatch Pending trials read from disk, cleared after processing.
 /// @param hasRejectTargets Whether any target requires importance-ratio rejection.
-/// @param usesProtocolRejection Whether rejection attempt mass should be recorded.
 /// @param rejectCount Number of rejection targets.
 /// @param rejectTargets Noise parameters used as rejection targets.
 /// @param referanceNoiseParameter Reference noise parameter at which trials were simulated.
@@ -416,14 +586,14 @@ void AccumulateTrialStats(
 /// @param noise Noise model providing channel sampling distributions.
 /// @param trialWeight Per-trial importance weights.
 /// @param trialExpectation Per-trial observable expectations.
-/// @param trialAttemptMass Per-trial attempt mass for protocol rejection.
+/// @param configurationAccepted Per-row accepted status; appended entries are true.
 /// @param referenceEventLogProbabilities Per-trial reference event log probabilities.
-/// @param targetEventLogProbabilitiesFlat Row-major `trial x rejectCount` target log probabilities.
+/// @param targetEventLogProbabilitiesFlat Row-major `accepted row x rejectCount` target log
+///        probabilities.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 void AppendImportTrialBatch(
     std::vector<TrialData>& trialBatch,
     bool hasRejectTargets,
-    bool usesProtocolRejection,
     std::size_t rejectCount,
     const std::vector<double>& rejectTargets,
     const double& referanceNoiseParameter,
@@ -431,18 +601,56 @@ void AppendImportTrialBatch(
     const Noise& noise,
     std::vector<double>& trialWeight,
     std::vector<double>& trialExpectation,
-    std::vector<double>& trialAttemptMass,
+    std::vector<std::uint8_t>& configurationAccepted,
+    std::vector<double>& referenceEventLogProbabilities,
+    std::vector<double>& targetEventLogProbabilitiesFlat);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Appends rejected configurations to the shared import-rejection row buffers.
+///
+/// A rejected configuration contributes a row with zero estimator weight and expectation,
+/// @p configurationAccepted set to false, and the same reference/target configuration log
+/// probabilities calculated for accepted rows. Keeping both kinds of row permits the retained
+/// target population to estimate configuration acceptance rather than conditioning prematurely on
+/// success. The input batch is cleared after its records are appended.
+/// @param configurationBatch Pending rejected configurations, cleared after processing.
+/// @param rejectCount Number of rejection targets.
+/// @param rejectTargets Noise parameters used as rejection targets.
+/// @param referanceNoiseParameter Reference noise parameter at which configurations were sampled.
+/// @param localization Localization model for event log probabilities.
+/// @param noise Noise model providing channel sampling distributions.
+/// @param trialWeight Per-row trial weights; rejected rows receive zero.
+/// @param trialExpectation Per-row expectations; rejected rows receive zero.
+/// @param configurationAccepted Per-row accepted status; appended entries are false.
+/// @param referenceEventLogProbabilities Per-row reference event log probabilities.
+/// @param targetEventLogProbabilitiesFlat Row-major `row x rejectCount` target log probabilities.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+void AppendImportRejectedConfigurationBatch(
+    std::vector<SampledFaultConfiguration>& configurationBatch,
+    std::size_t rejectCount,
+    const std::vector<double>& rejectTargets,
+    const double& referanceNoiseParameter,
+    const LocalizationBase& localization,
+    const Noise& noise,
+    std::vector<double>& trialWeight,
+    std::vector<double>& trialExpectation,
+    std::vector<std::uint8_t>& configurationAccepted,
     std::vector<double>& referenceEventLogProbabilities,
     std::vector<double>& targetEventLogProbabilitiesFlat);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Computes per-target log importance-weight cutoffs for import rejection sampling.
 ///
-/// @param rowCount Number of loaded reference trials.
+/// Sorts the observed target/reference ratios and chooses the first ratio reaching the
+/// requested fraction of their summed mass. This is an empirical cutoff, not a bound on
+/// all possible configurations. Rows with either log probability equal to negative infinity
+/// are skipped. Buffer dimensions and @p massCoverage are caller preconditions.
+///
+/// @param rowCount Total number of accepted and rejected configuration rows.
 /// @param rejectCount Number of reject targets.
 /// @param massCoverage Target cumulative mass in `(0,1]`.
-/// @param referenceEventLogProbabilities Per-trial reference event log probabilities.
-/// @param targetEventLogProbabilitiesFlat Row-major `trial x rejectCount` target log probabilities.
+/// @param referenceEventLogProbabilities Per-row reference configuration log probabilities.
+/// @param targetEventLogProbabilitiesFlat Row-major `row x rejectCount` target log probabilities.
 /// @return Per-target log cutoffs; non-finite entries mean no valid weights for that target.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::vector<double> ComputeImportRejectionCutoffs(
@@ -453,17 +661,24 @@ std::vector<double> ComputeImportRejectionCutoffs(
     const std::vector<double>& targetEventLogProbabilitiesFlat);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
-/// @brief Stochastically accepts trials and accumulates import stats per reject target.
+/// @brief Applies import rejection to configuration rows and accumulates per-target statistics.
 ///
-/// @param rowCount Number of loaded reference trials.
+/// For each target, rows above the supplied log-ratio cutoff are discarded. Remaining rows
+/// are retained with probability exp(logRatio - cutoff). Rows with either log probability
+/// equal to negative infinity are skipped. Retained accepted rows contribute their stored estimator values;
+/// retained rejected rows contribute only to the configuration-attempt count when
+/// @p countConfigurationAttempts is true.
+///
+/// @param rowCount Total number of accepted and rejected configuration rows.
 /// @param rejectCount Number of reject targets.
 /// @param logImportRejectionCutoffs Per-target log cutoffs from ComputeImportRejectionCutoffs().
-/// @param referenceEventLogProbabilities Per-trial reference event log probabilities.
-/// @param targetEventLogProbabilitiesFlat Row-major `trial x rejectCount` target log probabilities.
-/// @param trialWeight Per-trial importance weights at the reference noise parameter.
-/// @param trialExpectation Per-trial observable expectations.
-/// @param trialAttemptMass Per-trial attempt mass for protocol rejection.
-/// @return Per-target seven-slot sufficient statistics for collation.
+/// @param referenceEventLogProbabilities Per-row reference configuration log probabilities.
+/// @param targetEventLogProbabilitiesFlat Row-major `row x rejectCount` target log probabilities.
+/// @param trialWeight Per-row importance weights; rejected rows contain zero.
+/// @param trialExpectation Per-row observable expectations; rejected rows contain zero.
+/// @param configurationAccepted Per-row accepted or rejected status.
+/// @param countConfigurationAttempts Whether retained rows contribute to the attempt-count slot.
+/// @return Per-target sufficient statistics for collation.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::vector<ExperimentStats> AccumulateImportRejectionStats(
     std::size_t rowCount,
@@ -473,6 +688,7 @@ std::vector<ExperimentStats> AccumulateImportRejectionStats(
     const std::vector<double>& targetEventLogProbabilitiesFlat,
     const std::vector<double>& trialWeight,
     const std::vector<double>& trialExpectation,
-    const std::vector<double>& trialAttemptMass);
+    const std::vector<std::uint8_t>& configurationAccepted,
+    bool countConfigurationAttempts);
 
 #endif  // EXPERIMENT_HELPERS_HPP

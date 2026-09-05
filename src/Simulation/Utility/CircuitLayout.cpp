@@ -10,7 +10,7 @@
 #include <Simulation/Utility/Operations.hpp>
 
 #include <algorithm>
-#include <numeric>
+#include <span>
 #include <stdexcept>
 #include <unordered_set>
 
@@ -232,6 +232,40 @@ std::set<QubitCoordinates> GetQubitCoordinates(const CircuitLayout& circuitLayou
   return uniqueQubitCoordinates;
 }
 
+std::size_t CountCircuitGates(
+    const CircuitLayout& circuitLayout,
+    bool includeIdleQubits) {
+  const std::set<QubitCoordinates> circuitQubits =
+      includeIdleQubits ? GetQubitCoordinates(circuitLayout) : std::set<QubitCoordinates>{};
+  std::size_t gateCount = 0;
+
+  for (const auto& instructionCycle : circuitLayout) {
+    std::set<QubitCoordinates> activeQubits;
+    for (const auto& [operation, qubits] : instructionCycle) {
+      if (operation.empty() || operation == "I") {
+        continue;
+      }
+      if (TWO_QUBIT_OPERATIONS.contains(operation)) {
+        if (qubits.size() % 2 != 0) {
+          throw std::invalid_argument(
+              "CountCircuitGates: two-qubit operation has an odd target count");
+        }
+        gateCount += qubits.size() / 2;
+      } else {
+        gateCount += qubits.size();
+      }
+      if (includeIdleQubits) {
+        activeQubits.insert(qubits.begin(), qubits.end());
+      }
+    }
+    if (includeIdleQubits) {
+      gateCount += circuitQubits.size() - activeQubits.size();
+    }
+  }
+
+  return gateCount;
+}
+
 std::vector<CircuitLayout> SplitCircuitIntoSubcircuits(
     const CircuitLayout& circuitLayout,
     std::size_t numSubcircuits,
@@ -247,35 +281,63 @@ std::vector<CircuitLayout> SplitCircuitIntoSubcircuits(
   std::vector<CircuitLayout> subcircuits(numSubcircuits);
   
   if (!splitByDepth) {
-    // Count non-identity operations in each instruction cycle
-    std::vector<std::size_t> operationCounts;
+    const std::size_t gateCount = CountCircuitGates(circuitLayout);
+    const std::size_t baseChunkGateCount = gateCount / numSubcircuits;
+    const std::size_t numLargerChunks = gateCount % numSubcircuits;
+    std::vector<std::size_t> targetGateCounts(numSubcircuits, baseChunkGateCount);
+    for (std::size_t subcircuitIndex = 0;
+         subcircuitIndex < numLargerChunks;
+         ++subcircuitIndex) {
+      ++targetGateCounts[subcircuitIndex];
+    }
+
+    std::vector<std::size_t> assignedGateCounts(numSubcircuits, 0);
+    std::size_t currentSubcircuit = 0;
+
     for (const auto& instructionCycle : circuitLayout) {
-      std::size_t cycleCount = 0;
+      std::vector<std::string> operationNames;
+      operationNames.reserve(instructionCycle.size());
       for (const auto& [operation, qubits] : instructionCycle) {
-        if (operation != "I" && !operation.empty()) {  // Non-identity operation
-          cycleCount += qubits.size();
+        (void)qubits;
+        if (!operation.empty() && operation != "I") {
+          operationNames.push_back(operation);
         }
       }
-      operationCounts.push_back(cycleCount);
-    }
-    
-    // Calculate total operations and operations per subcircuit
-    const std::size_t totalOperations = std::accumulate(operationCounts.begin(), operationCounts.end(), std::size_t{0});
-    const std::size_t operationsPerSubcircuit = totalOperations / numSubcircuits;
-    const std::size_t remainder = totalOperations % numSubcircuits;
-    
-    std::size_t currentSubcircuit = 0;
-    std::size_t currentOperationCount = 0;
-    
-    for (std::size_t i = 0; i < circuitLayout.size(); i++) {
-      subcircuits[currentSubcircuit].push_back(circuitLayout[i]);
-      currentOperationCount += operationCounts[i];
-      
-      // Check if we should move to the next subcircuit
-      const std::size_t targetOperations = operationsPerSubcircuit + (currentSubcircuit < remainder ? 1 : 0);
-      if (currentOperationCount >= targetOperations && currentSubcircuit < numSubcircuits - 1) {
-        currentSubcircuit++;
-        currentOperationCount = 0;
+      std::sort(operationNames.begin(), operationNames.end());
+      std::vector<bool> cycleFragmentCreated(numSubcircuits, false);
+
+      const auto AppendGate = [&](
+                                  const std::string& operation,
+                                  std::span<const QubitCoordinates> targetQubits) {
+        while (currentSubcircuit < numSubcircuits &&
+               assignedGateCounts[currentSubcircuit] ==
+                   targetGateCounts[currentSubcircuit]) {
+          ++currentSubcircuit;
+        }
+        if (currentSubcircuit == numSubcircuits) {
+          throw std::logic_error(
+              "SplitCircuitIntoSubcircuits: gate count exceeds calculated chunk targets");
+        }
+        if (!cycleFragmentCreated[currentSubcircuit]) {
+          subcircuits[currentSubcircuit].emplace_back();
+          cycleFragmentCreated[currentSubcircuit] = true;
+        }
+        auto& outputTargets = subcircuits[currentSubcircuit].back()[operation];
+        outputTargets.insert(outputTargets.end(), targetQubits.begin(), targetQubits.end());
+        ++assignedGateCounts[currentSubcircuit];
+      };
+
+      for (const std::string& operation : operationNames) {
+        const auto& qubits = instructionCycle.at(operation);
+        const std::size_t operationArity =
+            TWO_QUBIT_OPERATIONS.contains(operation) ? 2 : 1;
+        for (std::size_t targetIndex = 0;
+             targetIndex < qubits.size();
+             targetIndex += operationArity) {
+          AppendGate(
+              operation,
+              std::span<const QubitCoordinates>(&qubits[targetIndex], operationArity));
+        }
       }
     }
   } else {

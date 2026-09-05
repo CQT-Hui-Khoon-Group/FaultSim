@@ -192,7 +192,7 @@ std::unordered_map<std::string, double> Depolarizing::GetQuasiDistribution(
         distribution["Z"] = probZ;
       }
     } else {
-      // Multi-qubit case with unequal ratios - use base class method
+      // Multi-qubit unequal ratios use a Pauli-restricted numerical decomposition.
       double lowerBound = 1e-9;
       const auto pauliBasis = GetOrderedPauliBasis(numQubits);
       std::unordered_map<std::string, Eigen::MatrixXd> pauliBasisChannelPTMs;

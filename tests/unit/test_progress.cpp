@@ -30,24 +30,46 @@ namespace {
 ////////////////////////////////////////////////////////////
 class ScopedStreamSilencer {
  public:
+  ////////////////////////////////////////////////////////////
+  /// @brief Redirect stdout and stderr into this scope's capture buffers.
+  ////////////////////////////////////////////////////////////
   ScopedStreamSilencer()
       : oldCout_(std::cout.rdbuf(coutSink_.rdbuf())),
         oldCerr_(std::cerr.rdbuf(cerrSink_.rdbuf())) {}
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Restore the original stdout and stderr stream buffers.
+  ////////////////////////////////////////////////////////////
   ~ScopedStreamSilencer() {
     std::cout.rdbuf(oldCout_);
     std::cerr.rdbuf(oldCerr_);
   }
 
-  /// @return All bytes written to `std::cout` while this silencer was active.
+  ////////////////////////////////////////////////////////////
+  /// @brief Read the captured standard-output buffer.
+  ///
+  /// @return Captured stdout text.
+  ////////////////////////////////////////////////////////////
   std::string CoutContents() const {
     return coutSink_.str();
   }
 
  private:
+  ////////////////////////////////////////////////////////////
+  /// @brief Buffer receiving redirected standard output.
+  ////////////////////////////////////////////////////////////
   std::ostringstream coutSink_;
+  ////////////////////////////////////////////////////////////
+  /// @brief Buffer receiving redirected standard error.
+  ////////////////////////////////////////////////////////////
   std::ostringstream cerrSink_;
+  ////////////////////////////////////////////////////////////
+  /// @brief Original standard-output stream buffer, restored at scope exit.
+  ////////////////////////////////////////////////////////////
   std::streambuf* oldCout_;
+  ////////////////////////////////////////////////////////////
+  /// @brief Original standard-error stream buffer, restored at scope exit.
+  ////////////////////////////////////////////////////////////
   std::streambuf* oldCerr_;
 };
 
@@ -57,17 +79,28 @@ class ScopedStreamSilencer {
 ////////////////////////////////////////////////////////////
 class ScopedLoggingLevel {
  public:
+  ////////////////////////////////////////////////////////////
+  /// @brief Save and replace the logging level for this scope.
+  ///
+  /// @param level Logging level to use during the scope.
+  ////////////////////////////////////////////////////////////
   explicit ScopedLoggingLevel(
       Logging level)
       : savedLevel_(LOGGING) {
     LOGGING = level;
   }
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Restore the previous logging level.
+  ////////////////////////////////////////////////////////////
   ~ScopedLoggingLevel() {
     LOGGING = savedLevel_;
   }
 
  private:
+  ////////////////////////////////////////////////////////////
+  /// @brief Logging level saved for restoration.
+  ////////////////////////////////////////////////////////////
   Logging savedLevel_;
 };
 
@@ -84,11 +117,22 @@ std::string CaptureStdout(
   return silencer.CoutContents();
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Wrap named statistics in one decoder/circuit progress entry.
+///
+/// @param stats Named scalar progress values.
+/// @return Progress map keyed by decoder, circuit, and statistic name.
+////////////////////////////////////////////////////////////
 ProgressStats MakeProgressStats(
     const std::unordered_map<std::string, double>& stats) {
   return {{"decoder", {{"circuit", stats}}}};
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Build unequal-width progress entries for table-alignment tests.
+///
+/// @return Two decoder/circuit entries with distinct labels and NIS statistics.
+////////////////////////////////////////////////////////////
 ProgressStats MakeProgressTableStats() {
   return {
       {"LongDecoderName", {{"CircuitA", {{"Status", 0.0}, {"Mean NIS", 2.14e-6}, {"CI NIS", 4.31e-5}, {"Relative CI NIS", 0.182}}}}},
@@ -101,15 +145,21 @@ ProgressStats MakeProgressTableStats() {
 ///////////////////////////////////////////
 /// @brief Test fixture for ProgressBar tests
 ///
-/// Sets `LOGGING` to `NONE` during tests to keep stdout clean, then restores the prior level.
+/// Sets `LOGGING` to `NONE` before each test and resets it to `INFO` afterward.
 ///////////////////////////////////////////
 class ProgressBarTest : public ::testing::Test {
 protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Initialize the per-test fixtures and test environment.
+    ////////////////////////////////////////////////////////////
     void SetUp() override {
         // Set up quiet mode to avoid output during tests
         LOGGING = Logging::NONE;
     }
     
+    ////////////////////////////////////////////////////////////
+    /// @brief Reset the global logging level to INFO.
+    ////////////////////////////////////////////////////////////
     void TearDown() override {
         // Reset logging level
         LOGGING = Logging::INFO;
@@ -118,8 +168,6 @@ protected:
 
 ///////////////////////////////////////////
 /// @brief Test basic construction
-///
-/// Verifies basic construction using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(ProgressBarTest, Construction) {
     // Test with task-only mode
@@ -142,8 +190,6 @@ TEST_F(ProgressBarTest, Construction) {
 
 ///////////////////////////////////////////
 /// @brief Test task management
-///
-/// Verifies task management using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(ProgressBarTest, TaskManagement) {
     ProgressBar progress(3);
@@ -165,8 +211,6 @@ TEST_F(ProgressBarTest, TaskManagement) {
 
 ///////////////////////////////////////////
 /// @brief Test batch operations
-///
-/// Verifies batch operations using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(ProgressBarTest, BatchOperations) {
     ProgressBar progress(2, 50);  // 2 tasks, 50 operations per batch
@@ -196,8 +240,6 @@ TEST_F(ProgressBarTest, BatchOperations) {
 
 ///////////////////////////////////////////
 /// @brief Test AddTasks functionality
-///
-/// Verifies AddTasks functionality using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(ProgressBarTest, AddTasks) {
     ProgressBar progress(2);
@@ -215,37 +257,9 @@ TEST_F(ProgressBarTest, AddTasks) {
     progress.EndTask("Task2");
 }
 
-///////////////////////////////////////////
-/// @brief Test timing functionality
-///
-/// Verifies timing functionality using explicit assertions in this test.
-///////////////////////////////////////////
-TEST_F(ProgressBarTest, TimingFunctionality) {
-    ProgressBar progress(2);
-    
-    // Test that timing is initialized
-    EXPECT_NO_THROW(progress.StartTask("Task1"));
-    
-    // Small delay to check measurable time difference
-    std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    
-    progress.EndTask("Task1");
-    
-    // Test timing during batch execution
-    ProgressBar batchProgress(1, 10);
-    batchProgress.StartTask("BatchTask");
-    batchProgress.StartBatch();
-    
-    std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    
-    batchProgress.UpdateBatch(MakeProgressStats({{"test", 1.0}}), 5);
-    batchProgress.EndTask("BatchTask");
-}
 
 ///////////////////////////////////////////
 /// @brief Test statistics handling
-///
-/// Verifies statistics handling using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(ProgressBarTest, StatisticsHandling) {
     ProgressBar progress(1, 20);
@@ -280,8 +294,6 @@ TEST_F(ProgressBarTest, StatisticsHandling) {
 
 ///////////////////////////////////////////
 /// @brief Test edge cases
-///
-/// Verifies edge cases using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(ProgressBarTest, EdgeCases) {
     // Test with single task
@@ -310,9 +322,7 @@ TEST_F(ProgressBarTest, EdgeCases) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test quiet mode behavior
-///
-/// Verifies quiet mode behavior using explicit assertions in this test.
+/// @brief Quiet mode suppresses task and batch output.
 ///////////////////////////////////////////
 TEST_F(ProgressBarTest, QuietModeBehavior) {
     // Set quiet mode
@@ -320,24 +330,24 @@ TEST_F(ProgressBarTest, QuietModeBehavior) {
     
     ProgressBar quietProgress(2);
     
-    // All operations should work without output
-    EXPECT_NO_THROW(quietProgress.StartTask("QuietTask"));
-    EXPECT_NO_THROW(quietProgress.EndTask("QuietTask"));
-    EXPECT_NO_THROW(quietProgress.StartTask("QuietTask2"));
-    EXPECT_NO_THROW(quietProgress.EndTask("QuietTask2"));
-    
-    // Test batch operations in quiet mode
-    ProgressBar quietBatch(1, 10);
-    quietBatch.StartTask("QuietBatch");
-    quietBatch.StartBatch();
-    quietBatch.UpdateBatch(MakeProgressStats({{"test", 1.0}}), 5);
-    quietBatch.EndTask("QuietBatch");
+    const std::string output = CaptureStdout([&] {
+      EXPECT_NO_THROW(quietProgress.StartTask("QuietTask"));
+      EXPECT_NO_THROW(quietProgress.EndTask("QuietTask"));
+      EXPECT_NO_THROW(quietProgress.StartTask("QuietTask2"));
+      EXPECT_NO_THROW(quietProgress.EndTask("QuietTask2"));
+
+      // Test batch operations in quiet mode
+      ProgressBar quietBatch(1, 10);
+      quietBatch.StartTask("QuietBatch");
+      quietBatch.StartBatch();
+      quietBatch.UpdateBatch(MakeProgressStats({{"test", 1.0}}), 5);
+      quietBatch.EndTask("QuietBatch");
+    });
+    EXPECT_TRUE(output.empty());
 }
 
 ///////////////////////////////////////////
 /// @brief Test verbose mode behavior
-///
-/// Verifies verbose mode behavior using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(ProgressBarTest, VerboseModeBehavior) {
     ScopedLoggingLevel verboseLevel(Logging::VERBOSE);
@@ -357,8 +367,6 @@ TEST_F(ProgressBarTest, VerboseModeBehavior) {
 
 ///////////////////////////////////////////
 /// @brief Test batch completion scenarios
-///
-/// Verifies batch completion scenarios using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(ProgressBarTest, BatchCompletionScenarios) {
     ProgressBar progress(1, 100);
@@ -397,7 +405,10 @@ TEST_F(ProgressBarTest, UpdateBatchSeedsCumulativeTotalsBeforeNextStartBatch) {
     EXPECT_NE(output.find("Batch[ 3 ]"), std::string::npos);
 }
 
-TEST_F(ProgressBarTest, BatchTableUsesBracketedHeadingsAndAlignedRows) {
+////////////////////////////////////////////////////////////
+/// @brief Verify table headings, labels and status text appear without extra blank lines.
+////////////////////////////////////////////////////////////
+TEST_F(ProgressBarTest, BatchTableContainsHeadingsLabelsAndStatusWithoutBlankLines) {
     ScopedLoggingLevel logging(Logging::INFO);
     const std::string output = CaptureStdout([&]() {
         ProgressBar progress(1, 100);
@@ -418,6 +429,9 @@ TEST_F(ProgressBarTest, BatchTableUsesBracketedHeadingsAndAlignedRows) {
     EXPECT_EQ(output.find("\n\n"), std::string::npos);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify batch table uses encountered stat keys for columns.
+////////////////////////////////////////////////////////////
 TEST_F(ProgressBarTest, BatchTableUsesEncounteredStatKeysForColumns) {
     ScopedLoggingLevel logging(Logging::INFO);
     const ProgressStats stats = {
@@ -461,6 +475,9 @@ TEST_F(ProgressBarTest, BatchTableUsesEncounteredStatKeysForColumns) {
     EXPECT_NE(output.find("Converged"), std::string::npos);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify batch table omits shared decoder and circuit columns.
+////////////////////////////////////////////////////////////
 TEST_F(ProgressBarTest, BatchTableOmitsSharedDecoderAndCircuitColumns) {
     ScopedLoggingLevel logging(Logging::INFO);
     const ProgressStats stats = {
@@ -480,6 +497,9 @@ TEST_F(ProgressBarTest, BatchTableOmitsSharedDecoderAndCircuitColumns) {
     EXPECT_NE(output.find("Stable"), std::string::npos);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify batch redraw clears previously printed table block.
+////////////////////////////////////////////////////////////
 TEST_F(ProgressBarTest, BatchRedrawClearsPreviouslyPrintedTableBlock) {
     ScopedLoggingLevel logging(Logging::INFO);
     const ProgressStats oneRow = {
@@ -497,6 +517,9 @@ TEST_F(ProgressBarTest, BatchRedrawClearsPreviouslyPrintedTableBlock) {
     EXPECT_NE(output.find("Stalled"), std::string::npos);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify batch size zero does not print batch block.
+////////////////////////////////////////////////////////////
 TEST_F(ProgressBarTest, BatchSizeZeroDoesNotPrintBatchBlock) {
     ScopedLoggingLevel logging(Logging::INFO);
     const std::string output = CaptureStdout([&]() {
@@ -511,36 +534,11 @@ TEST_F(ProgressBarTest, BatchSizeZeroDoesNotPrintBatchBlock) {
     EXPECT_EQ(output.find("<Status>"), std::string::npos);
 }
 
-///////////////////////////////////////////
-/// @brief Test progress bar display
-///
-/// Verifies progress bar display using explicit assertions in this test.
-///////////////////////////////////////////
-TEST_F(ProgressBarTest, ProgressBarDisplay) {
-    // Test with different progress values
-    ProgressBar progress(1);
-    
-    // Test 0% progress
-    progress.StartTask("DisplayTest");
-    
-    // Test 100% progress
-    progress.EndTask("DisplayTest");
-    
-    // Test with multiple tasks
-    ProgressBar multiProgress(4);
-    multiProgress.StartTask("Task1");
-    multiProgress.EndTask("Task1");
-    
-    multiProgress.StartTask("Task2");
-    multiProgress.EndTask("Task2");
-}
 
 ///////////////////////////////////////////
-/// @brief Test performance with many operations
-///
-/// Verifies performance with many operations using explicit assertions in this test.
+/// @brief Require 1,000 quiet-mode batch updates to complete within one millisecond.
 ///////////////////////////////////////////
-TEST_F(ProgressBarTest, PerformanceManyOperations) {
+TEST_F(ProgressBarTest, ThousandQuietBatchUpdatesCompleteWithinOneMillisecond) {
     ProgressBar progress(1, 1000);
     progress.StartTask("PerformanceTest");
     
@@ -563,12 +561,10 @@ TEST_F(ProgressBarTest, PerformanceManyOperations) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test memory usage
-///
-/// Verifies memory usage using explicit assertions in this test.
+/// @brief Exercise construction, use, and destruction of 100 quiet-mode progress bars.
 ///////////////////////////////////////////
-TEST_F(ProgressBarTest, MemoryUsage) {
-    // Test that ProgressBar objects don't leak memory
+TEST_F(ProgressBarTest, ManyProgressBarsCanBeConstructedUsedAndDestroyed) {
+    // Lifetime smoke test; no memory usage or leak detection is performed here.
     std::vector<std::unique_ptr<ProgressBar>> progressBars;
     
     // Create many progress bars
@@ -587,36 +583,13 @@ TEST_F(ProgressBarTest, MemoryUsage) {
     // Clear them
     progressBars.clear();
     
-    // If we get here without memory issues, the test passes
+    // Reaching this point completes the lifetime smoke test.
     EXPECT_TRUE(true);
 }
 
-///////////////////////////////////////////
-/// @brief Test concurrent access (basic thread safety)
-///
-/// Verifies concurrent access (basic thread safety) using explicit assertions in this test.
-///////////////////////////////////////////
-TEST_F(ProgressBarTest, BasicThreadSafety) {
-    ProgressBar progress(10, 100);
-    
-    // Test that basic operations can be called from different contexts
-    // (This is a basic test - real thread safety would require more sophisticated testing)
-    
-    progress.StartTask("ThreadTest");
-    progress.StartBatch();
-    
-    // Simulate concurrent updates (though not truly concurrent in this test)
-    for (std::size_t i = 0; i < 10; ++i) {
-        progress.UpdateBatch(MakeProgressStats({{"thread", i}}), 10);
-    }
-    
-    progress.EndTask("ThreadTest");
-}
 
 ///////////////////////////////////////////
 /// @brief Test integration with logging system
-///
-/// Verifies integration with logging system using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(ProgressBarTest, LoggingIntegration) {
     const std::string quietOutput = CaptureStdout([&] {

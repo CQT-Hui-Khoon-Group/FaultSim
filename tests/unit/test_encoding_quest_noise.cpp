@@ -6,8 +6,7 @@
 /// with random brickwork logical bodies at qubit budgets suited to each backend.
 ///
 /// CliNR on QuEST backends is covered by `CliNRSimulatorBackendTest` in
-/// `test_encoding_clinr.cpp` (StateVector/DensityMatrix can spin in `CliNR::Run`'s reject loop
-/// when combined with gate-level noise maps on the full encoded circuit).
+/// `test_encoding_clinr.cpp`; this file exercises only direct encoding.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -28,16 +27,45 @@
 
 namespace {
 
+////////////////////////////////////////////////////////////
+/// @brief Circuit key shared by the brickwork test inputs and expected results.
+////////////////////////////////////////////////////////////
 constexpr const char* BRICKWORK_CIRCUIT_ID = "BrickworkLogical";
+////////////////////////////////////////////////////////////
+/// @brief Number of accepted trials requested per parameterized case.
+////////////////////////////////////////////////////////////
 constexpr std::size_t SHOTS_PER_CASE = 3;
 
+////////////////////////////////////////////////////////////
+/// @brief Backend, encoding, noise, and circuit dimensions for one QuEST workload.
+////////////////////////////////////////////////////////////
 struct QuestEncodingNoiseCase {
+  ////////////////////////////////////////////////////////////
+  /// @brief Encoding identifier for this parameterized case.
+  ////////////////////////////////////////////////////////////
   std::string encodingScheme;
+  ////////////////////////////////////////////////////////////
+  /// @brief Simulator backend identifier for this parameterized case.
+  ////////////////////////////////////////////////////////////
   std::string simulatorIdentifier;
+  ////////////////////////////////////////////////////////////
+  /// @brief Noise identifier for this parameterized case.
+  ////////////////////////////////////////////////////////////
   std::string noiseScheme;
+  ////////////////////////////////////////////////////////////
+  /// @brief Logical register width for this workload.
+  ////////////////////////////////////////////////////////////
   int logicalQubits = 0;
+  ////////////////////////////////////////////////////////////
+  /// @brief Number of generated brickwork cycles.
+  ////////////////////////////////////////////////////////////
   int brickworkDepth = 0;
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Build a readable label for a backend, encoding, and noise test case.
+  ///
+  /// @return Combined case label.
+  ////////////////////////////////////////////////////////////
   std::string Label() const {
     std::ostringstream label;
     label << encodingScheme << "__" << simulatorIdentifier << "__" << noiseScheme << "__n"
@@ -46,6 +74,11 @@ struct QuestEncodingNoiseCase {
   }
 };
 
+////////////////////////////////////////////////////////////
+/// @brief Enumerate direct-encoding workloads supported by each QuEST backend.
+///
+/// @return Unitary-only state-vector cases and unitary/nonunitary density-matrix cases.
+////////////////////////////////////////////////////////////
 std::vector<QuestEncodingNoiseCase> BuildQuestEncodingNoiseCases() {
   std::vector<QuestEncodingNoiseCase> cases;
 
@@ -67,6 +100,12 @@ std::vector<QuestEncodingNoiseCase> BuildQuestEncodingNoiseCases() {
   return cases;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Build explicit +Z preparations on consecutive logical coordinates.
+///
+/// @param numQubits Number of qubits in the test register.
+/// @return Register-wide preparation map.
+////////////////////////////////////////////////////////////
 PauliEigenstate BuildPlusZRegister(const std::size_t numQubits) {
   PauliEigenstate init;
   for (std::size_t q = 0; q < numQubits; ++q) {
@@ -75,6 +114,16 @@ PauliEigenstate BuildPlusZRegister(const std::size_t numQubits) {
   return init;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Clear and populate circuit, preparation/readout, register, and count maps for the brickwork fixture.
+///
+/// @param body Logical circuit body.
+/// @param numQubits Number of qubits in the test register.
+/// @param circuitLayouts Circuit identifiers mapped to their instruction layouts.
+/// @param initObs Preparation maps mapped to observable/circuit pairs.
+/// @param logicalQubits Logical register coordinates, keyed by circuit when a map is supplied.
+/// @param circuitInfo Circuit identifiers mapped to declared logical-qubit counts.
+////////////////////////////////////////////////////////////
 void BuildBrickworkInitializeInputs(
     const CircuitLayout& body,
     const std::size_t numQubits,
@@ -98,22 +147,38 @@ void BuildBrickworkInitializeInputs(
   circuitInfo[BRICKWORK_CIRCUIT_ID] = numQubits;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Run the fixture and require its native decoder/circuit result to exist.
+///
+/// @param encoding Encoding wrapper used by the fixture.
+/// @param noise Noise object used by the fixture.
+/// @param simulatorIdentifier Simulator backend identifier.
+/// @return Accepted brickwork trial expectation.
+////////////////////////////////////////////////////////////
 double RunNativeExpectation(
     Encoding& encoding,
     Noise& noise,
     const std::string& simulatorIdentifier) {
   Decoding decoding({NATIVE_DECODER_IDENTIFIER});
   const auto results = encoding().Run(noise, decoding, simulatorIdentifier);
-  if (!results.contains(NATIVE_DECODER_IDENTIFIER)) {
+  if (!results.acceptedTrials.contains(NATIVE_DECODER_IDENTIFIER)) {
     throw std::runtime_error("RunNativeExpectation: missing native decoder key");
   }
-  const auto& byCircuit = results.at(NATIVE_DECODER_IDENTIFIER);
+  const auto& byCircuit = results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER);
   if (!byCircuit.contains(BRICKWORK_CIRCUIT_ID)) {
     throw std::runtime_error("RunNativeExpectation: missing brickwork circuit result");
   }
   return byCircuit.at(BRICKWORK_CIRCUIT_ID).trialExpectation;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Initialize the QuEST fixture with ideal SPAM and construct its noise map at 5e-3.
+///
+/// @param encoding Encoding wrapper used by the fixture.
+/// @param noise Noise object used by the fixture.
+/// @param testCase Parameterized backend/encoding/noise workload.
+/// @param body Logical circuit body.
+////////////////////////////////////////////////////////////
 void InitializeEncodingRun(
     Encoding& encoding,
     Noise& noise,
@@ -143,6 +208,12 @@ void InitializeEncodingRun(
   noise.localization().ConstructNoiseMap(encoding, noise);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Convert a parameterized noise case to a filesystem-safe test suffix.
+///
+/// @param info GoogleTest parameter descriptor.
+/// @return Sanitized case label.
+////////////////////////////////////////////////////////////
 std::string QuestEncodingNoiseCaseName(
     const testing::TestParamInfo<QuestEncodingNoiseCase>& info) {
   return FilesystemPathSanitizer(info.param.Label());
@@ -150,9 +221,15 @@ std::string QuestEncodingNoiseCaseName(
 
 }  // namespace
 
+////////////////////////////////////////////////////////////
+/// @brief Parameterized QuEST encoding/noise execution fixture.
+////////////////////////////////////////////////////////////
 class QuestEncodingNoiseIntegrationTest
     : public ::testing::TestWithParam<QuestEncodingNoiseCase> {};
 
+////////////////////////////////////////////////////////////
+/// @brief Verify brickwork encoding run completes with valid expectation.
+////////////////////////////////////////////////////////////
 TEST_P(QuestEncodingNoiseIntegrationTest, BrickworkEncodingRunCompletesWithValidExpectation) {
   const QuestEncodingNoiseCase testCase = GetParam();
   SCOPED_TRACE(testCase.Label());
@@ -177,12 +254,18 @@ TEST_P(QuestEncodingNoiseIntegrationTest, BrickworkEncodingRunCompletesWithValid
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Register the supported QuEST backend/noise workloads and their readable names.
+////////////////////////////////////////////////////////////
 INSTANTIATE_TEST_SUITE_P(
     QuestEncodingNoiseMatrix,
     QuestEncodingNoiseIntegrationTest,
     ::testing::ValuesIn(BuildQuestEncodingNoiseCases()),
     QuestEncodingNoiseCaseName);
 
+////////////////////////////////////////////////////////////
+/// @brief Verify none brickwork unitary noise runs on both QuEST backends.
+////////////////////////////////////////////////////////////
 TEST(QuestEncodingNoiseCrossSimulator, NoneBrickworkUnitaryNoiseRunsOnBothQuestBackends) {
   constexpr int logicalQubits = 5;
   constexpr int brickworkDepth = 4;

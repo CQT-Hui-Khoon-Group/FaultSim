@@ -1,6 +1,6 @@
 ////////////////////////////////////////////////////////////
 /// @file Visualization.hpp
-/// @brief Public plotting API for quantum error correction analysis.
+/// @brief Public plotting API for circuit simulations and noise diagnostics.
 ///
 /// This header declares the public visualization entry points used to generate
 /// GNUplot-backed reports from simulation results.
@@ -43,7 +43,7 @@ struct PlotCommandConfig {
     std::string plotFont = "Arial,32";
 
     ///////////////////////////////////////////
-    /// @brief Canvas size in pixels "W,H" accepted by most Cairo terminals.
+    /// @brief Canvas size "W,H" passed unchanged to the selected terminal; units depend on the terminal.
     ///////////////////////////////////////////
     std::string plotSize = "3240,1440";
 
@@ -78,22 +78,22 @@ struct PlotCommandConfig {
     std::string xLabelFormat = "%1.1e";
 
     ///////////////////////////////////////////
-    /// @brief Explicit x-tic specification; empty means `set xtics auto`.
+    /// @brief Explicit x-tics; empty uses generated logarithmic tics when possible, otherwise automatic tics.
     ///////////////////////////////////////////
     std::string xTics;
 
     ///////////////////////////////////////////
-    /// @brief Explicit y-tic specification; empty means `set ytics auto`.
+    /// @brief Explicit y-tics; empty uses generated logarithmic tics when possible, otherwise automatic tics.
     ///////////////////////////////////////////
     std::string yTics;
 
     ///////////////////////////////////////////
-    /// @brief Minor x-tics definition; empty means none.
+    /// @brief Explicit minor x-tics; empty leaves minor-tic placement to generated tics or GNUplot.
     ///////////////////////////////////////////
     std::string xMinorTics;
 
     ///////////////////////////////////////////
-    /// @brief Minor y-tics definition; empty means none.
+    /// @brief Explicit minor y-tics; empty leaves minor-tic placement to generated tics or GNUplot.
     ///////////////////////////////////////////
     std::string yMinorTics;
 
@@ -195,7 +195,8 @@ struct PlotCommandConfig {
 
     ///////////////////////////////////////////
     /// @brief Per-series style override map keyed by series index.
-    /// Supported values: lines, points, linespoints, yerrorbars, boxes, filledcurves.
+    /// Recognized overrides: points, linespoints, yerrorbars, boxes, filledcurves.
+    /// Other values use the column-count-based default style.
     ///////////////////////////////////////////
     std::unordered_map<std::size_t, std::string> dataSeriesStyles;
 
@@ -276,9 +277,10 @@ double ConvertChannelPhysicalMetricValue(
 ////////////////////////////////////////////////////////////
 /// @brief Produces logical metric plots against a requested physical channel metric.
 ///
+/// Missing or malformed fitted series are skipped. Each estimator remains a separate series.
+///
 /// @param cfg Fully-initialized Configurator.
 /// @param requestedPhysicalMetric Physical metric to display on the x-axis.
-/// @throws std::runtime_error if required data files are missing or GNUplot fails.
 ////////////////////////////////////////////////////////////
 void VisualizeChannelInfidelitySweepCurves(
     const Configurator& cfg,
@@ -287,10 +289,12 @@ void VisualizeChannelInfidelitySweepCurves(
 ////////////////////////////////////////////////////////////
 /// @brief Produces plots that sweep over specified parameters at fixed noise parameters.
 ///
+/// Reads fitted component statistics and averages components sharing a sweep value,
+/// propagating their uncertainty. Missing files and NaN statistics are skipped.
+///
 /// @param cfg Configurator with experiment grid.
 /// @param sweepFactorRoot Sweep factor type (e.g. "Encoding", "Circuit").
 /// @param sweepFactorAttribute Attribute to sweep over (e.g. "QubitCount").
-/// @throws std::runtime_error on I/O or plotting errors.
 ////////////////////////////////////////////////////////////
 void VisualizeSweepFactorCurves(
     const Configurator& cfg,
@@ -298,17 +302,16 @@ void VisualizeSweepFactorCurves(
     const std::string& sweepFactorAttribute);
 
 ////////////////////////////////////////////////////////////
-/// @brief Produces ChannelStrength visualization plots.
+/// @brief Plots physical metric values against their resolved channel strengths for each active arity.
 ///
 /// @param noises Noise schemes to visualize.
-/// @param minNoiseParameter Lower bound retained for channel construction context.
-/// @param maxNoiseParameter Upper bound retained for channel construction context.
-/// @param resolution Number of range samples retained for channel construction context.
-/// @param physicalMetric Physical metric used to interpret the weak reference noise parameter.
+/// @param minNoiseParameter Lower bound of the physical-metric sweep.
+/// @param maxNoiseParameter Upper bound of the physical-metric sweep.
+/// @param resolution Number of sweep samples.
+/// @param physicalMetric Physical metric represented by the sweep values.
 /// @param plotExtension Output extension (png/pdf/svg).
 /// @param decompositionApproximationTolerance Relative PTM allowance used by
 ///        quasi-distribution diagnostics and cache paths.
-/// @throws std::runtime_error if required data files are missing or GNUplot fails.
 ////////////////////////////////////////////////////////////
 void VisualizeChannelStrength(
     const std::vector<std::string>& noises,
@@ -320,7 +323,7 @@ void VisualizeChannelStrength(
     double decompositionApproximationTolerance = 0.0);
 
 ////////////////////////////////////////////////////////////
-/// @brief Produces FaultProbability visualization plots.
+/// @brief Plots total nonidentity sampling probability for each channel and active arity.
 ///
 /// @param noises Noise schemes to visualize.
 /// @param minNoiseParameter Lower bound for the displayed physical noise-parameter sweep.
@@ -330,7 +333,6 @@ void VisualizeChannelStrength(
 /// @param plotExtension Output extension (png/pdf/svg).
 /// @param decompositionApproximationTolerance Relative PTM allowance used by
 ///        quasi-distribution diagnostics and cache paths.
-/// @throws std::runtime_error if required data files are missing or GNUplot fails.
 ////////////////////////////////////////////////////////////
 void VisualizeFaultProbability(
     const std::vector<std::string>& noises,
@@ -342,7 +344,9 @@ void VisualizeFaultProbability(
     double decompositionApproximationTolerance = 0.0);
 
 ////////////////////////////////////////////////////////////
-/// @brief Produces Negativity visualization plots.
+/// @brief Plots the sum of absolute negative quasi-probabilities for each channel and active arity.
+///
+/// Points with failed metric conversion/decomposition or zero negativity are omitted.
 ///
 /// @param noises Noise schemes to visualize.
 /// @param minNoiseParameter Lower bound for the displayed physical noise-parameter sweep.
@@ -352,7 +356,6 @@ void VisualizeFaultProbability(
 /// @param plotExtension Output extension (png/pdf/svg).
 /// @param decompositionApproximationTolerance Relative PTM allowance used by
 ///        quasi-distribution diagnostics and cache paths.
-/// @throws std::runtime_error if required data files are missing or GNUplot fails.
 ////////////////////////////////////////////////////////////
 void VisualizeNegativity(
     const std::vector<std::string>& noises,
@@ -364,7 +367,9 @@ void VisualizeNegativity(
     double decompositionApproximationTolerance = 0.0);
 
 ////////////////////////////////////////////////////////////
-/// @brief Produces ProxyNegativity visualization plots.
+/// @brief Plots negativity divided by one minus the identity quasi-probability.
+///
+/// Points with failed metric conversion/decomposition or zero proxy negativity are omitted.
 ///
 /// @param noises Noise schemes to visualize.
 /// @param minNoiseParameter Lower bound for the displayed physical noise-parameter sweep.
@@ -375,7 +380,6 @@ void VisualizeNegativity(
 /// @param verbose True to print per-channel maximum proxy-negativity.
 /// @param decompositionApproximationTolerance Relative PTM allowance used by
 ///        quasi-distribution diagnostics and cache paths.
-/// @throws std::runtime_error if required data files are missing or GNUplot fails.
 ////////////////////////////////////////////////////////////
 void VisualizeProxyNegativity(
     const std::vector<std::string>& noises,
@@ -388,17 +392,18 @@ void VisualizeProxyNegativity(
     double decompositionApproximationTolerance = 0.0);
 
 ////////////////////////////////////////////////////////////
-/// @brief Produces StratifiedTrialWeight visualization plots.
+/// @brief Plots the weight magnitude (1 + 2 proxy negativity)^k at physical metric 1e-5.
+///
+/// Each series stops at the first weight at least 1e6 or at k=999.
 ///
 /// @param noises Noise schemes to visualize.
-/// @param minNoiseParameter Lower bound for the displayed physical noise-parameter sweep.
-/// @param maxNoiseParameter Upper bound for the displayed physical noise-parameter sweep.
-/// @param resolution Number of sweep samples.
-/// @param physicalMetric Physical metric represented by the sweep values.
+/// @param minNoiseParameter Lower bound used to construct the noise family.
+/// @param maxNoiseParameter Upper bound used to construct the noise family.
+/// @param resolution Resolution used to construct the noise family; no physical-metric sweep is plotted.
+/// @param physicalMetric Metric used to interpret the fixed reference value 1e-5.
 /// @param plotExtension Output extension (png/pdf/svg).
 /// @param decompositionApproximationTolerance Relative PTM allowance used by
 ///        quasi-distribution diagnostics and cache paths.
-/// @throws std::runtime_error if required data files are missing or GNUplot fails.
 ////////////////////////////////////////////////////////////
 void VisualizeStratifiedTrialWeight(
     const std::vector<std::string>& noises,
@@ -412,9 +417,12 @@ void VisualizeStratifiedTrialWeight(
 ////////////////////////////////////////////////////////////
 /// @brief Produces RejectionRanges visualization plots.
 ///
+/// Initializes relative-metric configurations and displays their reference coverage.
+/// Disabled rejection sampling, absolute metrics, and failed configurations are skipped.
+///
 /// @param cfg Complete configuration used to initialize each circuit-specific localization.
 /// @param physicalMetric Physical metric represented by the sweep values.
-/// @throws std::runtime_error if required data files are missing or GNUplot fails.
+/// @throws std::runtime_error if the combined data output cannot be opened.
 ////////////////////////////////////////////////////////////
 void VisualizeRejectionRanges(
     const Configurator& cfg,
@@ -430,7 +438,7 @@ void VisualizeRejectionRanges(
 /// @param physicalMetric Physical metric represented by the sweep values.
 /// @param plotExtension Output extension (png/pdf/svg).
 /// @param distributionType Distribution type ("SamplingDistribution" or "QuasiDistribution").
-/// @param normalize Whether normalized plots should be generated.
+/// @param normalize Whether to remove identity and divide remaining weights by one minus its weight.
 /// @param decompositionApproximationTolerance Relative PTM allowance used by
 ///        the selected distribution and its cache path.
 ////////////////////////////////////////////////////////////
@@ -462,6 +470,7 @@ std::string BuildGnuplotCommand(
 ///
 /// @param gnuplotCommands Full GNUplot command string.
 /// @note GNUplot must be installed and accessible on system PATH.
+/// @note Pipe-opening failure is reported to stderr. Write and process exit statuses are not checked.
 ////////////////////////////////////////////////////////////
 void ExecuteGnuplotCommand(
     const std::string& gnuplotCommands);

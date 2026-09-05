@@ -16,7 +16,7 @@
 #include <vector>
 
 ////////////////////////////////////////////
-/// @brief Set of all supported single-qubit clifford operations recognized by the simulator.
+/// @brief One label for each of the 24 single-qubit Clifford operations, up to global phase.
 ////////////////////////////////////////////
 inline const std::unordered_set<std::string> SQ_CLIFFORD_OPERATIONS = {
     "I", "X", "Y", "Z", "H", "HX", "HY", "HZ", "V", "VX", "VY", "VZ", "W", "WX", "WY", "WZ", "HW", "HWX", "HWY", "HWZ", "HV", "HVX", "HVY", "HVZ"};
@@ -100,7 +100,7 @@ inline const std::unordered_map<std::string, std::vector<std::string>>
         {"HWZ", {"Z", "H", "St", "H", "St", "H"}}};
 
 ////////////////////////////////////////////
-/// @brief Full list of allowed single-qubit stabilizer operations used in quantum simulation.
+/// @brief Nonidentity stabilizer-channel labels: 23 Clifford representatives and six Pauli resets.
 ////////////////////////////////////////////
 inline const std::vector<std::string> SQ_NI_STABILIZER_OPERATIONS = {
     "X", "Y", "Z", "H", "HX", "HY", "HZ", "V", "VX", "VY", "VZ", "W", "WX", "WY", "WZ", "HW", "HWX", "HWY", "HWZ", "HV", "HVX", "HVY", "HVZ", "RX", "RY", "RZ", "R_X", "R_Y", "R_Z"};

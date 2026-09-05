@@ -2,8 +2,8 @@
 /// @file test_density_matrix.cpp
 /// @brief Unit tests for the QuEST-backed DensityMatrix simulator.
 ///
-/// Parametrized sweeps are capped at three qubits; full-register depolarizing Kraus
-/// channels scale exponentially and are covered only at n = 1.
+/// Parametrized gate and inverse-readout sweeps cover one through three qubits.
+/// Additional cases check Bell correlations, conditioned resets, and measurement-noise placement.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -16,6 +16,7 @@
 #include <Simulation/Simulator/DensityMatrix.hpp>
 #include <Simulation/Simulator/SimulatorBase.hpp>
 #include <Simulation/Simulator/StateVector.hpp>
+#include <Simulation/Simulator/StabilizerState.hpp>
 #include <Simulation/Utility/Utility.hpp>
 
 #include <quest.h>
@@ -25,15 +26,23 @@
 #include <random>
 #include <vector>
 
+////////////////////////////////////////////////////////////
+/// @brief QuEST density-matrix fixture with a seeded construction RNG.
+////////////////////////////////////////////////////////////
 class DensityMatrixTest : public ::testing::Test {
 protected:
+  ////////////////////////////////////////////////////////////
+  /// @brief Random engine used to construct simulator or circuit fixtures.
+  ////////////////////////////////////////////////////////////
   std::mt19937 rng{42};
 };
 
-/// @brief Line register @f$|0\rangle^{\otimes n}@f$ with coordinates @f$(0),\ldots,(n-1)@f$.
+////////////////////////////////////////////////////////////
+/// @brief Build consecutive register coordinates without constructing a quantum state.
 ///
 /// @param numQubits Number of consecutive qubit coordinates to build.
 /// @return Vector containing coordinates `{0}` through `{numQubits - 1}`.
+////////////////////////////////////////////////////////////
 static std::vector<QubitCoordinates> BuildLineRegister(const std::size_t numQubits) {
   std::vector<QubitCoordinates> registerQubits;
   registerQubits.reserve(numQubits);
@@ -43,11 +52,13 @@ static std::vector<QubitCoordinates> BuildLineRegister(const std::size_t numQubi
   return registerQubits;
 }
 
+////////////////////////////////////////////////////////////
 /// @brief Inverse of @p body followed by register-wide @c MZ.
 ///
 /// @param body Circuit body whose inverse is prepended before measurement.
 /// @param registerQubits Qubits measured by the appended `MZ` cycle.
 /// @return Circuit layout containing `ConstructInverseCircuit(body)` and final Z readout.
+////////////////////////////////////////////////////////////
 static CircuitLayout BuildInverseBodyWithMzReadout(
     const CircuitLayout& body,
     const std::vector<QubitCoordinates>& registerQubits) {
@@ -60,10 +71,12 @@ static CircuitLayout BuildInverseBodyWithMzReadout(
   return observable;
 }
 
+////////////////////////////////////////////////////////////
 /// @brief Expects the latest measurement cycle to record @f$+1@f$ on every listed qubit.
 ///
 /// @param simulator Simulator whose latest measurement register entry is checked.
 /// @param registerQubits Qubits expected to have `+1` Z-basis outcomes.
+////////////////////////////////////////////////////////////
 static void ExpectRegisterWideMzPlusOne(
     const SimulatorBase& simulator,
     const std::vector<QubitCoordinates>& registerQubits) {
@@ -76,11 +89,13 @@ static void ExpectRegisterWideMzPlusOne(
   }
 }
 
+////////////////////////////////////////////////////////////
 /// @brief Evolves @p body, copies, applies inverse+@c MZ, and checks @f$+1@f$ readout.
 ///
 /// @param state Density-matrix simulator evolved by @p body before copying.
 /// @param body Clifford body applied before inverse readout.
 /// @param registerQubits Register measured after inverse evolution.
+////////////////////////////////////////////////////////////
 static void RunBodyCopyInverseMzReadout(
     DensityMatrix& state,
     const CircuitLayout& body,
@@ -92,10 +107,12 @@ static void RunBodyCopyInverseMzReadout(
   ExpectRegisterWideMzPlusOne(copy, registerQubits);
 }
 
+////////////////////////////////////////////////////////////
 /// @brief Builds a one-cycle Z-basis measurement layout on @p qubit.
 ///
 /// @param qubit Coordinate measured by the generated `MZ` operation.
 /// @return Circuit layout containing one measurement cycle.
+////////////////////////////////////////////////////////////
 static CircuitLayout BuildDensityMatrixMzMeasurementLayout(
     const QubitCoordinates& qubit) {
   CircuitLayout measurementLayout;
@@ -103,11 +120,13 @@ static CircuitLayout BuildDensityMatrixMzMeasurementLayout(
   return measurementLayout;
 }
 
+////////////////////////////////////////////////////////////
 /// @brief Initializes unitary X measurement noise for the provided one-qubit layout.
 ///
 /// @param noise Noise object initialized against @p encoding and @p measurementLayout.
 /// @param encoding Encoding wrapper used to provide circuit/observable context.
 /// @param measurementLayout Circuit layout used as the measured test circuit.
+////////////////////////////////////////////////////////////
 static void InitializeDensityMatrixMeasurementNoise(
     Noise& noise,
     Encoding& encoding,
@@ -123,10 +142,12 @@ static void InitializeDensityMatrixMeasurementNoise(
   noise.localization().UpdateNoiseParameter(1.0, 0);
 }
 
+////////////////////////////////////////////////////////////
 /// @brief Hand-built Clifford body (no Qiskit): @c H, optional @c CNOT, optional @c S.
 ///
 /// @param registerQubits Register coordinates used by the generated gates.
 /// @return Circuit body containing a small deterministic Clifford sequence.
+////////////////////////////////////////////////////////////
 static CircuitLayout BuildManualCliffordBody(
     const std::vector<QubitCoordinates>& registerQubits) {
   CircuitLayout body;
@@ -140,11 +161,17 @@ static CircuitLayout BuildManualCliffordBody(
   return body;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify construction.
+////////////////////////////////////////////////////////////
 TEST_F(DensityMatrixTest, Construction) {
   DensityMatrix state(1, rng);
   EXPECT_EQ(state.GetNumQubits(), 1u);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify identity body then mz readout.
+////////////////////////////////////////////////////////////
 TEST_F(DensityMatrixTest, IdentityBodyThenMzReadout) {
   if (!isQuESTEnvInit()) {
     initQuESTEnv();
@@ -159,6 +186,9 @@ TEST_F(DensityMatrixTest, IdentityBodyThenMzReadout) {
   RunBodyCopyInverseMzReadout(dm, body, registerQubits);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify manual Clifford body then mz readout.
+////////////////////////////////////////////////////////////
 TEST_F(DensityMatrixTest, ManualCliffordBodyThenMzReadout) {
   if (!isQuESTEnvInit()) {
     initQuESTEnv();
@@ -171,34 +201,30 @@ TEST_F(DensityMatrixTest, ManualCliffordBodyThenMzReadout) {
   RunBodyCopyInverseMzReadout(dm, body, registerQubits);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify Clifford unitary body then mz readout.
+////////////////////////////////////////////////////////////
 TEST_F(DensityMatrixTest, CliffordUnitaryBodyThenMzReadout) {
   if (!isQuESTEnvInit()) {
     initQuESTEnv();
   }
   constexpr std::size_t numQubits = 3;
-  CircuitLayout body;
-  try {
-    body = Random::GenerateRandomCliffordUnitaryCircuit(numQubits);
-  } catch (const std::exception& e) {
-    GTEST_SKIP() << "Random Clifford unitary generation unavailable (Qiskit/Python): " << e.what();
-  }
+  const CircuitLayout body = Random::GenerateRandomCliffordUnitaryCircuit(numQubits, 1, 73);
   const auto registerQubits = BuildLineRegister(numQubits);
 
   DensityMatrix dm(numQubits, rng);
   RunBodyCopyInverseMzReadout(dm, body, registerQubits);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify Clifford mz readout matches state vector.
+////////////////////////////////////////////////////////////
 TEST_F(DensityMatrixTest, CliffordMzReadoutMatchesStateVector) {
   if (!isQuESTEnvInit()) {
     initQuESTEnv();
   }
   constexpr std::size_t numQubits = 2;
-  CircuitLayout body;
-  try {
-    body = Random::GenerateRandomCliffordUnitaryCircuit(numQubits);
-  } catch (const std::exception& e) {
-    GTEST_SKIP() << "Random Clifford unitary generation unavailable (Qiskit/Python): " << e.what();
-  }
+  const CircuitLayout body = Random::GenerateRandomCliffordUnitaryCircuit(numQubits, 1, 73);
   const auto registerQubits = BuildLineRegister(numQubits);
   const CircuitLayout observable = BuildInverseBodyWithMzReadout(body, registerQubits);
 
@@ -221,6 +247,9 @@ TEST_F(DensityMatrixTest, CliffordMzReadoutMatchesStateVector) {
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify Bell state mz outcomes valid.
+////////////////////////////////////////////////////////////
 TEST_F(DensityMatrixTest, BellStateMzOutcomesValid) {
   auto ExpectCorrelatedPauliOutcomes = [](const std::vector<std::int8_t>& outcomes) {
     ASSERT_EQ(outcomes.size(), 2u);
@@ -240,6 +269,9 @@ TEST_F(DensityMatrixTest, BellStateMzOutcomesValid) {
   ExpectCorrelatedPauliOutcomes(std::vector<std::int8_t>{meas.at(0), meas.at(1)});
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify Bell state peek Pauli expectations.
+////////////////////////////////////////////////////////////
 TEST_F(DensityMatrixTest, BellStatePeekPauliExpectations) {
   DensityMatrix dm(2, rng);
   std::unordered_map<std::uint64_t, std::int8_t> meas;
@@ -259,6 +291,9 @@ TEST_F(DensityMatrixTest, BellStatePeekPauliExpectations) {
   EXPECT_NEAR(dm.PeekPauliExpectation(z0), 0.0, 1e-12);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify peek Pauli expectation uses backend qubit ids.
+////////////////////////////////////////////////////////////
 TEST_F(DensityMatrixTest, PeekPauliExpectationUsesBackendQubitIds) {
   DensityMatrix dm(2, rng);
   std::unordered_map<std::uint64_t, std::int8_t> meas;
@@ -271,7 +306,10 @@ TEST_F(DensityMatrixTest, PeekPauliExpectationUsesBackendQubitIds) {
   EXPECT_NEAR(dm.PeekPauliExpectation(z1), -1.0, 1e-12);
 }
 
-TEST_F(DensityMatrixTest, ApplyOperationRecordsMzInMeasurementRegister) {
+////////////////////////////////////////////////////////////
+/// @brief Verify apply operation records mz in measurement register.
+////////////////////////////////////////////////////////////
+TEST_F(DensityMatrixTest, MzDispatchAndInstructionCycleRecordOutcomes) {
   if (!isQuESTEnvInit()) {
     initQuESTEnv();
   }
@@ -294,29 +332,37 @@ TEST_F(DensityMatrixTest, ApplyOperationRecordsMzInMeasurementRegister) {
   EXPECT_TRUE(outcomes.at(coord) == 1 || outcomes.at(coord) == -1);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify conditioned reset reports probabilities and preserves Bell branch.
+////////////////////////////////////////////////////////////
 TEST_F(DensityMatrixTest, ConditionedResetReportsProbabilitiesAndPreservesBellBranch) {
   for (const bool measuredOne : {false, true}) {
     DensityMatrix state(2, rng);
     state.H({0});
     state.CNOT({0, 1});
 
-    state.BeginConditionedMeasurements({measuredOne});
+    state.BeginConditionedMeasurements({measuredOne ? std::int8_t{-1} : std::int8_t{1}});
     state.RZ({0});
     const std::vector<std::int8_t> partnerOutcome = state.MZ({1});
     const std::vector<SimulatorBase::MeasurementResult> measurements =
         state.EndConditionedMeasurements();
 
     ASSERT_EQ(measurements.size(), 2U);
-    EXPECT_EQ(measurements[0].measuredOne, measuredOne);
+    EXPECT_EQ(measurements[0].measurementEigenvalue, measuredOne ? -1 : 1);
     EXPECT_DOUBLE_EQ(measurements[0].plusProbability, 0.5);
     EXPECT_DOUBLE_EQ(measurements[0].minusProbability, 0.5);
     ASSERT_TRUE(measurements[0].branchDecisionIndex.has_value());
+    EXPECT_TRUE(measurements[0].resetMeasurement);
     EXPECT_EQ(measurements[0].branchDecisionIndex.value(), 0U);
     EXPECT_FALSE(measurements[1].branchDecisionIndex.has_value());
+    EXPECT_FALSE(measurements[1].resetMeasurement);
     EXPECT_EQ(partnerOutcome.at(0), measuredOne ? -1 : 1);
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify applies measurement noise before ideal measurement.
+////////////////////////////////////////////////////////////
 TEST_F(DensityMatrixTest, AppliesMeasurementNoiseBeforeIdealMeasurement) {
   if (!isQuESTEnvInit()) {
     initQuESTEnv();
@@ -343,42 +389,88 @@ TEST_F(DensityMatrixTest, AppliesMeasurementNoiseBeforeIdealMeasurement) {
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Density-matrix gate tests parameterized by register width.
+////////////////////////////////////////////////////////////
 class DensityMatrixNQubitsTest : public DensityMatrixTest,
                                  public ::testing::WithParamInterface<int> {};
 
-TEST_P(DensityMatrixNQubitsTest, SingleQubitCliffordGates) {
+////////////////////////////////////////////////////////////
+/// @brief Check signed Bloch components after each dispatched gate and preserve spectator qubits.
+////////////////////////////////////////////////////////////
+TEST_P(DensityMatrixNQubitsTest, SingleQubitCliffordDispatchMatchesBlochVector) {
   const std::size_t numQubits = GetParam();
   DensityMatrix dm(numQubits, rng);
   std::unordered_map<std::uint64_t, std::int8_t> meas;
-  EXPECT_NO_THROW(dm.ApplyOperation("H", {0}, meas));
-  EXPECT_NO_THROW(dm.ApplyOperation("S", {0}, meas));
-  EXPECT_NO_THROW(dm.ApplyOperation("X", {0}, meas));
-  EXPECT_NO_THROW(dm.ApplyOperation("Z", {0}, meas));
-  EXPECT_NO_THROW(dm.ApplyOperation("MZ", {0}, meas));
+  const auto expectBloch = [&](double x, double y, double z) {
+    EXPECT_NEAR(dm.PeekPauliExpectation({false, {{{0}, 'X'}}}), x, 1e-12);
+    EXPECT_NEAR(dm.PeekPauliExpectation({false, {{{0}, 'Y'}}}), y, 1e-12);
+    EXPECT_NEAR(dm.PeekPauliExpectation({false, {{{0}, 'Z'}}}), z, 1e-12);
+  };
+  expectBloch(0, 0, 1);
+  dm.ApplyOperation("H", {0}, meas);
+  expectBloch(1, 0, 0);
+  dm.ApplyOperation("S", {0}, meas);
+  expectBloch(0, 1, 0);
+  dm.ApplyOperation("X", {0}, meas);
+  expectBloch(0, -1, 0);
+  dm.ApplyOperation("Z", {0}, meas);
+  expectBloch(0, 1, 0);
+  dm.ApplyOperation("St", {0}, meas);
+  dm.ApplyOperation("H", {0}, meas);
+  expectBloch(0, 0, 1);
+  dm.ApplyOperation("MZ", {0}, meas);
+  ASSERT_TRUE(meas.contains(0));
+  EXPECT_EQ(meas.at(0), 1);
+  for (std::uint16_t q = 1; q < numQubits; ++q) {
+    EXPECT_NEAR(dm.PeekPauliExpectation({false, {{{q}, 'Z'}}}), 1, 1e-12);
+  }
 }
 
-TEST_P(DensityMatrixNQubitsTest, TwoQubitGates) {
+////////////////////////////////////////////////////////////
+/// @brief CNOT creates Bell correlations and CZ reverses their transverse signs.
+////////////////////////////////////////////////////////////
+TEST_P(DensityMatrixNQubitsTest, CnotAndCzProduceSignedBellCorrelations) {
   if (GetParam() < 2) {
-    return;
+    GTEST_SKIP() << "Two-qubit gate requires two qubits.";
   }
   DensityMatrix dm(GetParam(), rng);
   std::unordered_map<std::uint64_t, std::int8_t> meas;
-  EXPECT_NO_THROW(dm.ApplyOperation("CNOT", {0, 1}, meas));
-  EXPECT_NO_THROW(dm.ApplyOperation("CZ", {0, 1}, meas));
+  dm.ApplyOperation("H", {0}, meas);
+  dm.ApplyOperation("CNOT", {0, 1}, meas);
+  const PauliOperator xx{false, {{{0}, 'X'}, {{1}, 'X'}}};
+  const PauliOperator yy{false, {{{0}, 'Y'}, {{1}, 'Y'}}};
+  const PauliOperator zz{false, {{{0}, 'Z'}, {{1}, 'Z'}}};
+  EXPECT_NEAR(dm.PeekPauliExpectation(xx), 1, 1e-12);
+  EXPECT_NEAR(dm.PeekPauliExpectation(yy), -1, 1e-12);
+  EXPECT_NEAR(dm.PeekPauliExpectation(zz), 1, 1e-12);
+  EXPECT_NEAR(dm.PeekPauliExpectation({false, {{{0}, 'Z'}}}), 0, 1e-12);
+  dm.ApplyOperation("CZ", {0, 1}, meas);
+  EXPECT_NEAR(dm.PeekPauliExpectation(xx), -1, 1e-12);
+  EXPECT_NEAR(dm.PeekPauliExpectation(yy), 1, 1e-12);
+  EXPECT_NEAR(dm.PeekPauliExpectation(zz), 1, 1e-12);
 }
 
-TEST_P(DensityMatrixNQubitsTest, RandomCliffordEvolve) {
+////////////////////////////////////////////////////////////
+/// @brief Random Clifford evolution reproduces every tableau generator's expected Pauli sign.
+////////////////////////////////////////////////////////////
+TEST_P(DensityMatrixNQubitsTest, RandomCliffordEvolveMatchesTableauStabilizers) {
   const int n = GetParam();
-  CircuitLayout layout;
-  try {
-    layout = Random::GenerateRandomCliffordUnitaryCircuit(n);
-  } catch (const std::exception& e) {
-    GTEST_SKIP() << "Random Clifford unitary generation unavailable (Qiskit/Python): " << e.what();
-  }
+  const CircuitLayout layout = Random::GenerateRandomCliffordUnitaryCircuit(n, 1, 73);
   DensityMatrix dm(n, rng);
-  EXPECT_NO_THROW(dm.Evolve({layout}));
+  StabilizerState reference(n, rng);
+  dm.Evolve({layout});
+  reference.Evolve({layout});
+  const auto generators = reference.GetStabilizerGenerators();
+  ASSERT_EQ(generators.size(), n);
+  for (const auto& generator : generators) {
+    EXPECT_NEAR(dm.PeekPauliExpectation({false, generator.second}), generator.first ? -1 : 1, 1e-10);
+  }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify manual Clifford Body Then Mz Readout.
+////////////////////////////////////////////////////////////
 TEST_P(DensityMatrixNQubitsTest, ManualCliffordBodyThenMzReadout) {
   if (!isQuESTEnvInit()) {
     initQuESTEnv();
@@ -391,23 +483,24 @@ TEST_P(DensityMatrixNQubitsTest, ManualCliffordBodyThenMzReadout) {
   RunBodyCopyInverseMzReadout(dm, body, registerQubits);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify Clifford body then mz readout.
+////////////////////////////////////////////////////////////
 TEST_P(DensityMatrixNQubitsTest, CliffordBodyThenMzReadout) {
   if (!isQuESTEnvInit()) {
     initQuESTEnv();
   }
   const std::size_t numQubits = GetParam();
-  CircuitLayout body;
-  try {
-    body = Random::GenerateRandomCliffordUnitaryCircuit(numQubits);
-  } catch (const std::exception& e) {
-    GTEST_SKIP() << "Random Clifford unitary generation unavailable (Qiskit/Python): " << e.what();
-  }
+  const CircuitLayout body = Random::GenerateRandomCliffordUnitaryCircuit(numQubits, 1, 73);
   const auto registerQubits = BuildLineRegister(numQubits);
 
   DensityMatrix dm(numQubits, rng);
   RunBodyCopyInverseMzReadout(dm, body, registerQubits);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Register the explicit qubit-count cases for the parameterized simulator tests.
+////////////////////////////////////////////////////////////
 INSTANTIATE_TEST_SUITE_P(
     N1Through3,
     DensityMatrixNQubitsTest,

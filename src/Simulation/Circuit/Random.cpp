@@ -10,7 +10,9 @@
 ////////////////////////////////////////////////////////////
 
 #include "Random.hpp"
+
 #include <Simulation/Utility/Utility.hpp>
+
 #include <algorithm>
 #include <cstdint>
 #include <limits>
@@ -18,6 +20,8 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+
+#include "CliffordUnitaryCircuitGeneration.hpp"
 
 Random::Random(
     const std::string& circuitIdentifier,
@@ -36,10 +40,14 @@ Random::Random(
   const auto componentCircuitConfigs = GetComponentCircuitConfigurations(randomConfig);
 
   std::unordered_map<std::string, CircuitLayout> componentCircuitLayouts;
+  std::optional<std::uint64_t> declaredLogicalQubitCount;
   for (const auto& componentCircuitConfig : componentCircuitConfigs) {
     const std::string componentRandomConfig = ParseParameterizedIdentifier(componentCircuitConfig).second;
     auto [circuitLayout, numQubits, depth] = GetRandomCircuit(ParseAttributes(componentRandomConfig));
-    (void)(numQubits);
+    if (declaredLogicalQubitCount && *declaredLogicalQubitCount != numQubits) {
+      throw std::invalid_argument("Random: resolve different register widths into separate runs.");
+    }
+    declaredLogicalQubitCount = numQubits;
     (void)(depth);
     componentCircuitLayouts[componentCircuitConfig] = std::move(circuitLayout);
   }
@@ -54,7 +62,11 @@ Random::Random(
 
     bool noisyInitializations = false;
     bool noisyObservables = false;
-    const auto logicalQubits = GetQubitCoordinates(circuitLayout);
+    std::vector<QubitCoordinates> logicalQubits;
+    logicalQubits.reserve(declaredLogicalQubitCount.value());
+    for (std::uint64_t q = 0; q < declaredLogicalQubitCount.value(); ++q) {
+      logicalQubits.push_back(EncodeFlatQubitIndex(q));
+    }
     for (const auto& logicalQubit : logicalQubits) {
       for (const auto& [initializationPauli, initializationOperation] : INITIALIZATION_OPERATIONS) {
         CircuitLocation initializationLocation = {0, initializationOperation, {logicalQubit}};
@@ -105,7 +117,8 @@ Random::Random(
       initalStateObservableConfigs,
       anyNoisyInitializations,
       anyNoisyObservables,
-      simulatorIdentifier);
+      simulatorIdentifier,
+      declaredLogicalQubitCount);
 }
 
 std::string Random::NormalizeArgumentFormat(
@@ -194,13 +207,22 @@ std::vector<std::string> Random::GetComponentCircuitConfigurations(
   return componentCircuitConfigs;
 }
 
+std::pair<std::size_t, std::size_t> Random::GetLogicalQubitAndGateCount(
+    const std::string& randomConfig) {
+  const auto [circuitLayout, numQubits, depth] =
+      GetRandomCircuit(ParseAttributes(randomConfig));
+  (void)depth;
+  return {numQubits, CountCircuitGates(circuitLayout)};
+}
+
 bool Random::HasSPAMErrors(
     const std::string& randomArgs,
     Noise& noise) {
   auto [circuitLayout, numQubits, depth] = GetRandomCircuit(ParseAttributes(randomArgs));
 
-  const auto logicalQubits = GetQubitCoordinates(circuitLayout);
-  for (const auto& logicalQubit : logicalQubits) {
+  (void)depth;
+  for (std::uint64_t q = 0; q < numQubits; ++q) {
+    const auto logicalQubit = EncodeFlatQubitIndex(q);
     for (const auto& [initializationPauli, initializationOperation] : INITIALIZATION_OPERATIONS) {
       CircuitLocation initialLocation = {0, initializationOperation, {logicalQubit}};
       if (noise.localization().IsNoisyOperation(initialLocation, "Logical")) {
@@ -262,55 +284,10 @@ std::vector<std::vector<double>> Random::AggregateData(
 }
 
 CircuitLayout Random::GenerateRandomCliffordUnitaryCircuit(
-    std::uint64_t numQubits) {
-  if (numQubits == 0U) {
-    throw std::invalid_argument("Random(Unitary): numQubits must be >0\n");
-  }
-  const std::vector<std::string> GATE_SET = {"h", "s", "cx"};
-
-  static pybind11::scoped_interpreter* guard = new pybind11::scoped_interpreter();
-  (void)guard;
-  pybind11::gil_scoped_acquire acquire;
-
-  auto qi = pybind11::module_::import("qiskit.quantum_info");
-  auto Transpile = pybind11::module_::import("qiskit").attr("transpile");
-  auto converters = pybind11::module_::import("qiskit.converters");
-
-  auto cliffordUnitary = qi.attr("random_clifford")(numQubits);
-  auto cliffordUnitaryCircuit = cliffordUnitary.attr("to_circuit")();
-  auto transpiledCircuit = Transpile(cliffordUnitaryCircuit, pybind11::arg("basis_gates") = GATE_SET, pybind11::arg("optimization_level") = 0);
-  auto dag = converters.attr("circuit_to_dag")(transpiledCircuit);
-
-  CircuitLayout circuitLayout;
-
-  for (auto layer : dag.attr("layers")()) {
-    InstructionCycle cycle;
-
-    pybind11::object graph = layer[pybind11::str("graph")];
-    for (auto node : graph.attr("op_nodes")()) {
-      std::string opName = node.attr("op").attr("name").attr("upper")().cast<std::string>();
-      if (opName == "BARRIER") {
-        continue;
-      }
-
-      std::vector<QubitCoordinates> qubits;
-      for (auto qarg : node.attr("qargs")) {
-        const int idx = transpiledCircuit.attr("qubits").attr("index")(qarg).cast<int>();
-        if (idx < 0 || static_cast<std::uint64_t>(idx) >= numQubits) {
-          throw std::runtime_error("Random(Unitary): transpiled circuit qubit index out of range");
-        }
-        qubits.push_back(EncodeFlatQubitIndex(idx));
-      }
-
-      cycle[opName].insert(cycle[opName].end(), qubits.begin(), qubits.end());
-    }
-
-    if (!cycle.empty()) { 
-      circuitLayout.push_back(std::move(cycle));
-    }
-  }
-
-  return circuitLayout;
+    std::uint64_t numQubits,
+    unsigned int optimizationLevel,
+    std::optional<std::uint64_t> seed) {
+  return GenerateCliffordUnitaryCircuit(numQubits, optimizationLevel, seed);
 }
 
 CircuitLayout Random::GenerateRandomUniformCliffordCircuit(

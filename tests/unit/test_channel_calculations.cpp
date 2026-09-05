@@ -66,13 +66,17 @@ Eigen::MatrixXd ReconstructFromDistribution(
 /// This fixture provides a controlled testing environment with:
 /// - Standardized test channels and states
 /// - Helper functions for channel validation
-/// - Proper cleanup to prevent test interference
-///
-/// The fixture ensures each test starts with a clean state and has access
-/// to consistent test data, making tests reproducible and isolated.
+/// Channel and basis caches are not cleared by this fixture. Individual tests
+/// that need isolated resources manage those paths themselves.
 ///////////////////////////////////////////
 class ChannelCalculationsTest : public ::testing::Test {
   protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Sort named Pauli matrices lexicographically by their labels.
+    ///
+    /// @param numQubits Number of qubits in the test register.
+    /// @return Pauli matrices in deterministic label order.
+    ////////////////////////////////////////////////////////////
     std::vector<Eigen::MatrixXcd> GetOrderedPauliBasisFromOperators(int numQubits) {
         std::vector<std::pair<std::string, Eigen::MatrixXcd>> orderedOperators;
         for (const auto& pauliEntry : GetPauliOperators(numQubits)) {
@@ -92,12 +96,18 @@ class ChannelCalculationsTest : public ::testing::Test {
         return pauliBasis;
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Initialize the per-test fixtures and test environment.
+    ////////////////////////////////////////////////////////////
     void SetUp() override {
         // Create test channels
         CreateTestChannels();
         CreateTestStates();
     }
-    
+
+    ////////////////////////////////////////////////////////////
+    /// @brief No-op fixture hook; this fixture needs no shared cleanup.
+    ////////////////////////////////////////////////////////////
     void TearDown() override {
         // Clean up any test resources
     }
@@ -165,23 +175,77 @@ class ChannelCalculationsTest : public ::testing::Test {
     }
     
     // Test channels
+    ////////////////////////////////////////////////////////////
+    /// @brief Identity-channel Kraus fixture.
+    ////////////////////////////////////////////////////////////
     std::vector<Eigen::MatrixXcd> identityKraus;
+    ////////////////////////////////////////////////////////////
+    /// @brief Depolarizing-channel Kraus fixture.
+    ////////////////////////////////////////////////////////////
     std::vector<Eigen::MatrixXcd> depolarizingKraus;
+    ////////////////////////////////////////////////////////////
+    /// @brief Amplitude-damping Kraus fixture.
+    ////////////////////////////////////////////////////////////
     std::vector<Eigen::MatrixXcd> amplitudeDampingKraus;
+    ////////////////////////////////////////////////////////////
+    /// @brief Custom Kraus fixture for reconstruction tests.
+    ////////////////////////////////////////////////////////////
     std::vector<Eigen::MatrixXcd> customKraus;
     
     // Test states
-    Eigen::MatrixXcd rho0, rho1, rhoPlus, rhoPlusI, rhoMixed;
-    
-    // Helper function to check if two matrices are approximately equal
+    ////////////////////////////////////////////////////////////
+    /// @brief Density matrix of the +Z state.
+    ////////////////////////////////////////////////////////////
+    Eigen::MatrixXcd rho0,
+        ////////////////////////////////////////////////////////////
+        /// @brief Density matrix of the -Z state.
+        ////////////////////////////////////////////////////////////
+        rho1,
+        ////////////////////////////////////////////////////////////
+        /// @brief Density matrix of the +X state.
+        ////////////////////////////////////////////////////////////
+        rhoPlus,
+        ////////////////////////////////////////////////////////////
+        /// @brief Density matrix of the +Y state.
+        ////////////////////////////////////////////////////////////
+        rhoPlusI,
+        ////////////////////////////////////////////////////////////
+        /// @brief Diagonal mixture with probabilities 0.7 for +Z and 0.3 for -Z.
+        ////////////////////////////////////////////////////////////
+        rhoMixed;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Compare matrices using Eigen's isApprox tolerance.
+    ///
+    /// @param A First matrix.
+    /// @param B Second matrix.
+    /// @param tolerance Comparison tolerance.
+    /// @return True when Eigen reports approximate equality.
+    ////////////////////////////////////////////////////////////
     bool MatricesApproximatelyEqual(const Eigen::MatrixXcd& A, const Eigen::MatrixXcd& B, double tolerance = 1e-10) {
         return A.isApprox(B, tolerance);
     }
     
+    ////////////////////////////////////////////////////////////
+    /// @brief Compare matrices using Eigen's isApprox tolerance.
+    ///
+    /// @param A First matrix.
+    /// @param B Second matrix.
+    /// @param tolerance Comparison tolerance.
+    /// @return True when Eigen reports approximate equality.
+    ////////////////////////////////////////////////////////////
     bool MatricesApproximatelyEqual(const Eigen::MatrixXd& A, const Eigen::MatrixXd& B, double tolerance = 1e-10) {
         return A.isApprox(B, tolerance);
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Compare complex values by absolute distance.
+    ///
+    /// @param a First comparison value.
+    /// @param b Second comparison value.
+    /// @param tolerance Comparison tolerance.
+    /// @return True when the magnitude of their difference is below tolerance.
+    ////////////////////////////////////////////////////////////
     bool ComplexApproximatelyEqual(
         const std::complex<double>& a,
         const std::complex<double>& b,
@@ -189,7 +253,14 @@ class ChannelCalculationsTest : public ::testing::Test {
         return std::abs(a - b) < tolerance;
     }
     
-    // Helper function to check if two vectors of matrices are approximately equal
+    ////////////////////////////////////////////////////////////
+    /// @brief Compare equally sized ordered Kraus lists using Eigen's isApprox tolerance.
+    ///
+    /// @param A First ordered Kraus list.
+    /// @param B Second ordered Kraus list.
+    /// @param tolerance Comparison tolerance.
+    /// @return True when list sizes and every corresponding matrix match.
+    ////////////////////////////////////////////////////////////
     bool KrausOperatorsApproximatelyEqual(const std::vector<Eigen::MatrixXcd>& A, const std::vector<Eigen::MatrixXcd>& B, double tolerance = 1e-10) {
         if (A.size() != B.size()) return false;
         for (std::size_t i = 0; i < A.size(); ++i) {
@@ -198,6 +269,14 @@ class ChannelCalculationsTest : public ::testing::Test {
         return true;
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Sum dictionary matrices weighted by complex decomposition coefficients.
+    ///
+    /// @param decomposition Operation labels mapped to complex coefficients.
+    /// @param dictionary Operation labels mapped to basis matrices.
+    /// @param dimension Matrix dimension.
+    /// @return Reconstructed square matrix; missing dictionary labels throw.
+    ////////////////////////////////////////////////////////////
     Eigen::MatrixXcd ReconstructOperator(
         const std::unordered_map<std::string, std::complex<double>>& decomposition,
         const std::unordered_map<std::string, Eigen::MatrixXcd>& dictionary,
@@ -209,6 +288,12 @@ class ChannelCalculationsTest : public ::testing::Test {
         return reconstructed;
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Sum absolute values of decomposition coefficients.
+    ///
+    /// @param decomposition Operation labels mapped to complex coefficients.
+    /// @return Coefficient L1 norm.
+    ////////////////////////////////////////////////////////////
     double L1Magnitude(
         const std::unordered_map<std::string, std::complex<double>>& decomposition) {
         double total = 0.0;
@@ -223,8 +308,7 @@ class ChannelCalculationsTest : public ::testing::Test {
 /// @brief Test for Pauli basis generation
 ///
 /// This test checks that the Pauli basis is generated correctly
-/// for different numbers of qubits, checking the basis is complete
-/// and as expected normalized.
+/// for one through three qubits, checking counts and selected ordered matrices.
 ///////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, PauliBasisGeneration) {
     // Test single qubit basis
@@ -252,6 +336,9 @@ TEST_F(ChannelCalculationsTest, PauliBasisGeneration) {
     EXPECT_EQ(threeQubitBasis.size(), 64) << "Three qubit basis should have 64 elements";
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify named Pauli operator generation.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, NamedPauliOperatorGeneration) {
     const auto& pauliOperators1Q = GetPauliOperators(1);
     EXPECT_EQ(pauliOperators1Q.size(), 4u);
@@ -268,6 +355,9 @@ TEST_F(ChannelCalculationsTest, NamedPauliOperatorGeneration) {
     EXPECT_TRUE(MatricesApproximatelyEqual(pauliOperators2Q.at("X|Y"), Eigen::kroneckerProduct(X, Y)));
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify Clifford operator generation matches the corresponding stabilizer PTMs.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, CliffordOperatorGenerationMatchesStabilizerPTMs) {
     const auto& singleQubitCliffords = GetSingleQubitCliffordOperators();
     EXPECT_EQ(singleQubitCliffords.size(), 24u);
@@ -302,6 +392,9 @@ TEST_F(ChannelCalculationsTest, CliffordOperatorGenerationMatchesStabilizerPTMs)
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify two qubit Clifford operators are unique and closed under local hadamard.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, TwoQubitCliffordOperatorsAreUniqueAndClosedUnderLocalHadamard) {
     const auto& twoQubitCliffords = GetTwoQubitCliffordOperators();
     const auto& twoQubitStabilizerPTMs = GetTwoQubitStabilizerChannelPTMs();
@@ -346,6 +439,9 @@ TEST_F(ChannelCalculationsTest, TwoQubitCliffordOperatorsAreUniqueAndClosedUnder
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify Pauli operator decomposition is exact.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, PauliOperatorDecompositionIsExact) {
     Eigen::MatrixXcd lowering = std::sqrt(2.0) *
         (Eigen::MatrixXcd(2, 2) << 0.0, 1.0, 0.0, 0.0).finished();
@@ -370,6 +466,9 @@ TEST_F(ChannelCalculationsTest, PauliOperatorDecompositionIsExact) {
         << "Pauli decomposition should reconstruct the target operator exactly";
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify Clifford operator decomposition reconstructs non Clifford operator.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, CliffordOperatorDecompositionReconstructsNonCliffordOperator) {
     Eigen::MatrixXcd lowering = std::sqrt(2.0) *
         (Eigen::MatrixXcd(2, 2) << 0.0, 1.0, 0.0, 0.0).finished();
@@ -384,6 +483,9 @@ TEST_F(ChannelCalculationsTest, CliffordOperatorDecompositionReconstructsNonClif
         << "Clifford decomposition should reconstruct a non-Clifford operator";
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify Clifford operator decomposition prefers existing dictionary element.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, CliffordOperatorDecompositionPrefersExistingDictionaryElement) {
     const auto [cliffordDecomposition, operatorWeight] = DecomposeOperatorInCliffordBasis(H, 1e-10, 1e-8);
     EXPECT_NEAR(operatorWeight, 1.0, 1e-12);
@@ -396,6 +498,9 @@ TEST_F(ChannelCalculationsTest, CliffordOperatorDecompositionPrefersExistingDict
     EXPECT_TRUE(ComplexApproximatelyEqual(cliffordDecomposition.at("H"), 1.0, 1e-7));
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify Kraus operator weights from decomposition sum to unity.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, KrausOperatorWeightsFromDecompositionSumToUnity) {
     auto SumPauliWeights = [](const std::vector<Eigen::MatrixXcd>& krausOperators) {
         double total = 0.0;
@@ -423,6 +528,9 @@ TEST_F(ChannelCalculationsTest, KrausOperatorWeightsFromDecompositionSumToUnity)
     EXPECT_NEAR(SumCliffordWeights(customKraus), 1.0, 1e-7);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify Kraus operator decomposition normalizes and preserves order.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, KrausOperatorDecompositionNormalizesAndPreservesOrder) {
     const double p = 0.2;
     std::vector<Eigen::MatrixXcd> krausOperators = {
@@ -459,6 +567,9 @@ TEST_F(ChannelCalculationsTest, KrausOperatorDecompositionNormalizesAndPreserves
     EXPECT_TRUE(cliffordDecompositions[1].first.empty());
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify Kraus operator Clifford decomposition reconstructs amplitude damping factors.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, KrausOperatorCliffordDecompositionReconstructsAmplitudeDampingFactors) {
     auto cliffordDecompositions = DecomposeKrausOperators(amplitudeDampingKraus, "Clifford", 1e-10, 1e-8);
     const auto& cliffordDictionary = GetSingleQubitCliffordOperators();
@@ -477,6 +588,9 @@ TEST_F(ChannelCalculationsTest, KrausOperatorCliffordDecompositionReconstructsAm
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify Kraus operator decomposition rejects invalid basis type.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, KrausOperatorDecompositionRejectsInvalidBasisType) {
     EXPECT_THROW(DecomposeKrausOperators(identityKraus, "NotABasis"), std::invalid_argument);
 }
@@ -806,9 +920,9 @@ TEST_F(ChannelCalculationsTest, KrausReconstructionFromChoi) {
 ///////////////////////////////////////////
 /// @brief Test for channel conversion sequence: Kraus to PTM to Choi to Kraus to Choi to PTM to Choi
 ///
-/// This test checks the complete channel conversion sequence as requested by the user.
+/// This test checks that successive representation conversions preserve the channel.
 /// The PTM matrices should be the same and the Choi matrices should be the same.
-/// The Kraus operators will likely be different since they don't uniquely define a channel.
+/// Kraus lists need not match because a channel can have multiple Kraus representations.
 ///////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, ChannelConversionSequence) {
     // Start with depolarizing channel
@@ -923,10 +1037,16 @@ TEST_F(ChannelCalculationsTest, ChannelInfidelityCalculations) {
     EXPECT_LT(ampDampInfidelity2QubitPTM, 1.0) << "Amplitude damping 2-qubit channel infidelity should be less than 1";
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify average channel infidelity identity is zero.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, AverageChannelInfidelityIdentityIsZero) {
     EXPECT_DOUBLE_EQ(CalculateAverageChannelInfidelity(identityKraus), 0.0);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify average channel infidelity matches Kraus trace formula.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, AverageChannelInfidelityMatchesKrausTraceFormula) {
     const double gamma = 0.1;
     const double traceNormSum =
@@ -1036,6 +1156,9 @@ TEST_F(ChannelCalculationsTest, ChannelDistributionCalculations) {
     EXPECT_NEAR(sum, 1.0, 1e-10) << "Sampling distribution should sum to 1";
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify channel distribution defaults to identity dominant anchor.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, ChannelDistributionDefaultsToIdentityDominantAnchor) {
     const auto& stabilizerPTMs1Q = GetStabilizerChannelPTMs(1);
     const double rotationAngle = 0.7;
@@ -1064,6 +1187,9 @@ TEST_F(ChannelCalculationsTest, ChannelDistributionDefaultsToIdentityDominantAnc
     EXPECT_LE(nonidentityWeight, 10.0 * dominantChannelDistance + 1e-10);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify sparse channel distribution defaults to identity dominant anchor.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, SparseChannelDistributionDefaultsToIdentityDominantAnchor) {
     const auto& stabilizerPTMs1Q = GetStabilizerChannelPTMs(1);
     const double rotationAngle = 0.7;
@@ -1198,6 +1324,9 @@ TEST_F(ChannelCalculationsTest, SparseChannelDistributionRecognizesNumericalBasi
         targetInfidelity * 1e-8);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify dominant proxy term uses final weight distance band.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, DominantProxyTermUsesFinalWeightDistanceBand) {
     std::unordered_map<std::string, Eigen::MatrixXd> basis;
     basis["I"] = ComputePauliTransferMatrix({I});
@@ -1234,6 +1363,9 @@ TEST_F(ChannelCalculationsTest, DominantProxyTermUsesFinalWeightDistanceBand) {
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify channel distribution allows proxy l1 above former cap.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, ChannelDistributionAllowsProxyL1AboveFormerCap) {
     std::unordered_map<std::string, Eigen::MatrixXd> signedBasis;
     signedBasis["I"] = ComputePauliTransferMatrix({I});
@@ -1266,6 +1398,9 @@ TEST_F(ChannelCalculationsTest, ChannelDistributionAllowsProxyL1AboveFormerCap) 
     EXPECT_GT(proxyL1, 3.1);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify restricted distribution minimax tracks stable reference across degenerate basis.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, RestrictedDistributionMinimaxTracksStableReferenceAcrossDegenerateBasis) {
     std::unordered_map<std::string, Eigen::MatrixXd> basis;
     basis["I"] = ComputePauliTransferMatrix({I});
@@ -1341,6 +1476,9 @@ TEST_F(ChannelCalculationsTest, RestrictedDistributionMinimaxTracksStableReferen
     EXPECT_LE(proxyNegativity, 1.05 * 0.3 + 1e-8);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify restricted distribution minimax preserves tiny reference coefficient ratios.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, RestrictedDistributionMinimaxPreservesTinyReferenceCoefficientRatios) {
     std::unordered_map<std::string, Eigen::MatrixXd> basis;
     basis["I"] = ComputePauliTransferMatrix({I});
@@ -1383,6 +1521,9 @@ TEST_F(ChannelCalculationsTest, RestrictedDistributionMinimaxPreservesTinyRefere
             1e-8));
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify restricted distribution minimax allows target sign change.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, RestrictedDistributionMinimaxAllowsTargetSignChange) {
     std::unordered_map<std::string, Eigen::MatrixXd> basis;
     basis["I"] = ComputePauliTransferMatrix({I});
@@ -1424,6 +1565,9 @@ TEST_F(ChannelCalculationsTest, RestrictedDistributionMinimaxAllowsTargetSignCha
             1e-8));
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify sparse channel distribution uses relative proxy l1 bound.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, SparseChannelDistributionUsesRelativeProxyL1Bound) {
     std::unordered_map<std::string, Eigen::MatrixXd> signedBasis;
     signedBasis["I"] = ComputePauliTransferMatrix({I});
@@ -1490,7 +1634,7 @@ TEST_F(ChannelCalculationsTest, NumericalStability) {
     EXPECT_LE(smallDepolarizingInfidelity, 1.0) << "Infidelity should be at most 1 for small noise";
     EXPECT_NEAR(smallDepolarizingInfidelity, 0.0, 1e-6) << "Infidelity should be very small for very small noise";
     
-    // Test sampling distribution for very small noise
+    // Test quasi-distribution normalization for very small noise
     auto smallNoiseDistribution = CalculateChannelDistribution(smallNoisePTM, smallP);
     double smallNoiseSum = 0.0;
     for (const auto& [operation, weight] : smallNoiseDistribution) {
@@ -1514,7 +1658,7 @@ TEST_F(ChannelCalculationsTest, NumericalStability) {
     EXPECT_LE(smallAmplitudeDampingInfidelity, 1.0) << "Infidelity should be at most 1 for small amplitude damping";
     EXPECT_NEAR(smallAmplitudeDampingInfidelity, 0.0, 1e-6) << "Infidelity should be very small for very small amplitude damping";
     
-    // Test sampling distribution for very small amplitude damping
+    // Test quasi-distribution normalization for very small amplitude damping
     auto smallAmplitudeDampingDistribution = CalculateChannelDistribution(smallAmplitudeDampingPTM, smallGamma);
     double smallAmplitudeDampingSum = 0.0;
     for (const auto& [operation, weight] : smallAmplitudeDampingDistribution) {
@@ -1540,7 +1684,7 @@ TEST_F(ChannelCalculationsTest, NumericalStability) {
     EXPECT_LE(largeNoiseInfidelity, 1.0) << "Infidelity should be at most 1 for large noise";
     EXPECT_GT(largeNoiseInfidelity, 0.4) << "Infidelity should be significant for large noise";
     
-    // Test sampling distribution for large noise
+    // Test quasi-distribution normalization for large noise
     auto largeNoiseDistribution = CalculateChannelDistribution(largeNoisePTM, largeP);
     double largeNoiseSum = 0.0;
     for (const auto& [operation, weight] : largeNoiseDistribution) {
@@ -1600,6 +1744,9 @@ TEST_F(ChannelCalculationsTest, StabilizerCircuitLayoutConstructionSizes) {
         << "Two-qubit stabilizer circuit layout map should have 11550 entries";
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify two qubit layouts preserve same label targets.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, TwoQubitLayoutsPreserveSameLabelTargets) {
     const auto layouts = ConstructStabilizerChannelCircuitLayouts(2);
     const std::vector<std::tuple<std::string, std::size_t, std::string>> repeatedLabelCases = {
@@ -1768,7 +1915,8 @@ TEST_F(ChannelCalculationsTest, GetGhzCircuitLayoutStructure) {
 /// @brief Test for CheckChannelsFormBasis function
 ///
 /// This test checks that the CheckChannelsFormBasis function correctly
-/// determines whether a set of channels forms a basis for trace-preserving maps.
+/// determines whether channels span the trace-preserving PTM space; the spanning
+/// family may be redundant rather than linearly independent.
 ///////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, CheckChannelsFormBasis) {
     // Test with empty basis
@@ -1794,7 +1942,7 @@ TEST_F(ChannelCalculationsTest, CheckChannelsFormBasis) {
     EXPECT_FALSE(CheckChannelsFormBasis(insufficientBasis)) 
         << "Insufficient number of channels should not form a basis";
     
-    // Test with duplicate channels (should not form a basis)
+    // This duplicated Pauli subset does not span the trace-preserving PTM space.
     std::unordered_map<std::string, Eigen::MatrixXd> duplicateBasis;
     duplicateBasis["I1"] = singleQubitStabilizerPTMs.at("I");
     duplicateBasis["I2"] = singleQubitStabilizerPTMs.at("I");
@@ -1900,7 +2048,8 @@ TEST_F(ChannelCalculationsTest, CheckChannelsSpanChannel) {
 ///
 /// For representative one- and two-qubit unitary,
 /// fixed-ratio nonunitary, and amplitude-damping channels, verifies:
-/// - the generated PTM remains near the requested worst-case infidelity,
+/// - the generated PTM remains near the requested worst-case infidelity, except
+///   fixed-ratio nonunitary channels, for which only finiteness is checked,
 /// - identity remains the closest stabilizer channel,
 /// - the standard LP converges and reconstructs the target PTM,
 /// - exact and sampling distributions are finite and normalized,
@@ -2271,8 +2420,9 @@ TEST_F(ChannelCalculationsTest, SparseApproximationPreservesWrstAcrossScales) {
 ///////////////////////////////////////////
 /// @brief Test certified sparse approximate decomposition for two-qubit channels.
 ///
-/// Uses the full two-qubit stabilizer-channel basis and checks that a concrete
-/// two-qubit target reaches a zero-negativity sparse Pareto endpoint.
+/// Uses the full two-qubit stabilizer-channel basis and checks reconstruction,
+/// trace preservation, target infidelity, zero negativity, and at most two
+/// nonidentity terms for the selected targets; it does not prove minimum support.
 ///////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, SparseApproximateChannelDistributionTwoQubit) {
     const auto& stabilizerPTMs2Q = GetStabilizerChannelPTMs(2);
@@ -2499,56 +2649,44 @@ TEST_F(ChannelCalculationsTest, ApproximateNonstabilizerReconstructionsAreCptp) 
 }
 
 ///////////////////////////////////////////
-/// @brief Compare sparse and standard decomposition support sizes over channel families.
+/// @brief Recover a known correlated Pauli mixture using a bounded two-qubit basis.
 ///
-/// For a range of single- and two-qubit channels, verifies:
-/// - both decomposition methods reconstruct the target PTM,
-/// - sparse decomposition uses no more significant terms than standard decomposition.
+/// The three independently constructed diagonal PTMs are linearly independent,
+/// so their mixture has unique coefficients. The interior target exercises the
+/// sparse solver rather than its exact-basis endpoint shortcut.
 ///////////////////////////////////////////
-TEST_F(ChannelCalculationsTest, DISABLED_SparseChannelDistributionTwoQubit) {
-    const auto& stabilizerPTMs2Q = GetStabilizerChannelPTMs(2);
-    const std::tuple<double, double, std::size_t> noiseRange{0.001, 0.2, 12};
-    const std::size_t numQubits = 2;
-    const double targetInfidelity = 1e-3;
-    const double reconstructionTolerance = targetInfidelity / 1000.0;
-    const std::vector<std::string> channelSchemes = {
-        "AmplitudeDamping",
-        "Depolarizing(X:1|Y:1|Z:1)",
-        "Unitary(Z)",
-        "Unitary(0)",
-        "Nonunitary(2|0)"
-    };
-    for (const std::string& channelScheme : channelSchemes) {
-        Channel channel(channelScheme, noiseRange);
-        const Eigen::MatrixXd channelPTM = channel().GetPauliTransferMatrix(targetInfidelity, numQubits);
-
-        const auto standardDistribution = CalculateChannelDistribution(channelPTM, targetInfidelity, stabilizerPTMs2Q);
-        const Eigen::MatrixXd standardReconstruction = ReconstructFromDistribution(channelPTM, standardDistribution, stabilizerPTMs2Q);
-        EXPECT_TRUE(MatricesApproximatelyEqual(standardReconstruction, channelPTM, reconstructionTolerance))
-            << "Standard two-qubit Clifford decomposition should reconstruct PTM for channel "
-            << channel().GetChannelIdentifier();
-        double standardWeightSum = 0.0;
-        for (const auto& [_, weight] : standardDistribution) {
-            standardWeightSum += weight;
+TEST_F(ChannelCalculationsTest, SparseTwoQubitDistributionRecoversKnownPauliMixture) {
+    const Eigen::MatrixXd identityPTM = Eigen::MatrixXd::Identity(16, 16);
+    Eigen::MatrixXd xxPTM = Eigen::MatrixXd::Zero(16, 16);
+    Eigen::MatrixXd zzPTM = Eigen::MatrixXd::Zero(16, 16);
+    const int xSigns[] = {1, 1, -1, -1};
+    const int zSigns[] = {1, -1, -1, 1};
+    for (int first = 0; first < 4; ++first) {
+        for (int second = 0; second < 4; ++second) {
+            const int index = 4 * first + second;
+            xxPTM(index, index) = xSigns[first] * xSigns[second];
+            zzPTM(index, index) = zSigns[first] * zSigns[second];
         }
-        EXPECT_NEAR(standardWeightSum, 1.0, reconstructionTolerance);
-        std::cout << "\t[Passed] Standard Decomposition for Two-Qubit Channel " << channelScheme << " : " << standardDistribution.size() << "\n";
-
-        const auto sparseDistribution = CalculateSparseChannelDistribution(channelPTM, targetInfidelity, stabilizerPTMs2Q);
-        const Eigen::MatrixXd sparseReconstruction = ReconstructFromDistribution(channelPTM, sparseDistribution, stabilizerPTMs2Q);
-        EXPECT_TRUE(MatricesApproximatelyEqual(sparseReconstruction, channelPTM, reconstructionTolerance))
-            << "Sparse two-qubit Clifford decomposition should reconstruct PTM for channel "
-            << channel().GetChannelIdentifier();
-        double sparseWeightSum = 0.0;
-        for (const auto& [_, weight] : sparseDistribution) {
-            sparseWeightSum += weight;
-        }
-        EXPECT_NEAR(sparseWeightSum, 1.0, reconstructionTolerance);
-        std::cout << "\t[Passed] Sparse Decomposition for Two-Qubit Channel " << channelScheme << " : " << sparseDistribution.size() << "\n";
-
-        EXPECT_LE(sparseDistribution.size(), standardDistribution.size())
-            << "Sparse two-qubit Clifford decomposition should not use more terms than standard for channel "
-            << channel().GetChannelIdentifier();
-        std::cout << "[Passed] Channel " << channelScheme << "\n";
     }
+
+    const std::unordered_map<std::string, Eigen::MatrixXd> basis = {
+        {"I", identityPTM}, {"XX", xxPTM}, {"ZZ", zzPTM}};
+    const Eigen::MatrixXd targetPTM = 0.97 * identityPTM + 0.01 * xxPTM + 0.02 * zzPTM;
+    const auto distribution = CalculateSparseChannelDistribution(targetPTM, 0.03, basis);
+
+    ASSERT_EQ(distribution.size(), 3u);
+    ASSERT_TRUE(distribution.contains("I"));
+    ASSERT_TRUE(distribution.contains("XX"));
+    ASSERT_TRUE(distribution.contains("ZZ"));
+    EXPECT_NEAR(distribution.at("I"), 0.97, 1e-10);
+    EXPECT_NEAR(distribution.at("XX"), 0.01, 1e-10);
+    EXPECT_NEAR(distribution.at("ZZ"), 0.02, 1e-10);
+    double weightSum = 0.0;
+    Eigen::MatrixXd reconstruction = Eigen::MatrixXd::Zero(16, 16);
+    for (const auto& [label, weight] : distribution) {
+        weightSum += weight;
+        reconstruction += weight * basis.at(label);
+    }
+    EXPECT_NEAR(weightSum, 1.0, 1e-10);
+    EXPECT_LT((reconstruction - targetPTM).cwiseAbs().maxCoeff(), 1e-10);
 }

@@ -224,7 +224,7 @@ void Nonunitary::GenerateRandomKrausSeed() {
 
         auto [krausOperators, channelStrength] = ComputeKrausOperators(infidelity, 1);
         (void)(channelStrength);
-        // Ensure the channel is not too far from stabilizer regime
+        // Validate restricted reconstruction and the required minimum negativity.
         auto channelPTM = ComputePauliTransferMatrix(krausOperators);
         const std::int64_t infidelityLane = QuantizeDouble(infidelity);
         const auto regionIt = std::find_if(

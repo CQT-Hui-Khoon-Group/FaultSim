@@ -58,8 +58,8 @@ class Simulator;
 ////////////////////////////////////////////////////////////
 /// @brief Metadata for one Steane stabilizer measurement used as a detector.
 ///
-/// Syndrome checks are extracted in Z-then-X order per round. @c detectorIdentity
-/// keys ancillary qubits to the encoded measurement cycle index.
+/// Body rounds extract Z checks then X checks; initialization order depends on
+/// the preparation axis. @c detectorIdentity keys ancillas to an encoded cycle index.
 ////////////////////////////////////////////////////////////
 struct SteaneSyndromeMeasurementRecord {
   ///////////////////////////////////////////
@@ -230,7 +230,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     /// Populates @c encodedCircuit, @c encodedQubitCount, syndrome detectors, and
     /// @c encodedIdealObservableCircuits. Resets syndrome bookkeeping each call.
     ///
-    /// @param noise Used for effective syndrome round count and RGHZ4 expansion policy.
+    /// @param noise Selects syndrome round count and absolute versus round-difference detectors.
     ////////////////////////////////////////////////////////////
     void EncodeCircuit(
         Noise& noise) override;
@@ -238,11 +238,12 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     /// @brief Prepares the encoded stabilizer state for a logical initialization.
     ///
-    /// Applies the Steane encoder circuit (logical reset primitive) per logical qubit,
-    /// then resizes the register to cover all encoded coordinates used later.
+    /// Resets each data block, measures CSS checks, and applies projection corrections.
+    /// Y preparation starts from an X product state and ends with transversal St.
+    /// Replaces initialization syndrome records and updates the expected frame.
     ///
     /// @param initializationState Pauli eigenstate label per logical coordinate.
-    /// @param noise Reserved for syndrome-round policy during future extensions.
+    /// @param noise Passed to syndrome builders; ideal preparation uses one round of each type.
     /// @param simulatorIdentifier Backend used to materialize the ideal encoded state.
     /// @return Simulator holding the encoded ideal register for this initialization.
     ////////////////////////////////////////////////////////////
@@ -265,13 +266,17 @@ class SteaneCode : public ErrorCorrectionCodeBase {
         const PauliOperator& observable) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Joint Pauli observable expectation per decoder after ideal readout evolution.
+    /// @brief Evaluates ideal terminal recovery after evolving a copy through ideal readout.
     ///
-    /// @param decoding Decoder registry used to process extracted defects.
+    /// The same recovered value is assigned to every configured decoder identifier;
+    /// algorithmic decoding is not invoked by this path. A nonempty observable gives
+    /// its unsigned Pauli expectation; empty support gives initialization-projector fidelity.
+    ///
+    /// @param decoding Decoder registry supplying result identifiers.
     /// @param state Simulator state after circuit evolution.
     /// @param initialization Logical preparation used as the expected reference.
     /// @param observable Logical observable to evaluate.
-    /// @return Observable expectation keyed by decoder id.
+    /// @return Recovered expectation or fidelity keyed by decoder id.
     ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, double> DecodeObservableExpectations(
         Decoding& decoding,
@@ -280,7 +285,10 @@ class SteaneCode : public ErrorCorrectionCodeBase {
         const PauliOperator& observable) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Native Steane decoder from a defect list.
+    /// @brief Native Steane correction from defects or absolute measured syndromes.
+    ///
+    /// Absolute-syndrome mode reads measured rounds directly and ignores @p defects;
+    /// otherwise the defect list selects records for syndrome lookup.
     ///
     /// @param defects Fired detector identities from @c ExtractDetectorFlips.
     /// @param state Encoded simulator state used for frame-aware native decoding.
@@ -308,7 +316,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     ///
     /// @param state Simulator after syndrome extraction.
     /// @param logicalBlockId Logical block index.
-    /// @return Six stabilizer eigenvalue signs from the measurement register.
+    /// @return Six measured signs; entries without a matching record remain zero.
     ////////////////////////////////////////////////////////////
     std::array<std::int8_t, 6> ReadLatestBodySyndromeParitySigns(
         const Simulator& state,
@@ -321,17 +329,20 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     ///
     /// @param state Simulator after @c EncodeState or the noisy initialization circuit.
     /// @param logicalBlockId Logical block index.
-    /// @return Six stabilizer eigenvalue signs from the initialization measurements.
+    /// @return Six measured initialization signs; missing records leave zero entries.
     ////////////////////////////////////////////////////////////
     std::array<std::int8_t, 6> ReadInitializationSyndromeParitySigns(
         const Simulator& state,
         std::size_t logicalBlockId) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Initialization-round syndrome parities for an ideal encoded state from @c Initialize.
+    /// @brief Returns predicted initialization signs for the first logical block.
+    ///
+    /// Checks that the ideal state exists but does not measure it. Missing records
+    /// leave zero entries; a missing state or an empty logical register throws.
     ///
     /// @param initializationState Logical preparation label used during @c Initialize.
-    /// @return Six stabilizer parities (@f$\pm 1@f$) after CSS initialization in the corrected frame.
+    /// @return Six predicted signs in Z-then-X check order.
     ////////////////////////////////////////////////////////////
     std::array<std::int8_t, 6> ReadIdealInitializationSyndromeParitySigns(
         const PauliEigenstate& initializationState) const;
@@ -345,7 +356,10 @@ class SteaneCode : public ErrorCorrectionCodeBase {
 
   protected:
     ////////////////////////////////////////////////////////////
-    /// @brief Maps a logical Pauli observable onto Steane data-qubit coordinates.
+    /// @brief Maps an unsigned logical observable using the inverse-body frame.
+    ///
+    /// Resets the mutable frame to the saved body frame, applies inverse-body updates,
+    /// and lifts each factor onto data coordinates. The input global sign is ignored.
     ///
     /// @param observable Logical observable using logical-qubit coordinates.
     /// @return Encoded Pauli representative on the seven-qubit Steane blocks.
@@ -354,7 +368,11 @@ class SteaneCode : public ErrorCorrectionCodeBase {
         const PauliOperator& observable) const override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Compares measured syndromes to the Clifford-predicted frame.
+    /// @brief Extracts absolute or round-difference body defects, with optional terminal comparison.
+    ///
+    /// Initialization records are references, not emitted defects. Fault-tolerant
+    /// localization selects absolute comparisons; terminal comparison is skipped
+    /// for that mode and for ideal observables.
     ///
     /// @param state Simulator whose measurement register contains ancilla outcomes.
     /// @return Detectors whose parity product disagrees with prediction.
@@ -367,7 +385,8 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     ///
     /// @param state Simulator after logical readout measurements.
     /// @param referenceInitialization Expected logical eigenstate signs.
-    /// @return Logical coordinates to @c X/@c Z flip tags when readout disagrees.
+    /// @return Logical coordinates with both X and Z tags on disagreement. If destructive
+    /// readout is unavailable, uses a transversal expectation; unresolved values also disagree.
     ////////////////////////////////////////////////////////////
     std::unordered_map<QubitCoordinates, std::vector<char>> ExtractObservableFlips(
         const Simulator& state,
@@ -378,7 +397,8 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     /// @brief Compiles one logical operation into encoded subcircuits.
     ///
     /// Inserts syndrome extraction when @c logicalCycleIndex is a multiple of
-    /// @c errorCorrectionFrequency (and greater than zero) for non-measurement gates.
+    /// @c errorCorrectionFrequency (and greater than zero) for ordinary gates.
+    /// Resets use their own initialization syndromes; measurements add none.
     ///
     /// @param logicalOperation Clifford or measurement primitive on the logical register.
     /// @param logicalQubits Logical coordinates touched by the operation.
@@ -428,7 +448,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     /// @param syndromeType @c "Z" or @c "X" check label.
     /// @param dataQubits Four data qubits in the parity support.
     /// @param ancillaryQubits Four ancillas for the check.
-    /// @param noise Localization policy for ancilla preparation.
+    /// @param noise Unused; RGHZ4 remains an atomic layout operation.
     /// @param logicalBlockId Logical block index.
     /// @param checkIndex Parity-check index (0..2).
     /// @param roundIndex Syndrome round index.
@@ -559,7 +579,10 @@ class SteaneCode : public ErrorCorrectionCodeBase {
         char stabilizerType) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Sets predicted initialization syndromes to @f$+1@f$ in the corrected frame.
+    /// @brief Clears frame bits, installs axis-dependent expected signs, and resets init-record signs.
+    ///
+    /// Initialization record predictions become +1; the block's expected X/Z signs
+    /// depend on the preparation axis and eigenvalue and are not uniformly positive.
     ///
     /// @param logicalBlockId Logical block index.
     /// @param initializationAxis Logical preparation axis (@c X, @c Y, or @c Z).
@@ -606,6 +629,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     void ClearInitializationSyndromeRecords();
 
+    ////////////////////////////////////////////////////////////
     /// @brief Updates the Pauli frame after transversal logical Cliffords.
     ///
     /// @param logicalOperation Logical gate name (@c H, @c CNOT, ...).
@@ -671,11 +695,12 @@ class SteaneCode : public ErrorCorrectionCodeBase {
         const CircuitLayout& logicalCircuitLayout);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Products ancilla measurement parities from the simulator register.
+    /// @brief Multiplies ancilla measurement signs from a bound or initialization-prefix round.
     ///
     /// @param state Simulator containing ancilla measurement outcomes.
     /// @param record Syndrome metadata for this check.
     /// @return Eigenvalue sign (+1 / -1) of the parity product.
+    /// @throws std::runtime_error If no matching measurement round is available.
     ////////////////////////////////////////////////////////////
     std::int8_t MeasureSyndromeParitySign(
         const Simulator& state,
@@ -697,7 +722,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     ///
     /// @param measurementRegister Simulator measurement register keyed by cycle.
     /// @param record Syndrome metadata with an assigned @c simulatorMeasurementCycle.
-    /// @return True when the assigned cycle exists and contains all record ancillas.
+    /// @return True when the assigned cycle is nonzero, exists, and contains all record ancillas.
     ////////////////////////////////////////////////////////////
     bool SyndromeRecordHasReadableMeasurementCycle(
         const std::map<std::uint64_t, std::unordered_map<QubitCoordinates, std::int8_t>>& measurementRegister,
@@ -715,7 +740,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
         const Simulator& state) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Decodes body-syndrome measurement rounds recorded in the simulator.
+    /// @brief Decodes readable initialization defects and maximal-index body-round defects.
     ///
     /// @param state Simulator containing syndrome measurement records.
     /// @return Data-qubit Pauli corrections inferred from body syndromes.
@@ -724,7 +749,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
         const Simulator& state) const;
 
     ///////////////////////////////////////////
-    /// @brief Logical operations between full syndrome extraction rounds.
+    /// @brief Logical-cycle cadence for appending syndrome rounds to ordinary gates.
     ///////////////////////////////////////////
     std::size_t errorCorrectionFrequency = 1;
 
@@ -784,9 +809,9 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     std::unordered_map<std::size_t, std::array<uint8_t, 7>> logicalBlockReadoutFrameZ;
 
     ///////////////////////////////////////////
-    /// @brief First simulator cycle index used by body syndrome measurements.
+    /// @brief Computes the search offset immediately after bound initialization measurements.
     ///
-    /// @return Cycle offset where body syndrome measurements begin.
+    /// @return Largest bound initialization cycle plus one, or zero if none is bound.
     ////////////////////////////////////////////////////////////
     std::uint64_t GetBodySyndromeMeasurementCycleOffset() const;
 
@@ -858,7 +883,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
         std::size_t logicalBlockId) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Builds one encoded logical Pauli in the terminal readout frame.
+    /// @brief Builds a canonical transversal logical Pauli for terminal readout.
     ///
     /// Uses the canonical transversal Steane representatives
     /// @f$X_L = X^{\otimes 7}@f$, @f$Z_L = Z^{\otimes 7}@f$, and
@@ -877,7 +902,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     /// @brief Converts a logical observable into its encoded terminal readout Pauli.
     ///
     /// Multiplies the encoded logical Pauli representative for each logical factor
-    /// in @p observable, preserving Pauli multiplication signs.
+    /// in @p observable, preserving multiplication signs but ignoring the input global sign.
     ///
     /// @param observable Logical Pauli observable keyed by logical qubit coordinates.
     /// @return Signed physical Pauli operator over Steane data-qubit coordinates.
@@ -924,7 +949,8 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     /// Splits @p pauli into block-local data-qubit factors, expands each block with
     /// @c BuildTerminalRecoveryAdjointTermsForBlock, and takes the product expansion
     /// across all touched blocks. The input Pauli sign is folded into the initial
-    /// coefficient.
+    /// coefficient. Factors with fewer than two coordinate components or a data index
+    /// outside 0..6 are ignored; callers should supply data-only Pauli support.
     ///
     /// @param pauli Signed physical Pauli observable after logical readout mapping.
     /// @return Coefficient/Pauli expansion representing terminal recovery adjoint action.
@@ -981,7 +1007,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     /// @f$\prod_q (I \pm P_q) / 2@f$ from @p initialization, where omitted logical
     /// qubits default to @c +Z. Each projector Pauli term is evaluated through
     /// @c EvaluateTerminalRecoveredPauliExpectation and the final value is clamped
-    /// to @f$[0, 1]@f$.
+    /// only when just outside @f$[0, 1]@f$ by at most the numerical tolerance.
     ///
     /// @param state Simulator state to inspect.
     /// @param initialization Logical Pauli eigenstate specification.
@@ -1194,7 +1220,7 @@ std::unordered_map<QubitCoordinates, std::vector<char>> ApplySteaneNativeCorrect
     const std::unordered_map<std::size_t, std::array<std::int8_t, 3>>& zSyndromesByBlock);
 
 ////////////////////////////////////////////////////////////
-/// @brief Tolerance used when clamping exact Steane expectation values near bounds.
+/// @brief Tolerance for dropping recovery coefficients and snapping expectations just outside bounds.
 ////////////////////////////////////////////////////////////
 inline constexpr double STEANE_EXACT_EXPECTATION_TOLERANCE = 1e-12;
 

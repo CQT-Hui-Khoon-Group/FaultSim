@@ -35,6 +35,7 @@ void Decoding::Initialize(
     } else if (decoderType == "MWPM") {
       decoders[decoderIdentifier] = std::make_unique<MWPM>(faultEvents, noise);
     }
+    ////////////////////////////////////////////////////////////
     ///************************************///
     ///  Add more decoder types as needed  ///
     ///************************************///
@@ -42,6 +43,7 @@ void Decoding::Initialize(
     ///   decoders[decoderIdentifier] = std::make_unique<OtherDecoder>(decodingGraph);
     /// }
     ///************************************///
+    ////////////////////////////////////////////////////////////
     else {
       throw std::invalid_argument(
           "The specified decoder '" + decoderIdentifier +
@@ -69,9 +71,11 @@ void Decoding::Initialize(
       }
       decoders[decoderIdentifier] = std::make_unique<MWPM>(encoding, noise, circuitIdentifier);
     }
+    ////////////////////////////////////////////////////////////
     ///************************************///
     ///  Add more decoder types as needed  ///
     ///************************************///
+    ////////////////////////////////////////////////////////////
     else {
       throw std::invalid_argument(
           "The specified decoder '" + decoderIdentifier +
@@ -154,8 +158,8 @@ void Decoding::RefreshDecoderWeights(
 }
 
 std::vector<std::string> Decoding::GetDecoderIdentifiers(
-    bool includeNative) const {
-  if (!includeNative) {
+    bool ensureNative) const {
+  if (!ensureNative) {
     return decoderIdentifiers;
   }
   std::vector<std::string> decoderIdentifiersWithNative = decoderIdentifiers;

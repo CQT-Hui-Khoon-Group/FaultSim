@@ -716,7 +716,7 @@ void RotatedSurfaceCode::EncodeCircuit(
   }
 }
 
-std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> RotatedSurfaceCode::Run(
+EncodingRunResult RotatedSurfaceCode::Run(
     Noise& noise,
     Decoding& decoding,
     const std::string& simulatorIdentifier) {
@@ -746,7 +746,7 @@ Simulator RotatedSurfaceCode::EncodeState(
       numEncodedQubits,
       std::mt19937(RotatedInitializationSeed(initializationState, distance)));
   encodedState().BeginConditionedMeasurements(
-      std::vector<bool>(2 * numEncodedQubits, false));
+      std::vector<std::int8_t>(2 * numEncodedQubits, 1));
   for (const QubitCoordinates& logicalQubit : logicalQubits) {
     char axis = 'Z';
     bool plusEigen = true;

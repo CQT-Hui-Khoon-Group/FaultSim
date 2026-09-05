@@ -2,13 +2,9 @@
 /// @file Channel.hpp
 /// @brief Dynamic interface for quantum noise channel management and precise noise description.
 ///
-/// This file contains the definition of the Channel class, which provides a dynamic interface
-/// for managing quantum noise channels in FaultSim simulations. The class acts as a factory
-/// that dynamically selects and instantiates `Depolarizing`, `AmplitudeDamping`, `Unitary`,
-/// `Nonunitary`, `NonunitaryWithFixedRatios`, `NonunitaryWithUnitaryKraus`,
-/// `NonunitaryWithDilutedUnitaryKraus`, `StochasticStabilizer`, `Mixture`,
-/// `Composition`, and `PauliTwirling` channels, enabling precise descriptions
-/// of quantum noise processes for error-correction and mitigation studies.
+/// This file defines the runtime channel facade. It normalizes channel identifiers,
+/// constructs registered `ChannelBase` implementations, and provides uniform access
+/// to channel distributions, metrics, and representations.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -62,13 +58,12 @@ class Channel {
     Channel() = default;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Constructs a Channel object with the specified noise scheme.
+    /// @brief Constructs a Channel object from a channel specification.
     ///
     /// This constructor initializes the Channel object based on the provided
-    /// noise channel scheme and configuration arguments.
+    /// channel specification and implementation-specific arguments.
     ///
-    /// @param channelScheme The noise scheme to be used, formatted as
-    ///                      "ChannelType(args)" (e.g., "Depolarizing(X:1|Y:1|Z:1)").
+    /// @param channelScheme Registered channel identifier and optional arguments.
     /// @param noiseRange Configured physical noise-parameter range used by channel-strength solvers.
     /// @throws std::invalid_argument If the specified channel type is not implemented.
     ////////////////////////////////////////////////////////////
@@ -79,9 +74,8 @@ class Channel {
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Constructs a unique identifier string for a quantum noise channel.
     ///
-    /// Converts a channel name or configuration into a standardized string suitable for use
-    /// in filenames, directories, and plotting. Each channel type receives a
-    /// unique and consistent identifier across the simulation workflow.
+    /// Applies the registered type's argument normalization and optionally sanitizes for paths.
+    /// Unknown type names pass through this helper and are rejected by channel construction.
     ///
     /// @param channelName Name or configuration string of the noise channel.
     /// @param filesystemSafe Whether to sanitize the identifier for path usage.

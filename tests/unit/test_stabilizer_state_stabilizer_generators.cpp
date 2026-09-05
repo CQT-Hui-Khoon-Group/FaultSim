@@ -35,10 +35,12 @@ namespace {
 // `MakeRegisteredState` wires sequential coordinates to Stim indices; pairwise
 // commutation uses `MultiplyPauliOperators` equality.
 
+////////////////////////////////////////////////////////////
 /// @brief Deterministic serialization for multiset comparison of Pauli strings (sign + support).
 ///
 /// @param p Pauli operator to serialize.
 /// @return Stable string containing sign and sorted support entries.
+////////////////////////////////////////////////////////////
 std::string SerializePauliOperator(const PauliOperator& p) {
   std::ostringstream oss;
   oss << (p.first ? '-' : '+');
@@ -63,10 +65,12 @@ std::string SerializePauliOperator(const PauliOperator& p) {
   return oss.str();
 }
 
+////////////////////////////////////////////////////////////
 /// @brief Multiset of serialized Pauli operators for order-independent equality checks.
 ///
 /// @param gens Pauli generators to serialize.
 /// @return Multiset of serialized generator strings.
+////////////////////////////////////////////////////////////
 std::multiset<std::string> ToMultiset(const std::vector<PauliOperator>& gens) {
   std::multiset<std::string> out;
   for (const auto& g : gens) {
@@ -75,11 +79,13 @@ std::multiset<std::string> ToMultiset(const std::vector<PauliOperator>& gens) {
   return out;
 }
 
+////////////////////////////////////////////////////////////
 /// @brief Build an n-qubit state with coordinates `{0},{1},...,{n-1}` mapped to Stim indices `0..n-1`.
 ///
 /// @param numQubits Number of qubits to add to the state.
 /// @param rng Random generator forwarded to the stabilizer-state constructor.
 /// @return Stabilizer state with consecutive registered coordinates.
+////////////////////////////////////////////////////////////
 StabilizerState MakeRegisteredState(std::size_t numQubits, std::mt19937& rng) {
   StabilizerState state(0, rng);
   const std::uint16_t n = numQubits;
@@ -90,10 +96,12 @@ StabilizerState MakeRegisteredState(std::size_t numQubits, std::mt19937& rng) {
   return state;
 }
 
+////////////////////////////////////////////////////////////
 /// @brief Return true iff every pair of generators multiplies in either order to the same signed Pauli.
 ///
 /// @param gens Pauli generators checked pairwise.
 /// @return True if all generator pairs commute under `MultiplyPauliOperators`.
+////////////////////////////////////////////////////////////
 bool PauliGeneratorsPairwiseCommute(const std::vector<PauliOperator>& gens) {
   for (std::size_t i = 0; i < gens.size(); ++i) {
     for (std::size_t j = i + 1; j < gens.size(); ++j) {
@@ -117,8 +125,14 @@ bool PauliGeneratorsPairwiseCommute(const std::vector<PauliOperator>& gens) {
 ///////////////////////////////////////////
 class StabilizerGeneratorsMathTest : public ::testing::Test {
  protected:
+  ////////////////////////////////////////////////////////////
+  /// @brief Initialize the per-test fixtures and test environment.
+  ////////////////////////////////////////////////////////////
   void SetUp() override { rng.seed(12345); }
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Random engine used to construct simulator or circuit fixtures.
+  ////////////////////////////////////////////////////////////
   std::mt19937 rng;
 };
 

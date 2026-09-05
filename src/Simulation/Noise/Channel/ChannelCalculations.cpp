@@ -5,8 +5,8 @@
 /// This file contains the implementation of utility functions for quantum channel calculations
 /// including Pauli Transfer Matrix computations, Choi matrix constructions, Kraus operator
 /// manipulations, stabilizer channel calculations, distribution computations, and channel
-/// infidelity calculations. Most routines are independent helpers; a small number of
-/// optimization callbacks accept `ChannelBase` pointers to evaluate channel-specific Kraus maps.
+/// infidelity calculations. Fidelity optimization callbacks receive the Kraus
+/// operators defining the channel.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -39,6 +39,8 @@ constexpr double PTM_DISTANCE_BAND_FACTOR = 10.0;
 
 ////////////////////////////////////////////////////////////
 /// @brief Tests finiteness without relying on fast-math floating-point predicates.
+/// @param value Value to inspect.
+/// @return True unless the exponent denotes infinity or NaN.
 ////////////////////////////////////////////////////////////
 static bool IsFiniteDistributionDouble(
     double value) {
@@ -51,6 +53,11 @@ static bool IsFiniteDistributionDouble(
 
 ////////////////////////////////////////////////////////////
 /// @brief Reconstructs a PTM from labeled basis-channel coefficients.
+/// @param distribution Signed coefficients keyed by basis label.
+/// @param basisChannelPTMs Basis matrices matching the requested dimension.
+/// @param dimension Number of rows and columns of the returned PTM.
+/// @return Weighted sum of the basis matrices.
+/// @throws std::invalid_argument If a coefficient label is absent from the basis.
 ////////////////////////////////////////////////////////////
 static Eigen::MatrixXd ReconstructDistributionPTM(
     const std::unordered_map<std::string, double>& distribution,
@@ -71,7 +78,14 @@ static Eigen::MatrixXd ReconstructDistributionPTM(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Calculates proxy negativity after separating identity dilution.
+/// @brief Calculates conditional quasiprobability negativity after removing identity dilution.
+///
+/// For nonidentity mass @f$\gamma=1-c_I@f$, this returns
+/// @f$\max(0,(\sum_{j\ne I}|c_j/\gamma|-1)/2)@f$. A purely identity
+/// distribution has zero proxy negativity.
+///
+/// @param distribution Labeled basis-channel coefficients.
+/// @return Conditional nonidentity negativity proxy.
 ////////////////////////////////////////////////////////////
 static double CalculateDistributionProxyNegativity(
     const std::unordered_map<std::string, double>& distribution) {
@@ -93,6 +107,18 @@ static double CalculateDistributionProxyNegativity(
 
 ////////////////////////////////////////////////////////////
 /// @brief Independently certifies a proposed approximate CPTP reconstruction.
+///
+/// Certification checks finite known coefficients, normalization, relative PTM error,
+/// Hermiticity, complete positivity, trace preservation, Kraus completeness, target
+/// infidelity, and non-increasing proxy negativity relative to the exact incumbent.
+///
+/// @param candidate Approximate labeled channel distribution to certify.
+/// @param exactIncumbent Exact decomposition used as the allowed-negativity baseline.
+/// @param basisChannelPTMs PTM representation of every supported basis label.
+/// @param targetPTM Channel PTM being approximated.
+/// @param targetInfidelity Required worst-case channel infidelity.
+/// @param approximationTolerance Maximum permitted relative PTM error.
+/// @return True only when every independent validity check passes.
 ////////////////////////////////////////////////////////////
 static bool CertifyApproximateDistribution(
     const std::unordered_map<std::string, double>& candidate,
@@ -242,6 +268,16 @@ static bool CertifyApproximateDistribution(
 /// infidelity linearly.  This permits direct calibration of one- and two-term
 /// stochastic stabilizer mixtures without assuming a channel-family metric
 /// formula.  Every candidate is still checked by the independent certifier.
+///
+/// @param targetPTM Channel PTM being approximated.
+/// @param targetInfidelity Required worst-case channel infidelity.
+/// @param approximationTolerance Maximum permitted relative PTM error.
+/// @param numQubits Channel arity used to restrict the candidate basis search.
+/// @param exactIncumbent Exact decomposition used as the allowed-negativity baseline.
+/// @param basisChannelPTMs PTM representation of every supported basis label.
+/// @return Best certified candidate in the searched set, preferring one term to
+///         two. Pair weights are searched on a fixed 0.1 grid, not optimized continuously.
+///         Returns @c std::nullopt if no candidate passes.
 ////////////////////////////////////////////////////////////
 static std::optional<std::unordered_map<std::string, double>>
 FindCertifiedStochasticApproximation(
@@ -398,7 +434,19 @@ FindCertifiedStochasticApproximation(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Recalibrates identity dilution while preserving conditional ratios.
+/// @brief Recalibrates identity dilution while preserving conditional nonidentity ratios.
+///
+/// The nonidentity coefficients are normalized into a fixed conditional channel. Its
+/// identity dilution is then chosen to reproduce @p targetInfidelity, after which the
+/// resulting distribution must pass the independent approximation certifier.
+///
+/// @param candidate Approximate distribution whose conditional ratios are retained.
+/// @param exactIncumbent Exact decomposition used as the allowed-negativity baseline.
+/// @param basisChannelPTMs PTM representation of every supported basis label.
+/// @param targetPTM Channel PTM being approximated.
+/// @param targetInfidelity Required worst-case channel infidelity.
+/// @param approximationTolerance Maximum permitted relative PTM error.
+/// @return Certified recalibrated distribution, or @c std::nullopt.
 ////////////////////////////////////////////////////////////
 static std::optional<std::unordered_map<std::string, double>>
 CalibrateApproximateDistributionInfidelity(
@@ -3665,10 +3713,33 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
 
 namespace {
 
+////////////////////////////////////////////////////////////
+/// @brief Allowed multiplicative increase over minimum conditional negativity.
+////////////////////////////////////////////////////////////
 constexpr double STABLE_DISTRIBUTION_NEGATIVITY_FACTOR = 1.05;
+////////////////////////////////////////////////////////////
+/// @brief Primal feasibility and independent-row rank tolerance for continuation.
+////////////////////////////////////////////////////////////
 constexpr double STABLE_DISTRIBUTION_MINIMAX_PRIMAL_TOLERANCE = 1e-14;
+////////////////////////////////////////////////////////////
+/// @brief Residual tolerance used to validate the continuation solution.
+////////////////////////////////////////////////////////////
 constexpr double STABLE_DISTRIBUTION_MINIMAX_VALIDATION_TOLERANCE = 1e-7;
 
+////////////////////////////////////////////////////////////
+/// @brief Selects a restricted reconstruction close to the normalized reference coefficients.
+///
+/// Minimizes the maximum relative coefficient deviation under reconstruction and
+/// conditional-negativity constraints. Signs may change or coefficients become zero.
+/// If the LP cannot be solved, validates and returns the restricted minimum with
+/// zero entries inserted for missing reference labels.
+/// @param channelPTM Target channel PTM.
+/// @param minimumNegativityDistribution Restricted minimum establishing identity weight and L1 bound.
+/// @param referenceDistribution Signed support and normalized coefficients to continue from.
+/// @param restrictedBasis PTMs for all retained labels, including identity.
+/// @return Validated signed reconstruction on the retained support.
+/// @throws std::runtime_error If inputs or the resulting reconstruction fail validation.
+////////////////////////////////////////////////////////////
 std::unordered_map<std::string, double>
 StabilizeRestrictedDistributionByContinuation(
     const Eigen::MatrixXd& channelPTM,
@@ -3970,8 +4041,6 @@ StabilizeRestrictedDistributionByContinuation(
   }
 
   std::vector<double> solvedColumns;
-  int solverStatus = -1;
-  int solverProblemStatus = -1;
   const auto SolveContinuationModel = [&]() {
     auto modelLowerBounds = lowerBounds;
     auto modelUpperBounds = upperBounds;
@@ -3993,9 +4062,6 @@ StabilizeRestrictedDistributionByContinuation(
     if (!model.isProvenOptimal()) {
       model.primal();
     }
-    solverStatus = model.status();
-    solverProblemStatus =
-        model.problemStatus();
     if (!model.isProvenOptimal() ||
         model.primalColumnSolution() == nullptr) {
       return false;
@@ -4011,66 +4077,68 @@ StabilizeRestrictedDistributionByContinuation(
   // sign branch. A target coefficient may cross zero because rejection only
   // requires the target sampling support to be contained in the selected
   // reference support. Stored region references are validated separately to
-  // contain no numerically zero nonidentity coefficient.
-  if (!SolveContinuationModel()) {
-    throw std::runtime_error(
-        "CalculateRestrictedChannelDistribution: compact continuation LP failed; solver_status=" +
-        std::to_string(solverStatus) +
-        ", problem_status=" +
-        std::to_string(solverProblemStatus) +
-        ".");
-  }
-
-  const Eigen::Map<const Eigen::VectorXd> solution(
-      solvedColumns.data(),
-      variableCount);
-  const Eigen::VectorXd proxyWeights =
-      solution.head(numLabels);
-  const double equationResidual =
-      (affineMatrix * proxyWeights - target).norm();
-  const double proxyWeightSum =
-      proxyWeights.sum();
-  const double proxyL1 =
-      proxyWeights.lpNorm<1>();
-  if (!proxyWeights.allFinite() ||
-      !std::isfinite(equationResidual) ||
-      equationResidual >
-          STABLE_DISTRIBUTION_MINIMAX_VALIDATION_TOLERANCE *
-              std::max(1.0, target.norm()) ||
-      std::abs(proxyWeightSum - 1.0) >
-          STABLE_DISTRIBUTION_MINIMAX_VALIDATION_TOLERANCE ||
-      proxyL1 >
-          maximumProxyL1 +
-              STABLE_DISTRIBUTION_MINIMAX_VALIDATION_TOLERANCE) {
-    throw std::runtime_error(
-        "CalculateRestrictedChannelDistribution: compact continuation LP failed validation; residual=" +
-        ToScientificString(equationResidual) +
-        ", proxy_sum_error=" +
-        ToScientificString(
-            std::abs(proxyWeightSum - 1.0)) +
-        ", proxy_l1=" +
-        ToScientificString(proxyL1) +
-        ", maximum_proxy_l1=" +
-        ToScientificString(maximumProxyL1) +
-        ".");
-  }
-
+  // contain no numerically zero nonidentity coefficient. If the minimax
+  // continuation fails, the restricted minimum remains an exact fallback;
+  // zero-valued reference labels are retained to preserve that support.
   std::unordered_map<std::string, double> stabilized;
   stabilized.reserve(referenceDistribution.size());
-  stabilized["I"] = identityWeight;
-  for (int labelIndex = 0;
-       labelIndex < numLabels;
-       ++labelIndex) {
-    const double coefficient =
-        gamma * proxyWeights(labelIndex);
-    if (!std::isfinite(coefficient)) {
+  if (SolveContinuationModel()) {
+    const Eigen::Map<const Eigen::VectorXd> solution(
+        solvedColumns.data(),
+        variableCount);
+    const Eigen::VectorXd proxyWeights =
+        solution.head(numLabels);
+    const double equationResidual =
+        (affineMatrix * proxyWeights - target).norm();
+    const double proxyWeightSum =
+        proxyWeights.sum();
+    const double proxyL1 =
+        proxyWeights.lpNorm<1>();
+    if (!proxyWeights.allFinite() ||
+        !std::isfinite(equationResidual) ||
+        equationResidual >
+            STABLE_DISTRIBUTION_MINIMAX_VALIDATION_TOLERANCE *
+                std::max(1.0, target.norm()) ||
+        std::abs(proxyWeightSum - 1.0) >
+            STABLE_DISTRIBUTION_MINIMAX_VALIDATION_TOLERANCE ||
+        proxyL1 >
+            maximumProxyL1 +
+                STABLE_DISTRIBUTION_MINIMAX_VALIDATION_TOLERANCE) {
       throw std::runtime_error(
-          "CalculateRestrictedChannelDistribution: continuation produced a nonfinite coefficient.");
+          "CalculateRestrictedChannelDistribution: compact continuation LP failed validation; residual=" +
+          ToScientificString(equationResidual) +
+          ", proxy_sum_error=" +
+          ToScientificString(
+              std::abs(proxyWeightSum - 1.0)) +
+          ", proxy_l1=" +
+          ToScientificString(proxyL1) +
+          ", maximum_proxy_l1=" +
+          ToScientificString(maximumProxyL1) +
+          ".");
     }
-    stabilized[labels[CheckedIntegerCast<std::size_t>(
-        labelIndex,
-        "restricted continuation output label")]] =
-        coefficient;
+
+    stabilized["I"] = identityWeight;
+    for (int labelIndex = 0;
+         labelIndex < numLabels;
+         ++labelIndex) {
+      const double coefficient =
+          gamma * proxyWeights(labelIndex);
+      if (!std::isfinite(coefficient)) {
+        throw std::runtime_error(
+            "CalculateRestrictedChannelDistribution: continuation produced a nonfinite coefficient.");
+      }
+      stabilized[labels[CheckedIntegerCast<std::size_t>(
+          labelIndex,
+          "restricted continuation output label")]] =
+          coefficient;
+    }
+  } else {
+    stabilized = minimumNegativityDistribution;
+    for (const auto& [label, coefficient] :
+         referenceDistribution) {
+      (void)coefficient;
+      stabilized.try_emplace(label, 0.0);
+    }
   }
 
   double coefficientSum = 0.0;
@@ -4086,7 +4154,7 @@ StabilizeRestrictedDistributionByContinuation(
   if (std::abs(coefficientSum - 1.0) > 1e-8 ||
       !reconstructedPTM.isApprox(channelPTM, 1e-8)) {
     throw std::runtime_error(
-        "CalculateRestrictedChannelDistribution: compact continuation changed the represented channel.");
+        "CalculateRestrictedChannelDistribution: restricted distribution changed the represented channel.");
   }
   const auto samplingDistribution =
       CalculateSamplingDistribution(stabilized);
@@ -4097,13 +4165,13 @@ StabilizeRestrictedDistributionByContinuation(
     if (!std::isfinite(probability) ||
         probability < 0.0) {
       throw std::runtime_error(
-          "CalculateRestrictedChannelDistribution: compact continuation produced an invalid sampling distribution.");
+          "CalculateRestrictedChannelDistribution: restricted distribution produced an invalid sampling distribution.");
     }
     samplingSum += probability;
   }
   if (std::abs(samplingSum - 1.0) > 1e-8) {
     throw std::runtime_error(
-        "CalculateRestrictedChannelDistribution: compact continuation sampling distribution is not normalized.");
+        "CalculateRestrictedChannelDistribution: restricted sampling distribution is not normalized.");
   }
   return stabilized;
 }

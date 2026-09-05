@@ -40,15 +40,25 @@
 /// Same layout as CliNR sweep helpers: stores aggregate statistics over trials at one fault count.
 ////////////////////////////////////////////////////////////
 struct FaultSweepPoint {
+  ////////////////////////////////////////////////////////////
   /// @brief Number of faults injected per trial at this sweep coordinate.
+  ////////////////////////////////////////////////////////////
   std::size_t faultCount = 0;
+  ////////////////////////////////////////////////////////////
   /// @brief Sample mean of the observed expectation over trials.
+  ////////////////////////////////////////////////////////////
   double mean = 0.0;
+  ////////////////////////////////////////////////////////////
   /// @brief Unbiased sample variance of the expectation across trials.
+  ////////////////////////////////////////////////////////////
   double variance = 0.0;
+  ////////////////////////////////////////////////////////////
   /// @brief Lower error-bar endpoint (mean minus one standard deviation, clamped to `[0,1]`).
+  ////////////////////////////////////////////////////////////
   double lower = 0.0;
+  ////////////////////////////////////////////////////////////
   /// @brief Upper error-bar endpoint (mean plus one standard deviation, clamped to `[0,1]`).
+  ////////////////////////////////////////////////////////////
   double upper = 0.0;
 };
 
@@ -141,10 +151,10 @@ double RunSingleNoneShot(
     const std::string& simulatorIdentifier = "StabilizerState") {
   Decoding decoding({NATIVE_DECODER_IDENTIFIER});
   const auto results = enc().Run(noise, decoding, simulatorIdentifier);
-  if (!results.contains(NATIVE_DECODER_IDENTIFIER)) {
+  if (!results.acceptedTrials.contains(NATIVE_DECODER_IDENTIFIER)) {
     throw std::runtime_error("RunSingleNoneShot: missing native decoder key");
   }
-  const auto& byCircuit = results.at(NATIVE_DECODER_IDENTIFIER);
+  const auto& byCircuit = results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER);
   if (!byCircuit.contains(circuitConfig)) {
     throw std::runtime_error("RunSingleNoneShot: missing circuit result for config: " + circuitConfig);
   }
@@ -256,11 +266,145 @@ void ExportFaultSweepArtifacts(
 
 }  // namespace
 
+////////////////////////////////////////////////////////////
+/// @brief Idle padding preserves existing operations, cycle depth, and nonidentity gate count.
+///
+/// Covers occupied cycles, a two-qubit gate, partially specified identities, a full
+/// identity cycle, and an empty cycle. Re-encoding must produce the same padded body.
+////////////////////////////////////////////////////////////
+TEST(
+    NoneEncoding, MaterializesMissingBodyIdentities) {
+  const std::string circuitConfig = "IdlePadding";
+  const CircuitLayout body = {
+      {{"H", {{0}, {1}, {2}}}},
+      {{"CNOT", {{0}, {1}}}},
+      {{"H", {{0}}}, {"I", {{2}}}},
+      {{"I", {{2}, {0}, {1}}}},
+      {}};
+  const CircuitLayout expectedBody = {
+      {{"H", {{0}, {1}, {2}}}},
+      {{"CNOT", {{0}, {1}}}, {"I", {{2}}}},
+      {{"H", {{0}}}, {"I", {{2}, {1}}}},
+      {{"I", {{2}, {0}, {1}}}},
+      {{"I", {{0}, {1}, {2}}}}};
+  const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{circuitConfig, body}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+      {PauliEigenstate{}, {{PauliOperator{}, circuitConfig}}}};
+  Noise noise("Depolarizing[GateLevel]", {0.0, 0.0, 1});
+  Encoding encoding("None");
+  encoding().Initialize(circuitLayouts, initObs, noise, false, false);
+
+  const auto encodedCircuit = encoding().GetEncodedCircuit();
+  ASSERT_EQ(encodedCircuit.size(), 1U);
+  ASSERT_EQ(encodedCircuit.front().size(), 1U);
+  EXPECT_EQ(encodedCircuit.front().front(), expectedBody);
+  EXPECT_EQ(encoding().GetLogicalCircuit(), body);
+  EXPECT_EQ(circuitLayouts.at(circuitConfig), body);
+  EXPECT_EQ(CountCircuitGates(encodedCircuit.front().front()), 5U);
+  EXPECT_EQ(CountCircuitGates(body), 5U);
+  EXPECT_EQ(CountCircuitGates(encodedCircuit.front().front(), true), CountCircuitGates(body, true));
+
+  encoding().EncodeCircuits(noise);
+  EXPECT_EQ(encoding().GetEncodedCircuit(), encodedCircuit);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Only the body receives idle padding when preparation or readout is separated.
+///
+/// Exercises all combinations of noisy initialization and noisy observable flags.
+/// Partially occupied boundary cycles and the original logical layout remain unchanged.
+////////////////////////////////////////////////////////////
+TEST(
+    NoneEncoding, IdlePaddingLeavesInitializationAndObservableSectionsUnchanged) {
+  const std::string circuitConfig = "IdlePaddingBoundaries";
+  const InstructionCycle initializationCycle = {{"RZ", {{0}}}};
+  const InstructionCycle observableCycle = {{"MZ", {{0}}}};
+  const CircuitLayout body = {
+      {{"H", {{0}}}, {"I", {{2}}}},
+      {{"CNOT", {{0}, {1}}}}};
+  const CircuitLayout expectedBody = {
+      {{"H", {{0}}}, {"I", {{2}, {1}}}},
+      {{"CNOT", {{0}, {1}}}, {"I", {{2}}}}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+      {PauliEigenstate{}, {{PauliOperator{}, circuitConfig}}}};
+
+  for (const bool noisyInitialization : {false, true}) {
+    for (const bool noisyObservable : {false, true}) {
+      SCOPED_TRACE(::testing::Message() << "noisyInitialization=" << noisyInitialization << ", noisyObservable=" << noisyObservable);
+      CircuitLayout logicalLayout = body;
+      if (noisyInitialization) {
+        logicalLayout.insert(logicalLayout.begin(), initializationCycle);
+      }
+      if (noisyObservable) {
+        logicalLayout.push_back(observableCycle);
+      }
+      const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{circuitConfig, logicalLayout}};
+      Noise noise("Depolarizing[GateLevel]", {0.0, 0.0, 1});
+      Encoding encoding("None");
+      encoding().Initialize(circuitLayouts, initObs, noise, noisyInitialization, noisyObservable);
+
+      const auto& encodedCircuit = encoding().GetEncodedCircuit();
+      const std::size_t bodyIndex = noisyInitialization ? 1 : 0;
+      ASSERT_EQ(encodedCircuit.size(), bodyIndex + 1 + (noisyObservable ? 1 : 0));
+      ASSERT_EQ(encodedCircuit[bodyIndex].size(), 1U);
+      EXPECT_EQ(encodedCircuit[bodyIndex].front(), expectedBody);
+      if (noisyInitialization) {
+        ASSERT_EQ(encodedCircuit.front().size(), 1U);
+        EXPECT_EQ(encodedCircuit.front().front(), CircuitLayout{initializationCycle});
+      }
+      if (noisyObservable) {
+        ASSERT_EQ(encodedCircuit.back().size(), 1U);
+        EXPECT_EQ(encodedCircuit.back().front(), CircuitLayout{observableCycle});
+      }
+      EXPECT_EQ(encoding().GetLogicalCircuit(), logicalLayout);
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Explicit and newly materialized idles use GateLevel's single-qubit noise multiplier.
+////////////////////////////////////////////////////////////
+TEST(
+    NoneEncoding, MaterializedIdlesUseSingleQubitNoiseStrength) {
+  const std::string circuitConfig = "IdlePaddingNoise";
+  const CircuitLayout body = {
+      {{"H", {{0}, {1}, {2}}}},
+      {{"CNOT", {{0}, {1}}}},
+      {{"H", {{0}}}, {"I", {{1}}}}};
+  const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{circuitConfig, body}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+      {PauliEigenstate{}, {{PauliOperator{}, circuitConfig}}}};
+  Noise noise("Depolarizing[GateLevel(1|10)]", {1e-3, 1e-3, 1});
+  Encoding encoding("None");
+  encoding().Initialize(circuitLayouts, initObs, noise, false, false);
+  noise.localization().Initialize(encoding, noise);
+
+  const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
+  const auto& multipliers = noise.localization().GetEncodedLocalizedMultipliers();
+  ASSERT_EQ(schedule.size(), 8U);
+  ASSERT_EQ(multipliers.size(), schedule.size());
+  std::size_t identityCount = 0;
+  for (std::size_t index = 0; index < schedule.size(); ++index) {
+    const auto& location = schedule[index].first;
+    if (location.operationType == "I") {
+      ++identityCount;
+      EXPECT_EQ(location.qubits.size(), 1U);
+      EXPECT_NEAR(multipliers[index], 0.1, 1e-12);
+    } else if (location.operationType == "H") {
+      EXPECT_NEAR(multipliers[index], 0.1, 1e-12);
+    } else {
+      EXPECT_EQ(location.operationType, "CNOT");
+      EXPECT_EQ(location.qubits.size(), 2U);
+      EXPECT_NEAR(multipliers[index], 1.0, 1e-12);
+    }
+  }
+  EXPECT_EQ(identityCount, 3U);
+}
+
 ///////////////////////////////////////////
 /// @brief None: initialize/encode/run with non-noisy init/obs
 ///
-/// Checks end-to-end flow when logical-level resets/measurements are treated
-/// as non-noisy by the localization policy (e.g., CircuitLevel at the logical level).
+/// Checks end-to-end flow with explicitly ideal initialization and observable flags.
 /// Checks:
 /// - Initialize succeeds and sets flags to non-noisy
 /// - EncodeCircuits runs without error
@@ -292,8 +436,9 @@ TEST(NoneEncoding, InitializeEncodeRun_NoNoiseOnInitOrObs) {
   auto results = enc().Run(noise, decoding);
 
   // Validate result shape and expected configuration label
-  ASSERT_TRUE(results.contains(NATIVE_DECODER_IDENTIFIER));
-  const auto& byCircuit = results.at(NATIVE_DECODER_IDENTIFIER);
+  ASSERT_TRUE(results.acceptedTrials.contains(NATIVE_DECODER_IDENTIFIER));
+  EXPECT_TRUE(results.rejectedConfigurations.empty());
+  const auto& byCircuit = results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER);
   ASSERT_FALSE(byCircuit.empty());
   ASSERT_TRUE(byCircuit.contains("Memory(+X)"));
   const TrialData& trial = byCircuit.at("Memory(+X)");
@@ -303,17 +448,9 @@ TEST(NoneEncoding, InitializeEncodeRun_NoNoiseOnInitOrObs) {
 }
 
 ///////////////////////////////////////////
-/// @brief None: localization-dependent noisy init/obs flag paths
-///
-/// Uses an alternate noise scheme to exercise code paths where localization may
-/// mark initialization and/or observables as noisy. Checks:
-/// - Initialize/EncodeCircuits do not throw
-/// - Run executes regardless of noisy flag combination
-///
-/// Note: This test does not assert specific flag values as they are determined
-/// by localization policies; the goal is stable behavior.
+/// @brief Initialize, encode, and run with a zero-strength amplitude-damping model and ideal SPAM.
 ///////////////////////////////////////////
-TEST(NoneEncoding, InitializeWithNoisyInitAndObservable) {
+TEST(NoneEncoding, ZeroAmplitudeDampingWithIdealSpamRuns) {
   std::tuple<double, double, std::size_t> noiseRange{0.0, 0.0, 1};
   Noise noise("AmplitudeDamping", noiseRange);
 
@@ -327,7 +464,7 @@ TEST(NoneEncoding, InitializeWithNoisyInitAndObservable) {
 
   enc().Initialize(circuitLayouts, initObs, noise, false, false);
 
-  // Flags are implementation-derived; just ensure paths execute without throwing
+  // Initialization and observable flags are explicitly false above.
   EXPECT_NO_THROW({ enc().EncodeCircuits(noise); });
 
   Decoding decoding({"MWPM"});
@@ -335,9 +472,9 @@ TEST(NoneEncoding, InitializeWithNoisyInitAndObservable) {
 }
 
 ///////////////////////////////////////////
-/// @brief In an ideal (noiseless) setup, None expectation should always be 1.
+/// @brief Verify unit fidelity for a noiseless register-wide identity body.
 ///////////////////////////////////////////
-TEST(NoneEncoding, IdealCaseAlwaysUnityExpectation) {
+TEST(NoneEncoding, NoiselessIdentityBodyHasUnitFidelity) {
   std::tuple<double, double, std::size_t> noiseRange{0.0, 0.0, 1};
   Noise noise("Depolarizing", noiseRange);
   noise.localization().UpdateNoiseParameter(0.0, 0);
@@ -420,9 +557,9 @@ TEST(NoneEncoding, FaultCountSweepNoBreaks) {
 }
 
 ///////////////////////////////////////////
-/// @brief Sweep fault count and check expectation trend as faults increase.
+/// @brief Bound sampled means to [0, 1] and allow at most a small endpoint increase.
 ///////////////////////////////////////////
-TEST(NoneEncoding, FaultCountSweepTracksExpectationWithIncreasingFaults) {
+TEST(NoneEncoding, FaultCountSweepBoundsMeansAndFinalIncrease) {
   std::tuple<double, double, std::size_t> noiseRange{1e-3, 1e-3, 1};
   Noise noise("Depolarizing", noiseRange);
   Encoding enc("None");
@@ -513,7 +650,7 @@ TEST(NoneEncoding, FaultCountSweepTracksExpectationWithIncreasingFaults) {
 /// @brief None: helper utilities (Clone and NormalizeArgumentFormat)
 ///
 /// Validates:
-/// - Clone returns a non-null deep copy
+/// - Clone returns a non-null object
 /// - NormalizeArgumentFormat enforces no-argument policy for None
 ///////////////////////////////////////////
 TEST(NoneEncoding, CloneAndArgNormalization) {
@@ -528,8 +665,14 @@ TEST(NoneEncoding, CloneAndArgNormalization) {
   EXPECT_THROW({ (void)None::NormalizeArgumentFormat("default"); }, std::invalid_argument);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Direct-encoding tests parameterized by simulator backend.
+////////////////////////////////////////////////////////////
 class NoneSimulatorBackendTest : public ::testing::TestWithParam<std::string> {};
 
+////////////////////////////////////////////////////////////
+/// @brief Verify small register z readout all backends.
+////////////////////////////////////////////////////////////
 TEST_P(NoneSimulatorBackendTest, SmallRegisterZReadoutAllBackends) {
   const std::string& simulatorIdentifier = GetParam();
   constexpr std::size_t numQubits = 3;
@@ -564,6 +707,35 @@ TEST_P(NoneSimulatorBackendTest, SmallRegisterZReadoutAllBackends) {
   EXPECT_LE(expectation, 1.0);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Body-idle padding and its ideal inverse preserve noiseless fidelity on every backend.
+////////////////////////////////////////////////////////////
+TEST_P(
+    NoneSimulatorBackendTest, PaddedBodyPreservesNoiselessFidelity) {
+  const std::string& simulatorIdentifier = GetParam();
+  const std::string circuitConfig = "IdlePaddingFidelity";
+  const CircuitLayout body = {
+      {{"H", {{0}}}},
+      {{"S", {{1}}}},
+      {{"CNOT", {{0}, {1}}}},
+      {{"H", {{2}}}}};
+  const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{circuitConfig, body}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+      {PauliEigenstate{}, {{PauliOperator{}, circuitConfig}}}};
+  Encoding encoding("None", simulatorIdentifier);
+  Noise noise("Unitary(Z)[GateLevel]", {0.0, 0.0, 1});
+  encoding().Initialize(circuitLayouts, initObs, noise, false, false, simulatorIdentifier);
+  noise.localization().Initialize(encoding, noise);
+  noise.localization().UpdateNoiseParameter(0.0, 0);
+
+  for (std::size_t shot = 0; shot < 3; ++shot) {
+    EXPECT_NEAR(RunSingleNoneShot(encoding, noise, circuitConfig, simulatorIdentifier), 1.0, 1e-12);
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Register StabilizerState, StateVector, and DensityMatrix backend cases.
+////////////////////////////////////////////////////////////
 INSTANTIATE_TEST_SUITE_P(
     AllSimulatorBackends,
     NoneSimulatorBackendTest,

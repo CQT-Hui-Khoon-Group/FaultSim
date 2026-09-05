@@ -32,7 +32,28 @@ void EncodingBase::Initialize(
     Noise& noise,
     bool noisyLogicalInitialization,
     bool noisyLogicalObservables,
-    const std::string& simulatorIdentifier) {
+    const std::string& simulatorIdentifier,
+    std::optional<std::uint64_t> declaredLogicalQubitCount) {
+  if (circuitLayouts.empty()) {
+    throw std::invalid_argument("EncodingBase::Initialize: circuit layout map must not be empty.");
+  }
+  if (declaredLogicalQubitCount) {
+    if (*declaredLogicalQubitCount == 0) {
+      throw std::invalid_argument("EncodingBase::Initialize: declared width must be positive.");
+    }
+    for (const auto& [identifier, layout] : circuitLayouts) {
+      (void)identifier;
+      for (const auto& coordinate : GetQubitCoordinates(layout)) {
+        if (coordinate.empty() || coordinate.size() > sizeof(std::uint64_t) / sizeof(std::uint16_t)) {
+          throw std::invalid_argument("EncodingBase::Initialize: invalid flat register coordinate.");
+        }
+        const auto index = DecodeFlatQubitIndex(coordinate);
+        if (index >= *declaredLogicalQubitCount || EncodeFlatQubitIndex(index) != coordinate) {
+          throw std::invalid_argument("EncodingBase::Initialize: operation outside declared flat register.");
+        }
+      }
+    }
+  }
   if (initializationObservableConfigs.empty()) {
     throw std::invalid_argument("EncodingBase::Initialize: initialization/observable configuration map must not be empty.");
   }
@@ -51,7 +72,13 @@ void EncodingBase::Initialize(
 
   circuitConfigurations = initializationObservableConfigs;
   logicalCircuit = circuitLayouts.begin()->second;
-  const auto logicalQubitSet = GetQubitCoordinates(logicalCircuit);
+  auto logicalQubitSet = GetQubitCoordinates(logicalCircuit);
+  if (declaredLogicalQubitCount) {
+    logicalQubitSet.clear();
+    for (std::uint64_t q = 0; q < *declaredLogicalQubitCount; ++q) {
+      logicalQubitSet.insert(EncodeFlatQubitIndex(q));
+    }
+  }
   logicalQubits.clear();
   logicalQubitID.clear();
   logicalQubits.reserve(logicalQubitSet.size());
@@ -72,7 +99,7 @@ void EncodingBase::Setup(
   (void)(noise);
 }
 
-std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> EncodingBase::Run(
+EncodingRunResult EncodingBase::Run(
     Noise& noise,
     Decoding& decoding,
     const std::string& simulatorIdentifier) {

@@ -9,8 +9,12 @@
 #include <Simulation/Experiment/ExperimentHelpers.hpp>
 #include <Simulation/Experiment/Experiment.hpp>
 
+#include <zstd.h>
+
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <cstring>
 #include <execution>
 #include <fstream>
 #include <limits>
@@ -18,21 +22,487 @@
 #include <random>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
+
+namespace {
+
+////////////////////////////////////////////////////////////
+/// @brief Compression level for accepted-trial and rejection-configuration frames.
+////////////////////////////////////////////////////////////
+constexpr int zstandardCompressionLevel = 15;
+
+////////////////////////////////////////////////////////////
+/// @brief Appends an unsigned base-128 integer, least-significant group first.
+/// @param payload Destination byte buffer, extended in place.
+/// @param value Integer to encode.
+////////////////////////////////////////////////////////////
+void AppendVarUint(std::vector<std::uint8_t>& payload, std::uint64_t value) {
+  while (value >= 0x80) {
+    payload.push_back(static_cast<std::uint8_t>(value) | 0x80);
+    value >>= 7;
+  }
+  payload.push_back(static_cast<std::uint8_t>(value));
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Decodes a base-128 integer, rejecting truncation and overflow.
+/// @param payload Source byte buffer.
+/// @param offset Cursor advanced past the encoded integer.
+/// @param fieldName Field description included in errors.
+/// @return Decoded unsigned integer.
+/// @throws std::runtime_error For malformed or truncated input.
+////////////////////////////////////////////////////////////
+std::uint64_t ReadVarUint(
+    const std::vector<std::uint8_t>& payload,
+    std::size_t& offset,
+    const std::string_view fieldName) {
+  std::uint64_t value = 0;
+  for (unsigned shift = 0; shift < 64; shift += 7) {
+    if (offset >= payload.size()) {
+      throw std::runtime_error(
+          "Compressed experiment data ends while reading " + std::string(fieldName) + ".");
+    }
+    const std::uint8_t byte = payload[offset++];
+    if (shift == 63 && (byte & 0x7f) > 1) {
+      throw std::runtime_error(
+          "Compressed experiment data contains an overflowing " + std::string(fieldName) + ".");
+    }
+    value |= static_cast<std::uint64_t>(byte & 0x7f) << shift;
+    if ((byte & 0x80) == 0) {
+      return value;
+    }
+  }
+  throw std::runtime_error(
+      "Compressed experiment data contains an invalid " + std::string(fieldName) + ".");
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Appends a fixed-width value in host binary representation.
+/// @tparam T Trivially copyable serialized value type.
+/// @param payload Destination byte buffer, extended in place.
+/// @param value Value whose object bytes are copied.
+////////////////////////////////////////////////////////////
+template <typename T>
+void AppendPod(std::vector<std::uint8_t>& payload, const T& value) {
+  const std::size_t oldSize = payload.size();
+  payload.resize(oldSize + sizeof(T));
+  std::memcpy(payload.data() + oldSize, &value, sizeof(T));
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Reads a fixed-width value in host binary representation.
+/// @tparam T Trivially copyable serialized value type.
+/// @param payload Source byte buffer.
+/// @param offset Cursor advanced by sizeof(T).
+/// @param fieldName Field description included in errors.
+/// @return Decoded value.
+/// @throws std::runtime_error If too few bytes remain.
+////////////////////////////////////////////////////////////
+template <typename T>
+T ReadPod(
+    const std::vector<std::uint8_t>& payload,
+    std::size_t& offset,
+    const std::string_view fieldName) {
+  if (payload.size() - std::min(offset, payload.size()) < sizeof(T)) {
+    throw std::runtime_error(
+        "Compressed experiment data ends while reading " + std::string(fieldName) + ".");
+  }
+  T value;
+  std::memcpy(&value, payload.data() + offset, sizeof(T));
+  offset += sizeof(T);
+  return value;
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Reads a base-128 count representable as size_t.
+/// @param payload Source byte buffer.
+/// @param offset Cursor advanced past the count.
+/// @param fieldName Field description included in errors.
+/// @return Decoded count.
+/// @throws std::runtime_error For malformed input or an unrepresentable count.
+////////////////////////////////////////////////////////////
+std::size_t ReadSize(
+    const std::vector<std::uint8_t>& payload,
+    std::size_t& offset,
+    const std::string_view fieldName) {
+  const std::uint64_t value = ReadVarUint(payload, offset, fieldName);
+  if (value > std::numeric_limits<std::size_t>::max()) {
+    throw std::runtime_error(
+        "Compressed experiment data contains an oversized " + std::string(fieldName) + ".");
+  }
+  return static_cast<std::size_t>(value);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Appends sorted schedule-index deltas and labels for one cycle side.
+/// @param payload Destination byte buffer, extended in place.
+/// @param cycleFaults Parallel schedule-index and label-index vectors; not modified.
+/// @throws std::runtime_error If the vector lengths differ.
+////////////////////////////////////////////////////////////
+void AppendCompactCycleFaults(
+    std::vector<std::uint8_t>& payload,
+    const std::pair<std::vector<std::size_t>, std::vector<std::uint16_t>>& cycleFaults) {
+  if (cycleFaults.first.size() != cycleFaults.second.size()) {
+    throw std::runtime_error(
+        "Cannot serialize a fault configuration with mismatched location and label counts.");
+  }
+  std::vector<std::pair<std::size_t, std::uint16_t>> orderedFaults;
+  orderedFaults.reserve(cycleFaults.first.size());
+  for (std::size_t index = 0; index < cycleFaults.first.size(); ++index) {
+    orderedFaults.emplace_back(cycleFaults.first[index], cycleFaults.second[index]);
+  }
+  std::sort(orderedFaults.begin(), orderedFaults.end());
+
+  AppendVarUint(payload, orderedFaults.size());
+  std::size_t previousScheduleIndex = 0;
+  for (std::size_t index = 0; index < orderedFaults.size(); ++index) {
+    const auto [scheduleIndex, labelIndex] = orderedFaults[index];
+    const std::size_t scheduleDelta = index == 0
+        ? scheduleIndex
+        : scheduleIndex - previousScheduleIndex;
+    AppendVarUint(payload, scheduleDelta);
+    AppendVarUint(payload, labelIndex);
+    previousScheduleIndex = scheduleIndex;
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Appends sorted cycle deltas followed by before/after fault lists.
+/// @param payload Destination byte buffer, extended in place.
+/// @param faultConfiguration Configuration to encode without modifying its ordering.
+/// @see WriteCompressedTrialDataBatch
+////////////////////////////////////////////////////////////
+void AppendCompactFaultConfiguration(
+    std::vector<std::uint8_t>& payload,
+    const SampledFaultConfiguration& faultConfiguration) {
+  std::vector<std::uint64_t> cycleIndices;
+  cycleIndices.reserve(faultConfiguration.size());
+  for (const auto& [cycleIndex, cycleFaults] : faultConfiguration) {
+    (void)cycleFaults;
+    cycleIndices.push_back(cycleIndex);
+  }
+  std::sort(cycleIndices.begin(), cycleIndices.end());
+
+  AppendVarUint(payload, cycleIndices.size());
+  std::uint64_t previousCycleIndex = 0;
+  for (std::size_t index = 0; index < cycleIndices.size(); ++index) {
+    const std::uint64_t cycleIndex = cycleIndices[index];
+    const std::uint64_t cycleDelta = index == 0
+        ? cycleIndex
+        : cycleIndex - previousCycleIndex;
+    AppendVarUint(payload, cycleDelta);
+    const auto& cycleFaults = faultConfiguration.at(cycleIndex);
+    AppendCompactCycleFaults(payload, cycleFaults.first);
+    AppendCompactCycleFaults(payload, cycleFaults.second);
+    previousCycleIndex = cycleIndex;
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Decodes the fault list for one side of a cycle.
+/// @param payload Source byte buffer.
+/// @param offset Cursor advanced past the fault list.
+/// @return Parallel schedule-index and label-index vectors.
+/// @throws std::runtime_error For malformed counts, deltas, labels, or truncation.
+////////////////////////////////////////////////////////////
+std::pair<std::vector<std::size_t>, std::vector<std::uint16_t>> ReadCompactCycleFaults(
+    const std::vector<std::uint8_t>& payload,
+    std::size_t& offset) {
+  const std::size_t faultCount = ReadSize(payload, offset, "cycle fault count");
+  if (faultCount > payload.size() - offset) {
+    throw std::runtime_error(
+        "Compressed experiment data contains an impossible cycle fault count.");
+  }
+  std::pair<std::vector<std::size_t>, std::vector<std::uint16_t>> cycleFaults;
+  cycleFaults.first.reserve(faultCount);
+  cycleFaults.second.reserve(faultCount);
+  std::size_t previousScheduleIndex = 0;
+  for (std::size_t index = 0; index < faultCount; ++index) {
+    const std::size_t scheduleDelta = ReadSize(payload, offset, "fault schedule delta");
+    if (index != 0 && scheduleDelta > std::numeric_limits<std::size_t>::max() - previousScheduleIndex) {
+      throw std::runtime_error(
+          "Compressed experiment data contains an overflowing fault schedule index.");
+    }
+    const std::size_t scheduleIndex = index == 0
+        ? scheduleDelta
+        : previousScheduleIndex + scheduleDelta;
+    const std::uint64_t labelIndex = ReadVarUint(payload, offset, "fault label index");
+    if (labelIndex > std::numeric_limits<std::uint16_t>::max()) {
+      throw std::runtime_error(
+          "Compressed experiment data contains an oversized fault label index.");
+    }
+    cycleFaults.first.push_back(scheduleIndex);
+    cycleFaults.second.push_back(static_cast<std::uint16_t>(labelIndex));
+    previousScheduleIndex = scheduleIndex;
+  }
+  return cycleFaults;
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Decodes cycle deltas and both fault lists for one configuration.
+/// @param payload Source byte buffer.
+/// @param offset Cursor advanced past the configuration.
+/// @return Reconstructed configuration keyed by cycle index.
+/// @throws std::runtime_error For malformed input, overflow, or duplicate cycles.
+////////////////////////////////////////////////////////////
+SampledFaultConfiguration ReadCompactFaultConfiguration(
+    const std::vector<std::uint8_t>& payload,
+    std::size_t& offset) {
+  const std::size_t cycleCount = ReadSize(payload, offset, "fault-configuration cycle count");
+  if (cycleCount > payload.size() - offset) {
+    throw std::runtime_error(
+        "Compressed experiment data contains an impossible cycle count.");
+  }
+  SampledFaultConfiguration faultConfiguration;
+  faultConfiguration.reserve(cycleCount);
+  std::uint64_t previousCycleIndex = 0;
+  for (std::size_t index = 0; index < cycleCount; ++index) {
+    const std::uint64_t cycleDelta = ReadVarUint(payload, offset, "fault cycle delta");
+    if (index != 0 && cycleDelta > std::numeric_limits<std::uint64_t>::max() - previousCycleIndex) {
+      throw std::runtime_error(
+          "Compressed experiment data contains an overflowing fault cycle index.");
+    }
+    const std::uint64_t cycleIndex = index == 0
+        ? cycleDelta
+        : previousCycleIndex + cycleDelta;
+    auto preCycleFaults = ReadCompactCycleFaults(payload, offset);
+    auto postCycleFaults = ReadCompactCycleFaults(payload, offset);
+    if (!faultConfiguration.emplace(
+            cycleIndex,
+            std::make_pair(std::move(preCycleFaults), std::move(postCycleFaults))).second) {
+      throw std::runtime_error(
+          "Compressed experiment data contains a duplicate fault cycle.");
+    }
+    previousCycleIndex = cycleIndex;
+  }
+  return faultConfiguration;
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Appends a host uint64_t byte count and one Zstandard frame.
+/// @param out Binary output stream positioned at the append location.
+/// @param payload Complete uncompressed batch payload.
+/// @throws std::runtime_error If compression or writing fails.
+////////////////////////////////////////////////////////////
+void WriteCompressedPayload(
+    std::ostream& out,
+    const std::vector<std::uint8_t>& payload) {
+  std::vector<std::uint8_t> compressed(ZSTD_compressBound(payload.size()));
+  const std::size_t compressedSize = ZSTD_compress(
+      compressed.data(),
+      compressed.size(),
+      payload.data(),
+      payload.size(),
+      zstandardCompressionLevel);
+  if (ZSTD_isError(compressedSize)) {
+    throw std::runtime_error(
+        "Zstandard compression failed: " +
+        std::string(ZSTD_getErrorName(compressedSize)));
+  }
+  const std::uint64_t storedCompressedSize = compressedSize;
+  out.write(reinterpret_cast<const char*>(&storedCompressedSize), sizeof(storedCompressedSize));
+  out.write(reinterpret_cast<const char*>(compressed.data()), static_cast<std::streamsize>(compressedSize));
+  if (!out) {
+    throw std::runtime_error("Failed to append compressed experiment data.");
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Reads and validates one size-prefixed Zstandard frame.
+/// @param in Binary input stream positioned at a size prefix.
+/// @param payload Destination cleared before reading and filled with decoded bytes.
+/// @return False if the initial peek reports EOF; true after decoding a complete frame.
+/// @throws std::runtime_error For invalid sizes, a malformed frame, or decompression failure.
+////////////////////////////////////////////////////////////
+bool ReadCompressedPayload(
+    std::istream& in,
+    std::vector<std::uint8_t>& payload) {
+  payload.clear();
+  if (in.peek() == std::char_traits<char>::eof()) {
+    return false;
+  }
+
+  std::uint64_t storedCompressedSize = 0;
+  in.read(reinterpret_cast<char*>(&storedCompressedSize), sizeof(storedCompressedSize));
+  if (!in) {
+    throw std::runtime_error(
+        "Compressed experiment data contains a truncated frame-size prefix.");
+  }
+  if (storedCompressedSize == 0 ||
+      storedCompressedSize > std::numeric_limits<std::size_t>::max() ||
+      storedCompressedSize > static_cast<std::uint64_t>(std::numeric_limits<std::streamsize>::max())) {
+    throw std::runtime_error(
+        "Compressed experiment data contains an invalid frame size.");
+  }
+
+  std::vector<std::uint8_t> compressed(static_cast<std::size_t>(storedCompressedSize));
+  in.read(
+      reinterpret_cast<char*>(compressed.data()),
+      static_cast<std::streamsize>(compressed.size()));
+  if (!in) {
+    throw std::runtime_error(
+        "Compressed experiment data contains a truncated Zstandard frame.");
+  }
+  const std::size_t actualFrameSize = ZSTD_findFrameCompressedSize(
+      compressed.data(),
+      compressed.size());
+  if (ZSTD_isError(actualFrameSize) || actualFrameSize != compressed.size()) {
+    throw std::runtime_error(
+        "Compressed experiment data contains an invalid Zstandard frame.");
+  }
+  const unsigned long long decompressedSize = ZSTD_getFrameContentSize(
+      compressed.data(),
+      compressed.size());
+  if (decompressedSize == ZSTD_CONTENTSIZE_ERROR ||
+      decompressedSize == ZSTD_CONTENTSIZE_UNKNOWN ||
+      decompressedSize > std::numeric_limits<std::size_t>::max()) {
+    throw std::runtime_error(
+        "Compressed experiment data does not contain a valid payload size.");
+  }
+
+  payload.resize(static_cast<std::size_t>(decompressedSize));
+  const std::size_t decodedSize = ZSTD_decompress(
+      payload.data(),
+      payload.size(),
+      compressed.data(),
+      compressed.size());
+  if (ZSTD_isError(decodedSize) || decodedSize != payload.size()) {
+    throw std::runtime_error(
+        "Zstandard decompression failed: " +
+        std::string(ZSTD_getErrorName(decodedSize)));
+  }
+  return true;
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Rejects bytes remaining after the expected payload has been decoded.
+/// @param payload Decoded byte buffer.
+/// @param offset Cursor expected to equal the payload size.
+/// @throws std::runtime_error If the cursor is not at the payload end.
+////////////////////////////////////////////////////////////
+void RequirePayloadEnd(
+    const std::vector<std::uint8_t>& payload,
+    const std::size_t offset) {
+  if (offset != payload.size()) {
+    throw std::runtime_error(
+        "Compressed experiment data contains trailing payload bytes.");
+  }
+}
+
+}  // namespace
+
+void WriteCompressedTrialDataBatch(
+    std::ostream& out,
+    const std::vector<TrialData>& trialData) {
+  std::vector<std::uint8_t> payload;
+  AppendVarUint(payload, trialData.size());
+  for (const auto& trial : trialData) {
+    AppendPod(payload, trial.trialWeight);
+    AppendPod(payload, trial.trialExpectation);
+    AppendPod(payload, trial.configurationAcceptanceProbability);
+    AppendVarUint(payload, trial.trialFaultConfiguration.size());
+    for (const auto& faultConfiguration : trial.trialFaultConfiguration) {
+      AppendCompactFaultConfiguration(payload, faultConfiguration);
+    }
+  }
+  WriteCompressedPayload(out, payload);
+}
+
+bool ReadCompressedTrialDataBatch(
+    std::istream& in,
+    std::vector<TrialData>& trialData) {
+  trialData.clear();
+  std::vector<std::uint8_t> payload;
+  if (!ReadCompressedPayload(in, payload)) {
+    return false;
+  }
+  std::size_t offset = 0;
+  const std::size_t trialCount = ReadSize(payload, offset, "trial count");
+  if (trialCount > payload.size() - offset) {
+    throw std::runtime_error(
+        "Compressed experiment data contains an impossible trial count.");
+  }
+  trialData.reserve(trialCount);
+  for (std::size_t index = 0; index < trialCount; ++index) {
+    TrialData trial;
+    trial.trialWeight = ReadPod<double>(payload, offset, "trial weight");
+    trial.trialExpectation = ReadPod<double>(payload, offset, "trial expectation");
+    trial.configurationAcceptanceProbability = ReadPod<double>(
+        payload,
+        offset,
+        "configuration acceptance probability");
+    const std::size_t configurationCount = ReadSize(
+        payload,
+        offset,
+        "trial fault-configuration count");
+    if (configurationCount > payload.size() - offset) {
+      throw std::runtime_error(
+          "Compressed experiment data contains an impossible trial configuration count.");
+    }
+    trial.trialFaultConfiguration.reserve(configurationCount);
+    for (std::size_t configurationIndex = 0;
+         configurationIndex < configurationCount;
+         ++configurationIndex) {
+      trial.trialFaultConfiguration.push_back(
+          ReadCompactFaultConfiguration(payload, offset));
+    }
+    trialData.push_back(std::move(trial));
+  }
+  RequirePayloadEnd(payload, offset);
+  return true;
+}
+
+void WriteCompressedRejectedConfigurationBatch(
+    std::ostream& out,
+    const std::vector<SampledFaultConfiguration>& configurations) {
+  std::vector<std::uint8_t> payload;
+  AppendVarUint(payload, configurations.size());
+  for (const auto& configuration : configurations) {
+    AppendCompactFaultConfiguration(payload, configuration);
+  }
+  WriteCompressedPayload(out, payload);
+}
+
+bool ReadCompressedRejectedConfigurationBatch(
+    std::istream& in,
+    std::vector<SampledFaultConfiguration>& configurations) {
+  configurations.clear();
+  std::vector<std::uint8_t> payload;
+  if (!ReadCompressedPayload(in, payload)) {
+    return false;
+  }
+  std::size_t offset = 0;
+  const std::size_t configurationCount = ReadSize(
+      payload,
+      offset,
+      "rejected-configuration count");
+  if (configurationCount > payload.size() - offset) {
+    throw std::runtime_error(
+        "Compressed experiment data contains an impossible rejected-configuration count.");
+  }
+  configurations.reserve(configurationCount);
+  for (std::size_t index = 0; index < configurationCount; ++index) {
+    configurations.push_back(ReadCompactFaultConfiguration(payload, offset));
+  }
+  RequirePayloadEnd(payload, offset);
+  return true;
+}
 
 void AccumulateExperimentStats(
     ExperimentStats& stats,
     const double trialWeight,
     const double trialExpectation,
     const double trialCountContribution,
-    const double attemptMassContribution) {
-  std::get<0>(stats) += trialWeight;
-  std::get<1>(stats) += trialWeight * trialWeight;
-  std::get<2>(stats) += trialWeight * trialExpectation;
-  std::get<3>(stats) += trialWeight * trialWeight * trialExpectation;
-  std::get<4>(stats) += trialWeight * trialWeight * trialExpectation * trialExpectation;
-  std::get<5>(stats) += trialCountContribution;
-  std::get<6>(stats) += trialExpectation * trialCountContribution;
-  std::get<7>(stats) += attemptMassContribution;
+    const double configurationAttemptContribution) {
+  stats.totalWeightSum += trialWeight;
+  stats.totalSqrWeightSum += trialWeight * trialWeight;
+  stats.totalWeightExpectSum += trialWeight * trialExpectation;
+  stats.totalSqrWeightExpectSum += trialWeight * trialWeight * trialExpectation;
+  stats.totalSqrWeightSqrExpectSum +=
+      trialWeight * trialWeight * trialExpectation * trialExpectation;
+  stats.totalNumTrials += trialCountContribution;
+  stats.totalExpectationSum += trialExpectation * trialCountContribution;
+  stats.totalConfigurationAttempts += configurationAttemptContribution;
 }
 
 void WriteExperimentStatsToFile(
@@ -43,14 +513,14 @@ void WriteExperimentStatsToFile(
     throw std::runtime_error("WriteExperimentStatsToFile - Failed to open file: " + path.string());
   }
 
-  fout.write(reinterpret_cast<const char*>(&std::get<0>(data)), sizeof(double));
-  fout.write(reinterpret_cast<const char*>(&std::get<1>(data)), sizeof(double));
-  fout.write(reinterpret_cast<const char*>(&std::get<2>(data)), sizeof(double));
-  fout.write(reinterpret_cast<const char*>(&std::get<3>(data)), sizeof(double));
-  fout.write(reinterpret_cast<const char*>(&std::get<4>(data)), sizeof(double));
-  fout.write(reinterpret_cast<const char*>(&std::get<5>(data)), sizeof(double));
-  fout.write(reinterpret_cast<const char*>(&std::get<6>(data)), sizeof(double));
-  fout.write(reinterpret_cast<const char*>(&std::get<7>(data)), sizeof(double));
+  fout.write(reinterpret_cast<const char*>(&data.totalWeightSum), sizeof(double));
+  fout.write(reinterpret_cast<const char*>(&data.totalSqrWeightSum), sizeof(double));
+  fout.write(reinterpret_cast<const char*>(&data.totalWeightExpectSum), sizeof(double));
+  fout.write(reinterpret_cast<const char*>(&data.totalSqrWeightExpectSum), sizeof(double));
+  fout.write(reinterpret_cast<const char*>(&data.totalSqrWeightSqrExpectSum), sizeof(double));
+  fout.write(reinterpret_cast<const char*>(&data.totalNumTrials), sizeof(double));
+  fout.write(reinterpret_cast<const char*>(&data.totalExpectationSum), sizeof(double));
+  fout.write(reinterpret_cast<const char*>(&data.totalConfigurationAttempts), sizeof(double));
 }
 
 ExperimentStats ReadExperimentStatsFromFile(const std::filesystem::path& path) {
@@ -60,65 +530,48 @@ ExperimentStats ReadExperimentStatsFromFile(const std::filesystem::path& path) {
   }
 
   constexpr std::uintmax_t legacyBatchStatsFileSize = 6 * sizeof(double);
-  constexpr std::uintmax_t legacyAttemptMassStatsFileSize = 7 * sizeof(double);
+  constexpr std::uintmax_t legacyConfigurationAttemptStatsFileSize = 7 * sizeof(double);
   constexpr std::uintmax_t currentStatsFileSize = 8 * sizeof(double);
   const std::uintmax_t statsFileSize = std::filesystem::file_size(path);
   if (statsFileSize != legacyBatchStatsFileSize &&
-      statsFileSize != legacyAttemptMassStatsFileSize &&
+      statsFileSize != legacyConfigurationAttemptStatsFileSize &&
       statsFileSize != currentStatsFileSize) {
     throw std::runtime_error("ReadExperimentStatsFromFile - Unexpected stats file size: " + path.string());
   }
 
-  ExperimentStats data = {
-      0.0,
-      0.0,
-      0.0,
-      0.0,
-      0.0,
-      0.0,
-      0.0,
-      0.0};
-  fin.read(reinterpret_cast<char*>(&std::get<0>(data)), sizeof(double));
-  fin.read(reinterpret_cast<char*>(&std::get<1>(data)), sizeof(double));
-  fin.read(reinterpret_cast<char*>(&std::get<2>(data)), sizeof(double));
-  fin.read(reinterpret_cast<char*>(&std::get<3>(data)), sizeof(double));
-  fin.read(reinterpret_cast<char*>(&std::get<4>(data)), sizeof(double));
-  fin.read(reinterpret_cast<char*>(&std::get<5>(data)), sizeof(double));
+  ExperimentStats data;
+  fin.read(reinterpret_cast<char*>(&data.totalWeightSum), sizeof(double));
+  fin.read(reinterpret_cast<char*>(&data.totalSqrWeightSum), sizeof(double));
+  fin.read(reinterpret_cast<char*>(&data.totalWeightExpectSum), sizeof(double));
+  fin.read(reinterpret_cast<char*>(&data.totalSqrWeightExpectSum), sizeof(double));
+  fin.read(reinterpret_cast<char*>(&data.totalSqrWeightSqrExpectSum), sizeof(double));
+  fin.read(reinterpret_cast<char*>(&data.totalNumTrials), sizeof(double));
   if (statsFileSize == legacyBatchStatsFileSize) {
-    std::get<6>(data) = std::get<2>(data);
-  } else if (statsFileSize == legacyAttemptMassStatsFileSize) {
-    fin.read(reinterpret_cast<char*>(&std::get<7>(data)), sizeof(double));
-    std::get<6>(data) = std::get<2>(data);
+    data.totalExpectationSum = data.totalWeightExpectSum;
+  } else if (statsFileSize == legacyConfigurationAttemptStatsFileSize) {
+    fin.read(reinterpret_cast<char*>(&data.totalConfigurationAttempts), sizeof(double));
+    data.totalExpectationSum = data.totalWeightExpectSum;
   } else if (statsFileSize == currentStatsFileSize) {
-    fin.read(reinterpret_cast<char*>(&std::get<6>(data)), sizeof(double));
-    fin.read(reinterpret_cast<char*>(&std::get<7>(data)), sizeof(double));
+    fin.read(reinterpret_cast<char*>(&data.totalExpectationSum), sizeof(double));
+    fin.read(reinterpret_cast<char*>(&data.totalConfigurationAttempts), sizeof(double));
   }
   return data;
 }
 
 ExperimentStats SumExperimentStats(
     const std::vector<ExperimentStats>& stats) {
-  double s0 = 0.0;
-  double s1 = 0.0;
-  double s2 = 0.0;
-  double s3 = 0.0;
-  double s4 = 0.0;
-  double s5 = 0.0;
-  double s6 = 0.0;
-  double s7 = 0.0;
-
+  ExperimentStats total;
   for (const auto& stat : stats) {
-    s0 += std::get<0>(stat);
-    s1 += std::get<1>(stat);
-    s2 += std::get<2>(stat);
-    s3 += std::get<3>(stat);
-    s4 += std::get<4>(stat);
-    s5 += std::get<5>(stat);
-    s6 += std::get<6>(stat);
-    s7 += std::get<7>(stat);
+    total.totalWeightSum += stat.totalWeightSum;
+    total.totalSqrWeightSum += stat.totalSqrWeightSum;
+    total.totalWeightExpectSum += stat.totalWeightExpectSum;
+    total.totalSqrWeightExpectSum += stat.totalSqrWeightExpectSum;
+    total.totalSqrWeightSqrExpectSum += stat.totalSqrWeightSqrExpectSum;
+    total.totalNumTrials += stat.totalNumTrials;
+    total.totalExpectationSum += stat.totalExpectationSum;
+    total.totalConfigurationAttempts += stat.totalConfigurationAttempts;
   }
-
-  return {s0, s1, s2, s3, s4, s5, s6, s7};
+  return total;
 }
 
 void WriteStratifiedRejectionResults(
@@ -139,27 +592,16 @@ void WriteStratifiedRejectionResults(
     std::size_t innerSize = faultCountMap.size();
     out.write(reinterpret_cast<const char*>(&innerSize), sizeof(std::size_t));
 
-    for (const auto& [faultCount, statsTuple] : faultCountMap) {
+    for (const auto& [faultCount, stats] : faultCountMap) {
       out.write(reinterpret_cast<const char*>(&faultCount), sizeof(std::size_t));
-
-      const auto& [
-          totalWeightSum,
-          totalSqrWeightSum,
-          totalWeightExpectSum,
-          totalSqrWeightExpectSum,
-          totalSqrWeightSqrExpectSum,
-          totalNumTrials,
-          totalExpectationSum,
-          totalAttemptMass] = statsTuple;
-
-      out.write(reinterpret_cast<const char*>(&totalWeightSum), sizeof(double));
-      out.write(reinterpret_cast<const char*>(&totalSqrWeightSum), sizeof(double));
-      out.write(reinterpret_cast<const char*>(&totalWeightExpectSum), sizeof(double));
-      out.write(reinterpret_cast<const char*>(&totalSqrWeightExpectSum), sizeof(double));
-      out.write(reinterpret_cast<const char*>(&totalSqrWeightSqrExpectSum), sizeof(double));
-      out.write(reinterpret_cast<const char*>(&totalNumTrials), sizeof(double));
-      out.write(reinterpret_cast<const char*>(&totalExpectationSum), sizeof(double));
-      out.write(reinterpret_cast<const char*>(&totalAttemptMass), sizeof(double));
+      out.write(reinterpret_cast<const char*>(&stats.totalWeightSum), sizeof(double));
+      out.write(reinterpret_cast<const char*>(&stats.totalSqrWeightSum), sizeof(double));
+      out.write(reinterpret_cast<const char*>(&stats.totalWeightExpectSum), sizeof(double));
+      out.write(reinterpret_cast<const char*>(&stats.totalSqrWeightExpectSum), sizeof(double));
+      out.write(reinterpret_cast<const char*>(&stats.totalSqrWeightSqrExpectSum), sizeof(double));
+      out.write(reinterpret_cast<const char*>(&stats.totalNumTrials), sizeof(double));
+      out.write(reinterpret_cast<const char*>(&stats.totalExpectationSum), sizeof(double));
+      out.write(reinterpret_cast<const char*>(&stats.totalConfigurationAttempts), sizeof(double));
     }
   }
 }
@@ -233,29 +675,21 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> ReadStratifiedRej
 
     for (std::size_t j = 0; j < innerSize; ++j) {
       std::size_t faultCount = 0;
-      ExperimentStats stats = {
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0,
-          0.0};
+      ExperimentStats stats;
 
       in.read(reinterpret_cast<char*>(&faultCount), sizeof(std::size_t));
-      in.read(reinterpret_cast<char*>(&std::get<0>(stats)), sizeof(double));
-      in.read(reinterpret_cast<char*>(&std::get<1>(stats)), sizeof(double));
-      in.read(reinterpret_cast<char*>(&std::get<2>(stats)), sizeof(double));
-      in.read(reinterpret_cast<char*>(&std::get<3>(stats)), sizeof(double));
-      in.read(reinterpret_cast<char*>(&std::get<4>(stats)), sizeof(double));
-      in.read(reinterpret_cast<char*>(&std::get<5>(stats)), sizeof(double));
+      in.read(reinterpret_cast<char*>(&stats.totalWeightSum), sizeof(double));
+      in.read(reinterpret_cast<char*>(&stats.totalSqrWeightSum), sizeof(double));
+      in.read(reinterpret_cast<char*>(&stats.totalWeightExpectSum), sizeof(double));
+      in.read(reinterpret_cast<char*>(&stats.totalSqrWeightExpectSum), sizeof(double));
+      in.read(reinterpret_cast<char*>(&stats.totalSqrWeightSqrExpectSum), sizeof(double));
+      in.read(reinterpret_cast<char*>(&stats.totalNumTrials), sizeof(double));
       if (statsValueCount == 7) {
-        in.read(reinterpret_cast<char*>(&std::get<7>(stats)), sizeof(double));
-        std::get<6>(stats) = std::get<2>(stats);
+        in.read(reinterpret_cast<char*>(&stats.totalConfigurationAttempts), sizeof(double));
+        stats.totalExpectationSum = stats.totalWeightExpectSum;
       } else {
-        in.read(reinterpret_cast<char*>(&std::get<6>(stats)), sizeof(double));
-        in.read(reinterpret_cast<char*>(&std::get<7>(stats)), sizeof(double));
+        in.read(reinterpret_cast<char*>(&stats.totalExpectationSum), sizeof(double));
+        in.read(reinterpret_cast<char*>(&stats.totalConfigurationAttempts), sizeof(double));
       }
 
       allResults[lane][faultCount] = stats;
@@ -465,6 +899,25 @@ bool InvertInformationMatrix(
   return false;
 }
 
+bool IsResolvedFidelityEndpoint(
+    double mean,
+    double variance,
+    double confidenceLevel,
+    double convergenceThreshold) {
+  // Inspect IEEE exponent bits because fast-math may assume std::isfinite is always true.
+  const auto IsFinite = [](double value) {
+    return (std::bit_cast<std::uint64_t>(value) & 0x7ff0000000000000ULL) != 0x7ff0000000000000ULL;
+  };
+  if (!IsFinite(mean) || mean < 0.0 || mean > 1.0 ||
+      !IsFinite(variance) || variance < 0.0) {
+    return false;
+  }
+  const double halfCI = NormalDistributionQuantile(confidenceLevel) * std::sqrt(variance);
+  const double scale = std::max(std::min(mean, 1.0 - mean), CONVERGENCE_RELATIVE_FLOOR);
+  return halfCI <= ABSOLUTE_CI_NEAR_ZERO_CEILING ||
+      (convergenceThreshold > 0.0 && halfCI / scale <= convergenceThreshold);
+}
+
 int ClassifyFaultStratum(
     const double mean,
     const double variance,
@@ -629,7 +1082,6 @@ void AccumulateTrialStats(
 void AppendImportTrialBatch(
     std::vector<TrialData>& trialBatch,
     const bool hasRejectTargets,
-    const bool usesProtocolRejection,
     const std::size_t rejectCount,
     const std::vector<double>& rejectTargets,
     const double& referanceNoiseParameter,
@@ -637,7 +1089,7 @@ void AppendImportTrialBatch(
     const Noise& noise,
     std::vector<double>& trialWeight,
     std::vector<double>& trialExpectation,
-    std::vector<double>& trialAttemptMass,
+    std::vector<std::uint8_t>& configurationAccepted,
     std::vector<double>& referenceEventLogProbabilities,
     std::vector<double>& targetEventLogProbabilitiesFlat) {
   if (trialBatch.empty()) {
@@ -647,9 +1099,7 @@ void AppendImportTrialBatch(
   const std::size_t batchRows = trialBatch.size();
   trialWeight.resize(baseRow + batchRows);
   trialExpectation.resize(baseRow + batchRows);
-  if (usesProtocolRejection) {
-    trialAttemptMass.resize(baseRow + batchRows);
-  }
+  configurationAccepted.resize(baseRow + batchRows, 1);
   if (hasRejectTargets) {
     referenceEventLogProbabilities.resize(baseRow + batchRows);
     targetEventLogProbabilitiesFlat.resize((baseRow + batchRows) * rejectCount);
@@ -674,9 +1124,6 @@ void AppendImportTrialBatch(
     const TrialData& trial = trialBatch[localRow];
     trialWeight[row] = trial.trialWeight;
     trialExpectation[row] = trial.trialExpectation;
-    if (usesProtocolRejection) {
-      trialAttemptMass[row] = 1.0 + trial.numRejections;
-    }
     if (!hasRejectTargets) {
       return;
     }
@@ -695,6 +1142,59 @@ void AppendImportTrialBatch(
     }
   });
   trialBatch.clear();
+}
+
+void AppendImportRejectedConfigurationBatch(
+    std::vector<SampledFaultConfiguration>& configurationBatch,
+    const std::size_t rejectCount,
+    const std::vector<double>& rejectTargets,
+    const double& referanceNoiseParameter,
+    const LocalizationBase& localization,
+    const Noise& noise,
+    std::vector<double>& trialWeight,
+    std::vector<double>& trialExpectation,
+    std::vector<std::uint8_t>& configurationAccepted,
+    std::vector<double>& referenceEventLogProbabilities,
+    std::vector<double>& targetEventLogProbabilitiesFlat) {
+  if (configurationBatch.empty()) {
+    return;
+  }
+  const std::size_t baseRow = trialWeight.size();
+  const std::size_t batchRows = configurationBatch.size();
+  trialWeight.resize(baseRow + batchRows, 0.0);
+  trialExpectation.resize(baseRow + batchRows, 0.0);
+  configurationAccepted.resize(baseRow + batchRows, 0);
+  referenceEventLogProbabilities.resize(baseRow + batchRows);
+  targetEventLogProbabilitiesFlat.resize((baseRow + batchRows) * rejectCount);
+
+  const double referenceAllIdentityLogProbability =
+      localization.GetAllIdentityLogProbability(noise, referanceNoiseParameter);
+  std::vector<double> targetAllIdentityLogProbabilities(rejectCount);
+  for (std::size_t j = 0; j < rejectCount; ++j) {
+    targetAllIdentityLogProbabilities[j] =
+        localization.GetAllIdentityLogProbability(noise, rejectTargets[j]);
+  }
+
+  std::vector<std::size_t> rowIndex(batchRows);
+  std::iota(rowIndex.begin(), rowIndex.end(), 0);
+  std::for_each(std::execution::par_unseq, rowIndex.begin(), rowIndex.end(), [&](const std::size_t localRow) {
+    const std::size_t row = baseRow + localRow;
+    const auto& configuration = configurationBatch[localRow];
+    referenceEventLogProbabilities[row] = localization.GetEventLogProbability(
+        noise,
+        referanceNoiseParameter,
+        configuration,
+        referenceAllIdentityLogProbability);
+    for (std::size_t j = 0; j < rejectCount; ++j) {
+      targetEventLogProbabilitiesFlat[row * rejectCount + j] =
+          localization.GetEventLogProbability(
+              noise,
+              rejectTargets[j],
+              configuration,
+              targetAllIdentityLogProbabilities[j]);
+    }
+  });
+  configurationBatch.clear();
 }
 
 std::vector<double> ComputeImportRejectionCutoffs(
@@ -762,8 +1262,9 @@ std::vector<ExperimentStats> AccumulateImportRejectionStats(
     const std::vector<double>& targetEventLogProbabilitiesFlat,
     const std::vector<double>& trialWeight,
     const std::vector<double>& trialExpectation,
-    const std::vector<double>& trialAttemptMass) {
-  std::vector<ExperimentStats> rejectStats(rejectCount, {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0});
+    const std::vector<std::uint8_t>& configurationAccepted,
+    const bool countConfigurationAttempts) {
+  std::vector<ExperimentStats> rejectStats(rejectCount);
   std::vector<std::size_t> targetIndex(rejectCount);
   std::iota(targetIndex.begin(), targetIndex.end(), 0);
 
@@ -777,7 +1278,7 @@ std::vector<ExperimentStats> AccumulateImportRejectionStats(
       return std::mt19937_64(rd());
     }());
     std::uniform_real_distribution<double> uniform(0.0, 1.0);
-    auto localStats = ExperimentStats{0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+    ExperimentStats localStats;
     for (std::size_t i = 0; i < rowCount; ++i) {
       const double referenceLogProbability =
           referenceEventLogProbabilities[i];
@@ -796,8 +1297,16 @@ std::vector<ExperimentStats> AccumulateImportRejectionStats(
       }
       const double acceptProbability = std::exp(logW - logImportRejectionCutoffs[j]);
       if (uniform(rng) <= acceptProbability) {
-        const double attemptMass = trialAttemptMass.empty() ? 0.0 : trialAttemptMass[i];
-        AccumulateExperimentStats(localStats, trialWeight[i], trialExpectation[i], 1.0, attemptMass);
+        if (configurationAccepted[i] != 0) {
+          AccumulateExperimentStats(
+              localStats,
+              trialWeight[i],
+              trialExpectation[i],
+              1.0,
+              countConfigurationAttempts ? 1.0 : 0.0);
+        } else if (countConfigurationAttempts) {
+          localStats.totalConfigurationAttempts += 1.0;
+        }
       }
     }
     rejectStats[j] = localStats;

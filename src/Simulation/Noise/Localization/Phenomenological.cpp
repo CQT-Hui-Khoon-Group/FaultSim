@@ -2,9 +2,8 @@
 /// @file Phenomenological.cpp
 /// @brief Implementation of the Phenomenological class for noise localization in a phenomenological error model.
 ///
-/// This file contains the implementation of the Phenomenological class methods,
-/// which implements the Phenomenological localization strategy where noise
-/// is applied at the measurement level in each round of error correction.
+/// Builds candidate active and idle locations; the encoded-operation filter
+/// retains only absolute circuit cycle zero, not every measurement round.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -84,8 +83,8 @@ void Phenomenological::Initialize(
           continue;
         }
 
-        // Skip cycle unless it is the first cycle of the subcircuit or
-        // it contains a reset operation on a measured qubit.
+        // Skip this subcircuit cycle unless it is cycle zero or contains a
+        // non-reset operation on a qubit measured somewhere in the segment.
         bool skipCycle = true;
         if (cycle == 0) {
           skipCycle = false;

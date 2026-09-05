@@ -2,8 +2,8 @@
 /// @file CodeCapacity.hpp
 /// @brief Defines the CodeCapacity class for noise localization in a code capacity model.
 ///
-/// This derived class implements the CodeCapacity localization strategy, where noise
-/// is only applied at the initialization stage without time-dependent evolution.
+/// This derived class localizes noise to cycle zero of every top-level encoded
+/// circuit segment. Later cycles within each segment are excluded.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -16,11 +16,11 @@
 
 ////////////////////////////////////////////////////////////
 /// @class CodeCapacity
-/// @brief Implements code capacity noise localization, applying
-///        noise only at the initial state of the quantum circuit.
+/// @brief Localizes noise to the first cycle of each encoded circuit segment.
 ///
-/// Produces a schedule that models data errors without repeated circuit-time
-/// noise during syndrome extraction.
+/// Measurement qubits appearing anywhere in a segment are excluded. During cycle
+/// zero, remaining active operations are localized and all remaining encoded
+/// qubits receive idle locations. Later cycles in that segment are not localized.
 ////////////////////////////////////////////////////////////
 class CodeCapacity : public LocalizationBase {
   public:
@@ -46,7 +46,8 @@ class CodeCapacity : public LocalizationBase {
     ////////////////////////////////////////////////////////////
     /// @brief Initializes the CodeCapacity localization strategy.
     ///
-    /// Unlike CircuitLevel, noise is only applied at the initialization stage.
+    /// For each top-level encoded circuit segment, only cycle zero is inspected.
+    /// Measurement qubits are excluded; remaining active and idle locations are localized.
     ///
     /// @param encoding The Encoding object representing the circuit layout.
     /// @param noise The noise configuration and channel registry used within the localization.

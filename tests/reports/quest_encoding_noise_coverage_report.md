@@ -1,5 +1,10 @@
 # QuEST encoding × noise integration — test coverage report
 
+> Historical report from May 2026. Test counts, identifiers, timings, and proposed
+> investigations below describe that run, not the current implementation. Consult
+> `tests/unit/test_encoding_quest_noise.cpp` for current coverage. The reported
+> backend difference was an observation, not an established root-cause diagnosis.
+
 **Date:** May 2026  
 **Test file:** `tests/unit/test_encoding_quest_noise.cpp`  
 **Filter:** `QuestEncodingNoise*`  
@@ -68,7 +73,9 @@ An initial version required `StateVector` and `DensityMatrix` mean expectations 
 - StateVector mean ≈ **1.0**
 - DensityMatrix mean ≈ **0.8**
 
-This points to a **semantic or implementation difference** between backends on the None survival observable (e.g. stochastic Z readout / collapse on the density matrix vs pure-state evolution), not a broken encoding path—both backends returned valid `[0,1]` expectations on every shot.
+That observation alone does not distinguish sampling variation from an implementation
+or observable-semantics difference. Valid `[0,1]` outputs establish range validity,
+not agreement or correctness of the encoding path.
 
 **Recommendation for you:** Decide whether SV/DM should be bit-for-bit comparable on noisy None runs; if yes, that is a `src/` investigation (measurement + noise application order), not a test loosening issue.
 
@@ -106,7 +113,8 @@ Despite **more logical qubits**, SV None runs are **~10× faster** than DM None 
 | DM, n=1 | 1–2 ms |
 | DM, n=2 | ~10–11 ms |
 
-CliNR cost scales with encoded qubits (`≈ 3n + r`); DM n=2 (≈7 encoded qubits) matches SV n=4 (≈13 encoded qubits) in the same ballpark.
+CliNR uses `3n + 1` encoded qubits, reusing one verification ancilla across checks;
+DM n=2 (7 encoded qubits) matches SV n=4 (13 encoded qubits) in the same ballpark.
 
 ### 5.4 Cross-backend smoke
 

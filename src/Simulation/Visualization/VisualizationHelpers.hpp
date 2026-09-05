@@ -33,8 +33,6 @@ inline const std::unordered_map<std::string, std::string> PLOT_EXTENSIONS{
     {"svg", "svg"}};
 
 ////////////////////////////////////////////
-/// Default color palette cycled for successive data series.
-////////////////////////////////////////////
 /// @brief Default color palette cycled across generated plot series.
 ////////////////////////////////////////////
 inline const std::vector<std::string> COLORS = {
@@ -78,7 +76,8 @@ struct LogTic {
 /// @brief Complements a fault-count expectation series in place.
 ///
 /// This maps the mean column to `1 - mean` and, when present, flips the
-/// lower/upper confidence interval columns consistently.
+/// lower/upper confidence interval columns consistently, clamping transformed values
+/// to [0,1]. Expects mean in column 1 and bounds in columns 3 and 4; variance is unchanged.
 ///
 /// @param[in,out] series Columnar fault-count series to complement.
 ////////////////////////////////////////////////////////////
@@ -101,7 +100,7 @@ void ValidateFaultCountExpectationPlotSeries(
 /// @brief Extracts integer fault-count coordinates from a collated series.
 ///
 /// @param collatedSeries Collated columns with fault count in column 0.
-/// @return Rounded integer fault-count grid.
+/// @return Rounded integer fault-count grid in input order, or empty if any rounded value is negative.
 ////////////////////////////////////////////////////////////
 std::vector<std::size_t> FaultCountGrid(
     const std::vector<std::vector<double>>& collatedSeries);
@@ -111,7 +110,8 @@ std::vector<std::size_t> FaultCountGrid(
 ///
 /// @param seriesByComponent Plot series keyed by component circuit.
 /// @param componentsWithData Components expected to provide data.
-/// @return True when every available component has the same non-empty grid.
+/// @return True when at least one listed component is present and all present components
+///         have the same nonempty grid. Missing components are skipped.
 ////////////////////////////////////////////////////////////
 bool ComponentFaultCountGridsAlign(
     const std::unordered_map<std::string, std::vector<std::vector<double>>>& seriesByComponent,
@@ -122,7 +122,7 @@ bool ComponentFaultCountGridsAlign(
 ///
 /// @param lhs Left-hand value.
 /// @param rhs Right-hand value.
-/// @return True when the relative difference is within tolerance.
+/// @return True when the difference is at most 1e-10 times max(1, abs(lhs), abs(rhs)).
 ////////////////////////////////////////////////////////////
 bool ApproximatelyEqual(
     double lhs,
@@ -197,8 +197,8 @@ std::string BuildLogScaleTics(
 ///
 /// @param plotInfidelity If true, leave infidelity unchanged; if false, convert to fidelity.
 /// @param[in,out] mean Point estimate.
-/// @param[in,out] lowerCi Lower credibility bound.
-/// @param[in,out] upperCi Upper credibility bound.
+/// @param[in,out] lowerCi Lower confidence bound.
+/// @param[in,out] upperCi Upper confidence bound.
 ////////////////////////////////////////////////////////////
 void MapCollatedInfidelityToSweepPlotMetric(
     bool plotInfidelity,
@@ -279,7 +279,9 @@ void AugmentFaultCountCollatedMapsWithTrialCounts(
 /// @param fitByEstimator Collated fit series keyed by estimator then circuit.
 /// @param componentsWithData Component circuits that have exact collated data.
 /// @param estimators Estimators to inspect.
-/// @return True when multiple components share the same max fault count.
+/// @return True when more than one component is listed and each nonempty estimator map
+///         has aligned full grids among its available components. Missing entries are skipped;
+///         at least one usable estimator map is required.
 ////////////////////////////////////////////////////////////
 bool CanAggregateFaultCountAcrossComponents(
     const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
@@ -315,7 +317,7 @@ void AggregateCompositeFaultCountMaps(
 /// @param expectationImageStem Filename stem for expectation plot.
 /// @param varianceImageStem Filename stem for variance plot.
 /// @param probabilitySeries Fault-count probability series.
-/// @param probabilityDataFile Path where probability data should be written.
+/// @param probabilityDataFile Unused; filtered probability data use a generated path under targetChannelDir.
 /// @param exactByEstimator Exact collated data.
 /// @param fitByEstimator Fit collated data.
 /// @param trialCountSourceCircuits Circuits supplying trial-count labels.
@@ -355,7 +357,8 @@ void PlotFaultCountForTarget(
 /// @param sourceCircuits Component circuits to include.
 /// @param xMin Lower gnuplot x bound.
 /// @param xMax Upper gnuplot x bound.
-/// @return `(k, label)` pairs with integer sample-count text.
+/// @return `(k, label)` pairs with the rounded average of available positive component
+///         sample counts, not their sum.
 ////////////////////////////////////////////////////////////
 std::vector<std::pair<std::size_t, std::string>> BuildFaultCountTrialCountLabels(
     const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
@@ -401,7 +404,7 @@ std::vector<std::vector<double>> FilterProbabilitySeriesToXRange(
 /// @param collatedSeries Collated columns with fault count in column 0.
 /// @param xMin Lower gnuplot x bound.
 /// @param xMax Upper gnuplot x bound.
-/// @return Filtered columns sorted by integer fault count.
+/// @return Filtered columns in original row order, selected using rounded fault counts.
 ////////////////////////////////////////////////////////////
 std::vector<std::vector<double>> FilterCollatedSeriesToFaultCountRange(
     const std::vector<std::vector<double>>& collatedSeries,
@@ -410,6 +413,10 @@ std::vector<std::vector<double>> FilterCollatedSeriesToFaultCountRange(
 
 ////////////////////////////////////////////////////////////
 /// @brief Computes fault-count x-axis bounds for gnuplot.
+///
+/// Explicit attributes select a fixed a:b interval, the N most probable counts, or counts
+/// exceeding a probability threshold. Automatic mode covers the requested fraction of
+/// non-excluded mass and always includes up to three most probable counts.
 ///
 /// @param probabilitySeries Probability columns `{k, P(k)}`.
 /// @param varianceByFaultCount Exact variance indexed by fault count.
@@ -477,14 +484,14 @@ std::string BuildRejectionRangesGnuplotCommand(
 ////////////////////////////////////////////////////////////
 /// @brief Returns a timestamp string suitable for filenames.
 ///
-/// @return Timestamp string in `MM-DD-YYYY-HH-MM-SS-ms` form.
+/// @return Local-time string in `MM-DD-YYYY-HH-MM-SS-uuuuuu` form with six microsecond digits.
 ////////////////////////////////////////////////////////////
 std::string GetTimestamp();
 
 ////////////////////////////////////////////////////////////
 /// @brief Converts a HEX color string to an RGB tuple.
 ///
-/// @param hexColor HEX color string.
+/// @param hexColor Nonempty valid `#RRGGBB` string; input syntax is not validated.
 /// @return RGB tuple of integer values.
 ////////////////////////////////////////////////////////////
 std::tuple<int, int, int> HEXtoRGB(
@@ -493,8 +500,8 @@ std::tuple<int, int, int> HEXtoRGB(
 ////////////////////////////////////////////////////////////
 /// @brief Converts an RGB tuple to HEX string.
 ///
-/// @param rgb Tuple of `(R, G, B)`.
-/// @return HEX color string.
+/// @param rgb Tuple of integer components in [0,255]; values are not clamped.
+/// @return Uppercase `#RRGGBB` string for valid component values.
 ////////////////////////////////////////////////////////////
 std::string RGBtoHEX(
     const std::tuple<int, int, int>& rgb);
@@ -502,8 +509,8 @@ std::string RGBtoHEX(
 ////////////////////////////////////////////////////////////
 /// @brief Converts RGB to HSV color space.
 ///
-/// @param rgb Tuple of `(R, G, B)`.
-/// @return HSV tuple of `(H, S, V)`.
+/// @param rgb Tuple of integer components in [0,255].
+/// @return HSV tuple with hue in degrees [0,360) and saturation/value in [0,1].
 ////////////////////////////////////////////////////////////
 std::tuple<double, double, double> RGBtoHSV(
     const std::tuple<int, int, int>& rgb);
@@ -511,18 +518,23 @@ std::tuple<double, double, double> RGBtoHSV(
 ////////////////////////////////////////////////////////////
 /// @brief Converts HSV to RGB color space.
 ///
-/// @param hsv Tuple of `(H, S, V)`.
-/// @return RGB tuple of `(R, G, B)`.
+/// @param hsv Hue in degrees [0,360), saturation/value in [0,1]; inputs are not normalized.
+/// @return Rounded integer RGB components in [0,255] for valid input.
 ////////////////////////////////////////////////////////////
 std::tuple<int, int, int> HSVtoRGB(
     const std::tuple<double, double, double>& hsv);
 
 ////////////////////////////////////////////////////////////
-/// @brief Generates lighter and darker shades based on a base HEX color.
+/// @brief Generates hue-preserving saturation/value variants around a base HEX color.
+///
+/// Inserts the original color between variants using saturation from 0.5 toward 1 and
+/// variants using value from 1 toward 0.5. These are not guaranteed to be lighter/darker
+/// than an arbitrary base color.
 ///
 /// @param hexColor Base color in HEX.
 /// @param numShades Total number of shades to generate.
 /// @return Vector of HEX color strings.
+/// @throws std::invalid_argument If @p numShades is zero.
 ////////////////////////////////////////////////////////////
 std::vector<std::string> GetColorShades(
     const std::string& hexColor,
@@ -561,6 +573,9 @@ std::pair<double, double> ProbabilitySeriesFullBounds(
 
 ////////////////////////////////////////////////////////////
 /// @brief Splits P(k) mass into eligible strata and excluded zero-variance mass.
+///
+/// Excludes k=0, means matching the k=0 mean within tolerance, and known variances at
+/// or below tolerance. The mean-match exclusion does not require a small variance.
 ///
 /// @param probabilitySeries Probability columns `{k, P(k)}`.
 /// @param varianceByFaultCount Exact variance by fault count.

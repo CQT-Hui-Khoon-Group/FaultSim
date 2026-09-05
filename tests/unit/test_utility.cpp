@@ -33,46 +33,37 @@
 ///////////////////////////////////////////
 /// @brief Test fixture for utility function and data structure tests
 ///
-/// This fixture provides a controlled testing environment with:
-/// - Temporary directory creation for file I/O testing
-/// - Proper cleanup to prevent test interference
-/// - Consistent test data access across test functions
-///
-/// The fixture ensures each test starts with a clean state and has access
-/// to consistent test data. The temporary directory is used for testing
-/// file operations, configuration parsing, and other I/O-dependent utilities.
+/// Creates a temporary directory for file fixtures and removes it after each test.
+/// Setup preserves any pre-existing contents; no global settings are saved or restored.
 ///////////////////////////////////////////
 class UtilityTest : public ::testing::Test {
 protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Initialize the per-test fixtures and test environment.
+    ////////////////////////////////////////////////////////////
     void SetUp() override {
         // Create temporary test directory
         testDir = std::filesystem::temp_directory_path() / "FaultSimTest";
         std::filesystem::create_directories(testDir);
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Remove the temporary fixture directory and its contents.
+    ////////////////////////////////////////////////////////////
     void TearDown() override {
         // Clean up test directory
         std::filesystem::remove_all(testDir);
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Directory holding per-test fixture files.
+    ////////////////////////////////////////////////////////////
     std::filesystem::path testDir;
 };
 
-///////////////////////////////////////////
-/// @brief Test for CircuitLocation data structure construction
-///
-/// This test checks the CircuitLocation struct that tracks quantum
-/// operations within quantum circuits. It tests:
-/// - Constructor functionality with different operation types
-/// - Qubit coordinate storage and access
-/// - Cycle index tracking for temporal ordering
-/// - Operation type string storage and validation
-///
-/// The test structure validates the fundamental data structure that
-/// represents quantum operations in space and time. CircuitLocation
-/// is critical for fault injection, circuit analysis, and debugging
-/// as it provides precise location information for quantum operations.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
+/// @brief Verify aggregate initialization preserves cycle, operation label, and qubit coordinates.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, CircuitLocationConstruction) {
     CircuitLocation loc1{0, "CNOT", {{0, 1}, {2, 3}}};
     CircuitLocation loc2{1, "H", {{0}}};
@@ -89,22 +80,9 @@ TEST_F(UtilityTest, CircuitLocationConstruction) {
     EXPECT_EQ(loc2.qubits[0], (QubitCoordinates{0}));
 }
 
-///////////////////////////////////////////
-/// @brief Test for CircuitLocation equality and comparison operations
-///
-/// This test checks the equality and inequality operators for
-/// CircuitLocation objects. It tests:
-/// - Equality comparison for identical locations
-/// - Inequality detection for different cycle indices
-/// - Inequality detection for different operation types
-/// - Consistent comparison behavior across different scenarios
-///
-/// The test checks that CircuitLocation objects can be
-/// as expected compared for equality, which is essential for fault
-/// injection analysis, circuit optimization, and debugging.
-/// Proper equality comparison allows efficient lookup and matching
-/// of quantum operations in complex circuits.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
+/// @brief Verify identical locations compare equal and changes to cycle or operation compare unequal.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, CircuitLocationEquality) {
     CircuitLocation loc1{0, "CNOT", {{0, 1}, {2, 3}}};
     CircuitLocation loc2{0, "CNOT", {{0, 1}, {2, 3}}};
@@ -116,22 +94,9 @@ TEST_F(UtilityTest, CircuitLocationEquality) {
     EXPECT_NE(loc1, loc4);
 }
 
-///////////////////////////////////////////
-/// @brief Test for CircuitLocation ordering and comparison operations
-///
-/// This test checks the ordering operators (<, >, <=, >=) for
-/// CircuitLocation objects. It tests:
-/// - Temporal ordering based on cycle indices
-/// - Consistent comparison behavior across different operation types
-/// - Transitive property validation for ordering
-/// - Comparison operator consistency
-///
-/// The test checks that CircuitLocation objects can be
-/// as expected ordered, which is essential for circuit analysis,
-/// fault injection scheduling, and circuit optimization. Proper
-/// ordering allows efficient sorting and temporal analysis of
-/// quantum operations in complex circuits.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
+/// @brief Verify less-than and greater-than comparisons order three locations by cycle index.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, CircuitLocationComparison) {
     CircuitLocation loc1{0, "CNOT", {{0, 1}}};
     CircuitLocation loc2{1, "H", {{0}}};
@@ -143,22 +108,9 @@ TEST_F(UtilityTest, CircuitLocationComparison) {
     EXPECT_GT(loc2, loc1);
 }
 
-///////////////////////////////////////////
-/// @brief Test for CircuitLocation hashing functionality
-///
-/// This test checks the hash function for CircuitLocation objects,
-/// checking they can be used in hash-based containers. It tests:
-/// - Hash consistency for identical locations
-/// - Hash uniqueness for different locations
-/// - Hash function stability across multiple calls
-/// - Hash collision avoidance for common scenarios
-///
-/// The test checks that CircuitLocation objects can be
-/// as expected used in hash tables, sets, and other hash-based data
-/// structures. This is essential for efficient fault injection
-/// analysis, circuit optimization, and debugging where fast
-/// lookup and deduplication of quantum operations is required.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
+/// @brief Verify equal locations hash equally and the selected unequal example has a different hash.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, CircuitLocationHash) {
     CircuitLocation loc1{0, "CNOT", {{0, 1}, {2, 3}}};
     CircuitLocation loc2{0, "CNOT", {{0, 1}, {2, 3}}};
@@ -169,21 +121,9 @@ TEST_F(UtilityTest, CircuitLocationHash) {
     EXPECT_NE(hasher(loc1), hasher(loc3));
 }
 
-///////////////////////////////////////////
-/// @brief Test for TrialData data structure construction
-///
-/// This test checks the TrialData struct that stores information
-/// about individual simulation trials. It tests:
-/// - Constructor functionality and member initialization
-/// - Trial weight and expectation value storage
-/// - Fault configuration storage and access
-/// - Configuration count calculation
-///
-/// The test structure validates the fundamental data structure that
-/// represents simulation trial results. TrialData is critical for
-/// fault injection analysis, statistical analysis, and result
-/// aggregation as it stores both the trial parameters and outcomes.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
+/// @brief Verify assigned trial statistics and a stored fault configuration can be retrieved.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, TrialDataConstruction) {
     TrialData data;
     data.trialWeight = 1.5;
@@ -202,22 +142,9 @@ TEST_F(UtilityTest, TrialDataConstruction) {
     EXPECT_EQ(data.GetNumConfigs(), 1.0);
 }
 
-///////////////////////////////////////////
-/// @brief Test for TrialData configuration counting functionality
-///
-/// This test checks the GetNumConfigs method that calculates
-/// the number of fault configurations in a trial. It tests:
-/// - Empty configuration handling (default value)
-/// - Single fault configuration counting
-/// - Multiple fault configuration counting
-/// - Configuration count consistency
-///
-/// The test checks that the configuration counting
-/// matches expected behavior for different trial scenarios. This method
-/// is essential for statistical analysis and fault injection
-/// studies where the number of possible fault configurations
-/// affects the analysis results and confidence intervals.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
+/// @brief Verify configuration counting returns one for an empty trial and otherwise the stored count.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, TrialDataGetNumConfigs) {
     TrialData data;
     
@@ -238,26 +165,14 @@ TEST_F(UtilityTest, TrialDataGetNumConfigs) {
     EXPECT_DOUBLE_EQ(data.GetNumConfigs(), 2.0);
 }
 
-///////////////////////////////////////////
-/// @brief Test for TrialData serialization and deserialization
-///
-/// This test checks the serialization system that allows TrialData
-/// objects to be saved to and loaded from streams. It tests:
-/// - Write method functionality and stream output
-/// - Read method functionality and stream input
-/// - Data integrity preservation through serialization
-/// - Round-trip serialization consistency
-///
-/// The test checks that TrialData objects can be
-/// serialized for storage, transmission, or analysis. This is critical
-/// for fault injection studies where large amounts of trial data
-/// need to be saved and analyzed across different simulation runs.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
+/// @brief Round-trip trial weight, expectation, acceptance probability, and faults through the compact stream format.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, TrialDataSerialization) {
     TrialData original;
     original.trialWeight = 2.5;
     original.trialExpectation = 0.9;
-    original.numRejections = 7;
+    original.configurationAcceptanceProbability = 0.375;
 
     const auto& labelIndexMap = GetSerializedFaultOperationLabelIndexMap();
     SampledFaultConfiguration faultConfiguration;
@@ -276,7 +191,9 @@ TEST_F(UtilityTest, TrialDataSerialization) {
     
     EXPECT_DOUBLE_EQ(loaded.trialWeight, original.trialWeight);
     EXPECT_DOUBLE_EQ(loaded.trialExpectation, original.trialExpectation);
-    EXPECT_EQ(loaded.numRejections, original.numRejections);
+    EXPECT_DOUBLE_EQ(
+        loaded.configurationAcceptanceProbability,
+        original.configurationAcceptanceProbability);
     EXPECT_EQ(loaded.trialFaultConfiguration, original.trialFaultConfiguration);
 }
 
@@ -412,21 +329,9 @@ TEST_F(UtilityTest, ShouldInvalidateDataCacheMatchesTargetForms) {
     CLEAR_DATA_TARGETS = priorTargets;
 }
 
-///////////////////////////////////////////
-/// @brief Test for FaultEntry data structure construction
-///
-/// This test checks the FaultEntry struct that represents individual
-/// fault events in quantum circuits. It tests:
-/// - Constructor functionality and member initialization
-/// - Cycle index and operation type storage
-/// - Qubit coordinate storage and access
-/// - Fault type and weight storage
-///
-/// The test structure validates the fundamental data structure that
-/// represents fault events for fault injection studies. FaultEntry
-/// is critical for analyzing the impact of specific fault types
-/// at specific locations in quantum circuits.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
+/// @brief Verify aggregate initialization preserves the supplied fault-event fields.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, FaultEntryConstruction) {
     FaultEntry fault{0, "CNOT", {{0, 1}, {2, 3}}, {"bit_flip", "phase_flip"}, 0.1};
     
@@ -437,21 +342,9 @@ TEST_F(UtilityTest, FaultEntryConstruction) {
     EXPECT_DOUBLE_EQ(fault.faultWeight, 0.1);
 }
 
-///////////////////////////////////////////
-/// @brief Test for FaultEdgeData data structure construction
-///
-/// This test checks the FaultEdgeData struct that aggregates
-/// multiple fault entries for graph-based fault analysis. It tests:
-/// - Constructor functionality and member initialization
-/// - Fault entry collection and storage
-/// - Multiple fault entry handling
-/// - Data structure consistency
-///
-/// The test structure validates the data structure that groups
-/// related fault events for analysis. FaultEdgeData is essential
-/// for graph-based fault analysis algorithms where multiple
-/// fault events need to be considered together.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
+/// @brief Verify two fault entries can be stored together in an edge record.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, FaultEdgeDataConstruction) {
     FaultEntry fault1{0, "CNOT", {{0, 1}}, {"bit_flip"}, 0.1};
     FaultEntry fault2{1, "H", {{0}}, {"phase_flip"}, 0.05};
@@ -462,21 +355,9 @@ TEST_F(UtilityTest, FaultEdgeDataConstruction) {
     EXPECT_EQ(edgeData.faultEntries.size(), 2);
 }
 
-///////////////////////////////////////////
-/// @brief Test for FaultEdgeData conversion to numerical weight
-///
-/// This test checks the conversion operator that converts
-/// FaultEdgeData to a numerical weight for graph algorithms. It tests:
-/// - Conversion operator functionality
-/// - Weight value range validation
-/// - Consistent conversion behavior
-/// - Numerical representation accuracy
-///
-/// The test checks that FaultEdgeData can be
-/// converted to numerical weights for use in graph algorithms.
-/// This conversion is essential for fault analysis algorithms
-/// that need to compare and rank different fault configurations.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
+/// @brief Verify a nonzero-probability edge converts to a positive weight below the penalty scale.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, FaultEdgeDataConversion) {
     FaultEntry fault{0, "CNOT", {{0, 1}}, {"bit_flip"}, 0.1};
     FaultEdgeData edgeData;
@@ -487,22 +368,9 @@ TEST_F(UtilityTest, FaultEdgeDataConversion) {
     EXPECT_LT(weight, 1e9); // Should not be the large penalty value
 }
 
-///////////////////////////////////////////
-/// @brief Test for FaultEdgeData comparison operations
-///
-/// This test checks the comparison operators for FaultEdgeData
-/// objects based on their fault weights. It tests:
-/// - Comparison operator functionality
-/// - Weight-based ordering consistency
-/// - Mathematical relationship validation
-/// - Comparison operator consistency
-///
-/// The test checks that FaultEdgeData objects can be
-/// as expected compared and ordered based on their fault weights.
-/// This ordering is essential for fault analysis algorithms that
-/// need to prioritize or rank different fault configurations
-/// based on their likelihood or impact.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
+/// @brief Verify the lower-probability fault produces the higher negative-log edge weight.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, FaultEdgeDataComparison) {
     FaultEntry fault1{0, "CNOT", {{0, 1}}, {"bit_flip"}, 0.1};
     FaultEntry fault2{1, "H", {{0}}, {"phase_flip"}, 0.05};
@@ -520,50 +388,27 @@ TEST_F(UtilityTest, FaultEdgeDataComparison) {
     EXPECT_GT(edgeData2, edgeData1);  // Higher weight means "greater than"
 }
 
-///////////////////////////////////////////
-/// @brief Test for ParseParameterizedIdentifier basic functionality
-///
-/// This test checks the basic parameter parsing functionality
-/// for quantum circuit and component identifiers. It tests:
-/// - Basic identifier parsing with parameters
-/// - Type and argument separation
-/// - Parameter extraction accuracy
-/// - Format consistency
-///
-/// The test structure validates the fundamental parsing function
-/// that extracts type names and parameters from quantum circuit
-/// identifiers. This function is critical for parsing configuration
-/// files and command-line arguments in quantum error correction
-/// simulations.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
+/// @brief Verify identifier parsing separates a component name from its argument text.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ParseParameterizedIdentifierBasic) {
     auto result = ParseParameterizedIdentifier("Memory(+X)");
     EXPECT_EQ(result.first, "Memory");
     EXPECT_EQ(result.second, "+X");
 }
 
-///////////////////////////////////////////
-/// @brief Test for ParseParameterizedIdentifier with no arguments
-///
-/// This test checks the parameter parsing functionality
-/// for identifiers without parameters. It tests:
-/// - Identifier parsing without parameters
-/// - Empty argument handling
-/// - Type extraction accuracy
-/// - Edge case handling
-///
-/// The test checks that the parser correctly handles
-/// identifiers that don't have parameters, which is common
-/// for basic quantum components and default configurations.
-/// This edge case handling is important for parsing
-/// of various configuration formats.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
+/// @brief Verify an unparameterized identifier returns an empty argument string.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ParseParameterizedIdentifierNoArgs) {
     auto result = ParseParameterizedIdentifier("Memory");
     EXPECT_EQ(result.first, "Memory");
     EXPECT_EQ(result.second, "");
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify physical metric display label.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, PhysicalMetricDisplayLabel) {
     EXPECT_EQ(
         PhysicalMetricDisplayLabel("ChannelInfidelity"),
@@ -580,6 +425,9 @@ TEST_F(UtilityTest, PhysicalMetricDisplayLabel) {
     EXPECT_THROW(PhysicalMetricDisplayLabel("FaultProbability(AVG)"), std::invalid_argument);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify numeric string helpers classify whole tokens.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, NumericStringHelpersClassifyWholeTokens) {
     EXPECT_TRUE(IsInteger("50"));
     EXPECT_TRUE(IsInteger("-2"));
@@ -599,6 +447,9 @@ TEST_F(UtilityTest, NumericStringHelpersClassifyWholeTokens) {
     EXPECT_FALSE(IsFloatingPoint(""));
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify parse floating point rejects malformed or non finite tokens.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ParseFloatingPointRejectsMalformedOrNonFiniteTokens) {
     EXPECT_DOUBLE_EQ(ParseFloatingPoint("1e-4", "test"), 1e-4);
     EXPECT_DOUBLE_EQ(ParseFloatingPoint("50.0", "test"), 50.0);
@@ -609,6 +460,9 @@ TEST_F(UtilityTest, ParseFloatingPointRejectsMalformedOrNonFiniteTokens) {
     EXPECT_THROW(ParseFloatingPoint("", "test"), std::invalid_argument);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify parse size accepts only whole non negative tokens.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ParseSizeAcceptsOnlyWholeNonNegativeTokens) {
     EXPECT_EQ(ParseSize("0", "test"), std::size_t{0});
     EXPECT_EQ(ParseSize("42", "test"), std::size_t{42});
@@ -625,6 +479,9 @@ TEST_F(UtilityTest, ParseSizeAcceptsOnlyWholeNonNegativeTokens) {
     EXPECT_THROW(ParseSize(overflowToken, "test"), std::invalid_argument);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify parse positive size rejects zero and malformed tokens.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ParsePositiveSizeRejectsZeroAndMalformedTokens) {
     EXPECT_EQ(ParsePositiveSize("1", "test"), std::size_t{1});
     EXPECT_EQ(ParsePositiveSize("+7", "test"), std::size_t{7});
@@ -637,6 +494,9 @@ TEST_F(UtilityTest, ParsePositiveSizeRejectsZeroAndMalformedTokens) {
     EXPECT_THROW(ParsePositiveSize(overflowToken, "test"), std::invalid_argument);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify parse u int64 accepts only whole non negative tokens.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ParseUInt64AcceptsOnlyWholeNonNegativeTokens) {
     EXPECT_EQ(ParseUInt64("0", "test"), std::uint64_t{0});
     EXPECT_EQ(ParseUInt64("+42", "test"), std::uint64_t{42});
@@ -649,6 +509,9 @@ TEST_F(UtilityTest, ParseUInt64AcceptsOnlyWholeNonNegativeTokens) {
     EXPECT_THROW(ParseUInt64("12x", "test"), std::invalid_argument);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify parse positive u int64 rejects zero and overflow.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ParsePositiveUInt64RejectsZeroAndOverflow) {
     EXPECT_EQ(ParsePositiveUInt64("1", "test"), std::uint64_t{1});
     EXPECT_EQ(ParsePositiveUInt64("+42", "test"), std::uint64_t{42});
@@ -662,6 +525,9 @@ TEST_F(UtilityTest, ParsePositiveUInt64RejectsZeroAndOverflow) {
     EXPECT_THROW(ParsePositiveUInt64("12x", "test"), std::invalid_argument);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify positive and non negative floating parsers enforce domains.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, PositiveAndNonNegativeFloatingParsersEnforceDomains) {
     EXPECT_DOUBLE_EQ(ParsePositiveFloatingPoint("1e-4", "test"), 1e-4);
     EXPECT_DOUBLE_EQ(ParsePositiveFloatingPoint("+2.5", "test"), 2.5);
@@ -680,6 +546,9 @@ TEST_F(UtilityTest, PositiveAndNonNegativeFloatingParsersEnforceDomains) {
     EXPECT_THROW(ParseNonNegativeFloatingPoint("1x", "test"), std::invalid_argument);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify checked integer cast checks integral bounds.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, CheckedIntegerCastChecksIntegralBounds) {
     EXPECT_EQ(CheckedIntegerCast<std::uint8_t>(std::uint16_t{255}, "test"), std::uint8_t{255});
     EXPECT_EQ(CheckedIntegerCast<int>(std::uint16_t{42}, "test"), 42);
@@ -694,6 +563,9 @@ TEST_F(UtilityTest, CheckedIntegerCastChecksIntegralBounds) {
     EXPECT_THROW(CheckedIntegerCast<std::int8_t>(int{-129}, "test"), std::overflow_error);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify format log grouped point columns groups decades.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, FormatLogGroupedPointColumnsGroupsDecades) {
     const std::vector<double> points = {
         1e-5, 2e-5,
@@ -707,6 +579,9 @@ TEST_F(UtilityTest, FormatLogGroupedPointColumnsGroupsDecades) {
         "  2.000e-05    2.000e-04");
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify format log grouped point columns handles uneven columns.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, FormatLogGroupedPointColumnsHandlesUnevenColumns) {
     const std::vector<double> points = {
         1e-5,
@@ -721,6 +596,9 @@ TEST_F(UtilityTest, FormatLogGroupedPointColumnsHandlesUnevenColumns) {
         "               3.000e-04");
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify format log grouped point columns keeps exact powers in natural decade.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, FormatLogGroupedPointColumnsKeepsExactPowersInNaturalDecade) {
     const std::vector<double> points = {9e-5, 1e-4, 2e-4};
     const std::string output = FormatLogGroupedPointColumns(points);
@@ -729,6 +607,9 @@ TEST_F(UtilityTest, FormatLogGroupedPointColumnsKeepsExactPowersInNaturalDecade)
     EXPECT_NE(output.find("2.000e-04"), std::string::npos);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify format log grouped point columns uses requested precision.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, FormatLogGroupedPointColumnsUsesRequestedPrecision) {
     const std::vector<double> points = {1e-5, 1e-4};
 
@@ -737,11 +618,17 @@ TEST_F(UtilityTest, FormatLogGroupedPointColumnsUsesRequestedPrecision) {
         "  1.000000e-05    1.000000e-04");
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify format log grouped point columns handles single point and empty input.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, FormatLogGroupedPointColumnsHandlesSinglePointAndEmptyInput) {
     EXPECT_EQ(FormatLogGroupedPointColumns({1e-5}), "  1.000e-05");
     EXPECT_TRUE(FormatLogGroupedPointColumns({}).empty());
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify format log grouped point columns keeps non positive values in leading column.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, FormatLogGroupedPointColumnsKeepsNonPositiveValuesInLeadingColumn) {
     const std::vector<double> points = {-1.0, 0.0, 1e-5, 2e-5};
 
@@ -751,23 +638,9 @@ TEST_F(UtilityTest, FormatLogGroupedPointColumnsKeepsNonPositiveValuesInLeadingC
         "  0.000e+00     2.000e-05");
 }
 
-///////////////////////////////////////////
-/// @brief Test for ParseParameterizedIdentifier with complex arguments
-///
-/// This test checks the parameter parsing functionality
-/// for identifiers with complex, multi-parameter arguments. It tests:
-/// - Complex argument parsing with multiple parameters
-/// - Whitespace handling and removal
-/// - Parameter format consistency
-/// - Multi-parameter extraction accuracy
-///
-/// The test checks that the parser can handle
-/// complex parameter formats commonly used in quantum
-/// circuit configurations. This includes parameters with
-/// key-value pairs and multiple comma-separated values.
-/// Parsing of complex arguments is essential for
-/// flexible configuration systems.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
+/// @brief Verify argument text is preserved with whitespace removed; no key-value interpretation is performed.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ParseParameterizedIdentifierComplexArgs) {
     auto result = ParseParameterizedIdentifier("Circuit(qubits=5, depth=10)");
     EXPECT_EQ(result.first, "Circuit");
@@ -777,8 +650,6 @@ TEST_F(UtilityTest, ParseParameterizedIdentifierComplexArgs) {
 
 ///////////////////////////////////////////
 /// @brief Parse Parameterized Identifier Custom Brackets
-///
-/// Verifies Parse Parameterized Identifier Custom Brackets using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(UtilityTest, ParseParameterizedIdentifierCustomBrackets) {
     auto result = ParseParameterizedIdentifier("Array[0,1,2]", "[]");
@@ -788,8 +659,6 @@ TEST_F(UtilityTest, ParseParameterizedIdentifierCustomBrackets) {
 
 ///////////////////////////////////////////
 /// @brief Parse Parameterized Identifier Whitespace
-///
-/// Verifies Parse Parameterized Identifier Whitespace using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(UtilityTest, ParseParameterizedIdentifierWhitespace) {
     auto result = ParseParameterizedIdentifier("Memory( +X )");
@@ -798,39 +667,17 @@ TEST_F(UtilityTest, ParseParameterizedIdentifierWhitespace) {
 }
 
 ///////////////////////////////////////////
-/// @brief Parse Parameterized Identifier Invalid Brackets
-///
-/// Verifies Parse Parameterized Identifier Invalid Brackets using explicit assertions in this test.
+/// @brief Reject one-character bracket specifications.
 ///////////////////////////////////////////
-TEST_F(UtilityTest, ParseParameterizedIdentifierInvalidBrackets) {
+TEST_F(UtilityTest, ParseParameterizedIdentifierRejectsSingleCharacterBracketSpecifications) {
     EXPECT_THROW(ParseParameterizedIdentifier("Memory(+X", "("), std::invalid_argument);
     EXPECT_THROW(ParseParameterizedIdentifier("Memory+X)", ")"), std::invalid_argument);
 }
 
-///////////////////////////////////////////
-/// @brief Parse Parameterized Identifier Invalid Bracket Type
-///
-/// Verifies Parse Parameterized Identifier Invalid Bracket Type using explicit assertions in this test.
-///////////////////////////////////////////
-TEST_F(UtilityTest, ParseParameterizedIdentifierInvalidBracketType) {
-    EXPECT_THROW(ParseParameterizedIdentifier("Memory(+X", "("), std::invalid_argument);
-}
 
-///////////////////////////////////////////
-/// @brief Test for SplitStringEveryDelimiter basic functionality
-///
-/// This test checks the string splitting functionality
-/// that splits strings at every occurrence of a delimiter. It tests:
-/// - Basic string splitting with comma delimiter
-/// - Multiple delimiter handling
-/// - Result vector size validation
-/// - Split accuracy and consistency
-///
-/// The test structure validates the fundamental string splitting
-/// function used throughout the codebase for parsing configuration
-/// files, command-line arguments, and data files. This function
-/// is essential for parsing various text-based input formats.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
+/// @brief Verify comma splitting returns each of four fields in order.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, SplitStringEveryDelimiterBasic) {
     std::string input = "a,b,c,d";
     auto result = SplitStringEveryDelimiter(input, ',');
@@ -844,8 +691,6 @@ TEST_F(UtilityTest, SplitStringEveryDelimiterBasic) {
 
 ///////////////////////////////////////////
 /// @brief Split String Every Delimiter With Whitespace
-///
-/// Verifies Split String Every Delimiter With Whitespace using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(UtilityTest, SplitStringEveryDelimiterWithWhitespace) {
     std::string input = " a , b , c ";
@@ -859,8 +704,6 @@ TEST_F(UtilityTest, SplitStringEveryDelimiterWithWhitespace) {
 
 ///////////////////////////////////////////
 /// @brief Split String Every Delimiter Empty
-///
-/// Verifies Split String Every Delimiter Empty using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(UtilityTest, SplitStringEveryDelimiterEmpty) {
     std::string input = "";
@@ -872,8 +715,6 @@ TEST_F(UtilityTest, SplitStringEveryDelimiterEmpty) {
 
 ///////////////////////////////////////////
 /// @brief Split String Every Delimiter No Delimiter
-///
-/// Verifies Split String Every Delimiter No Delimiter using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(UtilityTest, SplitStringEveryDelimiterNoDelimiter) {
     std::string input = "hello world";
@@ -883,21 +724,9 @@ TEST_F(UtilityTest, SplitStringEveryDelimiterNoDelimiter) {
     EXPECT_EQ(result[0], "hello world");
 }
 
-///////////////////////////////////////////
-/// @brief Test for SplitStringFirstDelimiter basic functionality
-///
-/// This test checks the string splitting functionality
-/// that splits strings at the first occurrence of a delimiter. It tests:
-/// - Basic string splitting with equals delimiter
-/// - Key-value pair extraction
-/// - Result tuple validation
-/// - Split accuracy and consistency
-///
-/// The test structure validates the string splitting function
-/// used for parsing key-value pairs in configuration files
-/// and command-line arguments. This function is essential
-/// for parsing parameter assignments and configuration options.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
+/// @brief Verify splitting at an equals sign returns the key and value strings.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, SplitStringFirstDelimiterBasic) {
     std::string input = "key=value";
     auto result = SplitStringFirstDelimiter(input, '=');
@@ -908,8 +737,6 @@ TEST_F(UtilityTest, SplitStringFirstDelimiterBasic) {
 
 ///////////////////////////////////////////
 /// @brief Split String First Delimiter With Whitespace
-///
-/// Verifies Split String First Delimiter With Whitespace using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(UtilityTest, SplitStringFirstDelimiterWithWhitespace) {
     std::string input = " key = value ";
@@ -921,8 +748,6 @@ TEST_F(UtilityTest, SplitStringFirstDelimiterWithWhitespace) {
 
 ///////////////////////////////////////////
 /// @brief Split String First Delimiter No Delimiter
-///
-/// Verifies Split String First Delimiter No Delimiter using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(UtilityTest, SplitStringFirstDelimiterNoDelimiter) {
     std::string input = "hello world";
@@ -934,8 +759,6 @@ TEST_F(UtilityTest, SplitStringFirstDelimiterNoDelimiter) {
 
 ///////////////////////////////////////////
 /// @brief Split String First Delimiter Multiple Delimiters
-///
-/// Verifies Split String First Delimiter Multiple Delimiters using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(UtilityTest, SplitStringFirstDelimiterMultipleDelimiters) {
     std::string input = "a=b=c";
@@ -945,21 +768,9 @@ TEST_F(UtilityTest, SplitStringFirstDelimiterMultipleDelimiters) {
     EXPECT_EQ(std::get<1>(result), "b=c");
 }
 
-///////////////////////////////////////////
-/// @brief Test for pair hash function functionality
-///
-/// This test checks the hash function for std::pair objects,
-/// checking they can be used in hash-based containers. It tests:
-/// - Hash consistency for identical pairs
-/// - Hash uniqueness for different pairs
-/// - Hash function stability across multiple calls
-/// - Hash collision avoidance for common scenarios
-///
-/// The test checks that std::pair objects can be
-/// as expected used in hash tables, sets, and other hash-based
-/// data structures. This is essential for efficient lookup
-/// and deduplication of paired data in quantum circuit analysis.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
+/// @brief Verify equal pairs hash equally and the selected unequal pair hashes differently.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, PairHash) {
     std::pair<int, std::string> p1{1, "test"};
     std::pair<int, std::string> p2{1, "test"};
@@ -970,22 +781,9 @@ TEST_F(UtilityTest, PairHash) {
     EXPECT_NE(hasher(p1), hasher(p3));
 }
 
-///////////////////////////////////////////
-/// @brief Test for vector hash function functionality
-///
-/// This test checks the hash function for std::vector objects,
-/// checking they can be used in hash-based containers. It tests:
-/// - Hash consistency for identical vectors
-/// - Hash uniqueness for different vectors
-/// - Hash function stability across multiple calls
-/// - Hash collision avoidance for common scenarios
-///
-/// The test checks that std::vector objects can be
-/// as expected used in hash tables, sets, and other hash-based
-/// data structures. This is essential for efficient lookup
-/// and deduplication of vector data in quantum circuit analysis,
-/// particularly for qubit coordinate vectors and operation sequences.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
+/// @brief Verify equal vectors hash equally and the selected unequal vector hashes differently.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, VectorHash) {
     std::vector<std::uint16_t> v1{1, 2, 3};
     std::vector<std::uint16_t> v2{1, 2, 3};
@@ -996,22 +794,9 @@ TEST_F(UtilityTest, VectorHash) {
     EXPECT_NE(hasher(v1), hasher(v3));
 }
 
-///////////////////////////////////////////
-/// @brief Test for tuple hash function functionality
-///
-/// This test checks the hash function for std::tuple objects,
-/// checking they can be used in hash-based containers. It tests:
-/// - Hash consistency for identical tuples
-/// - Hash uniqueness for different tuples
-/// - Hash function stability across multiple calls
-/// - Hash collision avoidance for complex nested structures
-///
-/// The test checks that std::tuple objects can be
-/// as expected used in hash tables, sets, and other hash-based
-/// data structures. This is essential for efficient lookup
-/// and deduplication of complex data structures in quantum
-/// circuit analysis, particularly for multi-parameter configurations.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
+/// @brief Verify equal nested tuples hash equally and a changed first element changes this example hash.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, TupleHash) {
     auto t1 = std::make_tuple(1, "test", std::vector<std::uint16_t>{1, 2}, std::vector<std::uint16_t>{3, 4});
     auto t2 = std::make_tuple(1, "test", std::vector<std::uint16_t>{1, 2}, std::vector<std::uint16_t>{3, 4});
@@ -1022,22 +807,9 @@ TEST_F(UtilityTest, TupleHash) {
     EXPECT_NE(hasher(t1), hasher(t3));
 }
 
-///////////////////////////////////////////
-/// @brief Test for Stabilizer hash function functionality
-///
-/// This test checks the hash function for Stabilizer objects,
-/// checking they can be used in hash-based containers. It tests:
-/// - Hash consistency for identical stabilizer objects
-/// - Hash uniqueness for different stabilizer objects
-/// - Hash function stability across multiple calls
-/// - Hash collision avoidance for stabilizer structures
-///
-/// The test checks that Stabilizer objects can be
-/// as expected used in hash tables, sets, and other hash-based
-/// data structures. This is essential for efficient lookup
-/// and deduplication of stabilizer data in quantum error
-/// correction analysis, particularly for stabilizer state tracking.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
+/// @brief Verify two identical stabilizer records produce equal hashes.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, StabilizerHash) {
     std::vector<QubitCoordinates> ancillary{{0, 1}};
     std::vector<QubitCoordinates> data{{2, 3}};
@@ -1051,22 +823,9 @@ TEST_F(UtilityTest, StabilizerHash) {
     EXPECT_EQ(hasher(stab1), hasher(stab2));
 }
 
-///////////////////////////////////////////
-/// @brief Test for vector comparison operator functionality
-///
-/// This test checks the comparison operators for std::vector objects,
-/// checking they can be ordered and compared. It tests:
-/// - Equality comparison for identical vectors
-/// - Inequality detection for different vectors
-/// - Lexicographic ordering consistency
-/// - Comparison operator consistency across different scenarios
-///
-/// The test checks that std::vector objects can be
-/// as expected compared and ordered, which is essential for
-/// sorting, searching, and organizing vector data in quantum
-/// circuit analysis. Proper vector comparison is critical for
-/// deterministic behavior in algorithms that depend on ordering.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
+/// @brief Verify strict lexicographic ordering for equal, differing, and prefix vectors.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, VectorComparison) {
     std::vector<int> v1{1, 2, 3};
     std::vector<int> v2{1, 2, 3};
@@ -1081,23 +840,9 @@ TEST_F(UtilityTest, VectorComparison) {
     EXPECT_GT(v4, v1);
 }
 
-///////////////////////////////////////////
-/// @brief Test for ToScientificString function functionality
-///
-/// This test checks the scientific notation string conversion
-/// function that formats floating-point numbers. It tests:
-/// - Basic scientific notation conversion
-/// - Precision control and formatting
-/// - Exponential notation accuracy
-/// - String output consistency
-///
-/// The test checks that floating-point numbers can be
-/// as expected converted to scientific notation strings. This function
-/// is essential for generating human-readable output in scientific
-/// reports and for maintaining precision in numerical data display.
-/// Scientific notation is particularly important for quantum error
-/// correction research where very small probabilities are common.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
+/// @brief Verify scientific formatting rounds the example to three digits after the decimal point.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ToScientificString) {
     double value = 1.23456e-5;
     std::string result = ToScientificString(value, 3);
@@ -1108,8 +853,6 @@ TEST_F(UtilityTest, ToScientificString) {
 
 ///////////////////////////////////////////
 /// @brief To Scientific String Precision
-///
-/// Verifies To Scientific String Precision using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(UtilityTest, ToScientificStringPrecision) {
     double value = 1.23456e-5;
@@ -1119,12 +862,18 @@ TEST_F(UtilityTest, ToScientificStringPrecision) {
     EXPECT_NE(result1, result3);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify to scientific string near unity preserves visible deviation.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ToScientificStringNearUnityPreservesVisibleDeviation) {
     const std::string result = ToScientificString(0.9999985);
 
     EXPECT_TRUE(result == "9.999985e-01" || result == "9.999985e-001") << result;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify to scientific string near unity adapts to deviation scale.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ToScientificStringNearUnityAdaptsToDeviationScale) {
     const std::string result1 = ToScientificString(0.99998);
     const std::string result2 = ToScientificString(0.9992);
@@ -1133,6 +882,9 @@ TEST_F(UtilityTest, ToScientificStringNearUnityAdaptsToDeviationScale) {
     EXPECT_TRUE(result2 == "9.9920e-01" || result2 == "9.9920e-001") << result2;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify to scientific string unity and tolerance remain compact.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ToScientificStringUnityAndToleranceRemainCompact) {
     const std::string exactUnity = ToScientificString(1.0);
     const std::string withinTolerance = ToScientificString(1.0 - 5e-13);
@@ -1141,28 +893,18 @@ TEST_F(UtilityTest, ToScientificStringUnityAndToleranceRemainCompact) {
     EXPECT_TRUE(withinTolerance == "1.000e+00" || withinTolerance == "1.000e+000") << withinTolerance;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify to scientific string non near unity below one remains compact.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ToScientificStringNonNearUnityBelowOneRemainsCompact) {
     const std::string result = ToScientificString(0.95);
 
     EXPECT_TRUE(result == "9.500e-01" || result == "9.500e-001") << result;
 }
 
-///////////////////////////////////////////
-/// @brief Test for file I/O data functions
-///
-/// This test checks the file I/O functions that handle
-/// numerical data storage and retrieval. It tests:
-/// - WriteData function for saving numerical data to files
-/// - ReadData function for loading numerical data from files
-/// - Data integrity preservation through file I/O
-/// - Round-trip I/O consistency and accuracy
-///
-/// The test checks that numerical data can be
-/// as expected saved to and loaded from files. This functionality
-/// is essential for storing simulation results, configuration
-/// data, and analysis outputs. File I/O behavior is part of the
-/// for long-running quantum simulations and result persistence.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
+/// @brief Verify numeric text I/O preserves column dimensions and selected cells of a three-column fixture.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, WriteDataAndReadData) {
     std::vector<std::vector<double>> columns = {
         {1.0, 2.0, 3.0},
@@ -1207,8 +949,6 @@ TEST_F(UtilityTest, WriteDataPreservesAdjacentLargeFaultCounts) {
 
 ///////////////////////////////////////////
 /// @brief Write Data Empty Columns
-///
-/// Verifies Write Data Empty Columns using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(UtilityTest, WriteDataEmptyColumns) {
     std::vector<std::vector<double>> empty;
@@ -1221,8 +961,6 @@ TEST_F(UtilityTest, WriteDataEmptyColumns) {
 
 ///////////////////////////////////////////
 /// @brief Write Data Mismatched Columns
-///
-/// Verifies Write Data Mismatched Columns using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(UtilityTest, WriteDataMismatchedColumns) {
     std::vector<std::vector<double>> mismatched = {
@@ -1236,62 +974,47 @@ TEST_F(UtilityTest, WriteDataMismatchedColumns) {
 
 ///////////////////////////////////////////
 /// @brief Read Data Nonexistent File
-///
-/// Verifies Read Data Nonexistent File using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(UtilityTest, ReadDataNonexistentFile) {
     std::filesystem::path filename = testDir / "nonexistent.txt";
     EXPECT_THROW(ReadData(filename), std::runtime_error);
 }
 
-///////////////////////////////////////////
-/// @brief Test for InterpolateFromFile function functionality
-///
-/// This test checks the file-based interpolation function
-/// that performs numerical interpolation from data files. It tests:
-/// - Exact match interpolation for existing data points
-/// - Linear interpolation between data points
-/// - Multi-column data handling
-/// - Interpolation accuracy and consistency
-///
-/// The test checks that numerical interpolation
-/// can be performed from file data. This function
-/// is essential for analyzing experimental data, performing
-/// parameter sweeps, and generating continuous functions
-/// from discrete data points in quantum error correction research.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
+/// @brief Verify exact lookup and midpoint interpolation of mean, variance, and confidence bounds.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, InterpolateFromFile) {
     // Create test data file
     std::filesystem::path filename = testDir / "interpolation_data.txt";
     std::ofstream file(filename);
-    file << "0.0 1.0 0.8 1.2\n";
-    file << "1.0 2.0 1.8 2.2\n";
-    file << "2.0 4.0 3.8 4.2\n";
+    file << "0.0 1.0 0.01 0.8 1.2\n";
+    file << "1.0 2.0 0.02 1.8 2.2\n";
+    file << "2.0 4.0 0.04 3.8 4.2\n";
     file.close();
     
     // Test exact match
     auto result1 = InterpolateFromFile(filename, 1.0);
-    EXPECT_DOUBLE_EQ(std::get<0>(result1), 2.0);
-    EXPECT_DOUBLE_EQ(std::get<1>(result1), 1.8);
-    EXPECT_DOUBLE_EQ(std::get<2>(result1), 2.2);
+    EXPECT_DOUBLE_EQ(result1.mean, 2.0);
+    EXPECT_DOUBLE_EQ(result1.variance, 0.02);
+    EXPECT_DOUBLE_EQ(result1.lowerCI, 1.8);
+    EXPECT_DOUBLE_EQ(result1.upperCI, 2.2);
     
     // Test interpolation
     auto result2 = InterpolateFromFile(filename, 0.5);
-    EXPECT_DOUBLE_EQ(std::get<0>(result2), 1.5);
-    EXPECT_DOUBLE_EQ(std::get<1>(result2), 1.3);
-    EXPECT_DOUBLE_EQ(std::get<2>(result2), 1.7);
+    EXPECT_DOUBLE_EQ(result2.mean, 1.5);
+    EXPECT_DOUBLE_EQ(result2.variance, 0.015);
+    EXPECT_DOUBLE_EQ(result2.lowerCI, 1.3);
+    EXPECT_DOUBLE_EQ(result2.upperCI, 1.7);
 }
 
 ///////////////////////////////////////////
 /// @brief Interpolate From File Out Of Range
-///
-/// Verifies Interpolate From File Out Of Range using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(UtilityTest, InterpolateFromFileOutOfRange) {
     std::filesystem::path filename = testDir / "interpolation_data.txt";
     std::ofstream file(filename);
-    file << "1.0 2.0 1.8 2.2\n";
-    file << "2.0 4.0 3.8 4.2\n";
+    file << "1.0 2.0 0.02 1.8 2.2\n";
+    file << "2.0 4.0 0.04 3.8 4.2\n";
     file.close();
     
     EXPECT_THROW(InterpolateFromFile(filename, 0.5), std::runtime_error);
@@ -1299,22 +1022,37 @@ TEST_F(UtilityTest, InterpolateFromFileOutOfRange) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for file timestamp functionality
-///
-/// This test checks the file timestamp system that tracks
-/// file modifications for caching and dependency checking. It tests:
-/// - WriteFileTimestamp function for creating timestamp files
-/// - FileTimestampMatches function for dependency checking
-/// - Timestamp update detection after file modifications
-/// - File system integration and consistency
-///
-/// The test checks that file timestamps can be
-/// as expected created and checked. This functionality is essential
-/// for build systems, caching mechanisms, and dependency
-/// tracking in quantum simulation workflows. Proper timestamp
-/// handling prevents unnecessary recomputation and ensures
-/// data consistency.
+/// @brief Rounded singleton coordinates retain their stored estimator statistics.
 ///////////////////////////////////////////
+TEST_F(UtilityTest, InterpolateFromFileRoundedSingleton) {
+    const auto filename = testDir / "rounded_singleton.txt";
+    const double target = 1e-3;
+    for (double direction : {0.0, 1.0}) {
+        WriteData(filename, {{std::nextafter(target, direction)}, {0.6}, {0.01}, {0.4}, {0.9}});
+        const auto result = InterpolateFromFile(filename, target);
+        EXPECT_DOUBLE_EQ(result.mean, 0.6);
+        EXPECT_DOUBLE_EQ(result.variance, 0.01);
+        EXPECT_DOUBLE_EQ(result.lowerCI, 0.4);
+        EXPECT_DOUBLE_EQ(result.upperCI, 0.9);
+        EXPECT_THROW(InterpolateFromFile(filename, 2e-3), std::runtime_error);
+    }
+}
+
+///////////////////////////////////////////
+/// @brief Rounded boundary coordinates match rows without requiring extrapolation.
+///////////////////////////////////////////
+TEST_F(UtilityTest, InterpolateFromFileRoundedEndpoints) {
+    const auto filename = testDir / "rounded_endpoints.txt";
+    WriteData(filename, {{std::nextafter(1e-3, 1.0), std::nextafter(2e-3, 0.0)},
+        {0.6, 0.7}, {0.01, 0.02}, {0.4, 0.5}, {0.9, 0.95}});
+    EXPECT_DOUBLE_EQ(InterpolateFromFile(filename, 1e-3).mean, 0.6);
+    EXPECT_DOUBLE_EQ(InterpolateFromFile(filename, 2e-3).mean, 0.7);
+    EXPECT_THROW(InterpolateFromFile(filename, 3e-3), std::runtime_error);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Verify a saved modification timestamp matches initially and differs after a delayed file append.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, FileTimestampFunctions) {
     std::filesystem::path refFile = testDir / "reference.txt";
     std::filesystem::path timestampFile = testDir / "timestamp.bin";
@@ -1340,8 +1078,6 @@ TEST_F(UtilityTest, FileTimestampFunctions) {
 
 ///////////////////////////////////////////
 /// @brief File Timestamp Nonexistent Files
-///
-/// Verifies File Timestamp Nonexistent Files using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(UtilityTest, FileTimestampNonexistentFiles) {
     std::filesystem::path refFile = testDir / "nonexistent.txt";
@@ -1351,23 +1087,9 @@ TEST_F(UtilityTest, FileTimestampNonexistentFiles) {
     EXPECT_THROW(WriteFileTimestamp(refFile, timestampFile), std::runtime_error);
 }
 
-///////////////////////////////////////////
-/// @brief Test for stratified rejection sampling I/O functions
-///
-/// This test checks the file I/O functions for stratified
-/// rejection sampling results. It tests:
-/// - WriteStratifiedRejectionResults function for saving results
-/// - ReadStratifiedRejectionResults function for loading results
-/// - Complex nested data structure I/O handling
-/// - Data integrity preservation through file I/O
-///
-/// The test checks that complex statistical data
-/// can be saved to and loaded from files. This
-/// functionality is essential for storing and analyzing
-/// stratified rejection sampling results in quantum error
-/// correction research, particularly for fault injection
-/// studies with multiple noise levels and configurations.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
+/// @brief Verify stratified-statistics I/O preserves nested key counts and selected statistics fields.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, WriteAndReadStratifiedRejectionResults) {
     std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> results;
     results[QuantizeDouble(0.1)][1] = {1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0};
@@ -1386,30 +1108,17 @@ TEST_F(UtilityTest, WriteAndReadStratifiedRejectionResults) {
     EXPECT_EQ(loaded[QuantizeDouble(0.1)].size(), 2);
     EXPECT_EQ(loaded[QuantizeDouble(0.2)].size(), 1);
     
-    auto& tuple1 = loaded[QuantizeDouble(0.1)][1];
-    EXPECT_DOUBLE_EQ(std::get<0>(tuple1), 1.0);
-    EXPECT_DOUBLE_EQ(std::get<5>(tuple1), 6.0);
-    EXPECT_DOUBLE_EQ(std::get<6>(tuple1), 7.0);
-    EXPECT_DOUBLE_EQ(std::get<7>(tuple1), 8.0);
+    const auto& stats = loaded[QuantizeDouble(0.1)][1];
+    EXPECT_DOUBLE_EQ(stats.totalWeightSum, 1.0);
+    EXPECT_DOUBLE_EQ(stats.totalNumTrials, 6.0);
+    EXPECT_DOUBLE_EQ(stats.totalExpectationSum, 7.0);
+    EXPECT_DOUBLE_EQ(stats.totalConfigurationAttempts, 8.0);
 }
 
-///////////////////////////////////////////
-/// @brief Test for tuple file I/O functions
-///
-/// This test checks the file I/O functions for std::tuple
-/// objects that store numerical data. It tests:
-/// - WriteToFile function for saving tuple data
-/// - ReadFromFile function for loading tuple data
-/// - Tuple data integrity preservation through file I/O
-/// - Round-trip I/O consistency and accuracy
-///
-/// The test checks that tuple data can be
-/// as expected saved to and loaded from files. This functionality
-/// is essential for storing and retrieving structured
-/// numerical data in quantum error correction research,
-/// particularly for parameter sets and result vectors.
-///////////////////////////////////////////
-TEST_F(UtilityTest, WriteAndReadTuple) {
+////////////////////////////////////////////////////////////
+/// @brief Verify ExperimentStats binary I/O preserves every named statistics field.
+////////////////////////////////////////////////////////////
+TEST_F(UtilityTest, WriteAndReadExperimentStats) {
     ExperimentStats data{1.1, 2.2, 3.3, 4.4, 5.5, 6.6, 7.7, 8.8};
     std::filesystem::path filename = testDir / "tuple_data.bin";
     
@@ -1419,16 +1128,20 @@ TEST_F(UtilityTest, WriteAndReadTuple) {
     
     // Test ReadExperimentStatsFromFile
     auto loaded = ReadExperimentStatsFromFile(filename);
-    EXPECT_DOUBLE_EQ(std::get<0>(loaded), 1.1);
-    EXPECT_DOUBLE_EQ(std::get<5>(loaded), 6.6);
-    EXPECT_DOUBLE_EQ(std::get<6>(loaded), 7.7);
-    EXPECT_DOUBLE_EQ(std::get<7>(loaded), 8.8);
+    EXPECT_DOUBLE_EQ(loaded.totalWeightSum, 1.1);
+    EXPECT_DOUBLE_EQ(loaded.totalSqrWeightSum, 2.2);
+    EXPECT_DOUBLE_EQ(loaded.totalWeightExpectSum, 3.3);
+    EXPECT_DOUBLE_EQ(loaded.totalSqrWeightExpectSum, 4.4);
+    EXPECT_DOUBLE_EQ(loaded.totalSqrWeightSqrExpectSum, 5.5);
+    EXPECT_DOUBLE_EQ(loaded.totalNumTrials, 6.6);
+    EXPECT_DOUBLE_EQ(loaded.totalExpectationSum, 7.7);
+    EXPECT_DOUBLE_EQ(loaded.totalConfigurationAttempts, 8.8);
 }
 
 ///////////////////////////////////////////
-/// @brief Legacy seven-value cumulative stats store attempt mass in slot 6.
+/// @brief Legacy seven-value cumulative stats store configuration attempts in slot 6.
 ///////////////////////////////////////////
-TEST_F(UtilityTest, ReadLegacySevenValueExperimentStatsMapsAttemptMass) {
+TEST_F(UtilityTest, ReadLegacySevenValueExperimentStatsMapsConfigurationAttempts) {
     std::filesystem::path filename = testDir / "legacy_tuple_data.bin";
     const std::array<double, 7> legacyValues = {1.1, 2.2, 3.3, 4.4, 5.5, 6.6, 7.7};
     {
@@ -1440,29 +1153,16 @@ TEST_F(UtilityTest, ReadLegacySevenValueExperimentStatsMapsAttemptMass) {
     }
 
     const auto loaded = ReadExperimentStatsFromFile(filename);
-    EXPECT_DOUBLE_EQ(std::get<0>(loaded), 1.1);
-    EXPECT_DOUBLE_EQ(std::get<5>(loaded), 6.6);
-    EXPECT_DOUBLE_EQ(std::get<6>(loaded), 3.3);
-    EXPECT_DOUBLE_EQ(std::get<7>(loaded), 7.7);
+    EXPECT_DOUBLE_EQ(loaded.totalWeightSum, 1.1);
+    EXPECT_DOUBLE_EQ(loaded.totalNumTrials, 6.6);
+    EXPECT_DOUBLE_EQ(loaded.totalExpectationSum, 3.3);
+    EXPECT_DOUBLE_EQ(loaded.totalConfigurationAttempts, 7.7);
 }
 
-///////////////////////////////////////////
-/// @brief Test for SumTuples function functionality
-///
-/// This test checks the tuple summation function that
-/// aggregates multiple tuples by element-wise addition. It tests:
-/// - Element-wise tuple addition across multiple tuples
-/// - Summation accuracy and consistency
-/// - Multi-dimensional data aggregation
-/// - Result tuple validation and correctness
-///
-/// The test checks that multiple tuples can be
-/// as expected summed together. This function is essential for
-/// aggregating statistical data, combining results from
-/// multiple simulation runs, and performing ensemble analysis
-/// in quantum error correction research.
-///////////////////////////////////////////
-TEST_F(UtilityTest, SumTuples) {
+////////////////////////////////////////////////////////////
+/// @brief Verify SumExperimentStats adds all eight named statistics fields across three records.
+////////////////////////////////////////////////////////////
+TEST_F(UtilityTest, SumExperimentStatsAddsEveryField) {
     std::vector<ExperimentStats> tuples = {
         {1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0},
         {2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0},
@@ -1470,33 +1170,19 @@ TEST_F(UtilityTest, SumTuples) {
     };
     
     auto result = SumExperimentStats(tuples);
-    EXPECT_DOUBLE_EQ(std::get<0>(result), 6.0);
-    EXPECT_DOUBLE_EQ(std::get<1>(result), 12.0);
-    EXPECT_DOUBLE_EQ(std::get<2>(result), 18.0);
-    EXPECT_DOUBLE_EQ(std::get<3>(result), 24.0);
-    EXPECT_DOUBLE_EQ(std::get<4>(result), 30.0);
-    EXPECT_DOUBLE_EQ(std::get<5>(result), 36.0);
-    EXPECT_DOUBLE_EQ(std::get<6>(result), 42.0);
-    EXPECT_DOUBLE_EQ(std::get<7>(result), 48.0);
+    EXPECT_DOUBLE_EQ(result.totalWeightSum, 6.0);
+    EXPECT_DOUBLE_EQ(result.totalSqrWeightSum, 12.0);
+    EXPECT_DOUBLE_EQ(result.totalWeightExpectSum, 18.0);
+    EXPECT_DOUBLE_EQ(result.totalSqrWeightExpectSum, 24.0);
+    EXPECT_DOUBLE_EQ(result.totalSqrWeightSqrExpectSum, 30.0);
+    EXPECT_DOUBLE_EQ(result.totalNumTrials, 36.0);
+    EXPECT_DOUBLE_EQ(result.totalExpectationSum, 42.0);
+    EXPECT_DOUBLE_EQ(result.totalConfigurationAttempts, 48.0);
 }
 
-///////////////////////////////////////////
-/// @brief Test for constant sets and vectors
-///
-/// This test checks the predefined constant sets and vectors
-/// that define valid quantum operations. It tests:
-/// - Pauli operation set validation
-/// - Clifford operation set validation
-/// - Single-qubit operation set validation
-/// - Two-qubit operation set validation
-///
-/// The test checks that the constant sets correctly
-/// define valid quantum operations. These constants are essential
-/// for operation validation, circuit parsing, and error checking
-/// in quantum error correction simulations. Proper operation
-/// classification is critical for maintaining quantum circuit
-/// correctness and preventing invalid operations.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
+/// @brief Verify representative operation labels belong to their expected operation sets.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ConstantSets) {
     EXPECT_TRUE(SQ_NI_STABILIZER_OPERATIONS.end() != std::find(SQ_NI_STABILIZER_OPERATIONS.begin(), SQ_NI_STABILIZER_OPERATIONS.end(), "X"));
     EXPECT_TRUE(SQ_NI_STABILIZER_OPERATIONS.end() != std::find(SQ_NI_STABILIZER_OPERATIONS.begin(), SQ_NI_STABILIZER_OPERATIONS.end(), "Y"));
@@ -1681,23 +1367,9 @@ TEST_F(UtilityTest, TwoQubitCliffordPrimitiveExpansionMatchesStabilizerConjugati
     }
 }
 
-///////////////////////////////////////////
-/// @brief Test for type alias functionality
-///
-/// This test checks the type aliases that provide
-/// convenient names for complex data structures. It tests:
-/// - QubitCoordinates type alias functionality
-/// - InstructionCycle type alias functionality
-/// - CircuitLayout type alias functionality
-/// - Type alias consistency and behavior
-///
-/// The test checks that the type aliases work
-/// correctly and provide the expected functionality. These
-/// type aliases are essential for code readability and
-/// maintainability in quantum circuit analysis. They provide
-/// semantic meaning to complex data structures and make
-/// the code more accessible to researchers and developers.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
+/// @brief Verify coordinate, instruction-cycle, and circuit-layout aliases store their expected elements.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, TypeAliases) {
     QubitCoordinates coords{0, 1, 2};
     EXPECT_EQ(coords.size(), 3);
@@ -1717,23 +1389,9 @@ TEST_F(UtilityTest, TypeAliases) {
     EXPECT_EQ(layout.size(), 1);
 }
 
-///////////////////////////////////////////
-/// @brief Test for min_priority_queue alias functionality
-///
-/// This test checks the min_priority_queue type alias that
-/// provides a minimum-heap priority queue implementation. It tests:
-/// - Priority queue construction and initialization
-/// - Element insertion and ordering
-/// - Minimum element extraction
-/// - Priority queue behavior consistency
-///
-/// The test checks that the min_priority_queue
-/// alias provides the expected minimum-heap behavior. This
-/// data structure is essential for graph algorithms used
-/// in quantum error correction, particularly for minimum
-/// weight perfect matching and other optimization algorithms
-/// that require efficient access to minimum-weight elements.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
+/// @brief Verify the minimum-priority queue exposes inserted integers in ascending order.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, MinPriorityQueue) {
     min_priority_queue<int> pq;
     pq.push(3);
@@ -1747,6 +1405,9 @@ TEST_F(UtilityTest, MinPriorityQueue) {
     EXPECT_EQ(pq.top(), 3);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify construct parameterized identifier filesystem safe flag sanitizes parameters.
+////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ConstructParameterizedIdentifierFilesystemSafeFlagSanitizesParameters) {
     const std::string raw = ConstructParameterizedIdentifier("CircuitFile", "/tmp/a/bell_pair.stim");
     const std::string safe = ConstructParameterizedIdentifier("CircuitFile", "/tmp/a/bell_pair.stim", "()", true);

@@ -30,6 +30,14 @@
 
 namespace {
 
+////////////////////////////////////////////////////////////
+/// @brief Warm up a callable and measure individual executions.
+///
+/// @param fn Callable being timed.
+/// @param warmupIterations Number of untimed warm-up calls.
+/// @param sampleIterations Number of timed calls; must be positive.
+/// @return Sorted sample at index sampleIterations / 2, in seconds (upper median for an even count).
+////////////////////////////////////////////////////////////
 double MedianSeconds(
     const std::function<void()>& fn,
     std::size_t warmupIterations,
@@ -50,7 +58,14 @@ double MedianSeconds(
   return samples[samples.size() / 2];
 }
 
-CircuitLayout BuildIdentityCycles(
+////////////////////////////////////////////////////////////
+/// @brief Build repeated register-wide Hadamard cycles for the profiling workload.
+///
+/// @param numQubits Number of qubits in the test register.
+/// @param depth Number of circuit cycles.
+/// @return Circuit containing depth register-wide Hadamard cycles.
+////////////////////////////////////////////////////////////
+CircuitLayout BuildHadamardCycles(
     std::size_t numQubits,
     std::size_t depth) {
   std::vector<QubitCoordinates> reg;
@@ -66,6 +81,15 @@ CircuitLayout BuildIdentityCycles(
   return layout;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Initialize the direct encoding and localized noise map for the profiling workload.
+///
+/// @param encoding Encoding wrapper used by the fixture.
+/// @param noise Noise object used by the fixture.
+/// @param simulatorIdentifier Simulator backend identifier.
+/// @param numQubits Number of qubits in the test register.
+/// @param circuitDepth Number of body cycles.
+////////////////////////////////////////////////////////////
 void InitializeNoneEncodingForProfiling(
     Encoding& encoding,
     Noise& noise,
@@ -78,7 +102,7 @@ void InitializeNoneEncodingForProfiling(
   std::unordered_map<std::string, std::vector<QubitCoordinates>> logicalQubits;
   std::unordered_map<std::string, std::size_t> circuitInfo;
 
-  circuitLayouts[circuitId] = BuildIdentityCycles(numQubits, circuitDepth);
+  circuitLayouts[circuitId] = BuildHadamardCycles(numQubits, circuitDepth);
   PauliEigenstate init;
   for (std::size_t q = 0; q < numQubits; ++q) {
     init[{static_cast<std::uint16_t>(q)}] = {'Z', true};
@@ -97,7 +121,10 @@ void InitializeNoneEncodingForProfiling(
 
 }  // namespace
 
-TEST(QuestKrausConversionPerformance, MicroAndIntegrationProfile) {
+////////////////////////////////////////////////////////////
+/// @brief Compare noisy and gates-only evolution timings and estimate StateVector overhead per localized slot.
+////////////////////////////////////////////////////////////
+TEST(QuestKrausConversionPerformance, BenchmarkNoisyEvolutionAndEstimatedPerSlotOverhead) {
   ApplyTestPathRedirects();
 
   constexpr std::size_t warmup = 3;
@@ -118,7 +145,7 @@ TEST(QuestKrausConversionPerformance, MicroAndIntegrationProfile) {
                        : totalLocalizedApplies;
 
   const CircuitLayout body =
-      BuildIdentityCycles(numQubitsIntegration, circuitDepth);
+      BuildHadamardCycles(numQubitsIntegration, circuitDepth);
   const SampledFaultConfiguration emptyFaultConfiguration;
 
   const double secondsSvEvolveNoise = MedianSeconds(

@@ -420,55 +420,68 @@ void VisualizeFaultCountInternal(
   std::filesystem::create_directories(outputDir);
   const double coverageTarget = std::clamp(cfg.confidenceLevel / 100.0, 1e-12, 1.0);
   const auto noiseParameters = GenerateRange(cfg.minPhysicalMetric, cfg.maxPhysicalMetric, cfg.resolution);
-  std::size_t componentEncodingCount = 0;
-  for (const auto& encodingScheme : cfg.encodings) {
-    componentEncodingCount += Encoding::GetComponentEncodingSchemes(encodingScheme).size();
-  }
-  const std::size_t numTasks = noiseParameters.size() * cfg.circuitConfigs.size() *
-      componentEncodingCount * cfg.noises.size() * cfg.decoders.size();
+  const std::size_t numTasks = cfg.circuitConfigs.size() *
+      cfg.encodings.size() * noiseParameters.size() * cfg.noises.size() *
+      cfg.decoders.size();
 
   ProgressBar progressBar(std::max<std::size_t>(1, numTasks));
   for (const auto& circuitConfig : cfg.circuitConfigs) {
     const auto componentCircuitConfigs = Circuit::GetComponentCircuitConfigurations(circuitConfig);
     const bool hasComposite = componentCircuitConfigs.size() > 1;
     for (const auto& encoding : cfg.encodings) {
-      const auto componentEncodings = Encoding::GetComponentEncodingSchemes(encoding);
-      for (const auto& componentEncoding : componentEncodings) {
-        for (const auto& noise : cfg.noises) {
-          for (const auto& decoder : cfg.decoders) {
-            const std::filesystem::path comboDir = outputDir / Experiment::GetExperimentPath(
-                circuitConfig,
-                componentEncoding,
-                noise,
-                cfg.physicalMetric,
-                "StabilizerState",
-                decoder,
-                cfg.noisePlacement,
-                cfg.decompositionApproximationTolerance);
-            if (ShouldInvalidateDataCache("Visualization", "")) {
-              ClearCachePath(comboDir);
+      for (const auto& noise : cfg.noises) {
+        for (const auto& decoder : cfg.decoders) {
+          const std::filesystem::path comboDir = outputDir / Experiment::GetExperimentPath(
+              circuitConfig,
+              encoding,
+              noise,
+              cfg.physicalMetric,
+              "StabilizerState",
+              decoder,
+              cfg.noisePlacement,
+              cfg.decompositionApproximationTolerance);
+          if (ShouldInvalidateDataCache("Visualization", "")) {
+            ClearCachePath(comboDir);
+          }
+
+          for (const auto& referenceNoiseParameter : noiseParameters) {
+            progressBar.StartTask(ToScientificString(referenceNoiseParameter));
+
+            std::unordered_map<std::string, std::vector<std::string>>
+                applicableEncodingsByCircuit;
+            for (const auto& componentCircuitConfig : componentCircuitConfigs) {
+              applicableEncodingsByCircuit.emplace(
+                  componentCircuitConfig,
+                  Encoding::GetComponentEncodingSchemes(
+                      encoding,
+                      componentCircuitConfig,
+                      {referenceNoiseParameter, referenceNoiseParameter, 1}));
             }
 
-            for (const auto& referenceNoiseParameter : noiseParameters) {
-              progressBar.StartTask(ToScientificString(referenceNoiseParameter));
+            std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>> exactByEstimator;
+            std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>> fitByEstimator;
 
-              std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>> exactByEstimator;
-              std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>> fitByEstimator;
-
-              LoadFaultCountCollatedMaps(
-                  inputDir,
-                  componentCircuitConfigs,
-                  componentEncoding,
-                  noise,
-                  cfg.physicalMetric,
-                  decoder,
-                  cfg.noisePlacement,
-                  cfg.decompositionApproximationTolerance,
-                  referenceNoiseParameter,
-                  cfg.estimators,
-                  exactByEstimator,
-                  fitByEstimator);
-              for (const auto& componentCircuit : componentCircuitConfigs) {
+            for (const auto& componentCircuit : componentCircuitConfigs) {
+              const auto& applicableEncodings =
+                  applicableEncodingsByCircuit.at(componentCircuit);
+              std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>> exactComponentsByEstimator;
+              std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>> fitComponentsByEstimator;
+              for (const auto& componentEncoding : applicableEncodings) {
+                std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>> componentExactByEstimator;
+                std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>> componentFitByEstimator;
+                LoadFaultCountCollatedMaps(
+                    inputDir,
+                    {componentCircuit},
+                    componentEncoding,
+                    noise,
+                    cfg.physicalMetric,
+                    decoder,
+                    cfg.noisePlacement,
+                    cfg.decompositionApproximationTolerance,
+                    referenceNoiseParameter,
+                    cfg.estimators,
+                    componentExactByEstimator,
+                    componentFitByEstimator);
                 AugmentFaultCountCollatedMapsWithTrialCounts(
                     componentCircuit,
                     componentEncoding,
@@ -478,33 +491,71 @@ void VisualizeFaultCountInternal(
                     cfg.noisePlacement,
                     cfg.decompositionApproximationTolerance,
                     referenceNoiseParameter,
-                    exactByEstimator);
-              }
-
-              std::vector<std::string> componentsWithData;
-              for (const auto& componentCircuit : componentCircuitConfigs) {
+                    componentExactByEstimator);
                 for (const auto& estimator : cfg.estimators) {
-                  if (exactByEstimator.contains(estimator) &&
-                      exactByEstimator.at(estimator).contains(componentCircuit) &&
-                      !exactByEstimator.at(estimator).at(componentCircuit).empty()) {
-                    componentsWithData.push_back(componentCircuit);
-                    break;
+                  if (componentExactByEstimator.contains(estimator) &&
+                      componentExactByEstimator.at(estimator).contains(componentCircuit)) {
+                    exactComponentsByEstimator[estimator][componentEncoding] =
+                        std::move(componentExactByEstimator[estimator][componentCircuit]);
+                  }
+                  if (componentFitByEstimator.contains(estimator) &&
+                      componentFitByEstimator.at(estimator).contains(componentCircuit)) {
+                    fitComponentsByEstimator[estimator][componentEncoding] =
+                        std::move(componentFitByEstimator[estimator][componentCircuit]);
                   }
                 }
               }
-              if (componentsWithData.empty()) {
-                progressBar.EndTask("Visualization | FaultCount");
-                continue;
+              for (const auto& estimator : cfg.estimators) {
+                if (exactComponentsByEstimator.contains(estimator) &&
+                    exactComponentsByEstimator.at(estimator).size() ==
+                        applicableEncodings.size()) {
+                  exactByEstimator[estimator][componentCircuit] =
+                      UniformAverageKeyedDataVectors(
+                          exactComponentsByEstimator.at(estimator),
+                          {2, 3, 4},
+                          cfg.confidenceLevel);
+                }
+                if (fitComponentsByEstimator.contains(estimator) &&
+                    fitComponentsByEstimator.at(estimator).size() ==
+                        applicableEncodings.size()) {
+                  fitByEstimator[estimator][componentCircuit] =
+                      UniformAverageKeyedDataVectors(
+                          fitComponentsByEstimator.at(estimator),
+                          {2, 3, 4},
+                          cfg.confidenceLevel);
+                }
               }
+            }
 
-              const bool canAggregateCompositeFaultCounts = hasComposite &&
-                  CanAggregateFaultCountAcrossComponents(
-                      exactByEstimator,
-                      fitByEstimator,
-                      componentsWithData,
-                      cfg.estimators);
+            std::vector<std::string> componentsWithData;
+            for (const auto& componentCircuit : componentCircuitConfigs) {
+              for (const auto& estimator : cfg.estimators) {
+                if (exactByEstimator.contains(estimator) &&
+                    exactByEstimator.at(estimator).contains(componentCircuit) &&
+                    !exactByEstimator.at(estimator).at(componentCircuit).empty()) {
+                  componentsWithData.push_back(componentCircuit);
+                  break;
+                }
+              }
+            }
+            if (componentsWithData.empty()) {
+              progressBar.EndTask("Visualization | FaultCount");
+              continue;
+            }
 
-              auto BuildProbabilitySeriesForCircuit = [&](const std::string& circuitForDistribution) {
+            const bool canAggregateCompositeFaultCounts = hasComposite &&
+                CanAggregateFaultCountAcrossComponents(
+                    exactByEstimator,
+                    fitByEstimator,
+                    componentsWithData,
+                    cfg.estimators);
+
+            auto BuildProbabilitySeriesForCircuit =
+                [&](const std::string& circuitForDistribution,
+                    const std::vector<std::string>& componentEncodings) {
+              std::map<std::size_t, double> averagedProbabilityByFaultCount;
+              bool conditionalDistribution = false;
+              for (const auto& componentEncoding : componentEncodings) {
                 Experiment distributionExperiment(
                     circuitForDistribution,
                     noise,
@@ -523,8 +574,8 @@ void VisualizeFaultCountInternal(
                     cfg.confidenceLevel,
                     cfg.noisePlacement,
                     cfg.decompositionApproximationTolerance);
-                auto faultDistribution = distributionExperiment.GetFaultDistribution(referenceNoiseParameter);
-                std::string probabilityLabel = "P(k)";
+                auto faultDistribution =
+                    distributionExperiment.GetFaultDistribution(referenceNoiseParameter);
                 const std::filesystem::path collatedComponentPath = inputDir / Experiment::GetExperimentPath(
                     circuitForDistribution,
                     componentEncoding,
@@ -534,127 +585,162 @@ void VisualizeFaultCountInternal(
                     decoder,
                     cfg.noisePlacement,
                     cfg.decompositionApproximationTolerance) / ToScientificString(referenceNoiseParameter);
-                const std::filesystem::path acceptanceDataFile = collatedComponentPath / "Acceptance_Data_Real.txt";
-                if (Encoding::CheckRejectionSupport(componentEncoding) && std::filesystem::exists(acceptanceDataFile)) {
+                const std::filesystem::path acceptanceDataFile =
+                    collatedComponentPath / "Acceptance_Data_Real.txt";
+                if (Encoding::CheckRejectionSupport(componentEncoding) &&
+                    std::filesystem::exists(acceptanceDataFile)) {
                   const auto acceptanceData = ReadData(acceptanceDataFile);
-                  if (acceptanceData.size() >= 3 && acceptanceData[0].size() == acceptanceData[2].size()) {
-                    const auto AcceptancePredictor = [&acceptanceData](std::size_t faultCount) -> double {
+                  if (acceptanceData.size() >= 3 &&
+                      acceptanceData[0].size() == acceptanceData[2].size()) {
+                    const auto AcceptancePredictor =
+                        [&acceptanceData](std::size_t faultCount) -> double {
                       double fittedRate = 1.0;
-                      for (std::size_t index = 0; index < acceptanceData[0].size(); ++index) {
+                      for (std::size_t index = 0;
+                           index < acceptanceData[0].size();
+                           ++index) {
                         if (acceptanceData[0][index] <= faultCount) {
                           fittedRate = acceptanceData[2][index];
                         }
                       }
                       return std::clamp(fittedRate, 0.0, 1.0);
                     };
-                    faultDistribution = BuildConditionalFaultDistribution(faultDistribution, AcceptancePredictor);
-                    probabilityLabel = "P(k|A)";
+                    faultDistribution = BuildConditionalFaultDistribution(
+                        faultDistribution,
+                        AcceptancePredictor);
+                    conditionalDistribution = true;
                   }
                 }
-                std::vector<double> probabilityX;
-                std::vector<double> probabilityY;
-                for (const auto& [faultCount, probability] : faultDistribution) {
-                  probabilityX.push_back(faultCount);
-                  probabilityY.push_back(probability);
+                for (const auto& [faultCount, probability] :
+                     faultDistribution) {
+                  averagedProbabilityByFaultCount[faultCount] +=
+                      probability / componentEncodings.size();
                 }
-                return std::make_pair(
-                    SortProbabilitySeriesByFaultCount({probabilityX, probabilityY}),
-                    probabilityLabel);
-              };
-
-              const std::string referenceNoiseParameterString = ToScientificString(referenceNoiseParameter);
-              const std::filesystem::path comboNoiseParameterDir = comboDir / referenceNoiseParameterString;
-              if (!hasComposite || canAggregateCompositeFaultCounts) {
-                std::filesystem::create_directories(comboNoiseParameterDir);
               }
-
-              const auto [singleCircuitProbabilitySeries, singleCircuitProbabilityLabel] =
-                  hasComposite ? std::make_pair(std::vector<std::vector<double>>{}, std::string{})
-                               : BuildProbabilitySeriesForCircuit(circuitConfig);
-
-              std::unordered_map<std::string, std::filesystem::path> probabilityFileByCircuit;
-              for (const auto& componentCircuit : componentsWithData) {
-                const auto [componentProbabilitySeries, componentProbabilityLabel] = hasComposite
-                    ? BuildProbabilitySeriesForCircuit(componentCircuit)
-                    : std::make_pair(singleCircuitProbabilitySeries, singleCircuitProbabilityLabel);
-                std::filesystem::path targetOutputDir = comboDir;
-                if (hasComposite && componentCircuit != circuitConfig) {
-                  targetOutputDir = outputDir / Experiment::GetExperimentPath(
-                      componentCircuit,
-                      componentEncoding,
-                      noise,
-                      cfg.physicalMetric,
-                      "StabilizerState",
-                      decoder,
-                      cfg.noisePlacement,
-                      cfg.decompositionApproximationTolerance);
-                }
-                const std::filesystem::path targetChannelDir = targetOutputDir / referenceNoiseParameterString;
-                std::filesystem::create_directories(targetChannelDir);
-                const std::string safeComponent = SanitizeFilenameToken(componentCircuit);
-                const std::filesystem::path probabilityDataFile =
-                    targetChannelDir / (safeComponent + "_FaultProbability_Data.txt");
-                WriteData(probabilityDataFile, componentProbabilitySeries);
-                probabilityFileByCircuit[componentCircuit] = probabilityDataFile;
-
-                PlotFaultCountForTarget(
-                    cfg,
-                    componentCircuit,
-                    componentEncoding,
-                    noise,
-                    decoder,
-                    targetChannelDir,
-                    safeComponent + "_FaultCountExpectation",
-                    safeComponent + "_FaultCountVariance",
-                    componentProbabilitySeries,
-                    probabilityFileByCircuit.at(componentCircuit),
-                    exactByEstimator,
-                    fitByEstimator,
-                    {componentCircuit},
-                    trialCountLookupEstimator,
-                    referenceNoiseParameter,
-                    coverageTarget,
-                    sweepFactorAttribute,
-                    zeroVarianceTolerance,
-                    componentProbabilityLabel);
+              std::vector<double> probabilityX;
+              std::vector<double> probabilityY;
+              for (const auto& [faultCount, probability] :
+                   averagedProbabilityByFaultCount) {
+                probabilityX.push_back(faultCount);
+                probabilityY.push_back(probability);
               }
+              return std::make_pair(
+                  SortProbabilitySeriesByFaultCount({probabilityX, probabilityY}),
+                  conditionalDistribution ? std::string{"P(k|A)"}
+                                          : std::string{"P(k)"});
+            };
 
-              if (canAggregateCompositeFaultCounts) {
-                const auto [compositeProbabilitySeries, compositeProbabilityLabel] =
-                    BuildProbabilitySeriesForCircuit(circuitConfig);
-                const std::filesystem::path compositeProbabilityDataFile =
-                    comboNoiseParameterDir / "FaultProbability_Data.txt";
-                WriteData(compositeProbabilityDataFile, compositeProbabilitySeries);
-                AggregateCompositeFaultCountMaps(
-                    circuitConfig,
-                    cfg.estimators,
-                    cfg.confidenceLevel,
-                    exactByEstimator,
-                    fitByEstimator);
-                PlotFaultCountForTarget(
-                    cfg,
-                    circuitConfig,
-                    componentEncoding,
-                    noise,
-                    decoder,
-                    comboNoiseParameterDir,
-                    "Combined_FaultCountExpectation",
-                    "Combined_FaultCountVariance",
-                    compositeProbabilitySeries,
-                    compositeProbabilityDataFile,
-                    exactByEstimator,
-                    fitByEstimator,
-                    componentsWithData,
-                    trialCountLookupEstimator,
-                    referenceNoiseParameter,
-                    coverageTarget,
-                    sweepFactorAttribute,
-                    zeroVarianceTolerance,
-                    compositeProbabilityLabel);
-              }
-
-              progressBar.EndTask("Visualization | FaultCount");
+            const std::string referenceNoiseParameterString = ToScientificString(referenceNoiseParameter);
+            const std::filesystem::path comboNoiseParameterDir = comboDir / referenceNoiseParameterString;
+            if (!hasComposite || canAggregateCompositeFaultCounts) {
+              std::filesystem::create_directories(comboNoiseParameterDir);
             }
+
+            const auto [singleCircuitProbabilitySeries, singleCircuitProbabilityLabel] =
+                hasComposite
+                    ? std::make_pair(
+                          std::vector<std::vector<double>>{},
+                          std::string{})
+                    : BuildProbabilitySeriesForCircuit(
+                          circuitConfig,
+                          applicableEncodingsByCircuit.at(circuitConfig));
+
+            std::unordered_map<std::string, std::filesystem::path> probabilityFileByCircuit;
+            for (const auto& componentCircuit : componentsWithData) {
+              const auto [componentProbabilitySeries, componentProbabilityLabel] = hasComposite
+                  ? BuildProbabilitySeriesForCircuit(
+                        componentCircuit,
+                        applicableEncodingsByCircuit.at(componentCircuit))
+                  : std::make_pair(
+                        singleCircuitProbabilitySeries,
+                        singleCircuitProbabilityLabel);
+              std::filesystem::path targetOutputDir = comboDir;
+              if (hasComposite && componentCircuit != circuitConfig) {
+                targetOutputDir = outputDir / Experiment::GetExperimentPath(
+                    componentCircuit,
+                    encoding,
+                    noise,
+                    cfg.physicalMetric,
+                    "StabilizerState",
+                    decoder,
+                    cfg.noisePlacement,
+                    cfg.decompositionApproximationTolerance);
+              }
+              const std::filesystem::path targetChannelDir =
+                  targetOutputDir / referenceNoiseParameterString;
+              std::filesystem::create_directories(targetChannelDir);
+              const std::string safeComponent =
+                  SanitizeFilenameToken(componentCircuit);
+              const std::filesystem::path probabilityDataFile =
+                  targetChannelDir /
+                  (safeComponent + "_FaultProbability_Data.txt");
+              WriteData(probabilityDataFile, componentProbabilitySeries);
+              probabilityFileByCircuit[componentCircuit] = probabilityDataFile;
+
+              PlotFaultCountForTarget(
+                  cfg,
+                  componentCircuit,
+                  encoding,
+                  noise,
+                  decoder,
+                  targetChannelDir,
+                  safeComponent + "_FaultCountExpectation",
+                  safeComponent + "_FaultCountVariance",
+                  componentProbabilitySeries,
+                  probabilityFileByCircuit.at(componentCircuit),
+                  exactByEstimator,
+                  fitByEstimator,
+                  {componentCircuit},
+                  trialCountLookupEstimator,
+                  referenceNoiseParameter,
+                  coverageTarget,
+                  sweepFactorAttribute,
+                  zeroVarianceTolerance,
+                  componentProbabilityLabel);
+            }
+
+            if (canAggregateCompositeFaultCounts) {
+              const auto& representativeComponentCircuit =
+                  componentsWithData.front();
+              const auto [compositeProbabilitySeries,
+                          compositeProbabilityLabel] =
+                  BuildProbabilitySeriesForCircuit(
+                      circuitConfig,
+                      applicableEncodingsByCircuit.at(
+                          representativeComponentCircuit));
+              const std::filesystem::path compositeProbabilityDataFile =
+                  comboNoiseParameterDir / "FaultProbability_Data.txt";
+              WriteData(
+                  compositeProbabilityDataFile,
+                  compositeProbabilitySeries);
+              AggregateCompositeFaultCountMaps(
+                  circuitConfig,
+                  cfg.estimators,
+                  cfg.confidenceLevel,
+                  exactByEstimator,
+                  fitByEstimator);
+              PlotFaultCountForTarget(
+                  cfg,
+                  circuitConfig,
+                  encoding,
+                  noise,
+                  decoder,
+                  comboNoiseParameterDir,
+                  "Combined_FaultCountExpectation",
+                  "Combined_FaultCountVariance",
+                  compositeProbabilitySeries,
+                  compositeProbabilityDataFile,
+                  exactByEstimator,
+                  fitByEstimator,
+                  componentsWithData,
+                  trialCountLookupEstimator,
+                  referenceNoiseParameter,
+                  coverageTarget,
+                  sweepFactorAttribute,
+                  zeroVarianceTolerance,
+                  compositeProbabilityLabel);
+            }
+
+            progressBar.EndTask("Visualization | FaultCount");
           }
         }
       }
@@ -941,15 +1027,6 @@ void LoadFaultCountCollatedMaps(
   }
 }
 
-////////////////////////////////////////////////////////////
-/// @brief Returns whether composite fault-count plots may be averaged across components.
-///
-/// @param exactByEstimator Collated exact series keyed by estimator then circuit.
-/// @param fitByEstimator Collated fit series keyed by estimator then circuit.
-/// @param componentsWithData Component circuits that have exact collated data.
-/// @param estimators Estimators to inspect.
-/// @return True when multiple components share the same max fault count.
-////////////////////////////////////////////////////////////
 bool CanAggregateFaultCountAcrossComponents(
     const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
     const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& fitByEstimator,
@@ -1094,7 +1171,7 @@ void AugmentFaultCountCollatedMapsWithTrialCounts(
       continue;
     }
     const auto stats = ReadExperimentStatsFromFile(statsFilePath);
-    const double totalNumTrials = std::get<5>(stats);
+    const double totalNumTrials = stats.totalNumTrials;
     if (totalNumTrials > 0.0) {
       trialCountByFaultCount[faultCount] = totalNumTrials;
     }

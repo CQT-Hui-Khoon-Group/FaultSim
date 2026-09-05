@@ -16,6 +16,7 @@ class Configurator;
 
 ////////////////////////////////////////////////////////////
 /// @brief Displays a welcome message to the user.
+/// Suppressed when Quiet() is true.
 ///
 /// @param cfg Configuration object containing all parameters for the simulation.
 ////////////////////////////////////////////////////////////
@@ -24,6 +25,9 @@ void Welcome(
 
 ////////////////////////////////////////////////////////////
 /// @brief Simulates the different parameter permutations.
+/// Does nothing when simulation is disabled. Resolves composite circuits and encodings,
+/// skips StateVector/nonunitary combinations, and dispatches to the selected simulation path.
+/// Simulation exceptions propagate to the caller.
 ///
 /// @param cfg Configuration object containing all parameters for the simulation.
 ////////////////////////////////////////////////////////////
@@ -32,6 +36,8 @@ void Simulate(
 
 ////////////////////////////////////////////////////////////
 /// @brief Collates the data collected for the specified parameters.
+/// Does nothing when collation is disabled. Reports individual configuration failures
+/// to stderr and continues with the remaining configurations.
 ///
 /// @param cfg Configuration object containing all parameters for the simulation.
 ////////////////////////////////////////////////////////////
@@ -40,6 +46,7 @@ void Collate(
 
 ////////////////////////////////////////////////////////////
 /// @brief Graphs the results for the specified parameters.
+/// Does nothing when visualization is disabled; visualization exceptions propagate.
 ///
 /// @param cfg Configuration object containing all parameters for the simulation.
 ////////////////////////////////////////////////////////////
@@ -48,6 +55,7 @@ void Visualize(
 
 ////////////////////////////////////////////////////////////
 /// @brief Displays a concluding remark.
+/// Suppressed when Quiet() is true.
 ////////////////////////////////////////////////////////////
 void Conclude();
 

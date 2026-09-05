@@ -20,13 +20,32 @@
 
 namespace {
 
+////////////////////////////////////////////////////////////
+/// @brief Minimum physical metric, maximum physical metric, and resolution for Steane tests.
+////////////////////////////////////////////////////////////
 constexpr std::tuple<double, double, std::size_t> TEST_NOISE_RANGE = {1e-5, 1e-3, 3};
+////////////////////////////////////////////////////////////
+/// @brief Worst-case channel-infidelity metric used by this fixture.
+////////////////////////////////////////////////////////////
 constexpr const char* DEFAULT_PHYSICAL_METRIC = "ChannelInfidelity(WRST)";
 
+////////////////////////////////////////////////////////////
+/// @brief Build an identity cycle on logical qubit {0}.
+///
+/// @return One-cycle identity body.
+////////////////////////////////////////////////////////////
 CircuitLayout BuildSingleQubitIdentityBody() {
   return {{{"I", {{0}}}}};
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Initialize the Steane encoding fixture on its memory body.
+///
+/// @param encoding Encoding wrapper used by the fixture.
+/// @param noise Noise object used by the fixture.
+/// @param body Logical circuit body.
+/// @param circuitIdentifier Circuit identifier.
+////////////////////////////////////////////////////////////
 void InitializeSteaneEncoding(
     Encoding& encoding,
     Noise& noise,
@@ -55,6 +74,14 @@ void InitializeSteaneEncoding(
   noise.localization().Initialize(encoding, noise);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Initialize the decoder from the Steane encoding's geometry and fault outcomes.
+///
+/// @param encoding Encoding wrapper used by the fixture.
+/// @param noise Noise object used by the fixture.
+/// @param decoding Decoder collection used by the fixture.
+/// @param circuitId Circuit identifier.
+////////////////////////////////////////////////////////////
 void InitializeSteaneDecoding(
     Encoding& encoding,
     Noise& noise,
@@ -67,6 +94,12 @@ void InitializeSteaneDecoding(
   decoding.Initialize(faultEvents, noise);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Count target entries of MZ operations in a circuit layout.
+///
+/// @param layout Instruction layout to inspect or construct.
+/// @return Number of recorded Z-measurement applications.
+////////////////////////////////////////////////////////////
 std::size_t CountMzMeasurements(
     const CircuitLayout& layout) {
   std::size_t measurementCount = 0;
@@ -79,6 +112,12 @@ std::size_t CountMzMeasurements(
   return measurementCount;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Count target entries of measurement operations in a circuit layout.
+///
+/// @param layout Instruction layout to inspect or construct.
+/// @return Number of single-qubit measurement applications.
+////////////////////////////////////////////////////////////
 std::size_t CountMeasurementOperations(
     const CircuitLayout& layout) {
   std::size_t measurementCount = 0;
@@ -92,16 +131,33 @@ std::size_t CountMeasurementOperations(
   return measurementCount;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Expose the six signed Pauli labels used by memory tests.
+///
+/// @return Persistent list of signed X, Y, and Z eigenstate labels.
+////////////////////////////////////////////////////////////
 const std::vector<std::string>& MemoryPauliEigenstates() {
   static const std::vector<std::string> eigenstates = {
       "+X", "-X", "+Y", "-Y", "+Z", "-Z"};
   return eigenstates;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Probe exposing native decoding after encoded-body evolution.
+////////////////////////////////////////////////////////////
 class SteaneBodyOnlyDecodeAccessor : public SteaneCode {
  public:
   using SteaneCode::SteaneCode;
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Run the encoded body on a fresh stabilizer state and decode natively; initialization is unused.
+  ///
+  /// @param noise Noise object used by the fixture.
+  /// @param decoding Decoder collection used by the fixture.
+  /// @param initialization Logical preparation map. Unused in this fixture.
+  /// @param observable Signed logical Pauli observable.
+  /// @return Logical-coordinate-to-measurement-sign map.
+  ////////////////////////////////////////////////////////////
   std::unordered_map<QubitCoordinates, std::int8_t> RunBodyOnlyNativeDecode(
       Noise& noise,
       Decoding& decoding,
@@ -130,16 +186,38 @@ class SteaneBodyOnlyDecodeAccessor : public SteaneCode {
   }
 };
 
+////////////////////////////////////////////////////////////
+/// @brief Probe exposing ideal observable circuits and physical-error readout diagnostics.
+////////////////////////////////////////////////////////////
 class SteaneExactObservableAccessor : public SteaneCode {
  public:
   using SteaneCode::SteaneCode;
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Expose encoded ideal readout circuits without running them.
+  ///
+  /// @param initialization Logical preparation map.
+  /// @param observable Signed logical Pauli observable.
+  /// @return Ideal observable layouts from the protected encoding helper.
+  ////////////////////////////////////////////////////////////
   const std::vector<std::vector<CircuitLayout>>& IdealObservableCircuits(
       const PauliEigenstate& initialization,
       const PauliOperator& observable) const {
     return encodedIdealObservableCircuits.at({initialization, observable});
   }
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Evolve the fault-free encoded body, inject a physical error, and evaluate ideal readout.
+  ///
+  /// @param noise Noise object used by the fixture.
+  /// @param decoding Decoder collection used by the fixture.
+  /// @param initialization Logical preparation map.
+  /// @param observable Signed logical Pauli observable.
+  /// @param errorOperation Physical operation label to inject.
+  /// @param errorQubit Target coordinate for the injected error.
+  /// @param simulatorIdentifier Simulator backend identifier. Unused in this fixture.
+  /// @return Signed-projector probability for a nonempty observable, or fidelity for an empty observable.
+  ////////////////////////////////////////////////////////////
   double RunExactIdealObservableWithPhysicalError(
       Noise& noise,
       Decoding& decoding,
@@ -175,6 +253,13 @@ class SteaneExactObservableAccessor : public SteaneCode {
     return std::abs(1.0 + eigenspaceSign * expectation) / 2.0;
   }
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Execute noisy readout and check that it records measurements.
+  ///
+  /// @param noise Noise object used by the fixture.
+  /// @param initialization Logical preparation map.
+  /// @return True when the observable workflow leaves measurement records.
+  ////////////////////////////////////////////////////////////
   bool RunNoisyObservableRecordsMeasurement(
       Noise& noise,
       const PauliEigenstate& initialization) {
@@ -187,6 +272,12 @@ class SteaneExactObservableAccessor : public SteaneCode {
   }
 };
 
+////////////////////////////////////////////////////////////
+/// @brief Execute +X preparation/+Y readout Steane memory with coherent Z noise.
+///
+/// @param simulatorIdentifier Simulator backend identifier.
+/// @return Native-decoder accepted trial expectation.
+////////////////////////////////////////////////////////////
 double RunSteaneUnitaryMemoryExpectation(
     const std::string& simulatorIdentifier) {
   constexpr double coherentInfidelity = 1e-2;
@@ -201,36 +292,57 @@ double RunSteaneUnitaryMemoryExpectation(
       simulatorIdentifier,
       true);
   const auto results = memory.Run(simulatorIdentifier);
-  return results.at(NATIVE_DECODER_IDENTIFIER).at(circuitId).trialExpectation;
+  return results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(circuitId).trialExpectation;
 }
 
 }  // namespace
 
+////////////////////////////////////////////////////////////
+/// @brief Steane encoding and readout fixture with per-test logging restoration.
+////////////////////////////////////////////////////////////
 class SteaneCodeTest : public ::testing::Test {
  protected:
+  ////////////////////////////////////////////////////////////
+  /// @brief Save the logging level and silence this test.
+  ////////////////////////////////////////////////////////////
   void SetUp() override {
     savedLogging_ = LOGGING;
     LOGGING = Logging::NONE;
   }
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Restore the logging level saved by SetUp.
+  ////////////////////////////////////////////////////////////
   void TearDown() override {
     LOGGING = savedLogging_;
   }
 
  private:
+  ////////////////////////////////////////////////////////////
+  /// @brief Logging level saved for restoration.
+  ////////////////////////////////////////////////////////////
   Logging savedLogging_ = Logging::INFO;
 };
 
+////////////////////////////////////////////////////////////
+/// @brief Verify construct Steane encoding.
+////////////////////////////////////////////////////////////
 TEST_F(SteaneCodeTest, ConstructSteaneEncoding) {
   EXPECT_NO_THROW({ Encoding encoding("SteaneCode(1|1)", "StabilizerState"); });
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify encoding identifier includes normalized arguments.
+////////////////////////////////////////////////////////////
 TEST_F(SteaneCodeTest, EncodingIdentifierIncludesNormalizedArguments) {
   Encoding encoding("SteaneCode", "StabilizerState");
   EXPECT_EQ(encoding().GetEncodingIdentifier(), "SteaneCode(1|3)");
   EXPECT_EQ(encoding().GetEncodingIdentifier(true), "SteaneCode_1_3_");
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify initialize encoded pipeline.
+////////////////////////////////////////////////////////////
 TEST_F(SteaneCodeTest, InitializeEncodedPipeline) {
   Encoding encoding("SteaneCode(1|1)", "StabilizerState");
   Noise noise("Depolarizing[CodeCapacity]", TEST_NOISE_RANGE);
@@ -239,6 +351,9 @@ TEST_F(SteaneCodeTest, InitializeEncodedPipeline) {
   });
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify ideal initialization yields unit fidelity.
+////////////////////////////////////////////////////////////
 TEST_F(SteaneCodeTest, IdealInitializationYieldsUnitFidelity) {
   Encoding encoding("SteaneCode(1|1)", "StabilizerState");
   Noise noise("Depolarizing[CodeCapacity]", TEST_NOISE_RANGE);
@@ -246,11 +361,14 @@ TEST_F(SteaneCodeTest, IdealInitializationYieldsUnitFidelity) {
 
   Decoding decoding({"Native"});
   const auto results = encoding().Run(noise, decoding);
-  ASSERT_TRUE(results.contains(NATIVE_DECODER_IDENTIFIER));
-  ASSERT_TRUE(results.at(NATIVE_DECODER_IDENTIFIER).contains("Memory(+Z)"));
-  EXPECT_DOUBLE_EQ(results.at(NATIVE_DECODER_IDENTIFIER).at("Memory(+Z)").trialExpectation, 1.0);
+  ASSERT_TRUE(results.acceptedTrials.contains(NATIVE_DECODER_IDENTIFIER));
+  ASSERT_TRUE(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).contains("Memory(+Z)"));
+  EXPECT_DOUBLE_EQ(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("Memory(+Z)").trialExpectation, 1.0);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify ideal observable circuits append measurements only for empty observable.
+////////////////////////////////////////////////////////////
 TEST_F(SteaneCodeTest, IdealObservableCircuitsAppendMeasurementsOnlyForEmptyObservable) {
   const std::string circuitId = "Memory(+Z)";
   const PauliEigenstate initialization{{{0}, {'Z', true}}};
@@ -278,6 +396,9 @@ TEST_F(SteaneCodeTest, IdealObservableCircuitsAppendMeasurementsOnlyForEmptyObse
       << "Non-empty ideal observables should remain exact Pauli-expectation peeks.";
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify empty ideal observable corrects residual single Pauli before peeking.
+////////////////////////////////////////////////////////////
 TEST_F(SteaneCodeTest, EmptyIdealObservableCorrectsResidualSinglePauliBeforePeeking) {
   const std::string circuitId = "Memory(+Z)";
   const PauliEigenstate initialization{{{0}, {'Z', true}}};
@@ -303,6 +424,9 @@ TEST_F(SteaneCodeTest, EmptyIdealObservableCorrectsResidualSinglePauliBeforePeek
   EXPECT_NEAR(fidelity, 1.0, 1e-12);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify nonempty ideal observable corrects residual single Pauli before peeking.
+////////////////////////////////////////////////////////////
 TEST_F(SteaneCodeTest, NonemptyIdealObservableCorrectsResidualSinglePauliBeforePeeking) {
   const std::string circuitId = "Memory(+Z)";
   const PauliEigenstate initialization{{{0}, {'Z', true}}};
@@ -328,6 +452,9 @@ TEST_F(SteaneCodeTest, NonemptyIdealObservableCorrectsResidualSinglePauliBeforeP
   EXPECT_NEAR(projectedExpectation, 1.0, 1e-12);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify coherent unitary ideal observable returns fractional exact expectation.
+////////////////////////////////////////////////////////////
 TEST_F(SteaneCodeTest, CoherentUnitaryIdealObservableReturnsFractionalExactExpectation) {
   const double stateVectorExpectation = RunSteaneUnitaryMemoryExpectation("StateVector");
   const double densityMatrixExpectation = RunSteaneUnitaryMemoryExpectation("DensityMatrix");
@@ -341,6 +468,9 @@ TEST_F(SteaneCodeTest, CoherentUnitaryIdealObservableReturnsFractionalExactExpec
   EXPECT_NEAR(stateVectorExpectation, densityMatrixExpectation, 1e-10);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify noisy observable path still records destructive measurements.
+////////////////////////////////////////////////////////////
 TEST_F(SteaneCodeTest, NoisyObservablePathStillRecordsDestructiveMeasurements) {
   const std::string circuitId = "NoisyObservable(+Z)";
   const PauliEigenstate initialization{{{0}, {'Z', true}}};
@@ -360,6 +490,9 @@ TEST_F(SteaneCodeTest, NoisyObservablePathStillRecordsDestructiveMeasurements) {
   EXPECT_TRUE(steane.RunNoisyObservableRecordsMeasurement(noise, initialization));
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify native measured body decode tolerates missing initialization measurements.
+////////////////////////////////////////////////////////////
 TEST_F(SteaneCodeTest, NativeMeasuredBodyDecodeToleratesMissingInitializationMeasurements) {
   const std::string circuitId = "Memory(+Z)";
   const PauliEigenstate initialization{{{0}, {'Z', true}}};
@@ -382,7 +515,10 @@ TEST_F(SteaneCodeTest, NativeMeasuredBodyDecodeToleratesMissingInitializationMea
   EXPECT_EQ(std::abs(logicalRegister.at(logicalQubit)), 1);
 }
 
-TEST_F(SteaneCodeTest, SyndromeScheduleUsesZThenXOrdering) {
+////////////////////////////////////////////////////////////
+/// @brief Check the syndrome schedule's four-qubit H layers and total Z-measurement count.
+////////////////////////////////////////////////////////////
+TEST_F(SteaneCodeTest, SyndromeScheduleHasTwoHadamardLayersAndMeasurements) {
   Encoding encoding("SteaneCode(1|3)", "StabilizerState");
   Noise noise("Depolarizing[GateLevel]", TEST_NOISE_RANGE);
   InitializeSteaneEncoding(encoding, noise, {{{"H", {{0}}}}});
@@ -411,6 +547,9 @@ TEST_F(SteaneCodeTest, SyndromeScheduleUsesZThenXOrdering) {
   EXPECT_EQ(totalMz, 72);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify gate level memory Pauli components expose appendix fault location count.
+////////////////////////////////////////////////////////////
 TEST_F(SteaneCodeTest, GateLevelMemoryPauliComponentsExposeAppendixFaultLocationCount) {
   constexpr int expectedFaultLocations = 223;
 
@@ -448,6 +587,9 @@ TEST_F(SteaneCodeTest, GateLevelMemoryPauliComponentsExposeAppendixFaultLocation
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify MWPM initializes from fault outcomes.
+////////////////////////////////////////////////////////////
 TEST_F(SteaneCodeTest, MwpmInitializesFromFaultOutcomes) {
   ApplyTestPathRedirects();
   constexpr const char* circuitIdentifier =
@@ -499,6 +641,9 @@ TEST_F(SteaneCodeTest, MwpmInitializesFromFaultOutcomes) {
   EXPECT_GT(outcomeColumns, 0U);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify decode observables includes MWPM decoder.
+////////////////////////////////////////////////////////////
 TEST_F(SteaneCodeTest, DecodeObservablesIncludesMwpmDecoder) {
   Encoding encoding("SteaneCode(1|1)", "StabilizerState");
   Noise noise("Depolarizing[Phenomenological]", TEST_NOISE_RANGE);
@@ -514,7 +659,7 @@ TEST_F(SteaneCodeTest, DecodeObservablesIncludesMwpmDecoder) {
       << "Expected phenomenological localized fault sites on the encoded Steane circuit";
   const auto results = encoding().Run(noise, decoding);
 
-  EXPECT_TRUE(results.contains("MWPM"));
-  EXPECT_TRUE(results.contains(NATIVE_DECODER_IDENTIFIER));
-  EXPECT_FALSE(results.at("MWPM").empty());
+  EXPECT_TRUE(results.acceptedTrials.contains("MWPM"));
+  EXPECT_TRUE(results.acceptedTrials.contains(NATIVE_DECODER_IDENTIFIER));
+  EXPECT_FALSE(results.acceptedTrials.at("MWPM").empty());
 }

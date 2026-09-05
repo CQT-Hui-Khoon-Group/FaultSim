@@ -41,18 +41,24 @@ bool TestDebugOutputEnabled() {
 ///////////////////////////////////////////
 class StabilizerStateDebugTest : public ::testing::Test {
 protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Initialize the per-test fixtures and test environment.
+    ////////////////////////////////////////////////////////////
     void SetUp() override {
         rng.seed(42); // Fixed seed for reproducible tests
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief No-op fixture hook; this fixture needs no shared cleanup.
+    ////////////////////////////////////////////////////////////
     void TearDown() override {
         // Clean up any test data
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Compares two stabilizer states via their normalized inner product.
+    /// @brief Compare the StabilizerState::InnerProduct result with unity.
     ///
-    /// Treats states as equivalent when `|⟨ψ₁|ψ₂⟩ - 1| < 1e-10`.
+    /// Uses an absolute tolerance of 1e-10 on the backend's canonical-row comparison.
     ///
     /// @param state1 First state.
     /// @param state2 Second state.
@@ -80,6 +86,9 @@ protected:
         std::cout << "Number of qubits: " << state.GetNumQubits() << std::endl;
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Random engine used to construct simulator or circuit fixtures.
+    ////////////////////////////////////////////////////////////
     std::mt19937 rng;
 };
 
@@ -375,25 +384,24 @@ TEST_F(StabilizerStateDebugTest, BasicGateProperties) {
 ///////////////////////////////////////////
 /// @brief Test measurement consistency
 ///
-/// This test checks that measurements are consistent and return
-/// valid results.
+/// Checks result size and the prepared eigenvalue sign in each Pauli basis.
 ///////////////////////////////////////////
-TEST_F(StabilizerStateDebugTest, MeasurementConsistency) {
+TEST_F(StabilizerStateDebugTest, PauliEigenstateMeasurementsReturnPreparedSigns) {
     // Test measuring |0⟩ in Z basis should give +1
     StabilizerState state1(1, rng);
     // |0⟩ is the default state
     
     auto results = state1.MZ({0});
-    EXPECT_EQ(results.size(), 1);
-    EXPECT_TRUE(results[0] == 1 || results[0] == -1) << "Z measurement should return +1 or -1";
+    ASSERT_EQ(results.size(), 1);
+    EXPECT_EQ(results[0], 1);
     
     // Test measuring |+⟩ in X basis should give +1
     StabilizerState state2(1, rng);
     state2.H({0}); // |+⟩
     
     auto results2 = state2.MX({0});
-    EXPECT_EQ(results2.size(), 1);
-    EXPECT_TRUE(results2[0] == 1 || results2[0] == -1) << "X measurement should return +1 or -1";
+    ASSERT_EQ(results2.size(), 1);
+    EXPECT_EQ(results2[0], 1);
     
     // Test measuring |-⟩ in X basis should give -1
     StabilizerState state3(1, rng);
@@ -401,8 +409,8 @@ TEST_F(StabilizerStateDebugTest, MeasurementConsistency) {
     state3.Z({0}); // |-⟩
     
     auto results3 = state3.MX({0});
-    EXPECT_EQ(results3.size(), 1);
-    EXPECT_TRUE(results3[0] == 1 || results3[0] == -1) << "X measurement should return +1 or -1";
+    ASSERT_EQ(results3.size(), 1);
+    EXPECT_EQ(results3[0], -1);
     
     // Test measuring |+i⟩ in Y basis should give +1
     StabilizerState state4(1, rng);
@@ -410,6 +418,6 @@ TEST_F(StabilizerStateDebugTest, MeasurementConsistency) {
     state4.S({0}); // |+i⟩
     
     auto results4 = state4.MY({0});
-    EXPECT_EQ(results4.size(), 1);
-    EXPECT_TRUE(results4[0] == 1 || results4[0] == -1) << "Y measurement should return +1 or -1";
+    ASSERT_EQ(results4.size(), 1);
+    EXPECT_EQ(results4[0], 1);
 }

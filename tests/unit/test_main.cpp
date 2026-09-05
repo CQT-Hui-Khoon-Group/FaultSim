@@ -12,6 +12,7 @@
 #include <gtest/gtest.h>
 #include <Main.hpp>
 #include <Simulation/Configurator/Configurator.hpp>
+#include <Simulation/Experiment/ExperimentHelpers.hpp>
 #include <Simulation/Numerics/Statistics.hpp>
 #include <Simulation/Utility/Utility.hpp>
 #include <test_paths.hpp>
@@ -35,6 +36,9 @@ namespace {
 ///////////////////////////////////////////
 class TestPathEnvironment : public ::testing::Environment {
  public:
+  ////////////////////////////////////////////////////////////
+  /// @brief Initialize the per-test fixtures and test environment.
+  ////////////////////////////////////////////////////////////
   void SetUp() override {
     ApplyTestPathRedirects();
   }
@@ -44,24 +48,40 @@ class TestPathEnvironment : public ::testing::Environment {
 /// @brief Re-applies `Testing/` path redirects before every test.
 ///
 /// `Configurator` and similar code reload `Results/`, `Data/`, and `Resources/` from INI
-/// files; this listener prevents later tests from writing outside `Testing/`.
+/// files; this listener resets those globals at each test's start. A test can
+/// subsequently change them again.
 ////////////////////////////////////////////////////////////
 class TestPathResetListener : public ::testing::EmptyTestEventListener {
  public:
+  ////////////////////////////////////////////////////////////
+  /// @brief Restore the shared Testing path globals before each test; test metadata is unused.
+  ////////////////////////////////////////////////////////////
   void OnTestStart(
       const ::testing::TestInfo&) override {
     ApplyTestPathRedirects();
   }
 };
 
+////////////////////////////////////////////////////////////
+/// @brief Static registrar for the per-test path-reset listener.
+////////////////////////////////////////////////////////////
 struct TestPathResetListenerRegistrar {
+  ////////////////////////////////////////////////////////////
+  /// @brief Install the listener that restores test path globals before each test.
+  ////////////////////////////////////////////////////////////
   TestPathResetListenerRegistrar() {
     ::testing::UnitTest::GetInstance()->listeners().Append(new TestPathResetListener);
   }
 };
 
+////////////////////////////////////////////////////////////
+/// @brief Static registration of the per-test path-reset listener.
+////////////////////////////////////////////////////////////
 const TestPathResetListenerRegistrar TEST_PATH_RESET_LISTENER_REGISTRAR;
 
+////////////////////////////////////////////////////////////
+/// @brief GoogleTest-owned environment that initializes the shared test paths.
+////////////////////////////////////////////////////////////
 ::testing::Environment* const TEST_PATH_ENVIRONMENT =
     ::testing::AddGlobalTestEnvironment(new TestPathEnvironment());
 
@@ -74,6 +94,9 @@ const TestPathResetListenerRegistrar TEST_PATH_RESET_LISTENER_REGISTRAR;
 ///////////////////////////////////////////
 class MainTest : public ::testing::Test {
 protected:
+    ////////////////////////////////////////////////////////////
+  /// @brief Initialize the shared runtime paths before the test suite.
+    ////////////////////////////////////////////////////////////
     void SetUp() override {
         // Create temporary test directory
         testDir = std::filesystem::temp_directory_path() / "FaultSimMainTest";
@@ -81,11 +104,23 @@ protected:
         std::filesystem::create_directories(testDir);
     }
     
+    ////////////////////////////////////////////////////////////
+    /// @brief Remove the fixture directory and its contents.
+    ////////////////////////////////////////////////////////////
     void TearDown() override {
         // Clean up test directory
         std::filesystem::remove_all(testDir);
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Write a minimal executable-run configuration under the fixture directory.
+    ///
+    /// @param filename Fixture filename.
+    /// @param simulate Whether the generated configuration enables simulation.
+    /// @param visualize Whether the generated configuration enables visualization.
+    /// @param valid Whether to write the valid configuration variant.
+    /// @return Path to the written INI file.
+    ////////////////////////////////////////////////////////////
     std::filesystem::path WriteExecutionConfig(
         const std::string& filename,
         bool simulate,
@@ -143,6 +178,12 @@ protected:
         return configPath;
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Invoke FaultSim in the fixture directory and redirect output to FaultSim.log.
+    ///
+    /// @param configPath Configuration file passed to the executable.
+    /// @return Exit status reported by the command invocation.
+    ////////////////////////////////////////////////////////////
     int RunFaultSim(
         const std::filesystem::path& configPath) const {
         const std::filesystem::path executablePath = FAULTSIM_EXECUTABLE_PATH;
@@ -163,6 +204,9 @@ protected:
 #endif
     }
     
+    ////////////////////////////////////////////////////////////
+    /// @brief Directory holding per-test fixture files.
+    ////////////////////////////////////////////////////////////
     std::filesystem::path testDir;
 };
 
@@ -186,17 +230,43 @@ TEST_F(MainTest, InvalidConfigurationExitsWithFailure) {
 }
 
 ///////////////////////////////////////////
-/// @brief A valid minimal simulation returns a successful process status.
+/// @brief A CLI simulation writes one ideal zero-fault trial at each of two physical-metric points.
 ///////////////////////////////////////////
 TEST_F(MainTest, ValidSimulationExitsWithSuccess) {
     const auto configPath =
         WriteExecutionConfig("simulation.ini", true, false, true);
 
-    EXPECT_EQ(RunFaultSim(configPath), EXIT_SUCCESS);
+    ASSERT_EQ(RunFaultSim(configPath), EXIT_SUCCESS);
+    ASSERT_TRUE(std::filesystem::exists(testDir / "Data"));
+    std::size_t statisticsFiles = 0;
+    std::size_t trialFiles = 0;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(testDir / "Data")) {
+        if (!entry.is_regular_file()) {
+            continue;
+        }
+        if (entry.path().filename() == "0_cumulative_stats.bin") {
+            const auto stats = ReadExperimentStatsFromFile(entry.path());
+            EXPECT_DOUBLE_EQ(stats.totalNumTrials, 1.0);
+            EXPECT_DOUBLE_EQ(stats.totalWeightSum, 1.0);
+            EXPECT_DOUBLE_EQ(stats.totalExpectationSum, 1.0);
+            ++statisticsFiles;
+        } else if (entry.path().filename() == "0_data.bin.zst") {
+            std::ifstream input(entry.path(), std::ios::binary);
+            std::vector<TrialData> trials;
+            ASSERT_TRUE(ReadCompressedTrialDataBatch(input, trials));
+            ASSERT_EQ(trials.size(), 1u);
+            EXPECT_DOUBLE_EQ(trials.front().trialWeight, 1.0);
+            EXPECT_DOUBLE_EQ(trials.front().trialExpectation, 1.0);
+            EXPECT_FALSE(ReadCompressedTrialDataBatch(input, trials));
+            ++trialFiles;
+        }
+    }
+    EXPECT_EQ(statisticsFiles, 2u);
+    EXPECT_EQ(trialFiles, 2u);
 }
 
 ///////////////////////////////////////////
-/// @brief A valid channel diagnostic visualization returns success.
+/// @brief A CLI channel diagnostic writes nonempty PNG images with valid signatures.
 ///////////////////////////////////////////
 TEST_F(MainTest, ValidVisualizationExitsWithSuccess) {
 #if !defined(_WIN32)
@@ -208,15 +278,29 @@ TEST_F(MainTest, ValidVisualizationExitsWithSuccess) {
     const auto configPath =
         WriteExecutionConfig("visualization.ini", false, true, true);
 
-    EXPECT_EQ(RunFaultSim(configPath), EXIT_SUCCESS);
+    ASSERT_EQ(RunFaultSim(configPath), EXIT_SUCCESS);
+    const auto outputRoot = testDir / "Results" / "Visualizations";
+    ASSERT_TRUE(std::filesystem::exists(outputRoot));
+    std::size_t pngCount = 0;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(outputRoot)) {
+        if (!entry.is_regular_file() || entry.path().extension() != ".png") {
+            continue;
+        }
+        ASSERT_GT(entry.file_size(), 8u);
+        std::ifstream image(entry.path(), std::ios::binary);
+        std::string signature(8, '\0');
+        image.read(signature.data(), 8);
+        ASSERT_EQ(image.gcount(), 8);
+        EXPECT_EQ(signature, std::string("\x89PNG\r\n\x1a\n", 8));
+        ++pngCount;
+    }
+    EXPECT_GT(pngCount, 0u);
 }
 
 ///////////////////////////////////////////
-/// @brief main function parameter validation
-///
-/// Verifies main function parameter validation using explicit assertions in this test.
+/// @brief Check example parameter literals and generic identifier splitting without invoking Main.
 ///////////////////////////////////////////
-TEST_F(MainTest, MainFunctionParameterValidation) {
+TEST_F(MainTest, ExampleIdentifiersSplitIntoTypeAndArguments) {
     // Test valid parameters for the main function
     std::string circuitName = "Memory(+X)";
     std::string encodingScheme = "RotatedSurfaceCode(qubits=5,depth=10)";
@@ -257,82 +341,12 @@ TEST_F(MainTest, MainFunctionParameterValidation) {
     EXPECT_EQ(noiseArgs, "X:1|Y:1|Z:1");
 }
 
-///////////////////////////////////////////
-/// @brief main function noise parameter generation
-///
-/// Verifies main function noise parameter generation using explicit assertions in this test.
-///////////////////////////////////////////
-TEST_F(MainTest, MainFunctionNoiseParameterGeneration) {
-    // Test various noise ranges
-    std::vector<std::tuple<double, double, std::size_t>> testRanges = {
-        {0.001, 0.01, 5},
-        {0.01, 0.1, 10},
-        {0.1, 1.0, 20},
-        {0.0, 1.0, 100}
-    };
-    
-    for (const auto& noiseRange : testRanges) {
-        auto [min, max, resolution] = noiseRange;
-        
-        // Test that the range parameters are valid
-        EXPECT_GE(min, 0.0);
-        EXPECT_LE(max, 1.0);
-        EXPECT_GT(resolution, 0);
-        EXPECT_LE(min, max);
-        
-        // Test that we can generate a simple range manually
-        if (resolution > 1) {
-            double stepSize = (max - min) / (resolution - 1);
-            EXPECT_GT(stepSize, 0.0);
-            
-            // Test first and last values
-            double firstValue = min;
-            double lastValue = min + (resolution - 1) * stepSize;
-            EXPECT_DOUBLE_EQ(firstValue, min);
-            EXPECT_NEAR(lastValue, max, 1e-10);
-        } else {
-            // Single point case
-            EXPECT_DOUBLE_EQ(min, max);
-        }
-    }
-}
+
 
 ///////////////////////////////////////////
-/// @brief main function fault distribution analysis
-///
-/// Verifies main function fault distribution analysis using explicit assertions in this test.
+/// @brief Check finite nonnegative weighted and unweighted means for example datasets.
 ///////////////////////////////////////////
-TEST_F(MainTest, MainFunctionFaultDistributionAnalysis) {
-    // Test basic fault count validation
-    std::vector<std::size_t> testFaultCounts = {0, 1, 5, 10, 100, 1000};
-    
-    for (std::size_t faultCount : testFaultCounts) {
-        // Test that fault counts are reasonable
-        EXPECT_GE(faultCount, 0U);
-        EXPECT_LE(faultCount, 10000U); // Reasonable upper bound
-        
-        // Test that we can perform basic operations on fault counts
-        if (faultCount > 0) {
-            EXPECT_GT(faultCount, 0);
-        }
-    }
-    
-    // Test basic noise parameter validation
-    std::vector<double> testNoiseParams = {0.001, 0.01, 0.05, 0.1, 0.5, 1.0};
-    
-    for (double noiseParam : testNoiseParams) {
-        EXPECT_GE(noiseParam, 0.0);
-        EXPECT_LE(noiseParam, 1.0);
-        EXPECT_TRUE(std::isfinite(noiseParam));
-    }
-}
-
-///////////////////////////////////////////
-/// @brief main function statistical computations
-///
-/// Verifies main function statistical computations using explicit assertions in this test.
-///////////////////////////////////////////
-TEST_F(MainTest, MainFunctionStatisticalComputations) {
+TEST_F(MainTest, WeightedAndUnweightedMeansAreFinite) {
     // Test with various data sets
     std::vector<std::vector<double>> testDataSets = {
         {1.0, 2.0, 3.0, 4.0, 5.0},
@@ -367,11 +381,9 @@ TEST_F(MainTest, MainFunctionStatisticalComputations) {
 }
 
 ///////////////////////////////////////////
-/// @brief main function confidence interval calculations
-///
-/// Verifies main function confidence interval calculations using explicit assertions in this test.
+/// @brief Check that means lie within the input range; confidence levels are not used.
 ///////////////////////////////////////////
-TEST_F(MainTest, MainFunctionConfidenceIntervalCalculations) {
+TEST_F(MainTest, ArithmeticMeansStayWithinInputBounds) {
     // Test with various data sets and confidence levels
     std::vector<std::vector<double>> testDataSets = {
         {1.0, 2.0, 3.0, 4.0, 5.0},
@@ -385,7 +397,7 @@ TEST_F(MainTest, MainFunctionConfidenceIntervalCalculations) {
     for (const auto& data : testDataSets) {
         for (const auto& confidence : confidenceLevels) {
             (void)confidence; // Suppress unused variable warning
-            // Note: ConfidenceInterval function not available, testing basic statistics instead
+            // This test exercises Mean rather than a confidence-interval estimator.
             double mean = Mean(data);
             
             // Basic validation
@@ -401,56 +413,11 @@ TEST_F(MainTest, MainFunctionConfidenceIntervalCalculations) {
     }
 }
 
-///////////////////////////////////////////
-/// @brief main function batch execution parameters
-///
-/// Verifies main function batch execution parameters using explicit assertions in this test.
-///////////////////////////////////////////
-TEST_F(MainTest, MainFunctionBatchExecutionParameters) {
-    // Test basic batch parameter validation
-    std::vector<std::size_t> testBatchSizes = {1, 10, 100, 1000};
-    
-    for (std::size_t batchSize : testBatchSizes) {
-        EXPECT_GT(batchSize, 0U);
-        EXPECT_LE(batchSize, 10000U); // Reasonable upper bound
-        
-        // Test that we can perform basic operations on batch sizes
-        
-        // Test parallel execution flags
-        std::vector<bool> parallelFlags = {false, true};
-        for (bool parallel : parallelFlags) {
-            EXPECT_TRUE(parallel == false || parallel == true);
-        }
-    }
-    
-    // Test basic statistical validation
-    std::vector<std::vector<double>> testDataSets = {
-        {1.0, 2.0, 3.0, 4.0, 5.0},
-        {0.1, 0.2, 0.3, 0.4, 0.5}
-    };
-    
-    for (const auto& data : testDataSets) {
-        EXPECT_FALSE(data.empty());
-        EXPECT_GE(data.size(), 2); // Need at least 2 points for variance
-        
-        // Test basic statistics
-        double sum = 0.0;
-        for (double value : data) {
-            sum += value;
-            EXPECT_TRUE(std::isfinite(value));
-        }
-        
-        double mean = sum / data.size();
-        EXPECT_TRUE(std::isfinite(mean));
-    }
-}
 
 ///////////////////////////////////////////
-/// @brief main function parameter combination validation
-///
-/// Verifies main function parameter combination validation using explicit assertions in this test.
+/// @brief Split example identifiers across parameter combinations without constructing components.
 ///////////////////////////////////////////
-TEST_F(MainTest, MainFunctionParameterCombinationValidation) {
+TEST_F(MainTest, ExampleComponentNamesParseAcrossCombinations) {
     // Test that parameter combinations work together
     std::vector<std::string> circuitNames = {
         "Random(Uniform|5|10|1|0)",
@@ -514,67 +481,11 @@ TEST_F(MainTest, MainFunctionParameterCombinationValidation) {
     }
 }
 
-///////////////////////////////////////////
-/// @brief main function edge cases and boundary conditions
-///
-/// Verifies main function edge cases and boundary conditions using explicit assertions in this test.
-///////////////////////////////////////////
-TEST_F(MainTest, MainFunctionEdgeCasesAndBoundaryConditions) {
-    // Test edge case parameter values
-    std::vector<double> edgeCaseNoise = {1e-9, 1e-6, 0.999, 0.9999};
-    
-    for (double noise : edgeCaseNoise) {
-        EXPECT_GE(noise, 0.0);
-        EXPECT_LE(noise, 1.0);
-        
-        // Test that edge cases work with basic mathematical operations
-        EXPECT_TRUE(std::isfinite(noise));
-        EXPECT_TRUE(std::isfinite(noise * 2));
-        EXPECT_TRUE(std::isfinite(noise * 3));
-    }
-    
-    // Test boundary resolution values
-    std::vector<std::size_t> boundaryResolutions = {1, 2, 100, 1000};
-    
-    for (std::size_t resolution : boundaryResolutions) {
-        EXPECT_GT(resolution, 0);
-        
-        // Test that resolution works with basic range generation
-        std::tuple<double, double, std::size_t> testRange = {0.001, 0.1, resolution};
-        auto [min, max, res] = testRange;
-        EXPECT_EQ(res, resolution);
-        
-        if (resolution > 1) {
-            double stepSize = (max - min) / (resolution - 1);
-            EXPECT_GT(stepSize, 0.0);
-            
-            // Test that we can generate the correct number of points
-            std::vector<double> generatedParams;
-            for (std::size_t i = 0; i < resolution; ++i) {
-                double param = min + i * stepSize;
-                generatedParams.push_back(param);
-            }
-            
-            EXPECT_EQ(generatedParams.size(), resolution);
-            EXPECT_DOUBLE_EQ(generatedParams.front(), min);
-            EXPECT_DOUBLE_EQ(generatedParams.back(), max);
-        }
-    }
-    
-    // Test with minimal valid parameters
-    std::tuple<double, double, std::size_t> minimalRange = {0.1, 0.1, 1};
-    auto [min, max, res] = minimalRange;
-    EXPECT_EQ(res, 1);
-    EXPECT_DOUBLE_EQ(min, max);
-    EXPECT_DOUBLE_EQ(min, 0.1);
-}
 
 ///////////////////////////////////////////
-/// @brief main function performance characteristics
-///
-/// Verifies main function performance characteristics using explicit assertions in this test.
+/// @brief Require 1,000 rounds of three identifier parses to finish within 10 milliseconds.
 ///////////////////////////////////////////
-TEST_F(MainTest, MainFunctionPerformanceCharacteristics) {
+TEST_F(MainTest, ThreeThousandIdentifierParsesFinishWithinTenMilliseconds) {
     // Test that parameter parsing is fast
     auto start = std::chrono::high_resolution_clock::now();
     
@@ -599,55 +510,6 @@ TEST_F(MainTest, MainFunctionPerformanceCharacteristics) {
     auto end = std::chrono::high_resolution_clock::now();
     auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
     
-    // 1000 parses should be very fast (less than 10 milliseconds)
+    // The loop performs three parses in each of 1,000 iterations.
     EXPECT_LT(duration.count(), 10000);
-}
-
-///////////////////////////////////////////
-/// @brief main function error handling
-///
-/// Verifies main function error handling using explicit assertions in this test.
-///////////////////////////////////////////
-TEST_F(MainTest, MainFunctionErrorHandling) {
-    // Test with invalid parameters
-    std::vector<std::string> invalidCircuits = {
-        "InvalidCircuit",
-        "Memory(InvalidState)",
-        "Random(Invalid)"
-    };
-    
-    for (const auto& circuit : invalidCircuits) {
-        auto [type, args] = ParseParameterizedIdentifier(circuit);
-        
-        if (type == "Memory" && args.find("Invalid") != std::string::npos) {
-            EXPECT_TRUE(true); // Invalid state detected
-        } else if (type == "Random" && args.find("Invalid") != std::string::npos) {
-            EXPECT_TRUE(true); // Invalid random circuit argument detected
-        } else if (type == "InvalidCircuit") {
-            EXPECT_TRUE(true); // Invalid circuit type detected
-        }
-    }
-    
-    // Test with invalid noise ranges
-    std::vector<std::tuple<double, double, std::size_t>> invalidRanges = {
-        {-0.1, 0.1, 10},  // Negative minimum
-        {0.1, 1.1, 10},   // Maximum > 1
-        {0.5, 0.1, 10},   // Min > Max
-        {0.1, 0.5, 0}     // Zero resolution
-    };
-    
-    for (const auto& range : invalidRanges) {
-        auto [min, max, resolution] = range;
-        
-        // Test that invalid ranges are detected
-        if (min < 0.0) {
-            EXPECT_TRUE(true); // Negative minimum detected
-        } else if (max > 1.0) {
-            EXPECT_TRUE(true); // Maximum > 1 detected
-        } else if (min > max) {
-            EXPECT_TRUE(true); // Min > Max detected
-        } else if (resolution <= 0) {
-            EXPECT_TRUE(true); // Zero resolution detected
-        }
-    }
 }

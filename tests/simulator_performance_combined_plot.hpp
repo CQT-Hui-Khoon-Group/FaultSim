@@ -11,15 +11,22 @@
 /// @brief Outcome of attempting the combined simulator performance plot.
 ////////////////////////////////////////////////////////////
 enum class CombinedPlotResult {
+  ////////////////////////////////////////////////////////////
   /// Plot data were found and the combined plot was written.
+  ////////////////////////////////////////////////////////////
   generated,
+  ////////////////////////////////////////////////////////////
   /// No input plot data were available, so no plot was generated.
+  ////////////////////////////////////////////////////////////
   skippedNoData,
 };
 
 ////////////////////////////////////////////////////////////
 /// @brief Builds `Visualizations/Performance/Combined/Runtime_vs_QubitCount.png`
 ///        from `CollatedData/Performance/*/Plot_Data.txt`.
+/// Considers the three state backends. A file must begin with at least one readable
+/// four-double record; missing, unreadable, or nonnumeric-leading files are skipped.
+/// Plots means only, without the stored confidence bounds.
 ///
 /// @return `generated` or `skippedNoData`.
 ////////////////////////////////////////////////////////////

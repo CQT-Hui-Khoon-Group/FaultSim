@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <exception>
@@ -25,6 +26,7 @@
 #include <limits>
 #include <map>
 #include <mutex>
+#include <random>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -41,7 +43,7 @@ ErrorCorrectionCodeBase::ErrorCorrectionCodeBase(
   distancePreservingDecoderIdentifiers.insert("MWPM");
 }
 
-std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> ErrorCorrectionCodeBase::Run(
+EncodingRunResult ErrorCorrectionCodeBase::Run(
     Noise& noise,
     Decoding& decoding,
     const std::string& simulatorIdentifier) {
@@ -49,56 +51,64 @@ std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> Erro
     throw std::runtime_error("ErrorCorrectionCodeBase must be initialized before running");
   }
 
+  EncodingRunResult results;
+  std::mt19937_64 acceptanceRng(std::random_device{}());
   const auto& encodedCircuitRef = encodedCircuit;
-  std::uint64_t rejectedAttempts = 0;
-  for (;;) {
-    const auto& [faultConfiguration, trialWeight] = noise.localization().SampleCircuit();
-    std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> attemptResults;
-    bool accepted = true;
+  for (const auto& [initialization, observableConfigs] : circuitConfigurations) {
+    for (;;) {
+      const auto& [faultConfiguration, trialWeight] = noise.localization().SampleCircuit();
+      if (Verbose()) {
+        std::filesystem::path faultTex = LOGGING_PATH / "CircuitDiagrams" / GetEncodingIdentifier(true) /
+            noise.GetNoiseCacheIdentifier(true) /
+            noise.GetPhysicalMetric(true) / "NoisePlacement" / noise.GetNoisePlacementIdentifier() /
+            ("fault_trial_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tex");
+        std::filesystem::create_directories(faultTex.parent_path());
+        CircuitDiagramExportParams faultParams;
+        faultParams.outputTex = std::move(faultTex);
+        faultParams.mode = CircuitDiagramMode::FaultTrial;
+        faultParams.encodedCircuit = &encodedCircuitRef;
+        faultParams.evolveBatches =
+            BuildEvolveBatchesErrorCorrectionCodeBase(encodedCircuitRef, noisyObservables);
+        faultParams.faultConfiguration = &faultConfiguration;
+        faultParams.encodedLocalizedSchedule = &noise.localization().GetEncodedLocalizedSchedule();
+        ExportCircuitDiagram(faultParams);
+      }
 
-    if (Verbose()) {
-      std::filesystem::path faultTex = LOGGING_PATH / "CircuitDiagrams" / GetEncodingIdentifier(true) /
-          noise.GetNoiseCacheIdentifier(true) /
-          noise.GetPhysicalMetric(true) / "NoisePlacement" / noise.GetNoisePlacementIdentifier() /
-          ("fault_trial_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tex");
-      std::filesystem::create_directories(faultTex.parent_path());
-      CircuitDiagramExportParams faultParams;
-      faultParams.outputTex = std::move(faultTex);
-      faultParams.mode = CircuitDiagramMode::FaultTrial;
-      faultParams.encodedCircuit = &encodedCircuitRef;
-      faultParams.evolveBatches =
-          BuildEvolveBatchesErrorCorrectionCodeBase(encodedCircuitRef, noisyObservables);
-      faultParams.faultConfiguration = &faultConfiguration;
-      faultParams.encodedLocalizedSchedule = &noise.localization().GetEncodedLocalizedSchedule();
-      ExportCircuitDiagram(faultParams);
-    }
-
-    for (const auto& [initialization, observableConfigs] : circuitConfigurations) {
       Simulator bodyState(simulatorIdentifier, encodedQubitCount);
-
       std::size_t endingCycleIndex = encodedCircuitRef.size();
       if (!noisyInitalization) {
         bodyState = encodedIdealInitalizationStates.at(initialization);
         bodyState.ReseedMeasurementRNG();
       }
       if (noisyObservables) {
-        endingCycleIndex--;
+        --endingCycleIndex;
       }
 
-      for (std::size_t cycle = 0; cycle < endingCycleIndex; ++cycle) {
-        const auto& encodedLogicalInstructionCycleCircuits = encodedCircuitRef[cycle];
-        bodyState().Evolve(encodedLogicalInstructionCycleCircuits, faultConfiguration, noise);
+      const double configurationAcceptanceProbability = EvolveAttemptAndConditionOnAcceptance(
+          bodyState, initialization, faultConfiguration, noise, endingCycleIndex);
+      // Inspect the exponent directly because this translation unit permits fast-math.
+      if ((std::bit_cast<std::uint64_t>(configurationAcceptanceProbability) & 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL ||
+          configurationAcceptanceProbability < 0.0 ||
+          configurationAcceptanceProbability > 1.0) {
+        throw std::runtime_error("ErrorCorrectionCodeBase::Run: invalid configuration acceptance probability");
       }
-
-      if (!FinalizeAttemptAndCheckAcceptance(bodyState, initialization)) {
-        accepted = false;
-        break;
+      const bool accepted =
+          std::bernoulli_distribution(configurationAcceptanceProbability)(acceptanceRng);
+      if (!accepted) {
+        for (const auto& [observable, circuitConfig] : observableConfigs) {
+          (void)(observable);
+          for (const auto& decoderIdentifier : decoding.GetDecoderIdentifiers()) {
+            results.rejectedConfigurations[decoderIdentifier][circuitConfig].push_back(faultConfiguration);
+          }
+        }
+        continue;
       }
 
       for (const auto& [observable, circuitConfig] : observableConfigs) {
         Simulator readoutState = bodyState;
         TrialData trialData;
         trialData.trialWeight = trialWeight;
+        trialData.configurationAcceptanceProbability = configurationAcceptanceProbability;
         trialData.SetFaultConfiguration(faultConfiguration);
 
         if (noisyObservables) {
@@ -116,7 +126,7 @@ std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> Erro
             }
             TrialData decoderTrialData = trialData;
             decoderTrialData.trialExpectation = trialSample;
-            attemptResults[decoderIdentifier][circuitConfig] = std::move(decoderTrialData);
+            results.acceptedTrials[decoderIdentifier][circuitConfig] = std::move(decoderTrialData);
           }
         } else if (observable.second.empty()) {
           const auto& observableMeasurmentCircuits =
@@ -129,7 +139,7 @@ std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> Erro
             TrialData decoderTrialData = trialData;
             decoderTrialData.trialExpectation =
                 ComputeSampleFidelity(initialization, logicalQubits, logicalRegister);
-            attemptResults[decoderIdentifier][circuitConfig] = std::move(decoderTrialData);
+            results.acceptedTrials[decoderIdentifier][circuitConfig] = std::move(decoderTrialData);
           }
         } else {
           const auto& decoderLogicalExpectations =
@@ -140,34 +150,27 @@ std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> Erro
             TrialData decoderTrialData = trialData;
             decoderTrialData.trialExpectation =
                 std::abs(1.0 + (eigenspaceSign * logicalExpectation)) / 2.0;
-            attemptResults[decoderIdentifier][circuitConfig] = std::move(decoderTrialData);
+            results.acceptedTrials[decoderIdentifier][circuitConfig] = std::move(decoderTrialData);
           }
         }
       }
+      break;
     }
-
-    if (!accepted) {
-      ++rejectedAttempts;
-      continue;
-    }
-
-    for (auto& [decoderIdentifier, circuitResults] : attemptResults) {
-      (void)(decoderIdentifier);
-      for (auto& [circuitConfig, trialData] : circuitResults) {
-        (void)(circuitConfig);
-        trialData.numRejections = rejectedAttempts;
-      }
-    }
-    return attemptResults;
   }
+  return results;
 }
 
-bool ErrorCorrectionCodeBase::FinalizeAttemptAndCheckAcceptance(
+double ErrorCorrectionCodeBase::EvolveAttemptAndConditionOnAcceptance(
     Simulator& state,
-    const PauliEigenstate& initialization) const {
-  (void)(state);
+    const PauliEigenstate& initialization,
+    const SampledFaultConfiguration& faultConfiguration,
+    Noise& noise,
+    const std::size_t endingCycleIndex) const {
   (void)(initialization);
-  return true;
+  for (std::size_t cycle = 0; cycle < endingCycleIndex; ++cycle) {
+    state().Evolve(encodedCircuit[cycle], faultConfiguration, noise);
+  }
+  return 1.0;
 }
 
 PauliOperator ErrorCorrectionCodeBase::EncodeObservable(
@@ -400,7 +403,12 @@ FaultEvent ErrorCorrectionCodeBase::BuildFaultOutcomeBranch(
       state = EncodeState(referenceInitialization, const_cast<Noise&>(noise), simulatorIdentifier);
     }
 
-    state().BeginConditionedMeasurements(forcedOutcomes);
+    std::vector<std::int8_t> forcedEigenvalues;
+    forcedEigenvalues.reserve(forcedOutcomes.size());
+    for (const bool measuredOne : forcedOutcomes) {
+      forcedEigenvalues.push_back(measuredOne ? std::int8_t{-1} : std::int8_t{1});
+    }
+    state().BeginConditionedMeasurements(std::move(forcedEigenvalues));
 
     SampledFaultConfiguration faultConfiguration;
     auto& cycleFaultConfiguration = faultConfiguration[branch.circuitLocation.cycleIndex];
@@ -492,8 +500,17 @@ FaultEvent ErrorCorrectionCodeBase::BuildFaultOutcomeBranch(
       zeroBranchMeasurements,
       discoveryMeasurements);
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Parity signatures used when combining conditioned fault outcomes.
+  ////////////////////////////////////////////////////////////
   struct OutcomeParity {
+    ////////////////////////////////////////////////////////////
+    /// @brief Detector keys present with odd parity.
+    ////////////////////////////////////////////////////////////
     std::set<std::string> detectorKeys;
+    ////////////////////////////////////////////////////////////
+    /// @brief Logical-observable keys present with odd parity.
+    ////////////////////////////////////////////////////////////
     std::set<std::string> observableKeys;
   };
 

@@ -1,9 +1,8 @@
 # FaultSim: A Modular Quantum Simulation Framework
 
 [![C++ Standard](https://img.shields.io/badge/C%2B%2B-23-blue)](https://isocpp.org/std/the-standard)
-[![License](https://img.shields.io/badge/license-MIT-green)](https://opensource.org/license/mit)
 
-FaultSim is a modular quantum error correction (QEC) simulation framework designed for research in fault-tolerant quantum computing. It provides a flexible architecture for simulating quantum error correction codes, noise models, and decoding algorithms with high performance and extensibility.
+FaultSim is a modular framework for simulating arbitrary Clifford circuits under noise, with specialized support for quantum error-correction and error-mitigation protocols. It provides a flexible architecture for composing circuits, encodings, noise models, and decoding algorithms with high performance and extensibility.
 
 ## 🎯 Overview
 
@@ -31,7 +30,7 @@ FaultSim is built around a **component-based architecture** where each major sub
 2. **Interface-Based Design**: Components communicate through abstract interfaces
 3. **Factory Pattern**: Dynamic instantiation of components based on configuration
 4. **Strategy Pattern**: Pluggable algorithms for different simulation strategies
-5. **Observer Pattern**: Progress tracking and logging throughout the simulation pipeline
+5. **Direct Progress Reporting**: Experiment orchestration updates the logging and progress subsystems as work completes
 
 ## 📁 Project Structure
 
@@ -44,8 +43,9 @@ FaultSim/
 │       │   ├── CircuitBase.hpp   # Abstract circuit interface
 │       │   ├── Memory.hpp        # Memory state preparation
 │       │   ├── Random.hpp        # Random Clifford circuits
+│       │   ├── CliffordUnitaryCircuitGeneration.hpp  # Native Clifford generation helpers
 │       │   └── CircuitFile.hpp   # File-backed circuit layouts
-│       ├── Encoding/             # Quantum error correction codes
+│       ├── Encoding/             # Error-correction and mitigation encodings
 │       │   ├── EncodingBase.hpp  # Abstract encoding interface
 │       │   ├── ErrorCorrectionCodeBase.hpp
 │       │   ├── CliNR.hpp
@@ -76,7 +76,7 @@ FaultSim/
 │       │   ├── StateVector.hpp
 │       │   ├── DensityMatrix.hpp
 │       │   ├── StabilizerState.hpp
-│       │   └── PauliFrame.hpp
+│       │   └── PauliFrame.hpp    # Internal Pauli-frame helper
 │       ├── Experiment/           # Experiment orchestration
 │       ├── Collation/            # Data aggregation and analysis
 │       ├── Visualization/        # Plotting and visualization
@@ -90,7 +90,7 @@ FaultSim/
 ├── Resources/                    # Circuit and noise model resources
 ├── Data/                         # Simulation output data
 ├── Results/                      # Analysis and visualization results
-├── tests/                        # Unit, integration, and performance tests
+├── tests/                        # Unit and performance tests
 └── docs/                         # Generated documentation
 ```
 
@@ -109,20 +109,18 @@ The circuit system provides a flexible framework for defining quantum circuits:
 
 ### 2. Encoding System (`src/Simulation/Encoding/`)
 
-The encoding system implements quantum error correction codes:
+The encoding system implements quantum error correction and mitigation schemes:
 
 - **`EncodingBase`**: Abstract interface for all encoding schemes
 - **`ErrorCorrectionCodeBase`**: Shared base for QEC code implementations
-- **`CliNR`**: CliNR code implementation
+- **`CliNR`**: CliNR error-mitigation protocol
 - **`RotatedSurfaceCode`**: Rotated surface code with configurable distances
 - **`SteaneCode`**: 7-qubit Steane code implementation
 - **`None`**: Identity encoding (no error correction)
 
-**Extensibility**: Implement new codes by inheriting from `EncodingBase` and providing:
-- Logical-to-physical qubit mapping
-- Operation encoding (gates, measurements)
-- Syndrome extraction circuits
-- Decoder graph construction
+**Extensibility**: Implement a new scheme by inheriting from `EncodingBase` and implementing its pure virtual circuit/state encoding and cloning interface. Error-correction-specific subclasses may additionally provide syndrome extraction, fault outcomes, and decoder support; mitigation and identity schemes need not do so.
+
+CliNR parent identifiers use `CliNR(overhead)` or `CliNR(overhead|a:b)`. Before simulation, each parent is resolved into reusable concrete `CliNR(t|i)` components, where `t` is the subcircuit count and `i` identifies a selected stabilizer set. CliNR reports correction through the `Native` decoder identifier and may retain rejected fault configurations for rejection-sampling statistics.
 
 ### 3. Noise System (`src/Simulation/Noise/`)
 
@@ -144,10 +142,10 @@ The noise system models quantum noise with two components:
 #### Localization (`src/Simulation/Noise/Localization/`)
 - **`LocalizationBase`**: Abstract noise localization interface
 - **`CircuitLevel`**: Realistic circuit-level noise
-- **`CodeCapacity`**: Ideal code capacity noise
+- **`CodeCapacity`**: First-cycle noise in each encoded segment, excluding qubits measured in that segment
 - **`GateLevel`**: Gate-localized noise models
 - **`LocalizationFile`**: File-backed localization data
-- **`Phenomenological`**: Phenomenological noise models
+- **`Phenomenological`**: Currently retains encoded noise only at absolute circuit cycle zero
 
 **Extensibility**: Add new noise models by:
 1. Inheriting from `ChannelBase` for new quantum channels
@@ -167,51 +165,43 @@ The decoding system implements error correction algorithms:
 
 ### 5. Simulator System (`src/Simulation/Simulator/`)
 
-The simulator system provides interchangeable quantum state representations:
+The simulator system provides three selectable quantum state representations:
 
 - **`SimulatorBase`**: Shared simulator interface
-- **`StateVector`**: Dense state-vector simulation
-- **`DensityMatrix`**: Density-matrix simulation
-- **`StabilizerState`**: Efficient stabilizer state simulation
-- **`PauliFrame`**: Pauli-frame tracking for Clifford-style workflows
-- Supports all Clifford operations and measurements
-- Optimized for large-scale simulations
+- **`StateVector`**: Dense pure-state simulation for unitary noise channels; nonunitary combinations are skipped and reported
+- **`DensityMatrix`**: Dense mixed-state simulation supporting general Kraus channels
+- **`StabilizerState`**: Efficient stabilizer simulation suitable for larger Clifford circuits
+- **`PauliFrame`**: Internal Pauli-frame tracking helper; it is not a `Simulators` configuration identifier
+- All backends implement the shared supported Clifford-gate and measurement interface
 
 ## 🚀 Getting Started
 
 ### Prerequisites
 
-- **C++23** compatible compiler (GCC 14+, Clang 16+, MSVC 2022)
+- **C++23** compatible compiler (GCC 14+ or Clang 16+)
 - **CMake** 4.1 or higher
-- **Python 3** development components and **Qiskit**; Qiskit is the only Python package dependency
 - **Eigen3** (linear algebra)
 - **TBB** (parallel runtime)
 - **pkg-config** (native package discovery)
 - **GLPK** (linear programming)
 - **COIN-OR CLP** and **CoinUtils** (linear optimization)
 - **NLopt** (nonlinear optimization)
-- **argparse**, **inipp**, and **nlohmann_json** (configuration and structured data)
-- **ALGLIB**, **SCS**, **SCIP**, **QuEST**, **PyMatching/libstim**, and **pybind11**
-- **GoogleTest** for the test suite
+- **libzstd** (compressed experiment data)
 - **GNUplot** for visualization output
+
+CMake fetches the remaining C++ dependencies, including argparse, inipp, nlohmann-json, ALGLIB, SCS, SCIP, QuEST, PyMatching/libstim and GoogleTest. No Python interpreter, development headers, Qiskit, or pybind11 is required.
 
 Optional documentation tools:
 
 - **Doxygen** for generated API documentation
 - **Graphviz** (`dot`) for Doxygen diagrams
-- **LaTeX** (`pdflatex`) and **makeindex** for PDF documentation
+- **LaTeX** (`xelatex`) and **makeindex** to compile the generated API manual into PDF; `pdflatex` is used for circuit diagrams
 
 ### Installation
 
 ```bash
-# Clone the repository
-git clone https://github.com/your-repo/FaultSim.git
+# Enter an existing FaultSim checkout
 cd FaultSim
-
-# Install the Python dependency (Qiskit)
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
 
 # Build the project
 cmake -S . -B build
@@ -221,22 +211,92 @@ cmake --build build -j
 cmake --build build --target docs
 ```
 
+The `docs` target generates HTML and LaTeX sources. It does not compile the PDF
+manual; that is a separate `make -C docs/latex` step when the LaTeX tools are installed.
+
+If upgrading a checkout that previously embedded Python, use a fresh build directory
+(for example, replace `build` with `build-native` in these commands). This avoids
+reusing the old build configuration; no Python environment setup is needed.
+
 ### Testing
 
-CTest supplies the configured virtual environment's site-packages through `PYTHONPATH`:
+Build and run the native tests:
 
 ```bash
 cmake --build build --target tests -j
 ctest --test-dir build --output-on-failure
 ```
 
-When running the test binary directly, activate the virtual environment and set `PYTHONPATH` explicitly:
+The test binary also runs directly without environment setup. Run it from the build
+directory to use the same working directory as CTest:
 
 ```bash
-source .venv/bin/activate
-export PYTHONPATH="$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')${PYTHONPATH:+:$PYTHONPATH}"
-./build/FaultSimTests
+(cd build && ./FaultSimTests)
 ```
+
+### Native Clifford unitary generation
+
+`Random(Unitary|N|ID)` now uses the native generator in
+`src/Simulation/Circuit/CliffordUnitaryCircuitGeneration.hpp/.cpp`.
+It samples retained Bravyi–Maslov-based layers, expands them directly into the
+full H/S/CX sequence, optionally cancels dependency-adjacent HH and CX/CX pairs,
+and assigns earliest legal execution cycles. It does not resynthesize a tableau.
+
+```cpp
+#include <Simulation/Circuit/CliffordUnitaryCircuitGeneration.hpp>
+
+auto random = GenerateCliffordUnitaryCircuit(85);       // level 1, fresh seed
+auto fixed = GenerateCliffordUnitaryCircuit(85, 1, 123); // reproducible native seed
+auto raw = GenerateCliffordUnitaryCircuit(85, 0, 123);   // same sample, no optimization
+```
+
+The stages can also be called separately: `SampleBravyiMaslovLayers` returns the
+packed choices, `ConstructCliffordCircuit` expands them into `QuantumOperation`
+records, `OptimizeCliffordCircuit` modifies that sequence in place, and
+`AssignExecutionCycles` returns the layout. Each operation record stores an H/S/CX
+index and its target indices (control first for CX). The layer fields and their
+storage constraints are documented in the generator header.
+
+Only levels 0 and 1 are supported; other levels throw. Level 0 validates and keeps
+the sequence. Level 1 cancels HH and identical oriented CX/CX pairs when they are
+adjacent on their participating wires, even with disjoint gates between them.
+It does not reduce SSSS, commute gates sharing a wire, or perform general Clifford
+synthesis. These levels do **not** promise Qiskit-equivalent transpilation or gate
+counts. Seeds use `mt19937_64` with LSB-first bits and are not NumPy/Qiskit-seed-compatible.
+Sampling and construction take O(n²) time, with O(n²) bits of packed layer storage
+and up to O(n²) emitted gates. Optimization and scheduling take O(G+n) time for
+G emitted gates and n register qubits.
+
+The quantum-Mallows selection uses the kth **smallest** available index. The
+permutation convention is `permutation[destination] = source`. The construction
+follows the canonical-layer approach of Bravyi–Maslov,
+[arXiv:2003.09412, Appendices C and D](https://arxiv.org/abs/2003.09412).
+The lower-triangular delta bits enable the documented increasing-control CNOT
+sequence; gamma bits enable CZ and S gates. The full ordering is Borel 2,
+Paulis, permutation, Hadamards, Borel 1.
+
+The returned layout contains no artificial identities, preparation, measurement,
+or noise. It may be empty for identity. Random forwards the configured register
+width through circuit and encoding initialization, preserving untouched wires
+without changing serialized layouts. A supplied width must be positive, and all
+layout coordinates must be canonical flat indices within that register. Other
+circuit callers may omit that optional width and retain support-based inference.
+
+Cache filenames, formats, identifiers, and ID ranges are unchanged. IDs identify
+cached circuits; they are not RNG seeds. Existing caches continue to load; native
+generation applies on cache misses. Regenerating a circuit under an existing ID
+changes the circuit that ID represents, so its dependent encoding resources and
+simulation results must also be regenerated before reuse. Keep existing caches
+and their results together until you intentionally replace them; do not mix old
+and newly generated data under the same ID. Switching generators does not itself
+migrate, version, or delete caches.
+
+The native tests verify all signed X/Z generator images against independently
+interpreted layers, exact small-group sampling weights and coverage, register
+width, cache round-trips, and large-register generation. Python/Qiskit are not
+needed for any of these checks. The native generation benchmark separately reports
+elapsed time, gate count, and depth for 128–1024 qubits at both optimization levels;
+timings are measurements, not correctness thresholds.
 
 ### Basic Usage
 
@@ -264,6 +324,7 @@ Encodings = RotatedSurfaceCode(3), RotatedSurfaceCode(5)
 Noises = Depolarizing
 NoisePlacement = After
 Decoders = MWPM
+Simulators = StabilizerState
 
 [CodeSim]
 DecompositionApproximationTolerance = 0
@@ -272,19 +333,36 @@ ConvergenceThreshold = 0.1
 MinPhysicalMetric = 1e-9
 MaxPhysicalMetric = 1e-1
 Resolution = 73
+UseRejectionSampling = True
+InterpolateFaultCounts = True
+UseFaultCountRange = False
 
 [DataProcessing]
 ConfidenceLevel = 99
 MinLogicalView = 0.0
 MaxLogicalView = 1.0
+MinPhysicalView = 1e-9
+MaxPhysicalView = 1e-1
+MetricAxisLogScale = True
+SweptAxisLogScale = True
 DisplayShadedUncertainty = false
 DisplayLinearReference = false
 SweepFactors = ChannelInfidelity, FaultCount
+PlotExtension = png
+CurveFitting = Hill
+Estimator = NIS
 Simulate = True
 Collate = True
 Visualize = True
+ResultsDirectory = Results/
+DataDirectory = Data/
+LogsDirectory = Logs/
 
 [General]
+Quiet = False
+Verbose = False
+QuickSimulation = True
+Parallel = True
 ClearCache = False
 ClearData =
 ```
@@ -297,16 +375,20 @@ The ratios do not multiply channel matrices; FaultSim calibrates their common
 scale so the completed composition reaches the configured physical metric.
 
 `NoisePlacement` accepts `Before` or `After` and defaults to `After` when omitted.
-It controls noise around ordinary operations; reset noise is always applied after
-the ideal reset, and measurement noise is always applied before the ideal measurement.
+It controls noise around ordinary operations. At locations selected as noisy, reset
+noise follows the ideal reset and measurement noise precedes the ideal measurement.
+`GateLevel(...|SPAM)` includes encoded resets and measurements but excludes logical
+benchmark preparation/readout queries; without `SPAM`, GateLevel excludes both.
+`PlotExtension` defaults to `png` when omitted; `-pe` overrides the INI setting.
 `DecompositionApproximationTolerance` defaults to `0`. A positive value in `[0,1]`
 allows a certified relative PTM deviation for stabilizer-channel quasi-distributions;
 the reconstructed channel must remain CPTP and preserve the requested WRST infidelity.
-State-vector and density-matrix evolution continues to use the exact Kraus channel.
+State-vector evolution uses exact unitary channel factors, while density-matrix evolution uses
+the exact Kraus channel. These direct backends do not use the stabilizer-channel approximation.
 Use `SweepFactors = QuasiDistribution` to visualize the signed decomposition;
 `ExactDistribution` is no longer a supported selector.
-Conceptual circuit diagrams render uniform single-channel noise as @f$\mathcal{N}@f$,
-add channel indices when multiple channel types are localized, and add an @f$r@f$
+Conceptual circuit diagrams render uniform single-channel noise as `N`,
+add channel indices when multiple channel types are localized, and add an `r`
 superscript when relative location strengths differ.
 
 `SweepFactors = FaultCount` generates dual-axis plots per channel infidelity where the selected logical metric
@@ -318,46 +400,63 @@ it is intended for explicitly clearing persisted data/resource artifacts that de
 
 ## 🔌 Extensibility Guide
 
-### Adding a New Quantum Code
+### Adding a New Encoding
 
 1. **Create the header file** (`src/Simulation/Encoding/MyCode.hpp`):
+
 ```cpp
-#include "EncodingBase.hpp"
+#include <Simulation/Encoding/EncodingBase.hpp>
 
 class MyCode : public EncodingBase {
-public:
-    MyCode(const std::string& encodingArgs,
-           const std::string& simulatorIdentifier = "StabilizerState");
-    
-    void Setup(Noise& noise) override;
-    void EncodeCircuit(Noise& noise) override;
-    Simulator EncodeState(const PauliEigenstate& initializationState,
-                          Noise& noise,
-                          const std::string& simulatorIdentifier) override;
-    // ... implement other required methods
+  public:
+    MyCode(
+        const std::string& encodingArgs,
+        const std::string& simulatorIdentifier = "StabilizerState");
+
+    void EncodeCircuit(
+        Noise& noise) override;
+    Simulator EncodeState(
+        const PauliEigenstate& initializationState,
+        Noise& noise,
+        const std::string& simulatorIdentifier) override;
+    std::unique_ptr<EncodingBase> Clone() const override;
+    static std::string NormalizeArgumentFormat(
+        const std::string& encodingArgs);
 };
 ```
 
-2. **Register in Encoding.hpp**:
+2. **Register the implementation**:
+
+- Include `MyCode.hpp` and add `MyCode` to `ENCODING_SUBMODULES` in `Encoding.hpp` so it can be constructed and targeted by `--clear-data`.
+- Add construction and argument-normalization branches in `Encoding.cpp`:
+
 ```cpp
 else if (encodingType == "MyCode") {
-    encodingBase = std::make_unique<MyCode>(encodingArgs, simulatorIdentifier);
+  encodingBase = std::make_unique<MyCode>(encodingArgs, simulatorIdentifier);
+}
+
+// In ConstructEncodingIdentifier(...):
+else if (encodingType == "MyCode") {
+  encodingArgs = MyCode::NormalizeArgumentFormat(encodingArgs);
 }
 ```
-Also add `MyCode` to `ENCODING_SUBMODULES` so `--clear-data MyCode` can target its persisted artifacts.
 
 ### Adding a New Noise Channel
 
 1. **Create the header file** (`src/Simulation/Noise/Channel/MyChannel.hpp`):
+
 ```cpp
 #include "ChannelBase.hpp"
 
 class MyChannel : public ChannelBase {
-public:
-    MyChannel(const std::tuple<double, double, std::size_t>& noiseRange,
-              const std::string& channelArgs);
-    
-protected:
+  public:
+    MyChannel(
+        const std::string& channelArgs,
+        const std::tuple<double, double, std::size_t>& noiseRange);
+    static std::string NormalizeArgumentFormat(
+        const std::string& channelArgs);
+
+  protected:
     std::vector<Eigen::MatrixXcd> GenerateKrausOperators(
         double channelStrength,
         std::size_t numQubits) const override;
@@ -366,35 +465,49 @@ protected:
 };
 ```
 
-2. **Register in Channel.hpp**:
+2. **Register the implementation**:
+
+- Include `MyChannel.hpp` in `Channel.cpp` and add `MyChannel` to `CHANNEL_SUBMODULES` in `Channel.hpp`.
+- Add construction and argument-normalization branches in `Channel.cpp`:
+
 ```cpp
 else if (channelType == "MyChannel") {
-    channelBase = std::make_unique<MyChannel>(noiseRange, channelArgs);
+  channelBase = std::make_unique<MyChannel>(channelArgs, noiseRange);
+}
+
+// In ConstructChannelIdentifier(...):
+else if (channelType == "MyChannel") {
+  channelArgs = MyChannel::NormalizeArgumentFormat(channelArgs);
 }
 ```
-Also add `MyChannel` to `CHANNEL_SUBMODULES` so `--clear-data MyChannel` can target channel-owned resources.
 
 ### Adding a New Decoder
 
 1. **Create the header file** (`src/Simulation/Decoding/MyDecoder.hpp`):
+
 ```cpp
 #include "DecoderBase.hpp"
 
 class MyDecoder : public DecoderBase {
-public:
-    MyDecoder(const std::vector<FaultEvent>& faultEvents,
-              const Noise& noise);
-    
+  public:
+    MyDecoder(
+        const std::vector<FaultEvent>& faultEvents,
+        const Noise& noise);
+
     std::unordered_map<QubitCoordinates, std::vector<char>> Decode(
         const std::vector<Detector>& defects) override;
     std::unique_ptr<DecoderBase> Clone() const override;
 };
 ```
 
-2. **Register in Decoding.hpp**:
+2. **Register the implementation**:
+
+- Include `MyDecoder.hpp` and add `MyDecoder` to `DECODING_SUBMODULES` in `Decoding.hpp`.
+- Add the appropriate construction branch to each supported initialization path in `Decoding.cpp`, including context construction when the decoder supports it:
+
 ```cpp
-else if (decoderName == "MyDecoder") {
-    decoders[decoderIdentifier] = std::make_unique<MyDecoder>(faultEvents, noise);
+else if (decoderType == "MyDecoder") {
+  decoders[decoderIdentifier] = std::make_unique<MyDecoder>(faultEvents, noise);
 }
 ```
 
@@ -419,11 +532,29 @@ FaultSim is designed for research in:
 ## 📈 Output and Analysis
 
 FaultSim generates simulation outputs:
-- **Raw simulation data** in binary format
+- **Accepted trial data** in compact, size-prefixed Zstandard frames (`{k}_data.bin.zst`)
+- **Rejected fault configurations**, when retained by an encoding, in matching appended frames (`{k}_rejected_configurations.bin.zst`)
 - **Statistical analysis** with confidence intervals
 - **Automated visualization** using GNUplot
 - **Convergence analysis** and error estimation
 - **Performance metrics** and timing information
+
+Accepted and rejected records use compact integer fields and independently appended
+Zstandard level-15 frames. Their exact byte layout is documented by
+`WriteCompressedTrialDataBatch` and `WriteCompressedRejectedConfigurationBatch` in
+`ExperimentHelpers.hpp`. Fixed-width fields use host binary representation; these
+files are not an architecture-independent interchange format.
+
+Rejection-sampling coverage is cached independently of the requested output range.
+Each configured physical-metric point is assigned to a compatible cached reference;
+collation restricts that choice to references with stored data. A new output range
+does not by itself require new sampling when compatible reference data cover it.
+
+Fault-count fits retain a measured right endpoint only when its confidence interval
+meets the endpoint precision criterion. Missing or unresolved endpoints use an
+assumed exact fidelity of one-half. A resolved endpoint with nonzero variance is
+propagated through bootstrap refits. `CurveFitting = None` disables the additional
+physical-metric curve fit, not the fault-count modeling used during collation.
 
 ## 🤝 Contributing
 

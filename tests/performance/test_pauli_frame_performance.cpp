@@ -11,6 +11,8 @@
 ///      `ToggleX/Y/Z` and the same Cliffords via `ApplyInstructionCycle`.
 ///   5. Stops the qubit-count sweep after the first N where either simulator's
 ///      mean runtime crosses 0.1 s, then emits data and a Gnuplot PNG.
+/// The benchmark compares runtime, not final-state equivalence: inlined tableau errors
+/// follow operation-map iteration order, whereas frame errors precede each ideal cycle.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -42,11 +44,25 @@
 
 namespace {
 
-/// Mean and two-sided CI using the same normal approximation as `test_stabilizer_performance.cpp`.
+////////////////////////////////////////////////////////////
+/// @brief Runtime sample mean, sample variance, and a normal confidence interval for the mean.
+////////////////////////////////////////////////////////////
 struct MeanAndCI {
+  ////////////////////////////////////////////////////////////
+  /// @brief Mean runtime in seconds.
+  ////////////////////////////////////////////////////////////
   double mean = 0.0;
+  ////////////////////////////////////////////////////////////
+  /// @brief Lower normal confidence bound for the mean runtime, in seconds.
+  ////////////////////////////////////////////////////////////
   double lower = 0.0;
+  ////////////////////////////////////////////////////////////
+  /// @brief Upper normal confidence bound for the mean runtime, in seconds.
+  ////////////////////////////////////////////////////////////
   double upper = 0.0;
+  ////////////////////////////////////////////////////////////
+  /// @brief Sample variance of individual runtimes, in squared seconds.
+  ////////////////////////////////////////////////////////////
   double sampleVariance = 0.0;
 };
 
@@ -109,10 +125,21 @@ double ClampLowerForLogPlot(
   return lo;
 }
 
-/// One sampled Pauli error: cycle index in the baseline circuit, qubit index, and Pauli letter.
+////////////////////////////////////////////////////////////
+/// @brief Single-qubit Pauli fault assigned to a benchmark circuit cycle.
+////////////////////////////////////////////////////////////
 struct FaultLocation {
+  ////////////////////////////////////////////////////////////
+  /// @brief Zero-based circuit cycle at which this Pauli fault is applied.
+  ////////////////////////////////////////////////////////////
   std::size_t cycleIndex = 0;
+  ////////////////////////////////////////////////////////////
+  /// @brief Zero-based target qubit for this Pauli fault.
+  ////////////////////////////////////////////////////////////
   std::size_t qubit = 0;
+  ////////////////////////////////////////////////////////////
+  /// @brief Single-qubit Pauli fault label.
+  ////////////////////////////////////////////////////////////
   char pauli = 'I';
 };
 
