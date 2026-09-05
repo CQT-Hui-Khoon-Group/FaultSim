@@ -1,6 +1,6 @@
 ////////////////////////////////////////////////////////////
 /// @file DataIO.cpp
-/// @brief Circuit-layout, tabular data, interpolation, and tuple file I/O helpers.
+/// @brief Circuit-layout persistence, tabular I/O, interpolation, and aggregation helpers.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces

@@ -30,11 +30,22 @@
 
 namespace {
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Report a nonfatal GoogleTest failure when a condition is false.
+  ///
+  /// @param condition Condition required to hold.
+  /// @param message Failure diagnostic text.
+  ////////////////////////////////////////////////////////////
   void Check(
       bool condition, const char* message) {
     EXPECT_TRUE(condition) << message;
   }
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Require a callable to throw std::invalid_argument.
+  ///
+  /// @param function Callable expected to reject its input.
+  ////////////////////////////////////////////////////////////
   template <typename Function>
   void Rejects(
       Function function) {
@@ -43,8 +54,18 @@ namespace {
 
   // Independent signed Pauli propagation, deliberately not shared with the library.
   // Only used at small n; no dense quantum state or matrix is needed.
+  ////////////////////////////////////////////////////////////
+  /// @brief Packed X support, Z support, and negative-sign bit for one Pauli image, in that order.
+  ////////////////////////////////////////////////////////////
   using PauliImage = std::array<std::uint64_t, 3>;
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Propagate all X/Z generators through an H/S/CX operation list.
+  ///
+  /// @param n Number of qubits, at most 64 for this packed test helper.
+  /// @param operations Valid ordered H/S/CX operations on the register.
+  /// @return X images followed by Z images, each stored as X bits, Z bits, and a sign bit.
+  ////////////////////////////////////////////////////////////
   std::vector<PauliImage> SignedImages(
       std::size_t n, const std::vector<QuantumOperation>& operations) {
     std::vector<PauliImage> images(2 * n, {0, 0, 0});
@@ -77,6 +98,12 @@ namespace {
     return images;
   }
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Construct packed Bravyi–Maslov layers representing the identity.
+  ///
+  /// @param n Number of qubits.
+  /// @return Identity permutation and delta matrices with all other fields zero.
+  ////////////////////////////////////////////////////////////
   BravyiMaslovLayers IdentityLayers(
       std::uint32_t n) {
     auto result = SampleBravyiMaslovLayers(n, 0);
@@ -92,6 +119,9 @@ namespace {
     return result;
   }
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Check identity layers, permutation orientation, and Pauli sign expansion.
+  ////////////////////////////////////////////////////////////
   TEST(
       CliffordUnitaryCircuitGeneration, Construction) {
     auto layers = IdentityLayers(3);
@@ -120,6 +150,9 @@ namespace {
     Check(ConstructCliffordCircuit(cz) == std::vector<QuantumOperation>{{OPERATION_H, {1}}, {OPERATION_CX, {0, 1}}, {OPERATION_H, {1}}}, "CZ decomposition");
   }
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Check local cancellations and scheduling without changing signed generator images.
+  ////////////////////////////////////////////////////////////
   TEST(
       CliffordUnitaryCircuitGeneration, OptimizerAndSchedule) {
     std::vector<QuantumOperation> operations = {
@@ -154,6 +187,9 @@ namespace {
     Check(AssignExecutionCycles(65536, {{OPERATION_H, {65535}}})[0].at("H")[0] == QubitCoordinates{65535}, "Single-limb boundary");
   }
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Reject malformed operations and packed layers without partially modifying the input.
+  ////////////////////////////////////////////////////////////
   TEST(
       CliffordUnitaryCircuitGeneration, Validation) {
     Rejects([] { SampleBravyiMaslovLayers(0); });
@@ -187,6 +223,9 @@ namespace {
     Rejects([&] { ConstructCliffordCircuit(bad); });
   }
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Check seeded generation, optimizer idempotence, and signed-generator preservation.
+  ////////////////////////////////////////////////////////////
   TEST(
       CliffordUnitaryCircuitGeneration, RandomProperties) {
     for (const auto n : {1U, 2U, 3U, 5U, 10U, 20U}) {
@@ -269,16 +308,38 @@ static_assert(std::is_same_v<QuantumOperation,
 
 namespace {
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Read one bit from a packed 64-bit word vector.
+  ///
+  /// @param bits Packed bit-vector words.
+  /// @param index Zero-based bit index.
+  /// @return Value of the requested bit; throws if its word is out of range.
+  ////////////////////////////////////////////////////////////
   bool PackedBit(
       const std::vector<std::uint64_t>& bits, std::size_t index) {
     return (bits.at(index / 64) >> (index % 64)) & 1U;
   }
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Read a matrix bit using the padded row stride.
+  ///
+  /// @param matrix Packed binary matrix.
+  /// @param n Number of qubits.
+  /// @param row Zero-based matrix row.
+  /// @param column Zero-based matrix column.
+  /// @return Value at the requested row and column.
+  ////////////////////////////////////////////////////////////
   bool LayerBit(
       const std::vector<std::uint64_t>& matrix, std::size_t n, std::size_t row, std::size_t column) {
     return PackedBit(matrix, row * ((n + 63) / 64) * 64 + column);
   }
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Build positive single-qubit X generators followed by Z generators.
+  ///
+  /// @param n Number of qubits.
+  /// @return The 2n generators in X-then-Z order.
+  ////////////////////////////////////////////////////////////
   std::vector<PauliOperator> PauliGenerators(
       std::size_t n) {
     std::vector<PauliOperator> result;
@@ -290,8 +351,14 @@ namespace {
     return result;
   }
 
-  // Independent retained-layer interpretation: direct CZ, X and Z gates, and
-  // coordinate relabeling instead of the production H/S/CX decompositions/SWAPs.
+  ////////////////////////////////////////////////////////////
+  /// @brief Append a reference CX/CZ/S realization of one Borel layer.
+  ///
+  /// @param layout Instruction layout to inspect or construct.
+  /// @param n Number of qubits.
+  /// @param gamma Packed symmetric gamma matrix.
+  /// @param delta Packed delta matrix.
+  ////////////////////////////////////////////////////////////
   void AppendReferenceBorel(
       CircuitLayout& layout, std::size_t n, const std::vector<std::uint64_t>& gamma, const std::vector<std::uint64_t>& delta) {
     for (std::size_t control = 0; control < n; ++control) {
@@ -313,6 +380,12 @@ namespace {
     }
   }
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Compute reference generator images independently of the native gate emitter.
+  ///
+  /// @param layers Canonical Bravyi–Maslov layer data.
+  /// @return Signed generator images under the supplied canonical layers.
+  ////////////////////////////////////////////////////////////
   std::vector<PauliOperator> IntendedSignedImages(
       const BravyiMaslovLayers& layers) {
     const auto n = layers.numQubits;
@@ -349,13 +422,34 @@ namespace {
   }
 
   // Small-n exhaustive enumeration of the canonical free bits, not random draws.
+  ////////////////////////////////////////////////////////////
+  /// @brief One independent packed-matrix bit in a Clifford parameterization.
+  ////////////////////////////////////////////////////////////
   struct FreeLayerBit {
+      ////////////////////////////////////////////////////////////
+      /// @brief Matrix selector: 0 gamma1, 1 delta1, 2 gamma2, or 3 delta2.
+      ////////////////////////////////////////////////////////////
       unsigned int field;
+      ////////////////////////////////////////////////////////////
+      /// @brief Zero-based matrix row.
+      ////////////////////////////////////////////////////////////
       std::size_t row;
+      ////////////////////////////////////////////////////////////
+      /// @brief Zero-based matrix column.
+      ////////////////////////////////////////////////////////////
       std::size_t column;
+      ////////////////////////////////////////////////////////////
+      /// @brief Whether toggling this bit also toggles its transposed partner.
+      ////////////////////////////////////////////////////////////
       bool symmetric;
   };
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Enumerate matrix bits allowed by the Hadamard/permutation constraints.
+  ///
+  /// @param layers Canonical Bravyi–Maslov layer data.
+  /// @return Free bit descriptors, including whether a symmetric partner must be toggled.
+  ////////////////////////////////////////////////////////////
   std::vector<FreeLayerBit> FreeBits(
       const BravyiMaslovLayers& layers) {
     std::vector<FreeLayerBit> bits;
@@ -382,6 +476,12 @@ namespace {
     return bits;
   }
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Evaluate the exponent of the sampled Hadamard/permutation weight.
+  ///
+  /// @param layers Canonical Bravyi–Maslov layer data.
+  /// @return Integer exponent used in the exact parameterization-weight check.
+  ////////////////////////////////////////////////////////////
   unsigned int MallowsExponent(
       const BravyiMaslovLayers& layers) {
     std::vector<std::uint32_t> remaining(layers.numQubits);
@@ -396,6 +496,14 @@ namespace {
     return exponent;
   }
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Pack small-register generator images into a comparison key.
+  ///
+  /// @param n Number of qubits.
+  /// @param images X/Z generator images.
+  /// @param signedImages Whether sign bits are included in the comparison key.
+  /// @return Packed key, including sign bits only when requested.
+  ////////////////////////////////////////////////////////////
   std::uint64_t ImageKey(
       std::size_t n, const std::vector<PauliImage>& images, bool signedImages) {
     std::uint64_t result = 0;
@@ -408,6 +516,13 @@ namespace {
     return result;
   }
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Enumerate small Clifford parameterizations and verify group size and equal weights.
+  ///
+  /// @param n Number of qubits.
+  /// @param includePaulis Whether to enumerate Pauli sign degrees of freedom.
+  /// @param expectedSize Expected number of distinct group elements.
+  ////////////////////////////////////////////////////////////
   void CheckExhaustiveGroup(
       std::size_t n, bool includePaulis, std::uint64_t expectedSize) {
     std::unordered_set<std::uint64_t> distinct;
@@ -455,6 +570,9 @@ namespace {
 
 }  // namespace
 
+////////////////////////////////////////////////////////////
+/// @brief Verify intended unitary across registers and levels.
+////////////////////////////////////////////////////////////
 TEST(
     CliffordUnitaryCircuitGeneration, IntendedUnitaryAcrossRegistersAndLevels) {
   for (auto n : {1U, 2U, 3U, 5U, 10U, 20U, 35U, 63U, 64U, 65U, 85U, 127U, 128U}) {
@@ -485,18 +603,27 @@ TEST(
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify exhaustive uniform signed one and two qubit groups.
+////////////////////////////////////////////////////////////
 TEST(
     CliffordUnitaryCircuitGeneration, ExhaustiveUniformSignedOneAndTwoQubitGroups) {
   CheckExhaustiveGroup(1, true, 24);
   CheckExhaustiveGroup(2, true, 11520);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify exhaustive three qubit symplectic group.
+////////////////////////////////////////////////////////////
 TEST(
     CliffordUnitaryCircuitGeneration, ExhaustiveThreeQubitSymplecticGroup) {
   // Pauli choices independently supply all 2^(2n) sign patterns.
   CheckExhaustiveGroup(3, false, 1451520);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify exact mallows weight identity through six qubits.
+////////////////////////////////////////////////////////////
 TEST(
     CliffordUnitaryCircuitGeneration, ExactMallowsWeightIdentityThroughSixQubits) {
   for (std::size_t n = 1; n <= 6; ++n) {
@@ -512,6 +639,9 @@ TEST(
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify seed zero max and default overloads.
+////////////////////////////////////////////////////////////
 TEST(
     CliffordUnitaryCircuitGeneration, SeedZeroMaxAndDefaultOverloads) {
   for (auto seed : {0ULL, std::numeric_limits<unsigned long long>::max()}) {
@@ -522,6 +652,9 @@ TEST(
   EXPECT_THROW(Random::GenerateRandomCliffordUnitaryCircuit(2, 3), std::invalid_argument);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify declared width survives empty and untouched bodies.
+////////////////////////////////////////////////////////////
 TEST(
     CliffordUnitaryCircuitGeneration, DeclaredWidthSurvivesEmptyAndUntouchedBodies) {
   const std::string circuitId = "NativeWidthFixture";
@@ -558,6 +691,9 @@ TEST(
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify cached register width and unitary id ranges.
+////////////////////////////////////////////////////////////
 TEST(
     CliffordUnitaryCircuitGeneration, CachedRegisterWidthAndUnitaryIdRanges) {
   // The global test environment redirects Resources and Results into Testing/.

@@ -1,11 +1,10 @@
 ////////////////////////////////////////////////////////////
 /// @file Statistics.hpp
-/// @brief High-performance statistical analysis and computational tools for FaultSim experiments.
+/// @brief Statistical estimators, probability distributions, and sampling helpers.
 ///
 /// This file defines statistical functions for quantum error correction analysis,
-/// including mean, variance, covariance, skewness, kurtosis, confidence intervals, bootstrapping,
-/// importance sampling estimation, and ratio estimation. The functions are optimized for large-scale
-/// Monte Carlo simulations and importance sampling using C++ STL execution policies where applicable.
+/// including weighted means, probability distributions, confidence intervals, importance-sampling
+/// estimators, and sampling with or without replacement. Selected operations use STL parallel policies.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -35,10 +34,22 @@
 /// @brief Mean, variance, and potentially asymmetric confidence bounds for an estimator.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 struct EstimatorStats {
-  double mean = 0.0;      ///< Estimated mean.
-  double variance = 0.0;  ///< Estimated variance of the mean.
-  double lowerCI = 0.0;   ///< Lower confidence bound.
-  double upperCI = 0.0;   ///< Upper confidence bound.
+  ////////////////////////////////////////////////////////////
+  /// @brief Estimated mean.
+  ////////////////////////////////////////////////////////////
+  double mean = 0.0;
+  ////////////////////////////////////////////////////////////
+  /// @brief Estimated variance of the mean.
+  ////////////////////////////////////////////////////////////
+  double variance = 0.0;
+  ////////////////////////////////////////////////////////////
+  /// @brief Lower confidence bound.
+  ////////////////////////////////////////////////////////////
+  double lowerCI = 0.0;
+  ////////////////////////////////////////////////////////////
+  /// @brief Upper confidence bound.
+  ////////////////////////////////////////////////////////////
+  double upperCI = 0.0;
 };
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
@@ -51,10 +62,12 @@ inline constexpr std::size_t ESTIMATOR_UNCERTAINTY_SAMPLE_COUNT = 2000;
 ///
 /// This function calculates the mean value of the provided data, optionally using
 /// weights. If no weights are provided, it returns the standard unweighted average.
+/// Weighted means divide by the sum of weights; callers must ensure that sum is nonzero.
 ///
 /// @param data Input dataset.
 /// @param weights Optional vector of weights for weighted mean.
 /// @return The computed mean value.
+/// @throws std::invalid_argument If data is empty or nonempty weights have a different size.
 ////////////////////////////////////////////////////////////
 double Mean(
     const std::vector<double>& data,
@@ -63,16 +76,17 @@ double Mean(
 ////////////////////////////////////////////////////////////
 /// @brief Generates an evenly-spaced range on a linear or log-10 scale.
 ///
-/// Creates exactly @p resolution samples between @p minValue and
-/// @p maxValue (inclusive).  Uses log-spacing when @p logScale is true,
-/// otherwise linear spacing.
+/// Uses log-spacing when @p logScale is true, otherwise linear spacing.
+/// For distinct bounds and resolution greater than one, generates exactly
+/// @p resolution points, including both bounds up to floating-point roundoff.
+/// Logarithmic bounds must be positive; this helper does not validate them.
 ///
-/// * resolution <= 0 returns an empty vector
-/// * resolution == 1 returns { minValue }
+/// * resolution == 0 returns an empty vector
+/// * resolution == 1 or equal bounds returns { minValue }
 ///
 /// @param minValue Range lower bound.
 /// @param maxValue Range upper bound.
-/// @param resolution Number of points to generate (at least 1).
+/// @param resolution Requested number of points; zero returns no points.
 /// @param logScale true: logarithmic spacing (default); false: linear.
 /// @return Sorted vector of generated values.
 ////////////////////////////////////////////////////////////
@@ -86,10 +100,12 @@ std::vector<double> GenerateRange(
 /// @brief Computes the z-score corresponding to a two-sided confidence level under the normal distribution.
 ///
 /// This function uses Newton-Raphson iteration on the inverse error function (erf^-1)
-/// to compute high-precision quantiles.
+/// with an error-function residual tolerance of 1e-10 and at most 1000 iterations.
+/// Reaching the iteration limit returns the last iterate without a convergence error.
 ///
 /// @param confidenceLevel Confidence level as percentage (e.g., 95.0 for 95% confidence).
 /// @return z-value corresponding to the provided confidence level.
+/// @throws std::invalid_argument If the confidence level is at or outside (0, 100).
 ////////////////////////////////////////////////////////////
 double NormalDistributionQuantile(
     double confidenceLevel);
@@ -99,6 +115,8 @@ double NormalDistributionQuantile(
 ///
 /// Uses weighted pool-adjacent-violators on raw rates successes/trials with weights trials.
 /// The returned predictor is piecewise-constant in k (right-continuous extension).
+/// Duplicate fault counts are summed. Recorded k=0 observations and nonpositive trial totals
+/// are ignored. Counts must be finite with successes between zero and trials; this is not checked.
 ///
 /// @param successesByFaultCount Pairs (k, accepted trial count) for sampled strata.
 /// @param trialsByFaultCount Pairs of fault count and recorded configuration-attempt count.
@@ -111,9 +129,10 @@ std::function<double(std::size_t)> FitBinomialIsotonic(
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Builds P(k|A) from P(k) and a fitted per-stratum acceptance predictor.
 ///
-/// @param faultDistribution Empirical fault-count distribution P(k).
+/// @param faultDistribution Fault-count distribution P(k).
 /// @param acceptancePredictor Fitted P(A|k) evaluated at integer fault counts.
-/// @return Pairs (k, P(k|A)) normalized over the input support.
+/// @return Pairs normalized over the input support when the total acceptance mass is positive;
+/// otherwise returns the unnormalized products. Inputs are not validated.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::vector<std::pair<std::size_t, double>> BuildConditionalFaultDistribution(
     const std::vector<std::pair<std::size_t, double>>& faultDistribution,
@@ -122,7 +141,7 @@ std::vector<std::pair<std::size_t, double>> BuildConditionalFaultDistribution(
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Computes the Binomial Probability Mass Function (PMF).
 ///
-/// This function returns the exact PMF of a Binomial distribution B(N, p),
+/// This function evaluates the PMF of a Binomial distribution B(N, p),
 /// where each of the N independent Bernoulli trials succeeds with probability p.
 /// The result is a vector of probabilities where index k corresponds to P(X = k).
 ///
@@ -130,7 +149,8 @@ std::vector<std::pair<std::size_t, double>> BuildConditionalFaultDistribution(
 /// for numerical stability even for large N.
 ///
 /// @param numTrials The number of Bernoulli trials (N).
-/// @param successProbability The probability of success on each trial (p).
+/// @param successProbability Success probability strictly between zero and one. The log formula
+///        does not special-case endpoints or validate the probability range.
 /// @return A vector containing binomial PMF values from k = 0 to N.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::vector<double> BinomialPMF(
@@ -143,6 +163,7 @@ std::vector<double> BinomialPMF(
 /// This optimized version reduces space complexity from O(N^2) to O(N) using a 1D DP array.
 ///
 /// @param probabilities A vector of doubles representing the individual success probabilities.
+///        Entries must lie in [0,1]; this condition is not checked.
 /// @return A vector of doubles representing the probability for each value from [0, N].
 ////////////////////////////////////////////////////////////
 std::vector<double> PoissonBinomialPMF(
@@ -157,6 +178,9 @@ std::vector<double> PoissonBinomialPMF(
 /// - totalSqrWeightExpectSum: \f$\sum_i w_i^2 f_i\f$
 /// - totalSqrWeightSqrExpectSum: \f$\sum_i w_i^2 f_i^2\f$
 /// - totalSqrWeightSum: \f$\sum_i w_i^2\f$
+///
+/// Returns a plug-in variance of the ratio estimate and a symmetric normal interval using
+/// the absolute value of that variance. Neither the returned variance nor CI is clamped.
 ///
 /// @param totalWeightSum Sum of weights, \f$\sum_i w_i\f$.
 /// @param totalWeightExpectSum Sum of weighted expectations, \f$\sum_i w_i f_i\f$.
@@ -182,6 +206,9 @@ std::tuple<double, double, double, double> ComputeNISEstimators(
 /// - totalWeightExpectSum: \f$\sum_i w_i f_i\f$
 /// - totalSqrWeightSqrExpectSum: \f$\sum_i w_i^2 f_i^2\f$
 /// - totalNumTrials: N
+///
+/// Uses the population second central moment divided by N, without a Bessel correction.
+/// The symmetric normal interval uses the absolute variance; output bounds are not clamped.
 ///
 /// @param weightMagnitude A multiplicative scaling factor for all weights.
 /// @param totalWeightExpectSum Sum \f$\sum_i w_i f_i\f$.
@@ -225,11 +252,11 @@ std::tuple<double, double, double, double> ComputeISComplementEstimators(
     double confidenceLevel);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
-/// @brief Computes standard IS fidelity using the lower-variance complementary representation.
+/// @brief Selects the lower-variance direct or complemented IS fidelity estimate.
 ///
 /// Evaluates both the direct estimator of @f$f@f$ and one minus the direct estimator of
-/// @f$1-f@f$. The result with the smaller estimated variance is returned; exact ties retain
-/// the direct estimator. Both candidates are reconstructed from the supplied sufficient
+/// @f$1-f@f$. Compares absolute variances, preferring a finite complementary variance over a
+/// nonfinite direct variance; exact ties retain the direct estimator. Both candidates use the supplied sufficient
 /// statistics, so no individual trial data are required.
 ///
 /// @param weightMagnitude Multiplicative denormalization applied to stored importance weights.
@@ -259,6 +286,9 @@ std::tuple<double, double, double, double> ComputeMinimumVarianceISEstimators(
 /// coefficient from the same samples. The returned variance is the existing IS plug-in variance
 /// applied to the adjusted observations. When the coefficient cannot be estimated reliably, the
 /// function falls back to ComputeMinimumVarianceISEstimators().
+/// Same-sample coefficient estimation can introduce finite-sample bias. Fewer than two samples,
+/// numerically negligible weight variance, or nonfinite regression results trigger fallback;
+/// fallback still requires a positive sample count. Intervals are symmetric normal approximations.
 ///
 /// @param weightMagnitude Multiplicative denormalization applied to stored importance weights.
 /// @param totalWeightSum Stored sum @f$\sum_i w_i@f$.
@@ -307,9 +337,11 @@ double RelativeConfidenceIntervalWidth(
 /// @param data A vector of type T representing the input data.
 /// @param numSamples Number of samples to take.
 /// @param withReplacement Boolean flag for sampling with replacement (default: true).
-/// @param weights A vector of doubles for weighted sampling (default: empty).
+/// @param weights Optional finite, nonnegative sampling weights. Their sum must be positive;
+///        sampling without replacement requires at least numSamples positive weights.
+///        These weight-value conditions are caller preconditions, not validated here.
 /// @param parallel An indicator of whether to run the function in parallel, if supported.
-/// @return The sampled data.
+/// @return Tuple of sampled values and their original input weights (ones for unweighted sampling).
 ////////////////////////////////////////////////////////////
 template<typename T>
 std::tuple<std::vector<T>, std::vector<double>> Sample(

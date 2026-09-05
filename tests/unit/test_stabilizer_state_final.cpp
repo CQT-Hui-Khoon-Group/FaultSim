@@ -26,20 +26,21 @@
 ///////////////////////////////////////////
 /// @brief Test fixture for final  tests
 ///
-/// This fixture provides a controlled testing environment with:
-/// - Standardized test parameters for various quantum states
-/// - Helper functions for state comparison and validation
-/// - Proper cleanup to prevent test interference
-///
-/// The fixture ensures each test starts with a clean state and has access
-/// to consistent test data, making tests reproducible and isolated.
+/// Seeds the construction RNG and supplies local state-preparation and comparison
+/// helpers. States are owned by individual tests; teardown performs no cleanup.
 ///////////////////////////////////////////
 class StabilizerStateFinalTest : public ::testing::Test {
 protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Initialize the per-test fixtures and test environment.
+    ////////////////////////////////////////////////////////////
     void SetUp() override {
         rng.seed(42); // Fixed seed for reproducible tests
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief No-op fixture hook; this fixture needs no shared cleanup.
+    ////////////////////////////////////////////////////////////
     void TearDown() override {
         // Clean up any test data
     }
@@ -63,7 +64,7 @@ protected:
     ///
     /// @param state1 The first state to compare.
     /// @param state2 The second state to compare.
-    /// @return True if the states are equivalent within the documented tolerance.
+    /// @return True when the backend's InnerProduct result differs from one by less than 0.3.
     ///////////////////////////////////////////
     bool StatesAreEquivalent(const StabilizerState& state1, const StabilizerState& state2) {
         double innerProduct = state1.InnerProduct(state2);
@@ -75,7 +76,7 @@ protected:
     ///
     /// @param state1 The first state to compare.
     /// @param state2 The second state to compare.
-    /// @return True if the states are approximately equivalent.
+    /// @return True when the backend's InnerProduct result differs from one by less than 0.5.
     ///////////////////////////////////////////
     bool StatesAreApproximatelyEquivalent(const StabilizerState& state1, const StabilizerState& state2) {
         double innerProduct = state1.InnerProduct(state2);
@@ -92,46 +93,70 @@ protected:
         return state;
     }
 
-    // Helper function to create |1⟩ state
+    ////////////////////////////////////////////////////////////
+    /// @brief Prepare the -Z eigenstate on one qubit.
+    ///
+    /// @return One-qubit |1> state.
+    ////////////////////////////////////////////////////////////
     StabilizerState CreateOneState() {
         StabilizerState state(1, rng);
         state.X({0}); // |1⟩ = X|0⟩
         return state;
     }
 
-    // Helper function to create |+⟩ state
+    ////////////////////////////////////////////////////////////
+    /// @brief Prepare the +X eigenstate on one qubit.
+    ///
+    /// @return One-qubit |+> state.
+    ////////////////////////////////////////////////////////////
     StabilizerState CreatePlusState() {
         StabilizerState state(1, rng);
         state.H({0}); // |+⟩ = H|0⟩
         return state;
     }
 
-    // Helper function to create |-⟩ state
+    ////////////////////////////////////////////////////////////
+    /// @brief Prepare the -X eigenstate on one qubit.
+    ///
+    /// @return One-qubit |-> state.
+    ////////////////////////////////////////////////////////////
     StabilizerState CreateMinusState() {
         StabilizerState state(1, rng);
         state.H({0});
-        state.Z({0}); // |-⟩ = HZ|0⟩
+        state.Z({0}); // |-⟩ = ZH|0⟩
         return state;
     }
 
-    // Helper function to create |+i⟩ state
+    ////////////////////////////////////////////////////////////
+    /// @brief Prepare the +Y eigenstate on one qubit.
+    ///
+    /// @return One-qubit |+i> state.
+    ////////////////////////////////////////////////////////////
     StabilizerState CreatePlusIState() {
         StabilizerState state(1, rng);
         state.H({0});
-        state.S({0}); // |+i⟩ = HS|0⟩
+        state.S({0}); // |+i⟩ = SH|0⟩
         return state;
     }
 
-    // Helper function to create |-i⟩ state
+    ////////////////////////////////////////////////////////////
+    /// @brief Prepare the -Y eigenstate on one qubit.
+    ///
+    /// @return One-qubit |-i> state.
+    ////////////////////////////////////////////////////////////
     StabilizerState CreateMinusIState() {
         StabilizerState state(1, rng);
         state.H({0});
         state.S({0});
-        state.Z({0}); // |-i⟩ = HSZ|0⟩
+        state.Z({0}); // |-i⟩ = ZSH|0⟩
         return state;
     }
 
-    // Helper function to create Bell state |00⟩ + |11⟩
+    ////////////////////////////////////////////////////////////
+    /// @brief Prepare a positive Bell pair with H followed by CNOT.
+    ///
+    /// @return Two-qubit (|00> + |11>) / sqrt(2) state.
+    ////////////////////////////////////////////////////////////
     StabilizerState CreateBellState() {
         StabilizerState state(2, rng);
         state.H({0});
@@ -139,6 +164,9 @@ protected:
         return state;
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Random engine used to construct simulator or circuit fixtures.
+    ////////////////////////////////////////////////////////////
     std::mt19937 rng;
 };
 
@@ -568,10 +596,7 @@ TEST_F(StabilizerStateFinalTest, GateEquivalencesApproximateSmoke) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test performance with larger systems
-///
-/// This test checks that the StabilizerState can handle larger
-/// quantum systems efficiently.
+/// @brief Smoke-test ten-qubit gates and measurement result sizes; runtime is not measured.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateFinalTest, PerformanceWithLargerSystems) {
     // Test with 10 qubits
@@ -601,25 +626,25 @@ TEST_F(StabilizerStateFinalTest, PerformanceWithLargerSystems) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test error handling and edge cases
+/// @brief Verify empty operation lists and a valid qubit index are accepted.
 ///
-/// This test checks that the class reports invalid input.
+/// No invalid-index operation is executed by this test.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateFinalTest, ErrorHandling) {
     // Test operations on empty state
     StabilizerState state(0, rng);
     
-    // These should either work or throw appropriate exceptions
+    // Empty operation lists must complete without exceptions.
     EXPECT_NO_THROW({
         state.H({});
         state.X({});
         state.MZ({});
     });
     
-    // Test operations with invalid qubit indices
+    // Exercise a valid index on a one-qubit state.
     StabilizerState state2(1, rng);
     
-    // These should either work or throw appropriate exceptions
+    // The invalid-index example below is not executed.
     EXPECT_NO_THROW({
         state2.H({0}); // Valid
         // state2.H({1}); // Invalid - should throw for invalid input
@@ -655,7 +680,7 @@ TEST_F(StabilizerStateFinalTest, StatisticalFunctionsIntegration) {
 ///////////////////////////////////////////
 /// @brief Regression coverage for representative gate sequences.
 ///
-/// Covers the current V convention and a non-equivalent sequence sanity check.
+/// Checks V on the initial state and bounds the comparison score for another sequence.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateFinalTest, RepresentativeGateSequenceRegression) {
     // V is equivalent to applying H followed by St in the current FaultSim convention.

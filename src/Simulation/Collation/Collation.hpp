@@ -31,9 +31,10 @@ class Experiment;
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Runs collation process for a circuit or set of component circuits.
 ///
-/// If the circuit is a composite of multiple component circuits, this function gathers
-/// results for each component, aggregates them using Circuit::AggregateData, and saves
-/// the final raw and, when requested, fitted logical-infidelity series.
+/// Aggregates encoding components for each concrete circuit, then aggregates circuit
+/// components using Circuit::AggregateData. Estimator series remain separate. Saves raw
+/// and fitted logical-infidelity series; with fitting disabled, the fitted series copies
+/// the raw series.
 ///
 /// @param circuitConfig The top-level circuit configuration string (may represent a composition).
 /// @param encodingScheme The quantum information encoding method.
@@ -46,8 +47,8 @@ class Experiment;
 /// @param quickSimulation Whether to shortcut some computations based on known symmetries.
 /// @param curveFittingMode Collated curve model (@c Hill or @c None).
 /// @param estimators Fault-count estimators to compute (@c IS, @c NIS, @c RIS, or a combination).
-/// @param plotExtension The file extension to use when generating visualizations.
-/// @param batchSize Optional batch size hint for regeneration (0 uses config default).
+/// @param plotExtension Forwarded to CollateData; unused by collation.
+/// @param batchSize Batch size forwarded when importing experiment data.
 /// @param useRejectionSampling Forwarded to @c Experiment (sparse references vs full grid).
 /// @param minimumRejectionAcceptance Minimum acceptable rejection-sampling probability.
 /// @param interpolateFaultCounts Forwarded to @c Experiment (interpolate vs mass seeding).
@@ -89,7 +90,8 @@ void Collation(
 /// @brief Loads or triggers collation of data for a specific circuit configuration.
 ///
 /// If the existing collated data is outdated, this function will regenerate the data.
-/// Otherwise, it returns the precomputed fitted data.
+/// Otherwise, it returns the precomputed fitted data. With fitting disabled, that series
+/// contains the raw collated values.
 ///
 /// @param circuitConfig The circuit configuration string.
 /// @param encodingScheme The quantum encoding used in the simulation.
@@ -103,12 +105,12 @@ void Collation(
 /// @param curveFittingMode Collated curve model (@c Hill or @c None).
 /// @param estimators One fault-count estimator to load or compute. Multi-estimator callers
 ///        should use @c Collation, which preserves separate output series.
-/// @param plotExtension The file extension for plotting output.
-/// @param batchSize Optional batch size hint when collation must be regenerated.
+/// @param plotExtension Forwarded to CollateData; unused by collation.
+/// @param batchSize Batch size forwarded when importing experiment data.
 /// @param useRejectionSampling Forwarded to @c Experiment when data are regenerated.
 /// @param minimumRejectionAcceptance Minimum acceptable rejection-sampling probability.
-/// @param interpolateFaultCounts Controls fault-count fit abscissae (dense grid vs sampled keys).
-/// @param useFaultCountRange Forwarded to @c Experiment for range-mode abscissae bounds.
+/// @param interpolateFaultCounts Forwarded to @c Experiment; collation evaluates a dense fault-count grid.
+/// @param useFaultCountRange Forwarded to @c Experiment to configure explicit fault-count bounds.
 /// @param minFaultCount Inclusive minimum fault count when range mode is enabled.
 /// @param maxFaultCount Inclusive maximum fault count when range mode is enabled.
 /// @param forceCollation If true, ignore timestamp freshness and regenerate collated data.
@@ -154,7 +156,8 @@ std::vector<std::vector<double>> GetCollatedData(
 /// distribution at every physical point, one endpoint-aware predictor is reused. Otherwise, each
 /// physical point is fitted from its own strata and projected over only its own fault distribution.
 /// Direct-evolution data bypass fault-count projection. Collated data are exported to the results
-/// directory.
+/// directory. Fault-count modeling is performed independently of @p curveFittingMode;
+/// @c None disables only the subsequent physical-metric curve fit.
 ///
 /// @param experiment Mutable experiment context; collation selects the appropriate physical
 ///        parameter before importing importance-sampling statistics.
@@ -166,8 +169,8 @@ std::vector<std::vector<double>> GetCollatedData(
 /// @param confidenceLevel The desired statistical confidence level.
 /// @param curveFittingMode Curve model used for collated fits.
 /// @param estimators Fault-count estimators to compute.
-/// @param plotExtension Extension used for plot output files.
-/// @param batchSize Optional batch size hint for regeneration (0 uses config default).
+/// @param plotExtension Unused; this function exports data, not plots.
+/// @param batchSize Batch size forwarded when importing experiment data.
 /// @param convergenceThreshold Relative precision required to retain a measured fidelity endpoint.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 void CollateData(
@@ -204,14 +207,15 @@ std::tuple<std::vector<double>, std::vector<double>, std::vector<double>, std::v
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Applies a fault-count predictor at integer @c k.
 ///
-/// The predictor's second return value is a Monte Carlo half-width for the confidence band
-/// (as produced by @c Experiment::ModelData), not a variance; lower/upper bounds are
-/// @c mean +/- half-width.
+/// This overload accepts a precomputed confidence half-width, not a variance.
+/// Negative widths become zero; lower/upper bounds are clamped to [0,1].
+/// It does not consume the EstimatorStats maps returned by Experiment::ModelData().
 ///
 /// @param predictor Maps fault count @c k to @c {mean, mcHalfWidth}.
 /// @param inputFaultCounts Discrete fault counts @c k to evaluate.
 /// @param confidenceLevel Unused (CI width is already encoded in the predictor).
-/// @return Tuple of vectors: mean, variance placeholder, lower CI, and upper CI.
+/// @return Tuple of vectors: mean, squared nonnegative half-width, lower CI, and upper CI.
+///         The second vector is not a calibrated estimator variance.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::tuple<std::vector<double>, std::vector<double>, std::vector<double>, std::vector<double>> ApplyPredictor(
     const std::function<std::tuple<double, double>(std::size_t)>& predictor,
@@ -221,11 +225,12 @@ std::tuple<std::vector<double>, std::vector<double>, std::vector<double>, std::v
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Computes the stratified estimator for logical error based on fault distribution.
 ///
-/// Uses the provided per-fault-count predictor and the empirical fault distribution to
-/// compute a weighted average of the mean, variance, and confidence interval bounds.
+/// Weights means by P(k) and variances by P(k)^2, without cross-stratum covariance.
+/// The returned bounds are weighted sums of per-stratum normal-interval endpoints;
+/// they are not recomputed from the combined variance or calibrated as a joint interval.
 ///
 /// @param strataPredictor A function mapping fault count to (mean, variance).
-/// @param faultDistribution A map from fault count to empirical probability.
+/// @param faultDistribution Pairs of fault count and its probability.
 /// @param confidenceLevel The confidence level for CI estimation.
 ///
 /// @return A tuple: (mean, variance, lower CI, upper CI).
@@ -236,7 +241,9 @@ std::tuple<double, double, double, double> ComputeStratifiedEstimator(
     const double& confidenceLevel);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
-/// @brief Stratified estimator using a per-@c k predictor; delegates to the @c double overload.
+/// @brief Integer-fault-count counterpart of the double-predictor stratified estimator.
+///
+/// Uses the same weighted mean, squared-weight variance, and averaged endpoint formulas.
 ///
 /// @param strataPredictor Function mapping integer fault count to `(mean, variance)`.
 /// @param faultDistribution Fault-count probabilities used as stratum weights.
@@ -255,13 +262,13 @@ std::tuple<double, double, double, double> ComputeStratifiedEstimator(
 /// returns a per-fault-count map of (mean, variance) and a vector of values for export.
 ///
 /// @param experiment The experiment used to compute weight magnitudes.
-/// @param channelInfidelity Canonical WRST channel infidelity used for estimator weights.
+/// @param channelInfidelity Unused; weight magnitudes use the experiment's active parameter.
 /// @param faultData Accumulated IS statistics keyed by fault count.
 /// @param confidenceLevel The confidence level for CI estimation.
 ///
 /// @return A tuple:
 ///   - map from fault count to (mean, variance)
-///   - matrix of vectors: {faultCount, mean, variance, lowerCI, upperCI}
+///   - matrix of vectors: {faultCount, mean, variance, lowerCI, upperCI, trialCount}
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::tuple<
     std::map<std::size_t, std::tuple<double, double>>,
@@ -279,10 +286,11 @@ ComputeISEstimators(
 /// independently in each fault-count stratum.
 ///
 /// @param experiment The experiment used to compute weight magnitudes.
-/// @param channelInfidelity Canonical WRST channel infidelity used for estimator weights.
+/// @param channelInfidelity Unused; weight magnitudes use the experiment's active parameter.
 /// @param faultData A map of faultCount to accumulated experiment statistics.
 /// @param confidenceLevel The confidence level for CI estimation.
-/// @return The per-fault-count mean/variance map and exported data matrix.
+/// @return The mean/variance map for strata with trials and the exported columns
+///         {faultCount, mean, variance, lowerCI, upperCI, trialCount} for all input strata.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::tuple<
     std::map<std::size_t, std::tuple<double, double>>,
@@ -296,15 +304,16 @@ ComputeRISEstimators(
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Computes normalized importance sampling (NIS) estimators for each fault count.
 ///
-/// Computes mean and variance from raw NIS statistics. Returns structured output for both
-/// programmatic use and visualization.
+/// Computes mean and variance from raw NIS statistics, clamps the mean to [0,1], and
+/// rebuilds normal confidence bounds clipped to [0,1]. The model map excludes strata
+/// without trials or with zero total weight; exported columns include every input stratum.
 ///
 /// @param faultData Accumulated NIS statistics keyed by fault count.
 /// @param confidenceLevel The confidence level for CI estimation.
 ///
 /// @return A tuple:
 ///   - map from fault count to (mean, variance)
-///   - matrix of vectors: {faultCount, mean, variance, lowerCI, upperCI}
+///   - matrix of vectors: {faultCount, mean, variance, lowerCI, upperCI, trialCount}
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::tuple<
     std::map<std::size_t, std::tuple<double, double>>,
@@ -316,9 +325,11 @@ ComputeNISEstimators(
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Computes direct-simulation mean and estimator variance from fault-count-zero stats.
 ///
-/// Direct statevector/density-matrix runs store exact per-trial expectations with unit trial
+/// Direct statevector/density-matrix runs store per-trial expectations with unit trial
 /// weights. This estimator uses @c totalExpectationSum and @c totalSqrWeightSqrExpectSum as
-/// @f$\sum E_i@f$ and @f$\sum E_i^2@f$, then returns variance of the sample mean.
+/// @f$\sum E_i@f$ and @f$\sum E_i^2@f$, then returns the Bessel-corrected variance of the
+/// sample mean and normal bounds clipped to [0,1]. No trials returns four zeros; one
+/// trial has zero estimated variance.
 ///
 /// @param stats Fault-count-zero direct simulation statistics.
 /// @param confidenceLevel Confidence level for CI estimation.
@@ -350,9 +361,10 @@ void HillFunction(
 /// @param xData            vector of x_i
 /// @param yData            vector of mean y_i
 /// @param variances        vector of Var[y_i]
-/// @return A pair:
-///   1) A function f(x) -> (y_fit, half_CI)
-///   2) A length-4 vector of (param, half_CI) for A,B,C,D
+/// @return A tuple containing a predictor (fitted mean, delta-method variance) and
+///         a length-4 vector of (parameter estimate, parameter variance) for A,B,C,D.
+/// @throws std::invalid_argument If inputs are empty, have unequal lengths, or contain
+///         fewer than four data points.
 ////////////////////////////////////////////////////////////
 std::tuple<
     std::function<std::tuple<double, double>(double)>,

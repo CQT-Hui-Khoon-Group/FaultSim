@@ -26,13 +26,35 @@
 
 namespace {
 
+////////////////////////////////////////////////////////////
+/// @brief Runtime sample mean, sample variance, and a normal confidence interval for the mean.
+////////////////////////////////////////////////////////////
 struct MeanAndCI {
+  ////////////////////////////////////////////////////////////
+  /// @brief Mean runtime in seconds.
+  ////////////////////////////////////////////////////////////
   double mean = 0.0;
+  ////////////////////////////////////////////////////////////
+  /// @brief Lower normal confidence bound for the mean runtime, in seconds.
+  ////////////////////////////////////////////////////////////
   double lower = 0.0;
+  ////////////////////////////////////////////////////////////
+  /// @brief Upper normal confidence bound for the mean runtime, in seconds.
+  ////////////////////////////////////////////////////////////
   double upper = 0.0;
+  ////////////////////////////////////////////////////////////
+  /// @brief Sample variance of individual runtimes, in squared seconds.
+  ////////////////////////////////////////////////////////////
   double sampleVariance = 0.0;
 };
 
+////////////////////////////////////////////////////////////
+/// @brief Compute a sample mean, unbiased sample variance, and normal interval for the mean.
+///
+/// @param samples Timing or scalar observations.
+/// @param zScore Normal quantile used to form the mean's interval.
+/// @return Mean and interval statistics; all zero for empty input, zero width for one sample.
+////////////////////////////////////////////////////////////
 MeanAndCI ComputeMeanAndCI(
     const std::vector<double>& samples,
     double zScore) {
@@ -55,10 +77,13 @@ MeanAndCI ComputeMeanAndCI(
 
 }  // namespace
 
+////////////////////////////////////////////////////////////
+/// @brief Measure random Clifford circuit execution time across qubit counts.
+////////////////////////////////////////////////////////////
 TEST(StateVectorPerformance, BenchmarkRandomCliffordCircuits) {
   ApplyTestPathRedirects();
 
-  // Sweep qubit counts until mean runtime reaches ~0.01 s (upper band 0.1 s = 10x).
+  // Stop at the qubit limit or once the mean runtime reaches 0.01 s.
   constexpr double targetRuntimeLowSeconds = 0.01;
   constexpr std::size_t maxQubitCount = 24;
   const std::size_t numCircuitsPerQubitCount = 3;

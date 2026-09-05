@@ -6,7 +6,7 @@
 /// quantum circuit generation for FaultSim simulations. The class supports multiple circuit
 /// generation strategies including uniform sampling, brickwork patterns, and unitary compilation,
 /// with features for circuit caching, nearest-neighbor gate restrictions, and parameterized
-/// circuit construction based on qubit count, depth, and generation seeds.
+/// circuit construction based on qubit count, depth, and persistent circuit indices.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -139,12 +139,12 @@ class Random : public CircuitBase {
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief True if logical cycle 0 (register prep / Pauli resets) or the final cycle (Pauli readout) is noisy.
     ///
-    /// Builds the logical layout implied for SPAM checks (RZ prefix, random body, MZ suffix per component).
-    /// For each expanded component layout, queries `noise.localization().IsNoisyOperation(..., "Logical")`
-    /// on every logical location in the first and last cycles. The full declared register
-    /// is checked, including qubits absent from the generated or cached body.
+    /// Loads one concrete body and queries every registered Pauli reset and readout
+    /// operation at cycle 0 and body depth + 1, respectively, using operation level
+    /// `Logical`. This is a hypothetical-site check, not an inspection of appended
+    /// RZ/MZ operations. Every declared wire is checked, including untouched wires.
     ///
-    /// @param randomArgs Argument string inside `Random(...)`.
+    /// @param randomArgs Concrete argument string inside `Random(...)`.
     /// @param noise Noise model for localization queries.
     /// @return True if any logical preparation or readout site is noisy.
     //////////////////////////////////////////////////////////////////////////////////////////////////
@@ -169,10 +169,13 @@ class Random : public CircuitBase {
     /// Given a Random circuit argument string (e.g., "Uniform|5|32|1|17") and an attribute name
     /// (e.g., "QubitCount" or "Depth"), this function parses the argument string, extracts the
     /// requested attribute value, and reconstructs a configuration string with that attribute removed.
+    /// QubitCount also removes CircuitID from the grouping key. If the attribute
+    /// is absent, the loaded circuit depth is returned and the arguments remain intact.
+    /// Loading may generate a missing cached circuit.
     ///
     /// @param randomConfig The Random circuit configuration string.
     /// @param attributeName The name of the attribute to extract.
-    /// @return A pair containing the circuit identifier without the attribute and the attribute value.
+    /// @return A pair containing the argument string without the attribute and the attribute value.
     //////////////////////////////////////////////////////////////////////////////////////////////////
     static std::pair<std::string, std::uint64_t> ExtractAttribute(
         const std::string& randomConfig,
@@ -183,17 +186,18 @@ class Random : public CircuitBase {
     ///
     /// This function combines component result matrices corresponding to different
     /// Random circuit configurations, producing a single series. Inputs may be raw collated data
-    /// or fitted data; this function does not itself perform interpolation or fitting. The aggregation behavior is:
-    ///   - "AVG": Uniformly averages across all components.
+    /// or fitted data; this function does not itself perform interpolation or fitting.
+    /// All supplied components receive equal weight; there is no aggregation-mode argument.
     /// If only one component is present, it is returned as-is.
     ///
     /// Assumes all component result matrices are aligned and have identical shape.
     ///
-    /// @param randomConfig The Random circuit configuration string.
+    /// @param randomConfig Unused; retained for the common circuit aggregation interface.
     /// @param componentResults A map from circuit config strings to matrices
-    ///                         (each matrix contains [x, y, y+, y-, ...]).
+    ///                         (columns begin with x and mean; uncertainty columns are explicit).
     /// @param uncertaintyColumns Tuple of {variance column, lower-CI column, upper-CI column};
-    ///        use -1 for absent columns. Variance is propagated with squared uniform weights.
+    ///        use -1 for absent columns. Includes propagated estimator uncertainty and
+    ///        finite-ensemble uncertainty as implemented by UniformAverageKeyedDataVectors.
     /// @param confidenceLevel Confidence level used to decompose CI-only inputs and reconstruct CIs.
     /// @return A single aggregated result matrix.
     //////////////////////////////////////////////////////////////////////////////////////////////////
@@ -225,20 +229,21 @@ class Random : public CircuitBase {
         std::optional<std::uint64_t> seed = std::nullopt);
 
     ////////////////////////////////////////////////////////////////////////////////
-    /// @brief Generate a uniformly-random Clifford circuit of fixed depth.
+    /// @brief Generate a fixed-depth circuit by sampling local Clifford gates and CX pairs.
     ///
-    /// Each cycle chooses, per qubit, **either** a single-qubit Clifford gate
-    /// (uniform over `SQ_CLIFFORD_OPERATIONS`) **or** a CX involving that qubit
-    /// (probability 1/2 each).
-    ///   - When a CX is chosen a partner qubit is selected uniformly at random;
-    ///     either from *all* qubits or just nearest neighbours depending on
-    ///     `enforceNearestNeighbor`.
+    /// This is not uniform sampling from the full n-qubit Clifford group.
+    /// Each cycle visits qubits in shuffled order. Each unoccupied qubit chooses
+    /// a single-qubit gate or attempts a CX with equal probability; if no partner
+    /// is available, it receives a single-qubit gate instead.
+    ///   - Single-qubit gates are uniform over `SQ_CLIFFORD_OPERATIONS`.
+    ///   - CX partners are uniform over available qubits, restricted to the two
+    ///     periodic ring neighbours when `enforceNearestNeighbor` is true.
     ///   - Control / target assignment is 50-50.
     ///   - No qubit participates in more than one gate in the same cycle.
     ///
     /// @param numQubits              number of qubits
     /// @param circuitDepth           number of instruction cycles to generate
-    /// @param enforceNearestNeighbor restrict CX partners to |i-j| == 1
+    /// @param enforceNearestNeighbor Restrict CX partners to adjacent indices modulo numQubits.
     ///
     /// @return CircuitLayout with cycles 0 ... circuitDepth-1.
     ////////////////////////////////////////////////////////////////////////////////
@@ -252,7 +257,9 @@ class Random : public CircuitBase {
     ///
     /// Pattern:
     ///   - Even CX layers act on pairs (0,1), (2,3), ...
-    ///   - Odd CX layers act on pairs (1,2), (3,4), ...
+    ///   - Odd CX layers act on pairs (1,2), (3,4), ... with target indices modulo n.
+    ///     This includes the (n-1,0) pair for even n. Even CX layers omit an unpaired
+    ///     final qubit when n is odd.
     /// Between every CX layer a layer of random single-qubit Clifford gates is
     /// applied (one gate per qubit, chosen uniformly).
     ///
@@ -292,7 +299,7 @@ class Random : public CircuitBase {
     /// @return Tuple of (CircuitLayout, declared numQubits, depth). Unitary depth is the
     ///         layout's cycle count; layered generators return their requested depth.
     /// @throws std::invalid_argument For an unsupported generator, incorrect field count,
-    ///         or invalid numeric fields or generator parameters.
+    ///         or malformed qubit/depth fields. Generator parameter checks run on cache misses.
     //////////////////////////////////////////////////////////////////////////////////////////////////
     static std::tuple<CircuitLayout, std::uint64_t, std::uint64_t> GetRandomCircuit(
         const std::vector<std::pair<std::string, std::string>>& attributes);

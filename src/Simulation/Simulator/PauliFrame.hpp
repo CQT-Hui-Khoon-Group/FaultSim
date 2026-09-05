@@ -62,11 +62,12 @@ class PauliFrame {
     /// - Single-qubit: I, X, Y, Z, H, HX, HY, HZ, V, VX, VY, VZ, W, WX, WY, WZ,
     ///                  HW, HWX, HWY, HWZ, HV, HVX, HVY, HVZ, S, St
     /// - Two-qubit: CNOT, CX, CZ, CY, XCY, SWAP
-    /// - Templated: RGHZ2..RGHZ9; composite stabilizer labels from channel layouts (2-qubit)
+    /// - Templated: RGHZ2..RGHZ9 and two-qubit channel layouts whose constituent
+    ///   operations are supported. Measurement and reset primitives are not supported.
     ///
     /// @param operation Operation label (case-sensitive).
-    /// @param qubits Vector of qubit coordinates (size must be 1 for single-qubit,
-    ///               or even for two-qubit control/target pairs).
+    /// @param qubits Batched target coordinates; two-qubit gates require an even
+    ///               count. Empty input returns without validating the operation label.
     /// @throws std::invalid_argument On invalid operation or malformed qubit list.
     ///////////////////////////////////////////
     void ApplyOperation(
@@ -130,6 +131,8 @@ class PauliFrame {
     ///////////////////////////////////////////
     /// @brief Returns the X bit for the specified qubit by coordinates.
     ///
+    /// An unknown coordinate is registered and storage may grow despite this method being const.
+    ///
     /// @param qubit Qubit coordinates to inspect.
     /// @return True if X bit is set; false otherwise.
     ///////////////////////////////////////////
@@ -137,6 +140,8 @@ class PauliFrame {
 
     ///////////////////////////////////////////
     /// @brief Returns the Z bit for the specified qubit by coordinates.
+    ///
+    /// An unknown coordinate is registered and storage may grow despite this method being const.
     ///
     /// @param qubit Qubit coordinates to inspect.
     /// @return True if Z bit is set; false otherwise.

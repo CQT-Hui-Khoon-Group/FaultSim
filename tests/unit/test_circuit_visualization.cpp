@@ -36,24 +36,42 @@ namespace {
 /// @class ScopedStreamSilencer
 /// @brief RAII redirect of `std::cout` and `std::cerr` to string sinks.
 ///
-/// Keeps `LOGGING::VERBOSE` diagram export readable while silencing unrelated localization and
-/// channel chatter during circuit visualization tests.
+/// Suppresses console output during verbose encoding iterations without disabling
+/// their diagram exports.
 ////////////////////////////////////////////////////////////
 class ScopedStreamSilencer {
 public:
+  ////////////////////////////////////////////////////////////
+  /// @brief Redirect stdout and stderr into this scope's capture buffers.
+  ////////////////////////////////////////////////////////////
   ScopedStreamSilencer()
       : oldCout_(std::cout.rdbuf(coutSink_.rdbuf())),
         oldCerr_(std::cerr.rdbuf(cerrSink_.rdbuf())) {}
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Restore the original stdout and stderr stream buffers.
+  ////////////////////////////////////////////////////////////
   ~ScopedStreamSilencer() {
     std::cout.rdbuf(oldCout_);
     std::cerr.rdbuf(oldCerr_);
   }
 
 private:
+  ////////////////////////////////////////////////////////////
+  /// @brief Buffer receiving redirected standard output.
+  ////////////////////////////////////////////////////////////
   std::ostringstream coutSink_;
+  ////////////////////////////////////////////////////////////
+  /// @brief Buffer receiving redirected standard error.
+  ////////////////////////////////////////////////////////////
   std::ostringstream cerrSink_;
+  ////////////////////////////////////////////////////////////
+  /// @brief Original standard-output stream buffer, restored at scope exit.
+  ////////////////////////////////////////////////////////////
   std::streambuf* oldCout_;
+  ////////////////////////////////////////////////////////////
+  /// @brief Original standard-error stream buffer, restored at scope exit.
+  ////////////////////////////////////////////////////////////
   std::streambuf* oldCerr_;
 };
 
@@ -101,6 +119,9 @@ bool CommandExists(
 
 }  // namespace
 
+////////////////////////////////////////////////////////////
+/// @brief Verify conceptual writes non empty tex.
+////////////////////////////////////////////////////////////
 TEST(CircuitVisualization, ConceptualWritesNonEmptyTex) {
   const std::filesystem::path outTex = ArtifactTexPath("conceptual");
 
@@ -153,6 +174,9 @@ TEST(CircuitVisualization, ConceptualWritesNonEmptyTex) {
 
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify wire order groups by coordinate dimension descending.
+////////////////////////////////////////////////////////////
 TEST(CircuitVisualization, WireOrderGroupsByCoordinateDimensionDescending) {
   const std::filesystem::path outTex = ArtifactTexPath("wire_order_dimension_groups");
 
@@ -185,6 +209,9 @@ TEST(CircuitVisualization, WireOrderGroupsByCoordinateDimensionDescending) {
       << "Two-coordinate wires should appear above one-coordinate wires.";
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify fault trial writes tex with fault style.
+////////////////////////////////////////////////////////////
 TEST(CircuitVisualization, FaultTrialWritesTexWithFaultStyle) {
   const Logging saved = LOGGING;
   LOGGING = Logging::INFO;
@@ -233,6 +260,9 @@ TEST(CircuitVisualization, FaultTrialWritesTexWithFaultStyle) {
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify fault trial uses sampled pre and post slots around ideal cycle.
+////////////////////////////////////////////////////////////
 TEST(CircuitVisualization, FaultTrialUsesSampledPreAndPostSlotsAroundIdealCycle) {
   const std::filesystem::path outTex = ArtifactTexPath("fault_trial_pre_and_post_order");
   const CircuitLayout layout = {{{"H", {{0, 0}, {1, 0}}}}};
@@ -276,6 +306,9 @@ TEST(CircuitVisualization, FaultTrialUsesSampledPreAndPostSlotsAroundIdealCycle)
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify conceptual measurement noise precedes measurement gate.
+////////////////////////////////////////////////////////////
 TEST(CircuitVisualization, ConceptualMeasurementNoisePrecedesMeasurementGate) {
   const std::filesystem::path outTex = ArtifactTexPath("conceptual_measurement_order");
 
@@ -306,7 +339,15 @@ TEST(CircuitVisualization, ConceptualMeasurementNoisePrecedesMeasurementGate) {
       << "Noisy measurement should appear in a separate pre-noise column before the measurement gate.";
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify conceptual resolved placement controls ordinary gate and reset columns.
+////////////////////////////////////////////////////////////
 TEST(CircuitVisualization, ConceptualResolvedPlacementControlsOrdinaryGateAndResetColumns) {
+  ////////////////////////////////////////////////////////////
+  /// @brief Export one ideal operation and noise site, then return its TeX text.
+  /// Uses `stem` for the artifact filename, `operation` for the single-wire gate,
+  /// and `placement` for its relative noise position. Returns the generated TeX document.
+  ////////////////////////////////////////////////////////////
   const auto ExportOneCycle = [](
                                   const std::string& stem,
                                   const std::string& operation,
@@ -342,6 +383,9 @@ TEST(CircuitVisualization, ConceptualResolvedPlacementControlsOrdinaryGateAndRes
   EXPECT_LT(reset.find("\\mathrm{RZ}"), reset.find(",style=fsnoisechannel"));
 }
 
+////////////////////////////////////////////////////////////
+/// @brief A mixed cycle with pre/post noise exports TeX and optionally compiles to PDF.
+////////////////////////////////////////////////////////////
 TEST(CircuitVisualization, ConceptualMixedCycleRendersBeforeAndAfterNoiseColumns) {
   const std::filesystem::path outTex = ArtifactTexPath("conceptual_mixed_noise_order");
   const CircuitLayout layout = {
@@ -365,7 +409,16 @@ TEST(CircuitVisualization, ConceptualMixedCycleRendersBeforeAndAfterNoiseColumns
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify conceptual noise labels reflect only meaningful channel and strength differences.
+////////////////////////////////////////////////////////////
 TEST(CircuitVisualization, ConceptualNoiseLabelsReflectOnlyMeaningfulChannelAndStrengthDifferences) {
+  ////////////////////////////////////////////////////////////
+  /// @brief Write a localization fixture with separate H and I noise choices.
+  /// Writes `filename` with `hChannel`/`hStrength` for H locations and
+  /// `iChannel`/`iStrength` for I locations. Strengths are relative physical-metric
+  /// multipliers. Returns the written fixture path.
+  ////////////////////////////////////////////////////////////
   const auto WriteNoiseFile = [](
                                   const std::string& filename,
                                   const std::string& hChannel,
@@ -391,6 +444,11 @@ TEST(CircuitVisualization, ConceptualNoiseLabelsReflectOnlyMeaningfulChannelAndS
     return WriteTestNoiseConfigFile(filename, config.str());
   };
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Initialize a two-wire fixture and derive its conceptual noise labels.
+  /// Reads the localization fixture at `noiseFile` and returns conceptual noise
+  /// sites for the H and I operations.
+  ////////////////////////////////////////////////////////////
   const auto BuildSites = [](const std::string& noiseFile) {
     const CircuitLayout layout = {{{"H", {{0}}}, {"I", {{1}}}}};
     const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
@@ -493,6 +551,9 @@ TEST(CircuitVisualization, ConceptualNoiseLabelsReflectOnlyMeaningfulChannelAndS
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify timestep dividers in a three-wire conceptual TeX export.
+////////////////////////////////////////////////////////////
 TEST(CircuitVisualization, ConceptualThreeWiresTimestepDividersAndPdf) {
   const std::filesystem::path outTex = ArtifactTexPath("conceptual_three_wire");
 
@@ -530,6 +591,9 @@ TEST(CircuitVisualization, ConceptualThreeWiresTimestepDividersAndPdf) {
 
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify fault trial writes when not verbose.
+////////////////////////////////////////////////////////////
 TEST(CircuitVisualization, FaultTrialWritesWhenNotVerbose) {
   const Logging saved = LOGGING;
   LOGGING = Logging::INFO;
@@ -562,6 +626,9 @@ TEST(CircuitVisualization, FaultTrialWritesWhenNotVerbose) {
   EXPECT_EQ(tex.find("\\midstick"), std::string::npos);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify fault trial uses slice for timestep boundaries.
+////////////////////////////////////////////////////////////
 TEST(CircuitVisualization, FaultTrialUsesSliceForTimestepBoundaries) {
   const std::filesystem::path outTex = ArtifactTexPath("fault_trial_slice");
 
@@ -592,6 +659,9 @@ TEST(CircuitVisualization, FaultTrialUsesSliceForTimestepBoundaries) {
   EXPECT_EQ(tex.find("\\midstick"), std::string::npos);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify fault trial post gate fault remains before slice boundary.
+////////////////////////////////////////////////////////////
 TEST(CircuitVisualization, FaultTrialPostGateFaultRemainsBeforeSliceBoundary) {
   const std::filesystem::path outTex = ArtifactTexPath("fault_trial_post_fault_before_slice");
 
@@ -637,6 +707,9 @@ TEST(CircuitVisualization, FaultTrialPostGateFaultRemainsBeforeSliceBoundary) {
       << "Slice boundary should be attached after the post-gate fault column.";
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify fault trial under logging path produces pdf.
+////////////////////////////////////////////////////////////
 TEST(CircuitVisualization, FaultTrialUnderLoggingPathProducesPdf) {
   const Logging savedLog = LOGGING;
   const std::filesystem::path savedLoggingPath = LOGGING_PATH;
@@ -683,6 +756,9 @@ TEST(CircuitVisualization, FaultTrialUnderLoggingPathProducesPdf) {
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify packs overlapping CNOT spans into separate columns.
+////////////////////////////////////////////////////////////
 TEST(CircuitVisualization, PacksOverlappingCnotSpansIntoSeparateColumns) {
   const std::filesystem::path outTex = ArtifactTexPath("cnot_overlap_split");
 
@@ -712,6 +788,9 @@ TEST(CircuitVisualization, PacksOverlappingCnotSpansIntoSeparateColumns) {
   EXPECT_NE(tex.find("\\lstick{$1,0$} & \\qw  & \\ctrl{1}"), std::string::npos);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify packs CNOT and single qubit span conflicts into separate columns.
+////////////////////////////////////////////////////////////
 TEST(CircuitVisualization, PacksCnotAndSingleQubitSpanConflictsIntoSeparateColumns) {
   const std::filesystem::path outTex = ArtifactTexPath("cnot_single_span_split");
 
@@ -747,6 +826,9 @@ TEST(CircuitVisualization, PacksCnotAndSingleQubitSpanConflictsIntoSeparateColum
       << "Expected the follow-up gate on qubit {2,0} to be H.";
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify swap uses quantikz swap and target x.
+////////////////////////////////////////////////////////////
 TEST(CircuitVisualization, SwapUsesQuantikzSwapAndTargetX) {
   const std::filesystem::path outTex = ArtifactTexPath("swap_quantikz");
 
@@ -776,6 +858,9 @@ TEST(CircuitVisualization, SwapUsesQuantikzSwapAndTargetX) {
       << "SWAP should use \\swap/\\targX lines, not boxed SWAP labels.";
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify packs overlapping swap spans into separate columns.
+////////////////////////////////////////////////////////////
 TEST(CircuitVisualization, PacksOverlappingSwapSpansIntoSeparateColumns) {
   const std::filesystem::path outTex = ArtifactTexPath("swap_overlap_split");
 
@@ -805,6 +890,9 @@ TEST(CircuitVisualization, PacksOverlappingSwapSpansIntoSeparateColumns) {
   EXPECT_NE(tex.find("\\lstick{$1,0$} & \\qw  & \\swap{1}"), std::string::npos);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify controlled gate rendering for cx cy cz.
+////////////////////////////////////////////////////////////
 TEST(CircuitVisualization, ControlledGateRenderingForCxCyCz) {
   const std::filesystem::path outTex = ArtifactTexPath("controlled_gate_rendering");
 
@@ -840,6 +928,9 @@ TEST(CircuitVisualization, ControlledGateRenderingForCxCyCz) {
       << "CX should render with control-target CNOT symbology, not boxed CX labels.";
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Export a seeded small schedule to TeX and optionally compile its PDF.
+////////////////////////////////////////////////////////////
 TEST(CircuitVisualization, RandomizedSmallScheduleRoundTripFile) {
   std::mt19937 rng(42);
   std::uniform_int_distribution<std::uint16_t> dQ(0, 2);
@@ -873,6 +964,9 @@ TEST(CircuitVisualization, RandomizedSmallScheduleRoundTripFile) {
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Disabled check for fault-trial diagrams from verbose None and CliNR runs.
+////////////////////////////////////////////////////////////
 TEST(CircuitVisualization, DISABLED_VerboseEncodingRunsExportFaultTrialDiagramsForNoneAndCliNR) {
   const Logging savedLog = LOGGING;
   const std::filesystem::path savedLoggingPath = LOGGING_PATH;

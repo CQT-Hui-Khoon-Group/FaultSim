@@ -18,7 +18,7 @@
 #include <vector>
 
 ////////////////////////////////////////////////////////////
-/// @brief Tolerance below which Pauli-twirled probabilities are treated as zero.
+/// @brief Tolerance at or below which Pauli-twirled probabilities are treated as zero.
 ////////////////////////////////////////////////////////////
 inline constexpr double PAULI_TWIRLING_ZERO_TOLERANCE = 1e-12;
 
@@ -70,6 +70,9 @@ class PauliTwirling : public ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves the Pauli quasi-distribution of the twirled inner channel.
     ///
+    /// Zero approximation tolerance uses the direct Pauli probabilities. A
+    /// nonzero tolerance delegates to the base channel decomposition path.
+    ///
     /// @param channelInfidelity Canonical WRST channel infidelity for the inner channel.
     /// @param numQubits Number of qubits in the channel.
     /// @param approximationTolerance Relative PTM reconstruction allowance.
@@ -115,7 +118,7 @@ class PauliTwirling : public ChannelBase {
     ///
     /// @param distribution Pauli operation probabilities.
     /// @param numQubits Number of qubits in the channel.
-    /// @return Kraus operators sqrt(p_P) P for positive probabilities.
+    /// @return Kraus operators sqrt(p_P) P for probabilities above the zero tolerance.
     ////////////////////////////////////////////////////////////
     std::vector<Eigen::MatrixXcd> BuildTwirledKrausOperators(
         const std::unordered_map<std::string, double>& distribution,

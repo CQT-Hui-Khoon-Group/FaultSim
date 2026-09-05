@@ -37,7 +37,7 @@ class Simulator {
     ////////////////////////////////////////////////////////////
     /// @brief Constructs a simulator backend from a configuration identifier.
     ///
-/// @param simulatorIdentifier Registered simulator-backend identifier.
+    /// @param simulatorIdentifier Exact registered simulator-backend identifier.
     /// @param numQubits Number of qubits for the register.
     /// @param rng Random engine forwarded to the constructed backend.
     /// @throws std::invalid_argument If @p simulatorIdentifier is not recognized.
@@ -111,16 +111,16 @@ class Simulator {
     ////////////////////////////////////////////////////////////
     /// @brief Returns the backend identifier string.
     ///
-/// @return Canonical identifier of the active backend.
+    /// @return Stored identifier; empty on default construction. No backend check is performed.
     ////////////////////////////////////////////////////////////
     const std::string& GetSimulatorIdentifier() const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Normalizes a simulator backend id for paths and display.
+    /// @brief Returns a simulator identifier, optionally sanitized for filesystem paths.
     ///
-/// @param simulatorIdentifier Registered backend identifier.
+    /// @param simulatorIdentifier Identifier text; no alias normalization or registration check is performed.
     /// @param filesystemSafe If true, replace characters unsafe for directory names.
-    /// @return Canonical simulator identifier string.
+    /// @return Input string or its filesystem-sanitized form.
     ////////////////////////////////////////////////////////////
     static std::string ConstructSimulatorIdentifier(
         const std::string& simulatorIdentifier,

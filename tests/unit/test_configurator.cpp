@@ -11,9 +11,9 @@
 /// - Configuration file I/O operations
 /// - Error handling and validation
 ///
-/// The tests are designed to check configuration management
-/// for quantum error correction research, covering both theoretical
-/// correctness and practical implementation details.
+/// INI/CLI tests construct Configurator and inspect normalized settings or
+/// expected exceptions. Older identifier and file smoke tests exercise only
+/// generic string splitting or filesystem operations, not component validation.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -36,12 +36,14 @@
 /// - Standardized test configuration files for various components
 /// - Proper cleanup to prevent test interference
 ///
-/// The fixture ensures each test starts with a clean state and has access
-/// to consistent test data, making tests reproducible and isolated.
-/// The temporary directory is used for testing file-based configuration operations.
+/// Setup overwrites the example files; teardown removes the temporary directory
+/// and restores the shared test path globals.
 ///////////////////////////////////////////
 class ConfiguratorTest : public ::testing::Test {
 protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Initialize the per-test fixtures and test environment.
+    ////////////////////////////////////////////////////////////
     void SetUp() override {
         // Create temporary test directory
         testDir = std::filesystem::temp_directory_path() / "FaultSimConfiguratorTest";
@@ -51,12 +53,18 @@ protected:
         CreateTestConfigs();
     }
     
+    ////////////////////////////////////////////////////////////
+    /// @brief Release per-test fixtures and restore the saved test environment.
+    ////////////////////////////////////////////////////////////
     void TearDown() override {
         // Clean up test directory
         std::filesystem::remove_all(testDir);
         ApplyTestPathRedirects();
     }
     
+    ////////////////////////////////////////////////////////////
+    /// @brief Write the fixture's configuration example files.
+    ////////////////////////////////////////////////////////////
     void CreateTestConfigs() {
         // Create test circuit config
         std::filesystem::path circuitConfigPath = testDir / "test_circuit_config.txt";
@@ -83,21 +91,14 @@ protected:
         decoderFile.close();
     }
     
+    ////////////////////////////////////////////////////////////
+    /// @brief Directory holding per-test fixture files.
+    ////////////////////////////////////////////////////////////
     std::filesystem::path testDir;
 };
 
 ///////////////////////////////////////////
-/// @brief Test for configurator construction and basic functionality
-///
-/// This test checks the basic construction and initialization of the
-/// configurator system. It tests:
-/// - Parameter parsing functionality
-/// - Configuration identifier parsing
-/// - Basic configuration validation
-///
-/// The test checks that the configurator can be initialized
-/// and can parse basic configuration parameters without errors.
-/// This is fundamental for the configuration management system.
+/// @brief Check generic identifier splitting without constructing Configurator.
 ///////////////////////////////////////////
 TEST_F(ConfiguratorTest, ConfiguratorConstruction) {
     // Note: Configurator requires argc/argv parameters, so we test parameter parsing instead
@@ -108,6 +109,9 @@ TEST_F(ConfiguratorTest, ConfiguratorConstruction) {
     EXPECT_FALSE(circuitArgs.empty());
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify regression importance sampling estimator parsing.
+////////////////////////////////////////////////////////////
 TEST_F(ConfiguratorTest, RegressionImportanceSamplingEstimatorParsing) {
     const std::filesystem::path iniPath = testDir / "ris_estimators.ini";
     std::ofstream ini(iniPath);
@@ -166,6 +170,9 @@ TEST_F(ConfiguratorTest, RegressionImportanceSamplingEstimatorParsing) {
         std::invalid_argument);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify noise placement parsing and default.
+////////////////////////////////////////////////////////////
 TEST_F(ConfiguratorTest, NoisePlacementParsingAndDefault) {
     EXPECT_EQ(ParseNoisePlacement("Before"), NoisePlacement::before);
     EXPECT_EQ(ParseNoisePlacement("  bEfOrE  "), NoisePlacement::before);
@@ -303,6 +310,9 @@ TEST_F(ConfiguratorTest, DecompositionApproximationToleranceParsing) {
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify shipped ini examples declare after noise placement.
+////////////////////////////////////////////////////////////
 TEST_F(ConfiguratorTest, ShippedIniExamplesDeclareAfterNoisePlacement) {
     std::filesystem::path configsDirectory = "Configs";
     if (!std::filesystem::exists(configsDirectory)) {
@@ -327,6 +337,9 @@ TEST_F(ConfiguratorTest, ShippedIniExamplesDeclareAfterNoisePlacement) {
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify logical and physical metrics parse and canonicalize.
+////////////////////////////////////////////////////////////
 TEST_F(ConfiguratorTest, LogicalAndPhysicalMetricsParseAndCanonicalize) {
     const auto WriteIni = [this](
                               const std::filesystem::path& iniPath,
@@ -384,6 +397,9 @@ TEST_F(ConfiguratorTest, LogicalAndPhysicalMetricsParseAndCanonicalize) {
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify invalid metric forms throw.
+////////////////////////////////////////////////////////////
 TEST_F(ConfiguratorTest, InvalidMetricFormsThrow) {
     const auto WriteIni = [this](
                               const std::filesystem::path& iniPath,
@@ -437,6 +453,9 @@ TEST_F(ConfiguratorTest, InvalidMetricFormsThrow) {
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify legacy metric keys throw.
+////////////////////////////////////////////////////////////
 TEST_F(ConfiguratorTest, LegacyMetricKeysThrow) {
     const auto WriteIni = [this](
                               const std::filesystem::path& iniPath,
@@ -519,18 +538,7 @@ TEST_F(ConfiguratorTest, LegacyMetricKeysThrow) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for configuration file reading operations
-///
-/// This test checks the configuration file reading functionality
-/// used for loading configuration data from files. It tests:
-/// - File existence validation
-/// - Configuration file accessibility
-/// - File I/O operations
-/// - Configuration data integrity
-///
-/// The test checks that the configurator can read
-/// configuration files and validate their existence and accessibility.
-/// This is crucial for file-based configuration management.
+/// @brief Check that the four fixture text files exist; their contents are not read here.
 ///////////////////////////////////////////
 TEST_F(ConfiguratorTest, ConfigurationFileReading) {
     // Note: Configurator requires argc/argv parameters, so we test file operations instead
@@ -553,18 +561,7 @@ TEST_F(ConfiguratorTest, ConfigurationFileReading) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for parameter parsing functionality
-///
-/// This test checks the parameter parsing functionality used for
-/// extracting configuration parameters from configuration strings. It tests:
-/// - Circuit parameter parsing (Memory operations)
-/// - Encoding parameter parsing (RotatedSurfaceCode parameters)
-/// - Noise parameter parsing (Depolarizing parameters)
-/// - Decoder parameter parsing (MWPM decoder)
-///
-/// The test checks that the configurator can correctly parse and extract
-/// parameters from various configuration strings, which is essential
-/// for expected configuration management and validation.
+/// @brief Check generic type/argument extraction for example component identifiers.
 ///////////////////////////////////////////
 TEST_F(ConfiguratorTest, ParameterParsingFunctionality) {
     // Test circuit parameter parsing
@@ -593,18 +590,7 @@ TEST_F(ConfiguratorTest, ParameterParsingFunctionality) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for configuration validation
-///
-/// This test checks the configuration validation functionality used
-/// for checking configuration correctness and consistency. It tests:
-/// - Valid circuit configurations (Memory operations)
-/// - Valid encoding configurations (RotatedSurfaceCode parameters)
-/// - Valid noise configurations (Depolarizing parameters)
-/// - Valid decoder configurations (MWPM decoder)
-///
-/// The test checks that the configurator can validate
-/// configuration parameters and distinguish between valid and invalid
-/// configurations. This is crucial for maintaining configuration integrity.
+/// @brief Inspect parsed example identifiers without validating them through Configurator or component constructors.
 ///////////////////////////////////////////
 TEST_F(ConfiguratorTest, ConfigurationValidation) {
     // Test valid circuit configurations
@@ -678,18 +664,7 @@ TEST_F(ConfiguratorTest, ConfigurationValidation) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for error handling with invalid configurations
-///
-/// This test checks the configurator's error handling capabilities
-/// for invalid configuration inputs. It tests:
-/// - Invalid circuit configurations (InvalidCircuit, InvalidState)
-/// - Invalid encoding configurations (InvalidEncoding, invalid parameters)
-/// - Invalid noise configurations (InvalidNoise, invalid parameters)
-/// - Invalid decoder configurations (InvalidDecoder)
-///
-/// The test checks that the configurator reports malformed
-/// input and can distinguish between valid and invalid configurations.
-/// This is important for error handling in the configuration system.
+/// @brief Recognize invalid example strings locally without exercising production rejection or exceptions.
 ///////////////////////////////////////////
 TEST_F(ConfiguratorTest, ErrorHandlingInvalidConfigurations) {
     // Test invalid circuit configurations
@@ -766,18 +741,7 @@ TEST_F(ConfiguratorTest, ErrorHandlingInvalidConfigurations) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for configuration file format validation
-///
-/// This test checks the configuration file format validation functionality
-/// used for checking configuration files have the correct format. It tests:
-/// - Circuit configuration file format validation
-/// - Encoding configuration file format validation
-/// - Noise configuration file format validation
-/// - Decoder configuration file format validation
-///
-/// The test checks that the configurator can validate
-/// configuration file formats and detect malformed configuration files.
-/// This is important for maintaining configuration file integrity.
+/// @brief Read fixture text lines and check expected type names without parsing them as configurations.
 ///////////////////////////////////////////
 TEST_F(ConfiguratorTest, ConfigurationFileFormatValidation) {
     // Test that configuration files have the correct format
@@ -822,18 +786,7 @@ TEST_F(ConfiguratorTest, ConfigurationFileFormatValidation) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for configuration parameter extraction
-///
-/// This test checks the configuration parameter extraction functionality
-/// used for extracting specific parameters from configuration strings. It tests:
-/// - Circuit parameter extraction (Memory operations)
-/// - Encoding parameter extraction (RotatedSurfaceCode parameters)
-/// - Noise parameter extraction (Depolarizing parameters)
-/// - Decoder parameter extraction (MWPM decoder)
-///
-/// The test checks that the configurator can correctly extract
-/// individual parameters from configuration strings, which is essential
-/// for expected configuration processing and validation.
+/// @brief Check exact type and argument strings returned by generic identifier splitting.
 ///////////////////////////////////////////
 TEST_F(ConfiguratorTest, ConfigurationParameterExtraction) {
     // Test circuit parameter extraction
@@ -866,18 +819,7 @@ TEST_F(ConfiguratorTest, ConfigurationParameterExtraction) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for configuration parameter validation
-///
-/// This test checks the configuration parameter validation functionality
-/// used for checking parameter correctness and consistency. It tests:
-/// - Circuit parameter validation (Memory operations)
-/// - Encoding parameter validation (RotatedSurfaceCode parameters)
-/// - Noise parameter validation (Depolarizing parameters)
-/// - Decoder parameter validation (MWPM decoder)
-///
-/// The test checks that the configurator can validate
-/// configuration parameters and maintain parameter integrity
-/// across different configuration types.
+/// @brief Inspect fields of example identifier strings without constructing the corresponding components.
 ///////////////////////////////////////////
 TEST_F(ConfiguratorTest, ConfigurationParameterValidation) {
     // Test circuit parameter validation
@@ -951,18 +893,7 @@ TEST_F(ConfiguratorTest, ConfigurationParameterValidation) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for configuration file reading and parsing integration
-///
-/// This test checks the integration between configuration file reading
-/// and parsing functionality. It tests:
-/// - Circuit configuration file reading and parsing
-/// - Encoding configuration file reading and parsing
-/// - Noise configuration file reading and parsing
-/// - Decoder configuration file reading and parsing
-///
-/// The test checks that the configurator can integrate
-/// file reading operations with parameter parsing, providing
-/// a complete configuration management workflow.
+/// @brief Read fixture text lines and split their identifiers with ParseParameterizedIdentifier.
 ///////////////////////////////////////////
 TEST_F(ConfiguratorTest, ConfigurationFileReadingAndParsingIntegration) {
     // Test reading and parsing circuit configuration
@@ -1011,20 +942,7 @@ TEST_F(ConfiguratorTest, ConfigurationFileReadingAndParsingIntegration) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for configuration parameter combination validation
-///
-/// This test checks the configuration parameter combination validation
-/// functionality used for checking parameter combinations work together
-/// correctly. It tests:
-/// - Circuit parameter combinations (Memory operations)
-/// - Encoding parameter combinations (RotatedSurfaceCode, SteaneCode, None)
-/// - Noise parameter combinations (Depolarizing, AmplitudeDamping, Unitary)
-/// - Decoder parameter combinations (MWPM, Native)
-///
-/// The test checks that the configurator can handle complex parameter
-/// combinations and maintain consistency across different configuration
-/// types. This is important for simulation scenarios that require
-/// multiple configuration components.
+/// @brief Split example identifiers across combinations without validating component compatibility.
 ///////////////////////////////////////////
 TEST_F(ConfiguratorTest, ConfigurationParameterCombinationValidation) {
     // Test that different parameter combinations work together
@@ -1092,9 +1010,7 @@ TEST_F(ConfiguratorTest, ConfigurationParameterCombinationValidation) {
 }
 
 ///////////////////////////////////////////
-/// @brief configuration file error handling
-///
-/// Verifies configuration file error handling using explicit assertions in this test.
+/// @brief Reject missing and empty configurations; separately check a malformed text file's contents.
 ///////////////////////////////////////////
 TEST_F(ConfiguratorTest, ConfigurationFileErrorHandling) {
     // Test handling of non-existent configuration files
@@ -1139,9 +1055,7 @@ TEST_F(ConfiguratorTest, ConfigurationFileErrorHandling) {
 }
 
 ///////////////////////////////////////////
-/// @brief configuration parameter edge cases
-///
-/// Verifies configuration parameter edge cases using explicit assertions in this test.
+/// @brief Check identifier splitting for example boundary-value strings without constructing components.
 ///////////////////////////////////////////
 TEST_F(ConfiguratorTest, ConfigurationParameterEdgeCases) {
     // Test edge case circuit configurations
@@ -1218,6 +1132,9 @@ TEST_F(ConfiguratorTest, ConfigurationParameterEdgeCases) {
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify simulators ini and cli parsing.
+////////////////////////////////////////////////////////////
 TEST_F(ConfiguratorTest, SimulatorsIniAndCliParsing) {
     const std::filesystem::path iniPath = testDir / "simulators.ini";
     {
@@ -1270,6 +1187,9 @@ TEST_F(ConfiguratorTest, SimulatorsIniAndCliParsing) {
     EXPECT_EQ(cliCfg.simulators[1], "StateVector");
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify force collation defaults ini and cli parsing.
+////////////////////////////////////////////////////////////
 TEST_F(ConfiguratorTest, ForceCollationDefaultsIniAndCliParsing) {
     const auto WriteIni = [this](
                               const std::filesystem::path& iniPath,
@@ -1343,6 +1263,9 @@ TEST_F(ConfiguratorTest, ForceCollationDefaultsIniAndCliParsing) {
     EXPECT_TRUE(shortCliCfg.collate);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify clear data ini and cli parsing.
+////////////////////////////////////////////////////////////
 TEST_F(ConfiguratorTest, ClearDataIniAndCliParsing) {
     const auto WriteIni = [this](
                               const std::filesystem::path& iniPath,

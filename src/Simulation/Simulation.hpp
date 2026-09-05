@@ -28,14 +28,13 @@
 /// @brief Runs fault-count importance-sampling simulation (stabilizer workflow).
 ///
 /// For each reference noise parameter returned by @c Experiment::GetNoiseParameters,
-/// seeds fault counts via @c Experiment::GetRelevantFaultCounts (the logistic left
-/// asymptote comes from @c CircuitBase::GetIdealCircuitObservableExpectation at setup),
-/// (range mode, @c P(k) mass threshold, or interpolate endpoints), then runs
+/// seeds fault counts via @c Experiment::GetRelevantFaultCounts using a dense range,
+/// conditional nonideal probability mass, or interpolation endpoints. It then runs
 /// batched trials until @c Experiment::Converged reports success for each stratum.
-/// When interpolate mode is active, a single-batch probe at the maximum fault
-/// count may run before full convergence on that stratum. Additional fault counts
-/// requested by @c Experiment::AdaptiveSamples are appended to the progress bar
-/// until the adaptive search completes or range mode disables additions.
+/// Every scheduled stratum receives at least one new batch, even when imported data
+/// already satisfies convergence. A zero convergence threshold commits one batch.
+/// Additional fault counts requested by @c Experiment::AdaptiveSamples are processed
+/// until none remain; a dense explicit range disables these additions.
 ///
 /// @param circuitName Circuit configuration string passed to @c Experiment.
 /// @param encodingScheme Encoding scheme identifier.
@@ -54,14 +53,13 @@
 /// @param useRejectionSampling If true, sparse reference noise parameters and @c Import
 ///        rejection; if false, simulate every grid point in @p noiseRange directly.
 /// @param minimumRejectionAcceptance Minimum acceptable rejection-sampling probability.
-/// @param interpolateFaultCounts If true, seed @c {0, kLow, kHigh} and use bisection-style
-///        adaptive search; if false, seed by cumulative @c P(k) mass at @p confidenceLevel.
+/// @param interpolateFaultCounts If true, seed @c {kLow, kHigh} and adaptively search between them;
+///        otherwise use a dense explicit range or conditional nonideal @c P(k) mass coverage.
 /// @param useFaultCountRange If true, fault counts are limited to
 ///        @c [minFaultCount, maxFaultCount]: dense grid when interpolate is false; clamped
 ///        endpoint search when interpolate is true.
 /// @param minFaultCount Inclusive lower fault-count bound when @p useFaultCountRange is true.
-///        A @c k = 0 ideal probe still runs when required; strata below this bound are skipped
-///        during data collection if @p minFaultCount @c > 0.
+///        Interpolation starts at a positive fault count; quick simulation may raise the lower bound.
 /// @param maxFaultCount Inclusive upper fault-count bound when @p useFaultCountRange is true
 ///        (clamped to the circuit fault-location count).
 /// @param noisePlacement Configured placement for noise around ordinary operations.
@@ -94,10 +92,11 @@ void FaultSimulation(
 ////////////////////////////////////////////////////////////
 /// @brief Runs direct per-location channel simulation at each configured noise parameter.
 ///
-/// Constructs an @c Experiment with default fault-count search settings, sweeps
-/// every noise parameter from @c GetNoiseParameters (full grid when rejection
-/// sampling is disabled), and runs batches at @c k = 0 until convergence at each
-/// noise parameter. Intended for @c StateVector and @c DensityMatrix backends
+/// Constructs an @c Experiment with rejection sampling and fault-count interpolation
+/// disabled, sweeps the full configured physical-metric grid returned by
+/// @c GetNoiseParameters, and runs batches at @c k = 0 until convergence at each
+/// noise parameter, with at least one new batch even when imported data already converges.
+/// Intended for @c StateVector and @c DensityMatrix backends
 /// where fault-count stratification is not used.
 ///
 /// @param circuitName Circuit configuration string passed to @c Experiment.

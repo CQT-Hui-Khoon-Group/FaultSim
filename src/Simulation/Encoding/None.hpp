@@ -49,8 +49,9 @@ class None : public EncodingBase {
     /// Executes the logical circuit directly (no encoding). With noisy terminal measurement,
     /// outcomes are checked against the observable row: an empty observable means fidelity to the
     /// prepared initialization (sign from `initialization`); otherwise the sign is taken from
-    /// `observable`. With noiseless readout, an ideal appended measurement uses the same rule
-    /// to choose basis and expected eigenvalue sign.
+    /// `observable`. Noiseless fidelity readout applies the inverse body before measuring;
+    /// noiseless Pauli readout peeks the expectation directly. Pauli expectations are converted
+    /// into probabilities for the observable's signed eigenspace.
     ///
     /// @param noise Fault localization and sampling used to draw a fault configuration and trial
     ///        weight for evolving the (pass-through) encoded circuit.
@@ -89,10 +90,10 @@ class None : public EncodingBase {
     /// Applies the register-wide preparation implied by `initializationState` on the logical qubit
     /// register (identity for `+Z`). Used when logical initialization is not treated as noisy.
     ///
-    /// @param initializationState Pauli eigenstate label (e.g. "+Z", "+X", "-Z").
+    /// @param initializationState Coordinate-to-axis/sign map; omitted qubits remain in +Z.
     /// @param noise Reserved for parity with `EncodingBase::EncodeState`; unused for None.
     /// @param simulatorIdentifier Backend used to allocate the logical state.
-    /// @return Stabilizer state on `logicalQubits.size()` qubits after preparation.
+    /// @return Prepared state on `logicalQubits.size()` qubits using the requested backend.
     ///////////////////////////////////////////
     Simulator EncodeState(
         const PauliEigenstate& initializationState,
@@ -111,6 +112,7 @@ class None : public EncodingBase {
     ///
     /// @param encodingArgs The arguments for the None encoding.
     /// @return The normalized argument format.
+    /// @throws std::invalid_argument If arguments are nonempty.
     ///////////////////////////////////////////
     static std::string NormalizeArgumentFormat(
         const std::string& encodingArgs);

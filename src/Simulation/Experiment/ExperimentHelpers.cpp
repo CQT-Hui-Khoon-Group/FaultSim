@@ -26,8 +26,16 @@
 
 namespace {
 
+////////////////////////////////////////////////////////////
+/// @brief Compression level for accepted-trial and rejection-configuration frames.
+////////////////////////////////////////////////////////////
 constexpr int zstandardCompressionLevel = 15;
 
+////////////////////////////////////////////////////////////
+/// @brief Appends an unsigned base-128 integer, least-significant group first.
+/// @param payload Destination byte buffer, extended in place.
+/// @param value Integer to encode.
+////////////////////////////////////////////////////////////
 void AppendVarUint(std::vector<std::uint8_t>& payload, std::uint64_t value) {
   while (value >= 0x80) {
     payload.push_back(static_cast<std::uint8_t>(value) | 0x80);
@@ -36,6 +44,14 @@ void AppendVarUint(std::vector<std::uint8_t>& payload, std::uint64_t value) {
   payload.push_back(static_cast<std::uint8_t>(value));
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Decodes a base-128 integer, rejecting truncation and overflow.
+/// @param payload Source byte buffer.
+/// @param offset Cursor advanced past the encoded integer.
+/// @param fieldName Field description included in errors.
+/// @return Decoded unsigned integer.
+/// @throws std::runtime_error For malformed or truncated input.
+////////////////////////////////////////////////////////////
 std::uint64_t ReadVarUint(
     const std::vector<std::uint8_t>& payload,
     std::size_t& offset,
@@ -60,6 +76,12 @@ std::uint64_t ReadVarUint(
       "Compressed experiment data contains an invalid " + std::string(fieldName) + ".");
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Appends a fixed-width value in host binary representation.
+/// @tparam T Trivially copyable serialized value type.
+/// @param payload Destination byte buffer, extended in place.
+/// @param value Value whose object bytes are copied.
+////////////////////////////////////////////////////////////
 template <typename T>
 void AppendPod(std::vector<std::uint8_t>& payload, const T& value) {
   const std::size_t oldSize = payload.size();
@@ -67,6 +89,15 @@ void AppendPod(std::vector<std::uint8_t>& payload, const T& value) {
   std::memcpy(payload.data() + oldSize, &value, sizeof(T));
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Reads a fixed-width value in host binary representation.
+/// @tparam T Trivially copyable serialized value type.
+/// @param payload Source byte buffer.
+/// @param offset Cursor advanced by sizeof(T).
+/// @param fieldName Field description included in errors.
+/// @return Decoded value.
+/// @throws std::runtime_error If too few bytes remain.
+////////////////////////////////////////////////////////////
 template <typename T>
 T ReadPod(
     const std::vector<std::uint8_t>& payload,
@@ -82,6 +113,14 @@ T ReadPod(
   return value;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Reads a base-128 count representable as size_t.
+/// @param payload Source byte buffer.
+/// @param offset Cursor advanced past the count.
+/// @param fieldName Field description included in errors.
+/// @return Decoded count.
+/// @throws std::runtime_error For malformed input or an unrepresentable count.
+////////////////////////////////////////////////////////////
 std::size_t ReadSize(
     const std::vector<std::uint8_t>& payload,
     std::size_t& offset,
@@ -94,6 +133,12 @@ std::size_t ReadSize(
   return static_cast<std::size_t>(value);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Appends sorted schedule-index deltas and labels for one cycle side.
+/// @param payload Destination byte buffer, extended in place.
+/// @param cycleFaults Parallel schedule-index and label-index vectors; not modified.
+/// @throws std::runtime_error If the vector lengths differ.
+////////////////////////////////////////////////////////////
 void AppendCompactCycleFaults(
     std::vector<std::uint8_t>& payload,
     const std::pair<std::vector<std::size_t>, std::vector<std::uint16_t>>& cycleFaults) {
@@ -121,6 +166,12 @@ void AppendCompactCycleFaults(
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Appends sorted cycle deltas followed by before/after fault lists.
+/// @param payload Destination byte buffer, extended in place.
+/// @param faultConfiguration Configuration to encode without modifying its ordering.
+/// @see WriteCompressedTrialDataBatch
+////////////////////////////////////////////////////////////
 void AppendCompactFaultConfiguration(
     std::vector<std::uint8_t>& payload,
     const SampledFaultConfiguration& faultConfiguration) {
@@ -147,6 +198,13 @@ void AppendCompactFaultConfiguration(
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Decodes the fault list for one side of a cycle.
+/// @param payload Source byte buffer.
+/// @param offset Cursor advanced past the fault list.
+/// @return Parallel schedule-index and label-index vectors.
+/// @throws std::runtime_error For malformed counts, deltas, labels, or truncation.
+////////////////////////////////////////////////////////////
 std::pair<std::vector<std::size_t>, std::vector<std::uint16_t>> ReadCompactCycleFaults(
     const std::vector<std::uint8_t>& payload,
     std::size_t& offset) {
@@ -180,6 +238,13 @@ std::pair<std::vector<std::size_t>, std::vector<std::uint16_t>> ReadCompactCycle
   return cycleFaults;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Decodes cycle deltas and both fault lists for one configuration.
+/// @param payload Source byte buffer.
+/// @param offset Cursor advanced past the configuration.
+/// @return Reconstructed configuration keyed by cycle index.
+/// @throws std::runtime_error For malformed input, overflow, or duplicate cycles.
+////////////////////////////////////////////////////////////
 SampledFaultConfiguration ReadCompactFaultConfiguration(
     const std::vector<std::uint8_t>& payload,
     std::size_t& offset) {
@@ -213,6 +278,12 @@ SampledFaultConfiguration ReadCompactFaultConfiguration(
   return faultConfiguration;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Appends a host uint64_t byte count and one Zstandard frame.
+/// @param out Binary output stream positioned at the append location.
+/// @param payload Complete uncompressed batch payload.
+/// @throws std::runtime_error If compression or writing fails.
+////////////////////////////////////////////////////////////
 void WriteCompressedPayload(
     std::ostream& out,
     const std::vector<std::uint8_t>& payload) {
@@ -236,6 +307,13 @@ void WriteCompressedPayload(
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Reads and validates one size-prefixed Zstandard frame.
+/// @param in Binary input stream positioned at a size prefix.
+/// @param payload Destination cleared before reading and filled with decoded bytes.
+/// @return False if the initial peek reports EOF; true after decoding a complete frame.
+/// @throws std::runtime_error For invalid sizes, a malformed frame, or decompression failure.
+////////////////////////////////////////////////////////////
 bool ReadCompressedPayload(
     std::istream& in,
     std::vector<std::uint8_t>& payload) {
@@ -296,6 +374,12 @@ bool ReadCompressedPayload(
   return true;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Rejects bytes remaining after the expected payload has been decoded.
+/// @param payload Decoded byte buffer.
+/// @param offset Cursor expected to equal the payload size.
+/// @throws std::runtime_error If the cursor is not at the payload end.
+////////////////////////////////////////////////////////////
 void RequirePayloadEnd(
     const std::vector<std::uint8_t>& payload,
     const std::size_t offset) {

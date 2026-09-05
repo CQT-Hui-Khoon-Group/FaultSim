@@ -19,15 +19,23 @@
 #include <random>
 #include <vector>
 
+////////////////////////////////////////////////////////////
+/// @brief QuEST state-vector fixture with a seeded construction RNG.
+////////////////////////////////////////////////////////////
 class StateVectorTest : public ::testing::Test {
 protected:
+  ////////////////////////////////////////////////////////////
+  /// @brief Random engine used to construct simulator or circuit fixtures.
+  ////////////////////////////////////////////////////////////
   std::mt19937 rng{42};
 };
 
+////////////////////////////////////////////////////////////
 /// @brief Builds a one-cycle Z-basis measurement layout on @p qubit.
 ///
 /// @param qubit Coordinate measured by the generated `MZ` operation.
 /// @return Circuit layout containing one measurement cycle.
+////////////////////////////////////////////////////////////
 static CircuitLayout BuildStateVectorMzMeasurementLayout(
     const QubitCoordinates& qubit) {
   CircuitLayout measurementLayout;
@@ -35,11 +43,13 @@ static CircuitLayout BuildStateVectorMzMeasurementLayout(
   return measurementLayout;
 }
 
+////////////////////////////////////////////////////////////
 /// @brief Initializes unitary X measurement noise for the provided one-qubit layout.
 ///
 /// @param noise Noise object initialized against @p encoding and @p measurementLayout.
 /// @param encoding Encoding wrapper used to provide circuit/observable context.
 /// @param measurementLayout Circuit layout used as the measured test circuit.
+////////////////////////////////////////////////////////////
 static void InitializeStateVectorMeasurementNoise(
     Noise& noise,
     Encoding& encoding,
@@ -55,14 +65,23 @@ static void InitializeStateVectorMeasurementNoise(
   noise.localization().UpdateNoiseParameter(1.0, 0);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify construction.
+////////////////////////////////////////////////////////////
 TEST_F(StateVectorTest, Construction) {
   StateVector state(1, rng);
   EXPECT_EQ(state.GetNumQubits(), 1u);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief State-vector gate tests parameterized by register width.
+////////////////////////////////////////////////////////////
 class StateVectorNQubitsTest : public StateVectorTest,
                                public ::testing::WithParamInterface<int> {};
 
+////////////////////////////////////////////////////////////
+/// @brief Smoke-test single-qubit Clifford dispatch and Z measurement without exceptions.
+////////////////////////////////////////////////////////////
 TEST_P(StateVectorNQubitsTest, SingleQubitCliffordGates) {
   const std::size_t numQubits = GetParam();
   StateVector state(numQubits, rng);
@@ -74,6 +93,9 @@ TEST_P(StateVectorNQubitsTest, SingleQubitCliffordGates) {
   EXPECT_NO_THROW(state.ApplyOperation("MZ", {0}, meas));
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Smoke-test CNOT and CZ dispatch when the register has at least two qubits.
+////////////////////////////////////////////////////////////
 TEST_P(StateVectorNQubitsTest, TwoQubitGates) {
   if (GetParam() < 2) {
     return;
@@ -84,6 +106,9 @@ TEST_P(StateVectorNQubitsTest, TwoQubitGates) {
   EXPECT_NO_THROW(state.ApplyOperation("CZ", {0, 1}, meas));
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify random Clifford evolve.
+////////////////////////////////////////////////////////////
 TEST_P(StateVectorNQubitsTest, RandomCliffordEvolve) {
   const int n = GetParam();
   const CircuitLayout layout = Random::GenerateRandomCliffordUnitaryCircuit(n, 1, 73);
@@ -91,11 +116,17 @@ TEST_P(StateVectorNQubitsTest, RandomCliffordEvolve) {
   EXPECT_NO_THROW(state.Evolve({layout}));
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Register the explicit qubit-count cases for the parameterized simulator tests.
+////////////////////////////////////////////////////////////
 INSTANTIATE_TEST_SUITE_P(
     N1Through7,
     StateVectorNQubitsTest,
     ::testing::Values(1, 2, 3, 4, 5, 6, 7));
 
+////////////////////////////////////////////////////////////
+/// @brief Verify identity body then mz readout.
+////////////////////////////////////////////////////////////
 TEST_F(StateVectorTest, IdentityBodyThenMzReadout) {
   if (!isQuESTEnvInit()) {
     initQuESTEnv();
@@ -129,6 +160,9 @@ TEST_F(StateVectorTest, IdentityBodyThenMzReadout) {
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify Bell state mz outcomes valid.
+////////////////////////////////////////////////////////////
 TEST_F(StateVectorTest, BellStateMzOutcomesValid) {
   auto ExpectCorrelatedPauliOutcomes = [](const std::vector<std::int8_t>& outcomes) {
     ASSERT_EQ(outcomes.size(), 2u);
@@ -153,6 +187,9 @@ TEST_F(StateVectorTest, BellStateMzOutcomesValid) {
   ExpectCorrelatedPauliOutcomes(std::vector<std::int8_t>{meas.at(0), meas.at(1)});
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify conditioned reset reports probabilities and preserves Bell branch.
+////////////////////////////////////////////////////////////
 TEST_F(StateVectorTest, ConditionedResetReportsProbabilitiesAndPreservesBellBranch) {
   for (const bool measuredOne : {false, true}) {
     StateVector state(2, rng);
@@ -180,6 +217,9 @@ TEST_F(StateVectorTest, ConditionedResetReportsProbabilitiesAndPreservesBellBran
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify conditioned measurements reject invalid eigenvalues.
+////////////////////////////////////////////////////////////
 TEST_F(StateVectorTest, ConditionedMeasurementsRejectInvalidEigenvalues) {
   StateVector state(1, rng);
   EXPECT_THROW(
@@ -189,6 +229,9 @@ TEST_F(StateVectorTest, ConditionedMeasurementsRejectInvalidEigenvalues) {
   EXPECT_NO_THROW((void)state.EndConditionedMeasurements());
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify Bell state peek Pauli expectations.
+////////////////////////////////////////////////////////////
 TEST_F(StateVectorTest, BellStatePeekPauliExpectations) {
   StateVector state(2, rng);
   std::unordered_map<std::uint64_t, std::int8_t> meas;
@@ -208,6 +251,9 @@ TEST_F(StateVectorTest, BellStatePeekPauliExpectations) {
   EXPECT_NEAR(state.PeekPauliExpectation(z0), 0.0, 1e-12);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify peek Pauli expectation uses backend qubit ids.
+////////////////////////////////////////////////////////////
 TEST_F(StateVectorTest, PeekPauliExpectationUsesBackendQubitIds) {
   StateVector state(2, rng);
   std::unordered_map<std::uint64_t, std::int8_t> meas;
@@ -220,6 +266,9 @@ TEST_F(StateVectorTest, PeekPauliExpectationUsesBackendQubitIds) {
   EXPECT_NEAR(state.PeekPauliExpectation(z1), -1.0, 1e-12);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify applies measurement noise before ideal measurement.
+////////////////////////////////////////////////////////////
 TEST_F(StateVectorTest, AppliesMeasurementNoiseBeforeIdealMeasurement) {
   if (!isQuESTEnvInit()) {
     initQuESTEnv();

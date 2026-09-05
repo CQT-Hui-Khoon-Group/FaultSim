@@ -4,7 +4,7 @@
 ///
 /// This source file contains the out-of-line definitions for the Encoding class
 /// declared in Encoding.hpp. It wires encoding identifiers to concrete
-/// implementations, provides initialization, metadata utilities, and accessors.
+/// implementations and provides metadata utilities and accessors.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -31,6 +31,7 @@ Encoding::Encoding(
   } else if (encodingType == "None") {
     encodingBase = std::make_unique<None>(encodingArgs, simulatorIdentifier);
   }
+  ////////////////////////////////////////////////////////////
   ///*************************************///
   ///  Add more encoding types as needed  ///
   ///*************************************///
@@ -38,6 +39,7 @@ Encoding::Encoding(
   ///   encodingBase = std::make_unique<OtherEncoding>(encodingArgs);
   /// }
   ///************************************///
+  ////////////////////////////////////////////////////////////
   else {
     throw std::invalid_argument(
         "The specified encoding '" + encodingIdentifier +
@@ -134,9 +136,7 @@ std::pair<std::string, std::unordered_map<std::string, std::unordered_map<std::s
 
     std::string encodingIdentifierWithoutAttribute = encodingType;
     double extractedAttributeValue = 1;
-    // TODO: Probably need to pass a circuit identifier here so I can get the actual parameters
-    // for the encoding scheme, since the encoding is only valid when applied to a specific circuit
-    // Ignore this part for now.
+    // Attribute extraction is not registered. Circuit context may be needed by future policies.
 
     // if (encodingType == "RotatedSurfaceCode") {
     //   std::tie(encodingIdentifierWithoutAttribute, extractedAttributeValue) = RotatedSurfaceCode::ExtractAttribute(encodingArgs, encodingAttribute);

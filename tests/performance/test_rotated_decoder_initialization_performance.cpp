@@ -35,19 +35,54 @@
 
 namespace {
 
+////////////////////////////////////////////////////////////
+/// @brief Per-stage decoder initialization timings and workload sizes.
+////////////////////////////////////////////////////////////
 struct RotatedDecoderInitializationTiming {
+  ////////////////////////////////////////////////////////////
+  /// @brief Rotated-code distance used for this benchmark.
+  ////////////////////////////////////////////////////////////
   int distance = 0;
+  ////////////////////////////////////////////////////////////
+  /// @brief Number of localized physical fault sites.
+  ////////////////////////////////////////////////////////////
   std::size_t localizedFaultLocations = 0;
+  ////////////////////////////////////////////////////////////
+  /// @brief Number of localized fault-event records.
+  ////////////////////////////////////////////////////////////
   std::size_t faultEventCount = 0;
+  ////////////////////////////////////////////////////////////
+  /// @brief Total number of conditional fault outcomes.
+  ////////////////////////////////////////////////////////////
   std::size_t faultOutcomeCount = 0;
+  ////////////////////////////////////////////////////////////
+  /// @brief Wall-clock seconds spent constructing fault outcomes.
+  ////////////////////////////////////////////////////////////
   double faultOutcomeGenerationSeconds = 0.0;
+  ////////////////////////////////////////////////////////////
+  /// @brief Wall-clock seconds for the first decoder initialization; an existing topology may be reused.
+  ////////////////////////////////////////////////////////////
   double coldTopologyInitializationSeconds = 0.0;
+  ////////////////////////////////////////////////////////////
+  /// @brief Wall-clock seconds for cached decoder-topology initialization.
+  ////////////////////////////////////////////////////////////
   double warmTopologyInitializationSeconds = 0.0;
+  ////////////////////////////////////////////////////////////
+  /// @brief Wall-clock seconds for the decoder weight refresh.
+  ////////////////////////////////////////////////////////////
   double weightRefreshSeconds = 0.0;
 };
 
+////////////////////////////////////////////////////////////
+/// @brief RAII resource/cache/logging scope for cold and warm initialization benchmarks.
+////////////////////////////////////////////////////////////
 class ScopedBenchmarkCacheRoot {
  public:
+  ////////////////////////////////////////////////////////////
+  /// @brief Save the resource/cache settings and select this scope's test directory.
+  ///
+  /// @param resourcesPath Isolated resource directory used by the fixture.
+  ////////////////////////////////////////////////////////////
   explicit ScopedBenchmarkCacheRoot(
       const std::filesystem::path& resourcesPath)
       : priorResourcesPath(RESOURCES_PATH),
@@ -57,37 +92,74 @@ class ScopedBenchmarkCacheRoot {
     std::filesystem::create_directories(RESOURCES_PATH);
   }
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Restore the saved resource/cache settings.
+  ////////////////////////////////////////////////////////////
   ~ScopedBenchmarkCacheRoot() {
     RESET_CACHE = priorResetCache;
     LOGGING = priorLogging;
     RESOURCES_PATH = priorResourcesPath;
   }
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Disable copying of the scope guard to preserve single ownership of cleanup.
+  ////////////////////////////////////////////////////////////
   ScopedBenchmarkCacheRoot(const ScopedBenchmarkCacheRoot&) = delete;
+  ////////////////////////////////////////////////////////////
+  /// @brief Disable assignment of the scope guard to preserve single ownership of cleanup.
+  ////////////////////////////////////////////////////////////
   ScopedBenchmarkCacheRoot& operator=(const ScopedBenchmarkCacheRoot&) = delete;
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Enable RESET_CACHE and suppress logging for a cold benchmark pass.
+  ////////////////////////////////////////////////////////////
   void ForceColdFaultOutcomeCache() const {
     RESET_CACHE = true;
     LOGGING = Logging::NONE;
   }
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Disable RESET_CACHE and suppress logging for a warm benchmark pass.
+  ////////////////////////////////////////////////////////////
   void UseWarmCaches() const {
     RESET_CACHE = false;
     LOGGING = Logging::NONE;
   }
 
  private:
+  ////////////////////////////////////////////////////////////
+  /// @brief Resource root saved for restoration.
+  ////////////////////////////////////////////////////////////
   std::filesystem::path priorResourcesPath;
+  ////////////////////////////////////////////////////////////
+  /// @brief Cache-reset flag saved for restoration.
+  ////////////////////////////////////////////////////////////
   bool priorResetCache = false;
+  ////////////////////////////////////////////////////////////
+  /// @brief Logging level saved for restoration.
+  ////////////////////////////////////////////////////////////
   Logging priorLogging = Logging::INFO;
 };
 
+////////////////////////////////////////////////////////////
+/// @brief Convert the difference between two timestamps to seconds.
+///
+/// @param start Start timestamp.
+/// @param end End timestamp.
+/// @return Elapsed seconds from start to end.
+////////////////////////////////////////////////////////////
 double SecondsSince(
     const std::chrono::high_resolution_clock::time_point& start,
     const std::chrono::high_resolution_clock::time_point& end) {
   return std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count() / 1e9;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Sum branch counts across fault events.
+///
+/// @param faultEvents Localized fault events and their conditional outcomes.
+/// @return Total number of stored outcomes.
+////////////////////////////////////////////////////////////
 std::size_t CountFaultOutcomes(
     const std::vector<FaultEvent>& faultEvents) {
   std::size_t outcomeCount = 0;
@@ -97,6 +169,11 @@ std::size_t CountFaultOutcomes(
   return outcomeCount;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Build the memory circuit and preparation/readout maps for decoder timing.
+///
+/// @return Circuit-layout map and initialization-to-observable/circuit map.
+////////////////////////////////////////////////////////////
 std::tuple<
     std::unordered_map<std::string, CircuitLayout>,
     std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>>
@@ -113,6 +190,16 @@ BuildRotatedMemoryBenchmarkCircuits() {
   return {circuitLayouts, initializationObservableConfigs};
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Time fault-outcome retrieval, two decoder initializations, and weight refresh at one distance.
+///
+/// Requests fault-cache clearing, then disables clearing before decoder initialization.
+/// Existing topology files are not explicitly removed, so the first initialization is not
+/// guaranteed to be cold on a repeated run.
+///
+/// @param distance Code distance.
+/// @return Timing record with event and outcome counts.
+////////////////////////////////////////////////////////////
 RotatedDecoderInitializationTiming MeasureRotatedDecoderInitialization(
     const int distance) {
   constexpr double noiseParameter = 1e-3;

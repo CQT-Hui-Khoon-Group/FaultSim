@@ -25,10 +25,16 @@
 ///////////////////////////////////////////
 class StabilizerStateTest : public ::testing::Test {
 protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief No-op fixture hook; this fixture needs no shared setup.
+    ////////////////////////////////////////////////////////////
     void SetUp() override {
         // Set up any common test data
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief No-op fixture hook; this fixture needs no shared cleanup.
+    ////////////////////////////////////////////////////////////
     void TearDown() override {
         // Clean up any test data
     }
@@ -61,7 +67,7 @@ TEST_F(StabilizerStateTest, DefaultConstruction) {
 ////////////////////////////////////////////////////////////
 /// @test Representative single-qubit gates and one Z-basis measurement
 ///
-/// Verifies: H, S, X, Y, Z on one qubit and MZ return length-1 result vectors without throw.
+/// Verifies: H, S, X, Y, Z complete without exceptions and MZ returns one result.
 ////////////////////////////////////////////////////////////
 TEST_F(StabilizerStateTest, SingleQubitOperations) {
     StabilizerState state(1);
@@ -136,6 +142,9 @@ TEST_F(StabilizerStateTest, ResetOperations) {
     EXPECT_NO_THROW(state.R_Y({0}));
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify forced reset branches preserve both Bell outcomes.
+////////////////////////////////////////////////////////////
 TEST_F(StabilizerStateTest, ForcedResetBranchesPreserveBothBellOutcomes) {
     const auto ResetBellBranch = [](const bool measuredOne) {
         StabilizerState state(2, std::mt19937(7));
@@ -169,6 +178,9 @@ TEST_F(StabilizerStateTest, ForcedResetBranchesPreserveBothBellOutcomes) {
     EXPECT_EQ(oneBranchOutcome, -1);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify conditioned measurements do not consume decisions for deterministic results.
+////////////////////////////////////////////////////////////
 TEST_F(StabilizerStateTest, ConditionedMeasurementsDoNotConsumeDecisionsForDeterministicResults) {
     StabilizerState state(2, std::mt19937(9));
     state.H({1});

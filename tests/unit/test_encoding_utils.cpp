@@ -4,10 +4,8 @@
 ///
 /// This test file checks the dynamic Encoding interface and utilities, including:
 /// - ConstructEncodingIdentifier normalization and error paths for unknown types
-/// - Copy constructor and copy assignment deep-copy semantics via Clone
-/// - operator()() accessors (const and non-const) and error handling for uninitialized state
-///
-/// Tests are black-box via public APIs and do not modify source files.
+/// - Parent encoding expansion over subcircuit counts and stabilizer indices
+/// - Access to copied encodings through const and non-const operator() overloads
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -30,7 +28,7 @@ TEST(EncodingUtils, ConstructIdentifierAndErrors) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test Encoding copy semantics and operator accessors
+/// @brief Verify parent CliNR expansion and preservation of concrete identifiers.
 ///////////////////////////////////////////
 TEST(EncodingUtils, GetComponentEncodingSchemesCliNR) {
   const std::tuple<double, double, std::size_t> noiseRange{1e-4, 1e-2, 3};
@@ -70,6 +68,9 @@ TEST(EncodingUtils, GetComponentEncodingSchemesCliNR) {
           "CliNR(3|1)", "CliNR(3|2)"}));
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify CliNR identifier normalization and invalid-attribute rejection.
+////////////////////////////////////////////////////////////
 TEST(EncodingUtils, ConstructEncodingIdentifierCliNRPathKey) {
   EXPECT_EQ(Encoding::ConstructEncodingIdentifier("CliNR(1.0|1:2)"), "CliNR(1.0|1:2)");
   EXPECT_EQ(Encoding::ConstructEncodingIdentifier("CliNR(1.0|1:1)"), "CliNR(1.0|1:1)");
@@ -86,6 +87,9 @@ TEST(EncodingUtils, ConstructEncodingIdentifierCliNRPathKey) {
       std::invalid_argument);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify copy and operator access.
+////////////////////////////////////////////////////////////
 TEST(EncodingUtils, CopyAndOperatorAccess) {
   // Construct a concrete encoding to allow operator() access
   Encoding encA("None");

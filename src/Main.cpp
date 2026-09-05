@@ -239,7 +239,8 @@ void Conclude() {
 ///
 /// @param argc Argument count supplied by the shell.
 /// @param argv Argument vector supplied by the shell.
-/// @return Process exit code.
+/// @return Failure if an exception reaches this handler; success otherwise. Per-configuration
+///         collation errors are handled within Collate() and do not change this exit code.
 ////////////////////////////////////////////////////////////
 int main(
     int argc,

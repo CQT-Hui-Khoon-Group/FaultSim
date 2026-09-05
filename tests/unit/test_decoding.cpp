@@ -2,8 +2,8 @@
 /// @file test_decoding.cpp
 /// @brief Tests for decoding configuration, construction, and integration with encoding and noise
 ///
-/// Uses temporary decoder and noise configuration files to validate parsing, defaults,
-/// and error reporting for syndrome-based decoding paths used in FaultSim experiments.
+/// Covers generic identifier parsing, decoder normalization, topology-cache reuse,
+/// and synthetic MWPM outcomes with localized probability and logical-parity checks.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -77,6 +77,16 @@ std::vector<FaultEvent> BuildKnownAnswerFaultEvents(
   return faultEvents;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Build an X fault event with one detector, logical labels, and a specified branch.
+///
+/// @param detector Detector incidence and family.
+/// @param locationQubit Coordinate identifying the event's physical location.
+/// @param outcomeProbability Probability assigned to the synthetic outcome.
+/// @param observables Logical coordinates mapped to Pauli flip labels.
+/// @param branchId Conditional outcome-branch identifier.
+/// @return Single-outcome fault event.
+////////////////////////////////////////////////////////////
 FaultEvent BuildSingleDetectorMwpmFaultEvent(
     const Detector& detector,
     const QubitCoordinates& locationQubit,
@@ -90,6 +100,13 @@ FaultEvent BuildSingleDetectorMwpmFaultEvent(
   return faultEvent;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Initialize an identity-body fixture and the localized decoder-probability schedule.
+///
+/// @param encoding Encoding wrapper used by the fixture.
+/// @param noise Noise object used by the fixture.
+/// @param qubits Qubit coordinates.
+////////////////////////////////////////////////////////////
 void InitializeDecoderNoiseSchedule(
     Encoding& encoding,
     Noise& noise,
@@ -125,10 +142,13 @@ void InitializeDecoderNoiseSchedule(
 ///////////////////////////////////////////
 /// @brief Test fixture for decoding tests
 ///
-/// Builds disposable decoder/encoding/noise configuration files under a temp directory.
+/// Writes disposable encoding/noise example files under a temporary directory.
 ///////////////////////////////////////////
 class DecodingTest : public ::testing::Test {
 protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Initialize the per-test fixtures and test environment.
+    ////////////////////////////////////////////////////////////
     void SetUp() override {
         // Create temporary test directory
         testDir = std::filesystem::temp_directory_path() / "FaultSimDecodingTest";
@@ -138,11 +158,17 @@ protected:
         CreateTestConfigs();
     }
     
+    ////////////////////////////////////////////////////////////
+    /// @brief Remove the fixture's temporary directory.
+    ////////////////////////////////////////////////////////////
     void TearDown() override {
         // Clean up test directory
         std::filesystem::remove_all(testDir);
     }
     
+    ////////////////////////////////////////////////////////////
+    /// @brief Write the fixture's configuration example files.
+    ////////////////////////////////////////////////////////////
     void CreateTestConfigs() {
         // Create test noise config
         std::filesystem::path noiseConfigPath = testDir / "test_noise_config.txt";
@@ -157,11 +183,22 @@ protected:
         encodingFile.close();
     }
     
+    ////////////////////////////////////////////////////////////
+    /// @brief Directory holding per-test fixture files.
+    ////////////////////////////////////////////////////////////
     std::filesystem::path testDir;
 };
 
+////////////////////////////////////////////////////////////
+/// @brief Isolated decoder resource scope that restores global cache/logging settings.
+////////////////////////////////////////////////////////////
 class ScopedDecodingResourcesRoot {
 public:
+    ////////////////////////////////////////////////////////////
+    /// @brief Save the resource/cache settings and select this scope's test directory, clearing its existing contents.
+    ///
+    /// @param resourcesPath Isolated resource directory used by the fixture.
+    ////////////////////////////////////////////////////////////
     explicit ScopedDecodingResourcesRoot(const std::filesystem::path& resourcesPath)
         : priorResourcesPath(RESOURCES_PATH),
           priorResetCache(RESET_CACHE),
@@ -172,6 +209,9 @@ public:
         std::filesystem::create_directories(RESOURCES_PATH);
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Restore the saved resource/cache settings and remove this scope's fixture directory.
+    ////////////////////////////////////////////////////////////
     ~ScopedDecodingResourcesRoot() {
         RESET_CACHE = priorResetCache;
         LOGGING = priorLogging;
@@ -179,13 +219,31 @@ public:
         std::filesystem::remove_all(resourcesPath);
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Disable copying of the scope guard to preserve single ownership of cleanup.
+    ////////////////////////////////////////////////////////////
     ScopedDecodingResourcesRoot(const ScopedDecodingResourcesRoot&) = delete;
+    ////////////////////////////////////////////////////////////
+    /// @brief Disable assignment of the scope guard to preserve single ownership of cleanup.
+    ////////////////////////////////////////////////////////////
     ScopedDecodingResourcesRoot& operator=(const ScopedDecodingResourcesRoot&) = delete;
 
 private:
+    ////////////////////////////////////////////////////////////
+    /// @brief Resource root saved for restoration.
+    ////////////////////////////////////////////////////////////
     std::filesystem::path priorResourcesPath;
+    ////////////////////////////////////////////////////////////
+    /// @brief Cache-reset flag saved for restoration.
+    ////////////////////////////////////////////////////////////
     bool priorResetCache = false;
+    ////////////////////////////////////////////////////////////
+    /// @brief Logging level saved for restoration.
+    ////////////////////////////////////////////////////////////
     Logging priorLogging = Logging::INFO;
+    ////////////////////////////////////////////////////////////
+    /// @brief Resource directory owned by this test scope.
+    ////////////////////////////////////////////////////////////
     std::filesystem::path resourcesPath;
 };
 
@@ -220,9 +278,7 @@ TEST_F(DecodingTest, DecodingClassFunctionality) {
 }
 
 ///////////////////////////////////////////
-/// @brief Decoder name parsing and validation
-///
-/// Verifies decoder name parsing and validation using explicit assertions in this test.
+/// @brief Parse bare decoder names and arbitrary parameterized names without factory validation.
 ///////////////////////////////////////////
 TEST_F(DecodingTest, DecoderNameParsingFunctionality) {
     // Test that we can parse supported decoder names
@@ -253,8 +309,6 @@ TEST_F(DecodingTest, DecoderNameParsingFunctionality) {
 
 ///////////////////////////////////////////
 /// @brief Noise range validation
-///
-/// Verifies noise range functionality using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(DecodingTest, NoiseRangeFunctionality) {
     // Test that noise ranges work with actual Noise class
@@ -281,9 +335,7 @@ TEST_F(DecodingTest, NoiseRangeFunctionality) {
 }
 
 ///////////////////////////////////////////
-/// @brief Decoder combination validation
-///
-/// Verifies decoder combinations using explicit assertions in this test.
+/// @brief Parse each name in several decoder-name lists.
 ///////////////////////////////////////////
 TEST_F(DecodingTest, DecoderCombinationFunctionality) {
     // Test various decoder combinations
@@ -309,9 +361,7 @@ TEST_F(DecodingTest, DecoderCombinationFunctionality) {
 }
 
 ///////////////////////////////////////////
-/// @brief Noise parameter generation
-///
-/// Verifies noise parameter generation using explicit assertions in this test.
+/// @brief Check test-local linear-grid arithmetic for several noise ranges.
 ///////////////////////////////////////////
 TEST_F(DecodingTest, NoiseParameterGenerationFunctionality) {
     // Test various noise ranges and resolutions
@@ -345,9 +395,7 @@ TEST_F(DecodingTest, NoiseParameterGenerationFunctionality) {
 }
 
 ///////////////////////////////////////////
-/// @brief Decoder name uniqueness
-///
-/// Verifies decoder name uniqueness using explicit assertions in this test.
+/// @brief Compare literal decoder-name strings, including case variants.
 ///////////////////////////////////////////
 TEST_F(DecodingTest, DecoderNameUniquenessFunctionality) {
     // Test that different decoder names are unique
@@ -370,8 +418,6 @@ TEST_F(DecodingTest, DecoderNameUniquenessFunctionality) {
 
 ///////////////////////////////////////////
 /// @brief Noise range mathematical properties
-///
-/// Verifies noise range mathematical properties using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(DecodingTest, NoiseRangeMathematicalProperties) {
     // Test that noise ranges are mathematically valid
@@ -401,9 +447,7 @@ TEST_F(DecodingTest, NoiseRangeMathematicalProperties) {
 }
 
 ///////////////////////////////////////////
-/// @brief Decoder name validation patterns
-///
-/// Verifies decoder name validation patterns using explicit assertions in this test.
+/// @brief Check test-local naming patterns and generic parsing, not decoder registration.
 ///////////////////////////////////////////
 TEST_F(DecodingTest, DecoderNameValidationPatterns) {
     // Test valid naming patterns
@@ -431,7 +475,7 @@ TEST_F(DecodingTest, DecoderNameValidationPatterns) {
 }
 
 ///////////////////////////////////////////
-/// @brief Decoder identifier normalization maps None/Native aliases to NATIVE.
+/// @brief Decoder identifier normalization maps None/Native aliases to the native identifier.
 ///////////////////////////////////////////
 TEST_F(DecodingTest, DecoderIdentifierNormalizationMapsNoneAndNative) {
     EXPECT_EQ(Decoding::ConstructDecoderIdentifier("None"), NATIVE_DECODER_IDENTIFIER);
@@ -443,7 +487,7 @@ TEST_F(DecodingTest, DecoderIdentifierNormalizationMapsNoneAndNative) {
 }
 
 ///////////////////////////////////////////
-/// @brief Including native decoder should not duplicate an existing NATIVE identifier.
+/// @brief Ensuring the native decoder is present does not duplicate its identifier.
 ///////////////////////////////////////////
 TEST_F(DecodingTest, GetDecoderIdentifiersIncludeNativeDoesNotDuplicateNative) {
     Decoding decodingWithNone({"None"});
@@ -861,6 +905,9 @@ TEST_F(DecodingTest, MWPMRefreshDecoderWeightsPreservesDecode) {
     EXPECT_EQ(afterRefresh, beforeRefresh);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify MWPM uses active localized probabilities and rejects incomplete topology.
+////////////////////////////////////////////////////////////
 TEST_F(DecodingTest, MWPMUsesActiveLocalizedProbabilitiesAndRejectsIncompleteTopology) {
     const std::string noiseFilename =
         "test_mwpm_active_localized_probabilities.json";
@@ -954,6 +1001,9 @@ TEST_F(DecodingTest, MWPMUsesActiveLocalizedProbabilitiesAndRejectsIncompleteTop
     std::filesystem::remove(NOISE_CONFIG_DIR / noiseFilename);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify MWPM uses configured sampling likelihoods for amplitude damping.
+////////////////////////////////////////////////////////////
 TEST_F(DecodingTest, MWPMUsesConfiguredSamplingLikelihoodsForAmplitudeDamping) {
     const QubitCoordinates physicalQubit{0, 0};
     const QubitCoordinates logicalQubit{0};
@@ -1105,6 +1155,9 @@ TEST_F(DecodingTest, MWPMUsesPauliTwirledPriorForStochasticCliffordNoise) {
     EXPECT_FALSE(result.contains(logicalQubit));
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify MWPM weights conditional fault outcome branches.
+////////////////////////////////////////////////////////////
 TEST_F(DecodingTest, MWPMWeightsConditionalFaultOutcomeBranches) {
     const QubitCoordinates physicalQubit{0, 0};
     const QubitCoordinates logicalQubit{0};
@@ -1230,7 +1283,7 @@ TEST_F(DecodingTest, MWPMSameEndpointLowerWeightLogicalParityWins) {
 }
 
 ///////////////////////////////////////////
-/// @brief Diagnostic probe: equivalent MWPM edge probabilities should merge by total probability.
+/// @brief Equivalent branches at one location sum their mutually exclusive probabilities.
 ///////////////////////////////////////////
 TEST_F(DecodingTest, DiagnosticMWPMEquivalentEdgeProbabilitiesShouldCombine) {
     Detector detectorA{{QubitCoordinates{0, 0}, {0}}};
@@ -1270,6 +1323,9 @@ TEST_F(DecodingTest, DiagnosticMWPMEquivalentEdgeProbabilitiesShouldCombine) {
     EXPECT_EQ(result.at("MWPM").at(QubitCoordinates{0}), std::vector<char>{'X'});
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify diagnostic MWPM distinct parents on equivalent edge should combine.
+////////////////////////////////////////////////////////////
 TEST_F(DecodingTest, DiagnosticMWPMDistinctParentsOnEquivalentEdgeShouldCombine) {
     Detector detectorA{{QubitCoordinates{0, 0}, {0}}};
     const FaultEvent emptyParityEvent = BuildSingleDetectorMwpmFaultEvent(

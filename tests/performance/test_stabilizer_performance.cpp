@@ -40,7 +40,7 @@ namespace {
 /// not exact accounting.
 ///
 /// @param layout Clifford circuit layout whose memory footprint is estimated.
-/// @return A conservative lower-bound style byte estimate for logging.
+/// @return Approximate byte count for logging; not a guaranteed lower or upper bound.
 ////////////////////////////////////////////////////////////
 std::size_t ApproximateCircuitLayoutBytes(
     const CircuitLayout& layout) {
@@ -89,18 +89,26 @@ double ClampLowerForLogPlot(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Sample mean, unbiased variance, and two-sided normal-approximation CI half-width.
+/// @brief Sample mean, unbiased variance, and two-sided normal-approximation CI endpoints.
 ///
 /// Matches the aggregate benchmark statistics path used elsewhere in performance tests.
 ////////////////////////////////////////////////////////////
 struct MeanAndCI {
+  ////////////////////////////////////////////////////////////
   /// @brief Arithmetic mean of the input samples.
+  ////////////////////////////////////////////////////////////
   double mean = 0.0;
+  ////////////////////////////////////////////////////////////
   /// @brief Lower endpoint `mean - z * SE`.
+  ////////////////////////////////////////////////////////////
   double lower = 0.0;
+  ////////////////////////////////////////////////////////////
   /// @brief Upper endpoint `mean + z * SE`.
+  ////////////////////////////////////////////////////////////
   double upper = 0.0;
+  ////////////////////////////////////////////////////////////
   /// @brief Unbiased sample variance (zero when fewer than two samples).
+  ////////////////////////////////////////////////////////////
   double sampleVariance = 0.0;
 };
 

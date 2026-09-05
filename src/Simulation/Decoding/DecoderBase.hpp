@@ -92,7 +92,8 @@ int DecoderFaultChannelArity(
 /// @brief Identifies artificial one-detector boundary support outcomes.
 ///
 /// @param outcome Fault outcome to inspect.
-/// @return True when @p outcome is the tiny synthetic boundary helper column.
+/// @return True for positive probability at most 1e-12, one detector, and no observables.
+///         This is a structural classification, not a check of the outcome's provenance.
 ////////////////////////////////////////////////////////////
 bool DecoderIsSyntheticBoundaryOutcome(
     const FaultOutcome& outcome);

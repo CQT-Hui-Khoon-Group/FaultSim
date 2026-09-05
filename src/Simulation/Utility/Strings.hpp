@@ -18,9 +18,15 @@
 ////////////////////////////////////////////////////////////
 /// @brief Parses a parameterized identifier string into type and arguments.
 ///
+/// Removes whitespace and extracts text between the first opening and last closing
+/// delimiter. Any accepted suffix is retained in the root; nesting is not validated.
+/// Without an opening delimiter, returns the whole normalized identifier and empty arguments.
+///
 /// @param identifier The identifier string to parse.
 /// @param bracketType Two-character bracket pair.
 /// @return Base identifier and argument string.
+/// @throws std::invalid_argument If the bracket pair has invalid length, the closing
+/// delimiter is missing, or a suffix starts or ends with an alphanumeric character.
 ////////////////////////////////////////////////////////////
 std::pair<std::string, std::string> ParseParameterizedIdentifier(
     std::string identifier,
@@ -55,6 +61,7 @@ std::string RemoveWhitespace(
 ///
 /// @param physicalMetric Exact physical metric identifier.
 /// @return Readable metric label for logs, progress, and plot axes.
+/// @throws std::invalid_argument If the metric is not a supported channel-infidelity identifier.
 ////////////////////////////////////////////////////////////
 std::string PhysicalMetricDisplayLabel(
     const std::string& physicalMetric);
@@ -184,11 +191,11 @@ std::tuple<std::string, std::string> SplitStringFirstDelimiter(
     char delimiter);
 
 ////////////////////////////////////////////////////////////
-/// @brief Joins strings while excluding a specific token.
+/// @brief Joins strings while replacing occurrences of a specific token with empty text.
 ///
 /// @param strings Strings to join.
 /// @param rejectString Token to exclude.
-/// @param delimiter Delimiter inserted between retained strings.
+/// @param delimiter Delimiter inserted between all original positions, including excluded tokens.
 /// @return Joined string.
 ////////////////////////////////////////////////////////////
 std::string JoinStringsExcept(

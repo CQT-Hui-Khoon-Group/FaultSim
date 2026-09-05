@@ -492,7 +492,7 @@ void NonunitaryWithFixedRatios::GenerateRandomNonidentityRatios() {
   std::random_device rd;
   std::mt19937 gen(rd());
 
-  // Define the range of channel strengths gamma to test.
+  // Define the target infidelity grid used to validate each candidate.
   std::size_t resolution = 9;
   double upperBound = 1e-1;
   double lowerBound = 1e-9;

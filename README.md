@@ -140,10 +140,10 @@ The noise system models quantum noise with two components:
 #### Localization (`src/Simulation/Noise/Localization/`)
 - **`LocalizationBase`**: Abstract noise localization interface
 - **`CircuitLevel`**: Realistic circuit-level noise
-- **`CodeCapacity`**: Ideal code capacity noise
+- **`CodeCapacity`**: First-cycle noise in each encoded segment, excluding qubits measured in that segment
 - **`GateLevel`**: Gate-localized noise models
 - **`LocalizationFile`**: File-backed localization data
-- **`Phenomenological`**: Phenomenological noise models
+- **`Phenomenological`**: Currently retains encoded noise only at absolute circuit cycle zero
 
 **Extensibility**: Add new noise models by:
 1. Inheriting from `ChannelBase` for new quantum channels
@@ -193,7 +193,7 @@ Optional documentation tools:
 
 - **Doxygen** for generated API documentation
 - **Graphviz** (`dot`) for Doxygen diagrams
-- **LaTeX** (`pdflatex`) and **makeindex** for PDF documentation
+- **LaTeX** (`xelatex`) and **makeindex** to compile the generated API manual into PDF; `pdflatex` is used for circuit diagrams
 
 ### Installation
 
@@ -208,6 +208,9 @@ cmake --build build -j
 # Generate documentation (optional)
 cmake --build build --target docs
 ```
+
+The `docs` target generates HTML and LaTeX sources. It does not compile the PDF
+manual; that is a separate `make -C docs/latex` step when the LaTeX tools are installed.
 
 If upgrading a checkout that previously embedded Python, use a fresh build directory
 (for example, replace `build` with `build-native` in these commands). This avoids
@@ -363,8 +366,11 @@ ClearData =
 ```
 
 `NoisePlacement` accepts `Before` or `After` and defaults to `After` when omitted.
-It controls noise around ordinary operations; reset noise is always applied after
-the ideal reset, and measurement noise is always applied before the ideal measurement.
+It controls noise around ordinary operations. At locations selected as noisy, reset
+noise follows the ideal reset and measurement noise precedes the ideal measurement.
+`GateLevel(...|SPAM)` includes encoded resets and measurements but excludes logical
+benchmark preparation/readout queries; without `SPAM`, GateLevel excludes both.
+`PlotExtension` defaults to `png` when omitted; `-pe` overrides the INI setting.
 `DecompositionApproximationTolerance` defaults to `0`. A positive value in `[0,1]`
 allows a certified relative PTM deviation for stabilizer-channel quasi-distributions;
 the reconstructed channel must remain CPTP and preserve the requested WRST infidelity.
@@ -372,8 +378,8 @@ State-vector evolution uses exact unitary channel factors, while density-matrix 
 the exact Kraus channel. These direct backends do not use the stabilizer-channel approximation.
 Use `SweepFactors = QuasiDistribution` to visualize the signed decomposition;
 `ExactDistribution` is no longer a supported selector.
-Conceptual circuit diagrams render uniform single-channel noise as @f$\mathcal{N}@f$,
-add channel indices when multiple channel types are localized, and add an @f$r@f$
+Conceptual circuit diagrams render uniform single-channel noise as `N`,
+add channel indices when multiple channel types are localized, and add an `r`
 superscript when relative location strengths differ.
 
 `SweepFactors = FaultCount` generates dual-axis plots per channel infidelity where the selected logical metric
@@ -523,6 +529,23 @@ FaultSim generates simulation outputs:
 - **Automated visualization** using GNUplot
 - **Convergence analysis** and error estimation
 - **Performance metrics** and timing information
+
+Accepted and rejected records use compact integer fields and independently appended
+Zstandard level-15 frames. Their exact byte layout is documented by
+`WriteCompressedTrialDataBatch` and `WriteCompressedRejectedConfigurationBatch` in
+`ExperimentHelpers.hpp`. Fixed-width fields use host binary representation; these
+files are not an architecture-independent interchange format.
+
+Rejection-sampling coverage is cached independently of the requested output range.
+Each configured physical-metric point is assigned to a compatible cached reference;
+collation restricts that choice to references with stored data. A new output range
+does not by itself require new sampling when compatible reference data cover it.
+
+Fault-count fits retain a measured right endpoint only when its confidence interval
+meets the endpoint precision criterion. Missing or unresolved endpoints use an
+assumed exact fidelity of one-half. A resolved endpoint with nonzero variance is
+propagated through bootstrap refits. `CurveFitting = None` disables the additional
+physical-metric curve fit, not the fault-count modeling used during collation.
 
 ## 🤝 Contributing
 

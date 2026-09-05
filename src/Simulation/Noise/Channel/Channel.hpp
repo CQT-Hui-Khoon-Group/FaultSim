@@ -73,9 +73,8 @@ class Channel {
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Constructs a unique identifier string for a quantum noise channel.
     ///
-    /// Converts a channel name or configuration into a standardized string suitable for use
-    /// in filenames, directories, and plotting. Each channel type receives a
-    /// unique and consistent identifier across the simulation workflow.
+    /// Applies the registered type's argument normalization and optionally sanitizes for paths.
+    /// Unknown type names pass through this helper and are rejected by channel construction.
     ///
     /// @param channelName Name or configuration string of the noise channel.
     /// @param filesystemSafe Whether to sanitize the identifier for path usage.

@@ -1,6 +1,6 @@
 ////////////////////////////////////////////////////////////
 /// @file test_encoding_sample_helpers.cpp
-/// @brief Unit tests for EncodingBase sample fidelity helpers.
+/// @brief Tests for sample fidelity and unsigned-observable outcome products.
 ////////////////////////////////////////////////////////////
 
 #include <Simulation/Encoding/None.hpp>
@@ -9,6 +9,9 @@
 
 #include <unordered_map>
 
+////////////////////////////////////////////////////////////
+/// @brief Verify compute sample fidelity all match.
+////////////////////////////////////////////////////////////
 TEST(EncodingSampleHelpers, ComputeSampleFidelity_allMatch) {
   None encoding("", "StabilizerState");
   const QubitCoordinates q0{0};
@@ -29,6 +32,9 @@ TEST(EncodingSampleHelpers, ComputeSampleFidelity_allMatch) {
       1.0);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify compute sample fidelity mismatch.
+////////////////////////////////////////////////////////////
 TEST(EncodingSampleHelpers, ComputeSampleFidelity_mismatch) {
   None encoding("", "StabilizerState");
   const QubitCoordinates q0{0};
@@ -44,6 +50,9 @@ TEST(EncodingSampleHelpers, ComputeSampleFidelity_mismatch) {
       0.0);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify compute sample fidelity random outcome halves.
+////////////////////////////////////////////////////////////
 TEST(EncodingSampleHelpers, ComputeSampleFidelity_randomOutcomeHalves) {
   None encoding("", "StabilizerState");
   const QubitCoordinates q0{0};
@@ -64,6 +73,9 @@ TEST(EncodingSampleHelpers, ComputeSampleFidelity_randomOutcomeHalves) {
       0.5);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify compute sample fidelity missing qubit throws.
+////////////////////////////////////////////////////////////
 TEST(EncodingSampleHelpers, ComputeSampleFidelity_missingQubitThrows) {
   None encoding("", "StabilizerState");
   const QubitCoordinates q0{0};
@@ -78,6 +90,9 @@ TEST(EncodingSampleHelpers, ComputeSampleFidelity_missingQubitThrows) {
       std::runtime_error);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify compute sample observable expectation positive product sample.
+////////////////////////////////////////////////////////////
 TEST(EncodingSampleHelpers, ComputeSampleObservableExpectation_positiveProductSample) {
   None encoding("", "StabilizerState");
   const QubitCoordinates q0{0};
@@ -94,6 +109,9 @@ TEST(EncodingSampleHelpers, ComputeSampleObservableExpectation_positiveProductSa
       1.0);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify compute sample observable expectation positive product sample ignores observable sign.
+////////////////////////////////////////////////////////////
 TEST(EncodingSampleHelpers, ComputeSampleObservableExpectation_positiveProductSampleIgnoresObservableSign) {
   None encoding("", "StabilizerState");
   const QubitCoordinates q0{0};
@@ -110,6 +128,9 @@ TEST(EncodingSampleHelpers, ComputeSampleObservableExpectation_positiveProductSa
       1.0);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify compute sample observable expectation negative product sample ignores random magnitude.
+////////////////////////////////////////////////////////////
 TEST(EncodingSampleHelpers, ComputeSampleObservableExpectation_negativeProductSampleIgnoresRandomMagnitude) {
   None encoding("", "StabilizerState");
   const QubitCoordinates q0{0};
@@ -126,6 +147,9 @@ TEST(EncodingSampleHelpers, ComputeSampleObservableExpectation_negativeProductSa
       -1.0);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify compute sample observable expectation missing support qubit throws.
+////////////////////////////////////////////////////////////
 TEST(EncodingSampleHelpers, ComputeSampleObservableExpectation_missingSupportQubitThrows) {
   None encoding("", "StabilizerState");
   const QubitCoordinates q0{0};

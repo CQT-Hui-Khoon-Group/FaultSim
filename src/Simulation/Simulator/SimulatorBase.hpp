@@ -30,6 +30,8 @@ class Noise;
 ///
 /// Provides common coordinate bookkeeping, instruction-cycle evolution, gate dispatch,
 /// and Clifford gate compositions. Backend-specific primitives remain pure virtual.
+/// Composite gate names denote operator products, applied right to left; shared
+/// implementations reproduce their action up to global phase.
 ////////////////////////////////////////////////////////////
 class SimulatorBase {
   public:
@@ -42,24 +44,34 @@ class SimulatorBase {
     /// branch-decision index; deterministic measurements have no branch index.
     ////////////////////////////////////////////////////////////
     struct MeasurementResult {
+      ////////////////////////////////////////////////////////////
       /// @brief Selected Pauli-measurement eigenvalue, either +1 or -1.
+      ////////////////////////////////////////////////////////////
       std::int8_t measurementEigenvalue = 1;
 
+      ////////////////////////////////////////////////////////////
       /// @brief Probability of the +1 Pauli eigenvalue before collapse.
+      ////////////////////////////////////////////////////////////
       double plusProbability = 1.0;
 
+      ////////////////////////////////////////////////////////////
       /// @brief Probability of the -1 Pauli eigenvalue before collapse.
+      ////////////////////////////////////////////////////////////
       double minusProbability = 0.0;
 
+      ////////////////////////////////////////////////////////////
       /// @brief Random-branch decision consumed by this measurement, when applicable.
+      ////////////////////////////////////////////////////////////
       std::optional<std::size_t> branchDecisionIndex;
 
+      ////////////////////////////////////////////////////////////
       /// @brief Whether this measurement was performed internally to implement a reset.
+      ////////////////////////////////////////////////////////////
       bool resetMeasurement = false;
 
       ////////////////////////////////////////////////////////////
-      /// @brief Returns whether this measurement had two possible outcomes.
-      /// @return True when the measurement consumed a random branch decision.
+      /// @brief Returns whether this recorded result has a random-branch index.
+      /// @return True when an active recording session assigned a random branch decision.
       ////////////////////////////////////////////////////////////
       bool IsRandom() const {
         return branchDecisionIndex.has_value();
@@ -364,14 +376,14 @@ class SimulatorBase {
     virtual void SqrtXt(const std::vector<std::uint64_t>& qubits);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Applies the V Clifford to backend qubit IDs.
+    /// @brief Applies V = S-dagger H to backend qubit IDs.
     ///
     /// @param qubits Backend qubit IDs to operate on.
     ////////////////////////////////////////////////////////////
     virtual void V(const std::vector<std::uint64_t>& qubits);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Applies the W Clifford to backend qubit IDs.
+    /// @brief Applies W = V squared to backend qubit IDs.
     ///
     /// @param qubits Backend qubit IDs to operate on.
     ////////////////////////////////////////////////////////////
@@ -511,7 +523,7 @@ class SimulatorBase {
     virtual void AddQubits(std::uint64_t additionalQubits) = 0;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Registers qubit coordinates and grows the backend as needed.
+    /// @brief Registers new coordinates and appends one backend qubit per new coordinate.
     ///
     /// @param qubits Logical coordinates that should be available in the backend.
     ////////////////////////////////////////////////////////////
@@ -537,13 +549,19 @@ class SimulatorBase {
     /// @brief Backend-independent decision prepared for one pending measurement.
     ////////////////////////////////////////////////////////////
     struct MeasurementControl {
+      ////////////////////////////////////////////////////////////
       /// @brief Requested eigenvalue, or no value when this measurement should be sampled.
+      ////////////////////////////////////////////////////////////
       std::optional<std::int8_t> forcedMeasurementEigenvalue;
 
+      ////////////////////////////////////////////////////////////
       /// @brief Whether the measurement is internal to a reset operation.
+      ////////////////////////////////////////////////////////////
       bool resetMeasurement = false;
 
+      ////////////////////////////////////////////////////////////
       /// @brief Random-branch index, present only while a session is active.
+      ////////////////////////////////////////////////////////////
       std::optional<std::size_t> branchDecisionIndex;
     };
 

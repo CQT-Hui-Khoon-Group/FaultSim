@@ -8,7 +8,7 @@
 /// - File I/O operations for collated data
 /// - Data validation and error handling
 /// - Integration with simulation results
-/// - Performance characteristics of collation operations
+/// - Endpoint recovery and estimator-specific output files
 ///
 /// The tests are designed to check data collation for quantum
 /// error correction research, covering both theoretical correctness and
@@ -35,39 +35,73 @@
 
 namespace {
 
+////////////////////////////////////////////////////////////
+/// @brief Worst-case channel-infidelity metric used by this fixture.
+////////////////////////////////////////////////////////////
 constexpr const char* DEFAULT_PHYSICAL_METRIC = "ChannelInfidelity(WRST)";
 
 ////////////////////////////////////////////////////////////
 /// @class ScopedStreamSilencer
 /// @brief RAII redirect of `std::cout` and `std::cerr` to in-memory string streams.
 ///
-/// Restores the original stream buffers on destruction so collation tests can suppress noisy output
-/// without affecting other translation units.
+/// Restores the original buffers on destruction. While active, the redirection
+/// affects all code writing to these process-wide C++ streams.
 ////////////////////////////////////////////////////////////
 class ScopedStreamSilencer {
 public:
+    ////////////////////////////////////////////////////////////
+    /// @brief Redirect stdout and stderr into this scope's capture buffers.
+    ////////////////////////////////////////////////////////////
     ScopedStreamSilencer()
         : oldCout_(std::cout.rdbuf(coutSink_.rdbuf())),
           oldCerr_(std::cerr.rdbuf(cerrSink_.rdbuf())) {}
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Restore the original stdout and stderr stream buffers.
+    ////////////////////////////////////////////////////////////
     ~ScopedStreamSilencer() {
         std::cout.rdbuf(oldCout_);
         std::cerr.rdbuf(oldCerr_);
     }
 
 private:
+    ////////////////////////////////////////////////////////////
+    /// @brief Buffer receiving redirected standard output.
+    ////////////////////////////////////////////////////////////
     std::ostringstream coutSink_;
+    ////////////////////////////////////////////////////////////
+    /// @brief Buffer receiving redirected standard error.
+    ////////////////////////////////////////////////////////////
     std::ostringstream cerrSink_;
+    ////////////////////////////////////////////////////////////
+    /// @brief Original standard-output stream buffer, restored at scope exit.
+    ////////////////////////////////////////////////////////////
     std::streambuf* oldCout_;
+    ////////////////////////////////////////////////////////////
+    /// @brief Original standard-error stream buffer, restored at scope exit.
+    ////////////////////////////////////////////////////////////
     std::streambuf* oldCerr_;
 };
 
+////////////////////////////////////////////////////////////
+/// @brief Evaluate the force-or-stale decision used by freshness tests.
+///
+/// @param forceCollation Whether collation is explicitly forced.
+/// @param timestampsUpToDate Whether existing outputs are current.
+/// @return True when forced or when timestamps are not current.
+////////////////////////////////////////////////////////////
 bool ShouldRunCollationForFreshnessTest(
     const bool forceCollation,
     const bool timestampsUpToDate) {
     return forceCollation || !timestampsUpToDate;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Write the mixed reset/body/measurement noise fixture for direct collation.
+///
+/// @param filename Fixture filename.
+/// @return Path to the generated JSON file.
+////////////////////////////////////////////////////////////
 std::string WriteDirectCollationNoiseConfig(
     const std::string& filename) {
     return WriteTestNoiseConfigFile(
@@ -88,6 +122,12 @@ std::string WriteDirectCollationNoiseConfig(
 })json");
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Overwrite a compressed direct-trial fixture with unit-weight expectations.
+///
+/// @param dataFile Trial fixture file path.
+/// @param expectations Trial expectations to store.
+////////////////////////////////////////////////////////////
 void WriteDirectTrialFile(
     const std::filesystem::path& dataFile,
     const std::vector<double>& expectations) {
@@ -122,6 +162,9 @@ void WriteDirectTrialFile(
 ///////////////////////////////////////////
 class CollationTest : public ::testing::Test {
 protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Initialize the per-test fixtures and test environment.
+    ////////////////////////////////////////////////////////////
     void SetUp() override {
         // Create temporary test directory
         testDir = std::filesystem::temp_directory_path() / "FaultSimCollationTest";
@@ -131,11 +174,17 @@ protected:
         setupTestData();
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Remove the temporary fixture directory.
+    ////////////////////////////////////////////////////////////
     void TearDown() override {
         // Clean up test directory
         std::filesystem::remove_all(testDir);
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Write the IS and NIS tabular fixtures used by collation tests.
+    ////////////////////////////////////////////////////////////
     void setupTestData() {
         // Create test data files
         createTestDataFile("test_is_data.txt", {
@@ -151,6 +200,12 @@ protected:
         });
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Write eight fixture columns: fault count, mean, variance, CI bounds, weight sums, and trial count.
+    ///
+    /// @param filename Fixture filename.
+    /// @param data Tabular records written by the fixture.
+    ////////////////////////////////////////////////////////////
     void createTestDataFile(const std::string& filename, 
                            const std::vector<std::tuple<int, double, double, double, double, double, double, double>>& data) {
         std::filesystem::path filepath = testDir / filename;
@@ -164,6 +219,9 @@ protected:
         file.close();
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Directory holding per-test fixture files.
+    ////////////////////////////////////////////////////////////
     std::filesystem::path testDir;
 };
 
@@ -202,18 +260,7 @@ TEST_F(CollationTest, HillFunction) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for FitHill curve fitting function
-///
-/// This test checks the FitHill function used for fitting Hill curves
-/// to experimental data. It tests:
-/// - Curve fitting with known data points
-/// - Parameter estimation accuracy
-/// - Error handling for invalid input data
-/// - Convergence of the fitting algorithm
-///
-/// The test checks that the FitHill function can accurately fit
-/// Hill curves to experimental data, which is crucial for analyzing
-/// error correction performance characteristics.
+/// @brief Fit a five-point dataset and check parameter count, a prediction, and positive uncertainty.
 ///////////////////////////////////////////
 TEST_F(CollationTest, FitHill) {
     std::vector<double> xData = {0.1, 0.2, 0.3, 0.4, 0.5};
@@ -236,6 +283,9 @@ TEST_F(CollationTest, FitHill) {
     EXPECT_GT(halfCI, 0.0);  // Confidence interval should be positive
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify restrict component results to common x grid keeps only shared x values.
+////////////////////////////////////////////////////////////
 TEST_F(CollationTest, RestrictComponentResultsToCommonXGridKeepsOnlySharedXValues) {
     std::unordered_map<std::string, std::vector<std::vector<double>>> componentResults = {
         {"A", {{1e-5, 2e-5}, {0.10, 0.20}, {0.09, 0.19}, {0.11, 0.21}}},
@@ -253,6 +303,9 @@ TEST_F(CollationTest, RestrictComponentResultsToCommonXGridKeepsOnlySharedXValue
     EXPECT_DOUBLE_EQ(restricted.at("B")[1][0], 0.30);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify restrict component results to common x grid handles large fault counts.
+////////////////////////////////////////////////////////////
 TEST_F(CollationTest, RestrictComponentResultsToCommonXGridHandlesLargeFaultCounts) {
   const std::unordered_map<std::string, std::vector<std::vector<double>>> componentResults = {
       {"a", {{9999.0, 10000.0, 10001.0}, {0.1, 0.2, 0.3}}},
@@ -401,6 +454,9 @@ TEST_F(CollationTest, UniformAverageNestedAggregationMatchesHandCalculation) {
     EXPECT_NEAR(averaged[4][0], 0.5 + zScore * std::sqrt(expectedVariance), 1e-12);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify discover direct channel infidelities finds off grid data files.
+////////////////////////////////////////////////////////////
 TEST_F(CollationTest, DiscoverDirectChannelInfidelitiesFindsOffGridDataFiles) {
     ApplyTestPathRedirects();
     std::filesystem::remove_all(DATA_PATH);
@@ -464,6 +520,9 @@ TEST_F(CollationTest, DiscoverDirectChannelInfidelitiesFindsOffGridDataFiles) {
     EXPECT_DOUBLE_EQ(beforeChannelInfidelities.front(), 2.5e-5);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify direct collation uses available off grid data files.
+////////////////////////////////////////////////////////////
 TEST_F(CollationTest, DirectCollationUsesAvailableOffGridDataFiles) {
     ApplyTestPathRedirects();
     std::filesystem::remove_all(DATA_PATH);
@@ -519,6 +578,9 @@ TEST_F(CollationTest, DirectCollationUsesAvailableOffGridDataFiles) {
     EXPECT_DOUBLE_EQ(fitData[0][1], 3e-5);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify IS collation initializes trial weight denormalization.
+////////////////////////////////////////////////////////////
 TEST_F(CollationTest, ISCollationInitializesTrialWeightDenormalization) {
     ApplyTestPathRedirects();
     std::filesystem::remove_all(DATA_PATH);
@@ -641,18 +703,7 @@ TEST_F(CollationTest, ISCollationInitializesTrialWeightDenormalization) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for ApplyPredictor function
-///
-/// This test checks the ApplyPredictor function used for applying
-/// predictive models to input data. It tests:
-/// - Predictor function application to multiple input values
-/// - Confidence interval calculation with expected confidence levels
-/// - Variance estimation and propagation
-/// - Output validation and range checking
-///
-/// The test checks that the ApplyPredictor function can correctly
-/// apply predictive models and generate appropriate confidence intervals
-/// for statistical analysis of simulation results.
+/// @brief Verify the integer-grid predictor uses supplied half-widths directly and squares them for variance.
 ///////////////////////////////////////////
 TEST_F(CollationTest, ApplyPredictorFaultCountMonteCarloHalfWidth) {
     std::function<std::tuple<double, double>(std::size_t)> Predictor =
@@ -670,6 +721,9 @@ TEST_F(CollationTest, ApplyPredictorFaultCountMonteCarloHalfWidth) {
     EXPECT_NEAR(variances[1], (0.05 + 0.01) * (0.05 + 0.01), 1e-12);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify the floating-point predictor retains variance and constructs clipped normal bounds.
+////////////////////////////////////////////////////////////
 TEST_F(CollationTest, ApplyPredictor) {
     std::function<std::tuple<double, double>(double)> Predictor = [](double x) -> std::tuple<double, double> {
         // Use a predictor that produces values in [0, 1] range for logical error rates
@@ -714,18 +768,7 @@ TEST_F(CollationTest, ApplyPredictor) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for ComputeStratifiedEstimator function
-///
-/// This test checks the ComputeStratifiedEstimator function used for
-/// computing stratified statistical estimators. It tests:
-/// - Stratified estimation with multiple strata
-/// - Weight calculation and normalization
-/// - Variance estimation across strata
-/// - Confidence interval computation
-///
-/// The test checks that the ComputeStratifiedEstimator function can
-/// correctly compute stratified estimators, which are important for
-/// analyzing simulation results with different sampling strategies.
+/// @brief Check probability-weighted means/endpoints and squared-probability variance propagation.
 ///////////////////////////////////////////
 TEST_F(CollationTest, ComputeStratifiedEstimator) {
     std::function<std::tuple<double, double>(std::size_t)> StrataPredictor =
@@ -792,6 +835,9 @@ TEST_F(CollationTest, ComputeStratifiedEstimatorUsesFullFaultDistribution) {
     EXPECT_DOUBLE_EQ(upperCI, 1.0);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify stratified estimator retains signed IS stratum values.
+////////////////////////////////////////////////////////////
 TEST_F(CollationTest, StratifiedEstimatorRetainsSignedISStratumValues) {
     const std::function<std::tuple<double, double>(std::size_t)> predictor =
         [](const std::size_t faultCount) {
@@ -814,17 +860,7 @@ TEST_F(CollationTest, StratifiedEstimatorRetainsSignedISStratumValues) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for ComputeISEstimators function (version 1)
-///
-/// This test checks the ComputeISEstimators function used for computing
-/// importance sampling estimators. It tests:
-/// - Data structure validation for fault data
-/// - Basic error handling and input validation
-/// - Integration with Experiment objects
-///
-/// The test checks that the ComputeISEstimators function can handle
-/// the required data structures and provides appropriate error handling
-/// for complex integration scenarios.
+/// @brief Check insertion and lookup of example moment records without calling an IS estimator.
 ///////////////////////////////////////////
 TEST_F(CollationTest, ComputeISEstimatorsVersion1) {
     // This function requires an Experiment object, which is complex to mock
@@ -842,17 +878,7 @@ TEST_F(CollationTest, ComputeISEstimatorsVersion1) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for ComputeNISEstimators function (version 1)
-///
-/// This test checks the ComputeNISEstimators function used for computing
-/// non-importance sampling estimators. It tests:
-/// - Data structure validation for fault data
-/// - Basic error handling and input validation
-/// - Integration with confidence level parameters
-///
-/// The test checks that the ComputeNISEstimators function can handle
-/// the required data structures and provides appropriate error handling
-/// for statistical analysis scenarios.
+/// @brief Check insertion and lookup of example moment records without calling a NIS estimator.
 ///////////////////////////////////////////
 TEST_F(CollationTest, ComputeNISEstimatorsVersion1) {
     std::map<std::size_t, ExperimentStats> faultData;
@@ -989,17 +1015,7 @@ TEST_F(CollationTest, ComputeDirectEstimatorUsesExactExpectationMoments) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for ComputeISEstimators function (version 2)
-///
-/// This test checks the second overloaded version of the ComputeISEstimators
-/// function used for computing importance sampling estimators. It tests:
-/// - Data structure validation for fault data
-/// - Basic error handling and input validation
-/// - Integration with Experiment objects
-///
-/// The test checks that the ComputeISEstimators function can handle
-/// the required data structures and provides appropriate error handling
-/// for complex integration scenarios with different parameter sets.
+/// @brief Check a second example moment map without calling an IS estimator.
 ///////////////////////////////////////////
 TEST_F(CollationTest, ComputeISEstimatorsVersion2) {
     // This version requires an Experiment object, which is complex to mock
@@ -1017,17 +1033,7 @@ TEST_F(CollationTest, ComputeISEstimatorsVersion2) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for ComputeNISEstimators function (version 2)
-///
-/// This test checks the second overloaded version of the ComputeNISEstimators
-/// function used for computing non-importance sampling estimators. It tests:
-/// - Data structure validation for fault data
-/// - Basic error handling and input validation
-/// - Integration with Experiment objects
-///
-/// The test checks that the ComputeNISEstimators function can handle
-/// the required data structures and provides appropriate error handling
-/// for complex integration scenarios with different parameter sets.
+/// @brief Check a second example moment map without calling a NIS estimator.
 ///////////////////////////////////////////
 TEST_F(CollationTest, ComputeNISEstimatorsVersion2) {
     std::map<std::size_t, ExperimentStats> faultData;
@@ -1082,18 +1088,7 @@ TEST_F(CollationTest, FaultDistributionAnalysis) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for confidence interval calculations
-///
-/// This test checks the confidence interval calculation functionality
-/// used for statistical analysis. It tests:
-/// - Different confidence levels (90%, 95%, 99%)
-/// - Confidence interval accuracy and symmetry
-/// - Variance propagation in confidence intervals
-/// - Edge cases and boundary conditions
-///
-/// The test checks that the confidence interval calculations are
-/// mathematically correct and provide appropriate statistical coverage
-/// for simulation results analysis.
+/// @brief Check positive interval widths at three confidence levels; widths are not compared between levels.
 ///////////////////////////////////////////
 TEST_F(CollationTest, ConfidenceIntervalCalculations) {
     // Test with different confidence levels (given as 99.0, not 0.99)
@@ -1161,18 +1156,7 @@ TEST_F(CollationTest, EdgeCases) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for statistical properties and validation
-///
-/// This test checks the statistical properties of the collation system
-/// and ensures mathematical correctness. It tests:
-/// - Variance positivity constraints
-/// - Confidence interval ordering and validity
-/// - Statistical consistency across different scenarios
-/// - Mathematical properties preservation
-///
-/// The test checks that the collation system maintains expected
-/// statistical properties and produces mathematically valid results
-/// for all supported operations.
+/// @brief Check retained positive variances and ordered bounds for three predictor inputs.
 ///////////////////////////////////////////
 TEST_F(CollationTest, StatisticalProperties) {
     // Test that variance is always positive
@@ -1204,9 +1188,7 @@ TEST_F(CollationTest, StatisticalProperties) {
 }
 
 ///////////////////////////////////////////
-/// @brief Hill function parameter bounds
-///
-/// Verifies Hill function parameter bounds using explicit assertions in this test.
+/// @brief Evaluate HillFunction at very small and large coefficients without requiring a finite result.
 ///////////////////////////////////////////
 TEST_F(CollationTest, HillFunctionParameterBounds) {
     // Test with extreme parameter values
@@ -1314,6 +1296,9 @@ TEST_F(CollationTest, GetCollatedDataFunction) {
     
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify the test-local force-or-stale predicate, not the production filesystem freshness check.
+////////////////////////////////////////////////////////////
 TEST_F(CollationTest, ForceCollationBypassesFreshnessSkipLogic) {
     EXPECT_FALSE(ShouldRunCollationForFreshnessTest(false, true))
         << "Current timestamps should skip collation when force collation is disabled.";
@@ -1329,8 +1314,8 @@ TEST_F(CollationTest, ForceCollationBypassesFreshnessSkipLogic) {
 /// @brief Validate parameter values used by CollateData.
 ///
 /// This unit test does not perform statistical collation or file output. It
-/// validates representative inputs for CollateData while leaving full data-flow
-/// coverage to integration tests with real experiment artifacts.
+/// checks representative literals for CollateData without validating component
+/// compatibility or exercising the file-backed workflow.
 ///////////////////////////////////////////
 TEST_F(CollationTest, CollateDataFunction) {
     // Test representative parameters without constructing a full Experiment artifact.
@@ -1361,17 +1346,7 @@ TEST_F(CollationTest, CollateDataFunction) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test representative parameter-validation predicates used before collation.
-///
-/// This test checks the simple local predicates that guard representative
-/// collation inputs. It does not execute the file-backed collation path. It tests:
-/// - Empty string parameter handling
-/// - Invalid confidence level values
-/// - Malformed circuit configurations
-/// - Invalid noise range parameters
-///
-/// The test keeps these validation assumptions explicit without depending on
-/// external simulation data files.
+/// @brief Check example parameter predicates and reject confidence levels 0 and 100 through Collation.
 ///////////////////////////////////////////
 TEST_F(CollationTest, CollationParameterValidation) {
     // Validate parameter predicates without invoking the file-backed collation path.
@@ -1456,17 +1431,7 @@ TEST_F(CollationTest, CollationParameterValidation) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for Collation function integration
-///
-/// This test checks that the Collation function integrates
-/// with other system components. It tests:
-/// - Integration with Circuit module
-/// - Integration with Encoding module
-/// - Integration with Noise module
-/// - File system operations
-///
-/// The test checks that the Collation function can
-/// coordinate with other system components to perform its task.
+/// @brief Inspect example configuration strings and parameter literals without invoking Collation.
 ///////////////////////////////////////////
 TEST_F(CollationTest, CollationIntegration) {
     // Test integration with different circuit types

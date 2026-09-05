@@ -10,8 +10,7 @@
 /// - Channel strength optimization
 /// - File-based caching and retrieval
 ///
-/// The tests are designed to check quantum channel behavior for quantum error correction
-/// research, covering both theoretical correctness and practical implementation details.
+/// Metric-conversion tests also check bounded solver failures and cache separation by arity.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -41,11 +40,15 @@
 /// - Standardized test channels and parameters
 /// - Proper cleanup to prevent test interference
 ///
-/// The fixture ensures each test starts with a clean state and has access
-/// to consistent test data, making tests reproducible and isolated.
+/// Channel caches use the configured resource directory and may persist between tests.
+/// The temporary directory is separate from those caches; the nonunitary index identifies
+/// cached random-channel data rather than a deterministic generator seed.
 ///////////////////////////////////////////
 class ChannelBaseTest : public ::testing::Test {
 protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Initialize the per-test fixtures and test environment.
+    ////////////////////////////////////////////////////////////
     void SetUp() override {
         // Create temporary test directory
         testDir = std::filesystem::temp_directory_path() / "FaultSimChannelBaseTest";
@@ -55,6 +58,9 @@ protected:
         CreateTestChannels();
     }
     
+    ////////////////////////////////////////////////////////////
+    /// @brief Remove the temporary directory and the bounded-channel probe cache.
+    ////////////////////////////////////////////////////////////
     void TearDown() override {
         // Clean up test directory
         std::filesystem::remove_all(testDir);
@@ -68,7 +74,7 @@ protected:
     /// @brief Creates standardized test channels for validation
     ///
     /// This method generates various test channels including:
-    /// - Depolarizing channels with different parameters
+    /// - One equally weighted depolarizing channel
     /// - Amplitude damping channels
     /// - Unitary channels
     /// - Nonunitary channels
@@ -91,25 +97,65 @@ protected:
     }
     
     // Test channels
+    ////////////////////////////////////////////////////////////
+    /// @brief Owned depolarizing-channel fixture.
+    ////////////////////////////////////////////////////////////
     std::unique_ptr<ChannelBase> depolarizingChannel;
+    ////////////////////////////////////////////////////////////
+    /// @brief Owned amplitude-damping-channel fixture.
+    ////////////////////////////////////////////////////////////
     std::unique_ptr<ChannelBase> amplitudeDampingChannel;
+    ////////////////////////////////////////////////////////////
+    /// @brief Owned unitary-channel fixture.
+    ////////////////////////////////////////////////////////////
     std::unique_ptr<ChannelBase> unitaryChannel;
+    ////////////////////////////////////////////////////////////
+    /// @brief Owned nonunitary-channel fixture.
+    ////////////////////////////////////////////////////////////
     std::unique_ptr<ChannelBase> nonunitaryChannel;
     
     // Test parameters
+    ////////////////////////////////////////////////////////////
+    /// @brief Minimum physical metric, maximum physical metric, and grid resolution.
+    ////////////////////////////////////////////////////////////
     std::tuple<double, double, std::size_t> testNoiseRange;
+    ////////////////////////////////////////////////////////////
+    /// @brief Directory holding per-test fixture files.
+    ////////////////////////////////////////////////////////////
     std::filesystem::path testDir;
     
-    // Helper function to check if two matrices are approximately equal
+    ////////////////////////////////////////////////////////////
+    /// @brief Compare matrices using Eigen's isApprox tolerance.
+    ///
+    /// @param A First matrix.
+    /// @param B Second matrix.
+    /// @param tolerance Comparison tolerance.
+    /// @return True when Eigen reports approximate equality.
+    ////////////////////////////////////////////////////////////
     bool MatricesApproximatelyEqual(const Eigen::MatrixXcd& A, const Eigen::MatrixXcd& B, double tolerance = 1e-10) {
         return A.isApprox(B, tolerance);
     }
     
+    ////////////////////////////////////////////////////////////
+    /// @brief Compare matrices using Eigen's isApprox tolerance.
+    ///
+    /// @param A First matrix.
+    /// @param B Second matrix.
+    /// @param tolerance Comparison tolerance.
+    /// @return True when Eigen reports approximate equality.
+    ////////////////////////////////////////////////////////////
     bool MatricesApproximatelyEqual(const Eigen::MatrixXd& A, const Eigen::MatrixXd& B, double tolerance = 1e-10) {
         return A.isApprox(B, tolerance);
     }
     
-    // Helper function to check if two vectors of matrices are approximately equal
+    ////////////////////////////////////////////////////////////
+    /// @brief Compare equally sized ordered Kraus lists using Eigen's isApprox tolerance.
+    ///
+    /// @param A First ordered Kraus list.
+    /// @param B Second ordered Kraus list.
+    /// @param tolerance Comparison tolerance.
+    /// @return True when list sizes and every corresponding matrix match.
+    ////////////////////////////////////////////////////////////
     bool KrausOperatorsApproximatelyEqual(const std::vector<Eigen::MatrixXcd>& A, const std::vector<Eigen::MatrixXcd>& B, double tolerance = 1e-10) {
         if (A.size() != B.size()) return false;
         for (std::size_t i = 0; i < A.size(); ++i) {
@@ -119,6 +165,13 @@ protected:
     }
 };
 
+////////////////////////////////////////////////////////////
+/// @brief Resolve the cached worst-infidelity mapping for a channel and physical metric.
+///
+/// @param channel Channel whose cache identity is used.
+/// @param physicalMetric Physical-metric identifier.
+/// @return Path to resolved_worst_channel_infidelity.bin.
+////////////////////////////////////////////////////////////
 std::filesystem::path ResolvedWorstInfidelityCachePath(
     const ChannelBase& channel,
     const std::string& physicalMetric) {
@@ -128,17 +181,35 @@ std::filesystem::path ResolvedWorstInfidelityCachePath(
         "resolved_worst_channel_infidelity.bin";
 }
 
+////////////////////////////////////////////////////////////
+/// @brief One-qubit amplitude-damping probe with a restricted physical strength domain.
+////////////////////////////////////////////////////////////
 class BoundedAverageInfidelityChannel : public ChannelBase {
 public:
+    ////////////////////////////////////////////////////////////
+    /// @brief Construct a one-qubit amplitude-damping fixture limited to strength 0.25.
+    ////////////////////////////////////////////////////////////
     BoundedAverageInfidelityChannel()
         : ChannelBase(
               "BoundedAverageInfidelityChannel",
               {1e-5, 1e-1, 5}) {}
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Copy this probe through its base-class ownership interface.
+    ///
+    /// @return Independent heap-allocated copy of the probe.
+    ////////////////////////////////////////////////////////////
     std::unique_ptr<ChannelBase> Clone() const override {
         return std::make_unique<BoundedAverageInfidelityChannel>(*this);
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Construct one-qubit amplitude-damping Kraus matrices, rejecting strengths above 0.25.
+    ///
+    /// @param channelStrength Channel's internal strength parameter.
+    /// @param numQubits Number of qubits in the test register.
+    /// @return Two amplitude-damping Kraus matrices.
+    ////////////////////////////////////////////////////////////
     std::vector<Eigen::MatrixXcd> GenerateKrausOperators(
         double channelStrength,
         std::size_t numQubits) const override {
@@ -162,17 +233,35 @@ public:
     }
 };
 
+////////////////////////////////////////////////////////////
+/// @brief Synthetic bounded channel exposing monotone-solver failures and evaluation counts.
+////////////////////////////////////////////////////////////
 class CountingMonotoneMetricChannel : public ChannelBase {
 public:
+    ////////////////////////////////////////////////////////////
+    /// @brief Construct a synthetic bounded channel for counting monotone-solver evaluations.
+    ////////////////////////////////////////////////////////////
     CountingMonotoneMetricChannel()
         : ChannelBase(
               "CountingMonotoneMetricChannel",
               {1e-5, 1e-1, 5}) {}
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Copy this probe through its base-class ownership interface.
+    ///
+    /// @return Independent heap-allocated copy of the probe.
+    ////////////////////////////////////////////////////////////
     std::unique_ptr<ChannelBase> Clone() const override {
         return std::make_unique<CountingMonotoneMetricChannel>(*this);
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Return the identity channel for the synthetic solver fixture, rejecting strengths above 0.8.
+    ///
+    /// @param channelStrength Channel's internal strength parameter.
+    /// @param numQubits Number of qubits in the test register.
+    /// @return Single identity Kraus matrix.
+    ////////////////////////////////////////////////////////////
     std::vector<Eigen::MatrixXcd> GenerateKrausOperators(
         double channelStrength,
         std::size_t numQubits) const override {
@@ -187,6 +276,12 @@ public:
         return {I};
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Solve the synthetic squared-strength metric on its valid interval and count evaluations.
+    ///
+    /// @param targetMetric Target value of the synthetic metric.
+    /// @return Resolved channel strength.
+    ////////////////////////////////////////////////////////////
     double SolveSquaredMetric(double targetMetric) const {
         evaluationCount = 0;
         return SolveMonotoneChannelMetric(
@@ -204,6 +299,13 @@ public:
             "CountingMonotoneMetricChannel::SolveSquaredMetric");
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Exercise a metric callback that fails during the monotone search.
+    ///
+    /// @param targetMetric Target value of the synthetic metric.
+    /// @return Resolved strength if the solver succeeds.
+    /// @throws std::runtime_error When the metric callback fails during the search.
+    ////////////////////////////////////////////////////////////
     double SolveFailingMetric(double targetMetric) const {
         return SolveMonotoneChannelMetric(
             targetMetric,
@@ -220,11 +322,19 @@ public:
             "CountingMonotoneMetricChannel::SolveFailingMetric");
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Read the number of synthetic metric evaluations.
+    ///
+    /// @return Evaluation counter.
+    ////////////////////////////////////////////////////////////
     std::size_t EvaluationCount() const {
         return evaluationCount;
     }
 
 private:
+    ////////////////////////////////////////////////////////////
+    /// @brief Number of synthetic metric evaluations since the last reset.
+    ////////////////////////////////////////////////////////////
     mutable std::size_t evaluationCount = 0;
 };
 
@@ -279,7 +389,7 @@ TEST_F(ChannelBaseTest, ChannelInfidelityRange) {
 ///////////////////////////////////////////
 /// @brief Per-channel Kraus generation (isolates failures by channel identifier).
 ///
-/// Run before proportional scaling and distribution tests so solver failures identify the channel.
+/// Checks matrix dimensions and equality on a repeated request for this channel.
 ///////////////////////////////////////////
 TEST_F(ChannelBaseTest, KrausGenerationDepolarizing) {
     constexpr double testInfidelity = 0.05;
@@ -295,6 +405,9 @@ TEST_F(ChannelBaseTest, KrausGenerationDepolarizing) {
         << "Depolarizing: cached Kraus operators should match";
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify Kraus generation amplitude damping.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelBaseTest, KrausGenerationAmplitudeDamping) {
     constexpr double testInfidelity = 0.05;
     constexpr std::size_t numQubits = 1;
@@ -306,6 +419,9 @@ TEST_F(ChannelBaseTest, KrausGenerationAmplitudeDamping) {
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify Kraus generation unitary.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelBaseTest, KrausGenerationUnitary) {
     constexpr double testInfidelity = 0.05;
     constexpr std::size_t numQubits = 1;
@@ -317,6 +433,9 @@ TEST_F(ChannelBaseTest, KrausGenerationUnitary) {
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify Kraus generation nonunitary.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelBaseTest, KrausGenerationNonunitary) {
     constexpr double testInfidelity = 0.05;
     constexpr std::size_t numQubits = 1;
@@ -331,7 +450,7 @@ TEST_F(ChannelBaseTest, KrausGenerationNonunitary) {
 ///////////////////////////////////////////
 /// @brief Per-channel PTM computation (isolates failures by channel identifier).
 ///
-/// Depends on Kraus path via GetPauliTransferMatrix; ordered after Kraus_* tests.
+/// Checks finite entries, dimensions, and equality on a repeated request.
 ///////////////////////////////////////////
 TEST_F(ChannelBaseTest, PTMComputationDepolarizing) {
     constexpr double testInfidelity = 0.05;
@@ -348,6 +467,9 @@ TEST_F(ChannelBaseTest, PTMComputationDepolarizing) {
     EXPECT_TRUE(MatricesApproximatelyEqual(ptm, ptm2)) << "Depolarizing: cached PTM should match";
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify PTM computation amplitude damping.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelBaseTest, PTMComputationAmplitudeDamping) {
     constexpr double testInfidelity = 0.05;
     constexpr std::size_t numQubits = 1;
@@ -361,6 +483,9 @@ TEST_F(ChannelBaseTest, PTMComputationAmplitudeDamping) {
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify PTM computation unitary.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelBaseTest, PTMComputationUnitary) {
     constexpr double testInfidelity = 0.05;
     constexpr std::size_t numQubits = 1;
@@ -374,6 +499,9 @@ TEST_F(ChannelBaseTest, PTMComputationUnitary) {
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify PTM computation nonunitary.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelBaseTest, PTMComputationNonunitary) {
     constexpr double testInfidelity = 0.05;
     constexpr std::size_t numQubits = 1;
@@ -619,8 +747,8 @@ TEST_F(ChannelBaseTest, SamplingDistributionCalculation) {
 ///////////////////////////////////////////
 /// @brief Test for channel strength optimization
 ///
-/// This test checks that channel strength is optimized correctly
-/// to achieve target infidelity values.
+/// Checks that each resolved strength lies in (0, 1), and that a repeated
+/// depolarizing request returns the same value; it does not round-trip the metric.
 ///////////////////////////////////////////
 TEST_F(ChannelBaseTest, ChannelStrengthOptimization) {
     double targetInfidelity = 0.05;
@@ -651,6 +779,9 @@ TEST_F(ChannelBaseTest, ChannelStrengthOptimization) {
     EXPECT_LT(nonunitaryStrength, 1.0) << "Nonunitary channel strength should be less than 1";
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify resolve channel infidelity worst case returns input.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelBaseTest, ResolveChannelInfidelityWorstCaseReturnsInput) {
     const double noiseParameter = 1e-4;
 
@@ -668,6 +799,9 @@ TEST_F(ChannelBaseTest, ResolveChannelInfidelityWorstCaseReturnsInput) {
         noiseParameter);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify resolve channel infidelity rejects non exact physical metric forms.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelBaseTest, ResolveChannelInfidelityRejectsNonExactPhysicalMetricForms) {
     EXPECT_THROW(
         amplitudeDampingChannel->ResolveChannelInfidelity(
@@ -683,6 +817,9 @@ TEST_F(ChannelBaseTest, ResolveChannelInfidelityRejectsNonExactPhysicalMetricFor
         std::invalid_argument);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify resolve channel infidelity average matches target.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelBaseTest, ResolveChannelInfidelityAverageMatchesTarget) {
     const std::string uniqueChannelArgs = "X:13|Y:7|Z:5";
     const std::string physicalMetric = "ChannelInfidelity(AVG)";
@@ -711,6 +848,9 @@ TEST_F(ChannelBaseTest, ResolveChannelInfidelityAverageMatchesTarget) {
     std::filesystem::remove_all(channelCacheDir);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify average strength solver rejects inaccurate best candidate.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelBaseTest, AverageStrengthSolverRejectsInaccurateBestCandidate) {
     BoundedAverageInfidelityChannel channel;
 
@@ -734,6 +874,9 @@ TEST_F(ChannelBaseTest, AverageStrengthSolverRejectsInaccurateBestCandidate) {
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify monotone metric solver uses bounded bracketed search.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelBaseTest, MonotoneMetricSolverUsesBoundedBracketedSearch) {
     CountingMonotoneMetricChannel channel;
 
@@ -744,6 +887,9 @@ TEST_F(ChannelBaseTest, MonotoneMetricSolverUsesBoundedBracketedSearch) {
     EXPECT_LT(channel.EvaluationCount(), 40u);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify monotone metric solver reports physical endpoint.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelBaseTest, MonotoneMetricSolverReportsPhysicalEndpoint) {
     CountingMonotoneMetricChannel channel;
 
@@ -761,6 +907,9 @@ TEST_F(ChannelBaseTest, MonotoneMetricSolverReportsPhysicalEndpoint) {
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify monotone metric solver propagates metric failure.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelBaseTest, MonotoneMetricSolverPropagatesMetricFailure) {
     CountingMonotoneMetricChannel channel;
 
@@ -769,6 +918,9 @@ TEST_F(ChannelBaseTest, MonotoneMetricSolverPropagatesMetricFailure) {
         std::runtime_error);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify resolve channel infidelity average caches resolved worst case value.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelBaseTest, ResolveChannelInfidelityAverageCachesResolvedWorstCaseValue) {
     const std::string uniqueChannelArgs = "X:17|Y:11|Z:3";
     const std::string physicalMetric = "ChannelInfidelity(AVG)";
@@ -836,6 +988,9 @@ TEST_F(ChannelBaseTest, ResolveChannelInfidelityAverageCachesResolvedWorstCaseVa
     std::filesystem::remove_all(channelCacheDir);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify average resolved strength cache is separated by arity.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelBaseTest, AverageResolvedStrengthCacheIsSeparatedByArity) {
     const std::string uniqueChannelArgs = "X:29|Y:29|Z:29";
     const std::string physicalMetric = "ChannelInfidelity(AVG)";
@@ -917,6 +1072,9 @@ TEST_F(ChannelBaseTest, AverageResolvedStrengthCacheIsSeparatedByArity) {
     std::filesystem::remove_all(channelCacheDir);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify resolve channel infidelity worst case does not create physical metric cache.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelBaseTest, ResolveChannelInfidelityWorstCaseDoesNotCreatePhysicalMetricCache) {
     const std::string uniqueChannelArgs = "X:19|Y:13|Z:7";
     const std::string uniqueChannelIdentifier = ConstructParameterizedIdentifier(
@@ -939,6 +1097,9 @@ TEST_F(ChannelBaseTest, ResolveChannelInfidelityWorstCaseDoesNotCreatePhysicalMe
     std::filesystem::remove_all(channelCacheDir);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify unitary z strength tracks single qubit channel infidelity.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelBaseTest, UnitaryZStrengthTracksSingleQubitChannelInfidelity) {
     const std::filesystem::path channelCacheDir =
         GetChannelDir() / FilesystemPathSanitizer("Unitary(Z)");
@@ -971,6 +1132,9 @@ TEST_F(ChannelBaseTest, UnitaryZStrengthTracksSingleQubitChannelInfidelity) {
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify unitary z average resolution uses small angle branch for tiny infidelity.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelBaseTest, UnitaryZAverageResolutionUsesSmallAngleBranchForTinyInfidelity) {
     const std::filesystem::path channelCacheDir =
         GetChannelDir() / FilesystemPathSanitizer("Unitary(Z)");
@@ -1203,8 +1367,8 @@ TEST_F(ChannelBaseTest, ConstructorInvalidatesCacheOnResetFlag) {
 ///////////////////////////////////////////
 /// @brief Test for consistency between different channel representations
 ///
-/// This test checks that different channel representations (Kraus, PTM, distributions)
-/// are consistent with each other.
+/// Checks Kraus-to-PTM agreement and separate normalization of the quasi- and
+/// sampling distributions; it does not reconstruct the PTM from those distributions.
 ///////////////////////////////////////////
 TEST_F(ChannelBaseTest, ChannelRepresentationConsistency) {
     double testInfidelity = 0.05;
@@ -1239,6 +1403,9 @@ TEST_F(ChannelBaseTest, ChannelRepresentationConsistency) {
     EXPECT_NEAR(samplingSum, 1.0, 1e-10) << "Sampling distribution should sum to 1";
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify amplitude damping weak restricted distribution retains support.
+////////////////////////////////////////////////////////////
 TEST_F(ChannelBaseTest, AmplitudeDampingWeakRestrictedDistributionRetainsSupport) {
     const auto& basis = GetStabilizerChannelPTMs(1);
     const Eigen::MatrixXd referencePTM =

@@ -24,9 +24,13 @@ class Noise;
 /// @brief Diagram mode for ExportCircuitDiagram.
 ////////////////////////////////////////////////////////////
 enum class CircuitDiagramMode {
+  ////////////////////////////////////////////////////////////
   /// Draw the encoded circuit with optional conceptual noise-site annotations.
+  ////////////////////////////////////////////////////////////
   Conceptual,
+  ////////////////////////////////////////////////////////////
   /// Draw one sampled trial, including inserted fault operations.
+  ////////////////////////////////////////////////////////////
   FaultTrial
 };
 
@@ -35,11 +39,17 @@ enum class CircuitDiagramMode {
 /// @brief One placement-aware conceptual noise annotation.
 ////////////////////////////////////////////////////////////
 struct ConceptualNoiseSite {
+  ////////////////////////////////////////////////////////////
   /// @brief Localized circuit location.
+  ////////////////////////////////////////////////////////////
   CircuitLocation location;
+  ////////////////////////////////////////////////////////////
   /// @brief Label rendered inside the noise box.
+  ////////////////////////////////////////////////////////////
   std::string label;
+  ////////////////////////////////////////////////////////////
   /// @brief Resolved placement relative to the ideal operation.
+  ////////////////////////////////////////////////////////////
   NoisePlacement placement = NoisePlacement::after;
 };
 
@@ -48,7 +58,7 @@ struct ConceptualNoiseSite {
 ///
 /// Channel indices are shown only when the localized circuit uses multiple
 /// channels. Relative-strength annotations are shown only when localized
-/// multipliers differ, keeping uniform-noise diagrams concise.
+/// multipliers differ and the noise uses relative physical-metric values.
 ///
 /// @param noise Initialized noise and localization metadata.
 /// @return Conceptual noise sites ready for diagram export.
@@ -64,28 +74,44 @@ std::vector<ConceptualNoiseSite> BuildConceptualNoiseSites(
 /// noise labels needed to render a standalone Quantikz diagram.
 ////////////////////////////////////////////////////////////
 struct CircuitDiagramExportParams {
+  ////////////////////////////////////////////////////////////
   /// @brief Destination `.tex` file.
+  ////////////////////////////////////////////////////////////
   std::filesystem::path outputTex;
 
+  ////////////////////////////////////////////////////////////
   /// @brief Diagram rendering mode.
+  ////////////////////////////////////////////////////////////
   CircuitDiagramMode mode = CircuitDiagramMode::Conceptual;
 
+  ////////////////////////////////////////////////////////////
   /// @brief Whether to run `pdflatex` after writing the `.tex` file.
+  ////////////////////////////////////////////////////////////
   bool tryCompilePdf = true;
 
+  ////////////////////////////////////////////////////////////
   /// @brief Encoded circuit layout, matching `EncodingBase::encodedCircuits`.
+  ////////////////////////////////////////////////////////////
   const std::vector<std::vector<CircuitLayout>>* encodedCircuit = nullptr;
 
+  ////////////////////////////////////////////////////////////
   /// @brief Ordered first arguments passed to successive simulator `Evolve` calls.
+  ////////////////////////////////////////////////////////////
   std::vector<std::vector<CircuitLayout>> evolveBatches;
 
+  ////////////////////////////////////////////////////////////
   /// @brief Fault map used when rendering one sampled trial.
+  ////////////////////////////////////////////////////////////
   const SampledFaultConfiguration* faultConfiguration = nullptr;
 
+  ////////////////////////////////////////////////////////////
   /// @brief Encoded localization schedule used for fault-trial labels.
+  ////////////////////////////////////////////////////////////
   const std::vector<std::pair<CircuitLocation, uint8_t>>* encodedLocalizedSchedule = nullptr;
 
+  ////////////////////////////////////////////////////////////
   /// @brief Optional conceptual noise labels keyed by circuit location.
+  ////////////////////////////////////////////////////////////
   std::vector<ConceptualNoiseSite> conceptualNoiseSites;
 };
 
@@ -94,7 +120,7 @@ struct CircuitDiagramExportParams {
 ///
 /// @param encoded Full encoded circuit for one unique layout index.
 /// @param noisyObservables Whether the last segment is observable-only Evolve.
-/// @return Vector of arguments passed to successive StabilizerState::Evolve calls.
+/// @return All encoded segments in their original order, with parallel layouts retained.
 ////////////////////////////////////////////////////////////
 std::vector<std::vector<CircuitLayout>> BuildEvolveBatchesErrorCorrectionCodeBase(
     const std::vector<std::vector<CircuitLayout>>& encoded,
@@ -116,7 +142,8 @@ std::vector<std::vector<CircuitLayout>> BuildEvolveBatchesNone(
 ////////////////////////////////////////////////////////////
 /// @brief Nominal CliNR Evolve batches (init + per-round bell/clifford/stab/tele/swap), no correction replay.
 ///
-/// Matches index walk in CliNR::Run for the main-line blocks only.
+/// Matches the main-line block order, omitting rejection retries, conditional corrections,
+/// and trailing observable blocks. Each consumed segment must contain a layout.
 ///
 /// @param encoded Full encoded circuit for one unique layout index.
 /// @param noisyInitalization Whether the first block is initialization.
@@ -135,6 +162,9 @@ std::vector<std::vector<CircuitLayout>> BuildEvolveBatchesCliNR(
 ///
 /// Caller supplies outputTex; no RESULTS_PATH or LOGGING_PATH logic here.
 /// FaultTrial mode exports whenever the caller supplies valid parameters (not gated on Verbose()).
+/// Returns without writing if the encoded-circuit pointer is null, no batches/wires are
+/// available, or the output stream cannot be opened. Fault-trial mode requires explicit
+/// evolve batches and a compatible localization schedule for any supplied faults.
 ///
 /// @param params Export mode, paths, circuit data, fault map, and evolve batches.
 ////////////////////////////////////////////////////////////
@@ -148,7 +178,7 @@ using Column = std::vector<std::string>;
 
 ////////////////////////////////////////////////////////////
 /// @brief Strict weak ordering for diagram wire rows: higher-dimensional coordinates first,
-///        then reverse lexicographic order within the same dimension (rightmost index most significant).
+///        then ascending coordinate values compared from the rightmost index to the leftmost.
 ///
 /// Used as the ordering predicate for the wire map so diagram exports remain
 /// deterministic across runs.
@@ -185,22 +215,34 @@ struct QubitWireOrderLess {
 /// packing to detect crossing controls/targets.
 ////////////////////////////////////////////////////////////
 struct IdealPlacedOperation {
+  ////////////////////////////////////////////////////////////
   /// @brief Operation label to render in the cell.
+  ////////////////////////////////////////////////////////////
   std::string op;
 
+  ////////////////////////////////////////////////////////////
   /// @brief First wire row occupied by the operation.
+  ////////////////////////////////////////////////////////////
   std::size_t rowA = 0;
 
+  ////////////////////////////////////////////////////////////
   /// @brief Second wire row for two-qubit operations, or `rowA` for one-qubit operations.
+  ////////////////////////////////////////////////////////////
   std::size_t rowB = 0;
 
+  ////////////////////////////////////////////////////////////
   /// @brief Minimum occupied wire row in the operation's vertical span.
+  ////////////////////////////////////////////////////////////
   std::size_t spanMin = 0;
 
+  ////////////////////////////////////////////////////////////
   /// @brief Maximum occupied wire row in the operation's vertical span.
+  ////////////////////////////////////////////////////////////
   std::size_t spanMax = 0;
 
+  ////////////////////////////////////////////////////////////
   /// @brief Whether the operation spans two qubits.
+  ////////////////////////////////////////////////////////////
   bool isTwoQubit = false;
 };
 
@@ -208,7 +250,8 @@ struct IdealPlacedOperation {
 /// @brief Escapes minimal LaTeX special characters in a label string.
 ///
 /// @param s Raw label text (may contain LaTeX special characters).
-/// @return Backslash-escaped copy safe to embed inside a math-mode body.
+/// @return Copy with a backslash prefixed to each recognized special character; this is
+///         minimal label escaping, not a general LaTeX sanitizer.
 ////////////////////////////////////////////////////////////
 std::string EscapeLatex(
     const std::string& s);
@@ -299,10 +342,11 @@ std::string IdealGateBody(
 ////////////////////////////////////////////////////////////
 /// @brief Builds one diagram column of fault operations for a given noisy index and slot.
 ///
-/// @param noisyIdx Index into the sampled fault configuration (matches Evolve call order).
-/// @param slot 0 for pre-gate faults, 1 for post-gate / measurement faults.
+/// @param noisyIdx Accumulated cycle index across the supplied evolve batches.
+/// @param slot 0 for before-cycle faults; any other value selects after-cycle faults.
 /// @param faults Sampled fault configuration to render.
-/// @param encodedLocalizedSchedule Localization schedule used to recover operation locations.
+/// @param encodedLocalizedSchedule Localization schedule used to recover operation locations;
+///        stored schedule and label indices must be valid.
 /// @param wireRow Lookup from qubit coordinates to diagram row.
 /// @param numWires Number of wires in the diagram (column height).
 /// @return One Quantikz column populated with fault gate cells; quiet wires elsewhere.
@@ -347,7 +391,7 @@ bool OverlapsRange(
 ////////////////////////////////////////////////////////////
 /// @brief Determines whether `gate` can be placed in a partially packed column without conflict.
 ///
-/// Conflict rules: rows already occupied are unavailable; two-qubit spans must not interleave;
+/// Conflict rules: rows already occupied are unavailable; two-qubit spans must not overlap;
 /// a single-qubit gate cannot land inside another two-qubit span (and vice versa).
 ///
 /// @param gate Candidate placement.
@@ -429,8 +473,8 @@ bool ColumnIsQuietWireOnly(
 ////////////////////////////////////////////////////////////
 /// @brief Appends official Quantikz `\slice` on the given column's top wire (must be followed by another matrix column).
 ///
-/// @param sliceColumn Column to mutate (typically the ideal-gate column for the timestep, not trailing noise/fault columns).
-/// @param sliceLabelAfterTimestep 1-based boundary index after the completed timestep (matches prior `globalTime`).
+/// @param sliceColumn Nonempty column to mutate, typically the final ideal/noise/fault column of a timestep.
+/// @param sliceLabelAfterTimestep Unused; the appended slice has no label.
 ////////////////////////////////////////////////////////////
 void AppendSliceToColumn(
     Column& sliceColumn,
@@ -448,6 +492,9 @@ void RemovePdflatexAuxiliaryFiles(
 
 ////////////////////////////////////////////////////////////
 /// @brief Runs pdflatex in the output directory (best effort).
+///
+/// Invokes pdflatex twice and removes its log/auxiliary files. Success is based on PDF
+/// existence, not the command exit status or whether a pre-existing PDF was refreshed.
 ///
 /// @param texPath Path to the standalone `.tex` file to compile.
 /// @return 0 when a `.pdf` with matching stem exists after compilation; non-zero otherwise.

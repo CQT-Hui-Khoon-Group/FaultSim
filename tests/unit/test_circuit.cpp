@@ -33,6 +33,9 @@
 
 namespace {
 
+////////////////////////////////////////////////////////////
+/// @brief Worst-case channel-infidelity metric used by this fixture.
+////////////////////////////////////////////////////////////
 constexpr const char* DEFAULT_PHYSICAL_METRIC = "ChannelInfidelity(WRST)";
 ///////////////////////////////////////////
 /// @brief Write a text fixture file and return its path.
@@ -149,12 +152,14 @@ bool ExpectSingleUnaryOpOnOrderedQubits(
 /// - Standardized test parameters for various circuit types
 /// - Proper cleanup to prevent test interference
 ///
-/// The fixture ensures each test starts with a clean state and has access
-/// to consistent test data, making tests reproducible and isolated.
-/// The temporary directory is used for testing file-based circuit configurations.
+/// The temporary directory holds file-based circuit fixtures. Setup also writes
+/// canonical resource files; teardown removes the files created by the fixture.
 ///////////////////////////////////////////
 class CircuitTest : public ::testing::Test {
 protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Initialize the per-test fixtures and test environment.
+    ////////////////////////////////////////////////////////////
     void SetUp() override {
         // Create temporary test directory
         testDir = std::filesystem::temp_directory_path() / "FaultSimCircuitTest";
@@ -187,6 +192,9 @@ protected:
             "measure q[1] -> c[1];\n");
     }
     
+    ////////////////////////////////////////////////////////////
+    /// @brief Remove temporary circuit and registered noise fixture files.
+    ////////////////////////////////////////////////////////////
     void TearDown() override {
         for (const auto& noisePath : noiseJsonFixturePaths) {
             std::error_code ec;
@@ -215,11 +223,23 @@ protected:
         return basename;
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Directory holding per-test fixture files.
+    ////////////////////////////////////////////////////////////
     std::filesystem::path testDir;
+    ////////////////////////////////////////////////////////////
+    /// @brief Resource directory for circuit-file fixtures.
+    ////////////////////////////////////////////////////////////
     std::filesystem::path circuitFileResourceDir;
+    ////////////////////////////////////////////////////////////
+    /// @brief Noise JSON fixture files retained for teardown cleanup.
+    ////////////////////////////////////////////////////////////
     std::vector<std::filesystem::path> noiseJsonFixturePaths;
 };
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file argument normalization resolves resource files.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileArgumentNormalizationResolvesResourceFiles) {
     const std::string normalizedStim = CircuitFile::NormalizeArgumentFormat("bell_pair.stim");
     const std::string normalizedQasm = CircuitFile::NormalizeArgumentFormat("bell_pair.qasm");
@@ -230,6 +250,9 @@ TEST_F(CircuitTest, CircuitFileArgumentNormalizationResolvesResourceFiles) {
     EXPECT_TRUE(normalizedQasm.ends_with("Resources/Circuits/CircuitFiles/bell_pair.qasm"));
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file component configurations return single normalized entry.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileComponentConfigurationsReturnSingleNormalizedEntry) {
     const auto components = CircuitFile::GetComponentCircuitConfigurations("bell_pair.stim");
     const std::string normalizedStim = CircuitFile::NormalizeArgumentFormat("bell_pair.stim");
@@ -238,6 +261,9 @@ TEST_F(CircuitTest, CircuitFileComponentConfigurationsReturnSingleNormalizedEntr
     EXPECT_EQ(components[0], "CircuitFile(" + normalizedStim + ")");
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file Stim logical circuit layout parses expected operations.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileStimLogicalCircuitLayoutParsesExpectedOperations) {
     const CircuitLayout layout =
         CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath("bell_pair.stim"));
@@ -251,6 +277,9 @@ TEST_F(CircuitTest, CircuitFileStimLogicalCircuitLayoutParsesExpectedOperations)
     EXPECT_EQ(layout, expectedLayout);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file qasm logical circuit layout parses expected operations.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileQasmLogicalCircuitLayoutParsesExpectedOperations) {
     const CircuitLayout layout =
         CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath("bell_pair.qasm"));
@@ -266,6 +295,9 @@ TEST_F(CircuitTest, CircuitFileQasmLogicalCircuitLayoutParsesExpectedOperations)
     EXPECT_EQ(layout, expectedLayout);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file qasm supports open qasm3 registers and broadcasts.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileQasmSupportsOpenQasm3RegistersAndBroadcasts) {
     const auto qasmPath = WriteTextFile(
         testDir / "broadcast.qasm",
@@ -290,6 +322,9 @@ TEST_F(CircuitTest, CircuitFileQasmSupportsOpenQasm3RegistersAndBroadcasts) {
     EXPECT_EQ(layout, expectedLayout);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file Stim supports moment grouping with tick.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileStimSupportsMomentGroupingWithTick) {
     const auto stimPath = WriteTextFile(
         testDir / "moments.stim",
@@ -311,6 +346,9 @@ TEST_F(CircuitTest, CircuitFileStimSupportsMomentGroupingWithTick) {
     EXPECT_EQ(layout, expectedLayout);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file construction and copy semantics work.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileConstructionAndCopySemanticsWork) {
     const auto paths = WriteStimAndQasm(
         testDir,
@@ -354,15 +392,26 @@ TEST_F(CircuitTest, CircuitFileConstructionAndCopySemanticsWork) {
 }
 
 ///////////////////////////////////////////
-/// @brief Shared JSON tail for LocalizationFile-backed noise used in CircuitFile preparation tests.
+/// @brief Local noise-fixture helpers for CircuitFile preparation tests.
 ///////////////////////////////////////////
 namespace {
+////////////////////////////////////////////////////////////
+/// @brief JSON fixture applying physical identity-location noise for circuit-file tests.
+////////////////////////////////////////////////////////////
 const char* CIRCUIT_FILE_TEST_NOISE_PHYSICAL_I = R"json(
   "physicalNoise": [
     { "gateType": "I", "channel": "Depolarizing(X:1|Y:1|Z:1)", "channelInfidelity": 0.1 }
   ]
 })json";
 
+////////////////////////////////////////////////////////////
+/// @brief Build a noise JSON fixture with configurable logical gate and SPAM selection.
+///
+/// @param noisyInit Whether logical initialization is noisy.
+/// @param noisyMeas Whether logical measurement is noisy.
+/// @param logicalGates JSON fragment specifying the logical gate selector.
+/// @return Complete JSON text using the supplied gate-selector JSON fragment.
+////////////////////////////////////////////////////////////
 std::string NoiseJsonLogical(
     bool noisyInit,
     bool noisyMeas,
@@ -384,6 +433,8 @@ std::string NoiseJsonLogical(
 }  // namespace
 
 ///////////////////////////////////////////
+/// @brief Implicit preparation and readout produce empty +Z/fidelity labels.
+///
 /// CircuitFile scenario tests pair `.stim` and `.qasm` via `WriteStimAndQasm` when the supported QASM subset matches
 /// the logical layout. RX/RY register prep, MX/MY terminals, and mixed Pauli-reset/measurement layers are Stim-only
 /// with comments (QASM maps `reset`→RZ and `measure`→MZ only). Three-qubit lines use `WriteStimAndQasmThree` so
@@ -408,6 +459,9 @@ TEST_F(CircuitTest, CircuitFileInitializationAndObservableLabelsImplicitPlusZFid
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file initialization and observable labels from register wide prep and meas.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileInitializationAndObservableLabelsFromRegisterWidePrepAndMeas) {
     for (const char* bell : {"bell_pair.stim", "bell_pair.qasm"}) {
         const CircuitLayout layout =
@@ -418,6 +472,9 @@ TEST_F(CircuitTest, CircuitFileInitializationAndObservableLabelsFromRegisterWide
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file initialization and observable labels plus x prep from stim.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileInitializationAndObservableLabelsPlusXPrepFromStim) {
     // ParseQasmCircuit maps supported unary gates only (no RX/RY); register-wide +X preparation is STIM-only here.
     const auto path = WriteTextFile(
@@ -437,6 +494,9 @@ TEST_F(CircuitTest, CircuitFileInitializationAndObservableLabelsPlusXPrepFromSti
     EXPECT_TRUE(labels.second.second.empty());
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file initialization and observable labels mixed leading prep primitives.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileInitializationAndObservableLabelsMixedLeadingPrepPrimitives) {
     const auto path = WriteTextFile(
         testDir / "mixed_prep.stim",
@@ -453,6 +513,9 @@ TEST_F(CircuitTest, CircuitFileInitializationAndObservableLabelsMixedLeadingPrep
     EXPECT_TRUE(labels.second.second.empty());
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file initialization and observable labels reject partial leading resets.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileInitializationAndObservableLabelsRejectPartialLeadingResets) {
     const auto paths = WriteStimAndQasm(
         testDir,
@@ -471,6 +534,9 @@ TEST_F(CircuitTest, CircuitFileInitializationAndObservableLabelsRejectPartialLea
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file initialization and observable labels mixed terminal measurements.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileInitializationAndObservableLabelsMixedTerminalMeasurements) {
     const auto path = WriteTextFile(
         testDir / "mixed_meas.stim",
@@ -487,6 +553,9 @@ TEST_F(CircuitTest, CircuitFileInitializationAndObservableLabelsMixedTerminalMea
     EXPECT_TRUE(labels.first.empty());
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file initialization and observable labels partial terminal measurements.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileInitializationAndObservableLabelsPartialTerminalMeasurements) {
     const auto paths = WriteStimAndQasm(
         testDir,
@@ -510,12 +579,18 @@ TEST_F(CircuitTest, CircuitFileInitializationAndObservableLabelsPartialTerminalM
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file initialization and observable labels reject empty layout.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileInitializationAndObservableLabelsRejectEmptyLayout) {
     EXPECT_THROW(
         (void)CircuitFile::InitializationAndObservableLabelsFromLogicalLayout(CircuitLayout{}),
         std::invalid_argument);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file strips ideal leading prep when localization marks initialization noiseless.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileStripsIdealLeadingPrepWhenLocalizationMarksInitializationNoiseless) {
     const std::string noiseBasename =
         RegisterCircuitFileNoiseJson("circuitfile_test_strip_prep.json", NoiseJsonLogical(false, false));
@@ -543,6 +618,9 @@ TEST_F(CircuitTest, CircuitFileStripsIdealLeadingPrepWhenLocalizationMarksInitia
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file keeps leading prep when localization marks initialization noisy.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileKeepsLeadingPrepWhenLocalizationMarksInitializationNoisy) {
     const std::string noiseBasename =
         RegisterCircuitFileNoiseJson("circuitfile_test_keep_prep.json", NoiseJsonLogical(true, false));
@@ -566,6 +644,9 @@ TEST_F(CircuitTest, CircuitFileKeepsLeadingPrepWhenLocalizationMarksInitializati
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file augments implicit noisy terminal with inverse core and register wide meas.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileAugmentsImplicitNoisyTerminalWithInverseCoreAndRegisterWideMeas) {
     const auto paths = WriteStimAndQasm(
         testDir,
@@ -602,6 +683,9 @@ TEST_F(CircuitTest, CircuitFileAugmentsImplicitNoisyTerminalWithInverseCoreAndRe
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file does not augment implicit terminal when localization marks measurement noiseless.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileDoesNotAugmentImplicitTerminalWhenLocalizationMarksMeasurementNoiseless) {
     const auto paths = WriteStimAndQasm(
         testDir,
@@ -628,6 +712,9 @@ TEST_F(CircuitTest, CircuitFileDoesNotAugmentImplicitTerminalWhenLocalizationMar
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file implicit noisy terminal uses measurement basis matching initialization.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileImplicitNoisyTerminalUsesMeasurementBasisMatchingInitialization) {
     // +X preparation uses STIM RX; supported QASM does not include RX/RY register-wide prep for this path.
     const auto stimPath = WriteTextFile(
@@ -658,6 +745,9 @@ TEST_F(CircuitTest, CircuitFileImplicitNoisyTerminalUsesMeasurementBasisMatching
     EXPECT_TRUE(rows[0].first.second.empty());
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file prepare rejects empty layout after stripping ideal prep only file.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFilePrepareRejectsEmptyLayoutAfterStrippingIdealPrepOnlyFile) {
     const std::vector<std::filesystem::path> paths = {
         WriteTextFile(testDir / "prep_only.stim", "R 0 1\n"),
@@ -689,6 +779,9 @@ TEST_F(CircuitTest, CircuitFilePrepareRejectsEmptyLayoutAfterStrippingIdealPrepO
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file prepare rejects empty core when only resets remain for noisy implicit terminal.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFilePrepareRejectsEmptyCoreWhenOnlyResetsRemainForNoisyImplicitTerminal) {
     const std::vector<std::filesystem::path> paths = {
         WriteTextFile(testDir / "reset_only_noisy.stim", "R 0 1\n"),
@@ -720,6 +813,9 @@ TEST_F(CircuitTest, CircuitFilePrepareRejectsEmptyCoreWhenOnlyResetsRemainForNoi
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file initialization and observable labels plus y prep and plus x observable.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileInitializationAndObservableLabelsPlusYPrepAndPlusXObservable) {
     // Terminal MX and RY prep are not expressible in the supported OpenQASM 2 subset (measure -> MZ only).
     const auto path = WriteTextFile(
@@ -744,6 +840,9 @@ TEST_F(CircuitTest, CircuitFileInitializationAndObservableLabelsPlusYPrepAndPlus
     EXPECT_EQ(labels.second, expectedObs);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file has SPAM errors matches prepared layout for Bell pair.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileHasSPAMErrorsMatchesPreparedLayoutForBellPair) {
     const std::string noiseMeasNoisy =
         RegisterCircuitFileNoiseJson("circuitfile_test_bell_meas_noisy.json", NoiseJsonLogical(false, true));
@@ -762,6 +861,9 @@ TEST_F(CircuitTest, CircuitFileHasSPAMErrorsMatchesPreparedLayoutForBellPair) {
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file three qubit register wide prep meas labels Stim and qasm.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileThreeQubitRegisterWidePrepMeasLabelsStimAndQasm) {
     const auto paths = WriteStimAndQasmThree(
         testDir,
@@ -805,6 +907,9 @@ TEST_F(CircuitTest, CircuitFileThreeQubitRegisterWidePrepMeasLabelsStimAndQasm) 
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file three qubit strips ideal leading prep Stim and qasm.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileThreeQubitStripsIdealLeadingPrepStimAndQasm) {
     const auto paths = WriteStimAndQasmThree(
         testDir,
@@ -856,6 +961,9 @@ TEST_F(CircuitTest, CircuitFileThreeQubitStripsIdealLeadingPrepStimAndQasm) {
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file three qubit augments implicit noisy terminal Stim and qasm.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileThreeQubitAugmentsImplicitNoisyTerminalStimAndQasm) {
     const auto paths = WriteStimAndQasmThree(
         testDir,
@@ -889,6 +997,9 @@ TEST_F(CircuitTest, CircuitFileThreeQubitAugmentsImplicitNoisyTerminalStimAndQas
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file three qubit partial prep reject Stim and qasm.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileThreeQubitPartialPrepRejectStimAndQasm) {
     const auto partialPrepPaths = WriteStimAndQasmThree(
         testDir,
@@ -934,6 +1045,9 @@ TEST_F(CircuitTest, CircuitFileThreeQubitPartialPrepRejectStimAndQasm) {
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file three qubit prep only strip fails Stim and oq3 qasm.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileThreeQubitPrepOnlyStripFailsStimAndOq3Qasm) {
     const std::vector<std::filesystem::path> paths = {
         WriteTextFile(testDir / "prep_only_3q.stim", "R 0 1 2\n"),
@@ -965,6 +1079,9 @@ TEST_F(CircuitTest, CircuitFileThreeQubitPrepOnlyStripFailsStimAndOq3Qasm) {
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file three qubit does not augment implicit terminal when measurement noiseless Stim and qasm.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileThreeQubitDoesNotAugmentImplicitTerminalWhenMeasurementNoiselessStimAndQasm) {
     const auto paths = WriteStimAndQasmThree(
         testDir,
@@ -993,6 +1110,9 @@ TEST_F(CircuitTest, CircuitFileThreeQubitDoesNotAugmentImplicitTerminalWhenMeasu
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file three qubit has SPAM errors matches prepared ghz like Stim and qasm.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileThreeQubitHasSPAMErrorsMatchesPreparedGhzLikeStimAndQasm) {
     const auto paths = WriteStimAndQasmThree(
         testDir,
@@ -1031,6 +1151,9 @@ TEST_F(CircuitTest, CircuitFileThreeQubitHasSPAMErrorsMatchesPreparedGhzLikeStim
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file aggregate data requires single component.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileAggregateDataRequiresSingleComponent) {
     const std::unordered_map<std::string, std::vector<std::vector<double>>> singleComponentData = {
         {"CircuitFile(bell_pair.stim)", {{1.0, 2.0}, {3.0, 4.0}}}
@@ -1045,6 +1168,9 @@ TEST_F(CircuitTest, CircuitFileAggregateDataRequiresSingleComponent) {
     EXPECT_THROW(CircuitFile::AggregateData("bell_pair.stim", invalidData), std::invalid_argument);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify logical qubit and gate count dispatches to circuit implementations.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, LogicalQubitAndGateCountDispatchesToCircuitImplementations) {
     EXPECT_EQ(
         Circuit::GetLogicalQubitAndGateCount("Memory(+Z|+Z)"),
@@ -1069,6 +1195,9 @@ TEST_F(CircuitTest, LogicalQubitAndGateCountDispatchesToCircuitImplementations) 
         (std::pair<std::size_t, std::size_t>{2, 2}));
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file rejects missing and unsupported files.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileRejectsMissingAndUnsupportedFiles) {
     EXPECT_THROW(
         CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath("does_not_exist.stim")),
@@ -1080,6 +1209,9 @@ TEST_F(CircuitTest, CircuitFileRejectsMissingAndUnsupportedFiles) {
         std::invalid_argument);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file rejects invalid Stim content.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileRejectsInvalidStimContent) {
     const auto invalidStimPath = WriteTextFile(
         testDir / "invalid.stim",
@@ -1090,6 +1222,9 @@ TEST_F(CircuitTest, CircuitFileRejectsInvalidStimContent) {
         std::invalid_argument);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file rejects non Clifford Stim operations.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileRejectsNonCliffordStimOperations) {
     const auto nonCliffordStimPath = WriteTextFile(
         testDir / "non_clifford.stim",
@@ -1103,6 +1238,9 @@ TEST_F(CircuitTest, CircuitFileRejectsNonCliffordStimOperations) {
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file rejects invalid qasm content.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileRejectsInvalidQasmContent) {
     const auto invalidQasmPath = WriteTextFile(
         testDir / "invalid.qasm",
@@ -1115,6 +1253,9 @@ TEST_F(CircuitTest, CircuitFileRejectsInvalidQasmContent) {
         std::invalid_argument);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file rejects classically controlled Stim operations.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileRejectsClassicallyControlledStimOperations) {
     const auto controlledStimPath = WriteTextFile(
         testDir / "controlled.stim",
@@ -1129,6 +1270,9 @@ TEST_F(CircuitTest, CircuitFileRejectsClassicallyControlledStimOperations) {
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file rejects non Clifford qasm operations.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileRejectsNonCliffordQasmOperations) {
     const auto nonCliffordQasmPath = WriteTextFile(
         testDir / "non_clifford.qasm",
@@ -1144,6 +1288,9 @@ TEST_F(CircuitTest, CircuitFileRejectsNonCliffordQasmOperations) {
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file rejects parameterized qasm operations.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileRejectsParameterizedQasmOperations) {
     const auto parameterizedQasmPath = WriteTextFile(
         testDir / "parameterized.qasm",
@@ -1159,6 +1306,9 @@ TEST_F(CircuitTest, CircuitFileRejectsParameterizedQasmOperations) {
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file rejects classically controlled qasm operations.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileRejectsClassicallyControlledQasmOperations) {
     const auto controlledQasmPath = WriteTextFile(
         testDir / "controlled.qasm",
@@ -1183,7 +1333,7 @@ TEST_F(CircuitTest, CircuitFileRejectsClassicallyControlledQasmOperations) {
 /// mechanism works for the Circuit class with various component integrations:
 /// - Memory circuit configuration
 /// - Depolarizing noise scheme
-/// - RotatedSurfaceCode encoding scheme
+/// - CliNR encoding scheme
 /// - Native decoder
 ///
 /// The test verifies that no exceptions are thrown during construction,
@@ -1208,14 +1358,14 @@ TEST_F(CircuitTest, CircuitConstruction) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for circuit parameter parsing and validation
+/// @brief Extract Memory and Random types and arguments with the generic parser.
 ///
 /// This test checks the parameter parsing functionality for different
 /// circuit types. It tests the ParseParameterizedIdentifier function
 /// with various circuit configurations including:
 /// - Memory circuits with different operations (+X, +Y, +Z)
 /// - Random Clifford circuit configurations
-/// - Circuit parameter extraction and validation
+/// - Circuit type and argument extraction (not constructor validation)
 ///
 /// The test checks that the parameter parsing correctly extracts circuit
 /// types and arguments, which is crucial for expected circuit initialization
@@ -1236,9 +1386,7 @@ TEST_F(CircuitTest, CircuitParameterParsing) {
 }
 
 ///////////////////////////////////////////
-/// @brief circuit configuration validation
-///
-/// Verifies circuit configuration validation using explicit assertions in this test.
+/// @brief Check generic parsing of the supplied Memory and Random identifiers.
 ///////////////////////////////////////////
 TEST_F(CircuitTest, CircuitConfigurationValidation) {
     // Test valid Memory circuit configurations
@@ -1272,17 +1420,10 @@ TEST_F(CircuitTest, CircuitConfigurationValidation) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for error handling with invalid circuit configurations
+/// @brief Parse unsupported circuit names and state labels without constructing circuits.
 ///
-/// This test checks that the circuit system handles invalid
-/// configurations and provides appropriate error detection. It tests:
-/// - Invalid Memory circuit states (InvalidState, +W, -W)
-/// - Unrecognized circuit types
-/// - Malformed circuit parameter specifications
-///
-/// The test checks that the circuit system reports malformed
-/// input and can distinguish between valid and invalid configurations.
-/// This is important for error handling in the simulation framework.
+/// The local conditionals recognize selected strings; no production rejection
+/// or exception behavior is asserted by this test.
 ///////////////////////////////////////////
 TEST_F(CircuitTest, ErrorHandlingInvalidCircuitConfigurations) {
     // Test invalid Memory circuit configurations
@@ -1296,9 +1437,9 @@ TEST_F(CircuitTest, ErrorHandlingInvalidCircuitConfigurations) {
         auto [type, args] = ParseParameterizedIdentifier(circuit);
         
         if (type == "Memory" && args.find("Invalid") != std::string::npos) {
-            EXPECT_TRUE(true); // Invalid state detected
+            EXPECT_TRUE(true); // Local string match only.
         } else if (type == "Memory" && args.find("W") != std::string::npos) {
-            EXPECT_TRUE(true); // Invalid Pauli operator detected
+            EXPECT_TRUE(true); // Local string match only.
         }
     }
     
@@ -1313,7 +1454,7 @@ TEST_F(CircuitTest, ErrorHandlingInvalidCircuitConfigurations) {
         auto [type, args] = ParseParameterizedIdentifier(circuit);
         
         if (type == "InvalidCircuit" || type == "RandomCircuit" || type == "CustomCircuit") {
-            EXPECT_TRUE(true); // Invalid circuit type detected
+            EXPECT_TRUE(true); // Local string match only.
         }
     }
 }
@@ -1326,7 +1467,7 @@ TEST_F(CircuitTest, ErrorHandlingInvalidCircuitConfigurations) {
 /// from circuit configuration strings, including:
 /// - Memory circuit parameter extraction (+X, +Y, +Z operations)
 /// - Random circuit parameter handling
-/// - Parameter validation and type checking
+/// - Exact type and argument string extraction
 ///
 /// The test checks that the circuit system can correctly parse and extract
 /// individual parameters from circuit configuration strings, which is essential
@@ -1349,17 +1490,10 @@ TEST_F(CircuitTest, CircuitParameterExtraction) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for circuit parameter validation
+/// @brief Check parsed type and nonempty arguments for supplied valid identifiers.
 ///
-/// This test checks the parameter validation functionality for different
-/// circuit types. It tests the validation of various circuit configurations:
-/// - Memory circuit parameter validation (+X, -Y, +Z operations)
-/// - Random circuit parameter validation
-/// - Parameter format and value validation
-///
-/// The test checks that the circuit system can validate parameters
-/// and distinguish between valid and invalid circuit configurations.
-/// This is crucial for maintaining circuit integrity in the simulation framework.
+/// Memory labels are compared locally; the generic parser does not validate
+/// circuit-specific arguments here.
 ///////////////////////////////////////////
 TEST_F(CircuitTest, CircuitParameterValidation) {
     // Test Memory circuit parameter validation
@@ -1390,19 +1524,7 @@ TEST_F(CircuitTest, CircuitParameterValidation) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for circuit parameter combination validation
-///
-/// This test checks that different circuit parameter combinations work
-/// together correctly. It tests the interaction between various circuit
-/// types and their parameters to check:
-/// - Multiple circuit types can be parsed in sequence
-/// - Parameter combinations are handled consistently
-/// - No conflicts arise between different circuit types
-///
-/// The test checks that the circuit system can handle mixed configurations
-/// and maintains consistency across different circuit types.
-/// This is important for simulation scenarios that may use multiple circuit
-/// types or switch between them dynamically.
+/// @brief Parse a sequence of Memory and Random identifiers and check their strings.
 ///////////////////////////////////////////
 TEST_F(CircuitTest, CircuitParameterCombinationValidation) {
     // Test that different circuit parameter combinations work together
@@ -1428,18 +1550,7 @@ TEST_F(CircuitTest, CircuitParameterCombinationValidation) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for circuit parameter edge cases and boundary conditions
-///
-/// This test checks the circuit system's behavior with edge case
-/// parameter values and boundary conditions. It tests:
-/// - All valid Memory circuit operations (+X, -X, +Y, -Y, +Z, -Z)
-/// - Random circuit edge cases
-/// - Parameter validation across the full parameter space
-///
-/// The test checks that the circuit system can handle all valid parameter
-/// values without failing and maintains consistent behavior across the
-/// parameter space. This is important for simulation across
-/// different quantum circuit scenarios.
+/// @brief Parse all six signed Pauli memory labels and two Random examples.
 ///////////////////////////////////////////
 TEST_F(CircuitTest, CircuitParameterEdgeCases) {
     // Test edge case Memory circuit configurations
@@ -1507,17 +1618,7 @@ TEST_F(CircuitTest, CircuitParameterParsingEdgeCases) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for circuit parameter validation edge cases
-///
-/// This test checks the circuit system's parameter validation with
-/// edge case values, including:
-/// - All valid Pauli operator combinations (+X, -X, +Y, -Y, +Z, -Z)
-/// - Random circuit edge cases
-/// - Boundary conditions for parameter validation
-///
-/// The test checks that the circuit system can validate
-/// parameters across the full range of possible values and provides
-/// appropriate feedback for invalid configurations.
+/// @brief Check generic parsing of six memory labels and two Random identifiers.
 ///////////////////////////////////////////
 TEST_F(CircuitTest, CircuitParameterValidationEdgeCases) {
     // Test validation with edge case Pauli operators
@@ -1551,17 +1652,9 @@ TEST_F(CircuitTest, CircuitParameterValidationEdgeCases) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for circuit parameter error handling
+/// @brief Parse unsupported labels and names for local string checks.
 ///
-/// This test checks the circuit system's error handling capabilities
-/// for invalid parameter values, including:
-/// - Invalid Pauli operators (+W, -W, +A, -A)
-/// - Unrecognized circuit types
-/// - Error detection and reporting mechanisms
-///
-/// The test checks that the circuit system can detect and handle
-/// invalid parameter values with documented errors, providing appropriate error
-/// feedback by producing the documented error result.
+/// No constructor is called and no production error handling is asserted.
 ///////////////////////////////////////////
 TEST_F(CircuitTest, CircuitParameterErrorHandling) {
     // Test error handling for invalid Pauli operators
@@ -1576,9 +1669,9 @@ TEST_F(CircuitTest, CircuitParameterErrorHandling) {
         auto [type, args] = ParseParameterizedIdentifier(circuit);
         
         if (type == "Memory" && args.find("W") != std::string::npos) {
-            EXPECT_TRUE(true); // Invalid Pauli operator detected
+            EXPECT_TRUE(true); // Local string match only.
         } else if (type == "Memory" && args.find("A") != std::string::npos) {
-            EXPECT_TRUE(true); // Invalid Pauli operator detected
+            EXPECT_TRUE(true); // Local string match only.
         }
     }
     
@@ -1593,24 +1686,13 @@ TEST_F(CircuitTest, CircuitParameterErrorHandling) {
         auto [type, args] = ParseParameterizedIdentifier(circuit);
         
         if (type == "InvalidCircuit" || type == "RandomCircuit" || type == "CustomCircuit") {
-            EXPECT_TRUE(true); // Invalid circuit type detected
+            EXPECT_TRUE(true); // Local string match only.
         }
     }
 }
 
 ///////////////////////////////////////////
-/// @brief Test for circuit parameter parsing performance
-///
-/// This test checks the performance characteristics of circuit parameter
-/// parsing operations. It tests:
-/// - Parsing speed with large numbers of configurations
-/// - Memory usage during parsing operations
-/// - Performance consistency across different circuit types
-///
-/// The test checks that the circuit system can handle high-volume
-/// parsing operations efficiently without significant performance degradation.
-/// This is important for simulation scenarios that require processing
-/// many circuit configurations.
+/// @brief Require 1,000 generic parses of Memory(+X) to finish within one millisecond.
 ///////////////////////////////////////////
 TEST_F(CircuitTest, CircuitParameterParsingPerformance) {
     // Test that parsing is fast
@@ -1632,15 +1714,13 @@ TEST_F(CircuitTest, CircuitParameterParsingPerformance) {
 }
 
 ///////////////////////////////////////////
-/// @brief circuit parameter validation performance
-///
-/// Verifies circuit parameter validation performance using explicit assertions in this test.
+/// @brief Require 4,000 generic identifier parses to finish within ten milliseconds.
 ///////////////////////////////////////////
 TEST_F(CircuitTest, CircuitParameterValidationPerformance) {
-    // Test that validation is fast
+    // Time generic identifier parsing, not circuit-specific validation.
     auto start = std::chrono::high_resolution_clock::now();
     
-    // Validate many circuit configurations
+    // Parse many circuit configurations.
     std::vector<std::string> circuitConfigs = {
         "Memory(+X)",
         "Memory(-Y)",
@@ -1659,7 +1739,7 @@ TEST_F(CircuitTest, CircuitParameterValidationPerformance) {
     auto end = std::chrono::high_resolution_clock::now();
     auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
     
-    // 4000 validations should be very fast (less than 10 milliseconds)
+    // 4000 parses should finish in less than 10 milliseconds.
     EXPECT_LT(duration.count(), 10000);
 }
 
@@ -1697,6 +1777,9 @@ TEST_F(CircuitTest, CircuitIdentifierConstruction) {
         << "Different Memory configurations should produce different identifiers";
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit file identifier filesystem safe keeps file name and removes separators.
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileIdentifierFilesystemSafeKeepsFileNameAndRemovesSeparators) {
     const std::string raw = Circuit::ConstructCircuitIdentifier("CircuitFile(bell_pair.stim)");
     const std::string safe = Circuit::ConstructCircuitIdentifier("CircuitFile(bell_pair.stim)", true);
@@ -1715,8 +1798,7 @@ TEST_F(CircuitTest, CircuitFileIdentifierFilesystemSafeKeepsFileNameAndRemovesSe
 /// This test checks the static method that extracts component circuit configurations
 /// from composite circuit configurations. It checks:
 /// - Single circuit configurations return themselves
-/// - Composite configurations are parsed
-/// - Special cases like "WORST" and "AVG" are handled
+/// - Memory and Random single-component forms retain their identifiers
 ///
 /// The test covers various circuit types to check component
 /// extraction functionality.
@@ -1739,10 +1821,8 @@ TEST_F(CircuitTest, ComponentCircuitConfigurations) {
 /// @brief Test for Circuit::AggregateData static method
 ///
 /// This test checks the static method that aggregates data from multiple
-/// component circuits into a single interpolated curve. It checks:
-/// - Single component data is returned as-is
-/// - Multiple component data is aggregated
-/// - Error handling works for invalid configurations
+/// component circuits on shared x-values. It checks Memory AVG values,
+/// WRST output dimensions, and Random averages.
 ///
 /// The test covers various aggregation scenarios to check 
 /// data aggregation functionality.
@@ -1832,16 +1912,8 @@ TEST_F(CircuitTest, CircuitInfoExtraction) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for Circuit copy constructor and assignment operator
-///
-/// This test checks the copy semantics of the Circuit class. It checks:
-/// - Copy constructor creates an independent wrapper copy
-/// - Copy assignment operator matches expected behavior
-/// - Both copies can be used independently
-/// - Move constructor and assignment match expected behavior
-///
-/// The test covers various circuit types to check copy
-/// functionality across different circuit implementations.
+/// @brief Check identifiers and quick-simulation flags after copy construction,
+///        then identifiers after move construction and assignment.
 ///////////////////////////////////////////
 TEST_F(CircuitTest, CircuitCopySemantics) {
     // Test copy constructor
@@ -1861,7 +1933,7 @@ TEST_F(CircuitTest, CircuitCopySemantics) {
     EXPECT_EQ(copy().CheckQuickSimulation(), original().CheckQuickSimulation()) 
         << "Copy should have same quick simulation flag";
     
-    // Test copy assignment operator
+    // Copy-initialize another wrapper.
     Circuit assigned = original;
     EXPECT_EQ(assigned().GetCircuitIdentifier(), original().GetCircuitIdentifier()) 
         << "Assigned should have same circuit identifier";
@@ -1895,10 +1967,9 @@ TEST_F(CircuitTest, CircuitCopySemantics) {
 /// underlying CircuitBase instance. It checks:
 /// - Non-const operator()() returns a reference to CircuitBase
 /// - Const operator()() returns a const reference to CircuitBase
-/// - Both operators match expected behavior for different circuit types
+/// - Both accessors are callable for the Memory fixture
 ///
-/// The test covers various circuit types to check operator
-/// functionality across different circuit implementations.
+/// No other circuit implementation is exercised in this test.
 ///////////////////////////////////////////
 TEST_F(CircuitTest, CircuitOperatorAccess) {
     // Test non-const operator()()
@@ -1984,8 +2055,8 @@ TEST_F(CircuitTest, MemoryArgumentNormalization) {
 /// This test checks the static method that returns component circuit configurations
 /// for Memory composite configurations. It checks:
 /// - Single state configurations return themselves
-/// - Special cases like "WORST" and "AVG" are handled correctly
-/// - All 36 state combinations are generated for "WORST"
+/// - Special cases WRST and AVG are handled correctly
+/// - All 36 state combinations are generated for WRST
 /// - All 6 single states are generated for "AVG"
 ///
 /// The test covers various composite configurations to check 
@@ -2033,17 +2104,13 @@ TEST_F(CircuitTest, MemoryComponentConfigurations) {
 /// @brief Test for Memory::AggregateData static method
 ///
 /// This test checks the static method that aggregates Memory circuit results
-/// into a single interpolated curve. It checks:
-/// - Single component data is returned as-is
-/// - Multiple component data is aggregated
-/// - WORST aggregation uses worst-case weighting
-/// - AVG aggregation uses uniform averaging
+/// on shared x-values. It checks AVG values and WRST output dimensions.
 ///
 /// The test covers various aggregation scenarios to check 
 /// data aggregation functionality.
 ///////////////////////////////////////////
 TEST_F(CircuitTest, MemoryDataAggregation) {
-    // Test AVG aggregation (single component case has a bug in src code)
+    // Test AVG aggregation on the shared x-grid.
     std::string avgConfig = MEMORY_AVG;
     std::unordered_map<std::string, std::vector<std::vector<double>>> avgData;
     avgData["Memory(+X)"] = {{1.0, 2.0}, {3.0, 4.0}};
@@ -2070,7 +2137,7 @@ TEST_F(CircuitTest, MemoryDataAggregation) {
         }
     }
     
-    // Test that WORST (the correct value) also fails due to the same bug
+    // Check WRST aggregation produces the expected output dimensions.
     auto worstAggregated = Memory::AggregateData(worstConfig, worstData);
     EXPECT_FALSE(worstAggregated.empty()) << "WRST aggregation should produce results";
     EXPECT_EQ(worstAggregated.size(), 2) << "Should return 2 data vectors";
@@ -2211,7 +2278,7 @@ TEST_F(CircuitTest, MemoryMinimumVarianceDecompositionPreservesSelectedState) {
 }
 
 ///////////////////////////////////////////
-/// @brief Memory WRST aggregation propagates variance from squared decomposition coefficients.
+/// @brief Memory WRST aggregation returns a finite mean and nonnegative variance.
 ///////////////////////////////////////////
 TEST_F(CircuitTest, MemoryWorstDataAggregationPropagatesVarianceWithSquaredCoefficients) {
     std::unordered_map<std::string, std::vector<std::vector<double>>> componentResults;
@@ -2271,7 +2338,7 @@ TEST_F(CircuitTest, RandomArgumentNormalization) {
     std::string normalizedUnitary = Random::NormalizeArgumentFormat(unitaryConfig);
     EXPECT_FALSE(normalizedUnitary.empty()) << "Unitary config should be normalized";
     
-    // Test invalid ID formats (NormalizeArgumentFormat only validates ID format)
+    // Test invalid ID formats.
     EXPECT_THROW(Random::NormalizeArgumentFormat("Uniform|5|10|1|invalid"), std::invalid_argument) 
         << "Invalid ID format should throw exception";
     EXPECT_THROW(Random::NormalizeArgumentFormat("Uniform|5|10|1|5:3"), std::invalid_argument) 
@@ -2321,17 +2388,7 @@ TEST_F(CircuitTest, RandomComponentConfigurations) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for Random::ExtractAttribute static method
-///
-/// This test checks the static method that extracts sweep-factor attributes
-/// from Random circuit configurations. It checks:
-/// - QubitCount attribute is extracted correctly
-/// - Depth attribute is extracted correctly
-/// - Invalid attributes throw appropriate exceptions
-/// - Different generator types are handled
-///
-/// The test covers various circuit configurations and attributes to check
-/// attribute extraction functionality.
+/// @brief Extract the qubit count from one Uniform circuit identifier.
 ///////////////////////////////////////////
 TEST_F(CircuitTest, RandomAttributeExtraction) {
     const std::string uniformConfig = "Uniform|5|10|1|42";
@@ -2343,11 +2400,8 @@ TEST_F(CircuitTest, RandomAttributeExtraction) {
 /// @brief Test for Random::AggregateData static method
 ///
 /// This test checks the static method that aggregates Random circuit results
-/// into a single interpolated curve. It checks:
-/// - Single component data is returned as-is
-/// - Multiple component data is aggregated
-/// - AVG aggregation uses uniform averaging
-/// - Different generator types are handled correctly
+/// on aligned x-grids. It checks single-component dimensions and nonempty
+/// multi-component results for Uniform and Brickwork examples.
 ///
 /// The test covers various aggregation scenarios to check 
 /// data aggregation functionality.

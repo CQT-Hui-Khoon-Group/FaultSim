@@ -31,9 +31,11 @@
 
 #include "Channel/Channel.hpp"
 #include "Localization/Localization.hpp"
+////////////////////////////////////////////////////////////
 ///******************************************///
 /// ^^^Include additional noise models here ///
 ///******************************************///
+////////////////////////////////////////////////////////////
 
 /////////////////////////////////////////////////////////////
 /// Default directory for noise configuration files.
@@ -41,7 +43,7 @@
 inline std::filesystem::path NOISE_CONFIG_DIR = "Configs/Noise/";
 
 /////////////////////////////////////////////////////////////
-/// Channel type identifiers that evolve as unitary Kraus maps only.
+/// Channel type identifiers allowed by the StateVector eligibility check.
 /////////////////////////////////////////////////////////////
 inline const std::unordered_set<std::string> UNITARY_CHANNELS = {
     "Unitary",
@@ -52,8 +54,8 @@ inline const std::unordered_set<std::string> UNITARY_CHANNELS = {
 /// @brief Owns a configured set of channels and their circuit-localization policy.
 ///
 /// The `Noise` class resolves channel and localization specifications into the objects and
-/// metadata needed by circuit execution. It also tracks the active physical-metric value and
-/// operation-placement rules used when constructing and sampling localized noise.
+/// metadata needed by circuit execution. The localization implementation tracks the active
+/// physical-metric value; this facade owns its configured range and operation-placement policy.
 ////////////////////////////////////////////////////////////
 class Noise {
   public:
@@ -101,7 +103,7 @@ class Noise {
     ///
     /// The human-facing noise identifier is unchanged. A positive decomposition
     /// tolerance adds a quantized suffix so decomposition-dependent artifacts
-    /// from different tolerances cannot share a cache or result path.
+    /// with different quantized tolerances use separate cache and result paths.
     ///
     /// @param filesystemSafe Whether to sanitize the returned identifier.
     /// @return Cache-specific noise identifier.
@@ -155,8 +157,8 @@ class Noise {
     ////////////////////////////////////////////////////////////
     /// @brief Resolves placement for a concrete operation.
     ///
-    /// Measurements always resolve to @c before and resets always resolve to
-    /// @c after; every other operation uses the configured placement.
+    /// Registered single-qubit measurement primitives resolve to @c before and reset primitives
+    /// resolve to @c after; every other operation uses the configured placement.
     ///
     /// @param operationType Operation label to classify.
     /// @return Effective noise placement for the operation.
@@ -229,9 +231,11 @@ class Noise {
     std::size_t GetChannelCount() const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Returns whether any configured channel is non-unitary (CPTP beyond unitaries).
+    /// @brief Tests whether any channel type is outside the UNITARY_CHANNELS allowlist.
     ///
-    /// @return True if any channel in the registry is non-unitary.
+    /// This is an identifier-based eligibility check, not a numerical test of the channel at
+    /// the current strength; even a zero-strength channel is classified by its type.
+    /// @return True if any registered channel type is not allowlisted.
     ////////////////////////////////////////////////////////////
     bool ContainsNonunitaryEffects() const;
 
@@ -243,8 +247,7 @@ class Noise {
     /// noise model based on the contents of the file, initializing the
     /// appropriate noise channel and localization schemes.
     ///
-    /// @param configPath The path to the configuration file specifying
-    ///                   the noise model.
+    /// @param configPath Configuration path whose filename is loaded relative to NOISE_CONFIG_DIR.
     /// @throws std::runtime_error If the configuration file cannot be opened.
     ////////////////////////////////////////////////////////////
     void ParseNoiseSchemeFile(
@@ -292,7 +295,7 @@ class Noise {
 
   public:
     ///////////////////////////////////////////
-    /// Selected localization strategy defining noise homogeneity.
+    /// Selected localization strategy defining noisy locations and their channel weights.
     ///////////////////////////////////////////
     Localization localization;
 };

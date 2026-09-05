@@ -63,7 +63,7 @@ class Localization {
     /// This constructor initializes the Localization object based on the provided
     /// localization scheme and configuration arguments.
     ///
-/// @param localizationScheme Registered localization identifier and optional arguments.
+    /// @param localizationScheme Registered identifier and optional arguments; empty selects CircuitLevel.
     /// @throws std::invalid_argument If the specified localization type is not implemented.
     ////////////////////////////////////////////////////////////
     Localization(
@@ -72,9 +72,9 @@ class Localization {
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Constructs a unique identifier string for a noise localization scheme.
     ///
-    /// Converts a localization scheme name or configuration into a standardized string suitable
-    /// for use in file and directory names, as well as plot labels. Each localization scheme
-    /// receives a unique, consistent identifier for tracking in the simulation workflow.
+    /// Normalizes arguments for registered schemes and optionally sanitizes the result for paths.
+    /// An empty scheme selects CircuitLevel. Unknown scheme names are preserved here and rejected
+    /// only when constructing the localization implementation.
     ///
     /// Note:
     ///   - Supported localization schemes may include parameters and are normalized into canonical

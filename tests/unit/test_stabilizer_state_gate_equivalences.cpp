@@ -2,10 +2,9 @@
 /// @file test_stabilizer_state_gate_equivalences.cpp
 /// @brief Test suite for StabilizerState gate equivalences
 ///
-/// This test file checks that gate combinations are equivalent
-/// to single gates, following quantum circuit identities and Qiskit conventions.
-/// Tests verify that composite gates behave identically to their constituent
-/// operations.
+/// Compares gate combinations with single gates on the selected input states,
+/// using FaultSim's Clifford conventions. Also checks prepared Pauli eigenstates
+/// and basis-change measurement decompositions; it does not exhaust all inputs.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -26,84 +25,124 @@
 ///////////////////////////////////////////
 /// @brief Test fixture for gate equivalence tests
 ///
-/// This fixture provides a controlled testing environment with:
-/// - Standardized test parameters for gate equivalence testing
-/// - Helper functions for state comparison and validation
-/// - Proper cleanup to prevent test interference
-///
-/// The fixture ensures each test starts with a clean state and has access
-/// to consistent test data, making tests reproducible and isolated.
+/// Seeds the construction RNG and supplies local state-preparation and comparison
+/// helpers. States are owned by individual tests; teardown performs no cleanup.
 ///////////////////////////////////////////
 class StabilizerStateGateEquivalenceTest : public ::testing::Test {
 protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Initialize the per-test fixtures and test environment.
+    ////////////////////////////////////////////////////////////
     void SetUp() override {
         rng.seed(42); // Fixed seed for reproducible tests
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief No-op fixture hook; this fixture needs no shared cleanup.
+    ////////////////////////////////////////////////////////////
     void TearDown() override {
         // Clean up any test data
     }
 
-    // Helper function to create a known state for testing
+    ////////////////////////////////////////////////////////////
+    /// @brief Construct an all-zero stabilizer register using the fixture RNG.
+    ///
+    /// @param numQubits Number of qubits in the test register.
+    /// @return New all-zero state.
+    ////////////////////////////////////////////////////////////
     StabilizerState CreateKnownState(int numQubits) {
         StabilizerState state(numQubits, rng);
         return state;
     }
 
-    // Helper function to check if two states are equivalent
+    ////////////////////////////////////////////////////////////
+    /// @brief Compare pure stabilizer states through their inner product.
+    ///
+    /// @param state1 First simulator state.
+    /// @param state2 Second simulator state.
+    /// @return True when the inner product differs from one by less than 1e-10.
+    ////////////////////////////////////////////////////////////
     bool StatesAreEquivalent(const StabilizerState& state1, const StabilizerState& state2) {
         // The inner product is sufficient for these pure stabilizer-state equivalence checks.
         double innerProduct = state1.InnerProduct(state2);
         return std::abs(innerProduct - 1.0) < 1e-10;
     }
 
-    // Helper function to create |0⟩ state
+    ////////////////////////////////////////////////////////////
+    /// @brief Prepare the +Z eigenstate on one qubit.
+    ///
+    /// @return One-qubit |0> state.
+    ////////////////////////////////////////////////////////////
     StabilizerState CreateZeroState() {
         StabilizerState state(1, rng);
         // |0⟩ is the default state
         return state;
     }
 
-    // Helper function to create |1⟩ state
+    ////////////////////////////////////////////////////////////
+    /// @brief Prepare the -Z eigenstate on one qubit.
+    ///
+    /// @return One-qubit |1> state.
+    ////////////////////////////////////////////////////////////
     StabilizerState CreateOneState() {
         StabilizerState state(1, rng);
         state.X({0}); // |1⟩ = X|0⟩
         return state;
     }
 
-    // Helper function to create |+⟩ state
+    ////////////////////////////////////////////////////////////
+    /// @brief Prepare the +X eigenstate on one qubit.
+    ///
+    /// @return One-qubit |+> state.
+    ////////////////////////////////////////////////////////////
     StabilizerState CreatePlusState() {
         StabilizerState state(1, rng);
         state.H({0}); // |+⟩ = H|0⟩
         return state;
     }
 
-    // Helper function to create |-⟩ state
+    ////////////////////////////////////////////////////////////
+    /// @brief Prepare the -X eigenstate on one qubit.
+    ///
+    /// @return One-qubit |-> state.
+    ////////////////////////////////////////////////////////////
     StabilizerState CreateMinusState() {
         StabilizerState state(1, rng);
         state.H({0});
-        state.Z({0}); // |-⟩ = HZ|0⟩
+        state.Z({0}); // |-⟩ = ZH|0⟩
         return state;
     }
 
-    // Helper function to create |+i⟩ state
+    ////////////////////////////////////////////////////////////
+    /// @brief Prepare the +Y eigenstate on one qubit.
+    ///
+    /// @return One-qubit |+i> state.
+    ////////////////////////////////////////////////////////////
     StabilizerState CreatePlusIState() {
         StabilizerState state(1, rng);
         state.H({0});
-        state.S({0}); // |+i⟩ = HS|0⟩
+        state.S({0}); // |+i⟩ = SH|0⟩
         return state;
     }
 
-    // Helper function to create |-i⟩ state
+    ////////////////////////////////////////////////////////////
+    /// @brief Prepare the -Y eigenstate on one qubit.
+    ///
+    /// @return One-qubit |-i> state.
+    ////////////////////////////////////////////////////////////
     StabilizerState CreateMinusIState() {
         StabilizerState state(1, rng);
         state.H({0});
         state.S({0});
-        state.Z({0}); // |-i⟩ = HSZ|0⟩
+        state.Z({0}); // |-i⟩ = ZSH|0⟩
         return state;
     }
 
-    // Helper function to create Bell state |00⟩ + |11⟩
+    ////////////////////////////////////////////////////////////
+    /// @brief Prepare a positive Bell pair with H followed by CNOT.
+    ///
+    /// @return Two-qubit (|00> + |11>) / sqrt(2) state.
+    ////////////////////////////////////////////////////////////
     StabilizerState CreateBellState() {
         StabilizerState state(2, rng);
         // |00⟩ state
@@ -113,6 +152,9 @@ protected:
         return state;
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Random engine used to construct simulator or circuit fixtures.
+    ////////////////////////////////////////////////////////////
     std::mt19937 rng;
 };
 
@@ -159,7 +201,7 @@ TEST_F(StabilizerStateGateEquivalenceTest, PauliGateEquivalences) {
     
     EXPECT_TRUE(StatesAreEquivalent(state5, state6)) << "HZH should be equivalent to X";
     
-    // Test HYH = -Y equivalence (with phase)
+    // Test S X St = Y using calls St, X, then S.
     StabilizerState state7(1, rng);
     StabilizerState state8(1, rng);
     
@@ -409,7 +451,7 @@ TEST_F(StabilizerStateGateEquivalenceTest, StatePreparationEquivalences) {
     
     EXPECT_TRUE(StatesAreEquivalent(state1, state2)) << "H|0⟩ should be equivalent to |+⟩";
     
-    // Test |-⟩ = HZ|0⟩ preparation
+    // Test |-⟩ = ZH|0⟩ preparation.
     StabilizerState state3(1, rng);
     StabilizerState state4 = CreateMinusState();
     
@@ -418,7 +460,7 @@ TEST_F(StabilizerStateGateEquivalenceTest, StatePreparationEquivalences) {
     
     EXPECT_TRUE(StatesAreEquivalent(state3, state4)) << "HZ|0⟩ should be equivalent to |-⟩";
     
-    // Test |+i⟩ = HS|0⟩ preparation
+    // Test |+i⟩ = SH|0⟩ preparation.
     StabilizerState state5(1, rng);
     StabilizerState state6 = CreatePlusIState();
     
@@ -476,8 +518,8 @@ TEST_F(StabilizerStateGateEquivalenceTest, BellStatePreparationEquivalences) {
 ///////////////////////////////////////////
 /// @brief Test measurement equivalences
 ///
-/// This test checks that different measurement bases give consistent
-/// results when applied to the same state.
+/// Checks deterministic Pauli-eigenstate outcomes and compares MX/MY with
+/// basis-change MZ sequences, including their post-measurement states.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateGateEquivalenceTest, MeasurementEquivalences) {
     // Test that measuring |+⟩ in X basis gives +1
@@ -556,8 +598,8 @@ TEST_F(StabilizerStateGateEquivalenceTest, MeasurementEquivalences) {
 ///////////////////////////////////////////
 /// @brief Test complex gate sequences
 ///
-/// This test checks that complex gate sequences match expected behavior
-/// and produce expected results.
+/// Checks ten sequences of randomly selected single-qubit gates, each immediately
+/// followed by its inverse, against the unchanged initial state.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateGateEquivalenceTest, ComplexGateSequences) {
     std::uniform_int_distribution<int> dist(0, SQ_CLIFFORD_OPERATIONS.size() - 1);

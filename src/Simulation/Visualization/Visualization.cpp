@@ -1,9 +1,9 @@
 ////////////////////////////////////////////////////////////
 /// @file Visualization.cpp
-/// @brief Plotting and data visualization implementation for quantum error correction analysis.
+/// @brief Plotting implementation for circuit simulations and noise diagnostics.
 ///
 /// This file implements visualization functions that generate plots and data
-/// visualizations for quantum error correction analysis in FaultSim. The functions support
+/// visualizations for circuit simulations and noise diagnostics in FaultSim. The functions support
 /// various plot types including physical-metric sweeps, fault fidelity distributions, confidence
 /// bands, and comparative analysis plots, utilizing GNUplot for automated report generation
 /// and figure creation.

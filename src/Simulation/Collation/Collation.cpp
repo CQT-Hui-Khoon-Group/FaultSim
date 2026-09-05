@@ -37,7 +37,7 @@
 ////////////////////////////////////////////////////////////
 /// @brief Column-major physical-metric series.
 ///
-/// Columns are physical-metric value, logical mean, estimator variance, lower confidence bound,
+/// Columns are physical-metric value, logical infidelity, estimator variance, lower confidence bound,
 /// and upper confidence bound, in that order.
 ////////////////////////////////////////////////////////////
 using CollatedSeries = std::vector<std::vector<double>>;
@@ -53,6 +53,30 @@ using CollatedEstimatorData =
 
 ////////////////////////////////////////////////////////////
 /// @brief Loads or regenerates separate raw and fitted series for every requested estimator.
+///
+/// @param circuitConfig Resolved circuit identifier.
+/// @param encodingScheme Encoding identifier.
+/// @param noiseScheme Noise identifier.
+/// @param noiseRange Physical-metric minimum, maximum, and resolution.
+/// @param physicalMetric Metric used by the supplied range.
+/// @param simulatorIdentifier Simulator backend identifier.
+/// @param decoderName Decoder identifier.
+/// @param confidenceLevel Confidence percentage for interval bounds.
+/// @param quickSimulation Whether to enable simulation shortcuts.
+/// @param curveFittingMode Physical-curve fitting mode.
+/// @param estimators Requested IS, NIS, or RIS series.
+/// @param plotExtension Forwarded to CollateData; unused by collation.
+/// @param batchSize Import batch-size hint.
+/// @param useRejectionSampling Whether to reuse compatible reference data.
+/// @param minimumRejectionAcceptance Minimum reference-envelope acceptance.
+/// @param interpolateFaultCounts Forwarded to Experiment; collation uses a dense fault-count grid.
+/// @param useFaultCountRange Whether explicit fault-count bounds apply.
+/// @param minFaultCount Inclusive lower fault-count bound.
+/// @param maxFaultCount Inclusive upper fault-count bound.
+/// @param forceCollation Whether to bypass freshness checks.
+/// @param noisePlacement Placement of ordinary gate noise.
+/// @param decompositionApproximationTolerance Relative PTM approximation allowance.
+/// @param convergenceThreshold Relative precision required for measured fidelity endpoints.
 ///
 /// @return Estimator-keyed raw/fitted series. Direct-evolution data contain one entry with
 ///         an empty estimator identifier.
@@ -84,6 +108,10 @@ static CollatedEstimatorData GetCollatedDataByEstimator(
 
 ////////////////////////////////////////////////////////////
 /// @brief Discovers direct-simulation data below a resolved experiment directory.
+/// @param experimentDir Directory containing physical-parameter subdirectories.
+/// @param lowerBound Inclusive lower physical-metric bound.
+/// @param upperBound Inclusive upper physical-metric bound.
+/// @return Sorted unique quantized values with nonempty 0_data.bin.zst files.
 ////////////////////////////////////////////////////////////
 static std::vector<double> DiscoverDirectNoiseParametersAtPath(
     const std::filesystem::path& experimentDir,
@@ -1402,13 +1430,13 @@ FitHill(
   alglib::real_1d_array coeffs;
   alglib::lsfitresults(state, coeffs, report);
 
-  // per-parameter confidence intervals via covariance matrix
+  // Parameter estimates and diagonal entries of their covariance matrix.
   std::vector<std::tuple<double, double>> parameterCIs(4);
   for (int i = 0; i < 4; ++i) {
     parameterCIs[i] = {coeffs[i], report.covpar[i][i]};
   }
 
-  // Build predictor x -> (y_fit, half_CI) via delta method.
+  // Build predictor x -> (fitted mean, variance) via the delta method.
   auto Predictor = [coeffs, report](double x) -> std::tuple<double, double> {
     const double a = coeffs[0],
                  b = coeffs[1],

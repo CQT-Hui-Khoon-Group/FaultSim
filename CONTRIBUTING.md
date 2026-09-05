@@ -173,6 +173,24 @@ auto TransformValue = [](const auto& param) {
 
 ## 📚 Documentation Standards
 
+### Documentation Block Format
+
+Throughout `src` and `tests`, place documentation in standalone `///` blocks
+immediately before the documented declaration, definition, or test. Enclose every
+block with matching slash-only separator lines, including single-line descriptions:
+
+```cpp
+////////////////////////////////////////////////////////////
+/// @brief Description of the documented item.
+////////////////////////////////////////////////////////////
+```
+
+Apply this format to file headers, classes, structs, functions, tests, helpers,
+members, enum values, type aliases, and globals/constants. Indent the entire block
+to match its declaration. Give each member its own preceding block; do not use
+trailing `///<` comments or unframed `/// @brief` lines. Ordinary implementation
+comments explaining local logic may continue to use `//` without separators.
+
 ### Required Documentation Tags
 
 Every public interface must include:
@@ -212,7 +230,9 @@ than implying validation, fallbacks, or library equivalence that the code does n
 
 ```cpp
   private:
+    ////////////////////////////////////////////////////////////
     /// @brief description of member variable aMember
+    ////////////////////////////////////////////////////////////
     int aMember;
 ```
 
@@ -245,21 +265,23 @@ than implying validation, fallbacks, or library equivalence that the code does n
 ### Documentation Examples
 
 #### Good Documentation
+
+The following illustrates a hypothetical API contract; document actual functions
+according to their implementation, including their fidelity convention.
+
 ```cpp
 ////////////////////////////////////////////////////////////
 /// @brief Computes the fidelity between two quantum states.
 ///
-/// This function calculates the fidelity \f$F(\rho,\sigma) = Tr(\sqrt{\rho}\sigma\sqrt{\rho})\f$
-/// between two quantum states represented as density matrices.
-/// The computation uses the matrix square root and is optimized
-/// for Hermitian matrices.
+/// Uses the squared Uhlmann fidelity convention:
+/// \f$F(\rho,\sigma) = (\operatorname{Tr}\sqrt{\sqrt{\rho}\sigma\sqrt{\rho}})^2\f$.
+/// Both inputs must be normalized density matrices.
 ///
 /// @param rho First density matrix (must be Hermitian and positive semidefinite).
 /// @param sigma Second density matrix (must be Hermitian and positive semidefinite).
 /// @return Fidelity value in the range [0,1], where 1 indicates identical states.
 /// @throws std::invalid_argument if matrices have different dimensions.
 /// @throws std::runtime_error if matrix operations fail (e.g., non-positive eigenvalues).
-/// @note This function is computationally expensive for large matrices.
 ////////////////////////////////////////////////////////////
 double ComputeFidelity(
     const Eigen::MatrixXcd& rho, 
@@ -363,7 +385,7 @@ Use the repository's `.clang-format` configuration as the authority. Its include
 
 1. The corresponding header for a source file, when applicable
 2. Project headers written as `<Simulation/...>`
-3. GoogleTest headers in tests
+3. Quoted GoogleTest headers (`"gtest/..."`) in tests
 4. Remaining angle-bracket headers, including third-party and standard-library headers
 5. Remaining quoted local headers
 
@@ -389,7 +411,9 @@ Use the repository's `.clang-format` configuration as the authority. Its include
 #include <map>
 ```
 
-Run `clang-format` on modified C++ files rather than manually maintaining include ordering.
+Use `clang-format` for code-formatting changes rather than manually maintaining include ordering.
+For documentation-only changes, avoid reformatting unrelated code: this configuration
+can also insert braces and remove parentheses.
 
 ## 🧪 Testing Requirements
 
@@ -420,6 +444,15 @@ When public documentation changes, also verify the documentation target:
 ```bash
 cmake --build build --target docs
 ```
+
+Review the output for warnings as well as checking the exit status. The default
+Doxygen configuration uses `EXTRACT_ALL = YES`, which suppresses missing-member
+warnings. For a documentation audit, use a temporary configuration with
+`EXTRACT_ALL = NO`, `EXTRACT_PRIVATE = YES`, and `EXTRACT_ANON_NSPACES = YES` to
+check internal helpers too. Local function-scope records still need source review.
+Treat implementation behavior as authoritative: document assumptions, fallback
+conditions, return-value ordering, and serialization details without adding runtime
+changes merely to make an existing comment true.
 
 ## 🔄 Pull Request Process
 

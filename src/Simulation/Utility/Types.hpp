@@ -26,13 +26,17 @@
 /// @enum NoisePlacement
 /// @brief Configured placement of noise relative to ordinary ideal operations.
 ///
-/// Reset and measurement operations override this configured default: resets
-/// are always followed by noise and measurements are always preceded by noise.
+/// For locations selected as noisy, reset and measurement operations override this
+/// default: reset noise follows the reset and measurement noise precedes measurement.
 ////////////////////////////////////////////////////////////
 enum class NoisePlacement {
+  ////////////////////////////////////////////////////////////
   /// Apply noise immediately before an ordinary ideal operation.
+  ////////////////////////////////////////////////////////////
   before,
+  ////////////////////////////////////////////////////////////
   /// Apply noise immediately after an ordinary ideal operation.
+  ////////////////////////////////////////////////////////////
   after
 };
 
@@ -63,7 +67,7 @@ std::string NoisePlacementToString(NoisePlacement noisePlacement);
 using QubitCoordinates = std::vector<std::uint16_t>;
 
 ////////////////////////////////////////////
-/// @brief Encodes a non-negative flat qubit index as base-65536 limbs.
+/// @brief Encodes a non-negative flat qubit index as least-significant-first base-65536 limbs.
 ///
 /// @param flatIndex Flat physical qubit index.
 /// @return Encoded coordinate vector.
@@ -74,12 +78,15 @@ QubitCoordinates EncodeFlatQubitIndex(std::uint64_t flatIndex);
 /// @brief Recovers a flat index from coordinates produced by EncodeFlatQubitIndex.
 ///
 /// @param coords Limb vector from EncodeFlatQubitIndex.
+/// @pre At most four limbs; this bound is not checked.
 /// @return The encoded non-negative index.
 ////////////////////////////////////////////
 std::uint64_t DecodeFlatQubitIndex(const QubitCoordinates& coords);
 
 ////////////////////////////////////////////
 /// @brief A single instruction cycle keyed by operation token.
+/// Each vector concatenates operation operands; multi-qubit gates use consecutive
+/// arity-sized groups in their defined operand order.
 ////////////////////////////////////////////
 using InstructionCycle = std::unordered_map<std::string, std::vector<QubitCoordinates>>;
 
@@ -89,12 +96,15 @@ using InstructionCycle = std::unordered_map<std::string, std::vector<QubitCoordi
 using CircuitLayout = std::vector<InstructionCycle>;
 
 ////////////////////////////////////////////
-/// @brief Represents an n-qubit Pauli eigenstate for stabilizer simulation.
+/// @brief Product Pauli eigenstate keyed by qubit coordinate.
+/// Each value stores the Pauli axis and whether its eigenvalue is positive (true: +1, false: -1).
 ////////////////////////////////////////////
 using PauliEigenstate = std::map<QubitCoordinates, std::pair<char, bool>>;
 
 ////////////////////////////////////////////
-/// @brief Represents an n-qubit Pauli operator for stabilizer simulation.
+/// @brief Signed Pauli product with a global sign bit and coordinate-to-axis map.
+/// The sign bit is false for +1 and true for -1; omitted coordinates act as identity.
+/// Imaginary global phases are not represented.
 ////////////////////////////////////////////
 using PauliOperator = std::pair<bool, std::map<QubitCoordinates, char>>;
 
@@ -118,7 +128,7 @@ struct std::hash<PauliEigenstate> {
 ////////////////////////////////////////////////////////////
 /// @brief Hash specialization for PauliOperator.
 ///
-/// Includes the operator sign and each non-identity coordinate/axis pair in a
+/// Includes the operator sign and every stored coordinate/axis pair in a
 /// deterministic order.
 ////////////////////////////////////////////////////////////
 template <>
@@ -134,12 +144,16 @@ struct std::hash<PauliOperator> {
 
 ////////////////////////////////////////////
 /// @brief Schedule for executing a stabilizer measurement.
+/// Each entry contains a cycle index, operation character, control coordinates,
+/// and target coordinates, in that order.
 ////////////////////////////////////////////
 using StabilizerSchedule =
     std::vector<std::tuple<std::uint64_t, char, std::vector<QubitCoordinates>, std::vector<QubitCoordinates>>>;
 
 ////////////////////////////////////////////
 /// @brief Represents a stabilizer generator definition.
+/// Contains ancillary coordinates, data coordinates, and candidate measurement schedules,
+/// in that order.
 ////////////////////////////////////////////
 using Stabilizer = std::tuple<
     std::vector<QubitCoordinates>,
@@ -150,7 +164,7 @@ using Stabilizer = std::tuple<
 /// @struct CircuitLocation
 /// @brief Identifies a physical circuit location of an operation.
 ///
-/// The tuple is used as a stable key for localized noise, sampled faults, and
+/// The record is used as a stable key for localized noise, sampled faults, and
 /// decoding metadata.
 ////////////////////////////////////////////////////////////
 struct CircuitLocation {
@@ -177,14 +191,15 @@ struct CircuitLocation {
     ////////////////////////////////////////////////////////////
     bool operator==(const CircuitLocation& rhs) const;
     ////////////////////////////////////////////////////////////
-    /// @brief Lexicographic ordering for maps and sets.
+    /// @brief Orders locations by cycle index only.
+    /// Locations in the same cycle compare equivalent regardless of operation or qubits.
     ///
     /// @param rhs Location to compare against.
     /// @return True if this location sorts before @p rhs.
     ////////////////////////////////////////////////////////////
     bool operator<(const CircuitLocation& rhs) const;
     ////////////////////////////////////////////////////////////
-    /// @brief Reverse lexicographic ordering for maps and sets.
+    /// @brief Compares cycle indices in the opposite direction to operator<.
     ///
     /// @param rhs Location to compare against.
     /// @return True if this location sorts after @p rhs.
@@ -218,11 +233,17 @@ struct std::hash<CircuitLocation> {
 /// @c Generic.
 ////////////////////////////////////////////////////////////
 enum class DetectorFamily : std::uint8_t {
+  ////////////////////////////////////////////////////////////
   /// Detector without a code-specific CSS family.
+  ////////////////////////////////////////////////////////////
   Generic,
+  ////////////////////////////////////////////////////////////
   /// Detector formed from an X-type stabilizer check; it detects Z-type data errors.
+  ////////////////////////////////////////////////////////////
   XCheck,
+  ////////////////////////////////////////////////////////////
   /// Detector formed from a Z-type stabilizer check; it detects X-type data errors.
+  ////////////////////////////////////////////////////////////
   ZCheck
 };
 
@@ -281,41 +302,59 @@ struct Detector {
     }
   }
 
+  ////////////////////////////////////////////////////////////
   /// @brief Returns a mutable iterator to the first detector component.
   /// @return Mutable component iterator.
+  ////////////////////////////////////////////////////////////
   auto begin() { return components.begin(); }
 
+  ////////////////////////////////////////////////////////////
   /// @brief Returns a constant iterator to the first detector component.
   /// @return Constant component iterator.
+  ////////////////////////////////////////////////////////////
   auto begin() const { return components.begin(); }
 
+  ////////////////////////////////////////////////////////////
   /// @brief Returns a mutable past-the-end component iterator.
   /// @return Mutable past-the-end iterator.
+  ////////////////////////////////////////////////////////////
   auto end() { return components.end(); }
 
+  ////////////////////////////////////////////////////////////
   /// @brief Returns a constant past-the-end component iterator.
   /// @return Constant past-the-end iterator.
+  ////////////////////////////////////////////////////////////
   auto end() const { return components.end(); }
 
+  ////////////////////////////////////////////////////////////
   /// @brief Finds a mutable component by qubit coordinate.
   /// @param qubit Qubit coordinate to find.
   /// @return Mutable iterator to the component, or @c end() when absent.
+  ////////////////////////////////////////////////////////////
   auto find(const QubitCoordinates& qubit) { return components.find(qubit); }
 
+  ////////////////////////////////////////////////////////////
   /// @brief Finds a constant component by qubit coordinate.
   /// @param qubit Qubit coordinate to find.
   /// @return Constant iterator to the component, or @c end() when absent.
+  ////////////////////////////////////////////////////////////
   auto find(const QubitCoordinates& qubit) const { return components.find(qubit); }
 
+  ////////////////////////////////////////////////////////////
   /// @brief Checks whether this detector has no identity components.
   /// @return True when @c components is empty.
+  ////////////////////////////////////////////////////////////
   bool empty() const { return components.empty(); }
 
+  ////////////////////////////////////////////////////////////
   /// @brief Returns the number of qubit-coordinate components.
   /// @return Component count.
+  ////////////////////////////////////////////////////////////
   std::size_t size() const { return components.size(); }
 
+  ////////////////////////////////////////////////////////////
   /// @brief Removes every identity component without changing the detector family.
+  ////////////////////////////////////////////////////////////
   void clear() { components.clear(); }
 
   ////////////////////////////////////////////////////////////
@@ -420,6 +459,9 @@ struct FaultEvent {
 
 ////////////////////////////////////////////////////////////
 /// @brief Sampled fault configuration grouped by noisy cycle index.
+/// Each value contains before-cycle and after-cycle faults. Each of those pairs stores
+/// parallel vectors of schedule indices and operation-label indices, respectively;
+/// indices refer to the associated localization schedule and label dictionary.
 ////////////////////////////////////////////////////////////
 using SampledFaultConfiguration = std::unordered_map<
     std::uint64_t,
@@ -445,6 +487,7 @@ using SampledFaultConfiguration = std::unordered_map<
 /// @endcode
 /// Cycle iteration follows the input map order; unlike the compressed experiment format, this
 /// helper does not canonicalize or delta-encode the configuration.
+/// Schedule-index and label-index vectors must have equal lengths; this is not checked.
 ///
 /// @param out Output stream.
 /// @param faultConfiguration Fault locations and labels to write.
@@ -462,7 +505,7 @@ std::ostream& WriteSampledFaultConfiguration(
 /// malformed, or outside its destination integer range.
 ///
 /// @param in Input stream.
-/// @param faultConfiguration Destination cleared and populated on success.
+/// @param faultConfiguration Destination cleared before reading; may contain a partial result on failure.
 /// @return True when a complete configuration was read; false on end-of-file or malformed input.
 ////////////////////////////////////////////////////////////
 bool ReadSampledFaultConfiguration(
@@ -502,15 +545,15 @@ struct TrialData {
     std::vector<SampledFaultConfiguration> trialFaultConfiguration;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Appends a sampled fault configuration to this trial.
+    /// @brief Replaces the stored configurations with one sampled fault configuration.
     ///
     /// @param faultConfiguration Sampled fault configuration to record.
     ////////////////////////////////////////////////////////////
     void SetFaultConfiguration(const SampledFaultConfiguration& faultConfiguration);
     ////////////////////////////////////////////////////////////
-    /// @brief Returns the number of sampled configurations stored for the trial.
+    /// @brief Returns the stored configuration count, with a minimum of one.
     ///
-    /// @return Number of recorded sampled fault configurations.
+    /// @return Maximum of one and the recorded configuration count, represented as a double.
     ////////////////////////////////////////////////////////////
     double GetNumConfigs() const;
     ////////////////////////////////////////////////////////////
@@ -588,7 +631,8 @@ struct FaultEdgeData {
     ////////////////////////////////////////////////////////////
     /// @brief Converts edge metadata to its scalar weight proxy.
     ///
-    /// @return Weight used for edge ordering and graph algorithms.
+    /// @return Negative logarithm of 1 - product(1 - faultWeight), or 1e9 when
+    /// that combined value is nonpositive. Individual weights are not validated.
     ////////////////////////////////////////////////////////////
     operator double() const;
     ////////////////////////////////////////////////////////////
@@ -634,8 +678,8 @@ struct std::hash<std::tuple<std::uint64_t, std::string, std::vector<std::uint16_
 ////////////////////////////////////////////////////////////
 /// @brief Hash specialization for Stabilizer.
 ///
-/// Hashes the data-qubit list, ancillary-qubit list, and scheduled measurement
-/// rounds that define a stabilizer.
+/// Hashes the ancillary-qubit list, data-qubit list, and candidate measurement
+/// schedules that define a stabilizer.
 ////////////////////////////////////////////////////////////
 template <>
 struct std::hash<Stabilizer> {

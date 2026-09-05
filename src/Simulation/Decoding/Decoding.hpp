@@ -21,9 +21,11 @@
 
 #include "DecoderBase.hpp"
 #include "MWPM.hpp"
+////////////////////////////////////////////////////////////
 ///******************************************///
 /// ^^^Include additional decoder files here ///
 ///******************************************///
+////////////////////////////////////////////////////////////
 
 ////////////////////////////////////////////////////////////
 /// @brief Built-in decoder identifier for native encoding-level correction.
@@ -54,7 +56,7 @@ class Decoding {
     ////////////////////////////////////////////////////////////
     /// @brief Constructs a Decoding object with the available decoder names.
     ///
-    /// This constructor only stores the decoder names for later initialization.
+    /// Normalizes native aliases and stores identifiers for later initialization.
     ///
     /// @param decoderNames A vector of strings representing the decoder types to initialize.
     ////////////////////////////////////////////////////////////
@@ -134,7 +136,8 @@ class Decoding {
     /// observable contexts.
     ///
     /// @param encoding Concrete encoding that owns the context fault outcomes.
-    /// @param noise Active noise model used to initialize or refresh the context decoder.
+    /// @param noise Noise model used when constructing a missing context decoder.
+    ///        Existing instances are reused unchanged; refresh the facade when the noise changes.
     /// @param circuitIdentifier Component circuit identifier for decoder-derived caches.
     /// @param defects Structured detector identities observed in a shot.
     /// @return Decoder corrections for the requested context.
@@ -172,9 +175,8 @@ class Decoding {
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Constructs a standardized decoder identifier.
     ///
-    /// This function returns the input decoder name as-is, ensuring a consistent
-    /// entry point for future extensions that might prepend or transform identifiers
-    /// based on decoding options or settings.
+    /// Maps case-insensitive native/none aliases to the native sentinel. Other names
+    /// are preserved without validation, with optional filename sanitization.
     ///
     /// @param decoderName Registered decoder name or native-correction identifier.
     /// @param filesystemSafe Whether to sanitize the identifier for path usage.
@@ -185,15 +187,13 @@ class Decoding {
         bool filesystemSafe = false);
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
-    /// @brief Constructs a list of unique identifier strings for the provided decoders.
+    /// @brief Normalizes each provided decoder identifier without deduplicating.
     ///
-    /// Converts a vector of decoder names or configurations into a list of standardized identifier
-    /// strings, one for each decoder. These are used for file naming, directory structure, and
-    /// plotting. Each identifier is unique and consistent across the simulation pipeline.
+    /// Preserves input order and multiplicity, including aliases that normalize to the same identifier.
     ///
     /// @param decoderNames Vector of decoder names or configurations.
     /// @param filesystemSafe Whether to sanitize identifiers for path usage.
-    /// @return Vector of unique decoder identifier strings, one per decoder.
+    /// @return Normalized identifiers, one per input entry.
     //////////////////////////////////////////////////////////////////////////////////////////////////
     static std::vector<std::string> ConstructDecoderIdentifiers(
         const std::vector<std::string>& decoderNames,
@@ -203,8 +203,8 @@ class Decoding {
     ////////////////////////////////////////////////////////////
     /// @brief Returns whether a context decoder should be built lazily.
     ///
-    /// Memory circuits without noisy initialization or observables can share the
-    /// parent decoder until a component-specific context is requested.
+    /// Aggregate memory circuits with ideal initialization and observables skip
+    /// parent-decoder construction and build component contexts on demand.
     ///
     /// @param encoding Concrete encoding used to inspect noise placement.
     /// @param circuitIdentifier Circuit layout identifier.
@@ -219,7 +219,8 @@ class Decoding {
     ///
     /// @param encoding Concrete encoding used to inspect noise placement.
     /// @param circuitIdentifier Circuit layout identifier.
-    /// @return Filesystem-safe context key.
+    /// @return Context key grouped by memory readout axis for ideal boundaries;
+    ///         otherwise the sanitized circuit identifier.
     ////////////////////////////////////////////////////////////
     static std::string BuildContextDecoderKey(
         const EncodingBase& encoding,

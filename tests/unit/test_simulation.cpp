@@ -2,15 +2,10 @@
 /// @file test_simulation.cpp
 /// @brief Tests for the main Simulation orchestration in FaultSim
 ///
-/// This test file checks the core simulation infrastructure, including:
-/// - Main Simulation function parameter validation and execution
-/// - Integration between Circuit, Encoding, Noise, and Decoding components
-/// - Parameter parsing and validation across all simulation components
-/// - Edge cases and boundary conditions for simulation parameters
-/// - Performance characteristics and parallel processing capabilities
-///
-/// The tests are designed to check simulation orchestration for quantum
-/// error correction research, covering both correctness and performance aspects.
+/// Covers composite circuit expansion, cached logical-layout resolution, and
+/// direct-simulation batch persistence. Additional smoke tests inspect identifier
+/// strings, example parameter values, Noise construction, and arithmetic means;
+/// those checks do not exercise full simulation validation or parallel execution.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -34,6 +29,9 @@
 
 namespace {
 
+////////////////////////////////////////////////////////////
+/// @brief Worst-case channel-infidelity metric used by this fixture.
+////////////////////////////////////////////////////////////
 constexpr const char* DEFAULT_PHYSICAL_METRIC = "ChannelInfidelity(WRST)";
 
 ///////////////////////////////////////////
@@ -77,12 +75,14 @@ void SaveSimulationTestRandomCircuit(
 /// - Standardized configuration setup for circuits, encoding, and noise
 /// - Proper cleanup to prevent test interference
 ///
-/// The fixture ensures each test starts with a clean state and has access
-/// to consistent test data, making tests reproducible and isolated.
-/// The configurations represent typical quantum error correction scenarios.
+/// The example text files are overwritten during setup and removed during
+/// teardown. Individual tests manage any additional cache and runtime paths.
 ///////////////////////////////////////////
 class SimulationTest : public ::testing::Test {
 protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Initialize the per-test fixtures and test environment.
+    ////////////////////////////////////////////////////////////
     void SetUp() override {
         // Create temporary test directory
         testDir = std::filesystem::temp_directory_path() / "FaultSimSimulationTest";
@@ -92,21 +92,16 @@ protected:
         CreateTestConfigs();
     }
     
+    ////////////////////////////////////////////////////////////
+    /// @brief Remove the temporary fixture directory.
+    ////////////////////////////////////////////////////////////
     void TearDown() override {
         // Clean up test directory
         std::filesystem::remove_all(testDir);
     }
     
     ///////////////////////////////////////////
-    /// @brief Creates standardized test configuration files
-    ///
-    /// This method generates configuration files for:
-    /// - Circuit: Memory circuit with +X measurement
-    /// - Encoding: Rotated surface code with 5 qubits and depth 10
-    /// - Noise: Depolarizing noise with balanced X, Y, Z error rates
-    ///
-    /// These configurations represent realistic quantum error correction scenarios
-    /// commonly used in research and provide a good baseline for testing.
+    /// @brief Write example identifier text files; these are not parsed as runnable INI configurations.
     ///////////////////////////////////////////
     void CreateTestConfigs() {
         // Create test circuit config
@@ -128,23 +123,14 @@ protected:
         noiseFile.close();
     }
     
+    ////////////////////////////////////////////////////////////
+    /// @brief Directory holding per-test fixture files.
+    ////////////////////////////////////////////////////////////
     std::filesystem::path testDir;
 };
 
 ///////////////////////////////////////////
-/// @brief Test for the main Simulation function parameter validation
-///
-/// This test checks that the Simulation function can handle various parameter
-/// combinations correctly. It tests:
-/// - Parameter validation and bounds checking for all simulation parameters
-/// - Parameter parsing functionality for circuit, encoding, and noise schemes
-/// - Component creation and integration without full simulation execution
-/// - Edge cases and boundary conditions for parameter values
-///
-/// The test structure validates parameters systematically before attempting
-/// to create components, checking error handling and parameter validation.
-/// This approach prevents test failures due to invalid parameters and provides
-/// clear feedback on which parameters are problematic.
+/// @brief Check example parameters, generic identifier splitting, and Noise construction without running Simulation.
 ///////////////////////////////////////////
 TEST_F(SimulationTest, SimulationFunctionComprehensive) {
     // Test valid parameters for the Simulation function
@@ -197,18 +183,7 @@ TEST_F(SimulationTest, SimulationFunctionComprehensive) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for Experiment class construction and functionality
-///
-/// This test checks the Experiment class can handle various parameter combinations
-/// and correctly parse different circuit, noise, and encoding schemes. It tests:
-/// - Parameter validation for all experiment components
-/// - Parameter parsing for complex circuit configurations (e.g., Random circuits)
-/// - Noise range validation and bounds checking
-/// - Encoding scheme parameter parsing
-///
-/// The test structure focuses on parameter validation without creating full
-/// Experiment objects, checking error handling and parameter validation
-/// before expensive object construction.
+/// @brief Check example literals and identifier splitting without constructing an Experiment.
 ///////////////////////////////////////////
 TEST_F(SimulationTest, ExperimentClassComprehensive) {
     std::string circuitName = "Random(Uniform|3|5|1|0)";
@@ -244,17 +219,7 @@ TEST_F(SimulationTest, ExperimentClassComprehensive) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for Noise class functionality and parameter validation
-///
-/// This test checks the Noise class can handle various noise schemes and ranges.
-/// It tests:
-/// - Multiple noise scheme types (Depolarizing, AmplitudeDamping, Unitary, Nonunitary)
-/// - Noise range validation across different scales and resolutions
-/// - Identifier generation and consistency
-/// - Parameter parsing for different noise types
-///
-/// The test structure systematically covers different noise schemes and ranges
-/// to check noise model handling for quantum error correction research.
+/// @brief Construct several noise schemes and ranges and check their identifiers.
 ///////////////////////////////////////////
 TEST_F(SimulationTest, NoiseClassComprehensive) {
     std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
@@ -303,18 +268,7 @@ TEST_F(SimulationTest, NoiseClassComprehensive) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for Circuit class functionality and parameter validation
-///
-/// This test checks the Circuit class can handle various circuit configurations
-/// and correctly parse different circuit types. It tests:
-/// - Memory circuit parameter validation for different Pauli eigenstates
-/// - Circuit type parsing and argument extraction
-/// - Invalid circuit configuration detection
-/// - Integration with noise and encoding schemes
-///
-/// The test structure focuses on parameter validation and parsing without
-/// creating full Circuit objects, checking error handling and
-/// parameter validation before expensive object construction.
+/// @brief Split example circuit identifiers without constructing or validating Circuit objects.
 ///////////////////////////////////////////
 TEST_F(SimulationTest, CircuitClassComprehensive) {
     std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
@@ -365,18 +319,7 @@ TEST_F(SimulationTest, CircuitClassComprehensive) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for parameter parsing and validation across all components
-///
-/// This test checks the parameter parsing system matches expected behavior for all
-/// simulation components. It tests:
-/// - Circuit parameter parsing for different circuit types and configurations
-/// - Encoding scheme parameter parsing and validation
-/// - Noise scheme parameter parsing and format validation
-/// - Parameter format consistency and error detection
-///
-/// The test structure systematically tests different parameter formats and
-/// combinations to check parsing and validation across all components.
-/// This is critical for preventing runtime errors due to malformed parameters.
+/// @brief Check generic type/argument splitting for example circuit, encoding, and noise strings.
 ///////////////////////////////////////////
 TEST_F(SimulationTest, ParameterParsingComprehensive) {
     // Test circuit parameter parsing
@@ -447,18 +390,7 @@ TEST_F(SimulationTest, ParameterParsingComprehensive) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for statistical functionality and confidence interval calculations
-///
-/// This test checks the statistical functions used in simulation analysis,
-/// particularly confidence interval calculations and convergence testing. It tests:
-/// - Confidence interval calculations across different confidence levels
-/// - Statistical validation with various data sets and scales
-/// - Batch size validation and variance calculations
-/// - Convergence threshold validation and its effect on statistical precision
-///
-/// The test structure uses multiple data sets and confidence levels to check
-/// statistical analysis, which is critical for determining simulation
-/// convergence and result reliability in quantum error correction research.
+/// @brief Check arithmetic means and example batch/threshold literals; no confidence intervals or convergence are computed.
 ///////////////////////////////////////////
 TEST_F(SimulationTest, StatisticalFunctionalityComprehensive) {
     // Test confidence interval calculations with various data sets
@@ -474,7 +406,7 @@ TEST_F(SimulationTest, StatisticalFunctionalityComprehensive) {
     for (const auto& data : testDataSets) {
         for (const auto& confidence : confidenceLevels) {
             (void)confidence; // Suppress unused variable warning
-            // Note: ConfidenceInterval function not available, testing basic statistics instead
+            // Only the mean is evaluated; the confidence level is unused.
             double mean = Mean(data);
             
             // Basic validation
@@ -509,9 +441,9 @@ TEST_F(SimulationTest, StatisticalFunctionalityComprehensive) {
         EXPECT_GT(threshold, 0.0);
         EXPECT_LE(threshold, 1.0);
         
-        // Test that threshold affects statistical precision
+        // The threshold is checked above but does not affect this mean calculation.
         std::vector<double> testData = {1.0, 2.0, 3.0, 4.0, 5.0};
-        // Note: ConfidenceInterval function not available, testing basic statistics instead
+        // Only the mean is evaluated here.
         double mean = Mean(testData);
         // Test that mean is within reasonable bounds
         double minVal = *std::min_element(testData.begin(), testData.end());
@@ -522,19 +454,7 @@ TEST_F(SimulationTest, StatisticalFunctionalityComprehensive) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for decoder functionality and parameter validation
-///
-/// This test checks the decoder system can handle various decoder types
-/// and combinations correctly. It tests:
-/// - Valid decoder name validation and parsing
-/// - Decoder combination validation and uniqueness
-/// - Parameter parsing for different decoder types
-/// - Integration with the overall simulation framework
-///
-/// The test structure focuses on decoder parameter validation and combination
-/// testing to check error correction algorithm selection and execution.
-/// This is critical for quantum error correction research where multiple
-/// decoding strategies may be compared.
+/// @brief Check decoder identifier splitting and uniqueness of example lists without executing decoding.
 ///////////////////////////////////////////
 TEST_F(SimulationTest, DecoderFunctionalityComprehensive) {
     // Test valid decoder names
@@ -735,6 +655,9 @@ TEST_F(SimulationTest, DirectSimulationRunsOneBatchAfterPreloadedConvergenceStat
     LOGGING = priorLogging;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify direct simulation keeps before and after raw data separate.
+////////////////////////////////////////////////////////////
 TEST_F(SimulationTest, DirectSimulationKeepsBeforeAndAfterRawDataSeparate) {
     ApplyTestPathRedirects();
     RESET_CACHE = false;

@@ -1,18 +1,9 @@
 ////////////////////////////////////////////////////////////
 /// @file test_encoding.cpp
-/// @brief Tests for quantum error correction encoding schemes in FaultSim
+/// @brief Encoding construction, ideal-observable agreement, and identifier-parser tests.
 ///
-/// This test file checks the encoding infrastructure, including:
-/// - RotatedSurfaceCode encoding scheme construction and parameter parsing
-/// - SteaneCode encoding scheme functionality
-/// - None encoding scheme (no error correction)
-/// - Encoding parameter validation and error handling
-/// - File I/O operations for encoding configurations
-/// - Integration with the broader simulation framework
-///
-/// The tests are designed to check quantum error correction encoding
-/// for quantum computing research, covering both theoretical correctness and
-/// practical implementation details for various quantum codes.
+/// Identifier-parser cases inspect strings independently of encoding construction;
+/// they do not establish that the supplied argument syntax is a valid encoding.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -32,40 +23,51 @@
 #include <random>
 #include <sstream>
 
+////////////////////////////////////////////////////////////
+/// @brief Worst-case channel-infidelity metric used by this fixture.
+////////////////////////////////////////////////////////////
 constexpr const char* DEFAULT_PHYSICAL_METRIC = "ChannelInfidelity(WRST)";
 
 ///////////////////////////////////////////
-/// @brief Test fixture for encoding scheme tests
-///
-/// This fixture provides a controlled testing environment with:
-/// - Temporary directory creation for encoding configuration files
-/// - Standardized test parameters for various encoding schemes
-/// - Proper cleanup to prevent test interference
-///
-/// The fixture ensures each test starts with a clean state and has access
-/// to consistent test data, making tests reproducible and isolated.
-/// The temporary directory is used for testing file-based encoding configurations.
+/// @brief Create and remove a temporary directory around each encoding test.
 ///////////////////////////////////////////
 class EncodingTest : public ::testing::Test {
   protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Initialize the per-test fixtures and test environment.
+    ////////////////////////////////////////////////////////////
     void SetUp() override {
         // Create temporary test directory
         testDir = std::filesystem::temp_directory_path() / "FaultSimEncodingTest";
         std::filesystem::create_directories(testDir);
     }
     
+    ////////////////////////////////////////////////////////////
+    /// @brief Remove the fixture's temporary directory.
+    ////////////////////////////////////////////////////////////
     void TearDown() override {
         // Clean up test directory
         std::filesystem::remove_all(testDir);
     }
     
+    ////////////////////////////////////////////////////////////
+    /// @brief Directory holding per-test fixture files.
+    ////////////////////////////////////////////////////////////
     std::filesystem::path testDir;
 };
 
+////////////////////////////////////////////////////////////
+/// @brief Minimal circuit subclass exposing ideal-observable calculations to tests.
+////////////////////////////////////////////////////////////
 class IdealExpectationProbeCircuit : public CircuitBase {
   public:
     using CircuitBase::CircuitBase;
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Supply the unused clone override for this ideal-expectation probe.
+    ///
+    /// @return Null; this fixture does not clone the probe.
+    ////////////////////////////////////////////////////////////
     std::unique_ptr<CircuitBase> Clone() const override {
         return nullptr;
     }
@@ -74,8 +76,8 @@ class IdealExpectationProbeCircuit : public CircuitBase {
 ///////////////////////////////////////////
 /// @brief Test for basic encoding scheme construction
 ///
-/// Constructs a `CliNR` instance via the public `Encoding` API with bare gate
-/// overhead (default stabilizer set index is applied by `Encoding`).
+/// Constructs a `CliNR` instance via the public `Encoding` API with explicit
+/// subcircuit count and stabilizer-set index.
 ///////////////////////////////////////////
 TEST_F(EncodingTest, EncodingConstruction) {
     // Test that we can create an Encoding object with required parameters
@@ -102,7 +104,7 @@ TEST_F(EncodingTest, DecoderDistancePreservationRequiresExplicitRegistration) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test None encoding basic flow (initialize and run no-op)
+/// @brief Initialize direct encoding for a one-qubit identity circuit.
 ///////////////////////////////////////////
 TEST_F(EncodingTest, NoneEncodingInitializeAndRun) {
     // Construct a trivial 1-qubit identity circuit layout
@@ -123,6 +125,9 @@ TEST_F(EncodingTest, NoneEncodingInitializeAndRun) {
     });
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify none encoding initialize rejects empty init obs map.
+////////////////////////////////////////////////////////////
 TEST_F(EncodingTest, NoneEncodingInitializeRejectsEmptyInitObsMap) {
     CircuitLayout trivialLayout = {{{"I", {{0}}}}};
     std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"TrivialCircuit", trivialLayout}};
@@ -134,6 +139,9 @@ TEST_F(EncodingTest, NoneEncodingInitializeRejectsEmptyInitObsMap) {
     EXPECT_THROW(encoding().Initialize(circuitLayouts, initObs, noise, false, false), std::invalid_argument);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify same logical circuit has same ideal random Pauli projector across encodings.
+////////////////////////////////////////////////////////////
 TEST_F(EncodingTest, SameLogicalCircuitHasSameIdealRandomPauliProjectorAcrossEncodings) {
     const std::string circuitId = "SeededCliffordProjector";
     const CircuitLayout seededClifford = {
@@ -222,19 +230,7 @@ TEST_F(EncodingTest, EncodingParameterParsing) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for encoding configuration validation
-///
-/// This test checks that various encoding configurations are as expected
-/// recognized and parsed. It tests multiple valid configurations for each
-/// supported encoding scheme:
-/// - RotatedSurfaceCode with different qubit counts (3, 5, 7)
-/// - SteaneCode without parameters
-/// - None encoding scheme
-///
-/// The test checks that the encoding system can handle different valid
-/// input formats and correctly identifies the encoding type and parameters.
-/// This is crucial for the simulation framework's flexibility in supporting
-/// different quantum error correction codes.
+/// @brief Parse encoding names and argument strings, including surface-code distances 3, 5, and 7.
 ///////////////////////////////////////////
 TEST_F(EncodingTest, EncodingConfigurationValidation) {
     // Test valid RotatedSurfaceCode configurations
@@ -274,17 +270,10 @@ TEST_F(EncodingTest, EncodingConfigurationValidation) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for error handling with invalid encoding configurations
+/// @brief Exercise identifier parsing on unsupported names and argument text.
 ///
-/// This test checks that the encoding system handles invalid
-/// configurations and provides appropriate error detection. It tests:
-/// - Invalid parameter names in RotatedSurfaceCode configurations
-/// - Invalid parameter values (non-numeric values)
-/// - Unrecognized encoding scheme types
-///
-/// The test checks that the encoding system reports malformed
-/// input and can distinguish between valid and invalid configurations.
-/// This is important for error handling in the simulation framework.
+/// The conditional assertions do not verify that encoding construction rejects
+/// these inputs; no encoding object is constructed here.
 ///////////////////////////////////////////
 TEST_F(EncodingTest, ErrorHandlingInvalidEncodingConfigurations) {
     // Test invalid RotatedSurfaceCode configurations
@@ -319,18 +308,7 @@ TEST_F(EncodingTest, ErrorHandlingInvalidEncodingConfigurations) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for encoding parameter extraction and parsing
-///
-/// This test checks the detailed parameter extraction functionality for
-/// encoding schemes. It tests the ability to extract specific parameters
-/// from encoding configuration strings, including:
-/// - RotatedSurfaceCode parameter extraction (qubits, depth)
-/// - Parameter validation and type checking
-/// - Edge cases with different parameter formats
-///
-/// The test checks that the encoding system can correctly parse and extract
-/// individual parameters from complex configuration strings, which is essential
-/// for expected encoding scheme initialization and configuration.
+/// @brief Verify that generic parsing preserves argument text without interpreting its fields.
 ///////////////////////////////////////////
 TEST_F(EncodingTest, EncodingParameterExtraction) {
     // Test RotatedSurfaceCode parameter extraction
@@ -356,9 +334,7 @@ TEST_F(EncodingTest, EncodingParameterExtraction) {
 }
 
 ///////////////////////////////////////////
-/// @brief encoding parameter validation
-///
-/// Verifies encoding parameter validation using explicit assertions in this test.
+/// @brief Check parsed argument substrings and empty/default argument text.
 ///////////////////////////////////////////
 TEST_F(EncodingTest, EncodingParameterValidation) {
     // Test RotatedSurfaceCode parameter validation
@@ -402,19 +378,7 @@ TEST_F(EncodingTest, EncodingParameterValidation) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for encoding parameter combination validation
-///
-/// This test checks that different encoding parameter combinations work
-/// together correctly. It tests the interaction between various encoding
-/// schemes and their parameters to check:
-/// - Multiple encoding schemes can be parsed in sequence
-/// - Parameter combinations are handled consistently
-/// - No conflicts arise between different encoding types
-///
-/// The test checks that the encoding system can handle mixed configurations
-/// and maintains consistency across different encoding scheme types.
-/// This is important for simulation scenarios that may use multiple encoding
-/// schemes or switch between them dynamically.
+/// @brief Parse a mixed list of identifiers and check the resulting argument text.
 ///////////////////////////////////////////
 TEST_F(EncodingTest, EncodingParameterCombinationValidation) {
     // Test that different encoding parameter combinations work together
@@ -443,19 +407,7 @@ TEST_F(EncodingTest, EncodingParameterCombinationValidation) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for encoding parameter edge cases and boundary conditions
-///
-/// This test checks the encoding system's behavior with edge case
-/// parameter values and boundary conditions. It tests:
-/// - Minimum parameter values (qubits=1, depth=1)
-/// - Large parameter values (qubits=100, depth=1000)
-/// - Standard parameter values for comparison
-/// - Edge cases for SteaneCode and None encoding schemes
-///
-/// The test checks that the encoding system can handle extreme parameter
-/// values without failing and maintains consistent behavior across the
-/// parameter space. This is important for simulation across
-/// different quantum error correction scenarios.
+/// @brief Check that generic parsing preserves small and large numeric argument strings.
 ///////////////////////////////////////////
 TEST_F(EncodingTest, EncodingParameterEdgeCases) {
     // Test edge case RotatedSurfaceCode configurations
@@ -533,18 +485,7 @@ TEST_F(EncodingTest, EncodingParameterParsingEdgeCases) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for encoding parameter validation edge cases
-///
-/// This test checks the encoding system's parameter validation with
-/// edge case values, including:
-/// - Edge case qubit counts (1, 100)
-/// - Edge case depth values (1, 1000)
-/// - Boundary conditions for parameter validation
-/// - Invalid parameter combinations
-///
-/// The test checks that the encoding system can validate
-/// parameters across the full range of possible values and provides
-/// appropriate feedback for invalid configurations.
+/// @brief Check argument substrings for several numeric values without validating an encoding.
 ///////////////////////////////////////////
 TEST_F(EncodingTest, EncodingParameterValidationEdgeCases) {
     // Test validation with edge case qubit counts
@@ -578,18 +519,10 @@ TEST_F(EncodingTest, EncodingParameterValidationEdgeCases) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for encoding parameter error handling
+/// @brief Exercise generic parsing with nonnumeric, zero, and negative argument text.
 ///
-/// This test checks the encoding system's error handling capabilities
-/// for invalid parameter values, including:
-/// - Invalid qubit counts (non-numeric, zero, negative)
-/// - Invalid depth values (non-numeric, zero, negative)
-/// - Malformed parameter specifications
-/// - Error detection and reporting mechanisms
-///
-/// The test checks that the encoding system can detect and handle
-/// invalid parameter values with documented errors, providing appropriate error
-/// feedback by producing the documented error result.
+/// Conditional assertions recognize the fixture strings; they do not test
+/// validation errors from encoding construction.
 ///////////////////////////////////////////
 TEST_F(EncodingTest, EncodingParameterErrorHandling) {
     // Test error handling for invalid qubit counts
@@ -633,8 +566,6 @@ TEST_F(EncodingTest, EncodingParameterErrorHandling) {
 
 ///////////////////////////////////////////
 /// @brief encoding parameter parsing performance
-///
-/// Verifies encoding parameter parsing performance using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(EncodingTest, EncodingParameterParsingPerformance) {
     // Test that parsing is fast
@@ -656,15 +587,13 @@ TEST_F(EncodingTest, EncodingParameterParsingPerformance) {
 }
 
 ///////////////////////////////////////////
-/// @brief encoding parameter validation performance
-///
-/// Verifies encoding parameter validation performance using explicit assertions in this test.
+/// @brief Require 4,000 generic identifier parses to complete within 10 milliseconds.
 ///////////////////////////////////////////
 TEST_F(EncodingTest, EncodingParameterValidationPerformance) {
-    // Test that validation is fast
+    // Time generic parsing without constructing encodings.
     auto start = std::chrono::high_resolution_clock::now();
     
-    // Validate many encoding configurations
+    // Parse several identifier strings repeatedly.
     std::vector<std::string> encodingConfigs = {
         "RotatedSurfaceCode(qubits=5,depth=10)",
         "RotatedSurfaceCode(qubits=3,depth=5)",
@@ -683,6 +612,6 @@ TEST_F(EncodingTest, EncodingParameterValidationPerformance) {
     auto end = std::chrono::high_resolution_clock::now();
     auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
     
-    // 4000 validations should be very fast (less than 10 milliseconds)
+    // Require 4000 parses to complete in less than 10 milliseconds.
     EXPECT_LT(duration.count(), 10000);
 }

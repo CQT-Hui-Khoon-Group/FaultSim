@@ -39,10 +39,9 @@
 
 ////////////////////////////////////////////////////////////
 /// @class CircuitBase
-/// @brief Represents a base class for quantum error correction circuits.
+/// @brief Base execution interface for logical circuits with encoding, noise, and decoding.
 ///
-/// The CircuitBase class now integrates encoding, noise, and decoding
-/// into its execution as member objects.
+/// Owns the components used to initialize and run each logical circuit configuration.
 ////////////////////////////////////////////////////////////
 class CircuitBase {
   public:
@@ -165,7 +164,8 @@ class CircuitBase {
     ///
     /// Empty observables are @c 1.0; otherwise noise-free @c StabilizerState evolution and
     /// @c PeekPauliExpectation, mapped to Pauli-projector success @f$(1 + s\langle P\rangle)/2@f$.
-    /// Multiple rows sharing a configuration id are averaged for that key only.
+    /// A repeated configuration id is overwritten by the last visited row; rows
+    /// are not averaged. Initialization groups are visited in unordered-map order.
     ///
     /// @return Ideal observable success values keyed by circuit configuration id.
     ////////////////////////////////////////////////////////////

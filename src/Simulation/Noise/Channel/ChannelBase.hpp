@@ -47,6 +47,7 @@
 #include <unordered_set>
 #include <vector>
 
+////////////////////////////////////////////////////////////
 /// @brief Directory path for persisted channel cache resources.
 ///
 /// @return Path to the channel resource directory.
@@ -63,8 +64,8 @@ inline std::filesystem::path GetChannelDir() {
 /// Bounds are quantized channel-infidelity lanes. The lower
 /// lane is inclusive and the upper lane is exclusive.
 /// `referenceDistribution` is an exact signed quasi-probability decomposition at
-/// `referenceChannelInfidelityLane`. Every retained nonidentity reference coefficient must remain
-/// above the loader's normalized-magnitude tolerance. Construction removes and re-solves
+/// `referenceChannelInfidelityLane`. Every retained nonidentity reference coefficient must meet
+/// the loader's normalized-magnitude tolerance at that reference. Construction removes and re-solves
 /// negligible support, selects another reference lane, or splits the region when one numerically
 /// stable reference cannot cover the complete interval.
 ////////////////////////////////////////////////////////////
@@ -178,8 +179,9 @@ class ChannelBase {
     /// loads the persistent region cache or reconstructs and atomically saves it.
     ///
     /// @param numQubits Channel arity.
-    /// @param maximumChannelInfidelity Largest WRST infidelity the returned
-    ///        regions must cover. Existing wider cached regions are reused.
+    /// @param maximumChannelInfidelity Requested WRST upper endpoint, raised to
+    ///        at least 0.1 and capped by the generated channel's physical endpoint.
+    ///        Existing wider cached regions are reused.
     /// @return Ordered nonoverlapping stable-distribution regions.
     /// @throws std::invalid_argument If @p numQubits is not one or two.
     /// @throws std::runtime_error If valid regions cannot be constructed or saved.
@@ -221,9 +223,10 @@ class ChannelBase {
     virtual std::tuple<double, double, std::size_t> GetChannelInfidelityRange() const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Returns whether this channel is represented by a single unitary Kraus operator.
+    /// @brief Reports unitary capability declared by the channel implementation.
     ///
-    /// @return True if the channel is unitary.
+    /// The base implementation returns false; it does not inspect Kraus operators.
+    /// @return True only when a derived override declares unitary behavior.
     ////////////////////////////////////////////////////////////
     virtual bool IsUnitary() const;
 
@@ -245,7 +248,8 @@ class ChannelBase {
     /// @brief Retrieves a cached QuEST Kraus map for direct density-matrix evolution.
     ///
     /// Builds the map from @c GetKrausOperators on first use and owns the QuEST
-    /// allocation until @c ClearKrausCaches or channel destruction.
+    /// allocation through shared ownership. Copies may retain the payload after
+    /// this object's caches are cleared or the object is destroyed.
     ///
     /// @param channelInfidelity Canonical WRST channel infidelity used to retrieve/build Kraus operators.
     /// @param numQubits Number of qubits acted on by the channel.
@@ -315,14 +319,14 @@ class ChannelBase {
     /// @brief Computes Kraus operators for a specified target channel infidelity.
     ///
     /// Resolves the channel strength for the requested WRST infidelity, then
-    /// constructs and validates the corresponding Kraus representation.
+    /// invokes the derived Kraus generator. Validation is performed by those
+    /// called routines, not by an additional check in this wrapper.
     /// Derived channels may provide an exact strength-resolution override.
     ///
-    /// @param targetInfidelity The desired channel infidelity, indicating how close
-    ///        the channel's transformation should match the target fidelity.
+    /// @param targetInfidelity Desired WRST channel infidelity.
     /// @param numQubits The number of qubits in the channel.
     /// @return A tuple containing a vector of Kraus operators as complex matrices with dimension d x d,
-    ///         and the actual achieved infidelity.
+    ///         and the resolved channel strength (not the achieved infidelity).
     /// @throws std::invalid_argument If the target infidelity or arity is invalid.
     /// @throws std::runtime_error If the requested metric is unreachable or
     ///         the resulting Kraus representation is not physical.
@@ -429,6 +433,11 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Loads Kraus operators from a file for a specified canonical WRST channel infidelity.
     ///
+    /// Reads a native uint64 matrix dimension followed by native complex-double
+    /// matrices in Eigen storage order until EOF. No operator count is stored.
+    /// Requires a valid header and complete matrices; a partial final matrix is
+    /// discarded, and contents/completeness are not validated here.
+    ///
     /// @param channelInfidelity Canonical WRST channel infidelity for which to load the Kraus operators.
     /// @param numQubits The number of qubits in the channel.
     /// @return A vector of Kraus operators as complex matrices.
@@ -439,6 +448,10 @@ class ChannelBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Saves Kraus operators to a file for caching.
+    ///
+    /// Uses the native format documented by LoadKrausFromFile(), then appends
+    /// a native uint64 arity and double infidelity to the cache index. Assumes
+    /// equal square matrix dimensions; payload write failures are not checked.
     ///
     /// @param channelInfidelity Canonical WRST channel infidelity associated with the Kraus operators.
     /// @param numQubits The number of qubits in the channel.
@@ -452,6 +465,10 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Loads the Pauli Transfer Matrix (PTM) from a file for a specified canonical WRST channel infidelity.
     ///
+    /// Reads a native uint64 dimension and a square native-double matrix in
+    /// Eigen storage order. Requires a complete valid file; payload reads and
+    /// trailing bytes are not checked here.
+    ///
     /// @param channelInfidelity Canonical WRST channel infidelity for which to load the PTM.
     /// @param numQubits The number of qubits in the channel.
     /// @return The Pauli Transfer Matrix as an Eigen::MatrixXd with dimension d^2 x d^2.
@@ -462,6 +479,10 @@ class ChannelBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Saves the Pauli Transfer Matrix (PTM) to a file for caching.
+    ///
+    /// Writes the native dimension/matrix format documented by LoadPTMFromFile()
+    /// and appends the arity/infidelity cache-index record. Requires a square
+    /// matrix; payload write failures are not checked.
     ///
     /// @param channelInfidelity Canonical WRST channel infidelity associated with the PTM.
     /// @param numQubits The number of qubits in the channel.
@@ -475,6 +496,11 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Loads the quasi-distribution from a file for a specified canonical WRST channel infidelity.
     ///
+    /// The native format is size_t entry count, then size_t label length,
+    /// label bytes, and double coefficient per entry. Checks field limits,
+    /// finite coefficients, unique nonempty labels, and absence of trailing data;
+    /// this reader does not verify channel reconstruction.
+    ///
     /// @param channelInfidelity Canonical WRST channel infidelity for which to load the quasi-distribution.
     /// @param numQubits The number of qubits in the channel.
     /// @return A map of operation names to probabilities.
@@ -485,6 +511,10 @@ class ChannelBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Saves the quasi-distribution to a file for caching.
+    ///
+    /// Writes the labeled-map format documented by LoadQuasiDistributionFromFile()
+    /// through a sibling temporary file and rename, then appends an arity/infidelity
+    /// cache-index record. Coefficients may be negative.
     ///
     /// @param channelInfidelity Canonical WRST channel infidelity associated with the quasi-distribution.
     /// @param numQubits The number of qubits in the channel.
@@ -497,6 +527,9 @@ class ChannelBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Loads a tolerance-specific approximate quasi-distribution.
+    ///
+    /// Uses the same native format and structural checks as LoadQuasiDistributionFromFile().
+    /// Approximation certification is performed by the caller.
     ///
     /// @param channelInfidelity Canonical WRST channel infidelity.
     /// @param numQubits Channel arity.
@@ -512,6 +545,9 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Saves a tolerance-specific approximate quasi-distribution.
     ///
+    /// Uses the labeled-map format and temporary-file replacement described by
+    /// SaveQuasiDistributionToFile(), without an appended cache-index record.
+    ///
     /// @param channelInfidelity Canonical WRST channel infidelity.
     /// @param numQubits Channel arity.
     /// @param approximationTolerance Relative PTM reconstruction allowance.
@@ -526,6 +562,10 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Loads the sampling distribution from a file for a specified canonical WRST channel infidelity.
     ///
+    /// Uses the labeled-map format and structural checks described by
+    /// LoadQuasiDistributionFromFile(); this reader does not enforce nonnegativity
+    /// or normalization.
+    ///
     /// @param channelInfidelity Canonical WRST channel infidelity for which to load the sampling distribution.
     /// @param numQubits The number of qubits in the channel.
     /// @return A map of operation names to probabilities.
@@ -536,6 +576,9 @@ class ChannelBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Saves the sampling distribution to a file for caching.
+    ///
+    /// Uses the same native map format, temporary-file replacement, and cache-index
+    /// record as SaveQuasiDistributionToFile(). Normalization is the caller's responsibility.
     ///
     /// @param channelInfidelity Canonical WRST channel infidelity associated with the sampling distribution.
     /// @param numQubits The number of qubits in the channel.
@@ -548,6 +591,9 @@ class ChannelBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Loads a tolerance-specific approximate sampling distribution.
+    ///
+    /// Uses the format and structural checks of LoadSamplingDistributionFromFile().
+    /// The caller checks agreement with the current quasi-distribution.
     ///
     /// @param channelInfidelity Canonical WRST channel infidelity.
     /// @param numQubits Channel arity.
@@ -562,6 +608,9 @@ class ChannelBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Saves a tolerance-specific approximate sampling distribution.
+    ///
+    /// Uses the native map format and temporary-file replacement described by
+    /// SaveSamplingDistributionToFile(), without an appended cache-index record.
     ///
     /// @param channelInfidelity Canonical WRST channel infidelity.
     /// @param numQubits Channel arity.
@@ -579,10 +628,12 @@ class ChannelBase {
     ///
     /// Builds compact exact supports by normalized candidate pruning, restores
     /// required witness labels, and partitions the validated WRST domain into
-    /// contiguous half-open regions that pass continuation and interior checks.
+    /// contiguous half-open regions that pass continuation and sampled interior
+    /// checks. These are numerical checks, not an exhaustive test of every lane.
     ///
     /// @param numQubits Channel arity.
-    /// @param maximumChannelInfidelity Largest WRST infidelity to cover.
+    /// @param maximumChannelInfidelity Requested upper WRST infidelity, capped by
+    ///        the generated channel's physical endpoint.
     /// @return Ordered nonoverlapping stable-distribution regions.
     /// @throws std::invalid_argument If @p numQubits is not one or two.
     /// @throws std::runtime_error If exact contiguous coverage cannot be constructed.
@@ -594,6 +645,10 @@ class ChannelBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Loads and validates stable regions for an arity from disk.
+    ///
+    /// Checks contiguous bounds, reference coefficient magnitudes, normalization,
+    /// and reference-channel reconstruction. It does not repeat interior solves.
+    /// The binary layout is documented by SaveStableChannelDistributionRegionsToFile().
     ///
     /// @param numQubits Channel arity.
     /// @param minimumMaximumChannelInfidelity Minimum upper endpoint the
@@ -610,6 +665,11 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Atomically saves stable regions for an arity to disk.
     ///
+    /// Writes native uint64 region count; per region, three int64 lanes (lower,
+    /// upper-exclusive, reference) and uint64 entry count; per sorted label,
+    /// uint64 byte length, label bytes, and double coefficient. Uses a sibling
+    /// temporary file and rename. The caller supplies validated regions.
+    ///
     /// @param numQubits Channel arity.
     /// @param regions Ordered stable-distribution regions.
     /// @throws std::runtime_error If the cache file cannot be written or replaced.
@@ -621,6 +681,9 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Loads resolved physical-metric-to-WRST infidelity mappings from a cache file.
     ///
+    /// Reads native uint64 arity and two doubles per record until EOF. Requires
+    /// complete records; trailing partial records are not validated here.
+    ///
     /// @param cacheFilePath File containing `(numQubits, physicalMetricValue, resolvedWrstInfidelity)` records.
     /// @param physicalMetric Canonical physical metric represented by the cache file.
     ////////////////////////////////////////////////////////////
@@ -630,6 +693,9 @@ class ChannelBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Appends a resolved physical-metric-to-WRST infidelity mapping to a cache file.
+    ///
+    /// Appends a native uint64 arity and two doubles (input metric, resolved WRST).
+    /// Opening is checked, but subsequent writes are not.
     ///
     /// @param cacheFilePath File to append the record to.
     /// @param numQubits Channel arity.

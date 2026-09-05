@@ -18,10 +18,20 @@
 #include <string>
 #include <vector>
 
+////////////////////////////////////////////////////////////
+/// @brief Build an identity cycle on logical qubit {0}.
+///
+/// @return One-cycle identity body.
+////////////////////////////////////////////////////////////
 static CircuitLayout BuildSingleQubitIdentityBody() {
   return {{{"I", {{0}}}}};
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Construct the fixture's depolarizing noise with a zero physical parameter and zero faults.
+///
+/// @return Zero-strength noise object.
+////////////////////////////////////////////////////////////
 static Noise MakeNoiselessDepolarizing() {
   const std::tuple<double, double, std::size_t> noiseRange{0.0, 0.0, 1};
   Noise noise("Depolarizing[CodeCapacity]", noiseRange);
@@ -29,6 +39,13 @@ static Noise MakeNoiselessDepolarizing() {
   return noise;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Construct a same-basis or explicit preparation/readout memory identifier.
+///
+/// @param prepLabel Signed Pauli preparation label.
+/// @param obsLabel Signed Pauli readout label.
+/// @return Memory identifier for the supplied signed labels.
+////////////////////////////////////////////////////////////
 static std::string BuildMemoryCircuitId(
     const std::string& prepLabel,
     const std::string& obsLabel) {
@@ -38,6 +55,12 @@ static std::string BuildMemoryCircuitId(
   return "Memory(" + prepLabel + "|" + obsLabel + ")";
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Convert a signed preparation label to a one-logical-qubit map, omitting implicit +Z.
+///
+/// @param prepLabel Signed Pauli preparation label.
+/// @return Logical preparation map.
+////////////////////////////////////////////////////////////
 static PauliEigenstate BuildInitializationState(const std::string& prepLabel) {
   const QubitCoordinates logicalQubit = {0};
   PauliEigenstate initializationState;
@@ -49,6 +72,12 @@ static PauliEigenstate BuildInitializationState(const std::string& prepLabel) {
   return initializationState;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Convert a signed readout label to a Pauli operator.
+///
+/// @param obsLabel Signed Pauli readout label.
+/// @return Logical observable with the requested sign and axis.
+////////////////////////////////////////////////////////////
 static PauliOperator BuildObservableOperator(const std::string& obsLabel) {
   const QubitCoordinates logicalQubit = {0};
   PauliOperator observableOp{false, {}};
@@ -57,6 +86,14 @@ static PauliOperator BuildObservableOperator(const std::string& obsLabel) {
   return observableOp;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Initialize and execute one Steane memory experiment for the supplied Pauli labels.
+///
+/// @param prepLabel Signed Pauli preparation label.
+/// @param obsLabel Signed Pauli readout label.
+/// @param simulatorIdentifier Simulator backend identifier.
+/// @return Native-decoder trial expectation.
+////////////////////////////////////////////////////////////
 static double RunSteaneMemoryShot(
     const std::string& prepLabel,
     const std::string& obsLabel,
@@ -82,6 +119,14 @@ static double RunSteaneMemoryShot(
   return results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(circuitId).trialExpectation;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Average the expectation returned by repeated trial calls.
+///
+/// @param prepLabel Signed Pauli preparation label.
+/// @param obsLabel Signed Pauli readout label.
+/// @param numShots Number of shots; must be positive for averaging.
+/// @return Arithmetic mean; numShots must be positive.
+////////////////////////////////////////////////////////////
 static double SampleMeanExpectation(
     const std::string& prepLabel,
     const std::string& obsLabel,
@@ -93,13 +138,22 @@ static double SampleMeanExpectation(
   return sum / numShots;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Same- and cross-basis Steane memory expectation checks.
+////////////////////////////////////////////////////////////
 class SteaneLogicalPauliTest : public ::testing::Test {
   protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Redirect shared test paths before this suite runs.
+    ////////////////////////////////////////////////////////////
     static void SetUpTestSuite() {
       ApplyTestPathRedirects();
     }
 };
 
+////////////////////////////////////////////////////////////
+/// @brief Verify same basis all six eigenstates expectation one every shot.
+////////////////////////////////////////////////////////////
 TEST_F(SteaneLogicalPauliTest, SameBasis_AllSixEigenstates_ExpectationOneEveryShot) {
   const std::vector<std::string> pauliLabels = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
   constexpr std::size_t shotsPerState = 25;
@@ -114,6 +168,9 @@ TEST_F(SteaneLogicalPauliTest, SameBasis_AllSixEigenstates_ExpectationOneEverySh
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify cross basis plus x measure z expectation half on average.
+////////////////////////////////////////////////////////////
 TEST_F(SteaneLogicalPauliTest, CrossBasis_PlusX_MeasureZ_ExpectationHalfOnAverage) {
   constexpr std::size_t numShots = 400;
   const double mean = SampleMeanExpectation("+X", "+Z", numShots);
@@ -121,6 +178,9 @@ TEST_F(SteaneLogicalPauliTest, CrossBasis_PlusX_MeasureZ_ExpectationHalfOnAverag
       << "Prepared |+X> with logical +Z measurement should yield 0/1 with mean 0.5.";
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify cross basis plus x measure y expectation half on average.
+////////////////////////////////////////////////////////////
 TEST_F(SteaneLogicalPauliTest, CrossBasis_PlusX_MeasureY_ExpectationHalfOnAverage) {
   constexpr std::size_t numShots = 400;
   const double mean = SampleMeanExpectation("+X", "+Y", numShots);
@@ -128,6 +188,9 @@ TEST_F(SteaneLogicalPauliTest, CrossBasis_PlusX_MeasureY_ExpectationHalfOnAverag
       << "Prepared |+X> with logical +Y measurement should yield 0/1 with mean 0.5.";
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify cross basis off diagonal Pauli pairs expectation half on average.
+////////////////////////////////////////////////////////////
 TEST_F(SteaneLogicalPauliTest, CrossBasis_OffDiagonalPauliPairs_ExpectationHalfOnAverage) {
   const std::vector<std::string> prepAxes = {"+X", "+Y", "+Z"};
   constexpr std::size_t numShots = 300;
@@ -147,6 +210,9 @@ TEST_F(SteaneLogicalPauliTest, CrossBasis_OffDiagonalPauliPairs_ExpectationHalfO
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify cross basis plus z measure x expectation half on average.
+////////////////////////////////////////////////////////////
 TEST_F(SteaneLogicalPauliTest, CrossBasis_PlusZ_MeasureX_ExpectationHalfOnAverage) {
   constexpr std::size_t numShots = 400;
   const double mean = SampleMeanExpectation("+Z", "+X", numShots);

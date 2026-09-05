@@ -1,9 +1,8 @@
 ////////////////////////////////////////////////////////////
 /// @file Noise.cpp
-/// @brief Implementation of the Noise class for applying noise to quantum error correction circuits.
+/// @brief Channel registry, localization construction, and operation-placement policies.
 ///
-/// This file contains the implementation of the Noise class methods, which manage various noise models
-/// and apply them to quantum error correction circuits during simulation.
+/// Resolves noise identifiers and exposes channel and localization metadata to circuit execution.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -21,6 +20,8 @@
 
 ////////////////////////////////////////////////////////////
 /// @brief Tests tolerance finiteness without fast-math predicates.
+/// @param value Approximation tolerance to inspect.
+/// @return True unless the exponent denotes infinity or NaN.
 ////////////////////////////////////////////////////////////
 static bool IsFiniteApproximationTolerance(
     double value) {

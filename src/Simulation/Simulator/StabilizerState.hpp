@@ -112,8 +112,10 @@ class StabilizerState : public SimulatorBase {
     ///////////////////////////////////////////
     /// @brief Returns stabilizer generators for the current state.
     ///
-    /// @param qubits The qubits to which the stabilizer generators act non-trivially.
-    /// @return The stabilizer generators of the state.
+    /// Filters Stim's canonical generators individually; it does not search their
+    /// products for additional generators supported on the requested subset.
+    /// @param qubits Allowed support; empty selects all registered coordinates.
+    /// @return Nonempty canonical generators whose entire support lies in that set.
     ///////////////////////////////////////////
     std::vector<PauliOperator> GetStabilizerGenerators(
         const std::set<QubitCoordinates>& qubits = {}) const;
@@ -124,7 +126,8 @@ class StabilizerState : public SimulatorBase {
     /// Builds a scratch stabilizer state, evolves it forward by @p circuitLayout, then
     /// conjugates each input Pauli by the resulting Clifford tableau.
     ///
-    /// @param pauliOperators Pauli strings in logical coordinates (must appear in the circuit).
+    /// @param pauliOperators Pauli strings in logical coordinates. Their support is
+    ///        registered alongside circuit support, including untouched qubits.
     /// @param circuitLayout Clifford circuit defining @f$C@f$.
     /// @param useInverseConjugation If false, uses `inv_state.inverse()` and returns
     ///        @f$P' = C P C^\dagger @f$; if true, uses `inv_state` and returns
@@ -139,7 +142,7 @@ class StabilizerState : public SimulatorBase {
     ///////////////////////////////////////////
     /// @brief Conjugate Pauli operators by this state's evolved Clifford tableau.
     ///
-    /// Call after `Evolve` on @p circuitLayout. Uses the same convention as
+    /// Call after evolving a Clifford-only circuit. Uses the same convention as
     /// `ConjugatePauliOperators` for @p useInverseConjugation.
     ///
     /// @param pauliOperators Input Pauli operators.
@@ -162,7 +165,8 @@ class StabilizerState : public SimulatorBase {
     ///
     /// @param instructionCycleCircuits The set of circuit layouts to evolve together.
     /// @param faultConfiguration The fault configuration to evolve the state according to.
-    /// @param noise Ignored for stabilizer fault-template evolution.
+    /// @param noise Supplies the localization schedule that resolves sampled fault
+    ///        indices to physical qubits; channel strengths are not resampled here.
     ///////////////////////////////////////////
     void Evolve(
         const std::vector<CircuitLayout>& instructionCycleCircuits,
@@ -170,10 +174,14 @@ class StabilizerState : public SimulatorBase {
         const Noise& noise) override;
 
     ///////////////////////////////////////////
-    /// @brief Compute the inner product of the current state with another state.
+    /// @brief Computes a canonical-generator overlap estimate with another state.
     ///
+    /// Returns zero for different widths or opposite signs on an aligned identical
+    /// generator, otherwise 2^(-m/2), where m counts differing aligned generators.
+    /// This comparison is not a general stabilizer-state inner-product algorithm
+    /// and does not recover a complex overlap phase.
     /// @param other The other state to compute the inner product with.
-    /// @return The inner product of the two states.
+    /// @return Nonnegative value from the canonical-generator comparison.
     ///////////////////////////////////////////
     double InnerProduct(
         const StabilizerState& other) const;
@@ -264,7 +272,7 @@ class StabilizerState : public SimulatorBase {
     ///////////////////////////////////////////
     /// @brief Non-demolition Pauli eigenvalue probe via Stim peek APIs.
     ///
-    /// @param pauli Signed Pauli on registered coordinates.
+    /// @param pauli Pauli on registered coordinates; the stored sign is ignored.
     /// @return @c +1, @c -1, or @c 0 (random), cast to double.
     ///////////////////////////////////////////
     double PeekPauliExpectation(const PauliOperator& pauli) const override;

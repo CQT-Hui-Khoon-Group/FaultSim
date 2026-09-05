@@ -89,6 +89,9 @@ class NonunitaryWithUnitaryKraus : public ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Saves the axis ensemble to a binary cache file.
     ///
+    /// Stores a native uint64 count followed by three native doubles (x, y,
+    /// z) per axis. Opening and writing failures throw.
+    ///
     /// @param filePath Destination file.
     ////////////////////////////////////////////////////////////
     void SaveRandomAxesToFile(
@@ -97,13 +100,16 @@ class NonunitaryWithUnitaryKraus : public ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Loads and validates an axis ensemble from a binary cache file.
     ///
+    /// Requires the configured count, finite unit vectors within tolerance,
+    /// and no trailing bytes in the saved native format.
+    ///
     /// @param filePath Source file.
     ////////////////////////////////////////////////////////////
     void LoadRandomAxesFromFile(
         const std::filesystem::path& filePath);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Clears every probability-variant cache derived from this shared ensemble.
+    /// @brief Attempts to clear channel-directory entries matching the ensemble's cache-name prefix.
     ////////////////////////////////////////////////////////////
     void InvalidateEnsembleCaches() const;
 

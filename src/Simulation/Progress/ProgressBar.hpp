@@ -63,7 +63,8 @@ class ProgressBar {
     ////////////////////////////////////////////////////////////
     /// @brief Starts a new task and displays initial task-level progress.
     ///
-    /// Initializes timing and prints an initial progress line for the current task.
+    /// Initializes task timing, resets the task trial count, and prints initial progress.
+    /// Has no effect when logging is quiet.
     ///
     /// @param taskTag Optional string to label this task (useful when running multiple jobs).
     ////////////////////////////////////////////////////////////
@@ -96,8 +97,8 @@ class ProgressBar {
     ////////////////////////////////////////////////////////////
     /// @brief Updates the batch progress with new statistics.
     ///
-    /// This updates the live batch progress bar, reflecting both cumulative trial count
-    /// and custom batch metrics. Should be called periodically during each batch.
+    /// Adds completed trials to the current batch and task counters and refreshes the
+    /// statistics table. Has no effect when batchSize is zero or logging is quiet.
     ///
     /// @param statistics Map of custom statistics (e.g., error rate, confidence interval).
     /// @param completedOps Number of additional trials completed since last update (default: 1).
@@ -108,8 +109,9 @@ class ProgressBar {
     ////////////////////////////////////////////////////////////
     /// @brief Ends the current task and updates task-level progress.
     ///
-    /// This function should be called after completing a full task to update task counters,
-    /// display final statistics, and print the final task-level progress bar.
+    /// Increments the completed-task count and clears the batch display. Prints a
+    /// summary when all tasks are complete or earlyTermination is true.
+    /// Has no effect when logging is quiet.
     ///
     /// @param taskTag Optional task label (same as passed to StartTask).
     /// @param earlyTermination Set to true if task ended before reaching 100% (e.g., convergence detected).
@@ -145,7 +147,7 @@ class ProgressBar {
     std::uint64_t currentBatchOperationsCompleted;
 
     ///////////////////////////////////////////
-    /// Total number of operations completed across all tasks.
+    /// Number of operations reported since the current task started.
     ///////////////////////////////////////////
     std::uint64_t totalTaskOperationsCompleted;
 
@@ -183,9 +185,9 @@ class ProgressBar {
     void ClearBatchDisplay();
 
     ////////////////////////////////////////////////////////////
-    /// @brief Prints batch progress plus per-decoder/circuit statistics.
+    /// @brief Prints batch status text plus per-decoder/circuit statistics.
     ///
-    /// @param progress Fractional completion of the active batch in [0, 1].
+    /// @param progress Unused; the batch display does not draw a fractional progress bar.
     /// @param label Short label shown beside the progress bar.
     /// @param progInfo Additional status text displayed with the bar.
     /// @param statistics Per-decoder/circuit statistics to include below the bar.
@@ -217,7 +219,7 @@ class ProgressBar {
     ///
     /// @param stats Statistic map containing numeric values by key.
     /// @param key Statistic key to format.
-    /// @return Formatted value, or a placeholder when the key is absent.
+    /// @return Formatted value, or an empty string when the key is absent.
     ////////////////////////////////////////////////////////////
     static std::string FormatStatValue(
         const std::unordered_map<std::string, double>& stats,

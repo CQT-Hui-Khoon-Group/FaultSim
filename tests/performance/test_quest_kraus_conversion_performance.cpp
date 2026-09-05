@@ -30,6 +30,14 @@
 
 namespace {
 
+////////////////////////////////////////////////////////////
+/// @brief Warm up a callable and measure individual executions.
+///
+/// @param fn Callable being timed.
+/// @param warmupIterations Number of untimed warm-up calls.
+/// @param sampleIterations Number of timed calls; must be positive.
+/// @return Sorted sample at index sampleIterations / 2, in seconds (upper median for an even count).
+////////////////////////////////////////////////////////////
 double MedianSeconds(
     const std::function<void()>& fn,
     std::size_t warmupIterations,
@@ -50,6 +58,13 @@ double MedianSeconds(
   return samples[samples.size() / 2];
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Build repeated register-wide Hadamard cycles for the profiling workload.
+///
+/// @param numQubits Number of qubits in the test register.
+/// @param depth Number of circuit cycles.
+/// @return Circuit containing depth H cycles; despite the helper name, these are not I gates.
+////////////////////////////////////////////////////////////
 CircuitLayout BuildIdentityCycles(
     std::size_t numQubits,
     std::size_t depth) {
@@ -66,6 +81,15 @@ CircuitLayout BuildIdentityCycles(
   return layout;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Initialize the direct encoding and localized noise map for the profiling workload.
+///
+/// @param encoding Encoding wrapper used by the fixture.
+/// @param noise Noise object used by the fixture.
+/// @param simulatorIdentifier Simulator backend identifier.
+/// @param numQubits Number of qubits in the test register.
+/// @param circuitDepth Number of body cycles.
+////////////////////////////////////////////////////////////
 void InitializeNoneEncodingForProfiling(
     Encoding& encoding,
     Noise& noise,
@@ -97,6 +121,9 @@ void InitializeNoneEncodingForProfiling(
 
 }  // namespace
 
+////////////////////////////////////////////////////////////
+/// @brief Compare noisy and gates-only evolution timings and estimate StateVector overhead per localized slot.
+////////////////////////////////////////////////////////////
 TEST(QuestKrausConversionPerformance, MicroAndIntegrationProfile) {
   ApplyTestPathRedirects();
 

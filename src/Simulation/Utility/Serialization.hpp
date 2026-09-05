@@ -24,9 +24,9 @@
 ////////////////////////////////////////////////////////////
 /// @brief Writes a trivially copyable value to a binary stream.
 ///
-/// This helper is intended for stable cache fields with explicitly chosen
-/// fixed-width types.  Higher-level serializers should prefer named helpers
-/// below for compound FaultSim types.
+/// Writes the native object representation without byte-order conversion or a stream-state check.
+/// Call EnsureGoodBinaryWrite after a complete record; readers require a compatible representation.
+/// Higher-level serializers should prefer the named helpers below for compound FaultSim types.
 ///
 /// @tparam T Trivially copyable field type.
 /// @param out Output stream.
@@ -47,7 +47,7 @@ void WriteBinaryPod(
 /// @param in Input stream.
 /// @param path File path used in corruption/truncation diagnostics.
 /// @return Read value.
-/// @throws std::runtime_error If the stream is truncated or corrupt.
+/// @throws std::runtime_error If the requested bytes cannot be read; field values are not validated.
 ////////////////////////////////////////////////////////////
 template <typename T>
 T ReadBinaryPod(
@@ -65,6 +65,8 @@ T ReadBinaryPod(
 ////////////////////////////////////////////////////////////
 /// @brief Writes an unsigned integer using variable-length encoding.
 ///
+/// Emits least-significant seven-bit groups first, with bit 7 indicating another byte follows.
+///
 /// @param out Output stream.
 /// @param value Value to write.
 ////////////////////////////////////////////////////////////
@@ -75,12 +77,15 @@ void WriteVarUint(std::ostream& out, std::uint64_t value);
 ///
 /// @param in Input stream.
 /// @param value Output value.
-/// @return True when a value was read.
+/// @return True upon reading a terminating byte; false with failbit on EOF or excessive continuation.
+///         The output may be partial on failure. Canonical encoding and final-byte overflow are not checked.
 ////////////////////////////////////////////////////////////
 bool ReadVarUint(std::istream& in, std::uint64_t& value);
 
 ////////////////////////////////////////////////////////////
 /// @brief Writes a length-prefixed string to a binary stream.
+///
+/// Format: native uint64_t byte count followed by the string bytes, without a terminator.
 ///
 /// @param out Output stream.
 /// @param value String payload to write.
@@ -104,6 +109,8 @@ std::string ReadBinaryString(
 ////////////////////////////////////////////////////////////
 /// @brief Writes qubit coordinates to a binary stream.
 ///
+/// Format: native uint64_t dimension count followed by native uint16_t coordinates.
+///
 /// @param out Output stream.
 /// @param qubit Coordinate vector to write.
 ////////////////////////////////////////////////////////////
@@ -124,6 +131,9 @@ QubitCoordinates ReadBinaryQubitCoordinates(
 
 ////////////////////////////////////////////////////////////
 /// @brief Writes a circuit location to a binary stream.
+///
+/// Format: native uint64_t cycle index, a binary string operation label, native uint64_t
+/// qubit count, then that many WriteBinaryQubitCoordinates records in target order.
 ///
 /// @param out Output stream.
 /// @param location Circuit location to write.
@@ -148,6 +158,8 @@ CircuitLocation ReadBinaryCircuitLocation(
 ///
 /// Detector entries and cycle vectors are sorted before writing so equivalent
 /// unordered maps serialize deterministically.
+/// Format: binary string family, native uint64_t entry count, then each coordinate record,
+/// native uint64_t cycle count, and native uint64_t cycle indices.
 ///
 /// @param out Output stream.
 /// @param detector Detector identity to write.
@@ -195,8 +207,8 @@ const std::vector<std::string>& GetSerializedFaultOperationLabelTable();
 ////////////////////////////////////////////////////////////
 /// @brief Builds a reverse lookup map for a deterministic string table.
 ///
-/// @param labels Label table.
-/// @return Label-to-index map.
+/// @param labels Label table with fewer than 65,536 entries; this size precondition is not checked.
+/// @return Label-to-index map; duplicate labels retain their first index.
 ////////////////////////////////////////////////////////////
 std::unordered_map<std::string, std::uint16_t> BuildSerializedStringIndexMap(
     const std::vector<std::string>& labels);

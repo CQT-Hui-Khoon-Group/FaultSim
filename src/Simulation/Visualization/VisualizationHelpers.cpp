@@ -1027,15 +1027,6 @@ void LoadFaultCountCollatedMaps(
   }
 }
 
-////////////////////////////////////////////////////////////
-/// @brief Returns whether composite fault-count plots may be averaged across components.
-///
-/// @param exactByEstimator Collated exact series keyed by estimator then circuit.
-/// @param fitByEstimator Collated fit series keyed by estimator then circuit.
-/// @param componentsWithData Component circuits that have exact collated data.
-/// @param estimators Estimators to inspect.
-/// @return True when multiple components share the same max fault count.
-////////////////////////////////////////////////////////////
 bool CanAggregateFaultCountAcrossComponents(
     const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
     const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& fitByEstimator,

@@ -1,12 +1,12 @@
 ////////////////////////////////////////////////////////////
 /// @file test_visualization_pipeline.cpp
-/// @brief End-to-end visualization tests for direct-parameter entry points.
+/// @brief Visualization entry-point tests using parameter calls and configuration fixtures.
 ///
-/// Exercises visualization entry points using direct function parameters, with outputs
-/// under the configured `RESULTS_PATH`, and assert that gnuplot produced PNG artifacts.
+/// Checks metric conversion, generated data, labels, and PNG/SVG artifacts under
+/// the configured `RESULTS_PATH`. No simulation is needed for the synthetic result fixtures.
 ///
-/// **Requirements:** gnuplot on `PATH` (otherwise tests skip). Path globals stay under
-/// `Testing/` via `ApplyTestPathRedirects()` (see `test_paths.hpp`).
+/// Plotting fixture tests skip when gnuplot is absent from `PATH`; identifier validation
+/// does not require it. `ApplyTestPathRedirects()` restores test output roots after parsing.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -48,13 +48,28 @@
 
 namespace {
 
+////////////////////////////////////////////////////////////
+/// @brief Worst-case channel-infidelity metric used by this fixture.
+////////////////////////////////////////////////////////////
 constexpr const char* DEFAULT_PHYSICAL_METRIC = "ChannelInfidelity(WRST)";
 
+////////////////////////////////////////////////////////////
+/// @brief Inspect IEEE-754 exponent bits without relying on floating-point finiteness optimizations.
+///
+/// @param value Value to classify.
+/// @return True for finite doubles.
+////////////////////////////////////////////////////////////
 bool IsIeeeFinite(double value) {
   const std::uint64_t bits = std::bit_cast<std::uint64_t>(value);
   return (bits & 0x7ff0000000000000ULL) != 0x7ff0000000000000ULL;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Inspect IEEE-754 exponent and mantissa bits for NaN.
+///
+/// @param value Value to classify.
+/// @return True for a NaN bit pattern.
+////////////////////////////////////////////////////////////
 bool IsIeeeNan(double value) {
   const std::uint64_t bits = std::bit_cast<std::uint64_t>(value);
   return (bits & 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL &&
@@ -95,6 +110,13 @@ std::size_t CountPngUnder(const std::filesystem::path& root) {
   return n;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Find regular files recursively beneath a test output root.
+///
+/// @param root Root directory to search.
+/// @param extension Required filename extension, including its leading dot.
+/// @return Matching paths in traversal order; empty if the root does not exist.
+////////////////////////////////////////////////////////////
 std::vector<std::filesystem::path> FilesWithExtensionUnder(
     const std::filesystem::path& root,
     const std::string& extension) {
@@ -110,6 +132,12 @@ std::vector<std::filesystem::path> FilesWithExtensionUnder(
   return files;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Read a text fixture into a string.
+///
+/// @param path Filesystem path to inspect.
+/// @return Stream contents; an unreadable stream yields no extracted text.
+////////////////////////////////////////////////////////////
 std::string ReadTextFile(const std::filesystem::path& path) {
   std::ifstream in(path);
   std::stringstream buffer;
@@ -117,6 +145,14 @@ std::string ReadTextFile(const std::filesystem::path& path) {
   return buffer.str();
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Write a two-point fitted-curve fixture under the selected experiment result path.
+///
+/// @param circuitConfig Circuit configuration identifier.
+/// @param mean Mean at the first point; the second point uses mean + 0.01.
+/// @param simulatorIdentifier Simulator backend identifier.
+/// @param noisePlacement Before/after placement used in the fixture's cache identity.
+////////////////////////////////////////////////////////////
 void WriteChannelInfidelityFitData(
     const std::string& circuitConfig,
     double mean,
@@ -144,6 +180,13 @@ void WriteChannelInfidelityFitData(
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Remove the selected experiment's collated fixture directory.
+///
+/// @param circuitConfig Circuit configuration identifier.
+/// @param simulatorIdentifier Simulator backend identifier.
+/// @param noisePlacement Before/after placement used in the fixture's cache identity.
+////////////////////////////////////////////////////////////
 void RemoveChannelInfidelityFitData(
     const std::string& circuitConfig,
     const std::string& simulatorIdentifier = "StabilizerState",
@@ -159,6 +202,9 @@ void RemoveChannelInfidelityFitData(
   std::filesystem::remove_all(RESULTS_PATH / "CollatedData" / experimentPath);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify invalid physical sweep factor forms throw.
+////////////////////////////////////////////////////////////
 TEST(VisualizationValidationTest, InvalidPhysicalSweepFactorFormsThrow) {
   ApplyTestPathRedirects();
   const std::filesystem::path testRoot =
@@ -237,41 +283,85 @@ TEST(VisualizationValidationTest, InvalidPhysicalSweepFactorFormsThrow) {
 ////////////////////////////////////////////////////////////
 class ScopedStreamSilencer {
 public:
+  ////////////////////////////////////////////////////////////
+  /// @brief Redirect stdout and stderr into this scope's capture buffers.
+  ////////////////////////////////////////////////////////////
   ScopedStreamSilencer()
       : oldCout_(std::cout.rdbuf(coutSink_.rdbuf())),
         oldCerr_(std::cerr.rdbuf(cerrSink_.rdbuf())) {}
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Restore the original stdout and stderr stream buffers.
+  ////////////////////////////////////////////////////////////
   ~ScopedStreamSilencer() {
     std::cout.rdbuf(oldCout_);
     std::cerr.rdbuf(oldCerr_);
   }
 
 private:
+  ////////////////////////////////////////////////////////////
+  /// @brief Buffer receiving redirected standard output.
+  ////////////////////////////////////////////////////////////
   std::ostringstream coutSink_;
+  ////////////////////////////////////////////////////////////
+  /// @brief Buffer receiving redirected standard error.
+  ////////////////////////////////////////////////////////////
   std::ostringstream cerrSink_;
+  ////////////////////////////////////////////////////////////
+  /// @brief Original standard-output stream buffer, restored at scope exit.
+  ////////////////////////////////////////////////////////////
   std::streambuf* oldCout_;
+  ////////////////////////////////////////////////////////////
+  /// @brief Original standard-error stream buffer, restored at scope exit.
+  ////////////////////////////////////////////////////////////
   std::streambuf* oldCerr_;
 };
 
+////////////////////////////////////////////////////////////
+/// @brief RAII capture of stdout and stderr with restoration on destruction.
+////////////////////////////////////////////////////////////
 class ScopedStreamCapture {
 public:
+  ////////////////////////////////////////////////////////////
+  /// @brief Redirect stdout and stderr into this scope's capture buffers.
+  ////////////////////////////////////////////////////////////
   ScopedStreamCapture()
       : oldCout_(std::cout.rdbuf(coutSink_.rdbuf())),
         oldCerr_(std::cerr.rdbuf(cerrSink_.rdbuf())) {}
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Restore the original stdout and stderr stream buffers.
+  ////////////////////////////////////////////////////////////
   ~ScopedStreamCapture() {
     std::cout.rdbuf(oldCout_);
     std::cerr.rdbuf(oldCerr_);
   }
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Concatenate the captured stdout and stderr buffers.
+  ///
+  /// @return Stdout text followed by stderr text, not chronological interleaving.
+  ////////////////////////////////////////////////////////////
   std::string Output() const {
     return coutSink_.str() + cerrSink_.str();
   }
 
 private:
+  ////////////////////////////////////////////////////////////
+  /// @brief Buffer receiving redirected standard output.
+  ////////////////////////////////////////////////////////////
   std::ostringstream coutSink_;
+  ////////////////////////////////////////////////////////////
+  /// @brief Buffer receiving redirected standard error.
+  ////////////////////////////////////////////////////////////
   std::ostringstream cerrSink_;
+  ////////////////////////////////////////////////////////////
+  /// @brief Original standard-output stream buffer, restored at scope exit.
+  ////////////////////////////////////////////////////////////
   std::streambuf* oldCout_;
+  ////////////////////////////////////////////////////////////
+  /// @brief Original standard-error stream buffer, restored at scope exit.
+  ////////////////////////////////////////////////////////////
   std::streambuf* oldCerr_;
 };
 
@@ -287,12 +377,33 @@ void RunVisualizationQuiet(const std::function<void()>& visualize) {
   visualize();
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Lower physical-metric bound for plotting fixtures.
+////////////////////////////////////////////////////////////
 constexpr double MIN_CHANNEL_INFIDELITY = 1e-9;
+////////////////////////////////////////////////////////////
+/// @brief Upper physical-metric bound for plotting fixtures.
+////////////////////////////////////////////////////////////
 constexpr double MAX_CHANNEL_INFIDELITY = 1e-1;
+////////////////////////////////////////////////////////////
+/// @brief Default number of physical-metric points in plotting tests.
+////////////////////////////////////////////////////////////
 constexpr int DEFAULT_RESOLUTION = 9;
+////////////////////////////////////////////////////////////
+/// @brief Number of diagnostic rejection-range grid points.
+////////////////////////////////////////////////////////////
 constexpr int REJECTION_RANGES_RESOLUTION = 3;
+////////////////////////////////////////////////////////////
+/// @brief Number of distribution-sweep grid points.
+////////////////////////////////////////////////////////////
 constexpr int DISTRIBUTION_RESOLUTION = 4;
+////////////////////////////////////////////////////////////
+/// @brief Image format requested by the plotting fixtures.
+////////////////////////////////////////////////////////////
 const std::string PLOT_EXTENSION = "png";
+////////////////////////////////////////////////////////////
+/// @brief Noise identifiers exercised by the default visualization workload.
+////////////////////////////////////////////////////////////
 const std::vector<std::string> DEFAULT_NOISES = {
     "Unitary(Z)",
     "NonunitaryWithFixedRatios(3|2)",
@@ -302,12 +413,11 @@ const std::vector<std::string> DEFAULT_NOISES = {
 ///////////////////////////////////////////
 /// @brief Google Test fixture for full `Visualization()` pipeline runs.
 ///
-/// Writes artifacts to the configured results directory (typically `Results/` relative
-/// to test working directory, e.g. `build/Results`).
-/// Skips the suite if gnuplot is unavailable. `TearDown` restores path globals so other
-/// translation units see consistent global state.
+/// Setup redirects paths to the test roots and sets informational logging.
+/// Each fixture test skips if gnuplot is unavailable. There is no fixture teardown;
+/// individual tests perform any additional cleanup or path redirection they require.
 ///
-/// @note Tests intentionally do not delete generated plot/data artifacts.
+/// @note Many tests retain generated artifacts; others remove their own output trees.
 ///////////////////////////////////////////
 class VisualizationPipelineTest : public ::testing::Test {
 protected:
@@ -327,6 +437,9 @@ protected:
 
 }  // namespace
 
+////////////////////////////////////////////////////////////
+/// @brief Verify physical metric conversion accepts equivalent active mappings.
+////////////////////////////////////////////////////////////
 TEST_F(VisualizationPipelineTest, PhysicalMetricConversionAcceptsEquivalentActiveMappings) {
   const std::tuple<double, double, std::size_t> noiseRange = {1e-5, 1e-1, 5};
   Noise noise(
@@ -420,6 +533,9 @@ TEST_F(VisualizationPipelineTest, PhysicalMetricConversionAcceptsEquivalentActiv
       1e-10);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify physical metric conversion rejects different active mappings.
+////////////////////////////////////////////////////////////
 TEST_F(VisualizationPipelineTest, PhysicalMetricConversionRejectsDifferentActiveMappings) {
   const std::string noiseFilename =
       "test_visualization_metric_conversion_mismatch.json";
@@ -500,6 +616,9 @@ TEST_F(VisualizationPipelineTest, PhysicalMetricConversionRejectsDifferentActive
   EXPECT_TRUE(IsIeeeNan(reverseConvertedValue));
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify physical metric conversion ignores unused configured channels.
+////////////////////////////////////////////////////////////
 TEST_F(VisualizationPipelineTest, PhysicalMetricConversionIgnoresUnusedConfiguredChannels) {
   const std::string noiseFilename =
       "test_visualization_metric_conversion_unused_channel.json";
@@ -578,6 +697,9 @@ TEST_F(VisualizationPipelineTest, PhysicalMetricConversionIgnoresUnusedConfigure
   EXPECT_NEAR(convertedValue, expectedValue, 1e-10);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify physical diagnostic progress labels include average metric.
+////////////////////////////////////////////////////////////
 TEST_F(VisualizationPipelineTest, PhysicalDiagnosticProgressLabelsIncludeAverageMetric) {
   std::filesystem::remove_all(
       RESULTS_PATH / "Visualizations" / "ChannelStrength" /
@@ -604,6 +726,9 @@ TEST_F(VisualizationPipelineTest, PhysicalDiagnosticProgressLabelsIncludeAverage
       std::string::npos);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify physical diagnostic progress labels include worst case metric.
+////////////////////////////////////////////////////////////
 TEST_F(VisualizationPipelineTest, PhysicalDiagnosticProgressLabelsIncludeWorstCaseMetric) {
   std::filesystem::remove_all(
       RESULTS_PATH / "Visualizations" / "FaultProbability" /
@@ -630,6 +755,9 @@ TEST_F(VisualizationPipelineTest, PhysicalDiagnosticProgressLabelsIncludeWorstCa
       std::string::npos);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify one qubit channel diagnostics match average metric.
+////////////////////////////////////////////////////////////
 TEST_F(VisualizationPipelineTest, OneQubitChannelDiagnosticsMatchAverageMetric) {
   constexpr double minPhysicalMetric = 1e-3;
   constexpr double maxPhysicalMetric = 2e-3;
@@ -876,6 +1004,9 @@ TEST_F(VisualizationPipelineTest, OneQubitChannelDiagnosticsMatchAverageMetric) 
   CompareDistributionData("SamplingDistribution", true);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify channel diagnostics use full noise registry and arity specific paths.
+////////////////////////////////////////////////////////////
 TEST_F(VisualizationPipelineTest, ChannelDiagnosticsUseFullNoiseRegistryAndAritySpecificPaths) {
   const std::string noiseFilename =
       "test_visualization_multi_channel.json";
@@ -1100,6 +1231,9 @@ TEST_F(VisualizationPipelineTest, ChannelDiagnosticsUseFullNoiseRegistryAndArity
   std::filesystem::remove(NOISE_CONFIG_DIR / noiseFilename);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify distribution sweep writes complete operation union at every point.
+////////////////////////////////////////////////////////////
 TEST_F(VisualizationPipelineTest, DistributionSweepWritesCompleteOperationUnionAtEveryPoint) {
   constexpr double minPhysicalMetric = 1e-9;
   constexpr double maxPhysicalMetric = 1e-2;
@@ -1311,6 +1445,9 @@ TEST_F(VisualizationPipelineTest, StratifiedTrialWeight_RealChannel) {
   EXPECT_GE(CountPngUnder(resultsRoot / "Visualizations" / "StratifiedTrialWeight"), 1u);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify channel infidelity composite creates component plots without combined side effects.
+////////////////////////////////////////////////////////////
 TEST_F(VisualizationPipelineTest, ChannelInfidelityCompositeCreatesComponentPlotsWithoutCombinedSideEffects) {
   const std::filesystem::path testRoot =
       std::filesystem::temp_directory_path() / "FaultSimChannelInfidelityCompositeViz";
@@ -1418,6 +1555,9 @@ TEST_F(VisualizationPipelineTest, ChannelInfidelityCompositeCreatesComponentPlot
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify channel infidelity average plot uses configured physical view bounds.
+////////////////////////////////////////////////////////////
 TEST_F(VisualizationPipelineTest, ChannelInfidelityAveragePlotUsesConfiguredPhysicalViewBounds) {
   const std::filesystem::path testRoot =
       std::filesystem::temp_directory_path() / "FaultSimChannelInfidelityAverageViewBoundsViz";
@@ -1517,6 +1657,9 @@ TEST_F(VisualizationPipelineTest, ChannelInfidelityAveragePlotUsesConfiguredPhys
   EXPECT_NE(svg.find("1.0e-03"), std::string::npos);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify channel infidelity single simulator subtitle includes simulator.
+////////////////////////////////////////////////////////////
 TEST_F(VisualizationPipelineTest, ChannelInfidelitySingleSimulatorSubtitleIncludesSimulator) {
   const std::filesystem::path testRoot =
       std::filesystem::temp_directory_path() / "FaultSimChannelInfidelitySingleSimulatorViz";
@@ -1600,6 +1743,9 @@ TEST_F(VisualizationPipelineTest, ChannelInfidelitySingleSimulatorSubtitleInclud
       std::string::npos);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify channel infidelity missing simulator prints one summary and no empty directory.
+////////////////////////////////////////////////////////////
 TEST_F(VisualizationPipelineTest, ChannelInfidelityMissingSimulatorPrintsOneSummaryAndNoEmptyDirectory) {
   const std::filesystem::path testRoot =
       std::filesystem::temp_directory_path() / "FaultSimChannelInfidelityMissingSimulatorViz";
@@ -1703,6 +1849,9 @@ TEST_F(VisualizationPipelineTest, ChannelInfidelityMissingSimulatorPrintsOneSumm
   EXPECT_NE(combinedSvg.find("Simulator: StateVector"), std::string::npos);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify channel infidelity metric conversion omits empty term and defers warning.
+////////////////////////////////////////////////////////////
 TEST_F(VisualizationPipelineTest, ChannelInfidelityMetricConversionOmitsEmptyTermAndDefersWarning) {
   const std::filesystem::path testRoot =
       std::filesystem::temp_directory_path() /
@@ -1850,6 +1999,9 @@ TEST_F(VisualizationPipelineTest, ChannelInfidelityMetricConversionOmitsEmptyTer
   std::filesystem::remove(NOISE_CONFIG_DIR / noiseFilename);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify channel infidelity metric conversion preserves rows and plots gaps.
+////////////////////////////////////////////////////////////
 TEST_F(VisualizationPipelineTest, ChannelInfidelityMetricConversionPreservesRowsAndPlotsGaps) {
   const std::filesystem::path testRoot =
       std::filesystem::temp_directory_path() /
@@ -2146,7 +2298,7 @@ TEST_F(VisualizationPipelineTest, RejectionRangesIncludeReferenceDiagnostics) {
 ///////////////////////////////////////////
 /// @brief `SamplingDistribution` and `QuasiDistribution` sweeps (normalized and full).
 ///
-/// Drives both distribution types via two `-sf` entries; uses resolution 4 to limit slice
+/// Calls both distribution plotting functions directly; uses resolution 4 to limit slice
 /// count. Verifies: at least two PNGs under `Visualizations/` (multiple subfolders).
 ///////////////////////////////////////////
 TEST_F(VisualizationPipelineTest, SamplingAndQuasiDistributions_RealChannel) {
@@ -2192,6 +2344,9 @@ TEST_F(VisualizationPipelineTest, SamplingAndQuasiDistributions_RealChannel) {
   EXPECT_GE(CountPngUnder(resultsRoot / "Visualizations"), 2u);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify circuit sweep keeps estimator series separate.
+////////////////////////////////////////////////////////////
 TEST_F(VisualizationPipelineTest, CircuitSweepKeepsEstimatorSeriesSeparate) {
   const std::filesystem::path testRoot =
       std::filesystem::temp_directory_path() /
@@ -2290,6 +2445,9 @@ TEST_F(VisualizationPipelineTest, CircuitSweepKeepsEstimatorSeriesSeparate) {
   EXPECT_NE(svg.find("Estimator: RIS"), std::string::npos);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify fault count sweep overlay plot pipeline.
+////////////////////////////////////////////////////////////
 TEST_F(VisualizationPipelineTest, FaultCountSweep_OverlayPlotPipeline) {
   const std::filesystem::path testRoot = std::filesystem::temp_directory_path() / "FaultSimFaultCountVizPipeline";
   std::filesystem::remove_all(testRoot);
@@ -2430,6 +2588,9 @@ TEST_F(VisualizationPipelineTest, FaultCountSweep_OverlayPlotPipeline) {
   EXPECT_DOUBLE_EQ(probabilityPlotData[0][1], 2.0);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify a CliNR parent fault-count plot averages its two applicable stabilizer-set fixtures.
+////////////////////////////////////////////////////////////
 TEST_F(VisualizationPipelineTest, FaultCountSweepCliNRAveragesOnlyApplicableStabilizerSets) {
   const std::filesystem::path testRoot =
       std::filesystem::temp_directory_path() /

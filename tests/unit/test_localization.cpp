@@ -12,9 +12,8 @@
 /// - Localization identifier construction
 /// - Error handling and validation
 ///
-/// The tests are designed to check noise localization management
-/// for quantum error correction research, covering both theoretical
-/// correctness and practical implementation details.
+/// Additional cases cover fixed-count sampling laws, cached distributions,
+/// encoded preparation/readout placement, and file-based channel assignments.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -47,13 +46,27 @@
 
 namespace {
 
+////////////////////////////////////////////////////////////
+/// @brief Worst-case channel-infidelity metric used by this fixture.
+////////////////////////////////////////////////////////////
 constexpr const char* DEFAULT_PHYSICAL_METRIC = "ChannelInfidelity(WRST)";
 
+////////////////////////////////////////////////////////////
+/// @brief GateLevel probe exposing synthetic localized probabilities and fixed-count sampling state.
+////////////////////////////////////////////////////////////
 class InspectableGateLevel : public GateLevel {
   public:
+    ////////////////////////////////////////////////////////////
+    /// @brief Construct a GateLevel probe exposing fixed-count sampling state.
+    ////////////////////////////////////////////////////////////
     InspectableGateLevel()
         : GateLevel("0") {}
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Replace the probe's localized sites and reset its fixed-count sampling caches.
+    ///
+    /// @param faultProbabilities Bernoulli fault probabilities for the synthetic localized sites.
+    ////////////////////////////////////////////////////////////
     void ConfigureFaultLocationProbabilities(
         const std::vector<double>& faultProbabilities) {
       encodedLocalizedInfo.clear();
@@ -128,6 +141,11 @@ class InspectableGateLevel : public GateLevel {
       localizedGroupFaultProbabilityLanes = std::move(lanes);
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Set the probe's requested number of sampled faults.
+    ///
+    /// @param sampledFaultCount Requested fault count for the probe.
+    ////////////////////////////////////////////////////////////
     void SetSampledFaultCount(std::size_t sampledFaultCount) {
       faultCount = sampledFaultCount;
     }
@@ -190,10 +208,11 @@ CircuitLayout BuildSingleOperationLayout(
 }
 
 ///////////////////////////////////////////
-/// @brief Returns the first sampled schedule index in a sampled fault configuration.
+/// @brief Return the first schedule index encountered while traversing a sampled configuration.
 ///
 /// @param faultConfiguration Sampled fault configuration returned by localization.
-/// @return First encoded schedule index listed in the sampled fault configuration.
+/// @return An encoded schedule index; traversal order need not be chronological.
+/// @throws std::runtime_error If the configuration contains no sampled location.
 ///////////////////////////////////////////
 std::size_t FirstSampledScheduleIndex(
     const SampledFaultConfiguration& faultConfiguration) {
@@ -210,7 +229,11 @@ std::size_t FirstSampledScheduleIndex(
 }
 
 ///////////////////////////////////////////
-/// @brief Per-location fault probability using the same rules as LocalizationBase.
+/// @brief Compute per-location fault probabilities from exact channel distributions.
+///
+/// Resolves channel arities and relative or absolute strengths from the schedule.
+/// This reference calculation does not apply localization probability quantization
+/// or channel-approximation tolerances.
 ///
 /// @param localization Initialized localization object whose schedule and weights are inspected.
 /// @param noise Noise object that owns the channel distributions referenced by the schedule.
@@ -346,17 +369,15 @@ bool FaultProbabilitiesAreHeterogeneous(
 ///////////////////////////////////////////
 /// @brief Test fixture for localization management tests
 ///
-/// This fixture provides a controlled testing environment with:
-/// - Temporary directory creation for test files
-/// - Standardized test data for various localization schemes
-/// - Proper cleanup to prevent test interference
-///
-/// The fixture ensures each test starts with a clean state and has access
-/// to consistent test data, making tests reproducible and isolated.
-/// The temporary directory is used for testing file-based operations.
+/// Creates example files in a fixed temporary directory and removes that directory
+/// and registered noise files during teardown. Channel/resource caches are not
+/// isolated or cleared by this fixture.
 ///////////////////////////////////////////
 class LocalizationTest : public ::testing::Test {
 protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Initialize the per-test fixtures and test environment.
+    ////////////////////////////////////////////////////////////
     void SetUp() override {
         // Create temporary test directory
         testDir = std::filesystem::temp_directory_path() / "FaultSimLocalizationTest";
@@ -366,6 +387,9 @@ protected:
         CreateTestConfigs();
     }
     
+    ////////////////////////////////////////////////////////////
+    /// @brief Remove the temporary directory and registered noise configuration files.
+    ////////////////////////////////////////////////////////////
     void TearDown() override {
         // Clean up test directory
         std::filesystem::remove_all(testDir);
@@ -374,6 +398,9 @@ protected:
         }
     }
     
+    ////////////////////////////////////////////////////////////
+    /// @brief Write the fixture's configuration example files.
+    ////////////////////////////////////////////////////////////
     void CreateTestConfigs() {
         // Create test localization config
         std::filesystem::path localizationConfigPath = testDir / "test_localization_config.txt";
@@ -384,6 +411,13 @@ protected:
         localizationFile.close();
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Write a test noise configuration and register its path for fixture cleanup.
+    ///
+    /// @param filename Fixture filename.
+    /// @param contents Complete configuration text.
+    /// @return Path returned by WriteTestNoiseConfigFile.
+    ////////////////////////////////////////////////////////////
     std::string CreateNoiseFile(
         const std::string& filename,
         const std::string& contents) {
@@ -392,7 +426,13 @@ protected:
         return writtenPath;
     }
     
+    ////////////////////////////////////////////////////////////
+    /// @brief Directory holding per-test fixture files.
+    ////////////////////////////////////////////////////////////
     std::filesystem::path testDir;
+    ////////////////////////////////////////////////////////////
+    /// @brief Noise fixture paths retained for teardown cleanup.
+    ////////////////////////////////////////////////////////////
     std::vector<std::string> createdNoiseFiles;
 };
 
@@ -404,10 +444,10 @@ protected:
 /// - Default constructor functionality
 /// - Parameterized constructor with valid schemes
 /// - Error handling for invalid schemes
-/// - Object state validation after construction
+/// - Construction without exceptions for recognized schemes
 ///
 /// The test checks that Localization objects can be as expected
-/// constructed and initialized with various localization strategies.
+/// constructed with various localization strategies; schedules are not initialized here.
 ///////////////////////////////////////////
 TEST_F(LocalizationTest, LocalizationConstruction) {
     // Test default constructor
@@ -456,7 +496,6 @@ TEST_F(LocalizationTest, LocalizationConstruction) {
 /// used for creating unique identifiers for localization schemes. It tests:
 /// - Identifier generation for valid schemes
 /// - Identifier uniqueness and consistency
-/// - Error handling for invalid inputs
 /// - Format validation of generated identifiers
 ///
 /// The test checks that localization identifiers are as expected
@@ -520,11 +559,10 @@ TEST_F(LocalizationTest, LocalizationIdentifierConstruction) {
 /// for Localization objects. It tests:
 /// - Copy constructor functionality
 /// - Copy assignment operator functionality
-/// - Deep copy behavior
-/// - Object state preservation after copying
+/// - Base-object access after copy, move, and self-assignment
 ///
 /// The test checks that Localization objects can be as expected
-/// copied and assigned while maintaining their internal state.
+/// copied and assigned. It does not mutate copies to test independent state ownership.
 ///////////////////////////////////////////
 TEST_F(LocalizationTest, LocalizationCopySemantics) {
     // Test copy constructor
@@ -612,17 +650,7 @@ TEST_F(LocalizationTest, LocalizationOperatorAccess) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for LocalizationBase interface functionality
-///
-/// This test checks the LocalizationBase interface that provides
-/// the common interface for all localization implementations. It tests:
-/// - Interface method availability
-/// - Virtual function behavior
-/// - Polymorphic functionality
-/// - Error handling and validation
-///
-/// The test checks that the LocalizationBase interface provides
-/// a consistent interface for all localization implementations.
+/// @brief Verify base-object access and distinct object addresses for built-in localizations.
 ///////////////////////////////////////////
 TEST_F(LocalizationTest, LocalizationBaseInterface) {
     // Test that LocalizationBase can be used polymorphically
@@ -651,17 +679,7 @@ TEST_F(LocalizationTest, LocalizationBaseInterface) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for CircuitLevel localization implementation
-///
-/// This test checks the CircuitLevel localization implementation
-/// which provides circuit-level noise localization. It tests:
-/// - CircuitLevel construction and initialization
-/// - CircuitLevel specific functionality
-/// - Error handling and validation
-/// - Integration with the base interface
-///
-/// The test checks that the CircuitLevel implementation
-/// provides expected circuit-level noise localization functionality.
+/// @brief Verify factory construction and base-object access for CircuitLevel.
 ///////////////////////////////////////////
 TEST_F(LocalizationTest, CircuitLevelImplementation) {
     // Test CircuitLevel construction
@@ -678,14 +696,7 @@ TEST_F(LocalizationTest, CircuitLevelImplementation) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for GateLevel localization implementation
-///
-/// This test checks the GateLevel localization implementation
-/// which provides gate-level noise localization without idle noise. It tests:
-/// - GateLevel construction and initialization
-/// - GateLevel specific functionality
-/// - Error handling and validation
-/// - Integration with the base interface
+/// @brief Verify factory construction and base-object access for GateLevel.
 ///////////////////////////////////////////
 TEST_F(LocalizationTest, GateLevelImplementation) {
     Localization gateLevel("GateLevel");
@@ -700,8 +711,7 @@ TEST_F(LocalizationTest, GateLevelImplementation) {
 ///////////////////////////////////////////
 /// @brief Test for GateLevel parameter normalization and logical filtering rules
 ///
-/// This test checks the GateLevel-specific helper behavior introduced for the
-/// new localization scheme. It checks canonical argument normalization, rejection
+/// This test checks canonical argument normalization, rejection
 /// of malformed arguments, and the intended logical/encoded noise filtering:
 /// gate operations and explicit identities are noisy, while resets and
 /// measurements are ideal at both levels when SPAM is not enabled.
@@ -1166,6 +1176,9 @@ TEST_F(LocalizationTest, ApproximationTolerancePropagatesIntoLocalizedFaultSampl
     EXPECT_LT(approximateLabels.size(), exactLabels.size());
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify the sampling probe groups its quantized synthetic probabilities.
+////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, FixedCountSamplingCanonicalizesAndGroupsProbabilities) {
     const std::int64_t sharedLane = QuantizeDouble(0.2);
     InspectableGateLevel localization;
@@ -1194,6 +1207,9 @@ TEST_F(LocalizationTest, FixedCountSamplingCanonicalizesAndGroupsProbabilities) 
         QuantizeDouble(0.7));
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify fixed count tables and samples match conditional bernoulli law.
+////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, FixedCountTablesAndSamplesMatchConditionalBernoulliLaw) {
     const std::vector<std::tuple<std::vector<double>, std::size_t, std::size_t>> cases = {
         {{0.1, 0.3, 0.8}, 1, 40000},
@@ -1329,6 +1345,9 @@ TEST_F(LocalizationTest, FixedCountTablesAndSamplesMatchConditionalBernoulliLaw)
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify fixed count sampling handles deterministic endpoints.
+////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, FixedCountSamplingHandlesDeterministicEndpoints) {
     InspectableGateLevel localization;
     localization.ConfigureFaultLocationProbabilities(
@@ -1363,6 +1382,9 @@ TEST_F(LocalizationTest, FixedCountSamplingHandlesDeterministicEndpoints) {
         sampledLocations.end());
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify fixed count sampling extends and copies state independently.
+////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, FixedCountSamplingExtendsAndCopiesStateIndependently) {
     InspectableGateLevel localization;
     localization.ConfigureFaultLocationProbabilities(
@@ -1401,6 +1423,9 @@ TEST_F(LocalizationTest, FixedCountSamplingExtendsAndCopiesStateIndependently) {
         1u);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify fixed count sampling cache round trips and rejects corruption.
+////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, FixedCountSamplingCacheRoundTripsAndRejectsCorruption) {
     const std::filesystem::path cacheFile =
         testDir / "Tables_test.bin";
@@ -1456,6 +1481,9 @@ TEST_F(LocalizationTest, FixedCountSamplingCacheRoundTripsAndRejectsCorruption) 
     EXPECT_FALSE(std::filesystem::exists(unnecessaryCache));
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify fault distribution uses resolved location probabilities.
+////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, FaultDistributionUsesResolvedLocationProbabilities) {
     const std::string noiseFile = CreateNoiseFile(
         "test_fault_distribution_resolved_probabilities.json",
@@ -1594,6 +1622,9 @@ TEST_F(
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify noise placement partitions sites without changing localization data.
+////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, NoisePlacementPartitionsSitesWithoutChangingLocalizationData) {
     const CircuitLayout layout = {
         {{"H", {{0}}}, {"I", {{1}}}},
@@ -1608,11 +1639,29 @@ TEST_F(LocalizationTest, NoisePlacementPartitionsSitesWithoutChangingLocalizatio
         {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "MixedPlacementCircuit"}}}
     };
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Localized schedule, probabilities, and sampled faults captured for a placement comparison.
+    ////////////////////////////////////////////////////////////
     struct PlacementSnapshot {
+        ////////////////////////////////////////////////////////////
+        /// @brief Localized circuit locations paired with noise-registry channel indices.
+        ////////////////////////////////////////////////////////////
         std::vector<std::pair<CircuitLocation, uint8_t>> schedule;
+        ////////////////////////////////////////////////////////////
+        /// @brief Relative physical-metric multipliers in schedule order.
+        ////////////////////////////////////////////////////////////
         std::vector<double> multipliers;
+        ////////////////////////////////////////////////////////////
+        /// @brief Fault-count/probability pairs at the test physical parameter.
+        ////////////////////////////////////////////////////////////
         std::vector<std::pair<std::size_t, double>> distribution;
+        ////////////////////////////////////////////////////////////
+        /// @brief Resolved pre/post placement for each scheduled location.
+        ////////////////////////////////////////////////////////////
         std::vector<NoisePlacement> placements;
+        ////////////////////////////////////////////////////////////
+        /// @brief Sampled site and label indices in pre/post slots.
+        ////////////////////////////////////////////////////////////
         SampledFaultConfiguration sampledFaults;
     };
 
@@ -1710,6 +1759,9 @@ TEST_F(LocalizationTest, NoisePlacementPartitionsSitesWithoutChangingLocalizatio
     AssertSampleMatchesPlacement(after);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify mixed arity fault distribution uses independent probabilities.
+////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, MixedArityFaultDistributionUsesIndependentProbabilities) {
     const CircuitLayout layout = {
         {{"H", {{0}}}, {"CNOT", {{1}, {2}}}}
@@ -1768,6 +1820,9 @@ TEST_F(LocalizationTest, MixedArityFaultDistributionUsesIndependentProbabilities
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify mixed arity fixed count sampling uses conditional odds.
+////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, MixedArityFixedCountSamplingUsesConditionalOdds) {
     const CircuitLayout layout = {
         {{"H", {{0}}}, {"CNOT", {{1}, {2}}}}
@@ -1972,17 +2027,7 @@ TEST_F(LocalizationTest, NoneRandomCircuitStrengthLocalizedFaultProbabilitiesAre
 }
 
 ///////////////////////////////////////////
-/// @brief Test for CodeCapacity localization implementation
-///
-/// This test checks the CodeCapacity localization implementation
-/// which provides code-capacity noise localization. It tests:
-/// - CodeCapacity construction and initialization
-/// - CodeCapacity specific functionality
-/// - Error handling and validation
-/// - Integration with the base interface
-///
-/// The test checks that the CodeCapacity implementation
-/// provides expected code-capacity noise localization functionality.
+/// @brief Verify factory construction and base-object access for CodeCapacity.
 ///////////////////////////////////////////
 TEST_F(LocalizationTest, CodeCapacityImplementation) {
     // Test CodeCapacity construction
@@ -1999,17 +2044,7 @@ TEST_F(LocalizationTest, CodeCapacityImplementation) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for Phenomenological localization implementation
-///
-/// This test checks the Phenomenological localization implementation
-/// which provides phenomenological noise localization. It tests:
-/// - Phenomenological construction and initialization
-/// - Phenomenological specific functionality
-/// - Error handling and validation
-/// - Integration with the base interface
-///
-/// The test checks that the Phenomenological implementation
-/// provides expected phenomenological noise localization functionality.
+/// @brief Verify factory construction and base-object access for Phenomenological.
 ///////////////////////////////////////////
 TEST_F(LocalizationTest, PhenomenologicalImplementation) {
     // Test Phenomenological construction
@@ -2033,10 +2068,8 @@ TEST_F(LocalizationTest, PhenomenologicalImplementation) {
 /// - Error handling for invalid localization schemes
 /// - Error handling for malformed input strings
 /// - Error handling for uninitialized objects
-/// - Error message validation
 ///
-/// The test checks that the Localization class provides
-/// error handling and informative error messages.
+/// Checks exception types, not exception-message contents.
 ///////////////////////////////////////////
 TEST_F(LocalizationTest, LocalizationErrorHandling) {
     // Test error handling for invalid schemes
@@ -2068,16 +2101,7 @@ TEST_F(LocalizationTest, LocalizationErrorHandling) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for Localization edge cases
-///
-/// This test checks the behavior of the Localization class
-/// in edge cases and boundary conditions. It tests:
-/// - Edge case input handling
-/// - Boundary condition behavior
-/// - Resource management
-/// - Performance characteristics
-///
-/// The test checks long-name rejection and repeated construction/access paths.
+/// @brief Check long and invalid names, whitespace trimming, and case-sensitive identifiers.
 ///////////////////////////////////////////
 TEST_F(LocalizationTest, LocalizationEdgeCases) {
     // Test with very long scheme names
@@ -2110,17 +2134,7 @@ TEST_F(LocalizationTest, LocalizationEdgeCases) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test for Localization performance characteristics
-///
-/// This test checks the performance characteristics of the
-/// Localization class. It tests:
-/// - Construction performance
-/// - Identifier generation performance
-/// - Memory usage patterns
-/// - Scalability characteristics
-///
-/// The test checks that the Localization class provides
-/// good performance characteristics for typical usage patterns.
+/// @brief Check elapsed-time limits for repeated construction and identifier generation.
 ///////////////////////////////////////////
 TEST_F(LocalizationTest, LocalizationPerformance) {
     // Test construction performance

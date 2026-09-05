@@ -765,7 +765,7 @@ std::pair<std::size_t, std::uint64_t> CliNR::CalculateCliNRParameters(
   }
   const std::size_t gateCount = CountCircuitGates(bodyCircuitLayout);
   
-  // Calculate fault locations and random stabilizers using CliNR formula
+  // Calculate the number of checks from the nonidentity gate-to-qubit ratio.
   const double gateToQubitRatio = 1.0 * gateCount / numLogicalQubits;
   const std::size_t numRandomStabilizers =
       gateToQubitRatio > 1.0
@@ -820,7 +820,7 @@ CircuitLayout CliNR::ConstructBellStatePreparationCircuit(
     encodedQubit1.push_back(1);  // Block 1
     encodedQubit2.push_back(2);  // Block 2
 
-    // Reset all resource preparation qubits to |0>
+    // Prepare block 1 in |+> and block 2 in |0>.
     bellstatePrepCircuit[0]["RX"].push_back(encodedQubit1);
     bellstatePrepCircuit[0]["RZ"].push_back(encodedQubit2);
 

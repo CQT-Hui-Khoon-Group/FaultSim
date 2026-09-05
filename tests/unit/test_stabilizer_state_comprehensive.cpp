@@ -1,12 +1,10 @@
 ////////////////////////////////////////////////////////////
-/// @file test_stabilizer_state_.cpp
+/// @file test_stabilizer_state_comprehensive.cpp
 /// @brief Tests for StabilizerState class
 ///
-/// This test file provides thorough validation of the StabilizerState class,
-/// including all single-qubit and two-qubit operations, gate equivalences,
-/// circuit construction (Bell pairs, etc.), and stabilizer formalism behavior.
-/// Tests are designed to verify correct implementation of quantum operations
-/// according to the Qiskit Clifford group conventions.
+/// Covers representative gate dispatch, selected state-equivalence checks, Bell/GHZ
+/// measurement correlations, generator access, and register growth. Several gate
+/// cases are smoke tests rather than full operator-equivalence checks.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -43,21 +41,22 @@ bool TestDebugOutputEnabled() {
 ///////////////////////////////////////////
 /// @brief Test fixture for  StabilizerState tests
 ///
-/// This fixture provides a controlled testing environment with:
-/// - Standardized test parameters for various quantum states
-/// - Helper functions for state comparison and validation
-/// - Proper cleanup to prevent test interference
-///
-/// The fixture ensures each test starts with a clean state and has access
-/// to consistent test data, making tests reproducible and isolated.
+/// Seeds the construction RNG and supplies local state-preparation and comparison
+/// helpers. States are owned by individual tests; teardown performs no cleanup.
 ///////////////////////////////////////////
 class StabilizerStateComprehensiveTest : public ::testing::Test {
 protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Initialize the per-test fixtures and test environment.
+    ////////////////////////////////////////////////////////////
     void SetUp() override {
         // Set up any common test data
         rng.seed(42); // Fixed seed for reproducible tests
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief No-op fixture hook; this fixture needs no shared cleanup.
+    ////////////////////////////////////////////////////////////
     void TearDown() override {
         // Clean up any test data
     }
@@ -151,6 +150,9 @@ protected:
         return state;
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Random engine used to construct simulator or circuit fixtures.
+    ////////////////////////////////////////////////////////////
     std::mt19937 rng;
 };
 
@@ -186,8 +188,7 @@ TEST_F(StabilizerStateComprehensiveTest, BasicConstruction) {
 ///////////////////////////////////////////
 /// @brief Test Pauli gate operations and their properties
 ///
-/// This test checks that Pauli gates (X, Y, Z) match expected behavior and
-/// satisfy expected properties like X² = Y² = Z² = I.
+/// Checks Pauli dispatch and compares X² with the initial one-qubit state.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateComprehensiveTest, PauliGates) {
     StabilizerState state(1, rng);
@@ -205,7 +206,7 @@ TEST_F(StabilizerStateComprehensiveTest, PauliGates) {
     EXPECT_NO_THROW(state.I({0}));
     
     // Test that applying a gate twice should return to original state (for some gates)
-    // This is a basic test - full verification would require state comparison
+    // Compare the X² result with an unchanged one-qubit state.
     StabilizerState state2(1, rng);
     StabilizerState state2b(1, rng);
     state2.X({0});
@@ -222,8 +223,8 @@ TEST_F(StabilizerStateComprehensiveTest, PauliGates) {
 ///////////////////////////////////////////
 /// @brief Test Hadamard gate and its properties
 ///
-/// This test checks that the Hadamard gate matches expected behavior and
-/// satisfies H² = I.
+/// Exercises H on one and three qubits, including two successive calls.
+/// The resulting state after H² is not compared with its initial state here.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateComprehensiveTest, HadamardGate) {
     StabilizerState state(1, rng);
@@ -244,8 +245,7 @@ TEST_F(StabilizerStateComprehensiveTest, HadamardGate) {
 ///////////////////////////////////////////
 /// @brief Test S gate and its properties
 ///
-/// This test checks that the S gate matches expected behavior and
-/// satisfies S⁴ = I.
+/// Exercises S and St, including four successive S calls; no S⁴ state comparison is made.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateComprehensiveTest, SGate) {
     StabilizerState state(1, rng);
@@ -310,7 +310,7 @@ TEST_F(StabilizerStateComprehensiveTest, VAndWGates) {
 ///////////////////////////////////////////
 /// @brief Test square root gates
 ///
-/// This test checks that SqrtX and SqrtXt gates match expected behavior.
+/// Exercises SqrtX and SqrtXt. The constructed SqrtX² and X states are not compared here.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateComprehensiveTest, SquareRootGates) {
     StabilizerState state(1, rng);
@@ -339,13 +339,12 @@ TEST_F(StabilizerStateComprehensiveTest, SquareRootGates) {
 ///////////////////////////////////////////
 /// @brief Test composite gates (VX, VY, VZ, etc.)
 ///
-/// This test checks that composite gates match expected behavior and
-/// are equivalent to their constituent operations.
+/// Checks that the listed composite operations complete without exceptions.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateComprehensiveTest, CompositeGates) {
     StabilizerState state(1, rng);
     
-    // Test VX gate (should be equivalent to V then X)
+    // Test VX dispatch (X followed by V).
     EXPECT_NO_THROW(state.VX({0}));
     
     // Test VY gate
@@ -363,7 +362,7 @@ TEST_F(StabilizerStateComprehensiveTest, CompositeGates) {
     // Test WZ gate
     EXPECT_NO_THROW(state.WZ({0}));
     
-    // Test HX gate (should be equivalent to H then X)
+    // Test HX dispatch (X followed by H).
     EXPECT_NO_THROW(state.HX({0}));
     
     // Test HY gate
@@ -406,7 +405,7 @@ TEST_F(StabilizerStateComprehensiveTest, CompositeGates) {
 ///////////////////////////////////////////
 /// @brief Test two-qubit gates
 ///
-/// This test checks that two-qubit gates (CNOT, CZ, XCY) match expected behavior.
+/// Checks CNOT, CZ, and XCY dispatch without comparing resulting states.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateComprehensiveTest, TwoQubitGates) {
     StabilizerState state(2, rng);
@@ -430,7 +429,7 @@ TEST_F(StabilizerStateComprehensiveTest, TwoQubitGates) {
 ///////////////////////////////////////////
 /// @brief Test reset operations
 ///
-/// This test checks that reset operations (RX, RY, RZ, etc.) match expected behavior.
+/// Checks that the listed reset operations complete without exceptions.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateComprehensiveTest, ResetOperations) {
     StabilizerState state(1, rng);
@@ -737,25 +736,25 @@ TEST_F(StabilizerStateComprehensiveTest, GateEquivalences) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test error handling and edge cases
+/// @brief Verify empty operation lists and a valid qubit index are accepted.
 ///
-/// This test checks that the class reports invalid input.
+/// No invalid-index operation is executed by this test.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateComprehensiveTest, ErrorHandling) {
     // Test operations on empty state
     StabilizerState state(0, rng);
     
-    // These should either work or throw appropriate exceptions
+    // Empty operation lists must complete without exceptions.
     EXPECT_NO_THROW({
         state.H({});
         state.X({});
         state.MZ({});
     });
     
-    // Test operations with invalid qubit indices
+    // Exercise a valid index on a one-qubit state.
     StabilizerState state2(1, rng);
     
-    // These should either work or throw appropriate exceptions
+    // The invalid-index example below is not executed.
     EXPECT_NO_THROW({
         state2.H({0}); // Valid
         // state2.H({1}); // Invalid - should throw for invalid input
@@ -831,10 +830,7 @@ TEST_F(StabilizerStateComprehensiveTest, ComplexCircuitConstruction) {
 }
 
 ///////////////////////////////////////////
-/// @brief Test performance with larger systems
-///
-/// This test checks that the StabilizerState can handle larger
-/// quantum systems efficiently.
+/// @brief Smoke-test ten-qubit gates and measurement result sizes; runtime is not measured.
 ///////////////////////////////////////////
 TEST_F(StabilizerStateComprehensiveTest, PerformanceWithLargerSystems) {
     // Test with 10 qubits

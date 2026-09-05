@@ -27,9 +27,11 @@
 #include "CircuitFile.hpp"
 #include "Memory.hpp"
 #include "Random.hpp"
+////////////////////////////////////////////////////////////
 ///******************************************///
 /// ^^^Include additional circuit files here ///
 ///******************************************///
+////////////////////////////////////////////////////////////
 
 class Noise;
 
@@ -90,8 +92,8 @@ class Circuit {
     /// @brief Constructs a unique identifier string for a given circuit layout.
     ///
     /// Converts a circuit layout name or configuration into a standardized identifier string used for
-    /// file naming, directory structure, and plotting. The returned identifier is unique for each
-    /// circuit layout and consistent across the simulation pipeline.
+    /// file naming, directory structure, and plotting. Registered types normalize
+    /// their arguments; unknown type names pass through without construction validation.
     ///
     /// @param circuitConfig Name of the circuit configuration.
     /// @param filesystemSafe Whether to sanitize the identifier for path usage.
@@ -174,9 +176,9 @@ class Circuit {
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Aggregates result matrices from the components of a circuit configuration.
     ///
-    /// Combines raw or fitted results from multiple component circuits into one result set. When
-    /// uncertainty columns are provided as {variance, lower CI, upper CI}, variance is propagated
-    /// with squared component weights and CI columns are reconstructed from the aggregate variance.
+    /// Delegates raw or fitted component results and uncertainty-column indices to
+    /// the circuit type's aggregation implementation. Its weighting and uncertainty
+    /// rules apply; this facade does not average values or CI endpoints itself.
     ///
     /// @param circuitConfig The name of the composite circuit configuration.
     /// @param componentResults A map from circuit components to the collated results.
@@ -202,7 +204,8 @@ class Circuit {
     ///
     /// @param circuitConfigs List of circuit layout identifiers (e.g., names or configs).
     /// @param circuitAttribute Attribute to be swept (e.g., "QubitCount").
-    /// @return Pair of (formatted attribute name, nested map of circuit info).
+    /// @return Pair of (formatted attribute name, group key -> concrete circuit id -> attribute value).
+    /// @throws std::invalid_argument If a component type has no sweep-attribute dispatch.
     //////////////////////////////////////////////////////////////////////////////////////////////////
     static std::pair<std::string, std::unordered_map<std::string, std::unordered_map<std::string, double>>> GetRelevantCircuitInfo(
         const std::vector<std::string>& circuitConfigs,

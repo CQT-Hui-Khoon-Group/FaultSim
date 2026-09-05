@@ -12,6 +12,9 @@
 #include <iostream>
 #include <string>
 
+////////////////////////////////////////////////////////////
+/// @brief Measure native Clifford generation at both optimization levels as register size grows.
+////////////////////////////////////////////////////////////
 TEST(
     CliffordUnitaryCircuitGenerationPerformance, LargeRegistersBothLevels) {
   for (std::uint64_t n : {128U, 256U, 512U, 1024U}) {

@@ -71,11 +71,10 @@ class EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Constructor for the EncodingBase class.
     ///
-    /// This constructor stores the encoding identifier and simulator backend used
-    /// when derived encodings materialize initialization and logical operations.
+    /// Stores the encoding identifier. Backend selection is deferred to initialization and execution.
     ///
     /// @param encodingIdentifier The identifier for the encoding scheme.
-    /// @param simulatorIdentifier Registered quantum-simulator backend identifier used for encoded-state materialization.
+    /// @param simulatorIdentifier Reserved backend argument; unused by this base constructor.
     ////////////////////////////////////////////////////////////
     explicit EncodingBase(
         const std::string& encodingIdentifier,
@@ -137,7 +136,8 @@ class EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Runs the encoding with the given noise and decoding.
     ///
-    /// This function runs the encoding with the given noise and decoding.
+    /// The base implementation only checks initialization and returns empty results;
+    /// derived implementations perform trial evolution.
     ///
     /// @param noise The noise object that determines some structures of the encoding.
     /// @param decoding The decoding object that determines some structures of the encoding.
@@ -152,11 +152,8 @@ class EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Encodes all logical circuits into their encoded forms.
     ///
-    /// This pure virtual function must be implemented by derived classes to encode
-    /// all logical circuits into their corresponding encoded circuit representations.
-    /// The function should populate `encodedCircuit` and `encodedQubitCount`
-    /// from `logicalCircuit` and initialize `encodedIdealInitalizationStates` for each
-    /// distinct initialization label when initialization is not noisy.
+    /// Calls Setup(), caches EncodeState() for each initialization when preparation is ideal,
+    /// then calls EncodeCircuit(). Derived implementations populate the encoded circuit and width.
     ///
     /// @param noise The noise object that determines some structures of the encoded circuit.
     /// @param simulatorIdentifier Quantum simulator backend for ideal-state materialization during encode.
@@ -205,7 +202,9 @@ class EncodingBase {
     /// Concrete encodings explicitly declare native and algorithmic decoder support.
     ///
     /// @param decoderIdentifiers Canonical decoder identifiers requested for the simulation.
-    /// @return True if every requested decoder is supported by this encoding.
+    /// @return True if at least one supported non-native decoder is requested; false for
+    ///         native-only or empty requests.
+    /// @throws std::invalid_argument If any requested decoder is unsupported.
     ////////////////////////////////////////////////////////////
     virtual bool CheckDecoderSupport(
         const std::vector<std::string>& decoderIdentifiers) const;
@@ -217,7 +216,7 @@ class EncodingBase {
     /// encoding-decoder combination as distance preserving.
     ///
     /// @param decoderIdentifier Canonical decoder identifier.
-    /// @return True when the decoder is guaranteed to preserve code distance.
+    /// @return Whether the combination is registered as distance preserving; no validation is run here.
     ////////////////////////////////////////////////////////////
     bool DecoderPreservesCodeDistance(
         const std::string& decoderIdentifier) const;
@@ -280,8 +279,7 @@ class EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves the identifier for the encoding scheme.
     ///
-    /// Returns a filesystem-safe name for the encoding scheme,
-    /// including type and any arguments.
+    /// Returns the stored identifier, applying path sanitization only when requested.
     ///
     /// @param filesystemSafe Whether to escape characters that are unsafe in filenames.
     /// @return A string representing the encoding scheme identifier.
@@ -329,7 +327,9 @@ class EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Per-trial signed Pauli-product sample for a noisy observable readout.
     ///
-    /// @param observable Pauli operator whose support defines the sampled product.
+    /// @param observable Pauli operator whose stored support defines the sampled product.
+    ///        Axis letters and global sign are not applied here; basis selection and sign
+    ///        adjustment are the caller's responsibility.
     /// @param measurementRegister Measured eigenvalue samples keyed by qubit coordinates
     ///        (sample sign used; @c +/-2 randomness magnitude ignored).
     /// @return Product of support outcome signs, @c +1.0 or @c -1.0, as a
@@ -362,7 +362,7 @@ class EncodingBase {
     bool noisyObservables = false;
 
     ///////////////////////////////////////////
-    /// @brief Map from initialization state names to encoded states.
+    /// @brief Map from Pauli eigenstate configurations to encoded ideal states.
     ///
     /// Stores the ideal encoded states for each initialization configuration
     /// when initialization is not noisy.
@@ -375,7 +375,7 @@ class EncodingBase {
     CircuitLayout logicalCircuit;
 
     ///////////////////////////////////////////
-    /// @brief Logical register ordering inferred from `logicalCircuit`.
+    /// @brief Logical coordinates in lexicographic order, inferred from the body or declared width.
     ///////////////////////////////////////////
     std::vector<QubitCoordinates> logicalQubits;
 
@@ -395,12 +395,12 @@ class EncodingBase {
     std::vector<std::vector<CircuitLayout>> encodedCircuit;
 
     ///////////////////////////////////////////
-    /// @brief Encoded ideal observable circuits keyed by user observable label.
+    /// @brief Ideal readout circuits keyed by initialization and observable.
     ///////////////////////////////////////////
     std::unordered_map<std::pair<PauliEigenstate, PauliOperator>, std::vector<std::vector<CircuitLayout>>> encodedIdealObservableCircuits;
 
     ///////////////////////////////////////////
-    /// @brief Encoded Hilbert space dimension (qubit count).
+    /// @brief Number of qubits in the encoded register.
     ///////////////////////////////////////////
     std::uint64_t encodedQubitCount = 0;
 

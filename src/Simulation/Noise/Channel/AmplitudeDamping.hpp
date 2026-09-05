@@ -16,47 +16,69 @@
 
 #include "ChannelBase.hpp"
 
+////////////////////////////////////////////////////////////
 /// @brief Single-qubit lowering operator @f$|0\rangle\langle 1|@f$.
+////////////////////////////////////////////////////////////
 inline const Eigen::MatrixXcd LOWER_01 =
     (Eigen::Matrix<std::complex<double>, 2, 2>() << 0, 1, 0, 0).finished();
 
+////////////////////////////////////////////////////////////
 /// @brief Single-qubit projector @f$|0\rangle\langle 0|@f$.
+////////////////////////////////////////////////////////////
 inline const Eigen::MatrixXcd PROJ_00 =
     (Eigen::Matrix<std::complex<double>, 2, 2>() << 1, 0, 0, 0).finished();
 
+////////////////////////////////////////////////////////////
 /// @brief Two-qubit projector @f$|00\rangle\langle 00|@f$.
+////////////////////////////////////////////////////////////
 inline const Eigen::MatrixXcd PROJ_00_2Q =
     (Eigen::Matrix<std::complex<double>, 4, 4>() << 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0).finished();
 
+////////////////////////////////////////////////////////////
 /// @brief Two-qubit projector @f$|01\rangle\langle 01|@f$.
+////////////////////////////////////////////////////////////
 inline const Eigen::MatrixXcd PROJ_01_2Q =
     (Eigen::Matrix<std::complex<double>, 4, 4>() << 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0).finished();
 
+////////////////////////////////////////////////////////////
 /// @brief Two-qubit projector @f$|10\rangle\langle 10|@f$.
+////////////////////////////////////////////////////////////
 inline const Eigen::MatrixXcd PROJ_10_2Q =
     (Eigen::Matrix<std::complex<double>, 4, 4>() << 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0).finished();
 
+////////////////////////////////////////////////////////////
 /// @brief Two-qubit projector @f$|11\rangle\langle 11|@f$.
+////////////////////////////////////////////////////////////
 inline const Eigen::MatrixXcd PROJ_11_2Q =
     (Eigen::Matrix<std::complex<double>, 4, 4>() << 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1).finished();
 
+////////////////////////////////////////////////////////////
 /// @brief Two-qubit jump operator @f$|00\rangle\langle 01|@f$.
+////////////////////////////////////////////////////////////
 inline const Eigen::MatrixXcd JUMP_01_TO_00 =
     (Eigen::Matrix<std::complex<double>, 4, 4>() << 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0).finished();
 
+////////////////////////////////////////////////////////////
 /// @brief Two-qubit jump operator @f$|00\rangle\langle 10|@f$.
+////////////////////////////////////////////////////////////
 inline const Eigen::MatrixXcd JUMP_10_TO_00 =
     (Eigen::Matrix<std::complex<double>, 4, 4>() << 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0).finished();
 
+////////////////////////////////////////////////////////////
 /// @brief Two-qubit jump operator @f$|10\rangle\langle 11|@f$.
+////////////////////////////////////////////////////////////
 inline const Eigen::MatrixXcd JUMP_11_TO_10 =
     (Eigen::Matrix<std::complex<double>, 4, 4>() << 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0).finished();
 
+////////////////////////////////////////////////////////////
 /// @brief Two-qubit jump operator @f$|01\rangle\langle 11|@f$.
+////////////////////////////////////////////////////////////
 inline const Eigen::MatrixXcd JUMP_11_TO_01 =
     (Eigen::Matrix<std::complex<double>, 4, 4>() << 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0).finished();
 
+////////////////////////////////////////////////////////////
 /// @brief Two-qubit jump operator @f$|00\rangle\langle 11|@f$.
+////////////////////////////////////////////////////////////
 inline const Eigen::MatrixXcd JUMP_11_TO_00 =
     (Eigen::Matrix<std::complex<double>, 4, 4>() << 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0).finished();
 
@@ -65,11 +87,17 @@ inline const Eigen::MatrixXcd JUMP_11_TO_00 =
 /// @brief Parsed argument form for the amplitude-damping channel.
 ////////////////////////////////////////////////////////////
 enum class AmplitudeDampingArgMode {
+  ////////////////////////////////////////////////////////////
   /// No optional arguments; use the default independently extended damping channel.
+  ////////////////////////////////////////////////////////////
   none,
+  ////////////////////////////////////////////////////////////
   /// One scalar modifies the second qubit's damping rate in the tensor two-qubit channel.
+  ////////////////////////////////////////////////////////////
   tensorModifier,
+  ////////////////////////////////////////////////////////////
   /// Five relative rates define the supported two-qubit transition probabilities.
+  ////////////////////////////////////////////////////////////
   generalRates,
 };
 
@@ -87,6 +115,9 @@ enum class AmplitudeDampingArgMode {
 /// - Five pipe-separated rates @f$a|b|c|d|e@f$: general two-qubit first-order damping with
 ///   @f$p=\gamma r@f$ for transitions @f$|01\rangle\to|00\rangle@f$, @f$|10\rangle\to|00\rangle@f$,
 ///   @f$|11\rangle\to|10\rangle@f$, @f$|11\rangle\to|01\rangle@f$, @f$|11\rangle\to|00\rangle@f$.
+///   The five rates are divided by their maximum before use. The strength must keep each
+///   outgoing transition probability, including their sum from |11>, at most one.
+/// Optional arguments affect only two-qubit channels; one-qubit damping is unchanged.
 ////////////////////////////////////////////////////////////
 class AmplitudeDamping : public ChannelBase {
   public:
@@ -101,10 +132,10 @@ class AmplitudeDamping : public ChannelBase {
         const std::tuple<double, double, std::size_t>& noiseRange);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Normalizes the argument format for AmplitudeDamping encoding.
+    /// @brief Normalizes the argument format for the AmplitudeDamping channel.
     ///
-    /// @param encodingArgs The encoding arguments to normalize.
-    /// @return The normalized encoding arguments.
+    /// @param encodingArgs Channel arguments to normalize.
+    /// @return The normalized channel arguments.
     ////////////////////////////////////////////////////////////
     static std::string NormalizeArgumentFormat(const std::string& encodingArgs);
 
@@ -112,8 +143,8 @@ class AmplitudeDamping : public ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Generates Kraus operators for an amplitude damping channel.
     ///
-    /// Uses the parsed damping probability to determine the Kraus
-    /// operators that model amplitude damping.
+    /// Uses dampingStrength and the parsed two-qubit mode. Arity above two is tensor-extended
+    /// only without optional arguments; parameterized modes reject those arities.
     ///
     /// @param dampingStrength The channel strength parameter, representing
     ///                        the strength of decay from the excited to ground state.
@@ -149,10 +180,10 @@ class AmplitudeDamping : public ChannelBase {
         AmplitudeDamping* channel = nullptr);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Formats a rate value as a minimal decimal string.
+    /// @brief Formats a rate with default stream precision, then removes trailing zeros when a decimal point is present.
     ///
     /// @param value Rate value to format.
-    /// @return Minimal decimal representation used in identifiers.
+    /// @return Stream-formatted identifier text after trailing-character trimming; not a lossless representation.
     ////////////////////////////////////////////////////////////
     static std::string FormatRate(double value);
 

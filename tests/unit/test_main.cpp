@@ -35,6 +35,9 @@ namespace {
 ///////////////////////////////////////////
 class TestPathEnvironment : public ::testing::Environment {
  public:
+  ////////////////////////////////////////////////////////////
+  /// @brief Initialize the per-test fixtures and test environment.
+  ////////////////////////////////////////////////////////////
   void SetUp() override {
     ApplyTestPathRedirects();
   }
@@ -44,24 +47,40 @@ class TestPathEnvironment : public ::testing::Environment {
 /// @brief Re-applies `Testing/` path redirects before every test.
 ///
 /// `Configurator` and similar code reload `Results/`, `Data/`, and `Resources/` from INI
-/// files; this listener prevents later tests from writing outside `Testing/`.
+/// files; this listener resets those globals at each test's start. A test can
+/// subsequently change them again.
 ////////////////////////////////////////////////////////////
 class TestPathResetListener : public ::testing::EmptyTestEventListener {
  public:
+  ////////////////////////////////////////////////////////////
+  /// @brief Restore the shared Testing path globals before each test; test metadata is unused.
+  ////////////////////////////////////////////////////////////
   void OnTestStart(
       const ::testing::TestInfo&) override {
     ApplyTestPathRedirects();
   }
 };
 
+////////////////////////////////////////////////////////////
+/// @brief Static registrar for the per-test path-reset listener.
+////////////////////////////////////////////////////////////
 struct TestPathResetListenerRegistrar {
+  ////////////////////////////////////////////////////////////
+  /// @brief Install the listener that restores test path globals before each test.
+  ////////////////////////////////////////////////////////////
   TestPathResetListenerRegistrar() {
     ::testing::UnitTest::GetInstance()->listeners().Append(new TestPathResetListener);
   }
 };
 
+////////////////////////////////////////////////////////////
+/// @brief Static registration of the per-test path-reset listener.
+////////////////////////////////////////////////////////////
 const TestPathResetListenerRegistrar TEST_PATH_RESET_LISTENER_REGISTRAR;
 
+////////////////////////////////////////////////////////////
+/// @brief GoogleTest-owned environment that initializes the shared test paths.
+////////////////////////////////////////////////////////////
 ::testing::Environment* const TEST_PATH_ENVIRONMENT =
     ::testing::AddGlobalTestEnvironment(new TestPathEnvironment());
 
@@ -74,6 +93,9 @@ const TestPathResetListenerRegistrar TEST_PATH_RESET_LISTENER_REGISTRAR;
 ///////////////////////////////////////////
 class MainTest : public ::testing::Test {
 protected:
+    ////////////////////////////////////////////////////////////
+  /// @brief Initialize the shared runtime paths before the test suite.
+    ////////////////////////////////////////////////////////////
     void SetUp() override {
         // Create temporary test directory
         testDir = std::filesystem::temp_directory_path() / "FaultSimMainTest";
@@ -81,11 +103,23 @@ protected:
         std::filesystem::create_directories(testDir);
     }
     
+    ////////////////////////////////////////////////////////////
+    /// @brief Remove the fixture directory and its contents.
+    ////////////////////////////////////////////////////////////
     void TearDown() override {
         // Clean up test directory
         std::filesystem::remove_all(testDir);
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Write a minimal executable-run configuration under the fixture directory.
+    ///
+    /// @param filename Fixture filename.
+    /// @param simulate Whether the generated configuration enables simulation.
+    /// @param visualize Whether the generated configuration enables visualization.
+    /// @param valid Whether to write the valid configuration variant.
+    /// @return Path to the written INI file.
+    ////////////////////////////////////////////////////////////
     std::filesystem::path WriteExecutionConfig(
         const std::string& filename,
         bool simulate,
@@ -143,6 +177,12 @@ protected:
         return configPath;
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Invoke FaultSim in the fixture directory and redirect output to FaultSim.log.
+    ///
+    /// @param configPath Configuration file passed to the executable.
+    /// @return Exit status reported by the command invocation.
+    ////////////////////////////////////////////////////////////
     int RunFaultSim(
         const std::filesystem::path& configPath) const {
         const std::filesystem::path executablePath = FAULTSIM_EXECUTABLE_PATH;
@@ -163,6 +203,9 @@ protected:
 #endif
     }
     
+    ////////////////////////////////////////////////////////////
+    /// @brief Directory holding per-test fixture files.
+    ////////////////////////////////////////////////////////////
     std::filesystem::path testDir;
 };
 
@@ -212,9 +255,7 @@ TEST_F(MainTest, ValidVisualizationExitsWithSuccess) {
 }
 
 ///////////////////////////////////////////
-/// @brief main function parameter validation
-///
-/// Verifies main function parameter validation using explicit assertions in this test.
+/// @brief Check example parameter literals and generic identifier splitting without invoking Main.
 ///////////////////////////////////////////
 TEST_F(MainTest, MainFunctionParameterValidation) {
     // Test valid parameters for the main function
@@ -258,9 +299,7 @@ TEST_F(MainTest, MainFunctionParameterValidation) {
 }
 
 ///////////////////////////////////////////
-/// @brief main function noise parameter generation
-///
-/// Verifies main function noise parameter generation using explicit assertions in this test.
+/// @brief Check manually calculated linear grids for example noise ranges.
 ///////////////////////////////////////////
 TEST_F(MainTest, MainFunctionNoiseParameterGeneration) {
     // Test various noise ranges
@@ -298,9 +337,7 @@ TEST_F(MainTest, MainFunctionNoiseParameterGeneration) {
 }
 
 ///////////////////////////////////////////
-/// @brief main function fault distribution analysis
-///
-/// Verifies main function fault distribution analysis using explicit assertions in this test.
+/// @brief Check bounds of example fault counts and noise parameters without constructing a distribution.
 ///////////////////////////////////////////
 TEST_F(MainTest, MainFunctionFaultDistributionAnalysis) {
     // Test basic fault count validation
@@ -328,9 +365,7 @@ TEST_F(MainTest, MainFunctionFaultDistributionAnalysis) {
 }
 
 ///////////////////////////////////////////
-/// @brief main function statistical computations
-///
-/// Verifies main function statistical computations using explicit assertions in this test.
+/// @brief Check finite nonnegative weighted and unweighted means for example datasets.
 ///////////////////////////////////////////
 TEST_F(MainTest, MainFunctionStatisticalComputations) {
     // Test with various data sets
@@ -367,9 +402,7 @@ TEST_F(MainTest, MainFunctionStatisticalComputations) {
 }
 
 ///////////////////////////////////////////
-/// @brief main function confidence interval calculations
-///
-/// Verifies main function confidence interval calculations using explicit assertions in this test.
+/// @brief Check that means lie within the input range; confidence levels are not used.
 ///////////////////////////////////////////
 TEST_F(MainTest, MainFunctionConfidenceIntervalCalculations) {
     // Test with various data sets and confidence levels
@@ -385,7 +418,7 @@ TEST_F(MainTest, MainFunctionConfidenceIntervalCalculations) {
     for (const auto& data : testDataSets) {
         for (const auto& confidence : confidenceLevels) {
             (void)confidence; // Suppress unused variable warning
-            // Note: ConfidenceInterval function not available, testing basic statistics instead
+            // This test exercises Mean rather than a confidence-interval estimator.
             double mean = Mean(data);
             
             // Basic validation
@@ -402,9 +435,7 @@ TEST_F(MainTest, MainFunctionConfidenceIntervalCalculations) {
 }
 
 ///////////////////////////////////////////
-/// @brief main function batch execution parameters
-///
-/// Verifies main function batch execution parameters using explicit assertions in this test.
+/// @brief Check example batch-size literals and finite arithmetic means without running batches.
 ///////////////////////////////////////////
 TEST_F(MainTest, MainFunctionBatchExecutionParameters) {
     // Test basic batch parameter validation
@@ -446,9 +477,7 @@ TEST_F(MainTest, MainFunctionBatchExecutionParameters) {
 }
 
 ///////////////////////////////////////////
-/// @brief main function parameter combination validation
-///
-/// Verifies main function parameter combination validation using explicit assertions in this test.
+/// @brief Split example identifiers across parameter combinations without constructing components.
 ///////////////////////////////////////////
 TEST_F(MainTest, MainFunctionParameterCombinationValidation) {
     // Test that parameter combinations work together
@@ -515,9 +544,7 @@ TEST_F(MainTest, MainFunctionParameterCombinationValidation) {
 }
 
 ///////////////////////////////////////////
-/// @brief main function edge cases and boundary conditions
-///
-/// Verifies main function edge cases and boundary conditions using explicit assertions in this test.
+/// @brief Check finite example values and manually generated linear-grid endpoints.
 ///////////////////////////////////////////
 TEST_F(MainTest, MainFunctionEdgeCasesAndBoundaryConditions) {
     // Test edge case parameter values
@@ -570,9 +597,7 @@ TEST_F(MainTest, MainFunctionEdgeCasesAndBoundaryConditions) {
 }
 
 ///////////////////////////////////////////
-/// @brief main function performance characteristics
-///
-/// Verifies main function performance characteristics using explicit assertions in this test.
+/// @brief Require 1,000 rounds of three identifier parses to finish within 10 milliseconds.
 ///////////////////////////////////////////
 TEST_F(MainTest, MainFunctionPerformanceCharacteristics) {
     // Test that parameter parsing is fast
@@ -599,14 +624,12 @@ TEST_F(MainTest, MainFunctionPerformanceCharacteristics) {
     auto end = std::chrono::high_resolution_clock::now();
     auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
     
-    // 1000 parses should be very fast (less than 10 milliseconds)
+    // The loop performs three parses in each of 1,000 iterations.
     EXPECT_LT(duration.count(), 10000);
 }
 
 ///////////////////////////////////////////
-/// @brief main function error handling
-///
-/// Verifies main function error handling using explicit assertions in this test.
+/// @brief Recognize invalid example literals locally without exercising production error handling.
 ///////////////////////////////////////////
 TEST_F(MainTest, MainFunctionErrorHandling) {
     // Test with invalid parameters

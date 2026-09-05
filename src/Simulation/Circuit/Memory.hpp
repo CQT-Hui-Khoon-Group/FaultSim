@@ -26,7 +26,7 @@
 #include "CircuitBase.hpp"
 
 ////////////////////////////////////////////////////////////
-/// @brief Memory composite mode that selects the worst component curve.
+/// @brief Memory composite mode that selects one worst-case state for the full curve.
 ////////////////////////////////////////////////////////////
 const std::string MEMORY_WRST = "WRST";
 
@@ -61,7 +61,7 @@ class Memory : public CircuitBase {
     /// @param noisePlacement Placement used for ordinary noisy operations.
     /// @param decompositionApproximationTolerance Relative PTM allowance for
     ///        stabilizer-channel quasi-distribution approximation.
-    /// @throws std::invalid_argument If memoryConfig contains invalid input states.
+    /// @throws std::invalid_argument If circuitIdentifier contains invalid input states.
     ////////////////////////////////////////////////////////////
     Memory(
         const std::string& circuitIdentifier,
@@ -78,9 +78,9 @@ class Memory : public CircuitBase {
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Normalizes a Memory circuit argument into canonical form.
     ///
-    /// This function ensures the argument is of the form "rho|phi" where each of `rho` and `phi`
-    /// is one of the 6 valid Pauli eigenstates: +X, -X, +Y, -Y, +Z, -Z (case-insensitive).
-    /// If valid, it returns a standardized uppercase version such as "+X|-Z".
+    /// Preserves the exact composite tokens WRST and AVG. Other arguments specify
+    /// rho or rho|phi using Pauli axes (case-insensitive) and optional signs, defaulting
+    /// to positive. An omitted projection uses rho; equal states collapse to one token.
     ///
     /// @param circuitArgs The string inside Memory(...), expected to be a state preparation and
     ///        measurement specification.
@@ -93,9 +93,10 @@ class Memory : public CircuitBase {
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Returns the component configurations for a Memory composite configuration.
     ///
-    /// If the argument is "WORST", this function returns all 36 @f$\rho|\phi@f$ combinations where
+    /// If the argument is "WRST", this function returns all 36 @f$\rho|\phi@f$ combinations where
     /// @f$\rho@f$ and @f$\phi@f$ are in {+X, -X, +Y, -Y, +Z, -Z}. If it's "AVG", it returns the six @f$\rho@f$
-    /// configurations. Otherwise, the input is assumed to be a single @f$\rho|\phi@f$ and returned as-is.
+    /// configurations. Otherwise, the input is normalized as one state or state pair.
+    /// Returned strings include Memory(...); component order is unspecified.
     ///
     /// @param circuitArgs Argument string passed to the Memory circuit config.
     /// @return A vector of Memory circuit configurations.
@@ -145,14 +146,20 @@ class Memory : public CircuitBase {
     /// Memory circuit configurations, producing a single series. Inputs may be raw collated data
     /// or fitted data; this function does not itself perform interpolation or fitting. Aggregation depends
     /// on the specified behavior:
-    ///   - "WRST": Uses worst-case weighting derived from a quadratic optimization.
+    ///   - "WRST": Selects a worst-case state at one reference point. The state is fixed
+    ///     across the curve, but its equivalent Pauli decomposition may be optimized at
+    ///     each point to reduce variance.
     ///   - "AVG": Uniformly averages across all components.
     ///
-    /// Assumes all component result matrices are aligned and have identical shape.
+    /// Restricts the inputs to their exactly shared x-values before combining them.
+    /// Column 1 is logical infidelity. Uncertainty propagation assumes independent
+    /// component estimates and fixed selected weights. CI-only inputs use their
+    /// half-width to infer variance; output intervals are symmetric normal intervals
+    /// clipped to [0,1]. Uncertainty in selecting the worst-case state is not included.
     ///
     /// @param circuitArgs Argument string indicating composite behavior ("WRST", "AVG").
     /// @param componentResults A map from circuit config strings to matrices
-    ///                         (each matrix contains [x, y, y+, y-, ...]).
+    ///                         (columns begin with x and mean; uncertainty columns are explicit).
     /// @param uncertaintyColumns Tuple of {variance column, lower-CI column, upper-CI column};
     ///        use -1 for absent columns. Variance is propagated with squared aggregation weights.
     /// @param confidenceLevel Confidence level used to decompose CI-only inputs and reconstruct CIs.
@@ -185,7 +192,9 @@ class Memory : public CircuitBase {
     ///
     /// @param alignedComponentResults Component result matrices keyed by Memory state-pair configuration.
     /// @param physicalMetricIndex Row index in each aligned component matrix.
-    /// @param valueColumn Column containing the value to place in the matrix.
+    /// @param valueColumn Column containing the value to place in the matrix. Columns
+    ///        other than 1 are treated as nonnegative: values below -1e-10 are rejected
+    ///        and smaller roundoff negatives are clamped to zero.
     /// @return Matrix indexed by input-state row and projection-state column.
     //////////////////////////////////////////////////////////////////////////////////////////////////
     static Eigen::MatrixXd BuildMemoryPairMatrixAtPhysicalMetricIndex(
@@ -208,7 +217,8 @@ class Memory : public CircuitBase {
     /// @brief Solves for the pure state with worst logical infidelity at a reference point.
     ///
     /// @param infidelityMatrix Memory pair matrix of logical infidelities.
-    /// @return Bloch-vector coefficients for the worst-case pure state.
+    /// @return Six signed projector coefficients in +X,-X,+Y,-Y,+Z,-Z order.
+    ///         Each opposite-state pair sums to 1/3; its difference is a Bloch coordinate.
     //////////////////////////////////////////////////////////////////////////////////////////////////
     static Eigen::VectorXd SolveWorstInfidelityStateWithScip(
         const Eigen::MatrixXd& infidelityMatrix);
@@ -219,7 +229,8 @@ class Memory : public CircuitBase {
     /// @param referenceInfidelityMatrix Memory pair infidelity matrix at the reference point.
     /// @param referenceVarianceMatrix Memory pair variance matrix at the reference point.
     /// @param worstInfidelity Target worst-case infidelity that must be preserved.
-    /// @return Bloch-vector coefficients for the selected minimum-variance worst-case state.
+    /// @return Six signed projector coefficients in +X,-X,+Y,-Y,+Z,-Z order,
+    ///         with each opposite-state pair summing to 1/3.
     //////////////////////////////////////////////////////////////////////////////////////////////////
     static Eigen::VectorXd SolveLowestVarianceWorstStateWithScip(
         const Eigen::MatrixXd& referenceInfidelityMatrix,
@@ -229,7 +240,8 @@ class Memory : public CircuitBase {
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Chooses the minimum-variance decomposition of an already selected pure state.
     ///
-    /// @param selectedStateCoefficients Bloch-vector coefficients of the chosen worst-case state.
+    /// @param selectedStateCoefficients Six signed projector coefficients of the chosen
+    ///        state, ordered +X,-X,+Y,-Y,+Z,-Z. Pair differences fix its Bloch vector.
     /// @param varianceMatrix Memory pair variance matrix used by the decomposition objective.
     /// @return Signed decomposition coefficients over the six Pauli eigenstate projectors.
     //////////////////////////////////////////////////////////////////////////////////////////////////

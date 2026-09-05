@@ -5,8 +5,8 @@
 /// This file contains the implementation of utility functions for quantum channel calculations
 /// including Pauli Transfer Matrix computations, Choi matrix constructions, Kraus operator
 /// manipulations, stabilizer channel calculations, distribution computations, and channel
-/// infidelity calculations. Most routines are independent helpers; a small number of
-/// optimization callbacks accept `ChannelBase` pointers to evaluate channel-specific Kraus maps.
+/// infidelity calculations. Fidelity optimization callbacks receive the Kraus
+/// operators defining the channel.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -39,6 +39,8 @@ constexpr double PTM_DISTANCE_BAND_FACTOR = 10.0;
 
 ////////////////////////////////////////////////////////////
 /// @brief Tests finiteness without relying on fast-math floating-point predicates.
+/// @param value Value to inspect.
+/// @return True unless the exponent denotes infinity or NaN.
 ////////////////////////////////////////////////////////////
 static bool IsFiniteDistributionDouble(
     double value) {
@@ -51,6 +53,11 @@ static bool IsFiniteDistributionDouble(
 
 ////////////////////////////////////////////////////////////
 /// @brief Reconstructs a PTM from labeled basis-channel coefficients.
+/// @param distribution Signed coefficients keyed by basis label.
+/// @param basisChannelPTMs Basis matrices matching the requested dimension.
+/// @param dimension Number of rows and columns of the returned PTM.
+/// @return Weighted sum of the basis matrices.
+/// @throws std::invalid_argument If a coefficient label is absent from the basis.
 ////////////////////////////////////////////////////////////
 static Eigen::MatrixXd ReconstructDistributionPTM(
     const std::unordered_map<std::string, double>& distribution,
@@ -268,7 +275,9 @@ static bool CertifyApproximateDistribution(
 /// @param numQubits Channel arity used to restrict the candidate basis search.
 /// @param exactIncumbent Exact decomposition used as the allowed-negativity baseline.
 /// @param basisChannelPTMs PTM representation of every supported basis label.
-/// @return Best certified one- or two-term conditional mixture, or @c std::nullopt.
+/// @return Best certified candidate in the searched set, preferring one term to
+///         two. Pair weights are searched on a fixed 0.1 grid, not optimized continuously.
+///         Returns @c std::nullopt if no candidate passes.
 ////////////////////////////////////////////////////////////
 static std::optional<std::unordered_map<std::string, double>>
 FindCertifiedStochasticApproximation(
@@ -3696,10 +3705,33 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
 
 namespace {
 
+////////////////////////////////////////////////////////////
+/// @brief Allowed multiplicative increase over minimum conditional negativity.
+////////////////////////////////////////////////////////////
 constexpr double STABLE_DISTRIBUTION_NEGATIVITY_FACTOR = 1.05;
+////////////////////////////////////////////////////////////
+/// @brief Primal feasibility and independent-row rank tolerance for continuation.
+////////////////////////////////////////////////////////////
 constexpr double STABLE_DISTRIBUTION_MINIMAX_PRIMAL_TOLERANCE = 1e-14;
+////////////////////////////////////////////////////////////
+/// @brief Residual tolerance used to validate the continuation solution.
+////////////////////////////////////////////////////////////
 constexpr double STABLE_DISTRIBUTION_MINIMAX_VALIDATION_TOLERANCE = 1e-7;
 
+////////////////////////////////////////////////////////////
+/// @brief Selects a restricted reconstruction close to the normalized reference coefficients.
+///
+/// Minimizes the maximum relative coefficient deviation under reconstruction and
+/// conditional-negativity constraints. Signs may change or coefficients become zero.
+/// If the LP cannot be solved, validates and returns the restricted minimum with
+/// zero entries inserted for missing reference labels.
+/// @param channelPTM Target channel PTM.
+/// @param minimumNegativityDistribution Restricted minimum establishing identity weight and L1 bound.
+/// @param referenceDistribution Signed support and normalized coefficients to continue from.
+/// @param restrictedBasis PTMs for all retained labels, including identity.
+/// @return Validated signed reconstruction on the retained support.
+/// @throws std::runtime_error If inputs or the resulting reconstruction fail validation.
+////////////////////////////////////////////////////////////
 std::unordered_map<std::string, double>
 StabilizeRestrictedDistributionByContinuation(
     const Eigen::MatrixXd& channelPTM,

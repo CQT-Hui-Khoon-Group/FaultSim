@@ -18,8 +18,11 @@
 ////////////////////////////////////////////
 /// @brief Constructs the inverse circuit layout.
 ///
+/// Reverses cycle order and substitutes registered inverse gate labels. Operations
+/// within a cycle must have disjoint support; their target order is not reversed.
 /// @param circuitLayout The circuit layout to invert.
 /// @return Inverse circuit layout.
+/// @throws std::invalid_argument If an operation has no registered Clifford inverse.
 ////////////////////////////////////////////
 CircuitLayout ConstructInverseCircuit(const CircuitLayout& circuitLayout);
 
@@ -41,6 +44,9 @@ CircuitLayout ExpandCliffordOperationToPrimitiveExecutionLayout(
 ////////////////////////////////////////////
 /// @brief Expands a Clifford circuit into primitive execution-order cycles.
 ///
+/// Serializes each operation entry's expansion within a cycle. Entry order follows
+/// the unordered operation map, so same-cycle supports must be disjoint. This does
+/// not preserve the original parallel depth or timing of idle locations.
 /// @param circuitLayout Circuit containing supported Clifford operations.
 /// @return Primitive Clifford execution layout.
 ////////////////////////////////////////////
@@ -50,6 +56,8 @@ CircuitLayout ExpandCliffordCircuitToPrimitiveExecutionLayout(
 ////////////////////////////////////////////////////////////
 /// @brief Count leading cycles that are uniform reset operations on the full register.
 ///
+/// A matching cycle contains one reset label and exactly orderedQubits in the same
+/// order. Mixed reset bases within a cycle do not match.
 /// @param layout Logical layout.
 /// @param orderedQubits Logical register ordering.
 /// @return Number of leading reset-style cycles matching the register.
@@ -61,6 +69,7 @@ std::size_t CountLeadingRegisterWidePauliResets(
 ////////////////////////////////////////////////////////////
 /// @brief Construct an interleaved circuit from multiple circuits.
 ///
+/// Appends targets sharing a label at each cycle; does not check overlapping supports.
 /// @param circuits The circuits to interleave by cycle index.
 /// @return The interleaved circuit.
 ////////////////////////////////////////////////////////////
@@ -80,6 +89,8 @@ std::set<QubitCoordinates> GetQubitCoordinates(const CircuitLayout& circuitLayou
 /// By default, each nonidentity one-qubit target and each two-qubit target pair counts once.
 /// When @p includeIdleQubits is true, each circuit qubit not used by a nonidentity operation in
 /// a cycle contributes one additional idle gate for that cycle.
+/// Register support is inferred from the layout. Labels in TWO_QUBIT_OPERATIONS
+/// count per pair; every other nonempty, nonidentity label counts per target.
 ///
 /// @param circuitLayout Circuit layout to inspect.
 /// @param includeIdleQubits Whether to count inactive qubits in every cycle.
@@ -97,6 +108,9 @@ std::size_t CountCircuitGates(
 /// @c floor(s/t)+1 gates and the remainder receive @c floor(s/t). Cycles remain chronological, but
 /// a boundary may divide a parallel cycle. Operations within a cycle are processed deterministically
 /// by operation name and stored target order.
+/// Gate-count mode discards explicit identities and cycles with no active gates.
+/// Depth mode preserves them. Always returns t layouts, including empty chunks
+/// when t exceeds the number of gates or cycles.
 ///
 /// @param circuitLayout The circuit layout to split.
 /// @param numSubcircuits The number of subcircuits to create.

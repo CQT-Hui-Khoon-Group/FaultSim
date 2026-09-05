@@ -39,8 +39,8 @@ class Depolarizing : public ChannelBase {
     /// @brief Parses the channel argument string into Pauli operator ratios for the depolarizing model.
     ///
     /// Given an argument string formatted as "X:1|Y:1|Z:1" (or any subset), returns a map of Pauli
-    /// operator names to their integer ratios. Missing operators default to 1 if no argument string
-    /// is provided, or 0 if any argument is provided explicitly.
+    /// operator names to reduced integer ratios. Missing operators default to 1 if no argument string
+    /// is provided, or 0 if any argument is provided explicitly. An omitted ratio defaults to 1.
     ///
     /// @param channelArgs Input argument string (e.g., "X:2|Z:1").
     /// @return std::unordered_map<std::string, std::size_t> mapping "X", "Y", "Z" to their specified ratios.
@@ -52,11 +52,9 @@ class Depolarizing : public ChannelBase {
     //////////////////////////////////////////////////////////////////////////////////////////////////
     /// @brief Normalizes the argument string for a depolarizing channel specification.
     ///
-    /// Converts a depolarizing channel argument string (e.g., with different decimal formats,
-    /// extraneous whitespace, or alternate delimiters) into a consistent, canonical format.
-    /// This keeps depolarizing channel identifiers unique and comparable across
-    /// the simulation pipeline. Extend this function if your depolarizing channel supports
-    /// more parameters or requires further normalization.
+    /// Parses pipe-separated integer Pauli ratios, reduces them by their greatest common
+    /// divisor, and emits nonzero entries in X, Y, Z order. Whitespace and Pauli letter
+    /// case are normalized; decimal ratios and alternate delimiters are not supported.
     ///
     /// @param channelArgs Argument string specifying depolarizing channel parameters.
     /// @return Normalized depolarizing channel argument string.
@@ -67,9 +65,9 @@ class Depolarizing : public ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves the quasi-distribution for a specified canonical WRST channel infidelity.
     ///
-    /// This function returns a precise distribution over noise operations for
-    /// the specified canonical WRST channel infidelity, derived from the exact channel model. It is
-    /// intended for scenarios where exactness is prioritized over sampling speed.
+    /// At zero approximation tolerance, uses direct Pauli probabilities for one qubit or balanced
+    /// ratios. Unequal multi-qubit ratios use numerical decomposition restricted to the Pauli basis.
+    /// Nonzero approximation tolerance delegates to ChannelBase.
     ///
     /// @param channelInfidelity Canonical WRST channel infidelity for the quasi-distribution.
     /// @param numQubits The number of qubits in the channel.
@@ -86,12 +84,18 @@ class Depolarizing : public ChannelBase {
     ///
     /// Single-qubit Pauli ratios are fixed. Multi-qubit ratios are fixed only
     /// for the equal-ratio depolarizing construction.
+    /// @param numQubits Channel arity.
+    /// @return True for one qubit or equal X/Y/Z ratios.
     ////////////////////////////////////////////////////////////
     bool HasParameterIndependentConditionalDistribution(
         std::size_t numQubits) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Resolves balanced depolarizing WRST strength analytically.
+    /// @param targetInfidelity Requested WRST channel infidelity.
+    /// @param numQubits Channel arity.
+    /// @return Total nonidentity Pauli probability; unequal ratios use the base solver.
+    /// @throws std::runtime_error If the balanced target is outside its reachable range.
     ////////////////////////////////////////////////////////////
     double ComputeChannelStrengthAtTargetInfidelity(
         double targetInfidelity,
@@ -99,6 +103,9 @@ class Depolarizing : public ChannelBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Resolves balanced depolarizing AVG strength analytically.
+    /// @param targetInfidelity Requested average channel infidelity.
+    /// @param numQubits Channel arity.
+    /// @return Total nonidentity Pauli probability; unequal ratios use the base solver.
     ////////////////////////////////////////////////////////////
     double ComputeChannelStrengthAtTargetAverageInfidelity(
         double targetInfidelity,
@@ -106,6 +113,10 @@ class Depolarizing : public ChannelBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Uses the equality of AVG and WRST for balanced depolarizing noise.
+    /// @param noiseParameter Value expressed in the requested physical metric.
+    /// @param numQubits Channel arity.
+    /// @param physicalMetric Metric identifier; other cases use the base implementation.
+    /// @return Canonical WRST infidelity, caching the strength for the balanced AVG case.
     ////////////////////////////////////////////////////////////
     double ResolveChannelInfidelity(
         double noiseParameter,
@@ -126,8 +137,8 @@ class Depolarizing : public ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Generates Kraus operators for a depolarizing channel.
     ///
-    /// Uses the parsed `channelArgs` ratios to determine the relative
-    /// probabilities of applying Pauli X, Y, and Z operations.
+    /// Balanced ratios distribute the total fault probability uniformly across every nonidentity
+    /// n-qubit Pauli. Unequal ratios tensor-extend the corresponding one-qubit Pauli channel.
     ///
     /// @param channelStrength The channel strength parameter, determining the
     ///                        probability of depolarizing noise.

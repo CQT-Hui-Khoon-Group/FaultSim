@@ -16,13 +16,17 @@
 
 namespace {
 
+  ////////////////////////////////////////////////////////////
   /// @brief Sentinel for a wire with no surviving predecessor in the cancellation pass.
+  ////////////////////////////////////////////////////////////
   constexpr std::size_t NO_OPERATION = std::numeric_limits<std::size_t>::max();
 
+  ////////////////////////////////////////////////////////////
   /// @brief Validates and converts the declared register width for native indexing.
   /// @param numQubits Requested register width.
   /// @return Width representable by both size_t and the operation's uint32_t indices.
   /// @throws std::invalid_argument If the width is zero or exceeds either representation.
+  ////////////////////////////////////////////////////////////
   std::size_t ValidateWidth(
       std::uint64_t numQubits) {
     if (numQubits == 0 || numQubits > std::numeric_limits<std::uint32_t>::max() || numQubits > std::numeric_limits<std::size_t>::max()) {
@@ -31,19 +35,23 @@ namespace {
     return static_cast<std::size_t>(numQubits);
   }
 
+  ////////////////////////////////////////////////////////////
   /// @brief Computes the number of 64-bit words needed for one packed row.
   /// @param n Number of meaningful bits in the row.
   /// @return Ceiling of n/64, without overflowing an intermediate n+63 sum.
+  ////////////////////////////////////////////////////////////
   std::size_t WordsPerRow(
       std::size_t n) {
     return n / 64 + (n % 64 != 0);
   }
 
+  ////////////////////////////////////////////////////////////
   /// @brief Checks the storage size of an n-row packed matrix.
   /// @param n Validated positive register width and row count.
   /// @param stride Positive number of words per row, obtained from WordsPerRow.
   /// @return Total word count n*stride.
   /// @throws std::length_error If the word count exceeds vector storage limits.
+  ////////////////////////////////////////////////////////////
   std::size_t MatrixWords(
       std::size_t n, std::size_t stride) {
     if (n > std::vector<std::uint64_t>().max_size() / stride) {
@@ -52,19 +60,23 @@ namespace {
     return n * stride;
   }
 
+  ////////////////////////////////////////////////////////////
   /// @brief Reads a bit from an already sized packed vector.
   /// @param bits Packed words, with low-index bits stored least-significant-bit first.
   /// @param q Bit index within the allocated storage.
   /// @return Whether the selected bit is set.
+  ////////////////////////////////////////////////////////////
   bool Bit(
       const std::vector<std::uint64_t>& bits, std::size_t q) {
     return (bits[q / 64] >> (q % 64)) & 1U;
   }
 
+  ////////////////////////////////////////////////////////////
   /// @brief Sets a sampled true bit without clearing any existing bits.
   /// @param bits Preallocated, initially zeroed packed storage.
   /// @param q Bit index within the allocated storage.
   /// @param value True sets the bit; false leaves it unchanged.
+  ////////////////////////////////////////////////////////////
   void SetBit(
       std::vector<std::uint64_t>& bits, std::size_t q, bool value) {
     if (value) {
@@ -72,23 +84,27 @@ namespace {
     }
   }
 
+  ////////////////////////////////////////////////////////////
   /// @brief Reads one entry of an already sized row-major packed matrix.
   /// @param matrix Packed matrix words.
   /// @param stride Number of words per row.
   /// @param row Row index within the allocated matrix.
   /// @param column Column bit index within the allocated row.
   /// @return Whether the selected matrix entry is set.
+  ////////////////////////////////////////////////////////////
   bool MatrixBit(
       const std::vector<std::uint64_t>& matrix, std::size_t stride, std::size_t row, std::size_t column) {
     return (matrix[row * stride + column / 64] >> (column % 64)) & 1U;
   }
 
+  ////////////////////////////////////////////////////////////
   /// @brief Sets a sampled true matrix entry without clearing existing bits.
   /// @param matrix Preallocated, initially zeroed row-major packed storage.
   /// @param stride Number of words per row.
   /// @param row Row index within the allocated matrix.
   /// @param column Column bit index within the allocated row.
   /// @param value True sets the entry; false leaves it unchanged.
+  ////////////////////////////////////////////////////////////
   void SetMatrixBit(
       std::vector<std::uint64_t>& matrix, std::size_t stride, std::size_t row, std::size_t column, bool value) {
     if (value) {
@@ -105,14 +121,18 @@ namespace {
   ////////////////////////////////////////////////////////////
   class RandomBits {
     public:
+      ////////////////////////////////////////////////////////////
       /// @brief Initializes an independent bit stream.
       /// @param seed Seed passed directly to mt19937_64.
+      ////////////////////////////////////////////////////////////
       explicit RandomBits(
           std::uint64_t seed) : generator(seed) {
       }
 
+      ////////////////////////////////////////////////////////////
       /// @brief Consumes one bit, refilling the word buffer when exhausted.
       /// @return Next pseudorandom bit in least-significant-bit-first order.
+      ////////////////////////////////////////////////////////////
       bool Next() {
         if (remaining == 0) {
           buffer = generator();
@@ -125,16 +145,24 @@ namespace {
       }
 
     private:
+      ////////////////////////////////////////////////////////////
       /// @brief Engine producing the successive 64-bit words.
+      ////////////////////////////////////////////////////////////
       std::mt19937_64 generator;
+      ////////////////////////////////////////////////////////////
       /// @brief Unconsumed bits of the current word, shifted toward bit zero.
+      ////////////////////////////////////////////////////////////
       std::uint64_t buffer = 0;
+      ////////////////////////////////////////////////////////////
       /// @brief Number of valid unconsumed bits in buffer, from zero through 64.
+      ////////////////////////////////////////////////////////////
       unsigned int remaining = 0;
   };
 
+  ////////////////////////////////////////////////////////////
   /// @brief Obtains a seed when the caller has not supplied one.
   /// @return Two random_device draws combined using 32 bits from each draw.
+  ////////////////////////////////////////////////////////////
   std::uint64_t RandomSeed() {
     std::random_device source;
     const auto high = static_cast<std::uint64_t>(source()) & 0xFFFFFFFFULL;
@@ -142,11 +170,13 @@ namespace {
     return (high << 32) | low;
   }
 
+  ////////////////////////////////////////////////////////////
   /// @brief Tests the canonical first-block restriction on a gamma off-diagonal bit.
   /// @param layers Valid-width Hadamard bits and destination-to-source permutation.
   /// @param i Lower-triangle row index.
   /// @param j Column index, strictly less than i.
   /// @return True when gamma1(i,j) may be sampled rather than forced to zero.
+  ////////////////////////////////////////////////////////////
   bool AllowsGamma1(
       const BravyiMaslovLayers& layers, std::size_t i, std::size_t j) {
     const bool hi = Bit(layers.hadamards, i);
@@ -154,11 +184,13 @@ namespace {
     return (hi && hj) || (hi && !hj && layers.permutation[i] < layers.permutation[j]) || (!hi && hj && layers.permutation[i] > layers.permutation[j]);
   }
 
+  ////////////////////////////////////////////////////////////
   /// @brief Tests the canonical first-block restriction on a delta off-diagonal bit.
   /// @param layers Valid-width Hadamard bits and destination-to-source permutation.
   /// @param i Lower-triangle row index.
   /// @param j Column index, strictly less than i.
   /// @return True when delta1(i,j) may be sampled rather than forced to zero.
+  ////////////////////////////////////////////////////////////
   bool AllowsDelta1(
       const BravyiMaslovLayers& layers, std::size_t i, std::size_t j) {
     const bool hi = Bit(layers.hadamards, i);
@@ -166,12 +198,14 @@ namespace {
     return (!hi && hj) || (hi && hj && layers.permutation[i] > layers.permutation[j]) || (!hi && !hj && layers.permutation[i] < layers.permutation[j]);
   }
 
+  ////////////////////////////////////////////////////////////
   /// @brief Validates the dimensions and unused padding of packed layer storage.
   /// @param bits Packed vector or matrix words.
   /// @param n Number of meaningful bits per row.
   /// @param rows One for a bit vector, or n for a matrix.
   /// @param stride WordsPerRow(n); rows*stride must already be representable.
   /// @throws std::invalid_argument If dimensions differ or a padding bit is nonzero.
+  ////////////////////////////////////////////////////////////
   void ValidatePacked(
       const std::vector<std::uint64_t>& bits, std::size_t n, std::size_t rows, std::size_t stride) {
     if (bits.size() != rows * stride) {
@@ -187,10 +221,12 @@ namespace {
     }
   }
 
+  ////////////////////////////////////////////////////////////
   /// @brief Checks every storage, permutation, and canonical matrix constraint.
   /// @param layers Retained sampling choices to validate before gate construction.
   /// @throws std::invalid_argument If any BravyiMaslovLayers invariant is violated.
   /// @throws std::length_error If the declared matrix storage size is unrepresentable.
+  ////////////////////////////////////////////////////////////
   void ValidateLayers(
       const BravyiMaslovLayers& layers) {
     const auto n = ValidateWidth(layers.numQubits);
@@ -224,11 +260,13 @@ namespace {
     }
   }
 
+  ////////////////////////////////////////////////////////////
   /// @brief Checks primitive gate labels, arities, and register coordinates.
   /// @param numQubits Declared positive register width.
   /// @param operations Ordered gates; an empty sequence is valid.
   /// @throws std::invalid_argument For unsupported widths or gates, out-of-range
   ///         indices, incorrect arities, or a CX with equal control and target.
+  ////////////////////////////////////////////////////////////
   void ValidateOperations(
       std::uint64_t numQubits,
       const std::vector<QuantumOperation>& operations) {
@@ -248,10 +286,12 @@ namespace {
     }
   }
 
+  ////////////////////////////////////////////////////////////
   /// @brief Appends one single-qubit primitive without additional validation.
   /// @param operations Destination sequence in execution order.
   /// @param operation OPERATION_H or OPERATION_S.
   /// @param qubit Validated target index.
+  ////////////////////////////////////////////////////////////
   void AppendSingle(
       std::vector<QuantumOperation>& operations,
       std::uint32_t operation,
@@ -259,21 +299,25 @@ namespace {
     operations.emplace_back(operation, std::vector<std::uint32_t>{qubit});
   }
 
+  ////////////////////////////////////////////////////////////
   /// @brief Appends one controlled-X primitive without additional validation.
   /// @param operations Destination sequence in execution order.
   /// @param control Validated control index.
   /// @param target Validated target index, distinct from control.
+  ////////////////////////////////////////////////////////////
   void AppendCX(
       std::vector<QuantumOperation>& operations, std::uint32_t control, std::uint32_t target) {
     operations.emplace_back(OPERATION_CX, std::vector<std::uint32_t>{control, target});
   }
 
+  ////////////////////////////////////////////////////////////
   /// @brief Expands a retained Hadamard-free Borel block into primitive gates.
   /// @param operations Destination sequence; existing gates remain before this block.
   /// @param n Validated register width.
   /// @param gamma Validated symmetric packed phase matrix: CZ off diagonal, S on diagonal.
   /// @param delta Validated unit-lower-triangular packed matrix selecting CX gates.
   /// @note Emits increasing-control CNOTs, then H-CX-H expansions of CZ, then S.
+  ////////////////////////////////////////////////////////////
   void AppendBorel(
       std::vector<QuantumOperation>& operations, std::size_t n, const std::vector<std::uint64_t>& gamma, const std::vector<std::uint64_t>& delta) {
     const auto stride = WordsPerRow(n);

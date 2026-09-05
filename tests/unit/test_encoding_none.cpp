@@ -40,15 +40,25 @@
 /// Same layout as CliNR sweep helpers: stores aggregate statistics over trials at one fault count.
 ////////////////////////////////////////////////////////////
 struct FaultSweepPoint {
+  ////////////////////////////////////////////////////////////
   /// @brief Number of faults injected per trial at this sweep coordinate.
+  ////////////////////////////////////////////////////////////
   std::size_t faultCount = 0;
+  ////////////////////////////////////////////////////////////
   /// @brief Sample mean of the observed expectation over trials.
+  ////////////////////////////////////////////////////////////
   double mean = 0.0;
+  ////////////////////////////////////////////////////////////
   /// @brief Unbiased sample variance of the expectation across trials.
+  ////////////////////////////////////////////////////////////
   double variance = 0.0;
+  ////////////////////////////////////////////////////////////
   /// @brief Lower error-bar endpoint (mean minus one standard deviation, clamped to `[0,1]`).
+  ////////////////////////////////////////////////////////////
   double lower = 0.0;
+  ////////////////////////////////////////////////////////////
   /// @brief Upper error-bar endpoint (mean plus one standard deviation, clamped to `[0,1]`).
+  ////////////////////////////////////////////////////////////
   double upper = 0.0;
 };
 
@@ -394,8 +404,7 @@ TEST(
 ///////////////////////////////////////////
 /// @brief None: initialize/encode/run with non-noisy init/obs
 ///
-/// Checks end-to-end flow when logical-level resets/measurements are treated
-/// as non-noisy by the localization policy (e.g., CircuitLevel at the logical level).
+/// Checks end-to-end flow with explicitly ideal initialization and observable flags.
 /// Checks:
 /// - Initialize succeeds and sets flags to non-noisy
 /// - EncodeCircuits runs without error
@@ -439,15 +448,7 @@ TEST(NoneEncoding, InitializeEncodeRun_NoNoiseOnInitOrObs) {
 }
 
 ///////////////////////////////////////////
-/// @brief None: localization-dependent noisy init/obs flag paths
-///
-/// Uses an alternate noise scheme to exercise code paths where localization may
-/// mark initialization and/or observables as noisy. Checks:
-/// - Initialize/EncodeCircuits do not throw
-/// - Run executes regardless of noisy flag combination
-///
-/// Note: This test does not assert specific flag values as they are determined
-/// by localization policies; the goal is stable behavior.
+/// @brief Initialize, encode, and run with a zero-strength amplitude-damping model and ideal SPAM.
 ///////////////////////////////////////////
 TEST(NoneEncoding, InitializeWithNoisyInitAndObservable) {
   std::tuple<double, double, std::size_t> noiseRange{0.0, 0.0, 1};
@@ -463,7 +464,7 @@ TEST(NoneEncoding, InitializeWithNoisyInitAndObservable) {
 
   enc().Initialize(circuitLayouts, initObs, noise, false, false);
 
-  // Flags are implementation-derived; just ensure paths execute without throwing
+  // Initialization and observable flags are explicitly false above.
   EXPECT_NO_THROW({ enc().EncodeCircuits(noise); });
 
   Decoding decoding({"MWPM"});
@@ -471,7 +472,7 @@ TEST(NoneEncoding, InitializeWithNoisyInitAndObservable) {
 }
 
 ///////////////////////////////////////////
-/// @brief In an ideal (noiseless) setup, None expectation should always be 1.
+/// @brief Verify unit fidelity for a noiseless register-wide identity body.
 ///////////////////////////////////////////
 TEST(NoneEncoding, IdealCaseAlwaysUnityExpectation) {
   std::tuple<double, double, std::size_t> noiseRange{0.0, 0.0, 1};
@@ -649,7 +650,7 @@ TEST(NoneEncoding, FaultCountSweepTracksExpectationWithIncreasingFaults) {
 /// @brief None: helper utilities (Clone and NormalizeArgumentFormat)
 ///
 /// Validates:
-/// - Clone returns a non-null deep copy
+/// - Clone returns a non-null object
 /// - NormalizeArgumentFormat enforces no-argument policy for None
 ///////////////////////////////////////////
 TEST(NoneEncoding, CloneAndArgNormalization) {
@@ -664,8 +665,14 @@ TEST(NoneEncoding, CloneAndArgNormalization) {
   EXPECT_THROW({ (void)None::NormalizeArgumentFormat("default"); }, std::invalid_argument);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Direct-encoding tests parameterized by simulator backend.
+////////////////////////////////////////////////////////////
 class NoneSimulatorBackendTest : public ::testing::TestWithParam<std::string> {};
 
+////////////////////////////////////////////////////////////
+/// @brief Verify small register z readout all backends.
+////////////////////////////////////////////////////////////
 TEST_P(NoneSimulatorBackendTest, SmallRegisterZReadoutAllBackends) {
   const std::string& simulatorIdentifier = GetParam();
   constexpr std::size_t numQubits = 3;
@@ -726,6 +733,9 @@ TEST_P(
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Register StabilizerState, StateVector, and DensityMatrix backend cases.
+////////////////////////////////////////////////////////////
 INSTANTIATE_TEST_SUITE_P(
     AllSimulatorBackends,
     NoneSimulatorBackendTest,

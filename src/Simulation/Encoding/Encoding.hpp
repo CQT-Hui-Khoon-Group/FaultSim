@@ -29,9 +29,11 @@
 #include "RotatedSurfaceCode.hpp"
 #include "SteaneCode.hpp"
 #include "CliNR.hpp"
+////////////////////////////////////////////////////////////
 ///**************************************************///
 /// ^^^Include additional encoding scheme files here ///
 ///**************************************************///
+////////////////////////////////////////////////////////////
 
 ////////////////////////////////////////////////////////////
 /// @brief Encoding submodule names accepted by dynamic encoding construction.
@@ -70,11 +72,10 @@ class Encoding {
         const std::string& simulatorIdentifier = "StabilizerState");
 
     //////////////////////////////////////////////////////////////////////////////////////////////////
-    /// @brief Constructs a unique identifier string for a given encoding configuration.
+    /// @brief Normalizes a registered encoding identifier through its derived argument formatter.
     ///
     /// Converts an encoding name or configuration into a standardized identifier string used for
-    /// file naming, directory structure, and plotting. The returned identifier is unique for each
-    /// encoding and consistent across the simulation pipeline.
+    /// file naming, directory structure, and plotting. Unknown encoding types are rejected.
     ///
     /// @param encodingScheme Name or configuration of the encoding scheme.
     /// @param filesystemSafe Whether to sanitize the identifier for path usage.
@@ -115,7 +116,8 @@ class Encoding {
     ///
     /// Used when a parent configuration maps to several runs that must be fused for collation or
     /// visualization. Registered composite encodings provide their own combination policy. A single
-    /// component is returned unchanged; multiple components without a registered policy are rejected.
+    /// component without a registered policy is returned unchanged; zero or multiple components
+    /// without a policy are rejected. Registered policies handle even single-component input.
     ///
     /// @param parentEncodingScheme The parent (possibly composite) encoding string; used to select a policy.
     /// @param circuitConfig Concrete circuit whose component data is being aggregated.
@@ -195,7 +197,7 @@ class Encoding {
     /// its methods via dot-syntax (e.g. `enc().SomeMethod()`).
     ///
     /// @return Reference to the underlying EncodingBase object.
-    /// @throws std::runtime_error if the Encoding has not been initialized.
+    /// @throws std::runtime_error If implementation ownership is empty, such as after a move.
     ////////////////////////////////////////////////////////////
     EncodingBase& operator()();
 
@@ -206,7 +208,7 @@ class Encoding {
     /// to the contained EncodingBase, for calling only `const`-qualified methods.
     ///
     /// @return Const reference to the underlying EncodingBase object.
-    /// @throws std::runtime_error if the Encoding has not been initialized.
+    /// @throws std::runtime_error If implementation ownership is empty, such as after a move.
     ////////////////////////////////////////////////////////////
     const EncodingBase& operator()() const;
 

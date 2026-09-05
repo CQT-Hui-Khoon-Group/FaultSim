@@ -37,10 +37,15 @@ class Unitary : public ChannelBase {
         const std::tuple<double, double, std::size_t>& noiseRange);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Normalizes the argument format for Unitary encoding.
+    /// @brief Normalizes the argument format for the Unitary channel.
     ///
-    /// @param encodingArgs The encoding arguments to normalize.
-    /// @return The normalized encoding arguments.
+    /// Accepts an axis X/Y/Z or unsigned cache index, optionally followed by three nonnegative
+    /// integer weights for A tensor I, I tensor A, and A tensor A. Weights are reduced by their
+    /// greatest common divisor; the default 0|0|1 suffix is omitted. Numeric indices name cached
+    /// random axes and do not seed the random engine.
+    ///
+    /// @param encodingArgs Channel arguments to normalize.
+    /// @return The normalized channel arguments.
     ////////////////////////////////////////////////////////////
     static std::string NormalizeArgumentFormat(const std::string& encodingArgs);
 
@@ -57,7 +62,7 @@ class Unitary : public ChannelBase {
     ///        requested WRST channel infidelity.
     ///
     /// Uses the exact spectral-diameter expression for supported
-    /// one- and two-qubit unitary generators.
+    /// one- and two-qubit unitary generators; other arities delegate to ChannelBase.
     ///
     /// @param targetInfidelity Requested WRST channel infidelity.
     /// @param numQubits Channel arity.
@@ -75,7 +80,7 @@ class Unitary : public ChannelBase {
     ///
     /// Uses a closed inverse when the generator has the required
     /// two-level spectrum and otherwise applies safeguarded root
-    /// finding to the exact spectral trace expression.
+    /// finding to the exact spectral trace expression. Other arities delegate to ChannelBase.
     ///
     /// @param targetInfidelity Requested AVG channel infidelity.
     /// @param numQubits Channel arity.
@@ -182,8 +187,7 @@ class Unitary : public ChannelBase {
     /// @brief Parses the `channelArgs` string to determine if a
     ///        fixed or random rotation axis is specified.
     ///
-    /// @param args The input argument string specifying 'X', 'Y', 'Z'
-    ///             or an integer for random rotation.
+    /// @param args Normalized axis/cache index, optionally followed by AI|IA|AA integer weights.
     ////////////////////////////////////////////////////////////
     void ParseRotation(
         const std::string& args);
@@ -191,12 +195,20 @@ class Unitary : public ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Loads or generates random angles for rotation,
     ///        ensuring angles are saved for future reuse.
+    ///
+    /// RandomRotationAngles.txt stores theta and phi as whitespace-separated decimal values
+    /// under the unweighted rotation identifier. Weighted variants therefore share that axis.
+    /// Regeneration also saves the current variant's one- and two-qubit stable regions.
     ////////////////////////////////////////////////////////////
     void SetRandomRotation();
 
     ////////////////////////////////////////////////////////////
-    /// @brief Generates valid random rotation angles for the unitary
-    ///        noise model, ensuring the angles meet specific criteria.
+    /// @brief Tries up to 200 random axes, retaining one with valid generators and stable decompositions.
+    ///
+    /// Proposes theta and phi from scaled normal samples, not a uniform sphere distribution.
+    /// Checks both arities and tests restricted-distribution normalization and nonzero negativity
+    /// on a fixed infidelity grid. Successful stable regions are retained in memory.
+    /// @throws std::runtime_error If no candidate passes within the attempt limit.
     ////////////////////////////////////////////////////////////
     void GenerateRandomRotation();
 
@@ -204,7 +216,8 @@ class Unitary : public ChannelBase {
     /// @brief Generates Kraus operators for a unitary channel.
     ///
     /// Creates Kraus operators for a unitary rotation about the
-    /// specified axis or random unitary axis.
+    /// specified axis or random unitary axis. For two qubits, exponentiates the weighted
+    /// AI + IA + AA generator; other arities tensor-extend the one-qubit rotation.
     ///
     /// @param channelStrength The rotation strength parameter, controlling
     ///                        the angle of rotation.

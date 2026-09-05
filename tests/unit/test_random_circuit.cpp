@@ -33,6 +33,9 @@
 
 namespace {
 
+////////////////////////////////////////////////////////////
+/// @brief Worst-case channel-infidelity metric used by this fixture.
+////////////////////////////////////////////////////////////
 constexpr const char* DEFAULT_PHYSICAL_METRIC = "ChannelInfidelity(WRST)";
 
 ////////////////////////////////////////////////////////////
@@ -121,7 +124,7 @@ TEST(RandomCircuit, ParseAttributes_Invalid) {
 }
 
 ///////////////////////////////////////////
-/// @brief NormalizeArgumentFormat idempotence on standard forms
+/// @brief Normalization accepts the supplied standard forms without throwing.
 ///////////////////////////////////////////
 TEST(RandomCircuit, NormalizeArgumentFormat_Idempotent) {
   // These strings already follow the documented compact specs
@@ -174,7 +177,7 @@ TEST(RandomCircuit, AggregateData_Average) {
 }
 
 ///////////////////////////////////////////
-/// @brief Aggregation propagates variance with squared uniform weights and rebuilds CIs.
+/// @brief Aggregation combines estimator and finite-ensemble variance and rebuilds CIs.
 ///////////////////////////////////////////
 TEST(RandomCircuit, AggregateData_PropagatesVarianceAndConfidenceIntervals) {
   const double zScore = NormalDistributionQuantile(95.0);
@@ -217,7 +220,7 @@ TEST(RandomCircuit, GenerateRandomUniformCliffordCircuit_Structure) {
   // At most D cycles
   const std::size_t expectedDepth = D;
   EXPECT_LE(layout.size(), expectedDepth);
-  // No qubit participates in more than one gate per cycle
+  // Check visited targets for reuse and require distinct CNOT endpoints.
   for (const auto& cycle : layout) {
     std::set<std::uint16_t> used;
     for (const auto& [op, qubits] : cycle) {
@@ -236,7 +239,7 @@ TEST(RandomCircuit, GenerateRandomUniformCliffordCircuit_Structure) {
 }
 
 ///////////////////////////////////////////
-/// @brief Brickwork random Clifford: layer alternation pattern
+/// @brief Brickwork generation preserves depth and uses valid target indices.
 ///////////////////////////////////////////
 TEST(RandomCircuit, GenerateBrickworkCliffordCircuit_Structure) {
   int N = 4, D = 6;
@@ -278,6 +281,9 @@ TEST(RandomCircuit, GetRandomCircuit_FromAttributes) {
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify logical qubit and gate count uses generated circuit body.
+////////////////////////////////////////////////////////////
 TEST(RandomCircuit, LogicalQubitAndGateCountUsesGeneratedCircuitBody) {
   const std::string randomConfig = "Brickwork|3|5|92002";
   const auto [layout, numQubits, depth] =
@@ -361,7 +367,7 @@ TEST(RandomCircuit, GetRandomCircuit_ClearDataRandomRegeneratesSelectedFile) {
 ///////////////////////////////////////////
 TEST(RandomCircuit, ConstructAndClone) {
   std::tuple<double, double, std::size_t> noiseRange{0.0, 0.0, 1};
-  // Use a small Uniform config unlikely to require external tooling
+  // Use a small Uniform configuration.
   EXPECT_NO_THROW({
     Random rnd(
       "Random(Uniform|3|2|17|1)",
@@ -503,12 +509,27 @@ TEST(
 /// - Create a StabilizerState with matching qubit count
 /// - Evolve the state forward by the circuit
 /// - Construct the inverse circuit and evolve by it
-/// - Verify the final state's inner product with the initial equals 2^{-n/2}
-///   (StabilizerState::InnerProduct is normalized by 2^{n/2}).
+/// - Verify the final state's inner product with the initial equals one.
 ///////////////////////////////////////////
 TEST(RandomCircuit, CliffordRoundTripWithInverse) {
   // Test matrix: (type, numQubits list, depth list (if relevant))
-  struct Case { std::string type; std::vector<std::size_t> qubits; std::vector<std::size_t> depths; };
+  ////////////////////////////////////////////////////////////
+  /// @brief Circuit family and dimensions for a round-trip test case.
+  ////////////////////////////////////////////////////////////
+  struct Case {
+    ////////////////////////////////////////////////////////////
+    /// @brief Random-circuit family: Uniform, Brickwork, or Unitary.
+    ////////////////////////////////////////////////////////////
+    std::string type;
+    ////////////////////////////////////////////////////////////
+    /// @brief Register widths exercised for this family.
+    ////////////////////////////////////////////////////////////
+    std::vector<std::size_t> qubits;
+    ////////////////////////////////////////////////////////////
+    /// @brief Cycle counts; unused for the Unitary family.
+    ////////////////////////////////////////////////////////////
+    std::vector<std::size_t> depths;
+  };
   std::vector<Case> cases = {
     {"Uniform",   {1, 2, 3}, {1, 2, 3}},
     {"Brickwork", {2, 3, 4}, {2, 3, 4}},
@@ -563,6 +584,7 @@ TEST(RandomCircuit, CliffordRoundTripWithInverse) {
 ///
 /// Defaults (`N=24`, `D=72`) keep CI/runtime reasonable. Override with environment variables:
 /// `FAULTSIM_STRESS_RANDOM_N`, `FAULTSIM_STRESS_RANDOM_D` (positive integers) for heavier local runs.
+/// Qubit count is clamped to [2, 512] and depth to [1, 100000].
 ///////////////////////////////////////////
 TEST(RandomCircuit, GenerationStress_DeepManyQubits) {
   std::uint64_t nq = StressParamFromEnv("FAULTSIM_STRESS_RANDOM_N", 24);

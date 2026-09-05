@@ -2,8 +2,8 @@
 /// @file test_simulator.cpp
 /// @brief Tests for simulator-facing workflows and stabilizer-backed experiment glue code
 ///
-/// Covers construction, temporary resource handling, and integration points between the
-/// simulator layer and filesystem-backed configuration used in unit scenarios.
+/// Covers backend ownership, measurement RNGs, resets, noise placement, and template
+/// dispatch. Legacy statistics cases exercise Mean independently of simulation.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -38,25 +38,46 @@
 ///////////////////////////////////////////
 class SimulatorTest : public ::testing::Test {
 protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Initialize the per-test fixtures and test environment.
+    ////////////////////////////////////////////////////////////
     void SetUp() override {
         // Create temporary test directory
         testDir = std::filesystem::temp_directory_path() / "FaultSimSimulatorTest";
         std::filesystem::create_directories(testDir);
     }
     
+    ////////////////////////////////////////////////////////////
+    /// @brief Remove the fixture's temporary directory.
+    ////////////////////////////////////////////////////////////
     void TearDown() override {
         std::filesystem::remove_all(testDir);
     }
     
+    ////////////////////////////////////////////////////////////
+    /// @brief Directory holding per-test fixture files.
+    ////////////////////////////////////////////////////////////
     std::filesystem::path testDir;
 };
 
 namespace {
 
+////////////////////////////////////////////////////////////
+/// @brief Build a positive Pauli on qubit {0}.
+///
+/// @param basis Pauli basis.
+/// @return Operator in the requested basis.
+////////////////////////////////////////////////////////////
 PauliOperator SingleQubitPauli(const char basis) {
     return PauliOperator{false, {{{0}, basis}}};
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Prepare balanced reset-basis outcomes from an initially all-zero register.
+///
+/// @param simulator Simulator used for the test operation.
+/// @param resetOperation Reset primitive whose measurement basis is tested.
+////////////////////////////////////////////////////////////
 void PrepareStateRandomInResetBasis(
     SimulatorBase& simulator,
     const std::string& resetOperation) {
@@ -65,11 +86,18 @@ void PrepareStateRandomInResetBasis(
     }
 }
 
+////////////////////////////////////////////////////////////
 /// @brief Samples repeated random Z measurements from freshly prepared @f$|+\rangle@f$ states.
 ///
 /// Each iteration first resets the qubit to @f$|0\rangle@f$. The reset is deterministic after
 /// the preceding Z measurement, so only the subsequent random Z measurement consumes the
-/// backend's measurement RNG.
+/// backend's measurement RNG after the first iteration. The initial reset may
+/// also consume randomness if the supplied state is not a Z eigenstate.
+///
+/// @param simulator One-qubit simulator reset and measured repeatedly.
+/// @param sampleCount Number of balanced Z measurements to collect.
+/// @return Measurement bits: true denotes eigenvalue -1, false denotes +1.
+////////////////////////////////////////////////////////////
 std::vector<bool> SamplePlusStateMeasurementSequence(
     Simulator& simulator,
     const std::size_t sampleCount) {
@@ -87,8 +115,6 @@ std::vector<bool> SamplePlusStateMeasurementSequence(
 
 ///////////////////////////////////////////
 /// @brief Simulator construction and basic functionality
-///
-/// Verifies Simulator construction and basic functionality using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(SimulatorTest, SimulatorConstruction) {
     EXPECT_NO_THROW(Simulator("StabilizerState", 2));
@@ -96,12 +122,18 @@ TEST_F(SimulatorTest, SimulatorConstruction) {
     EXPECT_NO_THROW(Simulator("DensityMatrix", 2));
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify simulator identifier query.
+////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, SimulatorIdentifierQuery) {
     EXPECT_EQ(Simulator("StabilizerState", 2).GetSimulatorIdentifier(), "StabilizerState");
     EXPECT_EQ(Simulator("StateVector", 2).GetSimulatorIdentifier(), "StateVector");
     EXPECT_EQ(Simulator("DensityMatrix", 2).GetSimulatorIdentifier(), "DensityMatrix");
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify measurement rng explicit seeds are backend local and reproducible.
+////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, MeasurementRngExplicitSeedsAreBackendLocalAndReproducible) {
   const std::vector<std::string> simulatorIdentifiers = {
       "StabilizerState",
@@ -130,6 +162,9 @@ TEST_F(SimulatorTest, MeasurementRngExplicitSeedsAreBackendLocalAndReproducible)
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify cached state copies can receive independent measurement streams.
+////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, CachedStateCopiesCanReceiveIndependentMeasurementStreams) {
   const std::vector<std::string> simulatorIdentifiers = {
       "StabilizerState",
@@ -157,6 +192,9 @@ TEST_F(SimulatorTest, CachedStateCopiesCanReceiveIndependentMeasurementStreams) 
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify measurement rng reseeding preserves state and bookkeeping.
+////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, MeasurementRngReseedingPreservesStateAndBookkeeping) {
   const std::vector<std::string> simulatorIdentifiers = {
       "StabilizerState",
@@ -186,6 +224,9 @@ TEST_F(SimulatorTest, MeasurementRngReseedingPreservesStateAndBookkeeping) {
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify deterministic measurements do not advance measurement rng.
+////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, DeterministicMeasurementsDoNotAdvanceMeasurementRng) {
   const std::vector<std::string> simulatorIdentifiers = {
       "StabilizerState",
@@ -209,6 +250,9 @@ TEST_F(SimulatorTest, DeterministicMeasurementsDoNotAdvanceMeasurementRng) {
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify measurement sampling matches balanced born probability.
+////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, MeasurementSamplingMatchesBalancedBornProbability) {
   const std::vector<std::string> simulatorIdentifiers = {
       "StabilizerState",
@@ -229,10 +273,25 @@ TEST_F(SimulatorTest, MeasurementSamplingMatchesBalancedBornProbability) {
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify single qubit resets prepare requested eigenstates for all backends.
+////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, SingleQubitResetsPrepareRequestedEigenstatesForAllBackends) {
+    ////////////////////////////////////////////////////////////
+    /// @brief Reset primitive and the expected Pauli eigenstate it prepares.
+    ////////////////////////////////////////////////////////////
     struct ResetCase {
+        ////////////////////////////////////////////////////////////
+        /// @brief Reset primitive to apply.
+        ////////////////////////////////////////////////////////////
         std::string operation;
+        ////////////////////////////////////////////////////////////
+        /// @brief Pauli basis in which the resulting state is checked.
+        ////////////////////////////////////////////////////////////
         char basis;
+        ////////////////////////////////////////////////////////////
+        /// @brief Expected Pauli eigenvalue after reset, +1 or -1.
+        ////////////////////////////////////////////////////////////
         double expectedExpectation;
     };
 
@@ -277,6 +336,9 @@ TEST_F(SimulatorTest, SingleQubitResetsPrepareRequestedEigenstatesForAllBackends
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify noise placement orders ordinary gates and overrides reset and measurement.
+////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, NoisePlacementOrdersOrdinaryGatesAndOverridesResetAndMeasurement) {
     if (!isQuESTEnvInit()) {
         initQuESTEnv();
@@ -409,6 +471,9 @@ TEST_F(SimulatorTest, NoisePlacementOrdersOrdinaryGatesAndOverridesResetAndMeasu
     }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify copy from encoded ideal simulator.
+////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, CopyFromEncodedIdealSimulator) {
     Simulator ideal("StabilizerState", 2);
     Simulator trial("StabilizerState", 2);
@@ -417,12 +482,18 @@ TEST_F(SimulatorTest, CopyFromEncodedIdealSimulator) {
     EXPECT_EQ(trial().GetNumQubits(), ideal().GetNumQubits());
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify default constructed has no backend.
+////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, DefaultConstructedHasNoBackend) {
     Simulator empty;
     EXPECT_FALSE(empty.HasBackend());
     EXPECT_THROW(empty(), std::logic_error);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify copy assign populates default constructed.
+////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, CopyAssignPopulatesDefaultConstructed) {
     Simulator ideal("StabilizerState", 2);
     Simulator trial;
@@ -432,6 +503,9 @@ TEST_F(SimulatorTest, CopyAssignPopulatesDefaultConstructed) {
     EXPECT_EQ(trial().GetNumQubits(), ideal().GetNumQubits());
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify copy from empty simulator stays empty.
+////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, CopyFromEmptySimulatorStaysEmpty) {
     Simulator empty;
     Simulator copy(empty);
@@ -439,6 +513,9 @@ TEST_F(SimulatorTest, CopyFromEmptySimulatorStaysEmpty) {
     EXPECT_THROW(copy(), std::logic_error);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify moved from has no backend.
+////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, MovedFromHasNoBackend) {
     Simulator source("StabilizerState", 2);
     Simulator moved(std::move(source));
@@ -447,14 +524,15 @@ TEST_F(SimulatorTest, MovedFromHasNoBackend) {
     EXPECT_THROW(source(), std::logic_error);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify simulator invalid identifier.
+////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, SimulatorInvalidIdentifier) {
     EXPECT_THROW(Simulator("QuestBackend", 2), std::invalid_argument);
 }
 
 ///////////////////////////////////////////
-/// @brief simulator parameter validation
-///
-/// Verifies simulator parameter validation using explicit assertions in this test.
+/// @brief Smoke-test stabilizer construction for positive qubit counts one through five.
 ///////////////////////////////////////////
 TEST_F(SimulatorTest, SimulatorParameterValidation) {
     // Test StabilizerState parameter validation
@@ -470,8 +548,6 @@ TEST_F(SimulatorTest, SimulatorParameterValidation) {
 
 ///////////////////////////////////////////
 /// @brief simulator statistical computations
-///
-/// Verifies simulator statistical computations using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(SimulatorTest, SimulatorStatisticalComputations) {
     // Test statistical functions using available Statistics functions
@@ -496,12 +572,12 @@ TEST_F(SimulatorTest, SimulatorStatisticalComputations) {
 }
 
 ///////////////////////////////////////////
-/// @brief simulator confidence interval calculations
+/// @brief Check finite bounded means while iterating unused confidence-level labels.
 ///
-/// Verifies simulator confidence interval calculations using explicit assertions in this test.
+/// Despite its historical name, this test does not construct confidence intervals.
 ///////////////////////////////////////////
 TEST_F(SimulatorTest, SimulatorConfidenceIntervalCalculations) {
-    // Note: ConfidenceInterval function not available, testing basic statistics instead
+    // Only Mean is exercised here; confidence labels do not affect the calculation.
     std::vector<std::vector<double>> testDataSets = {
         {1.0, 2.0, 3.0, 4.0, 5.0},
         {0.1, 0.2, 0.3, 0.4, 0.5},
@@ -528,12 +604,10 @@ TEST_F(SimulatorTest, SimulatorConfidenceIntervalCalculations) {
 }
 
 ///////////////////////////////////////////
-/// @brief simulator batch execution parameters
-///
-/// Verifies simulator batch execution parameters using explicit assertions in this test.
+/// @brief Check Mean on all-one vectors with representative batch lengths.
 ///////////////////////////////////////////
 TEST_F(SimulatorTest, SimulatorBatchExecutionParameters) {
-    // Test batch size validation
+    // Exercise several positive vector lengths, without invoking batch execution.
     std::vector<std::size_t> validBatchSizes = {1, 10, 100, 1000, 10000};
     
     for (std::size_t batchSize : validBatchSizes) {
@@ -547,9 +621,7 @@ TEST_F(SimulatorTest, SimulatorBatchExecutionParameters) {
 }
 
 ///////////////////////////////////////////
-/// @brief simulator convergence threshold validation
-///
-/// Verifies simulator convergence threshold validation using explicit assertions in this test.
+/// @brief Check example threshold bounds and a fixed mean; no convergence path is exercised.
 ///////////////////////////////////////////
 TEST_F(SimulatorTest, SimulatorConvergenceThresholdValidation) {
     // Test convergence threshold validation
@@ -559,7 +631,7 @@ TEST_F(SimulatorTest, SimulatorConvergenceThresholdValidation) {
         EXPECT_GT(threshold, 0.0);
         EXPECT_LE(threshold, 1.0);
         
-        // Test that threshold affects statistical precision
+        // The threshold is not passed to this fixed-data mean calculation.
         std::vector<double> testData = {1.0, 2.0, 3.0, 4.0, 5.0};
         double mean = Mean(testData);
         EXPECT_NEAR(mean, 3.0, 1e-10);
@@ -568,8 +640,6 @@ TEST_F(SimulatorTest, SimulatorConvergenceThresholdValidation) {
 
 ///////////////////////////////////////////
 /// @brief simulator error handling and edge cases
-///
-/// Verifies simulator error handling and edge cases using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(SimulatorTest, SimulatorErrorHandlingAndEdgeCases) {
     // Test with empty data
@@ -588,9 +658,7 @@ TEST_F(SimulatorTest, SimulatorErrorHandlingAndEdgeCases) {
 }
 
 ///////////////////////////////////////////
-/// @brief simulator performance and scalability
-///
-/// Verifies simulator performance and scalability using explicit assertions in this test.
+/// @brief Check unweighted and uniformly weighted means on 10,000 values, without timing.
 ///////////////////////////////////////////
 TEST_F(SimulatorTest, SimulatorPerformanceAndScalability) {
     // Test with large dataset
@@ -602,19 +670,23 @@ TEST_F(SimulatorTest, SimulatorPerformanceAndScalability) {
     double largeMean = Mean(largeData);
     EXPECT_NEAR(largeMean, 4999.5, 1e-10);
     
-    // Test performance with weighted mean
+    // Compare the uniformly weighted mean with the unweighted result.
     std::vector<double> largeWeights(largeData.size(), 1.0);
     double largeWeightedMean = Mean(largeData, largeWeights);
     EXPECT_NEAR(largeWeightedMean, largeMean, 1e-10);
 }
 
 ///////////////////////////////////////////
-/// @brief simulator integration with other components
-///
-/// Verifies simulator integration with other components using explicit assertions in this test.
+/// @brief Local helpers for comparing coordinate-labeled stabilizer generators.
 ///////////////////////////////////////////
 namespace {
 
+////////////////////////////////////////////////////////////
+/// @brief Serialize the global sign and sorted coordinate/axis terms.
+///
+/// @param p Pauli operator to serialize.
+/// @return Signed canonical Pauli comparison string.
+////////////////////////////////////////////////////////////
 std::string SerializePauliOperator(const PauliOperator& p) {
   std::ostringstream oss;
   oss << (p.first ? '-' : '+');
@@ -639,6 +711,12 @@ std::string SerializePauliOperator(const PauliOperator& p) {
   return oss.str();
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Canonicalize generator strings without discarding multiplicities.
+///
+/// @param gens Pauli generator list.
+/// @return Multiset of serialized Pauli generators.
+////////////////////////////////////////////////////////////
 std::multiset<std::string> ToMultiset(const std::vector<PauliOperator>& gens) {
   std::multiset<std::string> out;
   for (const auto& g : gens) {
@@ -647,6 +725,13 @@ std::multiset<std::string> ToMultiset(const std::vector<PauliOperator>& gens) {
   return out;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Create an empty stabilizer state and explicitly register consecutive coordinates.
+///
+/// @param numQubits Number of qubits in the test register.
+/// @param rng Random engine used by the fixture.
+/// @return All-zero state with the requested coordinate mapping.
+////////////////////////////////////////////////////////////
 StabilizerState MakeRegisteredState(std::size_t numQubits, std::mt19937& rng) {
   StabilizerState state(0, rng);
   for (std::size_t i = 0; i < numQubits; ++i) {
@@ -675,6 +760,9 @@ TEST(SimulatorTemplatedOperation, Rghz3MatchesManualGhzGenerators) {
   EXPECT_EQ(ToMultiset(gens), ToMultiset({xxx, ziz, izz}));
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify rghz3 two groups smoke.
+////////////////////////////////////////////////////////////
 TEST(SimulatorTemplatedOperation, Rghz3TwoGroupsSmoke) {
   std::mt19937 rng;
   rng.seed(99);
@@ -684,12 +772,18 @@ TEST(SimulatorTemplatedOperation, Rghz3TwoGroupsSmoke) {
   EXPECT_EQ(state.GetStabilizerGenerators().size(), 6u);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify rghz3 bad grouping throws.
+////////////////////////////////////////////////////////////
 TEST(SimulatorTemplatedOperation, Rghz3BadGroupingThrows) {
   StabilizerState state(3);
   std::unordered_map<std::uint64_t, std::int8_t> meas;
   EXPECT_THROW(state.ApplyOperation("RGHZ3", {0, 1}, meas), std::invalid_argument);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify one qubit template matches direct v.
+////////////////////////////////////////////////////////////
 TEST(SimulatorTemplatedOperation, OneQubitTemplateMatchesDirectV) {
   std::mt19937 rng;
   rng.seed(7);
@@ -702,24 +796,36 @@ TEST(SimulatorTemplatedOperation, OneQubitTemplateMatchesDirectV) {
             ToMultiset(direct.GetStabilizerGenerators()));
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify two qubit stabilizer label via apply operation.
+////////////////////////////////////////////////////////////
 TEST(SimulatorTemplatedOperation, TwoQubitStabilizerLabelViaApplyOperation) {
   StabilizerState state(2);
   std::unordered_map<std::uint64_t, std::int8_t> meas;
   EXPECT_NO_THROW(state.ApplyOperation("RIX", {0, 1}, meas));
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify two qubit stabilizer label two groups.
+////////////////////////////////////////////////////////////
 TEST(SimulatorTemplatedOperation, TwoQubitStabilizerLabelTwoGroups) {
   StabilizerState state(4);
   std::unordered_map<std::uint64_t, std::int8_t> meas;
   EXPECT_NO_THROW(state.ApplyOperation("RIX", {0, 1, 2, 3}, meas));
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify unknown operation throws.
+////////////////////////////////////////////////////////////
 TEST(SimulatorTemplatedOperation, UnknownOperationThrows) {
   StabilizerState state(2);
   std::unordered_map<std::uint64_t, std::int8_t> meas;
   EXPECT_THROW(state.ApplyOperation("NotARealGate", {0}, meas), std::invalid_argument);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Smoke-test stabilizer gate dispatch and independently check a fixed-data mean.
+////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, SimulatorIntegrationWithOtherComponents) {
     // Test integration with StabilizerState
     StabilizerState state(2);
@@ -732,7 +838,7 @@ TEST_F(SimulatorTest, SimulatorIntegrationWithOtherComponents) {
     double mean = Mean(data);
     EXPECT_NEAR(mean, 3.0, 1e-10);
     
-    // Test that both components work together
+    // Additional bounds on the independently calculated mean.
     EXPECT_TRUE(std::isfinite(mean));
     EXPECT_GE(mean, 0.0);
 }

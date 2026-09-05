@@ -23,21 +23,52 @@
 
 namespace {
 
+////////////////////////////////////////////////////////////
+/// @brief Worst-case channel-infidelity metric used by this fixture.
+////////////////////////////////////////////////////////////
 constexpr const char* DEFAULT_PHYSICAL_METRIC = "ChannelInfidelity(WRST)";
+////////////////////////////////////////////////////////////
+/// @brief Backend used by this validation fixture.
+////////////////////////////////////////////////////////////
 constexpr const char* SIMULATOR_IDENTIFIER = "StabilizerState";
+////////////////////////////////////////////////////////////
+/// @brief Code-capacity depolarizing scheme used for ideal checks.
+////////////////////////////////////////////////////////////
 constexpr const char* NO_FAULT_NOISE_SCHEME = "Depolarizing[CodeCapacity]";
+////////////////////////////////////////////////////////////
+/// @brief Number of cycles in generated comparison circuits.
+////////////////////////////////////////////////////////////
 constexpr std::size_t RANDOM_CIRCUIT_DEPTH = 4;
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for expectation comparisons.
+////////////////////////////////////////////////////////////
 constexpr double EXPECTATION_TOLERANCE = 1e-9;
 
+////////////////////////////////////////////////////////////
+/// @brief Minimal circuit subclass exposing ideal-observable calculations to tests.
+////////////////////////////////////////////////////////////
 class IdealExpectationProbeCircuit : public CircuitBase {
  public:
   using CircuitBase::CircuitBase;
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Copy this probe through its base-class ownership interface.
+  ///
+  /// @return Independent heap-allocated copy of the probe.
+  ////////////////////////////////////////////////////////////
   std::unique_ptr<CircuitBase> Clone() const override {
     return std::make_unique<IdealExpectationProbeCircuit>(*this);
   }
 };
 
+////////////////////////////////////////////////////////////
+/// @brief Generate a seeded H/I/CNOT workload for ideal-observable comparisons.
+///
+/// @param numQubits Number of qubits in the test register.
+/// @param depth Number of circuit cycles.
+/// @param seed Seed for this generated test case.
+/// @return Clifford layout; rejects zero width or depth.
+////////////////////////////////////////////////////////////
 CircuitLayout GenerateSeededRandomCliffordCircuit(
     std::size_t numQubits,
     std::size_t depth,
@@ -107,6 +138,12 @@ CircuitLayout GenerateSeededRandomCliffordCircuit(
   return layout;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Explicitly prepare each logical qubit in +Z.
+///
+/// @param numQubits Number of qubits in the test register.
+/// @return Register-wide initialization map.
+////////////////////////////////////////////////////////////
 PauliEigenstate MakePlusZInitialization(std::size_t numQubits) {
   PauliEigenstate initialization;
   for (std::size_t qubit = 0; qubit < numQubits; ++qubit) {
@@ -115,6 +152,13 @@ PauliEigenstate MakePlusZInitialization(std::size_t numQubits) {
   return initialization;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Sample a signed full-support X/Z Pauli projector label.
+///
+/// @param numQubits Number of qubits in the test register.
+/// @param seed Seed for this generated test case.
+/// @return Seeded Pauli observable.
+////////////////////////////////////////////////////////////
 PauliOperator GenerateSeededPauliProjector(
     std::size_t numQubits,
     std::uint32_t seed) {
@@ -129,12 +173,29 @@ PauliOperator GenerateSeededPauliProjector(
   return observable;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Combine a test-pair label and register width into a circuit identifier.
+///
+/// @param pairName Label identifying the compared test family.
+/// @param numQubits Number of qubits in the test register.
+/// @return Identifier unique to the pair and width.
+////////////////////////////////////////////////////////////
 std::string CircuitIdFor(
     const std::string& pairName,
     std::size_t numQubits) {
   return pairName + "_RandomN" + std::to_string(numQubits);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Initialize a probe circuit and read its ideal observable expectation.
+///
+/// @param circuitId Circuit identifier.
+/// @param logicalCircuit Logical instruction layout.
+/// @param initialization Logical preparation map.
+/// @param observable Signed logical Pauli observable.
+/// @param encodingScheme Encoding identifier.
+/// @return Ideal expectation for the selected encoding and logical circuit.
+////////////////////////////////////////////////////////////
 double ComputeIdealObservableExpectation(
     const std::string& circuitId,
     const CircuitLayout& logicalCircuit,
@@ -171,6 +232,13 @@ double ComputeIdealObservableExpectation(
   return expectationIt->second;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Compare ideal observable expectations against direct encoding on seeded small circuits.
+///
+/// @param pairName Label identifying the compared test family.
+/// @param encodingSchemes Encoding identifiers compared against the direct baseline.
+/// @param baseSeed Base seed for the circuit/observable cases.
+////////////////////////////////////////////////////////////
 void ExpectEncodingMatchesNoneForSeededRandomCircuits(
     const std::string& pairName,
     const std::vector<std::string>& encodingSchemes,
@@ -210,6 +278,9 @@ void ExpectEncodingMatchesNoneForSeededRandomCircuits(
 
 }  // namespace
 
+////////////////////////////////////////////////////////////
+/// @brief Compare surface-code and direct ideal expectations at distances 3, 5, and 7.
+////////////////////////////////////////////////////////////
 TEST(RandomCircuitIdealObservable, RotatedSurfaceCodeMatchesNoneAtDistances357) {
   ExpectEncodingMatchesNoneForSeededRandomCircuits(
       "SurfaceCodeVsNone",
@@ -217,6 +288,9 @@ TEST(RandomCircuitIdealObservable, RotatedSurfaceCodeMatchesNoneAtDistances357) 
       3100U);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Verify Steane code matches none.
+////////////////////////////////////////////////////////////
 TEST(RandomCircuitIdealObservable, SteaneCodeMatchesNone) {
   ExpectEncodingMatchesNoneForSeededRandomCircuits(
       "SteaneCodeVsNone",
@@ -224,6 +298,9 @@ TEST(RandomCircuitIdealObservable, SteaneCodeMatchesNone) {
       4100U);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Compare CliNR and direct ideal expectations for the three supplied identifiers.
+////////////////////////////////////////////////////////////
 TEST(RandomCircuitIdealObservable, CliNRMatchesNoneAtOverheads246) {
   ExpectEncodingMatchesNoneForSeededRandomCircuits(
       "CliNRVsNone",

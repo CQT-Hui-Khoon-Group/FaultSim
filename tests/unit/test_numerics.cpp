@@ -1,9 +1,9 @@
 ////////////////////////////////////////////////////////////
 /// @file test_numerics.cpp
-/// @brief Tests for numerics utilities and Statistics integration in experiment-style setups
+/// @brief Tests for weighted and unweighted arithmetic means.
 ///
-/// Focuses on mean-related behavior, file-backed fixtures, and sanity checks for numeric
-/// pipelines that feed collation and analysis stages.
+/// Covers input validation, simple mathematical properties, and a 10,000-value
+/// sequence. These tests do not measure runtime or exercise file-backed pipelines.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -23,27 +23,32 @@
 ///////////////////////////////////////////
 class NumericsTest : public ::testing::Test {
 protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Initialize the per-test fixtures and test environment.
+    ////////////////////////////////////////////////////////////
     void SetUp() override {
         // Create temporary test directory
         testDir = std::filesystem::temp_directory_path() / "FaultSimNumericsTest";
         std::filesystem::create_directories(testDir);
     }
     
+    ////////////////////////////////////////////////////////////
+    /// @brief Release per-test fixtures and restore the saved test environment.
+    ////////////////////////////////////////////////////////////
     void TearDown() override {
         std::filesystem::remove_all(testDir);
     }
     
+    ////////////////////////////////////////////////////////////
+    /// @brief Directory holding per-test fixture files.
+    ////////////////////////////////////////////////////////////
     std::filesystem::path testDir;
 };
 
 ///////////////////////////////////////////
-/// @brief Numerics construction and basic functionality
-///
-/// Verifies Numerics construction and basic functionality using explicit assertions in this test.
+/// @brief Verify the mean of a fixed increasing sequence.
 ///////////////////////////////////////////
 TEST_F(NumericsTest, NumericsConstruction) {
-    // Note: Numerics class doesn't exist, testing Statistics functions instead
-    // Test that we can use Statistics functions
     std::vector<double> data = {1.0, 2.0, 3.0, 4.0, 5.0};
     double mean = Mean(data);
     EXPECT_NEAR(mean, 3.0, 1e-10);
@@ -51,8 +56,6 @@ TEST_F(NumericsTest, NumericsConstruction) {
 
 ///////////////////////////////////////////
 /// @brief statistical functions
-///
-/// Verifies statistical functions using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(NumericsTest, StatisticalFunctions) {
     // Test mean calculation using available functions
@@ -74,8 +77,6 @@ TEST_F(NumericsTest, StatisticalFunctions) {
 
 ///////////////////////////////////////////
 /// @brief weighted statistical functions
-///
-/// Verifies weighted statistical functions using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(NumericsTest, WeightedStatisticalFunctions) {
     // Test weighted mean calculation
@@ -92,8 +93,6 @@ TEST_F(NumericsTest, WeightedStatisticalFunctions) {
 
 ///////////////////////////////////////////
 /// @brief statistical functions edge cases
-///
-/// Verifies statistical functions edge cases using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(NumericsTest, StatisticalFunctionsEdgeCases) {
     // Test with identical values
@@ -114,8 +113,6 @@ TEST_F(NumericsTest, StatisticalFunctionsEdgeCases) {
 
 ///////////////////////////////////////////
 /// @brief statistical functions error handling
-///
-/// Verifies statistical functions error handling using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(NumericsTest, StatisticalFunctionsErrorHandling) {
     // Test with empty data
@@ -129,9 +126,7 @@ TEST_F(NumericsTest, StatisticalFunctionsErrorHandling) {
 }
 
 ///////////////////////////////////////////
-/// @brief statistical function performance
-///
-/// Verifies statistical function performance using explicit assertions in this test.
+/// @brief Verify unweighted and uniformly weighted means of 10,000 values.
 ///////////////////////////////////////////
 TEST_F(NumericsTest, StatisticalFunctionPerformance) {
     // Test with large dataset
@@ -143,7 +138,7 @@ TEST_F(NumericsTest, StatisticalFunctionPerformance) {
     double largeMean = Mean(largeData);
     EXPECT_NEAR(largeMean, 4999.5, 1e-10);
     
-    // Test performance with weighted mean
+    // Uniform weights preserve the arithmetic mean.
     std::vector<double> largeWeights(largeData.size(), 1.0);
     double largeWeightedMean = Mean(largeData, largeWeights);
     EXPECT_NEAR(largeWeightedMean, largeMean, 1e-10);
@@ -151,8 +146,6 @@ TEST_F(NumericsTest, StatisticalFunctionPerformance) {
 
 ///////////////////////////////////////////
 /// @brief statistical function consistency
-///
-/// Verifies statistical function consistency using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(NumericsTest, StatisticalFunctionConsistency) {
     std::vector<double> data = {1.0, 2.0, 3.0, 4.0, 5.0};
@@ -173,8 +166,6 @@ TEST_F(NumericsTest, StatisticalFunctionConsistency) {
 
 ///////////////////////////////////////////
 /// @brief statistical function mathematical properties
-///
-/// Verifies statistical function mathematical properties using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(NumericsTest, StatisticalFunctionMathematicalProperties) {
     std::vector<double> data = {1.0, 2.0, 3.0, 4.0, 5.0};
@@ -195,8 +186,6 @@ TEST_F(NumericsTest, StatisticalFunctionMathematicalProperties) {
 
 ///////////////////////////////////////////
 /// @brief statistical function parameter validation
-///
-/// Verifies statistical function parameter validation using explicit assertions in this test.
 ///////////////////////////////////////////
 TEST_F(NumericsTest, StatisticalFunctionParameterValidation) {
     std::vector<double> data = {1.0, 2.0, 3.0, 4.0, 5.0};
@@ -210,12 +199,9 @@ TEST_F(NumericsTest, StatisticalFunctionParameterValidation) {
 }
 
 ///////////////////////////////////////////
-/// @brief statistical function integration
-///
-/// Verifies statistical function integration using explicit assertions in this test.
+/// @brief Verify positive finite means with uniform and increasing weights.
 ///////////////////////////////////////////
 TEST_F(NumericsTest, StatisticalFunctionIntegration) {
-    // Test integration of multiple statistical functions
     std::vector<double> data = {1.0, 2.0, 3.0, 4.0, 5.0};
     std::vector<double> weights = {1.0, 2.0, 3.0, 4.0, 5.0};
     

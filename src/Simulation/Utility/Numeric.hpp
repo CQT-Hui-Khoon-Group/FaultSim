@@ -178,6 +178,7 @@ Target CheckedIntegerCast(
 ///
 /// @param value Finite scalar.
 /// @return Signed lane index.
+/// @pre The scaled value must fit std::int64_t; range and finiteness are not checked.
 ////////////////////////////////////////////
 std::int64_t QuantizeDouble(double value);
 
@@ -199,7 +200,8 @@ using min_priority_queue = std::priority_queue<T, std::vector<T>, std::greater<T
 /// @brief Converts a double value to scientific notation text.
 ///
 /// @param value The double value to convert.
-/// @param precision Number of decimal places.
+/// @param precision Requested mantissa decimal places. Precision may increase for
+///        values just below one to preserve their difference from one.
 /// @return Scientific notation string.
 ////////////////////////////////////////////////////////////
 std::string ToScientificString(double value, int precision = 3);
@@ -219,6 +221,7 @@ std::string ToFixedPrecisionString(double value, int precision = 1);
 /// @param columns Input aligned columnar matrix.
 /// @param columnIndices Zero-based indices of columns to extract.
 /// @return Projected column matrix.
+/// @throws std::out_of_range If any requested index is outside the input vector.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::vector<std::vector<double>> ExtractColumns(
     const std::vector<std::vector<double>>& columns,
