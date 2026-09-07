@@ -547,10 +547,10 @@ ExperimentStats ReadExperimentStatsFromFile(const std::filesystem::path& path) {
   fin.read(reinterpret_cast<char*>(&data.totalSqrWeightSqrExpectSum), sizeof(double));
   fin.read(reinterpret_cast<char*>(&data.totalNumTrials), sizeof(double));
   if (statsFileSize == legacyBatchStatsFileSize) {
-    data.totalExpectationSum = data.totalWeightExpectSum;
+    data.totalExpectationSum = std::numeric_limits<double>::quiet_NaN();
   } else if (statsFileSize == legacyConfigurationAttemptStatsFileSize) {
     fin.read(reinterpret_cast<char*>(&data.totalConfigurationAttempts), sizeof(double));
-    data.totalExpectationSum = data.totalWeightExpectSum;
+    data.totalExpectationSum = std::numeric_limits<double>::quiet_NaN();
   } else if (statsFileSize == currentStatsFileSize) {
     fin.read(reinterpret_cast<char*>(&data.totalExpectationSum), sizeof(double));
     fin.read(reinterpret_cast<char*>(&data.totalConfigurationAttempts), sizeof(double));
@@ -686,7 +686,7 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> ReadStratifiedRej
       in.read(reinterpret_cast<char*>(&stats.totalNumTrials), sizeof(double));
       if (statsValueCount == 7) {
         in.read(reinterpret_cast<char*>(&stats.totalConfigurationAttempts), sizeof(double));
-        stats.totalExpectationSum = stats.totalWeightExpectSum;
+        stats.totalExpectationSum = std::numeric_limits<double>::quiet_NaN();
       } else {
         in.read(reinterpret_cast<char*>(&stats.totalExpectationSum), sizeof(double));
         in.read(reinterpret_cast<char*>(&stats.totalConfigurationAttempts), sizeof(double));
@@ -914,8 +914,23 @@ bool IsResolvedFidelityEndpoint(
   }
   const double halfCI = NormalDistributionQuantile(confidenceLevel) * std::sqrt(variance);
   const double scale = std::max(std::min(mean, 1.0 - mean), CONVERGENCE_RELATIVE_FLOOR);
-  return halfCI <= ABSOLUTE_CI_NEAR_ZERO_CEILING ||
+  return halfCI <= convergenceThreshold ||
       (convergenceThreshold > 0.0 && halfCI / scale <= convergenceThreshold);
+}
+
+std::optional<double> ComputeUnweightedFidelity(const ExperimentStats& stats) {
+  const auto IsFinite = [](double value) {
+    return (std::bit_cast<std::uint64_t>(value) & 0x7ff0000000000000ULL) != 0x7ff0000000000000ULL;
+  };
+  if (!IsFinite(stats.totalNumTrials) || stats.totalNumTrials <= 0.0 ||
+      !IsFinite(stats.totalExpectationSum)) {
+    return std::nullopt;
+  }
+  const double mean = stats.totalExpectationSum / stats.totalNumTrials;
+  if (!IsFinite(mean) || mean < 0.0 || mean > 1.0) {
+    return std::nullopt;
+  }
+  return mean;
 }
 
 int ClassifyFaultStratum(
@@ -991,11 +1006,11 @@ bool MeanMatchesAnchor(
     const double anchorVariance,
     const double confidenceLevel,
     const double convergenceThreshold,
-    const bool anchorAssumedHalf) {
-  if (anchorAssumedHalf) {
+    const bool anchorAssumed) {
+  if (anchorAssumed) {
     const double zScore = NormalDistributionQuantile(confidenceLevel);
     const double halfCI = zScore * std::sqrt(std::max(0.0, variance));
-    return mean - halfCI <= 0.5 && 0.5 <= mean + halfCI;
+    return mean - halfCI <= anchorMean && anchorMean <= mean + halfCI;
   }
 
   const double absoluteChange = std::abs(mean - anchorMean);
@@ -1017,7 +1032,7 @@ std::pair<bool, std::size_t> LargestNonMatchingFaultCountBelowHigh(
     const double anchorVariance,
     const double confidenceLevel,
     const double convergenceThreshold,
-    const bool anchorAssumedHalf) {
+    const bool anchorAssumed) {
   bool found = false;
   std::size_t largestNonMatching = 0;
   for (const std::size_t faultCount : sampledFaultCounts) {
@@ -1029,7 +1044,7 @@ std::pair<bool, std::size_t> LargestNonMatchingFaultCountBelowHigh(
       continue;
     }
     const auto [mean, variance] = faultIt->second;
-    if (!MeanMatchesAnchor(mean, variance, anchorMean, anchorVariance, confidenceLevel, convergenceThreshold, anchorAssumedHalf) &&
+    if (!MeanMatchesAnchor(mean, variance, anchorMean, anchorVariance, confidenceLevel, convergenceThreshold, anchorAssumed) &&
         (!found || faultCount > largestNonMatching)) {
       found = true;
       largestNonMatching = faultCount;
@@ -1046,7 +1061,7 @@ std::pair<bool, std::size_t> SmallestMatchingFaultCountBelowHigh(
     const double anchorVariance,
     const double confidenceLevel,
     const double convergenceThreshold,
-    const bool anchorAssumedHalf) {
+    const bool anchorAssumed) {
   bool found = false;
   std::size_t smallestMatching = 0;
   for (const std::size_t faultCount : sampledFaultCounts) {
@@ -1058,7 +1073,7 @@ std::pair<bool, std::size_t> SmallestMatchingFaultCountBelowHigh(
       continue;
     }
     const auto [mean, variance] = faultIt->second;
-    if (MeanMatchesAnchor(mean, variance, anchorMean, anchorVariance, confidenceLevel, convergenceThreshold, anchorAssumedHalf) &&
+    if (MeanMatchesAnchor(mean, variance, anchorMean, anchorVariance, confidenceLevel, convergenceThreshold, anchorAssumed) &&
         (!found || faultCount < smallestMatching)) {
       found = true;
       smallestMatching = faultCount;

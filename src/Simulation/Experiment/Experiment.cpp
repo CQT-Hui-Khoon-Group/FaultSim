@@ -918,7 +918,8 @@ Experiment::ModelData(
         std::int64_t,
         std::vector<std::vector<std::pair<std::size_t, double>>>>&
         conditionalFaultDistributionSamplesByPhysicalMetric,
-    const double convergenceThreshold) const {
+    const double convergenceThreshold,
+    const std::optional<double> unweightedEndpointFidelity) const {
   const std::size_t shiftFaultCountLeft = IdealFaultCountUpperBound();
   const auto& circuitIdeals = circuit().GetIdealCircuitObservableExpectation();
   const auto idealIt = circuitIdeals.find(circuitConfig);
@@ -974,7 +975,7 @@ Experiment::ModelData(
     ////////////////////////////////////////////////////////////
     /// @brief Right fidelity asymptote, set from the resolved or assumed endpoint.
     ////////////////////////////////////////////////////////////
-    double asymptoteBottom = 0.5;
+    double asymptoteBottom = 1.0;
     ////////////////////////////////////////////////////////////
     /// @brief Fitted shift parameter of the logistic curve.
     ////////////////////////////////////////////////////////////
@@ -996,15 +997,15 @@ Experiment::ModelData(
     ////////////////////////////////////////////////////////////
     std::size_t endpointFaultCount = 0;
     ////////////////////////////////////////////////////////////
-    /// @brief Measured endpoint fidelity, or one-half when unresolved.
+    /// @brief Resolved estimator fidelity or the assumed unweighted accepted-trial average.
     ////////////////////////////////////////////////////////////
-    double endpointMean = 0.5;
+    double endpointMean = 1.0;
     ////////////////////////////////////////////////////////////
     /// @brief Estimator variance retained for a resolved right-asymptote observation.
     ////////////////////////////////////////////////////////////
     double endpointVariance = 0.0;
     ////////////////////////////////////////////////////////////
-    /// @brief Whether the endpoint is an assumed exact one-half value.
+    /// @brief Whether the endpoint is a fixed unweighted fallback rather than a resolved estimator.
     ////////////////////////////////////////////////////////////
     bool endpointAnchorAssumed = false;
     ////////////////////////////////////////////////////////////
@@ -1049,6 +1050,7 @@ Experiment::ModelData(
       [&](const std::map<std::size_t, std::tuple<double, double>>& sourceFaultData,
           std::optional<bool> resolvedEndpoint = std::nullopt) {
         LogisticFitResult fit;
+        fit.asymptoteBottom = asymptoteTop;
         std::map<std::size_t, std::tuple<double, double>> fitSourceFaultData = sourceFaultData;
         bool hasMaxSampledFaultCount = false;
         std::size_t maxSampledFaultCount = 0;
@@ -1073,13 +1075,19 @@ Experiment::ModelData(
                   confidenceLevel,
                   convergenceThreshold));
           fit.endpointAnchorAssumed = !resolved;
-          fit.endpointMean = resolved ? std::get<0>(endpointIt->second) : 0.5;
+          if (!resolved && (!unweightedEndpointFidelity.has_value() ||
+              !IsResolvedFidelityEndpoint(*unweightedEndpointFidelity, 0.0, confidenceLevel, 0.0))) {
+            throw std::runtime_error(
+                "Experiment::ModelData: unresolved endpoint at k=" + std::to_string(fitEndpointFaultCount) +
+                " has no valid unweighted accepted-trial fidelity.");
+          }
+          fit.endpointMean = resolved ? std::get<0>(endpointIt->second) : *unweightedEndpointFidelity;
           fit.endpointVariance = resolved ? std::get<1>(endpointIt->second) : 0.0;
           fit.asymptoteBottom = fit.endpointMean;
           fit.hasEndpointAnchor = true;
           fit.endpointFaultCount = fitEndpointFaultCount;
           if (!resolved) {
-            fitSourceFaultData[fitEndpointFaultCount] = {0.5, 0.0};
+            fitSourceFaultData[fitEndpointFaultCount] = {fit.endpointMean, 0.0};
           }
         }
 
@@ -1740,11 +1748,31 @@ Experiment::ModelData(
   return {logicalEstimatorStatsByPhysicalMetric, parameterCIs, fitSeries};
 }
 
+std::optional<double> Experiment::GetUnweightedEndpointFidelity(
+    const std::size_t faultCount,
+    const std::string& decoderName,
+    const std::string& circuitConfig) const {
+  const auto [noiseParameter, activeFaultCount] = circuit().noise.localization().GetNoiseParameter();
+  if (faultCount == activeFaultCount && batchStatistics.contains(decoderName) &&
+      batchStatistics.at(decoderName).contains(circuitConfig)) {
+    return ComputeUnweightedFidelity(SumExperimentStats(batchStatistics.at(decoderName).at(circuitConfig)));
+  }
+  const auto statsPath = DATA_PATH / GetExperimentPath(
+      circuitConfig, encodingScheme, noiseScheme, physicalMetric, GetSimulatorIdentifier(),
+      decoderName, GetNoisePlacement(), circuit().noise.GetDecompositionApproximationTolerance()) /
+      ToScientificString(noiseParameter) / (std::to_string(faultCount) + "_cumulative_stats.bin");
+  if (!std::filesystem::exists(statsPath)) {
+    return std::nullopt;
+  }
+  return ComputeUnweightedFidelity(ReadExperimentStatsFromFile(statsPath));
+}
+
 bool Experiment::RecordAdaptiveCurveEndpoint(
     const std::map<std::size_t, std::tuple<double, double>>& faultData,
     AdaptiveCurveState& curveState,
     double confidenceLevel,
-    double convergenceThreshold) const {
+    double convergenceThreshold,
+    std::optional<double> unweightedEndpointFidelity) const {
   const auto highEndpointIt = faultData.find(adaptiveHighK);
   if (highEndpointIt == faultData.end()) {
     return false;
@@ -1752,9 +1780,15 @@ bool Experiment::RecordAdaptiveCurveEndpoint(
 
   const auto [mean, variance] = highEndpointIt->second;
   const bool resolved = IsResolvedFidelityEndpoint(mean, variance, confidenceLevel, convergenceThreshold);
-  curveState.anchorMean = resolved ? mean : 0.5;
+  if (!resolved && (!unweightedEndpointFidelity.has_value() ||
+      !IsResolvedFidelityEndpoint(*unweightedEndpointFidelity, 0.0, confidenceLevel, 0.0))) {
+    throw std::runtime_error(
+        "Experiment::RecordAdaptiveCurveEndpoint: unresolved endpoint at k=" + std::to_string(adaptiveHighK) +
+        " has no valid unweighted accepted-trial fidelity.");
+  }
+  curveState.anchorMean = resolved ? mean : *unweightedEndpointFidelity;
   curveState.anchorVariance = resolved ? variance : 0.0;
-  curveState.assumedHalfEndpoint = !resolved;
+  curveState.assumedEndpoint = !resolved;
   curveState.constantPlateauEndpoint = resolved;
   curveState.endpointRecorded = true;
   return true;
@@ -1875,7 +1909,8 @@ std::set<std::size_t> Experiment::AdaptiveSamples(
                   {0, false},
                   adaptiveFaultDistribution,
                   {},
-                  convergenceThreshold);
+                  convergenceThreshold,
+                  GetUnweightedEndpointFidelity(baselineFaultData.rbegin()->first, decoderName, circuitConfig));
           (void)(baselineParameterCIs);
           (void)(baselineFitSeries);
           auto [fullLogicalStats, fullParameterCIs, fullFitSeries] =
@@ -1889,7 +1924,8 @@ std::set<std::size_t> Experiment::AdaptiveSamples(
                   {0, false},
                   adaptiveFaultDistribution,
                   {},
-                  convergenceThreshold);
+                  convergenceThreshold,
+                  GetUnweightedEndpointFidelity(fullFaultData.rbegin()->first, decoderName, circuitConfig));
           (void)(fullParameterCIs);
           (void)(fullFitSeries);
 
@@ -1945,7 +1981,8 @@ std::set<std::size_t> Experiment::AdaptiveSamples(
         }
 
         if (!curveState.endpointRecorded &&
-            !RecordAdaptiveCurveEndpoint(faultData, curveState, confidenceLevel, convergenceThreshold)) {
+            !RecordAdaptiveCurveEndpoint(faultData, curveState, confidenceLevel, convergenceThreshold,
+                GetUnweightedEndpointFidelity(adaptiveHighK, decoderName, circuitConfig))) {
           continue;
         }
 
@@ -1998,7 +2035,7 @@ std::set<std::size_t> Experiment::AdaptiveSamples(
                     curveState.anchorVariance,
                     confidenceLevel,
                     convergenceThreshold,
-                    curveState.assumedHalfEndpoint)) {
+                    curveState.assumedEndpoint)) {
               curveState.bisectHigh = midFaultCount;
             } else {
               curveState.bisectLow = midFaultCount;
@@ -2028,7 +2065,7 @@ std::set<std::size_t> Experiment::AdaptiveSamples(
             curveState.anchorVariance,
             confidenceLevel,
             convergenceThreshold,
-            curveState.assumedHalfEndpoint);
+            curveState.assumedEndpoint);
         const auto [hasLargestNonMatchingBelowHigh, largestNonMatchingBelowHigh] = LargestNonMatchingFaultCountBelowHigh(
             faultData,
             sampledFaultCounts,
@@ -2037,7 +2074,7 @@ std::set<std::size_t> Experiment::AdaptiveSamples(
             curveState.anchorVariance,
             confidenceLevel,
             convergenceThreshold,
-            curveState.assumedHalfEndpoint);
+            curveState.assumedEndpoint);
 
         if (hasSmallestMatchingBelowHigh && hasLargestNonMatchingBelowHigh &&
             smallestMatchingBelowHigh > largestNonMatchingBelowHigh) {
@@ -2074,7 +2111,7 @@ std::set<std::size_t> Experiment::AdaptiveSamples(
                   curveState.anchorVariance,
                   confidenceLevel,
                   convergenceThreshold,
-                  curveState.assumedHalfEndpoint)) {
+                  curveState.assumedEndpoint)) {
             curveState.stopped = true;
             continue;
           }
@@ -2808,15 +2845,10 @@ void Experiment::RecordMaxFaultEndpointStratum(
         if (faultIt == faultData.end()) {
           continue;
         }
-        const auto [mean, variance] = faultIt->second;
-        const bool resolved = IsResolvedFidelityEndpoint(mean, variance, confidenceLevel, convergenceThreshold);
         AdaptiveCurveState& curveState =
             adaptiveCurveStates[estimator][decoderName][circuitConfig];
-        curveState.anchorMean = resolved ? mean : 0.5;
-        curveState.anchorVariance = resolved ? variance : 0.0;
-        curveState.assumedHalfEndpoint = !resolved;
-        curveState.constantPlateauEndpoint = resolved;
-        curveState.endpointRecorded = true;
+        RecordAdaptiveCurveEndpoint(faultData, curveState, confidenceLevel, convergenceThreshold,
+            GetUnweightedEndpointFidelity(faultCount, decoderName, circuitConfig));
       }
     }
   }

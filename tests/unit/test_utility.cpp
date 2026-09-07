@@ -1133,7 +1133,7 @@ TEST_F(UtilityTest, WriteAndReadExperimentStats) {
 }
 
 ///////////////////////////////////////////
-/// @brief Legacy seven-value cumulative stats store configuration attempts in slot 6.
+/// @brief Legacy cumulative stats retain attempts while marking the missing unweighted sum unavailable.
 ///////////////////////////////////////////
 TEST_F(UtilityTest, ReadLegacySevenValueExperimentStatsMapsConfigurationAttempts) {
     std::filesystem::path filename = testDir / "legacy_tuple_data.bin";
@@ -1149,8 +1149,35 @@ TEST_F(UtilityTest, ReadLegacySevenValueExperimentStatsMapsConfigurationAttempts
     const auto loaded = ReadExperimentStatsFromFile(filename);
     EXPECT_DOUBLE_EQ(loaded.totalWeightSum, 1.1);
     EXPECT_DOUBLE_EQ(loaded.totalNumTrials, 6.6);
-    EXPECT_DOUBLE_EQ(loaded.totalExpectationSum, 3.3);
+    EXPECT_FALSE(ComputeUnweightedFidelity(loaded).has_value());
     EXPECT_DOUBLE_EQ(loaded.totalConfigurationAttempts, 7.7);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Legacy import records never expose a weighted expectation sum as an unweighted mean.
+////////////////////////////////////////////////////////////
+TEST_F(UtilityTest, LegacyStratifiedResultsMarkUnweightedMeanUnavailable) {
+    const auto filename = testDir / "legacy_stratified_stats.bin";
+    {
+        std::ofstream out(filename, std::ios::binary);
+        const std::size_t count = 1;
+        const double target = 1e-3;
+        const std::size_t faultCount = 50;
+        out.write(reinterpret_cast<const char*>(&count), sizeof(count));
+        out.write(reinterpret_cast<const char*>(&target), sizeof(target));
+        out.write(reinterpret_cast<const char*>(&count), sizeof(count));
+        out.write(reinterpret_cast<const char*>(&faultCount), sizeof(faultCount));
+        for (double value : {1.0, 2.0, 0.25, 0.75, 0.5, 2.0, 20.0}) {
+            out.write(reinterpret_cast<const char*>(&value), sizeof(value));
+        }
+        ASSERT_TRUE(out.good());
+    }
+    const auto results = ReadStratifiedRejectionResults(filename);
+    const auto& stats = results.at(QuantizeDouble(1e-3)).at(50);
+    EXPECT_DOUBLE_EQ(stats.totalWeightExpectSum, 0.25);
+    EXPECT_DOUBLE_EQ(stats.totalNumTrials, 2.0);
+    EXPECT_DOUBLE_EQ(stats.totalConfigurationAttempts, 20.0);
+    EXPECT_FALSE(ComputeUnweightedFidelity(stats).has_value());
 }
 
 ////////////////////////////////////////////////////////////

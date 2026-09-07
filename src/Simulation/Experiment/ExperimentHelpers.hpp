@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <tuple>
@@ -57,7 +58,7 @@ struct ExperimentStats {
   ////////////////////////////////////////////////////////////
   double totalNumTrials = 0.0;
   ////////////////////////////////////////////////////////////
-  /// @brief Sum of unweighted trial expectations.
+  /// @brief Sum of unweighted trial expectations; NaN when absent from legacy statistics.
   ////////////////////////////////////////////////////////////
   double totalExpectationSum = 0.0;
   ////////////////////////////////////////////////////////////
@@ -204,7 +205,7 @@ void WriteExperimentStatsToFile(
 /// Reads the eight host-representation @c double values written by
 /// WriteExperimentStatsToFile(). Also accepts legacy six-value records and seven-value
 /// records whose final value is the configuration-attempt count. For both legacy forms,
-/// the unweighted expectation sum is initialized from the weighted expectation sum;
+/// the unavailable unweighted expectation sum is marked as NaN;
 /// the six-value form leaves the attempt count at zero.
 ///
 /// @param path Input binary file path.
@@ -271,8 +272,8 @@ std::size_t StratifiedResultsStatsValueCount(
 /// @brief Reads stratified rejection sampling results from a binary file.
 ///
 /// Reads the layout written by WriteStratifiedRejectionResults(), quantizing target
-/// parameters back to map keys. Legacy seven-value records use the weighted expectation
-/// sum for the missing unweighted expectation sum. Duplicate keys replace earlier records.
+/// parameters back to map keys. Legacy seven-value records mark the unavailable unweighted
+/// expectation sum as NaN. Duplicate keys replace earlier records.
 ///
 /// @param filename Input binary file path.
 /// @return Results keyed by quantized target noise parameter and fault count.
@@ -434,15 +435,17 @@ bool InvertInformationMatrix(
     Eigen::Matrix3d& covariance);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
-/// @brief Tests whether a physical fidelity endpoint satisfies the stratum precision criterion.
+/// @brief Tests whether a physical fidelity endpoint satisfies absolute or relative precision.
 ///
-/// Stability or stalled sampling does not establish endpoint precision. A zero relative
-/// threshold accepts only the absolute CI exception used by convergence.
+/// Accepts the endpoint when its confidence-interval half-width is at most the
+/// configured threshold, either directly or after relative scaling.
+/// A zero threshold accepts only zero-width intervals.
+/// Stability or stalled sampling alone does not establish endpoint precision.
 ///
 /// @param mean Estimated fidelity in [0,1].
 /// @param variance Variance of the fidelity estimator.
 /// @param confidenceLevel Two-sided normal confidence level in percent.
-/// @param convergenceThreshold Relative CI half-width threshold.
+/// @param convergenceThreshold Threshold for absolute and relative CI half-width.
 /// @return Whether the endpoint is physical, finite, and sufficiently precise.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 bool IsResolvedFidelityEndpoint(
@@ -450,6 +453,16 @@ bool IsResolvedFidelityEndpoint(
     double variance,
     double confidenceLevel,
     double convergenceThreshold);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Computes the unweighted fidelity of accepted trials represented by sufficient statistics.
+///
+/// Uses the expectation sum and accepted-trial count, not importance weights or rejected attempts.
+/// This describes the sampled trajectories and need not equal a signed channel estimator.
+/// @param stats Statistics for one fault count and target physical-metric value.
+/// @return Physical finite mean, or no value when the count, sum, or mean is unavailable or invalid.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+std::optional<double> ComputeUnweightedFidelity(const ExperimentStats& stats);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Classifies a fault-count stratum from mean and variance of logical success.
@@ -487,7 +500,7 @@ double StratifiedMean(
 /// @brief Returns whether a stratum mean matches the adaptive high-fault anchor.
 ///
 /// Accepts absolute closeness, overlapping normal intervals, or a sufficiently small
-/// relative difference. In assumed-half mode, only containment of 0.5 in the candidate
+/// relative difference. In assumed-endpoint mode, only containment of the anchor mean in the candidate
 /// interval is checked.
 ///
 /// @param mean Stratum mean in `[0,1]`.
@@ -496,7 +509,7 @@ double StratifiedMean(
 /// @param anchorVariance Estimator variance for @p anchorMean.
 /// @param confidenceLevel Two-sided confidence level for uncertainty overlap.
 /// @param convergenceThreshold Relative difference accepted as no substantial change.
-/// @param anchorAssumedHalf If true, matches only when this stratum's CI contains @c 0.5.
+/// @param anchorAssumed If true, matches only when this stratum's CI contains @p anchorMean.
 /// @return True when the mean is within the configured anchor tolerance.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 bool MeanMatchesAnchor(
@@ -506,7 +519,7 @@ bool MeanMatchesAnchor(
     double anchorVariance,
     double confidenceLevel,
     double convergenceThreshold,
-    bool anchorAssumedHalf = false);
+    bool anchorAssumed = false);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Finds the largest sampled fault count below the high endpoint that differs from anchor.
@@ -518,7 +531,7 @@ bool MeanMatchesAnchor(
 /// @param anchorVariance Estimator variance for @p anchorMean.
 /// @param confidenceLevel Two-sided confidence level for uncertainty overlap.
 /// @param convergenceThreshold Relative difference accepted as no substantial change.
-/// @param anchorAssumedHalf If true, matches only when the candidate's CI contains @c 0.5.
+/// @param anchorAssumed If true, matches only when the candidate's CI contains @p anchorMean.
 /// @return `{true, faultCount}` when found; `{false, 0}` when none exists.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::pair<bool, std::size_t> LargestNonMatchingFaultCountBelowHigh(
@@ -529,7 +542,7 @@ std::pair<bool, std::size_t> LargestNonMatchingFaultCountBelowHigh(
     double anchorVariance,
     double confidenceLevel,
     double convergenceThreshold,
-    bool anchorAssumedHalf = false);
+    bool anchorAssumed = false);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Finds the smallest sampled fault count below the high endpoint that matches anchor.
@@ -541,7 +554,7 @@ std::pair<bool, std::size_t> LargestNonMatchingFaultCountBelowHigh(
 /// @param anchorVariance Estimator variance for @p anchorMean.
 /// @param confidenceLevel Two-sided confidence level for uncertainty overlap.
 /// @param convergenceThreshold Relative difference accepted as no substantial change.
-/// @param anchorAssumedHalf If true, matches only when the candidate's CI contains @c 0.5.
+/// @param anchorAssumed If true, matches only when the candidate's CI contains @p anchorMean.
 /// @return `{true, faultCount}` when found; `{false, 0}` when none exists.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::pair<bool, std::size_t> SmallestMatchingFaultCountBelowHigh(
@@ -552,7 +565,7 @@ std::pair<bool, std::size_t> SmallestMatchingFaultCountBelowHigh(
     double anchorVariance,
     double confidenceLevel,
     double convergenceThreshold,
-    bool anchorAssumedHalf = false);
+    bool anchorAssumed = false);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Accumulates one trial into experiment statistics.

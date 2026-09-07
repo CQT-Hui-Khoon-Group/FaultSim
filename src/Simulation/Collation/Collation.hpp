@@ -59,7 +59,7 @@ class Experiment;
 /// @param noisePlacement Configured placement for noise around ordinary operations.
 /// @param decompositionApproximationTolerance Relative PTM allowance used by
 ///        stabilizer-channel decomposition and cache identity.
-/// @param convergenceThreshold Relative precision required to retain a measured fidelity endpoint.
+/// @param convergenceThreshold Absolute and relative CI half-width threshold for measured fidelity endpoints.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 void Collation(
     const std::string& circuitConfig,
@@ -117,7 +117,7 @@ void Collation(
 /// @param noisePlacement Configured placement for noise around ordinary operations.
 /// @param decompositionApproximationTolerance Relative PTM allowance used by
 ///        stabilizer-channel decomposition and cache identity.
-/// @param convergenceThreshold Relative precision required to retain a measured fidelity endpoint.
+/// @param convergenceThreshold Absolute and relative CI half-width threshold for measured fidelity endpoints.
 ///
 /// @return The fitted data for the single requested estimator or direct simulation.
 /// @throws std::invalid_argument If multiple estimator series are requested.
@@ -155,6 +155,12 @@ std::vector<std::vector<double>> GetCollatedData(
 /// use acceptance-conditioned distributions. When conditioning on fault count produces the same
 /// distribution at every physical point, one endpoint-aware predictor is reused. Otherwise, each
 /// physical point is fitted from its own strata and projected over only its own fault distribution.
+/// Each fit selects its endpoint from the largest imported fault count with accepted trials.
+/// NIS may instead recover a measured full-fault endpoint from reference statistics when the
+/// reference and target share the same conditional fault distribution. Resolved endpoints retain
+/// their estimator mean and variance; unresolved endpoints require the unweighted accepted-trial
+/// average at that same fault count as a fixed anchor. Zero-trial strata cannot supply an endpoint.
+/// The evaluation grid still spans all fault locations, including unsampled counts beyond the anchor.
 /// Direct-evolution data bypass fault-count projection. Collated data are exported to the results
 /// directory. Fault-count modeling is performed independently of @p curveFittingMode;
 /// @c None disables only the subsequent physical-metric curve fit.
@@ -171,7 +177,9 @@ std::vector<std::vector<double>> GetCollatedData(
 /// @param estimators Fault-count estimators to compute.
 /// @param plotExtension Unused; this function exports data, not plots.
 /// @param batchSize Batch size forwarded when importing experiment data.
-/// @param convergenceThreshold Relative precision required to retain a measured fidelity endpoint.
+/// @param convergenceThreshold Absolute and relative CI half-width threshold for measured fidelity endpoints.
+/// @throws std::runtime_error If no accepted trials are available for endpoint selection or an
+///         unresolved endpoint lacks valid unweighted statistics. Import and fitting errors propagate.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 void CollateData(
     Experiment& experiment,
@@ -334,6 +342,7 @@ ComputeNISEstimators(
 /// @param stats Fault-count-zero direct simulation statistics.
 /// @param confidenceLevel Confidence level for CI estimation.
 /// @return A tuple: (mean, variance, lower CI, upper CI).
+/// @throws std::runtime_error If accepted trials have unavailable or invalid unweighted totals.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::tuple<double, double, double, double> ComputeDirectEstimator(
     const ExperimentStats& stats,

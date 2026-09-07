@@ -76,7 +76,7 @@ using CollatedEstimatorData =
 /// @param forceCollation Whether to bypass freshness checks.
 /// @param noisePlacement Placement of ordinary gate noise.
 /// @param decompositionApproximationTolerance Relative PTM approximation allowance.
-/// @param convergenceThreshold Relative precision required for measured fidelity endpoints.
+/// @param convergenceThreshold Absolute and relative CI half-width threshold for measured fidelity endpoints.
 ///
 /// @return Estimator-keyed raw/fitted series. Direct-evolution data contain one entry with
 ///         an empty estimator identifier.
@@ -636,7 +636,11 @@ std::tuple<double, double, double, double> ComputeDirectEstimator(
 
   const double totalExpectationSum = stats.totalExpectationSum;
   const double totalExpectationSqrSum = stats.totalSqrWeightSqrExpectSum;
-  const double meanExpectation = totalExpectationSum / totalNumTrials;
+  const auto unweightedFidelity = ComputeUnweightedFidelity(stats);
+  if (!unweightedFidelity.has_value()) {
+    throw std::runtime_error("ComputeDirectEstimator: unweighted accepted-trial statistics are unavailable or invalid.");
+  }
+  const double meanExpectation = *unweightedFidelity;
 
   double estimatorVariance = 0.0;
   if (totalNumTrials > 1.0) {
@@ -788,6 +792,8 @@ void CollateData(
              std::map<std::int64_t,
                       std::map<std::size_t, std::tuple<double, double>>>>
         faultDataByEstimator;
+    std::map<std::string, std::map<std::int64_t, std::pair<std::size_t, std::optional<double>>>>
+        endpointsByEstimator;
 
     if (!encodingSupportsRejection) {
       for (const double channelInfidelity : channelInfidelities) {
@@ -819,6 +825,15 @@ void CollateData(
       for (const double channelInfidelity : coveredChannelInfidelities) {
         const std::int64_t quantizedChannelInfidelity = QuantizeDouble(channelInfidelity);
         const auto& channelFaultData = allResults.at(quantizedChannelInfidelity);
+        const auto endpointIt = std::find_if(channelFaultData.rbegin(), channelFaultData.rend(),
+            [](const auto& entry) { return entry.second.totalNumTrials > 0.0; });
+        if (endpointIt == channelFaultData.rend()) {
+          throw std::runtime_error("CollateData: no accepted trials available to select a fidelity endpoint.");
+        }
+        for (const auto& estimator : estimators) {
+          endpointsByEstimator[estimator][quantizedChannelInfidelity] = {
+              endpointIt->first, ComputeUnweightedFidelity(endpointIt->second)};
+        }
         auto faultDistribution = experiment.GetFaultDistribution(channelInfidelity);
         if (encodingSupportsRejection) {
           std::vector<std::pair<std::size_t, double>> successesByFaultCount;
@@ -926,6 +941,8 @@ void CollateData(
                 if (std::isfinite(referenceMean) && referenceMean >= 0.0 && referenceMean <= 1.0 &&
                     std::isfinite(referenceVariance) && referenceVariance >= 0.0) {
                   faultDataNIS[fitEndpointFaultCount] = {referenceMean, referenceVariance};
+                  endpointsByEstimator["NIS"][quantizedChannelInfidelity] = {
+                      fitEndpointFaultCount, ComputeUnweightedFidelity(referenceStats)};
                 }
               }
             }
@@ -949,8 +966,8 @@ void CollateData(
           faultDistributionsByChannel.at(quantizedChannelInfidelity));
     }
 
-    const std::size_t fitEndpointFaultCount = experiment.GetFaultLocationCount();
-    std::vector<std::size_t> faultCounts(fitEndpointFaultCount + 1);
+    const std::size_t maximumEvaluationFaultCount = experiment.GetFaultLocationCount();
+    std::vector<std::size_t> faultCounts(maximumEvaluationFaultCount + 1);
     std::iota(faultCounts.begin(), faultCounts.end(), std::size_t{0});
 
     using FitSeries = std::vector<std::vector<double>>;
@@ -966,6 +983,7 @@ void CollateData(
     // fitted predictor per point so each fit uses the appropriate conditional distribution.
     const auto ModelEstimator = [&](
         const auto& faultDataByChannel,
+        const auto& endpointsByChannel,
         auto& estimatorStatsByPhysicalMetric,
         auto& fitSeriesByChannel) {
       if (faultDataByChannel.empty()) {
@@ -974,7 +992,7 @@ void CollateData(
 
       if (sharedConditionalFaultDistribution) {
         const auto& [fitChannelKey, fitChannelData] = *faultDataByChannel.begin();
-        (void)fitChannelKey;
+        const auto& [endpointFaultCount, unweightedEndpointFidelity] = endpointsByChannel.at(fitChannelKey);
         auto [logicalEstimatorStats, parameterInfo, fittedSeries] =
             experiment.ModelData(
                 fitChannelData,
@@ -983,10 +1001,11 @@ void CollateData(
                 decoderName,
                 faultCounts,
                 {},
-                {fitEndpointFaultCount, true},
+                {endpointFaultCount, true},
                 projectedFaultDistributions,
                 conditionalFaultDistributionSamplesByPhysicalMetric,
-                convergenceThreshold);
+                convergenceThreshold,
+                unweightedEndpointFidelity);
         (void)parameterInfo;
         estimatorStatsByPhysicalMetric = std::move(logicalEstimatorStats);
         for (const auto& [channelKey, channelData] : faultDataByChannel) {
@@ -997,6 +1016,7 @@ void CollateData(
       }
 
       for (const auto& [channelKey, channelData] : faultDataByChannel) {
+        const auto& [endpointFaultCount, unweightedEndpointFidelity] = endpointsByChannel.at(channelKey);
         const double channelInfidelity = RepresentativeDouble(channelKey);
         const std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>>
             targetFaultDistribution = {{
@@ -1010,10 +1030,11 @@ void CollateData(
                 decoderName,
                 faultCounts,
                 {},
-                {fitEndpointFaultCount, true},
+                {endpointFaultCount, true},
                 targetFaultDistribution,
                 conditionalFaultDistributionSamplesByPhysicalMetric,
-                convergenceThreshold);
+                convergenceThreshold,
+                unweightedEndpointFidelity);
         (void)parameterInfo;
         for (auto& [physicalMetricKey, estimatorStats] : logicalEstimatorStats) {
           estimatorStatsByPhysicalMetric[physicalMetricKey] = std::move(estimatorStats);
@@ -1025,6 +1046,7 @@ void CollateData(
     for (const auto& estimator : estimators) {
       ModelEstimator(
           faultDataByEstimator.at(estimator),
+          endpointsByEstimator.at(estimator),
           logicalEstimatorStatsByEstimator[estimator],
           fitSeriesByEstimator[estimator]);
     }

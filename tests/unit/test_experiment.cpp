@@ -308,17 +308,23 @@ TEST(ExperimentHelpersTest, ClassifyFaultStratumDefaultBehaviorPreserved) {
 }
 
 ///////////////////////////////////////////
-/// @brief Endpoint precision follows confidence, relative threshold, and physical validity.
+/// @brief Endpoint precision accepts either absolute or relative accuracy while rejecting invalid statistics.
 ///////////////////////////////////////////
 TEST(ExperimentHelpersTest, ResolvedFidelityEndpointUsesConfiguredPrecision) {
     const double z95 = NormalDistributionQuantile(95.0);
-    const double variance = std::pow(0.002 / z95, 2);
-    EXPECT_TRUE(IsResolvedFidelityEndpoint(0.72, variance, 95.0, 0.01));
-    EXPECT_FALSE(IsResolvedFidelityEndpoint(0.72, variance, 99.9, 0.01));
-    EXPECT_FALSE(IsResolvedFidelityEndpoint(0.72, variance, 95.0, 0.005));
+    const double variance = std::pow(0.06 / z95, 2);
+    EXPECT_TRUE(IsResolvedFidelityEndpoint(0.72, variance, 95.0, 0.25));
+    EXPECT_FALSE(IsResolvedFidelityEndpoint(0.72, variance, 99.9, 0.07));
+    EXPECT_TRUE(IsResolvedFidelityEndpoint(0.72, variance, 95.0, 0.07));
     EXPECT_FALSE(IsResolvedFidelityEndpoint(0.72, variance, 95.0, 0.0));
     EXPECT_TRUE(IsResolvedFidelityEndpoint(0.72, 0.0, 95.0, 0.0));
-    EXPECT_TRUE(IsResolvedFidelityEndpoint(0.0, 1e-26, 95.0, 0.0));
+    EXPECT_FALSE(IsResolvedFidelityEndpoint(0.0, 1e-26, 95.0, 0.0));
+    for (double mean : {0.0, 0.03, 0.5, 0.97, 1.0}) {
+        for (double threshold : {0.01, 0.05, 0.1}) {
+            EXPECT_TRUE(IsResolvedFidelityEndpoint(mean, std::pow(0.99 * threshold / z95, 2), 95.0, threshold));
+            EXPECT_FALSE(IsResolvedFidelityEndpoint(mean, std::pow(1.01 * threshold / z95, 2), 95.0, threshold));
+        }
+    }
     for (const double mean : {0.0004, 0.5004, 0.9996}) {
         EXPECT_TRUE(IsResolvedFidelityEndpoint(mean, 1e-14, 95.0, 0.01));
     }
@@ -328,6 +334,52 @@ TEST(ExperimentHelpersTest, ResolvedFidelityEndpointUsesConfiguredPrecision) {
     EXPECT_FALSE(IsResolvedFidelityEndpoint(0.72, -1e-8, 95.0, 0.01));
     EXPECT_FALSE(IsResolvedFidelityEndpoint(std::numeric_limits<double>::quiet_NaN(), 0.0, 95.0, 0.01));
     EXPECT_FALSE(IsResolvedFidelityEndpoint(0.72, std::numeric_limits<double>::infinity(), 95.0, 0.01));
+}
+
+///////////////////////////////////////////
+/// @brief Unweighted fidelity ignores signed weights and rejected attempts while validating its own totals.
+///////////////////////////////////////////
+TEST(ExperimentHelpersTest, UnweightedFidelityUsesAcceptedExpectationTotals) {
+    ExperimentStats stats;
+    AccumulateExperimentStats(stats, 1.0, 0.2, 1.0, 1.0);
+    AccumulateExperimentStats(stats, -1.0, 0.8, 1.0, 1.0);
+    stats.totalConfigurationAttempts += 100.0;
+    ASSERT_TRUE(ComputeUnweightedFidelity(stats).has_value());
+    EXPECT_DOUBLE_EQ(*ComputeUnweightedFidelity(stats), 0.5);
+    EXPECT_DOUBLE_EQ(stats.totalWeightSum, 0.0);
+    EXPECT_NE(stats.totalWeightExpectSum, stats.totalExpectationSum);
+    stats.totalExpectationSum = 0.0;
+    EXPECT_EQ(ComputeUnweightedFidelity(stats), std::optional<double>{0.0});
+    for (double sum : {-1.0, 3.0, std::numeric_limits<double>::quiet_NaN(),
+             std::numeric_limits<double>::infinity()}) {
+        stats.totalExpectationSum = sum;
+        EXPECT_FALSE(ComputeUnweightedFidelity(stats).has_value());
+    }
+    stats.totalExpectationSum = 1.0;
+    for (double count : {0.0, -1.0, std::numeric_limits<double>::quiet_NaN(),
+             std::numeric_limits<double>::infinity()}) {
+        stats.totalNumTrials = count;
+        EXPECT_FALSE(ComputeUnweightedFidelity(stats).has_value());
+    }
+}
+
+///////////////////////////////////////////
+/// @brief Imported unweighted means use only target-retained accepted configurations.
+///////////////////////////////////////////
+TEST(ExperimentHelpersTest, RejectionImportRetainsTargetSpecificUnweightedMeans) {
+    const double impossible = -std::numeric_limits<double>::infinity();
+    const auto stats = AccumulateImportRejectionStats(
+        3, 2, {0.0, 0.0}, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0, impossible, 0.0, 0.0},
+        {1.0, -1.0, 0.0}, {0.2, 0.8, 0.0}, {1, 1, 0}, true);
+    ASSERT_EQ(stats.size(), 2u);
+    EXPECT_DOUBLE_EQ(stats[0].totalNumTrials, 2.0);
+    EXPECT_DOUBLE_EQ(stats[0].totalConfigurationAttempts, 3.0);
+    EXPECT_EQ(ComputeUnweightedFidelity(stats[0]), std::optional<double>{0.5});
+    EXPECT_DOUBLE_EQ(stats[1].totalNumTrials, 1.0);
+    EXPECT_DOUBLE_EQ(stats[1].totalConfigurationAttempts, 2.0);
+    EXPECT_EQ(ComputeUnweightedFidelity(stats[1]), std::optional<double>{0.2});
+    EXPECT_TRUE(MeanMatchesAnchor(0.23, 1e-6, 0.23, 0.0, 95.0, 0.0, true));
+    EXPECT_FALSE(MeanMatchesAnchor(0.5, 1e-6, 0.23, 0.0, 95.0, 0.0, true));
 }
 
 ///////////////////////////////////////////
@@ -752,25 +804,35 @@ protected:
     /// @param mean Desired mean.
     /// @param variance Variance of the estimated mean.
     /// @param confidenceLevel Confidence percentage (for example, 99).
-    /// @param convergenceThreshold Relative confidence-width threshold.
+    /// @param convergenceThreshold Absolute and relative endpoint confidence-width threshold.
     /// @param probe Use RecordMaxFaultEndpointStratum when true, otherwise RecordAdaptiveCurveEndpoint.
-    /// @return Recorded anchor mean, variance, and assumed-half-endpoint flag.
+    /// @param unweightedEndpointFidelity Optional accepted-trial average independent of the estimator.
+    /// @return Recorded anchor mean, variance, and assumed-endpoint flag.
     ////////////////////////////////////////////////////////////
     std::tuple<double, double, bool> RecordEndpointForTest(
         Experiment& experiment, double mean, double variance,
-        double confidenceLevel, double convergenceThreshold, bool probe) {
+        double confidenceLevel, double convergenceThreshold, bool probe,
+        std::optional<double> unweightedEndpointFidelity = std::nullopt) {
         const std::size_t endpoint = 100;
         experiment.adaptiveHighK = endpoint;
         const std::map<std::size_t, std::tuple<double, double>> faultData = {{endpoint, {mean, variance}}};
         if (probe) {
+            experiment.circuit().noise.localization().UpdateNoiseParameter(1e-3, endpoint);
+            ExperimentStats stats;
+            if (unweightedEndpointFidelity.has_value()) {
+                stats.totalNumTrials = 100.0;
+                stats.totalExpectationSum = 100.0 * *unweightedEndpointFidelity;
+            }
+            experiment.batchStatistics[NATIVE_DECODER_IDENTIFIER]["test"] = {stats};
             experiment.convergedFaultCountResults["NIS"][NATIVE_DECODER_IDENTIFIER]["test"] = faultData;
             experiment.RecordMaxFaultEndpointStratum(endpoint, {"NIS"}, confidenceLevel, convergenceThreshold);
             const auto& state = experiment.adaptiveCurveStates.at("NIS").at(NATIVE_DECODER_IDENTIFIER).at("test");
-            return {state.anchorMean, state.anchorVariance, state.assumedHalfEndpoint};
+            return {state.anchorMean, state.anchorVariance, state.assumedEndpoint};
         }
         Experiment::AdaptiveCurveState state;
-        EXPECT_TRUE(experiment.RecordAdaptiveCurveEndpoint(faultData, state, confidenceLevel, convergenceThreshold));
-        return {state.anchorMean, state.anchorVariance, state.assumedHalfEndpoint};
+        EXPECT_TRUE(experiment.RecordAdaptiveCurveEndpoint(
+            faultData, state, confidenceLevel, convergenceThreshold, unweightedEndpointFidelity));
+        return {state.anchorMean, state.anchorVariance, state.assumedEndpoint};
     }
 
     ////////////////////////////////////////////////////////////
@@ -806,7 +868,7 @@ protected:
     /// @param anchorMean Measured or assumed maximum-endpoint fidelity.
     /// @param maxEndpointPlateau Whether the maximum endpoint is treated as a plateau.
     /// @param kLow Lower adaptive fault-count endpoint.
-    /// @param maxEndpointAssumedHalf Whether the maximum endpoint uses the assumed one-half asymptote.
+    /// @param maxEndpointAssumed Whether the maximum endpoint uses the assumed unweighted asymptote.
     /// @param stopped Whether adaptive sampling is marked stopped.
     ////////////////////////////////////////////////////////////
     void SeedInterpolateAdaptiveSearchState(
@@ -818,7 +880,7 @@ protected:
         const double anchorMean,
         const bool maxEndpointPlateau = true,
         const std::size_t kLow = 1,
-        const bool maxEndpointAssumedHalf = false,
+        const bool maxEndpointAssumed = false,
         const bool stopped = false) {
         experiment.convergedFaultCountResults["NIS"][decoder][circuitConfig] = faultData;
         experiment.adaptiveLowK = kLow;
@@ -831,7 +893,7 @@ protected:
         if (highIt != faultData.end()) {
             adaptiveState.anchorVariance = std::get<1>(highIt->second);
         }
-        adaptiveState.assumedHalfEndpoint = maxEndpointAssumedHalf;
+        adaptiveState.assumedEndpoint = maxEndpointAssumed;
         adaptiveState.constantPlateauEndpoint = maxEndpointPlateau;
         adaptiveState.stopped = stopped;
         adaptiveState.endpointRecorded = true;
@@ -3281,7 +3343,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesUnionsEstimatorSpecificRequests) {
 }
 
 ///////////////////////////////////////////
-/// @brief High-variance max endpoint requires low-k CI to reach 0.5 before stopping.
+/// @brief Adaptive search doubles low k when its CI excludes the explicitly seeded assumed anchor.
 ///////////////////////////////////////////
 TEST_F(ExperimentTest, AdaptiveSamplesDoublesLowKWhenHighVarianceEndpointDoesNotMatch) {
   const std::string noiseFile = CreateNoiseFile(
@@ -4345,6 +4407,14 @@ TEST_F(ExperimentTest, AdaptiveSamplesReturnsNextFaultCountAfterMeaningfulChange
       circuitConfig,
       {firstFaultCount, secondFaultCount});
 
+  const auto stratumDirectory = DATA_PATH / Experiment::GetExperimentPath(
+      circuitConfig, "None", noiseFile, DEFAULT_PHYSICAL_METRIC, "StabilizerState", "Native") /
+      ToScientificString(noiseParameter);
+  std::filesystem::create_directories(stratumDirectory);
+  for (const auto faultCount : {firstFaultCount, secondFaultCount}) {
+    WriteExperimentStatsToFile(stratumDirectory / (std::to_string(faultCount) + "_cumulative_stats.bin"),
+        {187500.0, 187500.0, 140625.0, 140625.0, 140625.0, 187500.0, 140625.0, 187500.0});
+  }
   const auto nextFaultCounts = experiment.AdaptiveSamples(95.0, 0.0);
   ASSERT_EQ(nextFaultCounts.size(), 1u);
   EXPECT_TRUE(nextFaultCounts.contains(expectedNextFaultCount));
@@ -5449,7 +5519,7 @@ TEST_F(ExperimentTest, ModelDataUsesIdealLogicalSuccessAnchor) {
           95.0,
           circuitConfig,
           NATIVE_DECODER_IDENTIFIER,
-          {0, 8});
+          {0, 8}, {}, {}, {}, {}, 0.01, 0.5);
   (void)(logicalEstimatorStats);
   (void)(parameterCIs);
   ASSERT_EQ(fitSeries.size(), 5u);
@@ -5572,10 +5642,17 @@ TEST_F(ExperimentTest, AdaptiveEndpointRetainsMeasuredStatistics) {
             EXPECT_DOUBLE_EQ(variance, 1e-14);
             EXPECT_FALSE(assumed);
         }
-        for (double threshold : {0.0, 0.001}) {
+        for (double threshold : {0.05, 0.1}) {
+            for (double endpoint : {0.03, 0.72, 0.97}) {
+                const auto [mean, variance, assumed] = RecordEndpointForTest(
+                    experiment, endpoint, 1.5e-4, 99.0, threshold, probe);
+                EXPECT_DOUBLE_EQ(mean, endpoint);
+                EXPECT_DOUBLE_EQ(variance, 1.5e-4);
+                EXPECT_FALSE(assumed);
+            }
             const auto [mean, variance, assumed] = RecordEndpointForTest(
-                experiment, 0.72, 1e-6, 95.0, threshold, probe);
-            EXPECT_DOUBLE_EQ(mean, 0.5);
+                experiment, 0.72, 0.01, 95.0, threshold, probe, 0.23);
+            EXPECT_DOUBLE_EQ(mean, 0.23);
             EXPECT_DOUBLE_EQ(variance, 0.0);
             EXPECT_TRUE(assumed);
         }
@@ -5626,11 +5703,81 @@ TEST_F(ExperimentTest, ModelDataPropagatesResolvedEndpointUncertainty) {
     EXPECT_DOUBLE_EQ(std::get<0>(data.at(100)), 0.72);
     EXPECT_DOUBLE_EQ(std::get<1>(data.at(100)), 1e-6);
 
+    const auto [absoluteStats, absoluteParameters, absoluteSeries] = experiment.ModelData(
+        data, 95.0, circuitConfig, NATIVE_DECODER_IDENTIFIER, faultCounts, {}, {100, true},
+        distributions, {}, 0.002);
+    EXPECT_NEAR(absoluteSeries[1].back(), 0.72, 1e-6);
+    EXPECT_GT(absoluteStats.at(QuantizeDouble(1e-3)).variance, 0.0);
+
+    data[100] = {0.72, 0.01};
     const auto [fallbackStats, fallbackParameters, fallbackSeries] = experiment.ModelData(
         data, 95.0, circuitConfig, NATIVE_DECODER_IDENTIFIER, faultCounts, {}, {100, true},
-        distributions, {}, 0.0);
+        distributions, {}, 0.0, 0.5);
     EXPECT_GE(fallbackSeries[1].back(), 0.5);
     EXPECT_LT(fallbackSeries[1].back(), 0.50001);
+}
+
+///////////////////////////////////////////
+/// @brief Missing or invalid unweighted fallbacks fail explicitly; a valid zero is not treated as missing.
+///////////////////////////////////////////
+TEST_F(ExperimentTest, ModelDataValidatesUnweightedEndpointFallback) {
+    Experiment experiment("Memory(+Z|+Z)", "Depolarizing[GateLevel]", {1e-3, 1e-3, 1},
+        DEFAULT_PHYSICAL_METRIC, "None", {"Native"}, "StabilizerState", false);
+    const auto ideals = CircuitIdealObservableExpectation(experiment);
+    ASSERT_FALSE(ideals.empty());
+    const auto circuitConfig = ideals.begin()->first;
+    std::map<std::size_t, std::tuple<double, double>> data = {
+        {1, {0.2, 0.001}}, {2, {0.1, 0.001}}, {50, {1.4, 0.5}}};
+    const std::vector<std::size_t> grid = {0, 1, 2, 50, 100000};
+    EXPECT_THROW(experiment.ModelData(data, 99.0, circuitConfig, NATIVE_DECODER_IDENTIFIER, grid), std::runtime_error);
+    for (double fallback : {-0.1, 1.1, std::numeric_limits<double>::quiet_NaN(),
+             std::numeric_limits<double>::infinity()}) {
+        EXPECT_THROW(experiment.ModelData(data, 99.0, circuitConfig, NATIVE_DECODER_IDENTIFIER,
+            grid, {}, {}, {}, {}, 0.1, fallback), std::runtime_error);
+    }
+    const auto [stats, parameters, series] = experiment.ModelData(
+        data, 99.0, circuitConfig, NATIVE_DECODER_IDENTIFIER, grid, {}, {}, {}, {}, 0.1, 0.0);
+    EXPECT_LT(series[1].back(), 1e-5);
+    EXPECT_DOUBLE_EQ(std::get<0>(data.at(50)), 1.4);
+    EXPECT_THROW(experiment.ModelData(data, 99.0, circuitConfig, NATIVE_DECODER_IDENTIFIER,
+        grid, {}, {100, true}), std::runtime_error);
+    data[50] = {0.03, 1e-8};
+    const auto [resolvedStats, resolvedParameters, resolvedSeries] = experiment.ModelData(
+        data, 99.0, circuitConfig, NATIVE_DECODER_IDENTIFIER, grid, {}, {}, {}, {}, 0.1, 0.8);
+    EXPECT_NEAR(resolvedSeries[1].back(), 0.03, 1e-5);
+}
+
+///////////////////////////////////////////
+/// @brief An absolutely precise near-zero endpoint retains its measured tail and propagated uncertainty.
+///////////////////////////////////////////
+TEST_F(ExperimentTest, ModelDataRetainsAbsolutelyPreciseNearZeroEndpoint) {
+    Experiment experiment("Memory(+Z|+Z)", "Depolarizing[GateLevel]", {1e-3, 1e-3, 1},
+        DEFAULT_PHYSICAL_METRIC, "None", {"Native"}, "StabilizerState", false);
+    const auto ideals = CircuitIdealObservableExpectation(experiment);
+    ASSERT_FALSE(ideals.empty());
+    const auto circuitConfig = ideals.begin()->first;
+    const std::map<std::size_t, std::tuple<double, double>> data = {
+        {1, {0.18, 0.000738}}, {2, {0.085, 0.000388875}},
+        {4, {0.025, 0.000121875}}, {50, {0.03, 0.00015}}};
+    const std::vector<std::size_t> faultCounts = {0, 1, 2, 4, 50, 100000};
+    const std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>> distributions = {
+        {1e-3, {{100000, 1.0}}}};
+    ASSERT_GT(NormalDistributionQuantile(99.0) * std::sqrt(0.00015) / 0.03, 0.1);
+    for (double threshold : {0.05, 0.1}) {
+        const auto [stats, parameters, series] = experiment.ModelData(
+            data, 99.0, circuitConfig, NATIVE_DECODER_IDENTIFIER, faultCounts, {}, {},
+            distributions, {}, threshold);
+        ASSERT_EQ(series.size(), 5u);
+        EXPECT_NEAR(series[1].back(), 0.03, 1e-5);
+        EXPECT_LT(series[1][1], 0.3);
+        EXPECT_GT(series[2].back(), 0.0);
+        EXPECT_LT(series[3].back(), series[1].back());
+        EXPECT_GT(series[4].back(), series[1].back());
+        EXPECT_NEAR(stats.at(QuantizeDouble(1e-3)).mean, 0.03, 1e-5);
+        EXPECT_GT(stats.at(QuantizeDouble(1e-3)).variance, 0.0);
+    }
+    EXPECT_DOUBLE_EQ(std::get<0>(data.at(50)), 0.03);
+    EXPECT_DOUBLE_EQ(std::get<1>(data.at(50)), 0.00015);
 }
 
 ///////////////////////////////////////////
@@ -5799,7 +5946,7 @@ TEST_F(ExperimentTest, ModelDataPropagatesConditionalFaultDistributionUncertaint
           {},
           {1, true},
           projectedFaultDistribution,
-          fixedConditionalSamples);
+          fixedConditionalSamples, 0.01, 0.5);
   const auto [variedStatsByMetric, variedParameterCIs, variedFitSeries] =
       experiment.ModelData(
           faultData,
@@ -5810,7 +5957,7 @@ TEST_F(ExperimentTest, ModelDataPropagatesConditionalFaultDistributionUncertaint
           {},
           {1, true},
           projectedFaultDistribution,
-          variedConditionalSamples);
+          variedConditionalSamples, 0.01, 0.5);
   (void)(fixedParameterCIs);
   (void)(fixedFitSeries);
   (void)(variedParameterCIs);
@@ -5940,7 +6087,8 @@ TEST_F(ExperimentTest, ModelDataEndpointAnchorDoesNotHardFlattenTail) {
   };
   const std::vector<std::size_t> faultCounts = {0, 2, 4, 8, 11, 12, 13, 20};
   const auto [logicalEstimatorStats, parameterCIs, fitSeries] =
-      experiment.ModelData(faultData, 95.0, circuitConfig, NATIVE_DECODER_IDENTIFIER, faultCounts);
+      experiment.ModelData(faultData, 95.0, circuitConfig, NATIVE_DECODER_IDENTIFIER,
+          faultCounts, {}, {}, {}, {}, 0.01, 0.5);
   (void)(logicalEstimatorStats);
   (void)(parameterCIs);
   ASSERT_EQ(fitSeries.size(), 5u);
@@ -6016,7 +6164,7 @@ TEST_F(ExperimentTest, ModelDataUsesExplicitEndpointInsteadOfLastObservedFaultCo
   const std::vector<std::size_t> faultCounts = {0, 2, 4, 8, 12, 20, 223};
   const auto [logicalEstimatorStats, parameterCIs, fitSeries] =
       experiment.ModelData(
-          faultData, 95.0, circuitConfig, NATIVE_DECODER_IDENTIFIER, faultCounts, {}, {223, true});
+          faultData, 95.0, circuitConfig, NATIVE_DECODER_IDENTIFIER, faultCounts, {}, {223, true}, {}, {}, 0.01, 0.5);
   (void)(logicalEstimatorStats);
   (void)(parameterCIs);
   ASSERT_EQ(fitSeries.size(), 5u);
@@ -6048,9 +6196,9 @@ TEST_F(ExperimentTest, ModelDataUsesExplicitEndpointInsteadOfLastObservedFaultCo
 }
 
 ///////////////////////////////////////////
-/// @brief High-variance or unphysical explicit endpoints fall back to the half asymptote.
+/// @brief An unphysical signed endpoint uses the supplied unweighted accepted-trial average.
 ///////////////////////////////////////////
-TEST_F(ExperimentTest, ModelDataHighVarianceEndpointFallsBackToHalf) {
+TEST_F(ExperimentTest, ModelDataUnphysicalEndpointUsesUnweightedFallback) {
   const std::string noiseFile = CreateNoiseFile(
       "test_experiment_model_data_high_variance_endpoint.json",
       R"json({
@@ -6089,15 +6237,15 @@ TEST_F(ExperimentTest, ModelDataHighVarianceEndpointFallsBackToHalf) {
   const std::vector<std::size_t> faultCounts = {0, 2, 4, 12, 20, 223};
   const auto [logicalEstimatorStats, parameterCIs, fitSeries] =
       experiment.ModelData(
-          faultData, 95.0, circuitConfig, NATIVE_DECODER_IDENTIFIER, faultCounts, {}, {223, true});
+          faultData, 95.0, circuitConfig, NATIVE_DECODER_IDENTIFIER, faultCounts, {}, {223, true}, {}, {}, 0.01, 0.23);
   (void)(logicalEstimatorStats);
   (void)(parameterCIs);
   ASSERT_EQ(fitSeries.size(), 5u);
 
   const double meanAt223 = fitSeries[1][5];
   EXPECT_TRUE(std::isfinite(meanAt223));
-  EXPECT_GE(meanAt223, 0.5);
-  EXPECT_LT(meanAt223, 0.55);
+  EXPECT_GE(meanAt223, 0.23);
+  EXPECT_LT(meanAt223, 0.28);
   EXPECT_LT(meanAt223, 1.0);
 
   const auto rowIt = std::find_if(
@@ -6109,8 +6257,8 @@ TEST_F(ExperimentTest, ModelDataHighVarianceEndpointFallsBackToHalf) {
   ASSERT_NE(rowIt, fitSeries[0].end());
   const std::size_t rowIndex =
       static_cast<std::size_t>(std::distance(fitSeries[0].begin(), rowIt));
-  EXPECT_GE(fitSeries[1][rowIndex], 0.5);
-  EXPECT_LT(fitSeries[1][rowIndex], 0.55);
+  EXPECT_GE(fitSeries[1][rowIndex], 0.23);
+  EXPECT_LT(fitSeries[1][rowIndex], 0.28);
   EXPECT_LT(fitSeries[1][rowIndex], 1.0);
 }
 
@@ -6210,7 +6358,7 @@ TEST_F(ExperimentTest, ModelDataDoesNotBorrowSampledTailForUnobservedExplicitEnd
           NATIVE_DECODER_IDENTIFIER,
           faultCounts,
           {},
-          {223, true});
+          {223, true}, {}, {}, 0.01, 0.5);
   (void)(logicalEstimatorStats);
   (void)(parameterCIs);
 
@@ -6264,7 +6412,8 @@ TEST_F(ExperimentTest, ModelDataConstrainedMonteCarloBandsStayMonotoneNearBounds
 
   const std::vector<std::size_t> faultCounts = {0, 1, 2, 3, 4, 6, 8, 12, 16};
   const auto [logicalEstimatorStats, parameterCIs, fitSeries] =
-      experiment.ModelData(faultData, 95.0, circuitConfig, NATIVE_DECODER_IDENTIFIER, faultCounts);
+      experiment.ModelData(faultData, 95.0, circuitConfig, NATIVE_DECODER_IDENTIFIER,
+          faultCounts, {}, {}, {}, {}, 0.01, 0.5);
   (void)(logicalEstimatorStats);
   (void)(parameterCIs);
   ASSERT_EQ(fitSeries.size(), 5u);
