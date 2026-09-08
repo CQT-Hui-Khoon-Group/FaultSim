@@ -431,7 +431,8 @@ class CliNR : public EncodingBase {
     /// @brief Precomputes propagated Z- and X-type teleport correction Paulis per logical qubit.
     ///
     /// For each logical qubit, applies forward Clifford conjugation @f$CPC^\dagger@f$ to
-    /// bare block-2 @f$Z@f$ and @f$X@f$ using @p cliffordCircuitLayout.
+    /// bare block-2 @f$Z@f$ and @f$X@f$ using @p cliffordCircuitLayout. All operators
+    /// are conjugated together so the circuit tableau is constructed once per subcircuit.
     ///
     /// @param logicalQubits Logical qubit coordinates in pipeline order.
     /// @param cliffordCircuitLayout Block-2 Clifford body layout for this subcircuit.

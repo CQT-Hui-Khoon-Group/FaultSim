@@ -541,10 +541,42 @@ Each configured physical-metric point is assigned to a compatible cached referen
 collation restricts that choice to references with stored data. A new output range
 does not by itself require new sampling when compatible reference data cover it.
 
-Fault-count fits retain a measured right endpoint only when its confidence interval
-meets the endpoint precision criterion. Missing or unresolved endpoints use an
-assumed exact fidelity of one-half. A resolved endpoint with nonzero variance is
-propagated through bootstrap refits. `CurveFitting = None` disables the additional
+Within one collation run, parent configurations reuse shared concrete results only
+while the expected files exist and analysis settings and input-file metadata still
+match. These checks precede experiment construction. With
+`ForceCollation = True`, each concrete result is regenerated on its first use, then
+reused while fresh; each parent's aggregation is still performed. This reuse does
+not carry over to a new invocation or different analysis settings.
+Input freshness uses paths, sizes and modification times, not content checksums;
+same-size edits preserving timestamps are not detected. Resource-directory paths
+are included in the settings, but resource-file contents are not snapshotted.
+
+Fault-count fits retain a measured right endpoint when its confidence interval
+meets either the absolute or relative precision criterion set by
+`ConvergenceThreshold`. An unresolved endpoint instead requires the unweighted
+accepted-trial mean at that same fault count as a fixed assumed anchor; there is
+no automatic 0.5 fallback. The assumed anchor's uncertainty is not propagated.
+A resolved endpoint with nonzero variance is propagated through bootstrap refits.
+Bootstrap inputs are generated serially, fitted with `std::execution::par`,
+and retained in attempt order. Bounded batches preserve the serial stopping rule
+without reducing the number of uncertainty samples. This fit concurrency is
+independent of the `Parallel` setting, which controls simulation workers; the
+standard-library backend selects fit concurrency.
+Covariance-based uncertainty draws are also generated serially; their curve rows
+are evaluated with `std::execution::par_unseq`, preserving sample pairing and the
+existing physical-projection summation order.
+
+Repeated channel construction shares immutable parsed membership and strength
+indexes when the five source index files have identical contents. The files are
+still read on each load; reuse avoids parsing and rebuilding the index containers.
+Reuse retains the most recent channel directory and compares bytes rather than timestamps.
+Per-instance membership overrides and resolved strengths preserve local updates
+and failed-payload recovery; operator and distribution payloads remain local.
+Index reads are serialized with in-process writes. This is not a transaction
+against external processes modifying files concurrently. Incomplete membership
+tails are ignored; incomplete strength records are rejected.
+
+`CurveFitting = None` disables the additional
 physical-metric curve fit, not the fault-count modeling used during collation.
 
 ## 🤝 Contributing

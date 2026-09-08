@@ -1173,7 +1173,7 @@ std::vector<std::pair<std::size_t, double>> LocalizationBase::CalculateFaultDist
   // Sort indices based on the probabilities
   std::vector<std::size_t> faultCounts(faultDistribution.size());
   std::iota(faultCounts.begin(), faultCounts.end(), std::size_t{0});
-  std::sort(std::execution::par, faultCounts.begin(), faultCounts.end(), [&](std::size_t i, std::size_t j) {
+  std::sort(std::execution::par_unseq, faultCounts.begin(), faultCounts.end(), [&](std::size_t i, std::size_t j) {
     if (faultDistribution[i] > faultDistribution[j]) {
       return true;
     } else if (faultDistribution[i] == faultDistribution[j]) {
@@ -2905,6 +2905,12 @@ LocalizationBase::GetEventLogProbabilityData(
   const std::string physicalMetric = noise.GetPhysicalMetric();
   const auto& labelIndexMap = GetSerializedFaultOperationLabelIndexMap();
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Validated sampling distributions keyed by channel, arity, and resolved infidelity lane.
+  ////////////////////////////////////////////////////////////
+  std::map<std::tuple<std::size_t, std::size_t, std::int64_t>,
+           std::unordered_map<std::string, double>> samplingDistributions;
+
   for (std::size_t scheduleIndex = 0; scheduleIndex < encodedLocalizedInfo.size(); ++scheduleIndex) {
     const auto& [circuitLocation, channelIndex] = encodedLocalizedInfo[scheduleIndex];
     const double configuredPhysicalMetricValue = encodedLocalizedMultipliers[scheduleIndex];
@@ -2923,10 +2929,15 @@ LocalizationBase::GetEventLogProbabilityData(
     const std::size_t channelQubitArity = numQubits;
     const double channelInfidelity =
         channelBase.ResolveChannelInfidelity(effectiveNoiseParameter, channelQubitArity, physicalMetric);
-    const auto& distribution = channelBase.GetSamplingDistribution(
-        channelInfidelity,
-        channelQubitArity,
-        noise.GetDecompositionApproximationTolerance());
+    const auto distributionKey = std::make_tuple(channelIndex, channelQubitArity, QuantizeDouble(channelInfidelity));
+    auto [distributionIt, inserted] = samplingDistributions.try_emplace(distributionKey);
+    if (inserted) {
+      distributionIt->second = channelBase.GetSamplingDistribution(
+          channelInfidelity,
+          channelQubitArity,
+          noise.GetDecompositionApproximationTolerance());
+    }
+    const auto& distribution = distributionIt->second;
     const auto identityIt = distribution.find("I");
     const double identityProbability = (identityIt != distribution.end()) ? identityIt->second : 0.0;
     const double identityLogProbability =

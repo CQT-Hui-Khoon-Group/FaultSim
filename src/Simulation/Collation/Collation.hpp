@@ -19,14 +19,38 @@
 
 #include <alglib/ap.h>
 #include <cstddef>
+#include <filesystem>
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <tuple>
 #include <unordered_map>
 #include <vector>
 
 class Experiment;
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Freshness information for one concrete result successfully read during this invocation.
+/// @details Records input metadata, not simulation objects. Changed paths, modification times,
+///          file sizes, analysis settings, or data roots prevent pre-construction reuse.
+///          File contents are not compared; same-size edits preserving timestamps are not detected.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+struct CompletedCollation {
+  ////////////////////////////////////////////////////////////
+  /// @brief Lossless serialization of the analysis settings and input resource roots.
+  ////////////////////////////////////////////////////////////
+  std::string settings;
+  ////////////////////////////////////////////////////////////
+  /// @brief Input paths mapped to modification time and file size; directories have size zero.
+  ////////////////////////////////////////////////////////////
+  std::map<std::filesystem::path, std::pair<std::filesystem::file_time_type, std::uintmax_t>> inputMetadata;
+};
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Concrete result directories and their invocation-local freshness records; caller-serialized.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+using CompletedCollations = std::map<std::filesystem::path, CompletedCollation>;
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Runs collation process for a circuit or set of component circuits.
@@ -55,11 +79,17 @@ class Experiment;
 /// @param useFaultCountRange Forwarded to @c Experiment (fixed fault-count range).
 /// @param minFaultCount Inclusive minimum fault count when range mode is enabled.
 /// @param maxFaultCount Inclusive maximum fault count when range mode is enabled.
-/// @param forceCollation If true, ignore timestamp freshness and regenerate collated data.
+/// @param forceCollation Regenerate concrete data unless a fresh result is recorded in
+///        @p completedCollations for this run. Parent aggregates are still rebuilt.
 /// @param noisePlacement Configured placement for noise around ordinary operations.
 /// @param decompositionApproximationTolerance Relative PTM allowance used by
 ///        stabilizer-channel decomposition and cache identity.
 /// @param convergenceThreshold Absolute and relative CI half-width threshold for measured fidelity endpoints.
+/// @param completedCollations Optional invocation-local records of successfully read concrete results.
+///        Matching analysis settings, input metadata, and required output files allow reuse before
+///        constructing an Experiment, including repeated forced or invalidation-driven requests.
+///        Changed settings or inputs invalidate the record and force regeneration. Use a new map
+///        for each invocation. Null preserves independent-call behavior. Access must be serialized.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 void Collation(
     const std::string& circuitConfig,
@@ -84,7 +114,8 @@ void Collation(
     bool forceCollation = false,
     NoisePlacement noisePlacement = NoisePlacement::after,
     double decompositionApproximationTolerance = 0.0,
-    double convergenceThreshold = 0.01);
+    double convergenceThreshold = 0.01,
+    CompletedCollations* completedCollations = nullptr);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Loads or triggers collation of data for a specific circuit configuration.

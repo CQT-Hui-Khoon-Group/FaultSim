@@ -90,11 +90,11 @@ std::unordered_map<std::string, double> NonunitaryWithFixedRatios::GetQuasiDistr
         approximationTolerance);
   }
   const std::int64_t infidelityLane = QuantizeDouble(channelInfidelity);
-  if (cachedQuasiDist[numQubits].contains(infidelityLane)) {
+  if (HasCachedIndex(CacheIndex::QuasiDistribution, numQubits, infidelityLane)) {
     try {
       return LoadQuasiDistributionFromFile(channelInfidelity, numQubits);
     } catch (const std::runtime_error&) {
-      cachedQuasiDist[numQubits].erase(infidelityLane);
+      SetCachedIndex(CacheIndex::QuasiDistribution, numQubits, infidelityLane, false);
     }
   }
 
@@ -137,7 +137,7 @@ std::unordered_map<std::string, double> NonunitaryWithFixedRatios::GetQuasiDistr
   }
 
   SaveQuasiDistributionToFile(channelInfidelity, numQubits, distribution);
-  cachedQuasiDist[numQubits].insert(infidelityLane);
+  SetCachedIndex(CacheIndex::QuasiDistribution, numQubits, infidelityLane, true);
 
   return distribution;
 }

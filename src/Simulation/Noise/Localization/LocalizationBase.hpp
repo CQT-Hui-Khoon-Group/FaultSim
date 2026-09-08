@@ -581,7 +581,8 @@ class LocalizationBase {
     ///
     /// The cache is owned by this localization and is cleared whenever its noise map is rebuilt,
     /// so entries cannot outlive the channel assignment or localization multipliers that formed
-    /// them.
+    /// them. During construction, identical channel/arity/resolved-infidelity distributions
+    /// are retrieved once per call; locations retain separate factors and their original order.
     ///
     /// @param noise Active noise model supplying localized channel distributions.
     /// @param noiseParameter Configured physical noise parameter to evaluate.

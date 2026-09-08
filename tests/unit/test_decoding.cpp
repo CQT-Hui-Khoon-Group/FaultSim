@@ -1080,6 +1080,26 @@ TEST_F(DecodingTest, MWPMSingleDetectorOutcomeReturnsBoundaryLogicalFlip) {
     EXPECT_EQ(result.at("MWPM").at(QubitCoordinates{0}), std::vector<char>{'X'});
 }
 
+////////////////////////////////////////////////////////////
+/// @brief A malformed detector discovered during parallel edge construction propagates instead of terminating.
+////////////////////////////////////////////////////////////
+TEST_F(DecodingTest, MWPMPropagatesParallelTopologyErrors) {
+    const Detector emptyDetector;
+    const Detector validDetector{{QubitCoordinates{0, 0}, {0}}};
+    FaultEvent event;
+    event.faultOperationType = "X";
+    event.circuitLocation = {0, "I", {QubitCoordinates{0, 0}}};
+    event.outcomes.push_back({0.1, {emptyDetector, validDetector}, {}});
+    Noise noise("Depolarizing", {0.001, 0.01, 2});
+    Decoding decoding({"MWPM"});
+    try {
+        decoding.Initialize({event}, noise);
+        FAIL() << "Malformed detector must fail inside topology construction.";
+    } catch (const std::invalid_argument& error) {
+        EXPECT_NE(std::string(error.what()).find("FirstDetectorComponent"), std::string::npos);
+    }
+}
+
 ///////////////////////////////////////////
 /// @brief MWPM keeps same-endpoint logical parities as separate edge classes.
 ///////////////////////////////////////////

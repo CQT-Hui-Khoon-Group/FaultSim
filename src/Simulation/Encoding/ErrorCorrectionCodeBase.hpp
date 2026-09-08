@@ -241,8 +241,11 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     ///
     /// Uses FaultOutcomeOperationLabels() at every localized site: the full nonidentity
     /// single-qubit stabilizer label set when two-qubit channels are disabled, otherwise
-    /// positive-probability labels of the active decomposition. Uses StabilizerState and
-    /// parallel branch execution outside verbose mode, then adds artificial boundary events.
+    /// positive-probability labels of the active decomposition. Requests StabilizerState
+    /// for reference construction and reuses an existing cached ideal initialization when
+    /// available. Outside verbose mode, branches execute with std::execution::par and
+    /// synchronized outcome extraction and error handling. Artificial boundary events are
+    /// added afterward.
     ///
     /// @param noise The noise object (localization must already be initialized).
     /// @param initialization Logical preparation label for ideal-state setup.

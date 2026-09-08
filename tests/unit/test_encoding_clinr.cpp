@@ -7,6 +7,7 @@
 /// - Initialization with logical circuit layouts and init/observable configs
 /// - Encoding via EncodeCircuits and running via Run under a simple noise model
 /// - Clone/NormalizeArgumentFormat utilities
+/// - Signed teleport-correction equivalence for batched and individual conjugation
 ///
 /// The tests exercise the public `Encoding` and `CliNR` API, including
 /// `CliNR::ReadStabilizersFromFile` / `WriteStabilizersToFile` for the stabilizer cache format.
@@ -1219,6 +1220,33 @@ TEST(CliNRPropagatedCorrection, PropagatedCircuitMatchesUnsignedPauliActionOfThr
         StabilizerGeneratorsMultiset(propagatedState))
         << "m0=" << static_cast<int>(m0) << " m1=" << static_cast<int>(m1);
   }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Batched block-2 correction conjugation preserves individual signed Z/X outputs and order.
+////////////////////////////////////////////////////////////
+TEST(CliNRPropagatedCorrection, BatchedConjugationMatchesIndividualSignedCorrections) {
+  const QubitCoordinates q0{0, 2};
+  const QubitCoordinates q1{1, 2};
+  const QubitCoordinates q2{2, 2};
+  const CircuitLayout body = {
+      {{"H", {q0}}}, {{"S", {q0}}}, {{"CX", {q0, q1}}},
+      {{"X", {q1}}}, {{"H", {q1}}}, {{"CX", {q1, q2}}}, {{"Z", {q2}}}};
+  std::vector<PauliOperator> barePaulis;
+  for (const auto& qubit : {q0, q1, q2}) {
+    barePaulis.push_back({false, {{qubit, 'Z'}}});
+    barePaulis.push_back({false, {{qubit, 'X'}}});
+  }
+  const auto batched = StabilizerState::ConjugatePauliOperators(barePaulis, body, false);
+  ASSERT_EQ(batched.size(), barePaulis.size());
+  bool sawNegativeSign = false;
+  for (std::size_t index = 0; index < barePaulis.size(); ++index) {
+    const auto individual = StabilizerState::ConjugatePauliOperators({barePaulis[index]}, body, false);
+    ASSERT_EQ(individual.size(), 1u);
+    EXPECT_EQ(batched[index], individual.front());
+    sawNegativeSign = sawNegativeSign || batched[index].first;
+  }
+  EXPECT_TRUE(sawNegativeSign);
 }
 
 namespace {

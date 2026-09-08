@@ -1,4 +1,5 @@
 docs/*
+.DS_Store
 src/docs/
 src/FaultSim
 /FaultSim

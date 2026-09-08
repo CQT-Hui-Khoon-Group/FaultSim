@@ -107,7 +107,8 @@ class Configurator {
     bool collate;
 
     ///////////////////////////////////////////
-    /// @brief Whether collation freshness timestamps should be ignored.
+    /// @brief Whether to force regeneration of concrete collated data.
+    /// Fresh results already processed in the same collation run can be reused across parents.
     ///////////////////////////////////////////
     bool forceCollation;
 
@@ -132,7 +133,8 @@ class Configurator {
     bool quickSimulation;
 
     ///////////////////////////////////////////
-    /// @brief Whether parallel processing is enabled.
+    /// @brief Whether simulation batches use parallel workers.
+    /// @details Does not control collation's bounded bootstrap-fit concurrency.
     ///////////////////////////////////////////
     bool parallel;
 

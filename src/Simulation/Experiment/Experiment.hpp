@@ -279,6 +279,10 @@ class Experiment {
     /// the decoder advertises distance preservation and the estimated fault-probability
     /// scaling leaves a suppression-order deficit. This requires at least two projected
     /// distributions and distinct asymptotes; otherwise the ordinary logistic fit is used.
+    /// Curve samples retain their common sample index across fault counts during projection.
+    /// Fitted-grid percentile selection operates on copies so it does not reorder those samples.
+    /// Without fitted-curve samples, conditional-distribution samples reuse nominal fidelities
+    /// cached by fault count within this call, including counts absent from the nominal distribution.
     ///
     /// @param faultData        faultCount -> {mean , variance}.
     /// @param confidenceLevel  two-sided confidence level (0 < level < 100).
@@ -295,6 +299,8 @@ class Experiment {
     ///        logical order.
     /// @param conditionalFaultDistributionSamplesByPhysicalMetric Optional bootstrap samples of
     ///        the conditional fault distribution, keyed by quantized physical-metric value.
+    ///        When fitted-curve samples are available, sample counts must match and every sampled fault
+    ///        count must appear in @p faultCounts. Samples are combined by their common index.
     /// @param convergenceThreshold Absolute and relative endpoint CI half-width threshold.
     ///        Zero accepts only zero-width intervals. Defaults to 0.01.
     /// @param unweightedEndpointFidelity Optional accepted-trial average at the selected endpoint.
@@ -314,6 +320,9 @@ class Experiment {
     ///       Resolved physical endpoints retain their measured means and variances. Their
     ///       uncertainty is propagated by parametric bootstrap refits of the observed rows,
     ///       with sampled fidelities restricted to [0,1] and nominal reliability held fixed.
+    ///       Bootstrap inputs are generated serially and fitted in bounded batches with the
+    ///       parallel execution policy. Solver contexts are private; successes are retained in attempt
+    ///       order, with the same sample count and stopping rule as serial execution.
     ///       Missing or unresolved estimator endpoints require the unweighted accepted-trial
     ///       average at that same fault count. This assumed anchor is fixed; its sampling
     ///       uncertainty and signed-estimator bias are not included in the fitted bands.
@@ -321,9 +330,12 @@ class Experiment {
     ///       are not modified.
     ///       If covariance-based curve sampling cannot produce the required sample count,
     ///       its uncertainty contribution is omitted; endpoint-bootstrap exhaustion throws.
+    ///       Accepted covariance parameters are generated serially; independent fault-count rows
+    ///       are evaluated with par_unseq into preallocated storage, preserving sample alignment.
     /// @throws std::runtime_error If projected optimization fails or insufficient valid
     ///        endpoint bootstrap refits are available for uncertainty propagation, or an
-    ///        unresolved endpoint has no valid unweighted fallback.
+    ///        unresolved endpoint has no valid unweighted fallback. Also thrown when conditional
+    ///        samples cannot be paired with fitted samples by sample count or fault-count grid.
     //////////////////////////////////////////////////////////////////////////////////////////////////
     std::tuple<
         std::map<std::int64_t, EstimatorStats>,

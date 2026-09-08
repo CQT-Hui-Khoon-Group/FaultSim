@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <execution>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -31,9 +32,6 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
-
-#include <tbb/blocked_range.h>
-#include <tbb/parallel_for.h>
 
 MWPM::MWPM(
     const Encoding& encoding,
@@ -196,10 +194,13 @@ void MWPM::BuildTopologyFromFaultEvents(
   std::vector<FamilyDetectorRows> decodingMatrix(columnSources.size());
   detectorRowsByColumn.resize(columnSources.size());
   logicalObservableMatrix.resize(columnSources.size());
-  tbb::parallel_for(
-      tbb::blocked_range<std::size_t>(0, columnSources.size()),
-      [&](const tbb::blocked_range<std::size_t>& range) {
-        for (std::size_t column = range.begin(); column != range.end(); ++column) {
+  std::vector<std::size_t> columnIndices(columnSources.size());
+  std::iota(columnIndices.begin(), columnIndices.end(), std::size_t{0});
+  std::vector<std::exception_ptr> columnErrors(columnSources.size());
+  std::for_each(
+      std::execution::par_unseq, columnIndices.begin(), columnIndices.end(),
+      [&](const std::size_t column) {
+        try {
           const FaultOutcome& outcome = *columnSources[column];
           for (const Detector& detector : outcome.detectors) {
             const std::uint64_t detectorRow = DetectorRow(detector);
@@ -220,8 +221,15 @@ void MWPM::BuildTopologyFromFaultEvents(
               }
             }
           }
+        } catch (...) {
+          columnErrors[column] = std::current_exception();
         }
       });
+  for (const auto& error : columnErrors) {
+    if (error) {
+      std::rethrow_exception(error);
+    }
+  }
 
   edgeSpecs.clear();
   ////////////////////////////////////////////////////////////
@@ -247,10 +255,10 @@ void MWPM::BuildTopologyFromFaultEvents(
   };
 
   std::vector<std::vector<ColumnEdgeContribution>> columnEdges(decodingMatrix.size());
-  tbb::parallel_for(
-      tbb::blocked_range<std::size_t>(0, decodingMatrix.size()),
-      [&](const tbb::blocked_range<std::size_t>& range) {
-        for (std::size_t column = range.begin(); column != range.end(); ++column) {
+  std::for_each(
+      std::execution::par_unseq, columnIndices.begin(), columnIndices.end(),
+      [&](const std::size_t column) {
+        try {
           std::set<DetectorFamily> activeFamilies;
           for (const auto& [detectorFamily, detectorRows] : decodingMatrix[column]) {
             if (!detectorRows.empty()) {
@@ -258,7 +266,7 @@ void MWPM::BuildTopologyFromFaultEvents(
             }
           }
           if (activeFamilies.empty()) {
-            continue;
+            return;
           }
 
           const DetectorFamily fallbackFamily = activeFamilies.contains(DetectorFamily::Generic) ?
@@ -306,8 +314,15 @@ void MWPM::BuildTopologyFromFaultEvents(
                       std::set<std::size_t>{}});
             }
           }
+        } catch (...) {
+          columnErrors[column] = std::current_exception();
         }
       });
+  for (const auto& error : columnErrors) {
+    if (error) {
+      std::rethrow_exception(error);
+    }
+  }
 
   using EdgeClassKey = std::tuple<DetectorFamily, std::uint64_t, std::uint64_t, std::set<std::size_t>>;
   std::map<EdgeClassKey, std::vector<std::size_t>> edgeClassToColumns;
@@ -636,13 +651,23 @@ void MWPM::ComputeWeights(
   };
 
   if (cacheEnabled) {
-    tbb::parallel_for(
-        tbb::blocked_range<std::size_t>(0, columnDescriptors.size()),
-        [&](const tbb::blocked_range<std::size_t>& range) {
-          for (std::size_t column = range.begin(); column != range.end(); ++column) {
+    std::vector<std::size_t> columnIndices(columnDescriptors.size());
+    std::iota(columnIndices.begin(), columnIndices.end(), std::size_t{0});
+    std::vector<std::exception_ptr> columnErrors(columnDescriptors.size());
+    std::for_each(
+        std::execution::par_unseq, columnIndices.begin(), columnIndices.end(),
+        [&](const std::size_t column) {
+          try {
             ResolveColumn(column);
+          } catch (...) {
+            columnErrors[column] = std::current_exception();
           }
         });
+    for (const auto& error : columnErrors) {
+      if (error) {
+        std::rethrow_exception(error);
+      }
+    }
   } else {
     for (std::size_t column = 0; column < columnDescriptors.size(); ++column) {
       ResolveColumn(column);

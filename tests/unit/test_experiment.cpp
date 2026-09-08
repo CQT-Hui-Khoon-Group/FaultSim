@@ -3,7 +3,8 @@
 /// @brief Unit and integration tests for the Experiment orchestration layer in FaultSim
 ///
 /// Covers adaptive strata, estimator convergence, compressed batch persistence,
-/// rejection-reference coverage, and fitted uncertainty. Some older smoke tests
+/// rejection-reference coverage, fitted uncertainty, percentile equivalence, and
+/// nominal-fidelity reuse across conditional samples, and serial/parallel bootstrap equivalence. Some older smoke tests
 /// inspect only example literals or generic parsing rather than Experiment itself.
 ///
 /// Author: Mark Myers II with the aid of Cursor
@@ -20,13 +21,111 @@
 #include <Simulation/Numerics/Statistics.hpp>
 #include <test_paths.hpp>
 #include <zstd.h>
+#include <alglib/interpolation.h>
 #include <cstring>
+#include <algorithm>
+#include <numeric>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <memory>
+#include <chrono>
+#include <thread>
 
 namespace {
+
+////////////////////////////////////////////////////////////
+/// @brief Parallel bootstrap batches preserve serial success order and the exact stopping attempt.
+////////////////////////////////////////////////////////////
+TEST(BootstrapExecutionTest, PreservesAttemptOrderAndStoppingPointAcrossPolicies) {
+    std::vector<std::size_t> expected;
+    std::size_t expectedAttempts = 0;
+    while (expected.size() < 65) {
+        if (expectedAttempts % 3 != 0) expected.push_back(expectedAttempts);
+        ++expectedAttempts;
+    }
+    ////////////////////////////////////////////////////////////
+    /// @brief Check accepted values and generation count against the serial reference for one policy.
+    ////////////////////////////////////////////////////////////
+    const auto checkPolicy = [&](auto policy) {
+        std::size_t generated = 0;
+        std::vector<std::size_t> accepted;
+        const auto count = CollectBootstrapSamples(65, 150,
+            [&]() { return generated++; },
+            [](std::size_t attempt) -> std::optional<std::size_t> {
+                if (attempt % 7 == 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                return attempt % 3 == 0 ? std::nullopt : std::optional<std::size_t>{attempt};
+            },
+            [&](std::size_t value) { accepted.push_back(value); }, policy);
+        EXPECT_EQ(count, 65u);
+        EXPECT_EQ(generated, expectedAttempts);
+        EXPECT_EQ(accepted, expected);
+    };
+    checkPolicy(std::execution::seq);
+    checkPolicy(std::execution::par);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Exhaustion returns the actual accepted count; unexpected worker errors propagate.
+////////////////////////////////////////////////////////////
+TEST(BootstrapExecutionTest, HandlesExhaustionEmptyRequestsAndWorkerErrors) {
+    std::size_t generated = 0;
+    const auto prepare = [&]() { return generated++; };
+    const auto reject = [](std::size_t) -> std::optional<std::size_t> { return std::nullopt; };
+    const auto accept = [](std::size_t) { FAIL() << "No successful attempts expected"; };
+    EXPECT_EQ(CollectBootstrapSamples(5, 7, prepare, reject, accept), 0u);
+    EXPECT_EQ(generated, 7u);
+    EXPECT_EQ(CollectBootstrapSamples(0, 7, prepare, reject, accept), 0u);
+    EXPECT_EQ(CollectBootstrapSamples(5, 0, prepare, reject, accept), 0u);
+    EXPECT_EQ(generated, 7u);
+    EXPECT_THROW(CollectBootstrapSamples(1, 1, prepare,
+        [](std::size_t) -> std::optional<std::size_t> { throw std::logic_error("fit failed"); }, accept), std::logic_error);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Independent ALGLIB states recover identical fit samples under serial and parallel execution.
+////////////////////////////////////////////////////////////
+TEST(BootstrapExecutionTest, ParallelAlglibFitsMatchSerialFitsForIdenticalDraws) {
+    std::vector<std::array<double, 3>> serialFits;
+    ////////////////////////////////////////////////////////////
+    /// @brief Fit identical seeded perturbations and compare parallel coefficients with the serial baseline.
+    ////////////////////////////////////////////////////////////
+    const auto checkPolicy = [&](auto policy) {
+        std::mt19937 rng(7241);
+        std::normal_distribution<double> perturbation(0.0, 1e-4);
+        std::vector<std::array<double, 3>> fits;
+        const auto count = CollectBootstrapSamples(40, 40,
+            [&]() { return perturbation(rng); },
+            [](double perturbation) -> std::optional<std::array<double, 3>> {
+                alglib::real_2d_array x = "[[1],[2],[4],[8]]";
+                alglib::real_1d_array y;
+                y.setlength(4);
+                for (int index = 0; index < 4; ++index) {
+                    y[index] = EvaluateFixedAsymptoteLogistic(x[index][0], 1.0, 0.2, 0.0, 2.0, 2.0) + perturbation;
+                }
+                alglib::real_1d_array weights = "[1,1,1,1]";
+                alglib::real_1d_array coefficients = "[0,1,1]";
+                alglib::real_1d_array lower = "[0,0.000001,1]";
+                alglib::real_1d_array upper = "[+inf,+inf,+inf]";
+                alglib::lsfitstate state;
+                alglib::lsfitreport report;
+                double asymptotes[2] = {1.0, 0.2};
+                alglib::lsfitcreatewf(x, y, weights, coefficients, 1e-4, state);
+                alglib::lsfitsetbc(state, lower, upper);
+                alglib::lsfitsetcond(state, 1e-8, 0);
+                alglib::lsfitfit(state, LogisticFixedAsymptotes, nullptr, asymptotes);
+                alglib::lsfitresults(state, coefficients, report);
+                if (report.terminationtype <= 0) return std::nullopt;
+                return std::array<double, 3>{coefficients[0], coefficients[1], coefficients[2]};
+            },
+            [&](std::array<double, 3> fit) { fits.push_back(fit); }, policy);
+        ASSERT_EQ(count, 40u);
+        if constexpr (std::is_same_v<decltype(policy), std::execution::sequenced_policy>) serialFits = fits;
+        else EXPECT_EQ(fits, serialFits);
+    };
+    checkPolicy(std::execution::seq);
+    checkPolicy(std::execution::par);
+}
 
 ////////////////////////////////////////////////////////////
 /// @brief Worst-case channel-infidelity metric used by this fixture.
@@ -5969,6 +6068,104 @@ TEST_F(ExperimentTest, ModelDataPropagatesConditionalFaultDistributionUncertaint
   EXPECT_GT(variedStats.variance, fixedStats.variance);
   EXPECT_LT(variedStats.lowerCI, variedStats.mean);
   EXPECT_GT(variedStats.upperCI, variedStats.mean);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Contiguous, sparse, offset, and reordered grids preserve point-mass physical CIs and sample pairing.
+////////////////////////////////////////////////////////////
+TEST_F(ExperimentTest, ModelDataSelectedPercentilesMatchSortedPhysicalSamples) {
+    Experiment experiment("Memory(+Z|+Z)", "Depolarizing[GateLevel]", {1e-3, 1e-3, 1},
+        DEFAULT_PHYSICAL_METRIC, "None", {"Native"}, "StabilizerState", false);
+    const auto ideals = CircuitIdealObservableExpectation(experiment);
+    ASSERT_FALSE(ideals.empty());
+    const std::map<std::size_t, std::tuple<double, double>> data = {
+        {1, {0.95, 1e-6}}, {2, {0.86, 1e-6}}, {5, {0.75, 1e-6}}, {100, {0.72, 1e-6}}};
+    std::vector<std::size_t> contiguousGrid(101);
+    std::iota(contiguousGrid.begin(), contiguousGrid.end(), std::size_t{0});
+    for (const auto& grid : std::vector<std::vector<std::size_t>>{
+        contiguousGrid, {0, 1, 2, 5, 100}, {1, 2, 5, 100}, {100, 5, 2, 1, 0}}) {
+        std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>> distributions;
+        for (std::size_t index = 0; index < grid.size(); ++index) {
+            distributions.push_back({(index + 1) * 1e-4, {{grid[index], 1.0}}});
+        }
+        const auto [stats, parameters, series] = experiment.ModelData(
+            data, 95.0, ideals.begin()->first, NATIVE_DECODER_IDENTIFIER, grid, {}, {100, true},
+            distributions, {}, 0.01);
+        ASSERT_EQ(series.size(), 5u);
+        for (std::size_t index = 0; index < grid.size(); ++index) {
+            const auto& point = stats.at(QuantizeDouble(distributions[index].first));
+            EXPECT_DOUBLE_EQ(point.mean, series[1][index]);
+            EXPECT_DOUBLE_EQ(point.lowerCI, series[3][index]);
+            EXPECT_DOUBLE_EQ(point.upperCI, series[4][index]);
+        }
+        const auto endpointIndex = std::distance(grid.begin(), std::find(grid.begin(), grid.end(), 100));
+        EXPECT_GT(series[4][endpointIndex], series[3][endpointIndex]);
+    }
+    EXPECT_THROW(experiment.ModelData(data, 95.0, ideals.begin()->first, NATIVE_DECODER_IDENTIFIER,
+        {0, 1, 2, 5, 100}, {}, {100, true}, {{1e-3, {{101, 1.0}}}}, {}, 0.01), std::runtime_error);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Covariance-sampled rows preserve point-mass projected confidence bounds on reordered and duplicate grids.
+////////////////////////////////////////////////////////////
+TEST_F(ExperimentTest, ParallelCovarianceRowsPreserveSamplePairing) {
+    Experiment experiment("Memory(+Z|+Z)", "Depolarizing[GateLevel]", {1e-3, 1e-3, 1},
+        DEFAULT_PHYSICAL_METRIC, "None", {"Native"}, "StabilizerState", false);
+    const auto ideals = CircuitIdealObservableExpectation(experiment);
+    ASSERT_FALSE(ideals.empty());
+    const std::map<std::size_t, std::tuple<double, double>> data = {
+        {1, {0.95, 1e-6}}, {2, {0.86, 1e-6}}, {5, {0.75, 1e-6}}, {100, {0.72, 0.0}}};
+    const std::vector<std::size_t> grid = {100, 5, 2, 1, 0, 5};
+    std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>> distributions;
+    for (std::size_t index = 0; index < grid.size(); ++index) {
+        distributions.push_back({(index + 1) * 1e-4, {{grid[index], 1.0}}});
+    }
+    const auto [stats, parameters, series] = experiment.ModelData(
+        data, 95.0, ideals.begin()->first, NATIVE_DECODER_IDENTIFIER, grid, {}, {100, true},
+        distributions, {}, 0.01);
+    ASSERT_EQ(series.size(), 5u);
+    EXPECT_GT(series[4][1], series[3][1]);
+    for (std::size_t index = 0; index < grid.size(); ++index) {
+        const auto& point = stats.at(QuantizeDouble(distributions[index].first));
+        EXPECT_DOUBLE_EQ(point.mean, series[1][index]);
+        EXPECT_DOUBLE_EQ(point.lowerCI, series[3][index]);
+        EXPECT_DOUBLE_EQ(point.upperCI, series[4][index]);
+    }
+    for (std::size_t row = 1; row < series.size(); ++row) {
+        EXPECT_DOUBLE_EQ(series[row][1], series[row][5]);
+    }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Nominal-fidelity reuse preserves supplied conditional-sample moments on sparse and differing grids.
+////////////////////////////////////////////////////////////
+TEST_F(ExperimentTest, ModelDataCachesNominalFidelityAcrossDifferentConditionalGrids) {
+    Experiment experiment("Memory(+Z|+Z)", "Depolarizing[GateLevel]", {1e-3, 1e-3, 1},
+        DEFAULT_PHYSICAL_METRIC, "None", {"Native"}, "StabilizerState", false);
+    const auto ideals = CircuitIdealObservableExpectation(experiment);
+    ASSERT_FALSE(ideals.empty());
+    const auto key = QuantizeDouble(1e-3);
+    const std::map<std::size_t, std::tuple<double, double>> data = {{1, {0.5, 0.01}}};
+    const std::vector<std::size_t> grid = {0, 1, 7};
+    const std::map<std::int64_t, std::vector<std::vector<std::pair<std::size_t, double>>>> samples = {
+        {key, {{{0, 1.0}}, {{7, 1.0}}, {{7, 1.0}}, {{0, 0.25}, {7, 0.75}}}}};
+    const auto [stats, parameters, series] = experiment.ModelData(
+        data, 95.0, ideals.begin()->first, NATIVE_DECODER_IDENTIFIER, grid, {}, {1, true},
+        {{1e-3, {{0, 0.5}, {1, 0.5}}}}, samples, 0.01, 0.5);
+    const double tail = series[1][2];
+    std::vector<double> expectedSamples = {1.0, tail, tail, 0.25 + 0.75 * tail};
+    const double mean = std::accumulate(expectedSamples.begin(), expectedSamples.end(), 0.0) / expectedSamples.size();
+    double variance = 0.0;
+    for (const double sample : expectedSamples) {
+        variance += (sample - mean) * (sample - mean);
+    }
+    variance /= expectedSamples.size() - 1;
+    std::sort(expectedSamples.begin(), expectedSamples.end());
+    const auto& point = stats.at(key);
+    EXPECT_NEAR(point.mean, 0.5 + 0.5 * series[1][1], 1e-12);
+    EXPECT_NEAR(point.variance, variance, 1e-12);
+    EXPECT_DOUBLE_EQ(point.lowerCI, std::min(point.mean, expectedSamples.front()));
+    EXPECT_DOUBLE_EQ(point.upperCI, std::max(point.mean, expectedSamples.back()));
 }
 
 ///////////////////////////////////////////

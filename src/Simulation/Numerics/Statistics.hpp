@@ -115,6 +115,9 @@ double NormalDistributionQuantile(
 ///
 /// Uses weighted pool-adjacent-violators on raw rates successes/trials with weights trials.
 /// The returned predictor is piecewise-constant in k (right-continuous extension).
+/// It selects the last pooled block whose starting fault count is at most k: gaps retain
+/// the preceding rate and the final rate extends through the tail. Before the first retained
+/// positive fault count the rate is one; an empty usable dataset returns one for every k.
 /// Duplicate fault counts are summed. Recorded k=0 observations and nonpositive trial totals
 /// are ignored. Counts must be finite with successes between zero and trials; this is not checked.
 ///

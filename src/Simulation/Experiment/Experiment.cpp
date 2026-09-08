@@ -1047,20 +1047,13 @@ Experiment::ModelData(
   };
 
   const auto FitLogisticModel =
-      [&](const std::map<std::size_t, std::tuple<double, double>>& sourceFaultData,
+      [&](std::map<std::size_t, std::tuple<double, double>> fitSourceFaultData,
           std::optional<bool> resolvedEndpoint = std::nullopt) {
         LogisticFitResult fit;
         fit.asymptoteBottom = asymptoteTop;
-        std::map<std::size_t, std::tuple<double, double>> fitSourceFaultData = sourceFaultData;
-        bool hasMaxSampledFaultCount = false;
-        std::size_t maxSampledFaultCount = 0;
-        for (const auto& [faultCount, stats] : fitSourceFaultData) {
-          (void)(stats);
-          if (!hasMaxSampledFaultCount || faultCount > maxSampledFaultCount) {
-            hasMaxSampledFaultCount = true;
-            maxSampledFaultCount = faultCount;
-          }
-        }
+        const bool hasMaxSampledFaultCount = !fitSourceFaultData.empty();
+        const std::size_t maxSampledFaultCount =
+            hasMaxSampledFaultCount ? fitSourceFaultData.rbegin()->first : 0;
         const bool hasExplicitEndpoint = explicitEndpointFaultCount.second;
         const bool hasFitEndpointFaultCount = hasExplicitEndpoint || hasMaxSampledFaultCount;
         const std::size_t fitEndpointFaultCount =
@@ -1214,31 +1207,9 @@ Experiment::ModelData(
   double minimumScaleC = 1e-6;
   double minimumSteepnessG = 1.0;
   double maximumSteepnessG = std::numeric_limits<double>::infinity();
-  bool projectedOrderFitApplied = false;
-  constexpr double normalizedConstraintTarget = 1.0;
-  constexpr double normalizedConstraintTolerance = 1e-4;
-
-  const auto ApplyProjectedOrderFit = [&](LogisticFitResult& fit) {
-    if (!applyProjectedOrderFit) {
-      return;
-    }
-    projectedOrderContext.faultCounts = fit.fittedFaultCounts;
-    projectedOrderContext.observedFidelities = fit.observedFidelities;
-    projectedOrderContext.squaredResidualWeights = fit.squaredResidualWeights;
-    projectedOrderContext.projectedFaultDistributions = projectedFaultDistributions;
-    projectedOrderContext.shiftFaultCountLeft = shiftFaultCountLeft;
-    projectedOrderContext.endpointFaultCount = fit.endpointFaultCount;
-    projectedOrderContext.asymptoteTop = asymptoteTop;
-    projectedOrderContext.asymptoteBottom = fit.asymptoteBottom;
-    projectedOrderContext.targetOrder = targetOrder;
-    projectedOrderContext.projectedOrderTolerance = 0.01;
-    projectedOrderContext.enforceEndpoint = fit.hasEndpointAnchor;
-
-    alglib::real_1d_array parameters;
-    parameters.setlength(3);
-
-    const double expectedDamagingFaultCount =
-        targetOrder / scalingExponent;
+  const bool projectedOrderFitApplied = applyProjectedOrderFit;
+  const double expectedDamagingFaultCount = applyProjectedOrderFit ? targetOrder / scalingExponent : 0.0;
+  if (applyProjectedOrderFit) {
     maximumShiftB = std::max(
         0.0,
         expectedDamagingFaultCount - firstUncorrectableFaultCount);
@@ -1261,6 +1232,28 @@ Experiment::ModelData(
           minimumScaleC,
           expectedFaultCount + std::sqrt(faultCountVariance));
     }
+  }
+  constexpr double normalizedConstraintTarget = 1.0;
+  constexpr double normalizedConstraintTolerance = 1e-4;
+
+  const auto ApplyProjectedOrderFit = [&](LogisticFitResult& fit, ProjectedOrderFitContext& projectedOrderContext) {
+    if (!applyProjectedOrderFit) {
+      return;
+    }
+    projectedOrderContext.faultCounts = fit.fittedFaultCounts;
+    projectedOrderContext.observedFidelities = fit.observedFidelities;
+    projectedOrderContext.squaredResidualWeights = fit.squaredResidualWeights;
+    projectedOrderContext.projectedFaultDistributions = projectedFaultDistributions;
+    projectedOrderContext.shiftFaultCountLeft = shiftFaultCountLeft;
+    projectedOrderContext.endpointFaultCount = fit.endpointFaultCount;
+    projectedOrderContext.asymptoteTop = asymptoteTop;
+    projectedOrderContext.asymptoteBottom = fit.asymptoteBottom;
+    projectedOrderContext.targetOrder = targetOrder;
+    projectedOrderContext.projectedOrderTolerance = 0.01;
+    projectedOrderContext.enforceEndpoint = fit.hasEndpointAnchor;
+
+    alglib::real_1d_array parameters;
+    parameters.setlength(3);
 
     parameters[0] = maximumShiftB;
     parameters[1] = std::max(minimumScaleC, expectedDamagingFaultCount);
@@ -1319,9 +1312,8 @@ Experiment::ModelData(
     fit.shiftB = parameters[0];
     fit.scaleC = parameters[1];
     fit.steepnessG = parameters[2];
-    projectedOrderFitApplied = true;
   };
-  ApplyProjectedOrderFit(predictorFit);
+  ApplyProjectedOrderFit(predictorFit, projectedOrderContext);
 
   if (predictorFit.succeeded) {
     Eigen::Matrix3d information = Eigen::Matrix3d::Zero();
@@ -1471,11 +1463,11 @@ Experiment::ModelData(
       std::mt19937 rng(randomDevice());
       std::normal_distribution<double> normalDist(0.0, 1.0);
       std::array<std::vector<double>, 3> parameterSamples;
-      std::size_t acceptedSampleCount = 0;
       constexpr std::size_t maxSampleAttempts = sampleCount * 100;
-      for (std::size_t attempt = 0;
-           attempt < maxSampleAttempts && acceptedSampleCount < sampleCount;
-           ++attempt) {
+      ////////////////////////////////////////////////////////////
+      /// @brief Draw one bootstrap dataset from the serial random stream.
+      ////////////////////////////////////////////////////////////
+      const auto PrepareSample = [&]() {
         auto sampledFaultData = faultData;
         for (auto& [faultCount, stats] : sampledFaultData) {
           auto& [mean, variance] = stats;
@@ -1484,20 +1476,34 @@ Experiment::ModelData(
             mean = std::clamp(mean + std::sqrt(variance) * normalDist(rng), 0.0, 1.0);
           }
         }
+        return sampledFaultData;
+      };
+      ////////////////////////////////////////////////////////////
+      /// @brief Fit one owned dataset with private solver and projected-order state.
+      ////////////////////////////////////////////////////////////
+      const auto FitSample = [&](std::map<std::size_t, std::tuple<double, double>> sampledFaultData)
+          -> std::optional<LogisticFitResult> {
         LogisticFitResult sampledFit;
         try {
-          sampledFit = FitLogisticModel(sampledFaultData, true);
-          ApplyProjectedOrderFit(sampledFit);
+          sampledFit = FitLogisticModel(std::move(sampledFaultData), true);
+          ProjectedOrderFitContext sampledContext;
+          ApplyProjectedOrderFit(sampledFit, sampledContext);
         } catch (const alglib::ap_error&) {
-          continue;
+          return std::nullopt;
         } catch (const std::runtime_error&) {
-          continue;
+          return std::nullopt;
         }
         if (!sampledFit.succeeded || sampledFit.report.terminationtype <= 0 ||
             !std::isfinite(sampledFit.shiftB) ||
             !std::isfinite(sampledFit.scaleC) || !std::isfinite(sampledFit.steepnessG)) {
-          continue;
+          return std::nullopt;
         }
+        return sampledFit;
+      };
+      ////////////////////////////////////////////////////////////
+      /// @brief Append a successful fit in attempt order, preserving cross-grid sample pairing.
+      ////////////////////////////////////////////////////////////
+      const auto AcceptSample = [&](LogisticFitResult sampledFit) {
         for (std::size_t faultIndex = 0; faultIndex < faultCountSize; ++faultIndex) {
           fitSamplesByFaultIndex[faultIndex].push_back(EvaluateLogistic(
               faultCounts[faultIndex], sampledFit.asymptoteBottom,
@@ -1506,8 +1512,9 @@ Experiment::ModelData(
         parameterSamples[0].push_back(sampledFit.shiftB);
         parameterSamples[1].push_back(sampledFit.scaleC);
         parameterSamples[2].push_back(sampledFit.steepnessG);
-        ++acceptedSampleCount;
-      }
+      };
+      const std::size_t acceptedSampleCount =
+          CollectBootstrapSamples(sampleCount, maxSampleAttempts, PrepareSample, FitSample, AcceptSample);
       if (acceptedSampleCount != sampleCount) {
         throw std::runtime_error("Experiment::ModelData: insufficient valid endpoint bootstrap refits.");
       }
@@ -1554,6 +1561,8 @@ Experiment::ModelData(
           std::mt19937 rng(randomDevice());
           std::normal_distribution<double> normalDist(0.0, 1.0);
           std::size_t acceptedSampleCount = 0;
+          std::vector<std::array<double, 3>> acceptedParameters;
+          acceptedParameters.reserve(sampleCount);
           constexpr std::size_t maxSampleAttempts = sampleCount * 100;
           for (std::size_t attempt = 0;
                attempt < maxSampleAttempts && acceptedSampleCount < sampleCount;
@@ -1595,19 +1604,25 @@ Experiment::ModelData(
               }
             }
 
-            for (std::size_t faultIndex = 0; faultIndex < faultCountSize; ++faultIndex) {
-              const std::size_t faultCount = faultCounts[faultIndex];
-              fitSamplesByFaultIndex[faultIndex].push_back(
-                  EvaluateLogistic(
-                      faultCount,
-                      fitForSeries.asymptoteBottom,
-                      sampledB,
-                      sampledC,
-                      sampledG));
-            }
+            acceptedParameters.push_back({sampledB, sampledC, sampledG});
             acceptedSampleCount++;
           }
           fitSamplesAvailable = acceptedSampleCount == sampleCount;
+          if (fitSamplesAvailable) {
+            for (auto& samples : fitSamplesByFaultIndex) {
+              samples.resize(sampleCount);
+            }
+            std::vector<std::size_t> faultIndices(faultCountSize);
+            std::iota(faultIndices.begin(), faultIndices.end(), std::size_t{0});
+            std::for_each(std::execution::par_unseq, faultIndices.begin(), faultIndices.end(), [&](std::size_t faultIndex) {
+              auto& samples = fitSamplesByFaultIndex[faultIndex];
+              for (std::size_t sampleIndex = 0; sampleIndex < sampleCount; ++sampleIndex) {
+                const auto& [sampledB, sampledC, sampledG] = acceptedParameters[sampleIndex];
+                samples[sampleIndex] = EvaluateLogistic(
+                    faultCounts[faultIndex], fitForSeries.asymptoteBottom, sampledB, sampledC, sampledG);
+              }
+            });
+          }
         }
       }
 
@@ -1640,14 +1655,16 @@ Experiment::ModelData(
       double lowerCI = mean;
       double upperCI = mean;
       if (fitSamplesAvailable) {
-        auto sortedFaultSamples = fitSamplesByFaultIndex[faultIndex];
-        std::sort(sortedFaultSamples.begin(), sortedFaultSamples.end());
+        // Preserve sample alignment across fault counts for the physical projection below.
+        auto faultSamples = fitSamplesByFaultIndex[faultIndex];
         const std::size_t lowerIndex =
-            std::floor(tailFraction * (sortedFaultSamples.size() - 1));
+            std::floor(tailFraction * (faultSamples.size() - 1));
         const std::size_t upperIndex =
-            std::ceil((1.0 - tailFraction) * (sortedFaultSamples.size() - 1));
-        lowerCI = std::clamp(sortedFaultSamples[lowerIndex], 0.0, 1.0);
-        upperCI = std::clamp(sortedFaultSamples[upperIndex], 0.0, 1.0);
+            std::ceil((1.0 - tailFraction) * (faultSamples.size() - 1));
+        std::nth_element(faultSamples.begin(), faultSamples.begin() + lowerIndex, faultSamples.end());
+        lowerCI = std::clamp(faultSamples[lowerIndex], 0.0, 1.0);
+        std::nth_element(faultSamples.begin(), faultSamples.begin() + upperIndex, faultSamples.end());
+        upperCI = std::clamp(faultSamples[upperIndex], 0.0, 1.0);
       }
 
       lowerCI = std::min(std::clamp(lowerCI, 0.0, 1.0), mean);
@@ -1668,11 +1685,16 @@ Experiment::ModelData(
     fitSeries = {xValues, meanValues, varianceValues, lowerCIValues, upperCIValues};
   }
 
-  std::map<std::size_t, std::size_t> faultIndexByCount;
+  std::unordered_map<std::size_t, std::size_t> faultIndexByCount;
+  faultIndexByCount.reserve(faultCounts.size());
+  bool faultCountsAreContiguous = true;
   for (std::size_t faultIndex = 0; faultIndex < faultCounts.size(); ++faultIndex) {
     faultIndexByCount.emplace(faultCounts[faultIndex], faultIndex);
+    faultCountsAreContiguous = faultCountsAreContiguous && faultCounts[faultIndex] == faultIndex;
   }
 
+  std::unordered_map<std::size_t, double> nominalFidelityByFaultCount;
+  nominalFidelityByFaultCount.reserve(faultCounts.size());
   std::map<std::int64_t, EstimatorStats> logicalEstimatorStatsByPhysicalMetric;
   for (const auto& [physicalMetricValue, faultDistribution] : projectedFaultDistributions) {
     const std::int64_t physicalMetricKey = QuantizeDouble(physicalMetricValue);
@@ -1704,14 +1726,24 @@ Experiment::ModelData(
           ? conditionalSamplesIt->second[sampleIndex]
           : faultDistribution;
       for (const auto& [faultCount, faultProbability] : sampledFaultDistribution) {
-        double sampledFidelity = EvaluateNominalFit(faultCount);
+        double sampledFidelity;
         if (fitSamplesAvailable) {
-          const auto faultIndexIt = faultIndexByCount.find(faultCount);
-          if (faultIndexIt == faultIndexByCount.end()) {
-            throw std::runtime_error(
-                "Experiment::ModelData: projected fault count is outside the fitted grid");
+          if (faultCountsAreContiguous && faultCount < faultCounts.size()) {
+            sampledFidelity = fitSamplesByFaultIndex[faultCount][sampleIndex];
+          } else {
+            const auto faultIndexIt = faultIndexByCount.find(faultCount);
+            if (faultIndexIt == faultIndexByCount.end()) {
+              throw std::runtime_error(
+                  "Experiment::ModelData: projected fault count is outside the fitted grid");
+            }
+            sampledFidelity = fitSamplesByFaultIndex[faultIndexIt->second][sampleIndex];
           }
-          sampledFidelity = fitSamplesByFaultIndex[faultIndexIt->second][sampleIndex];
+        } else {
+          auto [fidelityIt, inserted] = nominalFidelityByFaultCount.try_emplace(faultCount, 0.0);
+          if (inserted) {
+            fidelityIt->second = EvaluateNominalFit(faultCount);
+          }
+          sampledFidelity = fidelityIt->second;
         }
         logicalEstimateSamples[sampleIndex] += faultProbability * sampledFidelity;
       }

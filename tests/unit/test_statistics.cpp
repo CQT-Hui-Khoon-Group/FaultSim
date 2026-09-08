@@ -3,7 +3,8 @@
 /// @brief Tests for means, importance-sampling estimators, and acceptance helpers.
 ///
 /// Covers IS/RIS moments and fallback behavior, relative confidence widths,
-/// isotonic acceptance prediction, and conditional fault-count normalization.
+/// isotonic acceptance prediction (including gaps, block boundaries, and tail extension),
+/// and conditional fault-count normalization.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -262,6 +263,22 @@ TEST_F(StatisticsTest, BuildConditionalFaultDistributionRenormalizes) {
     }
     EXPECT_NEAR(massSum, 1.0, 1e-12);
     EXPECT_NEAR(conditional.front().second, 2.0 / 3.0, 1e-12);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Acceptance lookup preserves step boundaries, gaps, pooled blocks, and the final tail.
+////////////////////////////////////////////////////////////
+TEST_F(StatisticsTest, IsotonicAcceptanceLookupMatchesAllStepIntervals) {
+    const auto predictor = FitBinomialIsotonic(
+        {{2, 8}, {5, 2}, {8, 6}, {12, 1}},
+        {{2, 10}, {5, 10}, {8, 10}, {12, 10}});
+    for (std::size_t k = 0; k < 30; ++k) {
+        const double expected = k < 2 ? 1.0 : k < 5 ? 0.8 : k < 12 ? 0.4 : 0.1;
+        EXPECT_DOUBLE_EQ(predictor(k), expected) << "k=" << k;
+    }
+    const auto emptyPredictor = FitBinomialIsotonic({}, {});
+    EXPECT_DOUBLE_EQ(emptyPredictor(0), 1.0);
+    EXPECT_DOUBLE_EQ(emptyPredictor(100), 1.0);
 }
 
 ////////////////////////////////////////////////////////////

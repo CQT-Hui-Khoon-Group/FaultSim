@@ -20,17 +20,17 @@
 #include <chrono>
 #include <cmath>
 #include <exception>
+#include <execution>
 #include <filesystem>
 #include <fstream>
 #include <limits>
 #include <map>
 #include <mutex>
+#include <numeric>
 #include <set>
 #include <sstream>
 #include <stdexcept>
 #include <unordered_set>
-#include <tbb/blocked_range.h>
-#include <tbb/parallel_for.h>
 
 ErrorCorrectionCodeBase::ErrorCorrectionCodeBase(
     const std::string& encodingIdentifier,
@@ -702,32 +702,32 @@ std::vector<FaultEvent> ErrorCorrectionCodeBase::ComputeFaultOutcomes(
     std::atomic_bool generationFailed = false;
     std::exception_ptr generationException;
     std::mutex generationExceptionMutex;
-    tbb::parallel_for(
-        tbb::blocked_range<std::size_t>(0, branches.size()),
-        [&](const tbb::blocked_range<std::size_t>& range) {
-          for (std::size_t branchIndex = range.begin(); branchIndex != range.end(); ++branchIndex) {
-            if (generationFailed.load(std::memory_order_relaxed)) {
-              break;
-            }
-            try {
-              generatedFaultEvents[branchIndex] = BuildFaultOutcomeBranch(
-                  branches[branchIndex],
-                  noise,
-                  initialization,
-                  referenceInitialization,
-                  observable,
-                  simulatorIdentifier,
-                  extractionMutex);
-            } catch (...) {
-              {
-                const std::lock_guard exceptionLock(generationExceptionMutex);
-                if (!generationException) {
-                  generationException = std::current_exception();
-                }
+    std::vector<std::size_t> branchIndices(branches.size());
+    std::iota(branchIndices.begin(), branchIndices.end(), std::size_t{0});
+    // Branch extraction and exception collection synchronize through mutexes.
+    std::for_each(
+        std::execution::par, branchIndices.begin(), branchIndices.end(),
+        [&](const std::size_t branchIndex) {
+          if (generationFailed.load(std::memory_order_relaxed)) {
+            return;
+          }
+          try {
+            generatedFaultEvents[branchIndex] = BuildFaultOutcomeBranch(
+                branches[branchIndex],
+                noise,
+                initialization,
+                referenceInitialization,
+                observable,
+                simulatorIdentifier,
+                extractionMutex);
+          } catch (...) {
+            {
+              const std::lock_guard exceptionLock(generationExceptionMutex);
+              if (!generationException) {
+                generationException = std::current_exception();
               }
-              generationFailed.store(true, std::memory_order_relaxed);
-              break;
             }
+            generationFailed.store(true, std::memory_order_relaxed);
           }
         });
     if (generationException) {

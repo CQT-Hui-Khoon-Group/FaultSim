@@ -13,21 +13,89 @@
 
 #include <Eigen/Dense>
 #include <alglib/ap.h>
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <exception>
+#include <execution>
 #include <functional>
 #include <map>
+#include <numeric>
 #include <optional>
 #include <set>
 #include <string>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
 class LocalizationBase;
 class Noise;
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Fits bounded batches of bootstrap attempts, retaining successful results in attempt order.
+/// @param sampleCount Required number of accepted fits.
+/// @param maxAttempts Maximum number of generated attempts, including failed fits.
+/// @param prepare Serial generator of one fit input; may own the random-number stream.
+/// @param fit Concurrent fit operation taking ownership of an input and returning an optional result.
+///        Null results are rejected attempts. Mutable solver state must be private to each call.
+/// @param accept Serial consumer of each successful result, called in generation order.
+/// @param executionPolicy Sequenced or parallel execution for fit calls; defaults to parallel.
+/// @return Number of accepted results, possibly smaller than sampleCount when attempts are exhausted.
+/// @details At most 32 inputs are retained per batch. Batch size never exceeds the number of
+///          still-needed successes, so no inputs are generated beyond the serial stopping point.
+///          Preparation and acceptance are serial; only fit calls execute concurrently. Exceptions
+///          from any callback propagate to the caller. The caller classifies expected fit failures.
+///          Unsequenced policies are excluded because fit callbacks may synchronize, including
+///          ALGLIB's internal pool locks. The standard-library backend controls concurrency.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+template<typename Prepare, typename Fit, typename Accept, typename ExecutionPolicy = std::execution::parallel_policy>
+  requires (std::is_same_v<ExecutionPolicy, std::execution::sequenced_policy> ||
+            std::is_same_v<ExecutionPolicy, std::execution::parallel_policy>)
+std::size_t CollectBootstrapSamples(
+    std::size_t sampleCount,
+    std::size_t maxAttempts,
+    Prepare prepare,
+    Fit fit,
+    Accept accept,
+    ExecutionPolicy executionPolicy = std::execution::par) {
+  using Input = std::invoke_result_t<Prepare>;
+  using Result = std::invoke_result_t<Fit, Input>;
+  std::size_t acceptedCount = 0;
+  std::size_t attemptCount = 0;
+  while (acceptedCount < sampleCount && attemptCount < maxAttempts) {
+    const std::size_t batchCount = std::min({std::size_t{32}, sampleCount - acceptedCount, maxAttempts - attemptCount});
+    std::vector<Input> inputs;
+    inputs.reserve(batchCount);
+    for (std::size_t index = 0; index < batchCount; ++index) {
+      inputs.push_back(prepare());
+    }
+    std::vector<Result> results(batchCount);
+    std::vector<std::exception_ptr> errors(batchCount);
+    std::vector<std::size_t> indices(batchCount);
+    std::iota(indices.begin(), indices.end(), std::size_t{0});
+    std::for_each(executionPolicy, indices.begin(), indices.end(), [&](std::size_t index) {
+      try {
+        results[index] = fit(std::move(inputs[index]));
+      } catch (...) {
+        errors[index] = std::current_exception();
+      }
+    });
+    for (std::size_t index = 0; index < batchCount; ++index) {
+      if (errors[index]) {
+        std::rethrow_exception(errors[index]);
+      }
+      if (results[index].has_value()) {
+        accept(std::move(*results[index]));
+        ++acceptedCount;
+      }
+    }
+    attemptCount += batchCount;
+  }
+  return acceptedCount;
+}
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Accumulated moments and counts used by simulation batches and imported results.

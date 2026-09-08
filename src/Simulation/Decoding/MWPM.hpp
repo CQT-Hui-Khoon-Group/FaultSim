@@ -222,6 +222,8 @@ class MWPM : public DecoderBase {
     /// Registers detector rows, observable rows, column descriptors, logical
     /// observable columns, and graph edge specs.  The resulting state is
     /// sufficient for later graph rebuilds and weight refreshes.
+    /// Independent column construction uses par_unseq; worker exceptions are rethrown
+    /// after each parallel stage rather than escaping its callback.
     ///
     /// @param faultEvents Fault outcomes produced or loaded by the encoding.
     /// @param noise Unused; topology is derived entirely from the supplied outcomes.
@@ -289,7 +291,8 @@ class MWPM : public DecoderBase {
         const std::vector<double>& columnProbabilities) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Recomputes weights for @p noise; this wrapper performs no disk I/O.
+    /// @brief Recomputes weights for @p noise rather than loading persisted weights.
+    /// @details Resolving channel probabilities may read or populate channel caches.
     ///
     /// @param noise Active noise model/parameter lane.
     ////////////////////////////////////////////////////////////
@@ -298,6 +301,8 @@ class MWPM : public DecoderBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Computes column probabilities and merged edge weights for @p noise.
+    /// @details Cached-topology instances resolve independent columns with par_unseq after
+    ///          building the probability context serially. Worker exceptions propagate afterward.
     ///
     /// @param noise Active noise model used to resolve current operation probabilities.
     ////////////////////////////////////////////////////////////

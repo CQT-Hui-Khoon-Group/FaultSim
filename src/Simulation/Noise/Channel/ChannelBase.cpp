@@ -15,6 +15,7 @@
 #include "ChannelBase.hpp"
 
 #include <mutex>
+#include <cstring>
 
 namespace {
 
@@ -351,6 +352,115 @@ double CalculateMaximumPhysicalChannelInfidelity(
 ////////////////////////////////////////////////////////////
 static std::mutex channelCacheWriteMutex;
 
+std::shared_ptr<const ChannelBase::ChannelCacheIndexes>
+ChannelBase::ParseCacheIndexes(std::array<std::string, 5> serializedFiles) {
+  auto indexes = std::make_shared<ChannelCacheIndexes>();
+  indexes->serializedFiles = std::move(serializedFiles);
+  constexpr std::size_t membershipRecordSize = sizeof(std::uint64_t) + sizeof(double);
+  for (std::size_t index = 0; index < indexes->membership.size(); ++index) {
+    const auto& bytes = indexes->serializedFiles[index];
+    for (std::size_t offset = 0; offset + membershipRecordSize <= bytes.size(); offset += membershipRecordSize) {
+      std::uint64_t cachedNumQubits;
+      double infidelity;
+      std::memcpy(&cachedNumQubits, bytes.data() + offset, sizeof(cachedNumQubits));
+      std::memcpy(&infidelity, bytes.data() + offset + sizeof(cachedNumQubits), sizeof(infidelity));
+      const auto numQubits = CheckedIntegerCast<std::size_t>(cachedNumQubits, "Channel cache qubit count");
+      indexes->membership[index][numQubits].insert(QuantizeDouble(infidelity));
+    }
+  }
+  constexpr std::size_t strengthRecordSize = membershipRecordSize + sizeof(double);
+  const auto& bytes = indexes->serializedFiles.back();
+  if (bytes.size() % strengthRecordSize != 0) {
+    throw std::runtime_error("ChannelBase::ParseCacheIndexes: incomplete channel strength cache record.");
+  }
+  for (std::size_t offset = 0; offset < bytes.size(); offset += strengthRecordSize) {
+    std::uint64_t cachedNumQubits;
+    double infidelity, strength;
+    std::memcpy(&cachedNumQubits, bytes.data() + offset, sizeof(cachedNumQubits));
+    std::memcpy(&infidelity, bytes.data() + offset + sizeof(cachedNumQubits), sizeof(infidelity));
+    std::memcpy(&strength, bytes.data() + offset + membershipRecordSize, sizeof(strength));
+    const auto numQubits = CheckedIntegerCast<std::size_t>(cachedNumQubits, "Channel strength cache qubit count");
+    indexes->strengths[numQubits][QuantizeDouble(infidelity)] = strength;
+  }
+  return indexes;
+}
+
+std::shared_ptr<const ChannelBase::ChannelCacheIndexes>
+ChannelBase::LoadCacheIndexes(const std::filesystem::path& directory) {
+  std::scoped_lock cacheReadLock(channelCacheWriteMutex);
+  ////////////////////////////////////////////////////////////
+  /// @brief Directory for the single retained reusable snapshot.
+  ////////////////////////////////////////////////////////////
+  static std::filesystem::path cachedDirectory;
+  ////////////////////////////////////////////////////////////
+  /// @brief Last parsed snapshot; live channel instances retain their own shared ownership.
+  ////////////////////////////////////////////////////////////
+  static std::shared_ptr<const ChannelCacheIndexes> cachedIndexes;
+  const auto resolvedDirectory = std::filesystem::weakly_canonical(directory);
+  const std::array<const char*, 5> filenames = {
+      "kraus_cache.bin", "ptm_cache.bin", "quasi_dist_cache.bin",
+      "sampling_dist_cache.bin", "channel_strength_cache.bin"};
+  std::array<std::string, 5> serializedFiles;
+  for (std::size_t index = 0; index < filenames.size(); ++index) {
+    const auto path = resolvedDirectory / filenames[index];
+    if (!std::filesystem::exists(path)) {
+      continue;
+    }
+    std::ifstream file(path, std::ios::binary);
+    if (!file) {
+      throw std::runtime_error("Failed to open cache file for reading: " + path.string());
+    }
+    file.seekg(0, std::ios::end);
+    const std::streamoff byteCount = file.tellg();
+    if (byteCount < 0) {
+      throw std::runtime_error("Failed to measure cache file: " + path.string());
+    }
+    serializedFiles[index].resize(CheckedIntegerCast<std::size_t>(byteCount, "Channel cache byte count"));
+    file.seekg(0, std::ios::beg);
+    file.read(serializedFiles[index].data(), CheckedIntegerCast<std::streamsize>(byteCount, "Channel cache read size"));
+    if (!file) {
+      throw std::runtime_error("Failed to read cache file: " + path.string());
+    }
+  }
+  if (cachedIndexes && cachedDirectory == resolvedDirectory && cachedIndexes->serializedFiles == serializedFiles) {
+    return cachedIndexes;
+  }
+  auto indexes = ParseCacheIndexes(std::move(serializedFiles));
+  cachedDirectory = resolvedDirectory;
+  cachedIndexes = std::move(indexes);
+  return cachedIndexes;
+}
+
+bool ChannelBase::HasCachedIndex(CacheIndex index, std::size_t numQubits, std::int64_t infidelityLane) const {
+  const auto indexValue = static_cast<std::size_t>(index);
+  const auto& overrides = cacheMembershipOverrides[indexValue];
+  const auto localQubitIt = overrides.find(numQubits);
+  if (localQubitIt != overrides.end()) {
+    const auto localEntryIt = localQubitIt->second.find(infidelityLane);
+    if (localEntryIt != localQubitIt->second.end()) {
+      return localEntryIt->second;
+    }
+  }
+  if (!sharedCacheIndexes) {
+    return false;
+  }
+  const auto& membership = sharedCacheIndexes->membership[indexValue];
+  const auto sharedQubitIt = membership.find(numQubits);
+  return sharedQubitIt != membership.end() && sharedQubitIt->second.contains(infidelityLane);
+}
+
+void ChannelBase::SetCachedIndex(CacheIndex index, std::size_t numQubits, std::int64_t infidelityLane, bool available) const {
+  cacheMembershipOverrides[static_cast<std::size_t>(index)][numQubits][infidelityLane] = available;
+}
+
+void ChannelBase::ClearCacheIndexes() const {
+  sharedCacheIndexes.reset();
+  for (auto& overrides : cacheMembershipOverrides) {
+    overrides.clear();
+  }
+  cachedChannelStrengths.clear();
+}
+
 ChannelBase::ChannelBase(
     const std::string& channelIdentifier,
     const std::tuple<double, double, std::size_t>& noiseRange)
@@ -373,50 +483,7 @@ ChannelBase::ChannelBase(
         {"Kraus", "PTM", "QuasiDistributions", "ApproximateQuasiDistributions", "SamplingDistributions", "ApproximateSamplingDistributions", "StableDistributions", "StableDistributionRegions", "PhysicalMetrics"});
   }
 
-  auto LoadCacheFile = [](const std::filesystem::path& cacheFilePath, std::unordered_map<std::size_t, std::unordered_set<std::int64_t>>& cacheMap) {
-    if (std::filesystem::exists(cacheFilePath)) {
-      std::ifstream cacheFile(cacheFilePath, std::ios::binary);
-      if (!cacheFile) {
-        throw std::runtime_error("Failed to open cache file for reading: " + cacheFilePath.string());
-      }
-
-      std::uint64_t cachedNumQubits = 0;
-      double infidelity;
-      while (cacheFile.read(reinterpret_cast<char*>(&cachedNumQubits), sizeof(std::uint64_t))) {
-        if (cacheFile.read(reinterpret_cast<char*>(&infidelity), sizeof(double))) {
-          const std::size_t numQubits = CheckedIntegerCast<std::size_t>(
-              cachedNumQubits,
-              "Channel cache qubit count");
-          cacheMap[numQubits].insert(QuantizeDouble(infidelity));
-        }
-      }
-    }
-  };
-
-  LoadCacheFile(dir / "kraus_cache.bin", cachedKraus);
-  LoadCacheFile(dir / "ptm_cache.bin", cachedPTM);
-  LoadCacheFile(dir / "quasi_dist_cache.bin", cachedQuasiDist);
-  LoadCacheFile(dir / "sampling_dist_cache.bin", cachedSamplingDist);
-  
-  // Load channel strength cache
-  std::filesystem::path channelStrengthCachePath = dir / "channel_strength_cache.bin";
-  if (std::filesystem::exists(channelStrengthCachePath)) {
-    std::ifstream cacheFile(channelStrengthCachePath, std::ios::binary);
-    if (!cacheFile) {
-      throw std::runtime_error("Failed to open channel strength cache file for reading: " + channelStrengthCachePath.string());
-    }
-    
-    std::uint64_t cachedNumQubits = 0;
-    double infidelity, channelStrength;
-    while (cacheFile.read(reinterpret_cast<char*>(&cachedNumQubits), sizeof(std::uint64_t))) {
-      cacheFile.read(reinterpret_cast<char*>(&infidelity), sizeof(double));
-      cacheFile.read(reinterpret_cast<char*>(&channelStrength), sizeof(double));
-      const std::size_t numQubits = CheckedIntegerCast<std::size_t>(
-          cachedNumQubits,
-          "Channel strength cache qubit count");
-      cachedChannelStrengths[numQubits][QuantizeDouble(infidelity)] = channelStrength;
-    }
-  }
+  sharedCacheIndexes = LoadCacheIndexes(dir);
 }
 
 std::vector<Eigen::MatrixXcd> ChannelBase::GetKrausOperators(
@@ -428,13 +495,13 @@ std::vector<Eigen::MatrixXcd> ChannelBase::GetKrausOperators(
     return cachedOperatorsForQubitCount.at(infidelityLane);
   }
 
-  if (cachedKraus[numQubits].contains(infidelityLane)) {
+  if (HasCachedIndex(CacheIndex::Kraus, numQubits, infidelityLane)) {
     try {
       auto krausOps = LoadKrausFromFile(channelInfidelity, numQubits);
       cachedOperatorsForQubitCount[infidelityLane] = krausOps;
       return krausOps;
     } catch (const std::runtime_error&) {
-      cachedKraus[numQubits].erase(infidelityLane);
+      SetCachedIndex(CacheIndex::Kraus, numQubits, infidelityLane, false);
     }
   }
 
@@ -442,7 +509,7 @@ std::vector<Eigen::MatrixXcd> ChannelBase::GetKrausOperators(
   auto krausOps = GenerateKrausOperators(channelStrength, numQubits);
 
   SaveKrausToFile(channelInfidelity, numQubits, krausOps);
-  cachedKraus[numQubits].insert(infidelityLane);
+  SetCachedIndex(CacheIndex::Kraus, numQubits, infidelityLane, true);
   cachedOperatorsForQubitCount[infidelityLane] = krausOps;
 
   return krausOps;
@@ -546,11 +613,11 @@ Eigen::MatrixXd ChannelBase::GetPauliTransferMatrix(
     std::size_t numQubits) const {
   const std::int64_t infidelityLane = QuantizeDouble(channelInfidelity);
   // Check if infidelity is already cached
-  if (cachedPTM[numQubits].contains(infidelityLane)) {
+  if (HasCachedIndex(CacheIndex::PTM, numQubits, infidelityLane)) {
     try {
       return LoadPTMFromFile(channelInfidelity, numQubits);
     } catch (const std::runtime_error&) {
-      cachedPTM[numQubits].erase(infidelityLane);
+      SetCachedIndex(CacheIndex::PTM, numQubits, infidelityLane, false);
     }
   }
 
@@ -560,7 +627,7 @@ Eigen::MatrixXd ChannelBase::GetPauliTransferMatrix(
 
   // Store the results
   SavePTMToFile(channelInfidelity, numQubits, channelPTM);
-  cachedPTM[numQubits].insert(infidelityLane);
+  SetCachedIndex(CacheIndex::PTM, numQubits, infidelityLane, true);
 
   // Return the PTM matrix of the channel
   return channelPTM;
@@ -733,7 +800,7 @@ std::unordered_map<std::string, double> ChannelBase::GetQuasiDistribution(
           stableRegions->back()
               .maximumChannelInfidelityLaneExclusive;
 
-  if (cachedQuasiDist[numQubits].contains(infidelityLane)) {
+  if (HasCachedIndex(CacheIndex::QuasiDistribution, numQubits, infidelityLane)) {
     try {
       auto cachedDistribution =
           LoadQuasiDistributionFromFile(
@@ -770,9 +837,9 @@ std::unordered_map<std::string, double> ChannelBase::GetQuasiDistribution(
       if (supportMatches) {
         return cachedDistribution;
       }
-      cachedQuasiDist[numQubits].erase(infidelityLane);
+      SetCachedIndex(CacheIndex::QuasiDistribution, numQubits, infidelityLane, false);
     } catch (const std::runtime_error&) {
-      cachedQuasiDist[numQubits].erase(infidelityLane);
+      SetCachedIndex(CacheIndex::QuasiDistribution, numQubits, infidelityLane, false);
     }
   }
 
@@ -836,7 +903,7 @@ std::unordered_map<std::string, double> ChannelBase::GetQuasiDistribution(
             channelInfidelity);
   }
   SaveQuasiDistributionToFile(channelInfidelity, numQubits, distribution);
-  cachedQuasiDist[numQubits].insert(infidelityLane);
+  SetCachedIndex(CacheIndex::QuasiDistribution, numQubits, infidelityLane, true);
 
   return distribution;
 }
@@ -2874,7 +2941,7 @@ const std::unordered_map<std::string, double>& ChannelBase::GetSamplingDistribut
   }
 
   auto& cachedDistributionsForQubitCount = cachedSamplingDistributions[numQubits];
-  if (cachedSamplingDist[numQubits].contains(infidelityLane)) {
+  if (HasCachedIndex(CacheIndex::SamplingDistribution, numQubits, infidelityLane)) {
     try {
       auto samplingDistribution = LoadSamplingDistributionFromFile(channelInfidelity, numQubits);
       if (SupportMatchesQuasi(
@@ -2884,9 +2951,9 @@ const std::unordered_map<std::string, double>& ChannelBase::GetSamplingDistribut
             std::move(samplingDistribution)).first;
         return cachedIt->second;
       }
-      cachedSamplingDist[numQubits].erase(infidelityLane);
+      SetCachedIndex(CacheIndex::SamplingDistribution, numQubits, infidelityLane, false);
     } catch (const std::runtime_error&) {
-      cachedSamplingDist[numQubits].erase(infidelityLane);
+      SetCachedIndex(CacheIndex::SamplingDistribution, numQubits, infidelityLane, false);
     }
   }
 
@@ -2900,7 +2967,7 @@ const std::unordered_map<std::string, double>& ChannelBase::GetSamplingDistribut
   auto cachedIt = cachedDistributionsForQubitCount.insert_or_assign(
       infidelityLane,
       std::move(samplingDistribution)).first;
-  cachedSamplingDist[numQubits].insert(infidelityLane);
+  SetCachedIndex(CacheIndex::SamplingDistribution, numQubits, infidelityLane, true);
 
   return cachedIt->second;
 }
@@ -3065,9 +3132,22 @@ double ChannelBase::GetStrength(
     std::size_t numQubits) const {
   const std::int64_t infidelityLane = QuantizeDouble(infidelity);
   // Check if this infidelity is already cached
-  if (cachedChannelStrengths[numQubits].contains(infidelityLane)) {
-    return cachedChannelStrengths[numQubits].at(infidelityLane);
-  } 
+  const auto localQubitIt = cachedChannelStrengths.find(numQubits);
+  if (localQubitIt != cachedChannelStrengths.end()) {
+    const auto localStrengthIt = localQubitIt->second.find(infidelityLane);
+    if (localStrengthIt != localQubitIt->second.end()) {
+      return localStrengthIt->second;
+    }
+  }
+  if (sharedCacheIndexes) {
+    const auto sharedQubitIt = sharedCacheIndexes->strengths.find(numQubits);
+    if (sharedQubitIt != sharedCacheIndexes->strengths.end()) {
+      const auto sharedStrengthIt = sharedQubitIt->second.find(infidelityLane);
+      if (sharedStrengthIt != sharedQubitIt->second.end()) {
+        return sharedStrengthIt->second;
+      }
+    }
+  }
 
   // Compute the channel strength for this infidelity
   double channelStrength = ComputeChannelStrengthAtTargetInfidelity(infidelity, numQubits);
@@ -3151,7 +3231,7 @@ void ChannelBase::SaveKrausToFile(
   const std::uint64_t cachedNumQubits = numQubits;
   cacheFile.write(reinterpret_cast<const char*>(&cachedNumQubits), sizeof(std::uint64_t));
   cacheFile.write(reinterpret_cast<const char*>(&channelInfidelity), sizeof(double));
-  cachedKraus[numQubits].insert(QuantizeDouble(channelInfidelity));
+  SetCachedIndex(CacheIndex::Kraus, numQubits, QuantizeDouble(channelInfidelity), true);
 }
 
 Eigen::MatrixXd ChannelBase::LoadPTMFromFile(
@@ -3204,7 +3284,7 @@ void ChannelBase::SavePTMToFile(
   const std::uint64_t cachedNumQubits = numQubits;
   cacheFile.write(reinterpret_cast<const char*>(&cachedNumQubits), sizeof(std::uint64_t));
   cacheFile.write(reinterpret_cast<const char*>(&channelInfidelity), sizeof(double));
-  cachedPTM[numQubits].insert(QuantizeDouble(channelInfidelity));
+  SetCachedIndex(CacheIndex::PTM, numQubits, QuantizeDouble(channelInfidelity), true);
 }
 
 std::unordered_map<std::string, double> ChannelBase::LoadQuasiDistributionFromFile(
@@ -3235,7 +3315,7 @@ void ChannelBase::SaveQuasiDistributionToFile(
   const std::uint64_t cachedNumQubits = numQubits;
   cacheFile.write(reinterpret_cast<const char*>(&cachedNumQubits), sizeof(std::uint64_t));
   cacheFile.write(reinterpret_cast<const char*>(&channelInfidelity), sizeof(double));
-  cachedQuasiDist[numQubits].insert(QuantizeDouble(channelInfidelity));
+  SetCachedIndex(CacheIndex::QuasiDistribution, numQubits, QuantizeDouble(channelInfidelity), true);
 }
 
 std::unordered_map<std::string, double>
@@ -3303,7 +3383,7 @@ void ChannelBase::SaveSamplingDistributionToFile(
   const std::uint64_t cachedNumQubits = numQubits;
   cacheFile.write(reinterpret_cast<const char*>(&cachedNumQubits), sizeof(std::uint64_t));
   cacheFile.write(reinterpret_cast<const char*>(&channelInfidelity), sizeof(double));
-  cachedSamplingDist[numQubits].insert(QuantizeDouble(channelInfidelity));
+  SetCachedIndex(CacheIndex::SamplingDistribution, numQubits, QuantizeDouble(channelInfidelity), true);
 }
 
 std::unordered_map<std::string, double>

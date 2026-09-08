@@ -27,10 +27,13 @@
 #include <cstddef>
 #include <filesystem>
 #include <iostream>
+#include <iomanip>
 #include <limits>
 #include <map>
 #include <numeric>
+#include <optional>
 #include <random>
+#include <sstream>
 #include <stdexcept>
 #include <unordered_map>
 
@@ -50,6 +53,35 @@ using CollatedSeries = std::vector<std::vector<double>>;
 ////////////////////////////////////////////////////////////
 using CollatedEstimatorData =
     std::map<std::string, std::pair<CollatedSeries, CollatedSeries>>;
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Snapshots a concrete experiment's input files and directories without constructing it.
+/// @param directory Concrete experiment directory below DATA_PATH.
+/// @return Path-ordered modification times and sizes, or null when traversal cannot be completed.
+/// @details Records paths, regular-file sizes, and modification times rather than content hashes.
+///          Added or removed entries change the snapshot; same-size edits preserving timestamps
+///          do not. Symlinked subdirectories disable this fast path.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+static std::optional<decltype(CompletedCollation::inputMetadata)> SnapshotCollationInputs(
+    const std::filesystem::path& directory) {
+  try {
+    if (!std::filesystem::is_directory(directory)) {
+      return std::nullopt;
+    }
+    decltype(CompletedCollation::inputMetadata) metadata;
+    metadata[directory] = {std::filesystem::last_write_time(directory), 0};
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(directory)) {
+      if (entry.is_symlink() && entry.is_directory()) {
+        return std::nullopt;
+      }
+      const auto size = entry.is_regular_file() ? entry.file_size() : 0;
+      metadata[entry.path()] = {entry.last_write_time(), size};
+    }
+    return metadata;
+  } catch (const std::filesystem::filesystem_error&) {
+    return std::nullopt;
+  }
+}
 
 ////////////////////////////////////////////////////////////
 /// @brief Loads or regenerates separate raw and fitted series for every requested estimator.
@@ -73,10 +105,13 @@ using CollatedEstimatorData =
 /// @param useFaultCountRange Whether explicit fault-count bounds apply.
 /// @param minFaultCount Inclusive lower fault-count bound.
 /// @param maxFaultCount Inclusive upper fault-count bound.
-/// @param forceCollation Whether to bypass freshness checks.
+/// @param forceCollation Whether to regenerate data not already completed and fresh in this run.
 /// @param noisePlacement Placement of ordinary gate noise.
 /// @param decompositionApproximationTolerance Relative PTM approximation allowance.
 /// @param convergenceThreshold Absolute and relative CI half-width threshold for measured fidelity endpoints.
+/// @param completedCollations Optional concrete outputs and input metadata from this invocation.
+///        Reuse requires expected files, matching settings, and unchanged inputs. Fresh entries
+///        bypass forced or invalidation-driven regeneration; the caller serializes access.
 ///
 /// @return Estimator-keyed raw/fitted series. Direct-evolution data contain one entry with
 ///         an empty estimator identifier.
@@ -104,7 +139,8 @@ static CollatedEstimatorData GetCollatedDataByEstimator(
     bool forceCollation,
     NoisePlacement noisePlacement,
     double decompositionApproximationTolerance,
-    double convergenceThreshold);
+    double convergenceThreshold,
+    CompletedCollations* completedCollations = nullptr);
 
 ////////////////////////////////////////////////////////////
 /// @brief Discovers direct-simulation data below a resolved experiment directory.
@@ -159,13 +195,18 @@ static std::vector<double> DiscoverDirectNoiseParametersAtPath(
 ///
 /// Each bootstrap replicate draws accepted counts at the recorded stratum attempt counts, refits
 /// the non-increasing acceptance curve, and conditions the supplied fault distribution on that
-/// curve.
+/// curve. Attempt counts are validated and rounded, and nominal acceptance probabilities are
+/// evaluated and clamped to [0,1], once per stratum. Replicates reuse those binomial parameters,
+/// not the draws or refitted curves.
 ///
 /// @param faultDistribution Unconditioned fault-count distribution.
 /// @param trialsByFaultCount Recorded configuration-attempt counts by fault count.
-/// @param acceptancePredictor Fitted nominal acceptance probability by fault count.
+/// @param acceptancePredictor Fitted nominal acceptance probability by fault count; must return
+///        a finite value that depends only on the fault count.
 /// @param bootstrapSampleCount Number of conditional distributions to sample.
 /// @return Bootstrap samples of the acceptance-conditioned fault distribution.
+/// @throws std::runtime_error If a recorded attempt count is negative, nonfinite, or exceeds
+///         the supported count range.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 static std::vector<std::vector<std::pair<std::size_t, double>>>
 BuildConditionalFaultDistributionSamples(
@@ -179,21 +220,28 @@ BuildConditionalFaultDistributionSamples(
       conditionalFaultDistributionSamples;
   conditionalFaultDistributionSamples.reserve(bootstrapSampleCount);
 
+  std::vector<std::size_t> attemptsByFaultIndex;
+  std::vector<double> acceptanceProbabilityByFaultIndex;
+  attemptsByFaultIndex.reserve(trialsByFaultCount.size());
+  acceptanceProbabilityByFaultIndex.reserve(trialsByFaultCount.size());
+  for (const auto& [faultCount, trialCount] : trialsByFaultCount) {
+    if (!std::isfinite(trialCount) || trialCount < 0.0 ||
+        trialCount > static_cast<double>(std::numeric_limits<std::size_t>::max())) {
+      throw std::runtime_error(
+          "BuildConditionalFaultDistributionSamples: invalid configuration-attempt count");
+    }
+    attemptsByFaultIndex.push_back(static_cast<std::size_t>(std::llround(trialCount)));
+    acceptanceProbabilityByFaultIndex.push_back(std::clamp(acceptancePredictor(faultCount), 0.0, 1.0));
+  }
+
   for (std::size_t sampleIndex = 0; sampleIndex < bootstrapSampleCount; ++sampleIndex) {
     std::vector<std::pair<std::size_t, double>> sampledSuccesses;
     sampledSuccesses.reserve(trialsByFaultCount.size());
-    for (const auto& [faultCount, trialCount] : trialsByFaultCount) {
-      if (!std::isfinite(trialCount) || trialCount < 0.0 ||
-          trialCount > static_cast<double>(std::numeric_limits<std::size_t>::max())) {
-        throw std::runtime_error(
-            "BuildConditionalFaultDistributionSamples: invalid configuration-attempt count");
-      }
-      const std::size_t attempts = static_cast<std::size_t>(std::llround(trialCount));
-      const double acceptanceProbability =
-          std::clamp(acceptancePredictor(faultCount), 0.0, 1.0);
+    for (std::size_t faultIndex = 0; faultIndex < trialsByFaultCount.size(); ++faultIndex) {
+      const std::size_t faultCount = trialsByFaultCount[faultIndex].first;
       std::binomial_distribution<std::size_t> acceptedDistribution(
-          attempts,
-          acceptanceProbability);
+          attemptsByFaultIndex[faultIndex],
+          acceptanceProbabilityByFaultIndex[faultIndex]);
       sampledSuccesses.emplace_back(faultCount, acceptedDistribution(rng));
     }
 
@@ -231,7 +279,8 @@ void Collation(
     const bool forceCollation,
     NoisePlacement noisePlacement,
     const double decompositionApproximationTolerance,
-    const double convergenceThreshold) {
+    const double convergenceThreshold,
+    CompletedCollations* completedCollations) {
   if (confidenceLevel <= 0.0 || confidenceLevel >= 100.0) {
     throw std::invalid_argument("Collation: confidenceLevel must be in (0, 100).");
   }
@@ -295,7 +344,8 @@ void Collation(
           forceCollation,
           noisePlacement,
           decompositionApproximationTolerance,
-          convergenceThreshold);
+          convergenceThreshold,
+          completedCollations);
       for (auto& [estimator, series] : collatedDataByEstimator) {
         componentEncodingCollatedResultsByEstimator[estimator][componentEncoding] =
             std::move(series.first);
@@ -529,31 +579,14 @@ static CollatedEstimatorData GetCollatedDataByEstimator(
     const bool forceCollation,
     NoisePlacement noisePlacement,
     const double decompositionApproximationTolerance,
-    const double convergenceThreshold) {
+    const double convergenceThreshold,
+    CompletedCollations* completedCollations) {
   if (confidenceLevel <= 0.0 || confidenceLevel >= 100.0) {
     throw std::invalid_argument(
         "GetCollatedData: confidenceLevel must be in (0, 100).");
   }
   const bool directSimulation = simulatorIdentifier != "StabilizerState";
   const bool effectiveUseRejectionSampling = directSimulation ? false : useRejectionSampling;
-  Experiment experiment(
-      circuitConfig,
-      noiseScheme,
-      noiseRange,
-      physicalMetric,
-      encodingScheme,
-      {decoderName},
-      simulatorIdentifier,
-      quickSimulation,
-      effectiveUseRejectionSampling,
-      minimumRejectionAcceptance,
-      interpolateFaultCounts,
-      useFaultCountRange,
-      minFaultCount,
-      maxFaultCount,
-      confidenceLevel,
-      noisePlacement,
-      decompositionApproximationTolerance);
   const std::filesystem::path collatedDataDir =
       RESULTS_PATH / "CollatedData" / Experiment::GetExperimentPath(
           circuitConfig,
@@ -589,9 +622,84 @@ static CollatedEstimatorData GetCollatedDataByEstimator(
       std::filesystem::remove(collatedDataDir / "Fit_Data.txt");
     }
   }
+  ////////////////////////////////////////////////////////////
+  /// @brief Read every required estimator series without constructing simulation state.
+  ////////////////////////////////////////////////////////////
+  const auto ReadOutputs = [&]() {
+    CollatedEstimatorData dataByEstimator;
+    if (directSimulation) {
+      dataByEstimator[""] = {
+          ReadData(collatedDataDir / "Collated_Data.txt"),
+          ReadData(collatedDataDir / "Fit_Data.txt")};
+    } else {
+      for (const auto& estimator : estimators) {
+        dataByEstimator[estimator] = {
+            ReadData(collatedDataDir / (estimator + "_Collated_Data.txt")),
+            ReadData(collatedDataDir / (estimator + "_Fit_Data.txt"))};
+      }
+    }
+    return dataByEstimator;
+  };
+
+  std::ostringstream settingsStream;
+  const auto [minimumPhysicalMetric, maximumPhysicalMetric, resolution] = noiseRange;
+  settingsStream << std::setprecision(std::numeric_limits<double>::max_digits10)
+      << std::quoted(DATA_PATH.string()) << ' ' << std::quoted(RESOURCES_PATH.string()) << ' '
+      << minimumPhysicalMetric << ' ' << maximumPhysicalMetric << ' ' << resolution << ' '
+      << confidenceLevel << ' ' << quickSimulation << ' ' << std::quoted(curveFittingMode) << ' '
+      << batchSize << ' ' << effectiveUseRejectionSampling << ' ' << minimumRejectionAcceptance << ' '
+      << interpolateFaultCounts << ' ' << useFaultCountRange << ' ' << minFaultCount << ' '
+      << maxFaultCount << ' ' << convergenceThreshold;
+  for (const auto& estimator : estimators) {
+    settingsStream << ' ' << std::quoted(estimator);
+  }
+  const auto settings = settingsStream.str();
+  const auto inputDirectory = DATA_PATH / collatedDataDir.lexically_relative(RESULTS_PATH / "CollatedData");
+  const auto inputMetadata = completedCollations != nullptr ? SnapshotCollationInputs(inputDirectory) : std::nullopt;
+  const bool completedThisRun = completedCollations != nullptr && completedCollations->contains(collatedDataDir);
+  if (completedThisRun) {
+    const auto& completed = completedCollations->at(collatedDataDir);
+    const bool matchingInputs = inputMetadata.has_value() &&
+        completed.settings == settings && completed.inputMetadata == *inputMetadata;
+    if (matchingInputs && requiredOutputsExist) {
+      try {
+        return ReadOutputs();
+      } catch (...) {
+        completedCollations->erase(collatedDataDir);
+        throw;
+      }
+    }
+    completedCollations->erase(collatedDataDir);
+    if (!matchingInputs && std::filesystem::is_directory(collatedDataDir)) {
+      // Imported rejection statistics depend on the same settings and raw inputs.
+      for (const auto& entry : std::filesystem::directory_iterator(collatedDataDir)) {
+        if (entry.is_regular_file() && entry.path().filename().string().ends_with("_timestamp.bin")) {
+          std::filesystem::remove(entry.path());
+        }
+      }
+    }
+  }
+
+  Experiment experiment(
+      circuitConfig,
+      noiseScheme,
+      noiseRange,
+      physicalMetric,
+      encodingScheme,
+      {decoderName},
+      simulatorIdentifier,
+      quickSimulation,
+      effectiveUseRejectionSampling,
+      minimumRejectionAcceptance,
+      interpolateFaultCounts,
+      useFaultCountRange,
+      minFaultCount,
+      maxFaultCount,
+      confidenceLevel,
+      noisePlacement,
+      decompositionApproximationTolerance);
   const bool collationUpToDate =
-      !ShouldInvalidateDataCache("Collation", "") &&
-      !forceCollation &&
+      !completedThisRun && !ShouldInvalidateDataCache("Collation", "") && !forceCollation &&
       requiredOutputsExist &&
       experiment.CollationUpToDate(circuitConfig, encodingScheme, noiseScheme, decoderName);
 
@@ -611,17 +719,10 @@ static CollatedEstimatorData GetCollatedDataByEstimator(
         convergenceThreshold);
   }
 
-  CollatedEstimatorData dataByEstimator;
-  if (directSimulation) {
-    dataByEstimator[""] = {
-        ReadData(collatedDataDir / "Collated_Data.txt"),
-        ReadData(collatedDataDir / "Fit_Data.txt")};
-    return dataByEstimator;
-  }
-  for (const auto& estimator : estimators) {
-    dataByEstimator[estimator] = {
-        ReadData(collatedDataDir / (estimator + "_Collated_Data.txt")),
-        ReadData(collatedDataDir / (estimator + "_Fit_Data.txt"))};
+  auto dataByEstimator = ReadOutputs();
+  if (completedCollations != nullptr && inputMetadata.has_value() &&
+      inputMetadata == SnapshotCollationInputs(inputDirectory)) {
+    completedCollations->insert_or_assign(collatedDataDir, CompletedCollation{settings, *inputMetadata});
   }
   return dataByEstimator;
 }

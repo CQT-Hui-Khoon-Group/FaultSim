@@ -917,17 +917,21 @@ std::vector<std::pair<PauliOperator, PauliOperator>> CliNR::ComputePropagatedTel
     const CircuitLayout& cliffordCircuitLayout) const {
   std::vector<std::pair<PauliOperator, PauliOperator>> propagatedPaulisPerQubit;
   propagatedPaulisPerQubit.reserve(logicalQubits.size());
+  std::vector<PauliOperator> barePaulis;
+  barePaulis.reserve(2 * logicalQubits.size());
 
   for (const auto& logicalQubit : logicalQubits) {
     QubitCoordinates block2Qubit = logicalQubit;
     block2Qubit.push_back(2);
     
-    const PauliOperator bareZ{false, {{block2Qubit, 'Z'}}};
-    const PauliOperator bareX{false, {{block2Qubit, 'X'}}};
-
-    const PauliOperator zConjugated = StabilizerState::ConjugatePauliOperators({bareZ}, cliffordCircuitLayout, false)[0];
-    const PauliOperator xConjugated = StabilizerState::ConjugatePauliOperators({bareX}, cliffordCircuitLayout, false)[0];
-    propagatedPaulisPerQubit.push_back({zConjugated, xConjugated});
+    barePaulis.push_back({false, {{block2Qubit, 'Z'}}});
+    barePaulis.push_back({false, {{block2Qubit, 'X'}}});
+  }
+  if (!barePaulis.empty()) {
+    const auto conjugatedPaulis = StabilizerState::ConjugatePauliOperators(barePaulis, cliffordCircuitLayout, false);
+    for (std::size_t qubitIndex = 0; qubitIndex < logicalQubits.size(); ++qubitIndex) {
+      propagatedPaulisPerQubit.emplace_back(conjugatedPaulis[2 * qubitIndex], conjugatedPaulis[2 * qubitIndex + 1]);
+    }
   }
   return propagatedPaulisPerQubit;
 }

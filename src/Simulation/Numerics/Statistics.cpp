@@ -410,13 +410,12 @@ std::function<double(std::size_t)> FitBinomialIsotonic(
 
   const std::vector<IsotonicBlock> fittedBlocks = blocks;
   return [fittedBlocks](std::size_t faultCount) -> double {
-    double fittedRate = fittedBlocks.front().Rate();
-    for (const auto& block : fittedBlocks) {
-      if (block.kMin <= faultCount) {
-        fittedRate = block.Rate();
+    for (auto blockIt = fittedBlocks.rbegin(); blockIt != fittedBlocks.rend(); ++blockIt) {
+      if (blockIt->kMin <= faultCount) {
+        return std::clamp(blockIt->Rate(), 0.0, 1.0);
       }
     }
-    return std::clamp(fittedRate, 0.0, 1.0);
+    return std::clamp(fittedBlocks.front().Rate(), 0.0, 1.0);
   };
 }
 
