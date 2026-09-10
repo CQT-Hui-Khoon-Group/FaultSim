@@ -285,6 +285,8 @@ class Experiment {
     /// bounds. The scale has a positive numerical lower bound, independent of the physical
     /// range's expected fault counts. Both projected-order and endpoint constraints are
     /// checked after optimization; infeasible results are rejected with constraint details.
+    /// The constrained optimizer uses analytic shape derivatives of the objective and constraints,
+    /// with the inactive-side derivative at the logistic transition boundary.
     /// Curve samples retain their common sample index across fault counts during projection.
     /// Fitted-grid percentile selection operates on copies so it does not reorder those samples.
     /// Without fitted-curve samples, conditional-distribution samples reuse nominal fidelities

@@ -257,85 +257,116 @@ FaultSim uses INI-style configuration files. Key sections:
 
 ```ini
 [CodeInit]
-; Logical circuit/state to test; Memory(AVG) averages the six Pauli eigenstates.
+
+# Logical circuit/state to test; Memory(AVG) averages the six Pauli eigenstates.
 CircuitLayouts = Memory(+Z)
-; Report logical infidelity against worst-case physical channel infidelity.
+
+# Report logical infidelity against worst-case physical channel infidelity.
 LogicalMetric = Infidelity
 PhysicalMetric = ChannelInfidelity(WRST)
-; Compare code distances 3 and 5 on the selected circuit.
+
+# Compare code distances 3 and 5 on the selected circuit.
 Encodings = RotatedSurfaceCode(3), RotatedSurfaceCode(5)
-; Noise channel; omitting [...] uses the default CircuitLevel localization.
-; Specify [...] to choose another localization, e.g. Depolarizing[GateLevel(1|10)].
+
+# Noise channel; omitting [...] uses the default CircuitLevel localization.
+# Specify [...] to choose another localization, e.g. Depolarizing[GateLevel(1|10)].
 Noises = Depolarizing
-; Place noise after ordinary gates; Before is also supported.
+
+# Place noise after ordinary gates; Before is also supported.
 NoisePlacement = After
-; Decoder used to choose corrections.
+
+# Decoder used to choose corrections.
 Decoders = MWPM
-; Simulation backend; StabilizerState supports stabilizer-channel decompositions.
+
+# Simulation backend; StabilizerState supports stabilizer-channel decompositions.
 Simulators = StabilizerState
 
 [CodeSim]
-; Allowed relative channel-decomposition error; 0 disables approximation.
+
+# Allowed relative channel-decomposition error; 0 disables approximation.
 DecompositionApproximationTolerance = 0
-; Number of accepted trials requested per simulation batch.
+
+# Number of accepted trials requested per simulation batch.
 BatchSize = 1000
-; Precision threshold used to stop sampling; 0 skips precision checking.
+
+# Precision threshold used to stop sampling; 0 skips precision checking.
 ConvergenceThreshold = 0.1
-; Physical-metric sweep bounds and number of evaluation points.
+
+# Physical-metric sweep bounds and number of evaluation points.
 MinPhysicalMetric = 1e-9
 MaxPhysicalMetric = 1e-1
 Resolution = 73
-; Reuse reference samples at other physical strengths via rejection sampling.
+
+# Reuse reference samples at other physical strengths via rejection sampling.
 UseRejectionSampling = True
-; Adaptively sample fault counts and model the intervening values.
+
+# Adaptively sample fault counts and model the intervening values.
 InterpolateFaultCounts = True
-; True requires MinFaultCount and MaxFaultCount, e.g. 1 and 50.
+
+# True requires MinFaultCount and MaxFaultCount, e.g. 1 and 50.
 UseFaultCountRange = False
 
 [DataProcessing]
-; Two-sided confidence level in percent for uncertainty estimates.
+
+# Two-sided confidence level in percent for uncertainty estimates.
 ConfidenceLevel = 99
-; Visible logical-metric limits; these do not change the simulated data.
+
+# Visible logical-metric limits; these do not change the simulated data.
 MinLogicalView = 0.0
 MaxLogicalView = 1.0
-; Visible physical/swept-axis limits.
+
+# Visible physical/swept-axis limits.
 MinPhysicalView = 1e-9
 MaxPhysicalView = 1e-1
-; Logarithmic scales for the logical-metric and swept axes, respectively.
+
+# Logarithmic scales for the logical-metric and swept axes, respectively.
 MetricAxisLogScale = True
 SweptAxisLogScale = True
-; False shows error bars; True shows shaded uncertainty bands.
+
+# False shows error bars; True shows shaded uncertainty bands.
 DisplayShadedUncertainty = false
-; Add a y=x reference line to channel-infidelity plots when True.
+
+# Add a y=x reference line to channel-infidelity plots when True.
 DisplayLinearReference = false
-; Generate logical-metric plots against physical infidelity and fault count.
+
+# Generate logical-metric plots against physical infidelity and fault count.
 SweepFactors = ChannelInfidelity, FaultCount
-; Output image format; defaults to png when omitted.
+
+# Output image format; defaults to png when omitted.
 PlotExtension = png
-; Physical-curve fitting: Hill or None; fault-count modeling is separate.
+
+# Physical-curve fitting: Hill or None; fault-count modeling is separate.
 CurveFitting = Hill
-; Statistical estimator: NIS (normalized importance sampling), IS, or RIS.
+
+# Statistical estimator: NIS (normalized importance sampling), IS, or RIS.
 Estimator = NIS
-; Enable sample collection, result collation, and plot generation independently.
+
+# Enable sample collection, result collation, and plot generation independently.
 Simulate = True
 Collate = True
 Visualize = True
-; Storage roots for processed results, raw trial data, and logs.
+
+# Storage roots for processed results, raw trial data, and logs.
 ResultsDirectory = Results/
 DataDirectory = Data/
 LogsDirectory = Logs/
 
 [General]
-; Suppress logging with Quiet, or request detailed logging with Verbose.
+
+# Suppress logging with Quiet, or request detailed logging with Verbose.
 Quiet = False
 Verbose = False
-; Enable supported encoding/decoding simulation shortcuts.
+
+# Enable supported encoding/decoding simulation shortcuts.
 QuickSimulation = True
-; Enable parallel execution where supported.
+
+# Enable parallel execution where supported.
 Parallel = True
-; True clears regenerable derived caches before running.
+
+# True clears regenerable derived caches before running.
 ClearCache = False
-; Destructive clearing targets (e.g. Random or CliNR); empty preserves data.
+
+# Destructive clearing targets (e.g. Random or CliNR); empty preserves data.
 ClearData =
 ```
 

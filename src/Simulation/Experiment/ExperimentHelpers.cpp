@@ -12,6 +12,7 @@
 #include <zstd.h>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -728,11 +729,68 @@ void LogisticFixedAsymptotes(
       coeffs[2]);
 }
 
+void ProjectedOrderFitContext::SetProjectedFaultDistributions(
+    const std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>>& distributions) {
+  decltype(preparedFaultDistributions) preparedDistributions;
+  preparedDistributions.reserve(distributions.size());
+
+  for (const auto& [channelInfidelity, faultDistribution] : distributions) {
+    if (!std::isfinite(channelInfidelity)) {
+      throw std::runtime_error("ProjectedOrderFitContext: non-finite channel infidelity");
+    }
+    if (!(channelInfidelity > 0.0)) {
+      continue;
+    }
+
+    double probabilitySum = 0.0;
+    double expectedFaultCount = 0.0;
+    std::vector<std::pair<std::size_t, double>> nonzeroProbabilities;
+    for (const auto& [faultCount, probability] : faultDistribution) {
+      if (!std::isfinite(probability) || probability < 0.0) {
+        throw std::runtime_error("ProjectedOrderFitContext: invalid fault probability");
+      }
+      if (probability == 0.0) {
+        continue;
+      }
+      nonzeroProbabilities.emplace_back(faultCount, probability);
+      probabilitySum += probability;
+      expectedFaultCount += probability * faultCount;
+    }
+
+    if (!std::isfinite(probabilitySum) || std::abs(probabilitySum - 1.0) > 1e-8) {
+      throw std::runtime_error("ProjectedOrderFitContext: invalid probability sum");
+    }
+    preparedDistributions.emplace_back(
+        std::log(channelInfidelity),
+        std::exp(-expectedFaultCount),
+        std::move(nonzeroProbabilities));
+  }
+
+  preparedFaultDistributions = std::move(preparedDistributions);
+}
+
 void ProjectedOrderLogisticObjective(
     const alglib::real_1d_array& parameters,
     alglib::real_1d_array& values,
     void* context) {
-  auto* fitContext = static_cast<ProjectedOrderFitContext*>(context);
+  const auto* fitContext = static_cast<const ProjectedOrderFitContext*>(context);
+  fitContext->Evaluate(parameters, values, nullptr);
+}
+
+void ProjectedOrderLogisticJacobian(
+    const alglib::real_1d_array& parameters,
+    alglib::real_1d_array& values,
+    alglib::real_2d_array& jacobian,
+    void* context) {
+  const auto* fitContext = static_cast<const ProjectedOrderFitContext*>(context);
+  fitContext->Evaluate(parameters, values, &jacobian);
+}
+
+void ProjectedOrderFitContext::Evaluate(
+    const alglib::real_1d_array& parameters,
+    alglib::real_1d_array& values,
+    alglib::real_2d_array* jacobian) const {
+  const auto* fitContext = this;
   const double shiftB = parameters[0];
   const double scaleC = parameters[1];
   const double steepnessG = parameters[2];
@@ -745,28 +803,26 @@ void ProjectedOrderLogisticObjective(
   std::vector<double> logChannelInfidelities;
   std::vector<double> logLogicalInfidelities;
   std::vector<double> orderWeights;
-  logChannelInfidelities.reserve(fitContext->projectedFaultDistributions.size());
-  logLogicalInfidelities.reserve(fitContext->projectedFaultDistributions.size());
-  orderWeights.reserve(fitContext->projectedFaultDistributions.size());
+  logChannelInfidelities.reserve(fitContext->preparedFaultDistributions.size());
+  logLogicalInfidelities.reserve(fitContext->preparedFaultDistributions.size());
+  orderWeights.reserve(fitContext->preparedFaultDistributions.size());
   std::vector<double> lossFractions;
+  std::vector<std::array<double, 3>> lossGradients;
+  std::vector<std::array<double, 3>> logLogicalGradients;
+  const double logScaleC = jacobian ? std::log(scaleC) : 0.0;
+  if (jacobian) {
+    logLogicalGradients.reserve(preparedFaultDistributions.size());
+    for (int row = 0; row < 3; ++row) {
+      for (int column = 0; column < 3; ++column) {
+        (*jacobian)[row][column] = 0.0;
+      }
+    }
+  }
 
-  for (const auto& [channelInfidelity, faultDistribution] : fitContext->projectedFaultDistributions) {
-    if (!std::isfinite(channelInfidelity)) {
-      throw std::runtime_error("ProjectedOrderLogisticObjective: non-finite channel infidelity");
-    }
-    if (!(channelInfidelity > 0.0)) {
-      continue;
-    }
+  for (const auto& [logChannelInfidelity, orderWeight, faultDistribution] : fitContext->preparedFaultDistributions) {
     double logicalInfidelity = 0.0;
-    double probabilitySum = 0.0;
-    double expectedFaultCount = 0.0;
+    std::array<double, 3> logicalGradient{};
     for (const auto& [faultCount, probability] : faultDistribution) {
-      if (!std::isfinite(probability) || probability < 0.0) {
-        throw std::runtime_error("ProjectedOrderLogisticObjective: invalid fault probability");
-      }
-      if (probability == 0.0) {
-        continue;
-      }
       const double transitionedFaultCount = (faultCount > fitContext->shiftFaultCountLeft)
           ? std::max(0.0, faultCount - fitContext->shiftFaultCountLeft - shiftB)
           : 0.0;
@@ -776,27 +832,46 @@ void ProjectedOrderLogisticObjective(
             throw std::length_error("ProjectedOrderLogisticObjective: fault count exceeds lookup capacity");
           }
           lossFractions.resize(faultCount + 1, -1.0);
+          if (jacobian) {
+            lossGradients.resize(faultCount + 1);
+          }
         }
         double& lossFraction = lossFractions[faultCount];
         if (lossFraction < 0.0) {
-          lossFraction = 1.0 / (1.0 + std::pow(scaleC / transitionedFaultCount, steepnessG));
+          const double transitionPower = std::pow(scaleC / transitionedFaultCount, steepnessG);
+          lossFraction = 1.0 / (1.0 + transitionPower);
+          if (jacobian && lossFraction > 0.0) {
+            const double slopeFactor = lossFraction * (transitionPower / (1.0 + transitionPower));
+            lossGradients[faultCount] = {
+                -slopeFactor * (steepnessG / transitionedFaultCount),
+                -slopeFactor * (steepnessG / scaleC),
+                slopeFactor * (std::log(transitionedFaultCount) - logScaleC)};
+          }
         }
         logicalInfidelity += probability * (fitContext->asymptoteTop - fitContext->asymptoteBottom) * lossFraction;
+        if (jacobian) {
+          for (int column = 0; column < 3; ++column) {
+            logicalGradient[column] += probability * (asymptoteTop - asymptoteBottom) * lossGradients[faultCount][column];
+          }
+        }
       }
-      probabilitySum += probability;
-      expectedFaultCount += probability * faultCount;
     }
 
-    if (!std::isfinite(probabilitySum) || std::abs(probabilitySum - 1.0) > 1e-8 ||
-        !std::isfinite(logicalInfidelity) || logicalInfidelity < 0.0) {
-      throw std::runtime_error("ProjectedOrderLogisticObjective: invalid projected fault distribution or infidelity");
+    if (!std::isfinite(logicalInfidelity) || logicalInfidelity < 0.0) {
+      throw std::runtime_error("ProjectedOrderLogisticObjective: invalid projected infidelity");
     }
     if (logicalInfidelity == 0.0) {
       continue;
     }
-    logChannelInfidelities.push_back(std::log(channelInfidelity));
+    logChannelInfidelities.push_back(logChannelInfidelity);
     logLogicalInfidelities.push_back(std::log(logicalInfidelity));
-    orderWeights.push_back(std::exp(-expectedFaultCount));
+    orderWeights.push_back(orderWeight);
+    if (jacobian) {
+      for (double& derivative : logicalGradient) {
+        derivative /= logicalInfidelity;
+      }
+      logLogicalGradients.push_back(logicalGradient);
+    }
   }
 
   const double maximumOrderWeight = orderWeights.empty()
@@ -833,8 +908,42 @@ void ProjectedOrderLogisticObjective(
     }
     if (weightedChannelVariance > std::numeric_limits<double>::epsilon()) {
       projectedOrder = weightedCovariance / weightedChannelVariance;
+      if (jacobian) {
+        for (std::size_t laneIndex = 0; laneIndex < logChannelInfidelities.size(); ++laneIndex) {
+          const double centeredChannel = logChannelInfidelities[laneIndex] - weightedLogChannelMean;
+          for (int column = 0; column < 3; ++column) {
+            (*jacobian)[1][column] += orderWeights[laneIndex] * centeredChannel * logLogicalGradients[laneIndex][column];
+          }
+        }
+        for (int column = 0; column < 3; ++column) {
+          (*jacobian)[1][column] /= weightedChannelVariance * projectedOrderTolerance;
+        }
+      }
     }
   }
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Differentiates an unclipped fidelity on the active side of its transition.
+  /// @param shiftedFaultCount Fault count after removing the ideal low-fault region.
+  /// @param fidelity Evaluated, clamped fidelity at that count.
+  /// @return Fidelity derivatives in `{B, C, G}` order; zero on inactive or clipped branches.
+  ////////////////////////////////////////////////////////////
+  const auto FidelityGradient = [&](double shiftedFaultCount, double fidelity) {
+    std::array<double, 3> gradient{};
+    const double transitionedFaultCount = shiftedFaultCount - shiftB;
+    if (transitionedFaultCount > 0.0 && fidelity > 0.0 && fidelity < 1.0) {
+      const double transitionPower = std::pow(transitionedFaultCount / scaleC, steepnessG);
+      if (std::isfinite(transitionPower)) {
+        const double slopeFactor = (asymptoteTop - asymptoteBottom) *
+            (transitionPower / (1.0 + transitionPower)) / (1.0 + transitionPower);
+        gradient = {
+            slopeFactor * (steepnessG / transitionedFaultCount),
+            slopeFactor * (steepnessG / scaleC),
+            -slopeFactor * (std::log(transitionedFaultCount) - logScaleC)};
+      }
+    }
+    return gradient;
+  };
 
   double dataObjective = 0.0;
   for (std::size_t rowIndex = 0; rowIndex < fitContext->faultCounts.size(); ++rowIndex) {
@@ -850,6 +959,12 @@ void ProjectedOrderLogisticObjective(
               steepnessG);
     const double residual = fittedFidelity - fitContext->observedFidelities[rowIndex];
     dataObjective += fitContext->squaredResidualWeights[rowIndex] * residual * residual;
+    if (jacobian && faultCount > shiftFaultCountLeft) {
+      const auto gradient = FidelityGradient(faultCount - shiftFaultCountLeft, fittedFidelity);
+      for (int column = 0; column < 3; ++column) {
+        (*jacobian)[0][column] += 2.0 * squaredResidualWeights[rowIndex] * residual * gradient[column];
+      }
+    }
   }
 
   double endpointExcess = 0.0;
@@ -870,12 +985,27 @@ void ProjectedOrderLogisticObjective(
         (endpointFidelity - fitContext->asymptoteBottom) / transitionAmplitude,
         0.0,
         1.0);
+    if (jacobian && endpointExcess > 0.0 && endpointExcess < 1.0) {
+      const auto gradient = FidelityGradient(shiftedEndpoint, endpointFidelity);
+      for (int column = 0; column < 3; ++column) {
+        (*jacobian)[2][column] = gradient[column] / transitionAmplitude / endpointExcessLimit;
+      }
+    }
   }
 
   values[0] = dataObjective;
   values[1] =
       (projectedOrder - fitContext->targetOrder) / fitContext->projectedOrderTolerance;
   values[2] = endpointExcess / fitContext->endpointExcessLimit;
+  if (jacobian) {
+    for (int row = 0; row < 3; ++row) {
+      for (int column = 0; column < 3; ++column) {
+        if (!std::isfinite((*jacobian)[row][column])) {
+          throw std::runtime_error("ProjectedOrderLogisticJacobian: non-finite derivative");
+        }
+      }
+    }
+  }
 }
 
 void ValidateConfidenceBandContainsMean(
