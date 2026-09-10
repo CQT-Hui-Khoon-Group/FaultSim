@@ -1265,7 +1265,7 @@ Experiment::ModelData(
     alglib::minnlcstate state;
     alglib::minnlcreport report;
     try {
-      alglib::minnlccreatef(parameters, 1e-5, state);
+      alglib::minnlccreate(parameters, state);
       alglib::minnlcsetbc(state, lowerBounds, upperBounds);
       alglib::minnlcsetscale(state, parameterScales);
       alglib::minnlcsetnlc2(state, nonlinearLowerBounds, nonlinearUpperBounds);
@@ -1273,7 +1273,7 @@ Experiment::ModelData(
       alglib::minnlcsetcond(state, 1e-8, 0);
       alglib::minnlcoptimize(
           state,
-          ProjectedOrderLogisticObjective,
+          ProjectedOrderLogisticJacobian,
           nullptr,
           &projectedOrderContext);
       alglib::minnlcresults(state, parameters, report);

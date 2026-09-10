@@ -452,6 +452,14 @@ struct ProjectedOrderFitContext {
 
 private:
   ////////////////////////////////////////////////////////////
+  /// @brief Evaluates the objective and constraints, optionally with their shape derivatives.
+  /// @param parameters Logistic parameters `{B, C, G}`.
+  /// @param values Three objective/constraint values, in callback order.
+  /// @param jacobian Optional three-by-three output matrix, with parameters in columns.
+  ////////////////////////////////////////////////////////////
+  void Evaluate(const alglib::real_1d_array& parameters, alglib::real_1d_array& values, alglib::real_2d_array* jacobian) const;
+
+  ////////////////////////////////////////////////////////////
   /// @brief Prepared physical points and their nonzero fault probabilities.
   /// @details Each tuple stores `{log(channelInfidelity), exp(-E[k]), probabilities}`.
   ///          Probability entries preserve their original fault counts and order.
@@ -464,6 +472,15 @@ private:
   friend void ProjectedOrderLogisticObjective(
       const alglib::real_1d_array& parameters,
       alglib::real_1d_array& values,
+      void* context);
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Allows the derivative callback to evaluate the prepared fit inputs.
+  ////////////////////////////////////////////////////////////
+  friend void ProjectedOrderLogisticJacobian(
+      const alglib::real_1d_array& parameters,
+      alglib::real_1d_array& values,
+      alglib::real_2d_array& jacobian,
       void* context);
 };
 
@@ -511,6 +528,27 @@ void LogisticFixedAsymptotes(
 void ProjectedOrderLogisticObjective(
     const alglib::real_1d_array& parameters,
     alglib::real_1d_array& values,
+    void* context);
+
+////////////////////////////////////////////////////////////
+/// @brief Evaluates the projected-order objective and its analytic shape Jacobian.
+/// @details Values have the same definition as ProjectedOrderLogisticObjective.
+///          Rows correspond to the data objective, order constraint, and endpoint constraint;
+///          columns correspond to `{B, C, G}`. Derivatives use the current set of positive-loss
+///          physical points. Clipped values and the inactive transition branch use zero
+///          derivatives, including exactly at the transition boundary. A boundary with G=1
+///          has distinct one-sided derivatives; the inactive-side convention is used there.
+/// @param parameters Logistic shape parameters.
+/// @param values Output objective and normalized constraints.
+/// @param jacobian Output three-by-three derivative matrix, allocated by the caller.
+/// @param context Pointer to a ProjectedOrderFitContext.
+/// @throws std::runtime_error For invalid parameters, projected losses, or non-finite derivatives.
+/// @throws std::length_error If an evaluated fault count exceeds lookup capacity.
+////////////////////////////////////////////////////////////
+void ProjectedOrderLogisticJacobian(
+    const alglib::real_1d_array& parameters,
+    alglib::real_1d_array& values,
+    alglib::real_2d_array& jacobian,
     void* context);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////

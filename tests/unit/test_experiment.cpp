@@ -23,6 +23,7 @@
 #include <test_paths.hpp>
 #include <zstd.h>
 #include <alglib/interpolation.h>
+#include <alglib/optimization.h>
 #include <cstring>
 #include <algorithm>
 #include <numeric>
@@ -1242,6 +1243,173 @@ TEST(ExperimentHelpersTest, ProjectedOrderPreparedWeightsFollowActivePhysicalPoi
         for (alglib::ae_int_t index = 0; index < 3; ++index) {
             EXPECT_DOUBLE_EQ(actual[index], expected[index]);
         }
+    }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Analytic values match direct projection and all Jacobian entries match finite differences.
+/// @details Covers changing active physical points, clipped fidelities, noncanonical asymptotes,
+///          duplicate fault counts, tiny probabilities, and very small projected losses.
+////////////////////////////////////////////////////////////
+TEST(ExperimentHelpersTest, ProjectedOrderJacobianMatchesFiniteDifferences) {
+    ProjectedOrderFitContext context;
+    context.faultCounts = {1, 2, 4, 9, 30};
+    context.observedFidelities = {1.0, 0.92, 0.7, 0.3, 0.15};
+    context.squaredResidualWeights = {1.0, 2.0, 0.5, 3.0, 1.0};
+    context.shiftFaultCountLeft = 1;
+    context.endpointFaultCount = 30;
+    context.enforceEndpoint = true;
+    context.targetOrder = 2.0;
+    const std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>> distributions = {
+        {0.001, {{1, 1.0}}},
+        {0.01, {{1, 0.4}, {2, 0.6}, {30, 1e-220}}},
+        {0.02, {{2, 0.2}, {4, 0.4}, {4, 0.4}}},
+        {0.04, {{4, 0.2}, {9, 0.8}}},
+        {0.1, {{9, 0.3}, {30, 0.7}}}};
+    context.SetProjectedFaultDistributions(distributions);
+    for (const auto& [top, bottom] : std::vector<std::pair<double, double>>{{1.0, 0.5}, {0.9, 0.23}, {1.4, -0.3}, {0.5, 0.5}}) {
+        context.asymptoteTop = top;
+        context.asymptoteBottom = bottom;
+        for (const char* coefficients : {"[0.2, 2.5, 1.0]", "[1.4, 3.0, 2.3]", "[4.3, 7.0, 4.2]", "[40.3, 2.0, 2.0]", "[0.2, 1e90, 2.0]"}) {
+            SCOPED_TRACE(coefficients);
+            alglib::real_1d_array parameters = coefficients;
+            alglib::real_1d_array values;
+            alglib::real_1d_array expected;
+            alglib::real_2d_array jacobian;
+            values.setlength(3);
+            expected.setlength(3);
+            jacobian.setlength(3, 3);
+            ProjectedOrderLogisticJacobian(parameters, values, jacobian, &context);
+            EvaluateUncachedProjectedOrderObjective(parameters, expected, &context, distributions);
+            for (int row = 0; row < 3; ++row) {
+                EXPECT_DOUBLE_EQ(values[row], expected[row]);
+            }
+            for (int column = 0; column < 3; ++column) {
+                const double scale = std::max(1.0, std::abs(parameters[column]));
+                const double step = 1e-4 * scale;
+                alglib::real_1d_array samples[4];
+                const double offsets[] = {-1.0, -0.5, 0.5, 1.0};
+                for (int sample = 0; sample < 4; ++sample) {
+                    auto perturbed = parameters;
+                    perturbed[column] += offsets[sample] * step;
+                    samples[sample].setlength(3);
+                    EvaluateUncachedProjectedOrderObjective(perturbed, samples[sample], &context, distributions);
+                }
+                for (int row = 0; row < 3; ++row) {
+                    const double numerical = (8.0 * (samples[2][row] - samples[1][row]) - (samples[3][row] - samples[0][row])) / (6.0 * step);
+                    EXPECT_TRUE(std::isfinite(jacobian[row][column]));
+                    EXPECT_NEAR(jacobian[row][column] * scale, numerical * scale, 2e-5 * std::max(1.0, std::abs(numerical * scale))) << row << ',' << column;
+                }
+            }
+        }
+    }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Transition-boundary derivatives use the inactive side and callbacks remain isolated in parallel.
+////////////////////////////////////////////////////////////
+TEST(ExperimentHelpersTest, ProjectedOrderJacobianHandlesBoundariesAndConcurrentCalls) {
+    ProjectedOrderFitContext context;
+    context.faultCounts = {2};
+    context.observedFidelities = {0.5};
+    context.squaredResidualWeights = {1.0};
+    context.endpointFaultCount = 2;
+    context.enforceEndpoint = true;
+    context.SetProjectedFaultDistributions({{0.01, {{2, 1.0}}}, {0.02, {{2, 1.0}}}});
+    alglib::real_1d_array parameters = "[2.0, 3.0, 1.0]";
+    std::vector<int> indices(32);
+    std::iota(indices.begin(), indices.end(), 0);
+    std::vector<std::array<double, 12>> results(indices.size());
+    std::for_each(std::execution::par, indices.begin(), indices.end(), [&](int index) {
+        alglib::real_1d_array values;
+        alglib::real_2d_array jacobian;
+        values.setlength(3);
+        jacobian.setlength(3, 3);
+        ProjectedOrderLogisticJacobian(parameters, values, jacobian, &context);
+        for (int row = 0; row < 3; ++row) {
+            results[index][row] = values[row];
+            for (int column = 0; column < 3; ++column) {
+                results[index][3 + 3 * row + column] = jacobian[row][column];
+            }
+        }
+    });
+    for (const auto& result : results) {
+        EXPECT_EQ(result, results.front());
+        for (int entry = 3; entry < 12; ++entry) {
+            EXPECT_DOUBLE_EQ(result[entry], 0.0);
+        }
+    }
+    alglib::real_1d_array values;
+    alglib::real_2d_array jacobian;
+    values.setlength(3);
+    jacobian.setlength(3, 3);
+    parameters[0] -= 1e-5;
+    ProjectedOrderLogisticJacobian(parameters, values, jacobian, &context);
+    EXPECT_GT(jacobian[0][0], 0.0);
+    EXPECT_GT(jacobian[2][0], 0.0);
+    parameters[1] = 0.0;
+    EXPECT_THROW(ProjectedOrderLogisticJacobian(parameters, values, jacobian, &context), std::runtime_error);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Analytic and finite-difference constrained optimizers recover the same known curve.
+////////////////////////////////////////////////////////////
+TEST(ExperimentHelpersTest, ProjectedOrderAnalyticAndNumericalFitsAgree) {
+    ProjectedOrderFitContext context;
+    context.faultCounts = {2, 3, 4, 6, 8, 12};
+    for (const auto faultCount : context.faultCounts) {
+        context.observedFidelities.push_back(EvaluateFixedAsymptoteLogistic(faultCount, 1.0, 0.5, 0.3, 2.5, 2.2));
+        context.squaredResidualWeights.push_back(1.0);
+    }
+    context.endpointFaultCount = 100;
+    context.enforceEndpoint = true;
+    context.SetProjectedFaultDistributions({
+        {0.01, {{0, 0.98}, {2, 0.02}}},
+        {0.02, {{0, 0.9}, {2, 0.05}, {4, 0.05}}},
+        {0.04, {{0, 0.7}, {4, 0.2}, {8, 0.1}}}});
+    alglib::real_1d_array truth = "[0.3, 2.5, 2.2]";
+    alglib::real_1d_array values;
+    values.setlength(3);
+    context.projectedOrderTolerance = 1.0;
+    ProjectedOrderLogisticObjective(truth, values, &context);
+    context.targetOrder = values[1];
+    context.projectedOrderTolerance = 0.025;
+    std::array<alglib::real_1d_array, 2> results;
+    for (int mode = 0; mode < 2; ++mode) {
+        alglib::real_1d_array parameters = "[0.4, 2.8, 2.0]";
+        alglib::real_1d_array lowerBounds = "[0.0, 1e-6, 1.0]";
+        alglib::real_1d_array upperBounds = "[1.0, +inf, 4.0]";
+        alglib::real_1d_array scales = "[1.0, 2.5, 2.0]";
+        alglib::real_1d_array lowerConstraints = "[-1.0, -inf]";
+        alglib::real_1d_array upperConstraints = "[1.0, 1.0]";
+        alglib::minnlcstate state;
+        if (mode == 0) {
+            alglib::minnlccreatef(parameters, 1e-5, state);
+        } else {
+            alglib::minnlccreate(parameters, state);
+        }
+        alglib::minnlcsetbc(state, lowerBounds, upperBounds);
+        alglib::minnlcsetscale(state, scales);
+        alglib::minnlcsetnlc2(state, lowerConstraints, upperConstraints);
+        alglib::minnlcsetalgosqp(state);
+        alglib::minnlcsetcond(state, 1e-8, 0);
+        if (mode == 0) {
+            alglib::minnlcoptimize(state, ProjectedOrderLogisticObjective, nullptr, &context);
+        } else {
+            alglib::minnlcoptimize(state, ProjectedOrderLogisticJacobian, nullptr, &context);
+        }
+        alglib::minnlcreport report;
+        alglib::minnlcresults(state, results[mode], report);
+        ASSERT_GT(report.terminationtype, 0);
+        ProjectedOrderLogisticObjective(results[mode], values, &context);
+        EXPECT_LT(values[0], 1e-9);
+        EXPECT_LE(std::abs(values[1]), 1.0001);
+        EXPECT_LE(values[2], 1.0001);
+    }
+    for (std::size_t faultCount = 0; faultCount <= 100; ++faultCount) {
+        const double numerical = EvaluateFixedAsymptoteLogistic(faultCount, 1.0, 0.5, results[0][0], results[0][1], results[0][2]);
+        const double analytic = EvaluateFixedAsymptoteLogistic(faultCount, 1.0, 0.5, results[1][0], results[1][1], results[1][2]);
+        EXPECT_NEAR(analytic, numerical, 1e-5);
     }
 }
 
