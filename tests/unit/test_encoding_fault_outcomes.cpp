@@ -28,6 +28,38 @@ class FaultOutcomesIoTestAccessor : public ErrorCorrectionCodeBase {
         : ErrorCorrectionCodeBase("SteaneCode(1|3)") {}
 
     ////////////////////////////////////////////////////////////
+    /// @brief Rejects circuit construction because this fixture only tests fault-outcome I/O.
+    /// @param noise Unused noise description.
+    /// @throws std::logic_error Always, because circuit construction is outside this probe.
+    ////////////////////////////////////////////////////////////
+    void EncodeCircuit(Noise& noise) override {
+      (void)noise;
+      throw std::logic_error("I/O probe does not construct circuits.");
+    }
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Rejects state preparation because the I/O tests do not execute quantum states.
+    /// @param initialization Unused logical preparation.
+    /// @param noise Unused noise description.
+    /// @param simulatorIdentifier Unused backend identifier.
+    /// @throws std::logic_error Always, because state preparation is outside this probe.
+    ////////////////////////////////////////////////////////////
+    Simulator EncodeState(const PauliEigenstate& initialization, Noise& noise, const std::string& simulatorIdentifier) override {
+      (void)initialization;
+      (void)noise;
+      (void)simulatorIdentifier;
+      throw std::logic_error("I/O probe does not prepare states.");
+    }
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Constructs an empty probe for the required encoding clone interface.
+    /// @return Fresh I/O probe without an initialized circuit or simulator state.
+    ////////////////////////////////////////////////////////////
+    std::unique_ptr<EncodingBase> Clone() const override {
+      return std::make_unique<FaultOutcomesIoTestAccessor>();
+    }
+
+    ////////////////////////////////////////////////////////////
     /// @brief Provide the unused decoding override required by the I/O-only fixture.
     ///
     /// @param decoding Decoder collection used by the fixture. Unused in this fixture.

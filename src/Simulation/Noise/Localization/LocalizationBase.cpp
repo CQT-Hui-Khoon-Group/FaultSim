@@ -23,6 +23,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <numeric>
@@ -2637,7 +2638,8 @@ std::vector<double> LocalizationBase::GetNoiseParameters(
     const Noise& noise,
     const Encoding& encoding,
     double minimumRejectionAcceptance,
-    const std::optional<std::vector<double>>& availableReferences) const {
+    const std::optional<std::vector<double>>& availableReferences,
+    const std::vector<std::string>& componentCircuitIdentifiers) const {
   if (!std::isfinite(minimumRejectionAcceptance) || minimumRejectionAcceptance <= 0.0 || minimumRejectionAcceptance > 1.0) {
     throw std::invalid_argument("LocalizationBase::GetNoiseParameters: minimum rejection acceptance must be in (0, 1].");
   }
@@ -2668,60 +2670,69 @@ std::vector<double> LocalizationBase::GetNoiseParameters(
       circuitDirectory / ("Acceptance_" + std::to_string(QuantizeDouble(minimumRejectionAcceptance)));
   const bool invalidate = ShouldInvalidateCache() ||
       ShouldInvalidateDataCache("Localization", GetLocalizationIdentifier(false));
-  if (invalidate) {
-    ClearCachePath(coverageDirectory);
-    if (std::filesystem::exists(circuitDirectory)) {
-      for (const auto& entry : std::filesystem::directory_iterator(circuitDirectory)) {
-        const auto name = entry.path().filename().string();
-        if (entry.is_directory() && name.starts_with("Range_") && name.ends_with(acceptanceSuffix)) {
-          ClearCachePath(entry.path());
+  ////////////////////////////////////////////////////////////
+  /// @brief Opens numbered coverage partitions, applying invalidation and importing legacy snapshots.
+  ////////////////////////////////////////////////////////////
+  const auto PreparePartitions = [&](const std::filesystem::path& circuitDirectory) {
+    const auto coverageDirectory = circuitDirectory / ("Acceptance_" + std::to_string(QuantizeDouble(minimumRejectionAcceptance)));
+    if (invalidate) {
+      ClearCachePath(coverageDirectory);
+      if (std::filesystem::exists(circuitDirectory)) {
+        for (const auto& entry : std::filesystem::directory_iterator(circuitDirectory)) {
+          const auto name = entry.path().filename().string();
+          if (entry.is_directory() && name.starts_with("Range_") && name.ends_with(acceptanceSuffix)) {
+            ClearCachePath(entry.path());
+          }
         }
       }
     }
-  }
-  std::filesystem::create_directories(coverageDirectory);
+    std::filesystem::create_directories(coverageDirectory);
 
-  std::vector<std::pair<std::size_t, std::filesystem::path>> partitions;
-  for (const auto& entry : std::filesystem::directory_iterator(coverageDirectory)) {
-    const auto stem = entry.path().stem().string();
-    if (entry.is_regular_file() && entry.path().extension() == ".bin" &&
-        !stem.empty() && std::all_of(stem.begin(), stem.end(), [](unsigned char c) { return std::isdigit(c); })) {
-      partitions.emplace_back(ParseSize(stem, "rejection coverage partition"), entry.path());
+    std::vector<std::pair<std::size_t, std::filesystem::path>> partitions;
+    for (const auto& entry : std::filesystem::directory_iterator(coverageDirectory)) {
+      const auto stem = entry.path().stem().string();
+      if (entry.is_regular_file() && entry.path().extension() == ".bin" &&
+          !stem.empty() && std::all_of(stem.begin(), stem.end(), [](unsigned char c) { return std::isdigit(c); })) {
+        partitions.emplace_back(ParseSize(stem, "rejection coverage partition"), entry.path());
+      }
     }
-  }
-  std::sort(partitions.begin(), partitions.end());
+    std::sort(partitions.begin(), partitions.end());
+    std::size_t nextPartition = partitions.empty() ? 0 : partitions.back().first + 1;
+
+    // Import complete legacy partitions once, with broader coverage taking precedence.
+    // Numbered snapshots retain this order when later requests append new coverage.
+    if (partitions.empty() && !invalidate) {
+      std::vector<std::tuple<double, std::filesystem::path>> legacyPartitions;
+      for (const auto& entry : std::filesystem::directory_iterator(circuitDirectory)) {
+        const auto name = entry.path().filename().string();
+        const auto file = entry.path() / "NoiseParameters.bin";
+        if (!entry.is_directory() || !name.starts_with("Range_") ||
+            !name.ends_with(acceptanceSuffix) || !std::filesystem::exists(file)) {
+          continue;
+        }
+        const auto references = LoadNoiseParameters(file.string());
+        double lower = std::numeric_limits<double>::infinity();
+        double upper = -std::numeric_limits<double>::infinity();
+        for (const double reference : references) {
+          const auto& range = coveredRanges.at(QuantizeDouble(reference));
+          lower = std::min(lower, std::get<0>(range));
+          upper = std::max(upper, std::get<1>(range));
+        }
+        legacyPartitions.emplace_back(-(upper - lower), file);
+      }
+      std::sort(legacyPartitions.begin(), legacyPartitions.end());
+      for (const auto& [width, file] : legacyPartitions) {
+        (void)width;
+        const auto references = LoadNoiseParameters(file.string());
+        const auto destination = coverageDirectory / (std::to_string(nextPartition) + ".bin");
+        SaveNoiseParameters(destination.string(), references);
+        partitions.emplace_back(nextPartition++, destination);
+      }
+    }
+    return partitions;
+  };
+  auto partitions = PreparePartitions(circuitDirectory);
   std::size_t nextPartition = partitions.empty() ? 0 : partitions.back().first + 1;
-
-  // Import complete legacy partitions once, with broader coverage taking precedence.
-  // Numbered snapshots retain this order when later requests append new coverage.
-  if (partitions.empty() && !invalidate) {
-    std::vector<std::tuple<double, std::filesystem::path>> legacyPartitions;
-    for (const auto& entry : std::filesystem::directory_iterator(circuitDirectory)) {
-      const auto name = entry.path().filename().string();
-      const auto file = entry.path() / "NoiseParameters.bin";
-      if (!entry.is_directory() || !name.starts_with("Range_") ||
-          !name.ends_with(acceptanceSuffix) || !std::filesystem::exists(file)) {
-        continue;
-      }
-      const auto references = LoadNoiseParameters(file.string());
-      double lower = std::numeric_limits<double>::infinity();
-      double upper = -std::numeric_limits<double>::infinity();
-      for (const double reference : references) {
-        const auto& range = coveredRanges.at(QuantizeDouble(reference));
-        lower = std::min(lower, std::get<0>(range));
-        upper = std::max(upper, std::get<1>(range));
-      }
-      legacyPartitions.emplace_back(-(upper - lower), file);
-    }
-    std::sort(legacyPartitions.begin(), legacyPartitions.end());
-    for (const auto& [width, file] : legacyPartitions) {
-      (void)width;
-      const auto references = LoadNoiseParameters(file.string());
-      const auto destination = coverageDirectory / (std::to_string(nextPartition) + ".bin");
-      SaveNoiseParameters(destination.string(), references);
-      partitions.emplace_back(nextPartition++, destination);
-    }
-  }
 
   decltype(coveredRanges) establishedRanges;
   std::set<std::string> availableDirectories;
@@ -2819,6 +2830,7 @@ std::vector<double> LocalizationBase::GetNoiseParameters(
         {targets[first], targets[last], last - first + 1});
     const auto destination = coverageDirectory / (std::to_string(nextPartition++) + ".bin");
     SaveNoiseParameters(destination.string(), references);
+    partitions.emplace_back(nextPartition - 1, destination);
     AssignPartition(references);
     for (std::size_t index = first; index <= last; ++index) {
       if (!referenceAssignments.contains(QuantizeDouble(targets[index]))) {
@@ -2826,6 +2838,47 @@ std::vector<double> LocalizationBase::GetNoiseParameters(
       }
     }
     first = last + 1;
+  }
+  if (!availableReferences) {
+    for (const auto& component : componentCircuitIdentifiers) {
+      const auto componentDirectory = circuitDirectory.parent_path() / FilesystemPathSanitizer(component);
+      if (componentDirectory == circuitDirectory) {
+        continue;
+      }
+      auto componentPartitions = PreparePartitions(componentDirectory);
+      std::size_t nextComponentPartition = componentPartitions.empty() ? 0 : componentPartitions.back().first + 1;
+      for (const auto& [index, file] : componentPartitions) {
+        (void)index;
+        LoadNoiseParameters(file.string());
+      }
+      for (const auto& [index, source] : partitions) {
+        (void)index;
+        const bool alreadyStored = std::any_of(componentPartitions.begin(), componentPartitions.end(), [&](const auto& partition) {
+          if (std::filesystem::file_size(source) != std::filesystem::file_size(partition.second)) {
+            return false;
+          }
+          std::ifstream sourceStream(source, std::ios::binary);
+          std::ifstream destinationStream(partition.second, std::ios::binary);
+          if (!sourceStream || !destinationStream) {
+            throw std::runtime_error("Cannot compare rejection coverage partitions.");
+          }
+          const bool equal = std::equal(std::istreambuf_iterator<char>(sourceStream), std::istreambuf_iterator<char>(),
+              std::istreambuf_iterator<char>(destinationStream), std::istreambuf_iterator<char>());
+          if (sourceStream.bad() || destinationStream.bad()) {
+            throw std::runtime_error("Failed to read rejection coverage partitions.");
+          }
+          return equal;
+        });
+        if (alreadyStored) {
+          continue;
+        }
+        const auto destination = componentDirectory / coverageDirectory.filename() / (std::to_string(nextComponentPartition) + ".bin");
+        const auto temporary = destination.string() + ".tmp";
+        std::filesystem::copy_file(source, temporary, std::filesystem::copy_options::overwrite_existing);
+        std::filesystem::rename(temporary, destination);
+        componentPartitions.emplace_back(nextComponentPartition++, destination);
+      }
+    }
   }
   coveredRanges = std::move(establishedRanges);
 

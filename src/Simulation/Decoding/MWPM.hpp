@@ -46,7 +46,7 @@ struct MWPMColumnDescriptor {
   std::string operationLabel;
 
   ////////////////////////////////////////////////////////////
-  /// @brief Stable conditioned-measurement branch within the parent event.
+  /// @brief Conditioned outcome identifier local to the parent event's preparation/readout context.
   ////////////////////////////////////////////////////////////
   std::uint64_t branchId = 0;
 
@@ -129,12 +129,12 @@ class MWPM : public DecoderBase {
     ////////////////////////////////////////////////////////////
     /// @brief Constructs MWPM from encoding context and decoder-derived caches.
     ///
-    /// Loads compact MWPM topology when available and recomputes its weights. If topology is
-    /// absent, stale, or corrupt, this constructor asks @p encoding for cached
-    /// or generated fault outcomes and converts them into MWPM topology without
-    /// retaining a reference to the encoding's outcome vector.
+    /// Obtains cached or generated fault outcomes from @p encoding and validates
+    /// available topology against their assembled detector and logical columns.
+    /// Absent, stale, or corrupt topology is rebuilt; weights are always recomputed.
+    /// No reference to the encoding's outcome vector is retained.
     ///
-    /// @param encoding Encoding wrapper owning the fault-outcome cache.
+    /// @param encoding Initialized encoding supplying cached or generated fault outcomes.
     /// @param noise Active noise model used to validate topology and weight edges.
     /// @param circuitIdentifier Circuit identifier used in decoder cache paths.
     ////////////////////////////////////////////////////////////
@@ -328,12 +328,13 @@ class MWPM : public DecoderBase {
     ////////////////////////////////////////////////////////////
     /// @brief Builds current fault-operation probability lookup from @p noise.
     ///
-    /// With two-qubit channels disabled, one-qubit stochastic-stabilizer channels
-    /// use their Pauli twirl only when every positive-probability twirled label is
-    /// covered by topology. Otherwise the configured sampling distribution is used.
+    /// Uses the configured sampling labels without Pauli substitution. Each column
+    /// retains its original operation and conditional measurement-branch probability.
+    /// For signed decompositions these are proposal probabilities, not a CPTP fault model.
     ///
     /// @param noise Active noise model whose localization schedule is initialized.
     /// @return Lookup used by @c ResolveColumnProbability.
+    /// @throws std::invalid_argument If a sampling probability is nonfinite or outside [0, 1].
     ////////////////////////////////////////////////////////////
     MWPMFaultProbabilityContext BuildFaultProbabilityContext(
         const Noise& noise) const;
@@ -361,6 +362,19 @@ class MWPM : public DecoderBase {
     void LoadTopology(
         const std::filesystem::path& topologyPath,
         const std::string& expectedContextKey);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Checks cached columns against the current assembled fault outcomes.
+    ///
+    /// Validates physical events, conditional probabilities, local branch identifiers,
+    /// detector parity, and logical correction parity before reusing derived topology.
+    /// The constructor rebuilds on a mismatch or an unregistered row.
+    ///
+    /// @param faultEvents Current decoder-training outcomes, including logical probe assembly.
+    /// @return True when every cached column matches its current source outcome.
+    /// @throws std::out_of_range If a source detector or logical row is absent.
+    ////////////////////////////////////////////////////////////
+    bool TopologyMatchesFaultEvents(const std::vector<FaultEvent>& faultEvents) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Serializes compact MWPM topology to disk.
@@ -566,23 +580,6 @@ class MWPM : public DecoderBase {
         const EncodingBase& encoding,
         const Noise& noise,
         const std::string& circuitIdentifier);
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Lists non-identity operation labels represented at one fault site.
-    ///
-    /// @param noise Noise model that defines channel operations.
-    /// @param circuitLocation Fault site in the encoded circuit.
-    /// @param channelIndex Channel index active at the location.
-    /// @param configuredPhysicalMetricValue Configured localization multiplier or absolute value.
-    /// @param noiseParameter Current scalar noise parameter.
-    /// @return Operation labels that can contribute non-identity decoder columns.
-    ////////////////////////////////////////////////////////////
-    static std::vector<std::string> FaultOutcomeOperationLabels(
-        const Noise& noise,
-        const CircuitLocation& circuitLocation,
-        std::uint8_t channelIndex,
-        double configuredPhysicalMetricValue,
-        double noiseParameter);
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the active scalar noise parameter used for decoder probabilities.

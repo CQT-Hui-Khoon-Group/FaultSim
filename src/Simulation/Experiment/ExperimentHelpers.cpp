@@ -737,6 +737,11 @@ void ProjectedOrderLogisticObjective(
   const double scaleC = parameters[1];
   const double steepnessG = parameters[2];
 
+  if (!std::isfinite(shiftB) || !std::isfinite(scaleC) || !std::isfinite(steepnessG) ||
+      scaleC <= 0.0 || steepnessG <= 0.0) {
+    throw std::runtime_error("ProjectedOrderLogisticObjective: invalid logistic parameters");
+  }
+
   std::vector<double> logChannelInfidelities;
   std::vector<double> logLogicalInfidelities;
   std::vector<double> orderWeights;
@@ -745,29 +750,37 @@ void ProjectedOrderLogisticObjective(
   orderWeights.reserve(fitContext->projectedFaultDistributions.size());
 
   for (const auto& [channelInfidelity, faultDistribution] : fitContext->projectedFaultDistributions) {
+    if (!std::isfinite(channelInfidelity)) {
+      throw std::runtime_error("ProjectedOrderLogisticObjective: non-finite channel infidelity");
+    }
     if (!(channelInfidelity > 0.0)) {
       continue;
     }
-
-    double projectedFidelity = 0.0;
+    double logicalInfidelity = 0.0;
+    double probabilitySum = 0.0;
     double expectedFaultCount = 0.0;
     for (const auto& [faultCount, probability] : faultDistribution) {
-      const double fidelity = (faultCount <= fitContext->shiftFaultCountLeft)
-          ? fitContext->asymptoteTop
-          : EvaluateFixedAsymptoteLogistic(
-                faultCount - fitContext->shiftFaultCountLeft,
-                fitContext->asymptoteTop,
-                fitContext->asymptoteBottom,
-                shiftB,
-                scaleC,
-                steepnessG);
-      projectedFidelity += probability * fidelity;
+      if (!std::isfinite(probability) || probability < 0.0) {
+        throw std::runtime_error("ProjectedOrderLogisticObjective: invalid fault probability");
+      }
+      const double transitionedFaultCount = (faultCount > fitContext->shiftFaultCountLeft)
+          ? std::max(0.0, faultCount - fitContext->shiftFaultCountLeft - shiftB)
+          : 0.0;
+      if (transitionedFaultCount > 0.0) {
+        const double lossFraction = 1.0 / (1.0 + std::pow(scaleC / transitionedFaultCount, steepnessG));
+        logicalInfidelity += probability * (fitContext->asymptoteTop - fitContext->asymptoteBottom) * lossFraction;
+      }
+      probabilitySum += probability;
       expectedFaultCount += probability * faultCount;
     }
 
-    const double logicalInfidelity = std::max(
-        fitContext->asymptoteTop - projectedFidelity,
-        std::numeric_limits<double>::epsilon());
+    if (!std::isfinite(probabilitySum) || std::abs(probabilitySum - 1.0) > 1e-8 ||
+        !std::isfinite(logicalInfidelity) || logicalInfidelity < 0.0) {
+      throw std::runtime_error("ProjectedOrderLogisticObjective: invalid projected fault distribution or infidelity");
+    }
+    if (logicalInfidelity == 0.0) {
+      continue;
+    }
     logChannelInfidelities.push_back(std::log(channelInfidelity));
     logLogicalInfidelities.push_back(std::log(logicalInfidelity));
     orderWeights.push_back(std::exp(-expectedFaultCount));

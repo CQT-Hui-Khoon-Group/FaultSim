@@ -1204,7 +1204,7 @@ Experiment::ModelData(
   ProjectedOrderFitContext projectedOrderContext;
   double minimumShiftB = 0.0;
   double maximumShiftB = std::numeric_limits<double>::infinity();
-  double minimumScaleC = 1e-6;
+  constexpr double minimumScaleC = 1e-6;
   double minimumSteepnessG = 1.0;
   double maximumSteepnessG = std::numeric_limits<double>::infinity();
   const bool projectedOrderFitApplied = applyProjectedOrderFit;
@@ -1216,22 +1216,6 @@ Experiment::ModelData(
     minimumShiftB = std::max(0.0, maximumShiftB - 1.0);
     minimumSteepnessG = targetOrder;
     maximumSteepnessG = targetOrder + 1.0;
-
-    for (const auto& [channelInfidelity, faultDistribution] : projectedFaultDistributions) {
-      (void)(channelInfidelity);
-      double expectedFaultCount = 0.0;
-      double expectedSquaredFaultCount = 0.0;
-      for (const auto& [faultCount, probability] : faultDistribution) {
-        expectedFaultCount += faultCount * probability;
-        expectedSquaredFaultCount += faultCount * faultCount * probability;
-      }
-      const double faultCountVariance = std::max(
-          0.0,
-          expectedSquaredFaultCount - expectedFaultCount * expectedFaultCount);
-      minimumScaleC = std::max(
-          minimumScaleC,
-          expectedFaultCount + std::sqrt(faultCountVariance));
-    }
   }
   constexpr double normalizedConstraintTarget = 1.0;
   constexpr double normalizedConstraintTolerance = 1e-4;
@@ -1255,9 +1239,9 @@ Experiment::ModelData(
     alglib::real_1d_array parameters;
     parameters.setlength(3);
 
-    parameters[0] = maximumShiftB;
-    parameters[1] = std::max(minimumScaleC, expectedDamagingFaultCount);
-    parameters[2] = minimumSteepnessG;
+    parameters[0] = std::clamp(fit.shiftB, minimumShiftB, maximumShiftB);
+    parameters[1] = std::max(minimumScaleC, fit.scaleC);
+    parameters[2] = std::clamp(fit.steepnessG, minimumSteepnessG, maximumSteepnessG);
 
     alglib::real_1d_array lowerBounds = "[0.0, 1e-6, 1.0]";
     alglib::real_1d_array upperBounds = "[+inf, +inf, +inf]";
@@ -1303,10 +1287,21 @@ Experiment::ModelData(
     alglib::real_1d_array objectiveValues;
     objectiveValues.setlength(3);
     ProjectedOrderLogisticObjective(parameters, objectiveValues, &projectedOrderContext);
-    if ((std::abs(objectiveValues[1]) > 1.0 + normalizedConstraintTolerance) ||
+    if (!std::isfinite(objectiveValues[0]) || !std::isfinite(objectiveValues[1]) ||
+        !std::isfinite(objectiveValues[2]) ||
+        (std::abs(objectiveValues[1]) > 1.0 + normalizedConstraintTolerance) ||
         (objectiveValues[2] > 1.0 + normalizedConstraintTolerance)) {
-      throw std::runtime_error(
-          "Experiment::ModelData: projected-order fit violates its constraints");
+      std::ostringstream message;
+      message << "Experiment::ModelData: projected-order fit violates its constraints"
+              << " (normalized order error=" << objectiveValues[1]
+              << ", allowed=[-1,1]; normalized endpoint excess=" << objectiveValues[2]
+              << ", allowed<=1; target order=" << targetOrder
+              << ", endpoint k=" << fit.endpointFaultCount
+              << ", B=" << parameters[0] << ", bounds=[" << minimumShiftB << ',' << maximumShiftB
+              << "]; C=" << parameters[1] << ", minimum=" << minimumScaleC
+              << "; G=" << parameters[2] << ", bounds=[" << minimumSteepnessG << ',' << maximumSteepnessG
+              << "]; termination=" << report.terminationtype << ')';
+      throw std::runtime_error(message.str());
     }
 
     fit.shiftB = parameters[0];
@@ -2713,12 +2708,26 @@ std::vector<double> Experiment::GetNoiseParameters(const std::string& decoderNam
     std::sort(availableReferences->begin(), availableReferences->end());
   }
 
+  std::vector<std::string> componentCircuitIdentifiers;
+  if (decoderName.empty()) {
+    const auto circuitIdentifier = circuit().GetCircuitIdentifier();
+    const auto components = Circuit::GetComponentCircuitConfigurations(circuitIdentifier);
+    if (components.size() > 1) {
+      auto noise = circuit().noise;
+      const auto simulationCircuits = Circuit::ResolveCompositeCircuitConfigurations(circuitIdentifier, noise);
+      if (simulationCircuits.size() == 1 && simulationCircuits.front() == circuitIdentifier) {
+        componentCircuitIdentifiers = components;
+      }
+    }
+  }
+
   return circuit().noise.localization().GetNoiseParameters(
       circuit().GetCircuitIdentifier(true),
       circuit().noise,
       circuit().encoding,
       minimumRejectionAcceptance,
-      availableReferences);
+      availableReferences,
+      componentCircuitIdentifiers);
 }
 
 std::vector<std::pair<std::size_t, double>> Experiment::GetFaultDistribution(double noiseParameter) const {

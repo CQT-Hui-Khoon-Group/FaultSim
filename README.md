@@ -156,6 +156,10 @@ The decoding system implements error correction algorithms:
 - **`DecoderBase`**: Abstract decoder interface
 - **`MWPM`**: Minimum Weight Perfect Matching backed by PyMatching/libstim
 
+Matching-model priors retain the configured operation labels and their conditional measurement branches. Decoder construction does not automatically Pauli-twirl a channel. MWPM uses singleton fault models, which do not, by themselves, reproduce every multi-fault Clifford interaction.
+
+Encodings that assemble complementary ideal-memory probes join them by physical fault and complete detector pattern, not by probe-local branch numbers. Inconsistent or ambiguous probe distributions are rejected. Cached matching columns are checked against the current assembled outcomes before reuse; stale topology is rebuilt from those outcomes.
+
 **Extensibility**: Implement new decoders by inheriting from `DecoderBase` and providing:
 - Decoder graph construction
 - Syndrome decoding logic
@@ -540,6 +544,10 @@ Rejection-sampling coverage is cached independently of the requested output rang
 Each configured physical-metric point is assigned to a compatible cached reference;
 collation restricts that choice to references with stored data. A new output range
 does not by itself require new sampling when compatible reference data cover it.
+Jointly simulated composite circuits also save complete coverage partitions under
+each component identifier. Component results can therefore be collated independently,
+without loading the parent configuration. Existing component partitions retain their
+precedence, and repeated preparation does not duplicate identical snapshots.
 
 Within one collation run, parent configurations reuse shared concrete results only
 while the expected files exist and analysis settings and input-file metadata still
@@ -578,6 +586,11 @@ tails are ignored; incomplete strength records are rejected.
 
 `CurveFitting = None` disables the additional
 physical-metric curve fit, not the fault-count modeling used during collation.
+When decoder-supported suppression-order constraints apply, optimization starts
+from the ordinary fault-data fit with a positive numerical lower bound on scale.
+The order calculation accumulates logistic losses directly to preserve tiny positive
+infidelities. Invalid distributions and fits violating order or endpoint constraints
+are rejected.
 
 ## 🤝 Contributing
 

@@ -53,11 +53,12 @@ MWPM::MWPM(
   }
 
   const std::filesystem::path topologyPath = cacheRoot / "Topology.bin";
+  const auto& faultEvents = encoding.GetFaultOutcomes(noise, circuitIdentifier);
   bool loadedTopology = false;
   if (std::filesystem::exists(topologyPath)) {
     try {
       LoadTopology(topologyPath, topologyContextKey);
-      loadedTopology = TopologyCoversLocalization(noise);
+      loadedTopology = TopologyCoversLocalization(noise) && TopologyMatchesFaultEvents(faultEvents);
     } catch (const std::exception&) {
       ClearTopology();
       loadedTopology = false;
@@ -66,7 +67,6 @@ MWPM::MWPM(
 
   if (!loadedTopology) {
     ClearTopology();
-    const auto& faultEvents = encoding.GetFaultOutcomes(noise, circuitIdentifier);
     BuildTopologyFromFaultEvents(faultEvents, noise);
     SaveTopology(topologyPath);
   }
@@ -715,7 +715,6 @@ MWPMFaultProbabilityContext MWPM::BuildFaultProbabilityContext(
     topologyEventKeys.insert(DecoderFaultEventKey(descriptor.circuitLocation, descriptor.operationLabel));
   }
 
-  std::unordered_map<std::uint8_t, std::unique_ptr<Channel>> pauliTwirledChannels;
   const double noiseParameter = ActiveNoiseParameter(noise);
   for (std::size_t siteIndex = 0; siteIndex < localizedSchedule.size(); ++siteIndex) {
     const auto& [circuitLocation, channelIndex] = localizedSchedule[siteIndex];
@@ -732,46 +731,12 @@ MWPMFaultProbabilityContext MWPM::BuildFaultProbabilityContext(
         channelQubitArity,
         noise.GetDecompositionApproximationTolerance());
 
-    const std::unordered_map<std::string, double>* decoderDistribution =
-        &physicalDistribution;
-    const std::string channelIdentifier = channel().GetChannelIdentifier();
-    // The simulator still samples the exact Clifford distribution.  Use its
-    // Pauli twirl only as a compositional prior for the pairwise MWPM graph.
-    if (channelQubitArity == 1 &&
-        !noise.UseTwoQubitChannels() &&
-        channelIdentifier.starts_with("StochasticStabilizer(")) {
-      auto& pauliTwirledChannel = pauliTwirledChannels[channelIndex];
-      if (!pauliTwirledChannel) {
-        pauliTwirledChannel = std::make_unique<Channel>(
-            "PauliTwirling(" + channelIdentifier + ")",
-            noise.GetChannelInfidelityRange());
-      }
-      const auto& candidateDistribution =
-          (*pauliTwirledChannel)().GetSamplingDistribution(
-              channelInfidelity,
-              channelQubitArity,
-              0.0);
-      const bool topologyCoversProjection = std::all_of(
-          candidateDistribution.begin(),
-          candidateDistribution.end(),
-          [&](const auto& entry) {
-            const auto& [operationLabel, probability] = entry;
-            return operationLabel == "I" ||
-                probability <= 0.0 ||
-                topologyEventKeys.contains(
-                    DecoderFaultEventKey(circuitLocation, operationLabel));
-          });
-      if (topologyCoversProjection) {
-        decoderDistribution = &candidateDistribution;
-      }
-    }
-
-    for (const auto& [operationLabel, probability] : *decoderDistribution) {
-      if (operationLabel == "I" || probability <= 0.0) {
-        continue;
-      }
-      if (!std::isfinite(probability) || probability > 1.0) {
+    for (const auto& [operationLabel, probability] : physicalDistribution) {
+      if (!std::isfinite(probability) || probability < 0.0 || probability > 1.0) {
         throw std::invalid_argument("MWPM::BuildFaultProbabilityContext: active fault probability must be finite and in [0, 1].");
+      }
+      if (operationLabel == "I" || probability == 0.0) {
+        continue;
       }
       context.operationProbabilities[DecoderFaultEventKey(circuitLocation, operationLabel)] += probability;
     }
@@ -817,6 +782,38 @@ bool MWPM::TopologyCoversLocalization(
     }
   }
   return true;
+}
+
+bool MWPM::TopologyMatchesFaultEvents(
+    const std::vector<FaultEvent>& faultEvents) const {
+  std::size_t column = 0;
+  for (const auto& event : faultEvents) {
+    for (const auto& outcome : event.outcomes) {
+      if (column >= columnDescriptors.size()) return false;
+      const auto& descriptor = columnDescriptors[column];
+      if (DecoderFaultEventKey(descriptor.circuitLocation, descriptor.operationLabel) !=
+              DecoderFaultEventKey(event.circuitLocation, event.faultOperationType) ||
+          descriptor.branchId != outcome.branchId ||
+          descriptor.outcomeProbability != outcome.probability ||
+          descriptor.syntheticBoundary != DecoderIsSyntheticBoundaryOutcome(outcome)) {
+        return false;
+      }
+      std::set<std::uint64_t> detectors;
+      std::set<std::size_t> observables;
+      for (const auto& detector : outcome.detectors) {
+        ToggleSparseMatrixEntry(detectors, DetectorRow(detector));
+      }
+      for (const auto& [qubit, letters] : outcome.observables) {
+        for (const char letter : letters) {
+          const auto [it, inserted] = observables.insert(ObservableRow(qubit, letter));
+          if (!inserted) observables.erase(it);
+        }
+      }
+      if (detectors != detectorRowsByColumn[column] || observables != logicalObservableMatrix[column]) return false;
+      ++column;
+    }
+  }
+  return column == columnDescriptors.size();
 }
 
 void MWPM::LoadTopology(
@@ -1303,48 +1300,6 @@ std::string MWPM::BuildTopologyContextKey(
       circuitIdentifier,
       PauliEigenstate{},
       PauliOperator{false, {}});
-}
-
-std::vector<std::string> MWPM::FaultOutcomeOperationLabels(
-    const Noise& noise,
-    const CircuitLocation& circuitLocation,
-    std::uint8_t channelIndex,
-    double configuredPhysicalMetricValue,
-    double noiseParameter) {
-  const int channelQubitArity = DecoderFaultChannelArity(noise, circuitLocation);
-  std::vector<std::string> operationLabels;
-
-  if (channelQubitArity == 1 && !noise.UseTwoQubitChannels()) {
-    const auto& singleQubitFaultLayouts = GetStabilizerChannelCircuitLayouts(1);
-    operationLabels.reserve(singleQubitFaultLayouts.size());
-    for (const auto& [operationLabel, layout] : singleQubitFaultLayouts) {
-      (void)layout;
-      if (operationLabel != "I") {
-        operationLabels.push_back(operationLabel);
-      }
-    }
-    std::sort(operationLabels.begin(), operationLabels.end());
-    return operationLabels;
-  }
-
-  const double effectivePhysicalMetricValue = noise.RelativePhysicalMetricValues() ?
-      (configuredPhysicalMetricValue * noiseParameter) :
-      configuredPhysicalMetricValue;
-  const auto& channel = noise.GetChannel(channelIndex);
-  const double channelInfidelity =
-      channel().ResolveChannelInfidelity(effectivePhysicalMetricValue, channelQubitArity, noise.GetPhysicalMetric());
-  const auto& samplingDistribution = channel().GetSamplingDistribution(
-      channelInfidelity,
-      channelQubitArity,
-      noise.GetDecompositionApproximationTolerance());
-  operationLabels.reserve(samplingDistribution.size());
-  for (const auto& [operationLabel, probability] : samplingDistribution) {
-    if (operationLabel != "I" && probability > 0.0) {
-      operationLabels.push_back(operationLabel);
-    }
-  }
-  std::sort(operationLabels.begin(), operationLabels.end());
-  return operationLabels;
 }
 
 double MWPM::ActiveNoiseParameter(

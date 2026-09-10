@@ -3,8 +3,9 @@
 /// @brief Unit and integration tests for the Experiment orchestration layer in FaultSim
 ///
 /// Covers adaptive strata, estimator convergence, compressed batch persistence,
-/// rejection-reference coverage, fitted uncertainty, percentile equivalence, and
-/// nominal-fidelity reuse across conditional samples, and serial/parallel bootstrap equivalence. Some older smoke tests
+/// rejection-reference coverage, projected-order fitting across broad physical ranges,
+/// tiny-loss numerical stability, fitted uncertainty, percentile equivalence,
+/// nominal-fidelity reuse across conditional samples, and serial/parallel bootstrap equivalence. Some smoke tests
 /// inspect only example literals or generic parsing rather than Experiment itself.
 ///
 /// Author: Mark Myers II with the aid of Cursor
@@ -814,6 +815,57 @@ TEST(ExperimentHelpersTest, ProjectedOrderObjectiveUsesAllLanesAndConstraints) {
     EXPECT_TRUE(std::isfinite(values[0]));
     EXPECT_TRUE(std::isfinite(values[1]));
     EXPECT_LE(values[2], 1.0);
+}
+
+///////////////////////////////////////////
+/// @brief Projected slopes retain sub-epsilon losses and ignore roundoff in ideal-state mass.
+///////////////////////////////////////////
+TEST(ExperimentHelpersTest, ProjectedOrderPreservesTinyLossesWithoutFidelitySubtraction) {
+    ProjectedOrderFitContext context;
+    context.targetOrder = 4.0;
+    for (const double physicalMetricValue : {1e-6, 1e-5, 1e-4}) {
+        const double probability = std::pow(physicalMetricValue, 4);
+        context.projectedFaultDistributions.push_back({physicalMetricValue, {{0, 1.0 - probability}, {2, probability}}});
+    }
+    alglib::real_1d_array parameters = "[0.0, 4.0, 3.0]";
+    alglib::real_1d_array values;
+    values.setlength(3);
+    ProjectedOrderLogisticObjective(parameters, values, &context);
+    EXPECT_NEAR(values[1], 0.0, 1e-9);
+    const double originalOrderError = values[1];
+    context.projectedFaultDistributions[0].second[0].second += 2e-12;
+    context.projectedFaultDistributions[1].second[0].second -= 3e-12;
+    ProjectedOrderLogisticObjective(parameters, values, &context);
+    EXPECT_DOUBLE_EQ(values[1], originalOrderError);
+    context.asymptoteTop = 0.8;
+    context.asymptoteBottom = 0.2;
+    ProjectedOrderLogisticObjective(parameters, values, &context);
+    EXPECT_NEAR(values[1], 0.0, 1e-9);
+}
+
+///////////////////////////////////////////
+/// @brief Zero-loss points do not manufacture a slope; malformed distributions fail explicitly.
+///////////////////////////////////////////
+TEST(ExperimentHelpersTest, ProjectedOrderHandlesZeroLossAndRejectsInvalidDistributions) {
+    ProjectedOrderFitContext context;
+    context.targetOrder = 2.0;
+    context.projectedFaultDistributions = {{0.01, {{0, 1.0}}}, {0.02, {{0, 1.0}}}};
+    alglib::real_1d_array parameters = "[0.0, 4.0, 3.0]";
+    alglib::real_1d_array values;
+    values.setlength(3);
+    ProjectedOrderLogisticObjective(parameters, values, &context);
+    EXPECT_DOUBLE_EQ(values[1], -context.targetOrder / context.projectedOrderTolerance);
+    EXPECT_DOUBLE_EQ(values[2], 0.0);
+    for (const double invalidProbability : {-0.1, 0.5, 1.5, std::numeric_limits<double>::quiet_NaN()}) {
+        context.projectedFaultDistributions[0].second[0].second = invalidProbability;
+        EXPECT_THROW(ProjectedOrderLogisticObjective(parameters, values, &context), std::runtime_error);
+    }
+    context.projectedFaultDistributions[0].second[0].second = 1.0;
+    context.projectedFaultDistributions[0].first = std::numeric_limits<double>::quiet_NaN();
+    EXPECT_THROW(ProjectedOrderLogisticObjective(parameters, values, &context), std::runtime_error);
+    context.projectedFaultDistributions[0].first = 0.01;
+    parameters[1] = 0.0;
+    EXPECT_THROW(ProjectedOrderLogisticObjective(parameters, values, &context), std::runtime_error);
 }
 
 ///////////////////////////////////////////
@@ -4185,6 +4237,95 @@ TEST_F(ExperimentTest, DecoderCapabilityControlsLogicalOrderAndQuickIdealRegion)
 }
 
 ///////////////////////////////////////////
+/// @brief Broad-range surface-code fits retain the measured transition and satisfy both constraints.
+///////////////////////////////////////////
+TEST_F(ExperimentTest, ProjectedOrderFitsMeasuredTransitionsAcrossBroadPhysicalRanges) {
+    const ScopedTestResourcesPath scopedResourcesPath;
+    const std::map<std::size_t, std::map<std::size_t, std::tuple<double, double>>> dataByDistance = {
+        {3, {{1, {1.0, 0.0}}, {2, {0.9647692307692308, 2.614581702e-6}},
+             {4, {0.8245, 3.61749375e-5}}, {6, {0.697, 1.055955e-4}},
+             {7, {0.646, 1.14342e-4}}, {8, {0.6205, 1.17739875e-4}},
+             {9, {0.592, 2.41536e-4}}, {10, {0.538, 2.48556e-4}},
+             {12, {0.521, 2.49559e-4}}, {16, {0.491, 2.49919e-4}}, {408, {0.509, 2.49919e-4}}}},
+        {5, {{1, {1.0, 0.0}}, {2, {1.0, 0.0}}, {4, {0.9971538461538462, 2.183117888e-7}},
+             {8, {0.9734166666666666, 2.15638831e-6}}, {16, {0.8136666666666667, 5.053774074e-5}},
+             {18, {0.754, 6.1828e-5}}, {19, {0.7265, 9.9348875e-5}}, {20, {0.706, 1.03782e-4}},
+             {24, {0.602, 1.19798e-4}}, {25, {0.618, 1.18038e-4}}, {26, {0.599, 2.40199e-4}},
+             {28, {0.567, 2.45511e-4}}, {29, {0.561, 2.46279e-4}}, {30, {0.519, 2.49639e-4}},
+             {32, {0.543, 2.48151e-4}}, {1960, {0.483, 2.49711e-4}}}},
+        {7, {{1, {1.0, 0.0}}, {2, {1.0, 0.0}}, {4, {1.0, 0.0}}, {8, {1.0, 0.0}},
+             {16, {0.9948, 5.17296e-7}}, {32, {0.8876666666666666, 1.661909259e-5}},
+             {40, {0.779, 5.738633333e-5}}, {44, {0.7285, 9.8893875e-5}},
+             {46, {0.695, 1.059875e-4}}, {47, {0.686, 1.07702e-4}}, {48, {0.6585, 1.12438875e-4}},
+             {56, {0.597, 2.40591e-4}}, {58, {0.5735, 1.22298875e-4}},
+             {59, {0.537, 2.48631e-4}}, {60, {0.582, 2.43276e-4}}, {61, {0.553, 2.47191e-4}},
+             {62, {0.532, 2.48976e-4}}, {64, {0.542, 2.48236e-4}}, {5432, {0.493, 2.49951e-4}}}}
+    };
+    for (const auto& [distance, data] : dataByDistance) {
+        SCOPED_TRACE(distance);
+        Experiment experiment("Memory(+Z)", "Depolarizing[CircuitLevel(0)]", {1e-4, 1e-1, 33},
+            DEFAULT_PHYSICAL_METRIC, "RotatedSurfaceCode(" + std::to_string(distance) + ")",
+            {"MWPM"}, "StabilizerState", false);
+        const auto ideals = CircuitIdealObservableExpectation(experiment);
+        ASSERT_EQ(ideals.size(), 1u);
+        const auto circuitConfig = ideals.begin()->first;
+        const std::size_t endpoint = data.rbegin()->first;
+        ProjectedOrderFitContext context;
+        context.targetOrder = (distance + 1) / 2;
+        context.endpointFaultCount = endpoint;
+        context.asymptoteBottom = std::get<0>(data.rbegin()->second);
+        context.enforceEndpoint = true;
+        for (const auto& [faultCount, stats] : data) {
+            const auto [mean, variance] = stats;
+            context.faultCounts.push_back(faultCount);
+            context.observedFidelities.push_back(mean);
+            context.squaredResidualWeights.push_back(variance > 0.0 ? 1.0 / variance : 1.0);
+        }
+        for (std::size_t lane = 0; lane < 33; ++lane) {
+            const double physicalMetricValue = std::pow(10.0, -4.0 + 3.0 * lane / 32.0);
+            const double faultProbability = 1.5 * physicalMetricValue;
+            std::vector<std::pair<std::size_t, double>> distribution;
+            double probabilitySum = 0.0;
+            for (std::size_t faultCount = 0; faultCount <= endpoint; ++faultCount) {
+                const double probability = std::exp(
+                    std::lgamma(endpoint + 1.0) - std::lgamma(faultCount + 1.0) -
+                    std::lgamma(endpoint - faultCount + 1.0) + faultCount * std::log(faultProbability) +
+                    (endpoint - faultCount) * std::log1p(-faultProbability));
+                distribution.emplace_back(faultCount, probability);
+                probabilitySum += probability;
+            }
+            for (auto& [faultCount, probability] : distribution) {
+                (void)faultCount;
+                probability /= probabilitySum;
+            }
+            context.projectedFaultDistributions.emplace_back(physicalMetricValue, std::move(distribution));
+        }
+        const auto [logicalStats, parameterStats, series] = experiment.ModelData(
+            data, 99.0, circuitConfig, "MWPM", {}, {}, {endpoint, true},
+            context.projectedFaultDistributions, {}, 0.1);
+        EXPECT_TRUE(series.empty());
+        ASSERT_EQ(parameterStats.size(), 3u);
+        alglib::real_1d_array parameters;
+        parameters.setlength(3);
+        for (std::size_t index = 0; index < 3; ++index) parameters[index] = std::get<0>(parameterStats[index]);
+        alglib::real_1d_array values;
+        values.setlength(3);
+        ProjectedOrderLogisticObjective(parameters, values, &context);
+        EXPECT_LE(std::abs(values[1]), 1.0001);
+        EXPECT_LE(values[2], 1.0001);
+        EXPECT_LT(values[0], 200.0);
+        EXPECT_LT(parameters[1], 0.1 * endpoint);
+        ASSERT_EQ(logicalStats.size(), 33u);
+        for (const auto& [physicalMetricKey, stats] : logicalStats) {
+            (void)physicalMetricKey;
+            EXPECT_TRUE(std::isfinite(stats.mean));
+            EXPECT_GE(stats.mean, 0.0);
+            EXPECT_LE(stats.mean, 1.0);
+        }
+    }
+}
+
+///////////////////////////////////////////
 /// @brief Fault-probability scaling identifies linear and square-root channel behavior.
 ///////////////////////////////////////////
 TEST_F(ExperimentTest, FaultProbabilityScalingExponentIdentifiesPowerLaw) {
@@ -4946,6 +5087,129 @@ TEST_F(ExperimentTest, RejectionCoverageCollatesSingletonFromExistingReferenceTr
     ASSERT_EQ(result[0].size(), 1u);
     EXPECT_EQ(QuantizeDouble(result[0][0]), QuantizeDouble(1e-3));
     EXPECT_TRUE(std::isfinite(result[1][0]));
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Joint memory simulation publishes independent component coverage and supports standalone and composite collation.
+////////////////////////////////////////////////////////////
+TEST_F(ExperimentTest, RejectionCoverageMemoryComponentsCollateWithoutParentCache) {
+    ApplyTestPathRedirects();
+    const ScopedTestResourcesPath resources("CoverageMemoryComponents");
+    const std::tuple<double, double, std::size_t> range{1e-4, 1e-3, 2};
+    Experiment simulation("Memory(AVG)", "Depolarizing[CircuitLevel]", range,
+        DEFAULT_PHYSICAL_METRIC, "None", {"Native"}, "StabilizerState", false, true, 0.85);
+    const auto references = simulation.GetNoiseParameters();
+    ASSERT_EQ(references.size(), 1u);
+    for (const auto& component : Circuit::GetComponentCircuitConfigurations("Memory(AVG)")) {
+        const auto path = Experiment::GetExperimentPath(component, "None", "Depolarizing[CircuitLevel]",
+            DEFAULT_PHYSICAL_METRIC, "StabilizerState", "Native");
+        std::filesystem::remove_all(DATA_PATH / path);
+        std::filesystem::remove_all(RESULTS_PATH / "CollatedData" / path);
+    }
+    simulation.UpdateNoiseParameter(references.front(), 1);
+    simulation.Run(64, false);
+    simulation.Export();
+    std::filesystem::remove_all(RejectionRangeCacheFile(simulation, 0.85).parent_path());
+
+    for (const auto& component : Circuit::GetComponentCircuitConfigurations("Memory(AVG)")) {
+        Experiment standalone(component, "Depolarizing[CircuitLevel]", range,
+            DEFAULT_PHYSICAL_METRIC, "None", {"Native"}, "StabilizerState", false, true, 0.85);
+        ASSERT_TRUE(std::filesystem::exists(RejectionRangeCacheFile(standalone, 0.85)));
+        EXPECT_EQ(standalone.GetNoiseParameters("Native"), references);
+        EXPECT_EQ(standalone.GetFaultCountsWithDataOnDisk(references.front(), "Native"), std::set<std::size_t>{1});
+        std::filesystem::create_directories(RESULTS_PATH / "CollatedData" / standalone.GetExperimentPaths().at("NATIVE"));
+        const auto imported = standalone.Import(references.front(), {1e-3}, {1}, "Native", 64, 95.0, false);
+        EXPECT_DOUBLE_EQ(imported.at(QuantizeDouble(1e-3)).at(1).totalNumTrials, 64.0);
+    }
+    for (const auto& request : {"Memory(+Z)", "Memory(AVG)"}) {
+        EXPECT_NO_THROW(Collation(request, "None", "Depolarizing[CircuitLevel]", {1e-3, 1e-3, 1},
+            DEFAULT_PHYSICAL_METRIC, "StabilizerState", "Native", 95.0, false, "None", {"NIS"}, "png",
+            64, true, 0.85, true, false, 1, 100, true));
+        const auto path = Experiment::GetExperimentPath(request, "None", "Depolarizing[CircuitLevel]",
+            DEFAULT_PHYSICAL_METRIC, "StabilizerState", "Native");
+        const auto result = ReadData(RESULTS_PATH / "CollatedData" / path / "NIS_Collated_Data.txt");
+        ASSERT_EQ(result.size(), 5u);
+        ASSERT_EQ(result[0].size(), 1u);
+        EXPECT_EQ(QuantizeDouble(result[0][0]), QuantizeDouble(1e-3));
+        EXPECT_TRUE(std::isfinite(result[1][0]));
+        EXPECT_GE(result[1][0], 0.0);
+        EXPECT_LE(result[1][0], 1.0);
+    }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Cached preparation repairs component coverage without duplicate partitions or unsampled-reference acceptance.
+////////////////////////////////////////////////////////////
+TEST_F(ExperimentTest, RejectionCoverageMemoryComponentsRepairCachedPreparation) {
+    ApplyTestPathRedirects();
+    const ScopedTestResourcesPath resources("CoverageMemoryRepair");
+    const std::tuple<double, double, std::size_t> range{1e-4, 1e-3, 2};
+    Experiment parent("Memory(AVG)", "Depolarizing[CircuitLevel]", range,
+        DEFAULT_PHYSICAL_METRIC, "None", {"Native"}, "StabilizerState", false, true, 0.85);
+    const auto references = parent.GetNoiseParameters();
+    Experiment component("Memory(+Z)", "Depolarizing[CircuitLevel]", range,
+        DEFAULT_PHYSICAL_METRIC, "None", {"Native"}, "StabilizerState", false, true, 0.85);
+    const auto directory = RejectionRangeCacheFile(component, 0.85).parent_path();
+    std::filesystem::remove_all(directory);
+    EXPECT_EQ(parent.GetNoiseParameters(), references);
+    ASSERT_TRUE(std::filesystem::exists(directory / "0.bin"));
+    EXPECT_EQ(parent.GetNoiseParameters(), references);
+    EXPECT_EQ(std::distance(std::filesystem::directory_iterator(directory), std::filesystem::directory_iterator()), 1);
+    std::filesystem::remove_all(DATA_PATH / component.GetExperimentPaths().at("NATIVE"));
+    EXPECT_THROW(component.GetNoiseParameters("Native"), std::runtime_error);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Component publication preserves complete partition boundaries and earlier component coverage.
+////////////////////////////////////////////////////////////
+TEST_F(ExperimentTest, RejectionCoverageMemoryComponentsPreservePartitionPrecedence) {
+    ApplyTestPathRedirects();
+    const ScopedTestResourcesPath resources("CoverageMemoryPartitions");
+    const std::tuple<double, double, std::size_t> range{1e-4, 1e-2, 3};
+    Experiment parent("Memory(AVG)", "Depolarizing[CircuitLevel]", range,
+        DEFAULT_PHYSICAL_METRIC, "None", {"Native"}, "StabilizerState", false, true, 0.85);
+    WriteLegacyCoverage(parent, 1e-4, 1e-2, {
+        {1e-4, 1e-4, 1e-3, 1.0, 1, 1}, {1e-2, 1e-3, 1e-2, 1.0, 1, 1}});
+    Experiment component("Memory(+Z)", "Depolarizing[CircuitLevel]", range,
+        DEFAULT_PHYSICAL_METRIC, "None", {"Native"}, "StabilizerState", false, true, 0.85);
+    WriteLegacyCoverage(component, 1e-4, 5e-4, {{2e-4, 1e-4, 5e-4, 1.0, 1, 1}});
+    EXPECT_EQ(parent.GetNoiseParameters(), (std::vector<double>{1e-4, 1e-2}));
+    EXPECT_EQ(component.GetNoiseParameters(), (std::vector<double>{1e-4, 2e-4, 1e-2}));
+    EXPECT_DOUBLE_EQ(ExperimentLocalization(component).GetReferenceNoiseParameter(1e-3), 1e-4);
+    EXPECT_DOUBLE_EQ(ExperimentLocalization(component).GetReferenceNoiseParameter(1e-4), 2e-4);
+    const auto directory = RejectionRangeCacheFile(component, 0.85).parent_path();
+    ASSERT_TRUE(std::filesystem::exists(directory / "1.bin"));
+    EXPECT_EQ(ReadRejectionRangeCache(directory / "1.bin").size(), 2u);
+    parent.GetNoiseParameters();
+    EXPECT_EQ(std::distance(std::filesystem::directory_iterator(directory), std::filesystem::directory_iterator()), 2);
+    Experiment singleton("Memory(+Z)", "Depolarizing[CircuitLevel]", {1e-3, 1e-3, 1},
+        DEFAULT_PHYSICAL_METRIC, "None", {"Native"}, "StabilizerState", false, true, 0.85);
+    EXPECT_EQ(singleton.GetNoiseParameters(), (std::vector<double>{1e-4}));
+    WriteRejectionRangeCache(RejectionRangeCacheFile(parent, 0.85).parent_path() / "1.bin",
+        {{5e-2, 1e-2, 1e-1, 1.0, 1, 1}});
+    parent.GetNoiseParameters();
+    ASSERT_TRUE(std::filesystem::exists(directory / "2.bin"));
+    Experiment extended("Memory(+Z)", "Depolarizing[CircuitLevel]", {5e-2, 5e-2, 1},
+        DEFAULT_PHYSICAL_METRIC, "None", {"Native"}, "StabilizerState", false, true, 0.85);
+    EXPECT_EQ(extended.GetNoiseParameters(), (std::vector<double>{5e-2}));
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Independent circuit instances do not acquire coverage for unexecuted sibling instances.
+////////////////////////////////////////////////////////////
+TEST_F(ExperimentTest, RejectionCoverageSeparateCircuitsDoNotPublishSiblingPartitions) {
+    ApplyTestPathRedirects();
+    const ScopedTestResourcesPath resources("CoverageSeparateCircuits");
+    auto experiment = MakeCoverageExperiment({1e-4, 1e-3, 2});
+    experiment.GetNoiseParameters();
+    EXPECT_EQ(std::distance(std::filesystem::directory_iterator(RejectionRangeCacheFile(experiment, 0.85).parent_path().parent_path().parent_path()),
+        std::filesystem::directory_iterator()), 1);
+    Noise noise("Depolarizing[GateLevel]", {1e-4, 1e-3, 2});
+    const auto resolved = Circuit::ResolveCompositeCircuitConfigurations("Random(Brickwork|2|2|1:2)", noise);
+    ASSERT_EQ(resolved.size(), 2u);
+    for (const auto& circuit : resolved) {
+        EXPECT_NE(circuit, "Random(Brickwork|2|2|1:2)");
+    }
 }
 
 ///////////////////////////////////////////

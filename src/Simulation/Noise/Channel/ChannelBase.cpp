@@ -1434,6 +1434,14 @@ ChannelBase::ConstructStableChannelDistributionRegions(
     return basis;
   };
 
+  ////////////////////////////////////////////////////////////
+  /// @par Restricted decomposition
+  /// The local solver uses the target PTM, infidelity, and allowed basis including
+  /// identity. Weak identity residuals are amplified before solving; the TP row is
+  /// restored and coefficients are rescaled afterward. The result includes an
+  /// explicit identity entry. Numerical recovery and failures follow the shared
+  /// CalculateChannelDistribution() contract used by runtime continuation.
+  ////////////////////////////////////////////////////////////
   const auto CalculateRestrictedMinimum =
       [&](const Eigen::MatrixXd& channelPTM,
           double infidelity,
@@ -1467,78 +1475,8 @@ ChannelBase::ConstructStableChannelDistributionRegions(
          ++columnIndex) {
       amplifiedPTM(0, columnIndex) = 0.0;
     }
-    std::unordered_map<std::string, double> distribution;
-    try {
-      distribution =
-          CalculateChannelDistribution(
-              amplifiedPTM,
-              1e-3,
-              basis,
-              true);
-      distribution.try_emplace("I", 0.0);
-    } catch (const std::runtime_error&) {
-      std::vector<std::string> nonidentityLabels;
-      nonidentityLabels.reserve(basis.size() - 1U);
-      for (const auto& [label, _] : basis) {
-        if (label != "I") {
-          nonidentityLabels.push_back(label);
-        }
-      }
-      std::sort(
-          nonidentityLabels.begin(),
-          nonidentityLabels.end());
-      const Eigen::Index flattenedSize =
-          amplifiedPTM.size();
-      Eigen::MatrixXd residualBasis(
-          flattenedSize,
-          CheckedIntegerCast<Eigen::Index>(
-              nonidentityLabels.size(),
-              "stable restricted residual-basis size"));
-      for (Eigen::Index columnIndex = 0;
-           columnIndex < residualBasis.cols();
-           ++columnIndex) {
-        residualBasis.col(columnIndex) =
-            (basis.at(
-                 nonidentityLabels.at(
-                     CheckedIntegerCast<std::size_t>(
-                         columnIndex,
-                         "stable restricted residual-basis index"))) -
-             identityPTM)
-                .reshaped(flattenedSize, 1);
-      }
-      const Eigen::VectorXd targetResidual =
-          (amplifiedPTM - identityPTM)
-              .reshaped(flattenedSize, 1);
-      const Eigen::VectorXd nonidentityWeights =
-          residualBasis.completeOrthogonalDecomposition().solve(
-              targetResidual);
-      const double residualError =
-          (residualBasis * nonidentityWeights -
-           targetResidual)
-              .norm() /
-          std::max(1.0, targetResidual.norm());
-      if (!nonidentityWeights.allFinite() ||
-          residualError >
-              STABLE_DISTRIBUTION_NORMALIZED_RECONSTRUCTION_TOLERANCE) {
-        throw;
-      }
-      double nonidentityWeightSum = 0.0;
-      for (Eigen::Index coefficientIndex = 0;
-           coefficientIndex < nonidentityWeights.size();
-           ++coefficientIndex) {
-        const double coefficient =
-            nonidentityWeights(coefficientIndex);
-        distribution[
-            nonidentityLabels.at(
-                CheckedIntegerCast<std::size_t>(
-                    coefficientIndex,
-                    "stable restricted coefficient index"))] =
-            coefficient;
-        nonidentityWeightSum += coefficient;
-      }
-      distribution["I"] =
-          1.0 - nonidentityWeightSum;
-    }
+    auto distribution = CalculateChannelDistribution(amplifiedPTM, 1e-3, basis, true);
+    distribution.try_emplace("I", 0.0);
     double nonidentityWeightSum = 0.0;
     for (auto& [label, coefficient] : distribution) {
       if (label != "I") {
@@ -1769,19 +1707,20 @@ ChannelBase::ConstructStableChannelDistributionRegions(
 
     std::unordered_map<std::string, double> exactCandidate;
     std::size_t rankedLabelIndex = 0;
-    if (candidate.size() == unrestricted.size() &&
-        NormalizedReconstructionError(
-            unrestricted,
-            channelPTM) <=
-            STABLE_DISTRIBUTION_NORMALIZED_RECONSTRUCTION_TOLERANCE) {
-      exactCandidate = unrestricted;
-    }
+    std::string lastFailure;
     while (true) {
-      if (!exactCandidate.empty()) {
+      // Support expansion can recover the validated original coefficients;
+      // another restricted solve need not reproduce the same numerical result.
+      if (candidate.size() == unrestricted.size() &&
+          NormalizedReconstructionError(
+              unrestricted,
+              channelPTM) <=
+              STABLE_DISTRIBUTION_NORMALIZED_RECONSTRUCTION_TOLERANCE) {
+        exactCandidate = unrestricted;
         break;
       }
       try {
-        exactCandidate =
+        auto solvedCandidate =
             CalculateRestrictedMinimum(
                 channelPTM,
                 infidelity,
@@ -1798,11 +1737,11 @@ ChannelBase::ConstructStableChannelDistributionRegions(
                 0.0,
                 0.5 *
                     (CalculateDistributionProxyL1(
-                     exactCandidate) -
+                     solvedCandidate) -
                      1.0));
         const double normalizedReconstructionError =
             NormalizedReconstructionError(
-                exactCandidate,
+                solvedCandidate,
                 channelPTM);
         if (normalizedReconstructionError <=
                 STABLE_DISTRIBUTION_NORMALIZED_RECONSTRUCTION_TOLERANCE &&
@@ -1810,9 +1749,20 @@ ChannelBase::ConstructStableChannelDistributionRegions(
             STABLE_DISTRIBUTION_NEGATIVITY_FACTOR *
                     unrestrictedNegativity +
                 1e-10) {
+          exactCandidate = std::move(solvedCandidate);
           break;
         }
-      } catch (const std::runtime_error&) {
+        lastFailure =
+            "restricted candidate failed validation; normalized_reconstruction_error=" +
+            ToScientificString(normalizedReconstructionError) +
+            "; candidate_negativity=" +
+            ToScientificString(candidateNegativity) +
+            "; allowed_negativity=" +
+            ToScientificString(
+                STABLE_DISTRIBUTION_NEGATIVITY_FACTOR *
+                    unrestrictedNegativity + 1e-10);
+      } catch (const std::runtime_error& error) {
+        lastFailure = error.what();
       }
       while (rankedLabelIndex < rankedLabels.size() &&
              candidate.contains(
@@ -1821,7 +1771,7 @@ ChannelBase::ConstructStableChannelDistributionRegions(
       }
       if (rankedLabelIndex >= rankedLabels.size()) {
         throw std::runtime_error(
-            "ChannelBase::ConstructStableChannelDistributionRegions: compact support cannot meet the exact negativity allowance at infidelity " +
+            "ChannelBase::ConstructStableChannelDistributionRegions: unable to construct a validated compact support at infidelity " +
             ToScientificString(infidelity) +
             "; unrestricted_normalized_reconstruction_error=" +
             ToScientificString(
@@ -1832,6 +1782,7 @@ ChannelBase::ConstructStableChannelDistributionRegions(
             std::to_string(unrestricted.size()) +
             "; candidate_size=" +
             std::to_string(candidate.size()) +
+            "; last_failure=" + lastFailure +
             ".");
       }
       candidate[rankedLabels[rankedLabelIndex].first] =

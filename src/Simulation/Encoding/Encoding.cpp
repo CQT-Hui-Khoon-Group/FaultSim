@@ -136,15 +136,7 @@ std::pair<std::string, std::unordered_map<std::string, std::unordered_map<std::s
 
     std::string encodingIdentifierWithoutAttribute = encodingType;
     double extractedAttributeValue = 1;
-    // Attribute extraction is not registered. Circuit context may be needed by future policies.
-
-    // if (encodingType == "RotatedSurfaceCode") {
-    //   std::tie(encodingIdentifierWithoutAttribute, extractedAttributeValue) = RotatedSurfaceCode::ExtractAttribute(encodingArgs, encodingAttribute);
-    // } else if (encodingType == "SteaneCode") {
-    //   std::tie(encodingIdentifierWithoutAttribute, extractedAttributeValue) = SteaneCode::ExtractAttribute(encodingArgs, encodingAttribute);
-    // } else if (encodingType == "None") {
-    //   std::tie(encodingIdentifierWithoutAttribute, extractedAttributeValue) = None::ExtractAttribute(encodingArgs, encodingAttribute);
-    // } else {
+    // No encoding-specific attribute extractor is registered; every nonempty request throws.
     throw std::invalid_argument("Encoding::GetRelevantEncodingInfo - Encoding type does not implement ExtractAttribute: " + encodingType);
     
     relevantEncodingInfo[encodingIdentifierWithoutAttribute][encodingIdentifier] = extractedAttributeValue;

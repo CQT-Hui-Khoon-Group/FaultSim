@@ -111,6 +111,11 @@ class RotatedValidationAccessor : public RotatedSurfaceCode {
   using RotatedSurfaceCode::RotatedSurfaceCode;
 
   ////////////////////////////////////////////////////////////
+  /// @brief Expose logical-probe joining for distribution-consistency regression tests.
+  ////////////////////////////////////////////////////////////
+  using RotatedSurfaceCode::CombineMemoryProbeOutcomes;
+
+  ////////////////////////////////////////////////////////////
   /// @brief Execute explicit faults from ideal initialization, optionally condition random branches, and decode with MWPM.
   ///
   /// @param decoding Decoder collection used by the fixture.
@@ -196,6 +201,24 @@ class RotatedValidationAccessor : public RotatedSurfaceCode {
   void SetValidationNoise(
       Noise& noise) {
     validationNoise = &noise;
+  }
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Installs an intentionally incompatible ordinary-trial cache to detect accidental extraction reuse.
+  /// @param initialization Cache key under test.
+  ////////////////////////////////////////////////////////////
+  void InstallForeignReference(const PauliEigenstate& initialization) {
+    encodedIdealInitalizationStates.insert_or_assign(initialization, Simulator("StateVector", 1));
+  }
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Reports whether extraction preserved the deliberately foreign ordinary-trial cache.
+  /// @param initialization Cache key under test.
+  /// @return True when its original backend and one-qubit register are unchanged.
+  ////////////////////////////////////////////////////////////
+  bool HasForeignReference(const PauliEigenstate& initialization) const {
+    const auto& reference = encodedIdealInitalizationStates.at(initialization);
+    return reference.GetSimulatorIdentifier() == "StateVector" && reference().GetNumQubits() == 1;
   }
 
  private:
@@ -1246,6 +1269,192 @@ class RotatedSurfaceCodeTest : public ::testing::Test {
 };
 
 ////////////////////////////////////////////////////////////
+/// @brief Literal paired Pauli insertion agrees with singleton XOR and ignores a foreign cached simulator.
+////////////////////////////////////////////////////////////
+TEST_F(RotatedSurfaceCodeTest, ExplicitPairOutcomesMatchPauliCompositionAndPreserveReferenceCache) {
+  const PauliEigenstate initialization{{{0}, {'Z', true}}};
+  const PauliOperator observable{false, {{{0}, 'Z'}}};
+  Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+  RotatedValidationAccessor accessor("3", "StabilizerState");
+  Noise noise("Depolarizing[CircuitLevel]", {1e-3, 1e-3, 1});
+  const std::unordered_map<std::string, CircuitLayout> circuits{{"PairTest", BuildRotatedMemoryBody()}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> contexts{{initialization, {{observable, "PairTest"}}}};
+  InitializeRotatedExperiment(encoding, accessor, noise, circuits, contexts, "StabilizerState");
+  const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
+  ASSERT_GE(schedule.size(), 2U);
+  ////////////////////////////////////////////////////////////
+  /// @brief Creates a literal X insertion at one validated localized site.
+  ////////////////////////////////////////////////////////////
+  const auto FaultAt = [&](const std::size_t site) {
+    SampledFaultConfiguration configuration;
+    auto& cycle = configuration[schedule[site].first.cycleIndex];
+    auto& slot = noise.localization().GetEncodedLocalizedNoisePlacement(site) == NoisePlacement::before ? cycle.first : cycle.second;
+    slot.first.push_back(site);
+    slot.second.push_back(GetSerializedFaultOperationLabelIndexMap().at("X"));
+    return configuration;
+  };
+  const auto first = FaultAt(0);
+  const auto second = FaultAt(1);
+  auto pair = first;
+  for (const auto& [cycle, slots] : second) {
+    auto& destination = pair[cycle];
+    destination.first.first.insert(destination.first.first.end(), slots.first.first.begin(), slots.first.first.end());
+    destination.first.second.insert(destination.first.second.end(), slots.first.second.begin(), slots.first.second.end());
+    destination.second.first.insert(destination.second.first.end(), slots.second.first.begin(), slots.second.first.end());
+    destination.second.second.insert(destination.second.second.end(), slots.second.second.begin(), slots.second.second.end());
+  }
+  const auto firstOutcomes = accessor.ComputeFaultConfigurationOutcomes(first, noise, initialization, observable);
+  const auto secondOutcomes = accessor.ComputeFaultConfigurationOutcomes(second, noise, initialization, observable);
+  const auto pairOutcomes = accessor.ComputeFaultConfigurationOutcomes(pair, noise, initialization, observable);
+  ////////////////////////////////////////////////////////////
+  /// @brief Encodes complete detector and logical parity for exact distribution comparison.
+  ////////////////////////////////////////////////////////////
+  const auto Signature = [](const FaultOutcome& outcome) {
+    std::set<std::string> signature;
+    for (const auto& detector : outcome.detectors) {
+      const auto key = "D" + FaultOutcomeDetectorKey(detector);
+      if (!signature.erase(key)) signature.insert(key);
+    }
+    for (const auto& [qubit, letters] : outcome.observables) {
+      for (const auto letter : letters) {
+        std::ostringstream key;
+        key << 'L';
+        for (const auto coordinate : qubit) key << coordinate << ',';
+        key << letter;
+        if (!signature.erase(key.str())) signature.insert(key.str());
+      }
+    }
+    return signature;
+  };
+  std::map<std::set<std::string>, double> predicted;
+  for (const auto& a : firstOutcomes) {
+    for (const auto& b : secondOutcomes) {
+      auto signature = Signature(a);
+      for (const auto& key : Signature(b)) if (!signature.erase(key)) signature.insert(key);
+      predicted[signature] += a.probability * b.probability;
+    }
+  }
+  std::map<std::set<std::string>, double> observed;
+  for (const auto& outcome : pairOutcomes) observed[Signature(outcome)] += outcome.probability;
+  EXPECT_EQ(observed, predicted);
+  accessor.InstallForeignReference(initialization);
+  const auto repeated = accessor.ComputeFaultConfigurationOutcomes(pair, noise, initialization, observable);
+  std::map<std::set<std::string>, double> repeatedDistribution;
+  for (const auto& outcome : repeated) repeatedDistribution[Signature(outcome)] += outcome.probability;
+  EXPECT_EQ(observed, repeatedDistribution);
+  EXPECT_TRUE(accessor.HasForeignReference(initialization));
+  auto invalid = first;
+  invalid.begin()->second.first.first.push_back(schedule.size());
+  EXPECT_THROW(accessor.ComputeFaultConfigurationOutcomes(invalid, noise, initialization, observable), std::invalid_argument);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A literal Clifford configuration with random logical readout retains both logical outcomes.
+////////////////////////////////////////////////////////////
+TEST_F(RotatedSurfaceCodeTest, ExplicitCliffordOutcomesResolveRandomLogicalReadout) {
+  const PauliEigenstate initialization{{{0, 0}, {'X', true}}};
+  const PauliOperator observable{false, {{{0, 0}, 'X'}}};
+  Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+  RotatedValidationAccessor accessor("3", "StabilizerState");
+  Noise noise("Depolarizing[CircuitLevel]", {1e-3, 1e-3, 1});
+  const std::unordered_map<std::string, CircuitLayout> circuits{{"Memory(+X)", {{{"I", {{0, 0}}}}}}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> contexts{{initialization, {{observable, "Memory(+X)"}}}};
+  InitializeRotatedExperiment(encoding, accessor, noise, circuits, contexts, "StabilizerState");
+  const std::set<std::string> locations{
+      "9|I|(0,2,0,0,)", "8|I|(0,1,0,0,)", "7|MZ|(1,1,0,1,)", "4|I|(0,0,0,0,)"};
+  const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
+  SampledFaultConfiguration faults;
+  std::size_t inserted = 0;
+  for (std::size_t site = 0; site < schedule.size(); ++site) {
+    const auto& location = schedule[site].first;
+    if (!locations.contains(FaultOutcomeLocationKey(location))) continue;
+    auto& cycle = faults[location.cycleIndex];
+    auto& slot = noise.localization().GetEncodedLocalizedNoisePlacement(site) == NoisePlacement::before ? cycle.first : cycle.second;
+    slot.first.push_back(site);
+    slot.second.push_back(GetSerializedFaultOperationLabelIndexMap().at("WX"));
+    ++inserted;
+  }
+  ASSERT_EQ(inserted, 4U);
+  const auto outcomes = accessor.ComputeFaultConfigurationOutcomes(faults, noise, initialization, observable);
+  double total = 0, logicalFlipProbability = 0;
+  std::map<std::set<std::string>, std::array<double, 2>> conditionalSigns;
+  for (const auto& outcome : outcomes) {
+    bool flip = false;
+    for (const auto& [qubit, letters] : outcome.observables) {
+      EXPECT_EQ(qubit, (QubitCoordinates{0, 0}));
+      for (const char letter : letters) if (letter == 'Z' || letter == 'Y') flip = !flip;
+    }
+    std::set<std::string> detectors;
+    for (const auto& detector : outcome.detectors) detectors.insert(FaultOutcomeDetectorKey(detector));
+    conditionalSigns[detectors][flip] += outcome.probability;
+    total += outcome.probability;
+    if (flip) logicalFlipProbability += outcome.probability;
+  }
+  EXPECT_DOUBLE_EQ(total, 1.0);
+  EXPECT_DOUBLE_EQ(logicalFlipProbability, 0.5);
+  for (const auto& [detectors, probabilities] : conditionalSigns) {
+    (void)detectors;
+    EXPECT_DOUBLE_EQ(probabilities[0], probabilities[1]);
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Literal two-Clifford execution retains a measured no-flip branch in all three logical bases.
+/// @details The branch has probability 1/16. Other physical configurations can share this
+///          syndrome with a different logical outcome; this test checks the branch distribution,
+///          not whether a syndrome-only decoder can correct every such configuration.
+////////////////////////////////////////////////////////////
+TEST_F(RotatedSurfaceCodeTest, ExplicitCliffordPairRetainsMeasuredNoFlipBranch) {
+  const std::set<std::string> locations{"9|I|(0,2,0,0,)", "10|CNOT|(3,3,0,1,)"};
+  const std::set<std::string> targetDetectors{
+      "XCheck|4,3,0,1,:1,;", "ZCheck|1,4,0,1,:1,;",
+      "ZCheck|3,3,0,1,:1,;", "ZCheck|3,3,0,1,:2,;"};
+  for (const char axis : {'X', 'Y', 'Z'}) {
+    SCOPED_TRACE(axis);
+    PauliEigenstate initialization;
+    if (axis != 'Z') initialization[{0, 0}] = {axis, true};
+    const PauliOperator observable{false, {{{0, 0}, axis}}};
+    const std::string identifier = "Memory(+" + std::string(1, axis) + ")";
+    Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+    RotatedValidationAccessor accessor("3", "StabilizerState");
+    Noise noise("Depolarizing[CircuitLevel]", {1e-3, 1e-3, 1});
+    const std::unordered_map<std::string, CircuitLayout> circuits{{identifier, {{{"I", {{0, 0}}}}}}};
+    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> contexts{{initialization, {{observable, identifier}}}};
+    InitializeRotatedExperiment(encoding, accessor, noise, circuits, contexts, "StabilizerState");
+    SampledFaultConfiguration faults;
+    const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
+    std::size_t inserted = 0;
+    for (std::size_t site = 0; site < schedule.size(); ++site) {
+      const auto& location = schedule[site].first;
+      if (!locations.contains(FaultOutcomeLocationKey(location))) continue;
+      auto& cycle = faults[location.cycleIndex];
+      auto& slot = noise.localization().GetEncodedLocalizedNoisePlacement(site) == NoisePlacement::before ? cycle.first : cycle.second;
+      slot.first.push_back(site);
+      slot.second.push_back(GetSerializedFaultOperationLabelIndexMap().at("WX"));
+      ++inserted;
+    }
+    ASSERT_EQ(inserted, 2U);
+    double total = 0.0, matchingMass = 0.0, flippedMass = 0.0;
+    for (const auto& outcome : accessor.ComputeFaultConfigurationOutcomes(faults, noise, initialization, observable)) {
+      total += outcome.probability;
+      std::set<std::string> detectors;
+      for (const auto& detector : outcome.detectors) detectors.insert(FaultOutcomeDetectorKey(detector));
+      if (detectors != targetDetectors) continue;
+      matchingMass += outcome.probability;
+      bool flipped = false;
+      for (const auto& [qubit, letters] : outcome.observables) {
+        EXPECT_EQ(qubit, (QubitCoordinates{0, 0}));
+        for (const auto letter : letters) if (letter != axis && letter != 'I') flipped = !flipped;
+      }
+      if (flipped) flippedMass += outcome.probability;
+    }
+    EXPECT_DOUBLE_EQ(total, 1.0);
+    EXPECT_DOUBLE_EQ(matchingMass, 1.0 / 16.0);
+    EXPECT_DOUBLE_EQ(flippedMass, 0.0);
+  }
+}
+
+////////////////////////////////////////////////////////////
 /// @brief Verify constructs through factory and normalizes arguments.
 ////////////////////////////////////////////////////////////
 TEST_F(RotatedSurfaceCodeTest, ConstructsThroughFactoryAndNormalizesArguments) {
@@ -1916,6 +2125,201 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmCorrectsAllEnumeratedSingleFaultO
     EXPECT_EQ(failedFaultOutcomes, 0U)
         << "MWPM failed " << failedFaultOutcomes << " of " << checkedFaultOutcomes
         << " exact single-fault branches at d=3; " << firstFailure;
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Probe joining ignores local branch numbering and combines equal detector-pattern masses.
+////////////////////////////////////////////////////////////
+TEST_F(RotatedSurfaceCodeTest, MemoryProbeJoinUsesDetectorPatternsAndPreservesPrimaryBranches) {
+  const QubitCoordinates qubit{0, 0};
+  const Detector a{{{1, 1}, {0}}};
+  const Detector b{{{2, 2}, {0}}};
+  FaultEvent primary{"WZ", {0, "I", {{1, 1, 0, 0}}}, {{0.5, {a}, {}, 10}, {0.5, {b}, {{qubit, {'X'}}}, 20}}};
+  FaultEvent x{"WZ", primary.circuitLocation, {{0.25, {a}, {{qubit, {'Z'}}}, 40}, {0.25, {a}, {{qubit, {'Z'}}}, 41}, {0.5, {b}, {}, 42}}};
+  FaultEvent z{"WZ", primary.circuitLocation, {{0.5, {b}, {{qubit, {'X'}}}, 10}, {0.5, {a}, {{qubit, {'X'}}}, 20}}};
+  const auto result = RotatedValidationAccessor::CombineMemoryProbeOutcomes({primary}, {x}, {z}, {{qubit, {'Y', true}}});
+  ASSERT_EQ(result.size(), 1U);
+  ASSERT_EQ(result[0].outcomes.size(), 2U);
+  EXPECT_EQ(result[0].outcomes[0].branchId, 10U);
+  EXPECT_EQ(result[0].outcomes[1].branchId, 20U);
+  EXPECT_EQ(result[0].outcomes[0].probability, 0.5);
+  EXPECT_EQ(result[0].outcomes[0].observables.at(qubit), (std::vector<char>{'Z', 'X'}));
+  EXPECT_EQ(result[0].outcomes[1].observables.at(qubit), (std::vector<char>{'X'}));
+  EXPECT_EQ(FaultOutcomeDetectorKey(result[0].outcomes[0].detectors[0]), FaultOutcomeDetectorKey(a));
+  for (const bool sign : {false, true}) {
+    EXPECT_NO_THROW(RotatedValidationAccessor::CombineMemoryProbeOutcomes({x}, {x}, {z}, {{qubit, {'X', sign}}}));
+    EXPECT_NO_THROW(RotatedValidationAccessor::CombineMemoryProbeOutcomes({z}, {x}, {z}, {{qubit, {'Z', sign}}}));
+  }
+  EXPECT_NO_THROW(RotatedValidationAccessor::CombineMemoryProbeOutcomes({z}, {x}, {z}, {}));
+  std::reverse(x.outcomes.begin(), x.outcomes.end());
+  for (auto& outcome : x.outcomes) outcome.branchId += 100;
+  const auto reordered = RotatedValidationAccessor::CombineMemoryProbeOutcomes({primary}, {x}, {z}, {{qubit, {'Y', true}}});
+  EXPECT_EQ(reordered[0].outcomes[0].observables, result[0].outcomes[0].observables);
+  auto otherPrimary = primary;
+  auto otherX = x;
+  auto otherZ = z;
+  otherPrimary.circuitLocation.cycleIndex = 1;
+  otherX.circuitLocation.cycleIndex = 1;
+  otherZ.circuitLocation.cycleIndex = 1;
+  const auto reorderedEvents = RotatedValidationAccessor::CombineMemoryProbeOutcomes(
+      {primary, otherPrimary}, {otherX, x}, {z, otherZ}, {{qubit, {'Y', true}}});
+  ASSERT_EQ(reorderedEvents.size(), 2U);
+  EXPECT_EQ(reorderedEvents[0].outcomes[0].observables, result[0].outcomes[0].observables);
+  EXPECT_EQ(reorderedEvents[1].outcomes[1].observables, result[0].outcomes[1].observables);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Probe joining rejects missing, ambiguous, misnormalized, or inconsistent conditional outcomes.
+////////////////////////////////////////////////////////////
+TEST_F(RotatedSurfaceCodeTest, MemoryProbeJoinRejectsIncompatibleDistributions) {
+  const QubitCoordinates qubit{0, 0};
+  const Detector a{{{1, 1}, {0}}};
+  const Detector b{{{2, 2}, {0}}};
+  const FaultEvent event{"H", {0, "I", {{1, 1}}}, {{0.5, {a}, {}, 0}, {0.5, {b}, {}, 1}}};
+  auto changed = event;
+  changed.outcomes[0].detectors[0].family = DetectorFamily::XCheck;
+  EXPECT_THROW(RotatedValidationAccessor::CombineMemoryProbeOutcomes({event}, {changed}, {event}, {}), std::runtime_error);
+  changed = event;
+  changed.circuitLocation.cycleIndex++;
+  EXPECT_THROW(RotatedValidationAccessor::CombineMemoryProbeOutcomes({event}, {changed}, {event}, {}), std::runtime_error);
+  EXPECT_THROW(RotatedValidationAccessor::CombineMemoryProbeOutcomes({event}, {}, {event}, {}), std::runtime_error);
+  changed = event;
+  changed.outcomes[0].probability = 0.4;
+  changed.outcomes[1].probability = 0.6;
+  EXPECT_THROW(RotatedValidationAccessor::CombineMemoryProbeOutcomes({event}, {changed}, {event}, {}), std::runtime_error);
+  changed = event;
+  changed.outcomes[0].probability = 0.25;
+  changed.outcomes.push_back({0.25, {a}, {{qubit, {'Z'}}}, 2});
+  EXPECT_THROW(RotatedValidationAccessor::CombineMemoryProbeOutcomes({event}, {changed}, {event}, {}), std::runtime_error);
+  changed = event;
+  changed.outcomes[0].observables[qubit] = {'X'};
+  EXPECT_THROW(RotatedValidationAccessor::CombineMemoryProbeOutcomes({event}, {event}, {changed}, {}), std::runtime_error);
+  for (const double probability : {-0.1, 1.1, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
+    changed = event;
+    changed.outcomes[0].probability = probability;
+    EXPECT_THROW(RotatedValidationAccessor::CombineMemoryProbeOutcomes({event}, {changed}, {event}, {}), std::runtime_error);
+  }
+  changed = event;
+  changed.outcomes.pop_back();
+  EXPECT_THROW(RotatedValidationAccessor::CombineMemoryProbeOutcomes({event}, {changed}, {event}, {}), std::runtime_error);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Literal WZ logical parity agrees with the assembled X/Z model for every distance-three memory outcome.
+////////////////////////////////////////////////////////////
+TEST_F(RotatedSurfaceCodeTest, LiteralWZProbeLabelsAgreeAcrossMemoryAxes) {
+  const ScopedRotatedResourcesRoot resourcesRoot(GetTestResourcesPath() / "LiteralWZProbeTest");
+  for (const char axis : {'X', 'Y', 'Z'}) {
+    const std::string circuitId = "Memory(+" + std::string(1, axis) + ")";
+    const auto initialization = BuildRotatedProjectionDecoderInitialization(axis);
+    const auto observable = BuildRotatedMemoryObservable("+" + std::string(1, axis));
+    Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+    RotatedValidationAccessor accessor("3", "StabilizerState");
+    Noise noise("Depolarizing[CircuitLevel]", {1e-3, 1e-3, 1});
+    noise.localization().UpdateNoiseParameter(1e-3, 1);
+    InitializeRotatedExperiment(encoding, accessor, noise, {{circuitId, {{{"I", {{0, 0}}}}}}}, {{initialization, {{observable, circuitId}}}}, "StabilizerState");
+    const auto literal = accessor.GetFaultOutcomesForInit(noise, circuitId, initialization);
+    const auto combined = accessor.GetFaultOutcomes(noise, circuitId);
+    ASSERT_EQ(literal.size(), combined.size());
+    std::size_t checked = 0;
+    for (std::size_t i = 0; i < literal.size(); ++i) {
+      if (literal[i].faultOperationType != "WZ") continue;
+      ASSERT_EQ(literal[i].outcomes.size(), combined[i].outcomes.size());
+      for (std::size_t j = 0; j < literal[i].outcomes.size(); ++j) {
+        const auto& raw = literal[i].outcomes[j];
+        const auto& joined = combined[i].outcomes[j];
+        EXPECT_EQ(raw.branchId, joined.branchId);
+        EXPECT_EQ(raw.probability, joined.probability);
+        EXPECT_EQ(RotatedLogicalFlipsAnticommuteWithAxis(raw.observables, {0, 0}, axis),
+                  RotatedLogicalFlipsAnticommuteWithAxis(joined.observables, {0, 0}, axis));
+        ++checked;
+      }
+    }
+    EXPECT_GT(checked, 0U);
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief MWPM corrects every positive singleton branch of the eight reference channels and a full-support Clifford/reset mixture.
+/// @details The 29-label mixture assigns positive probability to every registered nonidentity
+///          one-qubit stabilizer operation. All six memory preparations are checked.
+////////////////////////////////////////////////////////////
+TEST_F(RotatedSurfaceCodeTest, LiteralStochasticPriorsCorrectEverySingleFaultAtDistanceThree) {
+  const ScopedRotatedResourcesRoot resourcesRoot(GetTestResourcesPath() / "LiteralStochasticDecoderTest");
+  const auto memoryComponents = Memory::GetComponentCircuitConfigurations(MEMORY_AVG);
+  std::unordered_map<std::string, CircuitLayout> circuits;
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> contexts;
+  for (const auto& circuitId : memoryComponents) {
+    const auto eigenstate = MemoryEigenstateFromCircuitId(circuitId);
+    circuits[circuitId] = {{{"I", {{0, 0}}}}};
+    contexts[BuildRotatedMemoryInitialization(eigenstate)].push_back({BuildRotatedMemoryObservable(eigenstate), circuitId});
+  }
+  for (const std::size_t n : {1, 2, 3, 4, 29}) {
+    for (std::size_t index = 0; index < (n == 29 ? 1U : 2U); ++index) {
+      const std::string channel = "StochasticStabilizer(" + std::to_string(n) + "|" + std::to_string(index) + ")[CircuitLevel]";
+      SCOPED_TRACE(channel);
+      Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+      RotatedValidationAccessor accessor("3", "StabilizerState");
+      Noise noise(channel, {1e-3, 1e-3, 1});
+      noise.localization().UpdateNoiseParameter(1e-3, 1);
+      InitializeRotatedExperiment(encoding, accessor, noise, circuits, contexts, "StabilizerState");
+      Decoding decoding({"MWPM"});
+      decoding.Initialize(encoding, noise, "Memory(AVG)");
+      std::map<std::string, std::set<std::string>> activeLabels;
+      const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
+      const auto& multipliers = noise.localization().GetEncodedLocalizedMultipliers();
+      for (std::size_t site = 0; site < schedule.size(); ++site) {
+        const auto& [location, channelIndex] = schedule[site];
+        const auto& physicalChannel = noise.GetChannel(channelIndex);
+        const double metric = noise.RelativePhysicalMetricValues() ? multipliers[site] * 1e-3 : multipliers[site];
+        const double infidelity = physicalChannel().ResolveChannelInfidelity(metric, 1, noise.GetPhysicalMetric());
+        for (const auto& [label, probability] : physicalChannel().GetSamplingDistribution(infidelity, 1, noise.GetDecompositionApproximationTolerance())) {
+          if (label != "I" && probability > 0.0) activeLabels[RotatedLocationKey(location)].insert(label);
+        }
+      }
+      if (n == 29) {
+        ASSERT_EQ(activeLabels.size(), schedule.size());
+        for (const auto& [location, labels] : activeLabels) {
+          EXPECT_EQ(labels.size(), GetStabilizerChannelCircuitLayouts(1).size() - 1U) << location;
+        }
+      }
+      for (const auto& circuitId : memoryComponents) {
+        const auto eigenstate = MemoryEigenstateFromCircuitId(circuitId);
+        const char axis = eigenstate[1];
+        const auto events = accessor.GetFaultOutcomesForInit(noise, "Memory", BuildRotatedMemoryInitialization(eigenstate));
+        std::map<std::string, std::size_t> failures;
+        std::map<std::set<std::string>, std::unordered_map<std::string, bool>> predictionsBySyndrome;
+        std::size_t checked = 0;
+        std::string firstFailure;
+        for (const auto& event : events) {
+          if (!activeLabels[RotatedLocationKey(event.circuitLocation)].contains(event.faultOperationType)) continue;
+          for (const auto& outcome : event.outcomes) {
+            if (outcome.probability <= 0.0) continue;
+            std::set<std::string> pattern;
+            for (const auto& detector : outcome.detectors) pattern.insert(FaultOutcomeDetectorKey(detector));
+            auto [prediction, inserted] = predictionsBySyndrome.try_emplace(pattern);
+            if (inserted) {
+              const auto decoded = decoding.DecodeWithContext(accessor, noise, circuitId, outcome.detectors);
+              for (const auto& [decoder, correction] : decoded) {
+                prediction->second[decoder] = RotatedLogicalFlipsAnticommuteWithAxis(correction, {0, 0}, axis);
+              }
+              ASSERT_EQ(prediction->second.size(), 1U);
+              ASSERT_TRUE(prediction->second.contains("MWPM"));
+            }
+            const bool actual = RotatedLogicalFlipsAnticommuteWithAxis(outcome.observables, {0, 0}, axis);
+            for (const auto& [decoder, predicted] : prediction->second) {
+              if (actual == predicted) continue;
+              ++failures[decoder];
+              if (firstFailure.empty()) firstFailure = decoder + ": " + event.faultOperationType + " at " + RotatedLocationKey(event.circuitLocation) + " branch=" + std::to_string(outcome.branchId);
+            }
+            ++checked;
+          }
+        }
+        ASSERT_GT(checked, 0U);
+        EXPECT_EQ(failures["MWPM"], 0U) << "axis=" << axis << " checked=" << checked << " " << firstFailure;
+      }
+    }
   }
 }
 

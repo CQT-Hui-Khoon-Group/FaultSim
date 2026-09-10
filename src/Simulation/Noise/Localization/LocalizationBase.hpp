@@ -306,6 +306,10 @@ class LocalizationBase {
     ///        values are matched using the existing scientific-notation directory names while
     ///        sampling retains the cached reference precision. Missing coverage throws instead
     ///        of constructing unsampled references.
+    /// @param componentCircuitIdentifiers Components sharing this initialized sampling model.
+    ///        During simulation preparation, complete validated partitions are also persisted
+    ///        for these identifiers. Existing partitions retain precedence; identical snapshots
+    ///        are not duplicated. Ignored when availableReferences restricts collation.
     /// @return A vector of doubles representing selected noise parameters.
     ////////////////////////////////////////////////////////////
     std::vector<double> GetNoiseParameters(
@@ -313,7 +317,8 @@ class LocalizationBase {
         const Noise& noise,
         const Encoding& encoding,
         double minimumRejectionAcceptance,
-        const std::optional<std::vector<double>>& availableReferences = std::nullopt) const;
+        const std::optional<std::vector<double>>& availableReferences = std::nullopt,
+        const std::vector<std::string>& componentCircuitIdentifiers = {}) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the reference assigned to a configured physical-metric target.

@@ -804,14 +804,14 @@ const std::unordered_map<std::string, Eigen::MatrixXcd>& GetTwoQubitCliffordOper
 
           if (operationLabel == "CNOT") {
             if (qubits[0][0] == 0 && qubits[1][0] == 1) {
-              operatorMatrix *= CNOT_01;
+              operatorMatrix = CNOT_01 * operatorMatrix;
             } else if (qubits[0][0] == 1 && qubits[1][0] == 0) {
-              operatorMatrix *= CNOT_10;
+              operatorMatrix = CNOT_10 * operatorMatrix;
             }
           } else if (operationLabel == "iSWAP") {
-            operatorMatrix *= I_SWAP;
+            operatorMatrix = I_SWAP * operatorMatrix;
           } else if (operationLabel == "SWAP") {
-            operatorMatrix *= SWAP;
+            operatorMatrix = SWAP * operatorMatrix;
           } else {
             const Eigen::MatrixXcd& singleQubitOperator =
                 singleQubitCliffordOperators.at(operationLabel);
@@ -825,7 +825,7 @@ const std::unordered_map<std::string, Eigen::MatrixXcd>& GetTwoQubitCliffordOper
                 throw std::invalid_argument(
                     "GetTwoQubitCliffordOperators: invalid qubit index.");
               }
-              operatorMatrix *= embeddedOperator;
+              operatorMatrix = embeddedOperator * operatorMatrix;
             }
           }
         }
@@ -2105,15 +2105,71 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
     }
     validSolution = ValidateSolution();
   }
+  // Restart with different row scaling before treating a numerical status as
+  // evidence that the restricted representation is unavailable.
+  for (const int scaling : {0, 1}) {
+    if (validSolution && (model.status() == 0 ||
+        (!includeDominantChannel && dominantChannelDistance <= solverPrimalTolerance))) {
+      break;
+    }
+    model.scaling(scaling);
+    model.allSlackBasis(true);
+    model.primal();
+    validSolution = ValidateSolution();
+  }
   const bool validatedWeakNoiseSolution =
       !includeDominantChannel &&
       dominantChannelDistance <=
           solverPrimalTolerance &&
       validSolution;
-  if (!(model.status() == 0 &&
+  const bool solvedLinearProgram =
+      (model.status() == 0 &&
         model.problemStatus() == 0 &&
-        validSolution) &&
-      !validatedWeakNoiseSolution) {
+        validSolution) || validatedWeakNoiseSolution;
+  std::unordered_map<std::string, double> distribution;
+  if (!solvedLinearProgram && dominantChannelLabel == "I" &&
+      !includeDominantChannel && numChannels > 1 && solverNumChannels - 1 <= numPTMEntries) {
+    // A full-column-rank residual basis has no coefficient freedom to optimize.
+    // Do not replace minimum-negativity optimization on an underdetermined basis
+    // with a minimum-norm least-squares solution.
+    Eigen::MatrixXd residualBasis(numPTMEntries, solverNumChannels - 1);
+    Eigen::Index index = 0;
+    for (const auto& label : channelLabels) {
+      if (label != "I") {
+        residualBasis.col(index++) = (relevantBasisChannelPTMs.at(label) - dominantChannelPTM).reshaped();
+      }
+    }
+    const auto decomposition = residualBasis.completeOrthogonalDecomposition();
+    if (decomposition.rank() == residualBasis.cols()) {
+      const Eigen::VectorXd coefficients = decomposition.solve(deltaVector);
+      const double fallbackGamma = coefficients.sum();
+      const double fallbackScaledAlpha = alphaScale / fallbackGamma;
+      const Eigen::VectorXd normalizedTarget = (channelVector - (1.0 - fallbackGamma) * dominantVector) / fallbackGamma;
+      const double reconstructionError = (residualBasis * coefficients - deltaVector).norm();
+      const double normalizedError =
+          reconstructionError /
+          (fallbackGamma * std::max(1.0, normalizedTarget.norm()));
+      bool finiteCoefficients = true;
+      for (Eigen::Index coefficientIndex = 0; coefficientIndex < coefficients.size(); ++coefficientIndex) {
+        finiteCoefficients = finiteCoefficients && IsFiniteDistributionDouble(coefficients(coefficientIndex));
+      }
+      if (finiteCoefficients && IsFiniteDistributionDouble(fallbackGamma) && fallbackGamma > 0.0 &&
+          IsFiniteDistributionDouble(fallbackScaledAlpha) && IsFiniteDistributionDouble(normalizedError) &&
+          reconstructionError <= solverPrimalTolerance &&
+          normalizedError <= 1e-7 &&
+          fallbackScaledAlpha >= lowerBounds.back() - solverPrimalTolerance &&
+          fallbackScaledAlpha <= upperBounds.back() + solverPrimalTolerance) {
+        distribution["I"] = 1.0 - fallbackGamma;
+        index = 0;
+        for (const auto& label : channelLabels) {
+          if (label != "I") {
+            distribution[label] = coefficients(index++);
+          }
+        }
+      }
+    }
+  }
+  if (!solvedLinearProgram && distribution.empty()) {
     throw std::runtime_error(
         "CalculateChannelDistribution: CLP did not return a feasible channel decomposition. "
         "status=" + std::to_string(model.status()) +
@@ -2122,27 +2178,28 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
         ", validation_failure=" + validationFailure + ".");
   }
 
-  // Extract solution and reconstruct distribution
-  const double* solution = model.primalColumnSolution();
+  if (solvedLinearProgram) {
+    // Extract solution and reconstruct distribution.
+    const double* solution = model.primalColumnSolution();
 
-  const double scaledAlpha = solution[numVars - 1];
-  const double alpha = scaledAlpha / alphaScale;
-  double gamma = 1.0 / (alpha);
+    const double scaledAlpha = solution[numVars - 1];
+    const double alpha = scaledAlpha / alphaScale;
+    double gamma = 1.0 / (alpha);
 
-  std::unordered_map<std::string, double> distribution;
-  int colIndex = 0;
-  for (const std::string& channelLabel : channelLabels) {
-    if (!includeDominantChannel && channelLabel == dominantChannelLabel) {
-      distribution[channelLabel] = 1.0 - gamma;
-      continue;
+    int colIndex = 0;
+    for (const std::string& channelLabel : channelLabels) {
+      if (!includeDominantChannel && channelLabel == dominantChannelLabel) {
+        distribution[channelLabel] = 1.0 - gamma;
+        continue;
+      }
+      double proxyWeight = solution[colIndex] - solution[colIndex + 1];
+      double quasiWeight = gamma * proxyWeight;
+      if (includeDominantChannel && channelLabel == dominantChannelLabel) {
+        quasiWeight += 1.0 - gamma;
+      }
+      distribution[channelLabel] = quasiWeight;
+      colIndex += 2;
     }
-    double proxyWeight = solution[colIndex] - solution[colIndex + 1];
-    double quasiWeight = gamma * proxyWeight;
-    if (includeDominantChannel && channelLabel == dominantChannelLabel) {
-      quasiWeight += 1.0 - gamma;
-    }
-    distribution[channelLabel] = quasiWeight;
-    colIndex += 2;
   }
   PruneDistributionByThreshold(distribution, DISTRIBUTION_PRUNE_THRESHOLD);
 

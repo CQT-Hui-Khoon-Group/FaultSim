@@ -146,6 +146,8 @@ class Experiment {
     ///
     /// When @c useRejectionSampling is true, returns sparse references from localization;
     /// otherwise returns @c GenerateRange(min, max, resolution) from the circuit noise range.
+    /// Simulation preparation also saves reference coverage under the component identifiers
+    /// of jointly simulated circuits, allowing independent component collation.
     ///
     /// @param decoderName When nonempty, selects only references with nonempty raw strata for
     ///        this decoder; uncovered targets throw rather than creating unsampled references.
@@ -279,6 +281,10 @@ class Experiment {
     /// the decoder advertises distance preservation and the estimated fault-probability
     /// scaling leaves a suppression-order deficit. This requires at least two projected
     /// distributions and distinct asymptotes; otherwise the ordinary logistic fit is used.
+    /// Constrained optimization starts from the ordinary fitted parameters clipped to its
+    /// bounds. The scale has a positive numerical lower bound, independent of the physical
+    /// range's expected fault counts. Both projected-order and endpoint constraints are
+    /// checked after optimization; infeasible results are rejected with constraint details.
     /// Curve samples retain their common sample index across fault counts during projection.
     /// Fitted-grid percentile selection operates on copies so it does not reorder those samples.
     /// Without fitted-curve samples, conditional-distribution samples reuse nominal fidelities

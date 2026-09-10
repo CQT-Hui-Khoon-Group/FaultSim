@@ -139,6 +139,41 @@ PauliOperator ErrorCorrectionCodeBase::EncodeObservable(
   return observable;
 }
 
+void ErrorCorrectionCodeBase::ResolveFaultOutcomeLogicalMeasurements(
+    Simulator& state,
+    const PauliEigenstate& initialization) const {
+  for (const auto& logicalQubit : logicalQubits) {
+    const auto it = initialization.find(logicalQubit);
+    const char axis = it == initialization.end() ? 'Z' : it->second.first;
+    const auto pauli = EncodeObservable({false, {{logicalQubit, axis}}});
+    if (std::abs(state().PeekPauliExpectation(pauli)) > 1.0 - 1e-6) continue;
+    const std::map<QubitCoordinates, char> support(pauli.second.begin(), pauli.second.end());
+    CircuitLayout basis, inverse;
+    std::vector<QubitCoordinates> qubits;
+    for (const auto& [qubit, letter] : support) {
+      if (letter == 'I') continue;
+      qubits.push_back(qubit);
+      if (letter == 'Y') basis.push_back({{"St", {qubit}}});
+      if (letter == 'X' || letter == 'Y') basis.push_back({{"H", {qubit}}});
+      if (letter == 'X' || letter == 'Y') inverse.insert(inverse.begin(), {{"H", {qubit}}});
+      if (letter == 'Y') inverse.insert(inverse.begin() + 1, {{"S", {qubit}}});
+    }
+    if (qubits.empty()) throw std::logic_error("Fault-outcome logical readout has empty nondeterministic support.");
+    CircuitLayout readout = basis;
+    for (std::size_t index = 1; index < qubits.size(); ++index) readout.push_back({{"CNOT", {qubits[index], qubits.front()}}});
+    readout.push_back({{"MZ", {qubits.front()}}});
+    for (std::size_t index = qubits.size(); index > 1; --index) readout.push_back({{"CNOT", {qubits[index - 1], qubits.front()}}});
+    readout.insert(readout.end(), inverse.begin(), inverse.end());
+    state().Evolve({readout});
+  }
+}
+
+const Simulator* ErrorCorrectionCodeBase::GetDetectorReferenceState(const PauliEigenstate& initialization) const {
+  if (activeFaultOutcomeReferenceState != nullptr) return activeFaultOutcomeReferenceState;
+  const auto cached = encodedIdealInitalizationStates.find(initialization);
+  return cached == encodedIdealInitalizationStates.end() ? nullptr : &cached->second;
+}
+
 std::vector<Detector> ErrorCorrectionCodeBase::ExtractDecoderDetectorFlips(
     const Simulator& state,
     const PauliEigenstate& referenceInitialization) const {
@@ -243,7 +278,8 @@ const std::vector<FaultEvent>& ErrorCorrectionCodeBase::GetFaultOutcomesForConte
   }
   if (!clearedFaultOutcomes) {
     const auto cachedIt = faultOutcomesByInitKey.find(contextKey);
-    if (cachedIt != faultOutcomesByInitKey.end()) {
+    if (cachedIt != faultOutcomesByInitKey.end() &&
+        FaultOutcomeCacheCoversLocalization(cachedIt->second, noise)) {
       faultOutcomes = cachedIt->second;
       return faultOutcomes;
     }
@@ -347,15 +383,36 @@ FaultEvent ErrorCorrectionCodeBase::BuildFaultOutcomeBranch(
     const PauliEigenstate& referenceInitialization,
     const PauliOperator& observable,
     const std::string& simulatorIdentifier,
+    const Simulator& referenceState,
     std::mutex& extractionMutex) {
   FaultEvent faultEvent;
   faultEvent.faultOperationType = branch.operationLabel;
   faultEvent.circuitLocation = branch.circuitLocation;
+  SampledFaultConfiguration faultConfiguration;
+  auto& cycle = faultConfiguration[branch.circuitLocation.cycleIndex];
+  auto& slot = branch.prePostSlot == 0 ? cycle.first : cycle.second;
+  slot.first.push_back(branch.siteIndex);
+  slot.second.push_back(branch.operationLabelIndex);
+  faultEvent.outcomes = BuildFaultConfigurationOutcomes(
+      faultConfiguration, noise, initialization, referenceInitialization, observable,
+      simulatorIdentifier, referenceState, extractionMutex);
+  return faultEvent;
+}
+
+std::vector<FaultOutcome> ErrorCorrectionCodeBase::BuildFaultConfigurationOutcomes(
+    const SampledFaultConfiguration& faultConfiguration,
+    const Noise& noise,
+    const PauliEigenstate& initialization,
+    const PauliEigenstate& referenceInitialization,
+    const PauliOperator& observable,
+    const std::string& simulatorIdentifier,
+    const Simulator& referenceState,
+    std::mutex& extractionMutex) {
 
   const auto SimulateBranch = [&](const std::vector<bool>& forcedOutcomes) {
     Simulator state(simulatorIdentifier, encodedQubitCount);
     if (!noisyInitalization) {
-      state = encodedIdealInitalizationStates.at(referenceInitialization);
+      state = referenceState;
       const auto& priorMeasurements = state().GetMeasurementRegister();
       if (!priorMeasurements.empty()) {
         state().SetCycleIndex(priorMeasurements.rbegin()->first + 1);
@@ -370,13 +427,6 @@ FaultEvent ErrorCorrectionCodeBase::BuildFaultOutcomeBranch(
       forcedEigenvalues.push_back(measuredOne ? std::int8_t{-1} : std::int8_t{1});
     }
     state().BeginConditionedMeasurements(std::move(forcedEigenvalues));
-
-    SampledFaultConfiguration faultConfiguration;
-    auto& cycleFaultConfiguration = faultConfiguration[branch.circuitLocation.cycleIndex];
-    auto& cycleFaults = branch.prePostSlot == 0 ?
-        cycleFaultConfiguration.first : cycleFaultConfiguration.second;
-    cycleFaults.first.push_back(branch.siteIndex);
-    cycleFaults.second.push_back(branch.operationLabelIndex);
 
     std::size_t endingCycleIndex = encodedCircuit.size();
     if (noisyObservables && endingCycleIndex > 0) {
@@ -399,8 +449,17 @@ FaultEvent ErrorCorrectionCodeBase::BuildFaultOutcomeBranch(
     FaultOutcome outcome;
     {
       std::lock_guard lock(extractionMutex);
-      outcome.detectors = ExtractDecoderDetectorFlips(state, referenceInitialization);
-      outcome.observables = ExtractObservableFlips(state, referenceInitialization);
+      const auto* previousReference = activeFaultOutcomeReferenceState;
+      activeFaultOutcomeReferenceState = noisyInitalization ? nullptr : &referenceState;
+      try {
+        outcome.detectors = ExtractDecoderDetectorFlips(state, referenceInitialization);
+        ResolveFaultOutcomeLogicalMeasurements(state, referenceInitialization);
+        outcome.observables = ExtractObservableFlips(state, referenceInitialization);
+      } catch (...) {
+        activeFaultOutcomeReferenceState = previousReference;
+        throw;
+      }
+      activeFaultOutcomeReferenceState = previousReference;
     }
     return std::pair{
         std::move(outcome),
@@ -613,16 +672,58 @@ FaultEvent ErrorCorrectionCodeBase::BuildFaultOutcomeBranch(
     outcomeClasses = std::move(nextClasses);
   }
 
-  faultEvent.outcomes.reserve(outcomeClasses.size());
+  std::vector<FaultOutcome> outcomes;
+  outcomes.reserve(outcomeClasses.size());
   std::uint64_t branchId = 0;
   for (const auto& [key, weightedParity] : outcomeClasses) {
     (void)key;
     FaultOutcome outcome = FromParity(weightedParity.first);
     outcome.probability = weightedParity.second;
     outcome.branchId = branchId++;
-    faultEvent.outcomes.push_back(std::move(outcome));
+    outcomes.push_back(std::move(outcome));
   }
-  return faultEvent;
+  return outcomes;
+}
+
+
+std::vector<FaultOutcome> ErrorCorrectionCodeBase::ComputeFaultConfigurationOutcomes(
+    const SampledFaultConfiguration& faultConfiguration,
+    const Noise& noise,
+    const PauliEigenstate& initialization,
+    const PauliOperator& observable) {
+  if (uninitialized) {
+    throw std::logic_error("ErrorCorrectionCodeBase::ComputeFaultConfigurationOutcomes: encoding is not initialized.");
+  }
+  const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
+  const auto& labels = GetSerializedFaultOperationLabelTable();
+  std::set<std::size_t> usedSites;
+  for (const auto& [cycle, slots] : faultConfiguration) {
+    for (const bool before : {true, false}) {
+      const auto& slot = before ? slots.first : slots.second;
+      if (slot.first.size() != slot.second.size()) {
+        throw std::invalid_argument("ErrorCorrectionCodeBase::ComputeFaultConfigurationOutcomes: fault vector size mismatch.");
+      }
+      for (std::size_t index = 0; index < slot.first.size(); ++index) {
+        const auto site = slot.first[index];
+        if (site >= schedule.size() || slot.second[index] >= labels.size()) {
+          throw std::invalid_argument("ErrorCorrectionCodeBase::ComputeFaultConfigurationOutcomes: invalid fault index.");
+        }
+        const auto& location = schedule[site].first;
+        if (location.cycleIndex != cycle || !usedSites.insert(site).second ||
+            (noise.localization().GetEncodedLocalizedNoisePlacement(site) == NoisePlacement::before) != before ||
+            !GetStabilizerChannelCircuitLayouts(location.qubits.size()).contains(labels[slot.second[index]])) {
+          throw std::invalid_argument("ErrorCorrectionCodeBase::ComputeFaultConfigurationOutcomes: inconsistent fault location or operation.");
+        }
+      }
+    }
+  }
+  const std::string simulatorIdentifier = "StabilizerState";
+  Simulator referenceState(simulatorIdentifier, encodedQubitCount);
+  if (!noisyInitalization) referenceState = EncodeState(initialization, const_cast<Noise&>(noise), simulatorIdentifier);
+  std::mutex extractionMutex;
+  return BuildFaultConfigurationOutcomes(
+      faultConfiguration, noise, initialization, initialization, observable,
+      simulatorIdentifier, referenceState, extractionMutex);
 }
 
 std::vector<FaultEvent> ErrorCorrectionCodeBase::ComputeFaultOutcomes(
@@ -631,10 +732,9 @@ std::vector<FaultEvent> ErrorCorrectionCodeBase::ComputeFaultOutcomes(
     const PauliOperator& observable) {
   const std::string simulatorIdentifier = "StabilizerState";
   PauliEigenstate referenceInitialization = initialization;
-  if (!noisyInitalization && !encodedIdealInitalizationStates.contains(referenceInitialization)) {
-    encodedIdealInitalizationStates.emplace(
-        referenceInitialization,
-        EncodeState(referenceInitialization, const_cast<Noise&>(noise), simulatorIdentifier));
+  Simulator referenceState(simulatorIdentifier, encodedQubitCount);
+  if (!noisyInitalization) {
+    referenceState = EncodeState(referenceInitialization, const_cast<Noise&>(noise), simulatorIdentifier);
   }
 
   const auto& localizedSchedule = noise.localization().GetEncodedLocalizedSchedule();
@@ -695,6 +795,7 @@ std::vector<FaultEvent> ErrorCorrectionCodeBase::ComputeFaultOutcomes(
           referenceInitialization,
           observable,
           simulatorIdentifier,
+          referenceState,
           extractionMutex);
       progressBar.EndTask(progressTag);
     }
@@ -719,6 +820,7 @@ std::vector<FaultEvent> ErrorCorrectionCodeBase::ComputeFaultOutcomes(
                 referenceInitialization,
                 observable,
                 simulatorIdentifier,
+                referenceState,
                 extractionMutex);
           } catch (...) {
             {

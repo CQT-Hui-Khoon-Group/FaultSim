@@ -1536,6 +1536,64 @@ TEST_F(ChannelImplementationsStandaloneTest, TwoQubitAmplitudeDampingTensorAvera
 }
 
 ////////////////////////////////////////////////////////////
+/// @brief Two-qubit damping/rotation mixtures retain validated references through support expansion and reload.
+/// @details Uses isolated resources to exercise construction even on a warm test run.
+///          Checks reference support, normalization, and reconstruction; verifies
+///          region reload equality and target reconstruction across nearby weak-noise strengths.
+////////////////////////////////////////////////////////////
+TEST_F(ChannelImplementationsStandaloneTest, TwoQubitMixtureStableReferencesReconstructAndReload) {
+    ScopedResourcesPath scopedResources(
+        std::filesystem::temp_directory_path() /
+        "FaultSimTwoQubitMixtureStableReferences");
+    const std::tuple<double, double, std::size_t> noiseRange{1e-5, 1e-1, 8};
+    Mixture channel("1|AmplitudeDamping|1|Unitary(Z)", noiseRange);
+    const auto regions = channel.GetStableChannelDistributionRegions(2);
+    const auto& basis = GetStabilizerChannelPTMs(2);
+    ASSERT_FALSE(regions.empty());
+    for (const auto& region : regions) {
+        const auto& distribution = region.referenceDistribution;
+        ASSERT_TRUE(distribution.contains("I"));
+        const double gamma = 1.0 - distribution.at("I");
+        ASSERT_GT(gamma, 0.0);
+        Eigen::MatrixXd reconstructedResidual = Eigen::MatrixXd::Zero(16, 16);
+        double weightSum = 0.0;
+        for (const auto& [label, weight] : distribution) {
+            ASSERT_TRUE(basis.contains(label));
+            ASSERT_TRUE(std::isfinite(weight));
+            weightSum += weight;
+            if (label != "I") {
+                EXPECT_GE(std::abs(weight / gamma), 1e-12);
+                reconstructedResidual += (weight / gamma) * basis.at(label);
+            }
+        }
+        const auto target = channel.GetPauliTransferMatrix(
+            RepresentativeDouble(region.referenceChannelInfidelityLane), 2);
+        const Eigen::MatrixXd targetResidual = (target - distribution.at("I") * basis.at("I")) / gamma;
+        EXPECT_NEAR(weightSum, 1.0, 1e-10);
+        EXPECT_LE((reconstructedResidual - targetResidual).norm() / std::max(1.0, targetResidual.norm()), 1e-7);
+    }
+
+    Mixture reloaded("1|AmplitudeDamping|1|Unitary(Z)", noiseRange);
+    const auto& reloadedRegions = reloaded.GetStableChannelDistributionRegions(2);
+    ASSERT_EQ(reloadedRegions.size(), regions.size());
+    for (std::size_t index = 0; index < regions.size(); ++index) {
+        EXPECT_EQ(reloadedRegions[index].minimumChannelInfidelityLane, regions[index].minimumChannelInfidelityLane);
+        EXPECT_EQ(reloadedRegions[index].maximumChannelInfidelityLaneExclusive, regions[index].maximumChannelInfidelityLaneExclusive);
+        EXPECT_EQ(reloadedRegions[index].referenceChannelInfidelityLane, regions[index].referenceChannelInfidelityLane);
+        EXPECT_EQ(reloadedRegions[index].referenceDistribution, regions[index].referenceDistribution);
+    }
+    for (const double infidelity : {1e-5, 1.9e-5, 1.910952975e-5, 2e-5, 2.0644609255e-5, 2.1e-5, 1e-3}) {
+        const auto distribution = reloaded.GetQuasiDistribution(infidelity, 2);
+        Eigen::MatrixXd reconstructed = Eigen::MatrixXd::Zero(16, 16);
+        for (const auto& [label, weight] : distribution) {
+            ASSERT_TRUE(basis.contains(label));
+            reconstructed += weight * basis.at(label);
+        }
+        EXPECT_LE((reloaded.GetPauliTransferMatrix(infidelity, 2) - reconstructed).norm(), 1e-8);
+    }
+}
+
+////////////////////////////////////////////////////////////
 /// @brief Verify stable generic distribution cache regenerates invalid files.
 ////////////////////////////////////////////////////////////
 TEST_F(ChannelImplementationsStandaloneTest, StableGenericDistributionCacheRegeneratesInvalidFiles) {

@@ -428,7 +428,8 @@ struct FaultOutcome {
     /// Raw stabilizer-measurement strings with the same parity effects are
     /// combined into one class and contribute to its conditional probability. Generated fault
     /// outcomes are stored in deterministic parity-key order, so the outcome-vector index is the
-    /// persistent branch identity used by the fault-outcome cache.
+    /// persistent branch identity used by the fault-outcome cache. This identity is
+    /// local to its preparation/readout context and must not join different probes.
     ////////////////////////////////////////////////////////////
     std::uint64_t branchId = 0;
 };

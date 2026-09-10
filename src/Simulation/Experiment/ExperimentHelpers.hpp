@@ -419,7 +419,7 @@ struct ProjectedOrderFitContext {
   double asymptoteTop = 1.0;
 
   ////////////////////////////////////////////////////////////
-  /// @brief Canonical logical fidelity approached at large fault count.
+  /// @brief Logical fidelity approached at large fault count, supplied by endpoint selection.
   ////////////////////////////////////////////////////////////
   double asymptoteBottom = 0.5;
 
@@ -464,10 +464,18 @@ void LogisticFixedAsymptotes(
 /// `values[0]` is the weighted fault-data objective.
 /// `values[1]` is the projected-order error normalized by its tolerance.
 /// `values[2]` is the normalized endpoint excess.
+/// Projected infidelity is accumulated from logistic losses directly, preserving positive
+/// values below machine epsilon without subtracting projected fidelity from the ideal.
+/// Positive physical points with zero representable loss are omitted from the log-log
+/// regression. Fewer than two informative points yield order zero, not a fitted slope.
+/// Finite nonpositive physical points are excluded from this order calculation.
+/// Probability sums tolerate absolute roundoff up to 1e-8; distributions are not renormalized.
 ///
 /// @param parameters Logistic parameters in the order `{B, C, G}`.
 /// @param values Output objective and normalized nonlinear constraints.
 /// @param context Pointer to a `ProjectedOrderFitContext`.
+/// @throws std::runtime_error For invalid logistic parameters, non-finite physical points,
+///         negative or non-finite probabilities, non-normalized distributions, or invalid losses.
 ////////////////////////////////////////////////////////////
 void ProjectedOrderLogisticObjective(
     const alglib::real_1d_array& parameters,

@@ -631,6 +631,12 @@ class ChannelBase {
     /// required witness labels, and partitions the validated WRST domain into
     /// contiguous half-open regions that pass continuation and sampled interior
     /// checks. These are numerical checks, not an exhaustive test of every lane.
+    /// When support expansion recovers all unrestricted labels, reuses their
+    /// coefficients if reconstruction passes, then applies the same reference
+    /// cleanup and region checks. Compact support selection retains only
+    /// validated solutions. Restricted solves share CalculateChannelDistribution()
+    /// numerical recovery with runtime continuation, amplifying weak-noise
+    /// residuals before solving and rescaling the resulting coefficients.
     ///
     /// @param numQubits Channel arity.
     /// @param maximumChannelInfidelity Requested upper WRST infidelity, capped by

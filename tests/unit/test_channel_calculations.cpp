@@ -1364,6 +1364,20 @@ TEST_F(ChannelCalculationsTest, DominantProxyTermUsesFinalWeightDistanceBand) {
 }
 
 ////////////////////////////////////////////////////////////
+/// @brief Solver recovery rejects a target outside an independent restricted basis.
+/// @details An I/X basis cannot represent a Z-error component, even with signed coefficients.
+////////////////////////////////////////////////////////////
+TEST_F(ChannelCalculationsTest, RestrictedDistributionRecoveryRejectsUnrepresentableTarget) {
+    const Eigen::MatrixXd identity = ComputePauliTransferMatrix({I});
+    const std::unordered_map<std::string, Eigen::MatrixXd> basis{
+        {"I", identity}, {"X", ComputePauliTransferMatrix({X})}};
+    const Eigen::MatrixXd target = 0.99 * identity + 0.01 * ComputePauliTransferMatrix({Z});
+    EXPECT_THROW(CalculateChannelDistribution(target, 0.01, basis), std::runtime_error);
+    EXPECT_THROW(CalculateRestrictedChannelDistribution(
+        target, 0.01, {{"I", 0.99}, {"X", 0.01}}, basis), std::runtime_error);
+}
+
+////////////////////////////////////////////////////////////
 /// @brief Verify channel distribution allows proxy l1 above former cap.
 ////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, ChannelDistributionAllowsProxyL1AboveFormerCap) {

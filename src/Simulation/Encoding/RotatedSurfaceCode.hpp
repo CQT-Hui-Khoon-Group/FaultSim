@@ -381,6 +381,8 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// Ideal-SPAM composite memory rows may share the same noisy body while using
     /// different logical readout bases. This override trains MWPM against those
     /// readout contexts and stores them under a body-derived cache identity.
+    /// For ideal memory, joins X/Z probes by physical event and detector pattern,
+    /// requiring consistent probabilities and unambiguous logical correction parity.
     ///
     /// @param noise Noise model with initialized localization.
     /// @param circuitIdentifier Circuit identifier from the owning circuit.
@@ -441,6 +443,28 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     std::unique_ptr<EncodingBase> Clone() const override;
 
   protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Combines ideal-memory probes by physical fault and detector parity.
+    ///
+    /// Branch identifiers are local to each probe. Outcomes with equal detector
+    /// patterns are grouped within each probe and their probabilities are summed.
+    /// Groups are joined only when their probabilities agree and each probe
+    /// determines a unique logical parity. The primary probe validates the result;
+    /// its individual branches and synthetic boundary events are retained.
+    ///
+    /// @param primaryFaults Outcomes whose detectors, probabilities, and identifiers are retained.
+    /// @param xFaults Outcomes measured in the logical X basis.
+    /// @param zFaults Outcomes measured in the logical Z basis.
+    /// @param primaryInitialization Primary logical preparation; omitted qubits use Z.
+    /// @return Outcomes with joint X/Z correction components.
+    /// @throws std::runtime_error If probe distributions cannot be joined consistently.
+    ////////////////////////////////////////////////////////////
+    static std::vector<FaultEvent> CombineMemoryProbeOutcomes(
+        const std::vector<FaultEvent>& primaryFaults,
+        const std::vector<FaultEvent>& xFaults,
+        const std::vector<FaultEvent>& zFaults,
+        const PauliEigenstate& primaryInitialization);
+
     ////////////////////////////////////////////////////////////
     /// @brief Maps a logical Pauli observable onto rotated-patch representatives.
     ///
@@ -711,6 +735,8 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Binds registered syndrome records to simulator cycles.
+    /// @details Uses the active fault-extraction reference when present; ordinary decoding
+    ///          obtains the initialization measurement prefix from its cached trial state.
     ///
     /// @param state Simulator measurement register to inspect.
     /// @param referenceInitialization Exact ideal initialization prefix, when known.
@@ -800,7 +826,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// recomputing the ideal circuit for every fault branch.
     ///
     /// @param referenceInitialization Logical preparation used for the ideal run.
-    /// @return Detector identities from the cached ideal-state evolution, or an empty
+    /// @return Detector identities from the active extraction or cached trial reference, or an empty
     /// baseline when the requested ideal initialization is unavailable.
     ////////////////////////////////////////////////////////////
     std::vector<Detector> CleanDetectorBaseline(

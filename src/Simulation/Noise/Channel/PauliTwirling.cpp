@@ -117,7 +117,7 @@ std::vector<Eigen::MatrixXcd> PauliTwirling::GenerateKrausOperators(
 
 std::unordered_map<std::string, double> PauliTwirling::CalculateTwirledPauliDistribution(
     const std::vector<Eigen::MatrixXcd>& krausOperators,
-    std::size_t numQubits) const {
+    std::size_t numQubits) {
   if (krausOperators.empty()) {
     throw std::runtime_error(
         "PauliTwirling::CalculateTwirledPauliDistribution: no Kraus operators provided.");
