@@ -748,6 +748,7 @@ void ProjectedOrderLogisticObjective(
   logChannelInfidelities.reserve(fitContext->projectedFaultDistributions.size());
   logLogicalInfidelities.reserve(fitContext->projectedFaultDistributions.size());
   orderWeights.reserve(fitContext->projectedFaultDistributions.size());
+  std::vector<double> lossFractions;
 
   for (const auto& [channelInfidelity, faultDistribution] : fitContext->projectedFaultDistributions) {
     if (!std::isfinite(channelInfidelity)) {
@@ -763,11 +764,23 @@ void ProjectedOrderLogisticObjective(
       if (!std::isfinite(probability) || probability < 0.0) {
         throw std::runtime_error("ProjectedOrderLogisticObjective: invalid fault probability");
       }
+      if (probability == 0.0) {
+        continue;
+      }
       const double transitionedFaultCount = (faultCount > fitContext->shiftFaultCountLeft)
           ? std::max(0.0, faultCount - fitContext->shiftFaultCountLeft - shiftB)
           : 0.0;
       if (transitionedFaultCount > 0.0) {
-        const double lossFraction = 1.0 / (1.0 + std::pow(scaleC / transitionedFaultCount, steepnessG));
+        if (faultCount >= lossFractions.size()) {
+          if (faultCount >= lossFractions.max_size()) {
+            throw std::length_error("ProjectedOrderLogisticObjective: fault count exceeds lookup capacity");
+          }
+          lossFractions.resize(faultCount + 1, -1.0);
+        }
+        double& lossFraction = lossFractions[faultCount];
+        if (lossFraction < 0.0) {
+          lossFraction = 1.0 / (1.0 + std::pow(scaleC / transitionedFaultCount, steepnessG));
+        }
         logicalInfidelity += probability * (fitContext->asymptoteTop - fitContext->asymptoteBottom) * lossFraction;
       }
       probabilitySum += probability;

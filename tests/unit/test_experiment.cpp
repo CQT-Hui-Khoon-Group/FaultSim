@@ -36,6 +36,154 @@
 namespace {
 
 ////////////////////////////////////////////////////////////
+/// @brief Reference objective that evaluates every nonzero probability term without loss reuse.
+/// @param parameters Candidate logistic shape parameters.
+/// @param values Receives the data objective, projected-order constraint, and endpoint constraint.
+/// @param context Fit inputs used by the reference and production callbacks.
+/// @details Retains the direct per-entry calculation to check optimized evaluations independently
+///          across parameter changes, distribution changes, and concurrent calls.
+////////////////////////////////////////////////////////////
+void EvaluateUncachedProjectedOrderObjective(
+    const alglib::real_1d_array& parameters,
+    alglib::real_1d_array& values,
+    void* context) {
+  auto* fitContext = static_cast<ProjectedOrderFitContext*>(context);
+  const double shiftB = parameters[0];
+  const double scaleC = parameters[1];
+  const double steepnessG = parameters[2];
+
+  if (!std::isfinite(shiftB) || !std::isfinite(scaleC) || !std::isfinite(steepnessG) ||
+      scaleC <= 0.0 || steepnessG <= 0.0) {
+    throw std::runtime_error("ProjectedOrderLogisticObjective: invalid logistic parameters");
+  }
+
+  std::vector<double> logChannelInfidelities;
+  std::vector<double> logLogicalInfidelities;
+  std::vector<double> orderWeights;
+  logChannelInfidelities.reserve(fitContext->projectedFaultDistributions.size());
+  logLogicalInfidelities.reserve(fitContext->projectedFaultDistributions.size());
+  orderWeights.reserve(fitContext->projectedFaultDistributions.size());
+
+  for (const auto& [channelInfidelity, faultDistribution] : fitContext->projectedFaultDistributions) {
+    if (!std::isfinite(channelInfidelity)) {
+      throw std::runtime_error("ProjectedOrderLogisticObjective: non-finite channel infidelity");
+    }
+    if (!(channelInfidelity > 0.0)) {
+      continue;
+    }
+    double logicalInfidelity = 0.0;
+    double probabilitySum = 0.0;
+    double expectedFaultCount = 0.0;
+    for (const auto& [faultCount, probability] : faultDistribution) {
+      if (!std::isfinite(probability) || probability < 0.0) {
+        throw std::runtime_error("ProjectedOrderLogisticObjective: invalid fault probability");
+      }
+      if (probability == 0.0) {
+        continue;
+      }
+      const double transitionedFaultCount = (faultCount > fitContext->shiftFaultCountLeft)
+          ? std::max(0.0, faultCount - fitContext->shiftFaultCountLeft - shiftB)
+          : 0.0;
+      if (transitionedFaultCount > 0.0) {
+        const double lossFraction = 1.0 / (1.0 + std::pow(scaleC / transitionedFaultCount, steepnessG));
+        logicalInfidelity += probability * (fitContext->asymptoteTop - fitContext->asymptoteBottom) * lossFraction;
+      }
+      probabilitySum += probability;
+      expectedFaultCount += probability * faultCount;
+    }
+
+    if (!std::isfinite(probabilitySum) || std::abs(probabilitySum - 1.0) > 1e-8 ||
+        !std::isfinite(logicalInfidelity) || logicalInfidelity < 0.0) {
+      throw std::runtime_error("ProjectedOrderLogisticObjective: invalid projected fault distribution or infidelity");
+    }
+    if (logicalInfidelity == 0.0) {
+      continue;
+    }
+    logChannelInfidelities.push_back(std::log(channelInfidelity));
+    logLogicalInfidelities.push_back(std::log(logicalInfidelity));
+    orderWeights.push_back(std::exp(-expectedFaultCount));
+  }
+
+  const double maximumOrderWeight = orderWeights.empty()
+      ? 0.0
+      : *std::max_element(orderWeights.begin(), orderWeights.end());
+  if (maximumOrderWeight > 0.0) {
+    for (double& orderWeight : orderWeights) {
+      orderWeight /= maximumOrderWeight;
+    }
+  }
+
+  double orderWeightSum = 0.0;
+  double weightedLogChannelMean = 0.0;
+  double weightedLogLogicalMean = 0.0;
+  for (std::size_t laneIndex = 0; laneIndex < logChannelInfidelities.size(); ++laneIndex) {
+    orderWeightSum += orderWeights[laneIndex];
+    weightedLogChannelMean += orderWeights[laneIndex] * logChannelInfidelities[laneIndex];
+    weightedLogLogicalMean += orderWeights[laneIndex] * logLogicalInfidelities[laneIndex];
+  }
+
+  double projectedOrder = 0.0;
+  if ((logChannelInfidelities.size() >= 2) && (orderWeightSum > 0.0)) {
+    weightedLogChannelMean /= orderWeightSum;
+    weightedLogLogicalMean /= orderWeightSum;
+    double weightedCovariance = 0.0;
+    double weightedChannelVariance = 0.0;
+    for (std::size_t laneIndex = 0; laneIndex < logChannelInfidelities.size(); ++laneIndex) {
+      const double centeredChannel =
+          logChannelInfidelities[laneIndex] - weightedLogChannelMean;
+      const double centeredLogical =
+          logLogicalInfidelities[laneIndex] - weightedLogLogicalMean;
+      weightedCovariance += orderWeights[laneIndex] * centeredChannel * centeredLogical;
+      weightedChannelVariance += orderWeights[laneIndex] * centeredChannel * centeredChannel;
+    }
+    if (weightedChannelVariance > std::numeric_limits<double>::epsilon()) {
+      projectedOrder = weightedCovariance / weightedChannelVariance;
+    }
+  }
+
+  double dataObjective = 0.0;
+  for (std::size_t rowIndex = 0; rowIndex < fitContext->faultCounts.size(); ++rowIndex) {
+    const std::size_t faultCount = fitContext->faultCounts[rowIndex];
+    const double fittedFidelity = (faultCount <= fitContext->shiftFaultCountLeft)
+        ? fitContext->asymptoteTop
+        : EvaluateFixedAsymptoteLogistic(
+              faultCount - fitContext->shiftFaultCountLeft,
+              fitContext->asymptoteTop,
+              fitContext->asymptoteBottom,
+              shiftB,
+              scaleC,
+              steepnessG);
+    const double residual = fittedFidelity - fitContext->observedFidelities[rowIndex];
+    dataObjective += fitContext->squaredResidualWeights[rowIndex] * residual * residual;
+  }
+
+  double endpointExcess = 0.0;
+  const double transitionAmplitude = fitContext->asymptoteTop - fitContext->asymptoteBottom;
+  if (fitContext->enforceEndpoint &&
+      (std::abs(transitionAmplitude) > std::numeric_limits<double>::epsilon())) {
+    const double shiftedEndpoint = (fitContext->endpointFaultCount > fitContext->shiftFaultCountLeft)
+        ? fitContext->endpointFaultCount - fitContext->shiftFaultCountLeft
+        : 0.0;
+    const double endpointFidelity = EvaluateFixedAsymptoteLogistic(
+        shiftedEndpoint,
+        fitContext->asymptoteTop,
+        fitContext->asymptoteBottom,
+        shiftB,
+        scaleC,
+        steepnessG);
+    endpointExcess = std::clamp(
+        (endpointFidelity - fitContext->asymptoteBottom) / transitionAmplitude,
+        0.0,
+        1.0);
+  }
+
+  values[0] = dataObjective;
+  values[1] =
+      (projectedOrder - fitContext->targetOrder) / fitContext->projectedOrderTolerance;
+  values[2] = endpointExcess / fitContext->endpointExcessLimit;
+}
+
+////////////////////////////////////////////////////////////
 /// @brief Parallel bootstrap batches preserve serial success order and the exact stopping attempt.
 ////////////////////////////////////////////////////////////
 TEST(BootstrapExecutionTest, PreservesAttemptOrderAndStoppingPointAcrossPolicies) {
@@ -815,6 +963,146 @@ TEST(ExperimentHelpersTest, ProjectedOrderObjectiveUsesAllLanesAndConstraints) {
     EXPECT_TRUE(std::isfinite(values[0]));
     EXPECT_TRUE(std::isfinite(values[1]));
     EXPECT_LE(values[2], 1.0);
+}
+
+///////////////////////////////////////////
+/// @brief Per-call loss reuse matches direct sums across changing parameters, supports, and asymptotes.
+///////////////////////////////////////////
+TEST(ExperimentHelpersTest, ProjectedOrderLossReuseMatchesUncachedObjective) {
+    ProjectedOrderFitContext context;
+    context.faultCounts = {2, 7, 20};
+    context.observedFidelities = {0.95, 0.75, 0.4};
+    context.squaredResidualWeights = {2.0, 3.0, 1.0};
+    context.projectedFaultDistributions = {
+        {1e-4, {{0, 0.98}, {2, 0.012}, {2, 0.008}, {5000, 0.0}}},
+        {1e-3, {{2, 0.03}, {0, 0.95}, {7, 0.02}, {400, 1e-220}}},
+        {1e-2, {{7, 0.1}, {2, 0.1}, {0, 0.8}, {5000, 1e-180}}}};
+    context.endpointFaultCount = 100;
+    context.targetOrder = 2.0;
+
+    for (std::size_t index = 0; index < 32; ++index) {
+        SCOPED_TRACE(index);
+        context.shiftFaultCountLeft = index % 4;
+        context.asymptoteTop = 1.0 - 0.1 * (index % 3);
+        context.asymptoteBottom = 0.1 * (index % 5);
+        context.enforceEndpoint = index % 2;
+        std::reverse(context.projectedFaultDistributions.begin(), context.projectedFaultDistributions.end());
+        alglib::real_1d_array parameters;
+        parameters.setlength(3);
+        parameters[0] = 0.15 * (index % 7);
+        parameters[1] = 0.5 + index;
+        parameters[2] = 1.2 + 0.2 * index;
+        alglib::real_1d_array expectedValues;
+        alglib::real_1d_array actualValues;
+        expectedValues.setlength(3);
+        actualValues.setlength(3);
+        EvaluateUncachedProjectedOrderObjective(parameters, expectedValues, &context);
+        ProjectedOrderLogisticObjective(parameters, actualValues, &context);
+        for (alglib::ae_int_t valueIndex = 0; valueIndex < 3; ++valueIndex) {
+            EXPECT_DOUBLE_EQ(actualValues[valueIndex], expectedValues[valueIndex]);
+        }
+    }
+}
+
+///////////////////////////////////////////
+/// @brief Concurrent fits with different parameters and physical distributions do not share loss values.
+///////////////////////////////////////////
+TEST(ExperimentHelpersTest, ProjectedOrderLossReuseIsIsolatedAcrossConcurrentFits) {
+    constexpr std::size_t fitCount = 32;
+    std::vector<ProjectedOrderFitContext> contexts(fitCount);
+    std::vector<alglib::real_1d_array> parameters(fitCount);
+    std::vector<std::array<double, 3>> expectedValues(fitCount);
+    std::vector<std::array<double, 3>> actualValues(fitCount);
+    std::vector<std::size_t> indices(fitCount);
+    std::iota(indices.begin(), indices.end(), std::size_t{0});
+    for (const std::size_t index : indices) {
+        auto& context = contexts[index];
+        context.faultCounts = {2, 4};
+        context.observedFidelities = {0.9, 0.6};
+        context.squaredResidualWeights = {1.0, 2.0};
+        context.asymptoteBottom = 0.01 * index;
+        context.endpointFaultCount = 50;
+        context.enforceEndpoint = true;
+        context.targetOrder = 2.0;
+        for (const double physicalMetricValue : {0.001, 0.002, 0.004}) {
+            const double probability = (index + 1) * physicalMetricValue;
+            context.projectedFaultDistributions.push_back(
+                {physicalMetricValue, {{0, 1.0 - probability}, {2, 0.5 * probability}, {4, 0.5 * probability}}});
+        }
+        parameters[index].setlength(3);
+        parameters[index][0] = 0.02 * index;
+        parameters[index][1] = 1.0 + index;
+        parameters[index][2] = 1.0 + 0.1 * index;
+        alglib::real_1d_array values;
+        values.setlength(3);
+        EvaluateUncachedProjectedOrderObjective(parameters[index], values, &context);
+        for (std::size_t valueIndex = 0; valueIndex < 3; ++valueIndex) {
+            expectedValues[index][valueIndex] = values[valueIndex];
+        }
+    }
+    std::vector<std::exception_ptr> errors(fitCount);
+    std::for_each(std::execution::par, indices.begin(), indices.end(), [&](std::size_t index) {
+        try {
+            alglib::real_1d_array values;
+            values.setlength(3);
+            ProjectedOrderLogisticObjective(parameters[index], values, &contexts[index]);
+            for (std::size_t valueIndex = 0; valueIndex < 3; ++valueIndex) {
+                actualValues[index][valueIndex] = values[valueIndex];
+            }
+        } catch (...) {
+            errors[index] = std::current_exception();
+        }
+    });
+    for (const std::size_t index : indices) {
+        SCOPED_TRACE(index);
+        ASSERT_FALSE(errors[index]);
+        for (std::size_t valueIndex = 0; valueIndex < 3; ++valueIndex) {
+            EXPECT_DOUBLE_EQ(actualValues[index][valueIndex], expectedValues[index][valueIndex]);
+        }
+    }
+}
+
+///////////////////////////////////////////
+/// @brief Zero-probability entries leave the data objective and both fit constraints unchanged.
+///////////////////////////////////////////
+TEST(ExperimentHelpersTest, ProjectedOrderIgnoresZeroProbabilityEntries) {
+    ProjectedOrderFitContext context;
+    context.faultCounts = {2, 4};
+    context.observedFidelities = {0.85, 0.55};
+    context.squaredResidualWeights = {1.0, 2.0};
+    context.projectedFaultDistributions = {
+        {0.01, {{0, 0.99}, {2, 0.01}}},
+        {0.02, {{0, 0.96}, {2, 0.04}}},
+        {0.04, {{0, 0.84}, {2, 0.16}}}};
+    context.shiftFaultCountLeft = 1;
+    context.endpointFaultCount = 100;
+    context.asymptoteBottom = 0.2;
+    context.targetOrder = 2.0;
+    context.enforceEndpoint = true;
+
+    auto paddedContext = context;
+    for (auto& [physicalMetricValue, distribution] : paddedContext.projectedFaultDistributions) {
+        (void)physicalMetricValue;
+        distribution.insert(distribution.begin(), {0, -0.0});
+        distribution.insert(distribution.begin() + 2, {1, 0.0});
+        for (std::size_t faultCount = 3; faultCount <= 100; ++faultCount) {
+            distribution.emplace_back(faultCount, 0.0);
+        }
+    }
+
+    for (const char* coefficients : {"[0.0, 2.0, 2.0]", "[1.5, 4.0, 3.0]", "[5.0, 0.1, 1.0]"}) {
+        SCOPED_TRACE(coefficients);
+        alglib::real_1d_array parameters = coefficients;
+        alglib::real_1d_array expectedValues;
+        alglib::real_1d_array actualValues;
+        expectedValues.setlength(3);
+        actualValues.setlength(3);
+        ProjectedOrderLogisticObjective(parameters, expectedValues, &context);
+        ProjectedOrderLogisticObjective(parameters, actualValues, &paddedContext);
+        for (alglib::ae_int_t index = 0; index < 3; ++index) {
+            EXPECT_DOUBLE_EQ(actualValues[index], expectedValues[index]);
+        }
+    }
 }
 
 ///////////////////////////////////////////
@@ -5459,6 +5747,55 @@ TEST_F(ExperimentTest, ClassifiesSharedAndParameterDependentConditionalFaultDist
       false,
       false);
   EXPECT_FALSE(amplitudeDampingExperiment.HasSharedConditionalFaultDistribution(parameters));
+}
+
+///////////////////////////////////////////
+/// @brief The per-point ModelData calls used for strength-dependent channels retain separate curves.
+/// @details Repeats the first point after fitting the second to check that fitted means are not shared.
+///////////////////////////////////////////
+TEST_F(ExperimentTest, ModelDataKeepsStrengthDependentPointFitsSeparate) {
+  const std::string circuitConfig = "Memory(+Z|+Z)";
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 2};
+  Experiment experiment(circuitConfig, "AmplitudeDamping[GateLevel]", noiseRange,
+      DEFAULT_PHYSICAL_METRIC, "SteaneCode", {"Native"}, "StabilizerState", false, false);
+  ASSERT_FALSE(experiment.HasSharedConditionalFaultDistribution({1e-4, 1e-2}));
+  const std::vector<std::size_t> faultCounts = {0, 1, 2, 3, 5, 10, 20, 50, 200};
+  std::vector<std::vector<double>> firstSeries;
+  for (std::size_t index = 0; index < 3; ++index) {
+    SCOPED_TRACE(index);
+    const bool firstPoint = index != 1;
+    const double physicalMetricValue = firstPoint ? 1e-4 : 1e-2;
+    const double asymptoteBottom = firstPoint ? 0.6 : 0.2;
+    const double scaleC = firstPoint ? 5.0 : 1.0;
+    std::map<std::size_t, std::tuple<double, double>> faultData;
+    for (const std::size_t faultCount : faultCounts) {
+      faultData[faultCount] = {
+          EvaluateFixedAsymptoteLogistic(faultCount - 1.0, 1.0, asymptoteBottom, 0.0, scaleC, 2.0),
+          faultCount == faultCounts.back() ? 0.0 : 1e-6};
+    }
+    const std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>>
+        targetFaultDistribution = {{physicalMetricValue, {{0, 0.9}, {5, 0.1}}}};
+    const auto [logicalStats, parameterStats, series] = experiment.ModelData(
+        faultData, 99.0, circuitConfig, "Native", faultCounts, {}, {faultCounts.back(), true},
+        targetFaultDistribution, {}, 0.1);
+    ASSERT_EQ(logicalStats.size(), 1u);
+    EXPECT_TRUE(logicalStats.contains(QuantizeDouble(physicalMetricValue)));
+    ASSERT_EQ(parameterStats.size(), 3u);
+    ASSERT_EQ(series.size(), 5u);
+    ASSERT_EQ(series[1].size(), faultCounts.size());
+    if (index == 0) {
+      firstSeries = series;
+    } else if (index == 1) {
+      EXPECT_GT(firstSeries[1][5], series[1][5] + 0.1);
+    } else {
+      EXPECT_EQ(firstSeries[1], series[1]);
+    }
+    for (std::size_t faultIndex = 0; faultIndex < faultCounts.size(); ++faultIndex) {
+      EXPECT_TRUE(std::isfinite(series[1][faultIndex]));
+      EXPECT_LE(series[3][faultIndex], series[1][faultIndex]);
+      EXPECT_GE(series[4][faultIndex], series[1][faultIndex]);
+    }
+  }
 }
 
 ///////////////////////////////////////////

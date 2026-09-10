@@ -466,6 +466,11 @@ void LogisticFixedAsymptotes(
 /// `values[2]` is the normalized endpoint excess.
 /// Projected infidelity is accumulated from logistic losses directly, preserving positive
 /// values below machine epsilon without subtracting projected fidelity from the ideal.
+/// Exactly-zero probability terms are skipped after validation; every nonzero term is retained.
+/// Loss fractions are evaluated on first use of each fault count and reused within this call only.
+/// The context describes one fitted curve; collation supplies multiple physical points together
+/// only when their localized conditional fault distributions agree. Separate fits and bootstrap
+/// refits do not share calculated losses. The local lookup grows through the largest evaluated count.
 /// Positive physical points with zero representable loss are omitted from the log-log
 /// regression. Fewer than two informative points yield order zero, not a fitted slope.
 /// Finite nonpositive physical points are excluded from this order calculation.
@@ -476,6 +481,7 @@ void LogisticFixedAsymptotes(
 /// @param context Pointer to a `ProjectedOrderFitContext`.
 /// @throws std::runtime_error For invalid logistic parameters, non-finite physical points,
 ///         negative or non-finite probabilities, non-normalized distributions, or invalid losses.
+/// @throws std::length_error If an evaluated fault count exceeds the lookup vector's capacity.
 ////////////////////////////////////////////////////////////
 void ProjectedOrderLogisticObjective(
     const alglib::real_1d_array& parameters,
