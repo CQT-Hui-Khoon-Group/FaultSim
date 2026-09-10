@@ -14,6 +14,7 @@
 #include <Simulation/Utility/Utility.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cctype>
 #include <cmath>
 #include <cstddef>
@@ -816,10 +817,10 @@ void RotatedSurfaceCode::EnsureSyndromeMeasurementCyclesBound(
 
   std::unordered_map<QubitCoordinates, std::size_t> initializationCycleCountByAncilla;
   if (!noisyInitalization && referenceInitialization != nullptr) {
-    const auto idealStateIt = encodedIdealInitalizationStates.find(*referenceInitialization);
-    if (idealStateIt != encodedIdealInitalizationStates.end()) {
+    const auto* idealState = GetDetectorReferenceState(*referenceInitialization);
+    if (idealState != nullptr) {
       for (const auto& [cycleIndex, measurementRound] :
-           idealStateIt->second().GetMeasurementRegister()) {
+           (*idealState)().GetMeasurementRegister()) {
         (void)(cycleIndex);
         for (const auto& [measuredQubit, sign] : measurementRound) {
           (void)(sign);
@@ -982,13 +983,13 @@ std::vector<Detector> RotatedSurfaceCode::CleanDetectorBaseline(
     return cachedBaselineIt->second;
   }
 
-  const auto initializationIt = encodedIdealInitalizationStates.find(referenceInitialization);
-  if (initializationIt == encodedIdealInitalizationStates.end()) {
+  const auto* referenceState = GetDetectorReferenceState(referenceInitialization);
+  if (referenceState == nullptr) {
     cleanDetectorBaselineByInitKey[baselineKey] = {};
     return {};
   }
 
-  Simulator cleanState(initializationIt->second);
+  Simulator cleanState(*referenceState);
   const auto& priorMeasurements = cleanState().GetMeasurementRegister();
   if (!priorMeasurements.empty()) {
     cleanState().SetCycleIndex(priorMeasurements.rbegin()->first + 1);
@@ -1234,6 +1235,124 @@ std::unordered_map<std::string, double> RotatedSurfaceCode::DecodeObservableExpe
   return expectationsByDecoder;
 }
 
+std::vector<FaultEvent> RotatedSurfaceCode::CombineMemoryProbeOutcomes(
+    const std::vector<FaultEvent>& primaryFaults,
+    const std::vector<FaultEvent>& xFaults,
+    const std::vector<FaultEvent>& zFaults,
+    const PauliEigenstate& primaryInitialization) {
+  const auto IsBoundary = [](const FaultEvent& event) {
+    return !event.outcomes.empty() && std::all_of(event.outcomes.begin(), event.outcomes.end(), [](const FaultOutcome& outcome) {
+      return outcome.probability > 0.0 && outcome.probability <= 1e-12 &&
+          outcome.detectors.size() == 1 && outcome.observables.empty();
+    });
+  };
+  const auto EventKey = [](const FaultEvent& event) {
+    return FaultOutcomeLocationKey(event.circuitLocation) + "|" + event.faultOperationType;
+  };
+  const auto DetectorPattern = [](const FaultOutcome& outcome) {
+    std::set<std::string> pattern;
+    for (const auto& detector : outcome.detectors) {
+      const auto [it, inserted] = pattern.insert(FaultOutcomeDetectorKey(detector));
+      if (!inserted) pattern.erase(it);
+    }
+    return pattern;
+  };
+  const auto LogicalParity = [](const FaultOutcome& outcome, const PauliEigenstate& initialization, const char defaultAxis) {
+    std::set<QubitCoordinates> flipped;
+    for (const auto& [qubit, corrections] : outcome.observables) {
+      const auto prepared = initialization.find(qubit);
+      const char axis = prepared == initialization.end() ? defaultAxis : prepared->second.first;
+      if (axis != 'X' && axis != 'Y' && axis != 'Z') {
+        throw std::runtime_error("CombineMemoryProbeOutcomes: invalid logical preparation axis.");
+      }
+      bool parity = false;
+      for (const char correction : corrections) {
+        if (correction != 'X' && correction != 'Z') {
+          throw std::runtime_error("CombineMemoryProbeOutcomes: invalid logical correction component.");
+        }
+        parity ^= correction != axis;
+      }
+      if (parity) flipped.insert(qubit);
+    }
+    return flipped;
+  };
+  const auto IndexEvents = [&](const std::vector<FaultEvent>& events) {
+    std::map<std::string, const FaultEvent*> indexed;
+    for (const auto& event : events) {
+      if (!IsBoundary(event) && !indexed.emplace(EventKey(event), &event).second) {
+        throw std::runtime_error("CombineMemoryProbeOutcomes: duplicate physical fault.");
+      }
+    }
+    return indexed;
+  };
+  const auto GroupOutcomes = [&](const FaultEvent& event, const PauliEigenstate& initialization, const char defaultAxis) {
+    std::map<std::set<std::string>, std::pair<double, std::set<QubitCoordinates>>> groups;
+    double total = 0.0;
+    for (const auto& outcome : event.outcomes) {
+      const double probability = outcome.probability;
+      const bool finite = (std::bit_cast<std::uint64_t>(probability) & 0x7ff0000000000000ULL) != 0x7ff0000000000000ULL;
+      if (!finite || probability < 0.0 || probability > 1.0) {
+        throw std::runtime_error("CombineMemoryProbeOutcomes: invalid probability for " + EventKey(event));
+      }
+      if (probability == 0.0) continue;
+      const auto parity = LogicalParity(outcome, initialization, defaultAxis);
+      auto [it, inserted] = groups.try_emplace(DetectorPattern(outcome), std::make_pair(0.0, parity));
+      if (!inserted && it->second.second != parity) {
+        throw std::runtime_error("CombineMemoryProbeOutcomes: ambiguous logical parity at fixed detector pattern for " + EventKey(event));
+      }
+      it->second.first += probability;
+      total += probability;
+    }
+    if (std::abs(total - 1.0) > 1e-12) {
+      throw std::runtime_error("CombineMemoryProbeOutcomes: unnormalized fault distribution for " + EventKey(event));
+    }
+    return groups;
+  };
+
+  const auto primaryEvents = IndexEvents(primaryFaults);
+  const auto xEvents = IndexEvents(xFaults);
+  const auto zEvents = IndexEvents(zFaults);
+  if (primaryEvents.size() != xEvents.size() || primaryEvents.size() != zEvents.size()) {
+    throw std::runtime_error("CombineMemoryProbeOutcomes: different physical-fault counts.");
+  }
+  auto combined = primaryFaults;
+  for (auto& event : combined) {
+    if (IsBoundary(event)) continue;
+    const auto key = EventKey(event);
+    const auto xEvent = xEvents.find(key);
+    const auto zEvent = zEvents.find(key);
+    if (xEvent == xEvents.end() || zEvent == zEvents.end()) {
+      throw std::runtime_error("CombineMemoryProbeOutcomes: missing physical fault " + key);
+    }
+    const auto primaryGroups = GroupOutcomes(event, primaryInitialization, 'Z');
+    const auto xGroups = GroupOutcomes(*xEvent->second, {}, 'X');
+    const auto zGroups = GroupOutcomes(*zEvent->second, {}, 'Z');
+    if (primaryGroups.size() != xGroups.size() || primaryGroups.size() != zGroups.size()) {
+      throw std::runtime_error("CombineMemoryProbeOutcomes: different detector patterns for " + key);
+    }
+    for (auto& outcome : event.outcomes) {
+      if (outcome.probability == 0.0) continue;
+      const auto pattern = DetectorPattern(outcome);
+      const auto x = xGroups.find(pattern);
+      const auto z = zGroups.find(pattern);
+      if (x == xGroups.end() || z == zGroups.end()) {
+        throw std::runtime_error("CombineMemoryProbeOutcomes: missing detector pattern for " + key);
+      }
+      const auto& [probability, measuredParity] = primaryGroups.at(pattern);
+      if (std::abs(probability - x->second.first) > 1e-12 || std::abs(probability - z->second.first) > 1e-12) {
+        throw std::runtime_error("CombineMemoryProbeOutcomes: incompatible detector probabilities for " + key);
+      }
+      outcome.observables.clear();
+      for (const auto& qubit : x->second.second) outcome.observables[qubit].push_back('Z');
+      for (const auto& qubit : z->second.second) outcome.observables[qubit].push_back('X');
+      if (LogicalParity(outcome, primaryInitialization, 'Z') != measuredParity) {
+        throw std::runtime_error("CombineMemoryProbeOutcomes: reconstructed logical parity disagrees with the primary probe for " + key);
+      }
+    }
+  }
+  return combined;
+}
+
 const std::vector<FaultEvent>& RotatedSurfaceCode::GetFaultOutcomes(
     const Noise& noise,
     const std::string& circuitIdentifier) const {
@@ -1246,9 +1365,9 @@ const std::vector<FaultEvent>& RotatedSurfaceCode::GetFaultOutcomes(
       BuildDecodingCircuitCacheKey(circuitIdentifier) == "Memory") {
     // Ideal memory readout supplies one physical syndrome trajectory but two independent logical
     // probes. The primary context provides detector effects; +X/X and the default +Z/Z context
-    // determine the Z and X logical-frame components of the same exact physical branch. Joining
-    // by physical event and branchId retains one joint decoder column instead of treating the two
-    // readout bases as independent faults. An empty PauliEigenstate is the encoding convention for
+    // determine the Z and X logical-frame components conditional on the full detector pattern.
+    // Probe-local branch indices cannot identify the same outcome across readout bases.
+    // An empty PauliEigenstate is the encoding convention for
     // the default +Z logical initialization.
     PauliEigenstate xInitialization;
     PauliEigenstate zInitialization;
@@ -1295,125 +1414,8 @@ const std::vector<FaultEvent>& RotatedSurfaceCode::GetFaultOutcomes(
         zInitialization,
         zObservable);
 
-    const auto PhysicalEventKey = [](const FaultEvent& faultEvent) {
-      std::ostringstream key;
-      key << faultEvent.circuitLocation.cycleIndex << '|'
-          << faultEvent.circuitLocation.operationType << '|'
-          << faultEvent.faultOperationType << '|';
-      for (const QubitCoordinates& qubit : faultEvent.circuitLocation.qubits) {
-        key << '(';
-        for (const std::uint16_t coordinate : qubit) {
-          key << coordinate << ',';
-        }
-        key << ')';
-      }
-      return key.str();
-    };
-    const auto RealFaultEvents = [](const std::vector<FaultEvent>& events) {
-      std::vector<const FaultEvent*> realEvents;
-      realEvents.reserve(events.size());
-      for (const FaultEvent& event : events) {
-        const bool syntheticBoundary = !event.outcomes.empty() && std::all_of(
-            event.outcomes.begin(),
-            event.outcomes.end(),
-            [](const FaultOutcome& outcome) {
-              return outcome.probability > 0.0 &&
-                  outcome.probability <= 1e-12 &&
-                  outcome.detectors.size() == 1 &&
-                  outcome.observables.empty();
-            });
-        if (!syntheticBoundary) {
-          realEvents.push_back(&event);
-        }
-      }
-      return realEvents;
-    };
-
-    const std::vector<const FaultEvent*> primaryRealFaults =
-        RealFaultEvents(primaryFaultOutcomes);
-    const std::vector<const FaultEvent*> xRealFaults = RealFaultEvents(xFaultOutcomes);
-    const std::vector<const FaultEvent*> zRealFaults = RealFaultEvents(zFaultOutcomes);
-    if (primaryRealFaults.size() != xRealFaults.size() ||
-        primaryRealFaults.size() != zRealFaults.size()) {
-      throw std::runtime_error(
-          "RotatedSurfaceCode::GetFaultOutcomes: X/Z decoder probes produced "
-          "different physical-fault counts.");
-    }
-
-    std::vector<FaultEvent> combinedFaultOutcomes = primaryFaultOutcomes;
-    std::size_t realEventIndex = 0;
-    for (FaultEvent& combinedFaultEvent : combinedFaultOutcomes) {
-      for (FaultOutcome& combinedOutcome : combinedFaultEvent.outcomes) {
-        combinedOutcome.observables.clear();
-      }
-      const bool syntheticBoundary = !combinedFaultEvent.outcomes.empty() && std::all_of(
-          combinedFaultEvent.outcomes.begin(),
-          combinedFaultEvent.outcomes.end(),
-          [](const FaultOutcome& outcome) {
-            return outcome.probability > 0.0 &&
-                outcome.probability <= 1e-12 &&
-                outcome.detectors.size() == 1;
-          });
-      if (syntheticBoundary) {
-        continue;
-      }
-
-      const FaultEvent& xFaultEvent = *xRealFaults.at(realEventIndex);
-      const FaultEvent& zFaultEvent = *zRealFaults.at(realEventIndex);
-      if (PhysicalEventKey(combinedFaultEvent) != PhysicalEventKey(xFaultEvent) ||
-          PhysicalEventKey(combinedFaultEvent) != PhysicalEventKey(zFaultEvent) ||
-          combinedFaultEvent.outcomes.size() != xFaultEvent.outcomes.size() ||
-          combinedFaultEvent.outcomes.size() != zFaultEvent.outcomes.size()) {
-        throw std::runtime_error(
-            "RotatedSurfaceCode::GetFaultOutcomes: X/Z decoder probes produced "
-            "incompatible branches for the same physical fault.");
-      }
-      const auto BranchesById = [](const FaultEvent& event) {
-        std::map<std::uint64_t, const FaultOutcome*> branches;
-        for (const FaultOutcome& outcome : event.outcomes) {
-          if (!branches.emplace(outcome.branchId, &outcome).second) {
-            throw std::runtime_error(
-                "RotatedSurfaceCode::GetFaultOutcomes: duplicate physical branch id.");
-          }
-        }
-        return branches;
-      };
-      const auto xBranches = BranchesById(xFaultEvent);
-      const auto zBranches = BranchesById(zFaultEvent);
-      for (FaultOutcome& combinedOutcome : combinedFaultEvent.outcomes) {
-        const auto xBranchIt = xBranches.find(combinedOutcome.branchId);
-        const auto zBranchIt = zBranches.find(combinedOutcome.branchId);
-        if (xBranchIt == xBranches.end() || zBranchIt == zBranches.end()) {
-          throw std::runtime_error(
-              "RotatedSurfaceCode::GetFaultOutcomes: X/Z decoder probes are missing "
-              "a matching physical branch id.");
-        }
-        const FaultOutcome& xOutcome = *xBranchIt->second;
-        const FaultOutcome& zOutcome = *zBranchIt->second;
-        if (combinedOutcome.probability != xOutcome.probability ||
-            combinedOutcome.probability != zOutcome.probability) {
-          throw std::runtime_error(
-              "RotatedSurfaceCode::GetFaultOutcomes: X/Z decoder probes produced "
-              "incompatible probabilities for the same physical fault.");
-        }
-        for (const auto& [logicalQubit, corrections] : xOutcome.observables) {
-          (void)corrections;
-          combinedOutcome.observables[logicalQubit].push_back('Z');
-        }
-        for (const auto& [logicalQubit, corrections] : zOutcome.observables) {
-          (void)corrections;
-          std::vector<char>& combinedCorrections = combinedOutcome.observables[logicalQubit];
-          if (std::find(
-                  combinedCorrections.begin(),
-                  combinedCorrections.end(),
-                  'X') == combinedCorrections.end()) {
-            combinedCorrections.push_back('X');
-          }
-        }
-      }
-      ++realEventIndex;
-    }
-    faultOutcomes = std::move(combinedFaultOutcomes);
+    faultOutcomes = CombineMemoryProbeOutcomes(
+        primaryFaultOutcomes, xFaultOutcomes, zFaultOutcomes, primaryInitialization);
     return faultOutcomes;
   }
 

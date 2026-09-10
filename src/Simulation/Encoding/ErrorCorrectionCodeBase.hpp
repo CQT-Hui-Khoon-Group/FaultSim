@@ -172,6 +172,28 @@ class ErrorCorrectionCodeBase : public EncodingBase {
         const std::string& circuitIdentifier,
         const PauliEigenstate& initialization) const;
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Calculates the joint detector/logical distribution of explicit literal faults.
+    /// @param faultConfiguration Fixed localized site and operation indices, including placement.
+    /// @param noise Initialized localization used to validate and execute the configuration.
+    /// @param initialization Logical reference preparation.
+    /// @param observable Logical observable whose ideal readout circuit is used.
+    /// @return Conditional outcome probabilities; branch IDs belong only to this configuration.
+    /// @details Does not multiply by occurrence probabilities or write fault-outcome caches.
+    ///          Executes the combined faults rather than convolving singleton outcomes.
+    ///          Like ordinary extraction, this mutates encoding extraction bookkeeping and
+    ///          must not run concurrently on the same encoding instance.
+    /// @throws std::logic_error If the encoding has not been initialized.
+    /// @throws std::invalid_argument If location, label, cycle, or placement indices disagree.
+    /// @throws std::runtime_error If conditioned measurement branches fail the affine consistency checks.
+    ////////////////////////////////////////////////////////////
+    std::vector<FaultOutcome> ComputeFaultConfigurationOutcomes(
+        const SampledFaultConfiguration& faultConfiguration,
+        const Noise& noise,
+        const PauliEigenstate& initialization,
+        const PauliOperator& observable);
+
+
   protected:
     ////////////////////////////////////////////////////////////
     /// @brief Evolves one attempt while conditioning designated acceptance checks.
@@ -197,6 +219,20 @@ class ErrorCorrectionCodeBase : public EncodingBase {
         std::size_t endingCycleIndex) const;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Returns the active extraction reference or the ordinary cached preparation.
+    /// @param initialization Logical preparation whose cached state is requested outside extraction.
+    /// @return Reference state, or nullptr when no ordinary preparation is cached.
+    /// @details During synchronized fault extraction, derived detector bookkeeping must use
+    ///          this reference rather than an ordinary trial backend's initialization cache.
+    ////////////////////////////////////////////////////////////
+    const Simulator* GetDetectorReferenceState(const PauliEigenstate& initialization) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Non-owning reference valid only inside the synchronized outcome-extraction scope.
+    ////////////////////////////////////////////////////////////
+    const Simulator* activeFaultOutcomeReferenceState = nullptr;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Maps a logical Pauli observable to physical coordinates for @c PeekPauliExpectation.
     ///
     /// Default returns @p observable unchanged (logical coordinates match physical qubits).
@@ -206,6 +242,17 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     ////////////////////////////////////////////////////////////
     virtual PauliOperator EncodeObservable(
         const PauliOperator& observable) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Resolves random logical readout as part of conditioned fault-outcome extraction.
+    /// @param state Post-circuit extraction state with an active conditioned-measurement session.
+    /// @param initialization Logical axes whose signs are used by ExtractObservableFlips.
+    /// @details Measures only nondeterministic encoded logical Paulis using existing data qubits.
+    ///          Basis changes and parity-accumulation gates are undone after measurement;
+    ///          the measurement collapse is retained. Detector extraction must precede this ideal readout.
+    ///          This helper is not used by ordinary Monte Carlo trials.
+    ////////////////////////////////////////////////////////////
+    void ResolveFaultOutcomeLogicalMeasurements(Simulator& state, const PauliEigenstate& initialization) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Lists detectors whose measured syndrome disagrees with the predicted frame.
@@ -264,8 +311,11 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     ///
     /// Uses FaultOutcomeOperationLabels() at every localized site: the full nonidentity
     /// single-qubit stabilizer label set when two-qubit channels are disabled, otherwise
-    /// positive-probability labels of the active decomposition. Uses StabilizerState and
-    /// parallel branch execution outside verbose mode, then adds artificial boundary events.
+    /// positive-probability labels of the active decomposition. Builds a dedicated
+    /// StabilizerState reference without replacing cached ordinary-trial states.
+    /// Outside verbose mode, branches execute with std::execution::par and
+    /// synchronized outcome extraction and error handling. Artificial boundary events are
+    /// added afterward.
     ///
     /// @param noise The noise object (localization must already be initialized).
     /// @param initialization Logical preparation label for ideal-state setup.
@@ -292,6 +342,7 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @param referenceInitialization Logical preparation used for decoder flip extraction.
     /// @param observable Logical observable being sampled.
     /// @param simulatorIdentifier Quantum simulator backend.
+    /// @param referenceState Dedicated ideal state using the requested extraction backend.
     /// @param extractionMutex Guards extraction hooks that are not safe to call concurrently.
     /// @return Fault event containing every distinct conditioned detector/logical outcome class.
     ////////////////////////////////////////////////////////////
@@ -302,10 +353,43 @@ class ErrorCorrectionCodeBase : public EncodingBase {
         const PauliEigenstate& referenceInitialization,
         const PauliOperator& observable,
         const std::string& simulatorIdentifier,
+        const Simulator& referenceState,
+        std::mutex& extractionMutex);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Reconstructs the affine measurement-outcome distribution of a fixed Clifford configuration.
+    /// @param faultConfiguration Literal single- or multi-fault insertion.
+    /// @param noise Noise localization used to execute inserted operations.
+    /// @param initialization Key selecting the ideal logical readout circuit.
+    /// @param referenceInitialization Preparation used by detector/logical extraction hooks.
+    /// @param observable Logical readout observable.
+    /// @param simulatorIdentifier Stabilizer extraction backend.
+    /// @param referenceState Dedicated ideal initialization in that backend.
+    /// @param extractionMutex Serializes mutable extraction hooks.
+    /// @return Complete conditional parity classes, with configuration-local branch IDs.
+    /// @details Probes and verifies affine dependence using zero, basis, and all-minus branches;
+    ///          it does not assume the random decisions match any singleton experiment.
+    ///          Nondeterministic logical readout is measured after detector extraction and
+    ///          included in the conditional branches, rather than treated as a certain flip.
+    /// @throws std::runtime_error If branch counts, positions, probabilities, or parity
+    ///         responses fail the fixed-circuit affine checks.
+    ////////////////////////////////////////////////////////////
+    std::vector<FaultOutcome> BuildFaultConfigurationOutcomes(
+        const SampledFaultConfiguration& faultConfiguration,
+        const Noise& noise,
+        const PauliEigenstate& initialization,
+        const PauliEigenstate& referenceInitialization,
+        const PauliOperator& observable,
+        const std::string& simulatorIdentifier,
+        const Simulator& referenceState,
         std::mutex& extractionMutex);
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves fault outcomes for a fully normalized cache context.
+    ///
+    /// Reuses in-memory outcomes only when they cover the active localization.
+    /// Disk-loaded outcomes also require a matching detector model. Missing,
+    /// invalidated, unreadable, or incompatible caches are regenerated and saved.
     ///
     /// @param noise Noise model with initialized localization.
     /// @param circuitIdentifier Circuit identifier used in the cache path and context key.

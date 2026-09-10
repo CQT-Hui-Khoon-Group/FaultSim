@@ -81,7 +81,7 @@ Noise::Noise(
 
     localization = Localization(localizationScheme);
     channelLabels = {channelScheme};
-    channels = {Channel(channelScheme, noiseRange)};
+    channels.emplace_back(channelScheme, noiseRange);
     channelLabelToIndex[channelScheme] = 0;
   }
 

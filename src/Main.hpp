@@ -38,6 +38,8 @@ void Simulate(
 /// @brief Collates the data collected for the specified parameters.
 /// Does nothing when collation is disabled. Reports individual configuration failures
 /// to stderr and continues with the remaining configurations.
+/// Reuses fresh concrete results already processed during this invocation across parent
+/// configurations, including when forced regeneration is requested.
 ///
 /// @param cfg Configuration object containing all parameters for the simulation.
 ////////////////////////////////////////////////////////////

@@ -25,6 +25,18 @@ Thank you for your interest in contributing to FaultSim! This document outlines 
 - **Compiler**: GCC 14+ or Clang 16+
 - **Build System**: CMake 4.1+
 
+### Parallel Execution
+
+Use standard execution policies rather than direct backend parallel loops. Prefer
+`std::execution::par_unseq` when the complete callback is safe for unsequenced
+execution; otherwise use `std::execution::par` and document the synchronization
+or other restriction requiring it. In particular, ALGLIB fits and mutex-protected
+fault extraction require `par`. Private allocations alone do not rule out
+`par_unseq`. Preserve independent output ownership and required sample order.
+Catch callback exceptions and rethrow after the algorithm when errors must reach
+the caller; exceptions escaping a standard-policy callback terminate the process.
+TBB may remain linked as the standard library's parallel backend.
+
 ### Code Structure
 
 #### Header Files (.hpp)
@@ -438,6 +450,17 @@ Keep these tests mandatory, not optional runtime-dependent skips. Native seeded
 outputs need not match legacy NumPy/Qiskit outputs; test their own reproducibility
 and unitary action. The large-register benchmark reports timing without imposing
 a machine-dependent timing threshold.
+
+For collation optimizations, test numerical results as well as reuse behavior.
+Confidence-bound selection must preserve fitted-sample alignment across fault counts.
+Same-run reuse must still check expected outputs, input metadata, and analysis settings, preserve each
+parent's aggregate, and allow regeneration after a failed attempt. Keep completion
+tracking local to one invocation; changed analysis settings must invalidate its entries.
+Metadata-based input freshness is not a content checksum: tests and documentation
+must not claim detection of same-size edits that preserve timestamps.
+Parallel bootstrap tests must compare identical prepared inputs under serial and
+parallel execution, including rejected attempts and exhaustion. Random generation
+and result collection remain in attempt order; each solver owns its mutable state.
 
 When public documentation changes, also verify the documentation target:
 

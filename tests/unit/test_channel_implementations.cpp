@@ -17,13 +17,15 @@
 /// - Channel-specific mathematical properties
 ///
 /// The tests check parsing, Kraus/PTM construction, distribution generation, and selected
-/// numerical properties through the public channel APIs.
+/// numerical properties through the public channel APIs. Shared-index probes additionally
+/// verify byte-based freshness, local overrides, concurrent reuse, and malformed records.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
 #include <gtest/gtest.h>
+#include <test_paths.hpp>
 #include <Simulation/Noise/Channel/Depolarizing.hpp>
 #include <Simulation/Noise/Channel/AmplitudeDamping.hpp>
 #include <Simulation/Noise/Channel/Channel.hpp>
@@ -43,6 +45,10 @@
 #include <Simulation/Utility/Utility.hpp>
 #include <Eigen/Dense>
 #include <algorithm>
+#include <array>
+#include <exception>
+#include <execution>
+#include <numeric>
 #include <complex>
 #include <filesystem>
 #include <fstream>
@@ -96,6 +102,246 @@ class ScopedResourcesPath {
     ////////////////////////////////////////////////////////////
     std::filesystem::path resourcesPath;
 };
+
+////////////////////////////////////////////////////////////
+/// @brief Exposes per-instance membership and shared snapshot identity without changing channel calculations.
+////////////////////////////////////////////////////////////
+class ChannelCacheProbe : public Depolarizing {
+public:
+    ////////////////////////////////////////////////////////////
+    /// @brief Construct the fixed depolarizing channel under the active test resource root.
+    ////////////////////////////////////////////////////////////
+    ChannelCacheProbe() : Depolarizing("X:1|Y:1|Z:1", {1e-4, 1e-2, 2}) {}
+    ////////////////////////////////////////////////////////////
+    /// @brief Expose payload-index identifiers for fixture assertions.
+    ////////////////////////////////////////////////////////////
+    using ChannelBase::CacheIndex;
+    ////////////////////////////////////////////////////////////
+    /// @brief Expose membership queries for fixture assertions.
+    ////////////////////////////////////////////////////////////
+    using ChannelBase::HasCachedIndex;
+    ////////////////////////////////////////////////////////////
+    /// @brief Expose local membership overrides for isolation checks.
+    ////////////////////////////////////////////////////////////
+    using ChannelBase::SetCachedIndex;
+    ////////////////////////////////////////////////////////////
+    /// @brief Expose instance-local clearing for invalidation checks.
+    ////////////////////////////////////////////////////////////
+    using ChannelBase::ClearCacheIndexes;
+    ////////////////////////////////////////////////////////////
+    /// @brief Return the shared snapshot's identity without transferring ownership.
+    /// @return Snapshot address, or null before an index snapshot has been loaded.
+    ////////////////////////////////////////////////////////////
+    const void* SnapshotIdentity() const { return sharedCacheIndexes.get(); }
+    ////////////////////////////////////////////////////////////
+    /// @brief Override a persisted strength without writing it to disk.
+    /// @param infidelity Canonical infidelity identifying the entry.
+    /// @param strength One-qubit strength used only by this instance.
+    ////////////////////////////////////////////////////////////
+    void SetLocalStrength(double infidelity, double strength) {
+        cachedChannelStrengths[1][QuantizeDouble(infidelity)] = strength;
+    }
+};
+
+////////////////////////////////////////////////////////////
+/// @brief Append one native binary membership or strength record to an isolated fixture.
+/// @param path Index file to append.
+/// @param numQubits Serialized channel arity.
+/// @param infidelity Canonical channel infidelity.
+/// @param strength Optional third field for a strength-index record.
+////////////////////////////////////////////////////////////
+void AppendChannelIndexRecord(const std::filesystem::path& path, std::uint64_t numQubits,
+                              double infidelity, std::optional<double> strength = std::nullopt) {
+    std::ofstream file(path, std::ios::binary | std::ios::app);
+    file.write(reinterpret_cast<const char*>(&numQubits), sizeof(numQubits));
+    file.write(reinterpret_cast<const char*>(&infidelity), sizeof(infidelity));
+    if (strength) file.write(reinterpret_cast<const char*>(&*strength), sizeof(*strength));
+    if (!file) throw std::runtime_error("Unable to write test channel index.");
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Identical files share parsed indexes while local additions, suppression, copying, and clearing stay isolated.
+////////////////////////////////////////////////////////////
+TEST(ChannelCacheSnapshotTest, ReusesIndexesAndIsolatesOverrides) {
+    ScopedResourcesPath resources(GetTestResourcesPath() / "shared_channel_indexes");
+    ChannelCacheProbe seed;
+    const auto directory = GetChannelDir() / seed.GetChannelIdentifier(true);
+    const std::array<const char*, 4> files = {
+        "kraus_cache.bin", "ptm_cache.bin", "quasi_dist_cache.bin", "sampling_dist_cache.bin"};
+    for (const auto* file : files) {
+        AppendChannelIndexRecord(directory / file, 1, 0.01);
+        AppendChannelIndexRecord(directory / file, 2, 0.02);
+    }
+    ChannelCacheProbe first, second;
+    ASSERT_NE(first.SnapshotIdentity(), nullptr);
+    EXPECT_EQ(first.SnapshotIdentity(), second.SnapshotIdentity());
+    for (const auto index : {ChannelCacheProbe::CacheIndex::Kraus, ChannelCacheProbe::CacheIndex::PTM,
+                            ChannelCacheProbe::CacheIndex::QuasiDistribution, ChannelCacheProbe::CacheIndex::SamplingDistribution}) {
+        EXPECT_TRUE(first.HasCachedIndex(index, 1, QuantizeDouble(0.01)));
+        EXPECT_TRUE(first.HasCachedIndex(index, 2, QuantizeDouble(0.02)));
+        first.SetCachedIndex(index, 1, QuantizeDouble(0.01), false);
+        first.SetCachedIndex(index, 1, QuantizeDouble(0.03), true);
+        EXPECT_FALSE(first.HasCachedIndex(index, 1, QuantizeDouble(0.01)));
+        EXPECT_TRUE(second.HasCachedIndex(index, 1, QuantizeDouble(0.01)));
+        EXPECT_FALSE(second.HasCachedIndex(index, 1, QuantizeDouble(0.03)));
+        ChannelCacheProbe copy(first);
+        copy.SetCachedIndex(index, 1, QuantizeDouble(0.01), true);
+        EXPECT_FALSE(first.HasCachedIndex(index, 1, QuantizeDouble(0.01)));
+    }
+    first.ClearCacheIndexes();
+    EXPECT_EQ(first.SnapshotIdentity(), nullptr);
+    EXPECT_FALSE(first.HasCachedIndex(ChannelCacheProbe::CacheIndex::Kraus, 1, QuantizeDouble(0.03)));
+    EXPECT_TRUE(second.HasCachedIndex(ChannelCacheProbe::CacheIndex::Kraus, 1, QuantizeDouble(0.01)));
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Concurrent constructors share a snapshot and expose the same persisted membership.
+////////////////////////////////////////////////////////////
+TEST(ChannelCacheSnapshotTest, ReusesSnapshotAcrossConcurrentConstructors) {
+    ScopedResourcesPath resources(GetTestResourcesPath() / "shared_channel_concurrent");
+    ChannelCacheProbe seed;
+    AppendChannelIndexRecord(GetChannelDir() / seed.GetChannelIdentifier(true) / "ptm_cache.bin", 1, 0.01);
+    std::array<std::shared_ptr<ChannelCacheProbe>, 16> probes;
+    std::array<std::exception_ptr, 16> errors;
+    std::array<std::size_t, 16> indices;
+    std::iota(indices.begin(), indices.end(), std::size_t{0});
+    // Construction acquires the channel-index mutex, so unsequenced execution is unsafe.
+    std::for_each(std::execution::par, indices.begin(), indices.end(), [&](std::size_t index) {
+        try {
+            probes[index] = std::make_shared<ChannelCacheProbe>();
+        } catch (...) {
+            errors[index] = std::current_exception();
+        }
+    });
+    for (std::size_t index = 0; index < probes.size(); ++index) {
+        ASSERT_FALSE(errors[index]);
+        ASSERT_NE(probes[index], nullptr);
+        EXPECT_EQ(probes[index]->SnapshotIdentity(), probes[0]->SnapshotIdentity());
+        EXPECT_TRUE(probes[index]->HasCachedIndex(ChannelCacheProbe::CacheIndex::PTM, 1, QuantizeDouble(0.01)));
+    }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Exact bytes detect same-size, same-timestamp replacements, appends, and deletion while live snapshots stay stable.
+////////////////////////////////////////////////////////////
+TEST(ChannelCacheSnapshotTest, DetectsContentChangesWithoutRelyingOnTimestamps) {
+    ScopedResourcesPath resources(GetTestResourcesPath() / "shared_channel_freshness");
+    ChannelCacheProbe seed;
+    const auto path = GetChannelDir() / seed.GetChannelIdentifier(true) / "quasi_dist_cache.bin";
+    AppendChannelIndexRecord(path, 1, 0.01);
+    ChannelCacheProbe original;
+    const auto timestamp = std::filesystem::last_write_time(path);
+    const auto size = std::filesystem::file_size(path);
+    std::filesystem::remove(path);
+    AppendChannelIndexRecord(path, 1, 0.02);
+    std::filesystem::last_write_time(path, timestamp);
+    ASSERT_EQ(std::filesystem::file_size(path), size);
+    ChannelCacheProbe replacement;
+    EXPECT_NE(original.SnapshotIdentity(), replacement.SnapshotIdentity());
+    const auto index = ChannelCacheProbe::CacheIndex::QuasiDistribution;
+    EXPECT_TRUE(original.HasCachedIndex(index, 1, QuantizeDouble(0.01)));
+    EXPECT_FALSE(replacement.HasCachedIndex(index, 1, QuantizeDouble(0.01)));
+    EXPECT_TRUE(replacement.HasCachedIndex(index, 1, QuantizeDouble(0.02)));
+    AppendChannelIndexRecord(path, 1, 0.03);
+    ChannelCacheProbe appended;
+    EXPECT_TRUE(appended.HasCachedIndex(index, 1, QuantizeDouble(0.03)));
+    std::filesystem::remove(path);
+    ChannelCacheProbe deleted;
+    EXPECT_FALSE(deleted.HasCachedIndex(index, 1, QuantizeDouble(0.02)));
+    EXPECT_TRUE(appended.HasCachedIndex(index, 1, QuantizeDouble(0.02)));
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Persisted duplicate strengths retain last-record wins; local unsaved strengths and ordinary writes remain visible correctly.
+////////////////////////////////////////////////////////////
+TEST(ChannelCacheSnapshotTest, PreservesStrengthPrecedenceAndWrites) {
+    ScopedResourcesPath resources(GetTestResourcesPath() / "shared_channel_strengths");
+    ChannelCacheProbe seed;
+    const auto path = GetChannelDir() / seed.GetChannelIdentifier(true) / "channel_strength_cache.bin";
+    AppendChannelIndexRecord(path, 1, 0.02, 0.1);
+    AppendChannelIndexRecord(path, 1, 0.02, 0.2);
+    ChannelCacheProbe first, second;
+    EXPECT_DOUBLE_EQ(first.GetStrength(0.02, 1), 0.2);
+    first.SetLocalStrength(0.02, 0.3);
+    EXPECT_DOUBLE_EQ(first.GetStrength(0.02, 1), 0.3);
+    EXPECT_DOUBLE_EQ(second.GetStrength(0.02, 1), 0.2);
+    const double computed = first.GetStrength(0.01, 1);
+    ChannelCacheProbe afterWrite;
+    EXPECT_NE(first.SnapshotIdentity(), afterWrite.SnapshotIdentity());
+    EXPECT_DOUBLE_EQ(afterWrite.GetStrength(0.01, 1), computed);
+    EXPECT_DOUBLE_EQ(afterWrite.GetStrength(0.02, 1), 0.2);
+    first.ClearCacheIndexes();
+    EXPECT_EQ(first.SnapshotIdentity(), nullptr);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A persisted index with a missing payload regenerates the distribution and restores local availability.
+////////////////////////////////////////////////////////////
+TEST(ChannelCacheSnapshotTest, RegeneratesMissingIndexedPayload) {
+    ScopedResourcesPath resources(GetTestResourcesPath() / "shared_channel_payload_recovery");
+    ChannelCacheProbe seed;
+    const auto directory = GetChannelDir() / seed.GetChannelIdentifier(true);
+    AppendChannelIndexRecord(directory / "quasi_dist_cache.bin", 1, 0.01);
+    ChannelCacheProbe first, second;
+    const auto snapshot = first.SnapshotIdentity();
+    const auto index = ChannelCacheProbe::CacheIndex::QuasiDistribution;
+    ASSERT_EQ(snapshot, second.SnapshotIdentity());
+    ASSERT_TRUE(first.HasCachedIndex(index, 1, QuantizeDouble(0.01)));
+    const auto distribution = first.GetQuasiDistribution(0.01, 1);
+    ASSERT_FALSE(distribution.empty());
+    double total = 0.0;
+    for (const auto& [label, probability] : distribution) {
+        (void)label;
+        EXPECT_GE(probability, 0.0);
+        total += probability;
+    }
+    EXPECT_NEAR(total, 1.0, 1e-12);
+    EXPECT_TRUE(first.HasCachedIndex(index, 1, QuantizeDouble(0.01)));
+    EXPECT_EQ(first.SnapshotIdentity(), snapshot);
+    EXPECT_EQ(second.GetQuasiDistribution(0.01, 1), distribution);
+    EXPECT_TRUE(std::filesystem::exists(directory / "QuasiDistributions" /
+        ("1q_" + std::to_string(QuantizeDouble(0.01)) + ".bin")));
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Switching roots prevents reuse across directories, even when both index files have identical bytes.
+////////////////////////////////////////////////////////////
+TEST(ChannelCacheSnapshotTest, SeparatesResourceRoots) {
+    ScopedResourcesPath outer(GetTestResourcesPath() / "shared_channel_root_a");
+    ChannelCacheProbe seed;
+    AppendChannelIndexRecord(GetChannelDir() / seed.GetChannelIdentifier(true) / "ptm_cache.bin", 1, 0.01);
+    ChannelCacheProbe first;
+    {
+        ScopedResourcesPath inner(GetTestResourcesPath() / "shared_channel_root_b");
+        ChannelCacheProbe otherSeed;
+        AppendChannelIndexRecord(GetChannelDir() / otherSeed.GetChannelIdentifier(true) / "ptm_cache.bin", 1, 0.01);
+        ChannelCacheProbe second;
+        EXPECT_NE(first.SnapshotIdentity(), second.SnapshotIdentity());
+        EXPECT_TRUE(second.HasCachedIndex(ChannelCacheProbe::CacheIndex::PTM, 1, QuantizeDouble(0.01)));
+    }
+    EXPECT_TRUE(first.HasCachedIndex(ChannelCacheProbe::CacheIndex::PTM, 1, QuantizeDouble(0.01)));
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Incomplete membership tails are ignored; malformed strengths throw and cannot poison later reuse.
+////////////////////////////////////////////////////////////
+TEST(ChannelCacheSnapshotTest, HandlesIncompleteRecordsWithoutPublishingInvalidStrengths) {
+    ScopedResourcesPath resources(GetTestResourcesPath() / "shared_channel_truncation");
+    ChannelCacheProbe seed;
+    const auto directory = GetChannelDir() / seed.GetChannelIdentifier(true);
+    AppendChannelIndexRecord(directory / "kraus_cache.bin", 1, 0.01);
+    {
+        std::ofstream file(directory / "kraus_cache.bin", std::ios::binary | std::ios::app);
+        file.put('x');
+    }
+    ChannelCacheProbe membership;
+    EXPECT_TRUE(membership.HasCachedIndex(ChannelCacheProbe::CacheIndex::Kraus, 1, QuantizeDouble(0.01)));
+    AppendChannelIndexRecord(directory / "channel_strength_cache.bin", 1, 0.01);
+    EXPECT_THROW(ChannelCacheProbe{}, std::runtime_error);
+    std::filesystem::remove(directory / "channel_strength_cache.bin");
+    ChannelCacheProbe recovered;
+    EXPECT_EQ(membership.SnapshotIdentity(), recovered.SnapshotIdentity());
+}
 
 ////////////////////////////////////////////////////////////
 /// @brief Read native size_t label-length, label-byte, and double-weight records until end of a trusted ratio fixture.
@@ -1289,6 +1535,64 @@ TEST_F(ChannelImplementationsStandaloneTest, TwoQubitAmplitudeDampingTensorAvera
     EXPECT_EQ(
         freshChannel.GetQuasiDistribution(1e-3, 2),
         channel.GetQuasiDistribution(1e-3, 2));
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Two-qubit damping/rotation mixtures retain validated references through support expansion and reload.
+/// @details Uses isolated resources to exercise construction even on a warm test run.
+///          Checks reference support, normalization, and reconstruction; verifies
+///          region reload equality and target reconstruction across nearby weak-noise strengths.
+////////////////////////////////////////////////////////////
+TEST_F(ChannelImplementationsStandaloneTest, TwoQubitMixtureStableReferencesReconstructAndReload) {
+    ScopedResourcesPath scopedResources(
+        std::filesystem::temp_directory_path() /
+        "FaultSimTwoQubitMixtureStableReferences");
+    const std::tuple<double, double, std::size_t> noiseRange{1e-5, 1e-1, 8};
+    Mixture channel("1|AmplitudeDamping|1|Unitary(Z)", noiseRange);
+    const auto regions = channel.GetStableChannelDistributionRegions(2);
+    const auto& basis = GetStabilizerChannelPTMs(2);
+    ASSERT_FALSE(regions.empty());
+    for (const auto& region : regions) {
+        const auto& distribution = region.referenceDistribution;
+        ASSERT_TRUE(distribution.contains("I"));
+        const double gamma = 1.0 - distribution.at("I");
+        ASSERT_GT(gamma, 0.0);
+        Eigen::MatrixXd reconstructedResidual = Eigen::MatrixXd::Zero(16, 16);
+        double weightSum = 0.0;
+        for (const auto& [label, weight] : distribution) {
+            ASSERT_TRUE(basis.contains(label));
+            ASSERT_TRUE(std::isfinite(weight));
+            weightSum += weight;
+            if (label != "I") {
+                EXPECT_GE(std::abs(weight / gamma), 1e-12);
+                reconstructedResidual += (weight / gamma) * basis.at(label);
+            }
+        }
+        const auto target = channel.GetPauliTransferMatrix(
+            RepresentativeDouble(region.referenceChannelInfidelityLane), 2);
+        const Eigen::MatrixXd targetResidual = (target - distribution.at("I") * basis.at("I")) / gamma;
+        EXPECT_NEAR(weightSum, 1.0, 1e-10);
+        EXPECT_LE((reconstructedResidual - targetResidual).norm() / std::max(1.0, targetResidual.norm()), 1e-7);
+    }
+
+    Mixture reloaded("1|AmplitudeDamping|1|Unitary(Z)", noiseRange);
+    const auto& reloadedRegions = reloaded.GetStableChannelDistributionRegions(2);
+    ASSERT_EQ(reloadedRegions.size(), regions.size());
+    for (std::size_t index = 0; index < regions.size(); ++index) {
+        EXPECT_EQ(reloadedRegions[index].minimumChannelInfidelityLane, regions[index].minimumChannelInfidelityLane);
+        EXPECT_EQ(reloadedRegions[index].maximumChannelInfidelityLaneExclusive, regions[index].maximumChannelInfidelityLaneExclusive);
+        EXPECT_EQ(reloadedRegions[index].referenceChannelInfidelityLane, regions[index].referenceChannelInfidelityLane);
+        EXPECT_EQ(reloadedRegions[index].referenceDistribution, regions[index].referenceDistribution);
+    }
+    for (const double infidelity : {1e-5, 1.9e-5, 1.910952975e-5, 2e-5, 2.0644609255e-5, 2.1e-5, 1e-3}) {
+        const auto distribution = reloaded.GetQuasiDistribution(infidelity, 2);
+        Eigen::MatrixXd reconstructed = Eigen::MatrixXd::Zero(16, 16);
+        for (const auto& [label, weight] : distribution) {
+            ASSERT_TRUE(basis.contains(label));
+            reconstructed += weight * basis.at(label);
+        }
+        EXPECT_LE((reloaded.GetPauliTransferMatrix(infidelity, 2) - reconstructed).norm(), 1e-8);
+    }
 }
 
 ////////////////////////////////////////////////////////////

@@ -13,20 +13,89 @@
 
 #include <Eigen/Dense>
 #include <alglib/ap.h>
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <exception>
+#include <execution>
 #include <functional>
 #include <map>
+#include <numeric>
+#include <optional>
 #include <set>
 #include <string>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
 class LocalizationBase;
 class Noise;
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Fits bounded batches of bootstrap attempts, retaining successful results in attempt order.
+/// @param sampleCount Required number of accepted fits.
+/// @param maxAttempts Maximum number of generated attempts, including failed fits.
+/// @param prepare Serial generator of one fit input; may own the random-number stream.
+/// @param fit Concurrent fit operation taking ownership of an input and returning an optional result.
+///        Null results are rejected attempts. Mutable solver state must be private to each call.
+/// @param accept Serial consumer of each successful result, called in generation order.
+/// @param executionPolicy Sequenced or parallel execution for fit calls; defaults to parallel.
+/// @return Number of accepted results, possibly smaller than sampleCount when attempts are exhausted.
+/// @details At most 32 inputs are retained per batch. Batch size never exceeds the number of
+///          still-needed successes, so no inputs are generated beyond the serial stopping point.
+///          Preparation and acceptance are serial; only fit calls execute concurrently. Exceptions
+///          from any callback propagate to the caller. The caller classifies expected fit failures.
+///          Unsequenced policies are excluded because fit callbacks may synchronize, including
+///          ALGLIB's internal pool locks. The standard-library backend controls concurrency.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+template<typename Prepare, typename Fit, typename Accept, typename ExecutionPolicy = std::execution::parallel_policy>
+  requires (std::is_same_v<ExecutionPolicy, std::execution::sequenced_policy> ||
+            std::is_same_v<ExecutionPolicy, std::execution::parallel_policy>)
+std::size_t CollectBootstrapSamples(
+    std::size_t sampleCount,
+    std::size_t maxAttempts,
+    Prepare prepare,
+    Fit fit,
+    Accept accept,
+    ExecutionPolicy executionPolicy = std::execution::par) {
+  using Input = std::invoke_result_t<Prepare>;
+  using Result = std::invoke_result_t<Fit, Input>;
+  std::size_t acceptedCount = 0;
+  std::size_t attemptCount = 0;
+  while (acceptedCount < sampleCount && attemptCount < maxAttempts) {
+    const std::size_t batchCount = std::min({std::size_t{32}, sampleCount - acceptedCount, maxAttempts - attemptCount});
+    std::vector<Input> inputs;
+    inputs.reserve(batchCount);
+    for (std::size_t index = 0; index < batchCount; ++index) {
+      inputs.push_back(prepare());
+    }
+    std::vector<Result> results(batchCount);
+    std::vector<std::exception_ptr> errors(batchCount);
+    std::vector<std::size_t> indices(batchCount);
+    std::iota(indices.begin(), indices.end(), std::size_t{0});
+    std::for_each(executionPolicy, indices.begin(), indices.end(), [&](std::size_t index) {
+      try {
+        results[index] = fit(std::move(inputs[index]));
+      } catch (...) {
+        errors[index] = std::current_exception();
+      }
+    });
+    for (std::size_t index = 0; index < batchCount; ++index) {
+      if (errors[index]) {
+        std::rethrow_exception(errors[index]);
+      }
+      if (results[index].has_value()) {
+        accept(std::move(*results[index]));
+        ++acceptedCount;
+      }
+    }
+    attemptCount += batchCount;
+  }
+  return acceptedCount;
+}
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Accumulated moments and counts used by simulation batches and imported results.
@@ -57,7 +126,7 @@ struct ExperimentStats {
   ////////////////////////////////////////////////////////////
   double totalNumTrials = 0.0;
   ////////////////////////////////////////////////////////////
-  /// @brief Sum of unweighted trial expectations.
+  /// @brief Sum of unweighted trial expectations; NaN when absent from legacy statistics.
   ////////////////////////////////////////////////////////////
   double totalExpectationSum = 0.0;
   ////////////////////////////////////////////////////////////
@@ -204,7 +273,7 @@ void WriteExperimentStatsToFile(
 /// Reads the eight host-representation @c double values written by
 /// WriteExperimentStatsToFile(). Also accepts legacy six-value records and seven-value
 /// records whose final value is the configuration-attempt count. For both legacy forms,
-/// the unweighted expectation sum is initialized from the weighted expectation sum;
+/// the unavailable unweighted expectation sum is marked as NaN;
 /// the six-value form leaves the attempt count at zero.
 ///
 /// @param path Input binary file path.
@@ -271,8 +340,8 @@ std::size_t StratifiedResultsStatsValueCount(
 /// @brief Reads stratified rejection sampling results from a binary file.
 ///
 /// Reads the layout written by WriteStratifiedRejectionResults(), quantizing target
-/// parameters back to map keys. Legacy seven-value records use the weighted expectation
-/// sum for the missing unweighted expectation sum. Duplicate keys replace earlier records.
+/// parameters back to map keys. Legacy seven-value records mark the unavailable unweighted
+/// expectation sum as NaN. Duplicate keys replace earlier records.
 ///
 /// @param filename Input binary file path.
 /// @return Results keyed by quantized target noise parameter and fault count.
@@ -350,7 +419,7 @@ struct ProjectedOrderFitContext {
   double asymptoteTop = 1.0;
 
   ////////////////////////////////////////////////////////////
-  /// @brief Canonical logical fidelity approached at large fault count.
+  /// @brief Logical fidelity approached at large fault count, supplied by endpoint selection.
   ////////////////////////////////////////////////////////////
   double asymptoteBottom = 0.5;
 
@@ -395,10 +464,24 @@ void LogisticFixedAsymptotes(
 /// `values[0]` is the weighted fault-data objective.
 /// `values[1]` is the projected-order error normalized by its tolerance.
 /// `values[2]` is the normalized endpoint excess.
+/// Projected infidelity is accumulated from logistic losses directly, preserving positive
+/// values below machine epsilon without subtracting projected fidelity from the ideal.
+/// Exactly-zero probability terms are skipped after validation; every nonzero term is retained.
+/// Loss fractions are evaluated on first use of each fault count and reused within this call only.
+/// The context describes one fitted curve; collation supplies multiple physical points together
+/// only when their localized conditional fault distributions agree. Separate fits and bootstrap
+/// refits do not share calculated losses. The local lookup grows through the largest evaluated count.
+/// Positive physical points with zero representable loss are omitted from the log-log
+/// regression. Fewer than two informative points yield order zero, not a fitted slope.
+/// Finite nonpositive physical points are excluded from this order calculation.
+/// Probability sums tolerate absolute roundoff up to 1e-8; distributions are not renormalized.
 ///
 /// @param parameters Logistic parameters in the order `{B, C, G}`.
 /// @param values Output objective and normalized nonlinear constraints.
 /// @param context Pointer to a `ProjectedOrderFitContext`.
+/// @throws std::runtime_error For invalid logistic parameters, non-finite physical points,
+///         negative or non-finite probabilities, non-normalized distributions, or invalid losses.
+/// @throws std::length_error If an evaluated fault count exceeds the lookup vector's capacity.
 ////////////////////////////////////////////////////////////
 void ProjectedOrderLogisticObjective(
     const alglib::real_1d_array& parameters,
@@ -434,15 +517,17 @@ bool InvertInformationMatrix(
     Eigen::Matrix3d& covariance);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
-/// @brief Tests whether a physical fidelity endpoint satisfies the stratum precision criterion.
+/// @brief Tests whether a physical fidelity endpoint satisfies absolute or relative precision.
 ///
-/// Stability or stalled sampling does not establish endpoint precision. A zero relative
-/// threshold accepts only the absolute CI exception used by convergence.
+/// Accepts the endpoint when its confidence-interval half-width is at most the
+/// configured threshold, either directly or after relative scaling.
+/// A zero threshold accepts only zero-width intervals.
+/// Stability or stalled sampling alone does not establish endpoint precision.
 ///
 /// @param mean Estimated fidelity in [0,1].
 /// @param variance Variance of the fidelity estimator.
 /// @param confidenceLevel Two-sided normal confidence level in percent.
-/// @param convergenceThreshold Relative CI half-width threshold.
+/// @param convergenceThreshold Threshold for absolute and relative CI half-width.
 /// @return Whether the endpoint is physical, finite, and sufficiently precise.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 bool IsResolvedFidelityEndpoint(
@@ -450,6 +535,16 @@ bool IsResolvedFidelityEndpoint(
     double variance,
     double confidenceLevel,
     double convergenceThreshold);
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Computes the unweighted fidelity of accepted trials represented by sufficient statistics.
+///
+/// Uses the expectation sum and accepted-trial count, not importance weights or rejected attempts.
+/// This describes the sampled trajectories and need not equal a signed channel estimator.
+/// @param stats Statistics for one fault count and target physical-metric value.
+/// @return Physical finite mean, or no value when the count, sum, or mean is unavailable or invalid.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+std::optional<double> ComputeUnweightedFidelity(const ExperimentStats& stats);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Classifies a fault-count stratum from mean and variance of logical success.
@@ -487,7 +582,7 @@ double StratifiedMean(
 /// @brief Returns whether a stratum mean matches the adaptive high-fault anchor.
 ///
 /// Accepts absolute closeness, overlapping normal intervals, or a sufficiently small
-/// relative difference. In assumed-half mode, only containment of 0.5 in the candidate
+/// relative difference. In assumed-endpoint mode, only containment of the anchor mean in the candidate
 /// interval is checked.
 ///
 /// @param mean Stratum mean in `[0,1]`.
@@ -496,7 +591,7 @@ double StratifiedMean(
 /// @param anchorVariance Estimator variance for @p anchorMean.
 /// @param confidenceLevel Two-sided confidence level for uncertainty overlap.
 /// @param convergenceThreshold Relative difference accepted as no substantial change.
-/// @param anchorAssumedHalf If true, matches only when this stratum's CI contains @c 0.5.
+/// @param anchorAssumed If true, matches only when this stratum's CI contains @p anchorMean.
 /// @return True when the mean is within the configured anchor tolerance.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 bool MeanMatchesAnchor(
@@ -506,7 +601,7 @@ bool MeanMatchesAnchor(
     double anchorVariance,
     double confidenceLevel,
     double convergenceThreshold,
-    bool anchorAssumedHalf = false);
+    bool anchorAssumed = false);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Finds the largest sampled fault count below the high endpoint that differs from anchor.
@@ -518,7 +613,7 @@ bool MeanMatchesAnchor(
 /// @param anchorVariance Estimator variance for @p anchorMean.
 /// @param confidenceLevel Two-sided confidence level for uncertainty overlap.
 /// @param convergenceThreshold Relative difference accepted as no substantial change.
-/// @param anchorAssumedHalf If true, matches only when the candidate's CI contains @c 0.5.
+/// @param anchorAssumed If true, matches only when the candidate's CI contains @p anchorMean.
 /// @return `{true, faultCount}` when found; `{false, 0}` when none exists.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::pair<bool, std::size_t> LargestNonMatchingFaultCountBelowHigh(
@@ -529,7 +624,7 @@ std::pair<bool, std::size_t> LargestNonMatchingFaultCountBelowHigh(
     double anchorVariance,
     double confidenceLevel,
     double convergenceThreshold,
-    bool anchorAssumedHalf = false);
+    bool anchorAssumed = false);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Finds the smallest sampled fault count below the high endpoint that matches anchor.
@@ -541,7 +636,7 @@ std::pair<bool, std::size_t> LargestNonMatchingFaultCountBelowHigh(
 /// @param anchorVariance Estimator variance for @p anchorMean.
 /// @param confidenceLevel Two-sided confidence level for uncertainty overlap.
 /// @param convergenceThreshold Relative difference accepted as no substantial change.
-/// @param anchorAssumedHalf If true, matches only when the candidate's CI contains @c 0.5.
+/// @param anchorAssumed If true, matches only when the candidate's CI contains @p anchorMean.
 /// @return `{true, faultCount}` when found; `{false, 0}` when none exists.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::pair<bool, std::size_t> SmallestMatchingFaultCountBelowHigh(
@@ -552,7 +647,7 @@ std::pair<bool, std::size_t> SmallestMatchingFaultCountBelowHigh(
     double anchorVariance,
     double confidenceLevel,
     double convergenceThreshold,
-    bool anchorAssumedHalf = false);
+    bool anchorAssumed = false);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Accumulates one trial into experiment statistics.

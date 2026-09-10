@@ -158,6 +158,10 @@ The decoding system implements error correction algorithms:
 - **`DecoderBase`**: Abstract decoder interface
 - **`MWPM`**: Minimum Weight Perfect Matching backed by PyMatching/libstim
 
+Matching-model priors retain the configured operation labels and their conditional measurement branches. Decoder construction does not automatically Pauli-twirl a channel. MWPM uses singleton fault models, which do not, by themselves, reproduce every multi-fault Clifford interaction.
+
+Encodings that assemble complementary ideal-memory probes join them by physical fault and complete detector pattern, not by probe-local branch numbers. Inconsistent or ambiguous probe distributions are rejected. Cached matching columns are checked against the current assembled outcomes before reuse; stale topology is rebuilt from those outcomes.
+
 **Extensibility**: Implement new decoders by inheriting from `DecoderBase` and providing:
 - Decoder graph construction
 - Syndrome decoding logic
@@ -234,70 +238,6 @@ directory to use the same working directory as CTest:
 (cd build && ./FaultSimTests)
 ```
 
-### Native Clifford unitary generation
-
-`Random(Unitary|N|ID)` now uses the native generator in
-`src/Simulation/Circuit/CliffordUnitaryCircuitGeneration.hpp/.cpp`.
-It samples retained Bravyi–Maslov-based layers, expands them directly into the
-full H/S/CX sequence, optionally cancels dependency-adjacent HH and CX/CX pairs,
-and assigns earliest legal execution cycles. It does not resynthesize a tableau.
-
-```cpp
-#include <Simulation/Circuit/CliffordUnitaryCircuitGeneration.hpp>
-
-auto random = GenerateCliffordUnitaryCircuit(85);       // level 1, fresh seed
-auto fixed = GenerateCliffordUnitaryCircuit(85, 1, 123); // reproducible native seed
-auto raw = GenerateCliffordUnitaryCircuit(85, 0, 123);   // same sample, no optimization
-```
-
-The stages can also be called separately: `SampleBravyiMaslovLayers` returns the
-packed choices, `ConstructCliffordCircuit` expands them into `QuantumOperation`
-records, `OptimizeCliffordCircuit` modifies that sequence in place, and
-`AssignExecutionCycles` returns the layout. Each operation record stores an H/S/CX
-index and its target indices (control first for CX). The layer fields and their
-storage constraints are documented in the generator header.
-
-Only levels 0 and 1 are supported; other levels throw. Level 0 validates and keeps
-the sequence. Level 1 cancels HH and identical oriented CX/CX pairs when they are
-adjacent on their participating wires, even with disjoint gates between them.
-It does not reduce SSSS, commute gates sharing a wire, or perform general Clifford
-synthesis. These levels do **not** promise Qiskit-equivalent transpilation or gate
-counts. Seeds use `mt19937_64` with LSB-first bits and are not NumPy/Qiskit-seed-compatible.
-Sampling and construction take O(n²) time, with O(n²) bits of packed layer storage
-and up to O(n²) emitted gates. Optimization and scheduling take O(G+n) time for
-G emitted gates and n register qubits.
-
-The quantum-Mallows selection uses the kth **smallest** available index. The
-permutation convention is `permutation[destination] = source`. The construction
-follows the canonical-layer approach of Bravyi–Maslov,
-[arXiv:2003.09412, Appendices C and D](https://arxiv.org/abs/2003.09412).
-The lower-triangular delta bits enable the documented increasing-control CNOT
-sequence; gamma bits enable CZ and S gates. The full ordering is Borel 2,
-Paulis, permutation, Hadamards, Borel 1.
-
-The returned layout contains no artificial identities, preparation, measurement,
-or noise. It may be empty for identity. Random forwards the configured register
-width through circuit and encoding initialization, preserving untouched wires
-without changing serialized layouts. A supplied width must be positive, and all
-layout coordinates must be canonical flat indices within that register. Other
-circuit callers may omit that optional width and retain support-based inference.
-
-Cache filenames, formats, identifiers, and ID ranges are unchanged. IDs identify
-cached circuits; they are not RNG seeds. Existing caches continue to load; native
-generation applies on cache misses. Regenerating a circuit under an existing ID
-changes the circuit that ID represents, so its dependent encoding resources and
-simulation results must also be regenerated before reuse. Keep existing caches
-and their results together until you intentionally replace them; do not mix old
-and newly generated data under the same ID. Switching generators does not itself
-migrate, version, or delete caches.
-
-The native tests verify all signed X/Z generator images against independently
-interpreted layers, exact small-group sampling weights and coverage, register
-width, cache round-trips, and large-register generation. Python/Qiskit are not
-needed for any of these checks. The native generation benchmark separately reports
-elapsed time, gate count, and depth for 128–1024 qubits at both optimization levels;
-timings are measurements, not correctness thresholds.
-
 ### Basic Usage
 
 ```bash
@@ -317,53 +257,85 @@ FaultSim uses INI-style configuration files. Key sections:
 
 ```ini
 [CodeInit]
+; Logical circuit/state to test; Memory(AVG) averages the six Pauli eigenstates.
 CircuitLayouts = Memory(+Z)
+; Report logical infidelity against worst-case physical channel infidelity.
 LogicalMetric = Infidelity
 PhysicalMetric = ChannelInfidelity(WRST)
+; Compare code distances 3 and 5 on the selected circuit.
 Encodings = RotatedSurfaceCode(3), RotatedSurfaceCode(5)
+; Noise channel; omitting [...] uses the default CircuitLevel localization.
+; Specify [...] to choose another localization, e.g. Depolarizing[GateLevel(1|10)].
 Noises = Depolarizing
+; Place noise after ordinary gates; Before is also supported.
 NoisePlacement = After
+; Decoder used to choose corrections.
 Decoders = MWPM
+; Simulation backend; StabilizerState supports stabilizer-channel decompositions.
 Simulators = StabilizerState
 
 [CodeSim]
+; Allowed relative channel-decomposition error; 0 disables approximation.
 DecompositionApproximationTolerance = 0
+; Number of accepted trials requested per simulation batch.
 BatchSize = 1000
+; Precision threshold used to stop sampling; 0 skips precision checking.
 ConvergenceThreshold = 0.1
+; Physical-metric sweep bounds and number of evaluation points.
 MinPhysicalMetric = 1e-9
 MaxPhysicalMetric = 1e-1
 Resolution = 73
+; Reuse reference samples at other physical strengths via rejection sampling.
 UseRejectionSampling = True
+; Adaptively sample fault counts and model the intervening values.
 InterpolateFaultCounts = True
+; True requires MinFaultCount and MaxFaultCount, e.g. 1 and 50.
 UseFaultCountRange = False
 
 [DataProcessing]
+; Two-sided confidence level in percent for uncertainty estimates.
 ConfidenceLevel = 99
+; Visible logical-metric limits; these do not change the simulated data.
 MinLogicalView = 0.0
 MaxLogicalView = 1.0
+; Visible physical/swept-axis limits.
 MinPhysicalView = 1e-9
 MaxPhysicalView = 1e-1
+; Logarithmic scales for the logical-metric and swept axes, respectively.
 MetricAxisLogScale = True
 SweptAxisLogScale = True
+; False shows error bars; True shows shaded uncertainty bands.
 DisplayShadedUncertainty = false
+; Add a y=x reference line to channel-infidelity plots when True.
 DisplayLinearReference = false
+; Generate logical-metric plots against physical infidelity and fault count.
 SweepFactors = ChannelInfidelity, FaultCount
+; Output image format; defaults to png when omitted.
 PlotExtension = png
+; Physical-curve fitting: Hill or None; fault-count modeling is separate.
 CurveFitting = Hill
+; Statistical estimator: NIS (normalized importance sampling), IS, or RIS.
 Estimator = NIS
+; Enable sample collection, result collation, and plot generation independently.
 Simulate = True
 Collate = True
 Visualize = True
+; Storage roots for processed results, raw trial data, and logs.
 ResultsDirectory = Results/
 DataDirectory = Data/
 LogsDirectory = Logs/
 
 [General]
+; Suppress logging with Quiet, or request detailed logging with Verbose.
 Quiet = False
 Verbose = False
+; Enable supported encoding/decoding simulation shortcuts.
 QuickSimulation = True
+; Enable parallel execution where supported.
 Parallel = True
+; True clears regenerable derived caches before running.
 ClearCache = False
+; Destructive clearing targets (e.g. Random or CliNR); empty preserves data.
 ClearData =
 ```
 
@@ -549,12 +521,53 @@ Rejection-sampling coverage is cached independently of the requested output rang
 Each configured physical-metric point is assigned to a compatible cached reference;
 collation restricts that choice to references with stored data. A new output range
 does not by itself require new sampling when compatible reference data cover it.
+Jointly simulated composite circuits also save complete coverage partitions under
+each component identifier. Component results can therefore be collated independently,
+without loading the parent configuration. Existing component partitions retain their
+precedence, and repeated preparation does not duplicate identical snapshots.
 
-Fault-count fits retain a measured right endpoint only when its confidence interval
-meets the endpoint precision criterion. Missing or unresolved endpoints use an
-assumed exact fidelity of one-half. A resolved endpoint with nonzero variance is
-propagated through bootstrap refits. `CurveFitting = None` disables the additional
+Within one collation run, parent configurations reuse shared concrete results only
+while the expected files exist and analysis settings and input-file metadata still
+match. These checks precede experiment construction. With
+`ForceCollation = True`, each concrete result is regenerated on its first use, then
+reused while fresh; each parent's aggregation is still performed. This reuse does
+not carry over to a new invocation or different analysis settings.
+Input freshness uses paths, sizes and modification times, not content checksums;
+same-size edits preserving timestamps are not detected. Resource-directory paths
+are included in the settings, but resource-file contents are not snapshotted.
+
+Fault-count fits retain a measured right endpoint when its confidence interval
+meets either the absolute or relative precision criterion set by
+`ConvergenceThreshold`. An unresolved endpoint instead requires the unweighted
+accepted-trial mean at that same fault count as a fixed assumed anchor; there is
+no automatic 0.5 fallback. The assumed anchor's uncertainty is not propagated.
+A resolved endpoint with nonzero variance is propagated through bootstrap refits.
+Bootstrap inputs are generated serially, fitted with `std::execution::par`,
+and retained in attempt order. Bounded batches preserve the serial stopping rule
+without reducing the number of uncertainty samples. This fit concurrency is
+independent of the `Parallel` setting, which controls simulation workers; the
+standard-library backend selects fit concurrency.
+Covariance-based uncertainty draws are also generated serially; their curve rows
+are evaluated with `std::execution::par_unseq`, preserving sample pairing and the
+existing physical-projection summation order.
+
+Repeated channel construction shares immutable parsed membership and strength
+indexes when the five source index files have identical contents. The files are
+still read on each load; reuse avoids parsing and rebuilding the index containers.
+Reuse retains the most recent channel directory and compares bytes rather than timestamps.
+Per-instance membership overrides and resolved strengths preserve local updates
+and failed-payload recovery; operator and distribution payloads remain local.
+Index reads are serialized with in-process writes. This is not a transaction
+against external processes modifying files concurrently. Incomplete membership
+tails are ignored; incomplete strength records are rejected.
+
+`CurveFitting = None` disables the additional
 physical-metric curve fit, not the fault-count modeling used during collation.
+When decoder-supported suppression-order constraints apply, optimization starts
+from the ordinary fault-data fit with a positive numerical lower bound on scale.
+The order calculation accumulates logistic losses directly to preserve tiny positive
+infidelities. Invalid distributions and fits violating order or endpoint constraints
+are rejected.
 
 ## 🤝 Contributing
 
@@ -576,7 +589,3 @@ We welcome contributions! Please see our [Contributing Guidelines](CONTRIBUTING.
 ## 📞 Support
 For questions, issues, or contributions, please contact:
 - **Mark Myers II**: [mbmyersii@u.nus.edu](mailto:mbmyersii@u.nus.edu)
-
----
-
-**FaultSim** - Advancing quantum error correction research through modular, extensible simulation.

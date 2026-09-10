@@ -9,6 +9,7 @@
 /// - Data validation and error handling
 /// - Integration with simulation results
 /// - Endpoint recovery and estimator-specific output files
+/// - Same-run concrete-result reuse, invalidation, and separate parent aggregates
 ///
 /// The tests are designed to check data collation for quantum
 /// error correction research, covering both theoretical correctness and
@@ -27,6 +28,7 @@
 #include <Simulation/Utility/Utility.hpp>
 #include <test_paths.hpp>
 #include <filesystem>
+#include <chrono>
 #include <cmath>
 #include <memory>
 #include <fstream>
@@ -244,6 +246,133 @@ TEST_F(CollationTest, HillFunction) {
     // With our coefficients: y = 1.0*(0.5/1.0)^1.0 * [1 + (0.5/1.0)^1.0]^(-1.0*1.0)
     // y = 0.5 * [1 + 0.5]^(-1) = 0.5 * 1.5^(-1) = 0.5 / 1.5 = 0.333...
     EXPECT_NEAR(y, 0.333, 0.01);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A run reuses successful forced collation, but regenerates stale, missing, or failed outputs.
+////////////////////////////////////////////////////////////
+TEST_F(CollationTest, ForcedCollationReusesOnlyFreshSuccessfulResultsWithinRun) {
+    ApplyTestPathRedirects();
+    const std::string circuitConfig = "Random(Brickwork|2|5|9217)";
+    const std::string noiseScheme = "Depolarizing[GateLevel]";
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-3, 1e-3, 1};
+    Experiment experiment(circuitConfig, noiseScheme, noiseRange, DEFAULT_PHYSICAL_METRIC,
+        "None", {"Native"}, "StabilizerState", false, false);
+    const auto path = experiment.GetExperimentPaths().at("NATIVE");
+    const auto dataDirectory = DATA_PATH / path / ToScientificString(1e-3);
+    const auto collatedDirectory = RESULTS_PATH / "CollatedData" / path;
+    std::filesystem::remove_all(dataDirectory);
+    std::filesystem::remove_all(collatedDirectory);
+    CompletedCollations completed;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Collate the fixture with one invocation's completion records and a selected endpoint threshold.
+    ////////////////////////////////////////////////////////////
+    const auto CollateFixture = [&](double convergenceThreshold = 0.01) {
+        Collation(circuitConfig, "None", noiseScheme, noiseRange, DEFAULT_PHYSICAL_METRIC,
+            "StabilizerState", "Native", 95.0, false, "None", {"NIS"}, "png",
+            100, false, 0.85, true, true, 1, 2, true, NoisePlacement::after, 0.0, convergenceThreshold, &completed);
+    };
+    EXPECT_THROW(CollateFixture(), std::runtime_error);
+    EXPECT_TRUE(completed.empty());
+    WriteDirectTrialFile(dataDirectory / "1_data.bin.zst", std::vector<double>(100, 0.0));
+    WriteDirectTrialFile(dataDirectory / "2_data.bin.zst", std::vector<double>(100, 0.0));
+    ASSERT_NO_THROW(CollateFixture());
+    ASSERT_EQ(completed.size(), 1u);
+    ASSERT_TRUE(completed.contains(collatedDirectory));
+    const auto outputFile = collatedDirectory / "NIS_Collated_Data.txt";
+    const auto original = ReadData(outputFile);
+    auto marker = std::filesystem::file_time_type::clock::now() - std::chrono::hours(24);
+    std::filesystem::last_write_time(outputFile, marker);
+    marker = std::filesystem::last_write_time(outputFile);
+    ASSERT_TRUE(experiment.CollationUpToDate(circuitConfig, "None", noiseScheme, "Native"));
+    ASSERT_NO_THROW(CollateFixture());
+    EXPECT_EQ(std::filesystem::last_write_time(outputFile), marker);
+    EXPECT_EQ(ReadData(outputFile), original);
+
+    const auto otherRawFile = dataDirectory / "2_data.bin.zst";
+    std::filesystem::last_write_time(otherRawFile, std::filesystem::last_write_time(otherRawFile) + std::chrono::seconds(2));
+    ASSERT_NO_THROW(CollateFixture());
+    EXPECT_NE(std::filesystem::last_write_time(outputFile), marker);
+    std::filesystem::last_write_time(outputFile, marker);
+    ASSERT_NO_THROW(CollateFixture(0.02));
+    EXPECT_NE(std::filesystem::last_write_time(outputFile), marker);
+    std::filesystem::last_write_time(outputFile, marker);
+    {
+        std::ofstream addedInput(dataDirectory / "additional_input.txt");
+        addedInput << "new input entry";
+    }
+    ASSERT_NO_THROW(CollateFixture(0.02));
+    EXPECT_NE(std::filesystem::last_write_time(outputFile), marker);
+    std::filesystem::remove(dataDirectory / "additional_input.txt");
+
+    const auto rawFile = dataDirectory / "1_data.bin.zst";
+    std::filesystem::last_write_time(rawFile, std::filesystem::last_write_time(rawFile) + std::chrono::seconds(2));
+    ASSERT_NO_THROW(CollateFixture());
+    EXPECT_NE(std::filesystem::last_write_time(outputFile), marker);
+
+    {
+        std::ofstream invalidRaw(rawFile, std::ios::binary | std::ios::trunc);
+        invalidRaw.put('\0');
+    }
+    EXPECT_THROW(CollateFixture(), std::runtime_error);
+    EXPECT_TRUE(completed.empty());
+    WriteDirectTrialFile(rawFile, std::vector<double>(100, 0.0));
+    ASSERT_NO_THROW(CollateFixture());
+
+    std::filesystem::remove(outputFile);
+    ASSERT_NO_THROW(CollateFixture());
+    EXPECT_EQ(ReadData(outputFile), original);
+
+    completed.clear();
+    std::filesystem::last_write_time(outputFile, marker);
+    ASSERT_NO_THROW(CollateFixture());
+    EXPECT_NE(std::filesystem::last_write_time(outputFile), marker);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Shared concrete protocol data are collated once while both overhead parents are aggregated.
+////////////////////////////////////////////////////////////
+TEST_F(CollationTest, OverheadParentsReuseConcreteCollationAndKeepBothAggregates) {
+    ApplyTestPathRedirects();
+    const std::string circuitConfig = "Random(Brickwork|2|5|9218)";
+    const std::string noiseScheme = "Depolarizing[GateLevel]";
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-3, 1e-3, 1};
+    Experiment experiment(circuitConfig, noiseScheme, noiseRange, DEFAULT_PHYSICAL_METRIC,
+        "CliNR(1|1)", {"Native"}, "StabilizerState", false, false);
+    const auto path = experiment.GetExperimentPaths().at("NATIVE");
+    const auto dataDirectory = DATA_PATH / path / ToScientificString(1e-3);
+    const auto collatedDirectory = RESULTS_PATH / "CollatedData" / path;
+    std::filesystem::remove_all(dataDirectory);
+    std::filesystem::remove_all(collatedDirectory);
+    for (std::size_t k : {1u, 2u}) {
+        WriteDirectTrialFile(dataDirectory / (std::to_string(k) + "_data.bin.zst"), std::vector<double>(100, 0.0));
+        std::ofstream rejected(dataDirectory / (std::to_string(k) + "_rejected_configurations.bin.zst"), std::ios::binary);
+        ASSERT_TRUE(rejected.is_open());
+    }
+    CompletedCollations completed;
+    auto marker = std::filesystem::file_time_type::clock::now() - std::chrono::hours(24);
+    const auto outputFile = collatedDirectory / "NIS_Collated_Data.txt";
+    std::vector<std::vector<double>> firstParentSeries;
+    for (const auto& parent : {std::string("CliNR(2|1:1)"), std::string("CliNR(4|1:1)")}) {
+        SCOPED_TRACE(parent);
+        ASSERT_NO_THROW(Collation(circuitConfig, parent, noiseScheme, noiseRange, DEFAULT_PHYSICAL_METRIC,
+            "StabilizerState", "Native", 95.0, false, "None", {"NIS"}, "png",
+            100, false, 0.85, true, true, 1, 2, true, NoisePlacement::after, 0.0, 0.01, &completed));
+        ASSERT_EQ(completed.size(), 1u);
+        const auto parentDirectory = RESULTS_PATH / "CollatedData" / Experiment::GetExperimentPath(
+            circuitConfig, parent, noiseScheme, DEFAULT_PHYSICAL_METRIC, "StabilizerState", "Native");
+        ASSERT_TRUE(std::filesystem::exists(parentDirectory / "NIS_Collated_Data.txt"));
+        const auto parentSeries = ReadData(parentDirectory / "NIS_Collated_Data.txt");
+        if (firstParentSeries.empty()) {
+            firstParentSeries = parentSeries;
+            std::filesystem::last_write_time(outputFile, marker);
+            marker = std::filesystem::last_write_time(outputFile);
+        } else {
+            EXPECT_EQ(parentSeries, firstParentSeries);
+            EXPECT_EQ(std::filesystem::last_write_time(outputFile), marker);
+        }
+    }
 }
 
 ///////////////////////////////////////////
@@ -927,8 +1056,66 @@ TEST_F(CollationTest, NISEndpointRecoveryRetainsMeasuredStatistics) {
 
     CollateData(experiment, circuitConfig, "None", noiseScheme, noiseRange,
         "Native", 95.0, "None", {"NIS"}, "png", 32, 0.0);
-    const auto fallbackFit = ReadData(collatedDirectory / ToScientificString(1e-3) / "NIS_Data_Fit.txt");
-    EXPECT_LT(fallbackFit[1].back(), fit[1].back());
+    const auto absoluteFit = ReadData(collatedDirectory / ToScientificString(1e-3) / "NIS_Data_Fit.txt");
+    EXPECT_NEAR(absoluteFit[1].back(), fit[1].back(), 1e-10);
+    EXPECT_GT(absoluteFit[2].back(), 0.0);
+}
+
+///////////////////////////////////////////
+/// @brief Collation retains a resolved sampled endpoint below the full evaluation-grid limit.
+///////////////////////////////////////////
+TEST_F(CollationTest, NISCollationUsesMeasuredEndpointBelowTotalFaultLocations) {
+    ApplyTestPathRedirects();
+    const std::string circuitConfig = "Random(Brickwork|4|20|179)";
+    const std::string noiseScheme = "Depolarizing[GateLevel]";
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-3, 1e-3, 1};
+    Experiment experiment(circuitConfig, noiseScheme, noiseRange, DEFAULT_PHYSICAL_METRIC,
+        "None", {"Native"}, "StabilizerState", false, false, 0.85, true, true, 1, 50, 99.0);
+    const auto path = experiment.GetExperimentPaths().at("NATIVE");
+    const auto dataDirectory = DATA_PATH / path / ToScientificString(1e-3);
+    const auto collatedDirectory = RESULTS_PATH / "CollatedData" / path;
+    std::filesystem::remove_all(dataDirectory);
+    std::filesystem::remove_all(collatedDirectory);
+    const std::size_t totalFaultLocations = experiment.GetFaultLocationCount();
+    ASSERT_GT(totalFaultLocations, 50u);
+
+    for (const auto& [faultCount, successes] : std::vector<std::pair<std::size_t, std::size_t>>{
+             {1, 23}, {2, 5}, {50, 0}}) {
+        std::vector<double> expectations(100, 0.0);
+        std::fill_n(expectations.begin(), successes, 1.0);
+        WriteDirectTrialFile(dataDirectory / (std::to_string(faultCount) + "_data.bin.zst"), expectations);
+    }
+    ASSERT_FALSE(std::filesystem::exists(
+        dataDirectory / (std::to_string(totalFaultLocations) + "_cumulative_stats.bin")));
+
+    CollateData(experiment, circuitConfig, "None", noiseScheme, noiseRange,
+        "Native", 99.0, "None", {"NIS"}, "png", 100, 0.0);
+    const auto fit = ReadData(collatedDirectory / ToScientificString(1e-3) / "NIS_Data_Fit.txt");
+    ASSERT_EQ(fit.size(), 5u);
+    ASSERT_EQ(fit[0].size(), totalFaultLocations + 1);
+    EXPECT_DOUBLE_EQ(fit[0].back(), totalFaultLocations);
+    EXPECT_DOUBLE_EQ(fit[1].front(), 1.0);
+    EXPECT_NEAR(fit[1][1], 0.23, 1e-3);
+    EXPECT_NEAR(fit[1][2], 0.05, 1e-3);
+    EXPECT_LT(fit[1][50], 1e-3);
+    EXPECT_LE(fit[1].back(), fit[1][50]);
+    const auto raw = ReadData(collatedDirectory / ToScientificString(1e-3) / "NIS_Data_Real.txt");
+    ASSERT_EQ(raw.size(), 6u);
+    EXPECT_EQ(raw[0], (std::vector<double>{1.0, 2.0, 50.0}));
+    EXPECT_DOUBLE_EQ(raw[1].back(), 0.0);
+
+    std::vector<double> unresolvedEndpointTrials(100, 0.0);
+    std::fill_n(unresolvedEndpointTrials.begin(), 4, 1.0);
+    WriteDirectTrialFile(dataDirectory / "50_data.bin.zst", unresolvedEndpointTrials);
+    ASSERT_FALSE(IsResolvedFidelityEndpoint(0.04, 0.04 * 0.96 / 100, 99.0, 0.01));
+    CollateData(experiment, circuitConfig, "None", noiseScheme, noiseRange,
+        "Native", 99.0, "None", {"NIS"}, "png", 100, 0.01);
+    const auto assumedFit = ReadData(collatedDirectory / ToScientificString(1e-3) / "NIS_Data_Fit.txt");
+    EXPECT_NEAR(assumedFit[1].back(), 0.04, 1e-3);
+    EXPECT_LT(assumedFit[1][1], 0.3);
+    const auto unchangedRaw = ReadData(collatedDirectory / ToScientificString(1e-3) / "NIS_Data_Real.txt");
+    EXPECT_DOUBLE_EQ(unchangedRaw[1].back(), 0.04);
+    EXPECT_GT(unchangedRaw[2].back(), 0.0);
 }
 
 ///////////////////////////////////////////

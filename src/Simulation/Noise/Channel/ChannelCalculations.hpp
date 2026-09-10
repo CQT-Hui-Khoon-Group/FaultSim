@@ -258,7 +258,8 @@ const std::unordered_map<std::string, Eigen::MatrixXcd>& GetSingleQubitCliffordO
 /// @brief Retrieves the 11520 two-qubit Clifford operators as matrices.
 ///
 /// Reset channels are intentionally excluded. The labels match the existing
-/// two-qubit stabilizer-channel naming conventions.
+/// two-qubit stabilizer-channel naming conventions. Matrices follow the circuit
+/// templates' execution order: each subsequent gate multiplies on the left.
 ///
 /// @return Reference to a process-lifetime map from two-qubit Clifford label to its 4 x 4 matrix.
 //////////////////////////////////////////////////////////////////////////////////////////////////
@@ -518,6 +519,18 @@ Eigen::MatrixXd ConstructPTMFromChoi(
 /// This function uses Linear Programming (LP) with CLP to represent
 /// the input PTM as a linear combination of PTMs of basis channels, ensuring
 /// reconstruction within numerical tolerances while minimizing proxy negativity.
+/// Failed LP attempts are restarted with solver scaling disabled and then with
+/// equilibrium scaling; the allowed channel labels do not change. If identity
+/// is the dominant anchor outside the proxy and the residual columns S_i - I
+/// have full column rank, a rank-revealing solve may recover their unique
+/// coefficients. Underdetermined bases retain LP optimization. Recovery requires
+/// finite coefficients, positive gamma within the existing solver bounds, raw
+/// reconstruction error within the primal tolerance, and normalized nonidentity
+/// reconstruction error at most 1e-7. Final normalization and reconstruction
+/// checks still apply; retries do not enlarge validation tolerances.
+/// A validated LP solution may be accepted without optimal status when the
+/// dominant channel is outside the proxy and its distance from the target is
+/// no larger than the primal tolerance.
 ///
 /// By default, the function uses the identity channel as the dominant anchor
 /// when it is present in the basis and keeps it outside the proxy terms.
@@ -538,9 +551,9 @@ Eigen::MatrixXd ConstructPTMFromChoi(
 /// @param targetInfidelity The target infidelity for the channel.
 /// @param basisChannelPTMs An unordered map of basis channel labels (string) to their corresponding Pauli Transfer Matrix (PTM) representations.
 /// @param forceIdentityDominantChannel Whether to prefer "I" as the dominant anchor when available.
-/// @return Exact signed quasi-probability coefficients over the supplied basis.
-/// @throws std::runtime_error If the restricted basis cannot reconstruct the
-///         target exactly within the solver tolerances or stabilization fails.
+/// @return Signed quasi-probability coefficients reconstructing the target within numerical tolerances.
+/// @throws std::runtime_error If neither LP nor recovery yields a valid
+///         decomposition, or final normalization or reconstruction checks fail.
 ////////////////////////////////////////////////////////////
 std::unordered_map<std::string, double> CalculateChannelDistribution(
     const Eigen::MatrixXd& channelPTM,
@@ -641,9 +654,12 @@ bool CheckChannelsSpanChannel(
 ///        using only stabilizer channels listed in the initial distribution.
 ///
 /// Builds a basis from the keys of @p initialDistribution, obtains the
-/// minimum-negativity decomposition on that basis, and then minimizes the
-/// largest relative change from the normalized coefficients in
-/// @p initialDistribution. The supplied labels remain the complete allowed
+/// minimum-negativity decomposition through CalculateChannelDistribution(),
+/// and attempts to minimize the largest relative change from the normalized
+/// coefficients in @p initialDistribution. If the continuation solver cannot
+/// report an optimal solution, returns the validated restricted decomposition
+/// with missing reference labels restored at zero. A solved continuation that
+/// fails validation throws instead. The supplied labels remain the complete allowed
 /// basis. Target coefficients may reach zero or change sign because the
 /// region represents a reusable exact basis; rejection compatibility later
 /// requires target sampling support to be contained in the selected reference
@@ -657,6 +673,8 @@ bool CheckChannelsSpanChannel(
 ///        channels for the decomposition.
 /// @param basisChannelPTMs An unordered map of basis channel labels (string) to their corresponding Pauli Transfer Matrix (PTM) representations.
 /// @return Signed quasi-probability coefficients over the restricted basis.
+/// @throws std::runtime_error If decomposition, continuation validation, or
+///         final reconstruction and sampling-distribution checks fail.
 ////////////////////////////////////////////////////////////
 std::unordered_map<std::string, double> CalculateRestrictedChannelDistribution(
     const Eigen::MatrixXd& channelPTM,

@@ -150,6 +150,28 @@ class InspectableGateLevel : public GateLevel {
       faultCount = sampledFaultCount;
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Configure repeated and distinct distribution keys for event-probability tests.
+    /// @param noise Noise model resolving identifiers to their actual channel indices.
+    /// @param relative Whether location values multiply the supplied physical metric.
+    ////////////////////////////////////////////////////////////
+    void ConfigureEventLocations(const Noise& noise, bool relative) {
+      const auto isotropicChannel = noise.GetChannelIndex(Channel::ConstructChannelIdentifier("Depolarizing"));
+      const auto biasedChannel = noise.GetChannelIndex(Channel::ConstructChannelIdentifier("Depolarizing(X:1|Y:0|Z:0)"));
+      encodedLocalizedInfo = {
+          {{0, "H", {{0}}}, isotropicChannel}, {{1, "H", {{0}}}, isotropicChannel},
+          {{2, "H", {{0}}}, biasedChannel}, {{3, "CNOT", {{0}, {1}}}, isotropicChannel},
+          {{4, "H", {{0}}}, isotropicChannel}};
+      encodedLocalizedMultipliers = relative
+          ? std::vector<double>{1, 1, 1, 1, 3}
+          : std::vector<double>{0.001, 0.001, 0.001, 0.001, 0.003};
+      relativePhysicalMetricValues = relative;
+      useTwoQubitChannels = true;
+      eventLogProbabilityData.clear();
+    }
+
+    using LocalizationBase::GetEventLogProbabilityData;
+
     using LocalizationBase::LoadLocalizedFaultLocationSamplingCache;
     using LocalizationBase::localizedAlwaysFaultCount;
     using LocalizationBase::localizedAlwaysNonFaultCount;
@@ -1146,6 +1168,55 @@ TEST_F(LocalizationTest, ApproximationTolerancePropagatesIntoLocalizedFaultSampl
     EXPECT_GT(exactLabels.size(), 1u);
     EXPECT_FALSE(approximateLabels.empty());
     EXPECT_LT(approximateLabels.size(), exactLabels.size());
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Call-local reuse preserves per-location log factors across channels, arities, and strengths.
+////////////////////////////////////////////////////////////
+TEST_F(LocalizationTest, EventDistributionReuseMatchesIndependentLocationEvaluation) {
+    const auto noiseFile = CreateNoiseFile("event_distribution_reuse.json", R"json({
+      "useTwoQubitChannels": true,
+      "relativePhysicalMetricValues": true,
+      "logicalNoise": {"gates": "ALL", "initialization": false, "measurement": false},
+      "physicalNoise": [
+        {"gateType": "H", "channel": "Depolarizing", "channelInfidelity": 1.0},
+        {"gateType": "S", "channel": "Depolarizing(X:1|Y:0|Z:0)", "channelInfidelity": 1.0}
+      ]
+    })json");
+    Noise noise(noiseFile, {1e-3, 2e-3, 2}, DEFAULT_PHYSICAL_METRIC);
+    const auto& labels = GetSerializedFaultOperationLabelIndexMap();
+    for (bool relative : {false, true}) {
+        InspectableGateLevel localization;
+        localization.ConfigureEventLocations(noise, relative);
+        for (double physicalMetric : {1e-3, 2e-3}) {
+            const auto& factors = localization.GetEventLogProbabilityData(noise, physicalMetric);
+            const auto& schedule = localization.GetEncodedLocalizedSchedule();
+            const auto& multipliers = localization.GetEncodedLocalizedMultipliers();
+            double expectedIdentityLog = 0.0;
+            ASSERT_EQ(factors.faultLogRatios.size(), schedule.size());
+            for (std::size_t index = 0; index < schedule.size(); ++index) {
+                const auto& [location, channelIndex] = schedule[index];
+                const auto& channel = noise.GetChannel(channelIndex)();
+                const double value = multipliers[index] * (relative ? physicalMetric : 1.0);
+                const double infidelity = channel.ResolveChannelInfidelity(value, location.qubits.size(), noise.GetPhysicalMetric());
+                const auto& distribution = channel.GetSamplingDistribution(infidelity, location.qubits.size(), 0.0);
+                const double identityLog = std::log(distribution.at("I"));
+                expectedIdentityLog += identityLog;
+                std::unordered_map<std::uint16_t, double> expected;
+                for (const auto& [label, probability] : distribution) {
+                    if (label != "I" && probability > 0.0 && labels.contains(label)) {
+                        expected[labels.at(label)] = std::log(probability) - identityLog;
+                    }
+                }
+                EXPECT_EQ(factors.faultLogRatios[index], expected);
+            }
+            EXPECT_DOUBLE_EQ(factors.allIdentityLogProbability, expectedIdentityLog);
+            EXPECT_EQ(factors.faultLogRatios[0], factors.faultLogRatios[1]);
+            EXPECT_NE(factors.faultLogRatios[0], factors.faultLogRatios[2]);
+            EXPECT_NE(factors.faultLogRatios[0], factors.faultLogRatios[4]);
+            EXPECT_EQ(&factors, &localization.GetEventLogProbabilityData(noise, physicalMetric));
+        }
+    }
 }
 
 ////////////////////////////////////////////////////////////

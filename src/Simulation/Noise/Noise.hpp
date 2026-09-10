@@ -54,8 +54,9 @@ class Noise {
     ////////////////////////////////////////////////////////////
     /// @brief Constructs a Noise object with the specified noise scheme.
     ///
-    /// This constructor parses the noise scheme, checks if it refers to a
-    /// file, and if not, parses it as an inline configuration.
+    /// Loads an existing file beneath NOISE_CONFIG_DIR, or parses an inline
+    /// channel/localization specification. Inline channels are constructed directly in
+    /// this object's owned registry, without cloning an intermediate Channel.
     ///
     /// @param noiseScheme A string representing the noise model.
     /// @param noiseRange A tuple containing the min, max, and resolution of the configured noise parameter.

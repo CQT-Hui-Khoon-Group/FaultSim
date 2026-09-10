@@ -30,6 +30,7 @@
 #include <CoinPackedMatrix.hpp>
 #include <CoinPackedVector.hpp>
 #include <cmath>
+#include <array>
 #include <complex>
 #include <cstddef>
 #include <filesystem>
@@ -630,6 +631,12 @@ class ChannelBase {
     /// required witness labels, and partitions the validated WRST domain into
     /// contiguous half-open regions that pass continuation and sampled interior
     /// checks. These are numerical checks, not an exhaustive test of every lane.
+    /// When support expansion recovers all unrestricted labels, reuses their
+    /// coefficients if reconstruction passes, then applies the same reference
+    /// cleanup and region checks. Compact support selection retains only
+    /// validated solutions. Restricted solves share CalculateChannelDistribution()
+    /// numerical recovery with runtime continuation, amplifying weak-noise
+    /// residuals before solving and rescaling the resulting coefficients.
     ///
     /// @param numQubits Channel arity.
     /// @param maximumChannelInfidelity Requested upper WRST infidelity, capped by
@@ -729,11 +736,90 @@ class ChannelBase {
     ///////////////////////////////////////////
     std::tuple<double, double, std::size_t> channelInfidelityRange;
 
-    ///////////////////////////////////////////
-    /// @brief Cached infidelity values for which Kraus operators were saved.
-    /// Maps qubit count to set of infidelity values that have been cached.
-    ///////////////////////////////////////////
-    mutable std::unordered_map<std::size_t, std::unordered_set<std::int64_t>> cachedKraus;
+    ////////////////////////////////////////////////////////////
+    /// @brief Identifies a persisted channel-payload membership index.
+    ////////////////////////////////////////////////////////////
+    enum class CacheIndex {
+      ////////////////////////////////////////////////////////////
+      /// @brief Saved Kraus-operator payloads.
+      ////////////////////////////////////////////////////////////
+      Kraus,
+      ////////////////////////////////////////////////////////////
+      /// @brief Saved Pauli-transfer matrices.
+      ////////////////////////////////////////////////////////////
+      PTM,
+      ////////////////////////////////////////////////////////////
+      /// @brief Saved quasi-distributions.
+      ////////////////////////////////////////////////////////////
+      QuasiDistribution,
+      ////////////////////////////////////////////////////////////
+      /// @brief Saved sampling distributions.
+      ////////////////////////////////////////////////////////////
+      SamplingDistribution
+    };
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Maps channel arity to persisted canonical infidelity lanes.
+    ////////////////////////////////////////////////////////////
+    using CacheMembership = std::unordered_map<std::size_t, std::unordered_set<std::int64_t>>;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Per-arity lane overrides: true adds an entry; false suppresses a shared entry.
+    ////////////////////////////////////////////////////////////
+    using CacheMembershipOverrides = std::unordered_map<std::size_t, std::unordered_map<std::int64_t, bool>>;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Immutable indexes and their source bytes for one channel-cache directory.
+    ////////////////////////////////////////////////////////////
+    struct ChannelCacheIndexes {
+      ////////////////////////////////////////////////////////////
+      /// @brief Payload indexes in CacheIndex order.
+      ////////////////////////////////////////////////////////////
+      std::array<CacheMembership, 4> membership;
+      ////////////////////////////////////////////////////////////
+      /// @brief Persisted strength values indexed by arity and canonical infidelity lane.
+      ////////////////////////////////////////////////////////////
+      std::unordered_map<std::size_t, std::unordered_map<std::int64_t, double>> strengths;
+      ////////////////////////////////////////////////////////////
+      /// @brief Exact contents of the four membership files followed by the strength file.
+      ////////////////////////////////////////////////////////////
+      std::array<std::string, 5> serializedFiles;
+    };
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Tests local membership overrides before the shared disk index.
+    /// @param index Payload index to query.
+    /// @param numQubits Channel arity.
+    /// @param infidelityLane Quantized canonical channel infidelity.
+    /// @return Whether this instance considers the indexed payload available.
+    ////////////////////////////////////////////////////////////
+    bool HasCachedIndex(CacheIndex index, std::size_t numQubits, std::int64_t infidelityLane) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Updates payload membership for this instance without changing the shared snapshot.
+    /// @param index Payload index to update.
+    /// @param numQubits Channel arity.
+    /// @param infidelityLane Quantized canonical channel infidelity.
+    /// @param available True adds an entry; false suppresses a shared entry after a load failure.
+    ////////////////////////////////////////////////////////////
+    void SetCachedIndex(CacheIndex index, std::size_t numQubits, std::int64_t infidelityLane, bool available) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Clears this instance's index snapshot, overrides, and locally resolved strengths.
+    /// @details Does not delete files or clear operator/distribution payload caches.
+    ////////////////////////////////////////////////////////////
+    void ClearCacheIndexes() const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Shared disk-index snapshot captured during construction, or null before loading/after clearing.
+    /// @details Later disk writes do not mutate this snapshot; instance-local overrides track local changes.
+    ////////////////////////////////////////////////////////////
+    mutable std::shared_ptr<const ChannelCacheIndexes> sharedCacheIndexes;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Per-instance membership changes relative to the shared snapshot.
+    ////////////////////////////////////////////////////////////
+    mutable std::array<CacheMembershipOverrides, 4> cacheMembershipOverrides;
 
     ///////////////////////////////////////////
     /// @brief Cached Kraus operator payloads.
@@ -752,24 +838,6 @@ class ChannelBase {
     /// Maps qubit count -> infidelity lane -> owned QuEST CompMatr.
     ///////////////////////////////////////////
     mutable std::unordered_map<std::size_t, std::unordered_map<std::int64_t, QuestCompMatrPtr>> cachedQuestCompMatrs;
-
-    ///////////////////////////////////////////
-    /// @brief Cached infidelity values for which PTMs were saved.
-    /// Maps qubit count to set of infidelity values that have been cached.
-    ///////////////////////////////////////////
-    mutable std::unordered_map<std::size_t, std::unordered_set<std::int64_t>> cachedPTM;
-
-    ///////////////////////////////////////////
-    /// @brief Cached infidelity values for which quasi-distributions were saved.
-    /// Maps qubit count to set of infidelity values that have been cached.
-    ///////////////////////////////////////////
-    mutable std::unordered_map<std::size_t, std::unordered_set<std::int64_t>> cachedQuasiDist;
-
-    ///////////////////////////////////////////
-    /// @brief Cached infidelity values for which sampling distributions were saved.
-    /// Maps qubit count to set of infidelity values that have been cached.
-    ///////////////////////////////////////////
-    mutable std::unordered_map<std::size_t, std::unordered_set<std::int64_t>> cachedSamplingDist;
 
     ///////////////////////////////////////////
     /// @brief Cached sampling-distribution payloads.
@@ -804,8 +872,8 @@ class ChannelBase {
     mutable std::unordered_map<std::size_t, std::vector<StableChannelDistributionRegion>> cachedStableChannelDistributionRegions;
 
     ///////////////////////////////////////////
-    /// @brief Cached channel strength values mapped to their corresponding infidelity values.
-    /// Maps qubit count to map of infidelity lanes to channel strength values.
+    /// @brief Per-instance channel strengths, overriding values in the shared disk snapshot.
+    /// Maps qubit count to canonical infidelity lane to channel strength.
     ///////////////////////////////////////////
     mutable std::unordered_map<std::size_t, std::unordered_map<std::int64_t, double>> cachedChannelStrengths;
 
@@ -814,6 +882,28 @@ class ChannelBase {
     /// Maps physical metric -> qubit count -> metric-value lane -> WRST channel infidelity.
     ///////////////////////////////////////////
     mutable std::unordered_map<std::string, std::unordered_map<std::size_t, std::unordered_map<std::int64_t, double>>> cachedResolvedChannelInfidelities;
+
+  private:
+    ////////////////////////////////////////////////////////////
+    /// @brief Reads the five index files and reuses the last parsed snapshot when bytes match.
+    /// @param directory Channel-cache directory, resolved before comparison.
+    /// @return Immutable parsed indexes; membership files precede the strength file.
+    /// @details Serializes reads with in-process index writes. Missing files supply empty indexes.
+    ///          Every call reads the files; matching bytes reuse parsing results, not file reads.
+    ///          Live instances retain their prior snapshots. File-open and read failures throw.
+    ////////////////////////////////////////////////////////////
+    static std::shared_ptr<const ChannelCacheIndexes> LoadCacheIndexes(const std::filesystem::path& directory);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Parses native binary index records into an immutable snapshot.
+    /// @param serializedFiles Four membership files followed by the strength file.
+    /// @return Parsed indexes retaining their source bytes for exact reuse checks.
+    /// @details Membership records contain uint64 arity and double infidelity; strength records
+    ///          append a double strength. Infidelities are quantized with QuantizeDouble.
+    ///          Duplicate strengths use the last record. Incomplete membership tails are ignored;
+    ///          incomplete strength records throw rather than publishing an undefined value.
+    ////////////////////////////////////////////////////////////
+    static std::shared_ptr<const ChannelCacheIndexes> ParseCacheIndexes(std::array<std::string, 5> serializedFiles);
 };
 
 ////////////////////////////////////////////////////////////

@@ -16,6 +16,7 @@
 #include <Simulation/Logging/Logging.hpp>
 #include <Simulation/Utility/Utility.hpp>
 #include <Simulation/Utility/Paths.hpp>
+#include <Simulation/Utility/Serialization.hpp>
 #include <Simulation/Configurator/Configurator.hpp>
 #include <Simulation/Visualization/Visualization.hpp>
 #include <test_paths.hpp>
@@ -448,9 +449,9 @@ TEST_F(DecodingTest, ApproximationToleranceSeparatesDecoderCaches) {
 }
 
 ///////////////////////////////////////////
-/// @brief MWPM warm topology cache avoids reloading fault outcomes.
+/// @brief MWPM reuses valid topology and in-memory outcomes but rebuilds corrupt or stale logical labels.
 ///////////////////////////////////////////
-TEST_F(DecodingTest, MWPMEncodingContextWarmInitDoesNotReloadFaultOutcomes) {
+TEST_F(DecodingTest, MWPMWarmTopologyValidatesSourceOutcomesAndRebuildsStaleLabels) {
     const ScopedDecodingResourcesRoot resourcesRoot(
         std::filesystem::temp_directory_path() / "FaultSimDecodingWarmCacheTest");
     LOGGING = Logging::NONE;
@@ -528,6 +529,33 @@ TEST_F(DecodingTest, MWPMEncodingContextWarmInitDoesNotReloadFaultOutcomes) {
         ASSERT_NO_THROW(rebuiltDecoding.Initialize(encoding, noise, circuitId));
         EXPECT_EQ(std::filesystem::file_size(topologyPath), validTopologySize)
             << "structurally incompatible topology data should rebuild from fault outcomes";
+
+        std::streampos observablePosition;
+        char correctObservable = '\0';
+        {
+            std::ifstream topology(topologyPath, std::ios::binary);
+            ReadBinaryString(topology, topologyPath);
+            const auto detectorCount = ReadBinaryPod<std::uint64_t>(topology, topologyPath);
+            for (std::uint64_t i = 0; i < detectorCount; ++i) ReadBinaryDetector(topology, topologyPath);
+            ASSERT_GT(ReadBinaryPod<std::uint64_t>(topology, topologyPath), 0U);
+            ReadBinaryQubitCoordinates(topology, topologyPath);
+            observablePosition = topology.tellg();
+            correctObservable = ReadBinaryPod<char>(topology, topologyPath);
+        }
+        {
+            std::fstream topology(topologyPath, std::ios::binary | std::ios::in | std::ios::out);
+            topology.seekp(observablePosition);
+            topology.put(correctObservable == 'X' ? 'Z' : 'X');
+        }
+        ASSERT_EQ(std::filesystem::file_size(topologyPath), validTopologySize);
+        Decoding relabeledDecoding({"MWPM"});
+        ASSERT_NO_THROW(relabeledDecoding.Initialize(encoding, noise, circuitId));
+        {
+            std::ifstream topology(topologyPath, std::ios::binary);
+            topology.seekg(observablePosition);
+            EXPECT_EQ(ReadBinaryPod<char>(topology, topologyPath), correctObservable)
+                << "readable topology with stale logical labels must rebuild from current outcomes";
+        }
     }
 
     ASSERT_EQ(topologyPaths.size(), 2u);
@@ -914,9 +942,9 @@ TEST_F(DecodingTest, MWPMUsesConfiguredSamplingLikelihoodsForAmplitudeDamping) {
 }
 
 ///////////////////////////////////////////
-/// @brief MWPM projects stochastic Clifford likelihoods onto a graph-compatible Pauli prior.
+/// @brief MWPM retains the configured Clifford label even when competing Pauli columns exist.
 ///////////////////////////////////////////
-TEST_F(DecodingTest, MWPMUsesPauliTwirledPriorForStochasticCliffordNoise) {
+TEST_F(DecodingTest, MWPMUsesLiteralPriorForStochasticCliffordNoise) {
     const ScopedDecodingResourcesRoot resourcesRoot(
         std::filesystem::temp_directory_path() /
         "FaultSimMwpmStochasticCliffordPriorTest");
@@ -1015,7 +1043,8 @@ TEST_F(DecodingTest, MWPMUsesPauliTwirledPriorForStochasticCliffordNoise) {
         noise);
 
     const auto result = decoding.Decode({detector}).at("MWPM");
-    EXPECT_FALSE(result.contains(logicalQubit));
+    ASSERT_TRUE(result.contains(logicalQubit));
+    EXPECT_EQ(result.at(logicalQubit), std::vector<char>{'X'});
 }
 
 ////////////////////////////////////////////////////////////
@@ -1078,6 +1107,26 @@ TEST_F(DecodingTest, MWPMSingleDetectorOutcomeReturnsBoundaryLogicalFlip) {
     ASSERT_TRUE(result.contains("MWPM"));
     ASSERT_TRUE(result.at("MWPM").contains(QubitCoordinates{0}));
     EXPECT_EQ(result.at("MWPM").at(QubitCoordinates{0}), std::vector<char>{'X'});
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A malformed detector discovered during parallel edge construction propagates instead of terminating.
+////////////////////////////////////////////////////////////
+TEST_F(DecodingTest, MWPMPropagatesParallelTopologyErrors) {
+    const Detector emptyDetector;
+    const Detector validDetector{{QubitCoordinates{0, 0}, {0}}};
+    FaultEvent event;
+    event.faultOperationType = "X";
+    event.circuitLocation = {0, "I", {QubitCoordinates{0, 0}}};
+    event.outcomes.push_back({0.1, {emptyDetector, validDetector}, {}});
+    Noise noise("Depolarizing", {0.001, 0.01, 2});
+    Decoding decoding({"MWPM"});
+    try {
+        decoding.Initialize({event}, noise);
+        FAIL() << "Malformed detector must fail inside topology construction.";
+    } catch (const std::invalid_argument& error) {
+        EXPECT_NE(std::string(error.what()).find("FirstDetectorComponent"), std::string::npos);
+    }
 }
 
 ///////////////////////////////////////////

@@ -192,15 +192,11 @@ void StochasticStabilizer::SetStabilizerRatios() {
 
 void StochasticStabilizer::InvalidateEnsembleCaches() const {
   ClearKrausCaches();
-  cachedKraus.clear();
-  cachedPTM.clear();
-  cachedQuasiDist.clear();
-  cachedSamplingDist.clear();
+  ClearCacheIndexes();
   cachedApproximateQuasiDistributions.clear();
   cachedApproximateSamplingDistributions.clear();
   cachedSamplingDistributions.clear();
   cachedStableChannelDistributionRegions.clear();
-  cachedChannelStrengths.clear();
   cachedResolvedChannelInfidelities.clear();
   infidelityPerStrengthByQubitCount.clear();
   twoQubitCorrelatedLabels.clear();
@@ -888,8 +884,7 @@ StochasticStabilizer::GetQuasiDistribution(
 
   const std::int64_t infidelityLane =
       QuantizeDouble(channelInfidelity);
-  if (cachedQuasiDist[numQubits].contains(
-          infidelityLane)) {
+  if (HasCachedIndex(CacheIndex::QuasiDistribution, numQubits, infidelityLane)) {
     try {
       const auto cachedDistribution =
           LoadQuasiDistributionFromFile(
@@ -910,11 +905,9 @@ StochasticStabilizer::GetQuasiDistribution(
           std::abs(probabilitySum - 1.0) <= 1e-12) {
         return cachedDistribution;
       }
-      cachedQuasiDist[numQubits].erase(
-          infidelityLane);
+      SetCachedIndex(CacheIndex::QuasiDistribution, numQubits, infidelityLane, false);
     } catch (const std::runtime_error&) {
-      cachedQuasiDist[numQubits].erase(
-          infidelityLane);
+      SetCachedIndex(CacheIndex::QuasiDistribution, numQubits, infidelityLane, false);
     }
   }
 
@@ -930,8 +923,7 @@ StochasticStabilizer::GetQuasiDistribution(
       channelInfidelity,
       numQubits,
       distribution);
-  cachedQuasiDist[numQubits].insert(
-      infidelityLane);
+  SetCachedIndex(CacheIndex::QuasiDistribution, numQubits, infidelityLane, true);
   return distribution;
 }
 
@@ -968,8 +960,7 @@ StochasticStabilizer::GetSamplingDistribution(
       GetQuasiDistribution(
           channelInfidelity,
           numQubits);
-  if (cachedSamplingDist[numQubits].contains(
-          infidelityLane)) {
+  if (HasCachedIndex(CacheIndex::SamplingDistribution, numQubits, infidelityLane)) {
     try {
       auto storedDistribution =
           LoadSamplingDistributionFromFile(
@@ -982,16 +973,14 @@ StochasticStabilizer::GetSamplingDistribution(
       }
     } catch (const std::runtime_error&) {
     }
-    cachedSamplingDist[numQubits].erase(
-        infidelityLane);
+    SetCachedIndex(CacheIndex::SamplingDistribution, numQubits, infidelityLane, false);
   }
 
   SaveSamplingDistributionToFile(
       channelInfidelity,
       numQubits,
       quasiDistribution);
-  cachedSamplingDist[numQubits].insert(
-      infidelityLane);
+  SetCachedIndex(CacheIndex::SamplingDistribution, numQubits, infidelityLane, true);
   return arityCache.insert_or_assign(
       infidelityLane,
       quasiDistribution).first->second;

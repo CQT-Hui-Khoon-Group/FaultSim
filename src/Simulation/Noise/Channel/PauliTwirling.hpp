@@ -101,18 +101,24 @@ class PauliTwirling : public ChannelBase {
     ////////////////////////////////////////////////////////////
     std::unique_ptr<ChannelBase> Clone() const override;
 
-  private:
     ////////////////////////////////////////////////////////////
-    /// @brief Calculates Pauli probabilities from Kraus operators.
+    /// @brief Calculates Pauli probabilities for a fixed operation or channel.
     ///
-    /// @param krausOperators Kraus operators to Pauli-twirl.
+    /// @param krausOperators Nonempty Kraus representation; matrices must have dimension 2^numQubits.
     /// @param numQubits Number of qubits in the channel.
-    /// @return Pauli operation probabilities.
+    /// @return Pauli probabilities with negligible terms omitted and identity retained.
+    /// @details Discards cross terms between distinct Pauli components. Equality of
+    ///          subsequent circuit measurement statistics is not guaranteed. Normalizes
+    ///          the total when it differs from one beyond the normalization tolerance;
+    ///          this helper does not validate trace preservation of the input Kraus map.
+    /// @throws std::invalid_argument If a Kraus matrix has the wrong dimensions.
+    /// @throws std::runtime_error If the input is empty or the computed probabilities have an invalid total or non-finite value.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, double> CalculateTwirledPauliDistribution(
+    static std::unordered_map<std::string, double> CalculateTwirledPauliDistribution(
         const std::vector<Eigen::MatrixXcd>& krausOperators,
-        std::size_t numQubits) const;
+        std::size_t numQubits);
 
+  private:
     ////////////////////////////////////////////////////////////
     /// @brief Builds Kraus operators from a Pauli probability distribution.
     ///

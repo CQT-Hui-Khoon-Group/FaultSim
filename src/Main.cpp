@@ -27,6 +27,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <iostream>
+#include <set>
 #include <thread>
 #include <unordered_set>
 
@@ -165,6 +166,7 @@ void Simulate(
 void Collate(
     const Configurator& cfg) {
   if (cfg.collate) {
+    CompletedCollations completedCollations;
     if (!Quiet()) {
       std::cout << "The data will now be collated to obtain averages and confidence interval metrics for the designated simulation parameters.\n\n";
     }
@@ -197,7 +199,8 @@ void Collate(
                     cfg.forceCollation,
                     cfg.noisePlacement,
                     cfg.decompositionApproximationTolerance,
-                    cfg.convergenceThreshold);
+                    cfg.convergenceThreshold,
+                    &completedCollations);
               } catch (const std::exception& e) {
                 std::cerr << "\r\033[K\033[1A\033[2KERROR: Could not collate data for this configuration!\n"
                           << "\t" << e.what() << "\n\n";

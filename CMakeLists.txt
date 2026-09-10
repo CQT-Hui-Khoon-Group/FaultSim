@@ -307,12 +307,15 @@ file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS
 list(REMOVE_ITEM SOURCES "${CMAKE_SOURCE_DIR}/src/Main.cpp")
 add_library(FaultSimLib STATIC ${SOURCES})
 
-# `-ffast-math` breaks `std::isnan` / `std::isfinite` for NaNs; `BuildGnuplotCommand()` would then
-# emit `set xrange [nan:nan]` etc., and gnuplot reports `undefined variable: nan` (lowercase).
+# Preserve finite-value checks in plot generation, decoder probabilities, and fitting.
+# Fitting also requires small projected losses to survive arithmetic reassociation.
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
   set_source_files_properties(
     "${CMAKE_SOURCE_DIR}/src/Simulation/Visualization/Visualization.cpp"
     "${CMAKE_SOURCE_DIR}/src/Simulation/Visualization/VisualizationHelpers.cpp"
+    "${CMAKE_SOURCE_DIR}/src/Simulation/Decoding/MWPM.cpp"
+    "${CMAKE_SOURCE_DIR}/src/Simulation/Experiment/Experiment.cpp"
+    "${CMAKE_SOURCE_DIR}/src/Simulation/Experiment/ExperimentHelpers.cpp"
     PROPERTIES COMPILE_OPTIONS "-fno-fast-math"
   )
 endif()

@@ -42,13 +42,13 @@ std::vector<Eigen::MatrixXcd> PauliTwirling::GetKrausOperators(
     return cachedOperatorsForQubitCount.at(infidelityLane);
   }
 
-  if (cachedKraus[numQubits].contains(infidelityLane)) {
+  if (HasCachedIndex(CacheIndex::Kraus, numQubits, infidelityLane)) {
     try {
       auto krausOperators = LoadKrausFromFile(channelInfidelity, numQubits);
       cachedOperatorsForQubitCount[infidelityLane] = krausOperators;
       return krausOperators;
     } catch (const std::runtime_error&) {
-      cachedKraus[numQubits].erase(infidelityLane);
+      SetCachedIndex(CacheIndex::Kraus, numQubits, infidelityLane, false);
     }
   }
 
@@ -63,7 +63,7 @@ std::vector<Eigen::MatrixXcd> PauliTwirling::GetKrausOperators(
       numQubits);
 
   SaveKrausToFile(channelInfidelity, numQubits, krausOperators);
-  cachedKraus[numQubits].insert(infidelityLane);
+  SetCachedIndex(CacheIndex::Kraus, numQubits, infidelityLane, true);
   cachedOperatorsForQubitCount[infidelityLane] = krausOperators;
 
   return krausOperators;
@@ -81,11 +81,11 @@ std::unordered_map<std::string, double> PauliTwirling::GetQuasiDistribution(
   }
   const std::int64_t infidelityLane = QuantizeDouble(channelInfidelity);
 
-  if (cachedQuasiDist[numQubits].contains(infidelityLane)) {
+  if (HasCachedIndex(CacheIndex::QuasiDistribution, numQubits, infidelityLane)) {
     try {
       return LoadQuasiDistributionFromFile(channelInfidelity, numQubits);
     } catch (const std::runtime_error&) {
-      cachedQuasiDist[numQubits].erase(infidelityLane);
+      SetCachedIndex(CacheIndex::QuasiDistribution, numQubits, infidelityLane, false);
     }
   }
 
@@ -97,7 +97,7 @@ std::unordered_map<std::string, double> PauliTwirling::GetQuasiDistribution(
       numQubits);
 
   SaveQuasiDistributionToFile(channelInfidelity, numQubits, distribution);
-  cachedQuasiDist[numQubits].insert(infidelityLane);
+  SetCachedIndex(CacheIndex::QuasiDistribution, numQubits, infidelityLane, true);
 
   return distribution;
 }
@@ -117,7 +117,7 @@ std::vector<Eigen::MatrixXcd> PauliTwirling::GenerateKrausOperators(
 
 std::unordered_map<std::string, double> PauliTwirling::CalculateTwirledPauliDistribution(
     const std::vector<Eigen::MatrixXcd>& krausOperators,
-    std::size_t numQubits) const {
+    std::size_t numQubits) {
   if (krausOperators.empty()) {
     throw std::runtime_error(
         "PauliTwirling::CalculateTwirledPauliDistribution: no Kraus operators provided.");

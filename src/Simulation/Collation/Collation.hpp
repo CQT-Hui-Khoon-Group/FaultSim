@@ -19,14 +19,38 @@
 
 #include <alglib/ap.h>
 #include <cstddef>
+#include <filesystem>
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <tuple>
 #include <unordered_map>
 #include <vector>
 
 class Experiment;
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Freshness information for one concrete result successfully read during this invocation.
+/// @details Records input metadata, not simulation objects. Changed paths, modification times,
+///          file sizes, analysis settings, or data roots prevent pre-construction reuse.
+///          File contents are not compared; same-size edits preserving timestamps are not detected.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+struct CompletedCollation {
+  ////////////////////////////////////////////////////////////
+  /// @brief Lossless serialization of the analysis settings and input resource roots.
+  ////////////////////////////////////////////////////////////
+  std::string settings;
+  ////////////////////////////////////////////////////////////
+  /// @brief Input paths mapped to modification time and file size; directories have size zero.
+  ////////////////////////////////////////////////////////////
+  std::map<std::filesystem::path, std::pair<std::filesystem::file_time_type, std::uintmax_t>> inputMetadata;
+};
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+/// @brief Concrete result directories and their invocation-local freshness records; caller-serialized.
+//////////////////////////////////////////////////////////////////////////////////////////////////
+using CompletedCollations = std::map<std::filesystem::path, CompletedCollation>;
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Runs collation process for a circuit or set of component circuits.
@@ -55,11 +79,17 @@ class Experiment;
 /// @param useFaultCountRange Forwarded to @c Experiment (fixed fault-count range).
 /// @param minFaultCount Inclusive minimum fault count when range mode is enabled.
 /// @param maxFaultCount Inclusive maximum fault count when range mode is enabled.
-/// @param forceCollation If true, ignore timestamp freshness and regenerate collated data.
+/// @param forceCollation Regenerate concrete data unless a fresh result is recorded in
+///        @p completedCollations for this run. Parent aggregates are still rebuilt.
 /// @param noisePlacement Configured placement for noise around ordinary operations.
 /// @param decompositionApproximationTolerance Relative PTM allowance used by
 ///        stabilizer-channel decomposition and cache identity.
-/// @param convergenceThreshold Relative precision required to retain a measured fidelity endpoint.
+/// @param convergenceThreshold Absolute and relative CI half-width threshold for measured fidelity endpoints.
+/// @param completedCollations Optional invocation-local records of successfully read concrete results.
+///        Matching analysis settings, input metadata, and required output files allow reuse before
+///        constructing an Experiment, including repeated forced or invalidation-driven requests.
+///        Changed settings or inputs invalidate the record and force regeneration. Use a new map
+///        for each invocation. Null preserves independent-call behavior. Access must be serialized.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 void Collation(
     const std::string& circuitConfig,
@@ -84,7 +114,8 @@ void Collation(
     bool forceCollation = false,
     NoisePlacement noisePlacement = NoisePlacement::after,
     double decompositionApproximationTolerance = 0.0,
-    double convergenceThreshold = 0.01);
+    double convergenceThreshold = 0.01,
+    CompletedCollations* completedCollations = nullptr);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Loads or triggers collation of data for a specific circuit configuration.
@@ -117,7 +148,7 @@ void Collation(
 /// @param noisePlacement Configured placement for noise around ordinary operations.
 /// @param decompositionApproximationTolerance Relative PTM allowance used by
 ///        stabilizer-channel decomposition and cache identity.
-/// @param convergenceThreshold Relative precision required to retain a measured fidelity endpoint.
+/// @param convergenceThreshold Absolute and relative CI half-width threshold for measured fidelity endpoints.
 ///
 /// @return The fitted data for the single requested estimator or direct simulation.
 /// @throws std::invalid_argument If multiple estimator series are requested.
@@ -155,6 +186,12 @@ std::vector<std::vector<double>> GetCollatedData(
 /// use acceptance-conditioned distributions. When conditioning on fault count produces the same
 /// distribution at every physical point, one endpoint-aware predictor is reused. Otherwise, each
 /// physical point is fitted from its own strata and projected over only its own fault distribution.
+/// Each fit selects its endpoint from the largest imported fault count with accepted trials.
+/// NIS may instead recover a measured full-fault endpoint from reference statistics when the
+/// reference and target share the same conditional fault distribution. Resolved endpoints retain
+/// their estimator mean and variance; unresolved endpoints require the unweighted accepted-trial
+/// average at that same fault count as a fixed anchor. Zero-trial strata cannot supply an endpoint.
+/// The evaluation grid still spans all fault locations, including unsampled counts beyond the anchor.
 /// Direct-evolution data bypass fault-count projection. Collated data are exported to the results
 /// directory. Fault-count modeling is performed independently of @p curveFittingMode;
 /// @c None disables only the subsequent physical-metric curve fit.
@@ -171,7 +208,9 @@ std::vector<std::vector<double>> GetCollatedData(
 /// @param estimators Fault-count estimators to compute.
 /// @param plotExtension Unused; this function exports data, not plots.
 /// @param batchSize Batch size forwarded when importing experiment data.
-/// @param convergenceThreshold Relative precision required to retain a measured fidelity endpoint.
+/// @param convergenceThreshold Absolute and relative CI half-width threshold for measured fidelity endpoints.
+/// @throws std::runtime_error If no accepted trials are available for endpoint selection or an
+///         unresolved endpoint lacks valid unweighted statistics. Import and fitting errors propagate.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 void CollateData(
     Experiment& experiment,
@@ -334,6 +373,7 @@ ComputeNISEstimators(
 /// @param stats Fault-count-zero direct simulation statistics.
 /// @param confidenceLevel Confidence level for CI estimation.
 /// @return A tuple: (mean, variance, lower CI, upper CI).
+/// @throws std::runtime_error If accepted trials have unavailable or invalid unweighted totals.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 std::tuple<double, double, double, double> ComputeDirectEstimator(
     const ExperimentStats& stats,
