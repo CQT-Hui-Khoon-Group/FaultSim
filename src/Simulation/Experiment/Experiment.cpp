@@ -1202,6 +1202,9 @@ Experiment::ModelData(
       (projectedOrderDeficit > projectedOrderDeficitTolerance);
 
   ProjectedOrderFitContext projectedOrderContext;
+  if (applyProjectedOrderFit) {
+    projectedOrderContext.SetProjectedFaultDistributions(projectedFaultDistributions);
+  }
   double minimumShiftB = 0.0;
   double maximumShiftB = std::numeric_limits<double>::infinity();
   constexpr double minimumScaleC = 1e-6;
@@ -1227,7 +1230,6 @@ Experiment::ModelData(
     projectedOrderContext.faultCounts = fit.fittedFaultCounts;
     projectedOrderContext.observedFidelities = fit.observedFidelities;
     projectedOrderContext.squaredResidualWeights = fit.squaredResidualWeights;
-    projectedOrderContext.projectedFaultDistributions = projectedFaultDistributions;
     projectedOrderContext.shiftFaultCountLeft = shiftFaultCountLeft;
     projectedOrderContext.endpointFaultCount = fit.endpointFaultCount;
     projectedOrderContext.asymptoteTop = asymptoteTop;
@@ -1474,14 +1476,14 @@ Experiment::ModelData(
         return sampledFaultData;
       };
       ////////////////////////////////////////////////////////////
-      /// @brief Fit one owned dataset with private solver and projected-order state.
+      /// @brief Fits one owned dataset with private solver state and copied prepared distributions.
       ////////////////////////////////////////////////////////////
       const auto FitSample = [&](std::map<std::size_t, std::tuple<double, double>> sampledFaultData)
           -> std::optional<LogisticFitResult> {
         LogisticFitResult sampledFit;
         try {
           sampledFit = FitLogisticModel(std::move(sampledFaultData), true);
-          ProjectedOrderFitContext sampledContext;
+          ProjectedOrderFitContext sampledContext = projectedOrderContext;
           ApplyProjectedOrderFit(sampledFit, sampledContext);
         } catch (const alglib::ap_error&) {
           return std::nullopt;

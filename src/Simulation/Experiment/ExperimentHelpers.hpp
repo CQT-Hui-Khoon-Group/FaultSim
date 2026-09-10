@@ -372,9 +372,10 @@ double EvaluateFixedAsymptoteLogistic(
 /// @struct ProjectedOrderFitContext
 /// @brief Immutable inputs used by the constrained projected-order optimizer.
 ///
-/// Stores observed fault-count rows, projected channel-dependent fault
+/// Stores observed fault-count rows, prepared channel-dependent fault
 /// distributions, asymptotes, target order, and fit constraints needed by
-/// `ProjectedOrderLogisticObjective`.
+/// `ProjectedOrderLogisticObjective`. Distribution inputs are prepared before
+/// evaluation; copying a context gives a fit its own prepared inputs.
 ////////////////////////////////////////////////////////////
 struct ProjectedOrderFitContext {
   ////////////////////////////////////////////////////////////
@@ -396,12 +397,18 @@ struct ProjectedOrderFitContext {
   std::vector<double> squaredResidualWeights;
 
   ////////////////////////////////////////////////////////////
-  /// @brief Channel infidelities paired with complete fault-count distributions.
-  ///
-  /// Each outer pair stores `{channelInfidelity, P(k)}`. Rejection-supporting
-  /// encodings supply the conditional distribution used by collation.
+  /// @brief Validates and prepares fault distributions for projected-order evaluation.
+  /// @param distributions Physical channel infidelities paired with fault probabilities.
+  /// @details Retains every nonzero probability in its original order and precomputes
+  ///          each positive physical point's logarithm and unnormalized order weight.
+  ///          Finite nonpositive physical points are excluded. Rejection-supporting
+  ///          encodings supply the conditional distributions used by collation.
+  ///          Existing inputs remain unchanged if preparation fails.
+  /// @throws std::runtime_error For non-finite physical points, invalid probabilities,
+  ///         or probability sums differing from one by more than 1e-8.
   ////////////////////////////////////////////////////////////
-  std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>> projectedFaultDistributions;
+  void SetProjectedFaultDistributions(
+      const std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>>& distributions);
 
   ////////////////////////////////////////////////////////////
   /// @brief Largest low-fault count treated as exactly ideal.
@@ -442,6 +449,22 @@ struct ProjectedOrderFitContext {
   /// @brief Whether the endpoint constraint should be evaluated.
   ////////////////////////////////////////////////////////////
   bool enforceEndpoint = false;
+
+private:
+  ////////////////////////////////////////////////////////////
+  /// @brief Prepared physical points and their nonzero fault probabilities.
+  /// @details Each tuple stores `{log(channelInfidelity), exp(-E[k]), probabilities}`.
+  ///          Probability entries preserve their original fault counts and order.
+  ////////////////////////////////////////////////////////////
+  std::vector<std::tuple<double, double, std::vector<std::pair<std::size_t, double>>>> preparedFaultDistributions;
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Allows the objective to read the prepared inputs without exposing mutable storage.
+  ////////////////////////////////////////////////////////////
+  friend void ProjectedOrderLogisticObjective(
+      const alglib::real_1d_array& parameters,
+      alglib::real_1d_array& values,
+      void* context);
 };
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
@@ -466,7 +489,10 @@ void LogisticFixedAsymptotes(
 /// `values[2]` is the normalized endpoint excess.
 /// Projected infidelity is accumulated from logistic losses directly, preserving positive
 /// values below machine epsilon without subtracting projected fidelity from the ideal.
-/// Exactly-zero probability terms are skipped after validation; every nonzero term is retained.
+/// Distribution validation and removal of exactly-zero terms occur in
+/// `ProjectedOrderFitContext::SetProjectedFaultDistributions`; every nonzero term is retained.
+/// Prepared logarithms and unnormalized weights are reused, but zero-loss point exclusion
+/// and weight normalization are evaluated for each parameter vector.
 /// Loss fractions are evaluated on first use of each fault count and reused within this call only.
 /// The context describes one fitted curve; collation supplies multiple physical points together
 /// only when their localized conditional fault distributions agree. Separate fits and bootstrap
@@ -479,8 +505,7 @@ void LogisticFixedAsymptotes(
 /// @param parameters Logistic parameters in the order `{B, C, G}`.
 /// @param values Output objective and normalized nonlinear constraints.
 /// @param context Pointer to a `ProjectedOrderFitContext`.
-/// @throws std::runtime_error For invalid logistic parameters, non-finite physical points,
-///         negative or non-finite probabilities, non-normalized distributions, or invalid losses.
+/// @throws std::runtime_error For invalid logistic parameters or invalid projected losses.
 /// @throws std::length_error If an evaluated fault count exceeds the lookup vector's capacity.
 ////////////////////////////////////////////////////////////
 void ProjectedOrderLogisticObjective(

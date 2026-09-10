@@ -40,13 +40,15 @@ namespace {
 /// @param parameters Candidate logistic shape parameters.
 /// @param values Receives the data objective, projected-order constraint, and endpoint constraint.
 /// @param context Fit inputs used by the reference and production callbacks.
+/// @param projectedFaultDistributions Raw distributions retained independently of prepared inputs.
 /// @details Retains the direct per-entry calculation to check optimized evaluations independently
 ///          across parameter changes, distribution changes, and concurrent calls.
 ////////////////////////////////////////////////////////////
 void EvaluateUncachedProjectedOrderObjective(
     const alglib::real_1d_array& parameters,
     alglib::real_1d_array& values,
-    void* context) {
+    void* context,
+    const std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>>& projectedFaultDistributions) {
   auto* fitContext = static_cast<ProjectedOrderFitContext*>(context);
   const double shiftB = parameters[0];
   const double scaleC = parameters[1];
@@ -60,11 +62,11 @@ void EvaluateUncachedProjectedOrderObjective(
   std::vector<double> logChannelInfidelities;
   std::vector<double> logLogicalInfidelities;
   std::vector<double> orderWeights;
-  logChannelInfidelities.reserve(fitContext->projectedFaultDistributions.size());
-  logLogicalInfidelities.reserve(fitContext->projectedFaultDistributions.size());
-  orderWeights.reserve(fitContext->projectedFaultDistributions.size());
+  logChannelInfidelities.reserve(projectedFaultDistributions.size());
+  logLogicalInfidelities.reserve(projectedFaultDistributions.size());
+  orderWeights.reserve(projectedFaultDistributions.size());
 
-  for (const auto& [channelInfidelity, faultDistribution] : fitContext->projectedFaultDistributions) {
+  for (const auto& [channelInfidelity, faultDistribution] : projectedFaultDistributions) {
     if (!std::isfinite(channelInfidelity)) {
       throw std::runtime_error("ProjectedOrderLogisticObjective: non-finite channel infidelity");
     }
@@ -922,10 +924,11 @@ TEST(ExperimentHelpersTest, ProjectedOrderObjectiveUsesAllLanesAndConstraints) {
         EvaluateFixedAsymptoteLogistic(2.0, 1.0, 0.5, 0.0, 2.0, 2.0),
         EvaluateFixedAsymptoteLogistic(3.0, 1.0, 0.5, 0.0, 2.0, 2.0)};
     context.squaredResidualWeights = {1.0, 1.0, 1.0};
-    context.projectedFaultDistributions = {
+    std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>> distributions = {
         {0.01, {{2, 1.0}}},
         {0.02, {{3, 1.0}}},
         {0.04, {{4, 1.0}}}};
+    context.SetProjectedFaultDistributions(distributions);
     context.shiftFaultCountLeft = 1;
     context.endpointFaultCount = 100;
     context.asymptoteTop = 1.0;
@@ -945,7 +948,8 @@ TEST(ExperimentHelpersTest, ProjectedOrderObjectiveUsesAllLanesAndConstraints) {
     EXPECT_TRUE(std::isfinite(allLaneOrderConstraint));
     EXPECT_LE(values[2], 1.0);
 
-    context.projectedFaultDistributions.pop_back();
+    distributions.pop_back();
+    context.SetProjectedFaultDistributions(distributions);
     ProjectedOrderLogisticObjective(parameters, values, &context);
     const double reducedLaneOrderConstraint = values[1];
     EXPECT_NEAR(values[0], allLaneDataObjective, 1e-12);
@@ -973,7 +977,7 @@ TEST(ExperimentHelpersTest, ProjectedOrderLossReuseMatchesUncachedObjective) {
     context.faultCounts = {2, 7, 20};
     context.observedFidelities = {0.95, 0.75, 0.4};
     context.squaredResidualWeights = {2.0, 3.0, 1.0};
-    context.projectedFaultDistributions = {
+    std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>> distributions = {
         {1e-4, {{0, 0.98}, {2, 0.012}, {2, 0.008}, {5000, 0.0}}},
         {1e-3, {{2, 0.03}, {0, 0.95}, {7, 0.02}, {400, 1e-220}}},
         {1e-2, {{7, 0.1}, {2, 0.1}, {0, 0.8}, {5000, 1e-180}}}};
@@ -986,7 +990,8 @@ TEST(ExperimentHelpersTest, ProjectedOrderLossReuseMatchesUncachedObjective) {
         context.asymptoteTop = 1.0 - 0.1 * (index % 3);
         context.asymptoteBottom = 0.1 * (index % 5);
         context.enforceEndpoint = index % 2;
-        std::reverse(context.projectedFaultDistributions.begin(), context.projectedFaultDistributions.end());
+        std::reverse(distributions.begin(), distributions.end());
+        context.SetProjectedFaultDistributions(distributions);
         alglib::real_1d_array parameters;
         parameters.setlength(3);
         parameters[0] = 0.15 * (index % 7);
@@ -996,7 +1001,7 @@ TEST(ExperimentHelpersTest, ProjectedOrderLossReuseMatchesUncachedObjective) {
         alglib::real_1d_array actualValues;
         expectedValues.setlength(3);
         actualValues.setlength(3);
-        EvaluateUncachedProjectedOrderObjective(parameters, expectedValues, &context);
+        EvaluateUncachedProjectedOrderObjective(parameters, expectedValues, &context, distributions);
         ProjectedOrderLogisticObjective(parameters, actualValues, &context);
         for (alglib::ae_int_t valueIndex = 0; valueIndex < 3; ++valueIndex) {
             EXPECT_DOUBLE_EQ(actualValues[valueIndex], expectedValues[valueIndex]);
@@ -1024,18 +1029,20 @@ TEST(ExperimentHelpersTest, ProjectedOrderLossReuseIsIsolatedAcrossConcurrentFit
         context.endpointFaultCount = 50;
         context.enforceEndpoint = true;
         context.targetOrder = 2.0;
+        std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>> distributions;
         for (const double physicalMetricValue : {0.001, 0.002, 0.004}) {
             const double probability = (index + 1) * physicalMetricValue;
-            context.projectedFaultDistributions.push_back(
+            distributions.push_back(
                 {physicalMetricValue, {{0, 1.0 - probability}, {2, 0.5 * probability}, {4, 0.5 * probability}}});
         }
+        context.SetProjectedFaultDistributions(distributions);
         parameters[index].setlength(3);
         parameters[index][0] = 0.02 * index;
         parameters[index][1] = 1.0 + index;
         parameters[index][2] = 1.0 + 0.1 * index;
         alglib::real_1d_array values;
         values.setlength(3);
-        EvaluateUncachedProjectedOrderObjective(parameters[index], values, &context);
+        EvaluateUncachedProjectedOrderObjective(parameters[index], values, &context, distributions);
         for (std::size_t valueIndex = 0; valueIndex < 3; ++valueIndex) {
             expectedValues[index][valueIndex] = values[valueIndex];
         }
@@ -1070,7 +1077,7 @@ TEST(ExperimentHelpersTest, ProjectedOrderIgnoresZeroProbabilityEntries) {
     context.faultCounts = {2, 4};
     context.observedFidelities = {0.85, 0.55};
     context.squaredResidualWeights = {1.0, 2.0};
-    context.projectedFaultDistributions = {
+    std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>> distributions = {
         {0.01, {{0, 0.99}, {2, 0.01}}},
         {0.02, {{0, 0.96}, {2, 0.04}}},
         {0.04, {{0, 0.84}, {2, 0.16}}}};
@@ -1080,8 +1087,9 @@ TEST(ExperimentHelpersTest, ProjectedOrderIgnoresZeroProbabilityEntries) {
     context.targetOrder = 2.0;
     context.enforceEndpoint = true;
 
+    context.SetProjectedFaultDistributions(distributions);
     auto paddedContext = context;
-    for (auto& [physicalMetricValue, distribution] : paddedContext.projectedFaultDistributions) {
+    for (auto& [physicalMetricValue, distribution] : distributions) {
         (void)physicalMetricValue;
         distribution.insert(distribution.begin(), {0, -0.0});
         distribution.insert(distribution.begin() + 2, {1, 0.0});
@@ -1089,6 +1097,7 @@ TEST(ExperimentHelpersTest, ProjectedOrderIgnoresZeroProbabilityEntries) {
             distribution.emplace_back(faultCount, 0.0);
         }
     }
+    paddedContext.SetProjectedFaultDistributions(distributions);
 
     for (const char* coefficients : {"[0.0, 2.0, 2.0]", "[1.5, 4.0, 3.0]", "[5.0, 0.1, 1.0]"}) {
         SCOPED_TRACE(coefficients);
@@ -1111,18 +1120,21 @@ TEST(ExperimentHelpersTest, ProjectedOrderIgnoresZeroProbabilityEntries) {
 TEST(ExperimentHelpersTest, ProjectedOrderPreservesTinyLossesWithoutFidelitySubtraction) {
     ProjectedOrderFitContext context;
     context.targetOrder = 4.0;
+    std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>> distributions;
     for (const double physicalMetricValue : {1e-6, 1e-5, 1e-4}) {
         const double probability = std::pow(physicalMetricValue, 4);
-        context.projectedFaultDistributions.push_back({physicalMetricValue, {{0, 1.0 - probability}, {2, probability}}});
+        distributions.push_back({physicalMetricValue, {{0, 1.0 - probability}, {2, probability}}});
     }
+    context.SetProjectedFaultDistributions(distributions);
     alglib::real_1d_array parameters = "[0.0, 4.0, 3.0]";
     alglib::real_1d_array values;
     values.setlength(3);
     ProjectedOrderLogisticObjective(parameters, values, &context);
     EXPECT_NEAR(values[1], 0.0, 1e-9);
     const double originalOrderError = values[1];
-    context.projectedFaultDistributions[0].second[0].second += 2e-12;
-    context.projectedFaultDistributions[1].second[0].second -= 3e-12;
+    distributions[0].second[0].second += 2e-12;
+    distributions[1].second[0].second -= 3e-12;
+    context.SetProjectedFaultDistributions(distributions);
     ProjectedOrderLogisticObjective(parameters, values, &context);
     EXPECT_DOUBLE_EQ(values[1], originalOrderError);
     context.asymptoteTop = 0.8;
@@ -1137,7 +1149,9 @@ TEST(ExperimentHelpersTest, ProjectedOrderPreservesTinyLossesWithoutFidelitySubt
 TEST(ExperimentHelpersTest, ProjectedOrderHandlesZeroLossAndRejectsInvalidDistributions) {
     ProjectedOrderFitContext context;
     context.targetOrder = 2.0;
-    context.projectedFaultDistributions = {{0.01, {{0, 1.0}}}, {0.02, {{0, 1.0}}}};
+    std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>> distributions = {
+        {0.01, {{0, 1.0}}}, {0.02, {{0, 1.0}}}};
+    context.SetProjectedFaultDistributions(distributions);
     alglib::real_1d_array parameters = "[0.0, 4.0, 3.0]";
     alglib::real_1d_array values;
     values.setlength(3);
@@ -1145,15 +1159,90 @@ TEST(ExperimentHelpersTest, ProjectedOrderHandlesZeroLossAndRejectsInvalidDistri
     EXPECT_DOUBLE_EQ(values[1], -context.targetOrder / context.projectedOrderTolerance);
     EXPECT_DOUBLE_EQ(values[2], 0.0);
     for (const double invalidProbability : {-0.1, 0.5, 1.5, std::numeric_limits<double>::quiet_NaN()}) {
-        context.projectedFaultDistributions[0].second[0].second = invalidProbability;
-        EXPECT_THROW(ProjectedOrderLogisticObjective(parameters, values, &context), std::runtime_error);
+        distributions[0].second[0].second = invalidProbability;
+        EXPECT_THROW(context.SetProjectedFaultDistributions(distributions), std::runtime_error);
     }
-    context.projectedFaultDistributions[0].second[0].second = 1.0;
-    context.projectedFaultDistributions[0].first = std::numeric_limits<double>::quiet_NaN();
-    EXPECT_THROW(ProjectedOrderLogisticObjective(parameters, values, &context), std::runtime_error);
-    context.projectedFaultDistributions[0].first = 0.01;
+    distributions[0].second[0].second = 1.0;
+    distributions[0].first = std::numeric_limits<double>::quiet_NaN();
+    EXPECT_THROW(context.SetProjectedFaultDistributions(distributions), std::runtime_error);
     parameters[1] = 0.0;
     EXPECT_THROW(ProjectedOrderLogisticObjective(parameters, values, &context), std::runtime_error);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Failed distribution replacement preserves prepared inputs, and copied contexts remain independent.
+////////////////////////////////////////////////////////////
+TEST(ExperimentHelpersTest, ProjectedOrderPreparationPreservesInputsOnFailureAndCopy) {
+    ProjectedOrderFitContext context;
+    const std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>> distributions = {
+        {0.001, {{0, 0.9}, {2, 0.1}}},
+        {0.01, {{0, 0.5}, {4, 0.5}}}};
+    context.SetProjectedFaultDistributions(distributions);
+    alglib::real_1d_array parameters = "[0.0, 2.0, 2.0]";
+    alglib::real_1d_array expected;
+    alglib::real_1d_array actual;
+    expected.setlength(3);
+    actual.setlength(3);
+    EvaluateUncachedProjectedOrderObjective(parameters, expected, &context, distributions);
+
+    for (const double invalidProbability : {-0.1, 0.3, 1.1,
+            std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
+        auto invalidDistributions = distributions;
+        invalidDistributions.back().second = {{0, invalidProbability}};
+        EXPECT_THROW(context.SetProjectedFaultDistributions(invalidDistributions), std::runtime_error);
+        ProjectedOrderLogisticObjective(parameters, actual, &context);
+        for (alglib::ae_int_t index = 0; index < 3; ++index) {
+            EXPECT_DOUBLE_EQ(actual[index], expected[index]);
+        }
+    }
+    for (const double invalidPoint : {std::numeric_limits<double>::quiet_NaN(),
+            std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()}) {
+        auto invalidDistributions = distributions;
+        invalidDistributions.back().first = invalidPoint;
+        EXPECT_THROW(context.SetProjectedFaultDistributions(invalidDistributions), std::runtime_error);
+        ProjectedOrderLogisticObjective(parameters, actual, &context);
+        for (alglib::ae_int_t index = 0; index < 3; ++index) {
+            EXPECT_DOUBLE_EQ(actual[index], expected[index]);
+        }
+    }
+
+    auto copiedContext = context;
+    context.SetProjectedFaultDistributions({});
+    ProjectedOrderLogisticObjective(parameters, actual, &copiedContext);
+    for (alglib::ae_int_t index = 0; index < 3; ++index) {
+        EXPECT_DOUBLE_EQ(actual[index], expected[index]);
+    }
+    ProjectedOrderLogisticObjective(parameters, actual, &context);
+    EXPECT_DOUBLE_EQ(actual[1], 0.0);
+    EXPECT_NE(actual[1], expected[1]);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Prepared inputs preserve per-evaluation zero-loss exclusion and order-weight normalization.
+////////////////////////////////////////////////////////////
+TEST(ExperimentHelpersTest, ProjectedOrderPreparedWeightsFollowActivePhysicalPoints) {
+    ProjectedOrderFitContext context;
+    const std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>> distributions = {
+        {0.0, {{0, std::numeric_limits<double>::quiet_NaN()}}},
+        {-0.01, {{0, -1.0}}},
+        {0.001, {{1, 1.0}, {std::numeric_limits<std::size_t>::max(), 0.0}}},
+        {0.01, {{4, 1.0}}},
+        {0.1, {{9, 1.0}}}};
+    context.SetProjectedFaultDistributions(distributions);
+    for (const char* coefficients : {"[0.0, 2.0, 2.0]", "[3.0, 2.0, 2.0]",
+            "[8.0, 2.0, 2.0]", "[20.0, 2.0, 2.0]"}) {
+        SCOPED_TRACE(coefficients);
+        alglib::real_1d_array parameters = coefficients;
+        alglib::real_1d_array expected;
+        alglib::real_1d_array actual;
+        expected.setlength(3);
+        actual.setlength(3);
+        EvaluateUncachedProjectedOrderObjective(parameters, expected, &context, distributions);
+        ProjectedOrderLogisticObjective(parameters, actual, &context);
+        for (alglib::ae_int_t index = 0; index < 3; ++index) {
+            EXPECT_DOUBLE_EQ(actual[index], expected[index]);
+        }
+    }
 }
 
 ///////////////////////////////////////////
@@ -4569,6 +4658,7 @@ TEST_F(ExperimentTest, ProjectedOrderFitsMeasuredTransitionsAcrossBroadPhysicalR
             context.observedFidelities.push_back(mean);
             context.squaredResidualWeights.push_back(variance > 0.0 ? 1.0 / variance : 1.0);
         }
+        std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>> distributions;
         for (std::size_t lane = 0; lane < 33; ++lane) {
             const double physicalMetricValue = std::pow(10.0, -4.0 + 3.0 * lane / 32.0);
             const double faultProbability = 1.5 * physicalMetricValue;
@@ -4586,11 +4676,12 @@ TEST_F(ExperimentTest, ProjectedOrderFitsMeasuredTransitionsAcrossBroadPhysicalR
                 (void)faultCount;
                 probability /= probabilitySum;
             }
-            context.projectedFaultDistributions.emplace_back(physicalMetricValue, std::move(distribution));
+            distributions.emplace_back(physicalMetricValue, std::move(distribution));
         }
+        context.SetProjectedFaultDistributions(distributions);
         const auto [logicalStats, parameterStats, series] = experiment.ModelData(
             data, 99.0, circuitConfig, "MWPM", {}, {}, {endpoint, true},
-            context.projectedFaultDistributions, {}, 0.1);
+            distributions, {}, 0.1);
         EXPECT_TRUE(series.empty());
         ASSERT_EQ(parameterStats.size(), 3u);
         alglib::real_1d_array parameters;
