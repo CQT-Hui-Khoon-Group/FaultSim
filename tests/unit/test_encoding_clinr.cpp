@@ -998,12 +998,12 @@ TEST(CliNREncoding, FaultCountSweepBoundsFinalMeanAndFittedSlope) {
 class CliNRSimulatorBackendTest : public ::testing::TestWithParam<std::string> {};
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify small memory circuit all backends.
+/// @brief Verify a three-qubit identity memory circuit across simulator backends.
 ////////////////////////////////////////////////////////////
 TEST_P(CliNRSimulatorBackendTest, SmallMemoryCircuitAllBackends) {
   const std::string& simulatorIdentifier = GetParam();
   constexpr std::size_t numQubits = 3;
-  const std::string circuitId = "Memory(+Z)";
+  const std::string circuitId = "CliNRBackendMemory_n3";
   const std::string encodingScheme = "CliNR(2|1)";
   const std::string noiseScheme = "Unitary(Z)[GateLevel]";
 

@@ -112,12 +112,15 @@ TEST_P(StateVectorNQubitsTest, SingleQubitCliffordDispatchMatchesBlochVector) {
 }
 
 ////////////////////////////////////////////////////////////
+/// @class StateVectorTwoQubitGateTest
+/// @brief State-vector two-qubit gate tests on registers with at least two qubits.
+////////////////////////////////////////////////////////////
+class StateVectorTwoQubitGateTest : public StateVectorNQubitsTest {};
+
+////////////////////////////////////////////////////////////
 /// @brief CNOT creates Bell correlations and CZ reverses their transverse signs.
 ////////////////////////////////////////////////////////////
-TEST_P(StateVectorNQubitsTest, CnotAndCzProduceSignedBellCorrelations) {
-  if (GetParam() < 2) {
-    GTEST_SKIP() << "Two-qubit gate requires two qubits.";
-  }
+TEST_P(StateVectorTwoQubitGateTest, CnotAndCzProduceSignedBellCorrelations) {
   StateVector state(GetParam(), rng);
   std::unordered_map<std::uint64_t, std::int8_t> meas;
   state.ApplyOperation("H", {0}, meas);
@@ -159,6 +162,14 @@ INSTANTIATE_TEST_SUITE_P(
     N1Through7,
     StateVectorNQubitsTest,
     ::testing::Values(1, 2, 3, 4, 5, 6, 7));
+
+////////////////////////////////////////////////////////////
+/// @brief Register two-qubit gate cases only for supported register widths.
+////////////////////////////////////////////////////////////
+INSTANTIATE_TEST_SUITE_P(
+    N2Through7,
+    StateVectorTwoQubitGateTest,
+    ::testing::Values(2, 3, 4, 5, 6, 7));
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify identity body then mz readout.

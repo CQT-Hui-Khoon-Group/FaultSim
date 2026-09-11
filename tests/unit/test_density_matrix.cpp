@@ -428,12 +428,15 @@ TEST_P(DensityMatrixNQubitsTest, SingleQubitCliffordDispatchMatchesBlochVector) 
 }
 
 ////////////////////////////////////////////////////////////
+/// @class DensityMatrixTwoQubitGateTest
+/// @brief Density-matrix two-qubit gate tests on registers with at least two qubits.
+////////////////////////////////////////////////////////////
+class DensityMatrixTwoQubitGateTest : public DensityMatrixNQubitsTest {};
+
+////////////////////////////////////////////////////////////
 /// @brief CNOT creates Bell correlations and CZ reverses their transverse signs.
 ////////////////////////////////////////////////////////////
-TEST_P(DensityMatrixNQubitsTest, CnotAndCzProduceSignedBellCorrelations) {
-  if (GetParam() < 2) {
-    GTEST_SKIP() << "Two-qubit gate requires two qubits.";
-  }
+TEST_P(DensityMatrixTwoQubitGateTest, CnotAndCzProduceSignedBellCorrelations) {
   DensityMatrix dm(GetParam(), rng);
   std::unordered_map<std::uint64_t, std::int8_t> meas;
   dm.ApplyOperation("H", {0}, meas);
@@ -505,3 +508,11 @@ INSTANTIATE_TEST_SUITE_P(
     N1Through3,
     DensityMatrixNQubitsTest,
     ::testing::Values(1, 2, 3));
+
+////////////////////////////////////////////////////////////
+/// @brief Register two-qubit gate cases only for supported register widths.
+////////////////////////////////////////////////////////////
+INSTANTIATE_TEST_SUITE_P(
+    N2Through3,
+    DensityMatrixTwoQubitGateTest,
+    ::testing::Values(2, 3));

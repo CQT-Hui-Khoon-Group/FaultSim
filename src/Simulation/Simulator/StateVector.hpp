@@ -99,6 +99,15 @@ class StateVector : public SimulatorBase {
     using SimulatorBase::Evolve;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Executes prepared cycles with direct localized unitary noise channels.
+    ///
+    /// @param circuit Prepared instructions with a compatible backend and mapping.
+    /// @param faultConfiguration Ignored by this direct QuEST backend.
+    /// @param noise Localized unitary channels applied at scheduled pre/post-cycle positions.
+    ////////////////////////////////////////////////////////////
+    void Evolve(const PreparedCircuit& circuit, const SampledFaultConfiguration& faultConfiguration, const Noise& noise) override;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Evolves under instruction cycles and applies localized channel noise.
     ///
     /// @param instructionCycleCircuits Circuit layouts to execute.

@@ -273,6 +273,69 @@ double StabilizerState::InnerProduct(const StabilizerState& other) const {
   return std::pow(2.0, - (differentCount / 2.0));
 }
 
+std::shared_ptr<SimulatorBase::PreparedCircuit> StabilizerState::CreatePreparedCircuit() const {
+  return std::make_shared<PreparedStabilizerCircuit>();
+}
+
+void StabilizerState::PrepareBackendOperation(PreparedCircuit& circuit, const PreparedOperation& operation) const {
+  auto& native = static_cast<PreparedStabilizerCircuit&>(circuit).operations.emplace_back();
+  const auto& label = operation.operation;
+  if (label == "H") native.gate = stim::GateType::H;
+  else if (label == "S") native.gate = stim::GateType::S;
+  else if (label == "X") native.gate = stim::GateType::X;
+  else if (label == "Y") native.gate = stim::GateType::Y;
+  else if (label == "Z") native.gate = stim::GateType::Z;
+  else if (label == "CNOT" || label == "CX") native.gate = stim::GateType::CX;
+  else if (label == "CY") native.gate = stim::GateType::CY;
+  else if (label == "CZ") native.gate = stim::GateType::CZ;
+  else if (label == "SWAP") native.gate = stim::GateType::SWAP;
+  if (!native.gate) return;
+  native.targets.reserve(operation.qubits.size());
+  for (const auto id : operation.qubits) {
+    native.targets.push_back(stim::GateTarget{CheckedIntegerCast<std::uint32_t>(
+        id, "StabilizerState::PrepareBackendOperation qubit id")});
+  }
+}
+
+void StabilizerState::ApplyPreparedOperation(
+    const PreparedCircuit& circuit,
+    const PreparedOperation& operation,
+    std::unordered_map<std::uint64_t, std::int8_t>& measurements) {
+  const auto& native = static_cast<const PreparedStabilizerCircuit&>(circuit).operations[operation.index];
+  if (native.gate && !native.targets.empty()) {
+    state.do_gate({*native.gate, {}, native.targets, ""});
+  } else {
+    SimulatorBase::ApplyPreparedOperation(circuit, operation, measurements);
+  }
+}
+
+void StabilizerState::Evolve(
+    const PreparedCircuit& circuit,
+    const SampledFaultConfiguration& faultConfiguration,
+    const Noise& noise) {
+  ValidatePreparedCircuit(circuit);
+  const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
+  const auto& labels = GetSerializedFaultOperationLabelTable();
+  for (std::size_t i = 0; i < PreparedCircuitDepth(circuit); ++i) {
+    const auto found = faultConfiguration.find(noisyCycleIndex);
+    if (found != faultConfiguration.end()) {
+      const auto& faults = found->second.first;
+      for (std::size_t j = 0; j < faults.first.size(); ++j) {
+        ApplyTemplateInstructionCycles(schedule[faults.first[j]].first, labels[faults.second[j]]);
+      }
+    }
+    ApplyPreparedCycle(circuit, i);
+    if (found != faultConfiguration.end()) {
+      const auto& faults = found->second.second;
+      for (std::size_t j = 0; j < faults.first.size(); ++j) {
+        ApplyTemplateInstructionCycles(schedule[faults.first[j]].first, labels[faults.second[j]]);
+      }
+    }
+    ++cycleIndex;
+    ++noisyCycleIndex;
+  }
+}
+
 void StabilizerState::Evolve(
     const CircuitLayout& circuitLayout,
     const SampledFaultConfiguration& faultConfiguration,

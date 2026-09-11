@@ -175,6 +175,172 @@ void SimulatorBase::AddQubits(const std::unordered_set<QubitCoordinates>& qubits
   AddQubits(additionalQubits);
 }
 
+void SimulatorBase::RegisterQubits(const std::vector<QubitCoordinates>& qubits) {
+  std::unordered_set<QubitCoordinates> missing;
+  for (const auto& qubit : qubits) {
+    if (!qubitCoordinateToID.contains(qubit)) missing.insert(qubit);
+  }
+  if (qubitCoordinateToID.size() + missing.size() > GetNumQubits()) {
+    throw std::invalid_argument("SimulatorBase::RegisterQubits: insufficient register capacity.");
+  }
+  for (const auto& qubit : qubits) {
+    if (!qubitCoordinateToID.contains(qubit)) {
+      const std::uint64_t id = qubitCoordinateToID.size();
+      qubitCoordinateToID.emplace(qubit, id);
+      qubitIDToCoordinate.emplace(id, qubit);
+    }
+  }
+}
+
+SimulatorBase::PreparedGateFunction SimulatorBase::ResolvePreparedGate(const std::string& operation) {
+  if (operation == "I") return &SimulatorBase::I;
+  if (operation == "H") return &SimulatorBase::H;
+  if (operation == "S") return &SimulatorBase::S;
+  if (operation == "St") return &SimulatorBase::St;
+  if (operation == "SqrtX") return &SimulatorBase::SqrtX;
+  if (operation == "SqrtXt") return &SimulatorBase::SqrtXt;
+  if (operation == "X") return &SimulatorBase::X;
+  if (operation == "Y") return &SimulatorBase::Y;
+  if (operation == "Z") return &SimulatorBase::Z;
+  if (operation == "V") return &SimulatorBase::V;
+  if (operation == "W") return &SimulatorBase::W;
+  if (operation == "HX") return &SimulatorBase::HX;
+  if (operation == "HY") return &SimulatorBase::HY;
+  if (operation == "HZ") return &SimulatorBase::HZ;
+  if (operation == "VX") return &SimulatorBase::VX;
+  if (operation == "VY") return &SimulatorBase::VY;
+  if (operation == "VZ") return &SimulatorBase::VZ;
+  if (operation == "WX") return &SimulatorBase::WX;
+  if (operation == "WY") return &SimulatorBase::WY;
+  if (operation == "WZ") return &SimulatorBase::WZ;
+  if (operation == "HW") return &SimulatorBase::HW;
+  if (operation == "HWX") return &SimulatorBase::HWX;
+  if (operation == "HWY") return &SimulatorBase::HWY;
+  if (operation == "HWZ") return &SimulatorBase::HWZ;
+  if (operation == "HV") return &SimulatorBase::HV;
+  if (operation == "HVX") return &SimulatorBase::HVX;
+  if (operation == "HVY") return &SimulatorBase::HVY;
+  if (operation == "HVZ") return &SimulatorBase::HVZ;
+  if (operation == "CNOT") return &SimulatorBase::CNOT;
+  if (operation == "CZ") return &SimulatorBase::CZ;
+  if (operation == "CY") return &SimulatorBase::CY;
+  if (operation == "XCY") return &SimulatorBase::XCY;
+  if (operation == "SWAP") return &SimulatorBase::SWAP;
+  if (operation == "CX") return &SimulatorBase::CNOT;
+  return nullptr;
+}
+
+std::shared_ptr<SimulatorBase::PreparedCircuit> SimulatorBase::CreatePreparedCircuit() const {
+  return std::make_shared<PreparedCircuit>();
+}
+
+void SimulatorBase::PrepareBackendOperation(PreparedCircuit& circuit, const PreparedOperation& operation) const {
+  (void)circuit;
+  (void)operation;
+}
+
+std::shared_ptr<const SimulatorBase::PreparedCircuit> SimulatorBase::PrepareCircuit(const CircuitLayout& circuitLayout) const {
+  return PrepareCircuitLayouts({&circuitLayout});
+}
+
+std::shared_ptr<const SimulatorBase::PreparedCircuit> SimulatorBase::PrepareCircuit(const std::vector<CircuitLayout>& circuitLayouts) const {
+  std::vector<const CircuitLayout*> layouts;
+  layouts.reserve(circuitLayouts.size());
+  for (const auto& layout : circuitLayouts) layouts.push_back(&layout);
+  return PrepareCircuitLayouts(layouts);
+}
+
+std::shared_ptr<const SimulatorBase::PreparedCircuit> SimulatorBase::PrepareCircuitLayouts(const std::vector<const CircuitLayout*>& layouts) const {
+  auto prepared = CreatePreparedCircuit();
+  prepared->backend = std::type_index(typeid(*this));
+  std::size_t depth = 0;
+  for (const auto* layout : layouts) depth = std::max(depth, layout->size());
+  prepared->cycles.resize(depth);
+  std::map<std::uint64_t, QubitCoordinates> required;
+  std::size_t operationIndex = 0;
+  for (std::size_t cycle = 0; cycle < depth; ++cycle) {
+    for (const auto* layout : layouts) {
+      if (cycle >= layout->size()) continue;
+      auto& operations = prepared->cycles[cycle].emplace_back();
+      for (const auto& [label, coordinates] : (*layout)[cycle]) {
+        PreparedOperation operation{label, {}, ResolvePreparedGate(label), operationIndex++};
+        operation.qubits.reserve(coordinates.size());
+        for (const auto& coordinate : coordinates) {
+          const auto found = qubitCoordinateToID.find(coordinate);
+          if (found == qubitCoordinateToID.end() || found->second >= GetNumQubits()) {
+            throw std::invalid_argument("SimulatorBase::PrepareCircuit: unregistered or out-of-range coordinate.");
+          }
+          operation.qubits.push_back(found->second);
+          required.emplace(found->second, coordinate);
+        }
+        const bool paired = label == "CNOT" || label == "CX" || label == "CZ" ||
+            label == "CY" || label == "XCY" || label == "SWAP";
+        if (paired && operation.qubits.size() % 2 != 0) {
+          throw std::invalid_argument("SimulatorBase::PrepareCircuit: paired gate requires an even target count.");
+        }
+        if (paired) {
+          for (std::size_t i = 0; i < operation.qubits.size(); i += 2) {
+            if (operation.qubits[i] == operation.qubits[i + 1]) {
+              throw std::invalid_argument("SimulatorBase::PrepareCircuit: pair targets must be distinct.");
+            }
+          }
+        }
+        PrepareBackendOperation(*prepared, operation);
+        operations.push_back(std::move(operation));
+      }
+    }
+  }
+  for (const auto& [id, coordinate] : required) prepared->mapping.emplace_back(coordinate, id);
+  return prepared;
+}
+
+void SimulatorBase::ValidatePreparedCircuit(const PreparedCircuit& circuit) const {
+  if (circuit.backend != std::type_index(typeid(*this))) {
+    throw std::invalid_argument("SimulatorBase::Evolve: incompatible prepared circuit backend.");
+  }
+  for (const auto& [coordinate, id] : circuit.mapping) {
+    const auto found = qubitCoordinateToID.find(coordinate);
+    if (id >= GetNumQubits() || found == qubitCoordinateToID.end() || found->second != id) {
+      throw std::invalid_argument("SimulatorBase::Evolve: incompatible prepared circuit qubit mapping.");
+    }
+  }
+}
+
+std::size_t SimulatorBase::PreparedCircuitDepth(const PreparedCircuit& circuit) {
+  return circuit.cycles.size();
+}
+
+void SimulatorBase::ApplyPreparedOperation(
+    const PreparedCircuit& circuit,
+    const PreparedOperation& operation,
+    std::unordered_map<std::uint64_t, std::int8_t>& measurements) {
+  (void)circuit;
+  if (operation.qubits.empty()) return;
+  if (operation.gate != nullptr) {
+    (this->*operation.gate)(operation.qubits);
+  } else {
+    ApplyOperation(operation.operation, operation.qubits, measurements);
+  }
+}
+
+void SimulatorBase::ApplyPreparedCycle(const PreparedCircuit& circuit, std::size_t index) {
+  for (const auto& operations : circuit.cycles[index]) {
+    std::unordered_map<std::uint64_t, std::int8_t> measurements;
+    for (const auto& operation : operations) ApplyPreparedOperation(circuit, operation, measurements);
+    for (const auto& [qubit, outcome] : measurements) {
+      measurementRegister[cycleIndex][qubitIDToCoordinate.at(qubit)] = outcome;
+    }
+  }
+}
+
+void SimulatorBase::Evolve(const PreparedCircuit& circuit) {
+  ValidatePreparedCircuit(circuit);
+  for (std::size_t i = 0; i < circuit.cycles.size(); ++i) {
+    ApplyPreparedCycle(circuit, i);
+    ++cycleIndex;
+  }
+}
+
 void SimulatorBase::Evolve(const CircuitLayout& circuitLayout) {
   for (const auto& instructionCycle : circuitLayout) {
     ApplyInstructionCycle(instructionCycle);

@@ -75,7 +75,9 @@ EncodingRunResult ErrorCorrectionCodeBase::Run(
   }
 
   for (const auto& [initialization, observableConfigs] : circuitConfigurations) {
+    const auto& prepared = *preparedEncodedCircuits.at(initialization);
     Simulator state(simulatorIdentifier, encodedQubitCount);
+    if (noisyInitalization) state().RegisterQubits(prepared.coordinates);
 
     std::size_t endingCycleIndex = encodedCircuitRef.size();
     if (!noisyInitalization) {
@@ -88,14 +90,14 @@ EncodingRunResult ErrorCorrectionCodeBase::Run(
     }
 
     for (std::size_t cycle = 0; cycle < endingCycleIndex; ++cycle) {
-      const auto& encodedLogicalInstructionCycleCircuits = encodedCircuitRef[cycle];
-      state().Evolve(encodedLogicalInstructionCycleCircuits, faultConfiguration, noise);
+      const auto& encodedLogicalInstructionCycleCircuits = prepared.batches[cycle];
+      state().Evolve(*encodedLogicalInstructionCycleCircuits, faultConfiguration, noise);
     }
 
     for (const auto& [observable, circuitConfig] : observableConfigs) {
       if (noisyObservables) {
-        const auto& observableMeasurmentCircuits = encodedCircuitRef.back();
-        state().Evolve(observableMeasurmentCircuits, faultConfiguration, noise);
+        const auto& observableMeasurmentCircuits = prepared.batches.back();
+        state().Evolve(*observableMeasurmentCircuits, faultConfiguration, noise);
         const auto& decoderLogicalRegister = DecodeLogicalRegisters(decoding, state, observable);
         for (const auto& [decoderIdentifier, logicalRegister] : decoderLogicalRegister) {
           double trialSample = 0.0;

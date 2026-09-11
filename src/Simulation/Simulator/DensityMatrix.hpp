@@ -95,6 +95,15 @@ class DensityMatrix : public SimulatorBase {
     using SimulatorBase::Evolve;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Executes prepared cycles with direct localized noise channels.
+    ///
+    /// @param circuit Prepared instructions with a compatible backend and mapping.
+    /// @param faultConfiguration Ignored by this direct QuEST backend.
+    /// @param noise Localized channels applied at scheduled pre/post-cycle positions.
+    ////////////////////////////////////////////////////////////
+    void Evolve(const PreparedCircuit& circuit, const SampledFaultConfiguration& faultConfiguration, const Noise& noise) override;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Evolves circuits and applies localized channel noise.
     ///
     /// @param instructionCycleCircuits Circuit layouts to execute.

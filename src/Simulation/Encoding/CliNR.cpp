@@ -435,6 +435,10 @@ void CliNR::Initialize(
       declaredLogicalQubitCount);
 }
 
+std::vector<const CircuitLayout*> CliNR::GetPreparationAuxiliaryCircuits() const {
+  return {&encodedSwapCircuit};
+}
+
 EncodingRunResult CliNR::Run(
     Noise& noise,
     Decoding& decoding,
@@ -451,6 +455,8 @@ EncodingRunResult CliNR::Run(
   SampledFaultConfiguration lastAcceptedFaultConfiguration;
 
   for (const auto& [initialization, observableConfigs] : circuitConfigurations) {
+    const auto& prepared = *preparedEncodedCircuits.at(initialization);
+    const auto& preparedCircuitRef = prepared.batches;
     bool accepted = false;
     while (!accepted) {
       SampledFaultConfiguration faultConfiguration;
@@ -461,6 +467,7 @@ EncodingRunResult CliNR::Run(
 
       const std::uint64_t numEncodedQubits = encodedQubitCount;
       Simulator state(simulatorIdentifier, numEncodedQubits);
+      if (noisyInitalization) state().RegisterQubits(prepared.coordinates);
       double configurationAcceptanceProbability = 1.0;
       bool reject = false;
 
@@ -469,21 +476,21 @@ EncodingRunResult CliNR::Run(
         state = encodedIdealInitalizationStates.at(initialization);
         state.ReseedMeasurementRNG();
       } else {
-        const auto& initializationCircuit = encodedCircuitRef[currentIndex++][0];
-        state().Evolve(initializationCircuit, faultConfiguration, noise);
+        const auto& initializationCircuit = preparedCircuitRef[currentIndex++];
+        state().Evolve(*initializationCircuit, faultConfiguration, noise);
       }
 
       const std::size_t numSubcircuitsForCircuit = numSubcircuits;
       for (std::size_t subcircuitIndex = 0; subcircuitIndex < numSubcircuitsForCircuit; subcircuitIndex++) {
-        const auto& bellPairPrepCircuit = encodedCircuitRef[currentIndex++][0];
-        state().Evolve(bellPairPrepCircuit, faultConfiguration, noise);
+        const auto& bellPairPrepCircuit = preparedCircuitRef[currentIndex++];
+        state().Evolve(*bellPairPrepCircuit, faultConfiguration, noise);
 
-        const auto& cliffordSubcircuit = encodedCircuitRef[currentIndex++][0];
-        state().Evolve(cliffordSubcircuit, faultConfiguration, noise);
+        const auto& cliffordSubcircuit = preparedCircuitRef[currentIndex++];
+        state().Evolve(*cliffordSubcircuit, faultConfiguration, noise);
 
-        const auto& stabilizerCheckCircuit = encodedCircuitRef[currentIndex++][0];
+        const auto& stabilizerCheckCircuit = preparedCircuitRef[currentIndex++];
         state().BeginConditionedMeasurements();
-        state().Evolve(stabilizerCheckCircuit, faultConfiguration, noise);
+        state().Evolve(*stabilizerCheckCircuit, faultConfiguration, noise);
         const std::vector<SimulatorBase::MeasurementResult> measurementResults =
             state().EndConditionedMeasurements();
         const auto& randomStabilizers = postEntangledRandomStabilizers.at(subcircuitIndex);
@@ -516,8 +523,8 @@ EncodingRunResult CliNR::Run(
           break;
         }
 
-        const auto& teleportationCircuit = encodedCircuitRef[currentIndex++][0];
-        state().Evolve(teleportationCircuit, faultConfiguration, noise);
+        const auto& teleportationCircuit = preparedCircuitRef[currentIndex++];
+        state().Evolve(*teleportationCircuit, faultConfiguration, noise);
 
         const auto& teleportRoundRegister = state().GetMeasurementRegister();
         if (teleportRoundRegister.empty()) {
@@ -528,7 +535,7 @@ EncodingRunResult CliNR::Run(
           state().Evolve(correctionCircuit);
         }
 
-        state().Evolve(encodedSwapCircuit);
+        state().Evolve(*prepared.auxiliary.at(0));
       }
       if (reject) {
         for (const auto& [observable, circuitConfig] : observableConfigs) {
@@ -549,8 +556,8 @@ EncodingRunResult CliNR::Run(
         double trialSample = 1.0;
 
         if (noisyObservables) {
-          const auto& measurmentCircuit = encodedCircuitRef.back()[0];
-          state().Evolve(measurmentCircuit, faultConfiguration, noise);
+          const auto& measurmentCircuit = preparedCircuitRef.back();
+          state().Evolve(*measurmentCircuit, faultConfiguration, noise);
           const auto& measurementRegister = state().GetMeasurementRegister().crbegin()->second;
           const auto logicalMeasurementRegister = DecodeLogicalRegister(logicalQubits, measurementRegister);
           if (observable.second.empty()) {

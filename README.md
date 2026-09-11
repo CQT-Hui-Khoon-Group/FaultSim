@@ -176,6 +176,9 @@ The simulator system provides three selectable quantum state representations:
 - **`PauliFrame`**: Internal Pauli-frame tracking helper; it is not a `Simulators` configuration identifier
 - All backends implement the shared supported Clifford-gate and measurement interface
 
+Simulators accept readable circuit layouts and reusable prepared circuits. Encodings
+retain prepared instructions across trials to reduce repeated gate and target preparation.
+
 ## 🚀 Getting Started
 
 ### Prerequisites

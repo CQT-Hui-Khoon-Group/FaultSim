@@ -44,6 +44,24 @@ void DensityMatrix::ReseedMeasurementRNG(
 }
 
 void DensityMatrix::Evolve(
+    const PreparedCircuit& circuit,
+    const SampledFaultConfiguration& faultConfiguration,
+    const Noise& noise) {
+  (void)faultConfiguration;
+  ValidatePreparedCircuit(circuit);
+  const double channelInfidelity = std::get<0>(noise.localization().GetNoiseParameter());
+  for (std::size_t i = 0; i < PreparedCircuitDepth(circuit); ++i) {
+    const auto& [preNoiseIndices, postNoiseIndices] =
+        noise.localization().GetEncodedLocalizedScheduleIndices(noisyCycleIndex);
+    ApplyLocalizedChannels(noise, channelInfidelity, preNoiseIndices);
+    ApplyPreparedCycle(circuit, i);
+    ApplyLocalizedChannels(noise, channelInfidelity, postNoiseIndices);
+    ++cycleIndex;
+    ++noisyCycleIndex;
+  }
+}
+
+void DensityMatrix::Evolve(
     const CircuitLayout& circuitLayout,
     const SampledFaultConfiguration& faultConfiguration,
     const Noise& noise) {

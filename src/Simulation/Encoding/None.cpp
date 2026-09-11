@@ -68,8 +68,10 @@ EncodingRunResult None::Run(
   }
 
   for (const auto& [initialization, observableConfigs] : circuitConfigurations) {
+    const auto& prepared = *preparedEncodedCircuits.at(initialization);
     const std::uint64_t numEncodedQubits = encodedQubitCount;
     Simulator state(simulatorIdentifier, numEncodedQubits);
+    if (noisyInitalization) state().RegisterQubits(prepared.coordinates);
 
     std::size_t startingIndex = 0;
     std::size_t endingIndex = encodedCircuitRef.size();
@@ -77,7 +79,7 @@ EncodingRunResult None::Run(
       state = encodedIdealInitalizationStates.at(initialization);
       state.ReseedMeasurementRNG();
     } else {
-      state().Evolve(encodedCircuitRef[0][0], faultConfiguration, noise);
+      state().Evolve(*prepared.batches[0], faultConfiguration, noise);
       startingIndex++;
     }
 
@@ -86,16 +88,16 @@ EncodingRunResult None::Run(
     }
 
     for (std::size_t subcircuitIndex = startingIndex; subcircuitIndex < endingIndex; subcircuitIndex++) {
-      const auto& mainCircuitLayout = encodedCircuitRef[subcircuitIndex][0];
-      state().Evolve(mainCircuitLayout, faultConfiguration, noise);
+      const auto& mainCircuitLayout = prepared.batches[subcircuitIndex];
+      state().Evolve(*mainCircuitLayout, faultConfiguration, noise);
     }
 
     for (const auto& [observable, circuitConfig] : observableConfigs) {
       double trialSample = 1.0;
 
       if (noisyObservables) {
-        auto& measurmentCircuit = encodedCircuitRef.back()[0];
-        state().Evolve(measurmentCircuit, faultConfiguration, noise);
+        const auto& measurmentCircuit = prepared.batches.back();
+        state().Evolve(*measurmentCircuit, faultConfiguration, noise);
         const auto& measurementRegister = state().GetMeasurementRegister().rbegin()->second;
         if (observable.second.empty()) {
           trialSample = ComputeSampleFidelity(initialization, logicalQubits, measurementRegister);

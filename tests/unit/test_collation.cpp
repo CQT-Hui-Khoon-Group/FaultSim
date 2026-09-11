@@ -722,10 +722,6 @@ TEST_F(CollationTest, DirectCollationUsesAvailableOffGridDataFiles) {
 ////////////////////////////////////////////////////////////
 TEST_F(CollationTest, ISCollationInitializesTrialWeightDenormalization) {
     ApplyTestPathRedirects();
-    std::filesystem::remove_all(DATA_PATH);
-    std::filesystem::remove_all(RESULTS_PATH / "CollatedData");
-    std::filesystem::create_directories(DATA_PATH);
-    std::filesystem::create_directories(RESULTS_PATH);
 
     const std::string circuitConfig = "Memory(+Z)";
     const std::string encodingScheme = "RotatedSurfaceCode(3)";
@@ -734,6 +730,16 @@ TEST_F(CollationTest, ISCollationInitializesTrialWeightDenormalization) {
     const std::string decoderName = "MWPM";
     const std::tuple<double, double, std::size_t> noiseRange = {1e-3, 1e-3, 1};
     constexpr std::size_t faultCount = 2;
+
+    const auto experimentPath = Experiment::GetExperimentPath(
+        circuitConfig,
+        encodingScheme,
+        noiseScheme,
+        DEFAULT_PHYSICAL_METRIC,
+        simulatorIdentifier,
+        decoderName);
+    std::filesystem::remove_all(DATA_PATH / experimentPath);
+    std::filesystem::remove_all(RESULTS_PATH / "CollatedData" / experimentPath);
 
     Experiment experiment(
         circuitConfig,
@@ -751,13 +757,6 @@ TEST_F(CollationTest, ISCollationInitializesTrialWeightDenormalization) {
         faultCount,
         faultCount,
         95.0);
-    const auto experimentPath = Experiment::GetExperimentPath(
-        circuitConfig,
-        encodingScheme,
-        noiseScheme,
-        DEFAULT_PHYSICAL_METRIC,
-        simulatorIdentifier,
-        decoderName);
     const auto dataFile =
         DATA_PATH / experimentPath / "1.000e-03" / "2_data.bin.zst";
     std::filesystem::create_directories(dataFile.parent_path());

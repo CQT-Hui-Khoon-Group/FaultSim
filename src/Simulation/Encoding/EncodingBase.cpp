@@ -17,6 +17,7 @@
 #include <cstdlib>
 
 #include <algorithm>
+#include <set>
 #include <stdexcept>
 
 EncodingBase::EncodingBase(
@@ -62,6 +63,7 @@ void EncodingBase::Initialize(
   noisyObservables = noisyLogicalObservables;
   circuitConfigurations.clear();
   encodedIdealInitalizationStates.clear();
+  preparedEncodedCircuits.clear();
   encodedIdealObservableCircuits.clear();
   encodedCircuit.clear();
   logicalCircuit.clear();
@@ -91,7 +93,47 @@ void EncodingBase::Initialize(
   logicalQubitCount = logicalQubits.size();
 
   EncodeCircuits(noise, simulatorIdentifier);
+  PrepareEncodedCircuits(simulatorIdentifier);
   uninitialized = false;
+}
+
+std::vector<const CircuitLayout*> EncodingBase::GetPreparationAuxiliaryCircuits() const {
+  return {};
+}
+
+void EncodingBase::PrepareEncodedCircuits(const std::string& simulatorIdentifier) {
+  const auto auxiliary = GetPreparationAuxiliaryCircuits();
+  std::set<QubitCoordinates> coordinates;
+  for (const auto& batch : encodedCircuit) {
+    for (const auto& layout : batch) {
+      const auto qubits = GetQubitCoordinates(layout);
+      coordinates.insert(qubits.begin(), qubits.end());
+    }
+  }
+  for (const auto* layout : auxiliary) {
+    const auto qubits = GetQubitCoordinates(*layout);
+    coordinates.insert(qubits.begin(), qubits.end());
+  }
+  const std::vector<QubitCoordinates> registrationOrder(coordinates.begin(), coordinates.end());
+  std::shared_ptr<const PreparedEncodingCircuits> noisyPrepared;
+  for (const auto& [initialization, observables] : circuitConfigurations) {
+    (void)observables;
+    if (noisyInitalization && noisyPrepared) {
+      preparedEncodedCircuits.emplace(initialization, noisyPrepared);
+      continue;
+    }
+    Simulator fresh;
+    if (noisyInitalization) fresh = Simulator(simulatorIdentifier, encodedQubitCount);
+    Simulator& templateState = noisyInitalization ? fresh : encodedIdealInitalizationStates.at(initialization);
+    templateState().RegisterQubits(registrationOrder);
+    auto prepared = std::make_shared<PreparedEncodingCircuits>();
+    if (noisyInitalization) prepared->coordinates = registrationOrder;
+    prepared->batches.reserve(encodedCircuit.size());
+    for (const auto& batch : encodedCircuit) prepared->batches.push_back(templateState().PrepareCircuit(batch));
+    for (const auto* layout : auxiliary) prepared->auxiliary.push_back(templateState().PrepareCircuit(*layout));
+    preparedEncodedCircuits.emplace(initialization, prepared);
+    if (noisyInitalization) noisyPrepared = prepared;
+  }
 }
 
 void EncodingBase::Setup(
