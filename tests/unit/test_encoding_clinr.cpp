@@ -1179,9 +1179,9 @@ TEST(CliNRPropagatedCorrection, PropagatedCircuitMatchesUnsignedPauliActionOfThr
 
   StabilizerState referenceState(3);
   referenceState.AddQubits({logicalQubit});
-  referenceState.Evolve({BuildOneLogicalBellPrep(logicalQubit)});
-  referenceState.Evolve({cliffordBody});
-  referenceState.Evolve({BuildOneLogicalTeleport(logicalQubit)});
+  referenceState.Evolve(BuildOneLogicalBellPrep(logicalQubit));
+  referenceState.Evolve(cliffordBody);
+  referenceState.Evolve(BuildOneLogicalTeleport(logicalQubit));
 
   const std::array<std::pair<std::int8_t, std::int8_t>, 3> measurementCases = {{
       {1, 1},
@@ -1193,26 +1193,26 @@ TEST(CliNRPropagatedCorrection, PropagatedCircuitMatchesUnsignedPauliActionOfThr
     StabilizerState legacyState = referenceState;
     const CircuitLayout bareCorrection = {{{"Z", {block2Qubit}}}};
     if (m0 == -1 && m1 == -1) {
-      legacyState.Evolve({inverseClifford});
+      legacyState.Evolve(inverseClifford);
       const CircuitLayout bareYCorrection = {{{"Y", {block2Qubit}}}};
-      legacyState.Evolve({bareYCorrection});
-      legacyState.Evolve({cliffordBody});
+      legacyState.Evolve(bareYCorrection);
+      legacyState.Evolve(cliffordBody);
     } else if (m0 == -1) {
-      legacyState.Evolve({inverseClifford});
-      legacyState.Evolve({bareCorrection});
-      legacyState.Evolve({cliffordBody});
+      legacyState.Evolve(inverseClifford);
+      legacyState.Evolve(bareCorrection);
+      legacyState.Evolve(cliffordBody);
     } else if (m1 == -1) {
-      legacyState.Evolve({inverseClifford});
+      legacyState.Evolve(inverseClifford);
       const CircuitLayout bareXCorrection = {{{"X", {block2Qubit}}}};
-      legacyState.Evolve({bareXCorrection});
-      legacyState.Evolve({cliffordBody});
+      legacyState.Evolve(bareXCorrection);
+      legacyState.Evolve(cliffordBody);
     }
 
     StabilizerState propagatedState = referenceState;
     const CircuitLayout propagatedCorrection =
         BuildPropagatedCorrectionCircuit(propagatedPaulis, m0, m1);
     if (!propagatedCorrection.empty()) {
-      propagatedState.Evolve({propagatedCorrection});
+      propagatedState.Evolve(propagatedCorrection);
     }
 
     EXPECT_EQ(
@@ -1375,8 +1375,8 @@ Simulator PreparePreCheckState(
     const std::string& simulatorIdentifier) {
   Simulator state(simulatorIdentifier, encodedQubitCount);
   state = idealBlock0State;
-  state().Evolve({bellPrepCircuit});
-  state().Evolve({cliffordCircuit});
+  state().Evolve(bellPrepCircuit);
+  state().Evolve(cliffordCircuit);
   return state;
 }
 
@@ -1732,9 +1732,9 @@ TEST(CliNRSubcircuitSizing, ExactGateSplitCanDivideParallelLayer) {
 
   StabilizerState originalState(5);
   StabilizerState splitState(5);
-  originalState.Evolve({circuitLayout});
+  originalState.Evolve(circuitLayout);
   for (const CircuitLayout& subcircuit : subcircuits) {
-    splitState.Evolve({subcircuit});
+    splitState.Evolve(subcircuit);
   }
   EXPECT_EQ(
       StabilizerGeneratorsMultiset(originalState),
@@ -1850,7 +1850,7 @@ TEST(CliNRStabilizerCheck, SignFlipsIffInjectedPauliAnticommutes) {
         cliffordCircuit,
         encodedQubitCount,
         simulatorIdentifier);
-    baselineState().Evolve({checkCircuit});
+    baselineState().Evolve(checkCircuit);
     const std::vector<std::int8_t> baselineSigns =
         ExtractStabilizerCheckSigns(baselineState, stabilizers.size());
     ASSERT_EQ(baselineSigns.size(), stabilizers.size());
@@ -1876,8 +1876,8 @@ TEST(CliNRStabilizerCheck, SignFlipsIffInjectedPauliAnticommutes) {
               simulatorIdentifier);
           const CircuitLayout injectionCircuit =
               BuildSinglePauliInjectionCircuit(resourceQubit, injectedLetter);
-          injectedState().Evolve({injectionCircuit});
-          injectedState().Evolve({checkCircuit});
+          injectedState().Evolve(injectionCircuit);
+          injectedState().Evolve(checkCircuit);
 
           const std::vector<std::int8_t> injectedSigns =
               ExtractStabilizerCheckSigns(injectedState, stabilizers.size());

@@ -334,7 +334,7 @@ class SteaneDetectorTestAccessor : public SteaneCode {
       if (!injectedErrorOperation.empty() && encodedCycleIndex == injectAfterEncodedCycle) {
         CircuitLayout errorCircuit(1);
         errorCircuit.back()[injectedErrorOperation].push_back(injectedErrorQubit);
-        state().Evolve({errorCircuit});
+        state().Evolve(errorCircuit);
       }
     }
     return ExtractDetectorFlips(state);

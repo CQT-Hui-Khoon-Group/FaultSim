@@ -534,7 +534,7 @@ FaultSim generates simulation outputs:
 - **Performance metrics** and timing information
 
 Accepted and rejected records use compact integer fields and independently appended
-Zstandard level-15 frames. Their exact byte layout is documented by
+Zstandard level-9 frames. Their exact byte layout is documented by
 `WriteCompressedTrialDataBatch` and `WriteCompressedRejectedConfigurationBatch` in
 `ExperimentHelpers.hpp`. Fixed-width fields use host binary representation; these
 files are not an architecture-independent interchange format.

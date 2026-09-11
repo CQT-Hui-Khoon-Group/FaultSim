@@ -135,7 +135,7 @@ std::vector<PauliOperator> StabilizerState::ConjugatePauliOperators(
     }
   }
   scratch.AddQubits(coordinates);
-  scratch.Evolve({circuitLayout});
+  scratch.Evolve(circuitLayout);
   return scratch.ConjugatePauliOperatorsByTableau(pauliOperators, useInverseConjugation);
 }
 
@@ -271,6 +271,41 @@ double StabilizerState::InnerProduct(const StabilizerState& other) const {
   }
 
   return std::pow(2.0, - (differentCount / 2.0));
+}
+
+void StabilizerState::Evolve(
+    const CircuitLayout& circuitLayout,
+    const SampledFaultConfiguration& faultConfiguration,
+    const Noise& noise) {
+  (void)noise;
+  const auto& encodedLocalizedSchedule = noise.localization().GetEncodedLocalizedSchedule();
+  const auto& labelTable = GetSerializedFaultOperationLabelTable();
+
+  for (const auto& instructionCycle : circuitLayout) {
+    const auto cycleFaultConfigurationIt = faultConfiguration.find(noisyCycleIndex);
+    if (cycleFaultConfigurationIt != faultConfiguration.end()) {
+      const auto& cycleFaults = cycleFaultConfigurationIt->second.first;
+      for (std::size_t faultIndex = 0; faultIndex < cycleFaults.first.size(); ++faultIndex) {
+        const std::size_t scheduleIndex = cycleFaults.first[faultIndex];
+        const auto& circuitLocation = encodedLocalizedSchedule[scheduleIndex].first;
+        ApplyTemplateInstructionCycles(circuitLocation, labelTable[cycleFaults.second[faultIndex]]);
+      }
+    }
+
+    ApplyInstructionCycle(instructionCycle);
+
+    if (cycleFaultConfigurationIt != faultConfiguration.end()) {
+      const auto& cycleFaults = cycleFaultConfigurationIt->second.second;
+      for (std::size_t faultIndex = 0; faultIndex < cycleFaults.first.size(); ++faultIndex) {
+        const std::size_t scheduleIndex = cycleFaults.first[faultIndex];
+        const auto& circuitLocation = encodedLocalizedSchedule[scheduleIndex].first;
+        ApplyTemplateInstructionCycles(circuitLocation, labelTable[cycleFaults.second[faultIndex]]);
+      }
+    }
+
+    cycleIndex++;
+    noisyCycleIndex++;
+  }
 }
 
 void StabilizerState::Evolve(
@@ -585,12 +620,16 @@ StabilizerState::operator std::string() const {
 void StabilizerState::ApplyStimSingleQubitGate(
     stim::GateType gate,
     const std::vector<std::uint64_t>& qubits) {
+  std::vector<stim::GateTarget> targets;
+  targets.reserve(qubits.size());
+
   for (std::uint64_t q : qubits) {
-    stim::GateTarget t{CheckedIntegerCast<std::uint32_t>(
+    targets.push_back(stim::GateTarget{CheckedIntegerCast<std::uint32_t>(
         q,
-        "StabilizerState::ApplyStimSingleQubitGate qubit id")};
-    state.do_gate({gate, {}, &t, ""});
+        "StabilizerState::ApplyStimSingleQubitGate qubit id")});
   }
+
+  state.do_gate({gate, {}, targets, ""});
 }
 
 void StabilizerState::ApplyStimTwoQubitGate(
@@ -602,17 +641,19 @@ void StabilizerState::ApplyStimTwoQubitGate(
         std::string(operationLabel) +
         " : Qubits list must contain an even number of elements (control-target pairs).");
   }
+  std::vector<stim::GateTarget> targets;
+  targets.reserve(qubits.size());
+
   for (std::size_t i = 0; i < qubits.size(); i += 2) {
-    std::array<stim::GateTarget, 2> ts = {
-        stim::GateTarget{CheckedIntegerCast<std::uint32_t>(
-            qubits[i],
-            std::string("StabilizerState::ApplyStimTwoQubitGate: ") + operationLabel + " first qubit id")},
-        stim::GateTarget{CheckedIntegerCast<std::uint32_t>(
-            qubits[i + 1],
-            std::string("StabilizerState::ApplyStimTwoQubitGate: ") + operationLabel + " second qubit id")},
-    };
-    state.do_gate({gate, {}, ts, ""});
+    targets.push_back(stim::GateTarget{CheckedIntegerCast<std::uint32_t>(
+        qubits[i],
+        std::string("StabilizerState::ApplyStimTwoQubitGate: ") + operationLabel + " first qubit id")});
+    targets.push_back(stim::GateTarget{CheckedIntegerCast<std::uint32_t>(
+        qubits[i + 1],
+        std::string("StabilizerState::ApplyStimTwoQubitGate: ") + operationLabel + " second qubit id")});
   }
+
+  state.do_gate({gate, {}, targets, ""});
 }
 
 std::vector<std::int8_t> StabilizerState::ApplyStimMeasurement(

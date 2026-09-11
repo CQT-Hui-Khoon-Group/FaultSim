@@ -282,7 +282,7 @@ TEST_F(StabilizerGeneratorsMathTest, ConjugatePauliOperators_MatchesEvolveStabil
       StabilizerState::ConjugatePauliOperators(zGenerators, bellPrep);
 
   StabilizerState bellState = MakeRegisteredState(2, rng);
-  bellState.Evolve({bellPrep});
+  bellState.Evolve(bellPrep);
   const auto bellGenerators = bellState.GetStabilizerGenerators();
 
   EXPECT_EQ(ToMultiset(conjugatedGenerators), ToMultiset(bellGenerators));

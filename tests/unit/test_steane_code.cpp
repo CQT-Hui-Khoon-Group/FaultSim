@@ -180,7 +180,7 @@ class SteaneBodyOnlyDecodeAccessor : public SteaneCode {
           static_cast<std::uint16_t>(dataIndex),
           static_cast<std::uint16_t>(blockId)});
     }
-    state().Evolve({measurementCircuit});
+    state().Evolve(measurementCircuit);
 
     return DecodeLogicalRegisters(decoding, state, observable).at(NATIVE_DECODER_IDENTIFIER);
   }
@@ -237,7 +237,7 @@ class SteaneExactObservableAccessor : public SteaneCode {
     if (!errorOperation.empty()) {
       CircuitLayout errorCircuit(1);
       errorCircuit.back()[errorOperation].push_back(errorQubit);
-      state().Evolve({errorCircuit});
+      state().Evolve(errorCircuit);
     }
 
     const auto expectations = DecodeObservableExpectations(

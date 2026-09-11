@@ -160,6 +160,25 @@ class SimulatorBase {
     virtual void Evolve(const std::vector<CircuitLayout>& instructionCycleCircuits);
 
     ////////////////////////////////////////////////////////////
+    /// @brief Evolves one layout directly without copying its instruction cycles.
+    ///
+    /// @param circuitLayout Layout read synchronously; each cycle advances the cycle index once.
+    ////////////////////////////////////////////////////////////
+    virtual void Evolve(const CircuitLayout& circuitLayout);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Evolves one layout with backend-specific pre- and post-cycle noise.
+    ///
+    /// @param circuitLayout Layout read synchronously without retaining a reference.
+    /// @param faultConfiguration Sampled faults interpreted according to the backend.
+    /// @param noise Noise model supplying localized channels or the fault schedule.
+    ////////////////////////////////////////////////////////////
+    virtual void Evolve(
+        const CircuitLayout& circuitLayout,
+        const SampledFaultConfiguration& faultConfiguration,
+        const Noise& noise) = 0;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Evolves under backend-specific noisy semantics.
     ///
     /// @param instructionCycleCircuits Ordered logical instruction-cycle layouts to apply.

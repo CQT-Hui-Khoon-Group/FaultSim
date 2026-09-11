@@ -164,7 +164,7 @@ void ErrorCorrectionCodeBase::ResolveFaultOutcomeLogicalMeasurements(
     readout.push_back({{"MZ", {qubits.front()}}});
     for (std::size_t index = qubits.size(); index > 1; --index) readout.push_back({{"CNOT", {qubits[index - 1], qubits.front()}}});
     readout.insert(readout.end(), inverse.begin(), inverse.end());
-    state().Evolve({readout});
+    state().Evolve(readout);
   }
 }
 

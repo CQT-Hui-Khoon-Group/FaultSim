@@ -132,8 +132,8 @@ std::unordered_map<std::string, double> CircuitBase::CalculateIdealCircuitObserv
           std::string resetOperation = INITIALIZATION_OPERATIONS.at(std::string(sign ? "+" : "-") + pauli);
           resetCircuit.back()[resetOperation].push_back(qubit);
         }
-        state().Evolve({resetCircuit});
-        state().Evolve({logicalCircuit});
+        state().Evolve(resetCircuit);
+        state().Evolve(logicalCircuit);
         const int eigenspaceSign = observable.first ? -1 : 1;
         const double pauliExpectation = state().PeekPauliExpectation(observable);
         rowExpectation = std::abs(1.0 + eigenspaceSign * pauliExpectation) / 2.0;

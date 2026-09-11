@@ -143,8 +143,8 @@ TEST_P(StateVectorNQubitsTest, RandomCliffordEvolveMatchesTableauStabilizers) {
   const CircuitLayout layout = Random::GenerateRandomCliffordUnitaryCircuit(n, 1, 73);
   StateVector state(n, rng);
   StabilizerState reference(n, rng);
-  state.Evolve({layout});
-  reference.Evolve({layout});
+  state.Evolve(layout);
+  reference.Evolve(layout);
   const auto generators = reference.GetStabilizerGenerators();
   ASSERT_EQ(generators.size(), n);
   for (const auto& generator : generators) {
@@ -184,9 +184,9 @@ TEST_F(StateVectorTest, IdentityBodyThenMzReadout) {
   observable.push_back(measurementCycle);
 
   StateVector state(numQubits, rng);
-  state.Evolve({body});
+  state.Evolve(body);
   StateVector copy(state);
-  EXPECT_NO_THROW(copy.Evolve({observable}));
+  EXPECT_NO_THROW(copy.Evolve(observable));
   const auto& measurementHistory = copy.GetMeasurementRegister();
   ASSERT_FALSE(measurementHistory.empty());
   const auto& outcomes = measurementHistory.rbegin()->second;
@@ -321,7 +321,7 @@ TEST_F(StateVectorTest, AppliesMeasurementNoiseBeforeIdealMeasurement) {
     InitializeStateVectorMeasurementNoise(noise, encoding, measurementLayout);
 
     StateVector state(1, rng);
-    EXPECT_NO_THROW(state.Evolve({measurementLayout}, SampledFaultConfiguration{}, noise));
+    EXPECT_NO_THROW(state.Evolve(measurementLayout, SampledFaultConfiguration{}, noise));
     const auto& measurementHistory = state.GetMeasurementRegister();
     ASSERT_FALSE(measurementHistory.empty());
     const auto& outcomes = measurementHistory.rbegin()->second;

@@ -151,7 +151,7 @@ TEST(QuestKrausConversionPerformance, BenchmarkNoisyEvolutionAndEstimatedPerSlot
   const double secondsSvEvolveNoise = MedianSeconds(
       [&]() {
         StateVector state(numQubitsIntegration);
-        state.Evolve({body}, emptyFaultConfiguration, gateLevelNoise);
+        state.Evolve(body, emptyFaultConfiguration, gateLevelNoise);
       },
       warmup,
       integrationSamples);
@@ -159,7 +159,7 @@ TEST(QuestKrausConversionPerformance, BenchmarkNoisyEvolutionAndEstimatedPerSlot
   const double secondsSvEvolveGatesOnly = MedianSeconds(
       [&]() {
         StateVector state(numQubitsIntegration);
-        state.Evolve({body});
+        state.Evolve(body);
       },
       warmup,
       integrationSamples);
@@ -167,7 +167,7 @@ TEST(QuestKrausConversionPerformance, BenchmarkNoisyEvolutionAndEstimatedPerSlot
   const double secondsDmEvolveNoise = MedianSeconds(
       [&]() {
         DensityMatrix state(numQubitsIntegration);
-        state.Evolve({body}, emptyFaultConfiguration, gateLevelNoise);
+        state.Evolve(body, emptyFaultConfiguration, gateLevelNoise);
       },
       warmup,
       integrationSamples);

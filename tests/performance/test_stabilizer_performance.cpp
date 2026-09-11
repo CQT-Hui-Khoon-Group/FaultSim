@@ -241,7 +241,7 @@ TEST(StabilizerPerformance, BenchmarkRandomCliffordCircuits) {
 
           auto start = std::chrono::high_resolution_clock::now();
 
-          state.Evolve({circuit});
+          state.Evolve(circuit);
 
           auto end = std::chrono::high_resolution_clock::now();
 

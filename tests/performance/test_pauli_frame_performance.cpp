@@ -306,7 +306,7 @@ TEST(PauliFramePerformance, BenchmarkVsTableauWithPauliErrors) {
 
         auto start = std::chrono::high_resolution_clock::now();
 
-        state.Evolve({augmented});
+        state.Evolve(augmented);
 
         auto end = std::chrono::high_resolution_clock::now();
 

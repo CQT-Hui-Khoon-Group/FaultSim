@@ -470,20 +470,20 @@ EncodingRunResult CliNR::Run(
         state.ReseedMeasurementRNG();
       } else {
         const auto& initializationCircuit = encodedCircuitRef[currentIndex++][0];
-        state().Evolve({initializationCircuit}, faultConfiguration, noise);
+        state().Evolve(initializationCircuit, faultConfiguration, noise);
       }
 
       const std::size_t numSubcircuitsForCircuit = numSubcircuits;
       for (std::size_t subcircuitIndex = 0; subcircuitIndex < numSubcircuitsForCircuit; subcircuitIndex++) {
         const auto& bellPairPrepCircuit = encodedCircuitRef[currentIndex++][0];
-        state().Evolve({bellPairPrepCircuit}, faultConfiguration, noise);
+        state().Evolve(bellPairPrepCircuit, faultConfiguration, noise);
 
         const auto& cliffordSubcircuit = encodedCircuitRef[currentIndex++][0];
-        state().Evolve({cliffordSubcircuit}, faultConfiguration, noise);
+        state().Evolve(cliffordSubcircuit, faultConfiguration, noise);
 
         const auto& stabilizerCheckCircuit = encodedCircuitRef[currentIndex++][0];
         state().BeginConditionedMeasurements();
-        state().Evolve({stabilizerCheckCircuit}, faultConfiguration, noise);
+        state().Evolve(stabilizerCheckCircuit, faultConfiguration, noise);
         const std::vector<SimulatorBase::MeasurementResult> measurementResults =
             state().EndConditionedMeasurements();
         const auto& randomStabilizers = postEntangledRandomStabilizers.at(subcircuitIndex);
@@ -517,7 +517,7 @@ EncodingRunResult CliNR::Run(
         }
 
         const auto& teleportationCircuit = encodedCircuitRef[currentIndex++][0];
-        state().Evolve({teleportationCircuit}, faultConfiguration, noise);
+        state().Evolve(teleportationCircuit, faultConfiguration, noise);
 
         const auto& teleportRoundRegister = state().GetMeasurementRegister();
         if (teleportRoundRegister.empty()) {
@@ -525,10 +525,10 @@ EncodingRunResult CliNR::Run(
         }
         const auto correctionCircuit = ConstructCorrectionCircuit(subcircuitIndex, teleportRoundRegister.rbegin()->second);
         if (!correctionCircuit.empty()) {
-          state().Evolve({correctionCircuit});
+          state().Evolve(correctionCircuit);
         }
 
-        state().Evolve({encodedSwapCircuit});
+        state().Evolve(encodedSwapCircuit);
       }
       if (reject) {
         for (const auto& [observable, circuitConfig] : observableConfigs) {
@@ -550,7 +550,7 @@ EncodingRunResult CliNR::Run(
 
         if (noisyObservables) {
           const auto& measurmentCircuit = encodedCircuitRef.back()[0];
-          state().Evolve({measurmentCircuit}, faultConfiguration, noise);
+          state().Evolve(measurmentCircuit, faultConfiguration, noise);
           const auto& measurementRegister = state().GetMeasurementRegister().crbegin()->second;
           const auto logicalMeasurementRegister = DecodeLogicalRegister(logicalQubits, measurementRegister);
           if (observable.second.empty()) {
@@ -735,7 +735,7 @@ Simulator CliNR::EncodeState(
     const std::vector<QubitCoordinates> encodedQubits = {encodedQubit};
     const std::string resetOperation = INITIALIZATION_OPERATIONS.at(label);
     const CircuitLayout initializationCircuit = {{{resetOperation, encodedQubits}}};
-    encodedState().Evolve({initializationCircuit});
+    encodedState().Evolve(initializationCircuit);
   }
   encodedState().SetCycleIndex(0);
   return encodedState;
@@ -838,7 +838,7 @@ std::vector<PauliOperator> CliNR::ComputePostEntangledStabilizerGenerators(
     std::uint64_t numEncodedQubits) {
   const CircuitLayout bellPrep = ConstructBellStatePreparationCircuit(logicalQubits);
   StabilizerState state(numEncodedQubits);
-  state.Evolve({bellPrep});
+  state.Evolve(bellPrep);
   const auto& bellStatePrepStabilizerGenerators = state.GetStabilizerGenerators();
   for (const auto& stabilizer : bellStatePrepStabilizerGenerators) {
     if (stabilizer.second.size() != 2) {

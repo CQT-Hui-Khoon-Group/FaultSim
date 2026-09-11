@@ -175,6 +175,13 @@ void SimulatorBase::AddQubits(const std::unordered_set<QubitCoordinates>& qubits
   AddQubits(additionalQubits);
 }
 
+void SimulatorBase::Evolve(const CircuitLayout& circuitLayout) {
+  for (const auto& instructionCycle : circuitLayout) {
+    ApplyInstructionCycle(instructionCycle);
+    cycleIndex++;
+  }
+}
+
 void SimulatorBase::Evolve(const std::vector<CircuitLayout>& instructionCycleCircuits) {
   std::size_t maxDepth = 0;
   for (const auto& instructionCycleCircuit : instructionCycleCircuits) {

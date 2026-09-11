@@ -173,6 +173,20 @@ class StabilizerState : public SimulatorBase {
         const SampledFaultConfiguration& faultConfiguration,
         const Noise& noise) override;
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Evolves one layout with sampled faults before and after each cycle.
+    ///
+    /// Each cycle advances both the execution and noise-schedule indices once.
+    ///
+    /// @param circuitLayout Layout read synchronously without copying or retaining it.
+    /// @param faultConfiguration Sampled pre- and post-cycle fault operations.
+    /// @param noise Supplies the localization schedule used to resolve sampled faults.
+    ////////////////////////////////////////////////////////////
+    void Evolve(
+        const CircuitLayout& circuitLayout,
+        const SampledFaultConfiguration& faultConfiguration,
+        const Noise& noise) override;
+
     ///////////////////////////////////////////
     /// @brief Computes a canonical-generator overlap estimate with another state.
     ///
@@ -533,18 +547,20 @@ class StabilizerState : public SimulatorBase {
     std::uint64_t noisyCycleIndex = 0;
 
     ///////////////////////////////////////////
-    /// @brief Applies a native Stim gate to each listed qubit.
+    /// @brief Applies a single-qubit gate or reset using one Stim instruction.
     ///
-    /// @param gate Stim gate type (single-qubit Clifford).
-    /// @param qubits Backend qubit indices.
+    /// @param gate Stim single-qubit gate or reset type.
+    /// @param qubits Backend qubit indices, preserving order and repetitions.
+    ///               An empty list leaves the state unchanged.
     ///////////////////////////////////////////
     void ApplyStimSingleQubitGate(stim::GateType gate, const std::vector<std::uint64_t>& qubits);
 
     ///////////////////////////////////////////
-    /// @brief Applies a native Stim two-qubit gate to control-target pairs.
+    /// @brief Applies a two-qubit gate using one Stim instruction.
     ///
-    /// @param gate Stim gate type (two-qubit Clifford).
-    /// @param qubits Even-length list of control-target index pairs.
+    /// @param gate Stim two-qubit Clifford gate type.
+    /// @param qubits Even-length list of consecutive target pairs, preserving
+    ///               pair order and repetitions. An empty list leaves the state unchanged.
     /// @param operationLabel Name used in validation errors.
     ///////////////////////////////////////////
     void ApplyStimTwoQubitGate(

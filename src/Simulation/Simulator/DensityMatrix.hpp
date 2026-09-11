@@ -107,6 +107,20 @@ class DensityMatrix : public SimulatorBase {
         const Noise& noise) override;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Evolves one layout with localized channels before and after each cycle.
+    ///
+    /// Each cycle advances both the execution and noise-schedule indices once.
+    ///
+    /// @param circuitLayout Layout read synchronously without copying or retaining it.
+    /// @param faultConfiguration Ignored by this direct QuEST backend.
+    /// @param noise Noise model supplying the localized channels.
+    ////////////////////////////////////////////////////////////
+    void Evolve(
+        const CircuitLayout& circuitLayout,
+        const SampledFaultConfiguration& faultConfiguration,
+        const Noise& noise) override;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Applies Hadamard to simulator qubit indices.
     ///
     /// @param qubits Backend qubit IDs to operate on.

@@ -711,14 +711,14 @@ TEST_F(StabilizerStateComprehensiveTest, CircuitEvolution) {
     
     // Test evolution without faults
     EXPECT_NO_THROW({
-        state.Evolve({layout});
+        state.Evolve(layout);
     });
     
     // Test evolution with empty fault configuration (noise ignored on stabilizer backend)
     SampledFaultConfiguration faultConfig;
     Noise noise("Depolarizing", std::make_tuple(0.001, 0.001, 1));
     EXPECT_NO_THROW({
-        state.Evolve({layout}, faultConfig, noise);
+        state.Evolve(layout, faultConfig, noise);
     });
 }
 
