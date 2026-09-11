@@ -30,7 +30,7 @@ namespace {
 ////////////////////////////////////////////////////////////
 /// @brief Compression level for accepted-trial and rejection-configuration frames.
 ////////////////////////////////////////////////////////////
-constexpr int zstandardCompressionLevel = 15;
+constexpr int zstandardCompressionLevel = 9;
 
 ////////////////////////////////////////////////////////////
 /// @brief Appends an unsigned base-128 integer, least-significant group first.

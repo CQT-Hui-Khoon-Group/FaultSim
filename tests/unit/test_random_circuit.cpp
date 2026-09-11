@@ -571,9 +571,9 @@ TEST(RandomCircuit, CliffordRoundTripWithInverse) {
         auto layout = Random::GenerateRandomCliffordUnitaryCircuit(nq, 1, 73);
         StabilizerState psi0(nq), psi(nq);
         psi = psi0;
-        psi.Evolve({layout});
+        psi.Evolve(layout);
         auto inv = ConstructInverseCircuit(layout);
-        psi.Evolve({inv});
+        psi.Evolve(inv);
         double ip = psi.InnerProduct(psi0);
         EXPECT_NEAR(ip, 1.0, 1e-12) << "Unitary round-trip failed for nq=" << nq;
 
@@ -583,9 +583,9 @@ TEST(RandomCircuit, CliffordRoundTripWithInverse) {
             auto layout = Random::GenerateRandomUniformCliffordCircuit(nq, d, nn);
             StabilizerState psi0(nq), psi(nq);
             psi = psi0;
-            psi.Evolve({layout});
+            psi.Evolve(layout);
             auto inv = ConstructInverseCircuit(layout);
-            psi.Evolve({inv});
+            psi.Evolve(inv);
             double ip = psi.InnerProduct(psi0);
             EXPECT_NEAR(ip, 1.0, 1e-12)
               << "Uniform round-trip failed for nq=" << nq << ", d=" << d << ", nn=" << nn;
@@ -596,9 +596,9 @@ TEST(RandomCircuit, CliffordRoundTripWithInverse) {
           auto layout = Random::GenerateBrickworkCliffordCircuit(nq, d);
           StabilizerState psi0(nq), psi(nq);
           psi = psi0;
-          psi.Evolve({layout});
+          psi.Evolve(layout);
           auto inv = ConstructInverseCircuit(layout);
-          psi.Evolve({inv});
+          psi.Evolve(inv);
           double ip = psi.InnerProduct(psi0);
           EXPECT_NEAR(ip, 1.0, 1e-12)
             << "Brickwork round-trip failed for nq=" << nq << ", d=" << d;

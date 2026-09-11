@@ -112,12 +112,15 @@ TEST_P(StateVectorNQubitsTest, SingleQubitCliffordDispatchMatchesBlochVector) {
 }
 
 ////////////////////////////////////////////////////////////
+/// @class StateVectorTwoQubitGateTest
+/// @brief State-vector two-qubit gate tests on registers with at least two qubits.
+////////////////////////////////////////////////////////////
+class StateVectorTwoQubitGateTest : public StateVectorNQubitsTest {};
+
+////////////////////////////////////////////////////////////
 /// @brief CNOT creates Bell correlations and CZ reverses their transverse signs.
 ////////////////////////////////////////////////////////////
-TEST_P(StateVectorNQubitsTest, CnotAndCzProduceSignedBellCorrelations) {
-  if (GetParam() < 2) {
-    GTEST_SKIP() << "Two-qubit gate requires two qubits.";
-  }
+TEST_P(StateVectorTwoQubitGateTest, CnotAndCzProduceSignedBellCorrelations) {
   StateVector state(GetParam(), rng);
   std::unordered_map<std::uint64_t, std::int8_t> meas;
   state.ApplyOperation("H", {0}, meas);
@@ -143,8 +146,8 @@ TEST_P(StateVectorNQubitsTest, RandomCliffordEvolveMatchesTableauStabilizers) {
   const CircuitLayout layout = Random::GenerateRandomCliffordUnitaryCircuit(n, 1, 73);
   StateVector state(n, rng);
   StabilizerState reference(n, rng);
-  state.Evolve({layout});
-  reference.Evolve({layout});
+  state.Evolve(layout);
+  reference.Evolve(layout);
   const auto generators = reference.GetStabilizerGenerators();
   ASSERT_EQ(generators.size(), n);
   for (const auto& generator : generators) {
@@ -159,6 +162,14 @@ INSTANTIATE_TEST_SUITE_P(
     N1Through7,
     StateVectorNQubitsTest,
     ::testing::Values(1, 2, 3, 4, 5, 6, 7));
+
+////////////////////////////////////////////////////////////
+/// @brief Register two-qubit gate cases only for supported register widths.
+////////////////////////////////////////////////////////////
+INSTANTIATE_TEST_SUITE_P(
+    N2Through7,
+    StateVectorTwoQubitGateTest,
+    ::testing::Values(2, 3, 4, 5, 6, 7));
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify identity body then mz readout.
@@ -184,9 +195,9 @@ TEST_F(StateVectorTest, IdentityBodyThenMzReadout) {
   observable.push_back(measurementCycle);
 
   StateVector state(numQubits, rng);
-  state.Evolve({body});
+  state.Evolve(body);
   StateVector copy(state);
-  EXPECT_NO_THROW(copy.Evolve({observable}));
+  EXPECT_NO_THROW(copy.Evolve(observable));
   const auto& measurementHistory = copy.GetMeasurementRegister();
   ASSERT_FALSE(measurementHistory.empty());
   const auto& outcomes = measurementHistory.rbegin()->second;
@@ -321,7 +332,7 @@ TEST_F(StateVectorTest, AppliesMeasurementNoiseBeforeIdealMeasurement) {
     InitializeStateVectorMeasurementNoise(noise, encoding, measurementLayout);
 
     StateVector state(1, rng);
-    EXPECT_NO_THROW(state.Evolve({measurementLayout}, SampledFaultConfiguration{}, noise));
+    EXPECT_NO_THROW(state.Evolve(measurementLayout, SampledFaultConfiguration{}, noise));
     const auto& measurementHistory = state.GetMeasurementRegister();
     ASSERT_FALSE(measurementHistory.empty());
     const auto& outcomes = measurementHistory.rbegin()->second;

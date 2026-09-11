@@ -46,6 +46,44 @@ void StateVector::ReseedMeasurementRNG(
 }
 
 void StateVector::Evolve(
+    const PreparedCircuit& circuit,
+    const SampledFaultConfiguration& faultConfiguration,
+    const Noise& noise) {
+  (void)faultConfiguration;
+  ValidatePreparedCircuit(circuit);
+  const double channelInfidelity = std::get<0>(noise.localization().GetNoiseParameter());
+  for (std::size_t i = 0; i < PreparedCircuitDepth(circuit); ++i) {
+    const auto& [preNoiseIndices, postNoiseIndices] =
+        noise.localization().GetEncodedLocalizedScheduleIndices(noisyCycleIndex);
+    ApplyLocalizedUnitaryChannels(noise, channelInfidelity, preNoiseIndices);
+    ApplyPreparedCycle(circuit, i);
+    ApplyLocalizedUnitaryChannels(noise, channelInfidelity, postNoiseIndices);
+    ++cycleIndex;
+    ++noisyCycleIndex;
+  }
+}
+
+void StateVector::Evolve(
+    const CircuitLayout& circuitLayout,
+    const SampledFaultConfiguration& faultConfiguration,
+    const Noise& noise) {
+  (void)faultConfiguration;
+
+  const double channelInfidelity = std::get<0>(noise.localization().GetNoiseParameter());
+
+  for (const auto& instructionCycle : circuitLayout) {
+    const auto& [preNoiseIndices, postNoiseIndices] =
+        noise.localization().GetEncodedLocalizedScheduleIndices(noisyCycleIndex);
+    ApplyLocalizedUnitaryChannels(noise, channelInfidelity, preNoiseIndices);
+
+    ApplyInstructionCycle(instructionCycle);
+    ApplyLocalizedUnitaryChannels(noise, channelInfidelity, postNoiseIndices);
+    cycleIndex++;
+    noisyCycleIndex++;
+  }
+}
+
+void StateVector::Evolve(
     const std::vector<CircuitLayout>& instructionCycleCircuits,
     const SampledFaultConfiguration& faultConfiguration,
     const Noise& noise) {

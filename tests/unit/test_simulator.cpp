@@ -2,8 +2,9 @@
 /// @file test_simulator.cpp
 /// @brief Tests for simulator-facing workflows and stabilizer-backed experiment glue code
 ///
-/// Covers backend ownership, measurement RNGs, resets, noise placement, and template
-/// dispatch. Legacy statistics cases exercise Mean independently of simulation.
+/// Covers backend and prepared-circuit ownership, mapping compatibility, measurement RNGs,
+/// resets, noise placement, and template dispatch. Legacy statistics cases exercise Mean
+/// independently of simulation.
 ///
 /// Author: Mark Myers II with the aid of Cursor
 /// Tabsize: 2 spaces
@@ -12,6 +13,8 @@
 #include <gtest/gtest.h>
 #include <Simulation/Noise/Channel/ChannelCalculations.hpp>
 #include <Simulation/Encoding/Encoding.hpp>
+#include <Simulation/Encoding/None.hpp>
+#include <Simulation/Decoding/Decoding.hpp>
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Simulator/Simulator.hpp>
 #include <Simulation/Simulator/StabilizerState.hpp>
@@ -30,6 +33,253 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+
+namespace {
+
+////////////////////////////////////////////////////////////
+/// @class PreparedNoneProbe
+/// @brief Exposes prepared ownership and initialized state for direct-encoding checks.
+////////////////////////////////////////////////////////////
+class PreparedNoneProbe : public None {
+  public:
+    ////////////////////////////////////////////////////////////
+    /// @brief Uses the existing direct-encoding constructor.
+    ////////////////////////////////////////////////////////////
+    using None::None;
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns the first prepared batch for the requested initialization.
+    ///
+    /// @param initialization Initialization key.
+    /// @return Shared immutable executable.
+    ////////////////////////////////////////////////////////////
+    std::shared_ptr<const SimulatorBase::PreparedCircuit> FirstBatch(const PauliEigenstate& initialization) const {
+      return preparedEncodedCircuits.at(initialization)->batches.front();
+    }
+    ////////////////////////////////////////////////////////////
+    /// @brief Copies the initialized state for independent readable/prepared comparison.
+    ///
+    /// @param initialization Initialization key.
+    /// @return Independent mutable simulator.
+    ////////////////////////////////////////////////////////////
+    Simulator InitialState(const PauliEigenstate& initialization) const {
+      return encodedIdealInitalizationStates.at(initialization);
+    }
+};
+
+////////////////////////////////////////////////////////////
+/// @brief Compares the complete three-qubit Pauli basis and measurement bookkeeping.
+///
+/// @param first Simulator with registered coordinates {0}, {1}, and {2}.
+/// @param second Second simulator with the same coordinate mapping.
+////////////////////////////////////////////////////////////
+void ExpectPreparedStateEqual(const SimulatorBase& first, const SimulatorBase& second) {
+  for (unsigned word = 0; word < 64; ++word) {
+    PauliOperator pauli{false, {}};
+    unsigned remaining = word;
+    for (std::uint16_t q = 0; q < 3; ++q) {
+      const char axis = "IXYZ"[remaining % 4];
+      remaining /= 4;
+      if (axis != 'I') pauli.second.emplace(QubitCoordinates{q}, axis);
+    }
+    EXPECT_NEAR(first.PeekPauliExpectation(pauli), second.PeekPauliExpectation(pauli), 1e-10);
+  }
+  EXPECT_EQ(first.GetCycleIndex(), second.GetCycleIndex());
+  EXPECT_EQ(first.GetMeasurementRegister(), second.GetMeasurementRegister());
+}
+
+} // namespace
+
+////////////////////////////////////////////////////////////
+/// @brief Prepared gates, generic resets, and measurements match readable execution on all backends.
+////////////////////////////////////////////////////////////
+TEST(SimulatorPreparedTest, PreparedCircuitsMatchCompletePauliBasisForEveryBackend) {
+  const std::vector<std::string> gates = {
+      "I", "H", "S", "St", "SqrtX", "SqrtXt", "X", "Y", "Z",
+      "V", "W", "HX", "HY", "HZ", "VX", "VY", "VZ", "WX", "WY", "WZ",
+      "HW", "HWX", "HWY", "HWZ", "HV", "HVX", "HVY", "HVZ"};
+  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
+    SCOPED_TRACE(backend);
+    Simulator readable(backend, 3), prepared(backend, 3);
+    readable().RegisterQubits({{0}, {1}, {2}});
+    prepared().RegisterQubits({{0}, {1}, {2}});
+    const CircuitLayout initial = {{{"H", {{0}, {2}}}}, {{"CNOT", {{0}, {1}}}}, {{"S", {{1}}}}};
+    readable().Evolve(initial);
+    prepared().Evolve(initial);
+    for (const auto& gate : gates) {
+      SCOPED_TRACE(gate);
+      const CircuitLayout layout = {{{gate, {{2}, {0}, {0}, {1}}}}};
+      const auto executable = prepared().PrepareCircuit(layout);
+      readable().Evolve(layout);
+      prepared().Evolve(*executable);
+      ExpectPreparedStateEqual(readable(), prepared());
+    }
+    for (const std::string gate : {"CNOT", "CX", "CY", "CZ", "XCY", "SWAP"}) {
+      SCOPED_TRACE(gate);
+      const CircuitLayout layout = {{{gate, {{0}, {1}, {1}, {2}, {2}, {0}, {2}, {0}}}}};
+      readable().Evolve(layout);
+      prepared().Evolve(*prepared().PrepareCircuit(layout));
+      ExpectPreparedStateEqual(readable(), prepared());
+    }
+    const CircuitLayout readout = {
+        {{"RGHZ2", {{0}, {1}}}}, {{"MZ", {{0}, {1}}}},
+        {{"RX", {{0}, {2}}}}, {{"MY", {{0}, {1}, {2}}}},
+        {{"R_Y", {{0}, {1}}}}, {{"MX", {{0}, {1}}}},
+        {{"R_X", {{1}, {2}}}}, {{"R_Z", {{0}, {2}}}}};
+    readable().BeginConditionedMeasurements(std::vector<std::int8_t>(64, -1));
+    prepared().BeginConditionedMeasurements(std::vector<std::int8_t>(64, -1));
+    readable().Evolve(readout);
+    prepared().Evolve(*prepared().PrepareCircuit(readout));
+    const auto a = readable().EndConditionedMeasurements();
+    const auto b = prepared().EndConditionedMeasurements();
+    ASSERT_EQ(a.size(), b.size());
+    for (std::size_t i = 0; i < a.size(); ++i) {
+      EXPECT_EQ(a[i].measurementEigenvalue, b[i].measurementEigenvalue);
+      EXPECT_NEAR(a[i].plusProbability, b[i].plusProbability, 1e-12);
+      EXPECT_NEAR(a[i].minusProbability, b[i].minusProbability, 1e-12);
+      EXPECT_EQ(a[i].branchDecisionIndex, b[i].branchDecisionIndex);
+      EXPECT_EQ(a[i].resetMeasurement, b[i].resetMeasurement);
+    }
+    ExpectPreparedStateEqual(readable(), prepared());
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Prepared layouts retain interleaving, source independence, and RNG state during preparation.
+////////////////////////////////////////////////////////////
+TEST(SimulatorPreparedTest, PreparedCircuitLifetimeInterleavingAndRandomness) {
+  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
+    SCOPED_TRACE(backend);
+    Simulator readable(backend, 3);
+    readable().RegisterQubits({{0}, {1}, {2}});
+    Simulator prepared = readable;
+    std::shared_ptr<const SimulatorBase::PreparedCircuit> executable;
+    {
+      const std::vector<CircuitLayout> layouts = {
+          {{{"H", {{0}}}}, {{"H", {{0}}}}, {{"MZ", {{0}}}}},
+          {{{"Z", {{0}}}}}, CircuitLayout{}};
+      executable = prepared().PrepareCircuit(layouts);
+      ExpectPreparedStateEqual(readable(), prepared());
+      readable().Evolve(layouts);
+    }
+    prepared().Evolve(*executable);
+    ExpectPreparedStateEqual(readable(), prepared());
+    EXPECT_NEAR(prepared().PeekPauliExpectation(PauliOperator{false, {{{0}, 'Z'}}}), -1.0, 1e-12);
+    const CircuitLayout random = {{{"RX", {{0}}}}, {{"MZ", {{0}}}}};
+    prepared = readable;
+    (void)prepared().PrepareCircuit(random);
+    {
+      Simulator compiler = prepared;
+      executable = compiler().PrepareCircuit(random);
+    }
+    for (unsigned i = 0; i < 64; ++i) {
+      readable().Evolve(random);
+      prepared().Evolve(*executable);
+      EXPECT_EQ(readable().GetMeasurementRegister(), prepared().GetMeasurementRegister());
+    }
+    prepared().Evolve(*prepared().PrepareCircuit(CircuitLayout{}));
+    prepared().Evolve(*prepared().PrepareCircuit(std::vector<CircuitLayout>{}));
+    ExpectPreparedStateEqual(readable(), prepared());
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Rejects incompatible execution mappings and invalid preparation targets.
+///
+/// Unsupported labels retain ordinary execution-time validation.
+////////////////////////////////////////////////////////////
+TEST(SimulatorPreparedTest, PreparedCircuitRejectsIncompatibleMappingsAndTargets) {
+  Simulator compiler("StabilizerState", 3);
+  compiler().RegisterQubits({{0}, {1}});
+  const CircuitLayout layout = {{{"X", {{0}}}}, {{"CNOT", {{0}, {1}}}}};
+  const auto circuit = compiler().PrepareCircuit(layout);
+  Simulator reversed("StabilizerState", 3);
+  reversed().RegisterQubits({{1}, {0}});
+  EXPECT_THROW(reversed().Evolve(*circuit), std::invalid_argument);
+  EXPECT_EQ(reversed().GetCycleIndex(), 0U);
+  EXPECT_EQ(reversed().PeekPauliExpectation(PauliOperator{false, {{{0}, 'Z'}}}), 1.0);
+  for (const std::string backend : {"StateVector", "DensityMatrix"}) {
+    Simulator other(backend, 3);
+    other().RegisterQubits({{0}, {1}});
+    EXPECT_THROW(other().Evolve(*circuit), std::invalid_argument);
+    EXPECT_EQ(other().GetCycleIndex(), 0U);
+  }
+  EXPECT_THROW(compiler().PrepareCircuit(CircuitLayout{{{"H", {{2}}}}}), std::invalid_argument);
+  EXPECT_THROW(compiler().PrepareCircuit(CircuitLayout{{{"CX", {{0}, {1}, {0}}}}}), std::invalid_argument);
+  EXPECT_THROW(compiler().PrepareCircuit(CircuitLayout{{{"CX", {{0}, {0}}}}}), std::invalid_argument);
+  compiler().RegisterQubits({{2}});
+  EXPECT_NO_THROW(compiler().Evolve(*circuit));
+  EXPECT_THROW(compiler().RegisterQubits({{3}, {4}}), std::invalid_argument);
+  const auto invalid = compiler().PrepareCircuit(CircuitLayout{{{"InvalidGate", {{0}}}}});
+  EXPECT_THROW(compiler().Evolve(*invalid), std::invalid_argument);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Encoding copies share prepared storage and reinitialization replaces only the owner's data.
+////////////////////////////////////////////////////////////
+TEST(SimulatorPreparedTest, EncodingCopiesSharePreparedCircuitsAndReinitializeIndependently) {
+  const PauliEigenstate initialization = {{{0}, {'Z', true}}, {{1}, {'Z', true}}, {{2}, {'Z', true}}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> observables = {
+      {initialization, {{PauliOperator{}, "PreparedNone"}}}};
+  Noise noise("Unitary(X)[CircuitLevel]", {0.001, 0.001, 1}, "ChannelInfidelity(WRST)");
+  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
+    SCOPED_TRACE(backend);
+    PreparedNoneProbe encoding("", backend);
+    const CircuitLayout body = {{{"H", {{0}, {2}}}}, {{"CNOT", {{0}, {1}}}}, {{"S", {{1}}}}};
+    encoding.Initialize({{"PreparedNone", body}}, observables, noise, false, false, backend);
+    PreparedNoneProbe copied = encoding;
+    const auto oldBatch = encoding.FirstBatch(initialization);
+    EXPECT_EQ(oldBatch.get(), copied.FirstBatch(initialization).get());
+    Simulator readable = encoding.InitialState(initialization);
+    Simulator prepared = readable;
+    readable().Evolve(encoding.GetEncodedCircuit().front());
+    prepared().Evolve(*oldBatch);
+    ExpectPreparedStateEqual(readable(), prepared());
+    encoding.Initialize({{"PreparedNone", CircuitLayout{{{"X", {{0}, {1}, {2}}}}}}}, observables, noise, false, false, backend);
+    EXPECT_NE(oldBatch.get(), encoding.FirstBatch(initialization).get());
+    EXPECT_EQ(oldBatch.get(), copied.FirstBatch(initialization).get());
+    Simulator independent = copied.InitialState(initialization);
+    independent().Evolve(*oldBatch);
+    ExpectPreparedStateEqual(readable(), independent());
+  }
+}
+
+
+////////////////////////////////////////////////////////////
+/// @brief Prepared encoding execution preserves noiseless fidelity with ideal or explicit preparation/readout.
+/// @details Exercises direct and CliNR execution on all backends, and Steane execution
+///          on the stabilizer backend, without allocating a large density-matrix register.
+////////////////////////////////////////////////////////////
+TEST(SimulatorPreparedTest, EncodingRunsPreserveIdealAndNoisyInitializationReadout) {
+  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
+    for (const std::string scheme : {"None", "CliNR(1|1)", "SteaneCode(1|1)"}) {
+      if (scheme == "SteaneCode(1|1)" && backend != "StabilizerState") continue;
+      for (const bool noisy : {false, true}) {
+        SCOPED_TRACE(backend + "/" + scheme + (noisy ? "/explicit" : "/ideal"));
+        const std::string circuitId = noisy ? "PreparedEncodingExplicit_n1" : "PreparedEncodingIdeal_n1";
+        CircuitLayout layout = {{{"H", {{0}}}}, {{"H", {{0}}}}};
+        if (noisy) {
+          layout.insert(layout.begin(), {{"RZ", {{0}}}});
+          layout.push_back({{"MZ", {{0}}}});
+        }
+        Noise noise("Unitary(Z)[GateLevel]", {0.0, 0.0, 1});
+        Encoding encoding(scheme, backend);
+        const PauliEigenstate initialization = {{{0}, {'Z', true}}};
+        encoding().Initialize({{circuitId, layout}}, {{initialization, {{PauliOperator{false, {}}, circuitId}}}}, noise, noisy, noisy, backend);
+        noise.localization().Initialize(encoding, noise);
+        noise.localization().UpdateNoiseParameter(0.0, 0);
+        Decoding decoding({NATIVE_DECODER_IDENTIFIER});
+        const auto result = encoding().Run(noise, decoding, backend);
+        ASSERT_EQ(result.acceptedTrials.size(), 1U);
+        const auto& trials = result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER);
+        ASSERT_EQ(trials.size(), 1U);
+        const auto& trial = trials.at(circuitId);
+        EXPECT_NEAR(trial.trialExpectation, 1.0, 1e-12);
+        EXPECT_NEAR(trial.configurationAcceptanceProbability, 1.0, 1e-12);
+        EXPECT_TRUE(result.rejectedConfigurations.empty());
+      }
+    }
+  }
+}
 
 ///////////////////////////////////////////
 /// @brief Test fixture for simulator integration tests
@@ -337,7 +587,7 @@ TEST_F(SimulatorTest, SingleQubitResetsPrepareRequestedEigenstatesForAllBackends
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify noise placement orders ordinary gates and overrides reset and measurement.
+/// @brief Verify noise placement for ordinary and paired gates, resets, and measurement.
 ////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, NoisePlacementOrdersOrdinaryGatesAndOverridesResetAndMeasurement) {
     if (!isQuESTEnvInit()) {
@@ -411,7 +661,49 @@ TEST_F(SimulatorTest, NoisePlacementOrdersOrdinaryGatesAndOverridesResetAndMeasu
             simulatorIdentifier,
             GetQubitCoordinates(layout).size(),
             std::mt19937(0xBEEFu));
-        simulator().Evolve({layout}, faultConfiguration, noise);
+        Simulator vectorSimulator = simulator;
+        const auto coordinates = GetQubitCoordinates(layout);
+        const std::vector<QubitCoordinates> registrationOrder(coordinates.begin(), coordinates.end());
+        simulator().RegisterQubits(registrationOrder);
+        vectorSimulator().RegisterQubits(registrationOrder);
+        Simulator preparedSimulator = simulator;
+        const auto preparedCircuit = simulator().PrepareCircuit(layout);
+        simulator().BeginConditionedMeasurements(std::vector<std::int8_t>(32, 1));
+        vectorSimulator().BeginConditionedMeasurements(std::vector<std::int8_t>(32, 1));
+        preparedSimulator().BeginConditionedMeasurements(std::vector<std::int8_t>(32, 1));
+        simulator().Evolve(CircuitLayout{}, faultConfiguration, noise);
+        simulator().Evolve(layout, faultConfiguration, noise);
+        vectorSimulator().Evolve(std::vector<CircuitLayout>{layout}, faultConfiguration, noise);
+        preparedSimulator().Evolve(*preparedCircuit, faultConfiguration, noise);
+        const auto measurements = simulator().EndConditionedMeasurements();
+        const auto vectorMeasurements = vectorSimulator().EndConditionedMeasurements();
+        const auto preparedMeasurements = preparedSimulator().EndConditionedMeasurements();
+        EXPECT_EQ(simulator().GetCycleIndex(), preparedSimulator().GetCycleIndex());
+        EXPECT_EQ(simulator().GetMeasurementRegister(), preparedSimulator().GetMeasurementRegister());
+        EXPECT_EQ(measurements.size(), preparedMeasurements.size());
+        for (std::size_t i = 0; i < std::min(measurements.size(), preparedMeasurements.size()); ++i) {
+            EXPECT_EQ(measurements[i].measurementEigenvalue, preparedMeasurements[i].measurementEigenvalue);
+            EXPECT_NEAR(measurements[i].plusProbability, preparedMeasurements[i].plusProbability, 1e-12);
+            EXPECT_NEAR(measurements[i].minusProbability, preparedMeasurements[i].minusProbability, 1e-12);
+            EXPECT_EQ(measurements[i].branchDecisionIndex, preparedMeasurements[i].branchDecisionIndex);
+            EXPECT_EQ(measurements[i].resetMeasurement, preparedMeasurements[i].resetMeasurement);
+        }
+        EXPECT_EQ(simulator().GetCycleIndex(), vectorSimulator().GetCycleIndex());
+        EXPECT_EQ(simulator().GetMeasurementRegister(), vectorSimulator().GetMeasurementRegister());
+        EXPECT_EQ(measurements.size(), vectorMeasurements.size());
+        for (std::size_t i = 0; i < std::min(measurements.size(), vectorMeasurements.size()); ++i) {
+            EXPECT_EQ(measurements[i].measurementEigenvalue, vectorMeasurements[i].measurementEigenvalue);
+            EXPECT_NEAR(measurements[i].plusProbability, vectorMeasurements[i].plusProbability, 1e-12);
+            EXPECT_EQ(measurements[i].branchDecisionIndex, vectorMeasurements[i].branchDecisionIndex);
+            EXPECT_EQ(measurements[i].resetMeasurement, vectorMeasurements[i].resetMeasurement);
+        }
+        for (const auto& qubit : GetQubitCoordinates(layout)) {
+            for (const char basis : {'X', 'Y', 'Z'}) {
+                const PauliOperator pauli{false, {{qubit, basis}}};
+                EXPECT_NEAR(simulator().PeekPauliExpectation(pauli), vectorSimulator().PeekPauliExpectation(pauli), 1e-12);
+                EXPECT_NEAR(simulator().PeekPauliExpectation(pauli), preparedSimulator().PeekPauliExpectation(pauli), 1e-12);
+            }
+        }
         return simulator;
     };
 
@@ -439,6 +731,26 @@ TEST_F(SimulatorTest, NoisePlacementOrdersOrdinaryGatesAndOverridesResetAndMeasu
                 1e-9)
                 << "simulator=" << simulatorIdentifier
                 << " placement=" << NoisePlacementToString(placement);
+
+            Simulator resetBatch = RunNoisyLayout(
+                simulatorIdentifier,
+                placement,
+                {{{"RZ", {{0}, {1}}}}});
+            for (std::uint16_t coordinate : {0, 1}) {
+                EXPECT_NEAR(
+                    resetBatch().PeekPauliExpectation(PauliOperator{false, {{{coordinate}, 'Z'}}}),
+                    -1.0,
+                    1e-9);
+            }
+
+            Simulator pairedGates = RunNoisyLayout(
+                simulatorIdentifier,
+                placement,
+                {{{"CNOT", {{0}, {1}, {2}, {3}}}}});
+            EXPECT_NEAR(
+                pairedGates().PeekPauliExpectation(PauliOperator{false, {{{1}, 'Z'}}}),
+                placement == NoisePlacement::before ? 1.0 : -1.0,
+                1e-9);
 
             Simulator measurement = RunNoisyLayout(
                 simulatorIdentifier,
@@ -472,6 +784,61 @@ TEST_F(SimulatorTest, NoisePlacementOrdersOrdinaryGatesAndOverridesResetAndMeasu
 }
 
 ////////////////////////////////////////////////////////////
+/// @brief Single-layout evolution preserves vector-path measurements and consecutive cycle numbering.
+////////////////////////////////////////////////////////////
+TEST_F(SimulatorTest, SingleLayoutMatchesVectorEvolutionForEveryBackend) {
+  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
+    SCOPED_TRACE(backend);
+    Simulator single(backend, 2);
+    Simulator multiple(backend, 2);
+    const CircuitLayout bell = {{{"H", {{0}}}}, {{"CNOT", {{0}, {1}}}}};
+    const CircuitLayout readout = {{{"MZ", {{0}, {1}}}}, {{"RX", {{0}, {1}}}}};
+    single().Evolve(CircuitLayout{});
+    multiple().Evolve(std::vector<CircuitLayout>{});
+    EXPECT_EQ(single().GetCycleIndex(), 0U);
+    EXPECT_EQ(multiple().GetCycleIndex(), 0U);
+    single().Evolve(bell);
+    multiple().Evolve(std::vector<CircuitLayout>{bell});
+    for (const char basis : {'X', 'Y', 'Z'}) {
+      const PauliOperator pauli{false, {{{0}, basis}, {{1}, basis}}};
+      EXPECT_NEAR(single().PeekPauliExpectation(pauli), multiple().PeekPauliExpectation(pauli), 1e-12);
+    }
+    single().BeginConditionedMeasurements({-1, 1, 1});
+    multiple().BeginConditionedMeasurements({-1, 1, 1});
+    single().Evolve(readout);
+    multiple().Evolve(std::vector<CircuitLayout>{readout});
+    const auto a = single().EndConditionedMeasurements();
+    const auto b = multiple().EndConditionedMeasurements();
+    ASSERT_EQ(a.size(), b.size());
+    for (std::size_t i = 0; i < a.size(); ++i) {
+      EXPECT_EQ(a[i].measurementEigenvalue, b[i].measurementEigenvalue);
+      EXPECT_NEAR(a[i].plusProbability, b[i].plusProbability, 1e-12);
+      EXPECT_NEAR(a[i].minusProbability, b[i].minusProbability, 1e-12);
+      EXPECT_EQ(a[i].branchDecisionIndex, b[i].branchDecisionIndex);
+      EXPECT_EQ(a[i].resetMeasurement, b[i].resetMeasurement);
+    }
+    EXPECT_EQ(single().GetMeasurementRegister(), multiple().GetMeasurementRegister());
+    EXPECT_EQ(single().GetCycleIndex(), 4U);
+    EXPECT_EQ(multiple().GetCycleIndex(), 4U);
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Unequal-depth vector layouts remain interleaved rather than executing sequentially.
+////////////////////////////////////////////////////////////
+TEST_F(SimulatorTest, VectorEvolutionPreservesInterleavingForEveryBackend) {
+  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
+    SCOPED_TRACE(backend);
+    Simulator simulator(backend, 1);
+    const CircuitLayout first = {{{"H", {{0}}}}, {{"H", {{0}}}}};
+    const CircuitLayout second = {{{"Z", {{0}}}}};
+    simulator().Evolve(std::vector<CircuitLayout>{first, second, CircuitLayout{}});
+    EXPECT_EQ(simulator().GetCycleIndex(), 2U);
+    EXPECT_NEAR(simulator().PeekPauliExpectation(SingleQubitPauli('Z')), -1.0, 1e-12);
+  }
+}
+
+////////////////////////////////////////////////////////////
 /// @brief Assignment copies entangled state data independently for every simulator backend.
 ////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, CopyAssignmentPreservesIndependentEntangledStateForEveryBackend) {
@@ -479,7 +846,7 @@ TEST_F(SimulatorTest, CopyAssignmentPreservesIndependentEntangledStateForEveryBa
     SCOPED_TRACE(backend);
     Simulator ideal(backend, 2);
     const CircuitLayout bell = {{{"H", {{0}}}}, {{"CNOT", {{0}, {1}}}}};
-    ideal().Evolve({bell});
+    ideal().Evolve(bell);
     Simulator trial;
     trial = ideal;
     EXPECT_EQ(trial.GetSimulatorIdentifier(), backend);

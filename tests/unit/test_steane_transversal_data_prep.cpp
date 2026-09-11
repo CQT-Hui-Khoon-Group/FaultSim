@@ -313,9 +313,9 @@ double RunTransversalDataPrepShot(
   Simulator state = MakeSteaneTestSimulator(simulatorIdentifier);
   state().AddQubits(BuildSteaneBlockQubitSet());
 
-  state().Evolve({BuildTransversalDataPrep(prepLabel)});
-  state().Evolve({context.syndromeCircuit});
-  state().Evolve({BuildTransversalLogicalMeasurement(measurementAxis)});
+  state().Evolve(BuildTransversalDataPrep(prepLabel));
+  state().Evolve(context.syndromeCircuit);
+  state().Evolve(BuildTransversalLogicalMeasurement(measurementAxis));
 
   const PauliOperator observable = BuildPauliObservableFromLabel(measurementLabel);
   const double sampleExpectation = ReadStandaloneLogicalMeasurementOutcome(state, measurementAxis);
@@ -434,8 +434,8 @@ std::array<std::int8_t, 6> RunTransversalPrepSyndromeSigns(
   (void)(context.encodedQubitCount);
   Simulator state = MakeSteaneTestSimulator(simulatorIdentifier, rngSeed);
   state().AddQubits(BuildSteaneBlockQubitSet());
-  state().Evolve({BuildTransversalDataPrep(prepLabel)});
-  state().Evolve({context.syndromeCircuit});
+  state().Evolve(BuildTransversalDataPrep(prepLabel));
+  state().Evolve(context.syndromeCircuit);
   return ReadRawStandaloneSyndromeParitySigns(state);
 }
 

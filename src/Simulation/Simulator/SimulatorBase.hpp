@@ -18,6 +18,7 @@
 #include <optional>
 #include <random>
 #include <string>
+#include <typeindex>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -29,12 +30,134 @@ class Noise;
 /// @brief Canonical simulator interface shared by all simulation backends.
 ///
 /// Provides common coordinate bookkeeping, instruction-cycle evolution, gate dispatch,
-/// and Clifford gate compositions. Backend-specific primitives remain pure virtual.
+/// reusable prepared instructions, and Clifford gate compositions. Backend-specific
+/// primitives remain pure virtual.
 /// Composite gate names denote operator products, applied right to left; shared
 /// implementations reproduce their action up to global phase.
 ////////////////////////////////////////////////////////////
 class SimulatorBase {
+  protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Gate function resolved during circuit preparation.
+    ///
+    /// Accepts ordered numeric target IDs and acts on the executing simulator.
+    ////////////////////////////////////////////////////////////
+    using PreparedGateFunction = void (SimulatorBase::*)(const std::vector<std::uint64_t>&);
+
+    ////////////////////////////////////////////////////////////
+    /// @struct PreparedOperation
+    /// @brief One operation with resolved targets and optional direct gate dispatch.
+    ////////////////////////////////////////////////////////////
+    struct PreparedOperation {
+      ////////////////////////////////////////////////////////////
+      /// @brief Original label used for generic dispatch and diagnostics.
+      ////////////////////////////////////////////////////////////
+      std::string operation;
+      ////////////////////////////////////////////////////////////
+      /// @brief Ordered simulator target IDs, including repetitions.
+      ////////////////////////////////////////////////////////////
+      std::vector<std::uint64_t> qubits;
+      ////////////////////////////////////////////////////////////
+      /// @brief Direct gate function; null selects generic dispatch.
+      ////////////////////////////////////////////////////////////
+      PreparedGateFunction gate = nullptr;
+      ////////////////////////////////////////////////////////////
+      /// @brief Zero-based operation index, unique within the owning prepared circuit.
+      ////////////////////////////////////////////////////////////
+      std::size_t index = 0;
+    };
+
   public:
+    ////////////////////////////////////////////////////////////
+    /// @class PreparedCircuit
+    /// @brief Executable circuit shared as immutable data after preparation.
+    ///
+    /// Created by PrepareCircuit and shared across compatible simulators. Owns all
+    /// instruction storage independently of the source layouts and preparation simulator;
+    /// contains no quantum state, RNG, or sampled faults.
+    ////////////////////////////////////////////////////////////
+    class PreparedCircuit {
+      public:
+        ////////////////////////////////////////////////////////////
+        /// @brief Releases common and backend-specific instruction storage.
+        ////////////////////////////////////////////////////////////
+        virtual ~PreparedCircuit() = default;
+      private:
+        friend class SimulatorBase;
+        ////////////////////////////////////////////////////////////
+        /// @brief Execution cycle, then participating layout group, then ordered operations.
+        ///
+        /// Groups retain input layout order; layouts ending before a cycle contribute no group.
+        ////////////////////////////////////////////////////////////
+        std::vector<std::vector<std::vector<PreparedOperation>>> cycles;
+        ////////////////////////////////////////////////////////////
+        /// @brief Required (coordinate, simulator ID) pairs, ordered by numeric ID.
+        ////////////////////////////////////////////////////////////
+        std::vector<std::pair<QubitCoordinates, std::uint64_t>> mapping;
+        ////////////////////////////////////////////////////////////
+        /// @brief Concrete backend type that prepared this circuit.
+        ////////////////////////////////////////////////////////////
+        std::type_index backend{typeid(void)};
+    };
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Registers coordinates in order without allocating or resetting qubits.
+    ///
+    /// @param qubits Coordinates to register; existing IDs are preserved.
+    /// @throws std::invalid_argument If the existing register lacks capacity.
+    ////////////////////////////////////////////////////////////
+    void RegisterQubits(const std::vector<QubitCoordinates>& qubits);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Prepares one layout against the current registered qubit mapping.
+    ///
+    /// Does not change state, measurements, RNG, or cycle counters. Generic labels
+    /// retain ordinary dispatch and are validated when executed, not during preparation.
+    ///
+    /// @param circuitLayout Readable circuit; its storage need not outlive this call.
+    /// @return Immutable instructions reusable by compatible simulators.
+    /// @throws std::invalid_argument If a coordinate is unregistered or out of range,
+    ///         or a built-in paired gate has an odd target count or an identical target pair.
+    ////////////////////////////////////////////////////////////
+    std::shared_ptr<const PreparedCircuit> PrepareCircuit(const CircuitLayout& circuitLayout) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Prepares layouts in the same cycle-interleaved order as vector Evolve.
+    ///
+    /// Visits participating layouts in input order at each cycle, up to the maximum
+    /// layout depth. Has the same state-preservation and validation contract as single-layout preparation.
+    ///
+    /// @param circuitLayouts Ordered layouts with already registered coordinates.
+    /// @return Immutable instructions owning all required target storage.
+    /// @throws std::invalid_argument If a coordinate is unregistered or out of range,
+    ///         or a built-in paired gate has an odd target count or an identical target pair.
+    ////////////////////////////////////////////////////////////
+    std::shared_ptr<const PreparedCircuit> PrepareCircuit(const std::vector<CircuitLayout>& circuitLayouts) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Executes prepared instructions after checking backend and mapping compatibility.
+    ///
+    /// Checks required coordinates once per call; additional registered coordinates are allowed.
+    /// Each execution cycle advances the cycle index once, including empty cycles.
+    /// Does not advance the noise-schedule index.
+    ///
+    /// @param circuit Instructions whose required coordinates retain their prepared IDs.
+    /// @throws std::invalid_argument If backend, mapping, or register size is incompatible.
+    ////////////////////////////////////////////////////////////
+    virtual void Evolve(const PreparedCircuit& circuit);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Executes prepared instructions with backend-specific localized noise.
+    ///
+    /// Applies scheduled noise around each prepared cycle and advances both execution
+    /// and noise-schedule indices. Instruction data remains independent of the sampled faults.
+    ///
+    /// @param circuit Instructions compatible with this backend and qubit mapping.
+    /// @param faultConfiguration Sampled faults interpreted according to the backend.
+    /// @param noise Localized channels or schedule resolving sampled faults.
+    /// @throws std::invalid_argument If backend, mapping, or register size is incompatible.
+    ////////////////////////////////////////////////////////////
+    virtual void Evolve(const PreparedCircuit& circuit, const SampledFaultConfiguration& faultConfiguration, const Noise& noise) = 0;
     ////////////////////////////////////////////////////////////
     /// @struct MeasurementResult
     /// @brief One conditioned or sampled Pauli-measurement result.
@@ -178,6 +301,25 @@ class SimulatorBase {
     /// @param instructionCycleCircuits Ordered logical instruction-cycle layouts to apply.
     ////////////////////////////////////////////////////////////
     virtual void Evolve(const std::vector<CircuitLayout>& instructionCycleCircuits);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Evolves one layout directly without copying its instruction cycles.
+    ///
+    /// @param circuitLayout Layout read synchronously; each cycle advances the cycle index once.
+    ////////////////////////////////////////////////////////////
+    virtual void Evolve(const CircuitLayout& circuitLayout);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Evolves one layout with backend-specific pre- and post-cycle noise.
+    ///
+    /// @param circuitLayout Layout read synchronously without retaining a reference.
+    /// @param faultConfiguration Sampled faults interpreted according to the backend.
+    /// @param noise Noise model supplying localized channels or the fault schedule.
+    ////////////////////////////////////////////////////////////
+    virtual void Evolve(
+        const CircuitLayout& circuitLayout,
+        const SampledFaultConfiguration& faultConfiguration,
+        const Noise& noise) = 0;
 
     ////////////////////////////////////////////////////////////
     /// @brief Evolves under backend-specific noisy semantics.
@@ -550,6 +692,66 @@ class SimulatorBase {
     virtual void AddQubits(const std::unordered_set<QubitCoordinates>& qubits);
 
   protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Prepares borrowed layouts without constructing copies of their cycles.
+    ///
+    /// @param layouts Layout pointers valid for this synchronous call.
+    /// @return Immutable prepared circuit.
+    ////////////////////////////////////////////////////////////
+    std::shared_ptr<const PreparedCircuit> PrepareCircuitLayouts(const std::vector<const CircuitLayout*>& layouts) const;
+    ////////////////////////////////////////////////////////////
+    /// @brief Allocates the backend's prepared circuit container.
+    ///
+    /// @return Mutable container used only while preparing instructions.
+    ////////////////////////////////////////////////////////////
+    virtual std::shared_ptr<PreparedCircuit> CreatePreparedCircuit() const;
+    ////////////////////////////////////////////////////////////
+    /// @brief Adds backend-specific targets for a resolved operation.
+    ///
+    /// The base implementation stores no additional data.
+    ///
+    /// @param circuit Container under construction.
+    /// @param operation Resolved operation with a unique storage index.
+    ////////////////////////////////////////////////////////////
+    virtual void PrepareBackendOperation(PreparedCircuit& circuit, const PreparedOperation& operation) const;
+    ////////////////////////////////////////////////////////////
+    /// @brief Executes a resolved operation through direct or generic dispatch.
+    ///
+    /// @param circuit Owning prepared circuit.
+    /// @param operation Operation to execute.
+    /// @param measurements Receives outcomes for the original instruction cycle.
+    ////////////////////////////////////////////////////////////
+    virtual void ApplyPreparedOperation(const PreparedCircuit& circuit, const PreparedOperation& operation, std::unordered_map<std::uint64_t, std::int8_t>& measurements);
+    ////////////////////////////////////////////////////////////
+    /// @brief Checks prepared backend, coordinate IDs, and register capacity before execution.
+    ///
+    /// @param circuit Prepared instructions to validate.
+    /// @throws std::invalid_argument If the concrete backend or any required coordinate/ID differs.
+    ////////////////////////////////////////////////////////////
+    void ValidatePreparedCircuit(const PreparedCircuit& circuit) const;
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns the number of interleaved execution cycles.
+    ///
+    /// @param circuit Prepared instructions.
+    /// @return Execution depth.
+    ////////////////////////////////////////////////////////////
+    static std::size_t PreparedCircuitDepth(const PreparedCircuit& circuit);
+    ////////////////////////////////////////////////////////////
+    /// @brief Executes one prepared cycle while retaining per-layout measurement handling.
+    ///
+    /// Records outcomes at the current cycle index without advancing either cycle counter.
+    ///
+    /// @param circuit Prepared instructions.
+    /// @param index Execution cycle index within the prepared circuit.
+    ////////////////////////////////////////////////////////////
+    void ApplyPreparedCycle(const PreparedCircuit& circuit, std::size_t index);
+    ////////////////////////////////////////////////////////////
+    /// @brief Resolves built-in nonmeasurement, nonreset operations.
+    ///
+    /// @param operation Operation label.
+    /// @return Gate function, or null for generic dispatch.
+    ////////////////////////////////////////////////////////////
+    static PreparedGateFunction ResolvePreparedGate(const std::string& operation);
     ////////////////////////////////////////////////////////////
     /// @brief Resolves a 64-bit seed and applies it to a 32-bit Mersenne Twister.
     ///

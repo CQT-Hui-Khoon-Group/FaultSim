@@ -101,9 +101,9 @@ static void RunBodyCopyInverseMzReadout(
     const CircuitLayout& body,
     const std::vector<QubitCoordinates>& registerQubits) {
   const CircuitLayout observable = BuildInverseBodyWithMzReadout(body, registerQubits);
-  state.Evolve({body});
+  state.Evolve(body);
   DensityMatrix copy(state);
-  EXPECT_NO_THROW(copy.Evolve({observable}));
+  EXPECT_NO_THROW(copy.Evolve(observable));
   ExpectRegisterWideMzPlusOne(copy, registerQubits);
 }
 
@@ -230,12 +230,12 @@ TEST_F(DensityMatrixTest, CliffordMzReadoutMatchesStateVector) {
 
   StateVector sv(numQubits, rng);
   DensityMatrix dm(numQubits, rng);
-  sv.Evolve({body});
-  dm.Evolve({body});
+  sv.Evolve(body);
+  dm.Evolve(body);
   StateVector svCopy(sv);
   DensityMatrix dmCopy(dm);
-  svCopy.Evolve({observable});
-  dmCopy.Evolve({observable});
+  svCopy.Evolve(observable);
+  dmCopy.Evolve(observable);
 
   const auto& svOutcomes = svCopy.GetMeasurementRegister().rbegin()->second;
   const auto& dmOutcomes = dmCopy.GetMeasurementRegister().rbegin()->second;
@@ -379,7 +379,7 @@ TEST_F(DensityMatrixTest, AppliesMeasurementNoiseBeforeIdealMeasurement) {
     InitializeDensityMatrixMeasurementNoise(noise, encoding, measurementLayout);
 
     DensityMatrix state(1, rng);
-    EXPECT_NO_THROW(state.Evolve({measurementLayout}, SampledFaultConfiguration{}, noise));
+    EXPECT_NO_THROW(state.Evolve(measurementLayout, SampledFaultConfiguration{}, noise));
     const auto& measurementHistory = state.GetMeasurementRegister();
     ASSERT_FALSE(measurementHistory.empty());
     const auto& outcomes = measurementHistory.rbegin()->second;
@@ -428,12 +428,15 @@ TEST_P(DensityMatrixNQubitsTest, SingleQubitCliffordDispatchMatchesBlochVector) 
 }
 
 ////////////////////////////////////////////////////////////
+/// @class DensityMatrixTwoQubitGateTest
+/// @brief Density-matrix two-qubit gate tests on registers with at least two qubits.
+////////////////////////////////////////////////////////////
+class DensityMatrixTwoQubitGateTest : public DensityMatrixNQubitsTest {};
+
+////////////////////////////////////////////////////////////
 /// @brief CNOT creates Bell correlations and CZ reverses their transverse signs.
 ////////////////////////////////////////////////////////////
-TEST_P(DensityMatrixNQubitsTest, CnotAndCzProduceSignedBellCorrelations) {
-  if (GetParam() < 2) {
-    GTEST_SKIP() << "Two-qubit gate requires two qubits.";
-  }
+TEST_P(DensityMatrixTwoQubitGateTest, CnotAndCzProduceSignedBellCorrelations) {
   DensityMatrix dm(GetParam(), rng);
   std::unordered_map<std::uint64_t, std::int8_t> meas;
   dm.ApplyOperation("H", {0}, meas);
@@ -459,8 +462,8 @@ TEST_P(DensityMatrixNQubitsTest, RandomCliffordEvolveMatchesTableauStabilizers) 
   const CircuitLayout layout = Random::GenerateRandomCliffordUnitaryCircuit(n, 1, 73);
   DensityMatrix dm(n, rng);
   StabilizerState reference(n, rng);
-  dm.Evolve({layout});
-  reference.Evolve({layout});
+  dm.Evolve(layout);
+  reference.Evolve(layout);
   const auto generators = reference.GetStabilizerGenerators();
   ASSERT_EQ(generators.size(), n);
   for (const auto& generator : generators) {
@@ -505,3 +508,11 @@ INSTANTIATE_TEST_SUITE_P(
     N1Through3,
     DensityMatrixNQubitsTest,
     ::testing::Values(1, 2, 3));
+
+////////////////////////////////////////////////////////////
+/// @brief Register two-qubit gate cases only for supported register widths.
+////////////////////////////////////////////////////////////
+INSTANTIATE_TEST_SUITE_P(
+    N2Through3,
+    DensityMatrixTwoQubitGateTest,
+    ::testing::Values(2, 3));

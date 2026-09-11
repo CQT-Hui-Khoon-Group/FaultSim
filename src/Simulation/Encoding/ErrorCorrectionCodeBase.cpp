@@ -55,6 +55,7 @@ EncodingRunResult ErrorCorrectionCodeBase::Run(
   std::mt19937_64 acceptanceRng(std::random_device{}());
   const auto& encodedCircuitRef = encodedCircuit;
   for (const auto& [initialization, observableConfigs] : circuitConfigurations) {
+    const auto& prepared = *preparedEncodedCircuits.at(initialization);
     for (;;) {
       const auto& [faultConfiguration, trialWeight] = noise.localization().SampleCircuit();
       if (Verbose()) {
@@ -75,6 +76,7 @@ EncodingRunResult ErrorCorrectionCodeBase::Run(
       }
 
       Simulator bodyState(simulatorIdentifier, encodedQubitCount);
+      if (noisyInitalization) bodyState().RegisterQubits(prepared.coordinates);
       std::size_t endingCycleIndex = encodedCircuitRef.size();
       if (!noisyInitalization) {
         bodyState = encodedIdealInitalizationStates.at(initialization);
@@ -112,8 +114,8 @@ EncodingRunResult ErrorCorrectionCodeBase::Run(
         trialData.SetFaultConfiguration(faultConfiguration);
 
         if (noisyObservables) {
-          const auto& observableMeasurmentCircuits = encodedCircuitRef.back();
-          readoutState().Evolve(observableMeasurmentCircuits, faultConfiguration, noise);
+          const auto& observableMeasurmentCircuits = prepared.batches.back();
+          readoutState().Evolve(*observableMeasurmentCircuits, faultConfiguration, noise);
           const auto& decoderLogicalRegister = DecodeLogicalRegisters(decoding, readoutState, observable);
           for (const auto& [decoderIdentifier, logicalRegister] : decoderLogicalRegister) {
             double trialSample = 0.0;
@@ -166,9 +168,9 @@ double ErrorCorrectionCodeBase::EvolveAttemptAndConditionOnAcceptance(
     const SampledFaultConfiguration& faultConfiguration,
     Noise& noise,
     const std::size_t endingCycleIndex) const {
-  (void)(initialization);
+  const auto& prepared = *preparedEncodedCircuits.at(initialization);
   for (std::size_t cycle = 0; cycle < endingCycleIndex; ++cycle) {
-    state().Evolve(encodedCircuit[cycle], faultConfiguration, noise);
+    state().Evolve(*prepared.batches[cycle], faultConfiguration, noise);
   }
   return 1.0;
 }
@@ -203,7 +205,7 @@ void ErrorCorrectionCodeBase::ResolveFaultOutcomeLogicalMeasurements(
     readout.push_back({{"MZ", {qubits.front()}}});
     for (std::size_t index = qubits.size(); index > 1; --index) readout.push_back({{"CNOT", {qubits[index - 1], qubits.front()}}});
     readout.insert(readout.end(), inverse.begin(), inverse.end());
-    state().Evolve({readout});
+    state().Evolve(readout);
   }
 }
 

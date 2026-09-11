@@ -33,7 +33,7 @@ std::map<std::vector<std::int8_t>, double> ExactMeasurementDistribution(
       state().ApplyInstructionCycle({{"I", {{CheckedIntegerCast<std::uint16_t>(qubit, "test qubit")}}}});
     }
     state().BeginConditionedMeasurements(prefix);
-    state().Evolve({circuit});
+    state().Evolve(circuit);
     const auto measurements = state().EndConditionedMeasurements();
     bool expanded = false;
     double probability = 1.0;

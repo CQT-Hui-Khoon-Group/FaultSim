@@ -178,6 +178,9 @@ The simulator system provides three selectable quantum state representations:
 - **`PauliFrame`**: Internal Pauli-frame tracking helper; it is not a `Simulators` configuration identifier
 - All backends implement the shared supported Clifford-gate and measurement interface
 
+Simulators accept readable circuit layouts and reusable prepared circuits. Encodings
+retain prepared instructions across trials to reduce repeated gate and target preparation.
+
 ## 🚀 Getting Started
 
 ### Prerequisites
@@ -543,7 +546,7 @@ FaultSim generates simulation outputs:
 - **Performance metrics** and timing information
 
 Accepted and rejected records use compact integer fields and independently appended
-Zstandard level-15 frames. Their exact byte layout is documented by
+Zstandard level-9 frames. Their exact byte layout is documented by
 `WriteCompressedTrialDataBatch` and `WriteCompressedRejectedConfigurationBatch` in
 `ExperimentHelpers.hpp`. Fixed-width fields use host binary representation; these
 files are not an architecture-independent interchange format.

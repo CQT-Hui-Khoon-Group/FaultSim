@@ -324,6 +324,12 @@ class CliNR : public EncodingBase {
 
   private:
     ////////////////////////////////////////////////////////////
+    /// @brief Includes the fixed swap layout in encoding-owned preparation.
+    ///
+    /// @return Swap circuit in auxiliary slot zero.
+    ////////////////////////////////////////////////////////////
+    std::vector<const CircuitLayout*> GetPreparationAuxiliaryCircuits() const override;
+    ////////////////////////////////////////////////////////////
     /// @brief Parses inner CliNR args: positive gate-overhead, and a non-empty list of
     ///        stabilizer set indices. Bare overhead expands to 1..NUM_RAND_STABILIZER_SETS
     ///        (default sweep). Explicit `|a:b` uses positive integers with a <= b; there

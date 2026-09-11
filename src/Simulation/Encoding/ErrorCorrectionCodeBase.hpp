@@ -198,7 +198,7 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Evolves one attempt while conditioning designated acceptance checks.
     ///
-    /// The default implementation evolves the encoded body and returns one. Overrides may
+    /// The default implementation executes the prepared encoded body and returns one. Overrides may
     /// condition checks during evolution and perform terminal checks. A positive result
     /// accompanies a state on the passing trajectory; a zero result requires discarding it.
     /// Run retains this trajectory with the returned probability and retries only the

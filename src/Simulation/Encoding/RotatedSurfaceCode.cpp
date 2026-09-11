@@ -266,7 +266,7 @@ void RotatedSurfaceCode::ApplyLogicalPauliOperation(
     correctionCycle[std::string(1, letter)].push_back(qubit);
   }
   if (!correctionCycle.empty()) {
-    state().Evolve({CircuitLayout{correctionCycle}});
+    state().Evolve(CircuitLayout{correctionCycle});
   }
 }
 
@@ -326,7 +326,7 @@ std::int8_t RotatedSurfaceCode::MeasureLogicalPauliSign(
   }
 
   measurementCircuit.push_back({{"MZ", {ancilla}}});
-  state().Evolve({measurementCircuit});
+  state().Evolve(measurementCircuit);
 
   const auto& measurementRegister = state().GetMeasurementRegister();
   if (measurementRegister.empty()) {
@@ -764,13 +764,13 @@ Simulator RotatedSurfaceCode::EncodeState(
     const std::size_t blockId = logicalQubitID.at(logicalQubit);
     CircuitLayout resetCircuit(1);
     resetCircuit.back()[resetOperation] = GetDataQubits(blockId);
-    encodedState().Evolve({resetCircuit});
+    encodedState().Evolve(resetCircuit);
     CircuitLayout idealProjectionRound = BuildSyndromeMeasurementCircuit(
         blockId,
         noise,
         1,
         false);
-    encodedState().Evolve({idealProjectionRound});
+    encodedState().Evolve(idealProjectionRound);
     const std::int8_t expectedSign = plusEigen ? static_cast<std::int8_t>(1) : static_cast<std::int8_t>(-1);
     const PauliOperator logicalPauli = BuildLogicalPauliOperator(blockId, axis);
     if (axis == 'Y') {

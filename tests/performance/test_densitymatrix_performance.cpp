@@ -120,7 +120,7 @@ TEST(DensityMatrixPerformance, BenchmarkRandomCliffordCircuits) {
             (void)runIdx;
             DensityMatrix state(numQubits);
             const auto start = std::chrono::high_resolution_clock::now();
-            state.Evolve({circuit});
+            state.Evolve(circuit);
             const auto end = std::chrono::high_resolution_clock::now();
             runsForCircuit[runIdx] =
                 std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count() / 1e9;

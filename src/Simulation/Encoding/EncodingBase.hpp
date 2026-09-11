@@ -89,8 +89,10 @@ class EncodingBase {
     /// @brief Initialization for the derived encoding class.
     ///
     /// Stores the supplied logical circuits and initialization/observable rows, resets derived
-    /// state, and constructs the encoded circuits. The base implementation selects the first
-    /// layout in the map as its logical body; callers must supply compatible component layouts
+    /// state, and constructs the encoded circuits and their reusable prepared instructions.
+    /// Prepared instructions are shared by encoding copies; initialized quantum states remain independent.
+    /// The base implementation selects the first layout in the map as its logical body;
+    /// callers must supply compatible component layouts
     /// or use an encoding with its own component handling.
     ///
     /// When a register width is declared, all indices from zero through width-1 are retained,
@@ -112,7 +114,8 @@ class EncodingBase {
     /// @param simulatorIdentifier Registered quantum-simulator backend identifier used for encoded-state materialization.
     /// @param declaredLogicalQubitCount Optional positive flat-register width, including untouched qubits.
     /// @throws std::invalid_argument If either configuration map is empty, the declared width is zero,
-    ///         or a layout coordinate is noncanonical or outside the declared flat register.
+    ///         a layout coordinate is noncanonical or outside the declared flat register,
+    ///         or prepared coordinates exceed the encoded register capacity.
     ////////////////////////////////////////////////////////////
     virtual void Initialize(
         const std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
@@ -341,6 +344,50 @@ class EncodingBase {
         const std::unordered_map<QubitCoordinates, std::int8_t>& measurementRegister) const;
 
   protected:
+    ////////////////////////////////////////////////////////////
+    /// @struct PreparedEncodingCircuits
+    /// @brief Prepared batches and auxiliary circuits for one simulator coordinate mapping.
+    ///
+    /// Published through shared const pointers so encoding copies reuse instruction storage.
+    ////////////////////////////////////////////////////////////
+    struct PreparedEncodingCircuits {
+      ////////////////////////////////////////////////////////////
+      /// @brief One prepared circuit per encodedCircuit batch, retaining its interleaved layouts.
+      ////////////////////////////////////////////////////////////
+      std::vector<std::shared_ptr<const SimulatorBase::PreparedCircuit>> batches;
+      ////////////////////////////////////////////////////////////
+      /// @brief Fixed auxiliary circuits in GetPreparationAuxiliaryCircuits return order.
+      ////////////////////////////////////////////////////////////
+      std::vector<std::shared_ptr<const SimulatorBase::PreparedCircuit>> auxiliary;
+      ////////////////////////////////////////////////////////////
+      /// @brief Registration order for fresh noisy-initialization states; empty for cached ideal states.
+      ////////////////////////////////////////////////////////////
+      std::vector<QubitCoordinates> coordinates;
+    };
+    ////////////////////////////////////////////////////////////
+    /// @brief Prepared circuits keyed by initialization; shared by encoding copies.
+    ///
+    /// Ideal initializations have mapping-specific collections. Noisy initializations
+    /// share one collection built against the same fresh-register mapping.
+    ////////////////////////////////////////////////////////////
+    std::unordered_map<PauliEigenstate, std::shared_ptr<const PreparedEncodingCircuits>> preparedEncodedCircuits;
+    ////////////////////////////////////////////////////////////
+    /// @brief Prepares stable batches after layouts and initialization states exist.
+    ///
+    /// Registers missing coordinates without changing initialized quantum states,
+    /// then prepares encoded batches and derived auxiliary layouts for each mapping.
+    ///
+    /// @param simulatorIdentifier Backend used by the initialized encoding.
+    ////////////////////////////////////////////////////////////
+    void PrepareEncodedCircuits(const std::string& simulatorIdentifier);
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns fixed auxiliary layouts to prepare with the encoded pipeline.
+    ///
+    /// The base returns no auxiliary layouts; derived encodings supply their retained layouts.
+    ///
+    /// @return Borrowed layouts retained by the encoding throughout preparation.
+    ////////////////////////////////////////////////////////////
+    virtual std::vector<const CircuitLayout*> GetPreparationAuxiliaryCircuits() const;
     ///////////////////////////////////////////
     /// @brief Identifier for the encoding scheme.
     ///////////////////////////////////////////

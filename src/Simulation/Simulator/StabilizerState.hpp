@@ -160,6 +160,15 @@ class StabilizerState : public SimulatorBase {
     ///////////////////////////////////////////
     using SimulatorBase::Evolve;
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Executes prepared cycles with sampled faults at their scheduled pre/post positions.
+    ///
+    /// @param circuit Prepared instructions with a compatible backend and mapping.
+    /// @param faultConfiguration Sampled pre- and post-cycle faults.
+    /// @param noise Schedule resolving sampled faults.
+    ////////////////////////////////////////////////////////////
+    void Evolve(const PreparedCircuit& circuit, const SampledFaultConfiguration& faultConfiguration, const Noise& noise) override;
+
     ///////////////////////////////////////////
     /// @brief Evolve the quantum state according to backend-wide simulator interface.
     ///
@@ -170,6 +179,20 @@ class StabilizerState : public SimulatorBase {
     ///////////////////////////////////////////
     void Evolve(
         const std::vector<CircuitLayout>& instructionCycleCircuits,
+        const SampledFaultConfiguration& faultConfiguration,
+        const Noise& noise) override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Evolves one layout with sampled faults before and after each cycle.
+    ///
+    /// Each cycle advances both the execution and noise-schedule indices once.
+    ///
+    /// @param circuitLayout Layout read synchronously without copying or retaining it.
+    /// @param faultConfiguration Sampled pre- and post-cycle fault operations.
+    /// @param noise Supplies the localization schedule used to resolve sampled faults.
+    ////////////////////////////////////////////////////////////
+    void Evolve(
+        const CircuitLayout& circuitLayout,
         const SampledFaultConfiguration& faultConfiguration,
         const Noise& noise) override;
 
@@ -513,6 +536,51 @@ class StabilizerState : public SimulatorBase {
     operator std::string() const;
 
   private:
+    ////////////////////////////////////////////////////////////
+    /// @struct PreparedStimOperation
+    /// @brief Native Stim gate and owned targets for one prepared operation.
+    ////////////////////////////////////////////////////////////
+    struct PreparedStimOperation {
+      ////////////////////////////////////////////////////////////
+      /// @brief Native gate, or no value when common dispatch is required.
+      ////////////////////////////////////////////////////////////
+      std::optional<stim::GateType> gate;
+      ////////////////////////////////////////////////////////////
+      /// @brief Ordered native targets retained across executions.
+      ////////////////////////////////////////////////////////////
+      std::vector<stim::GateTarget> targets;
+    };
+    ////////////////////////////////////////////////////////////
+    /// @struct PreparedStabilizerCircuit
+    /// @brief Prepared circuit with native Stim operations indexed in preparation order.
+    ////////////////////////////////////////////////////////////
+    struct PreparedStabilizerCircuit final : PreparedCircuit {
+      ////////////////////////////////////////////////////////////
+      /// @brief Native operation data aligned with common operation indices.
+      ////////////////////////////////////////////////////////////
+      std::vector<PreparedStimOperation> operations;
+    };
+    ////////////////////////////////////////////////////////////
+    /// @brief Creates common and native Stim instruction storage.
+    ///
+    /// @return Mutable preparation container.
+    ////////////////////////////////////////////////////////////
+    std::shared_ptr<PreparedCircuit> CreatePreparedCircuit() const override;
+    ////////////////////////////////////////////////////////////
+    /// @brief Converts supported gate targets to native Stim targets once.
+    ///
+    /// @param circuit Container under construction.
+    /// @param operation Common resolved instruction.
+    ////////////////////////////////////////////////////////////
+    void PrepareBackendOperation(PreparedCircuit& circuit, const PreparedOperation& operation) const override;
+    ////////////////////////////////////////////////////////////
+    /// @brief Applies native prepared gates or delegates to common dispatch.
+    ///
+    /// @param circuit Validated prepared circuit.
+    /// @param operation Resolved instruction.
+    /// @param measurements Receives generic measurement outcomes.
+    ////////////////////////////////////////////////////////////
+    void ApplyPreparedOperation(const PreparedCircuit& circuit, const PreparedOperation& operation, std::unordered_map<std::uint64_t, std::int8_t>& measurements) override;
     ///////////////////////////////////////////
     /// @brief Random number generator kept for API compatibility.
     ///
@@ -533,18 +601,20 @@ class StabilizerState : public SimulatorBase {
     std::uint64_t noisyCycleIndex = 0;
 
     ///////////////////////////////////////////
-    /// @brief Applies a native Stim gate to each listed qubit.
+    /// @brief Applies a single-qubit gate or reset using one Stim instruction.
     ///
-    /// @param gate Stim gate type (single-qubit Clifford).
-    /// @param qubits Backend qubit indices.
+    /// @param gate Stim single-qubit gate or reset type.
+    /// @param qubits Backend qubit indices, preserving order and repetitions.
+    ///               An empty list leaves the state unchanged.
     ///////////////////////////////////////////
     void ApplyStimSingleQubitGate(stim::GateType gate, const std::vector<std::uint64_t>& qubits);
 
     ///////////////////////////////////////////
-    /// @brief Applies a native Stim two-qubit gate to control-target pairs.
+    /// @brief Applies a two-qubit gate using one Stim instruction.
     ///
-    /// @param gate Stim gate type (two-qubit Clifford).
-    /// @param qubits Even-length list of control-target index pairs.
+    /// @param gate Stim two-qubit Clifford gate type.
+    /// @param qubits Even-length list of consecutive target pairs, preserving
+    ///               pair order and repetitions. An empty list leaves the state unchanged.
     /// @param operationLabel Name used in validation errors.
     ///////////////////////////////////////////
     void ApplyStimTwoQubitGate(

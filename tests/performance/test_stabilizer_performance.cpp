@@ -19,6 +19,7 @@
 #include <test_paths.hpp>
 
 #include <chrono>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -32,6 +33,50 @@
 #include <vector>
 
 namespace {
+
+////////////////////////////////////////////////////////////
+/// @brief Measures repeated readable and prepared execution on identical Clifford circuits.
+/// @details Includes local state copies and mapping validation; timings are reported, not thresholds.
+////////////////////////////////////////////////////////////
+TEST(StabilizerPreparedPerformance, RepeatedCircuitExecution) {
+  for (const unsigned width : {5u, 20u, 35u}) {
+    const CircuitLayout layout = Random::GenerateRandomUniformCliffordCircuit(width, width * 2, true);
+    StabilizerState initial(width, std::mt19937(9121));
+    std::vector<QubitCoordinates> coordinates;
+    for (unsigned q = 0; q < width; ++q) coordinates.push_back(EncodeFlatQubitIndex(q));
+    initial.RegisterQubits(coordinates);
+    const auto start = std::chrono::steady_clock::now();
+    const auto prepared = initial.PrepareCircuit(layout);
+    const double preparationSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    auto readableCheck = initial;
+    auto preparedCheck = initial;
+    readableCheck.Evolve(layout);
+    preparedCheck.Evolve(*prepared);
+    ASSERT_EQ(std::string(readableCheck), std::string(preparedCheck));
+    constexpr unsigned shots = 1000;
+    std::array<double, 2> elapsed{};
+    for (unsigned repeat = 0; repeat < 4; ++repeat) {
+      for (unsigned offset = 0; offset < 2; ++offset) {
+        const unsigned mode = (repeat + offset) % 2;
+        const auto begin = std::chrono::steady_clock::now();
+        for (unsigned shot = 0; shot < shots; ++shot) {
+          auto state = initial;
+          if (mode == 0) state.Evolve(layout);
+          else state.Evolve(*prepared);
+        }
+        elapsed[mode] += std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
+      }
+    }
+    const std::string suffix = "_" + std::to_string(width);
+    RecordProperty("preparation_seconds" + suffix, std::to_string(preparationSeconds));
+    RecordProperty("readable_seconds_per_trial" + suffix, std::to_string(elapsed[0] / (4 * shots)));
+    RecordProperty("prepared_seconds_per_trial" + suffix, std::to_string(elapsed[1] / (4 * shots)));
+    std::cout << "Prepared circuit n=" << width << ": preparation=" << preparationSeconds
+              << "s, readable=" << elapsed[0] / (4 * shots) << "s/trial, prepared="
+              << elapsed[1] / (4 * shots) << "s/trial\n";
+  }
+}
+
 
 ////////////////////////////////////////////////////////////
 /// @brief Approximates heap and container bytes retained by a `CircuitLayout`.
@@ -241,7 +286,7 @@ TEST(StabilizerPerformance, BenchmarkRandomCliffordCircuits) {
 
           auto start = std::chrono::high_resolution_clock::now();
 
-          state.Evolve({circuit});
+          state.Evolve(circuit);
 
           auto end = std::chrono::high_resolution_clock::now();
 

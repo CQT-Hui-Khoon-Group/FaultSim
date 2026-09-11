@@ -743,7 +743,7 @@ void SteaneCode::ApplyInitProjectionSyndromeCorrection(
       }
     }
     if (!correctionLayout.empty()) {
-      state().Evolve({correctionLayout});
+      state().Evolve(correctionLayout);
     }
   }
 }
@@ -1321,33 +1321,33 @@ Simulator SteaneCode::EncodeState(
 
     if (axis == 'Y') {
       const std::string xProductPrep = plusEigen ? "RX" : "R_X";
-      encodedState().Evolve({BuildTransversalDataOperationCircuit(blockId, xProductPrep)});
-      encodedState().Evolve({ConstructStabilizerTypeSyndromeCircuit(blockId, noise, 'Z', STEANE_INIT_SYNDROME_ROUND_INDEX)});
+      encodedState().Evolve(BuildTransversalDataOperationCircuit(blockId, xProductPrep));
+      encodedState().Evolve(ConstructStabilizerTypeSyndromeCircuit(blockId, noise, 'Z', STEANE_INIT_SYNDROME_ROUND_INDEX));
       AssignInitializationSyndromeSimulatorCycles(encodedState, blockId, 'Z');
       ApplyInitProjectionSyndromeCorrection(encodedState, blockId, 'Z');
-      encodedState().Evolve({ConstructStabilizerTypeSyndromeCircuit(blockId, noise, 'X', STEANE_INIT_SYNDROME_ROUND_INDEX)});
+      encodedState().Evolve(ConstructStabilizerTypeSyndromeCircuit(blockId, noise, 'X', STEANE_INIT_SYNDROME_ROUND_INDEX));
       AssignInitializationSyndromeSimulatorCycles(encodedState, blockId, 'X');
       ApplyInitProjectionSyndromeCorrection(encodedState, blockId, 'X');
-      encodedState().Evolve({BuildTransversalDataOperationCircuit(blockId, "St")});
+      encodedState().Evolve(BuildTransversalDataOperationCircuit(blockId, "St"));
       SetInitSyndromeFrameTrivial(blockId, axis, plusEigen);
       continue;
     }
 
     if (axis == 'Z') {
       const std::string productPrep = plusEigen ? "RZ" : "R_Z";
-      encodedState().Evolve({BuildTransversalDataOperationCircuit(blockId, productPrep)});
-      encodedState().Evolve({ConstructStabilizerTypeSyndromeCircuit(blockId, noise, 'X', STEANE_INIT_SYNDROME_ROUND_INDEX)});
+      encodedState().Evolve(BuildTransversalDataOperationCircuit(blockId, productPrep));
+      encodedState().Evolve(ConstructStabilizerTypeSyndromeCircuit(blockId, noise, 'X', STEANE_INIT_SYNDROME_ROUND_INDEX));
       AssignInitializationSyndromeSimulatorCycles(encodedState, blockId, 'X');
       ApplyInitProjectionSyndromeCorrection(encodedState, blockId, 'X');
-      encodedState().Evolve({ConstructStabilizerTypeSyndromeCircuit(blockId, noise, 'Z', STEANE_INIT_SYNDROME_ROUND_INDEX)});
+      encodedState().Evolve(ConstructStabilizerTypeSyndromeCircuit(blockId, noise, 'Z', STEANE_INIT_SYNDROME_ROUND_INDEX));
       AssignInitializationSyndromeSimulatorCycles(encodedState, blockId, 'Z');
     } else if (axis == 'X') {
       const std::string productPrep = plusEigen ? "RX" : "R_X";
-      encodedState().Evolve({BuildTransversalDataOperationCircuit(blockId, productPrep)});
-      encodedState().Evolve({ConstructStabilizerTypeSyndromeCircuit(blockId, noise, 'Z', STEANE_INIT_SYNDROME_ROUND_INDEX)});
+      encodedState().Evolve(BuildTransversalDataOperationCircuit(blockId, productPrep));
+      encodedState().Evolve(ConstructStabilizerTypeSyndromeCircuit(blockId, noise, 'Z', STEANE_INIT_SYNDROME_ROUND_INDEX));
       AssignInitializationSyndromeSimulatorCycles(encodedState, blockId, 'Z');
       ApplyInitProjectionSyndromeCorrection(encodedState, blockId, 'Z');
-      encodedState().Evolve({ConstructStabilizerTypeSyndromeCircuit(blockId, noise, 'X', STEANE_INIT_SYNDROME_ROUND_INDEX)});
+      encodedState().Evolve(ConstructStabilizerTypeSyndromeCircuit(blockId, noise, 'X', STEANE_INIT_SYNDROME_ROUND_INDEX));
       AssignInitializationSyndromeSimulatorCycles(encodedState, blockId, 'X');
     } else {
       throw std::invalid_argument("SteaneCode::EncodeState: unsupported Pauli axis");
