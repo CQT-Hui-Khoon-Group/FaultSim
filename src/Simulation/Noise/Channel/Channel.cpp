@@ -50,15 +50,6 @@ Channel::Channel(
   } else if (channelType == "PauliTwirling") {
     channelBase = std::make_unique<PauliTwirling>(channelArgs, noiseRange);
   }
-  ////////////////////////////////////////////////////////////
-  ///*************************************///
-  ///     Add more channel types here     ///
-  ///*************************************///
-  /// else if (channelType == "otherChannel") {
-  ///   channelBase = std::make_unique<otherChannel>(channelArgs);
-  /// }
-  ///*************************************///
-  ////////////////////////////////////////////////////////////
   else {
     throw std::invalid_argument(
         "The specified channel '" + channelScheme +

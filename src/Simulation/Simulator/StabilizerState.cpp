@@ -725,6 +725,39 @@ std::vector<std::int8_t> StabilizerState::ApplyStimMeasurement(
   std::vector<std::int8_t> outcomes;
   outcomes.reserve(qubits.size());
 
+  if (gate == stim::GateType::M && !ConditionedMeasurementsActive()) {
+    std::vector<std::uint32_t> targets;
+    targets.reserve(qubits.size());
+    bool requiresCollapse = false;
+    for (const auto qubit : qubits) {
+      const auto target = CheckedIntegerCast<std::uint32_t>(
+          qubit, "StabilizerState::ApplyStimMeasurement qubit id");
+      if (target >= GetNumQubits()) {
+        throw std::out_of_range("StabilizerState::ApplyStimMeasurement: qubit id exceeds register size.");
+      }
+      targets.push_back(target);
+      requiresCollapse |= !state.is_deterministic_z(target);
+    }
+    if (requiresCollapse) {
+      stim::TableauTransposedRaii<stim::MAX_BITWORD_WIDTH> transposed(state.inv_state);
+      for (const auto target : targets) {
+        const auto pivot = state.collapse_qubit_z(target, transposed);
+        const bool randomOutcome = (pivot != SIZE_MAX);
+        const bool measuredOne = state.inv_state.zs.signs[target];
+        const double plusProbability = randomOutcome ? 0.5 : (measuredOne ? 0.0 : 1.0);
+        const double minusProbability = 1.0 - plusProbability;
+        const MeasurementControl control = PrepareMeasurement(plusProbability, minusProbability);
+        state.measurement_record.record_result(measuredOne);
+        outcomes.push_back(CompleteMeasurement(
+            control,
+            measuredOne ? std::int8_t{-1} : std::int8_t{1},
+            plusProbability,
+            minusProbability));
+      }
+      return outcomes;
+    }
+  }
+
   for (std::uint64_t qubit : qubits) {
     const std::uint32_t target = CheckedIntegerCast<std::uint32_t>(
         qubit,
@@ -751,6 +784,18 @@ std::vector<std::int8_t> StabilizerState::ApplyStimMeasurement(
     const MeasurementControl control = PrepareMeasurement(
         plusProbability,
         minusProbability);
+
+    if (!control.forcedMeasurementEigenvalue.has_value()) {
+      const stim::GateTarget measurementTarget{target};
+      state.do_gate({gate, {}, &measurementTarget, ""});
+      const bool measuredOne = state.measurement_record.storage.back();
+      outcomes.push_back(CompleteMeasurement(
+          control,
+          measuredOne ? std::int8_t{-1} : std::int8_t{1},
+          plusProbability,
+          minusProbability));
+      continue;
+    }
 
     std::pair<bool, StimPauliString> measurement{false, StimPauliString(0)};
     switch (gate) {

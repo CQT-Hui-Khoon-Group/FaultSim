@@ -171,6 +171,9 @@ std::vector<FaultLocation> SampleFaultLocations(
   std::uniform_int_distribution<std::size_t> cycleDist(0, baseline.size() - 1);
   std::uniform_int_distribution<std::size_t> qubitDist(0, numQubits - 1);
   std::uniform_int_distribution<int> pauliDist(0, 2);
+  ////////////////////////////////////////////////////////////
+  /// @brief Nonidentity Pauli labels used to generate benchmark fault operations.
+  ////////////////////////////////////////////////////////////
   static constexpr char pauliLetters[3] = {'X', 'Y', 'Z'};
   for (std::size_t i = 0; i < numFaults; ++i) {
     FaultLocation f;

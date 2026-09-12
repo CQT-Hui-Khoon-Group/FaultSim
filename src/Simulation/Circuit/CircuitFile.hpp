@@ -108,10 +108,11 @@ std::vector<QubitCoordinates> ParseStimTargets(
     const std::string& rawInstruction);
 
 ////////////////////////////////////////////////////////////
-/// @brief Returns whether `gateName` names a Stim gate treated as non-Clifford by FaultSim.
+/// @brief Checks the Stim importer's explicit unsupported-gate list.
+/// @details The list includes unsupported Clifford forms; this is not a test of mathematical Clifford membership.
 ///
 /// @param gateName Uppercase Stim gate identifier.
-/// @return True if the gate is known non-Clifford.
+/// @return True if the name appears in the rejection list.
 ////////////////////////////////////////////////////////////
 bool IsKnownNonCliffordStimGate(
     const std::string& gateName);
@@ -150,10 +151,11 @@ using RegisterSizes = std::unordered_map<std::string, std::size_t>;
 using RegisterOffsets = std::unordered_map<std::string, std::size_t>;
 
 ////////////////////////////////////////////////////////////
-/// @brief Returns whether `gateName` names an OpenQASM gate treated as non-Clifford by FaultSim.
+/// @brief Checks the QASM importer's explicit unsupported-gate list.
+/// @details Parameterized gates are classified by name without testing special Clifford-valued angles.
 ///
 /// @param gateName Uppercase OpenQASM gate identifier.
-/// @return True if the gate is known non-Clifford.
+/// @return True if the name appears in the rejection list.
 ////////////////////////////////////////////////////////////
 bool IsKnownNonCliffordQasmGate(
     const std::string& gateName);

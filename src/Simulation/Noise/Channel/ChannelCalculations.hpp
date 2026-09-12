@@ -513,7 +513,7 @@ Eigen::MatrixXcd ConstructChoiFromKraus(
 Eigen::MatrixXd ConstructPTMFromChoi(
     const Eigen::MatrixXcd& choi);
 
-//////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Decomposes a given PTM into a distribution over a basis of channels.
 ///
 /// This function uses Linear Programming (LP) with CLP to represent

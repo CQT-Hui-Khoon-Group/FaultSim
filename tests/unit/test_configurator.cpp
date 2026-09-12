@@ -333,12 +333,10 @@ TEST_F(ConfiguratorTest, DecompositionApproximationToleranceParsing) {
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify shipped ini examples declare after noise placement.
+/// @details Resolves shipped examples relative to the build-directory test working directory.
 ////////////////////////////////////////////////////////////
 TEST_F(ConfiguratorTest, ShippedIniExamplesDeclareAfterNoisePlacement) {
-    std::filesystem::path configsDirectory = "Configs";
-    if (!std::filesystem::exists(configsDirectory)) {
-        configsDirectory = std::filesystem::path("..") / "Configs";
-    }
+    const auto configsDirectory = std::filesystem::path("..") / "Configs";
     const std::vector<std::string> shippedConfigs = {
         "CliNR.ini",
         "Default.ini",
@@ -351,6 +349,7 @@ TEST_F(ConfiguratorTest, ShippedIniExamplesDeclareAfterNoisePlacement) {
         const std::filesystem::path configPath = configsDirectory / filename;
         ASSERT_TRUE(std::filesystem::exists(configPath)) << configPath;
         std::ifstream input(configPath);
+        ASSERT_TRUE(input.is_open()) << configPath;
         std::stringstream contents;
         contents << input.rdbuf();
         EXPECT_NE(contents.str().find("NoisePlacement = After"), std::string::npos)

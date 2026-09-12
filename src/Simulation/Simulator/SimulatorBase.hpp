@@ -83,6 +83,9 @@ class SimulatorBase {
         ////////////////////////////////////////////////////////////
         virtual ~PreparedCircuit() = default;
       private:
+        ////////////////////////////////////////////////////////////
+        /// @brief Allows the simulator to prepare and execute the private instruction storage.
+        ////////////////////////////////////////////////////////////
         friend class SimulatorBase;
         ////////////////////////////////////////////////////////////
         /// @brief Execution cycle, then participating layout group, then ordered operations.

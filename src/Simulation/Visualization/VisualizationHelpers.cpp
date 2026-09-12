@@ -30,6 +30,7 @@
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <numeric>
@@ -446,6 +447,7 @@ void VisualizeFaultCountInternal(
 
           for (const auto& referenceNoiseParameter : noiseParameters) {
             progressBar.StartTask(ToScientificString(referenceNoiseParameter));
+            std::vector<std::string> renderCommands;
 
             std::unordered_map<std::string, std::vector<std::string>>
                 applicableEncodingsByCircuit;
@@ -676,7 +678,7 @@ void VisualizeFaultCountInternal(
               WriteData(probabilityDataFile, componentProbabilitySeries);
               probabilityFileByCircuit[componentCircuit] = probabilityDataFile;
 
-              PlotFaultCountForTarget(
+              auto commands = PrepareFaultCountPlotsForTarget(
                   cfg,
                   componentCircuit,
                   encoding,
@@ -696,6 +698,8 @@ void VisualizeFaultCountInternal(
                   sweepFactorAttribute,
                   zeroVarianceTolerance,
                   componentProbabilityLabel);
+              renderCommands.insert(renderCommands.end(),
+                  std::make_move_iterator(commands.begin()), std::make_move_iterator(commands.end()));
             }
 
             if (canAggregateCompositeFaultCounts) {
@@ -718,7 +722,7 @@ void VisualizeFaultCountInternal(
                   cfg.confidenceLevel,
                   exactByEstimator,
                   fitByEstimator);
-              PlotFaultCountForTarget(
+              auto commands = PrepareFaultCountPlotsForTarget(
                   cfg,
                   circuitConfig,
                   encoding,
@@ -738,8 +742,11 @@ void VisualizeFaultCountInternal(
                   sweepFactorAttribute,
                   zeroVarianceTolerance,
                   compositeProbabilityLabel);
+              renderCommands.insert(renderCommands.end(),
+                  std::make_move_iterator(commands.begin()), std::make_move_iterator(commands.end()));
             }
 
+            ExecuteGnuplotCommands(renderCommands, cfg.parallel);
             progressBar.EndTask("Visualization | FaultCount");
           }
         }
@@ -1254,7 +1261,7 @@ std::vector<std::pair<std::size_t, std::string>> BuildFaultCountTrialCountLabels
   return labels;
 }
 
-void PlotFaultCountForTarget(
+std::vector<std::string> PrepareFaultCountPlotsForTarget(
     const Configurator& cfg,
     const std::string& targetCircuit,
     const std::string& encodingScheme,
@@ -1526,10 +1533,12 @@ void PlotFaultCountForTarget(
     variancePlot.yMax = std::max(maxVarianceY * 1.1, 1e-12);
   }
 
-  ExecuteGnuplotCommand(BuildGnuplotCommand(expectationPlot));
+  std::vector<std::string> commands;
+  commands.push_back(BuildGnuplotCommand(expectationPlot));
   if (!variancePlot.dataFileInfo.empty()) {
-    ExecuteGnuplotCommand(BuildGnuplotCommand(variancePlot));
+    commands.push_back(BuildGnuplotCommand(variancePlot));
   }
+  return commands;
 }
 
 std::unordered_map<std::size_t, double> BuildVarianceByFaultCountFromCollatedData(

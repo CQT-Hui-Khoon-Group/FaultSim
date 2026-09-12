@@ -470,9 +470,24 @@ std::string BuildGnuplotCommand(
 ///
 /// @param gnuplotCommands Full GNUplot command string.
 /// @note GNUplot must be installed and accessible on system PATH.
-/// @note Pipe-opening failure is reported to stderr. Write and process exit statuses are not checked.
+/// @details Serializes pipe creation and marks each input stream close-on-exec so concurrent
+///          renderers do not retain one another's input pipes. Rendering proceeds independently.
+/// @throws std::runtime_error If pipe setup, writing, or the renderer exit status indicates failure.
 ////////////////////////////////////////////////////////////
 void ExecuteGnuplotCommand(
     const std::string& gnuplotCommands);
+
+////////////////////////////////////////////////////////////
+/// @brief Executes independent gnuplot scripts after their input files have been closed.
+/// @details Uses parallel execution when requested, waits for all scripts, and reports
+///          the first captured failure in input order. Scripts must write distinct outputs.
+///          An empty queue does nothing; a captured failure does not cancel other scripts.
+///          Uses @c par rather than @c par_unseq because renderer launch locks a mutex
+///          and process I/O blocks.
+/// @param commands Complete scripts referencing immutable input files.
+/// @param parallel Whether independent rendering processes may run concurrently.
+/// @throws std::runtime_error If any renderer fails.
+////////////////////////////////////////////////////////////
+void ExecuteGnuplotCommands(const std::vector<std::string>& commands, bool parallel);
 
 #endif  // VISUALIZATION_HPP

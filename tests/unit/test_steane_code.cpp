@@ -137,6 +137,9 @@ std::size_t CountMeasurementOperations(
 /// @return Persistent list of signed X, Y, and Z eigenstate labels.
 ////////////////////////////////////////////////////////////
 const std::vector<std::string>& MemoryPauliEigenstates() {
+  ////////////////////////////////////////////////////////////
+  /// @brief Six signed Pauli eigenstate labels used for logical-memory checks.
+  ////////////////////////////////////////////////////////////
   static const std::vector<std::string> eigenstates = {
       "+X", "-X", "+Y", "-Y", "+Z", "-Z"};
   return eigenstates;
@@ -147,6 +150,10 @@ const std::vector<std::string>& MemoryPauliEigenstates() {
 ////////////////////////////////////////////////////////////
 class SteaneBodyOnlyDecodeAccessor : public SteaneCode {
  public:
+  ////////////////////////////////////////////////////////////
+  /// @brief Inherit Steane-code construction for body-only decoding tests.
+  /// @copydetails SteaneCode::SteaneCode
+  ////////////////////////////////////////////////////////////
   using SteaneCode::SteaneCode;
 
   ////////////////////////////////////////////////////////////
@@ -191,6 +198,10 @@ class SteaneBodyOnlyDecodeAccessor : public SteaneCode {
 ////////////////////////////////////////////////////////////
 class SteaneExactObservableAccessor : public SteaneCode {
  public:
+  ////////////////////////////////////////////////////////////
+  /// @brief Inherit Steane-code construction for observable diagnostics.
+  /// @copydetails SteaneCode::SteaneCode
+  ////////////////////////////////////////////////////////////
   using SteaneCode::SteaneCode;
 
   ////////////////////////////////////////////////////////////

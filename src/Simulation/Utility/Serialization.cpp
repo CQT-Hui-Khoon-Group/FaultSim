@@ -267,6 +267,9 @@ std::vector<std::string> BuildSerializedFaultOperationLabelTable() {
 }
 
 const std::vector<std::string>& GetSerializedFaultOperationLabelTable() {
+  ////////////////////////////////////////////////////////////
+  /// @brief Shared sorted operation-label table defining serialized fault label indices.
+  ////////////////////////////////////////////////////////////
   static const std::vector<std::string> labels = BuildSerializedFaultOperationLabelTable();
   return labels;
 }
@@ -282,6 +285,9 @@ std::unordered_map<std::string, std::uint16_t> BuildSerializedStringIndexMap(
 }
 
 const std::unordered_map<std::string, std::uint16_t>& GetSerializedFaultOperationLabelIndexMap() {
+  ////////////////////////////////////////////////////////////
+  /// @brief Shared reverse lookup from operation labels to their serialized indices.
+  ////////////////////////////////////////////////////////////
   static const std::unordered_map<std::string, std::uint16_t> indices =
       BuildSerializedStringIndexMap(GetSerializedFaultOperationLabelTable());
   return indices;

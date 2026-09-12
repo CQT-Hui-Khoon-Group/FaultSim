@@ -812,7 +812,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     /// @brief Computes the search offset immediately after bound initialization measurements.
     ///
     /// @return Largest bound initialization cycle plus one, or zero if none is bound.
-    ////////////////////////////////////////////////////////////
+    ///////////////////////////////////////////
     std::uint64_t GetBodySyndromeMeasurementCycleOffset() const;
 
     ///////////////////////////////////////////
@@ -838,7 +838,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     /// block's registered syndrome order.
     ///
     /// @param state Simulator after the encoded logical body has been executed.
-    ////////////////////////////////////////////////////////////
+    ///////////////////////////////////////////
     void EnsureBodySyndromeMeasurementCyclesBound(
         const Simulator& state) const;
 

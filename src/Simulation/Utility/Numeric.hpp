@@ -132,13 +132,22 @@ Target CheckedIntegerCast(
   static_assert(!std::is_same_v<std::remove_cv_t<Target>, bool>, "CheckedIntegerCast target must not be bool");
   static_assert(!std::is_same_v<std::remove_cv_t<Source>, bool>, "CheckedIntegerCast source must not be bool");
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Representable bounds of the destination integer type.
+  ////////////////////////////////////////////////////////////
   using TargetLimits = std::numeric_limits<Target>;
+  ////////////////////////////////////////////////////////////
+  /// @brief Representable bounds of the source integer type.
+  ////////////////////////////////////////////////////////////
   using SourceLimits = std::numeric_limits<Source>;
 
   if constexpr (std::is_signed_v<Source> && std::is_unsigned_v<Target>) {
     if (value < 0) {
       throw std::overflow_error(context + ": value is negative and cannot fit the unsigned destination type");
     }
+    ////////////////////////////////////////////////////////////
+    /// @brief Unsigned source type used to compare a nonnegative value with the destination bound.
+    ////////////////////////////////////////////////////////////
     using UnsignedSource = std::make_unsigned_t<Source>;
     if constexpr (sizeof(Target) < sizeof(Source)) {
       if (static_cast<UnsignedSource>(value) > static_cast<UnsignedSource>(TargetLimits::max())) {

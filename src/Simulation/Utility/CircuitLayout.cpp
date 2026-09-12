@@ -162,6 +162,9 @@ CircuitLayout ExpandCliffordCircuitToPrimitiveExecutionLayout(
 std::size_t CountLeadingRegisterWidePauliResets(
     const CircuitLayout& layout,
     const std::vector<QubitCoordinates>& orderedQubits) {
+  ////////////////////////////////////////////////////////////
+  /// @brief Positive- and negative-eigenstate Pauli reset labels accepted as leading preparation.
+  ////////////////////////////////////////////////////////////
   static const std::vector<std::string> prep = {"RZ", "RX", "RY", "R_Z", "R_X", "R_Y"};
   std::size_t index = 0;
   while (index < layout.size()) {

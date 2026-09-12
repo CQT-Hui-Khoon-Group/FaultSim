@@ -19,6 +19,7 @@
 #include <cmath>
 #include <execution>
 #include <filesystem>
+#include <iterator>
 #include <limits>
 #include <numeric>
 #include <optional>
@@ -147,20 +148,24 @@ void Experiment::Run(
 
   batchData.clear();
   batchRejectedConfigurations.clear();
-  for (const auto& threadResults : partialResults) {
-    for (const auto& runResult : threadResults) {
-      for (const auto& [decoder, circuitData] : runResult.acceptedTrials) {
-        for (const auto& [circuitConfig, trialData] : circuitData) {
-          batchData[decoder][circuitConfig].push_back(trialData);
+  for (auto& threadResults : partialResults) {
+    for (auto& runResult : threadResults) {
+      for (auto& [decoder, circuitData] : runResult.acceptedTrials) {
+        for (auto& [circuitConfig, trialData] : circuitData) {
+          batchData[decoder][circuitConfig].push_back(std::move(trialData));
         }
       }
-      for (const auto& [decoder, circuitData] : runResult.rejectedConfigurations) {
-        for (const auto& [circuitConfig, configurations] : circuitData) {
+      for (auto& [decoder, circuitData] : runResult.rejectedConfigurations) {
+        for (auto& [circuitConfig, configurations] : circuitData) {
           auto& destination = batchRejectedConfigurations[decoder][circuitConfig];
-          destination.insert(
-              destination.end(),
-              configurations.begin(),
-              configurations.end());
+          if (destination.empty()) {
+            destination = std::move(configurations);
+          } else {
+            destination.insert(
+                destination.end(),
+                std::make_move_iterator(configurations.begin()),
+                std::make_move_iterator(configurations.end()));
+          }
         }
       }
     }

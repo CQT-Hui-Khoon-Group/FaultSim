@@ -396,6 +396,9 @@ FindCertifiedStochasticApproximation(
     return bestCandidate;
   }
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Candidate left-component probabilities when searching two-label diluted mixtures.
+  ////////////////////////////////////////////////////////////
   static constexpr std::array<double, 9> MIXTURE_WEIGHTS = {
       0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9};
   for (std::size_t leftIndex = 0;
@@ -629,11 +632,17 @@ Eigen::VectorXd SolveConicProblemWithSCS(
 const std::unordered_map<std::string, CircuitLayout>& GetStabilizerChannelCircuitLayouts(
     std::size_t numQubits) {
   if (numQubits == 1) {
+    ////////////////////////////////////////////////////////////
+    /// @brief Lazily constructed single-qubit stabilizer-channel circuits, keyed by operation label.
+    ////////////////////////////////////////////////////////////
     static const std::unordered_map<std::string, CircuitLayout> singleQubitCircuits =
         ConstructStabilizerChannelCircuitLayouts(1);
     return singleQubitCircuits;
   }
   if (numQubits == 2) {
+    ////////////////////////////////////////////////////////////
+    /// @brief Lazily constructed two-qubit stabilizer-channel circuits, keyed by operation label.
+    ////////////////////////////////////////////////////////////
     static const std::unordered_map<std::string, CircuitLayout> twoQubitCircuits =
         ConstructStabilizerChannelCircuitLayouts(2);
     return twoQubitCircuits;
@@ -680,6 +689,9 @@ const CircuitLayout& GetGhzCircuitLayout(std::size_t n) {
     throw std::invalid_argument(
         "GetGhzCircuitLayout: n must be in [2, 9], got " + std::to_string(n));
   }
+  ////////////////////////////////////////////////////////////
+  /// @brief Shared GHZ preparation layouts indexed by qubit count minus two.
+  ////////////////////////////////////////////////////////////
   static const std::array<CircuitLayout, 8> ghzCircuitLayouts = [] {
     std::array<CircuitLayout, 8> layouts{};
     for (std::size_t qubitCount = 2; qubitCount <= 9; ++qubitCount) {
@@ -743,6 +755,9 @@ std::unordered_map<std::string, Eigen::MatrixXcd> GetPauliOperators(
 }
 
 const std::unordered_map<std::string, Eigen::MatrixXcd>& GetSingleQubitCliffordOperators() {
+  ////////////////////////////////////////////////////////////
+  /// @brief Shared single-qubit Clifford matrices keyed by canonical operation label.
+  ////////////////////////////////////////////////////////////
   static const std::unordered_map<std::string, Eigen::MatrixXcd> singleQubitCliffordOperators = [] {
     const std::unordered_map<std::string, Eigen::MatrixXcd> hadamardGroup = {
         {"I", I},
@@ -787,6 +802,9 @@ const std::unordered_map<std::string, Eigen::MatrixXcd>& GetSingleQubitCliffordO
 }
 
 const std::unordered_map<std::string, Eigen::MatrixXcd>& GetTwoQubitCliffordOperators() {
+  ////////////////////////////////////////////////////////////
+  /// @brief Shared two-qubit Clifford matrices keyed by canonical operation label.
+  ////////////////////////////////////////////////////////////
   static const std::unordered_map<std::string, Eigen::MatrixXcd> twoQubitCliffordOperators = [] {
     const auto singleQubitCliffordOperators = GetSingleQubitCliffordOperators();
     std::unordered_map<std::string, Eigen::MatrixXcd> operators;
@@ -1258,6 +1276,9 @@ std::pair<std::unordered_map<std::string, std::complex<double>>, double> Decompo
   };
   const std::vector<std::pair<std::string, Eigen::MatrixXcd>>* sortedCliffordOperatorsPtr = nullptr;
   if (numQubits == 1) {
+    ////////////////////////////////////////////////////////////
+    /// @brief Single-qubit Clifford basis ordered by label for consistent decomposition columns.
+    ////////////////////////////////////////////////////////////
     static const std::vector<std::pair<std::string, Eigen::MatrixXcd>> sortedCliffordOperators1Q = [] {
       std::vector<std::pair<std::string, Eigen::MatrixXcd>> sorted;
       sorted.reserve(GetSingleQubitCliffordOperators().size());
@@ -1274,6 +1295,9 @@ std::pair<std::unordered_map<std::string, std::complex<double>>, double> Decompo
     }();
     sortedCliffordOperatorsPtr = &sortedCliffordOperators1Q;
   } else if (numQubits == 2) {
+    ////////////////////////////////////////////////////////////
+    /// @brief Two-qubit Clifford basis ordered by label for consistent decomposition columns.
+    ////////////////////////////////////////////////////////////
     static const std::vector<std::pair<std::string, Eigen::MatrixXcd>> sortedCliffordOperators2Q = [] {
       std::vector<std::pair<std::string, Eigen::MatrixXcd>> sorted;
       sorted.reserve(GetTwoQubitCliffordOperators().size());
@@ -1455,6 +1479,9 @@ std::vector<std::pair<std::unordered_map<std::string, std::complex<double>>, dou
 }
 
 const std::unordered_map<std::string, Eigen::MatrixXd>& GetSingleQubitStabilizerChannelPTMs() {
+  ////////////////////////////////////////////////////////////
+  /// @brief Shared single-qubit stabilizer-channel Pauli transfer matrices keyed by label.
+  ////////////////////////////////////////////////////////////
   static const std::unordered_map<std::string, Eigen::MatrixXd> singleQubitStabilizerChannelPTMs = [] {
     std::unordered_map<std::string, Eigen::MatrixXd> ptms;
     for (const auto& [cliffordLabel, cliffordOperator] : GetSingleQubitCliffordOperators()) {
@@ -1479,6 +1506,9 @@ const std::unordered_map<std::string, Eigen::MatrixXd>& GetSingleQubitStabilizer
 }
 
 const std::unordered_map<std::string, Eigen::MatrixXd>& GetTwoQubitStabilizerChannelPTMs() {
+  ////////////////////////////////////////////////////////////
+  /// @brief Shared two-qubit stabilizer-channel Pauli transfer matrices keyed by label.
+  ////////////////////////////////////////////////////////////
   static const std::unordered_map<std::string, Eigen::MatrixXd> twoQubitStabilizerChannelPTMs = [] {
     std::unordered_map<std::string, Eigen::MatrixXd> ptms;
     for (const auto& [cliffordLabel, cliffordOperator] : GetTwoQubitCliffordOperators()) {
@@ -1636,7 +1666,13 @@ std::vector<Eigen::MatrixXcd> ConstructKrausFromChoi(
   const Eigen::MatrixXcd skewHermitian = choi - choi.adjoint();
   const double skewNorm = skewHermitian.norm();
   const double choiNorm = choi.norm();
+  ////////////////////////////////////////////////////////////
+  /// @brief Relative tolerance for the Choi matrix's skew-Hermitian Frobenius norm.
+  ////////////////////////////////////////////////////////////
   static constexpr double hermitianRelTol = 1e-11;
+  ////////////////////////////////////////////////////////////
+  /// @brief Absolute floor for the Choi Hermiticity tolerance.
+  ////////////////////////////////////////////////////////////
   static constexpr double hermitianAbsTol = 1e-14;
   const double hermitianThreshold = std::max(hermitianAbsTol, hermitianRelTol * std::max(choiNorm, hermitianAbsTol));
   if (skewNorm > hermitianThreshold) {
@@ -1657,7 +1693,13 @@ std::vector<Eigen::MatrixXcd> ConstructKrausFromChoi(
   const Eigen::MatrixXcd eigenVectors = ces.eigenvectors();
 
   const double maxAbsEigenvalue = eigenValues.cwiseAbs().maxCoeff();
+  ////////////////////////////////////////////////////////////
+  /// @brief Relative allowance for negative eigenvalues of the dimension-scaled Hermitian Choi matrix.
+  ////////////////////////////////////////////////////////////
   static constexpr double psdRelativeTol = 1e-10;
+  ////////////////////////////////////////////////////////////
+  /// @brief Absolute floor for the negative-eigenvalue allowance.
+  ////////////////////////////////////////////////////////////
   static constexpr double psdAbsoluteTol = 1e-14;
   const double psdFloor =
       -std::max(psdAbsoluteTol, psdRelativeTol * std::max(1.0, maxAbsEigenvalue));

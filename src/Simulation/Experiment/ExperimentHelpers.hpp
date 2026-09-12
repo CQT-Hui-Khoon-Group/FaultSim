@@ -61,7 +61,13 @@ std::size_t CollectBootstrapSamples(
     Fit fit,
     Accept accept,
     ExecutionPolicy executionPolicy = std::execution::par) {
+  ////////////////////////////////////////////////////////////
+  /// @brief Prepared input passed to one bootstrap fit.
+  ////////////////////////////////////////////////////////////
   using Input = std::invoke_result_t<Prepare>;
+  ////////////////////////////////////////////////////////////
+  /// @brief Fit result passed to the acceptance callback.
+  ////////////////////////////////////////////////////////////
   using Result = std::invoke_result_t<Fit, Input>;
   std::size_t acceptedCount = 0;
   std::size_t attemptCount = 0;

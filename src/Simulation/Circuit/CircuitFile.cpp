@@ -411,6 +411,9 @@ std::vector<QubitCoordinates> ParseStimTargets(
 
 bool IsKnownNonCliffordStimGate(
     const std::string& gateName) {
+  ////////////////////////////////////////////////////////////
+  /// @brief Stim gate names explicitly rejected by this importer, including unsupported Clifford forms.
+  ////////////////////////////////////////////////////////////
   static const std::unordered_set<std::string> nonCliffordStimGates = {
       "T", "T_DAG", "SQRT_Y", "SQRT_Y_DAG", "SQRT_Z", "SQRT_Z_DAG",
       "CCX", "CCZ", "TOFFOLI", "ISWAP", "RZ", "MXX", "MYY", "MZZ"};
@@ -420,6 +423,9 @@ bool IsKnownNonCliffordStimGate(
 std::string MapStimGate(
     const std::string& gateName,
     std::size_t numTargets) {
+  ////////////////////////////////////////////////////////////
+  /// @brief Supported Stim gate spellings mapped to FaultSim operation labels.
+  ////////////////////////////////////////////////////////////
   static const std::unordered_map<std::string, std::string> gateMap = {
       {"I", "I"},
       {"H", "H"},
@@ -528,6 +534,9 @@ CircuitLayout ParseStimCircuit(
 
 bool IsKnownNonCliffordQasmGate(
     const std::string& gateName) {
+  ////////////////////////////////////////////////////////////
+  /// @brief QASM gate names rejected without parameter-dependent Clifford simplification.
+  ////////////////////////////////////////////////////////////
   static const std::unordered_set<std::string> nonCliffordQasmGates = {
       "T", "TDG", "U", "U1", "U2", "U3", "P", "PHASE",
       "RX", "RY", "RZ", "CCX", "CCZ", "CSWAP", "CP", "CRX", "CRY", "CRZ",
@@ -539,7 +548,13 @@ std::vector<QubitCoordinates> ResolveQasmOperand(
     const std::string& operand,
     const RegisterSizes& qubitRegisters,
     const RegisterOffsets& qubitRegisterOffsets) {
+  ////////////////////////////////////////////////////////////
+  /// @brief Captures a QASM register name and one decimal element index.
+  ////////////////////////////////////////////////////////////
   static const std::regex indexedRegisterRegex(R"(^([A-Za-z_][A-Za-z0-9_]*)\[(\d+)\]$)");
+  ////////////////////////////////////////////////////////////
+  /// @brief Recognizes a whole-register QASM operand.
+  ////////////////////////////////////////////////////////////
   static const std::regex plainRegisterRegex(R"(^[A-Za-z_][A-Za-z0-9_]*$)");
   std::smatch match;
   const std::string trimmedOperand = Trim(operand);
@@ -653,16 +668,49 @@ CircuitLayout ParseQasmCircuit(
     throw std::invalid_argument("CircuitFile: unterminated QASM statement in '" + filePath.string() + "'");
   }
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Recognizes an OPENQASM version declaration.
+  ////////////////////////////////////////////////////////////
   static const std::regex openQasmRegex(R"(^OPENQASM\s+[0-9]+(\.[0-9]+)?$)", std::regex::icase);
+  ////////////////////////////////////////////////////////////
+  /// @brief Recognizes a quoted QASM include directive.
+  ////////////////////////////////////////////////////////////
   static const std::regex includeRegex(R"(^include\s+\"[^\"]+\"$)", std::regex::icase);
+  ////////////////////////////////////////////////////////////
+  /// @brief Captures the kind, name, and size of a QASM 2 register declaration.
+  ////////////////////////////////////////////////////////////
   static const std::regex legacyRegisterRegex(R"(^(qreg|creg)\s+([A-Za-z_][A-Za-z0-9_]*)\[(\d+)\]$)", std::regex::icase);
+  ////////////////////////////////////////////////////////////
+  /// @brief Captures the kind, size, and name of a QASM 3 register declaration.
+  ////////////////////////////////////////////////////////////
   static const std::regex modernRegisterRegex(R"(^(qubit|bit)\[(\d+)\]\s+([A-Za-z_][A-Za-z0-9_]*)$)", std::regex::icase);
+  ////////////////////////////////////////////////////////////
+  /// @brief Captures quantum source and classical destination in arrow-form measurement.
+  ////////////////////////////////////////////////////////////
   static const std::regex measureArrowRegex(R"(^measure\s+(.+)\s*->\s*(.+)$)", std::regex::icase);
+  ////////////////////////////////////////////////////////////
+  /// @brief Captures classical destination and quantum source in assignment-form measurement.
+  ////////////////////////////////////////////////////////////
   static const std::regex measureAssignRegex(R"(^(.+)\s*=\s*measure\s+(.+)$)", std::regex::icase);
+  ////////////////////////////////////////////////////////////
+  /// @brief Captures the quantum operand of a reset instruction.
+  ////////////////////////////////////////////////////////////
   static const std::regex resetRegex(R"(^reset\s+(.+)$)", std::regex::icase);
+  ////////////////////////////////////////////////////////////
+  /// @brief Recognizes barrier statements used to delimit execution cycles.
+  ////////////////////////////////////////////////////////////
   static const std::regex barrierRegex(R"(^barrier\b.*$)", std::regex::icase);
+  ////////////////////////////////////////////////////////////
+  /// @brief Recognizes unsupported classical control-flow statements.
+  ////////////////////////////////////////////////////////////
   static const std::regex classicalControlRegex(R"(^(if|while|for|switch)\b.*$)", std::regex::icase);
+  ////////////////////////////////////////////////////////////
+  /// @brief Captures a parameterized gate's name, parameter text, and operands for validation.
+  ////////////////////////////////////////////////////////////
   static const std::regex parameterizedGateRegex(R"(^([A-Za-z_][A-Za-z0-9_]*)\s*\((.*)\)\s+(.+)$)");
+  ////////////////////////////////////////////////////////////
+  /// @brief Captures an unparameterized gate name and its operands.
+  ////////////////////////////////////////////////////////////
   static const std::regex gateRegex(R"(^([A-Za-z_][A-Za-z0-9_]*)\s+(.+)$)");
   std::smatch match;
 
@@ -742,6 +790,9 @@ CircuitLayout ParseQasmCircuit(
     const std::string gateName = ToUpperCopy(match[1].str());
     const std::vector<std::string> rawOperands = SplitCommaSeparated(match[2].str());
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Supported QASM gate spellings mapped to FaultSim labels and required arities.
+    ////////////////////////////////////////////////////////////
     static const std::unordered_map<std::string, std::pair<std::string, std::size_t>> qasmGateMap = {
         {"ID", {"I", 1}},
         {"I", {"I", 1}},

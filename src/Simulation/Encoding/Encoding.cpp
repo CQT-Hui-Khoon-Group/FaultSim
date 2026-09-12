@@ -31,15 +31,6 @@ Encoding::Encoding(
   } else if (encodingType == "None") {
     encodingBase = std::make_unique<None>(encodingArgs, simulatorIdentifier);
   }
-  ////////////////////////////////////////////////////////////
-  ///*************************************///
-  ///  Add more encoding types as needed  ///
-  ///*************************************///
-  /// else if (decoderName == "OtherEncoding") {
-  ///   encodingBase = std::make_unique<OtherEncoding>(encodingArgs);
-  /// }
-  ///************************************///
-  ////////////////////////////////////////////////////////////
   else {
     throw std::invalid_argument(
         "The specified encoding '" + encodingIdentifier +

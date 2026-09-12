@@ -154,9 +154,8 @@ class StabilizerState : public SimulatorBase {
         bool useInverseConjugation = false) const;
 
     ///////////////////////////////////////////
-    /// @brief Bring into scope the Evolve method from the base class.
-    ///
-    /// @param instructionCycleCircuits Ordered logical instruction-cycle layouts to apply.
+    /// @brief Expose base-class Evolve overloads alongside the noisy execution overrides.
+    /// @see SimulatorBase::Evolve for each overload's input and execution contract.
     ///////////////////////////////////////////
     using SimulatorBase::Evolve;
 
@@ -625,8 +624,12 @@ class StabilizerState : public SimulatorBase {
     ///////////////////////////////////////////
     /// @brief Applies native Stim measurements and returns outcomes.
     ///
-    /// Each qubit is peeked, collapsed, and recorded in list order so entanglement
-    /// is respected across the register (not a batch peek on the pre-collapse state).
+    /// Each qubit is collapsed and recorded in list order so entanglement and repeated
+    /// targets retain sequential semantics. Ordinary Z batches share one tableau transpose
+    /// when collapse is needed; each collapse determines its own random/deterministic status.
+    /// Other unforced measurements use native measurement gates; requested random branches
+    /// use kickback to select the required collapsed state. Conditioned sessions retain
+    /// per-target peeking and branch records rather than sharing the ordinary Z batch path.
     ///
     /// @param gate Stim measurement gate (@c M, @c MX, or @c MY).
     /// @param qubits Backend qubit indices in circuit order.

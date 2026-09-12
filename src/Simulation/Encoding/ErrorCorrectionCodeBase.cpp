@@ -76,13 +76,15 @@ EncodingRunResult ErrorCorrectionCodeBase::Run(
 
   for (const auto& [initialization, observableConfigs] : circuitConfigurations) {
     const auto& prepared = *preparedEncodedCircuits.at(initialization);
-    Simulator state(simulatorIdentifier, encodedQubitCount);
-    if (noisyInitalization) state().RegisterQubits(prepared.coordinates);
+    Simulator state;
 
     std::size_t endingCycleIndex = encodedCircuitRef.size();
     if (!noisyInitalization) {
       state = encodedIdealInitalizationStates.at(initialization);
       state.ReseedMeasurementRNG();
+    } else {
+      state = Simulator(simulatorIdentifier, encodedQubitCount);
+      state().RegisterQubits(prepared.coordinates);
     }
 
     if (noisyObservables) {
@@ -255,9 +257,9 @@ const std::vector<FaultEvent>& ErrorCorrectionCodeBase::GetFaultOutcomesForConte
     const std::string& circuitIdentifier,
     const PauliEigenstate& initialization,
     const PauliOperator& observable) const {
-  // Fault-outcome construction writes a shared cache artifact and temporarily materializes
-  // decoder-training state. Serialize cold-cache access so concurrent decoder contexts cannot
-  // read a partially written artifact or mutate the same training maps simultaneously.
+  ////////////////////////////////////////////////////////////
+  /// @brief Serializes fault-outcome cache access and construction of shared decoder-training state.
+  ////////////////////////////////////////////////////////////
   static std::mutex faultOutcomesCacheMutex;
   const std::lock_guard cacheLock(faultOutcomesCacheMutex);
 
@@ -637,6 +639,9 @@ std::vector<FaultOutcome> ErrorCorrectionCodeBase::BuildFaultConfigurationOutcom
     }
   }
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Outcome parity paired with its probability weight.
+  ////////////////////////////////////////////////////////////
   using WeightedParity = std::pair<OutcomeParity, double>;
   std::map<std::string, WeightedParity> outcomeClasses;
   outcomeClasses.emplace(

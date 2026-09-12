@@ -174,6 +174,9 @@ void EncodingBase::EncodeCircuits(
 }
 
 const std::unordered_map<char, std::uint16_t>& EncodingBase::GetCorrectionCapacities() const {
+  ////////////////////////////////////////////////////////////
+  /// @brief Stable empty capacity map returned when no correction capacities are provided.
+  ////////////////////////////////////////////////////////////
   static const std::unordered_map<char, std::uint16_t> empty;
   return empty;
 }
@@ -203,6 +206,9 @@ const std::vector<FaultEvent>& EncodingBase::GetFaultOutcomes(
     const std::string& circuitIdentifier) const {
   (void)(noise);
   (void)(circuitIdentifier);
+  ////////////////////////////////////////////////////////////
+  /// @brief Stable empty event collection returned by the base fault-outcome implementation.
+  ////////////////////////////////////////////////////////////
   static const std::vector<FaultEvent> empty;
   return empty;
 }

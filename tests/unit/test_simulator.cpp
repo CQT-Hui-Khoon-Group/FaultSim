@@ -44,6 +44,7 @@ class PreparedNoneProbe : public None {
   public:
     ////////////////////////////////////////////////////////////
     /// @brief Uses the existing direct-encoding constructor.
+    /// @copydetails None::None
     ////////////////////////////////////////////////////////////
     using None::None;
     ////////////////////////////////////////////////////////////
@@ -362,6 +363,198 @@ std::vector<bool> SamplePlusStateMeasurementSequence(
 }
 
 }  // namespace
+
+////////////////////////////////////////////////////////////
+/// @brief Ordinary and recording-only GHZ readout preserve conditional probabilities and collapsed states.
+///
+/// A repeated readout call exercises deterministic measurement after collapse. A forced-branch
+/// execution supplies an independent state comparison for each sampled outcome.
+////////////////////////////////////////////////////////////
+TEST(SimulatorMeasurementTest, UnforcedMeasurementsMatchForcedBranchStates) {
+  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
+    for (const char axis : {'X', 'Y', 'Z'}) {
+      SCOPED_TRACE(backend + " " + axis);
+      Simulator initial(backend, 3);
+      CircuitLayout preparation = {{{"H", {{0}}}}, {{"CNOT", {{0}, {1}}}}, {{"CNOT", {{1}, {2}}}}};
+      if (axis != 'Z') preparation.push_back({{"H", {{0}, {1}, {2}}}});
+      if (axis == 'Y') preparation.push_back({{"S", {{0}, {1}, {2}}}});
+      initial().Evolve(preparation);
+      const auto Measure = [&](Simulator& simulator) {
+        const std::vector<std::uint64_t> targets = {2, 0, 1};
+        auto outcomes = axis == 'X' ? simulator().MX(targets) :
+            (axis == 'Y' ? simulator().MY(targets) : simulator().MZ(targets));
+        const auto repeated = axis == 'X' ? simulator().MX({2}) :
+            (axis == 'Y' ? simulator().MY({2}) : simulator().MZ({2}));
+        outcomes.push_back(repeated.at(0));
+        return outcomes;
+      };
+      for (const bool recording : {false, true}) {
+        std::size_t negativeCount = 0;
+        for (std::size_t sample = 0; sample < 128; ++sample) {
+          Simulator observed = initial;
+          observed.ReseedMeasurementRNG(1900 + sample);
+          if (recording) observed().BeginConditionedMeasurements();
+          const auto outcomes = Measure(observed);
+          ASSERT_EQ(outcomes.size(), 4u);
+          EXPECT_EQ(std::abs(outcomes.front()), 2);
+          const std::int8_t eigenvalue = outcomes.front() < 0 ? -1 : 1;
+          negativeCount += eigenvalue < 0;
+          for (std::size_t index = 1; index < outcomes.size(); ++index) EXPECT_EQ(outcomes[index], eigenvalue);
+          if (recording) {
+            const auto records = observed().EndConditionedMeasurements();
+            ASSERT_EQ(records.size(), outcomes.size());
+            for (std::size_t index = 0; index < records.size(); ++index) {
+              EXPECT_EQ(records[index].measurementEigenvalue, eigenvalue);
+              EXPECT_FALSE(records[index].resetMeasurement);
+              EXPECT_EQ(records[index].branchDecisionIndex, index == 0 ? std::optional<std::size_t>{0} : std::nullopt);
+              EXPECT_NEAR(records[index].plusProbability, index == 0 ? 0.5 : (eigenvalue > 0 ? 1.0 : 0.0), 1e-12);
+              EXPECT_NEAR(records[index].minusProbability, 1.0 - records[index].plusProbability, 1e-12);
+            }
+          }
+          Simulator reference = initial;
+          reference().BeginConditionedMeasurements({eigenvalue});
+          EXPECT_EQ(Measure(reference), outcomes);
+          reference().EndConditionedMeasurements();
+          ExpectPreparedStateEqual(observed(), reference());
+        }
+        EXPECT_GT(negativeCount, 32u);
+        EXPECT_LT(negativeCount, 96u);
+      }
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Stim measurement batches retain sequential semantics for repeated targets in each basis.
+////////////////////////////////////////////////////////////
+TEST(SimulatorMeasurementTest, StabilizerRepeatedTargetsMatchSequentialReadout) {
+  for (const char axis : {'X', 'Y', 'Z'}) {
+    for (const bool recording : {false, true}) {
+      Simulator batch("StabilizerState", 3);
+      batch().Evolve(CircuitLayout{{{"H", {{0}}}}, {{"CNOT", {{0}, {1}}}}, {{"CNOT", {{1}, {2}}}}});
+      if (axis != 'Z') batch().H({0, 1, 2});
+      if (axis == 'Y') batch().S({0, 1, 2});
+      batch.ReseedMeasurementRNG(123);
+      Simulator sequential = batch;
+      if (recording) {
+        batch().BeginConditionedMeasurements();
+        sequential().BeginConditionedMeasurements();
+      }
+      const auto Measure = [&](Simulator& state, const std::vector<std::uint64_t>& targets) {
+        if (axis == 'X') return state().MX(targets);
+        if (axis == 'Y') return state().MY(targets);
+        return state().MZ(targets);
+      };
+      const std::vector<std::uint64_t> targets = {2, 0, 2, 1};
+      const auto observed = Measure(batch, targets);
+      std::vector<std::int8_t> expected;
+      for (const auto target : targets) expected.push_back(Measure(sequential, {target}).at(0));
+      EXPECT_EQ(observed, expected);
+      if (recording) {
+        const auto first = batch().EndConditionedMeasurements();
+        const auto second = sequential().EndConditionedMeasurements();
+        ASSERT_EQ(first.size(), second.size());
+        for (std::size_t index = 0; index < first.size(); ++index) {
+          EXPECT_EQ(first[index].measurementEigenvalue, second[index].measurementEigenvalue);
+          EXPECT_EQ(first[index].branchDecisionIndex, second[index].branchDecisionIndex);
+          EXPECT_DOUBLE_EQ(first[index].plusProbability, second[index].plusProbability);
+          EXPECT_DOUBLE_EQ(first[index].minusProbability, second[index].minusProbability);
+        }
+      }
+      ExpectPreparedStateEqual(batch(), sequential());
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Ordinary Z batches match recorded sequential readout, including RNG continuation across tableau blocks.
+////////////////////////////////////////////////////////////
+TEST(SimulatorMeasurementTest, ZBatchPreservesSequentialStateAndRandomStream) {
+  for (const std::size_t width : {3u, 65u, 130u}) {
+    for (const bool deterministic : {false, true}) {
+      for (std::uint64_t seed = 0; seed < 12; ++seed) {
+        SCOPED_TRACE(std::to_string(width) + ":" + std::to_string(deterministic) + ":" + std::to_string(seed));
+        Simulator batch("StabilizerState", width);
+        for (std::size_t index = 0; index < width; index += 3) {
+          if (!deterministic) batch().H({index});
+          else batch().X({index});
+          if (index + 1 < width) batch().CNOT({index, index + 1});
+        }
+        batch.ReseedMeasurementRNG(seed);
+        Simulator reference = batch;
+        std::vector<std::uint64_t> targets;
+        for (std::size_t index = width; index > 0; --index) targets.push_back(index - 1);
+        targets.push_back(width - 1);
+        targets.push_back(0);
+        reference().BeginConditionedMeasurements();
+        std::vector<std::int8_t> expected;
+        for (const auto target : targets) expected.push_back(reference().MZ({target}).at(0));
+        const auto records = reference().EndConditionedMeasurements();
+        const auto observed = batch().MZ(targets);
+        ASSERT_EQ(observed, expected);
+        ASSERT_EQ(records.size(), targets.size());
+        for (std::size_t index = 0; index < targets.size(); ++index) {
+          EXPECT_EQ(std::abs(observed[index]), records[index].branchDecisionIndex.has_value() ? 2 : 1);
+        }
+        EXPECT_EQ(std::string(static_cast<const StabilizerState&>(batch())), std::string(static_cast<const StabilizerState&>(reference())));
+        EXPECT_TRUE(batch().MZ({}).empty());
+        for (std::size_t index = 0; index < width; ++index) {
+          batch().H({index});
+          reference().H({index});
+        }
+        reference().BeginConditionedMeasurements();
+        expected.clear();
+        for (const auto target : targets) expected.push_back(reference().MZ({target}).at(0));
+        reference().EndConditionedMeasurements();
+        EXPECT_EQ(batch().MZ(targets), expected);
+        EXPECT_EQ(std::string(static_cast<const StabilizerState&>(batch())), std::string(static_cast<const StabilizerState&>(reference())));
+      }
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A supplied branch prefix leaves later branches random and records reset measurements separately.
+////////////////////////////////////////////////////////////
+TEST(SimulatorMeasurementTest, PartialConditioningPreservesRandomBranchesAndResetRecords) {
+  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
+    SCOPED_TRACE(backend);
+    bool sawPositive = false;
+    bool sawNegative = false;
+    for (std::size_t sample = 0; sample < 64; ++sample) {
+      Simulator state(backend, 3);
+      state().Evolve(CircuitLayout{{{"H", {{0}, {1}, {2}}}}});
+      state.ReseedMeasurementRNG(2800 + sample);
+      state().BeginConditionedMeasurements({-1});
+      const auto outcomes = state().MZ({0, 0, 1});
+      ASSERT_EQ(outcomes.size(), 3u);
+      EXPECT_EQ(outcomes[0], -2);
+      EXPECT_EQ(outcomes[1], -1);
+      EXPECT_EQ(std::abs(outcomes[2]), 2);
+      sawPositive |= outcomes[2] > 0;
+      sawNegative |= outcomes[2] < 0;
+      state().RZ({2});
+      EXPECT_EQ(state().MZ({2}).at(0), 1);
+      const auto records = state().EndConditionedMeasurements();
+      ASSERT_EQ(records.size(), 5u);
+      EXPECT_EQ(records[0].branchDecisionIndex, 0u);
+      EXPECT_FALSE(records[1].branchDecisionIndex.has_value());
+      EXPECT_EQ(records[2].branchDecisionIndex, 1u);
+      EXPECT_EQ(records[3].branchDecisionIndex, 2u);
+      EXPECT_TRUE(records[3].resetMeasurement);
+      EXPECT_FALSE(records[4].resetMeasurement);
+      EXPECT_FALSE(records[4].branchDecisionIndex.has_value());
+      for (const std::size_t index : {0u, 2u, 3u}) {
+        EXPECT_DOUBLE_EQ(records[index].plusProbability, 0.5);
+        EXPECT_DOUBLE_EQ(records[index].minusProbability, 0.5);
+      }
+      EXPECT_DOUBLE_EQ(records[1].minusProbability, 1.0);
+      EXPECT_DOUBLE_EQ(records[4].plusProbability, 1.0);
+    }
+    EXPECT_TRUE(sawPositive);
+    EXPECT_TRUE(sawNegative);
+  }
+}
 
 ///////////////////////////////////////////
 /// @brief Simulator construction and basic functionality

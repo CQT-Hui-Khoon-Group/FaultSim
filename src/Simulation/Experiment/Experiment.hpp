@@ -131,7 +131,8 @@ class Experiment {
     /// up to 100 times per run; exhausted runs are reported and skipped, so fewer results may
     /// be collected. Rejection-capable encodings may internally attempt additional fault configurations;
     /// those rejected configurations are retained separately in @c batchRejectedConfigurations.
-    /// Both batch containers are replaced when worker results are gathered.
+    /// Both batch containers are replaced when worker results are gathered. Completed worker
+    /// records transfer ownership to the batch, preserving decoder/circuit grouping and merge order.
     ///
     /// @param batchSize Number of encoding runs to execute.
     /// @param parallel Indicator for parallel execution (if true) or serial execution (if false).
