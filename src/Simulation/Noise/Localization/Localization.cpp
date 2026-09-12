@@ -28,15 +28,6 @@ Localization::Localization(
   } else if (localizationType == "LocalizationFile") {
     localizationBase = std::make_unique<LocalizationFile>(localizationArgs);
   }
-  ////////////////////////////////////////////////////////////
-  ///*************************************///
-  /// Add more localization types here    ///
-  ///*************************************///
-  /// else if (localizationName == "OtherLocalization") {
-  ///   localizationBase = std::make_unique<OtherLocalization>(localizationName, localizationArgs);
-  /// }
-  ///*************************************///
-  ////////////////////////////////////////////////////////////
   else {
     throw std::invalid_argument(
         "The specified localization '" + localizationScheme +

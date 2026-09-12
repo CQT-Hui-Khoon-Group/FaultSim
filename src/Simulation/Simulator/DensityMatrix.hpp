@@ -88,9 +88,8 @@ class DensityMatrix : public SimulatorBase {
     uint64_t GetNumQubits() const override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Bring into scope the Evolve method from the base class.
-    ///
-    /// @param instructionCycleCircuits Ordered logical instruction-cycle layouts to apply.
+    /// @brief Expose base-class Evolve overloads alongside the noisy execution overrides.
+    /// @see SimulatorBase::Evolve for each overload's input and execution contract.
     ////////////////////////////////////////////////////////////
     using SimulatorBase::Evolve;
 

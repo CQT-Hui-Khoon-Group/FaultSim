@@ -12,10 +12,12 @@
 #include <gtest/gtest.h>
 #include <Simulation/Circuit/Memory.hpp>
 #include <Simulation/Visualization/VisualizationHelpers.hpp>
+#include <test_paths.hpp>
 #include <algorithm>
 #include <cstdlib>
 #include <fstream>
 #include <filesystem>
+#include <iterator>
 #include <sstream>
 #include <unordered_set>
 
@@ -849,7 +851,7 @@ TEST_F(VisualizationTest, BuildGnuplotCommandDualAxisBarsAndErrorBars) {
 }
 
 ///////////////////////////////////////////
-/// @brief Smoke-test gnuplot execution, allowing reported gnuplot or pipe errors.
+/// @brief Gnuplot execution produces a nonempty PNG artifact.
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, ExecuteGnuplotCommand) {
     // Test with a simple gnuplot command that should not fail.
@@ -860,15 +862,96 @@ TEST_F(VisualizationTest, ExecuteGnuplotCommand) {
         "set output '" + outFile.string() + "'\n"
         "plot sin(x)\n";
     
-    // This might fail if gnuplot is not installed, but should not crash
-    try {
-        ExecuteGnuplotCommand(command);
-        // A normal return is accepted; this test does not check the output artifact.
-    } catch (const std::exception& e) {
-        // If gnuplot is not available, that's okay for testing
-        EXPECT_TRUE(std::string(e.what()).find("gnuplot") != std::string::npos ||
-                   std::string(e.what()).find("pipe") != std::string::npos);
+    ASSERT_NO_THROW(ExecuteGnuplotCommand(command));
+    ASSERT_TRUE(std::filesystem::exists(outFile));
+    EXPECT_GT(std::filesystem::file_size(outFile), 100u);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Sequential and parallel rendering preserve every independent output and its bytes.
+////////////////////////////////////////////////////////////
+TEST_F(VisualizationTest, RenderQueuePreservesSequentialOutputs) {
+    for (const bool parallel : {false, true}) {
+        EXPECT_NO_THROW(ExecuteGnuplotCommands({}, parallel));
+        std::vector<std::string> commands;
+        for (int index = 0; index < 8; ++index) {
+            const auto path = testDir / ((parallel ? "parallel" : "serial") + std::to_string(index) + ".png");
+            commands.push_back("set terminal pngcairo size 320,240\nset output '" + path.string() +
+                "'\nplot sin(x)+" + std::to_string(index) + "\n");
+        }
+        ASSERT_NO_THROW(ExecuteGnuplotCommands(commands, parallel));
     }
+    for (int index = 0; index < 8; ++index) {
+        std::ifstream serial(testDir / ("serial" + std::to_string(index) + ".png"), std::ios::binary);
+        std::ifstream parallel(testDir / ("parallel" + std::to_string(index) + ".png"), std::ios::binary);
+        const std::string expected{std::istreambuf_iterator<char>(serial), {}};
+        const std::string actual{std::istreambuf_iterator<char>(parallel), {}};
+        ASSERT_GT(expected.size(), 100u);
+        EXPECT_EQ(actual, expected);
+    }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Renderer failures are reported after the other independent jobs have completed.
+////////////////////////////////////////////////////////////
+TEST_F(VisualizationTest, RenderQueueReportsFailuresAfterJoining) {
+    EXPECT_THROW(ExecuteGnuplotCommand("undefined_faultsim_command\n"), std::runtime_error);
+    for (const bool parallel : {false, true}) {
+        const auto path = testDir / (parallel ? "completed_parallel.png" : "completed_serial.png");
+        const std::vector<std::string> commands{
+            "undefined_faultsim_command\n",
+            "set terminal pngcairo\nset output '" + path.string() + "'\nplot x\n"};
+        EXPECT_THROW(ExecuteGnuplotCommands(commands, parallel), std::runtime_error);
+        ASSERT_TRUE(std::filesystem::exists(path));
+        EXPECT_GT(std::filesystem::file_size(path), 100u);
+    }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Fault-count preparation closes data files without rendering; queued scripts produce both plots.
+////////////////////////////////////////////////////////////
+TEST_F(VisualizationTest, FaultCountPreparationDefersRendering) {
+    ApplyTestPathRedirects();
+    const auto configPath = testDir / "prepare.ini";
+    {
+        std::ofstream config(configPath);
+        config << "[CodeInit]\nCircuitLayouts = Memory(+Z)\nEncodings = None\n"
+               << "Noises = Depolarizing\nDecoders = Native\nSimulators = StabilizerState\n"
+               << "LogicalMetric = Infidelity\nPhysicalMetric = ChannelInfidelity(WRST)\n"
+               << "[CodeSim]\nBatchSize = 10\nConvergenceThreshold = 0.1\n"
+               << "MinPhysicalMetric = 1e-3\nMaxPhysicalMetric = 1e-3\nResolution = 1\n"
+               << "[DataProcessing]\nSweepFactors = FaultCount\nConfidenceLevel = 95\nEstimator = NIS\n"
+               << "Simulate = False\nCollate = False\nVisualize = False\n"
+               << "ResultsDirectory = " << GetTestResultsPath().string() << '\n'
+               << "DataDirectory = " << GetTestDataPath().string() << '\n'
+               << "LogsDirectory = " << GetTestLoggingPath().string() << '\n';
+    }
+    const std::string filename = configPath.string();
+    const char* argv[] = {"FaultSim", filename.c_str()};
+    const Configurator config(2, const_cast<char**>(argv));
+    const std::vector<std::vector<double>> probabilities{{0, 1, 2}, {0.7, 0.2, 0.1}};
+    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>> exact{
+        {"NIS", {{"Memory(+Z)", {{0, 1, 2}, {1, 0.5, 0.2}, {0, 0.01, 0.02}, {1, 0.3, 0.1}, {1, 0.7, 0.3}}}}}};
+    const auto commands = PrepareFaultCountPlotsForTarget(config, "Memory(+Z)", "None", "Depolarizing", "Native",
+        testDir, "expectation", "variance", probabilities, {}, exact, {}, {"Memory(+Z)"}, "NIS", 1e-3, 0.99, "0:2", 1e-12);
+    ASSERT_EQ(commands.size(), 2u);
+    EXPECT_FALSE(std::filesystem::exists(testDir / "expectation.png"));
+    EXPECT_FALSE(std::filesystem::exists(testDir / "variance.png"));
+    std::size_t dataFiles = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(testDir)) {
+        if (entry.path().extension() == ".txt") {
+            std::ifstream data(entry.path());
+            const std::string contents{std::istreambuf_iterator<char>(data), {}};
+            EXPECT_FALSE(contents.empty());
+            ++dataFiles;
+        }
+    }
+    EXPECT_GE(dataFiles, 3u);
+    ASSERT_NO_THROW(ExecuteGnuplotCommands(commands, true));
+    ASSERT_TRUE(std::filesystem::exists(testDir / "expectation.png"));
+    ASSERT_TRUE(std::filesystem::exists(testDir / "variance.png"));
+    EXPECT_GT(std::filesystem::file_size(testDir / "expectation.png"), 100u);
+    EXPECT_GT(std::filesystem::file_size(testDir / "variance.png"), 100u);
 }
 
 ///////////////////////////////////////////

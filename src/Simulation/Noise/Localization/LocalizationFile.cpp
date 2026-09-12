@@ -30,6 +30,9 @@ bool LocalizationFile::IsMeasurementOperation(
 }
 
 const std::unordered_set<std::string>& LocalizationFile::GetValidPhysicalGateTypes() {
+  ////////////////////////////////////////////////////////////
+  /// @brief Supported single- and two-qubit operation labels for physical-noise rules.
+  ////////////////////////////////////////////////////////////
   static const std::unordered_set<std::string> validGateTypes = []() {
     std::unordered_set<std::string> gateTypes = SINGLE_QUBIT_OPERATIONS;
     gateTypes.insert(TWO_QUBIT_OPERATIONS.begin(), TWO_QUBIT_OPERATIONS.end());
@@ -39,6 +42,9 @@ const std::unordered_set<std::string>& LocalizationFile::GetValidPhysicalGateTyp
 }
 
 const std::unordered_set<std::string>& LocalizationFile::GetValidLogicalGateTypes() {
+  ////////////////////////////////////////////////////////////
+  /// @brief Supported logical gate labels, excluding preparation and measurement operations.
+  ////////////////////////////////////////////////////////////
   static const std::unordered_set<std::string> validGateTypes = []() {
     std::unordered_set<std::string> gateTypes;
     for (const auto& gateType : GetValidPhysicalGateTypes()) {

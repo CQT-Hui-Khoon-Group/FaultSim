@@ -31,11 +31,6 @@
 #include "RotatedSurfaceCode.hpp"
 #include "SteaneCode.hpp"
 #include "CliNR.hpp"
-////////////////////////////////////////////////////////////
-///**************************************************///
-/// ^^^Include additional encoding scheme files here ///
-///**************************************************///
-////////////////////////////////////////////////////////////
 
 ////////////////////////////////////////////////////////////
 /// @brief Encoding submodule names accepted by dynamic encoding construction.

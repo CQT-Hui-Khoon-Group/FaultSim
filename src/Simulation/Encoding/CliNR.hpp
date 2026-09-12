@@ -115,8 +115,9 @@ class CliNR : public EncodingBase {
     /// For each initialization, retries until all stabilizer checks pass. Stabilizer simulation
     /// draws a fresh complete fault configuration per attempt; other backends evolve the channel
     /// directly with unit trial weight. Failed configurations are returned under the native result
-    /// identifier; the accepted trial stores its importance weight, logical expectation, and the
-    /// product of its conditional check-outcome probabilities.
+    /// identifier for every observable associated with that initialization. The accepted trial
+    /// stores its importance weight, logical expectation, and the product of its conditional
+    /// check-outcome probabilities.
     /// Corrections and block swaps are applied ideally. There is no attempt limit.
     ///
     /// @param noise The noise object that determines some structures of the encoding.

@@ -70,8 +70,7 @@ EncodingRunResult None::Run(
   for (const auto& [initialization, observableConfigs] : circuitConfigurations) {
     const auto& prepared = *preparedEncodedCircuits.at(initialization);
     const std::uint64_t numEncodedQubits = encodedQubitCount;
-    Simulator state(simulatorIdentifier, numEncodedQubits);
-    if (noisyInitalization) state().RegisterQubits(prepared.coordinates);
+    Simulator state;
 
     std::size_t startingIndex = 0;
     std::size_t endingIndex = encodedCircuitRef.size();
@@ -79,6 +78,8 @@ EncodingRunResult None::Run(
       state = encodedIdealInitalizationStates.at(initialization);
       state.ReseedMeasurementRNG();
     } else {
+      state = Simulator(simulatorIdentifier, numEncodedQubits);
+      state().RegisterQubits(prepared.coordinates);
       state().Evolve(*prepared.batches[0], faultConfiguration, noise);
       startingIndex++;
     }

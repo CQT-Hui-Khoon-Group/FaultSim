@@ -1071,6 +1071,9 @@ void CollateData(
     std::vector<std::size_t> faultCounts(maximumEvaluationFaultCount + 1);
     std::iota(faultCounts.begin(), faultCounts.end(), std::size_t{0});
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Column-oriented fitted fault-count data returned by ModelData.
+    ////////////////////////////////////////////////////////////
     using FitSeries = std::vector<std::vector<double>>;
     std::map<std::string, std::map<std::int64_t, EstimatorStats>>
         logicalEstimatorStatsByEstimator;

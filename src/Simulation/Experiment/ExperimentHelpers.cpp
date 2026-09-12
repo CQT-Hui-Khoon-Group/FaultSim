@@ -923,10 +923,9 @@ void ProjectedOrderFitContext::Evaluate(
   }
 
   ////////////////////////////////////////////////////////////
-  /// @brief Differentiates an unclipped fidelity on the active side of its transition.
-  /// @param shiftedFaultCount Fault count after removing the ideal low-fault region.
-  /// @param fidelity Evaluated, clamped fidelity at that count.
-  /// @return Fidelity derivatives in `{B, C, G}` order; zero on inactive or clipped branches.
+  /// FidelityGradient takes a fault count shifted past the ideal low-fault region and its
+  /// evaluated, clamped fidelity. It returns derivatives in `{B, C, G}` order, with zeros
+  /// on inactive or clipped branches.
   ////////////////////////////////////////////////////////////
   const auto FidelityGradient = [&](double shiftedFaultCount, double fidelity) {
     std::array<double, 3> gradient{};
@@ -1444,6 +1443,9 @@ std::vector<ExperimentStats> AccumulateImportRejectionStats(
         -std::numeric_limits<double>::infinity()) {
       return;
     }
+    ////////////////////////////////////////////////////////////
+    /// @brief Per-thread random stream for accepting reference records at target parameters.
+    ////////////////////////////////////////////////////////////
     thread_local std::mt19937_64 rng([] {
       std::random_device rd;
       return std::mt19937_64(rd());

@@ -42,6 +42,7 @@ class FaultOutcomesIoTestAccessor : public ErrorCorrectionCodeBase {
     /// @param initialization Unused logical preparation.
     /// @param noise Unused noise description.
     /// @param simulatorIdentifier Unused backend identifier.
+    /// @return Never returns a simulator; this probe always throws.
     /// @throws std::logic_error Always, because state preparation is outside this probe.
     ////////////////////////////////////////////////////////////
     Simulator EncodeState(const PauliEigenstate& initialization, Noise& noise, const std::string& simulatorIdentifier) override {
@@ -127,7 +128,15 @@ class FaultOutcomesIoTestAccessor : public ErrorCorrectionCodeBase {
     }
 
   public:
+    ////////////////////////////////////////////////////////////
+    /// @brief Expose fault-outcome loading for persistence tests.
+    /// @copydetails ErrorCorrectionCodeBase::LoadFaultOutcomes
+    ////////////////////////////////////////////////////////////
     using ErrorCorrectionCodeBase::LoadFaultOutcomes;
+    ////////////////////////////////////////////////////////////
+    /// @brief Expose fault-outcome saving for persistence tests.
+    /// @copydetails ErrorCorrectionCodeBase::SaveFaultOutcomes
+    ////////////////////////////////////////////////////////////
     using ErrorCorrectionCodeBase::SaveFaultOutcomes;
 };
 

@@ -87,6 +87,10 @@ struct SteaneTrialResult {
 ////////////////////////////////////////////////////////////
 class SteaneValidationAccessor : public SteaneCode {
   public:
+    ////////////////////////////////////////////////////////////
+    /// @brief Inherit Steane-code construction for sampled and conditioned fault validation.
+    /// @copydetails SteaneCode::SteaneCode
+    ////////////////////////////////////////////////////////////
     using SteaneCode::SteaneCode;
 
     ////////////////////////////////////////////////////////////
@@ -255,6 +259,9 @@ PauliOperator BuildPlusZLogicalObservable() {
 /// @return Persistent list +X, -X, +Y, -Y, +Z, -Z.
 ////////////////////////////////////////////////////////////
 const std::vector<std::string>& SteaneMemoryPauliEigenstates() {
+  ////////////////////////////////////////////////////////////
+  /// @brief Six signed Pauli eigenstate labels covered by the validation fixture.
+  ////////////////////////////////////////////////////////////
   static const std::vector<std::string> eigenstates = {
       "+X", "-X", "+Y", "-Y", "+Z", "-Z"};
   return eigenstates;

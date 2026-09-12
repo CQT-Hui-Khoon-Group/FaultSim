@@ -203,6 +203,10 @@ to match its declaration. Give each member its own preceding block; do not use
 trailing `///<` comments or unframed `/// @brief` lines. Ordinary implementation
 comments explaining local logic may continue to use `//` without separators.
 
+Document inherited member exposure in the same format. Use `@copydetails` for an
+unambiguous inherited function or link to the base API when a `using` declaration
+exposes several overloads; do not attach one overload's parameter list to all of them.
+
 ### Required Documentation Tags
 
 Every public interface must include:
@@ -472,7 +476,9 @@ Review the output for warnings as well as checking the exit status. The default
 Doxygen configuration uses `EXTRACT_ALL = YES`, which suppresses missing-member
 warnings. For a documentation audit, use a temporary configuration with
 `EXTRACT_ALL = NO`, `EXTRACT_PRIVATE = YES`, and `EXTRACT_ANON_NSPACES = YES` to
-check internal helpers too. Local function-scope records still need source review.
+check internal helpers too. Include both `src` and `tests` in that audit's `INPUT`;
+the normal documentation target does not include the test sources. Local function-scope
+records, aliases, and static variables still need source review.
 Treat implementation behavior as authoritative: document assumptions, fallback
 conditions, return-value ordering, and serialization details without adding runtime
 changes merely to make an existing comment true.

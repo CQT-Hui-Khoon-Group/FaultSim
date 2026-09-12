@@ -354,6 +354,9 @@ std::tuple<std::vector<T>, std::vector<double>> Sample(
     const std::vector<double>& weights = {},
     bool parallel = true) {
   auto MakeThreadLocalRng = []() -> std::mt19937& {
+    ////////////////////////////////////////////////////////////
+    /// @brief Per-thread random stream reused by sampling calls for this element type.
+    ////////////////////////////////////////////////////////////
     thread_local std::mt19937 gen([] {
       std::random_device rd;
       return std::mt19937(rd());

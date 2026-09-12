@@ -30,10 +30,15 @@
 #include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <exception>
+#include <execution>
+#include <fcntl.h>
 #include <limits>
 #include <map>
+#include <mutex>
 #include <numeric>
 #include <set>
+#include <stdexcept>
 #include <tuple>
 #include <unordered_map>
 
@@ -2532,13 +2537,51 @@ std::string BuildGnuplotCommand(
 
 void ExecuteGnuplotCommand(
     const std::string& gnuplotCommands) {
-  // Open a pipe to GNUplot
-  FILE* gnuplotPipe = popen("gnuplot", "w");
-  if (gnuplotPipe) {
-    fwrite(gnuplotCommands.c_str(), sizeof(char), gnuplotCommands.size(), gnuplotPipe);
-    pclose(gnuplotPipe);
+  ////////////////////////////////////////////////////////////
+  /// @brief Serializes pipe creation and close-on-exec setup before another renderer is spawned.
+  ////////////////////////////////////////////////////////////
+  static std::mutex launchMutex;
+  FILE* gnuplotPipe;
+  {
+    std::lock_guard lock(launchMutex);
+    gnuplotPipe = popen("gnuplot", "w");
+    if (gnuplotPipe == nullptr) {
+      throw std::runtime_error("Could not open pipe to gnuplot.");
+    }
+    const int descriptor = fileno(gnuplotPipe);
+    const int flags = fcntl(descriptor, F_GETFD);
+    if (flags < 0 || fcntl(descriptor, F_SETFD, flags | FD_CLOEXEC) < 0) {
+      pclose(gnuplotPipe);
+      throw std::runtime_error("Could not isolate the gnuplot input pipe.");
+    }
+  }
+  const auto written = fwrite(gnuplotCommands.data(), sizeof(char), gnuplotCommands.size(), gnuplotPipe);
+  const int status = pclose(gnuplotPipe);
+  if (written != gnuplotCommands.size() || status != 0) {
+    throw std::runtime_error("Gnuplot rendering failed.");
+  }
+}
+
+void ExecuteGnuplotCommands(
+    const std::vector<std::string>& commands,
+    const bool parallel) {
+  std::vector<std::size_t> indices(commands.size());
+  std::iota(indices.begin(), indices.end(), 0);
+  std::vector<std::exception_ptr> failures(commands.size());
+  const auto execute = [&](const std::size_t index) {
+    try {
+      ExecuteGnuplotCommand(commands[index]);
+    } catch (...) {
+      failures[index] = std::current_exception();
+    }
+  };
+  if (parallel) {
+    std::for_each(std::execution::par, indices.begin(), indices.end(), execute);
   } else {
-    std::cerr << "Error: Could not open pipe to GNUplot." << std::endl;
+    std::for_each(std::execution::seq, indices.begin(), indices.end(), execute);
+  }
+  for (const auto& failure : failures) {
+    if (failure) std::rethrow_exception(failure);
   }
 }
 

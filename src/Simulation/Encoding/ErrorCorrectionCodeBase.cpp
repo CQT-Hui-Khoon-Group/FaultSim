@@ -75,12 +75,14 @@ EncodingRunResult ErrorCorrectionCodeBase::Run(
         ExportCircuitDiagram(faultParams);
       }
 
-      Simulator bodyState(simulatorIdentifier, encodedQubitCount);
-      if (noisyInitalization) bodyState().RegisterQubits(prepared.coordinates);
+      Simulator bodyState;
       std::size_t endingCycleIndex = encodedCircuitRef.size();
       if (!noisyInitalization) {
         bodyState = encodedIdealInitalizationStates.at(initialization);
         bodyState.ReseedMeasurementRNG();
+      } else {
+        bodyState = Simulator(simulatorIdentifier, encodedQubitCount);
+        bodyState().RegisterQubits(prepared.coordinates);
       }
       if (noisyObservables) {
         --endingCycleIndex;
@@ -294,9 +296,9 @@ const std::vector<FaultEvent>& ErrorCorrectionCodeBase::GetFaultOutcomesForConte
     const std::string& circuitIdentifier,
     const PauliEigenstate& initialization,
     const PauliOperator& observable) const {
-  // Fault-outcome construction writes a shared cache artifact and temporarily materializes
-  // decoder-training state. Serialize cold-cache access so concurrent decoder contexts cannot
-  // read a partially written artifact or mutate the same training maps simultaneously.
+  ////////////////////////////////////////////////////////////
+  /// @brief Serializes fault-outcome cache access and construction of shared decoder-training state.
+  ////////////////////////////////////////////////////////////
   static std::mutex faultOutcomesCacheMutex;
   const std::lock_guard cacheLock(faultOutcomesCacheMutex);
 
@@ -676,6 +678,9 @@ std::vector<FaultOutcome> ErrorCorrectionCodeBase::BuildFaultConfigurationOutcom
     }
   }
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Outcome parity paired with its probability weight.
+  ////////////////////////////////////////////////////////////
   using WeightedParity = std::pair<OutcomeParity, double>;
   std::map<std::string, WeightedParity> outcomeClasses;
   outcomeClasses.emplace(

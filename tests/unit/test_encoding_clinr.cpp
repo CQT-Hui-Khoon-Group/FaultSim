@@ -129,7 +129,7 @@ EncodingRunResult RunSingleCliNRResult(
 /// @param circuitConfig Circuit configuration identifier.
 /// @param simulatorIdentifier Simulator backend identifier.
 /// @return Runs one CliNR shot and returns its accepted expectation.
-////////////////////////////////////////////////////////////
+///////////////////////////////////////////
 double RunSingleCliNRShot(
     Encoding& enc,
     Noise& noise,
@@ -154,6 +154,9 @@ double RunSingleCliNRShot(
 /// @return Static list of CliNR encoding identifiers used by this file.
 ///////////////////////////////////////////
 const std::vector<std::string>& CliNREncodingSchemes() {
+  ////////////////////////////////////////////////////////////
+  /// @brief Concrete CliNR configurations used by the ideal-execution checks.
+  ////////////////////////////////////////////////////////////
   static const std::vector<std::string> schemes = {
       "CliNR(1|1)", "CliNR(1|2)", "CliNR(1|3)"};
   return schemes;
@@ -799,6 +802,51 @@ TEST(CliNREncoding, MultipleCliNRStabilizerSetsIdealCaseAlwaysUnityExpectation) 
       }
     }
   }
+}
+
+///////////////////////////////////////////
+/// @brief Rejected configurations retain identical contents for every observable recipient.
+///////////////////////////////////////////
+TEST(CliNREncoding, RejectionsPreserveAllObservableRecipients) {
+  Noise noise("Depolarizing", {1e-2, 1e-2, 1});
+  noise.localization().UpdateNoiseParameter(1e-2, 2);
+  Encoding encoding("CliNR(1|93021)");
+  const std::unordered_map<std::string, CircuitLayout> layouts = {
+      {"CliNRRejectionRecipients", BuildRegisterWideIdentityBody(3, 2)}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> observables = {
+      {PauliEigenstate{}, {{PauliOperator{}, "First"}, {PauliOperator{}, "Second"}, {PauliOperator{}, "Third"}}}};
+  encoding().Initialize(layouts, observables, noise, false, false);
+  noise.localization().Initialize(encoding, noise);
+  noise.localization().ConstructNoiseMap(encoding, noise);
+  ASSERT_GT(noise.localization().GetFaultLocationCount(), 2u);
+
+  std::size_t rejectionCount = 0;
+  for (std::size_t shot = 0; shot < 64; ++shot) {
+    const auto result = RunSingleCliNRResult(encoding, noise, "First");
+    const auto& accepted = result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER);
+    ASSERT_EQ(accepted.size(), 3u);
+    EXPECT_EQ(accepted.at("First").trialFaultConfiguration, accepted.at("Second").trialFaultConfiguration);
+    EXPECT_EQ(accepted.at("First").trialFaultConfiguration, accepted.at("Third").trialFaultConfiguration);
+    if (result.rejectedConfigurations.empty()) {
+      continue;
+    }
+    const auto& rejected = result.rejectedConfigurations.at(NATIVE_DECODER_IDENTIFIER);
+    ASSERT_EQ(rejected.size(), 3u);
+    EXPECT_EQ(rejected.at("First"), rejected.at("Second"));
+    EXPECT_EQ(rejected.at("First"), rejected.at("Third"));
+    for (const auto& configuration : rejected.at("First")) {
+      std::size_t faultCount = 0;
+      for (const auto& [cycle, locations] : configuration) {
+        (void)(cycle);
+        EXPECT_EQ(locations.first.first.size(), locations.first.second.size());
+        EXPECT_EQ(locations.second.first.size(), locations.second.second.size());
+        faultCount += locations.first.first.size() + locations.second.first.size();
+      }
+      EXPECT_EQ(faultCount, 2u);
+      ++rejectionCount;
+    }
+  }
+  EXPECT_GT(rejectionCount, 0u);
 }
 
 ///////////////////////////////////////////

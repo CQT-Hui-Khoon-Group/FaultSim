@@ -190,6 +190,9 @@ void MWPM::BuildTopologyFromFaultEvents(
     }
   }
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Detector rows with odd parity, grouped by detector family.
+  ////////////////////////////////////////////////////////////
   using FamilyDetectorRows = std::map<DetectorFamily, std::set<std::uint64_t>>;
   std::vector<FamilyDetectorRows> decodingMatrix(columnSources.size());
   detectorRowsByColumn.resize(columnSources.size());
@@ -324,6 +327,9 @@ void MWPM::BuildTopologyFromFaultEvents(
     }
   }
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Edge identity comprising detector family, ordered endpoints, and logical parity rows.
+  ////////////////////////////////////////////////////////////
   using EdgeClassKey = std::tuple<DetectorFamily, std::uint64_t, std::uint64_t, std::set<std::size_t>>;
   std::map<EdgeClassKey, std::vector<std::size_t>> edgeClassToColumns;
   for (std::size_t column = 0; column < decodingMatrix.size(); ++column) {
@@ -367,6 +373,9 @@ std::unique_ptr<pm::UserGraph> MWPM::CreateUserGraph(
       rowToDetector.size(),
       rowToObservable.size());
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Detector family and endpoints grouping parallel edges regardless of logical parity.
+  ////////////////////////////////////////////////////////////
   using EndpointClass = std::tuple<DetectorFamily, std::uint64_t, std::uint64_t>;
   std::map<EndpointClass, std::vector<std::size_t>> parallelClasses;
   for (std::size_t edgeIndex = 0; edgeIndex < edgeSpecs.size(); ++edgeIndex) {
@@ -504,8 +513,14 @@ void MWPM::PopulateCorrelationMetadata(
         edgeIndicesByColumn[column].end());
   }
 
+  ////////////////////////////////////////////////////////////
+  /// @brief Matching-graph edge identified by its endpoint node IDs.
+  ////////////////////////////////////////////////////////////
   using GraphEdge = std::pair<std::size_t, std::size_t>;
   std::map<GraphEdge, std::map<GraphEdge, double>> jointProbabilities;
+  ////////////////////////////////////////////////////////////
+  /// @brief Pair of edge-specification indices used to accumulate joint event probabilities.
+  ////////////////////////////////////////////////////////////
   using EdgePair = std::pair<std::size_t, std::size_t>;
   std::vector<std::unordered_map<std::size_t, double>> localEdgeProbabilities(
       edgeSpecs.size());

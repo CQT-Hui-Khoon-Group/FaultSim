@@ -208,6 +208,8 @@ void MapCollatedInfidelityToSweepPlotMetric(
 
 ////////////////////////////////////////////////////////////
 /// @brief Produces fault-count expectation and variance plots per component and composite lane.
+/// @details Prepares data sequentially, then renders independent scripts for each reference
+///          group using the configured parallel-execution setting.
 ///
 /// @param cfg Fully-initialized configurator.
 /// @param sweepFactorAttribute Optional `FaultCount(...)` sweep attribute.
@@ -306,7 +308,8 @@ void AggregateCompositeFaultCountMaps(
     std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& fitByEstimator);
 
 ////////////////////////////////////////////////////////////
-/// @brief Writes data files and renders expectation and variance gnuplot images for one circuit target.
+/// @brief Writes plot data and prepares expectation and variance scripts for one circuit target.
+/// @details Does not start a renderer. Data files are closed before the scripts are returned.
 ///
 /// @param cfg Full visualization configuration.
 /// @param targetCircuit Circuit key to plot.
@@ -327,8 +330,9 @@ void AggregateCompositeFaultCountMaps(
 /// @param sweepFactorAttribute Optional `FaultCount(...)` sweep attribute.
 /// @param zeroVarianceTolerance Variance threshold for assumed strata.
 /// @param probabilitySeriesLabel Label for the probability series.
+/// @return Expectation script followed by a variance script when variance data are present.
 ////////////////////////////////////////////////////////////
-void PlotFaultCountForTarget(
+std::vector<std::string> PrepareFaultCountPlotsForTarget(
     const Configurator& cfg,
     const std::string& targetCircuit,
     const std::string& encodingScheme,

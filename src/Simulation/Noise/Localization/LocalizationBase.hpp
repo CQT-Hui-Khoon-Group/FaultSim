@@ -24,6 +24,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <random>
 #include <ranges>
 #include <regex>
 #include <stdexcept>
@@ -188,8 +189,9 @@ class LocalizationBase {
     ////////////////////////////////////////////////////////////
     /// @brief Constructs a noise map based on the encoding and noise object.
     ///
-    /// Builds channel sampling tables and normalized importance weights for the
-    /// schedule supplied by Initialize, then prepares fixed-count location sampling.
+    /// Builds reusable categorical parameters, normalized importance weights, serialized labels,
+    /// and per-location sampler indices for the schedule supplied by Initialize, then prepares
+    /// fixed-count location sampling. All derived sampling tables are rebuilt for the active strength.
     ///
     /// @param encoding The Encoding object representing the circuit's layout.
     /// @param noise The noise object to apply within the localization.
@@ -203,6 +205,9 @@ class LocalizationBase {
     ///
     /// Samples exactly the active fault count using cached distributions; does not
     /// execute the circuit. Encodes sampled sites and labels in pre/post-cycle groups.
+    /// Operation draws reuse prepared parameters with a thread-local random engine. Location
+    /// metadata and aligned weights/labels avoid resolving channels or strings during each draw.
+    /// @pre ConstructNoiseMap has prepared the current localized schedule and noise-parameter lane.
     ///
     /// @return A pair containing:
     ///         - The compact sampled fault configuration grouped by cycle and placement.
@@ -346,9 +351,10 @@ class LocalizationBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Sets the noise parameter and conditioned fault count.
-///
-    /// A changed parameter lane clears prepared location-sampling state. At the same
-    /// lane, extends prepared tables for the new count when a cache path is available.
+    ///
+    /// A changed parameter lane clears prepared location and operation sampling state;
+    /// ConstructNoiseMap rebuilds it before sampling faults. At the same lane, extends
+    /// prepared tables for the new count when a cache path is available.
     ///
     /// @param noiseParameter The new configured physical noise-parameter value.
     /// @param faultCount The number of faults to be considered in the simulation.
@@ -707,6 +713,9 @@ class LocalizationBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Samples localized schedule indices conditioned on an exact fault count.
+    /// @details Group counts follow the prepared conditional Bernoulli law. Within each
+    ///          equal-probability group, an exact uniform subset is drawn; sparse selections
+    ///          avoid population-sized temporary arrays. Probability-one sites are cached.
     ///
     /// @param sampledFaultCount Total number of localized faults to sample.
     /// @return Sorted unique localized schedule indices.
@@ -769,6 +778,9 @@ class LocalizationBase {
     ////////////////////////////////////////////////////////////
     mutable std::unordered_map<std::int64_t, std::int64_t> referenceAssignments;
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Grants rejection-range visualization read access to cached coverage and assignments.
+    ////////////////////////////////////////////////////////////
     friend void VisualizeRejectionRanges(
         const Configurator& cfg,
         const std::string& physicalMetric);
@@ -819,14 +831,77 @@ class LocalizationBase {
     std::size_t localizedAlwaysFaultCount = 0;
 
     ///////////////////////////////////////////
+    /// @brief Localized schedule indices whose canonical fault probability is one.
+    ///////////////////////////////////////////
+    std::vector<std::size_t> localizedAlwaysFaultLocations;
+
+    ///////////////////////////////////////////
     /// @brief Number of localized schedule entries with fault probability zero.
     ///////////////////////////////////////////
     std::size_t localizedAlwaysNonFaultCount = 0;
 
     ///////////////////////////////////////////
-    /// @brief Cached sampling distributions grouped by channel, qubit count, and effective noise-parameter lane.
+    /// @struct OperationSamplingData
+    /// @brief Prepared nonidentity operation distribution for one channel, arity, and effective-strength lane.
+    /// @details All member sequences use the same operation index; parameters normalize probabilities for draws.
     ///////////////////////////////////////////
-    std::unordered_map<uint8_t, std::unordered_map<std::size_t, std::unordered_map<std::int64_t, std::pair<std::vector<std::string>, std::vector<double>>>>> vectorizedSampleChannelDistributions = {};
+    struct OperationSamplingData {
+      ///////////////////////////////////////////
+      /// @brief Nonidentity labels in sampling-index order.
+      ///////////////////////////////////////////
+      std::vector<std::string> operations;
+
+      ///////////////////////////////////////////
+      /// @brief Channel sampling probabilities with identity omitted, before nonidentity renormalization.
+      ///////////////////////////////////////////
+      std::vector<double> probabilities;
+
+      ///////////////////////////////////////////
+      /// @brief Categorical parameters normalized over the nonidentity labels for independent draws.
+      ///////////////////////////////////////////
+      std::discrete_distribution<std::size_t>::param_type parameters;
+
+      ///////////////////////////////////////////
+      /// @brief Quasi-to-sampling ratios divided by maxImportanceWeight, in sampling-index order.
+      ///////////////////////////////////////////
+      std::vector<double> importanceWeights;
+
+      ///////////////////////////////////////////
+      /// @brief Serialized operation-label indices in sampling-index order.
+      ///////////////////////////////////////////
+      std::vector<std::uint16_t> operationLabels;
+    };
+
+    ///////////////////////////////////////////
+    /// @brief Prepared operation samplers, deduplicated by channel, arity, and effective strength.
+    /// @details Rebuilt by ConstructNoiseMap; copies own their parameters and aligned weights and labels.
+    ///////////////////////////////////////////
+    std::vector<OperationSamplingData> operationSamplingData;
+
+    ///////////////////////////////////////////
+    /// @brief Resolved cycle, placement, and operation sampler for one localized fault site.
+    ///////////////////////////////////////////
+    struct SamplingLocation {
+      ///////////////////////////////////////////
+      /// @brief Noisy cycle index used in sampled fault configurations.
+      ///////////////////////////////////////////
+      std::uint64_t cycleIndex;
+
+      ///////////////////////////////////////////
+      /// @brief Position of the fault relative to the ideal cycle.
+      ///////////////////////////////////////////
+      NoisePlacement placement;
+
+      ///////////////////////////////////////////
+      /// @brief Index into this localization's operationSamplingData vector.
+      ///////////////////////////////////////////
+      std::size_t samplerIndex;
+    };
+
+    ///////////////////////////////////////////
+    /// @brief Sampling metadata indexed by localized schedule index; rebuilt with the noise map.
+    ///////////////////////////////////////////
+    std::vector<SamplingLocation> samplingLocations;
 
     ///////////////////////////////////////////
     /// @brief Quasi-to-sampling weight ratios by channel, qubit count, effective noise-parameter lane, and operation.

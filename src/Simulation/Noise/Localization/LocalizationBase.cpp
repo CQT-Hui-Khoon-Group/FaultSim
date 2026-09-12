@@ -30,6 +30,48 @@
 #include <set>
 #include <sstream>
 #include <thread>
+#include <unordered_set>
+
+////////////////////////////////////////////////////////////
+/// @brief Selects an exact uniform subset from an equal-probability location group.
+/// @details Floyd sampling stores only the smaller of the selected and excluded index sets.
+///          Output order is unspecified; the caller sorts the complete fault configuration.
+/// @param locations Unique localized schedule indices in the group.
+/// @param count Number of indices to return, at most locations.size().
+/// @return Distinct group members with equal probability for every subset of the requested size.
+/// @throws std::invalid_argument If count exceeds the group size.
+////////////////////////////////////////////////////////////
+static std::vector<std::size_t> SampleUniformLocations(
+    const std::vector<std::size_t>& locations,
+    const std::size_t count) {
+  if (count > locations.size()) {
+    throw std::invalid_argument("SampleUniformLocations: requested count exceeds group size.");
+  }
+  if (count == locations.size()) return locations;
+  if (count == 0) return {};
+  ////////////////////////////////////////////////////////////
+  /// @brief Per-thread random stream for uniform location-subset draws.
+  ////////////////////////////////////////////////////////////
+  thread_local std::mt19937 rng(std::random_device{}());
+  const bool sampleSelected = (count <= locations.size() - count);
+  const std::size_t selectionCount = sampleSelected ? count : locations.size() - count;
+  std::unordered_set<std::size_t> selected;
+  selected.reserve(selectionCount);
+  for (std::size_t index = locations.size() - selectionCount; index < locations.size(); ++index) {
+    const auto draw = std::uniform_int_distribution<std::size_t>(0, index)(rng);
+    if (!selected.insert(draw).second) selected.insert(index);
+  }
+  std::vector<std::size_t> result;
+  result.reserve(count);
+  if (sampleSelected) {
+    for (const auto index : selected) result.push_back(locations[index]);
+  } else {
+    for (std::size_t index = 0; index < locations.size(); ++index) {
+      if (!selected.contains(index)) result.push_back(locations[index]);
+    }
+  }
+  return result;
+}
 
 LocalizationBase::LocalizationBase(
     const std::string& localizationIdentifier)
@@ -152,6 +194,9 @@ const std::vector<double>& LocalizationBase::GetEncodedLocalizedMultipliers() co
 
 const std::pair<std::vector<std::size_t>, std::vector<std::size_t>>& LocalizationBase::GetEncodedLocalizedScheduleIndices(
     const std::uint64_t noisyCycleIndex) const {
+  ////////////////////////////////////////////////////////////
+  /// @brief Stable empty before/after index lists for a cycle without localized noise.
+  ////////////////////////////////////////////////////////////
   static const std::pair<std::vector<std::size_t>, std::vector<std::size_t>> EMPTY_LOCALIZED_SCHEDULE_INDICES = {};
   const auto scheduleIndices = encodedLocalizedScheduleIndices.find(noisyCycleIndex);
   if (scheduleIndices == encodedLocalizedScheduleIndices.end()) {
@@ -199,7 +244,10 @@ void LocalizationBase::ConstructNoisePlacementMap(
 void LocalizationBase::ConstructNoiseMap(
     const Encoding& encoding,
     const Noise& noise) {
-  vectorizedSampleChannelDistributions.clear();
+  operationSamplingData.clear();
+  samplingLocations.clear();
+  samplingLocations.reserve(encodedLocalizedInfo.size());
+  std::map<std::tuple<std::size_t, std::size_t, std::int64_t>, std::size_t> samplerIndices;
   operationWeights.clear();
   quasiChannelDistributions.clear();
   eventLogProbabilityData.clear();
@@ -234,9 +282,8 @@ void LocalizationBase::ConstructNoiseMap(
     }
 
     const std::size_t channelQubitArity = numQubits;
-    if (!vectorizedSampleChannelDistributions.contains(channelIndex) ||
-        !vectorizedSampleChannelDistributions[channelIndex].contains(numQubits) ||
-        !vectorizedSampleChannelDistributions[channelIndex][numQubits].contains(noiseParameterLane)) {
+    const auto samplerKey = std::make_tuple(channelIndex, numQubits, noiseParameterLane);
+    if (!samplerIndices.contains(samplerKey)) {
       const auto& channel = noise.GetChannel(channelIndex);
       const double channelInfidelity = channel().ResolveChannelInfidelity(effectiveNoiseParameter, channelQubitArity, noise.GetPhysicalMetric());
       const auto& samplingDistribution = channel().GetSamplingDistribution(
@@ -264,9 +311,19 @@ void LocalizationBase::ConstructNoiseMap(
         }
       }
 
-      vectorizedSampleChannelDistributions[channelIndex][numQubits][noiseParameterLane] = {operations, operationProbabilities};
+      std::discrete_distribution<std::size_t>::param_type samplingParameters(
+          operationProbabilities.begin(), operationProbabilities.end());
+      OperationSamplingData samplingData{
+          std::move(operations), std::move(operationProbabilities), std::move(samplingParameters), {}, {}};
+      for (const auto& operation : samplingData.operations) {
+        samplingData.importanceWeights.push_back(operationWeights.at(channelIndex).at(numQubits).at(noiseParameterLane).at(operation));
+        samplingData.operationLabels.push_back(GetSerializedFaultOperationLabelIndexMap().at(operation));
+      }
+      samplerIndices.emplace(samplerKey, operationSamplingData.size());
+      operationSamplingData.push_back(std::move(samplingData));
       quasiChannelDistributions[channelIndex][numQubits][noiseParameterLane] = quasiDistribution;
     }
+    samplingLocations.push_back({circuitLocation.cycleIndex, GetEncodedLocalizedNoisePlacement(i), samplerIndices.at(samplerKey)});
   }
   
   for (auto& [channelIndex, byQubitCount] : operationWeights) {
@@ -283,6 +340,10 @@ void LocalizationBase::ConstructNoiseMap(
     }
   }
 
+  for (auto& samplingData : operationSamplingData) {
+    for (auto& weight : samplingData.importanceWeights) weight /= maxImportanceWeight;
+  }
+
   if (maxImportanceWeight <= 0.0) {
     maxImportanceWeight = 1.0;
   }
@@ -297,6 +358,7 @@ void LocalizationBase::UpdateLocalizedFaultProbabilities(
   localizedGroupFaultProbabilityLanes.clear();
   localizedFaultLocationSamplingState = {};
   localizedAlwaysFaultCount = 0;
+  localizedAlwaysFaultLocations.clear();
   localizedAlwaysNonFaultCount = 0;
 
   std::unordered_map<uint8_t, std::unordered_map<std::size_t, std::unordered_map<std::int64_t, double>>> cachedFaultProbabilities;
@@ -357,6 +419,7 @@ void LocalizationBase::UpdateLocalizedFaultProbabilities(
     }
     if (canonicalFaultProbability == 1.0) {
       ++localizedAlwaysFaultCount;
+      localizedAlwaysFaultLocations.push_back(i);
       continue;
     }
 
@@ -646,12 +709,7 @@ std::vector<std::size_t> LocalizationBase::SampleFaultLocations(
     if (requiredSelectionCount == group.size()) {
       selectedVariableLocations = group;
     } else {
-      std::tie(selectedVariableLocations, std::ignore) = Sample(
-          group,
-          requiredSelectionCount,
-          false,
-          {},
-          false);
+      selectedVariableLocations = SampleUniformLocations(group, requiredSelectionCount);
     }
   } else if (requiredSelectionCount > 0 && groupCount > 1) {
     const auto& groupLogMasses = sampleFaults
@@ -729,13 +787,7 @@ std::vector<std::size_t> LocalizationBase::SampleFaultLocations(
             group.begin(),
             group.end());
       } else if (groupSelection > 0) {
-        std::vector<std::size_t> sampledGroupLocations;
-        std::tie(sampledGroupLocations, std::ignore) = Sample(
-            group,
-            groupSelection,
-            false,
-            {},
-            false);
+        const auto sampledGroupLocations = SampleUniformLocations(group, groupSelection);
         selectedVariableLocations.insert(
             selectedVariableLocations.end(),
             sampledGroupLocations.begin(),
@@ -753,13 +805,7 @@ std::vector<std::size_t> LocalizationBase::SampleFaultLocations(
   std::vector<std::size_t> sampledLocations;
   sampledLocations.reserve(sampledFaultCount);
   if (sampleFaults) {
-    for (std::size_t locationIndex = 0;
-         locationIndex < locationCount;
-         ++locationIndex) {
-      if (encodedLocalizedFaultProbabilities[locationIndex] == 1.0) {
-        sampledLocations.push_back(locationIndex);
-      }
-    }
+    sampledLocations.insert(sampledLocations.end(), localizedAlwaysFaultLocations.begin(), localizedAlwaysFaultLocations.end());
     sampledLocations.insert(
         sampledLocations.end(),
         selectedVariableLocations.begin(),
@@ -1037,47 +1083,33 @@ std::pair<SampledFaultConfiguration, double> LocalizationBase::SampleCircuit() c
 
   SampledFaultConfiguration faultConfiguration;
   double sampleWeight = 1.0;
+  ////////////////////////////////////////////////////////////
+  /// @brief Per-thread random stream shared by categorical operation draws across calls.
+  ////////////////////////////////////////////////////////////
+  thread_local std::mt19937 operationSamplingRng(std::random_device{}());
+  std::discrete_distribution<std::size_t> operationSampler;
   
   for (std::size_t i = 0; i < sampledLocationIndices.size(); i++) {
     const std::size_t locationIndex = sampledLocationIndices[i];
-    const auto& [circuitLocation, channelIndex] = encodedLocalizedInfo[locationIndex];
-    const auto& [cycleIndex, operation, qubits] = circuitLocation;
-    double configuredPhysicalMetricValue = encodedLocalizedMultipliers[locationIndex];
-    const double effectivePhysicalMetricValue = relativePhysicalMetricValues ? (configuredPhysicalMetricValue * noiseParameter) : configuredPhysicalMetricValue;
-    const NoisePlacement placement = GetEncodedLocalizedNoisePlacement(locationIndex);
-
-    // Determine the number of qubits for this operation
-    std::size_t numQubits = qubits.size();
-    
-    // Check if we need to handle two-qubit channels differently
-    if (numQubits == 2 && useTwoQubitChannels && 
-        TWO_QUBIT_OPERATIONS.contains(operation)) {
-      numQubits = 2; // Use 2-qubit channel
-    } else {
-      numQubits = 1; // Use single-qubit channel for each qubit
+    const auto& location = samplingLocations.at(locationIndex);
+    const auto& samplingData = operationSamplingData[location.samplerIndex];
+    if (samplingData.operations.empty()) {
+      throw std::invalid_argument("Data cannot be empty.");
     }
+    const std::size_t operationIndex = operationSampler(operationSamplingRng, samplingData.parameters);
+    const auto& noiseOperation = samplingData.operations[operationIndex];
+    const double sampleProbability = samplingData.probabilities[operationIndex];
 
-    const auto& [noiseOperations, noiseProbabilities] = vectorizedSampleChannelDistributions.at(channelIndex).at(numQubits).at(QuantizeDouble(effectivePhysicalMetricValue));
-    const auto [noiseOperation, sampleProbability] = Sample(noiseOperations, 1, true, noiseProbabilities, false);
-
-    double operationWeight = operationWeights.at(channelIndex).at(numQubits).at(QuantizeDouble(effectivePhysicalMetricValue)).at(noiseOperation[0]);
-    sampleWeight *= operationWeight;
+    sampleWeight *= samplingData.importanceWeights[operationIndex];
     if (Verbose()) {
-      std::cout << "\t" << std::scientific << noiseOperation[0] << " : " << sampleProbability[0] << " : " << std::fixed << sampleWeight << "\n";
+      std::cout << "\t" << std::scientific << noiseOperation << " : " << sampleProbability << " : " << std::fixed << sampleWeight << "\n";
     }
-    auto& cycleFaultConfiguration = faultConfiguration[cycleIndex];
-    auto& cycleFaults = placement == NoisePlacement::before
+    auto& cycleFaultConfiguration = faultConfiguration[location.cycleIndex];
+    auto& cycleFaults = location.placement == NoisePlacement::before
         ? cycleFaultConfiguration.first
         : cycleFaultConfiguration.second;
     cycleFaults.first.push_back(locationIndex);
-    const auto& labelIndexMap = GetSerializedFaultOperationLabelIndexMap();
-    const auto labelIt = labelIndexMap.find(noiseOperation[0]);
-    if (labelIt == labelIndexMap.end()) {
-      throw std::runtime_error(
-          "LocalizationBase::SampleCircuit: sampled operation label is not in the serialized label table: " +
-          noiseOperation[0]);
-    }
-    cycleFaults.second.push_back(labelIt->second);
+    cycleFaults.second.push_back(samplingData.operationLabels[operationIndex]);
   }
   return {faultConfiguration, sampleWeight};
 }
@@ -2917,12 +2949,15 @@ void LocalizationBase::UpdateNoiseParameter(
   this->faultCount = faultCount;
 
   if (noiseParameterChanged) {
+    samplingLocations.clear();
+    operationSamplingData.clear();
     encodedLocalizedFaultProbabilities.clear();
     localizedEqualFaultProbabilityGroups.clear();
     localizedGroupFaultProbabilityLanes.clear();
     localizedFaultLocationSamplingState = {};
     localizedFaultLocationSamplingCacheFile.clear();
     localizedAlwaysFaultCount = 0;
+    localizedAlwaysFaultLocations.clear();
     localizedAlwaysNonFaultCount = 0;
   } else if (!localizedFaultLocationSamplingCacheFile.empty()) {
     PrepareFaultLocationSampling(faultCount);

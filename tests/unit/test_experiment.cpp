@@ -457,7 +457,7 @@ struct RejectionRangeCacheEntry {
 ///
 /// @param cacheFile Reference-coverage cache file path.
 /// @param entries Reference-coverage records to write.
-////////////////////////////////////////////////////////////
+///////////////////////////////////////////
 void WriteRejectionRangeCache(
     const std::filesystem::path& cacheFile,
     const std::vector<RejectionRangeCacheEntry>& entries) {
@@ -1494,6 +1494,15 @@ protected:
     }
 
     ////////////////////////////////////////////////////////////
+    /// @brief Copy the gathered batch for independent export-content comparisons.
+    /// @param experiment Experiment with a completed worker batch.
+    /// @return Accepted trials and rejected configurations, each grouped by decoder and circuit.
+    ////////////////////////////////////////////////////////////
+    auto SnapshotBatch(const Experiment& experiment) {
+        return std::make_pair(experiment.batchData, experiment.batchRejectedConfigurations);
+    }
+
+    ////////////////////////////////////////////////////////////
     /// @brief Records a synthetic endpoint through either production recording path.
     ///
     /// @param experiment Experiment whose internal state is inspected or seeded.
@@ -1688,7 +1697,7 @@ protected:
     ///
     /// @param range Range tuple used by the fixture.
     /// @return A two-qubit, two-layer experiment with rejection sampling enabled.
-    ////////////////////////////////////////////////////////////
+    ///////////////////////////////////////////
     static Experiment MakeCoverageExperiment(const std::tuple<double, double, std::size_t>& range) {
         return Experiment("Random(Brickwork|2|2|2)", "Depolarizing[GateLevel]", range,
             DEFAULT_PHYSICAL_METRIC, "None", {"Native"}, "StabilizerState", false, true, 0.85);
@@ -1702,7 +1711,7 @@ protected:
     /// @param upper Upper bound.
     /// @param entries Reference-coverage records to write.
     /// @return Path of the written legacy NoiseParameters.bin fixture.
-    ////////////////////////////////////////////////////////////
+    ///////////////////////////////////////////
     static std::filesystem::path WriteLegacyCoverage(
         const Experiment& experiment,
         double lower,
@@ -2850,6 +2859,89 @@ TEST_F(ExperimentTest, ExportDoesNotLoadOldCumulativeStatsItself) {
 
     const auto stats = ReadExperimentStatsFromFile(statsFilePath);
     EXPECT_DOUBLE_EQ(stats.totalNumTrials, 1.0);
+}
+
+///////////////////////////////////////////
+/// @brief Serial and parallel worker batches preserve complete records through merging and export.
+///////////////////////////////////////////
+TEST_F(ExperimentTest, WorkerMergePreservesAcceptedAndRejectedRecords) {
+    ApplyTestPathRedirects();
+    RESET_CACHE = false;
+    Experiment experiment("Memory(+Z)", "Depolarizing", {1e-3, 1e-3, 1},
+        DEFAULT_PHYSICAL_METRIC, "CliNR(1|93022)", {"Native"}, "StabilizerState", false);
+    const double reference = experiment.GetNoiseParameters().front();
+    const auto circuitIdeals = CircuitIdealObservableExpectation(experiment);
+    ASSERT_EQ(circuitIdeals.size(), 1u);
+    for (const auto& [circuit, ideal] : circuitIdeals) {
+        (void)(ideal);
+        const auto path = DATA_PATH / Experiment::GetExperimentPath(circuit, "CliNR(1|93022)",
+            "Depolarizing", DEFAULT_PHYSICAL_METRIC, "StabilizerState", "Native") / ToScientificString(reference);
+        std::filesystem::remove_all(path);
+    }
+    for (const bool parallel : {false, true}) {
+        const std::size_t faultCount = parallel ? 2 : 1;
+        experiment.UpdateNoiseParameter(reference, faultCount);
+        experiment.Run(32, parallel);
+        const auto [accepted, rejected] = SnapshotBatch(experiment);
+        ASSERT_EQ(accepted.size(), 1u);
+        ASSERT_TRUE(accepted.contains(NATIVE_DECODER_IDENTIFIER));
+        ASSERT_EQ(accepted.at(NATIVE_DECODER_IDENTIFIER).size(), circuitIdeals.size());
+        experiment.Export();
+        std::size_t rejectionCount = 0;
+        for (const auto& [circuit, trials] : accepted.at(NATIVE_DECODER_IDENTIFIER)) {
+            ASSERT_EQ(trials.size(), 32u);
+            const auto path = DATA_PATH / Experiment::GetExperimentPath(circuit, "CliNR(1|93022)",
+                "Depolarizing", DEFAULT_PHYSICAL_METRIC, "StabilizerState", "Native") / ToScientificString(reference);
+            std::ifstream acceptedInput(path / (std::to_string(faultCount) + "_data.bin.zst"), std::ios::binary);
+            std::vector<TrialData> loaded;
+            ASSERT_TRUE(ReadCompressedTrialDataBatch(acceptedInput, loaded));
+            ASSERT_EQ(loaded.size(), trials.size());
+            for (std::size_t index = 0; index < trials.size(); ++index) {
+                EXPECT_DOUBLE_EQ(loaded[index].trialWeight, trials[index].trialWeight);
+                EXPECT_DOUBLE_EQ(loaded[index].trialExpectation, trials[index].trialExpectation);
+                EXPECT_DOUBLE_EQ(loaded[index].configurationAcceptanceProbability, trials[index].configurationAcceptanceProbability);
+                EXPECT_EQ(loaded[index].trialFaultConfiguration, trials[index].trialFaultConfiguration);
+                ASSERT_FALSE(loaded[index].trialFaultConfiguration.empty());
+                for (const auto& configuration : loaded[index].trialFaultConfiguration) {
+                    std::size_t recordedFaults = 0;
+                    for (const auto& [cycle, locations] : configuration) {
+                        (void)(cycle);
+                        EXPECT_EQ(locations.first.first.size(), locations.first.second.size());
+                        EXPECT_EQ(locations.second.first.size(), locations.second.second.size());
+                        recordedFaults += locations.first.first.size() + locations.second.first.size();
+                    }
+                    EXPECT_EQ(recordedFaults, faultCount);
+                }
+            }
+            EXPECT_FALSE(ReadCompressedTrialDataBatch(acceptedInput, loaded));
+            std::vector<SampledFaultConfiguration> expectedRejections;
+            if (rejected.contains(NATIVE_DECODER_IDENTIFIER) && rejected.at(NATIVE_DECODER_IDENTIFIER).contains(circuit)) {
+                expectedRejections = rejected.at(NATIVE_DECODER_IDENTIFIER).at(circuit);
+            }
+            if (!expectedRejections.empty()) {
+                std::ifstream rejectedInput(path / (std::to_string(faultCount) + "_rejected_configurations.bin.zst"), std::ios::binary);
+                std::vector<SampledFaultConfiguration> loadedRejections;
+                ASSERT_TRUE(ReadCompressedRejectedConfigurationBatch(rejectedInput, loadedRejections));
+                EXPECT_EQ(loadedRejections, expectedRejections);
+                EXPECT_FALSE(ReadCompressedRejectedConfigurationBatch(rejectedInput, loadedRejections));
+                for (const auto& configuration : expectedRejections) {
+                    std::size_t recordedFaults = 0;
+                    for (const auto& [cycle, locations] : configuration) {
+                        (void)(cycle);
+                        EXPECT_EQ(locations.first.first.size(), locations.first.second.size());
+                        EXPECT_EQ(locations.second.first.size(), locations.second.second.size());
+                        recordedFaults += locations.first.first.size() + locations.second.first.size();
+                    }
+                    EXPECT_EQ(recordedFaults, faultCount);
+                }
+            }
+            const auto stats = ReadExperimentStatsFromFile(path / (std::to_string(faultCount) + "_cumulative_stats.bin"));
+            EXPECT_DOUBLE_EQ(stats.totalNumTrials, 32.0);
+            EXPECT_DOUBLE_EQ(stats.totalConfigurationAttempts, 32.0 + expectedRejections.size());
+            rejectionCount += expectedRejections.size();
+        }
+        EXPECT_GT(rejectionCount, 0u);
+    }
 }
 
 ///////////////////////////////////////////

@@ -466,8 +466,7 @@ EncodingRunResult CliNR::Run(
       }
 
       const std::uint64_t numEncodedQubits = encodedQubitCount;
-      Simulator state(simulatorIdentifier, numEncodedQubits);
-      if (noisyInitalization) state().RegisterQubits(prepared.coordinates);
+      Simulator state;
       double configurationAcceptanceProbability = 1.0;
       bool reject = false;
 
@@ -476,6 +475,8 @@ EncodingRunResult CliNR::Run(
         state = encodedIdealInitalizationStates.at(initialization);
         state.ReseedMeasurementRNG();
       } else {
+        state = Simulator(simulatorIdentifier, numEncodedQubits);
+        state().RegisterQubits(prepared.coordinates);
         const auto& initializationCircuit = preparedCircuitRef[currentIndex++];
         state().Evolve(*initializationCircuit, faultConfiguration, noise);
       }
@@ -538,10 +539,15 @@ EncodingRunResult CliNR::Run(
         state().Evolve(*prepared.auxiliary.at(0));
       }
       if (reject) {
+        std::size_t remainingRecipients = observableConfigs.size();
         for (const auto& [observable, circuitConfig] : observableConfigs) {
           (void)(observable);
-          results.rejectedConfigurations[NATIVE_DECODER_IDENTIFIER][circuitConfig].push_back(
-              faultConfiguration);
+          auto& configurations = results.rejectedConfigurations[NATIVE_DECODER_IDENTIFIER][circuitConfig];
+          if (--remainingRecipients == 0) {
+            configurations.push_back(std::move(faultConfiguration));
+          } else {
+            configurations.push_back(faultConfiguration);
+          }
         }
         continue;
       }

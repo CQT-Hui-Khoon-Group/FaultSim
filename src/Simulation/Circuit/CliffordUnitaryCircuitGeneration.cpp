@@ -533,6 +533,9 @@ CircuitLayout AssignExecutionCycles(
       nextAvailable[qubit] = cycle + 1;
     }
   }
+  ////////////////////////////////////////////////////////////
+  /// @brief Circuit-layout labels indexed by the packed operation code.
+  ////////////////////////////////////////////////////////////
   static const std::array<std::string, 3> labels = {"H", "S", "CX"};
   CircuitLayout layout(counts.size());
   for (std::size_t cycle = 0; cycle < counts.size(); ++cycle) {

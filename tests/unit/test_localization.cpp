@@ -77,6 +77,7 @@ class InspectableGateLevel : public GateLevel {
       localizedFaultLocationSamplingState = {};
       localizedFaultLocationSamplingCacheFile.clear();
       localizedAlwaysFaultCount = 0;
+      localizedAlwaysFaultLocations.clear();
       localizedAlwaysNonFaultCount = 0;
 
       std::unordered_map<std::int64_t, std::size_t> groupByLane;
@@ -99,6 +100,7 @@ class InspectableGateLevel : public GateLevel {
           ++localizedAlwaysNonFaultCount;
         } else if (canonicalProbability == 1.0) {
           ++localizedAlwaysFaultCount;
+          localizedAlwaysFaultLocations.push_back(index);
         } else {
           if (!groupByLane.contains(lane)) {
             groupByLane[lane] =
@@ -170,17 +172,76 @@ class InspectableGateLevel : public GateLevel {
       eventLogProbabilityData.clear();
     }
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Expose event log-probability lookup for independent probability checks.
+    /// @copydetails LocalizationBase::GetEventLogProbabilityData
+    ////////////////////////////////////////////////////////////
     using LocalizationBase::GetEventLogProbabilityData;
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Expose prepared operation tables and importance weights for sampling assertions.
+    ////////////////////////////////////////////////////////////
+    using LocalizationBase::OperationSamplingData;
+    ////////////////////////////////////////////////////////////
+    /// @brief Expose the deduplicated operation samplers for independent distribution checks.
+    ////////////////////////////////////////////////////////////
+    using LocalizationBase::operationSamplingData;
+    ////////////////////////////////////////////////////////////
+    /// @brief Expose resolved per-location sampler indices and placement.
+    ////////////////////////////////////////////////////////////
+    using LocalizationBase::samplingLocations;
+    ////////////////////////////////////////////////////////////
+    /// @brief Expose signed importance weights indexed by operation label.
+    ////////////////////////////////////////////////////////////
+    using LocalizationBase::operationWeights;
+    ////////////////////////////////////////////////////////////
+    /// @brief Expose location strength multipliers for synthetic sampling schedules.
+    ////////////////////////////////////////////////////////////
+    using LocalizationBase::encodedLocalizedMultipliers;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Expose sampling-cache loading for round-trip and invalid-cache tests.
+    /// @copydetails LocalizationBase::LoadLocalizedFaultLocationSamplingCache
+    ////////////////////////////////////////////////////////////
     using LocalizationBase::LoadLocalizedFaultLocationSamplingCache;
+    ////////////////////////////////////////////////////////////
+    /// @brief Expose the number of probability-one sites.
+    ////////////////////////////////////////////////////////////
     using LocalizationBase::localizedAlwaysFaultCount;
+    ////////////////////////////////////////////////////////////
+    /// @brief Expose the number of probability-zero sites.
+    ////////////////////////////////////////////////////////////
     using LocalizationBase::localizedAlwaysNonFaultCount;
+    ////////////////////////////////////////////////////////////
+    /// @brief Expose groups of sites sharing a canonical fault probability.
+    ////////////////////////////////////////////////////////////
     using LocalizationBase::localizedEqualFaultProbabilityGroups;
+    ////////////////////////////////////////////////////////////
+    /// @brief Expose the sampling-cache path for isolated persistence tests.
+    ////////////////////////////////////////////////////////////
     using LocalizationBase::localizedFaultLocationSamplingCacheFile;
+    ////////////////////////////////////////////////////////////
+    /// @brief Expose prepared fixed-count probability tables for exact-law comparisons.
+    ////////////////////////////////////////////////////////////
     using LocalizationBase::localizedFaultLocationSamplingState;
+    ////////////////////////////////////////////////////////////
+    /// @brief Expose canonical probability lanes aligned with the location groups.
+    ////////////////////////////////////////////////////////////
     using LocalizationBase::localizedGroupFaultProbabilityLanes;
+    ////////////////////////////////////////////////////////////
+    /// @brief Expose fixed-count table preparation for synthetic schedules.
+    /// @copydetails LocalizationBase::PrepareFaultLocationSampling
+    ////////////////////////////////////////////////////////////
     using LocalizationBase::PrepareFaultLocationSampling;
+    ////////////////////////////////////////////////////////////
+    /// @brief Expose conditioned location draws for subset-distribution tests.
+    /// @copydetails LocalizationBase::SampleFaultLocations
+    ////////////////////////////////////////////////////////////
     using LocalizationBase::SampleFaultLocations;
+    ////////////////////////////////////////////////////////////
+    /// @brief Expose sampling-cache writing for persistence tests.
+    /// @copydetails LocalizationBase::SaveLocalizedFaultLocationSamplingCache
+    ////////////////////////////////////////////////////////////
     using LocalizationBase::SaveLocalizedFaultLocationSamplingCache;
 };
 
@@ -1171,6 +1232,147 @@ TEST_F(LocalizationTest, ApproximationTolerancePropagatesIntoLocalizedFaultSampl
 }
 
 ////////////////////////////////////////////////////////////
+/// @brief Prepared categorical parameters reproduce fresh-distribution draws and preserve stored weights.
+////////////////////////////////////////////////////////////
+TEST_F(LocalizationTest, PreparedOperationParametersMatchFreshDistributions) {
+    for (const std::vector<double>& weights : {std::vector<double>{0.3}, {0.1, 0.2, 0.0, 0.7}}) {
+        InspectableGateLevel::OperationSamplingData data{
+            {}, weights, std::discrete_distribution<std::size_t>::param_type(weights.begin(), weights.end()), {}, {}};
+        std::mt19937 preparedRng(937), freshRng(937);
+        std::discrete_distribution<std::size_t> preparedSampler;
+        for (std::size_t sample = 0; sample < 10000; ++sample) {
+            std::discrete_distribution<std::size_t> freshSampler(weights.begin(), weights.end());
+            EXPECT_EQ(preparedSampler(preparedRng, data.parameters), freshSampler(freshRng));
+        }
+        EXPECT_EQ(data.probabilities, weights);
+    }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Cached operation draws preserve per-location laws across channels, arities, strengths, and copies.
+/// @details Every site is selected so operation frequencies can be compared independently of location selection.
+////////////////////////////////////////////////////////////
+TEST_F(LocalizationTest, PreparedOperationSamplingPreservesLocationDistributions) {
+    const auto noiseFile = CreateNoiseFile("prepared_operation_sampling.json", R"json({
+      "useTwoQubitChannels": true,
+      "relativePhysicalMetricValues": true,
+      "logicalNoise": {"gates": "ALL", "initialization": false, "measurement": false},
+      "physicalNoise": [
+        {"gateType": "H", "channel": "Depolarizing", "channelInfidelity": 1.0},
+        {"gateType": "S", "channel": "Depolarizing(X:1|Y:0|Z:0)", "channelInfidelity": 1.0}
+      ]
+    })json");
+    Noise noise(noiseFile, {1e-3, 2e-3, 2}, DEFAULT_PHYSICAL_METRIC);
+    Encoding encoding("None");
+    for (const bool relative : {false, true}) {
+        InspectableGateLevel localization;
+        localization.ConfigureEventLocations(noise, relative);
+        for (const double physicalMetric : {1e-3, 2e-3}) {
+            localization.UpdateNoiseParameter(physicalMetric, 5);
+            localization.ConstructNoiseMap(encoding, noise);
+            InspectableGateLevel copied = localization;
+            const auto& schedule = localization.GetEncodedLocalizedSchedule();
+            const auto& multipliers = localization.GetEncodedLocalizedMultipliers();
+            std::vector<std::unordered_map<std::string, std::size_t>> counts(schedule.size());
+            constexpr std::size_t sampleCount = 12000;
+            for (std::size_t sample = 0; sample < sampleCount; ++sample) {
+                const auto [configuration, weight] = (sample % 2 == 0 ? localization : copied).SampleCircuit();
+                std::size_t faultCount = 0;
+                double expectedWeight = 1.0;
+                for (const auto& [cycle, placements] : configuration) {
+                    for (const auto& faults : {placements.first, placements.second}) {
+                        ASSERT_EQ(faults.first.size(), faults.second.size());
+                        for (std::size_t index = 0; index < faults.first.size(); ++index) {
+                            const auto site = faults.first[index];
+                            const auto& [location, channel] = schedule.at(site);
+                            EXPECT_EQ(cycle, location.cycleIndex);
+                            const auto& label = GetSerializedFaultOperationLabelTable().at(faults.second[index]);
+                            ++counts[site][label];
+                            ++faultCount;
+                            const auto lane = QuantizeDouble(relative ? physicalMetric * multipliers[site] : multipliers[site]);
+                            expectedWeight *= localization.operationWeights.at(channel).at(location.qubits.size()).at(lane).at(label);
+                        }
+                    }
+                }
+                EXPECT_EQ(faultCount, schedule.size());
+                EXPECT_DOUBLE_EQ(weight, expectedWeight);
+            }
+            for (std::size_t site = 0; site < schedule.size(); ++site) {
+                const auto& [location, channel] = schedule[site];
+                const auto lane = QuantizeDouble(relative ? physicalMetric * multipliers[site] : multipliers[site]);
+                const auto& resolved = localization.samplingLocations.at(site);
+                EXPECT_EQ(resolved.cycleIndex, location.cycleIndex);
+                EXPECT_EQ(resolved.placement, localization.GetEncodedLocalizedNoisePlacement(site));
+                const auto& data = localization.operationSamplingData.at(resolved.samplerIndex);
+                const auto probabilities = data.parameters.probabilities();
+                ASSERT_EQ(data.operations.size(), probabilities.size());
+                const double total = std::accumulate(data.probabilities.begin(), data.probabilities.end(), 0.0);
+                for (std::size_t index = 0; index < data.operations.size(); ++index) {
+                    EXPECT_NEAR(probabilities[index], data.probabilities[index] / total, 1e-12);
+                    EXPECT_DOUBLE_EQ(data.importanceWeights.at(index), localization.operationWeights.at(channel).at(location.qubits.size()).at(lane).at(data.operations[index]));
+                    EXPECT_EQ(GetSerializedFaultOperationLabelTable().at(data.operationLabels.at(index)), data.operations[index]);
+                    const double observed = counts[site][data.operations[index]] / double(sampleCount);
+                    EXPECT_NEAR(observed, probabilities[index], 0.025);
+                }
+            }
+            EXPECT_EQ(localization.samplingLocations.size(), schedule.size());
+            EXPECT_EQ(localization.operationSamplingData.size(), 4u);
+        }
+    }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Strength refresh preserves signed operation weights and empty pools reject requested draws.
+////////////////////////////////////////////////////////////
+TEST_F(LocalizationTest, PreparedOperationSamplingRefreshesSignedDistributions) {
+    Noise noise("Unitary(Z)[GateLevel]", {0.001, 0.02, 2}, DEFAULT_PHYSICAL_METRIC);
+    Encoding encoding("None");
+    InspectableGateLevel localization;
+    localization.ConfigureFaultLocationProbabilities({0.1});
+    localization.encodedLocalizedMultipliers = {1.0};
+    std::unordered_map<std::string, double> previousProbabilities;
+    for (const double strength : {0.001, 0.02}) {
+        localization.UpdateNoiseParameter(strength, 1);
+        localization.ConstructNoiseMap(encoding, noise);
+        ASSERT_EQ(localization.operationSamplingData.size(), 1u);
+        auto& data = localization.operationSamplingData.front();
+        const auto probabilities = data.parameters.probabilities();
+        std::unordered_map<std::string, double> byLabel;
+        for (std::size_t index = 0; index < data.operations.size(); ++index) byLabel[data.operations[index]] = probabilities[index];
+        if (!previousProbabilities.empty()) {
+            EXPECT_NE(byLabel, previousProbabilities);
+        }
+        previousProbabilities = byLabel;
+        bool observedNegative = false;
+        for (std::size_t sample = 0; sample < 1000; ++sample) {
+            const auto [configuration, weight] = localization.SampleCircuit();
+            ASSERT_EQ(configuration.size(), 1u);
+            const auto& faults = configuration.begin()->second.second;
+            ASSERT_EQ(faults.second.size(), 1u);
+            const auto& label = GetSerializedFaultOperationLabelTable().at(faults.second[0]);
+            EXPECT_DOUBLE_EQ(weight, localization.operationWeights.at(0).at(1).at(QuantizeDouble(strength)).at(label));
+            observedNegative |= weight < 0;
+        }
+        EXPECT_TRUE(observedNegative);
+        const auto copied = localization;
+        data.operations.clear();
+        EXPECT_THROW(localization.SampleCircuit(), std::invalid_argument);
+        const auto [copiedConfiguration, copiedWeight] = copied.SampleCircuit();
+        ASSERT_EQ(copiedConfiguration.size(), 1u);
+        const auto copiedLabel = copiedConfiguration.begin()->second.second.second.at(0);
+        EXPECT_DOUBLE_EQ(copiedWeight, copied.operationWeights.at(0).at(1).at(QuantizeDouble(strength)).at(GetSerializedFaultOperationLabelTable().at(copiedLabel)));
+        localization.SetSampledFaultCount(0);
+        const auto [configuration, weight] = localization.SampleCircuit();
+        EXPECT_TRUE(configuration.empty());
+        EXPECT_EQ(weight, 1.0);
+        localization.UpdateNoiseParameter(strength * 1.1, 1);
+        EXPECT_TRUE(localization.samplingLocations.empty());
+        EXPECT_TRUE(localization.operationSamplingData.empty());
+        EXPECT_THROW(localization.SampleCircuit(), std::out_of_range);
+    }
+}
+
+////////////////////////////////////////////////////////////
 /// @brief Call-local reuse preserves per-location log factors across channels, arities, and strengths.
 ////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, EventDistributionReuseMatchesIndependentLocationEvaluation) {
@@ -1257,7 +1459,9 @@ TEST_F(LocalizationTest, FixedCountTablesAndSamplesMatchConditionalBernoulliLaw)
     const std::vector<std::tuple<std::vector<double>, std::size_t, std::size_t>> cases = {
         {{0.1, 0.3, 0.8}, 1, 40000},
         {{0.1, 0.25, 0.55, 0.8}, 2, 50000},
-        {{0.1, 0.2, 0.4, 0.65, 0.85}, 4, 50000}
+        {{0.1, 0.2, 0.4, 0.65, 0.85}, 4, 50000},
+        {{0.1, 0.1, 0.3, 0.3, 0.8, 0.8}, 2, 50000},
+        {{0.1, 0.1, 0.3, 0.3, 0.8, 0.8}, 4, 50000}
     };
 
     for (const auto& [probabilities, selectedCount, trialCount] : cases) {
@@ -1385,6 +1589,46 @@ TEST_F(LocalizationTest, FixedCountTablesAndSamplesMatchConditionalBernoulliLaw)
                 << " k=" << selectedCount
                 << " subset=" << subset;
         }
+    }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Uniform group selection covers every fixed-size subset without duplicates, including complements.
+////////////////////////////////////////////////////////////
+TEST_F(LocalizationTest, UniformLocationSubsetsMatchExactLaw) {
+    for (const std::size_t count : {1u, 3u, 5u, 7u}) {
+        InspectableGateLevel localization;
+        localization.ConfigureFaultLocationProbabilities(std::vector<double>(8, 0.25));
+        localization.PrepareFaultLocationSampling(count);
+        std::unordered_map<std::size_t, std::size_t> observed;
+        constexpr std::size_t trials = 28000;
+        for (std::size_t trial = 0; trial < trials; ++trial) {
+            const auto locations = localization.SampleFaultLocations(count);
+            ASSERT_EQ(locations.size(), count);
+            EXPECT_TRUE(std::is_sorted(locations.begin(), locations.end()));
+            EXPECT_EQ(std::adjacent_find(locations.begin(), locations.end()), locations.end());
+            std::size_t mask = 0;
+            for (const auto location : locations) {
+                ASSERT_LT(location, 8u);
+                mask |= std::size_t{1} << location;
+            }
+            ++observed[mask];
+        }
+        const std::size_t subsetCount = (count == 1 || count == 7) ? 8 : 56;
+        EXPECT_EQ(observed.size(), subsetCount);
+        for (const auto& [mask, frequency] : observed) {
+            EXPECT_EQ(std::popcount(mask), count);
+            EXPECT_NEAR(double(frequency) / trials, 1.0 / subsetCount, 0.01);
+        }
+    }
+    InspectableGateLevel sparse;
+    sparse.ConfigureFaultLocationProbabilities(std::vector<double>(10000, 0.25));
+    sparse.PrepareFaultLocationSampling(50);
+    for (std::size_t trial = 0; trial < 100; ++trial) {
+        const auto locations = sparse.SampleFaultLocations(50);
+        ASSERT_EQ(locations.size(), 50u);
+        EXPECT_EQ(std::adjacent_find(locations.begin(), locations.end()), locations.end());
+        EXPECT_LT(locations.back(), 10000u);
     }
 }
 

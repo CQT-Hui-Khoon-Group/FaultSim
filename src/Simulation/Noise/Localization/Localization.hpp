@@ -26,9 +26,6 @@
 #include "LocalizationFile.hpp"
 #include "LocalizationBase.hpp"
 #include "Phenomenological.hpp"
-//*************************************************//
-// ^^^Include additional localization files here ///
-//*************************************************//
 
 ////////////////////////////////////////////////////////////
 /// @brief Localization submodule names accepted by dynamic localization construction.

@@ -108,10 +108,15 @@ static void InitializeRotatedDecoding(
 ////////////////////////////////////////////////////////////
 class RotatedValidationAccessor : public RotatedSurfaceCode {
  public:
+  ////////////////////////////////////////////////////////////
+  /// @brief Inherit rotated-code construction for explicit-fault validation.
+  /// @copydetails RotatedSurfaceCode::RotatedSurfaceCode
+  ////////////////////////////////////////////////////////////
   using RotatedSurfaceCode::RotatedSurfaceCode;
 
   ////////////////////////////////////////////////////////////
   /// @brief Expose logical-probe joining for distribution-consistency regression tests.
+  /// @copydetails RotatedSurfaceCode::CombineMemoryProbeOutcomes
   ////////////////////////////////////////////////////////////
   using RotatedSurfaceCode::CombineMemoryProbeOutcomes;
 

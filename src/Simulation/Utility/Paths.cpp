@@ -132,7 +132,13 @@ bool ShouldInvalidateDataCache(
 
 bool ClearCachePath(
     const std::filesystem::path& path) {
+  ////////////////////////////////////////////////////////////
+  /// @brief Normalized absolute paths already claimed for clearing during this process.
+  ////////////////////////////////////////////////////////////
   static std::unordered_set<std::string> clearedCachePaths;
+  ////////////////////////////////////////////////////////////
+  /// @brief Protects the check-and-insert operation on the cleared-path registry.
+  ////////////////////////////////////////////////////////////
   static std::mutex clearedCachePathsMutex;
 
   const std::string key =
