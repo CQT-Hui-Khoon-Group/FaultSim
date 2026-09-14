@@ -123,7 +123,9 @@ std::int8_t SimulatorBase::CompleteMeasurement(
     const MeasurementControl& control,
     const std::int8_t measurementEigenvalue,
     const double plusProbability,
-    const double minusProbability) {
+    const double minusProbability,
+    const std::uint64_t target,
+    const char basis) {
   const bool random =
       plusProbability > MEASUREMENT_BRANCH_TOLERANCE &&
       minusProbability > MEASUREMENT_BRANCH_TOLERANCE;
@@ -147,7 +149,71 @@ std::int8_t SimulatorBase::CompleteMeasurement(
   }
 
   const std::int8_t magnitude = random ? 2 : 1;
+  if (executionRecord) {
+    executionRecord->measurements.push_back({cycleIndex, qubitIDToCoordinate.at(target), basis, measurementEigenvalue, std::clamp(measurementEigenvalue > 0 ? plusProbability : minusProbability, 0.0, 1.0), control.forcedMeasurementEigenvalue.has_value(), control.resetMeasurement});
+  }
   return measurementEigenvalue * magnitude;
+}
+
+void SimulatorBase::RecordExecution(
+    const CircuitLayout& circuit) {
+  executionRecord->endCycle = std::max(executionRecord->endCycle, cycleIndex + circuit.size());
+  for (std::size_t cycle = 0; cycle < circuit.size(); ++cycle) {
+    for (const auto& [label, targets] : circuit[cycle]) {
+      executionRecord->operations.push_back({cycleIndex + cycle, label, targets, true, 0});
+    }
+  }
+}
+
+void SimulatorBase::RecordExecution(
+    const PreparedCircuit& circuit, const SampledFaultConfiguration* faults, const Noise* noise, std::uint64_t firstNoiseCycle) {
+  executionRecord->endCycle = std::max(executionRecord->endCycle, cycleIndex + circuit.cycles.size());
+  for (std::size_t cycle = 0; cycle < circuit.cycles.size(); ++cycle) {
+    const auto appendFaults = [&](bool after) {
+      if (!noise) return;
+      if (!faults) {
+        const auto& indices = noise->localization().GetEncodedLocalizedScheduleIndices(firstNoiseCycle + cycle);
+        const auto& schedule = noise->localization().GetEncodedLocalizedSchedule();
+        for (const auto index : (after ? indices.second : indices.first)) {
+          const auto& [location, channelIndex] = schedule.at(index);
+          executionRecord->operations.push_back({cycleIndex + cycle,
+              noise->GetChannel(channelIndex)().GetChannelIdentifier(),
+              location.qubits, false, after ? 1 : -1});
+        }
+        return;
+      }
+      const auto found = faults->find(firstNoiseCycle + cycle);
+      if (found == faults->end()) {
+        return;
+      }
+      const auto& slot = after ? found->second.second : found->second.first;
+      const auto& schedule = noise->localization().GetEncodedLocalizedSchedule();
+      const auto& labels = GetSerializedFaultOperationLabelTable();
+      for (std::size_t i = 0; i < slot.first.size(); ++i) {
+        const auto& location = schedule.at(slot.first[i]).first;
+        executionRecord->operations.push_back({cycleIndex + cycle, labels.at(slot.second.at(i)), location.qubits, false, after ? 1 : -1});
+      }
+    };
+    appendFaults(false);
+    for (const auto& operations : circuit.cycles[cycle]) {
+      for (const auto& operation : operations) {
+        std::vector<QubitCoordinates> targets;
+        for (const auto id : operation.qubits) {
+          targets.push_back(qubitIDToCoordinate.at(id));
+        }
+        executionRecord->operations.push_back({cycleIndex + cycle, operation.operation, std::move(targets), noise == nullptr, 0});
+      }
+    }
+    appendFaults(true);
+  }
+}
+
+std::vector<QubitCoordinates> SimulatorBase::GetRegisteredQubits() const {
+  std::vector<QubitCoordinates> coordinates(qubitIDToCoordinate.size());
+  for (const auto& [id, coordinate] : qubitIDToCoordinate) {
+    coordinates.at(id) = coordinate;
+  }
+  return coordinates;
 }
 
 std::uint64_t SimulatorBase::GetQubitID(const QubitCoordinates& qubit) {
@@ -335,6 +401,9 @@ void SimulatorBase::ApplyPreparedCycle(const PreparedCircuit& circuit, std::size
 
 void SimulatorBase::Evolve(const PreparedCircuit& circuit) {
   ValidatePreparedCircuit(circuit);
+  if (executionRecord) {
+    RecordExecution(circuit);
+  }
   for (std::size_t i = 0; i < circuit.cycles.size(); ++i) {
     ApplyPreparedCycle(circuit, i);
     ++cycleIndex;
@@ -342,6 +411,9 @@ void SimulatorBase::Evolve(const PreparedCircuit& circuit) {
 }
 
 void SimulatorBase::Evolve(const CircuitLayout& circuitLayout) {
+  if (executionRecord) {
+    RecordExecution(circuitLayout);
+  }
   for (const auto& instructionCycle : circuitLayout) {
     ApplyInstructionCycle(instructionCycle);
     cycleIndex++;
@@ -352,6 +424,20 @@ void SimulatorBase::Evolve(const std::vector<CircuitLayout>& instructionCycleCir
   std::size_t maxDepth = 0;
   for (const auto& instructionCycleCircuit : instructionCycleCircuits) {
     maxDepth = std::max(maxDepth, instructionCycleCircuit.size());
+  }
+
+  if (executionRecord) {
+    executionRecord->endCycle = std::max(executionRecord->endCycle, cycleIndex + maxDepth);
+    for (std::size_t cycle = 0; cycle < maxDepth; ++cycle) {
+      for (const auto& layout : instructionCycleCircuits) {
+        if (cycle >= layout.size()) {
+          continue;
+        }
+        for (const auto& [label, targets] : layout[cycle]) {
+          executionRecord->operations.push_back({cycleIndex + cycle, label, targets, true, 0});
+        }
+      }
+    }
   }
 
   for (std::size_t i = 0; i < maxDepth; i++) {
@@ -611,7 +697,13 @@ void SimulatorBase::Y(const std::vector<std::uint64_t>& qubits) {
 
 std::vector<std::int8_t> SimulatorBase::MX(const std::vector<std::uint64_t>& qubits) {
   H(qubits);
+  const auto firstMeasurement = executionRecord ? executionRecord->measurements.size() : 0;
   std::vector<std::int8_t> out = MZ(qubits);
+  if (executionRecord) {
+    for (std::size_t i = firstMeasurement; i < executionRecord->measurements.size(); ++i) {
+      executionRecord->measurements[i].basis = 'X';
+    }
+  }
   H(qubits);
   return out;
 }
@@ -619,7 +711,13 @@ std::vector<std::int8_t> SimulatorBase::MX(const std::vector<std::uint64_t>& qub
 std::vector<std::int8_t> SimulatorBase::MY(const std::vector<std::uint64_t>& qubits) {
   St(qubits);
   H(qubits);
+  const auto firstMeasurement = executionRecord ? executionRecord->measurements.size() : 0;
   std::vector<std::int8_t> out = MZ(qubits);
+  if (executionRecord) {
+    for (std::size_t i = firstMeasurement; i < executionRecord->measurements.size(); ++i) {
+      executionRecord->measurements[i].basis = 'Y';
+    }
+  }
   H(qubits);
   S(qubits);
   return out;

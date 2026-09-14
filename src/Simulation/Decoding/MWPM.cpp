@@ -131,6 +131,57 @@ std::unique_ptr<DecoderBase> MWPM::Clone() const {
   return std::make_unique<MWPM>(*this);
 }
 
+std::unordered_map<QubitCoordinates, std::vector<char>> MWPM::DecodeWithDiagnostics(
+    const std::vector<Detector>& defects, DecoderDiagnostic& diagnostic) {
+  if (!userGraph) {
+    throw std::runtime_error("MWPM diagnostic graph is not initialized.");
+  }
+  diagnostic = {};
+  diagnostic.detectors = rowToDetector;
+  diagnostic.flips = DefectsToRows(defects);
+  std::vector<std::int64_t> selected;
+  if (!diagnostic.flips.empty()) {
+    pm::decode_detection_events_to_edges_with_edge_correlations(
+        userGraph->get_mwpm_with_search_graph(), diagnostic.flips, selected);
+  }
+  std::set<std::pair<std::size_t, std::size_t>> selectedPairs;
+  for (std::size_t i = 0; i < selected.size(); i += 2) {
+    const auto first = static_cast<std::size_t>(selected[i]);
+    const std::size_t second = selected[i + 1] < 0 ? BoundaryNode() : selected[i + 1];
+    selectedPairs.emplace(std::min(first, second), std::max(first, second));
+  }
+  std::vector<std::uint8_t> parity(rowToObservable.size(), 0);
+  for (const auto& edge : userGraph->edges) {
+    DecoderDiagnosticEdge record;
+    record.first = edge.node1;
+    if (edge.node2 != BoundaryNode()) {
+      record.second = edge.node2;
+    }
+    record.weight = edge.weight;
+    record.selected = selectedPairs.contains({std::min(edge.node1, edge.node2), std::max(edge.node1, edge.node2)});
+    if (record.selected) {
+      for (const auto observable : edge.observable_indices) {
+        parity.at(observable) ^= 1;
+      }
+    }
+    for (const auto& spec : edgeSpecs) {
+      if (std::min(spec.firstDetectorNodeID, spec.secondDetectorNodeID) != std::min(edge.node1, edge.node2) ||
+          std::max(spec.firstDetectorNodeID, spec.secondDetectorNodeID) != std::max(edge.node1, edge.node2)) {
+        continue;
+      }
+      for (const auto column : spec.columns) {
+        if (effectiveColumnProbabilities.at(column) > 0.0 && !columnDescriptors.at(column).syntheticBoundary) {
+          record.operationLabels.insert(columnDescriptors.at(column).operationLabel);
+        }
+      }
+    }
+    diagnostic.edges.push_back(std::move(record));
+  }
+  const auto result = ObservableRowsToLogicalFlips(parity);
+  diagnostic.predictedFlips.insert(result.begin(), result.end());
+  return result;
+}
+
 void MWPM::RefreshDecoderWeights(
     const Noise& noise) {
   LoadOrComputeWeights(noise);

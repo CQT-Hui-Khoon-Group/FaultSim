@@ -98,7 +98,7 @@ protected:
 };
 
 ///////////////////////////////////////////
-/// @brief Construct a configuration and verify PNG defaults and INI/CLI extension precedence.
+/// @brief Verify PNG and light-theme defaults, explicit themes, and INI/CLI extension precedence.
 ///////////////////////////////////////////
 TEST_F(ConfiguratorTest, ConfiguratorConstruction) {
     const auto iniPath = testDir / "plot_extension.ini";
@@ -119,15 +119,28 @@ TEST_F(ConfiguratorTest, ConfiguratorConstruction) {
     const char* argv[] = {"FaultSim", filename.c_str()};
     const Configurator defaults(2, const_cast<char**>(argv));
     EXPECT_EQ(defaults.plotExtension, "png");
+    EXPECT_FALSE(defaults.darkMode);
     {
         std::ofstream ini(iniPath, std::ios::app);
-        ini << "PlotExtension = svg\n";
+        ini << "PlotExtension = svg\nDarkMode = True\n";
     }
     const Configurator configured(2, const_cast<char**>(argv));
     EXPECT_EQ(configured.plotExtension, "svg");
+    EXPECT_TRUE(configured.darkMode);
     const char* overrideArgv[] = {"FaultSim", filename.c_str(), "-pe", "pdf"};
     const Configurator overridden(4, const_cast<char**>(overrideArgv));
     EXPECT_EQ(overridden.plotExtension, "pdf");
+    {
+        std::ifstream input(iniPath);
+        std::string contents(std::istreambuf_iterator<char>(input), {});
+        const auto setting = contents.find("DarkMode = True");
+        ASSERT_NE(setting, std::string::npos);
+        contents.replace(setting, std::string("DarkMode = True").size(), "DarkMode = False");
+        std::ofstream ini(iniPath);
+        ini << contents;
+    }
+    const Configurator light(2, const_cast<char**>(argv));
+    EXPECT_FALSE(light.darkMode);
 }
 
 ////////////////////////////////////////////////////////////

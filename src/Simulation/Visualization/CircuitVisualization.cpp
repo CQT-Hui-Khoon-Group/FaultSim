@@ -6,6 +6,7 @@
 ////////////////////////////////////////////////////////////
 
 #include "CircuitVisualization.hpp"
+#include <Simulation/Visualization/VisualizationHelpers.hpp>
 
 #include <Simulation/Logging/Logging.hpp>
 #include <Simulation/Noise/Noise.hpp>
@@ -57,8 +58,7 @@ std::vector<ConceptualNoiseSite> BuildConceptualNoiseSites(
                        << localizedMultipliers[siteIndex];
       label += "^{(r=" + multiplierStream.str() + ")}";
     }
-    conceptualSites.push_back({
-        location,
+    conceptualSites.push_back({location,
         std::move(label),
         noise.localization().GetEncodedLocalizedNoisePlacement(siteIndex)});
   }
@@ -81,14 +81,14 @@ std::string EscapeLatex(
 std::string QubitLabel(
     const QubitCoordinates& q) {
   std::ostringstream oss;
-  oss << "$";
+  oss << "$(";
   for (std::size_t i = 0; i < q.size(); ++i) {
     if (i) {
       oss << ",";
     }
     oss << q[i];
   }
-  oss << "$";
+  oss << ")$";
   return oss.str();
 }
 
@@ -555,7 +555,7 @@ std::vector<std::vector<CircuitLayout>> BuildEvolveBatchesCliNR(
 
 void ExportCircuitDiagram(
     const CircuitDiagramExportParams& params) {
-  // Fault-trial diagrams are written whenever callers pass data (LOGGING_PATH exports should not require Verbose()).
+  // Standalone exports are caller-directed and independent of runtime verbosity.
   if (!params.encodedCircuit) {
     return;
   }
@@ -671,27 +671,29 @@ void ExportCircuitDiagram(
   doc << "\\usetikzlibrary{decorations.pathmorphing}\n";
   doc << "\\usepackage{xcolor}\n";
   doc << "\\usepackage{quantikz}\n";
+  WriteLatexTheme(doc, params.darkMode);
   doc << "\\newcommand{\\Fsglabel}[1]{\\ensuremath{\\vphantom{\\widetilde{\\mathcal{G}}^{(A)}}#1}}\n";
-  doc << "\\tikzset{faultgate/.style={fill=red!20,draw=red,line width=0.6pt}}\n";
-  doc << "\\tikzset{fsnoisechannel/.style={operator,fill=yellow!8,draw=black!72,text=black,"
+  doc << "\\tikzset{faultgate/.style={fill=red!20!fsBackground,draw=red,line width=0.6pt}}\n";
+  doc << "\\tikzset{fsnoisechannel/.style={operator,fill=yellow!8!fsBackground,draw=fsForeground!72!fsBackground,text=fsForeground,"
          "inner xsep=2.5pt,inner ysep=1.8pt,minimum width=2.0em,"
          "decorate,decoration={zigzag,segment length=0.055cm,amplitude=0.012cm}}}\n";
-  doc << "\\tikzset{operator/.append style={inner xsep=1.5pt,inner ysep=1.2pt,minimum width=0pt}}\n";
+  doc << "\\tikzset{operator/.append style={draw=fsForeground,fill=fsBackground,text=fsForeground,inner xsep=1.5pt,inner ysep=1.2pt,minimum width=0pt}}\n";
+  doc << "\\tikzset{slice/.append style={densely dashed,thin,fsGrid}}\n";
   doc << "\\begin{document}\n";
 
   constexpr std::size_t maxColumnsPerQuantikz = 32;
   for (std::size_t chunkStart = 0; chunkStart < columns.size();) {
     std::size_t chunkEnd = std::min(chunkStart + maxColumnsPerQuantikz, columns.size());
     while (chunkEnd < columns.size() && chunkEnd > chunkStart + 1 &&
-           columns[chunkEnd - 1][0].find("\\slice") != std::string::npos) {
+        columns[chunkEnd - 1][0].find("\\slice") != std::string::npos) {
       --chunkEnd;
     }
     if (chunkStart != 0) {
       doc << "\\par\\vspace{0.8em}\n";
     }
-    doc << "\\begin{quantikz}[row sep=0.30cm,column sep=0.44cm,thin lines,"
-           "slice style={densely dashed,thin,gray!60},"
-           "slice label style={font=\\scriptsize,inner sep=4pt,text depth=1.5pt}]\n";
+    doc << "\\begin{quantikz}[row sep=0.30cm,column sep=0.44cm,thin lines,color=fsForeground,background color=fsBackground,every node/.append style={text=fsForeground},"
+           "slice style={densely dashed,thin,fsGrid},"
+           "slice label style={text=fsForeground,font=\\scriptsize,inner sep=4pt,text depth=1.5pt}]\n";
 
     for (std::size_t r = 0; r < numWires; ++r) {
       doc << "\\lstick{" << QubitLabel(wires[r]) << "} & ";

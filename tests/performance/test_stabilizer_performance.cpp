@@ -11,6 +11,7 @@
 ////////////////////////////////////////////////////////////
 
 #include <gtest/gtest.h>
+#include <visualization_test_theme.hpp>
 #include <Simulation/Circuit/Random.hpp>
 #include <Simulation/Simulator/StabilizerState.hpp>
 #include <Simulation/Numerics/Statistics.hpp>
@@ -208,46 +209,46 @@ TEST(StabilizerPerformance, BenchmarkRandomCliffordCircuits) {
       (std::getenv("FAULTSIM_PERF_VERBOSE") != nullptr);
   // Qubit counts to test (large n: random n-qubit Cliffords produce many gates; memory grows quickly).
   std::vector<std::size_t> qubitCounts = {1, 5, 10, 50, 100};
-  
+
   // Test parameters
   const std::size_t numCircuitsPerQubitCount = 10;
   const std::size_t numRunsPerCircuit = 50;
   const double confidenceLevel = 99.0;  // 99% confidence
-  
+
   // Output paths
   std::filesystem::path resultsPath = RESULTS_PATH;
   std::filesystem::path dataDir = resultsPath / "CollatedData" / "Performance" / "StabilizerState";
   std::filesystem::path vizDir = resultsPath / "Visualizations" / "Performance" / "StabilizerState";
-  
+
   // Create output directories
   std::filesystem::create_directories(dataDir);
   std::filesystem::create_directories(vizDir);
-  
+
   // Data file
   std::filesystem::path dataFile = dataDir / "Runtime_Data.txt";
   std::ofstream dataStream(dataFile);
   if (!dataStream.is_open()) {
     FAIL() << "Failed to open data file: " << dataFile;
   }
-  
+
   // Write header
   dataStream << "# QubitCount MeanRuntime(s) Variance LowerCI UpperCI\n";
   dataStream << std::scientific << std::setprecision(15);
-  
+
   // Compute z-score for 99% CI
   double zScore = NormalDistributionQuantile(confidenceLevel);
-  
+
   // Results storage for plotting
   std::vector<std::pair<std::size_t, double>> meanRuntimes;
   std::vector<std::pair<std::size_t, double>> lowerCIs;
   std::vector<std::pair<std::size_t, double>> upperCIs;
-  
+
   // Process each qubit count
   for (std::size_t numQubits : qubitCounts) {
     if (verbose) {
       std::cout << "\nBenchmarking " << numQubits << " qubits..." << std::endl;
     }
-    
+
     std::vector<double> allRuntimes;
     allRuntimes.reserve(numCircuitsPerQubitCount * numRunsPerCircuit);
 
@@ -317,35 +318,35 @@ TEST(StabilizerPerformance, BenchmarkRandomCliffordCircuits) {
                 << circuitsGenerated << " generated circuits." << std::endl;
       std::cout << "  Completed " << allRuntimes.size() << " runs." << std::endl;
     }
-    
+
     if (allRuntimes.empty()) {
       if (verbose) {
         std::cerr << "  Warning: No successful runs for " << numQubits << " qubits, skipping..." << std::endl;
       }
       continue;
     }
-    
+
     MeanAndCI aggregate = ComputeMeanAndCI(allRuntimes, zScore);
     double mean = aggregate.mean;
     double lowerCI = aggregate.lower;
     double upperCI = aggregate.upper;
-    
+
     // Store results
     meanRuntimes.push_back({numQubits, mean});
     lowerCIs.push_back({numQubits, lowerCI});
     upperCIs.push_back({numQubits, upperCI});
-    
+
     // Write to data file
     dataStream << numQubits << " " << mean << " " << aggregate.sampleVariance << " " 
                << lowerCI << " " << upperCI << "\n";
-    
+
     if (verbose) {
       std::cout << "  Mean: " << mean << "s, CI: [" << lowerCI << ", " << upperCI << "]s" << std::endl;
     }
   }
-  
+
   dataStream.close();
-  
+
   // Generate plot using gnuplot
   if (meanRuntimes.empty()) {
     if (verbose) {
@@ -353,7 +354,7 @@ TEST(StabilizerPerformance, BenchmarkRandomCliffordCircuits) {
     }
     return;
   }
-  
+
   // Create data file for plotting (mean with CI)
   std::filesystem::path plotDataFile = dataDir / "Plot_Data.txt";
   std::ofstream plotDataStream(plotDataFile);
@@ -363,7 +364,7 @@ TEST(StabilizerPerformance, BenchmarkRandomCliffordCircuits) {
     }
     return;
   }
-  
+
   plotDataStream << std::scientific << std::setprecision(15);
   for (std::size_t i = 0; i < meanRuntimes.size(); ++i) {
     std::size_t n = meanRuntimes[i].first;
@@ -380,11 +381,13 @@ TEST(StabilizerPerformance, BenchmarkRandomCliffordCircuits) {
     plotDataStream << n << " " << mean << " " << lowerPlot << " " << upperPlot << "\n";
   }
   plotDataStream.close();
-  
+
   // Create gnuplot command
   std::filesystem::path plotFile = vizDir / "Runtime_vs_QubitCount.png";
-  
+
   PlotCommandConfig plotConfig;
+
+  plotConfig.darkMode = TEST_PLOT_DARK_MODE;
   plotConfig.plotExtension = "png";
   plotConfig.imageFilename = plotFile.string();
   plotConfig.independentVariable = "Qubit Count";
@@ -394,7 +397,7 @@ TEST(StabilizerPerformance, BenchmarkRandomCliffordCircuits) {
   plotConfig.yLogScale = true;
   plotConfig.plotFont = "Arial,32";
   plotConfig.plotSize = "3240,1440";
-  
+
   // Add data series: mean line with confidence interval band
   plotConfig.dataFileInfo.emplace_back(
     plotDataFile.string(),
@@ -403,7 +406,7 @@ TEST(StabilizerPerformance, BenchmarkRandomCliffordCircuits) {
     "#FF0000",  // Red for CI band
     -1
   );
-  
+
   plotConfig.dataFileInfo.emplace_back(
     plotDataFile.string(),
     "1:2",  // x:mean for main line
@@ -411,7 +414,7 @@ TEST(StabilizerPerformance, BenchmarkRandomCliffordCircuits) {
     "#0000FF",  // Blue for mean line
     1  // Dash type
   );
-  
+
   try {
     ExecuteGnuplotCommand(BuildGnuplotCommand(plotConfig));
     if (verbose) {
@@ -422,7 +425,7 @@ TEST(StabilizerPerformance, BenchmarkRandomCliffordCircuits) {
       std::cerr << "Warning: Failed to generate plot: " << e.what() << std::endl;
     }
   }
-  
+
   if (verbose) {
     std::cout << "\nBenchmark completed successfully!" << std::endl;
     std::cout << "Data saved to: " << dataFile << std::endl;

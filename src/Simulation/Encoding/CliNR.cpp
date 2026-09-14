@@ -439,10 +439,90 @@ std::vector<const CircuitLayout*> CliNR::GetPreparationAuxiliaryCircuits() const
   return {&encodedSwapCircuit};
 }
 
+CircuitDiagramDescription CliNR::DescribeCircuit(
+    const std::string& circuitConfig,
+    Noise& noise,
+    const std::string& simulatorIdentifier) const {
+  auto description = EncodingBase::DescribeCircuit(circuitConfig, noise, simulatorIdentifier);
+  std::uint64_t cycle = 0;
+  std::uint64_t noisyCycle = 0;
+  const auto append = [&](const CircuitLayout& layout, bool ideal) {
+    for (const auto& instruction : layout) {
+      if (!ideal) {
+        description.noisyCyclePositions[noisyCycle++] = cycle;
+      }
+      for (const auto& [label, qubits] : instruction) {
+        description.conceptualOperations.push_back({cycle, label, qubits, ideal, 0});
+      }
+      ++cycle;
+    }
+  };
+  std::size_t batch = 0;
+  if (noisyInitalization) {
+    append(encodedCircuit.at(batch++).at(0), false);
+  }
+  for (std::size_t subcircuit = 0; subcircuit < numSubcircuits; ++subcircuit) {
+    for (std::size_t step = 0; step < 4; ++step) {
+      append(encodedCircuit.at(batch++).at(0), false);
+      if (step == 2 && cycle > 0) {
+        description.conceptualConditions[cycle - 1] = "Checks match ideal signs: continue; otherwise reject and restart this initialization.";
+      }
+    }
+    std::set<QubitCoordinates> targets;
+    for (const auto& [z, x] : propagatedTeleportCorrectionPaulis.at(subcircuit)) {
+      for (const auto& [q, letter] : z.second) {
+        (void)letter;
+        targets.insert(q);
+      }
+      for (const auto& [q, letter] : x.second) {
+        (void)letter;
+        targets.insert(q);
+      }
+    }
+    description.conceptualOperations.push_back({cycle++, "Q(m)", {targets.begin(), targets.end()}, true, 0});
+    append(encodedSwapCircuit, true);
+  }
+  if (noisyObservables) {
+    append(encodedCircuit.back().at(0), false);
+  }
+  return description;
+}
+
 EncodingRunResult CliNR::Run(
+    Noise& noise, Decoding& decoding, const std::string& simulatorIdentifier) {
+  return RunImpl<false>(noise, decoding, simulatorIdentifier, nullptr);
+}
+
+CircuitExecutionTrace CliNR::TraceFaultConfiguration(
+    const std::string& circuitConfig,
+    const SampledFaultConfiguration& faults,
     Noise& noise,
     Decoding& decoding,
-    const std::string& simulatorIdentifier) {
+    const std::string& simulatorIdentifier,
+    std::optional<std::uint64_t> seed) {
+  auto trace = InitializeCircuitTrace(circuitConfig, faults, simulatorIdentifier, seed);
+  decoding.SetDiagnosticOutput(&trace.decoders);
+  EncodingRunResult result;
+  try {
+    result = RunImpl<true>(noise, decoding, simulatorIdentifier, &trace);
+  } catch (...) {
+    decoding.SetDiagnosticOutput(nullptr);
+    throw;
+  }
+  decoding.SetDiagnosticOutput(nullptr);
+  for (const auto& [decoder, circuits] : result.acceptedTrials) {
+    const auto found = circuits.find(circuitConfig);
+    if (found != circuits.end()) {
+      trace.accepted = true;
+      trace.expectations[decoder] = found->second.trialExpectation;
+    }
+  }
+  return trace;
+}
+
+template <bool recordExecution>
+EncodingRunResult CliNR::RunImpl(
+    Noise& noise, Decoding& decoding, const std::string& simulatorIdentifier, CircuitExecutionTrace* trace) {
   (void)(decoding);
   if (uninitialized) {
     throw std::runtime_error("CliNR must be initialized before running");
@@ -450,22 +530,30 @@ EncodingRunResult CliNR::Run(
 
   EncodingRunResult results;
 
-  const auto& encodedCircuitRef = encodedCircuit;
   const bool isStabilizerSimulation = (simulatorIdentifier == "StabilizerState");
-  SampledFaultConfiguration lastAcceptedFaultConfiguration;
 
   for (const auto& [initialization, observableConfigs] : circuitConfigurations) {
+    if constexpr (recordExecution) {
+      if (std::none_of(observableConfigs.begin(), observableConfigs.end(), [&](const auto& item) {
+            return item.second == trace->circuitConfig;
+          })) {
+        continue;
+      }
+    }
     const auto& prepared = *preparedEncodedCircuits.at(initialization);
     const auto& preparedCircuitRef = prepared.batches;
     bool accepted = false;
     while (!accepted) {
       SampledFaultConfiguration faultConfiguration;
       double trialWeight = 1.0;
-      if (isStabilizerSimulation) {
+      if constexpr (recordExecution) {
+        faultConfiguration = trace->faults;
+      } else if (isStabilizerSimulation) {
         std::tie(faultConfiguration, trialWeight) = noise.localization().SampleCircuit();
       }
 
       const std::uint64_t numEncodedQubits = encodedQubitCount;
+      const auto attemptSeed = recordExecution ? *trace->seed : GenerateTrialSeed();
       Simulator state;
       double configurationAcceptanceProbability = 1.0;
       bool reject = false;
@@ -473,10 +561,17 @@ EncodingRunResult CliNR::Run(
       std::size_t currentIndex = 0;
       if (!noisyInitalization) {
         state = encodedIdealInitalizationStates.at(initialization);
-        state.ReseedMeasurementRNG();
+        state.ReseedMeasurementRNG(attemptSeed);
+        if constexpr (recordExecution) {
+          state().SetExecutionRecord(&trace->execution);
+        }
       } else {
         state = Simulator(simulatorIdentifier, numEncodedQubits);
         state().RegisterQubits(prepared.coordinates);
+        state.ReseedMeasurementRNG(attemptSeed);
+        if constexpr (recordExecution) {
+          state().SetExecutionRecord(&trace->execution);
+        }
         const auto& initializationCircuit = preparedCircuitRef[currentIndex++];
         state().Evolve(*initializationCircuit, faultConfiguration, noise);
       }
@@ -521,6 +616,10 @@ EncodingRunResult CliNR::Run(
           }
         }
         if (reject) {
+          if constexpr (recordExecution) {
+            trace->notes.push_back("Rejected at stabilizer check; this initialization attempt stops.");
+            return results;
+          }
           break;
         }
 
@@ -532,6 +631,31 @@ EncodingRunResult CliNR::Run(
           throw std::runtime_error("CliNR::Run: Teleportation round produced no measurement outcomes");
         }
         const auto correctionCircuit = ConstructCorrectionCircuit(subcircuitIndex, teleportRoundRegister.rbegin()->second);
+        if constexpr (recordExecution) {
+          const auto measurementCycle = teleportRoundRegister.rbegin()->first;
+          const auto& paulis = propagatedTeleportCorrectionPaulis.at(subcircuitIndex);
+          std::size_t correctionOffset = 0;
+          for (std::size_t j = 0; j < logicalQubits.size(); ++j) {
+            bool corrected = false;
+            for (std::uint16_t block = 0; block < 2; ++block) {
+              auto qubit = logicalQubits[j];
+              qubit.push_back(block);
+              if (teleportRoundRegister.rbegin()->second.at(qubit) >= 0) {
+                continue;
+              }
+              corrected = true;
+              for (std::size_t m = 0; m < trace->execution.measurements.size(); ++m) {
+                const auto& measurement = trace->execution.measurements[m];
+                if (measurement.cycle == measurementCycle && measurement.qubit == qubit && !measurement.reset) {
+                  trace->controls.push_back({m, state().GetCycleIndex() + correctionOffset, block == 0 ? paulis[j].first : paulis[j].second});
+                }
+              }
+            }
+            if (corrected) {
+              ++correctionOffset;
+            }
+          }
+        }
         if (!correctionCircuit.empty()) {
           state().Evolve(correctionCircuit);
         }
@@ -541,20 +665,26 @@ EncodingRunResult CliNR::Run(
       if (reject) {
         std::size_t remainingRecipients = observableConfigs.size();
         for (const auto& [observable, circuitConfig] : observableConfigs) {
+          if constexpr (recordExecution) {
+            if (circuitConfig != trace->circuitConfig) {
+              continue;
+            }
+          }
           (void)(observable);
           auto& configurations = results.rejectedConfigurations[NATIVE_DECODER_IDENTIFIER][circuitConfig];
           if (--remainingRecipients == 0) {
-            configurations.push_back(std::move(faultConfiguration));
+            configurations.push_back({std::move(faultConfiguration), attemptSeed});
           } else {
-            configurations.push_back(faultConfiguration);
+            configurations.push_back({faultConfiguration, attemptSeed});
           }
         }
         continue;
       }
 
       accepted = true;
-      lastAcceptedFaultConfiguration = faultConfiguration;
+
       TrialData trialData;
+      trialData.randomSeed = attemptSeed;
       trialData.trialWeight = trialWeight;
       trialData.SetFaultConfiguration(faultConfiguration);
       trialData.configurationAcceptanceProbability = configurationAcceptanceProbability;
@@ -588,28 +718,11 @@ EncodingRunResult CliNR::Run(
 
         trialData.trialExpectation = trialSample;
         results.acceptedTrials[NATIVE_DECODER_IDENTIFIER][circuitConfig] = trialData;
+        if constexpr (recordExecution) {
+          if (circuitConfig == trace->circuitConfig) return results;
+        }
       }
     }
-  }
-
-  if (Verbose() && isStabilizerSimulation) {
-    std::filesystem::path faultTex = LOGGING_PATH / "CircuitDiagrams" / GetEncodingIdentifier(true) /
-        noise.GetNoiseCacheIdentifier(true) /
-        noise.GetPhysicalMetric(true) / "NoisePlacement" / noise.GetNoisePlacementIdentifier() /
-        ("fault_trial_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tex");
-    std::filesystem::create_directories(faultTex.parent_path());
-    CircuitDiagramExportParams faultParams;
-    faultParams.outputTex = std::move(faultTex);
-    faultParams.mode = CircuitDiagramMode::FaultTrial;
-    faultParams.encodedCircuit = &encodedCircuitRef;
-    faultParams.evolveBatches = BuildEvolveBatchesCliNR(
-        encodedCircuitRef,
-        noisyInitalization,
-        numSubcircuits,
-        encodedSwapCircuit);
-    faultParams.faultConfiguration = &lastAcceptedFaultConfiguration;
-    faultParams.encodedLocalizedSchedule = &noise.localization().GetEncodedLocalizedSchedule();
-    ExportCircuitDiagram(faultParams);
   }
 
   return results;
@@ -620,6 +733,13 @@ void CliNR::Setup(
   (void)noise;
   std::tie(numRandomStabilizers, encodedQubitCount) =
       CalculateCliNRParameters(logicalCircuit);
+  // Loading a fresh instance precedes Setup; only now is the required check count known.
+  if (replayStabilizers) {
+    for (std::size_t index = 0; index < numSubcircuits; ++index) {
+      if (replayStabilizers->at(index).size() != numRandomStabilizers)
+        throw std::runtime_error("Saved CliNR replay checks have the wrong size.");
+    }
+  }
 }
 
 void CliNR::EncodeCircuit(
@@ -731,6 +851,9 @@ Simulator CliNR::EncodeState(
     const std::string& simulatorIdentifier) {
   (void)(noise);
   Simulator encodedState(simulatorIdentifier, encodedQubitCount);
+  if (preparationRecord) {
+    encodedState().SetExecutionRecord(preparationRecord);
+  }
   for (const auto& logicalQubit : logicalQubits) {
     char axis = 'Z';
     bool plusEigen = true;
@@ -1027,12 +1150,30 @@ CircuitLayout CliNR::ConstructStabilizerCheckCircuit(
   return ConstructStabilizerCheckCircuit(randomSubcircuitStabilizers);
 }
 
+void CliNR::SaveReplayChecks(const std::filesystem::path& directory) const {
+  for (const auto& [index, checks] : postEntangledRandomStabilizers) {
+    WriteStabilizersToFile(directory / ("checks_" + std::to_string(index) + ".bin"), checks);
+  }
+}
+
+void CliNR::LoadReplayChecks(const std::filesystem::path& directory) {
+  std::unordered_map<std::size_t, std::vector<PauliOperator>> checks;
+  for (std::size_t index = 0; index < numSubcircuits; ++index) {
+    checks[index] = ReadStabilizersFromFile(directory / ("checks_" + std::to_string(index) + ".bin"));
+  }
+  replayStabilizers = std::move(checks);
+}
+
 std::vector<PauliOperator> CliNR::GetRandomStabilizers(
     std::size_t subcircuitIndex) {
   if (postEntangledRandomStabilizers.contains(subcircuitIndex)) {
     return postEntangledRandomStabilizers.at(subcircuitIndex);
   }
 
+  if (replayStabilizers) {
+    postEntangledRandomStabilizers[subcircuitIndex] = replayStabilizers->at(subcircuitIndex);
+    return postEntangledRandomStabilizers.at(subcircuitIndex);
+  }
   const std::string circuitIdentifier = circuitConfigurations.begin()->second[0].second;
   const std::filesystem::path stabilizerFilePath =
       GetEncodingsPath() / "CliNR" /

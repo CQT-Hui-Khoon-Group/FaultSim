@@ -514,11 +514,29 @@ bool ReadSampledFaultConfiguration(
     SampledFaultConfiguration& faultConfiguration);
 
 ////////////////////////////////////////////////////////////
+/// @struct RejectedTrialData
+/// @brief One rejected attempt with its own faults and measurement seed.
+////////////////////////////////////////////////////////////
+struct RejectedTrialData {
+    ////////////////////////////////////////////////////////////
+    /// @brief Sampled faults; empty for direct-channel execution.
+    ////////////////////////////////////////////////////////////
+    SampledFaultConfiguration faultConfiguration;
+    ////////////////////////////////////////////////////////////
+    /// @brief Seed applied before the rejected attempt's stochastic execution.
+    ////////////////////////////////////////////////////////////
+    std::uint64_t randomSeed = 0;
+    ////////////////////////////////////////////////////////////
+    /// @brief Compares the saved faults and seed of two rejected attempts.
+    ////////////////////////////////////////////////////////////
+    bool operator==(const RejectedTrialData&) const = default;
+};
+
+////////////////////////////////////////////////////////////
 /// @struct TrialData
 /// @brief Stores the output of a single Monte Carlo trial in the simulation.
 ///
-/// Holds the trial estimator values and any sampled fault configurations needed
-/// for replay or later importance reweighting.
+/// Holds estimator values, a measurement seed for replay, and sampled faults for reweighting.
 ////////////////////////////////////////////////////////////
 struct TrialData {
     ////////////////////////////////////////////////////////////
@@ -541,9 +559,15 @@ struct TrialData {
     double configurationAcceptanceProbability = 1.0;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Sampled fault configurations recorded for this trial.
+    /// @brief Sampled fault configurations; production records contain one, empty for direct backends.
     ////////////////////////////////////////////////////////////
     std::vector<SampledFaultConfiguration> trialFaultConfiguration;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Seed applied before the accepted attempt's first stochastic simulator operation; zero is valid.
+    ////////////////////////////////////////////////////////////
+    std::uint64_t randomSeed = 0;
+
 
     ////////////////////////////////////////////////////////////
     /// @brief Replaces the stored configurations with one sampled fault configuration.
@@ -560,11 +584,9 @@ struct TrialData {
     ////////////////////////////////////////////////////////////
     /// @brief Serializes this trial record to a stream.
     ///
-    /// Writes three host-representation @c double values (@c trialWeight,
-    /// @c trialExpectation, and @c configurationAcceptanceProbability), followed by a variable-
-    /// length configuration count and that many WriteSampledFaultConfiguration() records. This is
-    /// the uncompressed record representation; production experiment files use the compact
-    /// compressed batch helpers in @c ExperimentHelpers.hpp.
+    /// Writes the seed, three estimator doubles, a variable-length configuration count,
+    /// and the WriteSampledFaultConfiguration() records, in that order. Fixed-width fields
+    /// use host representation. Production files use WriteCompressedTrialDataBatch() instead.
     ///
     /// @param out Output stream.
     /// @return Reference to @p out after writing.

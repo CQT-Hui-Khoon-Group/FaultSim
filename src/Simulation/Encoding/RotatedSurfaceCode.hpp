@@ -280,6 +280,22 @@ struct RotatedFaultEventFingerprintHash {
 class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
   public:
     ////////////////////////////////////////////////////////////
+    /// @brief Adds code-specific physical geometry to the diagnostic circuit description.
+    ////////////////////////////////////////////////////////////
+    CircuitDiagramDescription DescribeCircuit(const std::string& circuitConfig,
+        Noise& noise,
+        const std::string& simulatorIdentifier) const override;
+    ////////////////////////////////////////////////////////////
+    /// @copydoc EncodingBase::TraceFaultConfiguration
+    /// @note Uses the same noise-dependent decoder context as Run().
+    ////////////////////////////////////////////////////////////
+    CircuitExecutionTrace TraceFaultConfiguration(const std::string& circuitConfig,
+        const SampledFaultConfiguration& faults,
+        Noise& noise,
+        Decoding& decoding,
+        const std::string& simulatorIdentifier,
+        std::optional<std::uint64_t> seed = std::nullopt) override;
+    ////////////////////////////////////////////////////////////
     /// @brief Constructor for the RotatedSurfaceCode class.
     ///
     /// @param encodingArgs Text inside RotatedSurfaceCode parentheses.
@@ -443,6 +459,10 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     std::unique_ptr<EncodingBase> Clone() const override;
 
   protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Resolves detector-round identities to bound measurement cycles and the terminal readout boundary.
+    ////////////////////////////////////////////////////////////
+    void CompleteCircuitTrace(CircuitExecutionTrace& trace) const override;
     ////////////////////////////////////////////////////////////
     /// @brief Combines ideal-memory probes by physical fault and detector parity.
     ///
@@ -884,7 +904,6 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @brief Whether record-to-simulator cycle binding is current.
     ///////////////////////////////////////////
     mutable bool syndromeCycleBindingComplete = false;
-
 };
 
 ////////////////////////////////////////////////////////////

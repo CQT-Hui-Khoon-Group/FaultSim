@@ -248,6 +248,7 @@ bool ReadSampledFaultConfiguration(
 }
 
 std::ostream& TrialData::Write(std::ostream& out) const {
+  out.write(reinterpret_cast<const char*>(&randomSeed), sizeof(randomSeed));
   out.write(reinterpret_cast<const char*>(&trialWeight), sizeof(trialWeight));
   out.write(reinterpret_cast<const char*>(&trialExpectation), sizeof(trialExpectation));
   out.write(reinterpret_cast<const char*>(&configurationAcceptanceProbability), sizeof(configurationAcceptanceProbability));
@@ -264,6 +265,7 @@ std::istream& TrialData::Read(std::istream& in) {
     in.setstate(std::ios::eofbit | std::ios::failbit);
     return in;
   }
+  in.read(reinterpret_cast<char*>(&randomSeed), sizeof(randomSeed));
   in.read(reinterpret_cast<char*>(&trialWeight), sizeof(trialWeight));
   in.read(reinterpret_cast<char*>(&trialExpectation), sizeof(trialExpectation));
   in.read(reinterpret_cast<char*>(&configurationAcceptanceProbability), sizeof(configurationAcceptanceProbability));

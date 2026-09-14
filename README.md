@@ -196,11 +196,12 @@ retain prepared instructions across trials to reduce repeated gate and target pr
 
 CMake fetches the remaining C++ dependencies, including argparse, inipp, nlohmann-json, ALGLIB, SCS, SCIP, QuEST, PyMatching/libstim and GoogleTest. No Python interpreter, development headers, Qiskit, or pybind11 is required.
 
-Optional documentation tools:
+Optional rendering and documentation tools:
 
 - **Doxygen** for generated API documentation
 - **Graphviz** (`dot`) for Doxygen diagrams
 - **LaTeX** (`xelatex`) and **makeindex** to compile the generated API manual into PDF; `pdflatex` is used for circuit diagrams
+- **FFmpeg** for seekable topology videos and antialiased animation frames
 
 ### Installation
 
@@ -336,6 +337,13 @@ SweepFactors = ChannelInfidelity, FaultCount
 # Output image format; defaults to png when omitted.
 PlotExtension = png
 
+# Black backgrounds and light neutral text/lines; colored curves keep their colors.
+# Omit this setting or use False for light figures.
+DarkMode = False
+
+# Maximum saved records per source and stratum for CircuitDiagrams; 0 disables it.
+CircuitVisualizationLimit = 10
+
 # Physical-curve fitting: Hill or None; fault-count modeling is separate.
 CurveFitting = Hill
 
@@ -377,6 +385,9 @@ noise follows the ideal reset and measurement noise precedes the ideal measureme
 `GateLevel(...|SPAM)` includes encoded resets and measurements but excludes logical
 benchmark preparation/readout queries; without `SPAM`, GateLevel excludes both.
 `PlotExtension` defaults to `png` when omitted; `-pe` overrides the INI setting.
+`DarkMode = True` gives all figures opaque black backgrounds and light neutral
+text/lines while preserving chromatic colors. Ordinary runs default to light mode;
+test-generated figures default to dark mode except tests of the light theme.
 `DecompositionApproximationTolerance` defaults to `0`. A positive value in `[0,1]`
 allows a certified relative PTM deviation for stabilizer-channel quasi-distributions;
 the reconstructed channel must remain CPTP and preserve the requested WRST infidelity.
@@ -384,16 +395,58 @@ State-vector evolution uses exact unitary channel factors, while density-matrix 
 the exact Kraus channel. These direct backends do not use the stabilizer-channel approximation.
 Use `SweepFactors = QuasiDistribution` to visualize the signed decomposition;
 `ExactDistribution` is no longer a supported selector.
-Conceptual circuit diagrams render uniform single-channel noise as `N`,
-add channel indices when multiple channel types are localized, and add an `r`
-superscript when relative location strengths differ.
-
-`SweepFactors = FaultCount` generates dual-axis plots per channel infidelity where the selected logical metric
-vs fault count (exact points + fit curve) is overlaid with fault-count probability `P(k)` bars.
+`SweepFactors = FaultCount` plots the logical metric against fault count, with
+fault-count probability `P(k)` bars on a second axis.
 
 `ClearCache = True` clears only regenerable derived caches. `ClearData` accepts exact-case module,
 submodule, or full identifier targets such as `Data`, `Random`, `CliNR`, or `Nonunitary(2|0)`;
-it is intended for explicitly clearing persisted data/resource artifacts that define a run.
+it explicitly clears persisted data/resource artifacts that define a run.
+
+### Circuit and decoder figures
+
+Use `SweepFactors = CircuitDiagrams` to replay saved trials on their original backend.
+For visualization only, set `Simulate = False`, `Collate = False`, and `Visualize = True`,
+keeping the original circuit, encoding, noise, and data settings.
+`CircuitVisualizationLimit` defaults to `10` records per source (accepted or rejected),
+per strength and fault stratum; direct backends have one record group per strength.
+Set it to `0` to disable this sweep, or narrow the configured ranges to reduce output.
+Rendering is independent of `Verbose`.
+
+Each saved attempt contains a 64-bit seed and, for sampled-fault runs, its fault configuration.
+The resolved circuit, observable order, and CliNR checks are stored in
+`Data/<experiment>/ReplaySetup/`. Replay restores this setup and reproduces the attempt
+without retrying rejected outcomes. It requires a compatible backend and numerical
+environment; seeds do not guarantee bitwise portability across versions.
+Regenerate trial data written before saved-seed support.
+
+Direct state-vector and density-matrix records use
+`Data/<experiment>/<strength>/Direct/trials_data.bin.zst` and
+`Direct/cumulative_stats.bin`. Sampled-fault records use `<k>_data.bin.zst` and
+`<k>_cumulative_stats.bin` under the strength directory.
+Figures are written beneath
+`Results/Visualizations/CircuitDiagrams/<experiment>/<strength>/{Direct|k_<k>}/`,
+grouped by invocation, source, and selected record. These roots follow
+`DataDirectory` and `ResultsDirectory`.
+
+- **Circuit diagrams:** TeX/PDF with dashed ideal operations, red fault enclosures,
+  and signed outcomes/probabilities for explicit measurements.
+- **Topology:** Steane's triangular layout and surface-code plaquettes, with blue X
+  and yellow Z checks. Reused Steane ancillas move schematically, not through physical SWAPs.
+  GIFs run at 1 fps; FFmpeg also enables seekable MP4s and retained PNG frames.
+  Fault substeps have separate frames, mapped to simulation cycles in `topology_frames.tsv`.
+- **Decoding:** Separate `XCheck` (detects Z errors) and `ZCheck` (detects X errors) views.
+  Detector events are red, corrections green, and surface-code spatial boundaries yellow.
+  The uncluttered overview retains every selected edge; `_full` views retain all backend edges.
+  TSV tables preserve detector events, edge causes, and predictions.
+- **Native Steane decoding:** Measured syndrome histories and, for analytical recovery,
+  terminal marginal probabilities—not extra measurements or a joint distribution.
+  Sampled-readout predictions do not include the complete final Hamming correction.
+  No matching graph is invented for native decoders; None and CliNR add no decoder views.
+
+Detector events use the encoding's references, including Pauli-frame signs.
+With fixed +1 references, the first event is a negative check parity; subsequent events
+are changes between rounds. Prediction coordinates follow the decoder's convention,
+and displayed surface-code boundary endpoints are schematic.
 
 ## 🔌 Extensibility Guide
 
@@ -529,10 +582,12 @@ FaultSim is designed for research in:
 ## 📈 Output and Analysis
 
 FaultSim generates simulation outputs:
-- **Accepted trial data** in compact, size-prefixed Zstandard frames (`{k}_data.bin.zst`)
-- **Rejected fault configurations**, when retained by an encoding, in matching appended frames (`{k}_rejected_configurations.bin.zst`)
+
+- **Accepted trial data** with estimator values, measurement seeds, and sampled faults when applicable
+- **Rejected attempts**, when retained by an encoding, with their own seeds and faults
+- **Replay setup** with the resolved circuit, ordered readouts, and encoding-specific checks
 - **Statistical analysis** with confidence intervals
-- **Automated visualization** using GNUplot
+- **Automated visualization** using GNUplot and LaTeX, with optional FFmpeg topology videos
 - **Convergence analysis** and error estimation
 - **Performance metrics** and timing information
 

@@ -151,7 +151,7 @@ protected:
             << "UseFaultCountRange = True\n"
             << "MinFaultCount = 0\n"
             << "MaxFaultCount = 0\n\n"
-            << "[DataProcessing]\n"
+            << "[DataProcessing]\nDarkMode = True\n"
             << "ConfidenceLevel = 95\n"
             << "MinLogicalView = 0\n"
             << "MaxLogicalView = 1\n"

@@ -332,6 +332,26 @@ class LocalizationBase {
     /// @throws std::out_of_range If the target has no established assignment.
     ////////////////////////////////////////////////////////////
     double GetReferenceNoiseParameter(double physicalMetricValue) const;
+    ////////////////////////////////////////////////////////////
+    /// @brief Selects saved data references whose established coverage intersects an interval.
+    ///
+    /// Reads existing partitions without changing them; earlier partitions retain overlap precedence.
+    /// @param circuitIdentifier Circuit key used by the saved coverage partitions.
+    /// @param noise Noise model identifying the coverage.
+    /// @param encoding Encoding identifying the coverage.
+    /// @param availableReferences Reference strengths with stored trial data.
+    /// @param minimumPhysicalMetric Lower bound of the requested interval.
+    /// @param maximumPhysicalMetric Upper bound of the requested interval.
+    /// @param minimumRejectionAcceptance Required coverage acceptance threshold.
+    /// @return Available references whose saved coverage intersects the interval.
+    ////////////////////////////////////////////////////////////
+    std::vector<double> GetStoredNoiseReferencesCoveringRange(const std::string& circuitIdentifier,
+        const Noise& noise,
+        const Encoding& encoding,
+        const std::vector<double>& availableReferences,
+        double minimumPhysicalMetric,
+        double maximumPhysicalMetric,
+        double minimumRejectionAcceptance) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the current sampling strength and conditioned fault count.

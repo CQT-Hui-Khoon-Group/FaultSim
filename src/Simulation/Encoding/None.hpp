@@ -28,6 +28,16 @@
 ////////////////////////////////////////////////////////////
 class None : public EncodingBase {
   public:
+    ////////////////////////////////////////////////////////////
+    /// @copydoc EncodingBase::TraceFaultConfiguration
+    ////////////////////////////////////////////////////////////
+    CircuitExecutionTrace TraceFaultConfiguration(const std::string& circuitConfig,
+        const SampledFaultConfiguration& faults,
+        Noise& noise,
+        Decoding& decoding,
+        const std::string& simulatorIdentifier,
+        std::optional<std::uint64_t> seed = std::nullopt) override;
+
     ///////////////////////////////////////////
     /// @brief Construct with identifier (e.g., "None").
     ///
@@ -116,6 +126,13 @@ class None : public EncodingBase {
     ///////////////////////////////////////////
     static std::string NormalizeArgumentFormat(
         const std::string& encodingArgs);
+
+  private:
+    ////////////////////////////////////////////////////////////
+    /// @brief Shared production/diagnostic execution; recording is compiled out for production.
+    ////////////////////////////////////////////////////////////
+    template <bool recordExecution>
+    EncodingRunResult RunImpl(Noise& noise, Decoding& decoding, const std::string& simulatorIdentifier, CircuitExecutionTrace* trace);
 };
 
 #endif  // NONE_HPP

@@ -29,7 +29,7 @@ enum class CircuitDiagramMode {
   ////////////////////////////////////////////////////////////
   Conceptual,
   ////////////////////////////////////////////////////////////
-  /// Draw one sampled trial, including inserted fault operations.
+  /// Draw supplied circuit batches and inserted faults, without measurement outcomes or conditional recovery.
   ////////////////////////////////////////////////////////////
   FaultTrial
 };
@@ -90,7 +90,14 @@ struct CircuitDiagramExportParams {
   bool tryCompilePdf = true;
 
   ////////////////////////////////////////////////////////////
-  /// @brief Encoded circuit layout, matching `EncodingBase::encodedCircuits`.
+  /// @brief Whether figures use black backgrounds and light neutral foregrounds.
+  ///
+  /// Colored series and highlights retain their colors; defaults to false.
+  ////////////////////////////////////////////////////////////
+  bool darkMode = false;
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Encoded circuit batches, matching `EncodingBase::encodedCircuit`.
   ////////////////////////////////////////////////////////////
   const std::vector<std::vector<CircuitLayout>>* encodedCircuit = nullptr;
 
@@ -162,6 +169,7 @@ std::vector<std::vector<CircuitLayout>> BuildEvolveBatchesCliNR(
 ///
 /// Caller supplies outputTex; no RESULTS_PATH or LOGGING_PATH logic here.
 /// FaultTrial mode exports whenever the caller supplies valid parameters (not gated on Verbose()).
+/// Supplied layouts and faults contain no measurement outcomes; use RenderCircuitTrace() for recorded execution.
 /// Returns without writing if the encoded-circuit pointer is null, no batches/wires are
 /// available, or the output stream cannot be opened. Fault-trial mode requires explicit
 /// evolve batches and a compatible localization schedule for any supplied faults.
@@ -257,10 +265,10 @@ std::string EscapeLatex(
     const std::string& s);
 
 ////////////////////////////////////////////////////////////
-/// @brief Formats qubit coordinates as a short wire label (comma-separated, math-mode).
+/// @brief Formats qubit coordinates as a parenthesized, comma-separated wire label.
 ///
 /// @param q Coordinate tuple identifying a wire.
-/// @return LaTeX math-mode string such as `$1,2$`.
+/// @return LaTeX math-mode string such as `$(1,2)$`.
 ////////////////////////////////////////////////////////////
 std::string QubitLabel(
     const QubitCoordinates& q);

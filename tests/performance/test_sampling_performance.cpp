@@ -11,6 +11,7 @@
 ////////////////////////////////////////////////////////////
 
 #include <gtest/gtest.h>
+#include <visualization_test_theme.hpp>
 
 #include <Simulation/Numerics/Statistics.hpp>
 #include <Simulation/Visualization/Visualization.hpp>
@@ -179,6 +180,7 @@ TEST(SamplingPerformance, BenchmarkSampleScaling) {
 
   std::filesystem::path plotFile = vizDir / "Runtime_vs_SampleCount.png";
   PlotCommandConfig plotConfig;
+  plotConfig.darkMode = TEST_PLOT_DARK_MODE;
   plotConfig.plotExtension = "png";
   plotConfig.imageFilename = plotFile.string();
   plotConfig.independentVariable = "Number of Samples";

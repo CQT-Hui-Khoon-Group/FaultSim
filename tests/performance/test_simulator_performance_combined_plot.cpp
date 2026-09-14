@@ -7,6 +7,8 @@
 ////////////////////////////////////////////////////////////
 
 #include <gtest/gtest.h>
+#include <Simulation/Visualization/VisualizationHelpers.hpp>
+#include <visualization_test_theme.hpp>
 #include <Simulation/Configurator/Configurator.hpp>
 #include <Simulation/Visualization/VisualizationHelpers.hpp>
 #include <simulator_performance_combined_plot.hpp>
@@ -25,13 +27,14 @@ CombinedPlotResult TryGenerateSimulatorPerformanceCombinedPlot() {
 
   const std::vector<std::string> backends = {"StabilizerState", "StateVector", "DensityMatrix"};
   std::stringstream plotCmd;
-  plotCmd << "set terminal pngcairo size 1920,1080\n";
+  plotCmd << "set terminal pngcairo size 1920,1080 background rgb '" << ThemePlotColor("white", TEST_PLOT_DARK_MODE) << "'\n";
+  WriteGnuplotTheme(plotCmd, TEST_PLOT_DARK_MODE);
   plotCmd << "set output '" << (outDir / "Runtime_vs_QubitCount.png").string() << "'\n";
   plotCmd << "set title 'Simulator runtime vs qubit count'\n";
   plotCmd << "set xlabel 'Qubit count'\n";
   plotCmd << "set ylabel 'Mean runtime (s)'\n";
   plotCmd << "set logscale xy\n";
-  plotCmd << "set key outside right\n";
+  plotCmd << "set key outside right textcolor rgb '" << ThemePlotColor("black", TEST_PLOT_DARK_MODE) << "'\n";
 
   bool firstSeries = true;
   int colorIndex = 0;

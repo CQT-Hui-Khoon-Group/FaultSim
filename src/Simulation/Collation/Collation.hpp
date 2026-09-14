@@ -415,7 +415,7 @@ FitHill(
     const std::vector<double>& variances);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
-/// @brief Finds direct-simulation noise-parameter folders with non-empty @c 0_data.bin.zst files.
+/// @brief Finds direct-simulation noise-parameter folders with non-empty @c Direct/trials_data.bin.zst files.
 ///
 /// @param circuitConfig Circuit configuration string.
 /// @param encodingScheme Encoding identifier.

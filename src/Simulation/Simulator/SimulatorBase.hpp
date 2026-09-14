@@ -69,6 +69,110 @@ class SimulatorBase {
 
   public:
     ////////////////////////////////////////////////////////////
+    /// @struct ExecutionOperation
+    /// @brief Gate, sampled fault, or direct channel at a physical execution cycle.
+    ////////////////////////////////////////////////////////////
+    struct ExecutionOperation {
+        ////////////////////////////////////////////////////////////
+        /// @brief Execution cycle, including ideal operations.
+        ////////////////////////////////////////////////////////////
+        std::uint64_t cycle = 0;
+        ////////////////////////////////////////////////////////////
+        /// @brief Original operation label.
+        ////////////////////////////////////////////////////////////
+        std::string label;
+        ////////////////////////////////////////////////////////////
+        /// @brief Ordered physical targets; control first for controlled gates.
+        ////////////////////////////////////////////////////////////
+        std::vector<QubitCoordinates> qubits;
+        ////////////////////////////////////////////////////////////
+        /// @brief Whether the operation belongs to ideal evolution.
+        ////////////////////////////////////////////////////////////
+        bool ideal = false;
+        ////////////////////////////////////////////////////////////
+        /// @brief Noise placement: -1 before, +1 after, or zero for an ordinary gate.
+        ////////////////////////////////////////////////////////////
+        int faultSlot = 0;
+    };
+    ////////////////////////////////////////////////////////////
+    /// @struct ExecutionMeasurement
+    /// @brief Measurement occurrence with its pre-collapse outcome probability.
+    ////////////////////////////////////////////////////////////
+    struct ExecutionMeasurement {
+        ////////////////////////////////////////////////////////////
+        /// @brief Execution cycle of the measurement.
+        ////////////////////////////////////////////////////////////
+        std::uint64_t cycle = 0;
+        ////////////////////////////////////////////////////////////
+        /// @brief Physical coordinate measured.
+        ////////////////////////////////////////////////////////////
+        QubitCoordinates qubit;
+        ////////////////////////////////////////////////////////////
+        /// @brief Measured Pauli basis.
+        ////////////////////////////////////////////////////////////
+        char basis = 'Z';
+        ////////////////////////////////////////////////////////////
+        /// @brief Selected eigenvalue, +1 or -1.
+        ////////////////////////////////////////////////////////////
+        std::int8_t eigenvalue = 1;
+        ////////////////////////////////////////////////////////////
+        /// @brief Conditional probability of this eigenvalue before collapse.
+        ////////////////////////////////////////////////////////////
+        double probability = 1.0;
+        ////////////////////////////////////////////////////////////
+        /// @brief Whether the protocol explicitly selected a random branch.
+        ////////////////////////////////////////////////////////////
+        bool conditioned = false;
+        ////////////////////////////////////////////////////////////
+        /// @brief Whether the measurement implements a reset.
+        ////////////////////////////////////////////////////////////
+        bool reset = false;
+    };
+    ////////////////////////////////////////////////////////////
+    /// @struct ExecutionRecord
+    /// @brief Borrowed diagnostic sink independent of measurement conditioning.
+    ////////////////////////////////////////////////////////////
+    struct ExecutionRecord {
+        ////////////////////////////////////////////////////////////
+        /// @brief First execution cycle after attaching this record, excluding cached preparation history.
+        ////////////////////////////////////////////////////////////
+        std::uint64_t firstCycle = 0;
+        ////////////////////////////////////////////////////////////
+        /// @brief Gates and sampled faults or direct channels in execution order.
+        ////////////////////////////////////////////////////////////
+        std::vector<ExecutionOperation> operations;
+        ////////////////////////////////////////////////////////////
+        /// @brief Completed measurement occurrences in execution order.
+        ////////////////////////////////////////////////////////////
+        std::vector<ExecutionMeasurement> measurements;
+        ////////////////////////////////////////////////////////////
+        /// @brief Exclusive end of recorded evolution, including cycles without operations.
+        ////////////////////////////////////////////////////////////
+        std::uint64_t endCycle = 0;
+    };
+    ////////////////////////////////////////////////////////////
+    /// @brief Attaches a borrowed sink; null disables diagnostic recording.
+    /// The sink must outlive all executing simulator copies that reference it.
+    ////////////////////////////////////////////////////////////
+    void SetExecutionRecord(
+        ExecutionRecord* record) {
+      if (record && record->operations.empty() && record->measurements.empty() && record->endCycle == 0) {
+        record->firstCycle = cycleIndex;
+        record->endCycle = cycleIndex;
+      }
+      executionRecord = record;
+    }
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns whether execution recording is enabled.
+    ////////////////////////////////////////////////////////////
+    bool ExecutionRecordingActive() const {
+      return executionRecord != nullptr;
+    }
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns the registered physical coordinates in simulator-ID order.
+    ////////////////////////////////////////////////////////////
+    std::vector<QubitCoordinates> GetRegisteredQubits() const;
+    ////////////////////////////////////////////////////////////
     /// @class PreparedCircuit
     /// @brief Executable circuit shared as immutable data after preparation.
     ///
@@ -676,6 +780,24 @@ class SimulatorBase {
 
   protected:
     ////////////////////////////////////////////////////////////
+    /// @brief Optional borrowed diagnostic sink, null during normal simulation.
+    ////////////////////////////////////////////////////////////
+    ExecutionRecord* executionRecord = nullptr;
+    ////////////////////////////////////////////////////////////
+    /// @brief Records prepared instructions and their sampled faults or direct channels.
+    ///
+    /// Called at evolution boundaries only when recording is active.
+    /// @param circuit Prepared instructions being executed.
+    /// @param faults Fixed faults; null selects direct channels when noise is supplied.
+    /// @param noise Localized noise model; null marks ideal evolution.
+    /// @param firstNoiseCycle Starting index in the localized noisy schedule.
+    ////////////////////////////////////////////////////////////
+    void RecordExecution(const PreparedCircuit& circuit, const SampledFaultConfiguration* faults = nullptr, const Noise* noise = nullptr, std::uint64_t firstNoiseCycle = 0);
+    ////////////////////////////////////////////////////////////
+    /// @brief Appends readable ideal instructions at the current execution position.
+    ////////////////////////////////////////////////////////////
+    void RecordExecution(const CircuitLayout& circuit);
+    ////////////////////////////////////////////////////////////
     /// @brief Prepares borrowed layouts without constructing copies of their cycles.
     ///
     /// @param layouts Layout pointers valid for this synchronous call.
@@ -794,13 +916,17 @@ class SimulatorBase {
     /// @param measurementEigenvalue Eigenvalue selected by the backend, either +1 or -1.
     /// @param plusProbability Probability of the +1 eigenvalue before collapse.
     /// @param minusProbability Probability of the -1 eigenvalue before collapse.
+    /// @param target Numeric measured qubit ID, resolved only when diagnostics are active.
+    /// @param basis Measured Pauli basis for diagnostic labelling.
     /// @return @c +/-1 for deterministic results or @c +/-2 for random results.
     ////////////////////////////////////////////////////////////
     std::int8_t CompleteMeasurement(
         const MeasurementControl& control,
         std::int8_t measurementEigenvalue,
         double plusProbability,
-        double minusProbability);
+        double minusProbability,
+        std::uint64_t target,
+        char basis = 'Z');
 
     ////////////////////////////////////////////////////////////
     /// @brief Roundoff tolerance used when validating backend measurement probabilities.

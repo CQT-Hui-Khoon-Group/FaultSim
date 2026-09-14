@@ -13,6 +13,7 @@
 ////////////////////////////////////////////////////////////
 
 #include <gtest/gtest.h>
+#include <visualization_test_theme.hpp>
 #include <Simulation/Circuit/Circuit.hpp>
 #include <Simulation/Encoding/Encoding.hpp>
 #include <Simulation/Experiment/Experiment.hpp>
@@ -231,7 +232,7 @@ TEST(VisualizationValidationTest, InvalidPhysicalSweepFactorFormsThrow) {
       << "MinPhysicalMetric = 1e-3\n"
       << "MaxPhysicalMetric = 1e-2\n"
       << "Resolution = 2\n\n"
-      << "[DataProcessing]\n"
+      << "[DataProcessing]\nDarkMode = True\n"
       << "ConfidenceLevel = 99\n"
       << "MinLogicalView = 0.0\n"
       << "MaxLogicalView = 1.0\n"
@@ -714,7 +715,7 @@ TEST_F(VisualizationPipelineTest, PhysicalDiagnosticProgressLabelsIncludeAverage
         2e-5,
         2,
         "ChannelInfidelity(AVG)",
-        PLOT_EXTENSION));
+        PLOT_EXTENSION, 0.0, TEST_PLOT_DARK_MODE));
     output = capture.Output();
   }
 
@@ -743,7 +744,7 @@ TEST_F(VisualizationPipelineTest, PhysicalDiagnosticProgressLabelsIncludeWorstCa
         2e-5,
         2,
         "ChannelInfidelity(WRST)",
-        PLOT_EXTENSION));
+        PLOT_EXTENSION, 0.0, TEST_PLOT_DARK_MODE));
     output = capture.Output();
   }
 
@@ -774,21 +775,21 @@ TEST_F(VisualizationPipelineTest, OneQubitChannelDiagnosticsMatchAverageMetric) 
         maxPhysicalMetric,
         resolution,
         physicalMetric,
-        plotExtension);
+        plotExtension, 0.0, TEST_PLOT_DARK_MODE);
     VisualizeFaultProbability(
         {noiseScheme},
         minPhysicalMetric,
         maxPhysicalMetric,
         resolution,
         physicalMetric,
-        plotExtension);
+        plotExtension, 0.0, TEST_PLOT_DARK_MODE);
     VisualizeNegativity(
         {noiseScheme},
         minPhysicalMetric,
         maxPhysicalMetric,
         resolution,
         physicalMetric,
-        plotExtension);
+        plotExtension, 0.0, TEST_PLOT_DARK_MODE);
     VisualizeProxyNegativity(
         {noiseScheme},
         minPhysicalMetric,
@@ -796,14 +797,14 @@ TEST_F(VisualizationPipelineTest, OneQubitChannelDiagnosticsMatchAverageMetric) 
         resolution,
         physicalMetric,
         plotExtension,
-        false);
+        false, 0.0, TEST_PLOT_DARK_MODE);
     VisualizeStratifiedTrialWeight(
         {noiseScheme},
         minPhysicalMetric,
         maxPhysicalMetric,
         resolution,
         physicalMetric,
-        plotExtension);
+        plotExtension, 0.0, TEST_PLOT_DARK_MODE);
     VisualizeDistributions(
         {noiseScheme},
         minPhysicalMetric,
@@ -812,7 +813,7 @@ TEST_F(VisualizationPipelineTest, OneQubitChannelDiagnosticsMatchAverageMetric) 
         physicalMetric,
         plotExtension,
         "QuasiDistribution",
-        false);
+        false, 0.0, TEST_PLOT_DARK_MODE);
     VisualizeDistributions(
         {noiseScheme},
         minPhysicalMetric,
@@ -821,7 +822,7 @@ TEST_F(VisualizationPipelineTest, OneQubitChannelDiagnosticsMatchAverageMetric) 
         physicalMetric,
         plotExtension,
         "SamplingDistribution",
-        false);
+        false, 0.0, TEST_PLOT_DARK_MODE);
   }));
 
   const auto noiseRange =
@@ -1066,21 +1067,21 @@ TEST_F(VisualizationPipelineTest, ChannelDiagnosticsUseFullNoiseRegistryAndArity
         maxPhysicalMetric,
         resolution,
         physicalMetric,
-        plotExtension);
+        plotExtension, 0.0, TEST_PLOT_DARK_MODE);
     VisualizeFaultProbability(
         noiseSchemes,
         minPhysicalMetric,
         maxPhysicalMetric,
         resolution,
         physicalMetric,
-        plotExtension);
+        plotExtension, 0.0, TEST_PLOT_DARK_MODE);
     VisualizeNegativity(
         noiseSchemes,
         minPhysicalMetric,
         maxPhysicalMetric,
         resolution,
         physicalMetric,
-        plotExtension);
+        plotExtension, 0.0, TEST_PLOT_DARK_MODE);
     VisualizeProxyNegativity(
         noiseSchemes,
         minPhysicalMetric,
@@ -1088,14 +1089,14 @@ TEST_F(VisualizationPipelineTest, ChannelDiagnosticsUseFullNoiseRegistryAndArity
         resolution,
         physicalMetric,
         plotExtension,
-        false);
+        false, 0.0, TEST_PLOT_DARK_MODE);
     VisualizeStratifiedTrialWeight(
         noiseSchemes,
         minPhysicalMetric,
         maxPhysicalMetric,
         resolution,
         physicalMetric,
-        plotExtension);
+        plotExtension, 0.0, TEST_PLOT_DARK_MODE);
     VisualizeDistributions(
         noiseSchemes,
         minPhysicalMetric,
@@ -1104,7 +1105,7 @@ TEST_F(VisualizationPipelineTest, ChannelDiagnosticsUseFullNoiseRegistryAndArity
         physicalMetric,
         plotExtension,
         "QuasiDistribution",
-        false);
+        false, 0.0, TEST_PLOT_DARK_MODE);
     VisualizeDistributions(
         noiseSchemes,
         minPhysicalMetric,
@@ -1113,7 +1114,7 @@ TEST_F(VisualizationPipelineTest, ChannelDiagnosticsUseFullNoiseRegistryAndArity
         physicalMetric,
         plotExtension,
         "SamplingDistribution",
-        false);
+        false, 0.0, TEST_PLOT_DARK_MODE);
   }));
 
   const auto noiseRange =
@@ -1266,7 +1267,7 @@ TEST_F(VisualizationPipelineTest, DistributionSweepWritesCompleteOperationUnionA
         physicalMetric,
         "svg",
         "QuasiDistribution",
-        false);
+        false, 0.0, TEST_PLOT_DARK_MODE);
   }));
 
   std::set<std::string> operationUnion;
@@ -1334,7 +1335,7 @@ TEST_F(VisualizationPipelineTest, DistributionSweepWritesCompleteOperationUnionA
         "svg",
         "QuasiDistribution",
         false,
-        approximationTolerance);
+        approximationTolerance, TEST_PLOT_DARK_MODE);
   }));
   const std::filesystem::path approximateDataRoot =
       RESULTS_PATH / "CollatedData" / "QuasiDistribution" /
@@ -1361,7 +1362,7 @@ TEST_F(VisualizationPipelineTest, ChannelStrength_RealChannel) {
         MAX_CHANNEL_INFIDELITY,
         DEFAULT_RESOLUTION,
         DEFAULT_PHYSICAL_METRIC,
-        PLOT_EXTENSION);
+        PLOT_EXTENSION, 0.0, TEST_PLOT_DARK_MODE);
   }));
   EXPECT_GE(CountPngUnder(resultsRoot / "Visualizations" / "ChannelStrength"), 1u);
 }
@@ -1380,7 +1381,7 @@ TEST_F(VisualizationPipelineTest, FaultProbability_RealChannel) {
         MAX_CHANNEL_INFIDELITY,
         DEFAULT_RESOLUTION,
         DEFAULT_PHYSICAL_METRIC,
-        PLOT_EXTENSION);
+        PLOT_EXTENSION, 0.0, TEST_PLOT_DARK_MODE);
   }));
   EXPECT_GE(CountPngUnder(resultsRoot / "Visualizations" / "FaultProbability"), 1u);
 }
@@ -1400,7 +1401,7 @@ TEST_F(VisualizationPipelineTest, Negativity_NonunitaryChannel) {
         MAX_CHANNEL_INFIDELITY,
         DEFAULT_RESOLUTION,
         DEFAULT_PHYSICAL_METRIC,
-        PLOT_EXTENSION);
+        PLOT_EXTENSION, 0.0, TEST_PLOT_DARK_MODE);
   }));
   EXPECT_GE(CountPngUnder(resultsRoot / "Visualizations" / "Negativity"), 1u);
 }
@@ -1421,7 +1422,7 @@ TEST_F(VisualizationPipelineTest, ProxyNegativity_NonunitaryChannel) {
         DEFAULT_RESOLUTION,
         DEFAULT_PHYSICAL_METRIC,
         PLOT_EXTENSION,
-        false);
+        false, 0.0, TEST_PLOT_DARK_MODE);
   }));
   EXPECT_GE(CountPngUnder(resultsRoot / "Visualizations" / "ProxyNegativity"), 1u);
 }
@@ -1440,7 +1441,7 @@ TEST_F(VisualizationPipelineTest, StratifiedTrialWeight_RealChannel) {
         MAX_CHANNEL_INFIDELITY,
         DEFAULT_RESOLUTION,
         DEFAULT_PHYSICAL_METRIC,
-        PLOT_EXTENSION);
+        PLOT_EXTENSION, 0.0, TEST_PLOT_DARK_MODE);
   }));
   EXPECT_GE(CountPngUnder(resultsRoot / "Visualizations" / "StratifiedTrialWeight"), 1u);
 }
@@ -1482,7 +1483,7 @@ TEST_F(VisualizationPipelineTest, ChannelInfidelityCompositeCreatesComponentPlot
       << "MinPhysicalMetric = 1e-3\n"
       << "MaxPhysicalMetric = 1e-2\n"
       << "Resolution = 2\n\n"
-      << "[DataProcessing]\n"
+      << "[DataProcessing]\nDarkMode = True\n"
       << "ConfidenceLevel = 99\n"
       << "MinLogicalView = 0.0\n"
       << "MaxLogicalView = 1.0\n"
@@ -1602,7 +1603,7 @@ TEST_F(VisualizationPipelineTest, ChannelInfidelityAveragePlotUsesConfiguredPhys
       << "MinPhysicalMetric = 1e-3\n"
       << "MaxPhysicalMetric = 1e-2\n"
       << "Resolution = 2\n\n"
-      << "[DataProcessing]\n"
+      << "[DataProcessing]\nDarkMode = True\n"
       << "ConfidenceLevel = 99\n"
       << "MinLogicalView = 0.0\n"
       << "MaxLogicalView = 1.0\n"
@@ -1692,7 +1693,7 @@ TEST_F(VisualizationPipelineTest, ChannelInfidelitySingleSimulatorSubtitleInclud
       << "MinPhysicalMetric = 1e-3\n"
       << "MaxPhysicalMetric = 1e-2\n"
       << "Resolution = 2\n\n"
-      << "[DataProcessing]\n"
+      << "[DataProcessing]\nDarkMode = True\n"
       << "ConfidenceLevel = 99\n"
       << "MinLogicalView = 0.0\n"
       << "MaxLogicalView = 1.0\n"
@@ -1777,7 +1778,7 @@ TEST_F(VisualizationPipelineTest, ChannelInfidelityMissingSimulatorPrintsOneSumm
       << "MinPhysicalMetric = 1e-3\n"
       << "MaxPhysicalMetric = 1e-2\n"
       << "Resolution = 2\n\n"
-      << "[DataProcessing]\n"
+      << "[DataProcessing]\nDarkMode = True\n"
       << "ConfidenceLevel = 99\n"
       << "MinLogicalView = 0.0\n"
       << "MaxLogicalView = 1.0\n"
@@ -1931,7 +1932,7 @@ TEST_F(VisualizationPipelineTest, ChannelInfidelityMetricConversionOmitsEmptyTer
       << "MinPhysicalMetric = 1e-3\n"
       << "MaxPhysicalMetric = 1e-2\n"
       << "Resolution = 2\n\n"
-      << "[DataProcessing]\n"
+      << "[DataProcessing]\nDarkMode = True\n"
       << "ConfidenceLevel = 99\n"
       << "MinLogicalView = 0.0\n"
       << "MaxLogicalView = 1.0\n"
@@ -2086,7 +2087,7 @@ TEST_F(VisualizationPipelineTest, ChannelInfidelityMetricConversionPreservesRows
       << "MinPhysicalMetric = 1e-3\n"
       << "MaxPhysicalMetric = 1e-2\n"
       << "Resolution = 2\n\n"
-      << "[DataProcessing]\n"
+      << "[DataProcessing]\nDarkMode = True\n"
       << "ConfidenceLevel = 99\n"
       << "MinLogicalView = 0.0\n"
       << "MaxLogicalView = 1.0\n"
@@ -2203,7 +2204,7 @@ TEST_F(VisualizationPipelineTest, RejectionRangesIncludeReferenceDiagnostics) {
       << "Resolution = 3\n"
       << "UseRejectionSampling = True\n"
       << "MinimumRejectionAcceptance = 0.85\n\n"
-      << "[DataProcessing]\n"
+      << "[DataProcessing]\nDarkMode = True\n"
       << "ConfidenceLevel = 95\n"
       << "SweepFactors = RejectionRanges\n"
       << "PlotExtension = png\n"
@@ -2312,7 +2313,7 @@ TEST_F(VisualizationPipelineTest, SamplingAndQuasiDistributions_RealChannel) {
         DEFAULT_PHYSICAL_METRIC,
         PLOT_EXTENSION,
         "SamplingDistribution",
-        true);
+        true, 0.0, TEST_PLOT_DARK_MODE);
     VisualizeDistributions(
         DEFAULT_NOISES,
         MIN_CHANNEL_INFIDELITY,
@@ -2321,7 +2322,7 @@ TEST_F(VisualizationPipelineTest, SamplingAndQuasiDistributions_RealChannel) {
         DEFAULT_PHYSICAL_METRIC,
         PLOT_EXTENSION,
         "SamplingDistribution",
-        false);
+        false, 0.0, TEST_PLOT_DARK_MODE);
     VisualizeDistributions(
         DEFAULT_NOISES,
         MIN_CHANNEL_INFIDELITY,
@@ -2330,7 +2331,7 @@ TEST_F(VisualizationPipelineTest, SamplingAndQuasiDistributions_RealChannel) {
         DEFAULT_PHYSICAL_METRIC,
         PLOT_EXTENSION,
         "QuasiDistribution",
-        true);
+        true, 0.0, TEST_PLOT_DARK_MODE);
     VisualizeDistributions(
         DEFAULT_NOISES,
         MIN_CHANNEL_INFIDELITY,
@@ -2339,7 +2340,7 @@ TEST_F(VisualizationPipelineTest, SamplingAndQuasiDistributions_RealChannel) {
         DEFAULT_PHYSICAL_METRIC,
         PLOT_EXTENSION,
         "QuasiDistribution",
-        false);
+        false, 0.0, TEST_PLOT_DARK_MODE);
   }));
   EXPECT_GE(CountPngUnder(resultsRoot / "Visualizations"), 2u);
 }
@@ -2399,7 +2400,7 @@ TEST_F(VisualizationPipelineTest, CircuitSweepKeepsEstimatorSeriesSeparate) {
       << "MinPhysicalMetric = 1e-3\n"
       << "MaxPhysicalMetric = 1e-3\n"
       << "Resolution = 1\n\n"
-      << "[DataProcessing]\n"
+      << "[DataProcessing]\nDarkMode = True\n"
       << "ConfidenceLevel = 99\n"
       << "MinLogicalView = 0.0\n"
       << "MaxLogicalView = 1.0\n"
@@ -2496,7 +2497,7 @@ TEST_F(VisualizationPipelineTest, FaultCountSweep_OverlayPlotPipeline) {
       << "MinPhysicalMetric = 1e-3\n"
       << "MaxPhysicalMetric = 1e-3\n"
       << "Resolution = 1\n\n"
-      << "[DataProcessing]\n"
+      << "[DataProcessing]\nDarkMode = True\n"
       << "ConfidenceLevel = 99\n"
       << "MinLogicalView = 0.0\n"
       << "MaxLogicalView = 1.0\n"
@@ -2638,7 +2639,7 @@ TEST_F(VisualizationPipelineTest, FaultCountSweepCliNRAveragesApplicableStabiliz
       << "MinPhysicalMetric = 1e-3\n"
       << "MaxPhysicalMetric = 1e-3\n"
       << "Resolution = 1\n\n"
-      << "[DataProcessing]\n"
+      << "[DataProcessing]\nDarkMode = True\n"
       << "ConfidenceLevel = 99\n"
       << "MinLogicalView = 0.0\n"
       << "MaxLogicalView = 1.0\n"

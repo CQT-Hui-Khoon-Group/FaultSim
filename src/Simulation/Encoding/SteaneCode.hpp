@@ -196,6 +196,12 @@ struct SteanePauliString {
 class SteaneCode : public ErrorCorrectionCodeBase {
   public:
     ////////////////////////////////////////////////////////////
+    /// @brief Adds code-specific physical geometry to the diagnostic circuit description.
+    ////////////////////////////////////////////////////////////
+    CircuitDiagramDescription DescribeCircuit(const std::string& circuitConfig,
+        Noise& noise,
+        const std::string& simulatorIdentifier) const override;
+    ////////////////////////////////////////////////////////////
     /// @brief Constructor for the SteaneCode class.
     ///
     /// The encoding arguments use @c "errorCorrectionFrequency|numSyndromeRounds"
@@ -355,6 +361,10 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     std::unique_ptr<EncodingBase> Clone() const override;
 
   protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Resolves diagnostic detector identities to their bound syndrome-measurement cycles.
+    ////////////////////////////////////////////////////////////
+    void CompleteCircuitTrace(CircuitExecutionTrace& trace) const override;
     ////////////////////////////////////////////////////////////
     /// @brief Maps an unsigned logical observable using the inverse-body frame.
     ///
@@ -926,6 +936,14 @@ class SteaneCode : public ErrorCorrectionCodeBase {
         std::size_t logicalBlockId,
         const std::array<std::int8_t, 3>& xSyndromeSigns,
         const std::array<std::int8_t, 3>& zSyndromeSigns) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Records body defects and exact terminal recovery marginals without sampling.
+    /// Uses the same check operators and correction rule as the analytical recovery adjoint.
+    /// The body state supplies measured history; the readout state supplies terminal marginals.
+    ////////////////////////////////////////////////////////////
+    void RecordTerminalRecoveryDiagnostic(Decoding& decoding,
+        const Simulator& bodyState, const Simulator& readoutState) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Expands terminal recovery adjoint action for one block-local Pauli.

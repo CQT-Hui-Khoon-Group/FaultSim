@@ -630,7 +630,7 @@ TEST_F(SimulationTest, DirectSimulationRunsOneBatchAfterPreloadedConvergenceStat
     const std::filesystem::path statsFilePath =
         DATA_PATH / Experiment::GetExperimentPath(
             circuitName, encodingScheme, noiseScheme, DEFAULT_PHYSICAL_METRIC, simulatorIdentifier, "Native") /
-        ToScientificString(noiseParameter) / "0_cumulative_stats.bin";
+        ToScientificString(noiseParameter) / TrialStorageFile(simulatorIdentifier, 0, "cumulative_stats.bin");
     std::filesystem::create_directories(statsFilePath.parent_path());
     WriteExperimentStatsToFile(
         statsFilePath,
@@ -697,7 +697,7 @@ TEST_F(SimulationTest, DirectSimulationKeepsBeforeAndAfterRawDataSeparate) {
             DEFAULT_PHYSICAL_METRIC,
             simulatorIdentifier,
             "Native",
-            placement) / ToScientificString(1e-3) / "0_cumulative_stats.bin";
+            placement) / ToScientificString(1e-3) / TrialStorageFile(simulatorIdentifier, 0, "cumulative_stats.bin");
     };
     const std::filesystem::path beforeStats = BuildStatsPath(NoisePlacement::before);
     const std::filesystem::path afterStats = BuildStatsPath(NoisePlacement::after);

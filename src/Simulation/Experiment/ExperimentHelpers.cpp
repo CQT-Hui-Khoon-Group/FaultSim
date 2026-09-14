@@ -392,12 +392,22 @@ void RequirePayloadEnd(
 
 }  // namespace
 
+std::filesystem::path TrialStorageFile(const std::string& backend,
+    std::size_t faultCount, const std::string& suffix) {
+  if (backend == "StabilizerState") {
+    return std::to_string(faultCount) + "_" + suffix;
+  }
+  return std::filesystem::path("Direct") /
+      (suffix == "cumulative_stats.bin" ? suffix : "trials_" + suffix);
+}
+
 void WriteCompressedTrialDataBatch(
     std::ostream& out,
     const std::vector<TrialData>& trialData) {
   std::vector<std::uint8_t> payload;
   AppendVarUint(payload, trialData.size());
   for (const auto& trial : trialData) {
+    AppendPod(payload, trial.randomSeed);
     AppendPod(payload, trial.trialWeight);
     AppendPod(payload, trial.trialExpectation);
     AppendPod(payload, trial.configurationAcceptanceProbability);
@@ -426,6 +436,7 @@ bool ReadCompressedTrialDataBatch(
   trialData.reserve(trialCount);
   for (std::size_t index = 0; index < trialCount; ++index) {
     TrialData trial;
+    trial.randomSeed = ReadPod<std::uint64_t>(payload, offset, "trial seed");
     trial.trialWeight = ReadPod<double>(payload, offset, "trial weight");
     trial.trialExpectation = ReadPod<double>(payload, offset, "trial expectation");
     trial.configurationAcceptanceProbability = ReadPod<double>(
@@ -455,18 +466,19 @@ bool ReadCompressedTrialDataBatch(
 
 void WriteCompressedRejectedConfigurationBatch(
     std::ostream& out,
-    const std::vector<SampledFaultConfiguration>& configurations) {
+    const std::vector<RejectedTrialData>& configurations) {
   std::vector<std::uint8_t> payload;
   AppendVarUint(payload, configurations.size());
   for (const auto& configuration : configurations) {
-    AppendCompactFaultConfiguration(payload, configuration);
+    AppendPod(payload, configuration.randomSeed);
+    AppendCompactFaultConfiguration(payload, configuration.faultConfiguration);
   }
   WriteCompressedPayload(out, payload);
 }
 
 bool ReadCompressedRejectedConfigurationBatch(
     std::istream& in,
-    std::vector<SampledFaultConfiguration>& configurations) {
+    std::vector<RejectedTrialData>& configurations) {
   configurations.clear();
   std::vector<std::uint8_t> payload;
   if (!ReadCompressedPayload(in, payload)) {
@@ -483,7 +495,8 @@ bool ReadCompressedRejectedConfigurationBatch(
   }
   configurations.reserve(configurationCount);
   for (std::size_t index = 0; index < configurationCount; ++index) {
-    configurations.push_back(ReadCompactFaultConfiguration(payload, offset));
+    const auto seed = ReadPod<std::uint64_t>(payload, offset, "rejected trial seed");
+    configurations.push_back({ReadCompactFaultConfiguration(payload, offset), seed});
   }
   RequirePayloadEnd(payload, offset);
   return true;
@@ -1315,7 +1328,7 @@ void AppendImportTrialBatch(
 }
 
 void AppendImportRejectedConfigurationBatch(
-    std::vector<SampledFaultConfiguration>& configurationBatch,
+    std::vector<RejectedTrialData>& configurationBatch,
     const std::size_t rejectCount,
     const std::vector<double>& rejectTargets,
     const double& referanceNoiseParameter,
@@ -1349,7 +1362,7 @@ void AppendImportRejectedConfigurationBatch(
   std::iota(rowIndex.begin(), rowIndex.end(), 0);
   std::for_each(std::execution::par_unseq, rowIndex.begin(), rowIndex.end(), [&](const std::size_t localRow) {
     const std::size_t row = baseRow + localRow;
-    const auto& configuration = configurationBatch[localRow];
+    const auto& configuration = configurationBatch[localRow].faultConfiguration;
     referenceEventLogProbabilities[row] = localization.GetEventLogProbability(
         noise,
         referanceNoiseParameter,

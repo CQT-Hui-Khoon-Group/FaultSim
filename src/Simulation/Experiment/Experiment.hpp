@@ -130,7 +130,7 @@ class Experiment {
     /// The requested count is the number of encoding runs to attempt. Exceptions are retried
     /// up to 100 times per run; exhausted runs are reported and skipped, so fewer results may
     /// be collected. Rejection-capable encodings may internally attempt additional fault configurations;
-    /// those rejected configurations are retained separately in @c batchRejectedConfigurations.
+    /// those attempts and their seeds are retained separately in @c batchRejectedConfigurations.
     /// Both batch containers are replaced when worker results are gathered. Completed worker
     /// records transfer ownership to the batch, preserving decoder/circuit grouping and merge order.
     ///
@@ -211,11 +211,12 @@ class Experiment {
     std::set<std::size_t> GetRelevantFaultCounts(double noiseParameter) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Fault counts that have a non-empty @c {k}_data.bin.zst under @c DATA_PATH for this experiment.
+    /// @brief Finds stored trial strata under this experiment's data directory.
     ///
     /// Filters to the configured fault-count window, or to the number of fault locations
     /// when no explicit window is set. Used by collation and @c CollationUpToDate; see
     /// @c GetRelevantFaultCounts for simulation scheduling.
+    /// Direct backends return the internal key zero when Direct/trials_data.bin.zst is nonempty.
     ///
     /// @param referenceNoiseParameter Reference noise-parameter folder name (same as @c Import).
     /// @param decoderIdentifier Decoder used for the path segment (e.g. @c Native).
@@ -243,9 +244,9 @@ class Experiment {
     ////////////////////////////////////////////////////////////
     /// @brief Persists the most recently collected simulation batch.
     ///
-    /// Accepted trials are appended to @c {faultCount}_data.bin.zst and rejected fault
-    /// configurations to @c {faultCount}_rejected_configurations.bin.zst in their resolved
-    /// experiment directories. One compressed frame is written per non-empty in-memory batch.
+    /// Saves ReplaySetup once per experiment, then appends seeded accepted and rejected
+    /// records using TrialStorageFile(): fault-count files for sampled faults, Direct/ for
+    /// direct channels. One compressed frame is written per non-empty in-memory batch.
     /// Zero-weight accepted records are removed before writing. The method also appends
     /// sufficient statistics to @c batchStatistics and clears the rejected
     /// configuration batch after persistence. Accepted @c batchData remains available until the
@@ -763,20 +764,20 @@ class Experiment {
     /// @brief Raw trial data collected in the most recent Run() batch.
     ///
     /// Keyed as [decoderName][circuitConfig] -> vector<TrialData>.
-    /// Filled by Run(); consumed by Export() to write per-fault-count data
+    /// Filled by Run(); consumed by Export() to write backend-specific trial data
     /// and to accumulate batch-level statistics.
     ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, std::unordered_map<std::string, std::vector<TrialData>>> batchData;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Rejected fault configurations collected in the most recent Run() batch.
+    /// @brief Rejected attempts and their seeds collected in the most recent Run() batch.
     ///
-    /// Keyed as [resultIdentifier][circuitConfig] -> configurations. The outer key identifies the
+    /// Keyed as [resultIdentifier][circuitConfig] -> attempts. The outer key identifies the
     /// result stream to which each rejection applies and may represent shared native behavior or a
     /// decoder-specific result. Run() fills this alongside @c batchData, and Export() persists and
     /// clears it.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<SampledFaultConfiguration>>> batchRejectedConfigurations;
+    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<RejectedTrialData>>> batchRejectedConfigurations;
 
     ////////////////////////////////////////////////////////////
     /// @brief Per-batch statistics accumulators for convergence checks.

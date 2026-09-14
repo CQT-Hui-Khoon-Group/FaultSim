@@ -718,6 +718,7 @@ TEST(ExperimentHelpersTest, CompressedTrialBatchRoundTripsExactly) {
     first.trialExpectation = -0.75;
     first.configurationAcceptanceProbability = 0.375;
     first.trialFaultConfiguration = {configuration, SampledFaultConfiguration{}};
+    first.randomSeed = 0xfedcba9876543210ULL;
     TrialData second;
     second.trialWeight = 2.5;
     second.trialExpectation = 0.25;
@@ -730,6 +731,8 @@ TEST(ExperimentHelpersTest, CompressedTrialBatchRoundTripsExactly) {
     std::vector<TrialData> observed;
     ASSERT_TRUE(ReadCompressedTrialDataBatch(stream, observed));
     ASSERT_EQ(observed.size(), 2u);
+    EXPECT_EQ(observed[0].randomSeed, first.randomSeed);
+    EXPECT_EQ(observed[1].randomSeed, second.randomSeed);
     EXPECT_DOUBLE_EQ(observed[0].trialWeight, first.trialWeight);
     EXPECT_DOUBLE_EQ(observed[0].trialExpectation, first.trialExpectation);
     EXPECT_DOUBLE_EQ(
@@ -758,10 +761,12 @@ TEST(ExperimentHelpersTest, CompressedTrialBatchRoundTripsExactly) {
 ///////////////////////////////////////////
 TEST(ExperimentHelpersTest, CompressedTrialBatchesAppendAsIndependentFrames) {
     TrialData first;
+    first.randomSeed = 0;
     first.trialWeight = 1.0;
     first.trialExpectation = 0.9;
     first.configurationAcceptanceProbability = 1.0;
     TrialData second;
+    second.randomSeed = 0xffffffffffffffffULL;
     second.trialWeight = 2.0;
     second.trialExpectation = 0.4;
     second.configurationAcceptanceProbability = 0.5;
@@ -775,9 +780,11 @@ TEST(ExperimentHelpersTest, CompressedTrialBatchesAppendAsIndependentFrames) {
     ASSERT_TRUE(ReadCompressedTrialDataBatch(stream, observed));
     ASSERT_EQ(observed.size(), 1u);
     EXPECT_DOUBLE_EQ(observed.front().trialExpectation, 0.9);
+    EXPECT_EQ(observed.front().randomSeed, first.randomSeed);
     ASSERT_TRUE(ReadCompressedTrialDataBatch(stream, observed));
     ASSERT_EQ(observed.size(), 1u);
     EXPECT_DOUBLE_EQ(observed.front().trialExpectation, 0.4);
+    EXPECT_EQ(observed.front().randomSeed, second.randomSeed);
     EXPECT_FALSE(ReadCompressedTrialDataBatch(stream, observed));
 }
 
@@ -786,17 +793,18 @@ TEST(ExperimentHelpersTest, CompressedTrialBatchesAppendAsIndependentFrames) {
 ///////////////////////////////////////////
 TEST(ExperimentHelpersTest, CompressedRejectedBatchHasNoRecordCap) {
     const auto labelIndex = GetSerializedFaultOperationLabelIndexMap().at("X");
-    std::vector<SampledFaultConfiguration> expected(1201);
+    std::vector<RejectedTrialData> expected(1201);
     for (std::size_t index = 0; index < expected.size(); ++index) {
-        expected[index][index].first.first = {index + 1};
-        expected[index][index].first.second = {labelIndex};
+        expected[index].randomSeed = 0xfedcba9876543210ULL + index;
+        expected[index].faultConfiguration[index].first.first = {index + 1};
+        expected[index].faultConfiguration[index].first.second = {labelIndex};
     }
 
     std::stringstream stream(std::ios::in | std::ios::out | std::ios::binary);
     WriteCompressedRejectedConfigurationBatch(stream, expected);
     stream.seekg(0);
 
-    std::vector<SampledFaultConfiguration> observed;
+    std::vector<RejectedTrialData> observed;
     ASSERT_TRUE(ReadCompressedRejectedConfigurationBatch(stream, observed));
     EXPECT_EQ(observed, expected);
     EXPECT_FALSE(ReadCompressedRejectedConfigurationBatch(stream, observed));
@@ -849,7 +857,7 @@ TEST(ExperimentHelpersTest, CompressedBatchRejectsMalformedData) {
     std::stringstream trailingStream(
         trailingPayload,
         std::ios::in | std::ios::binary);
-    std::vector<SampledFaultConfiguration> configurations;
+    std::vector<RejectedTrialData> configurations;
     EXPECT_THROW(
         ReadCompressedRejectedConfigurationBatch(
             trailingStream,
@@ -1489,8 +1497,9 @@ protected:
         const std::string& decoder,
         const std::string& circuitConfig,
         std::vector<SampledFaultConfiguration> configurations) {
-        experiment.batchRejectedConfigurations[decoder][circuitConfig] =
-            std::move(configurations);
+        auto& records = experiment.batchRejectedConfigurations[decoder][circuitConfig];
+        records.clear();
+        for (auto& faults : configurations) records.push_back({std::move(faults), 42});
     }
 
     ////////////////////////////////////////////////////////////
@@ -1666,6 +1675,18 @@ protected:
     static const LocalizationBase& ExperimentLocalization(
         const Experiment& experiment) {
         return experiment.circuit().noise.localization();
+    }
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Selects stored reference intervals for a diagnostic sweep without preparing coverage.
+    ////////////////////////////////////////////////////////////
+    static std::vector<double> DiagnosticReferences(
+        const Experiment& experiment,
+        const std::vector<double>& available,
+        double minimum,
+        double maximum) {
+      return experiment.circuit().noise.localization().GetStoredNoiseReferencesCoveringRange(
+          experiment.circuit().GetCircuitIdentifier(true), experiment.circuit().noise, experiment.circuit().encoding, available, minimum, maximum, 0.85);
     }
 
     ////////////////////////////////////////////////////////////
@@ -2914,19 +2935,19 @@ TEST_F(ExperimentTest, WorkerMergePreservesAcceptedAndRejectedRecords) {
                 }
             }
             EXPECT_FALSE(ReadCompressedTrialDataBatch(acceptedInput, loaded));
-            std::vector<SampledFaultConfiguration> expectedRejections;
+            std::vector<RejectedTrialData> expectedRejections;
             if (rejected.contains(NATIVE_DECODER_IDENTIFIER) && rejected.at(NATIVE_DECODER_IDENTIFIER).contains(circuit)) {
                 expectedRejections = rejected.at(NATIVE_DECODER_IDENTIFIER).at(circuit);
             }
             if (!expectedRejections.empty()) {
                 std::ifstream rejectedInput(path / (std::to_string(faultCount) + "_rejected_configurations.bin.zst"), std::ios::binary);
-                std::vector<SampledFaultConfiguration> loadedRejections;
+                std::vector<RejectedTrialData> loadedRejections;
                 ASSERT_TRUE(ReadCompressedRejectedConfigurationBatch(rejectedInput, loadedRejections));
                 EXPECT_EQ(loadedRejections, expectedRejections);
                 EXPECT_FALSE(ReadCompressedRejectedConfigurationBatch(rejectedInput, loadedRejections));
                 for (const auto& configuration : expectedRejections) {
                     std::size_t recordedFaults = 0;
-                    for (const auto& [cycle, locations] : configuration) {
+                    for (const auto& [cycle, locations] : configuration.faultConfiguration) {
                         (void)(cycle);
                         EXPECT_EQ(locations.first.first.size(), locations.first.second.size());
                         EXPECT_EQ(locations.second.first.size(), locations.second.second.size());
@@ -3017,11 +3038,11 @@ TEST_F(ExperimentTest, ExportStoresRejectedConfigurationsAndAttemptCount) {
         outputDirectory / "1_rejected_configurations.bin.zst",
         std::ios::binary);
     ASSERT_TRUE(rejectedIn.is_open());
-    std::vector<SampledFaultConfiguration> loadedRejected;
+    std::vector<RejectedTrialData> loadedRejected;
     ASSERT_TRUE(ReadCompressedRejectedConfigurationBatch(rejectedIn, loadedRejected));
     EXPECT_EQ(
         loadedRejected,
-        (std::vector<SampledFaultConfiguration>{rejectedA, rejectedB}));
+        (std::vector<RejectedTrialData>{{rejectedA, 42}, {rejectedB, 42}}));
 
     const ExperimentStats stats = ReadExperimentStatsFromFile(
         outputDirectory / "1_cumulative_stats.bin");
@@ -5590,6 +5611,28 @@ TEST_F(ExperimentTest, RejectionCoverageSelectsOnlyReferencesOwningSparseTargets
     ASSERT_EQ(interiorReferences.size(), 1u);
     EXPECT_DOUBLE_EQ(interiorReferences.front(), 1e-3);
     EXPECT_EQ(QuantizeDouble(interior.GetChannelInfidelityList(1e-3).front()), QuantizeDouble(2e-3));
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Diagnostic interval selection includes interior references without changing saved coverage.
+////////////////////////////////////////////////////////////
+TEST_F(
+    ExperimentTest, DiagnosticCoverageIncludesInteriorIntervalsWithoutWriting) {
+  ApplyTestPathRedirects();
+  const ScopedTestResourcesPath resources("DiagnosticCoverageIntervals");
+  auto experiment = MakeCoverageExperiment({1e-4, 1e-2, 2});
+  WriteLegacyCoverage(experiment, 1e-4, 1e-2, {{1e-4, 1e-4, 5e-4, 1.0, 1, 1}, {1e-3, 5e-4, 5e-3, 1.0, 1, 1}, {1e-2, 5e-3, 1e-2, 1.0, 1, 1}});
+  ASSERT_EQ(experiment.GetNoiseParameters().size(), 2U);
+  const auto file = RejectionRangeCacheFile(experiment, 0.85);
+  const auto modified = std::filesystem::last_write_time(file);
+  const auto size = std::filesystem::file_size(file);
+  const std::vector<double> allReferences{1e-4, 1e-3, 1e-2};
+  const std::vector<double> outerReferences{1e-4, 1e-2};
+  EXPECT_EQ(DiagnosticReferences(experiment, allReferences, 1e-4, 1e-2), allReferences);
+  EXPECT_EQ(DiagnosticReferences(experiment, {1e-4, 1e-3, 1e-2}, 2e-3, 2e-3), std::vector<double>{1e-3});
+  EXPECT_EQ(DiagnosticReferences(experiment, outerReferences, 1e-4, 1e-2), outerReferences);
+  EXPECT_EQ(std::filesystem::last_write_time(file), modified);
+  EXPECT_EQ(std::filesystem::file_size(file), size);
 }
 
 ///////////////////////////////////////////

@@ -11,6 +11,7 @@
 ////////////////////////////////////////////////////////////
 
 #include <gtest/gtest.h>
+#include <visualization_test_theme.hpp>
 
 #include <Simulation/Configurator/Configurator.hpp>
 #include <Simulation/Decoding/Decoding.hpp>
@@ -234,6 +235,7 @@ TEST(DecodingPerformance, BenchmarkMWPM3DLatticeScaling) {
 
   std::filesystem::path plotFile = vizDir / "MWPM_Runtime_vs_3D_LatticeSize.png";
   PlotCommandConfig plotConfig;
+  plotConfig.darkMode = TEST_PLOT_DARK_MODE;
   plotConfig.plotExtension = "png";
   plotConfig.imageFilename = plotFile.string();
   plotConfig.independentVariable = "3D Lattice Side Length";

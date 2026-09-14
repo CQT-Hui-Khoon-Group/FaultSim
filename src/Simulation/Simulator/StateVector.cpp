@@ -51,6 +51,7 @@ void StateVector::Evolve(
     const Noise& noise) {
   (void)faultConfiguration;
   ValidatePreparedCircuit(circuit);
+  if (executionRecord) RecordExecution(circuit, nullptr, &noise, noisyCycleIndex);
   const double channelInfidelity = std::get<0>(noise.localization().GetNoiseParameter());
   for (std::size_t i = 0; i < PreparedCircuitDepth(circuit); ++i) {
     const auto& [preNoiseIndices, postNoiseIndices] =
@@ -68,6 +69,7 @@ void StateVector::Evolve(
     const SampledFaultConfiguration& faultConfiguration,
     const Noise& noise) {
   (void)faultConfiguration;
+  if (executionRecord) RecordExecution(*PrepareCircuit(circuitLayout), nullptr, &noise, noisyCycleIndex);
 
   const double channelInfidelity = std::get<0>(noise.localization().GetNoiseParameter());
 
@@ -88,6 +90,7 @@ void StateVector::Evolve(
     const SampledFaultConfiguration& faultConfiguration,
     const Noise& noise) {
   (void)faultConfiguration;
+  if (executionRecord) RecordExecution(*PrepareCircuit(instructionCycleCircuits), nullptr, &noise, noisyCycleIndex);
 
   const double channelInfidelity = std::get<0>(noise.localization().GetNoiseParameter());
 
@@ -281,7 +284,8 @@ std::vector<std::int8_t> StateVector::MZ(const std::vector<std::uint64_t>& qubit
         control,
         measuredOne ? std::int8_t{-1} : std::int8_t{1},
         plusProbability,
-        minusProbability));
+        minusProbability,
+        target));
   }
   return outcomes;
 }

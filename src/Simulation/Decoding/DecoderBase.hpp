@@ -9,11 +9,108 @@
 #include <Simulation/Utility/Utility.hpp>
 
 #include <memory>
+#include <numeric>
+#include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 class Noise;
+
+////////////////////////////////////////////////////////////
+/// @struct DecoderDiagnosticEdge
+/// @brief One backend graph edge with its possible physical causes and selection status.
+////////////////////////////////////////////////////////////
+struct DecoderDiagnosticEdge {
+    ////////////////////////////////////////////////////////////
+    /// @brief First detector index.
+    ////////////////////////////////////////////////////////////
+    std::size_t first = 0;
+    ////////////////////////////////////////////////////////////
+    /// @brief Second detector index; absent for a boundary edge.
+    ////////////////////////////////////////////////////////////
+    std::optional<std::size_t> second;
+    ////////////////////////////////////////////////////////////
+    /// @brief Unconditioned graph weight.
+    ////////////////////////////////////////////////////////////
+    double weight = 0.0;
+    ////////////////////////////////////////////////////////////
+    /// @brief Whether this edge belongs to the selected correction.
+    ////////////////////////////////////////////////////////////
+    bool selected = false;
+    ////////////////////////////////////////////////////////////
+    /// @brief Active physical operation labels contributing to this edge; excludes artificial boundary support.
+    ////////////////////////////////////////////////////////////
+    std::set<std::string> operationLabels;
+};
+
+////////////////////////////////////////////////////////////
+/// @struct DecoderRecoveryBranch
+/// @brief One marginal native-recovery branch for a block and check family.
+///
+/// Probabilities describe analytical terminal recovery, not sampled extra measurements.
+////////////////////////////////////////////////////////////
+struct DecoderRecoveryBranch {
+    ////////////////////////////////////////////////////////////
+    /// @brief Logical block index.
+    ////////////////////////////////////////////////////////////
+    std::size_t block = 0;
+    ////////////////////////////////////////////////////////////
+    /// @brief Stabilizer-check family being marginalized.
+    ////////////////////////////////////////////////////////////
+    DetectorFamily family = DetectorFamily::Generic;
+    ////////////////////////////////////////////////////////////
+    /// @brief Bit i is one when check i has negative terminal parity.
+    ////////////////////////////////////////////////////////////
+    unsigned syndromeMask = 0;
+    ////////////////////////////////////////////////////////////
+    /// @brief Exact marginal probability of this syndrome.
+    ////////////////////////////////////////////////////////////
+    double probability = 0;
+    ////////////////////////////////////////////////////////////
+    /// @brief Native physical recovery associated with this syndrome.
+    ////////////////////////////////////////////////////////////
+    PauliOperator correction{false, {}};
+};
+
+////////////////////////////////////////////////////////////
+/// @struct DecoderDiagnostic
+/// @brief Observed detector dependencies and the correction returned by one decoding call.
+////////////////////////////////////////////////////////////
+struct DecoderDiagnostic {
+    ////////////////////////////////////////////////////////////
+    /// @brief Detector definitions in the encoding's coordinate and round-index convention.
+    ////////////////////////////////////////////////////////////
+    std::vector<Detector> detectors;
+    ////////////////////////////////////////////////////////////
+    /// @brief Encoding-resolved execution cycle for each detector; null entries denote unresolved identities.
+    /// A terminal analytical boundary is placed at the exclusive end of execution, not a sampled measurement.
+    ////////////////////////////////////////////////////////////
+    std::vector<std::optional<std::uint64_t>> executionCycles;
+    ////////////////////////////////////////////////////////////
+    /// @brief Optional physical data support per detector, independent of reused ancilla positions.
+    ////////////////////////////////////////////////////////////
+    std::vector<std::vector<QubitCoordinates>> spatialSupports;
+    ////////////////////////////////////////////////////////////
+    /// @brief Optional exact terminal recovery marginals, separated by block and check family.
+    /// These are not a joint distribution between families or blocks.
+    ////////////////////////////////////////////////////////////
+    std::vector<DecoderRecoveryBranch> recoveryBranches;
+    ////////////////////////////////////////////////////////////
+    /// @brief Indices of detectors whose parity flipped.
+    ////////////////////////////////////////////////////////////
+    std::vector<std::uint64_t> flips;
+    ////////////////////////////////////////////////////////////
+    /// @brief Actual backend graph edges, including selected correction edges.
+    ////////////////////////////////////////////////////////////
+    std::vector<DecoderDiagnosticEdge> edges;
+    ////////////////////////////////////////////////////////////
+    /// @brief Decoder-returned Pauli labels in that decoder's correction-coordinate convention.
+    /// These describe a classical recovery prediction, not additional executed quantum gates.
+    ////////////////////////////////////////////////////////////
+    std::map<QubitCoordinates, std::vector<char>> predictedFlips;
+};
 
 ////////////////////////////////////////////////////////////
 /// @class DecoderBase
@@ -24,6 +121,23 @@ class Noise;
 ////////////////////////////////////////////////////////////
 class DecoderBase {
   public:
+    ////////////////////////////////////////////////////////////
+    /// @brief Decodes with diagnostics; the default exposes observed defects and logical flips without graph edges.
+    ///
+    /// @param defects Observed detector identities.
+    /// @param diagnostic Replaced by the diagnostic information for this decoding call.
+    /// @return The same logical flips as ordinary decoding.
+    ////////////////////////////////////////////////////////////
+    virtual std::unordered_map<QubitCoordinates, std::vector<char>> DecodeWithDiagnostics(
+        const std::vector<Detector>& defects, DecoderDiagnostic& diagnostic) {
+      diagnostic = {};
+      diagnostic.detectors = defects;
+      diagnostic.flips.resize(defects.size());
+      std::iota(diagnostic.flips.begin(), diagnostic.flips.end(), std::uint64_t{0});
+      const auto corrections = Decode(defects);
+      diagnostic.predictedFlips.insert(corrections.begin(), corrections.end());
+      return corrections;
+    }
     ////////////////////////////////////////////////////////////
     /// @brief Default virtual destructor for polymorphic decoder cleanup.
     ////////////////////////////////////////////////////////////

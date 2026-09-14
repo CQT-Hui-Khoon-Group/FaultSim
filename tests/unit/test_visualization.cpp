@@ -10,6 +10,7 @@
 ////////////////////////////////////////////////////////////
 
 #include <gtest/gtest.h>
+#include <visualization_test_theme.hpp>
 #include <Simulation/Circuit/Memory.hpp>
 #include <Simulation/Visualization/VisualizationHelpers.hpp>
 #include <test_paths.hpp>
@@ -121,6 +122,7 @@ TEST_F(VisualizationTest, Bins) {
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, PlotCommandConfigDefaultValues) {
     PlotCommandConfig config;
+    EXPECT_FALSE(config.darkMode);
     
     EXPECT_EQ(config.plotExtension, "png");
     EXPECT_EQ(config.plotFont, "Arial,32");
@@ -149,6 +151,7 @@ TEST_F(VisualizationTest, PlotCommandConfigDefaultValues) {
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, PlotCommandConfigCustomValues) {
     PlotCommandConfig config;
+    config.darkMode = TEST_PLOT_DARK_MODE;
     config.plotExtension = "pdf";
     config.plotFont = "Times,24";
     config.plotSize = "1920,1080";
@@ -205,6 +208,7 @@ TEST_F(VisualizationTest, PlotCommandConfigCustomValues) {
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, PlotCommandConfigDataFileInfo) {
     PlotCommandConfig config;
+    config.darkMode = TEST_PLOT_DARK_MODE;
     
     // Add data file info
     config.dataFileInfo.push_back({"data1.txt", "1:2", "Series 1", "#FF0000", -1});
@@ -530,6 +534,7 @@ TEST_F(VisualizationTest, TimestampHasCalendarAndMicrosecondFormat) {
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandBasic) {
     PlotCommandConfig config;
+    config.darkMode = TEST_PLOT_DARK_MODE;
     config.imageFilename = "test.png";
     config.independentVariable = "Noise Level";
     config.dataFileInfo.push_back({"data.txt", "1:2", "Test Series", "#FF0000", -1});
@@ -549,6 +554,7 @@ TEST_F(VisualizationTest, BuildGnuplotCommandBasic) {
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandLogScales) {
     PlotCommandConfig linearBoth;
+    linearBoth.darkMode = TEST_PLOT_DARK_MODE;
     linearBoth.imageFilename = "test.png";
     linearBoth.independentVariable = "X";
     linearBoth.dependentVariable = "Y";
@@ -572,6 +578,7 @@ TEST_F(VisualizationTest, BuildGnuplotCommandLogScales) {
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandUsesDecadeLabelsForMultiDecadeLogXAxis) {
     PlotCommandConfig config;
+    config.darkMode = TEST_PLOT_DARK_MODE;
     config.imageFilename = "test.png";
     config.independentVariable = "Channel Infidelity";
     config.dependentVariable = "Logical Infidelity";
@@ -598,6 +605,7 @@ TEST_F(VisualizationTest, BuildGnuplotCommandUsesDecadeLabelsForMultiDecadeLogXA
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandLabelsOnlyRangeEndsForSingleDecadeLogXAxis) {
     PlotCommandConfig config;
+    config.darkMode = TEST_PLOT_DARK_MODE;
     config.imageFilename = "test.png";
     config.independentVariable = "Channel Infidelity";
     config.dependentVariable = "Logical Infidelity";
@@ -623,6 +631,7 @@ TEST_F(VisualizationTest, BuildGnuplotCommandLabelsOnlyRangeEndsForSingleDecadeL
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandAppliesGeneratedLogTicsToYAxis) {
     PlotCommandConfig config;
+    config.darkMode = TEST_PLOT_DARK_MODE;
     config.imageFilename = "test.png";
     config.independentVariable = "Channel Infidelity";
     config.dependentVariable = "Logical Infidelity";
@@ -646,6 +655,7 @@ TEST_F(VisualizationTest, BuildGnuplotCommandAppliesGeneratedLogTicsToYAxis) {
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandAppliesGeneratedLogTicsToY2Axis) {
     PlotCommandConfig config;
+    config.darkMode = TEST_PLOT_DARK_MODE;
     config.imageFilename = "test.png";
     config.independentVariable = "Fault Count";
     config.dependentVariable = "Logical Infidelity";
@@ -670,6 +680,7 @@ TEST_F(VisualizationTest, BuildGnuplotCommandAppliesGeneratedLogTicsToY2Axis) {
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandPreservesExplicitTicksOnLogAxis) {
     PlotCommandConfig config;
+    config.darkMode = TEST_PLOT_DARK_MODE;
     config.imageFilename = "test.png";
     config.independentVariable = "Channel Infidelity";
     config.dependentVariable = "Logical Infidelity";
@@ -698,7 +709,7 @@ TEST_F(VisualizationTest, BuildRejectionRangesGnuplotCommandUsesGeneratedLogTick
         "png",
         "Worst-Case Channel Infidelity",
         2e-2,
-        9e-2);
+        9e-2, TEST_PLOT_DARK_MODE);
 
     EXPECT_NE(command.find("set xtics (\"2.0e-02\" 0.02 0"), std::string::npos);
     EXPECT_NE(command.find("\"9.0e-02\" 0.09 0"), std::string::npos);
@@ -726,6 +737,8 @@ TEST_F(VisualizationTest, BuildGnuplotCommandGeneratedLogTicsRenderWithGnuplot) 
     data.close();
 
     PlotCommandConfig config;
+
+    config.darkMode = TEST_PLOT_DARK_MODE;
     config.imageFilename = imageFile.string();
     config.independentVariable = "Channel Infidelity";
     config.dependentVariable = "Logical Infidelity";
@@ -753,6 +766,7 @@ TEST_F(VisualizationTest, BuildGnuplotCommandGeneratedLogTicsRenderWithGnuplot) 
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandWithBoxes) {
     PlotCommandConfig config;
+    config.darkMode = TEST_PLOT_DARK_MODE;
     config.imageFilename = "test.png";
     config.independentVariable = "Noise Level";
     config.dataFileInfo.push_back({"data.txt", "1:2", "Test Series", "#FF0000", -1});
@@ -768,6 +782,7 @@ TEST_F(VisualizationTest, BuildGnuplotCommandWithBoxes) {
 ///////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandMultipleSeries) {
     PlotCommandConfig config;
+    config.darkMode = TEST_PLOT_DARK_MODE;
     config.imageFilename = "test.png";
     config.independentVariable = "Noise Level";
     config.dataFileInfo.push_back({"data1.txt", "1:2", "Series 1", "#FF0000", -1});
@@ -785,6 +800,7 @@ TEST_F(VisualizationTest, BuildGnuplotCommandMultipleSeries) {
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandPreservesSameColorWithDifferentDashTypes) {
     PlotCommandConfig config;
+    config.darkMode = TEST_PLOT_DARK_MODE;
     config.imageFilename = "test.png";
     config.independentVariable = "Channel Infidelity";
     config.dependentVariable = "Logical Infidelity";
@@ -802,10 +818,11 @@ TEST_F(VisualizationTest, BuildGnuplotCommandPreservesSameColorWithDifferentDash
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify build gnuplot command linear reference is unlabeled black dashed.
+/// @brief Verify build gnuplot command linear reference is unlabeled and follows the neutral theme.
 ////////////////////////////////////////////////////////////
-TEST_F(VisualizationTest, BuildGnuplotCommandLinearReferenceIsUnlabeledBlackDashed) {
+TEST_F(VisualizationTest, BuildGnuplotCommandLinearReferenceIsUnlabeledNeutralDashed) {
     PlotCommandConfig config;
+    config.darkMode = TEST_PLOT_DARK_MODE;
     config.imageFilename = "test.png";
     config.independentVariable = "Channel Infidelity";
     config.dependentVariable = "Logical Infidelity";
@@ -815,7 +832,7 @@ TEST_F(VisualizationTest, BuildGnuplotCommandLinearReferenceIsUnlabeledBlackDash
     const std::string command = BuildGnuplotCommand(config);
 
     EXPECT_NE(
-        command.find("x with lines lw 2 lc rgb '#000000' dt 2 notitle"),
+        command.find("x with lines lw 2 lc rgb '#ffffff' dt 2 notitle"),
         std::string::npos);
     EXPECT_EQ(command.find("Linear Reference"), std::string::npos);
 }
@@ -825,6 +842,7 @@ TEST_F(VisualizationTest, BuildGnuplotCommandLinearReferenceIsUnlabeledBlackDash
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandDualAxisBarsAndErrorBars) {
     PlotCommandConfig config;
+    config.darkMode = TEST_PLOT_DARK_MODE;
     config.imageFilename = "test.png";
     config.independentVariable = "Fault Count";
     config.dependentVariable = "Logical Infidelity";
@@ -845,7 +863,7 @@ TEST_F(VisualizationTest, BuildGnuplotCommandDualAxisBarsAndErrorBars) {
     const std::string command = BuildGnuplotCommand(config);
     EXPECT_NE(command.find("set y2label 'Fault Probability'"), std::string::npos);
     EXPECT_NE(command.find("set logscale y2"), std::string::npos);
-    EXPECT_NE(command.find("with boxes fs pattern 3"), std::string::npos);
+    EXPECT_NE(command.find("with boxes fs transparent pattern 3"), std::string::npos);
     EXPECT_NE(command.find("axes x1y2"), std::string::npos);
     EXPECT_NE(command.find("with yerrorbars"), std::string::npos);
 }
@@ -858,7 +876,7 @@ TEST_F(VisualizationTest, ExecuteGnuplotCommand) {
     // Use a file terminal to avoid dumping ASCII plot text to test stdout.
     std::filesystem::path outFile = testDir / "gnuplot_smoke.png";
     std::string command =
-        "set terminal pngcairo\n"
+        "set terminal pngcairo background rgb 'black'\n" + TestGnuplotTheme() +
         "set output '" + outFile.string() + "'\n"
         "plot sin(x)\n";
     
@@ -876,7 +894,7 @@ TEST_F(VisualizationTest, RenderQueuePreservesSequentialOutputs) {
         std::vector<std::string> commands;
         for (int index = 0; index < 8; ++index) {
             const auto path = testDir / ((parallel ? "parallel" : "serial") + std::to_string(index) + ".png");
-            commands.push_back("set terminal pngcairo size 320,240\nset output '" + path.string() +
+            commands.push_back("set terminal pngcairo size 320,240 background rgb 'black'\n" + TestGnuplotTheme() + "set output '" + path.string() +
                 "'\nplot sin(x)+" + std::to_string(index) + "\n");
         }
         ASSERT_NO_THROW(ExecuteGnuplotCommands(commands, parallel));
@@ -900,7 +918,7 @@ TEST_F(VisualizationTest, RenderQueueReportsFailuresAfterJoining) {
         const auto path = testDir / (parallel ? "completed_parallel.png" : "completed_serial.png");
         const std::vector<std::string> commands{
             "undefined_faultsim_command\n",
-            "set terminal pngcairo\nset output '" + path.string() + "'\nplot x\n"};
+            "set terminal pngcairo background rgb 'black'\n" + TestGnuplotTheme() + "set output '" + path.string() + "'\nplot x\n"};
         EXPECT_THROW(ExecuteGnuplotCommands(commands, parallel), std::runtime_error);
         ASSERT_TRUE(std::filesystem::exists(path));
         EXPECT_GT(std::filesystem::file_size(path), 100u);
@@ -920,7 +938,7 @@ TEST_F(VisualizationTest, FaultCountPreparationDefersRendering) {
                << "LogicalMetric = Infidelity\nPhysicalMetric = ChannelInfidelity(WRST)\n"
                << "[CodeSim]\nBatchSize = 10\nConvergenceThreshold = 0.1\n"
                << "MinPhysicalMetric = 1e-3\nMaxPhysicalMetric = 1e-3\nResolution = 1\n"
-               << "[DataProcessing]\nSweepFactors = FaultCount\nConfidenceLevel = 95\nEstimator = NIS\n"
+               << "[DataProcessing]\nDarkMode = True\nSweepFactors = FaultCount\nConfidenceLevel = 95\nEstimator = NIS\n"
                << "Simulate = False\nCollate = False\nVisualize = False\n"
                << "ResultsDirectory = " << GetTestResultsPath().string() << '\n'
                << "DataDirectory = " << GetTestDataPath().string() << '\n'
@@ -1291,4 +1309,84 @@ TEST_F(VisualizationTest, ComputeSignificantFaultCountRangeFixedTopKAndThreshold
     EXPECT_THROW(
         ComputeSignificantFaultCountRange(thresholdProbabilitySeries, {}, {}, 0.99, "0.9"),
         std::invalid_argument);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Neutral colors adapt without modifying chromatic colors or light-mode input.
+////////////////////////////////////////////////////////////
+TEST_F(VisualizationTest, ThemeColorsPreserveChromaticSeries) {
+    EXPECT_EQ(ThemePlotColor("black", true), "white");
+    EXPECT_EQ(ThemePlotColor("white", true), "black");
+    EXPECT_EQ(ThemePlotColor("#202020", true), "#dfdfdf");
+    for (const auto& color : COLORS) {
+        EXPECT_EQ(ThemePlotColor(color, true), color);
+        EXPECT_EQ(ThemePlotColor(color, false), color);
+    }
+    EXPECT_EQ(ThemePlotColor("#202020", false), "#202020");
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Themes preserve input data and plot styles across repeated PNG, SVG, and PDF exports.
+////////////////////////////////////////////////////////////
+TEST_F(VisualizationTest, DarkAndLightPlotsRenderWithoutThemeLeakage) {
+    ApplyTestPathRedirects();
+    const auto directory = std::filesystem::absolute(GetTestResultsPath() / "DarkMode");
+    std::filesystem::create_directories(directory);
+    const auto dataFile = directory / "curve.txt";
+    const std::string values = "1 0.2 0.1 0.3\n2 0.4 0.3 0.5\n3 0.6 0.5 0.7\n";
+    { std::ofstream data(dataFile); data << values; }
+    PlotCommandConfig config;
+    config.darkMode = TEST_PLOT_DARK_MODE;
+    config.xLogScale = config.yLogScale = false;
+    config.plotFont = "Arial,14";
+    config.keyFont = "Arial,12";
+    config.independentVariable = "Fault Count";
+    config.displayLinearReference = true;
+    config.dataFileInfo = {
+        {dataFile.string(), "1:3:4", "", "#FF0000", -1},
+        {dataFile.string(), "1:2", "Measured", "#FF0000", -1},
+        {dataFile.string(), "1:2", "Probability", "#666666", -1}};
+    config.dataSeriesStyles[2] = "boxes";
+    const auto originalSeries = config.dataFileInfo;
+    for (const auto* extension : {"png", "svg", "pdf"}) {
+        config.plotExtension = extension;
+        config.plotSize = config.plotExtension == "pdf" ? "8in,5in" : "960,600";
+        std::string firstDark;
+        for (const bool dark : {true, false, true}) {
+            config.darkMode = dark;
+            config.imageFilename = (directory / ((dark ? "dark." : "light.") + config.plotExtension)).string();
+            const auto command = BuildGnuplotCommand(config);
+            EXPECT_NE(command.find(dark ? "background rgb 'black'" : "background rgb 'white'"), std::string::npos);
+            EXPECT_NE(command.find(dark ? "set border lc rgb 'white'" : "set border lc rgb 'black'"), std::string::npos);
+            EXPECT_NE(command.find(dark ? "box lc rgb 'white'" : "box lc rgb 'black'"), std::string::npos);
+            EXPECT_NE(command.find("filledcurves fs transparent solid 0.2 fc rgb '#FF0000'"), std::string::npos);
+            EXPECT_NE(command.find("with lines lw 2 lc rgb '#FF0000'"), std::string::npos);
+            EXPECT_NE(command.find("with boxes"), std::string::npos);
+            if (dark) {
+                if (firstDark.empty()) firstDark = command;
+                else EXPECT_EQ(command, firstDark);
+            }
+            { std::ofstream script(config.imageFilename + ".gnuplot"); script << command; }
+            ASSERT_NO_THROW(ExecuteGnuplotCommand(command));
+            EXPECT_GT(std::filesystem::file_size(config.imageFilename), 100U);
+        }
+    }
+    EXPECT_EQ(config.dataFileInfo, originalSeries);
+    std::ifstream data(dataFile);
+    EXPECT_EQ(std::string(std::istreambuf_iterator<char>(data), {}), values);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Rejection diagrams retain identical interval expressions in either theme.
+////////////////////////////////////////////////////////////
+TEST_F(VisualizationTest, RejectionRangeThemesPreserveIntervals) {
+    const auto light = BuildRejectionRangesGnuplotCommand("r.png", "r.txt", "Ranges", {{1, "Scheme"}},
+        "png", "Channel Infidelity", 0.001, 0.01, false);
+    const auto dark = BuildRejectionRangesGnuplotCommand("r.png", "r.txt", "Ranges", {{1, "Scheme"}},
+        "png", "Channel Infidelity", 0.001, 0.01, true);
+    EXPECT_NE(dark.find("background rgb 'black'"), std::string::npos);
+    EXPECT_NE(light.find("background rgb 'white'"), std::string::npos);
+    const auto begin = light.find("plot ");
+    const auto end = light.find("'' u 1:2");
+    EXPECT_EQ(light.substr(begin, end - begin), dark.substr(dark.find("plot "), end - begin));
 }

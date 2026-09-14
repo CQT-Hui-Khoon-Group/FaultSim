@@ -733,6 +733,69 @@ EncodingRunResult RotatedSurfaceCode::Run(
   }
 }
 
+CircuitExecutionTrace RotatedSurfaceCode::TraceFaultConfiguration(
+    const std::string& circuitConfig,
+    const SampledFaultConfiguration& faults,
+    Noise& noise,
+    Decoding& decoding,
+    const std::string& simulatorIdentifier,
+    std::optional<std::uint64_t> seed) {
+  const Noise* previousActiveDecodeNoise = activeDecodeNoise;
+  activeDecodeNoise = &noise;
+  try {
+    auto trace = ErrorCorrectionCodeBase::TraceFaultConfiguration(circuitConfig, faults, noise, decoding, simulatorIdentifier, seed);
+    activeDecodeNoise = previousActiveDecodeNoise;
+    return trace;
+  } catch (...) {
+    activeDecodeNoise = previousActiveDecodeNoise;
+    throw;
+  }
+}
+
+CircuitDiagramDescription RotatedSurfaceCode::DescribeCircuit(
+    const std::string& circuitConfig,
+    Noise& noise,
+    const std::string& simulatorIdentifier) const {
+  auto description = EncodingBase::DescribeCircuit(circuitConfig, noise, simulatorIdentifier);
+  for (const auto& qubit : description.wires) {
+    if (qubit.size() != 4) {
+      continue;
+    }
+    const double scale = qubit[3] == 0 ? 1.0 : 0.5;
+    double x = qubit[0] * scale, y = qubit[1] * scale;
+    if (qubit[3] != 0) {
+      // Boundary identifiers use unsigned edge coordinates; display the checks outside the patch.
+      if (x == 0) x -= 0.5;
+      else if (x == distance - 1) x += 0.5;
+      if (y == 0) y -= 0.5;
+      else if (y == distance - 1) y += 0.5;
+    }
+    description.positions[qubit] = {x + qubit[2] * (distance + 2.0), y};
+    if (qubit[3] == 0) {
+      description.recoveryWires.push_back(qubit);
+    }
+  }
+  for (const auto& [block, specs] : stabilizerSpecsByBlock) {
+    (void)block;
+    for (const auto& spec : specs) {
+      CircuitTopologyRegion region{spec.support, {spec.ancilla}, spec.pauliType};
+      // Scheduling order is not polygon order; sort around the true support centroid.
+      std::pair<double,double> center{};
+      for (const auto& q : region.boundary) {
+        const auto xy = description.positions.at(q);
+        center.first += xy.first/region.boundary.size();
+        center.second += xy.second/region.boundary.size();
+      }
+      std::sort(region.boundary.begin(),region.boundary.end(),[&](const auto& a,const auto& b) {
+        const auto p=description.positions.at(a), q=description.positions.at(b);
+        return std::atan2(p.second-center.second,p.first-center.first) < std::atan2(q.second-center.second,q.first-center.first);
+      });
+      description.topologyRegions.push_back(std::move(region));
+    }
+  }
+  return description;
+}
+
 Simulator RotatedSurfaceCode::EncodeState(
     const PauliEigenstate& initializationState,
     Noise& noise,
@@ -746,6 +809,9 @@ Simulator RotatedSurfaceCode::EncodeState(
       simulatorIdentifier,
       numEncodedQubits,
       std::mt19937(RotatedInitializationSeed(initializationState, distance)));
+  if (preparationRecord) {
+    encodedState().SetExecutionRecord(preparationRecord);
+  }
   encodedState().BeginConditionedMeasurements(
       std::vector<std::int8_t>(2 * numEncodedQubits, 1));
   for (const QubitCoordinates& logicalQubit : logicalQubits) {
@@ -920,6 +986,37 @@ std::int8_t RotatedSurfaceCode::ReadTerminalSyndromeSign(
 std::vector<Detector> RotatedSurfaceCode::ExtractDetectorFlips(
     const Simulator& state) const {
   return ExtractDetectorFlipsForInitialization(state, nullptr);
+}
+
+void RotatedSurfaceCode::CompleteCircuitTrace(
+    CircuitExecutionTrace& trace) const {
+  for (auto& [decoder, diagnostic] : trace.decoders) {
+    (void)decoder;
+    diagnostic.executionCycles.resize(diagnostic.detectors.size());
+    for (std::size_t row = 0; row < diagnostic.detectors.size(); ++row) {
+      const auto& detector = diagnostic.detectors[row];
+      for (const auto& record : measurementRecords) {
+        if (record.detectorIdentity == detector) {
+          diagnostic.executionCycles[row] = record.simulatorMeasurementCycle;
+        }
+      }
+      if (diagnostic.executionCycles[row]) {
+        continue;
+      }
+      std::set<QubitCoordinates> terminalAncillas;
+      for (auto record = measurementRecords.rbegin(); record != measurementRecords.rend(); ++record) {
+        if (!terminalAncillas.insert(record->ancilla).second) {
+          continue;
+        }
+        Detector terminal;
+        terminal.family = record->detectorIdentity.family;
+        terminal[record->ancilla] = {record->roundIndex + 1};
+        if (terminal == detector) {
+          diagnostic.executionCycles[row] = trace.execution.endCycle;
+        }
+      }
+    }
+  }
 }
 
 std::vector<Detector> RotatedSurfaceCode::ExtractDetectorFlipsForInitialization(
@@ -1161,6 +1258,7 @@ std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t
 
   std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>> decodedFlipsByDecoder;
   decodedFlipsByDecoder[NATIVE_DECODER_IDENTIFIER] = Decode(defects, state);
+  decoding.RecordNativeDiagnostic(defects, decodedFlipsByDecoder.at(NATIVE_DECODER_IDENTIFIER));
   for (const auto& [decoderIdentifier, correctionFlips] : decoding.Decode(defects)) {
     decodedFlipsByDecoder[decoderIdentifier] = correctionFlips;
   }
@@ -1197,6 +1295,7 @@ std::unordered_map<std::string, double> RotatedSurfaceCode::DecodeObservableExpe
 
   std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>> decodedFlipsByDecoder;
   decodedFlipsByDecoder[NATIVE_DECODER_IDENTIFIER] = Decode(defects, state);
+  decoding.RecordNativeDiagnostic(defects, decodedFlipsByDecoder.at(NATIVE_DECODER_IDENTIFIER));
   const std::string decoderCircuitIdentifier = FindDecoderCircuitIdentifier(initialization, observable);
   if (activeDecodeNoise != nullptr && !decoderCircuitIdentifier.empty()) {
     for (const auto& [decoderIdentifier, correctionFlips] :

@@ -19,6 +19,7 @@
 ////////////////////////////////////////////////////////////
 
 #include <gtest/gtest.h>
+#include <visualization_test_theme.hpp>
 #include <Simulation/Circuit/Random.hpp>
 #include <Simulation/Configurator/Configurator.hpp>
 #include <Simulation/Numerics/Statistics.hpp>
@@ -421,6 +422,8 @@ TEST(PauliFramePerformance, BenchmarkVsTableauWithPauliErrors) {
   std::filesystem::path plotFile = vizDir / "Runtime_vs_QubitCount.png";
 
   PlotCommandConfig plotConfig;
+
+  plotConfig.darkMode = TEST_PLOT_DARK_MODE;
   plotConfig.plotExtension = "png";
   plotConfig.imageFilename = plotFile.string();
   plotConfig.independentVariable = "Qubit Count";

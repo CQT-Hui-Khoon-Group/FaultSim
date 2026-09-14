@@ -233,6 +233,10 @@ Configurator::Configurator(
     stringToVector(temp, encodings);
   }
 
+  std::string diagramLimit = "10";
+  inipp::get_value(ini.sections[SECTION_DATA_PROCESSING], "CircuitVisualizationLimit", diagramLimit);
+  circuitVisualizationLimit = ParseSize(diagramLimit, "CircuitVisualizationLimit");
+
   if (program.is_used("-sf")) {
     sweepFactors = program.get<std::vector<std::string>>("-sf");
   } else {
@@ -569,6 +573,10 @@ Configurator::Configurator(
   } else {
     inipp::get_value(ini.sections[SECTION_DATA_PROCESSING], "ConfidenceLevel", confidenceLevel);
   }
+
+  temp = "false";
+  inipp::get_value(ini.sections[SECTION_DATA_PROCESSING], "DarkMode", temp);
+  darkMode = stringToBool(temp);
 
   plotExtension = "png";
   if (program.is_used("-pe")) {

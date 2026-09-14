@@ -9,6 +9,8 @@
 #ifndef EXPERIMENT_HELPERS_HPP
 #define EXPERIMENT_HELPERS_HPP
 
+
+
 #include <Simulation/Utility/Utility.hpp>
 
 #include <Eigen/Dense>
@@ -30,6 +32,18 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+
+////////////////////////////////////////////////////////////
+/// @brief Resolves the trial/statistics path beneath an experiment's strength directory.
+///
+/// Direct backends use Direct/; sampled-fault records use a fault-count filename prefix.
+/// @param simulatorIdentifier Backend selecting sampled faults or direct channels.
+/// @param faultCount Sampled stratum, ignored for direct backends.
+/// @param suffix data.bin.zst, rejected_configurations.bin.zst, or cumulative_stats.bin.
+/// @return Relative backend-specific file path.
+////////////////////////////////////////////////////////////
+std::filesystem::path TrialStorageFile(const std::string& simulatorIdentifier,
+    std::size_t faultCount, const std::string& suffix);
 
 class LocalizationBase;
 class Noise;
@@ -155,6 +169,7 @@ struct ExperimentStats {
 /// @code
 /// varuint trialCount
 /// repeat trialCount times:
+///   uint64_t randomSeed
 ///   double  trialWeight
 ///   double  trialExpectation
 ///   double  configurationAcceptanceProbability
@@ -207,27 +222,29 @@ bool ReadCompressedTrialDataBatch(
     std::vector<TrialData>& trialData);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
-/// @brief Appends one compressed batch of rejected fault configurations to a stream.
+/// @brief Appends one compressed batch of rejected attempts, including their seeds and faults.
 ///
 /// The outer file layout is the same sequence of size-prefixed Zstandard frames documented by
 /// WriteCompressedTrialDataBatch(). The decompressed frame contains:
 /// @code
 /// varuint configurationCount
-/// repeat configurationCount times: compactFaultConfiguration
+/// repeat configurationCount times:
+///   uint64_t randomSeed
+///   compactFaultConfiguration
 /// @endcode
 /// `compactFaultConfiguration` uses the canonical cycle, before/after fault-list, delta, and
 /// unsigned base-128 integer encoding documented by WriteCompressedTrialDataBatch().
 ///
 /// @param out Binary output stream positioned at the append location.
-/// @param configurations Complete rejected-configuration batch to write as one frame.
+/// @param configurations Complete rejected-attempt batch to write as one frame.
 /// @throws std::runtime_error if compact serialization, compression, or stream output fails.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 void WriteCompressedRejectedConfigurationBatch(
     std::ostream& out,
-    const std::vector<SampledFaultConfiguration>& configurations);
+    const std::vector<RejectedTrialData>& configurations);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
-/// @brief Reads one compressed batch of rejected fault configurations from a stream.
+/// @brief Reads one compressed batch of rejected attempts, including their seeds and faults.
 ///
 /// Each call consumes exactly one size-prefixed frame in the format documented by
 /// WriteCompressedRejectedConfigurationBatch(). The decoded frame must contain exactly one
@@ -241,7 +258,7 @@ void WriteCompressedRejectedConfigurationBatch(
 //////////////////////////////////////////////////////////////////////////////////////////////////
 bool ReadCompressedRejectedConfigurationBatch(
     std::istream& in,
-    std::vector<SampledFaultConfiguration>& configurations);
+    std::vector<RejectedTrialData>& configurations);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Accumulates one trial into experiment statistics.
@@ -790,7 +807,7 @@ void AppendImportTrialBatch(
 /// @param targetEventLogProbabilitiesFlat Row-major `row x rejectCount` target log probabilities.
 //////////////////////////////////////////////////////////////////////////////////////////////////
 void AppendImportRejectedConfigurationBatch(
-    std::vector<SampledFaultConfiguration>& configurationBatch,
+    std::vector<RejectedTrialData>& configurationBatch,
     std::size_t rejectCount,
     const std::vector<double>& rejectTargets,
     const double& referanceNoiseParameter,

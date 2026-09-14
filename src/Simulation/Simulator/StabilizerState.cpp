@@ -314,6 +314,9 @@ void StabilizerState::Evolve(
     const SampledFaultConfiguration& faultConfiguration,
     const Noise& noise) {
   ValidatePreparedCircuit(circuit);
+  if (executionRecord) {
+    RecordExecution(circuit, &faultConfiguration, &noise, noisyCycleIndex);
+  }
   const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
   const auto& labels = GetSerializedFaultOperationLabelTable();
   for (std::size_t i = 0; i < PreparedCircuitDepth(circuit); ++i) {
@@ -340,6 +343,9 @@ void StabilizerState::Evolve(
     const CircuitLayout& circuitLayout,
     const SampledFaultConfiguration& faultConfiguration,
     const Noise& noise) {
+  if (executionRecord) {
+    RecordExecution(*PrepareCircuit(circuitLayout), &faultConfiguration, &noise, noisyCycleIndex);
+  }
   (void)noise;
   const auto& encodedLocalizedSchedule = noise.localization().GetEncodedLocalizedSchedule();
   const auto& labelTable = GetSerializedFaultOperationLabelTable();
@@ -375,6 +381,9 @@ void StabilizerState::Evolve(
     const std::vector<CircuitLayout>& instructionCycleCircuits,
     const SampledFaultConfiguration& faultConfiguration,
     const Noise& noise) {
+  if (executionRecord) {
+    RecordExecution(*PrepareCircuit(instructionCycleCircuits), &faultConfiguration, &noise, noisyCycleIndex);
+  }
   (void)noise;
   const auto& encodedLocalizedSchedule = noise.localization().GetEncodedLocalizedSchedule();
   const auto& labelTable = GetSerializedFaultOperationLabelTable();
@@ -521,6 +530,9 @@ void StabilizerState::RZ(const std::vector<std::uint64_t>& qubits) {
     SimulatorBase::RZ(qubits);
     return;
   }
+  if (ExecutionRecordingActive()) {
+    RecordResetMeasurements(stim::GateType::M, qubits);
+  }
   ApplyStimSingleQubitGate(stim::GateType::R, qubits);
 }
 
@@ -529,6 +541,9 @@ void StabilizerState::RX(const std::vector<std::uint64_t>& qubits) {
     SimulatorBase::RX(qubits);
     return;
   }
+  if (ExecutionRecordingActive()) {
+    RecordResetMeasurements(stim::GateType::MX, qubits);
+  }
   ApplyStimSingleQubitGate(stim::GateType::RX, qubits);
 }
 
@@ -536,6 +551,9 @@ void StabilizerState::RY(const std::vector<std::uint64_t>& qubits) {
   if (ConditionedMeasurementsActive()) {
     SimulatorBase::RY(qubits);
     return;
+  }
+  if (ExecutionRecordingActive()) {
+    RecordResetMeasurements(stim::GateType::MY, qubits);
   }
   ApplyStimSingleQubitGate(stim::GateType::RY, qubits);
 }
@@ -719,6 +737,13 @@ void StabilizerState::ApplyStimTwoQubitGate(
   state.do_gate({gate, {}, targets, ""});
 }
 
+void StabilizerState::RecordResetMeasurements(
+    stim::GateType basis, const std::vector<std::uint64_t>& qubits) {
+  StabilizerState probe(*this);
+  ++probe.resetMeasurementDepth;
+  (void)probe.ApplyStimMeasurement(basis, qubits);
+}
+
 std::vector<std::int8_t> StabilizerState::ApplyStimMeasurement(
     stim::GateType gate,
     const std::vector<std::uint64_t>& qubits) {
@@ -752,7 +777,9 @@ std::vector<std::int8_t> StabilizerState::ApplyStimMeasurement(
             control,
             measuredOne ? std::int8_t{-1} : std::int8_t{1},
             plusProbability,
-            minusProbability));
+            minusProbability,
+            target,
+            'Z'));
       }
       return outcomes;
     }
@@ -793,7 +820,9 @@ std::vector<std::int8_t> StabilizerState::ApplyStimMeasurement(
           control,
           measuredOne ? std::int8_t{-1} : std::int8_t{1},
           plusProbability,
-          minusProbability));
+          minusProbability,
+          target,
+          gate == stim::GateType::MX ? 'X' : (gate == stim::GateType::MY ? 'Y' : 'Z')));
       continue;
     }
 
@@ -830,7 +859,9 @@ std::vector<std::int8_t> StabilizerState::ApplyStimMeasurement(
         control,
         measuredOne ? std::int8_t{-1} : std::int8_t{1},
         plusProbability,
-        minusProbability));
+        minusProbability,
+        target,
+        gate == stim::GateType::MX ? 'X' : (gate == stim::GateType::MY ? 'Y' : 'Z')));
   }
   return outcomes;
 }

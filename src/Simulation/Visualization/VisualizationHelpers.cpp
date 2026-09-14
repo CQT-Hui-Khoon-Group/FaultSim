@@ -22,6 +22,8 @@
 #include <Simulation/Utility/Utility.hpp>
 
 #include <algorithm>
+#include <iomanip>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -777,6 +779,56 @@ std::string MakeMonoSubtitle(
   return subtitle;
 }
 
+std::string ThemePlotColor(const std::string& color, bool darkMode) {
+  if (!darkMode) {
+    return color;
+  }
+  if (color == "black") {
+    return "white";
+  }
+  if (color == "white") {
+    return "black";
+  }
+  if (color == "gray" || color == "grey") {
+    return color;
+  }
+  if (color.size() == 7 && color.front() == '#' &&
+      std::all_of(color.begin() + 1, color.end(), [](unsigned char c) { return std::isxdigit(c); })) {
+    const auto red = std::stoi(color.substr(1, 2), nullptr, 16);
+    const auto green = std::stoi(color.substr(3, 2), nullptr, 16);
+    const auto blue = std::stoi(color.substr(5, 2), nullptr, 16);
+    if (red == green && green == blue) {
+      std::ostringstream resolved;
+      resolved << '#' << std::hex << std::setfill('0');
+      for (int component = 0; component < 3; ++component) {
+        resolved << std::setw(2) << 255 - red;
+      }
+      return resolved.str();
+    }
+  }
+  return color;
+}
+
+void WriteGnuplotTheme(std::ostream& out, bool darkMode) {
+  const auto foreground = ThemePlotColor("black", darkMode);
+  out << "set border lc rgb '" << foreground << "'\n"
+      << "set tics textcolor rgb '" << foreground << "'\n"
+      << "set title textcolor rgb '" << foreground << "'\n";
+  for (const auto* axis : {"x", "x2", "y", "y2", "z", "cb"}) {
+    out << "set " << axis << "label textcolor rgb '" << foreground << "'\n";
+  }
+}
+
+void WriteLatexTheme(std::ostream& out, bool darkMode) {
+  out << "\\definecolor{fsBackground}{HTML}{" << (darkMode ? "000000" : "FFFFFF") << "}\n"
+      << "\\definecolor{fsForeground}{HTML}{" << (darkMode ? "FFFFFF" : "000000") << "}\n"
+      << "\\colorlet{fsWire}{fsForeground!40!fsBackground}\n"
+      << "\\colorlet{fsMuted}{fsForeground!55!fsBackground}\n"
+      << "\\colorlet{fsGrid}{fsForeground!25!fsBackground}\n"
+      << "\\colorlet{fsPanel}{fsForeground!5!fsBackground}\n"
+      << "\\pagecolor{fsBackground}\n\\color{fsForeground}\n";
+}
+
 std::string BuildRejectionRangesGnuplotCommand(
     const std::string& filename,
     const std::string& dataFile,
@@ -785,7 +837,8 @@ std::string BuildRejectionRangesGnuplotCommand(
     const std::string& plotExtension,
     const std::string& xAxisLabel,
     double minNoiseParameter,
-    double maxNoiseParameter) {
+    double maxNoiseParameter,
+    bool darkMode) {
   std::stringstream gnuplotCommand;
   
   // Terminal and output
@@ -795,7 +848,8 @@ std::string BuildRejectionRangesGnuplotCommand(
       500 + 170 * static_cast<int>(schemeLabels.size()));
   gnuplotCommand << "set terminal " << terminal
                  << " enhanced font 'Arial,22' size 3000,"
-                 << plotHeight << "\n";
+                 << plotHeight << " background rgb '" << ThemePlotColor("white", darkMode) << "'\n";
+  WriteGnuplotTheme(gnuplotCommand, darkMode);
   gnuplotCommand << "set output '" << filename << "'\n";
   
   // Title
@@ -838,13 +892,13 @@ std::string BuildRejectionRangesGnuplotCommand(
                  << maximumYPosition + 1.3 << "]\n";
   
   // Style
-  gnuplotCommand << "set style fill transparent solid 0.8 border lc rgb '#263238'\n";
+  gnuplotCommand << "set style fill transparent solid 0.8 border lc rgb '" << (darkMode ? "#dfdfdf" : "#263238") << "'\n";
   gnuplotCommand << "unset key\n";
   
   // Plot intervals and reference points. Detailed diagnostics remain in the data file.
   gnuplotCommand << "plot "
                  << "'" << dataFile << "' u 1:2:3:4:5:6:(rgbcolor(strcol(7))) w boxxyerror fc rgb variable notitle, \\\n"
-                 << "'' u 1:2 w points pt 7 ps 1.6 lc rgb '#111111' notitle\n";
+                 << "'' u 1:2 w points pt 7 ps 1.6 lc rgb '" << ThemePlotColor("#111111", darkMode) << "' notitle\n";
   
   return gnuplotCommand.str();
 }
@@ -1363,6 +1417,7 @@ std::vector<std::string> PrepareFaultCountPlotsForTarget(
   };
 
   PlotCommandConfig expectationPlot;
+  expectationPlot.darkMode = cfg.darkMode;
   expectationPlot.plotExtension = cfg.plotExtension;
   expectationPlot.imageFilename = (targetChannelDir / (expectationImageStem + "." + cfg.plotExtension)).string();
   expectationPlot.independentVariable = "Fault Count";

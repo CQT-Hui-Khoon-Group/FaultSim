@@ -42,9 +42,41 @@ ErrorCorrectionCodeBase::ErrorCorrectionCodeBase(
 }
 
 EncodingRunResult ErrorCorrectionCodeBase::Run(
+    Noise& noise, Decoding& decoding, const std::string& simulatorIdentifier) {
+  return RunImpl<false>(noise, decoding, simulatorIdentifier, nullptr);
+}
+
+CircuitExecutionTrace ErrorCorrectionCodeBase::TraceFaultConfiguration(
+    const std::string& circuitConfig,
+    const SampledFaultConfiguration& faults,
     Noise& noise,
     Decoding& decoding,
-    const std::string& simulatorIdentifier) {
+    const std::string& simulatorIdentifier,
+    std::optional<std::uint64_t> seed) {
+  auto trace = InitializeCircuitTrace(circuitConfig, faults, simulatorIdentifier, seed);
+  decoding.SetDiagnosticOutput(&trace.decoders);
+  EncodingRunResult result;
+  try {
+    result = RunImpl<true>(noise, decoding, simulatorIdentifier, &trace);
+  } catch (...) {
+    decoding.SetDiagnosticOutput(nullptr);
+    throw;
+  }
+  decoding.SetDiagnosticOutput(nullptr);
+  for (const auto& [decoder, circuits] : result.acceptedTrials) {
+    const auto found = circuits.find(circuitConfig);
+    if (found != circuits.end()) {
+      trace.accepted = true;
+      trace.expectations[decoder] = found->second.trialExpectation;
+    }
+  }
+  CompleteCircuitTrace(trace);
+  return trace;
+}
+
+template <bool recordExecution>
+EncodingRunResult ErrorCorrectionCodeBase::RunImpl(
+    Noise& noise, Decoding& decoding, const std::string& simulatorIdentifier, CircuitExecutionTrace* trace) {
   if (uninitialized) {
     throw std::runtime_error("ErrorCorrectionCodeBase must be initialized before running");
   }
@@ -52,39 +84,44 @@ EncodingRunResult ErrorCorrectionCodeBase::Run(
   EncodingRunResult results;
 
   const auto& encodedCircuitRef = encodedCircuit;
-  const auto& [faultConfiguration, trialWeight] = noise.localization().SampleCircuit();
+  SampledFaultConfiguration faultConfiguration;
+  double trialWeight = 1.0;
+  if constexpr (recordExecution) {
+    faultConfiguration = trace->faults;
+  } else if (simulatorIdentifier == "StabilizerState") {
+    std::tie(faultConfiguration, trialWeight) = noise.localization().SampleCircuit();
+  }
   TrialData trialData;
   trialData.trialWeight = trialWeight;
   trialData.SetFaultConfiguration(faultConfiguration);
 
-  if (Verbose()) {
-    std::filesystem::path faultTex = LOGGING_PATH / "CircuitDiagrams" / GetEncodingIdentifier(true) /
-        noise.GetNoiseCacheIdentifier(true) /
-        noise.GetPhysicalMetric(true) / "NoisePlacement" / noise.GetNoisePlacementIdentifier() /
-        ("fault_trial_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tex");
-    std::filesystem::create_directories(faultTex.parent_path());
-    CircuitDiagramExportParams faultParams;
-    faultParams.outputTex = std::move(faultTex);
-    faultParams.mode = CircuitDiagramMode::FaultTrial;
-    faultParams.encodedCircuit = &encodedCircuitRef;
-    faultParams.evolveBatches =
-        BuildEvolveBatchesErrorCorrectionCodeBase(encodedCircuitRef, noisyObservables);
-    faultParams.faultConfiguration = &faultConfiguration;
-    faultParams.encodedLocalizedSchedule = &noise.localization().GetEncodedLocalizedSchedule();
-    ExportCircuitDiagram(faultParams);
-  }
-
   for (const auto& [initialization, observableConfigs] : circuitConfigurations) {
+    if constexpr (recordExecution) {
+      if (std::none_of(observableConfigs.begin(), observableConfigs.end(), [&](const auto& item) {
+            return item.second == trace->circuitConfig;
+          })) {
+        continue;
+      }
+    }
     const auto& prepared = *preparedEncodedCircuits.at(initialization);
+    const auto attemptSeed = recordExecution ? *trace->seed : GenerateTrialSeed();
+    trialData.randomSeed = attemptSeed;
     Simulator state;
 
     std::size_t endingCycleIndex = encodedCircuitRef.size();
     if (!noisyInitalization) {
       state = encodedIdealInitalizationStates.at(initialization);
-      state.ReseedMeasurementRNG();
+      state.ReseedMeasurementRNG(attemptSeed);
+      if constexpr (recordExecution) {
+        state().SetExecutionRecord(&trace->execution);
+      }
     } else {
       state = Simulator(simulatorIdentifier, encodedQubitCount);
       state().RegisterQubits(prepared.coordinates);
+      state.ReseedMeasurementRNG(attemptSeed);
+      if constexpr (recordExecution) {
+        state().SetExecutionRecord(&trace->execution);
+      }
     }
 
     if (noisyObservables) {
@@ -131,6 +168,9 @@ EncodingRunResult ErrorCorrectionCodeBase::Run(
           trialData.trialExpectation = std::abs(1.0 + (eigenspaceSign * logicalExpectation)) / 2.0;
           results.acceptedTrials[decoderIdentifier][circuitConfig] = trialData;
         }
+      }
+      if constexpr (recordExecution) {
+        if (circuitConfig == trace->circuitConfig) return results;
       }
     }
   }

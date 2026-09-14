@@ -166,6 +166,12 @@ class Configurator {
     /// @brief Number of points to sample within the physical-metric range.
     ///////////////////////////////////////////
     std::size_t resolution;
+    ////////////////////////////////////////////////////////////
+    /// @brief Maximum CircuitDiagrams records per accepted/rejected source, strength, and stratum.
+    ///
+    /// Direct backends have one record group per strength. Defaults to 10; zero disables the sweep.
+    ////////////////////////////////////////////////////////////
+    std::size_t circuitVisualizationLimit = 10;
 
     ///////////////////////////////////////////
     /// @brief Whether to reuse reference-parameter samples through rejection sampling during import.
@@ -321,6 +327,13 @@ class Configurator {
     /// The command-line -pe option takes precedence over PlotExtension.
     ///////////////////////////////////////////
     std::string plotExtension;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Whether figures use black backgrounds and light neutral foregrounds.
+    ///
+    /// Colored series and highlights retain their colors; defaults to false.
+    ////////////////////////////////////////////////////////////
+    bool darkMode = false;
 
     ///////////////////////////////////////////
     /// @brief Curve fitting mode for collated physical-metric output.

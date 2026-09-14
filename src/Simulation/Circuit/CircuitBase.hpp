@@ -88,7 +88,7 @@ class CircuitBase {
     /// @brief Sets up the circuit with the given configuration.
     ///
     /// Calls `encoding().Initialize` with the supplied layouts and logical-noise flags, then initializes
-    /// localization and decoding (when supported), and may export a conceptual circuit diagram when verbose.
+    /// localization and decoding (when supported). Circuit rendering is a separate post-processing operation.
     ///
     /// @param circuitLayouts Per-component logical layouts keyed by component identifiers.
     /// @param initalStateObservableConfigs Map from initialization labels to `(observable, component id)` rows; must be

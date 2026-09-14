@@ -127,6 +127,12 @@ struct MWPMFaultProbabilityContext {
 class MWPM : public DecoderBase {
   public:
     ////////////////////////////////////////////////////////////
+    /// @brief Performs correlated matching and retains the actual selected graph edges.
+    /// Observable parity is recovered from backend edge labels, not a geometric approximation.
+    ////////////////////////////////////////////////////////////
+    std::unordered_map<QubitCoordinates, std::vector<char>> DecodeWithDiagnostics(
+        const std::vector<Detector>& defects, DecoderDiagnostic& diagnostic) override;
+    ////////////////////////////////////////////////////////////
     /// @brief Constructs MWPM from encoding context and decoder-derived caches.
     ///
     /// Obtains cached or generated fault outcomes from @p encoding and validates

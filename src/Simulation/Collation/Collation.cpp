@@ -147,7 +147,7 @@ static CollatedEstimatorData GetCollatedDataByEstimator(
 /// @param experimentDir Directory containing physical-parameter subdirectories.
 /// @param lowerBound Inclusive lower physical-metric bound.
 /// @param upperBound Inclusive upper physical-metric bound.
-/// @return Sorted unique quantized values with nonempty 0_data.bin.zst files.
+/// @return Sorted unique quantized values with nonempty Direct/trials_data.bin.zst files.
 ////////////////////////////////////////////////////////////
 static std::vector<double> DiscoverDirectNoiseParametersAtPath(
     const std::filesystem::path& experimentDir,
@@ -174,7 +174,7 @@ static std::vector<double> DiscoverDirectNoiseParametersAtPath(
         noiseParameter > upperBound) {
       continue;
     }
-    const auto dataFile = entry.path() / "0_data.bin.zst";
+    const auto dataFile = entry.path() / TrialStorageFile("DensityMatrix", 0, "data.bin.zst");
     if (std::filesystem::exists(dataFile) &&
         std::filesystem::file_size(dataFile) > 0) {
       valuesByLane[QuantizeDouble(noiseParameter)] =

@@ -12,19 +12,19 @@
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
-#include <Simulation/Visualization/VisualizationHelpers.hpp>
-
 #include <Simulation/Circuit/Circuit.hpp>
 #include <Simulation/Configurator/Configurator.hpp>
 #include <Simulation/Encoding/Encoding.hpp>
 #include <Simulation/Experiment/Experiment.hpp>
 #include <Simulation/Logging/Logging.hpp>
-#include <Simulation/Numerics/Statistics.hpp>
 #include <Simulation/Noise/Channel/Channel.hpp>
 #include <Simulation/Noise/Noise.hpp>
+#include <Simulation/Numerics/Statistics.hpp>
 #include <Simulation/Progress/ProgressBar.hpp>
 #include <Simulation/Utility/Operations.hpp>
 #include <Simulation/Utility/Utility.hpp>
+#include <Simulation/Visualization/CircuitTrace.hpp>
+#include <Simulation/Visualization/VisualizationHelpers.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -46,7 +46,9 @@ void Visualization(
     const Configurator& cfg) {
   for (const auto& sweepFactor : cfg.sweepFactors) {
     const auto [sweepFactorRoot, sweepFactorAttribute] = ParseParameterizedIdentifier(sweepFactor);
-    if (sweepFactorRoot == "ChannelInfidelity") {
+    if (sweepFactor == "CircuitDiagrams") {
+      VisualizeCircuitDiagrams(cfg);
+    } else if (sweepFactorRoot == "ChannelInfidelity") {
       RequireExactPhysicalSweepFactor(sweepFactor, sweepFactorRoot, sweepFactorAttribute);
       VisualizeChannelInfidelitySweepCurves(
           cfg,
@@ -59,7 +61,8 @@ void Visualization(
           cfg.resolution,
           CanonicalChannelPhysicalMetric("", "SweepFactors ChannelStrength"),
           cfg.plotExtension,
-          cfg.decompositionApproximationTolerance);
+          cfg.decompositionApproximationTolerance,
+          cfg.darkMode);
     } else if (sweepFactorRoot == "ChannelStrength") {
       RequireExactPhysicalSweepFactor(sweepFactor, sweepFactorRoot, sweepFactorAttribute);
       VisualizeChannelStrength(
@@ -69,7 +72,8 @@ void Visualization(
           cfg.resolution,
           CanonicalChannelPhysicalMetric(sweepFactorAttribute, "SweepFactors ChannelStrength"),
           cfg.plotExtension,
-          cfg.decompositionApproximationTolerance);
+          cfg.decompositionApproximationTolerance,
+          cfg.darkMode);
     } else if (sweepFactor == "StratifiedTrialWeight") {
       VisualizeStratifiedTrialWeight(
           cfg.noises,
@@ -78,7 +82,8 @@ void Visualization(
           cfg.resolution,
           CanonicalChannelPhysicalMetric("", "SweepFactors StratifiedTrialWeight"),
           cfg.plotExtension,
-          cfg.decompositionApproximationTolerance);
+          cfg.decompositionApproximationTolerance,
+          cfg.darkMode);
     } else if (sweepFactorRoot == "StratifiedTrialWeight") {
       RequireExactPhysicalSweepFactor(sweepFactor, sweepFactorRoot, sweepFactorAttribute);
       VisualizeStratifiedTrialWeight(
@@ -88,7 +93,8 @@ void Visualization(
           cfg.resolution,
           CanonicalChannelPhysicalMetric(sweepFactorAttribute, "SweepFactors StratifiedTrialWeight"),
           cfg.plotExtension,
-          cfg.decompositionApproximationTolerance);
+          cfg.decompositionApproximationTolerance,
+          cfg.darkMode);
     } else if (sweepFactor == "Negativity") {
       VisualizeNegativity(
           cfg.noises,
@@ -97,7 +103,8 @@ void Visualization(
           cfg.resolution,
           CanonicalChannelPhysicalMetric("", "SweepFactors Negativity"),
           cfg.plotExtension,
-          cfg.decompositionApproximationTolerance);
+          cfg.decompositionApproximationTolerance,
+          cfg.darkMode);
     } else if (sweepFactorRoot == "Negativity") {
       RequireExactPhysicalSweepFactor(sweepFactor, sweepFactorRoot, sweepFactorAttribute);
       VisualizeNegativity(
@@ -107,7 +114,8 @@ void Visualization(
           cfg.resolution,
           CanonicalChannelPhysicalMetric(sweepFactorAttribute, "SweepFactors Negativity"),
           cfg.plotExtension,
-          cfg.decompositionApproximationTolerance);
+          cfg.decompositionApproximationTolerance,
+          cfg.darkMode);
     } else if (sweepFactor == "RejectionRanges") {
       VisualizeRejectionRanges(
           cfg,
@@ -126,7 +134,8 @@ void Visualization(
           CanonicalChannelPhysicalMetric("", "SweepFactors ProxyNegativity"),
           cfg.plotExtension,
           cfg.verbose,
-          cfg.decompositionApproximationTolerance);
+          cfg.decompositionApproximationTolerance,
+          cfg.darkMode);
     } else if (sweepFactorRoot == "ProxyNegativity") {
       RequireExactPhysicalSweepFactor(sweepFactor, sweepFactorRoot, sweepFactorAttribute);
       VisualizeProxyNegativity(
@@ -137,7 +146,8 @@ void Visualization(
           CanonicalChannelPhysicalMetric(sweepFactorAttribute, "SweepFactors ProxyNegativity"),
           cfg.plotExtension,
           cfg.verbose,
-          cfg.decompositionApproximationTolerance);
+          cfg.decompositionApproximationTolerance,
+          cfg.darkMode);
     } else if (sweepFactor == "FaultProbability") {
       VisualizeFaultProbability(
           cfg.noises,
@@ -146,7 +156,8 @@ void Visualization(
           cfg.resolution,
           CanonicalChannelPhysicalMetric("", "SweepFactors FaultProbability"),
           cfg.plotExtension,
-          cfg.decompositionApproximationTolerance);
+          cfg.decompositionApproximationTolerance,
+          cfg.darkMode);
     } else if (sweepFactorRoot == "FaultProbability") {
       RequireExactPhysicalSweepFactor(sweepFactor, sweepFactorRoot, sweepFactorAttribute);
       VisualizeFaultProbability(
@@ -156,9 +167,10 @@ void Visualization(
           cfg.resolution,
           CanonicalChannelPhysicalMetric(sweepFactorAttribute, "SweepFactors FaultProbability"),
           cfg.plotExtension,
-          cfg.decompositionApproximationTolerance);
+          cfg.decompositionApproximationTolerance,
+          cfg.darkMode);
     } else if (sweepFactorRoot == "SamplingDistribution" ||
-               sweepFactorRoot == "QuasiDistribution") {
+        sweepFactorRoot == "QuasiDistribution") {
       RequireExactPhysicalSweepFactor(sweepFactor, sweepFactorRoot, sweepFactorAttribute);
       const std::string diagnosticPhysicalMetric =
           CanonicalChannelPhysicalMetric(sweepFactorAttribute, "SweepFactors " + sweepFactorRoot);
@@ -171,7 +183,8 @@ void Visualization(
           cfg.plotExtension,
           sweepFactorRoot,
           true,
-          cfg.decompositionApproximationTolerance);
+          cfg.decompositionApproximationTolerance,
+          cfg.darkMode);
       VisualizeDistributions(
           cfg.noises,
           cfg.minPhysicalMetric,
@@ -181,7 +194,8 @@ void Visualization(
           cfg.plotExtension,
           sweepFactorRoot,
           false,
-          cfg.decompositionApproximationTolerance);
+          cfg.decompositionApproximationTolerance,
+          cfg.darkMode);
     } else if (sweepFactorRoot == "FaultCount") {
       if (std::find(cfg.simulators.begin(), cfg.simulators.end(), "StabilizerState") != cfg.simulators.end()) {
         VisualizeFaultCountInternal(cfg, sweepFactorAttribute);
@@ -226,6 +240,7 @@ void VisualizeChannelInfidelitySweepCurves(
 
   std::filesystem::path combinedImageFilename = combinedOutputDir / ("Combined_Plot_" + GetTimestamp() + "." + cfg.plotExtension);
   PlotCommandConfig combinedPlotCommandConfig;
+  combinedPlotCommandConfig.darkMode = cfg.darkMode;
   combinedPlotCommandConfig.plotExtension = cfg.plotExtension;
   combinedPlotCommandConfig.imageFilename = combinedImageFilename.string();
   combinedPlotCommandConfig.dependentVariable = dependentVariable;
@@ -397,6 +412,7 @@ void VisualizeChannelInfidelitySweepCurves(
     double yMax = cfg.maxLogicalView;
 
     PlotCommandConfig plotCommandConfig;
+    plotCommandConfig.darkMode = cfg.darkMode;
     plotCommandConfig.plotExtension = cfg.plotExtension;
     plotCommandConfig.imageFilename = imageFilename.string();
     plotCommandConfig.dependentVariable = dependentVariable;
@@ -570,7 +586,8 @@ void VisualizeChannelStrength(
     std::size_t resolution,
     const std::string& physicalMetric,
     const std::string& plotExtension,
-    const double decompositionApproximationTolerance) {
+    const double decompositionApproximationTolerance,
+    bool darkMode) {
   const auto noiseRange =
       std::make_tuple(minNoiseParameter, maxNoiseParameter, resolution);
   std::vector<Noise> configuredNoises;
@@ -600,6 +617,7 @@ void VisualizeChannelStrength(
 
   std::filesystem::path combinedImageFilename = outputDir / ("Combined_ChannelStrength." + plotExtension);
   PlotCommandConfig combinedPlotConfig;
+  combinedPlotConfig.darkMode = darkMode;
   combinedPlotConfig.plotExtension = plotExtension;
   combinedPlotConfig.imageFilename = combinedImageFilename.string();
   combinedPlotConfig.independentVariable = "Channel Strength";
@@ -643,6 +661,7 @@ void VisualizeChannelStrength(
         const std::filesystem::path imageFilename =
             channelOutputDir / ("ChannelStrength." + plotExtension);
         PlotCommandConfig plotConfig;
+        plotConfig.darkMode = darkMode;
         plotConfig.plotExtension = plotExtension;
         plotConfig.imageFilename = imageFilename.string();
         plotConfig.independentVariable = "Channel Strength";
@@ -707,7 +726,8 @@ void VisualizeFaultProbability(
     std::size_t resolution,
     const std::string& physicalMetric,
     const std::string& plotExtension,
-    const double decompositionApproximationTolerance) {
+    const double decompositionApproximationTolerance,
+    bool darkMode) {
   const auto noiseRange =
       std::make_tuple(minNoiseParameter, maxNoiseParameter, resolution);
   std::vector<Noise> configuredNoises;
@@ -737,6 +757,7 @@ void VisualizeFaultProbability(
 
   std::filesystem::path combinedImageFilename = outputDir / ("Combined_FaultProbability_" + GetTimestamp() + "." + plotExtension);
   PlotCommandConfig combinedPlotConfig;
+  combinedPlotConfig.darkMode = darkMode;
   combinedPlotConfig.plotExtension = plotExtension;
   combinedPlotConfig.imageFilename = combinedImageFilename.string();
   combinedPlotConfig.independentVariable = physicalMetricLabel;
@@ -780,6 +801,7 @@ void VisualizeFaultProbability(
         const std::filesystem::path imageFilename =
             channelOutputDir / ("FaultProbability." + plotExtension);
         PlotCommandConfig plotConfig;
+        plotConfig.darkMode = darkMode;
         plotConfig.plotExtension = plotExtension;
         plotConfig.imageFilename = imageFilename.string();
         plotConfig.independentVariable = physicalMetricLabel;
@@ -855,7 +877,8 @@ void VisualizeNegativity(
     std::size_t resolution,
     const std::string& physicalMetric,
     const std::string& plotExtension,
-    const double decompositionApproximationTolerance) {
+    const double decompositionApproximationTolerance,
+    bool darkMode) {
   const auto noiseRange =
       std::make_tuple(minNoiseParameter, maxNoiseParameter, resolution);
   std::vector<Noise> configuredNoises;
@@ -885,6 +908,7 @@ void VisualizeNegativity(
 
   std::filesystem::path combinedImageFilename = outputDir / ("Combined_Negativity_" + GetTimestamp() + "." + plotExtension);
   PlotCommandConfig combinedPlotConfig;
+  combinedPlotConfig.darkMode = darkMode;
   combinedPlotConfig.plotExtension = plotExtension;
   combinedPlotConfig.imageFilename = combinedImageFilename.string();
   combinedPlotConfig.independentVariable = physicalMetricLabel;
@@ -970,6 +994,7 @@ void VisualizeNegativity(
         const std::filesystem::path imageFilename =
             channelOutputDir / ("Negativity." + plotExtension);
         PlotCommandConfig plotConfig;
+        plotConfig.darkMode = darkMode;
         plotConfig.plotExtension = plotExtension;
         plotConfig.imageFilename = imageFilename.string();
         plotConfig.independentVariable = physicalMetricLabel;
@@ -1022,7 +1047,8 @@ void VisualizeProxyNegativity(
     const std::string& physicalMetric,
     const std::string& plotExtension,
     bool verbose,
-    const double decompositionApproximationTolerance) {
+    const double decompositionApproximationTolerance,
+    bool darkMode) {
   const auto noiseRange =
       std::make_tuple(minNoiseParameter, maxNoiseParameter, resolution);
   std::vector<Noise> configuredNoises;
@@ -1054,6 +1080,7 @@ void VisualizeProxyNegativity(
 
   std::filesystem::path combinedImageFilename = outputDir / ("Combined_ProxyNegativity_" + GetTimestamp() + "." + plotExtension);
   PlotCommandConfig combinedPlotConfig;
+  combinedPlotConfig.darkMode = darkMode;
   combinedPlotConfig.plotExtension = plotExtension;
   combinedPlotConfig.imageFilename = combinedImageFilename.string();
   combinedPlotConfig.independentVariable = physicalMetricLabel;
@@ -1154,6 +1181,7 @@ void VisualizeProxyNegativity(
         const std::filesystem::path imageFilename =
             channelOutputDir / ("ProxyNegativity." + plotExtension);
         PlotCommandConfig plotConfig;
+        plotConfig.darkMode = darkMode;
         plotConfig.plotExtension = plotExtension;
         plotConfig.imageFilename = imageFilename.string();
         plotConfig.independentVariable = physicalMetricLabel;
@@ -1210,7 +1238,8 @@ void VisualizeStratifiedTrialWeight(
     std::size_t resolution,
     const std::string& physicalMetric,
     const std::string& plotExtension,
-    const double decompositionApproximationTolerance) {
+    const double decompositionApproximationTolerance,
+    bool darkMode) {
   const auto noiseRange =
       std::make_tuple(minNoiseParameter, maxNoiseParameter, resolution);
   std::vector<Noise> configuredNoises;
@@ -1243,6 +1272,7 @@ void VisualizeStratifiedTrialWeight(
   // Create combined plot
   std::filesystem::path combinedImageFilename = outputDir / ("Combined_StratifiedTrialWeight_" + GetTimestamp() + "." + plotExtension);
   PlotCommandConfig combinedPlotConfig;
+  combinedPlotConfig.darkMode = darkMode;
   combinedPlotConfig.plotExtension = plotExtension;
   combinedPlotConfig.imageFilename = combinedImageFilename.string();
   combinedPlotConfig.independentVariable = "Fault Count k";
@@ -1354,6 +1384,7 @@ void VisualizeStratifiedTrialWeight(
         const std::filesystem::path imageFilename =
             channelOutputDir / ("StratifiedTrialWeight." + plotExtension);
         PlotCommandConfig plotConfig;
+        plotConfig.darkMode = darkMode;
         plotConfig.plotExtension = plotExtension;
         plotConfig.imageFilename = imageFilename.string();
         plotConfig.independentVariable = "Fault Count k";
@@ -1663,7 +1694,7 @@ void VisualizeRejectionRanges(
                   cfg.plotExtension,
                   physicalMetricLabel,
                   displayedMinimum,
-                  displayedMaximum));
+                  displayedMaximum, cfg.darkMode));
           yPosition += 2;
         } catch (const std::exception& exception) {
           ++failedConfigurationCount;
@@ -1719,7 +1750,7 @@ void VisualizeRejectionRanges(
             cfg.plotExtension,
             physicalMetricLabel,
             combinedDisplayedMinimum,
-            combinedDisplayedMaximum));
+            combinedDisplayedMaximum, cfg.darkMode));
   }
 
   progressBar.EndTask(
@@ -1750,7 +1781,8 @@ void VisualizeDistributions(
     const std::string& plotExtension,
     const std::string& distributionType,
     bool normalize,
-    const double decompositionApproximationTolerance) {
+    const double decompositionApproximationTolerance,
+    bool darkMode) {
   bool isSampling =
       distributionType == "SamplingDistribution";
   std::string formattedDistributionType = isSampling ? "Sampling Distribution" : "Quasi Distribution";
@@ -1937,6 +1969,7 @@ void VisualizeDistributions(
               (distImageFilename + "." + plotExtension);
 
           PlotCommandConfig plotConfig;
+          plotConfig.darkMode = darkMode;
           plotConfig.plotExtension = plotExtension;
           plotConfig.imageFilename = distImageFilePath.string();
           plotConfig.independentVariable = "Noise Operation";
@@ -1976,7 +2009,7 @@ void VisualizeDistributions(
 
         std::string plot3DCommands =
             "set terminal " + PLOT_EXTENSIONS.at(plotExtension) +
-            " enhanced font 'Arial,32' size 3240,1440\n"
+            " enhanced font 'Arial,32' size 3240,1440 background rgb '" + ThemePlotColor("white", darkMode) + "'\n"
             "set output '" + dist3DImageFilePath.string() + "'\n"
             "set title \"3D " + formattedDistributionType + "\\n" +
             noise.GetNoiseIdentifier() + " | " + seriesLabel + "\"\n"
@@ -1985,17 +2018,21 @@ void VisualizeDistributions(
             "set zlabel '" + yAxisLabel + "'\n"
             "set boxwidth 0.9 relative\n"
             "set view 60,30\n"
-            "set style fill solid 1.0\n"
+            "set style fill solid 1.0 border lc rgb '" + ThemePlotColor("black", darkMode) + "'\n"
             "set logscale y\n"
             "set format z \"%.1e\"\n"
             "set format y \"%.1e\"\n"
-            "set grid\n"
+            "set grid lc rgb '" + ThemePlotColor("#cccccc", darkMode) + "'\n"
             "set hidden3d\n"
             "set xrange [0:" + std::to_string(operationLabels.size()) + "]\n";
         plot3DCommands += "set xtics " + xTicsCommand + "\n";
         plot3DCommands +=
             "splot '" + dist3DDataFilePath.string() +
             "' using 1:2:3 with boxes lc rgb \"#FF0000\" notitle\n";
+        std::ostringstream themed3D;
+        WriteGnuplotTheme(themed3D, darkMode);
+        const auto terminalEnd = plot3DCommands.find('\n') + 1;
+        plot3DCommands.insert(terminalEnd, themed3D.str());
         ExecuteGnuplotCommand(plot3DCommands);
         progressBar.EndTask();
       }
@@ -2067,6 +2104,7 @@ void VisualizeSweepFactorCurves(
     std::filesystem::path combinedImageFilename = outputDir / ("Combined_Plot_" + ToScientificString(channelInfidelity) + "_" + GetTimestamp() + "." + cfg.plotExtension);
 
     PlotCommandConfig combinedPlotCommandConfig;
+    combinedPlotCommandConfig.darkMode = cfg.darkMode;
     combinedPlotCommandConfig.plotExtension = cfg.plotExtension;
     combinedPlotCommandConfig.imageFilename = combinedImageFilename.string();
     combinedPlotCommandConfig.dependentVariable = sweepDependentVariable;
@@ -2254,6 +2292,7 @@ void VisualizeSweepFactorCurves(
                 WriteData(rootDataFile, {x, y, yLowerCI, yUpperCI});
 
                 PlotCommandConfig plotCommandConfig;
+                plotCommandConfig.darkMode = cfg.darkMode;
                 plotCommandConfig.plotExtension = cfg.plotExtension;
                 plotCommandConfig.imageFilename = imageFilename.string();
                 plotCommandConfig.dependentVariable = sweepDependentVariable;
@@ -2357,7 +2396,8 @@ std::string BuildGnuplotCommand(
     const PlotCommandConfig& cfg,
     bool withBoxes) {
   std::stringstream gnuplotCommand;
-  gnuplotCommand << "set terminal " << PLOT_EXTENSIONS.at(cfg.plotExtension) << " enhanced font '" << cfg.plotFont << "' size " << cfg.plotSize << "\n";
+  gnuplotCommand << "set terminal " << PLOT_EXTENSIONS.at(cfg.plotExtension) << " enhanced font '" << cfg.plotFont << "' size " << cfg.plotSize << " background rgb '" << ThemePlotColor("white", cfg.darkMode) << "'\n";
+  WriteGnuplotTheme(gnuplotCommand, cfg.darkMode);
   gnuplotCommand << "set output '" << cfg.imageFilename << "'\n";
   gnuplotCommand << "set title \"" << cfg.dependentVariable << " vs " << cfg.independentVariable;
   if (!cfg.subtitle.empty()) {
@@ -2440,7 +2480,7 @@ std::string BuildGnuplotCommand(
   if (!cfg.yMinorTics.empty()) {
     gnuplotCommand << "set mytics " << cfg.yMinorTics << "\n";
   }
-  gnuplotCommand << "set grid xtics ytics mxtics mytics lt 1 lw 1 lc rgb '#B0B0B0', lt 1 lw 0.5 lc rgb '#C0C0C0' front\n";
+  gnuplotCommand << "set grid xtics ytics mxtics mytics lt 1 lw 1 lc rgb '" << ThemePlotColor("#B0B0B0", cfg.darkMode) << "', lt 1 lw 0.5 lc rgb '" << ThemePlotColor("#C0C0C0", cfg.darkMode) << "' front\n";
   if (cfg.yLogScale) {
     gnuplotCommand << "set logscale y\n";
   }
@@ -2470,14 +2510,15 @@ std::string BuildGnuplotCommand(
       }
     }
     gnuplotCommand << "set label " << faultCountLabelIndex << " '" << escapedLabelText << "' at "
-                   << faultCount << ", graph 1 offset char 0, 0.6 center font '" << cfg.keyFont << "'\n";
+                   << faultCount << ", graph 1 offset char 0, 0.6 center font '" << cfg.keyFont << "' textcolor rgb '" << ThemePlotColor("black", cfg.darkMode) << "'\n";
     faultCountLabelIndex++;
   }
-  gnuplotCommand << "set key outside right font '" << cfg.keyFont << "' box spacing 1.5 sample 2\n"
+  gnuplotCommand << "set key outside right font '" << cfg.keyFont << "' box lc rgb '" << ThemePlotColor("black", cfg.darkMode) << "' spacing 1.5 sample 2 textcolor rgb '" << ThemePlotColor("black", cfg.darkMode) << "'\n"
                  << "plot \\\n";
 
   std::size_t dataFileIndex = 0;
-  for (const auto& [dataFilename, dataColumns, dataLabel, dataColor, dashIndex] : cfg.dataFileInfo) {
+  for (const auto& [dataFilename, dataColumns, dataLabel, rawDataColor, dashIndex] : cfg.dataFileInfo) {
+    const auto dataColor = ThemePlotColor(rawDataColor, cfg.darkMode);
     const std::string seriesStyle = cfg.dataSeriesStyles.contains(dataFileIndex)
         ? cfg.dataSeriesStyles.at(dataFileIndex)
         : "";
@@ -2487,7 +2528,7 @@ std::string BuildGnuplotCommand(
     std::size_t numColons = std::count(dataColumns.begin(), dataColumns.end(), ':');
     if (seriesStyle == "boxes") {
       gnuplotCommand << "'" << dataFilename << "' using " << dataColumns
-                     << " with boxes fs pattern " << cfg.barFillPattern << " border lc rgb '#202020' lw 1 ";
+                     << " with boxes fs " << (cfg.darkMode ? "transparent " : "") << "pattern " << cfg.barFillPattern << " border lc rgb '" << ThemePlotColor("#202020", cfg.darkMode) << "' lw 1 ";
     } else if (seriesStyle == "points") {
       gnuplotCommand << "'" << dataFilename << "' using " << dataColumns
                      << " with points pt 7 ps 1.0 lc rgb '" << dataColor << "' ";
@@ -2529,7 +2570,7 @@ std::string BuildGnuplotCommand(
     dataFileIndex++;
   }
   if (cfg.displayLinearReference) {
-    gnuplotCommand << "x with lines lw 2 lc rgb '#000000' dt 2 notitle";
+    gnuplotCommand << "x with lines lw 2 lc rgb '" << ThemePlotColor("#000000", cfg.darkMode) << "' dt 2 notitle";
   }
   gnuplotCommand << "\n";
   return gnuplotCommand.str();

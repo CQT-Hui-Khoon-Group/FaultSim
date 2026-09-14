@@ -37,6 +37,13 @@ struct PlotCommandConfig {
     ///////////////////////////////////////////
     std::string plotExtension = "png";
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Whether figures use black backgrounds and light neutral foregrounds.
+    ///
+    /// Colored series and highlights retain their colors; defaults to false.
+    ////////////////////////////////////////////////////////////
+    bool darkMode = false;
+
     ///////////////////////////////////////////
     /// @brief Font spec "Family,Size" passed to GNUplot's enhanced terminal.
     ///////////////////////////////////////////
@@ -138,7 +145,7 @@ struct PlotCommandConfig {
     bool useErrorBarsForUncertainty = false;
 
     ///////////////////////////////////////////
-    /// @brief Whether to draw an unlabeled black dashed y=x reference line.
+    /// @brief Whether to draw an unlabeled neutral dashed y=x reference line.
     ///////////////////////////////////////////
     bool displayLinearReference = false;
 
@@ -312,6 +319,7 @@ void VisualizeSweepFactorCurves(
 /// @param plotExtension Output extension (png/pdf/svg).
 /// @param decompositionApproximationTolerance Relative PTM allowance used by
 ///        quasi-distribution diagnostics and cache paths.
+/// @param darkMode Whether to use a dark background and light neutral foregrounds.
 ////////////////////////////////////////////////////////////
 void VisualizeChannelStrength(
     const std::vector<std::string>& noises,
@@ -320,7 +328,8 @@ void VisualizeChannelStrength(
     std::size_t resolution,
     const std::string& physicalMetric,
     const std::string& plotExtension,
-    double decompositionApproximationTolerance = 0.0);
+    double decompositionApproximationTolerance = 0.0,
+    bool darkMode = false);
 
 ////////////////////////////////////////////////////////////
 /// @brief Plots total nonidentity sampling probability for each channel and active arity.
@@ -333,6 +342,7 @@ void VisualizeChannelStrength(
 /// @param plotExtension Output extension (png/pdf/svg).
 /// @param decompositionApproximationTolerance Relative PTM allowance used by
 ///        quasi-distribution diagnostics and cache paths.
+/// @param darkMode Whether to use a dark background and light neutral foregrounds.
 ////////////////////////////////////////////////////////////
 void VisualizeFaultProbability(
     const std::vector<std::string>& noises,
@@ -341,7 +351,8 @@ void VisualizeFaultProbability(
     std::size_t resolution,
     const std::string& physicalMetric,
     const std::string& plotExtension,
-    double decompositionApproximationTolerance = 0.0);
+    double decompositionApproximationTolerance = 0.0,
+    bool darkMode = false);
 
 ////////////////////////////////////////////////////////////
 /// @brief Plots the sum of absolute negative quasi-probabilities for each channel and active arity.
@@ -356,6 +367,7 @@ void VisualizeFaultProbability(
 /// @param plotExtension Output extension (png/pdf/svg).
 /// @param decompositionApproximationTolerance Relative PTM allowance used by
 ///        quasi-distribution diagnostics and cache paths.
+/// @param darkMode Whether to use a dark background and light neutral foregrounds.
 ////////////////////////////////////////////////////////////
 void VisualizeNegativity(
     const std::vector<std::string>& noises,
@@ -364,7 +376,8 @@ void VisualizeNegativity(
     std::size_t resolution,
     const std::string& physicalMetric,
     const std::string& plotExtension,
-    double decompositionApproximationTolerance = 0.0);
+    double decompositionApproximationTolerance = 0.0,
+    bool darkMode = false);
 
 ////////////////////////////////////////////////////////////
 /// @brief Plots negativity divided by one minus the identity quasi-probability.
@@ -380,6 +393,7 @@ void VisualizeNegativity(
 /// @param verbose True to print per-channel maximum proxy-negativity.
 /// @param decompositionApproximationTolerance Relative PTM allowance used by
 ///        quasi-distribution diagnostics and cache paths.
+/// @param darkMode Whether to use a dark background and light neutral foregrounds.
 ////////////////////////////////////////////////////////////
 void VisualizeProxyNegativity(
     const std::vector<std::string>& noises,
@@ -389,7 +403,8 @@ void VisualizeProxyNegativity(
     const std::string& physicalMetric,
     const std::string& plotExtension,
     bool verbose = false,
-    double decompositionApproximationTolerance = 0.0);
+    double decompositionApproximationTolerance = 0.0,
+    bool darkMode = false);
 
 ////////////////////////////////////////////////////////////
 /// @brief Plots the weight magnitude (1 + 2 proxy negativity)^k at physical metric 1e-5.
@@ -404,6 +419,7 @@ void VisualizeProxyNegativity(
 /// @param plotExtension Output extension (png/pdf/svg).
 /// @param decompositionApproximationTolerance Relative PTM allowance used by
 ///        quasi-distribution diagnostics and cache paths.
+/// @param darkMode Whether to use a dark background and light neutral foregrounds.
 ////////////////////////////////////////////////////////////
 void VisualizeStratifiedTrialWeight(
     const std::vector<std::string>& noises,
@@ -412,7 +428,8 @@ void VisualizeStratifiedTrialWeight(
     std::size_t resolution,
     const std::string& physicalMetric,
     const std::string& plotExtension,
-    double decompositionApproximationTolerance = 0.0);
+    double decompositionApproximationTolerance = 0.0,
+    bool darkMode = false);
 
 ////////////////////////////////////////////////////////////
 /// @brief Produces RejectionRanges visualization plots.
@@ -441,6 +458,7 @@ void VisualizeRejectionRanges(
 /// @param normalize Whether to remove identity and divide remaining weights by one minus its weight.
 /// @param decompositionApproximationTolerance Relative PTM allowance used by
 ///        the selected distribution and its cache path.
+/// @param darkMode Whether to use a dark background and light neutral foregrounds.
 ////////////////////////////////////////////////////////////
 void VisualizeDistributions(
     const std::vector<std::string>& noises,
@@ -451,7 +469,8 @@ void VisualizeDistributions(
     const std::string& plotExtension,
     const std::string& distributionType,
     bool normalize = true,
-    double decompositionApproximationTolerance = 0.0);
+    double decompositionApproximationTolerance = 0.0,
+    bool darkMode = false);
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 /// @brief Builds a fully-formed GNUplot script string.

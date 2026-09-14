@@ -623,11 +623,11 @@ TEST_F(CollationTest, DiscoverDirectChannelInfidelitiesFindsOffGridDataFiles) {
         decoderName,
         NoisePlacement::before);
 
-    WriteDirectTrialFile(experimentDir / "2.000e-05" / "0_data.bin.zst", {0.999});
-    WriteDirectTrialFile(experimentDir / "3.000e-05" / "0_data.bin.zst", {0.998});
-    WriteDirectTrialFile(beforeExperimentDir / "2.500e-05" / "0_data.bin.zst", {0.997});
-    std::filesystem::create_directories(experimentDir / "4.000e-05");
-    std::ofstream emptyDataFile(experimentDir / "4.000e-05" / "0_data.bin.zst", std::ios::binary);
+    WriteDirectTrialFile(experimentDir / "2.000e-05" / TrialStorageFile("StateVector", 0, "data.bin.zst"), {0.999});
+    WriteDirectTrialFile(experimentDir / "3.000e-05" / TrialStorageFile("StateVector", 0, "data.bin.zst"), {0.998});
+    WriteDirectTrialFile(beforeExperimentDir / "2.500e-05" / TrialStorageFile("StateVector", 0, "data.bin.zst"), {0.997});
+    std::filesystem::create_directories(experimentDir / "4.000e-05" / "Direct");
+    std::ofstream emptyDataFile(experimentDir / "4.000e-05" / TrialStorageFile("StateVector", 0, "data.bin.zst"), std::ios::binary);
     ASSERT_TRUE(emptyDataFile.is_open());
     std::filesystem::create_directories(experimentDir / "not-a-number");
 
@@ -693,8 +693,8 @@ TEST_F(CollationTest, DirectCollationUsesAvailableOffGridDataFiles) {
         false);
     const auto experimentDir = DATA_PATH / experimentPath;
 
-    WriteDirectTrialFile(experimentDir / "2.000e-05" / "0_data.bin.zst", {0.9990, 0.9988});
-    WriteDirectTrialFile(experimentDir / "3.000e-05" / "0_data.bin.zst", {0.9980, 0.9978});
+    WriteDirectTrialFile(experimentDir / "2.000e-05" / TrialStorageFile("StateVector", 0, "data.bin.zst"), {0.9990, 0.9988});
+    WriteDirectTrialFile(experimentDir / "3.000e-05" / TrialStorageFile("StateVector", 0, "data.bin.zst"), {0.9980, 0.9978});
 
     ScopedStreamSilencer silence;
     ASSERT_NO_THROW(CollateData(

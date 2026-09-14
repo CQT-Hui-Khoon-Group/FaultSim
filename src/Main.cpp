@@ -165,6 +165,9 @@ void Simulate(
 
 void Collate(
     const Configurator& cfg) {
+  if (cfg.sweepFactors == std::vector<std::string>{"CircuitDiagrams"}) {
+    return;
+  }
   if (cfg.collate) {
     CompletedCollations completedCollations;
     if (!Quiet()) {

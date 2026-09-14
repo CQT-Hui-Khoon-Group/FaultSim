@@ -8,6 +8,7 @@
 ////////////////////////////////////////////////////////////
 
 #include <gtest/gtest.h>
+#include <visualization_test_theme.hpp>
 
 #include <Simulation/Configurator/Configurator.hpp>
 #include <Simulation/Decoding/Decoding.hpp>
@@ -324,6 +325,8 @@ TEST(DecodingPerformance, BenchmarkRotatedSurfaceCodeDecoderInitializationScalin
   dataStream.close();
 
   PlotCommandConfig plotConfig;
+
+  plotConfig.darkMode = TEST_PLOT_DARK_MODE;
   plotConfig.plotExtension = "png";
   plotConfig.imageFilename =
       (vizDir / "Rotated_MWPM_Initialization_Runtime_vs_Distance.png").string();

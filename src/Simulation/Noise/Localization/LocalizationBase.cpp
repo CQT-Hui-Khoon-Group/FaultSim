@@ -2665,6 +2665,89 @@ std::vector<double> LocalizationBase::CalculateNoiseParameterCoverage(
   return selectedReferences;
 }
 
+std::vector<double> LocalizationBase::GetStoredNoiseReferencesCoveringRange(
+    const std::string& circuitIdentifier,
+    const Noise& noise,
+    const Encoding& encoding,
+    const std::vector<double>& availableReferences,
+    double minimumPhysicalMetric,
+    double maximumPhysicalMetric,
+    double minimumRejectionAcceptance) const {
+  if (minimumPhysicalMetric > maximumPhysicalMetric) {
+    throw std::invalid_argument("Invalid diagnostic physical interval.");
+  }
+  if (availableReferences.empty()) {
+    return {};
+  }
+  if (!relativePhysicalMetricValues) {
+    return {availableReferences.front()};
+  }
+  const auto directory = GetLocalizationDir() / GetLocalizationIdentifier(true) /
+      noise.GetNoiseCacheIdentifier(true) / noise.GetPhysicalMetric(true) /
+      encoding().GetEncodingIdentifier(true) / FilesystemPathSanitizer(circuitIdentifier) /
+      ("Acceptance_" + std::to_string(QuantizeDouble(minimumRejectionAcceptance)));
+  if (!std::filesystem::exists(directory)) {
+    throw std::runtime_error("Missing diagnostic reference coverage: " + directory.string());
+  }
+  std::map<std::size_t, std::filesystem::path> partitions;
+  for (const auto& entry : std::filesystem::directory_iterator(directory)) {
+    const auto stem = entry.path().stem().string();
+    if (entry.path().extension() != ".bin" || stem.empty() ||
+        !std::all_of(stem.begin(), stem.end(), [](unsigned char c) { return std::isdigit(c); })) {
+      continue;
+    }
+    partitions.emplace(std::stoull(stem), entry.path());
+  }
+  auto reader = Clone();
+  std::set<double> selected;
+  std::vector<std::pair<double, double>> claimed;
+  for (const auto& [index, file] : partitions) {
+    (void)index;
+    const auto references = reader->LoadNoiseParameters(file.string());
+    for (const auto reference : references) {
+      const auto available = std::find_if(availableReferences.begin(), availableReferences.end(), [&](double candidate) {
+        return ToScientificString(reference) == ToScientificString(candidate);
+      });
+      if (available == availableReferences.end()) {
+        continue;
+      }
+      const auto& [lower, upper, acceptance, lowK, highK] = reader->coveredRanges.at(QuantizeDouble(reference));
+      (void)lowK;
+      (void)highK;
+      if (acceptance + 1e-12 < minimumRejectionAcceptance) {
+        throw std::runtime_error("Invalid diagnostic coverage acceptance.");
+      }
+      const double first = std::max(lower, minimumPhysicalMetric);
+      const double last = std::min(upper, maximumPhysicalMetric);
+      if (first > last) {
+        continue;
+      }
+      std::vector<std::pair<double, double>> remaining{{first, last}};
+      for (const auto& [a, b] : claimed) {
+        std::vector<std::pair<double, double>> next;
+        for (const auto& [c, d] : remaining) {
+          if (b < c || a > d) {
+            next.emplace_back(c, d);
+          } else {
+            if (c < a) {
+              next.emplace_back(c, std::nextafter(a, -INFINITY));
+            }
+            if (d > b) {
+              next.emplace_back(std::nextafter(b, INFINITY), d);
+            }
+          }
+        }
+        remaining = std::move(next);
+      }
+      if (!remaining.empty()) {
+        selected.insert(reference);
+      }
+      claimed.emplace_back(first, last);
+    }
+  }
+  return {selected.begin(), selected.end()};
+}
+
 std::vector<double> LocalizationBase::GetNoiseParameters(
     const std::string& circuitIdentifier,
     const Noise& noise,

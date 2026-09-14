@@ -76,6 +76,16 @@ struct FaultOutcomeBranchSpec {
 class ErrorCorrectionCodeBase : public EncodingBase {
   public:
     ////////////////////////////////////////////////////////////
+    /// @copydoc EncodingBase::TraceFaultConfiguration
+    ////////////////////////////////////////////////////////////
+    CircuitExecutionTrace TraceFaultConfiguration(const std::string& circuitConfig,
+        const SampledFaultConfiguration& faults,
+        Noise& noise,
+        Decoding& decoding,
+        const std::string& simulatorIdentifier,
+        std::optional<std::uint64_t> seed = std::nullopt) override;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Constructor for the ErrorCorrectionCodeBase class.
     ///
     /// Registers the matching decoder as supported and distance preserving alongside native support.
@@ -438,6 +448,13 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @brief Mutable working copy used to return selected fault-outcome data.
     ///////////////////////////////////////////
     mutable std::vector<FaultEvent> faultOutcomes;
+
+  private:
+    ////////////////////////////////////////////////////////////
+    /// @brief Shared production/diagnostic execution; recording is compiled out for production.
+    ////////////////////////////////////////////////////////////
+    template <bool recordExecution>
+    EncodingRunResult RunImpl(Noise& noise, Decoding& decoding, const std::string& simulatorIdentifier, CircuitExecutionTrace* trace);
 };
 
 ////////////////////////////////////////////////////////////

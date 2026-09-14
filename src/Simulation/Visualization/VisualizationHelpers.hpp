@@ -18,11 +18,40 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <ostream>
 #include <string>
 #include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
+
+////////////////////////////////////////////////////////////
+/// @brief Resolves black/white names and six-digit grayscale RGB colors for the selected theme.
+///
+/// Dark mode reverses these neutral intensities; all other color strings pass through unchanged.
+/// @param color GNUplot color name or hexadecimal RGB color.
+/// @param darkMode Whether to use a dark background.
+/// @return Resolved color string.
+////////////////////////////////////////////////////////////
+std::string ThemePlotColor(const std::string& color, bool darkMode);
+
+////////////////////////////////////////////////////////////
+/// @brief Writes neutral colors for GNUplot borders, ticks, titles, and axis labels.
+///
+/// Call after terminal selection. Callers set the background, legend, grid, and series styles.
+/// @param out Destination script stream.
+/// @param darkMode Whether to use white foregrounds on black.
+////////////////////////////////////////////////////////////
+void WriteGnuplotTheme(std::ostream& out, bool darkMode);
+
+////////////////////////////////////////////////////////////
+/// @brief Defines semantic circuit colors and sets an opaque LaTeX page background.
+///
+/// Requires xcolor, directly or through TikZ.
+/// @param out Destination LaTeX stream.
+/// @param darkMode Whether to use a black page and light neutral elements.
+////////////////////////////////////////////////////////////
+void WriteLatexTheme(std::ostream& out, bool darkMode);
 
 ////////////////////////////////////////////
 /// Maps file-extension to GNUplot terminal keyword.
@@ -473,6 +502,7 @@ std::string MakeMonoSubtitle(
 /// @param xAxisLabel X-axis label.
 /// @param minNoiseParameter Minimum displayed noise parameter.
 /// @param maxNoiseParameter Maximum displayed noise parameter.
+/// @param darkMode Whether to use a dark figure background.
 /// @return GNUplot command string ready for execution.
 ////////////////////////////////////////////////////////////
 std::string BuildRejectionRangesGnuplotCommand(
@@ -483,7 +513,8 @@ std::string BuildRejectionRangesGnuplotCommand(
     const std::string& plotExtension,
     const std::string& xAxisLabel,
     double minNoiseParameter,
-    double maxNoiseParameter);
+    double maxNoiseParameter,
+    bool darkMode = false);
 
 ////////////////////////////////////////////////////////////
 /// @brief Returns a timestamp string suitable for filenames.

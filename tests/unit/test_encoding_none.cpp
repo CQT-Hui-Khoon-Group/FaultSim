@@ -17,6 +17,7 @@
 ////////////////////////////////////////////////////////////
 
 #include <gtest/gtest.h>
+#include <visualization_test_theme.hpp>
 #include <Simulation/Encoding/Encoding.hpp>
 #include <Simulation/Encoding/None.hpp>
 #include <Simulation/Circuit/Circuit.hpp>
@@ -245,7 +246,8 @@ void ExportFaultSweepArtifacts(
   std::replace(safeSubtitle.begin(), safeSubtitle.end(), '\'', '_');
 
   std::stringstream gnuplotCmd;
-  gnuplotCmd << "set terminal pngcairo enhanced font 'Arial,32' size 3240,1440\n";
+  gnuplotCmd << "set terminal pngcairo enhanced font 'Arial,32' size 3240,1440 background rgb '" << ThemePlotColor("white", TEST_PLOT_DARK_MODE) << "'\n";
+  WriteGnuplotTheme(gnuplotCmd, TEST_PLOT_DARK_MODE);
   gnuplotCmd << "set output '" << imageFile.string() << "'\n";
   gnuplotCmd << "set title 'Expectation Value vs Fault Count\\n" << safeSubtitle << "'\n";
   gnuplotCmd << "set xlabel 'Fault Count'\n";
@@ -254,8 +256,8 @@ void ExportFaultSweepArtifacts(
   gnuplotCmd << "set format y '%.2f'\n";
   gnuplotCmd << "set xrange [" << xMin << ":" << xMax << "]\n";
   gnuplotCmd << "set yrange [0:1]\n";
-  gnuplotCmd << "set grid xtics ytics mxtics mytics lt 1 lw 1 lc rgb '#B0B0B0', lt 1 lw 0.5 lc rgb '#C0C0C0' front\n";
-  gnuplotCmd << "set key outside right font 'Arial,20' box spacing 1.5 sample 2\n";
+  gnuplotCmd << "set grid xtics ytics mxtics mytics lt 1 lw 1 lc rgb '" << ThemePlotColor("#B0B0B0", TEST_PLOT_DARK_MODE) << "', lt 1 lw 0.5 lc rgb '" << ThemePlotColor("#C0C0C0", TEST_PLOT_DARK_MODE) << "' front\n";
+  gnuplotCmd << "set key outside right font 'Arial,20' box lc rgb '" << ThemePlotColor("black", TEST_PLOT_DARK_MODE) << "' spacing 1.5 sample 2 textcolor rgb '" << ThemePlotColor("black", TEST_PLOT_DARK_MODE) << "'\n";
   gnuplotCmd << "plot '" << dataFile.string() << "' using 1:2:4:5 with yerrorbars lc rgb '" << COLORS.at(1)
              << "' pt 7 ps 1.2 lw 2 title 'Mean +/- 1 sigma', \\\n";
   gnuplotCmd << "     '" << dataFile.string() << "' using 1:2 with lines lw 2 lc rgb '" << COLORS.at(0)

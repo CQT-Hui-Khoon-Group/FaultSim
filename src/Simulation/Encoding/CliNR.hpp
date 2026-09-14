@@ -58,6 +58,32 @@ class Decoding;
 class CliNR : public EncodingBase {
   public:
     ////////////////////////////////////////////////////////////
+    /// @brief Saves resolved check operators as `checks_<index>.bin` in the replay directory.
+    /// @param directory Destination replay directory.
+    ////////////////////////////////////////////////////////////
+    void SaveReplayChecks(const std::filesystem::path& directory) const override;
+    ////////////////////////////////////////////////////////////
+    /// @brief Loads saved checks; Setup validates their count after resolving the circuit dimensions.
+    /// @param directory Source replay directory.
+    ////////////////////////////////////////////////////////////
+    void LoadReplayChecks(const std::filesystem::path& directory) override;
+    ////////////////////////////////////////////////////////////
+    /// @brief Describes the nominal accepted path, including symbolic Pauli updates and ideal swaps.
+    ////////////////////////////////////////////////////////////
+    CircuitDiagramDescription DescribeCircuit(const std::string& circuitConfig,
+        Noise& noise,
+        const std::string& simulatorIdentifier) const override;
+    ////////////////////////////////////////////////////////////
+    /// @copydoc EncodingBase::TraceFaultConfiguration
+    ////////////////////////////////////////////////////////////
+    CircuitExecutionTrace TraceFaultConfiguration(const std::string& circuitConfig,
+        const SampledFaultConfiguration& faults,
+        Noise& noise,
+        Decoding& decoding,
+        const std::string& simulatorIdentifier,
+        std::optional<std::uint64_t> seed = std::nullopt) override;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Constructs one resolved CliNR protocol instance.
     ///
     /// @param encodingArgs Concrete @c t|i arguments from a resolved @c CliNR(t|i) identifier.
@@ -528,6 +554,10 @@ class CliNR : public EncodingBase {
     /// Random stabilizers measured in the stabilizer check, keyed by subcircuit index.
     ///////////////////////////////////////////
     std::unordered_map<std::size_t, std::vector<PauliOperator>> postEntangledRandomStabilizers;
+    ////////////////////////////////////////////////////////////
+    /// @brief Saved replay checks overriding the regenerable resource cache.
+    ////////////////////////////////////////////////////////////
+    std::optional<std::unordered_map<std::size_t, std::vector<PauliOperator>>> replayStabilizers;
 
     ///////////////////////////////////////////
     /// Propagated Pauli corrections for each subcircuit, keyed by subcircuit index.
@@ -538,6 +568,13 @@ class CliNR : public EncodingBase {
     /// @brief 1-based stabilizer set index (from encoding identifier) for file-backed random stabilizers.
     ////////////////////////////////////////////////////////////
     std::size_t stabilizerSetIndex = 1;
+
+  private:
+    ////////////////////////////////////////////////////////////
+    /// @brief Shared production/diagnostic execution; recording is compiled out for production.
+    ////////////////////////////////////////////////////////////
+    template <bool recordExecution>
+    EncodingRunResult RunImpl(Noise& noise, Decoding& decoding, const std::string& simulatorIdentifier, CircuitExecutionTrace* trace);
 };
 
 #endif  // CLINR_HPP

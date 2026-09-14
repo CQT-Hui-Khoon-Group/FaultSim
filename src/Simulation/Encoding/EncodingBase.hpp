@@ -17,6 +17,7 @@
 #include <Simulation/Simulator/Simulator.hpp>
 #include <Simulation/Simulator/StabilizerState.hpp>
 #include <Simulation/Utility/Utility.hpp>
+#include <Simulation/Visualization/CircuitTrace.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -39,7 +40,7 @@ class Noise;
 
 ////////////////////////////////////////////////////////////
 /// @struct EncodingRunResult
-/// @brief Accepted trials and rejected fault configurations produced by one encoding run.
+/// @brief Accepted trials and seeded rejected attempts produced by one encoding run.
 ///
 /// Both maps use the same two-level result layout: an outer result identifier followed by the
 /// circuit-configuration identifier. For accepted trials, the outer identifier is the decoder that
@@ -54,9 +55,9 @@ struct EncodingRunResult {
     std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> acceptedTrials;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Rejected configurations keyed by result identifier and circuit configuration.
+    /// @brief Rejected attempts, including faults and seeds, keyed by result and circuit identifiers.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<SampledFaultConfiguration>>> rejectedConfigurations;
+    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<RejectedTrialData>>> rejectedConfigurations;
 };
 
 ////////////////////////////////////////////////////////////
@@ -68,6 +69,87 @@ struct EncodingRunResult {
 ////////////////////////////////////////////////////////////
 class EncodingBase {
   public:
+    ////////////////////////////////////////////////////////////
+    /// @brief Generates a full-width seed for one simulator attempt.
+    /// @return A 64-bit seed; zero is a valid value.
+    ////////////////////////////////////////////////////////////
+    static std::uint64_t GenerateTrialSeed();
+    ////////////////////////////////////////////////////////////
+    /// @brief Saves the resolved circuit, ordered readouts, and encoding checks for replay.
+    ///
+    /// An existing matching snapshot is left unchanged.
+    /// @param directory Experiment's ReplaySetup directory.
+    /// @throws std::runtime_error If the saved context differs or writing fails.
+    ////////////////////////////////////////////////////////////
+    void SaveReplaySetup(const std::filesystem::path& directory) const;
+    ////////////////////////////////////////////////////////////
+    /// @brief Rebuilds an encoding from its saved replay setup.
+    ///
+    /// The caller must then initialize noise localization and decoding for the restored encoding.
+    /// @param directory Experiment's ReplaySetup directory.
+    /// @param noise Noise model for the original experiment.
+    /// @param simulatorIdentifier Original simulator backend.
+    /// @throws std::exception If the snapshot is missing, invalid, or incompatible.
+    ////////////////////////////////////////////////////////////
+    void LoadReplaySetup(const std::filesystem::path& directory,
+        Noise& noise, const std::string& simulatorIdentifier);
+    ////////////////////////////////////////////////////////////
+    /// @brief Saves encoding-specific checks in the supplied replay directory; the default does nothing.
+    ////////////////////////////////////////////////////////////
+    virtual void SaveReplayChecks(const std::filesystem::path&) const {}
+    ////////////////////////////////////////////////////////////
+    /// @brief Loads checks from the supplied replay directory before initialization; the default does nothing.
+    ////////////////////////////////////////////////////////////
+    virtual void LoadReplayChecks(const std::filesystem::path&) {}
+    ////////////////////////////////////////////////////////////
+    /// @brief Replays one saved attempt using its seed and optional sampled faults.
+    ///
+    /// Requires the original setup, noise strength, and decoder context. Earlier readouts
+    /// execute in their original order; rejected attempts are not retried.
+    /// @param circuitConfig Initialization/observable context to reproduce.
+    /// @param trial Saved contribution, seed, and at most one fault configuration.
+    /// @param noise Original noise model and localized schedule.
+    /// @param decoding Decoders initialized for the restored context.
+    /// @param simulatorIdentifier Original simulator backend.
+    /// @return Recorded operations, outcomes, and decoder results for this attempt.
+    /// @throws std::invalid_argument If the context or fault configuration is invalid.
+    ////////////////////////////////////////////////////////////
+    CircuitExecutionTrace ReplayTrial(const std::string& circuitConfig,
+        const TrialData& trial, Noise& noise, Decoding& decoding,
+        const std::string& simulatorIdentifier);
+    ////////////////////////////////////////////////////////////
+    /// @brief Records one seeded attempt without fault sampling, retries, or rendering.
+    ///
+    /// Direct backends apply their channels and require empty sampled faults.
+    /// Use ReplayTrial() to supply a saved attempt's seed and faults together.
+    /// @param circuitConfig Initialization/observable context to record.
+    /// @param faults Fixed sampled faults, or empty for direct-channel execution.
+    /// @param noise Initialized noise model and localized schedule.
+    /// @param decoding Decoders initialized for this context.
+    /// @param simulatorIdentifier Simulator backend to execute.
+    /// @param seed Measurement seed; omission generates and records a fresh seed.
+    /// @return Operations, measurements, acceptance, and decoder results.
+    /// @throws std::runtime_error If the encoding is uninitialized or tracing is unsupported.
+    /// @throws std::invalid_argument If the context or backend/fault combination is invalid.
+    ////////////////////////////////////////////////////////////
+    virtual CircuitExecutionTrace TraceFaultConfiguration(const std::string& circuitConfig,
+        const SampledFaultConfiguration& faults,
+        Noise& noise,
+        Decoding& decoding,
+        const std::string& simulatorIdentifier,
+        std::optional<std::uint64_t> seed = std::nullopt);
+    ////////////////////////////////////////////////////////////
+    /// @brief Describes the circuit structure and ideal preparation without trial outcomes.
+    ///
+    /// Uses an encoding copy so description generation does not alter its execution state.
+    /// @param circuitConfig Initialization/observable context to describe.
+    /// @param noise Initialized noise model and localized schedule.
+    /// @param simulatorIdentifier Simulator backend defining the register.
+    /// @return Owned layouts, noise annotations, and available topology geometry.
+    ////////////////////////////////////////////////////////////
+    virtual CircuitDiagramDescription DescribeCircuit(const std::string& circuitConfig,
+        Noise& noise,
+        const std::string& simulatorIdentifier) const;
     ////////////////////////////////////////////////////////////
     /// @brief Constructor for the EncodingBase class.
     ///
@@ -345,6 +427,26 @@ class EncodingBase {
 
   protected:
     ////////////////////////////////////////////////////////////
+    /// @brief Adds encoding-specific coordinates to a completed diagnostic trace; the default adds none.
+    /// Called only after recorded execution, never during ordinary trials.
+    /// @param trace Completed execution and decoder records to annotate.
+    ////////////////////////////////////////////////////////////
+    virtual void CompleteCircuitTrace(
+        CircuitExecutionTrace& trace) const {
+      (void)trace;
+    }
+    ////////////////////////////////////////////////////////////
+    /// @brief Validates the context and backend/fault combination, then resolves the trace seed.
+    ////////////////////////////////////////////////////////////
+    CircuitExecutionTrace InitializeCircuitTrace(const std::string& circuitConfig,
+        const SampledFaultConfiguration& faults,
+        const std::string& simulatorIdentifier,
+        std::optional<std::uint64_t> seed) const;
+    ////////////////////////////////////////////////////////////
+    /// @brief Borrowed sink used only while rebuilding an ideal preparation description on a copy.
+    ////////////////////////////////////////////////////////////
+    SimulatorBase::ExecutionRecord* preparationRecord = nullptr;
+    ////////////////////////////////////////////////////////////
     /// @struct PreparedEncodingCircuits
     /// @brief Prepared batches and auxiliary circuits for one simulator coordinate mapping.
     ///
@@ -420,6 +522,10 @@ class EncodingBase {
     /// @brief Augmented logical layout shared by all component rows after `Initialize`.
     ///////////////////////////////////////////
     CircuitLayout logicalCircuit;
+    ////////////////////////////////////////////////////////////
+    /// @brief Explicit flat register width, retained for reconstructing idle logical qubits.
+    ////////////////////////////////////////////////////////////
+    std::optional<std::uint64_t> replayDeclaredWidth;
 
     ///////////////////////////////////////////
     /// @brief Logical coordinates in lexicographic order, inferred from the body or declared width.

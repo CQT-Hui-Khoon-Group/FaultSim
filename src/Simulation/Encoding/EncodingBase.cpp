@@ -15,10 +15,185 @@
 #include "EncodingBase.hpp"
 
 #include <cstdlib>
-
 #include <algorithm>
 #include <set>
 #include <stdexcept>
+#include <random>
+#include <nlohmann/json.hpp>
+
+std::uint64_t EncodingBase::GenerateTrialSeed() {
+  std::random_device entropy;
+  std::seed_seq seed{entropy(), entropy(), entropy(), entropy()};
+  std::mt19937_64 generator(seed);
+  return generator();
+}
+
+void EncodingBase::SaveReplaySetup(const std::filesystem::path& directory) const {
+  const nlohmann::json setup = {
+      {"circuit", logicalCircuit}, {"configurations", circuitConfigurations},
+      {"noisyInitialization", noisyInitalization}, {"noisyObservables", noisyObservables},
+      {"declaredWidth", replayDeclaredWidth.value_or(0)}, {"encodedCircuit", encodedCircuit}};
+  const auto file = directory / "setup.json";
+  if (std::filesystem::exists(file)) {
+    std::ifstream input(file);
+    const auto saved = nlohmann::json::parse(input);
+    if (saved.at("circuit").get<CircuitLayout>() != logicalCircuit ||
+        saved.at("configurations").get<decltype(circuitConfigurations)>() != circuitConfigurations ||
+        saved.at("encodedCircuit").get<decltype(encodedCircuit)>() != encodedCircuit ||
+        saved.at("noisyInitialization") != noisyInitalization ||
+        saved.at("noisyObservables") != noisyObservables ||
+        saved.at("declaredWidth") != replayDeclaredWidth.value_or(0))
+      throw std::runtime_error("Cannot append trials with a different replay setup: " + file.string());
+    return;
+  }
+  std::filesystem::create_directories(directory);
+  SaveReplayChecks(directory);
+  std::ofstream output(file);
+  output << setup.dump() << '\n';
+  if (!output) throw std::runtime_error("Cannot save replay setup: " + file.string());
+}
+
+void EncodingBase::LoadReplaySetup(const std::filesystem::path& directory,
+    Noise& noise, const std::string& simulatorIdentifier) {
+  std::ifstream input(directory / "setup.json");
+  if (!input) throw std::runtime_error("Missing saved replay setup: " + directory.string());
+  const auto setup = nlohmann::json::parse(input);
+  const auto layout = setup.at("circuit").get<CircuitLayout>();
+  const auto contexts = setup.at("configurations").get<decltype(circuitConfigurations)>();
+  const auto width = setup.at("declaredWidth").get<std::uint64_t>();
+  LoadReplayChecks(directory);
+  Initialize({{"Replay", layout}}, contexts, noise,
+      setup.at("noisyInitialization").get<bool>(), setup.at("noisyObservables").get<bool>(),
+      simulatorIdentifier, width ? std::optional<std::uint64_t>(width) : std::nullopt);
+  if (setup.at("encodedCircuit").get<decltype(encodedCircuit)>() != encodedCircuit)
+    throw std::runtime_error("Saved replay circuit does not match this implementation.");
+}
+
+CircuitExecutionTrace EncodingBase::ReplayTrial(
+    const std::string& circuitConfig, const TrialData& trial, Noise& noise,
+    Decoding& decoding, const std::string& simulatorIdentifier) {
+  if (trial.trialFaultConfiguration.size() > 1) {
+    throw std::invalid_argument("Replay requires one execution per trial record.");
+  }
+  const SampledFaultConfiguration empty;
+  return TraceFaultConfiguration(circuitConfig,
+      trial.trialFaultConfiguration.empty() ? empty : trial.trialFaultConfiguration.front(),
+      noise, decoding, simulatorIdentifier, trial.randomSeed);
+}
+
+CircuitExecutionTrace EncodingBase::InitializeCircuitTrace(
+    const std::string& circuitConfig,
+    const SampledFaultConfiguration& faults,
+    const std::string& simulatorIdentifier,
+    std::optional<std::uint64_t> seed) const {
+  if (uninitialized) {
+    throw std::runtime_error("Circuit diagnostics require an initialized encoding.");
+  }
+  if (simulatorIdentifier != "StabilizerState" && !faults.empty()) {
+    throw std::invalid_argument("Direct-channel replay cannot contain sampled faults.");
+  }
+  std::size_t matches = 0;
+  for (const auto& [initialization, observables] : circuitConfigurations) {
+    (void)initialization;
+    for (const auto& [observable, identifier] : observables) {
+      (void)observable;
+      if (identifier == circuitConfig) {
+        ++matches;
+      }
+    }
+  }
+  if (matches != 1) {
+    throw std::invalid_argument("Circuit diagnostic context must resolve exactly once: " + circuitConfig);
+  }
+  CircuitExecutionTrace trace;
+  trace.circuitConfig = circuitConfig;
+  trace.faults = faults;
+  trace.seed = seed ? *seed : GenerateTrialSeed();
+  return trace;
+}
+
+CircuitExecutionTrace EncodingBase::TraceFaultConfiguration(
+    const std::string&,
+    const SampledFaultConfiguration&,
+    Noise&,
+    Decoding&,
+    const std::string&,
+    std::optional<std::uint64_t>) {
+  throw std::runtime_error("This encoding does not implement fixed-fault diagnostic execution.");
+}
+
+CircuitDiagramDescription EncodingBase::DescribeCircuit(
+    const std::string& circuitConfig,
+    Noise& noise,
+    const std::string& simulatorIdentifier) const {
+  (void)InitializeCircuitTrace(circuitConfig, {}, simulatorIdentifier, std::nullopt);
+  CircuitDiagramDescription description;
+  description.circuitConfig = circuitConfig;
+  description.encodingIdentifier = GetEncodingIdentifier();
+  description.batches = encodedCircuit;
+  description.noiseSites = BuildConceptualNoiseSites(noise);
+  description.cachedPreparation = !noisyInitalization;
+  std::set<QubitCoordinates> wires;
+  for (const auto& batch : encodedCircuit) {
+    for (const auto& layout : batch) {
+      for (const auto& cycle : layout) {
+        for (const auto& [label, targets] : cycle) {
+          (void)label;
+          wires.insert(targets.begin(), targets.end());
+        }
+      }
+    }
+  }
+  for (const auto& [initialization, observables] : circuitConfigurations) {
+    if (std::none_of(observables.begin(), observables.end(), [&](const auto& item) { return item.second == circuitConfig; })) {
+      continue;
+    }
+    if (!noisyInitalization) {
+      auto copy = Clone();
+      SimulatorBase::ExecutionRecord preparation;
+      copy->preparationRecord = &preparation;
+      auto descriptionNoise = noise;
+      (void)copy->EncodeState(initialization, descriptionNoise, simulatorIdentifier);
+      const auto registered = encodedIdealInitalizationStates.at(initialization)().GetRegisteredQubits();
+      wires.insert(registered.begin(), registered.end());
+      for (const auto& operation : preparation.operations) {
+        if (description.preparation.size() <= operation.cycle) {
+          description.preparation.resize(operation.cycle + 1);
+        }
+        auto& targets = description.preparation[operation.cycle][operation.label];
+        targets.insert(targets.end(), operation.qubits.begin(), operation.qubits.end());
+        wires.insert(operation.qubits.begin(), operation.qubits.end());
+      }
+    }
+    const auto& prepared = *preparedEncodedCircuits.at(initialization);
+    wires.insert(prepared.coordinates.begin(), prepared.coordinates.end());
+    if (!noisyObservables) {
+      for (const auto& [observable, identifier] : observables) {
+        if (identifier != circuitConfig) {
+          continue;
+        }
+        const auto found = encodedIdealObservableCircuits.find({initialization, observable});
+        if (found == encodedIdealObservableCircuits.end()) {
+          continue;
+        }
+        for (const auto& batch : found->second) {
+          const auto firstCycle = description.readout.size();
+          description.readout.resize(firstCycle + MaxDepth(batch));
+          for (const auto& layout : batch) {
+            for (std::size_t cycle = 0; cycle < layout.size(); ++cycle) {
+              for (const auto& [label, qubits] : layout[cycle]) {
+                auto& targets = description.readout[firstCycle + cycle][label];
+                targets.insert(targets.end(), qubits.begin(), qubits.end());
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  description.wires.assign(wires.begin(), wires.end());
+  return description;
+}
 
 EncodingBase::EncodingBase(
     const std::string& encodingIdentifier,
@@ -59,6 +234,7 @@ void EncodingBase::Initialize(
     throw std::invalid_argument("EncodingBase::Initialize: initialization/observable configuration map must not be empty.");
   }
 
+  replayDeclaredWidth = declaredLogicalQubitCount;
   noisyInitalization = noisyLogicalInitialization;
   noisyObservables = noisyLogicalObservables;
   circuitConfigurations.clear();

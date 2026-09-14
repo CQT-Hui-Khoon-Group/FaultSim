@@ -67,26 +67,6 @@ void CircuitBase::Setup(
     decoding.Initialize(encoding, noise, circuitIdentifier);
   }
   idealCircuitObservableExpectation = CalculateIdealCircuitObservableExpectation();
-
-  std::filesystem::path outTex = RESULTS_PATH / "Visualizations" / "CircuitDiagrams" / GetCircuitIdentifier(true) /
-      encoding().GetEncodingIdentifier(true) / noise.GetNoiseCacheIdentifier(true) / noise.GetPhysicalMetric(true) /
-      "NoisePlacement" / noise.GetNoisePlacementIdentifier() / ("conceptual_unique.tex");
-  const std::filesystem::path outPdf = outTex.parent_path() / (outTex.stem().string() + ".pdf");
-  if (Verbose() && (!std::filesystem::exists(outPdf) || RESET_CACHE)) {
-    std::filesystem::create_directories(outTex.parent_path());
-    std::cout << "Conceptual Circuit Diagram: Building...\n";
-    auto start = std::chrono::steady_clock::now();
-    CircuitDiagramExportParams params;
-    params.outputTex = std::move(outTex);
-    params.mode = CircuitDiagramMode::Conceptual;
-    params.encodedCircuit = &encoding().GetEncodedCircuit();
-    params.conceptualNoiseSites = BuildConceptualNoiseSites(noise);
-    params.evolveBatches.clear();
-    ExportCircuitDiagram(params);
-    auto end = std::chrono::steady_clock::now();
-    auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
-    std::cout << "\033[1A\rConceptual Circuit Diagram: Built in " << duration.count() << "ms\n";
-  }
 }
 
 EncodingRunResult CircuitBase::Run(

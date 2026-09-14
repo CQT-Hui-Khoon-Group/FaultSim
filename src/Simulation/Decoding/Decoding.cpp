@@ -88,6 +88,7 @@ Decoding::Decoding(
 Decoding& Decoding::operator=(
     const Decoding& other) {
   if (this != &other) {
+    diagnosticOutput = nullptr;
     decoderIdentifiers = other.decoderIdentifiers;
     decoders.clear();
     contextDecoders.clear();
@@ -107,7 +108,9 @@ std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector
     const std::vector<Detector>& defects) {
   std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>> corrections;
   for (const auto& [decoderIdentifier, decoder] : decoders) {
-    corrections[decoderIdentifier] = decoder->Decode(defects);
+    corrections[decoderIdentifier] = diagnosticOutput
+        ? decoder->DecodeWithDiagnostics(defects, (*diagnosticOutput)[decoderIdentifier])
+        : decoder->Decode(defects);
   }
   return corrections;
 }
@@ -131,9 +134,25 @@ std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector
           decoderIdentifier,
           BuildDecoderForContext(decoderIdentifier, encoding, noise, circuitIdentifier)).first;
     }
-    corrections[decoderIdentifier] = decoderIt->second->Decode(defects);
+    corrections[decoderIdentifier] = diagnosticOutput
+        ? decoderIt->second->DecodeWithDiagnostics(defects, (*diagnosticOutput)[decoderIdentifier])
+        : decoderIt->second->Decode(defects);
   }
   return corrections;
+}
+
+void Decoding::RecordNativeDiagnostic(
+    const std::vector<Detector>& defects,
+    const std::unordered_map<QubitCoordinates, std::vector<char>>& corrections) {
+  if (!diagnosticOutput) {
+    return;
+  }
+  auto& diagnostic = (*diagnosticOutput)[NATIVE_DECODER_IDENTIFIER];
+  diagnostic = {};
+  diagnostic.detectors = defects;
+  diagnostic.flips.resize(defects.size());
+  std::iota(diagnostic.flips.begin(), diagnostic.flips.end(), std::uint64_t{0});
+  diagnostic.predictedFlips.insert(corrections.begin(), corrections.end());
 }
 
 void Decoding::RefreshDecoderWeights(

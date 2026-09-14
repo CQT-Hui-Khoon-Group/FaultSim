@@ -608,6 +608,13 @@ class StabilizerState : public SimulatorBase {
     ///////////////////////////////////////////
     void ApplyStimSingleQubitGate(stim::GateType gate, const std::vector<std::uint64_t>& qubits);
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Observes reset-collapse outcomes on a diagnostic copy sharing the current RNG state.
+    /// The original backend still executes its unchanged batched native reset. The copy is
+    /// used only for enabled diagnostics because native reset instructions discard outcomes.
+    ////////////////////////////////////////////////////////////
+    void RecordResetMeasurements(stim::GateType basis, const std::vector<std::uint64_t>& qubits);
+
     ///////////////////////////////////////////
     /// @brief Applies a two-qubit gate using one Stim instruction.
     ///

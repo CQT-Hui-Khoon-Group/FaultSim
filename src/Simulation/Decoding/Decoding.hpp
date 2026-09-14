@@ -49,6 +49,28 @@ class Noise;
 class Decoding {
   public:
     ////////////////////////////////////////////////////////////
+    /// @brief Selects a borrowed diagnostic sink without changing decoder decisions.
+    /// @param output Destination that must outlive recorded calls; null disables recording.
+    ////////////////////////////////////////////////////////////
+    void SetDiagnosticOutput(
+        std::map<std::string, DecoderDiagnostic>* output) {
+      diagnosticOutput = output;
+    }
+    ////////////////////////////////////////////////////////////
+    /// @brief Records an encoding-native decoder's observed defects and returned correction labels.
+    /// Does nothing when diagnostic recording is disabled; no matching graph is invented.
+    /// @param defects Observed detector identities.
+    /// @param corrections Native decoder predictions in its correction-coordinate convention.
+    ////////////////////////////////////////////////////////////
+    void RecordNativeDiagnostic(const std::vector<Detector>& defects,
+        const std::unordered_map<QubitCoordinates, std::vector<char>>& corrections);
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns the writable native diagnostic, or null when recording is disabled.
+    ////////////////////////////////////////////////////////////
+    DecoderDiagnostic* NativeDiagnosticOutput() {
+      return diagnosticOutput ? &(*diagnosticOutput)[NATIVE_DECODER_IDENTIFIER] : nullptr;
+    }
+    ////////////////////////////////////////////////////////////
     /// @brief Constructs a Decoding object with the available decoder names.
     ///
     /// Normalizes native aliases and stores identifiers for later initialization.
@@ -195,6 +217,10 @@ class Decoding {
         bool filesystemSafe = false);
 
   private:
+    ////////////////////////////////////////////////////////////
+    /// @brief Borrowed output for explicitly requested diagnostic executions only.
+    ////////////////////////////////////////////////////////////
+    std::map<std::string, DecoderDiagnostic>* diagnosticOutput = nullptr;
     ////////////////////////////////////////////////////////////
     /// @brief Returns whether a context decoder should be built lazily.
     ///
