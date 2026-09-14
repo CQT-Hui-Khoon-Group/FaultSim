@@ -20,7 +20,7 @@ class Noise;
 
 ////////////////////////////////////////////////////////////
 /// @struct DecoderDiagnosticEdge
-/// @brief One backend graph edge with its possible physical causes and selection status.
+/// @brief One detector-edge class with its causes and selection status; private routing nodes are collapsed.
 ////////////////////////////////////////////////////////////
 struct DecoderDiagnosticEdge {
     ////////////////////////////////////////////////////////////
@@ -89,6 +89,10 @@ struct DecoderDiagnostic {
     ////////////////////////////////////////////////////////////
     std::vector<std::optional<std::uint64_t>> executionCycles;
     ////////////////////////////////////////////////////////////
+    /// @brief Optional zero-based body syndrome rounds; negative rounds denote preparation checks.
+    ////////////////////////////////////////////////////////////
+    std::vector<std::optional<int>> syndromeRounds;
+    ////////////////////////////////////////////////////////////
     /// @brief Optional physical data support per detector, independent of reused ancilla positions.
     ////////////////////////////////////////////////////////////
     std::vector<std::vector<QubitCoordinates>> spatialSupports;
@@ -102,9 +106,13 @@ struct DecoderDiagnostic {
     ////////////////////////////////////////////////////////////
     std::vector<std::uint64_t> flips;
     ////////////////////////////////////////////////////////////
-    /// @brief Actual backend graph edges, including selected correction edges.
+    /// @brief Decoder graph/decomposition edges, including the selected path.
     ////////////////////////////////////////////////////////////
     std::vector<DecoderDiagnosticEdge> edges;
+    ////////////////////////////////////////////////////////////
+    /// @brief Selected edges represent an unambiguous calibrated single-fault lift, not a matching solve.
+    ////////////////////////////////////////////////////////////
+    bool singleFaultLift = false;
     ////////////////////////////////////////////////////////////
     /// @brief Decoder-returned Pauli labels in that decoder's correction-coordinate convention.
     /// These describe a classical recovery prediction, not additional executed quantum gates.

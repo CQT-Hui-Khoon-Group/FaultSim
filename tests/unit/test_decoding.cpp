@@ -1130,9 +1130,9 @@ TEST_F(DecodingTest, MWPMPropagatesParallelTopologyErrors) {
 }
 
 ///////////////////////////////////////////
-/// @brief MWPM keeps same-endpoint logical parities as separate edge classes.
+/// @brief Equal-weight logical alternatives give the same answer with and without diagnostics.
 ///////////////////////////////////////////
-TEST_F(DecodingTest, MWPMSameEndpointEqualWeightPrefersEmptyLogicalParity) {
+TEST_F(DecodingTest, MWPMSameEndpointEqualWeightAgreesWithDiagnostics) {
     Detector detectorA{{QubitCoordinates{0, 0}, {0}}};
     const FaultEvent emptyParityEvent = BuildSingleDetectorMwpmFaultEvent(
         detectorA,
@@ -1158,7 +1158,22 @@ TEST_F(DecodingTest, MWPMSameEndpointEqualWeightPrefersEmptyLogicalParity) {
 
     const auto result = decoding.Decode({detectorA});
     ASSERT_TRUE(result.contains("MWPM"));
-    EXPECT_TRUE(result.at("MWPM").empty());
+    const auto& parity = result.at("MWPM");
+    EXPECT_TRUE(parity.empty() ||
+        (parity.size() == 1 && parity.contains(QubitCoordinates{0}) &&
+         parity.at(QubitCoordinates{0}) == std::vector<char>{'X'}));
+    std::map<std::string, DecoderDiagnostic> diagnostics;
+    decoding.SetDiagnosticOutput(&diagnostics);
+    EXPECT_EQ(decoding.Decode({detectorA}), result);
+    const auto& diagnostic = diagnostics.at("MWPM");
+    ASSERT_EQ(diagnostic.edges.size(), 2U);
+    std::size_t selected = 0;
+    for (const auto& edge : diagnostic.edges) {
+        EXPECT_LT(edge.first, diagnostic.detectors.size());
+        EXPECT_FALSE(edge.second.has_value());
+        selected += edge.selected;
+    }
+    EXPECT_EQ(selected, 1U);
 }
 
 ///////////////////////////////////////////

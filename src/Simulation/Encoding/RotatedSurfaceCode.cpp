@@ -631,6 +631,7 @@ void RotatedSurfaceCode::EncodeCircuit(
   routeSchedule.clear();
   encodedCircuit.clear();
   encodedIdealObservableCircuits.clear();
+  fidelityReadoutPaulis.clear();
   encodedLayoutStepCounter = 0;
   BuildPatches();
 
@@ -691,14 +692,41 @@ void RotatedSurfaceCode::EncodeCircuit(
 
         CircuitLayout observableLayout;
         if (observable.second.empty()) {
-          observableLayout = ConstructInverseCircuit(bodyLogical);
+          // Encode only the inverse unitary: no idle noise, syndrome rounds, or routing updates.
+          for (const auto& cycle : ConstructInverseCircuit(bodyLogical)) {
+            InstructionCycle physicalCycle;
+            for (const auto& [operation, targets] : cycle) {
+              if (operation == "I") continue;
+              if (TWO_QUBIT_OPERATIONS.contains(operation)) {
+                for (std::size_t i = 0; i < targets.size(); i += 2) {
+                  const auto& control = GetDataQubits(logicalQubitID.at(targets.at(i)));
+                  const auto& target = GetDataQubits(logicalQubitID.at(targets.at(i + 1)));
+                  for (std::size_t q = 0; q < control.size(); ++q) {
+                    physicalCycle[operation].push_back(control[q]);
+                    physicalCycle[operation].push_back(target[q]);
+                  }
+                }
+              } else {
+                for (const auto& target : targets) {
+                  const auto& data = GetDataQubits(logicalQubitID.at(target));
+                  physicalCycle[operation].insert(physicalCycle[operation].end(), data.begin(), data.end());
+                }
+              }
+            }
+            if (!physicalCycle.empty()) observableLayout.push_back(std::move(physicalCycle));
+          }
+          // U followed by U^-1 restores preparation geometry. Keep the body's frame untouched.
+          RotatedSurfaceCode readoutEncoder(*this);
+          for (auto& [block, frame] : readoutEncoder.logicalFrames) frame = {};
           for (const QubitCoordinates& logicalQubit : logicalQubits) {
             char axis = 'Z';
             const auto initIt = initialization.find(logicalQubit);
             if (initIt != initialization.end()) {
               axis = initIt->second.first;
             }
-            AppendRotatedCircuitLayouts(observableLayout, BuildLogicalReadoutCircuit(logicalQubit, axis));
+            fidelityReadoutPaulis[initialization][logicalQubit] =
+                readoutEncoder.BuildLogicalPauliOperator(logicalQubitID.at(logicalQubit), axis);
+            AppendRotatedCircuitLayouts(observableLayout, readoutEncoder.BuildLogicalReadoutCircuit(logicalQubit, axis));
           }
         } else if (isIdleLogicalCircuit) {
           for (const QubitCoordinates& logicalQubit : logicalQubits) {
@@ -1120,7 +1148,10 @@ PauliOperator RotatedSurfaceCode::EncodeObservable(
   PauliOperator jointPauli{false, {}};
   for (const auto& [logicalQubit, letter] : observable.second) {
     const std::size_t blockId = logicalQubitID.at(logicalQubit);
-    jointPauli = MultiplyPauliOperators(jointPauli, BuildLogicalPauliOperator(blockId, letter));
+    const auto readout = activeFaultOutcomeReadout != nullptr && activeFaultOutcomeReadout->second.second.empty()
+        ? fidelityReadoutPaulis.find(activeFaultOutcomeReadout->first) : fidelityReadoutPaulis.end();
+    jointPauli = MultiplyPauliOperators(jointPauli, readout != fidelityReadoutPaulis.end()
+        ? readout->second.at(logicalQubit) : BuildLogicalPauliOperator(blockId, letter));
   }
   return jointPauli;
 }
@@ -1128,13 +1159,14 @@ PauliOperator RotatedSurfaceCode::EncodeObservable(
 std::int8_t RotatedSurfaceCode::ReadLogicalSign(
     const Simulator& state,
     const QubitCoordinates& logicalQubit,
-    const char axis) const {
+    const char axis,
+    const PauliOperator* readout) const {
   const auto& measurementRegister = state().GetMeasurementRegister();
   if (measurementRegister.empty()) {
     throw std::runtime_error("RotatedSurfaceCode::ReadLogicalSign: measurement register is empty");
   }
   const std::size_t blockId = logicalQubitID.at(logicalQubit);
-  const PauliOperator logicalPauli = BuildLogicalPauliOperator(blockId, axis);
+  const PauliOperator logicalPauli = readout ? *readout : BuildLogicalPauliOperator(blockId, axis);
   std::vector<QubitCoordinates> representative;
   representative.reserve(logicalPauli.second.size());
   for (const auto& [qubit, letter] : logicalPauli.second) {
@@ -1150,7 +1182,7 @@ std::int8_t RotatedSurfaceCode::ReadLogicalSign(
       return logicalSign;
     }
   }
-  const double expectation = state().PeekPauliExpectation(logicalPauli);
+  const double expectation = (logicalPauli.first ? -1.0 : 1.0) * state().PeekPauliExpectation(logicalPauli);
   constexpr double deterministicTolerance = 1e-6;
   if (expectation >= 1.0 - deterministicTolerance) {
     return 1;
@@ -1158,11 +1190,11 @@ std::int8_t RotatedSurfaceCode::ReadLogicalSign(
   if (expectation <= -1.0 + deterministicTolerance) {
     return -1;
   }
-  return 0;
+  throw std::runtime_error("RotatedSurfaceCode::ReadLogicalSign: missing terminal readout for a nondeterministic logical Pauli");
 }
 
-char RotatedSurfaceCode::InferReadoutAxis(
-    const Simulator& state,
+char RotatedSurfaceCode::ResolveReadoutAxis(
+    const PauliEigenstate& initialization,
     const QubitCoordinates& logicalQubit,
     const PauliOperator& observable) const {
   if (!observable.second.empty()) {
@@ -1171,25 +1203,8 @@ char RotatedSurfaceCode::InferReadoutAxis(
       return letterIt->second;
     }
   }
-  const auto& measurementRegister = state().GetMeasurementRegister();
-  if (measurementRegister.empty()) {
-    return 'Z';
-  }
-  const std::size_t blockId = logicalQubitID.at(logicalQubit);
-  const auto& latestRound = measurementRegister.rbegin()->second;
-  for (const char axis : {'X', 'Y', 'Z'}) {
-    const PauliOperator logicalPauli = BuildLogicalPauliOperator(blockId, axis);
-    std::vector<QubitCoordinates> representative;
-    representative.reserve(logicalPauli.second.size());
-    for (const auto& [qubit, letter] : logicalPauli.second) {
-      (void)(letter);
-      representative.push_back(qubit);
-    }
-    if (RotatedRoundContainsSupport(latestRound, representative)) {
-      return axis;
-    }
-  }
-  return 'Z';
+  const auto prepared = initialization.find(logicalQubit);
+  return prepared == initialization.end() ? 'Z' : prepared->second.first;
 }
 
 std::unordered_map<QubitCoordinates, std::vector<char>> RotatedSurfaceCode::ExtractObservableFlips(
@@ -1202,7 +1217,8 @@ std::unordered_map<QubitCoordinates, std::vector<char>> RotatedSurfaceCode::Extr
     if (initIt != referenceInitialization.end()) {
       axis = initIt->second.first;
     }
-    const std::int8_t measuredSign = ReadLogicalSign(state, logicalQubit, axis);
+    const auto representative = EncodeObservable({false, {{logicalQubit, axis}}});
+    const std::int8_t measuredSign = ReadLogicalSign(state, logicalQubit, axis, &representative);
     const std::int8_t expectedSign = RotatedExpectedSign(referenceInitialization, logicalQubit);
     if (measuredSign != expectedSign) {
       observableFlips[logicalQubit] = RotatedCorrectionLettersForAxis(axis);
@@ -1225,18 +1241,15 @@ std::unordered_map<QubitCoordinates, std::vector<char>> RotatedSurfaceCode::Deco
 void RotatedSurfaceCode::ApplyLogicalCorrections(
     std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>>& registers,
     const std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>>& decodedFlipsByDecoder,
-    const PauliOperator& observable) const {
+    const PauliOperator& observable,
+    const PauliEigenstate& initialization) const {
   for (const auto& [decoderIdentifier, decodedFlips] : decodedFlipsByDecoder) {
     auto registerIt = registers.find(decoderIdentifier);
     if (registerIt == registers.end()) {
       continue;
     }
     for (const auto& [logicalQubit, pauliLetters] : decodedFlips) {
-      char observableAxis = 'Z';
-      const auto observableIt = observable.second.find(logicalQubit);
-      if (observableIt != observable.second.end()) {
-        observableAxis = observableIt->second;
-      }
+      const char observableAxis = ResolveReadoutAxis(initialization, logicalQubit, observable);
       for (const char pauliLetter : pauliLetters) {
         const bool anticommutes =
             (observableAxis == 'X' && pauliLetter == 'Z') ||
@@ -1253,13 +1266,15 @@ void RotatedSurfaceCode::ApplyLogicalCorrections(
 std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>> RotatedSurfaceCode::DecodeLogicalRegisters(
     Decoding& decoding,
     const Simulator& state,
-    const PauliOperator& observable) {
+    const PauliOperator& observable,
+    const PauliEigenstate& initialization) {
   const std::vector<Detector> defects = ExtractDetectorFlips(state);
 
   std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>> decodedFlipsByDecoder;
   decodedFlipsByDecoder[NATIVE_DECODER_IDENTIFIER] = Decode(defects, state);
   decoding.RecordNativeDiagnostic(defects, decodedFlipsByDecoder.at(NATIVE_DECODER_IDENTIFIER));
-  for (const auto& [decoderIdentifier, correctionFlips] : decoding.Decode(defects)) {
+  for (const auto& [decoderIdentifier, correctionFlips] :
+       DecodeReadoutContext(decoding, defects, initialization, observable)) {
     decodedFlipsByDecoder[decoderIdentifier] = correctionFlips;
   }
 
@@ -1267,11 +1282,15 @@ std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t
   for (const auto& [decoderIdentifier, decodedFlips] : decodedFlipsByDecoder) {
     (void)(decodedFlips);
     for (const QubitCoordinates& logicalQubit : logicalQubits) {
-      const char axis = InferReadoutAxis(state, logicalQubit, observable);
-      registers[decoderIdentifier][logicalQubit] = ReadLogicalSign(state, logicalQubit, axis);
+      if (!observable.second.empty() && !observable.second.contains(logicalQubit)) continue;
+      const char axis = ResolveReadoutAxis(initialization, logicalQubit, observable);
+      const auto readout = fidelityReadoutPaulis.find(initialization);
+      const PauliOperator* representative = observable.second.empty() && readout != fidelityReadoutPaulis.end()
+          ? &readout->second.at(logicalQubit) : nullptr;
+      registers[decoderIdentifier][logicalQubit] = ReadLogicalSign(state, logicalQubit, axis, representative);
     }
   }
-  ApplyLogicalCorrections(registers, decodedFlipsByDecoder, observable);
+  ApplyLogicalCorrections(registers, decodedFlipsByDecoder, observable, initialization);
   return registers;
 }
 

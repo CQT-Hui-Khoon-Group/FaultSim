@@ -493,6 +493,30 @@ EncodingRunResult CliNR::Run(
   return RunImpl<false>(noise, decoding, simulatorIdentifier, nullptr);
 }
 
+double CliNR::ConditionalReadout(const StabilizerState& state,
+    const PauliEigenstate& initialization, const PauliOperator& observable) const {
+  const auto& acceptance = state.GetOutcomeAnalysis()->acceptance;
+  auto joint = acceptance;
+  if (observable.second.empty()) {
+    for (auto qubit : logicalQubits) {
+      const auto found = initialization.find(qubit);
+      const bool negative = found != initialization.end() && !found->second.second;
+      qubit.push_back(0);
+      joint.Require(state.RegisteredSymbolicOutcome(state.GetMeasurementRegister().rbegin()->first, qubit), negative);
+    }
+  } else {
+    AffineBit parity;
+    for (const auto& [qubit, basis] : observable.second) {
+      (void)basis;
+      auto physical = qubit;
+      physical.push_back(0);
+      parity ^= state.RegisteredSymbolicOutcome(state.GetMeasurementRegister().rbegin()->first, physical);
+    }
+    joint.Require(parity, observable.first);
+  }
+  return joint.ProbabilityGiven(acceptance);
+}
+
 CircuitExecutionTrace CliNR::TraceFaultConfiguration(
     const std::string& circuitConfig,
     const SampledFaultConfiguration& faults,
@@ -562,6 +586,9 @@ EncodingRunResult CliNR::RunImpl(
       if (!noisyInitalization) {
         state = encodedIdealInitalizationStates.at(initialization);
         state.ReseedMeasurementRNG(attemptSeed);
+        if (isStabilizerSimulation && analyzeMeasurementOutcomes) {
+          static_cast<StabilizerState&>(state()).EnableOutcomeAnalysis();
+        }
         if constexpr (recordExecution) {
           state().SetExecutionRecord(&trace->execution);
         }
@@ -569,6 +596,9 @@ EncodingRunResult CliNR::RunImpl(
         state = Simulator(simulatorIdentifier, numEncodedQubits);
         state().RegisterQubits(prepared.coordinates);
         state.ReseedMeasurementRNG(attemptSeed);
+        if (isStabilizerSimulation && analyzeMeasurementOutcomes) {
+          static_cast<StabilizerState&>(state()).EnableOutcomeAnalysis();
+        }
         if constexpr (recordExecution) {
           state().SetExecutionRecord(&trace->execution);
         }
@@ -576,6 +606,8 @@ EncodingRunResult CliNR::RunImpl(
         state().Evolve(*initializationCircuit, faultConfiguration, noise);
       }
 
+      auto* analyzed = isStabilizerSimulation && analyzeMeasurementOutcomes
+          ? &static_cast<StabilizerState&>(state()) : nullptr;
       const std::size_t numSubcircuitsForCircuit = numSubcircuits;
       for (std::size_t subcircuitIndex = 0; subcircuitIndex < numSubcircuitsForCircuit; subcircuitIndex++) {
         const auto& bellPairPrepCircuit = preparedCircuitRef[currentIndex++];
@@ -607,6 +639,11 @@ EncodingRunResult CliNR::RunImpl(
           const std::int8_t requiredEigenvalue =
               randomStabilizers[stabilizerIndex].first ? std::int8_t{-1} : std::int8_t{1};
           const auto& measurement = *stabilizerMeasurements[stabilizerIndex];
+          if (analyzed) {
+            auto& analysis = *analyzed->GetOutcomeAnalysis();
+            analysis.acceptance.Require(analysis.outcomes.at(measurement.symbolicOutcomeId.value()),
+                requiredEigenvalue < 0);
+          }
           configurationAcceptanceProbability *= requiredEigenvalue > 0
               ? measurement.plusProbability
               : measurement.minusProbability;
@@ -631,6 +668,18 @@ EncodingRunResult CliNR::RunImpl(
           throw std::runtime_error("CliNR::Run: Teleportation round produced no measurement outcomes");
         }
         const auto correctionCircuit = ConstructCorrectionCircuit(subcircuitIndex, teleportRoundRegister.rbegin()->second);
+        if (analyzed) {
+          const auto& paulis = propagatedTeleportCorrectionPaulis.at(subcircuitIndex);
+          for (std::size_t j = 0; j < logicalQubits.size(); ++j) {
+            for (std::uint16_t block = 0; block < 2; ++block) {
+              auto qubit = logicalQubits[j];
+              qubit.push_back(block);
+              auto difference = analyzed->RegisteredSymbolicOutcome(teleportRoundRegister.rbegin()->first, qubit);
+              difference.constant ^= teleportRoundRegister.rbegin()->second.at(qubit) < 0;
+              analyzed->TrackPauliCorrection(block == 0 ? paulis[j].first : paulis[j].second, difference);
+            }
+          }
+        }
         if constexpr (recordExecution) {
           const auto measurementCycle = teleportRoundRegister.rbegin()->first;
           const auto& paulis = propagatedTeleportCorrectionPaulis.at(subcircuitIndex);
@@ -682,6 +731,16 @@ EncodingRunResult CliNR::RunImpl(
       }
 
       accepted = true;
+      if (analyzed && !analyzed->GetOutcomeAnalysis()->acceptance.IsConsistent()) {
+        throw std::logic_error("Accepted CliNR reference violates symbolic check constraints.");
+      }
+      if constexpr (recordExecution) {
+        if (analyzed) {
+          trace->configurationAveraged = true;
+          trace->acceptanceRank = analyzed->GetOutcomeAnalysis()->acceptance.Rank();
+          trace->notes.push_back("Result averages accepted measurement histories for these faults; gates and outcomes show the seeded reference trajectory.");
+        }
+      }
 
       TrialData trialData;
       trialData.randomSeed = attemptSeed;
@@ -696,7 +755,9 @@ EncodingRunResult CliNR::RunImpl(
           state().Evolve(*measurmentCircuit, faultConfiguration, noise);
           const auto& measurementRegister = state().GetMeasurementRegister().crbegin()->second;
           const auto logicalMeasurementRegister = DecodeLogicalRegister(logicalQubits, measurementRegister);
-          if (observable.second.empty()) {
+          if (analyzed) {
+            trialSample = ConditionalReadout(*analyzed, initialization, observable);
+          } else if (observable.second.empty()) {
             trialSample = ComputeSampleFidelity(initialization, logicalQubits, logicalMeasurementRegister);
           } else {
             trialSample = ComputeSampleObservableExpectation(observable, logicalMeasurementRegister);
@@ -709,9 +770,13 @@ EncodingRunResult CliNR::RunImpl(
           idealObservableState().Evolve(encodedObservableCircuit[0]);
           const auto& measurementRegister = idealObservableState().GetMeasurementRegister().crbegin()->second;
           const auto logicalMeasurementRegister = DecodeLogicalRegister(logicalQubits, measurementRegister);
-          trialSample = ComputeSampleFidelity(initialization, logicalQubits, logicalMeasurementRegister);
+          trialSample = analyzed
+              ? ConditionalReadout(static_cast<const StabilizerState&>(idealObservableState()), initialization, observable)
+              : ComputeSampleFidelity(initialization, logicalQubits, logicalMeasurementRegister);
         } else {
-          const double pauliExpectation = state().PeekPauliExpectation(EncodeObservable(observable));
+          const double pauliExpectation = analyzed
+              ? analyzed->ConditionalPauliExpectation(EncodeObservable(observable))
+              : state().PeekPauliExpectation(EncodeObservable(observable));
           const int eigenspaceSign = observable.first ? -1 : 1;
           trialSample = std::abs(1.0 + (eigenspaceSign * pauliExpectation)) / 2.0;
         }

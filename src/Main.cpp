@@ -22,8 +22,10 @@
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Simulation.hpp>
 #include <Simulation/Utility/DataIO.hpp>
+#include <Simulation/Utility/Strings.hpp>
 #include <Simulation/Visualization/Visualization.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdlib>
 #include <iostream>
@@ -165,7 +167,8 @@ void Simulate(
 
 void Collate(
     const Configurator& cfg) {
-  if (cfg.sweepFactors == std::vector<std::string>{"CircuitDiagrams"}) {
+  if (!cfg.sweepFactors.empty() && std::all_of(cfg.sweepFactors.begin(), cfg.sweepFactors.end(),
+          [](const auto& factor) { return ParseParameterizedIdentifier(factor).first == "CircuitDiagrams"; })) {
     return;
   }
   if (cfg.collate) {

@@ -120,8 +120,9 @@ static std::map<double, std::set<std::size_t>> DiagramStrata(
 }
 
 void VisualizeCircuitDiagrams(
-    const Configurator& cfg) {
-  if (cfg.circuitVisualizationLimit == 0) {
+    const Configurator& cfg,
+    std::size_t limit) {
+  if (limit == 0) {
     return;
   }
   const auto range = std::make_tuple(cfg.minPhysicalMetric, cfg.maxPhysicalMetric, cfg.resolution);
@@ -220,7 +221,7 @@ void VisualizeCircuitDiagrams(
           RenderConceptualCircuit(description, outputDirectory / "Conceptual", cfg.darkMode);
           for (const bool rejected : {false, true}) {
             const std::string source = rejected ? "RejectedSource" : "AcceptedSource";
-            const auto samples = SampleDiagramRecords(inputDirectory / TrialStorageFile(backend, count, rejected ? "rejected_configurations.bin.zst" : "data.bin.zst"), rejected, cfg.circuitVisualizationLimit, rng);
+            const auto samples = SampleDiagramRecords(inputDirectory / TrialStorageFile(backend, count, rejected ? "rejected_configurations.bin.zst" : "data.bin.zst"), rejected, limit, rng);
             for (std::size_t sample = 0; sample < samples.size(); ++sample) {
               auto trace = circuit().encoding().ReplayTrial(circuitConfig, samples[sample],
                   circuit().noise, circuit().decoding, backend);

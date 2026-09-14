@@ -7,6 +7,7 @@
 ////////////////////////////////////////////////////////////
 
 #include "DensityMatrix.hpp"
+#include "OperationBatch.hpp"
 
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Utility/Numeric.hpp>
@@ -201,6 +202,7 @@ void DensityMatrix::S(const std::vector<std::uint64_t>& qubits) {
 }
 
 void DensityMatrix::CNOT(const std::vector<std::uint64_t>& qubits) {
+  OperationBatch::ValidatePairs(qubits);
   for (std::size_t i = 0; i < qubits.size(); i += 2) {
     const int control = CheckedIntegerCast<int>(qubits[i], "DensityMatrix::CNOT control qubit id");
     const int target = CheckedIntegerCast<int>(qubits[i + 1], "DensityMatrix::CNOT target qubit id");
@@ -209,6 +211,7 @@ void DensityMatrix::CNOT(const std::vector<std::uint64_t>& qubits) {
 }
 
 void DensityMatrix::CZ(const std::vector<std::uint64_t>& qubits) {
+  OperationBatch::ValidatePairs(qubits);
   for (std::size_t i = 0; i < qubits.size(); i += 2) {
     const int control = CheckedIntegerCast<int>(qubits[i], "DensityMatrix::CZ control qubit id");
     const int target = CheckedIntegerCast<int>(qubits[i + 1], "DensityMatrix::CZ target qubit id");
@@ -217,6 +220,7 @@ void DensityMatrix::CZ(const std::vector<std::uint64_t>& qubits) {
 }
 
 void DensityMatrix::CY(const std::vector<std::uint64_t>& qubits) {
+  OperationBatch::ValidatePairs(qubits);
   for (std::size_t i = 0; i < qubits.size(); i += 2) {
     const int control = CheckedIntegerCast<int>(qubits[i], "DensityMatrix::CY control qubit id");
     const int target = CheckedIntegerCast<int>(qubits[i + 1], "DensityMatrix::CY target qubit id");
@@ -225,6 +229,7 @@ void DensityMatrix::CY(const std::vector<std::uint64_t>& qubits) {
 }
 
 void DensityMatrix::SWAP(const std::vector<std::uint64_t>& qubits) {
+  OperationBatch::ValidatePairs(qubits);
   for (std::size_t i = 0; i < qubits.size(); i += 2) {
     const int firstQubit = CheckedIntegerCast<int>(qubits[i], "DensityMatrix::SWAP first qubit id");
     const int secondQubit = CheckedIntegerCast<int>(qubits[i + 1], "DensityMatrix::SWAP second qubit id");

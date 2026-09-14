@@ -545,16 +545,15 @@ struct TrialData {
     double trialWeight;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Logical expectation contribution measured for the trial.
+    /// @brief Logical contribution, sampled or conditionally averaged by the encoding.
     ////////////////////////////////////////////////////////////
     double trialExpectation;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Probability that this fault configuration passes all configuration checks.
+    /// @brief Product of required-check probabilities along the sampled internal history.
     ///
-    /// This is the product of the conditional probabilities of the accepted measurement outcomes
-    /// for this configuration. It is metadata about the accepted configuration and is not the
-    /// outer importance-sampling weight.
+    /// Earlier internal branches are already realized; this is not generally the marginalized
+    /// acceptance probability. It is diagnostic metadata, not an importance-sampling weight.
     ////////////////////////////////////////////////////////////
     double configurationAcceptanceProbability = 1.0;
 

@@ -115,15 +115,29 @@ std::unordered_map<QubitCoordinates, std::vector<char>> MWPM::Decode(
     throw std::runtime_error("MWPM::Decode: matching graph is not initialized.");
   }
 
+  if (const auto lift = SingleFaultLift(detectionEvents)) {
+    std::vector<std::uint8_t> parity(rowToObservable.size(), 0);
+    for (const auto row : logicalObservableMatrix.at(*lift)) parity.at(row) = 1;
+    return ObservableRowsToLogicalFlips(parity);
+  }
+
+  // Use the same selected-edge path as diagnostics: equal-cost alternatives can
+  // carry different logical labels, so independently extracting a packed mask is unsafe.
+  std::vector<std::int64_t> selected;
+  pm::decode_detection_events_to_edges_with_edge_correlations(
+      userGraph->get_mwpm_with_search_graph(), detectionEvents, selected);
+  std::set<std::pair<std::size_t, std::size_t>> selectedPairs;
+  for (std::size_t i = 0; i < selected.size(); i += 2) {
+    const auto first = static_cast<std::size_t>(selected[i]);
+    const std::size_t second = selected[i + 1] < 0 ? BoundaryNode() : static_cast<std::size_t>(selected[i + 1]);
+    selectedPairs.emplace(std::min(first, second), std::max(first, second));
+  }
   std::vector<std::uint8_t> observableParity(rowToObservable.size(), 0);
-  pm::Mwpm& mwpm = userGraph->get_mwpm_with_search_graph();
-  pm::total_weight_int weight = 0;
-  pm::decode_detection_events(
-      mwpm,
-      detectionEvents,
-      observableParity.data(),
-      weight,
-      true);
+  for (const auto& [first, second] : selectedPairs) {
+    const auto& node = userGraph->nodes.at(first);
+    const auto& edge = *node.neighbors.at(node.index_of_neighbor(second)).edge_it;
+    for (const auto row : edge.observable_indices) observableParity.at(row) ^= 1;
+  }
   return ObservableRowsToLogicalFlips(observableParity);
 }
 
@@ -139,6 +153,29 @@ std::unordered_map<QubitCoordinates, std::vector<char>> MWPM::DecodeWithDiagnost
   diagnostic = {};
   diagnostic.detectors = rowToDetector;
   diagnostic.flips = DefectsToRows(defects);
+  if (const auto lift = SingleFaultLift(diagnostic.flips)) {
+    diagnostic.singleFaultLift = true;
+    const std::set<std::size_t> selectedEdges(
+        edgeIndicesByColumn.at(*lift).begin(), edgeIndicesByColumn.at(*lift).end());
+    for (std::size_t index = 0; index < edgeSpecs.size(); ++index) {
+      const auto& spec = edgeSpecs[index];
+      DecoderDiagnosticEdge edge;
+      edge.first = spec.firstDetectorNodeID;
+      if (spec.secondDetectorNodeID != BoundaryNode()) edge.second = spec.secondDetectorNodeID;
+      edge.weight = edgeWeights.at(index);
+      edge.selected = selectedEdges.contains(index);
+      for (const auto column : spec.columns) {
+        if (!columnDescriptors[column].syntheticBoundary && effectiveColumnProbabilities[column] > 0)
+          edge.operationLabels.insert(columnDescriptors[column].operationLabel);
+      }
+      diagnostic.edges.push_back(std::move(edge));
+    }
+    std::vector<std::uint8_t> parity(rowToObservable.size(), 0);
+    for (const auto row : logicalObservableMatrix.at(*lift)) parity.at(row) = 1;
+    const auto result = ObservableRowsToLogicalFlips(parity);
+    diagnostic.predictedFlips.insert(result.begin(), result.end());
+    return result;
+  }
   std::vector<std::int64_t> selected;
   if (!diagnostic.flips.empty()) {
     pm::decode_detection_events_to_edges_with_edge_correlations(
@@ -151,28 +188,23 @@ std::unordered_map<QubitCoordinates, std::vector<char>> MWPM::DecodeWithDiagnost
     selectedPairs.emplace(std::min(first, second), std::max(first, second));
   }
   std::vector<std::uint8_t> parity(rowToObservable.size(), 0);
-  for (const auto& edge : userGraph->edges) {
+  for (std::size_t index = 0; index < edgeSpecs.size(); ++index) {
+    const auto& spec = edgeSpecs[index];
     DecoderDiagnosticEdge record;
-    record.first = edge.node1;
-    if (edge.node2 != BoundaryNode()) {
-      record.second = edge.node2;
+    record.first = spec.firstDetectorNodeID;
+    if (spec.secondDetectorNodeID != BoundaryNode()) {
+      record.second = spec.secondDetectorNodeID;
     }
-    record.weight = edge.weight;
-    record.selected = selectedPairs.contains({std::min(edge.node1, edge.node2), std::max(edge.node1, edge.node2)});
+    record.weight = edgeWeights.at(index);
+    record.selected = selectedPairs.contains(representativeGraphEdges.at(index));
     if (record.selected) {
-      for (const auto observable : edge.observable_indices) {
+      for (const auto observable : spec.logicalRows) {
         parity.at(observable) ^= 1;
       }
     }
-    for (const auto& spec : edgeSpecs) {
-      if (std::min(spec.firstDetectorNodeID, spec.secondDetectorNodeID) != std::min(edge.node1, edge.node2) ||
-          std::max(spec.firstDetectorNodeID, spec.secondDetectorNodeID) != std::max(edge.node1, edge.node2)) {
-        continue;
-      }
-      for (const auto column : spec.columns) {
-        if (effectiveColumnProbabilities.at(column) > 0.0 && !columnDescriptors.at(column).syntheticBoundary) {
-          record.operationLabels.insert(columnDescriptors.at(column).operationLabel);
-        }
+    for (const auto column : spec.columns) {
+      if (effectiveColumnProbabilities.at(column) > 0.0 && !columnDescriptors.at(column).syntheticBoundary) {
+        record.operationLabels.insert(columnDescriptors.at(column).operationLabel);
       }
     }
     diagnostic.edges.push_back(std::move(record));
@@ -190,6 +222,7 @@ void MWPM::RefreshDecoderWeights(
 
 void MWPM::ClearTopology() {
   userGraph.reset();
+  representativeGraphEdges.clear();
   detectorToRow.clear();
   rowToDetector.clear();
   observableToRow.clear();
@@ -411,12 +444,44 @@ void MWPM::BuildUserGraph() {
   }
   userGraph = CreateUserGraph(
       edgeWeights,
-      effectiveColumnProbabilities);
+      effectiveColumnProbabilities, &representativeGraphEdges);
+  BuildSingleFaultLifts();
+}
+
+void MWPM::BuildSingleFaultLifts() {
+  singleFaultLifts.clear();
+  bool nonGraphlike = false;
+  for (std::size_t column = 0; column < detectorRowsByColumn.size(); ++column) {
+    if (columnDescriptors[column].syntheticBoundary || effectiveColumnProbabilities[column] <= 0) continue;
+    const auto& rows = detectorRowsByColumn[column];
+    std::map<DetectorFamily, std::size_t> counts;
+    for (const auto row : rows) {
+      if (++counts[rowToDetector.at(row).family] > 2) nonGraphlike = true;
+    }
+  }
+  if (!nonGraphlike) return;
+  for (std::size_t column = 0; column < detectorRowsByColumn.size(); ++column) {
+    const auto& rows = detectorRowsByColumn[column];
+    if (rows.empty() || columnDescriptors[column].syntheticBoundary || effectiveColumnProbabilities[column] <= 0) continue;
+    const std::vector<std::uint64_t> key(rows.begin(), rows.end());
+    auto [it, inserted] = singleFaultLifts.try_emplace(key, column);
+    if (!inserted && it->second && logicalObservableMatrix.at(*it->second) != logicalObservableMatrix[column]) {
+      it->second.reset();
+    }
+  }
+}
+
+std::optional<std::size_t> MWPM::SingleFaultLift(const std::vector<std::uint64_t>& rows) const {
+  auto key = rows;
+  std::sort(key.begin(), key.end());
+  const auto it = singleFaultLifts.find(key);
+  return it == singleFaultLifts.end() ? std::nullopt : it->second;
 }
 
 std::unique_ptr<pm::UserGraph> MWPM::CreateUserGraph(
     const std::vector<double>& weights,
-    const std::vector<double>& columnProbabilities) const {
+    const std::vector<double>& columnProbabilities,
+    std::vector<std::pair<std::uint64_t, std::uint64_t>>* representatives) const {
   if (weights.size() != edgeSpecs.size()) {
     throw std::invalid_argument("MWPM::CreateUserGraph: edge weight count mismatch.");
   }
@@ -514,6 +579,7 @@ std::unique_ptr<pm::UserGraph> MWPM::CreateUserGraph(
       *graph,
       representativeEdges,
       columnProbabilities);
+  if (representatives) *representatives = std::move(representativeEdges);
   return graph;
 }
 

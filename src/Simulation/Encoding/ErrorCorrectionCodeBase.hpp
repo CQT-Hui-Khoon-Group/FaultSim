@@ -125,12 +125,14 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @param decoding Decoder registry (must be initialized when MWPM is requested).
     /// @param state Simulator after body and observable evolution.
     /// @param observable Pauli operator row used for readout axes.
+    /// @param initialization Preparation axes for fidelity readout; omitted entries mean +Z.
     /// @return Map from decoder identifier to logical-qubit outcome signs (+1 / -1).
     ////////////////////////////////////////////////////////////
     virtual std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>> DecodeLogicalRegisters(
         Decoding& decoding,
         const Simulator& state,
-        const PauliOperator& observable) = 0;
+        const PauliOperator& observable,
+        const PauliEigenstate& initialization = {}) = 0;
 
     ////////////////////////////////////////////////////////////
     /// @brief Joint Pauli observable expectation per decoder on @p state.
@@ -218,6 +220,11 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @brief Non-owning reference valid only inside the synchronized outcome-extraction scope.
     ////////////////////////////////////////////////////////////
     const Simulator* activeFaultOutcomeReferenceState = nullptr;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Preparation/readout key valid only during synchronized fault extraction.
+    ////////////////////////////////////////////////////////////
+    const std::pair<PauliEigenstate, PauliOperator>* activeFaultOutcomeReadout = nullptr;
 
     ////////////////////////////////////////////////////////////
     /// @brief Maps a logical Pauli observable to physical coordinates for @c PeekPauliExpectation.
@@ -449,7 +456,24 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     ///////////////////////////////////////////
     mutable std::vector<FaultEvent> faultOutcomes;
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Decode with the current trial's noise and preparation/readout context.
+    /// @param decoding Configured algorithmic decoders.
+    /// @param defects Observed detector flips.
+    /// @param initialization Logical preparation.
+    /// @param observable Logical readout; empty denotes fidelity.
+    /// @return Logical correction/parity tags in each decoder's convention, keyed by decoder.
+    ////////////////////////////////////////////////////////////
+    std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>> DecodeReadoutContext(
+        Decoding& decoding, const std::vector<Detector>& defects,
+        const PauliEigenstate& initialization, const PauliOperator& observable);
+
   private:
+    ////////////////////////////////////////////////////////////
+    /// @brief Noise context scoped to a running trial; null for standalone readout calls.
+    ////////////////////////////////////////////////////////////
+    const Noise* readoutNoise = nullptr;
+
     ////////////////////////////////////////////////////////////
     /// @brief Shared production/diagnostic execution; recording is compiled out for production.
     ////////////////////////////////////////////////////////////

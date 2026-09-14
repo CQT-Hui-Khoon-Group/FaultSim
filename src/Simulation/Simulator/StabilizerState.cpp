@@ -13,6 +13,7 @@
 ////////////////////////////////////////////////////////////
 
 #include "StabilizerState.hpp"
+#include "OperationBatch.hpp"
 
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Utility/Numeric.hpp>
@@ -53,6 +54,86 @@ void StabilizerState::ReseedMeasurementRNG(
 
 uint64_t StabilizerState::GetNumQubits() const {
   return state.inv_state.num_qubits;
+}
+
+void StabilizerState::EnableOutcomeAnalysis(bool enabled) {
+  if (ConditionedMeasurementsActive()) throw std::logic_error("Cannot change analysis during a measurement session.");
+  if (enabled) outcomeAnalysis.emplace(GetNumQubits());
+  else outcomeAnalysis.reset();
+}
+
+const AffineBit& StabilizerState::SymbolicOutcome(const QubitCoordinates& qubit) const {
+  if (!outcomeAnalysis) throw std::logic_error("Outcome analysis is disabled.");
+  return outcomeAnalysis->Latest(qubitCoordinateToID.at(qubit));
+}
+
+const AffineBit& StabilizerState::RegisteredSymbolicOutcome(std::uint64_t cycle, const QubitCoordinates& qubit) const {
+  if (!outcomeAnalysis) throw std::logic_error("Outcome analysis is disabled.");
+  return outcomeAnalysis->outcomes.at(outcomeAnalysis->registered.at(cycle).at(qubitCoordinateToID.at(qubit)));
+}
+
+void StabilizerState::TrackPauliCorrection(const PauliOperator& pauli, const AffineBit& difference) {
+  if (!outcomeAnalysis) throw std::logic_error("Outcome analysis is disabled.");
+  for (const auto& [coordinate, basis] : pauli.second) {
+    const auto q = qubitCoordinateToID.at(coordinate);
+    if (basis == 'X' || basis == 'Y') outcomeAnalysis->x[q] ^= difference;
+    if (basis == 'Z' || basis == 'Y') outcomeAnalysis->z[q] ^= difference;
+  }
+}
+
+double StabilizerState::ConditionalPauliExpectation(const PauliOperator& pauli) const {
+  if (!outcomeAnalysis) throw std::logic_error("Outcome analysis is disabled.");
+  if (!outcomeAnalysis->acceptance.IsConsistent()) throw std::logic_error("No accepted histories.");
+  const double reference = PeekPauliExpectation(pauli) * (pauli.first ? -1.0 : 1.0);
+  if (reference == 0.0) return 0.0;
+  AffineBit negative{reference < 0.0, {}};
+  for (const auto& [coordinate, basis] : pauli.second) {
+    if (basis != 'I') negative ^= outcomeAnalysis->Anticommutes(qubitCoordinateToID.at(coordinate), basis);
+  }
+  auto joint = outcomeAnalysis->acceptance;
+  joint.Require(negative, true);
+  return 1.0 - 2.0 * joint.ProbabilityGiven(outcomeAnalysis->acceptance);
+}
+
+void StabilizerState::ConjugateOutcomeFrame(stim::GateType gate, const std::vector<std::uint64_t>& qubits) {
+  if (!outcomeAnalysis || qubits.empty()) return;
+  const auto tableau = stim::GATE_DATA[gate].tableau<stim::MAX_BITWORD_WIDTH>();
+  const auto width = tableau.num_qubits;
+  if (qubits.size() % width != 0) throw std::logic_error("Invalid symbolic Clifford targets.");
+  for (std::size_t offset = 0; offset < qubits.size(); offset += width) {
+    std::array<AffineBit, 2> x, z;
+    for (std::size_t input = 0; input < width; ++input) {
+      const auto q = qubits[offset + input];
+      for (std::size_t output = 0; output < width; ++output) {
+        if (tableau.xs[input].xs[output]) x[output] ^= outcomeAnalysis->x.at(q);
+        if (tableau.xs[input].zs[output]) z[output] ^= outcomeAnalysis->x.at(q);
+        if (tableau.zs[input].xs[output]) x[output] ^= outcomeAnalysis->z.at(q);
+        if (tableau.zs[input].zs[output]) z[output] ^= outcomeAnalysis->z.at(q);
+      }
+    }
+    for (std::size_t output = 0; output < width; ++output) {
+      outcomeAnalysis->x.at(qubits[offset + output]) = std::move(x[output]);
+      outcomeAnalysis->z.at(qubits[offset + output]) = std::move(z[output]);
+    }
+  }
+}
+
+void StabilizerState::ApplyAnalyzedReset(stim::GateType measurement, const std::vector<std::uint64_t>& qubits) {
+  for (const auto q : qubits) {
+    ++resetMeasurementDepth;
+    std::int8_t outcome;
+    try { outcome = ApplyStimMeasurement(measurement, {q}).front(); }
+    catch (...) { --resetMeasurementDepth; throw; }
+    --resetMeasurementDepth;
+    if (outcome < 0) {
+      if (measurement == stim::GateType::MX) Z({q});
+      else X({q});
+    }
+    // The target is now a fixed product eigenstate. Its relative Pauli is
+    // removable; kickback dependencies on the other targets remain intact.
+    outcomeAnalysis->x.at(q) = {};
+    outcomeAnalysis->z.at(q) = {};
+  }
 }
 
 std::vector<PauliOperator> StabilizerState::GetStabilizerGenerators(
@@ -304,6 +385,7 @@ void StabilizerState::ApplyPreparedOperation(
   const auto& native = static_cast<const PreparedStabilizerCircuit&>(circuit).operations[operation.index];
   if (native.gate && !native.targets.empty()) {
     state.do_gate({*native.gate, {}, native.targets, ""});
+    ConjugateOutcomeFrame(*native.gate, operation.qubits);
   } else {
     SimulatorBase::ApplyPreparedOperation(circuit, operation, measurements);
   }
@@ -466,6 +548,7 @@ void StabilizerState::AddQubits(const std::uint64_t additionalQubits) {
   }
   const std::size_t newCount = state.inv_state.num_qubits + additionalQubits;
   state.ensure_large_enough_for_qubits(newCount);
+  if (outcomeAnalysis) outcomeAnalysis->Resize(newCount);
 }
 
 void StabilizerState::H(const std::vector<std::uint64_t>& qubits) {
@@ -526,6 +609,9 @@ void StabilizerState::Y(const std::vector<std::uint64_t>& qubits) {
 }
 
 void StabilizerState::RZ(const std::vector<std::uint64_t>& qubits) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 1,
+      [this](const auto& occurrence) { RZ(occurrence); })) return;
+  if (outcomeAnalysis) { ApplyAnalyzedReset(stim::GateType::M, qubits); return; }
   if (ConditionedMeasurementsActive()) {
     SimulatorBase::RZ(qubits);
     return;
@@ -537,6 +623,9 @@ void StabilizerState::RZ(const std::vector<std::uint64_t>& qubits) {
 }
 
 void StabilizerState::RX(const std::vector<std::uint64_t>& qubits) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 1,
+      [this](const auto& occurrence) { RX(occurrence); })) return;
+  if (outcomeAnalysis) { ApplyAnalyzedReset(stim::GateType::MX, qubits); return; }
   if (ConditionedMeasurementsActive()) {
     SimulatorBase::RX(qubits);
     return;
@@ -548,6 +637,9 @@ void StabilizerState::RX(const std::vector<std::uint64_t>& qubits) {
 }
 
 void StabilizerState::RY(const std::vector<std::uint64_t>& qubits) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 1,
+      [this](const auto& occurrence) { RY(occurrence); })) return;
+  if (outcomeAnalysis) { ApplyAnalyzedReset(stim::GateType::MY, qubits); return; }
   if (ConditionedMeasurementsActive()) {
     SimulatorBase::RY(qubits);
     return;
@@ -711,12 +803,14 @@ void StabilizerState::ApplyStimSingleQubitGate(
   }
 
   state.do_gate({gate, {}, targets, ""});
+  ConjugateOutcomeFrame(gate, qubits);
 }
 
 void StabilizerState::ApplyStimTwoQubitGate(
     stim::GateType gate,
     const std::vector<std::uint64_t>& qubits,
     const char* operationLabel) {
+  OperationBatch::ValidatePairs(qubits);
   if (qubits.size() % 2 != 0) {
     throw std::invalid_argument(
         std::string(operationLabel) +
@@ -735,6 +829,7 @@ void StabilizerState::ApplyStimTwoQubitGate(
   }
 
   state.do_gate({gate, {}, targets, ""});
+  ConjugateOutcomeFrame(gate, qubits);
 }
 
 void StabilizerState::RecordResetMeasurements(
@@ -750,7 +845,7 @@ std::vector<std::int8_t> StabilizerState::ApplyStimMeasurement(
   std::vector<std::int8_t> outcomes;
   outcomes.reserve(qubits.size());
 
-  if (gate == stim::GateType::M && !ConditionedMeasurementsActive()) {
+  if (gate == stim::GateType::M && !ConditionedMeasurementsActive() && !outcomeAnalysis) {
     std::vector<std::uint32_t> targets;
     targets.reserve(qubits.size());
     bool requiresCollapse = false;
@@ -812,7 +907,7 @@ std::vector<std::int8_t> StabilizerState::ApplyStimMeasurement(
         plusProbability,
         minusProbability);
 
-    if (!control.forcedMeasurementEigenvalue.has_value()) {
+    if (!control.forcedMeasurementEigenvalue.has_value() && !outcomeAnalysis) {
       const stim::GateTarget measurementTarget{target};
       state.do_gate({gate, {}, &measurementTarget, ""});
       const bool measuredOne = state.measurement_record.storage.back();
@@ -854,6 +949,21 @@ std::vector<std::int8_t> StabilizerState::ApplyStimMeasurement(
       state.paulis(measurement.second);
       measuredOne = control.forcedMeasurementEigenvalue.value() < 0;
       state.measurement_record.storage.back() = measuredOne;
+    }
+    if (outcomeAnalysis) {
+      const char basis = gate == stim::GateType::MX ? 'X' : (gate == stim::GateType::MY ? 'Y' : 'Z');
+      auto expression = outcomeAnalysis->Anticommutes(target, basis);
+      expression.constant ^= measuredOne;
+      if (measurement.second.num_qubits != 0) {
+        const auto branch = outcomeAnalysis->NewVariable();
+        expression ^= branch;
+        for (std::size_t q = 0; q < measurement.second.num_qubits; ++q) {
+          if (measurement.second.xs[q]) outcomeAnalysis->x[q] ^= branch;
+          if (measurement.second.zs[q]) outcomeAnalysis->z[q] ^= branch;
+        }
+      }
+      if (!control.resetMeasurement) outcomeAnalysis->latest.at(target) = outcomeAnalysis->outcomes.size();
+      outcomeAnalysis->outcomes.push_back(std::move(expression));
     }
     outcomes.push_back(CompleteMeasurement(
         control,

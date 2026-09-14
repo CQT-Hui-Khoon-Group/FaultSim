@@ -46,8 +46,9 @@ void Visualization(
     const Configurator& cfg) {
   for (const auto& sweepFactor : cfg.sweepFactors) {
     const auto [sweepFactorRoot, sweepFactorAttribute] = ParseParameterizedIdentifier(sweepFactor);
-    if (sweepFactor == "CircuitDiagrams") {
-      VisualizeCircuitDiagrams(cfg);
+    if (sweepFactorRoot == "CircuitDiagrams") {
+      VisualizeCircuitDiagrams(cfg, RemoveWhitespace(sweepFactor) == "CircuitDiagrams"
+          ? 10 : ParseSize(sweepFactorAttribute, "SweepFactors CircuitDiagrams"));
     } else if (sweepFactorRoot == "ChannelInfidelity") {
       RequireExactPhysicalSweepFactor(sweepFactor, sweepFactorRoot, sweepFactorAttribute);
       VisualizeChannelInfidelitySweepCurves(

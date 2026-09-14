@@ -7,6 +7,7 @@
 ////////////////////////////////////////////////////////////
 
 #include "StateVector.hpp"
+#include "OperationBatch.hpp"
 
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Utility/Numeric.hpp>
@@ -205,6 +206,7 @@ void StateVector::S(const std::vector<std::uint64_t>& qubits) {
 }
 
 void StateVector::CNOT(const std::vector<std::uint64_t>& qubits) {
+  OperationBatch::ValidatePairs(qubits);
   for (std::size_t i = 0; i < qubits.size(); i += 2) {
     const int control = CheckedIntegerCast<int>(qubits[i], "StateVector::CNOT control qubit id");
     const int target = CheckedIntegerCast<int>(qubits[i + 1], "StateVector::CNOT target qubit id");
@@ -213,6 +215,7 @@ void StateVector::CNOT(const std::vector<std::uint64_t>& qubits) {
 }
 
 void StateVector::CZ(const std::vector<std::uint64_t>& qubits) {
+  OperationBatch::ValidatePairs(qubits);
   for (std::size_t i = 0; i < qubits.size(); i += 2) {
     const int control = CheckedIntegerCast<int>(qubits[i], "StateVector::CZ control qubit id");
     const int target = CheckedIntegerCast<int>(qubits[i + 1], "StateVector::CZ target qubit id");
@@ -221,6 +224,7 @@ void StateVector::CZ(const std::vector<std::uint64_t>& qubits) {
 }
 
 void StateVector::CY(const std::vector<std::uint64_t>& qubits) {
+  OperationBatch::ValidatePairs(qubits);
   for (std::size_t i = 0; i < qubits.size(); i += 2) {
     const int control = CheckedIntegerCast<int>(qubits[i], "StateVector::CY control qubit id");
     const int target = CheckedIntegerCast<int>(qubits[i + 1], "StateVector::CY target qubit id");
@@ -229,6 +233,7 @@ void StateVector::CY(const std::vector<std::uint64_t>& qubits) {
 }
 
 void StateVector::SWAP(const std::vector<std::uint64_t>& qubits) {
+  OperationBatch::ValidatePairs(qubits);
   for (std::size_t i = 0; i < qubits.size(); i += 2) {
     const int firstQubit = CheckedIntegerCast<int>(qubits[i], "StateVector::SWAP first qubit id");
     const int secondQubit = CheckedIntegerCast<int>(qubits[i + 1], "StateVector::SWAP second qubit id");

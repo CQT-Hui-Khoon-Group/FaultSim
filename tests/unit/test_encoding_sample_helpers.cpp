@@ -51,9 +51,9 @@ TEST(EncodingSampleHelpers, ComputeSampleFidelity_mismatch) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify compute sample fidelity random outcome halves.
+/// @brief Random measurements contribute their sampled sign to joint survival.
 ////////////////////////////////////////////////////////////
-TEST(EncodingSampleHelpers, ComputeSampleFidelity_randomOutcomeHalves) {
+TEST(EncodingSampleHelpers, ComputeSampleFidelity_randomOutcomeUsesSign) {
   None encoding("", "StabilizerState");
   const QubitCoordinates q0{0};
   const QubitCoordinates q1{1};
@@ -70,7 +70,7 @@ TEST(EncodingSampleHelpers, ComputeSampleFidelity_randomOutcomeHalves) {
 
   EXPECT_DOUBLE_EQ(
       encoding.ComputeSampleFidelity(initialization, qubitsToCheck, measurementRegister),
-      0.5);
+      1.0);
 }
 
 ////////////////////////////////////////////////////////////

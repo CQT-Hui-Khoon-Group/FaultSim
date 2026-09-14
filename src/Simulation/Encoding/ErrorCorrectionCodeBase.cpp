@@ -41,6 +41,24 @@ ErrorCorrectionCodeBase::ErrorCorrectionCodeBase(
   distancePreservingDecoderIdentifiers.insert("MWPM");
 }
 
+std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>>
+ErrorCorrectionCodeBase::DecodeReadoutContext(
+    Decoding& decoding, const std::vector<Detector>& defects,
+    const PauliEigenstate& initialization, const PauliOperator& observable) {
+  if (readoutNoise != nullptr) {
+    const auto init = circuitConfigurations.find(initialization);
+    if (init != circuitConfigurations.end()) {
+      for (const auto& [configuredObservable, circuitConfig] : init->second) {
+        if (configuredObservable == observable) {
+          return decoding.DecodeWithContext(*this, *readoutNoise, circuitConfig, defects);
+        }
+      }
+    }
+    throw std::runtime_error("Decoder readout has no matching circuit configuration");
+  }
+  return decoding.Decode(defects);
+}
+
 EncodingRunResult ErrorCorrectionCodeBase::Run(
     Noise& noise, Decoding& decoding, const std::string& simulatorIdentifier) {
   return RunImpl<false>(noise, decoding, simulatorIdentifier, nullptr);
@@ -70,6 +88,10 @@ CircuitExecutionTrace ErrorCorrectionCodeBase::TraceFaultConfiguration(
       trace.expectations[decoder] = found->second.trialExpectation;
     }
   }
+  const auto requestedDecoders = decoding.GetDecoderIdentifiers();
+  std::erase_if(trace.decoders, [&](const auto& entry) {
+    return std::find(requestedDecoders.begin(), requestedDecoders.end(), entry.first) == requestedDecoders.end();
+  });
   CompleteCircuitTrace(trace);
   return trace;
 }
@@ -82,6 +104,13 @@ EncodingRunResult ErrorCorrectionCodeBase::RunImpl(
   }
 
   EncodingRunResult results;
+
+  struct ReadoutContextGuard {
+    const Noise*& slot;
+    const Noise* previous;
+    ~ReadoutContextGuard() { slot = previous; }
+  } readoutContextGuard{readoutNoise, readoutNoise};
+  readoutNoise = &noise;
 
   const auto& encodedCircuitRef = encodedCircuit;
   SampledFaultConfiguration faultConfiguration;
@@ -137,7 +166,7 @@ EncodingRunResult ErrorCorrectionCodeBase::RunImpl(
       if (noisyObservables) {
         const auto& observableMeasurmentCircuits = prepared.batches.back();
         state().Evolve(*observableMeasurmentCircuits, faultConfiguration, noise);
-        const auto& decoderLogicalRegister = DecodeLogicalRegisters(decoding, state, observable);
+        const auto& decoderLogicalRegister = DecodeLogicalRegisters(decoding, state, observable, initialization);
         for (const auto& [decoderIdentifier, logicalRegister] : decoderLogicalRegister) {
           double trialSample = 0.0;
           if (observable.second.empty()) {
@@ -155,7 +184,7 @@ EncodingRunResult ErrorCorrectionCodeBase::RunImpl(
         for (const auto& observableMeasurmentCircuit : observableMeasurmentCircuits) {
           state().Evolve(observableMeasurmentCircuit);
         }
-        const auto& decoderLogicalRegister = DecodeLogicalRegisters(decoding, state, observable);
+        const auto& decoderLogicalRegister = DecodeLogicalRegisters(decoding, state, observable, initialization);
         for (const auto& [decoderIdentifier, logicalRegister] : decoderLogicalRegister) {
           trialData.trialExpectation = ComputeSampleFidelity(initialization, logicalQubits, logicalRegister);
           results.acceptedTrials[decoderIdentifier][circuitConfig] = trialData;
@@ -187,6 +216,9 @@ void ErrorCorrectionCodeBase::ResolveFaultOutcomeLogicalMeasurements(
     Simulator& state,
     const PauliEigenstate& initialization) const {
   for (const auto& logicalQubit : logicalQubits) {
+    if (UsesReadoutParityFaultModel() && activeFaultOutcomeReadout != nullptr &&
+        !activeFaultOutcomeReadout->second.second.empty() &&
+        !activeFaultOutcomeReadout->second.second.contains(logicalQubit)) continue;
     const auto it = initialization.find(logicalQubit);
     const char axis = it == initialization.end() ? 'Z' : it->second.first;
     const auto pauli = EncodeObservable({false, {{logicalQubit, axis}}});
@@ -453,16 +485,36 @@ std::vector<FaultOutcome> ErrorCorrectionCodeBase::BuildFaultConfigurationOutcom
     const Simulator& referenceState,
     std::mutex& extractionMutex) {
 
+  const auto MakeReferenceState = [&]() {
+    if (!noisyInitalization) return referenceState;
+    if (UsesReadoutParityFaultModel()) {
+      // Noisy preparation is already part of encodedCircuit, just as in RunImpl.
+      Simulator state(simulatorIdentifier, encodedQubitCount);
+      state().RegisterQubits(preparedEncodedCircuits.at(initialization)->coordinates);
+      return state;
+    }
+    return EncodeState(referenceInitialization, const_cast<Noise&>(noise), simulatorIdentifier);
+  };
+
+  // Calibrate observable flips in the requested output basis, not the input basis.
+  // The noiseless readout fixes signs changed by logical Clifford gates (e.g. St).
+  std::optional<Simulator> cleanReadout;
+  if (UsesReadoutParityFaultModel() && !observable.second.empty()) {
+    cleanReadout = MakeReferenceState();
+    for (const auto& cycle : encodedCircuit) (*cleanReadout)().Evolve(cycle);
+    if (!noisyObservables) {
+      for (const auto& batch : encodedIdealObservableCircuits.at({initialization, observable}))
+        (*cleanReadout)().Evolve(batch);
+    }
+  }
+
   const auto SimulateBranch = [&](const std::vector<bool>& forcedOutcomes) {
-    Simulator state(simulatorIdentifier, encodedQubitCount);
+    Simulator state = MakeReferenceState();
     if (!noisyInitalization) {
-      state = referenceState;
       const auto& priorMeasurements = state().GetMeasurementRegister();
-      if (!priorMeasurements.empty()) {
+      if (!UsesReadoutParityFaultModel() && !priorMeasurements.empty()) {
         state().SetCycleIndex(priorMeasurements.rbegin()->first + 1);
       }
-    } else {
-      state = EncodeState(referenceInitialization, const_cast<Noise&>(noise), simulatorIdentifier);
     }
 
     std::vector<std::int8_t> forcedEigenvalues;
@@ -494,16 +546,27 @@ std::vector<FaultOutcome> ErrorCorrectionCodeBase::BuildFaultConfigurationOutcom
     {
       std::lock_guard lock(extractionMutex);
       const auto* previousReference = activeFaultOutcomeReferenceState;
+      const auto* previousReadout = activeFaultOutcomeReadout;
+      const std::pair readoutKey{initialization, observable};
       activeFaultOutcomeReferenceState = noisyInitalization ? nullptr : &referenceState;
+      activeFaultOutcomeReadout = &readoutKey;
       try {
         outcome.detectors = ExtractDecoderDetectorFlips(state, referenceInitialization);
-        ResolveFaultOutcomeLogicalMeasurements(state, referenceInitialization);
-        outcome.observables = ExtractObservableFlips(state, referenceInitialization);
+        PauliEigenstate readoutReference = referenceInitialization;
+        if (cleanReadout) for (const auto& [qubit, axis] : observable.second) {
+          const auto pauli = EncodeObservable({false, {{qubit, axis}}});
+          const double referenceExpectation = (pauli.first ? -1.0 : 1.0) * (*cleanReadout)().PeekPauliExpectation(pauli);
+          readoutReference[qubit] = {axis, referenceExpectation >= 0.0};
+        }
+        ResolveFaultOutcomeLogicalMeasurements(state, readoutReference);
+        outcome.observables = ExtractObservableFlips(state, readoutReference);
       } catch (...) {
         activeFaultOutcomeReferenceState = previousReference;
+        activeFaultOutcomeReadout = previousReadout;
         throw;
       }
       activeFaultOutcomeReferenceState = previousReference;
+      activeFaultOutcomeReadout = previousReadout;
     }
     return std::pair{
         std::move(outcome),
@@ -766,7 +829,13 @@ std::vector<FaultOutcome> ErrorCorrectionCodeBase::ComputeFaultConfigurationOutc
   }
   const std::string simulatorIdentifier = "StabilizerState";
   Simulator referenceState(simulatorIdentifier, encodedQubitCount);
-  if (!noisyInitalization) referenceState = EncodeState(initialization, const_cast<Noise&>(noise), simulatorIdentifier);
+  if (!noisyInitalization) {
+    // Reuse the execution preparation: rebuilding it can change projection-round
+    // metadata and the number of trailing correction cycles.
+    referenceState = UsesReadoutParityFaultModel()
+        ? encodedIdealInitalizationStates.at(initialization)
+        : EncodeState(initialization, const_cast<Noise&>(noise), simulatorIdentifier);
+  }
   std::mutex extractionMutex;
   return BuildFaultConfigurationOutcomes(
       faultConfiguration, noise, initialization, initialization, observable,
@@ -781,7 +850,9 @@ std::vector<FaultEvent> ErrorCorrectionCodeBase::ComputeFaultOutcomes(
   PauliEigenstate referenceInitialization = initialization;
   Simulator referenceState(simulatorIdentifier, encodedQubitCount);
   if (!noisyInitalization) {
-    referenceState = EncodeState(referenceInitialization, const_cast<Noise&>(noise), simulatorIdentifier);
+    referenceState = UsesReadoutParityFaultModel()
+        ? encodedIdealInitalizationStates.at(referenceInitialization)
+        : EncodeState(referenceInitialization, const_cast<Noise&>(noise), simulatorIdentifier);
   }
 
   const auto& localizedSchedule = noise.localization().GetEncodedLocalizedSchedule();
@@ -1537,7 +1608,7 @@ std::string BuildFaultOutcomeContextCacheKey(
     const PauliEigenstate& initialization,
     const PauliOperator& observable) {
   const std::string observableContext = observable.second.empty() ? std::string("Fidelity") :
-      (encoding.HasNoisyObservables() ?
+      ((encoding.HasNoisyObservables() || encoding.UsesReadoutParityFaultModel()) ?
           BuildDenseObservableCacheKey(encoding.GetLogicalQubits(), observable) :
           std::string("PauliFrame"));
   return noise.localization().GetLocalizationIdentifier(true) + "|" +
@@ -1570,7 +1641,7 @@ std::vector<std::tuple<PauliEigenstate, PauliOperator, std::string>> ResolveFaul
         continue;
       }
       const std::string observableContext = observable.second.empty() ? std::string("Fidelity") :
-          (encoding.HasNoisyObservables() ?
+      ((encoding.HasNoisyObservables() || encoding.UsesReadoutParityFaultModel()) ?
               BuildDenseObservableCacheKey(encoding.GetLogicalQubits(), observable) :
               std::string("PauliFrame"));
       const std::string contextKey = BuildDecodingCircuitCacheKey(configuredCircuitIdentifier) + "|" +
@@ -1591,7 +1662,7 @@ std::vector<std::tuple<PauliEigenstate, PauliOperator, std::string>> ResolveFaul
     for (const auto& [observable, configuredCircuitIdentifier] : observableConfigs) {
       (void)configuredCircuitIdentifier;
       const std::string observableContext = observable.second.empty() ? std::string("Fidelity") :
-          (encoding.HasNoisyObservables() ?
+      ((encoding.HasNoisyObservables() || encoding.UsesReadoutParityFaultModel()) ?
               BuildDenseObservableCacheKey(encoding.GetLogicalQubits(), observable) :
               std::string("PauliFrame"));
       const std::string contextKey = BuildDecodingCircuitCacheKey(circuitIdentifier) + "|" +
@@ -1614,11 +1685,12 @@ std::filesystem::path BuildFaultOutcomeCachePath(
     const PauliEigenstate& initialization,
     const PauliOperator& observable) {
   const std::string observableContext = observable.second.empty() ? std::string("Fidelity") :
-      (encoding.HasNoisyObservables() ?
+      ((encoding.HasNoisyObservables() || encoding.UsesReadoutParityFaultModel()) ?
           BuildDenseObservableCacheKey(encoding.GetLogicalQubits(), observable) :
           std::string("PauliFrame"));
   return GetEncodingsPath() /
       encoding.GetEncodingIdentifier(true) /
+      "ExplicitReadout" /
       noise.localization().GetLocalizationIdentifier(true) /
       BuildDecodingCircuitCacheKey(circuitIdentifier) /
       BuildFaultOutcomeModelCacheKey(noise) /
@@ -1638,11 +1710,12 @@ std::filesystem::path BuildMWPMTopologyCacheRoot(
     const PauliEigenstate& initialization,
     const PauliOperator& observable) {
   const std::string observableContext = observable.second.empty() ? std::string("Fidelity") :
-      (encoding.HasNoisyObservables() ?
+      ((encoding.HasNoisyObservables() || encoding.UsesReadoutParityFaultModel()) ?
           BuildDenseObservableCacheKey(encoding.GetLogicalQubits(), observable) :
           std::string("PauliFrame"));
   return GetEncodingsPath() /
       encoding.GetEncodingIdentifier(true) /
+      "ExplicitReadout" /
       noise.localization().GetLocalizationIdentifier(true) /
       BuildDecodingCircuitCacheKey(circuitIdentifier) /
       BuildNoiseChannelCacheKey(noise) /
@@ -1662,7 +1735,7 @@ std::string BuildMWPMTopologyCacheContextKey(
     const PauliEigenstate& initialization,
     const PauliOperator& observable) {
   const std::string observableContext = observable.second.empty() ? std::string("Fidelity") :
-      (encoding.HasNoisyObservables() ?
+      ((encoding.HasNoisyObservables() || encoding.UsesReadoutParityFaultModel()) ?
           BuildDenseObservableCacheKey(encoding.GetLogicalQubits(), observable) :
           std::string("PauliFrame"));
   return encoding.GetEncodingIdentifier(true) + "|" +

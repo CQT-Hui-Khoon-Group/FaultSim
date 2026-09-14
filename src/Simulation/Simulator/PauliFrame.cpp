@@ -12,6 +12,7 @@
 ////////////////////////////////////////////////////////////
 
 #include "PauliFrame.hpp"
+#include "OperationBatch.hpp"
 
 #include <Simulation/Noise/Channel/ChannelCalculations.hpp>
 
@@ -366,6 +367,7 @@ void PauliFrame::HVZ(const std::vector<std::uint64_t>& qubitIDs) {
 }
 
 void PauliFrame::CNOT(const std::vector<std::uint64_t>& qubitIDs) {
+  OperationBatch::ValidatePairs(qubitIDs);
   if (qubitIDs.size() % 2 != 0) {
     throw std::invalid_argument("PauliFrame::CNOT: controlTargets must be pairs");
   }
@@ -384,6 +386,8 @@ void PauliFrame::CNOT(const std::vector<std::uint64_t>& qubitIDs) {
 }
 
 void PauliFrame::CZ(const std::vector<std::uint64_t>& qubitIDs) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubitIDs, 2,
+      [this](const auto& occurrence) { CZ(occurrence); })) return;
   if (qubitIDs.size() % 2 != 0) {
     throw std::invalid_argument("PauliFrame::CZ: controlTargets must be pairs");
   }
@@ -398,6 +402,8 @@ void PauliFrame::CZ(const std::vector<std::uint64_t>& qubitIDs) {
 }
 
 void PauliFrame::CY(const std::vector<std::uint64_t>& qubitIDs) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubitIDs, 2,
+      [this](const auto& occurrence) { CY(occurrence); })) return;
   if (qubitIDs.size() % 2 != 0) {
     throw std::invalid_argument("PauliFrame::CY: controlTargets must be pairs");
   }
@@ -412,6 +418,8 @@ void PauliFrame::CY(const std::vector<std::uint64_t>& qubitIDs) {
 }
 
 void PauliFrame::XCY(const std::vector<std::uint64_t>& qubitIDs) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubitIDs, 2,
+      [this](const auto& occurrence) { XCY(occurrence); })) return;
   if (qubitIDs.size() % 2 != 0) {
     throw std::invalid_argument("PauliFrame::XCY: controlTargets must be pairs");
   }
@@ -431,6 +439,7 @@ void PauliFrame::XCY(const std::vector<std::uint64_t>& qubitIDs) {
 }
 
 void PauliFrame::SWAP(const std::vector<std::uint64_t>& qubitIDs) {
+  OperationBatch::ValidatePairs(qubitIDs);
   if (qubitIDs.size() % 2 != 0) {
     throw std::invalid_argument("PauliFrame::SWAP: requires pairs");
   }

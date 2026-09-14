@@ -109,6 +109,38 @@ class StabilizerState : public SimulatorBase {
     ///////////////////////////////////////////
     uint64_t GetNumQubits() const override;
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Starts symbolic analysis before stochastic execution, or disables it.
+    /// Existing measurement sessions must be closed before changing analysis mode.
+    ////////////////////////////////////////////////////////////
+    void EnableOutcomeAnalysis(bool enabled = true);
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns instance-owned analysis, or null when disabled.
+    ////////////////////////////////////////////////////////////
+    OutcomeAnalysis* GetOutcomeAnalysis() { return outcomeAnalysis ? &*outcomeAnalysis : nullptr; }
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns read-only analysis, or null when disabled.
+    ////////////////////////////////////////////////////////////
+    const OutcomeAnalysis* GetOutcomeAnalysis() const { return outcomeAnalysis ? &*outcomeAnalysis : nullptr; }
+    ////////////////////////////////////////////////////////////
+    /// @brief Last explicit symbolic outcome on a registered physical coordinate.
+    ////////////////////////////////////////////////////////////
+    const AffineBit& SymbolicOutcome(const QubitCoordinates& qubit) const;
+    ////////////////////////////////////////////////////////////
+    /// @brief Symbolic result for the explicit readout recorded at the specified cycle.
+    ////////////////////////////////////////////////////////////
+    const AffineBit& RegisteredSymbolicOutcome(std::uint64_t cycle, const QubitCoordinates& qubit) const;
+    ////////////////////////////////////////////////////////////
+    /// @brief Adds the difference between symbolic and reference Pauli feed-forward.
+    /// Call for every prescribed correction, including positive reference outcomes.
+    ////////////////////////////////////////////////////////////
+    void TrackPauliCorrection(const PauliOperator& pauli, const AffineBit& difference);
+    ////////////////////////////////////////////////////////////
+    /// @brief Signed Pauli expectation marginalized over accepted measurement histories.
+    /// Does not measure, change the reference RNG, or modify acceptance constraints.
+    ////////////////////////////////////////////////////////////
+    double ConditionalPauliExpectation(const PauliOperator& pauli) const;
+
     ///////////////////////////////////////////
     /// @brief Returns stabilizer generators for the current state.
     ///
@@ -607,6 +639,16 @@ class StabilizerState : public SimulatorBase {
     ///               An empty list leaves the state unchanged.
     ///////////////////////////////////////////
     void ApplyStimSingleQubitGate(stim::GateType gate, const std::vector<std::uint64_t>& qubits);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Conjugates the relative frame using the native gate's symplectic tableau.
+    /// Nonunitary gates must instead use explicit measurement/reset tracking.
+    ////////////////////////////////////////////////////////////
+    void ConjugateOutcomeFrame(stim::GateType gate, const std::vector<std::uint64_t>& qubits);
+    ////////////////////////////////////////////////////////////
+    /// @brief Measures and resets targets while retaining remote kickback dependencies.
+    ////////////////////////////////////////////////////////////
+    void ApplyAnalyzedReset(stim::GateType measurement, const std::vector<std::uint64_t>& qubits);
 
     ////////////////////////////////////////////////////////////
     /// @brief Observes reset-collapse outcomes on a diagnostic copy sharing the current RNG state.

@@ -115,6 +115,7 @@ std::string CircuitTrajectoryKey(
       }
       key << '\n';
     }
+    key << "|singleFaultLift=" << diagnostic.singleFaultLift << '|';
     auto flips = diagnostic.flips;
     std::sort(flips.begin(), flips.end());
     for (const auto flip : flips) {
@@ -1159,7 +1160,9 @@ static void RenderDecodingGraph(
     for (std::size_t i = 0; i < diagnostic.edges.size(); ++i) {
       const auto& edge = diagnostic.edges[i];
       edgeTable << "E" << i + 1 << '\t' << edge.first << '\t'
-                << (edge.second ? std::to_string(*edge.second) : "boundary") << '\t' << edge.selected << '\t';
+                << (edge.second ? std::to_string(*edge.second)
+                    : description.encodingIdentifier.starts_with("Steane") ? "matching_boundary" : "boundary")
+                << '\t' << edge.selected << '\t';
       for (const auto& label : edge.operationLabels) edgeTable << label << ' ';
       edgeTable << '\n';
     }
@@ -1167,10 +1170,13 @@ static void RenderDecodingGraph(
     if (!edgeTable) throw std::runtime_error("Cannot write decoder edge table.");
     const auto frame = [&](double time) {
       out << "unset arrow\nunset label\nunset title\n# " << PlotText(caption + " | " + decoder) << "\n# time " << VisibleNumber(time) << '\n';
-      out << "set label 901 " << PlotText(description.encodingIdentifier + " | " + decoder + " | through cycle " + VisibleNumber(time)) << " at screen 0.5,0.96 center textcolor rgb '" << ThemePlotColor("black", darkMode) << "'\n"
+      out << "set label 901 " << PlotText(description.encodingIdentifier + " | " + decoder +
+          (diagnostic.singleFaultLift ? " | single-fault lift" : "") + " | through cycle " + VisibleNumber(time)) << " at screen 0.5,0.96 center textcolor rgb '" << ThemePlotColor("black", darkMode) << "'\n"
           << "set key at screen 0.5,0.90 center horizontal maxrows 2\n"
           << "set label 900 " << PlotText(separated ? "Red: observed defects; colored lines: decoder-selected path; dashed: boundary. Details in node/edge tables."
-              : "E: selected edge ID (possible causes in edge table); F: injected fault; dashed: boundary")
+              : description.encodingIdentifier.starts_with("Steane")
+                  ? "E: selected edge ID; F: injected fault; dashed: matching boundary (not physical)"
+                  : "E: selected edge ID (possible causes in edge table); F: injected fault; dashed: boundary")
           << " at screen 0.5,0.025 center font ',10' textcolor rgb '" << ThemePlotColor("black", darkMode) << "'\n";
       int arrow = 1, label = 1;
       for (const auto& edge : diagnostic.edges) {
@@ -1390,6 +1396,13 @@ void RenderDetectorLayers(const CircuitDiagramDescription& description,
     const std::string& title, const std::string& extension, bool darkMode, bool includeAllEdges) {
   if (diagnostic.detectors.empty()) return;
   const bool native = diagnostic.edges.empty();
+  const bool steane = description.encodingIdentifier.starts_with("Steane");
+  const bool groupRounds = native || steane;
+  const bool explicitRounds = diagnostic.syndromeRounds.size() == diagnostic.detectors.size() &&
+      std::all_of(diagnostic.syndromeRounds.begin(), diagnostic.syndromeRounds.end(),
+          [](const auto& round) { return round.has_value(); });
+  std::set<int> rounds;
+  if (explicitRounds) for (const auto& round : diagnostic.syndromeRounds) rounds.insert(*round);
   struct Node { double x = 0, y = 0, cycle = 0; std::size_t layer = 0; };
   std::vector<Node> nodes(diagnostic.detectors.size());
   std::map<std::vector<QubitCoordinates>, std::vector<std::size_t>> histories;
@@ -1418,15 +1431,17 @@ void RenderDetectorLayers(const CircuitDiagramDescription& description,
     cycles.insert(nodes[i].cycle);
     histories[support].push_back(i);
   }
-  std::size_t layerCount = native ? 0 : cycles.size();
+  std::size_t layerCount = explicitRounds ? rounds.size() : groupRounds ? 0 : cycles.size();
   for (auto& [support, history] : histories) {
     std::sort(history.begin(), history.end(), [&](auto a, auto b) { return nodes[a].cycle < nodes[b].cycle; });
-    if (native) {
-      if (layerCount && layerCount != history.size()) throw std::runtime_error("Native check histories have unequal round counts.");
+    if (groupRounds && !explicitRounds) {
+      if (layerCount && layerCount != history.size()) throw std::runtime_error("Check histories have unequal round counts.");
       layerCount = history.size();
     }
     for (std::size_t j = 0; j < history.size(); ++j)
-      nodes[history[j]].layer = native ? j : std::distance(cycles.begin(), cycles.find(nodes[history[j]].cycle));
+      nodes[history[j]].layer = explicitRounds
+          ? std::distance(rounds.begin(), rounds.find(*diagnostic.syndromeRounds[history[j]]))
+          : groupRounds ? j : std::distance(cycles.begin(), cycles.find(nodes[history[j]].cycle));
   }
   const double pitch = 4.6;
   const auto project = [&](double x, double y, std::size_t layer) {
@@ -1493,8 +1508,9 @@ void RenderDetectorLayers(const CircuitDiagramDescription& description,
       << "\nset rmargin at screen " << (sidePadding + graphWidth) / width << "\nset bmargin at screen " << 24.0 / height
       << "\nset tmargin at screen " << 1 - 82.0 / height << '\n'
       << "set xrange [" << graphLeft << ':' << graphRight << "]\nset yrange [-0.6:" << pitch * (panels - 1) + 3.0 << "]\n"
-      << "set label 900 " << PlotText(title) << " at screen 0.5," << 1 - 25.0 / height << " center tc rgb '" << fg << "' font ',18'\n"
+      << "set label 900 " << PlotText(title + (diagnostic.singleFaultLift ? " | single-fault lift" : "")) << " at screen 0.5," << 1 - 25.0 / height << " center tc rgb '" << fg << "' font ',18'\n"
       << "set label 901 " << PlotText(native ? "White: no detector flip | Red: defect | Green: correction"
+          : steane ? "White: no detector flip | Red: defect | Green: selected path"
           : "White: no detector flip | Red: defect | Green: correction | Yellow: boundary") << " at screen 0.5," << 1 - 55.0 / height << " center tc rgb '" << fg << "' font ',13'\n";
   int arrow = 1, label = 1;
   const auto line = [&](auto a, auto b, const std::string& color, double width, int dash) {
@@ -1510,9 +1526,11 @@ void RenderDetectorLayers(const CircuitDiagramDescription& description,
       }
     double first = 1e30, last = -1;
     for (const auto& node : nodes) if (node.layer == layer) { first = std::min(first,node.cycle); last = std::max(last,node.cycle); }
+    const int round = explicitRounds && layer < layerCount ? *std::next(rounds.begin(), layer) : int(layer);
     const auto heading = layer == layerCount
         ? (diagnostic.recoveryBranches.empty() ? "Native recovery prediction" : "Terminal recovery marginal")
-        : (native ? "Round " : "Detector layer ") + std::to_string(layer + 1);
+        : explicitRounds && round < 0 ? "Preparation"
+        : (groupRounds ? "Round " : "Detector layer ") + std::to_string(round + 1);
     const auto subheading = layer == layerCount
         ? (diagnostic.recoveryBranches.empty() ? "Sampled syndrome lookup" : "Analytical recovery probability")
         : "cycle " + VisibleNumber(first) + (last == first ? "" : " - " + VisibleNumber(last));
@@ -1545,7 +1563,8 @@ void RenderDetectorLayers(const CircuitDiagramDescription& description,
         if (!includeAllEdges && !selected && edge.operationLabels.empty()) continue;
         b = boundaryPoint(edge.first);
         out << "set label " << label++ << " '' at " << b.first << ',' << b.second
-            << " center point pt 7 ps 1.2 lc rgb '#e8c547' front\n";
+            << " center point pt " << (steane ? 6 : 7) << " ps 1.2 lc rgb '"
+            << (steane ? edgeColor : "#e8c547") << "' front\n";
       }
       line(a, b, selected ? "#65d6a0" : edgeColor, selected ? 3.8 : 1.15, selected || edge.second ? 1 : 2);
     }
@@ -1583,12 +1602,12 @@ void RenderDecoderDiagnostics(const CircuitDiagramDescription& description,
     const std::string& caption, const std::string& extension, bool darkMode) {
   for (const auto& [decoder, original] : trace.decoders) {
     if (original.detectors.empty()) continue;
-    // Encodings can record a native baseline while only a selected external decoder
-    // contributes a result. Analytical Steane recovery is native even under an alias.
-    if (!trace.expectations.empty() && !trace.expectations.contains(decoder) && original.recoveryBranches.empty()) continue;
+    // Baseline diagnostics must not masquerade as a selected decoder's recovery.
+    if (!trace.expectations.empty() && !trace.expectations.contains(decoder)) continue;
     std::filesystem::create_directories(directory);
     std::ofstream predictions(directory / ("decoding_" + FilesystemPathSanitizer(decoder) + "_predictions.tsv"));
-    predictions << "decoder_coordinate\treturned_paulis\n";
+    predictions << (original.edges.empty() ? "physical_coordinate\trecovery_paulis\n"
+        : "logical_coordinate\tparity_tags\n");
     for (const auto& [q, letters] : original.predictedFlips) {
       predictions << CoordinateText(q) << '\t';
       for (const auto letter : letters) predictions << letter;
@@ -1603,12 +1622,14 @@ void RenderDecoderDiagnostics(const CircuitDiagramDescription& description,
     }
     for (const auto family : {DetectorFamily::XCheck, DetectorFamily::ZCheck, DetectorFamily::Generic}) {
       DecoderDiagnostic part;
+      part.singleFaultLift = original.singleFaultLift;
       std::map<std::size_t, std::size_t> remap;
       for (std::size_t i = 0; i < original.detectors.size(); ++i) {
         if (original.detectors[i].family != family) continue;
         remap[i] = part.detectors.size();
         part.detectors.push_back(original.detectors[i]);
         part.executionCycles.push_back(i < original.executionCycles.size() ? original.executionCycles[i] : std::nullopt);
+        part.syndromeRounds.push_back(i < original.syndromeRounds.size() ? original.syndromeRounds[i] : std::nullopt);
         part.spatialSupports.push_back(i < original.spatialSupports.size() ? original.spatialSupports[i] : std::vector<QubitCoordinates>{});
       }
       if (part.detectors.empty()) continue;
@@ -1648,6 +1669,7 @@ void RenderCircuitTrace(
   std::filesystem::create_directories(directory);
   const std::string caption = description.circuitConfig + " | " + description.encodingIdentifier + "\nsource: " + source + " | execution: " +
       (trace.accepted ? "accepted" : "rejected") +
+      (trace.configurationAveraged ? " | result: conditional configuration average; pictured history: seeded reference" : "") +
       (trace.seed ? " | seed " + std::to_string(*trace.seed) : "") +
       (repetitions > 1 ? " | occurrences " + std::to_string(occurrences) + "/" + std::to_string(repetitions) : "");
   WriteCircuitTex(description, trace, directory / "circuit.tex", caption, darkMode);

@@ -368,12 +368,14 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param decoding Decoder registry used to process extracted defects.
     /// @param state Simulator state after circuit evolution.
     /// @param observable Logical observable whose support is being decoded.
+    /// @param initialization Preparation axes for fidelity readout.
     /// @return Logical measurement registers keyed by decoder id.
     ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>> DecodeLogicalRegisters(
         Decoding& decoding,
         const Simulator& state,
-        const PauliOperator& observable) override;
+        const PauliOperator& observable,
+        const PauliEigenstate& initialization = {}) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Joint Pauli observable expectation per decoder after ideal readout evolution.
@@ -804,25 +806,26 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param state Simulator measurement register.
     /// @param logicalQubit Logical qubit coordinate.
     /// @param axis Pauli readout axis.
-    /// @return Recorded sign, or a peek-derived ±1 within 1e-6 of an endpoint;
-    /// otherwise zero. An entirely empty measurement register throws.
+    /// @param readout Explicit physical representative after an ideal inverse, or null for the body frame.
+    /// @return Recorded sign, or a deterministic signed Pauli expectation.
+    /// @throws std::runtime_error If measurements are absent, or incomplete support has no deterministic fallback.
     ////////////////////////////////////////////////////////////
     std::int8_t ReadLogicalSign(
         const Simulator& state,
         const QubitCoordinates& logicalQubit,
-        char axis) const;
+        char axis,
+        const PauliOperator* readout = nullptr) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Infers readout axis from the observable or latest support.
+    /// @brief Resolves the readout axis from explicit observable or preparation metadata.
     ///
-    /// @param state Simulator measurement register.
+    /// @param initialization Preparation axes for fidelity readout.
     /// @param logicalQubit Logical qubit coordinate.
     /// @param observable Observable metadata from the run.
-    /// @return Explicit observable axis, otherwise the first complete latest-round
-    /// support in X/Y/Z order, with Z as the fallback.
+    /// @return Explicit observable or preparation axis; unspecified preparation means Z.
     ////////////////////////////////////////////////////////////
-    char InferReadoutAxis(
-        const Simulator& state,
+    char ResolveReadoutAxis(
+        const PauliEigenstate& initialization,
         const QubitCoordinates& logicalQubit,
         const PauliOperator& observable) const;
 
@@ -832,11 +835,13 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param registers Registers to update.
     /// @param decodedFlipsByDecoder Decoder corrections.
     /// @param observable Observable metadata.
+    /// @param initialization Preparation axes for fidelity readout.
     ////////////////////////////////////////////////////////////
     void ApplyLogicalCorrections(
         std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>>& registers,
         const std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>>& decodedFlipsByDecoder,
-        const PauliOperator& observable) const;
+        const PauliOperator& observable,
+        const PauliEigenstate& initialization) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns or computes the fault-free rotated detector baseline.
@@ -871,6 +876,10 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @brief Software logical frame by logical block id.
     ///////////////////////////////////////////
     std::unordered_map<std::size_t, RotatedLogicalFrame> logicalFrames;
+    ////////////////////////////////////////////////////////////
+    /// @brief Physical fidelity representatives in the restored preparation frame, keyed by preparation.
+    ////////////////////////////////////////////////////////////
+    std::unordered_map<PauliEigenstate, std::unordered_map<QubitCoordinates, PauliOperator>> fidelityReadoutPaulis;
 
   protected:
     ///////////////////////////////////////////

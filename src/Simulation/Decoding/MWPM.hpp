@@ -13,6 +13,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -123,12 +124,14 @@ struct MWPMFaultProbabilityContext {
 ///
 /// Owns compact detector/observable topology and noise-dependent edge weights
 /// used to decode detector defects into logical correction predictions.
+/// Non-graphlike models first lift unambiguous single-fault syndromes to their
+/// calibrated parity; other syndromes use correlated projected matching.
 ////////////////////////////////////////////////////////////
 class MWPM : public DecoderBase {
   public:
     ////////////////////////////////////////////////////////////
-    /// @brief Performs correlated matching and retains the actual selected graph edges.
-    /// Observable parity is recovered from backend edge labels, not a geometric approximation.
+    /// @brief Records the selected matching edges or calibrated single-fault lift.
+    /// Logical parity comes from backend edge labels or the lifted original fault column.
     ////////////////////////////////////////////////////////////
     std::unordered_map<QubitCoordinates, std::vector<char>> DecodeWithDiagnostics(
         const std::vector<Detector>& defects, DecoderDiagnostic& diagnostic) override;
@@ -187,7 +190,7 @@ class MWPM : public DecoderBase {
         const MWPM& other);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Decodes detector parity using PyMatching's correlated two-pass search.
+    /// @brief Decodes parity with calibrated single-fault lifting or correlated two-pass matching.
     ///
     /// Repeated defects cancel in pairs. Empty resulting parity returns no flips;
     /// an unregistered detector throws std::invalid_argument.
@@ -217,6 +220,24 @@ class MWPM : public DecoderBase {
         const Noise& noise) override;
 
   private:
+    ////////////////////////////////////////////////////////////
+    /// @brief Rebuild unambiguous original-fault parity lifts for non-graphlike models.
+    /// Conflicting single-fault explanations retain ordinary correlated matching.
+    ////////////////////////////////////////////////////////////
+    void BuildSingleFaultLifts();
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Original column matching a nonempty observed syndrome, if parity is unambiguous.
+    /// @param rows Detector rows with odd observed parity.
+    /// @return Representative calibrated fault column, or no lift.
+    ////////////////////////////////////////////////////////////
+    std::optional<std::size_t> SingleFaultLift(const std::vector<std::uint64_t>& rows) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Syndrome-to-column lifts; null entries mark conflicting logical predictions.
+    ////////////////////////////////////////////////////////////
+    std::map<std::vector<std::uint64_t>, std::optional<std::size_t>> singleFaultLifts;
+
     ////////////////////////////////////////////////////////////
     /// @brief Clears topology, lookup, probability, and graph state, preserving cache configuration.
     ////////////////////////////////////////////////////////////
@@ -251,11 +272,13 @@ class MWPM : public DecoderBase {
     ///
     /// @param weights Edge-class weights aligned with @c edgeSpecs.
     /// @param columnProbabilities Probabilities aligned with decoder columns.
+    /// @param representatives Optional output mapping edge classes to their parity-carrying backend edges.
     /// @return Newly constructed joint graph.
     ////////////////////////////////////////////////////////////
     std::unique_ptr<pm::UserGraph> CreateUserGraph(
         const std::vector<double>& weights,
-        const std::vector<double>& columnProbabilities) const;
+        const std::vector<double>& columnProbabilities,
+        std::vector<std::pair<std::uint64_t, std::uint64_t>>* representatives = nullptr) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Computes one merged MWPM weight for each cached edge spec.
@@ -609,6 +632,10 @@ class MWPM : public DecoderBase {
     /// @brief Live joint PyMatching graph containing disconnected detector families.
     ////////////////////////////////////////////////////////////
     std::unique_ptr<pm::UserGraph> userGraph;
+    ////////////////////////////////////////////////////////////
+    /// @brief Backend representative per edge class, used to hide private routing nodes in diagnostics.
+    ////////////////////////////////////////////////////////////
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> representativeGraphEdges;
 
     ////////////////////////////////////////////////////////////
     /// @brief Detector identity key to PyMatching node row.

@@ -7,6 +7,7 @@
 ////////////////////////////////////////////////////////////
 
 #include "SimulatorBase.hpp"
+#include "OperationBatch.hpp"
 
 #include <Simulation/Noise/Channel/ChannelCalculations.hpp>
 #include <Simulation/Noise/Noise.hpp>
@@ -145,7 +146,8 @@ std::int8_t SimulatorBase::CompleteMeasurement(
         std::clamp(plusProbability, 0.0, 1.0),
         std::clamp(minusProbability, 0.0, 1.0),
         control.branchDecisionIndex,
-        control.resetMeasurement});
+        control.resetMeasurement,
+        outcomeAnalysis ? std::optional<std::size_t>(outcomeAnalysis->outcomes.size() - 1) : std::nullopt});
   }
 
   const std::int8_t magnitude = random ? 2 : 1;
@@ -395,6 +397,7 @@ void SimulatorBase::ApplyPreparedCycle(const PreparedCircuit& circuit, std::size
     for (const auto& operation : operations) ApplyPreparedOperation(circuit, operation, measurements);
     for (const auto& [qubit, outcome] : measurements) {
       measurementRegister[cycleIndex][qubitIDToCoordinate.at(qubit)] = outcome;
+      if (outcomeAnalysis) outcomeAnalysis->registered[cycleIndex][qubit] = outcomeAnalysis->latest.at(qubit).value();
     }
   }
 }
@@ -464,6 +467,7 @@ void SimulatorBase::ApplyInstructionCycle(const InstructionCycle& instructionCyc
 
   for (const auto& [qubitID, measurementOutcome] : cycleMeasurementRegister) {
     measurementRegister[cycleIndex][qubitIDToCoordinate.at(qubitID)] = measurementOutcome;
+    if (outcomeAnalysis) outcomeAnalysis->registered[cycleIndex][qubitID] = outcomeAnalysis->latest.at(qubitID).value();
   }
 }
 
@@ -618,6 +622,8 @@ void SimulatorBase::ApplyOperation(
 }
 
 void SimulatorBase::CZ(const std::vector<std::uint64_t>& qubits) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 2,
+      [this](const auto& occurrence) { CZ(occurrence); })) return;
   if (qubits.size() % 2 != 0) {
     throw std::invalid_argument("SimulatorBase::CZ: qubits must be control-target pairs");
   }
@@ -632,6 +638,8 @@ void SimulatorBase::CZ(const std::vector<std::uint64_t>& qubits) {
 }
 
 void SimulatorBase::CY(const std::vector<std::uint64_t>& qubits) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 2,
+      [this](const auto& occurrence) { CY(occurrence); })) return;
   if (qubits.size() % 2 != 0) {
     throw std::invalid_argument("SimulatorBase::CY: qubits must be control-target pairs");
   }
@@ -646,6 +654,8 @@ void SimulatorBase::CY(const std::vector<std::uint64_t>& qubits) {
 }
 
 void SimulatorBase::XCY(const std::vector<std::uint64_t>& qubits) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 2,
+      [this](const auto& occurrence) { XCY(occurrence); })) return;
   if (qubits.size() % 2 != 0) {
     throw std::invalid_argument("SimulatorBase::XCY: qubits must be control-target pairs");
   }
@@ -665,6 +675,8 @@ void SimulatorBase::XCY(const std::vector<std::uint64_t>& qubits) {
 }
 
 void SimulatorBase::SWAP(const std::vector<std::uint64_t>& qubits) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 2,
+      [this](const auto& occurrence) { SWAP(occurrence); })) return;
   if (qubits.size() % 2 != 0) {
     throw std::invalid_argument("SimulatorBase::SWAP: qubits must be pairs");
   }
@@ -680,22 +692,32 @@ void SimulatorBase::SWAP(const std::vector<std::uint64_t>& qubits) {
 }
 
 void SimulatorBase::Z(const std::vector<std::uint64_t>& qubits) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 1,
+      [this](const auto& occurrence) { Z(occurrence); })) return;
   S(qubits);
   S(qubits);
 }
 
 void SimulatorBase::X(const std::vector<std::uint64_t>& qubits) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 1,
+      [this](const auto& occurrence) { X(occurrence); })) return;
   H(qubits);
   Z(qubits);
   H(qubits);
 }
 
 void SimulatorBase::Y(const std::vector<std::uint64_t>& qubits) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 1,
+      [this](const auto& occurrence) { Y(occurrence); })) return;
   X(qubits);
   Z(qubits);
 }
 
 std::vector<std::int8_t> SimulatorBase::MX(const std::vector<std::uint64_t>& qubits) {
+  std::vector<std::int8_t> sequential;
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 1,
+      [this, &sequential](const auto& occurrence) { sequential.push_back(MX(occurrence).front()); }))
+    return sequential;
   H(qubits);
   const auto firstMeasurement = executionRecord ? executionRecord->measurements.size() : 0;
   std::vector<std::int8_t> out = MZ(qubits);
@@ -709,6 +731,10 @@ std::vector<std::int8_t> SimulatorBase::MX(const std::vector<std::uint64_t>& qub
 }
 
 std::vector<std::int8_t> SimulatorBase::MY(const std::vector<std::uint64_t>& qubits) {
+  std::vector<std::int8_t> sequential;
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 1,
+      [this, &sequential](const auto& occurrence) { sequential.push_back(MY(occurrence).front()); }))
+    return sequential;
   St(qubits);
   H(qubits);
   const auto firstMeasurement = executionRecord ? executionRecord->measurements.size() : 0;
@@ -724,6 +750,8 @@ std::vector<std::int8_t> SimulatorBase::MY(const std::vector<std::uint64_t>& qub
 }
 
 void SimulatorBase::RZ(const std::vector<std::uint64_t>& qubits) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 1,
+      [this](const auto& occurrence) { RZ(occurrence); })) return;
   ++resetMeasurementDepth;
   std::vector<std::int8_t> outcomes;
   try {
@@ -741,145 +769,199 @@ void SimulatorBase::RZ(const std::vector<std::uint64_t>& qubits) {
 }
 
 void SimulatorBase::R_Z(const std::vector<std::uint64_t>& qubits) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 1,
+      [this](const auto& occurrence) { R_Z(occurrence); })) return;
   RZ(qubits);
   X(qubits);
 }
 
 void SimulatorBase::RX(const std::vector<std::uint64_t>& qubits) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 1,
+      [this](const auto& occurrence) { RX(occurrence); })) return;
   RZ(qubits);
   H(qubits);
 }
 
 void SimulatorBase::R_X(const std::vector<std::uint64_t>& qubits) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 1,
+      [this](const auto& occurrence) { R_X(occurrence); })) return;
   RX(qubits);
   Z(qubits);
 }
 
 void SimulatorBase::RY(const std::vector<std::uint64_t>& qubits) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 1,
+      [this](const auto& occurrence) { RY(occurrence); })) return;
   RZ(qubits);
   H(qubits);
   S(qubits);
 }
 
 void SimulatorBase::R_Y(const std::vector<std::uint64_t>& qubits) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 1,
+      [this](const auto& occurrence) { R_Y(occurrence); })) return;
   RY(qubits);
   Z(qubits);
 }
 
 void SimulatorBase::St(const std::vector<std::uint64_t>& qubits) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 1,
+      [this](const auto& occurrence) { St(occurrence); })) return;
   S(qubits);
   S(qubits);
   S(qubits);
 }
 
 void SimulatorBase::SqrtX(const std::vector<std::uint64_t>& qubits) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 1,
+      [this](const auto& occurrence) { SqrtX(occurrence); })) return;
   H(qubits);
   S(qubits);
   H(qubits);
 }
 
 void SimulatorBase::SqrtXt(const std::vector<std::uint64_t>& qubits) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 1,
+      [this](const auto& occurrence) { SqrtXt(occurrence); })) return;
   H(qubits);
   St(qubits);
   H(qubits);
 }
 
 void SimulatorBase::V(const std::vector<std::uint64_t>& qubits) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 1,
+      [this](const auto& occurrence) { V(occurrence); })) return;
   H(qubits);
   St(qubits);
 }
 
 void SimulatorBase::W(const std::vector<std::uint64_t>& qubits) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 1,
+      [this](const auto& occurrence) { W(occurrence); })) return;
   V(qubits);
   V(qubits);
 }
 
 void SimulatorBase::VX(const std::vector<std::uint64_t>& qubits) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 1,
+      [this](const auto& occurrence) { VX(occurrence); })) return;
   X(qubits);
   V(qubits);
 }
 
 void SimulatorBase::VY(const std::vector<std::uint64_t>& qubits) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 1,
+      [this](const auto& occurrence) { VY(occurrence); })) return;
   Y(qubits);
   V(qubits);
 }
 
 void SimulatorBase::VZ(const std::vector<std::uint64_t>& qubits) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 1,
+      [this](const auto& occurrence) { VZ(occurrence); })) return;
   Z(qubits);
   V(qubits);
 }
 
 void SimulatorBase::WX(const std::vector<std::uint64_t>& qubits) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 1,
+      [this](const auto& occurrence) { WX(occurrence); })) return;
   X(qubits);
   W(qubits);
 }
 
 void SimulatorBase::WY(const std::vector<std::uint64_t>& qubits) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 1,
+      [this](const auto& occurrence) { WY(occurrence); })) return;
   Y(qubits);
   W(qubits);
 }
 
 void SimulatorBase::WZ(const std::vector<std::uint64_t>& qubits) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 1,
+      [this](const auto& occurrence) { WZ(occurrence); })) return;
   Z(qubits);
   W(qubits);
 }
 
 void SimulatorBase::HX(const std::vector<std::uint64_t>& qubits) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 1,
+      [this](const auto& occurrence) { HX(occurrence); })) return;
   X(qubits);
   H(qubits);
 }
 
 void SimulatorBase::HY(const std::vector<std::uint64_t>& qubits) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 1,
+      [this](const auto& occurrence) { HY(occurrence); })) return;
   Y(qubits);
   H(qubits);
 }
 
 void SimulatorBase::HZ(const std::vector<std::uint64_t>& qubits) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 1,
+      [this](const auto& occurrence) { HZ(occurrence); })) return;
   Z(qubits);
   H(qubits);
 }
 
 void SimulatorBase::HV(const std::vector<std::uint64_t>& qubits) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 1,
+      [this](const auto& occurrence) { HV(occurrence); })) return;
   V(qubits);
   H(qubits);
 }
 
 void SimulatorBase::HVX(const std::vector<std::uint64_t>& qubits) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 1,
+      [this](const auto& occurrence) { HVX(occurrence); })) return;
   X(qubits);
   V(qubits);
   H(qubits);
 }
 
 void SimulatorBase::HVY(const std::vector<std::uint64_t>& qubits) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 1,
+      [this](const auto& occurrence) { HVY(occurrence); })) return;
   Y(qubits);
   V(qubits);
   H(qubits);
 }
 
 void SimulatorBase::HVZ(const std::vector<std::uint64_t>& qubits) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 1,
+      [this](const auto& occurrence) { HVZ(occurrence); })) return;
   Z(qubits);
   V(qubits);
   H(qubits);
 }
 
 void SimulatorBase::HW(const std::vector<std::uint64_t>& qubits) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 1,
+      [this](const auto& occurrence) { HW(occurrence); })) return;
   W(qubits);
   H(qubits);
 }
 
 void SimulatorBase::HWX(const std::vector<std::uint64_t>& qubits) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 1,
+      [this](const auto& occurrence) { HWX(occurrence); })) return;
   X(qubits);
   W(qubits);
   H(qubits);
 }
 
 void SimulatorBase::HWY(const std::vector<std::uint64_t>& qubits) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 1,
+      [this](const auto& occurrence) { HWY(occurrence); })) return;
   Y(qubits);
   W(qubits);
   H(qubits);
 }
 
 void SimulatorBase::HWZ(const std::vector<std::uint64_t>& qubits) {
+  if (OperationBatch::ApplySequentiallyIfOverlapping(qubits, 1,
+      [this](const auto& occurrence) { HWZ(occurrence); })) return;
   Z(qubits);
   W(qubits);
   H(qubits);

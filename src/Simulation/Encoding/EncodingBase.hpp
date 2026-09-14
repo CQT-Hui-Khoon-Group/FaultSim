@@ -269,6 +269,11 @@ class EncodingBase {
         const PauliEigenstate& initializationState,
         Noise& noise,
         const std::string& simulatorIdentifier) = 0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Whether fault labels predict the requested readout parity rather than a shared Pauli frame.
+    ////////////////////////////////////////////////////////////
+    virtual bool UsesReadoutParityFaultModel() const { return false; }
     
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves correction capacity details for the encoding scheme.
@@ -401,7 +406,7 @@ class EncodingBase {
     /// @param initialization Prepared logical eigenstate signs.
     /// @param qubitsToCheck Logical qubits whose measurement outcomes are required.
     /// @param measurementRegister Measured eigenvalue samples keyed by qubit coordinates (@c +/-1 deterministic, @c +/-2 random).
-    /// @return Product of per-qubit factors: @c 1.0 on deterministic match, @c 0.0 on mismatch, @c 0.5 when @c abs(outcome)==2.
+    /// @return Joint sampled indicator: 1 if all signs match, otherwise 0; random results use their sampled sign.
     /// @throws std::runtime_error if a qubit in @p qubitsToCheck is missing from @p measurementRegister.
     ////////////////////////////////////////////////////////////
     double ComputeSampleFidelity(

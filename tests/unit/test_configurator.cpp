@@ -97,6 +97,47 @@ protected:
     std::filesystem::path testDir;
 };
 
+////////////////////////////////////////////////////////////
+/// @brief Diagram counts accept non-negative integers through INI and CLI, rejecting malformed values.
+////////////////////////////////////////////////////////////
+TEST_F(ConfiguratorTest, CircuitDiagramSweepCounts) {
+    const auto iniPath = testDir / "diagram_count.ini";
+    const auto writeConfig = [&](const std::string& sweep) {
+        std::ofstream ini(iniPath);
+        ini << "[CodeInit]\nCircuitLayouts = Memory(+X)\nEncodings = None\n"
+            << "Noises = Depolarizing\nDecoders = Native\nSimulators = StabilizerState\n"
+            << "LogicalMetric = Infidelity\nPhysicalMetric = ChannelInfidelity(WRST)\n"
+            << "[CodeSim]\nBatchSize = 10\nConvergenceThreshold = 0.1\n"
+            << "MinPhysicalMetric = 1e-4\nMaxPhysicalMetric = 1e-3\nResolution = 2\n"
+            << "[DataProcessing]\nSweepFactors = " << sweep << "\nConfidenceLevel = 95\n"
+            << "Simulate = False\nCollate = False\nVisualize = False\n"
+            << "ResultsDirectory = " << GetTestResultsPath().string() << '\n'
+            << "DataDirectory = " << GetTestDataPath().string() << '\n'
+            << "LogsDirectory = " << GetTestLoggingPath().string() << '\n';
+    };
+    const std::string filename = iniPath.string();
+    const char* argv[] = {"FaultSim", filename.c_str()};
+    for (const auto* sweep : {"CircuitDiagrams", "CircuitDiagrams(10)", "CircuitDiagrams(0)",
+             "CircuitDiagrams(2)", "CircuitDiagrams( 3 )", "ChannelInfidelity,CircuitDiagrams(4)"}) {
+        SCOPED_TRACE(sweep);
+        writeConfig(sweep);
+        EXPECT_NO_THROW(Configurator(2, const_cast<char**>(argv)));
+    }
+    for (const auto* sweep : {"CircuitDiagrams()", "CircuitDiagrams(-1)", "CircuitDiagrams(1.5)",
+             "CircuitDiagrams(two)", "CircuitDiagrams(2x)", "CircuitDiagrams(1,2)",
+             "CircuitDiagrams((2))", "CircuitDiagrams(2", "CircuitDiagrams(99999999999999999999999999)"}) {
+        SCOPED_TRACE(sweep);
+        writeConfig(sweep);
+        EXPECT_THROW(Configurator(2, const_cast<char**>(argv)), std::invalid_argument);
+    }
+    writeConfig("CircuitDiagrams(2)");
+    const char* overrideArgv[] = {"FaultSim", filename.c_str(), "-sf", "CircuitDiagrams(7)"};
+    const Configurator overridden(4, const_cast<char**>(overrideArgv));
+    EXPECT_EQ(overridden.sweepFactors, std::vector<std::string>{"CircuitDiagrams(7)"});
+    const char* invalidArgv[] = {"FaultSim", filename.c_str(), "-sf", "CircuitDiagrams(-2)"};
+    EXPECT_THROW(Configurator(4, const_cast<char**>(invalidArgv)), std::invalid_argument);
+}
+
 ///////////////////////////////////////////
 /// @brief Verify PNG and light-theme defaults, explicit themes, and INI/CLI extension precedence.
 ///////////////////////////////////////////

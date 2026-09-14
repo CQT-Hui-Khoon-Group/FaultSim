@@ -158,6 +158,16 @@ The decoding system implements error correction algorithms:
 
 Matching-model priors retain the configured operation labels and their conditional measurement branches. Decoder construction does not automatically Pauli-twirl a channel. MWPM uses singleton fault models, which do not, by themselves, reproduce every multi-fault Clifford interaction.
 
+Steane MWPM uses correlated graph decompositions for faults affecting more than two
+checks. For non-graphlike models, an unambiguous original single-fault syndrome supplies
+its calibrated logical parity before projected matching is used for other syndromes.
+This single-fault consistency step is not native recovery or an exact maximum-likelihood decoder.
+Its predictions refer to logical readout parity, independently of native Steane recovery.
+Calibration uses the same preparation and readout context as execution, including noisy preparation.
+Native sampled code-capacity readout applies physical corrections before residual Hamming recovery;
+ideal native observables use terminal CSS recovery. Surface fidelity uses explicit
+preparation axes and a physically encoded ideal inverse, omitting inverse identity gates.
+
 Encodings that assemble complementary ideal-memory probes join them by physical fault and complete detector pattern, not by probe-local branch numbers. Inconsistent or ambiguous probe distributions are rejected. Cached matching columns are checked against the current assembled outcomes before reuse; stale topology is rebuilt from those outcomes.
 
 **Extensibility**: Implement new decoders by inheriting from `DecoderBase` and providing:
@@ -178,6 +188,10 @@ The simulator system provides three selectable quantum state representations:
 
 Simulators accept readable circuit layouts and reusable prepared circuits. Encodings
 retain prepared instructions across trials to reduce repeated gate and target preparation.
+
+Batched gate and reset targets are ordered occurrences. Repeated targets and overlapping
+pairs execute sequentially across backends; disjoint batches retain their fast path.
+Two-qubit occurrences require distinct targets and complete pairs.
 
 ## 🚀 Getting Started
 
@@ -332,6 +346,8 @@ DisplayShadedUncertainty = false
 DisplayLinearReference = false
 
 # Generate logical-metric plots against physical infidelity and fault count.
+# Add CircuitDiagrams(N) to replay up to N saved records per source and group;
+# bare CircuitDiagrams defaults to 10, and CircuitDiagrams(0) disables it.
 SweepFactors = ChannelInfidelity, FaultCount
 
 # Output image format; defaults to png when omitted.
@@ -340,9 +356,6 @@ PlotExtension = png
 # Black backgrounds and light neutral text/lines; colored curves keep their colors.
 # Omit this setting or use False for light figures.
 DarkMode = False
-
-# Maximum saved records per source and stratum for CircuitDiagrams; 0 disables it.
-CircuitVisualizationLimit = 10
 
 # Physical-curve fitting: Hill or None; fault-count modeling is separate.
 CurveFitting = Hill
@@ -404,12 +417,13 @@ it explicitly clears persisted data/resource artifacts that define a run.
 
 ### Circuit and decoder figures
 
-Use `SweepFactors = CircuitDiagrams` to replay saved trials on their original backend.
+Use `SweepFactors = CircuitDiagrams(10)` to replay saved trials on their original backend.
 For visualization only, set `Simulate = False`, `Collate = False`, and `Visualize = True`,
 keeping the original circuit, encoding, noise, and data settings.
-`CircuitVisualizationLimit` defaults to `10` records per source (accepted or rejected),
-per strength and fault stratum; direct backends have one record group per strength.
-Set it to `0` to disable this sweep, or narrow the configured ranges to reduce output.
+The optional count defaults to `10` when written as bare `CircuitDiagrams`. It limits
+records per source (accepted or rejected), per strength and fault stratum; direct
+backends have one record group per strength. Use `CircuitDiagrams(0)` to disable
+this sweep, or narrow the configured ranges to reduce output.
 Rendering is independent of `Verbose`.
 
 Each saved attempt contains a 64-bit seed and, for sampled-fault runs, its fault configuration.
@@ -436,10 +450,19 @@ grouped by invocation, source, and selected record. These roots follow
   Fault substeps have separate frames, mapped to simulation cycles in `topology_frames.tsv`.
 - **Decoding:** Separate `XCheck` (detects Z errors) and `ZCheck` (detects X errors) views.
   Detector events are red, corrections green, and surface-code spatial boundaries yellow.
-  The uncluttered overview retains every selected edge; `_full` views retain all backend edges.
-  TSV tables preserve detector events, edge causes, and predictions.
+  The uncluttered overview retains every selected detector edge; `_full` views retain all
+  detector-edge classes. Private MWPM routing nodes are collapsed back to detector endpoints.
+  TSV tables preserve detector events, edge causes, and predictions. Only decoders contributing
+  a result are displayed; an internal native baseline is not shown as an MWPM result.
+- **Steane MWPM decoding:** Checks are grouped by syndrome round. Green edges show the selected
+  graph path; `single-fault lift` identifies an unambiguous calibrated fault-column selection.
+  Preparation checks, when present in the model, have their own labeled layer.
+  Open gray endpoints are matching-graph boundary nodes, not physical code boundaries.
+  Returned labels are logical readout-parity tags, not physical correction gates.
 - **Native Steane decoding:** Measured syndrome histories and, for analytical recovery,
   terminal marginal probabilities—not extra measurements or a joint distribution.
+  Production fidelity readout uses sampled registers, so its view shows the syndrome-lookup
+  prediction rather than an analytical recovery marginal.
   Sampled-readout predictions do not include the complete final Hamming correction.
   No matching graph is invented for native decoders; None and CliNR add no decoder views.
 
@@ -447,6 +470,24 @@ Detector events use the encoding's references, including Pauli-frame signs.
 With fixed +1 references, the first event is a negative check parity; subsequent events
 are changes between rounds. Prediction coordinates follow the decoder's convention,
 and displayed surface-code boundary endpoints are schematic.
+
+### CliNR conditional contributions
+
+CliNR stabilizer runs analytically average internal measurement histories for each
+accepted fault configuration. A symbolic Pauli frame tracks measurement collapse,
+resets, and the prescribed teleportation corrections through the remaining circuit.
+Binary acceptance and readout constraints give the conditional survival probability;
+signed Pauli queries retain their signs. Fault sampling, actual rejection decisions,
+importance weights, and trial counts are unchanged. Direct backends retain their
+existing execution, and ordinary sampled joint survival uses the measured signs.
+
+The saved seed still reproduces one reference history. Its visualized gates and
+outcomes are not an assertion that the configuration-averaged result was observed
+on that history. Replay recomputes the same conditional contribution. Regenerate
+affected trial data and cumulative statistics after this estimator change; the
+binary storage layout is unchanged. The programmatic
+`CliNR::SetOutcomeAnalysisEnabled(false)` switch is for sampled-reference comparisons,
+not a new simulator or INI setting. Do not mix results from different policies.
 
 ## 🔌 Extensibility Guide
 

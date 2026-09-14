@@ -150,11 +150,20 @@ struct CircuitExecutionTrace {
     ////////////////////////////////////////////////////////////
     bool conceptual = false;
     ////////////////////////////////////////////////////////////
-    /// @brief Logical result for each decoder that evaluated this trajectory.
+    /// @brief Results average accepted histories; the pictured execution remains one seeded history.
+    ////////////////////////////////////////////////////////////
+    bool configurationAveraged = false;
+    ////////////////////////////////////////////////////////////
+    /// @brief Independent acceptance equations; exact acceptance probability is 2^-rank.
+    /// Present for accepted traces evaluated with symbolic stabilizer analysis.
+    ////////////////////////////////////////////////////////////
+    std::optional<std::size_t> acceptanceRank;
+    ////////////////////////////////////////////////////////////
+    /// @brief Logical contributions; configurationAveraged distinguishes conditional averages.
     ////////////////////////////////////////////////////////////
     std::map<std::string, double> expectations;
     ////////////////////////////////////////////////////////////
-    /// @brief Observed detector dependencies and selected matching paths keyed by decoder.
+    /// @brief Observed detectors and decoder-specific recovery/path diagnostics.
     ////////////////////////////////////////////////////////////
     std::map<std::string, DecoderDiagnostic> decoders;
     ////////////////////////////////////////////////////////////
@@ -173,6 +182,7 @@ std::string CircuitTrajectoryKey(const CircuitExecutionTrace& trace);
 /// @brief Renders decoder-specific diagnostics without rerunning a simulation.
 /// CSS graph families are exported separately. Native syndrome histories and analytical
 /// recovery marginals are shown without inventing matching edges or executed corrections.
+/// Only decoders present in the result are shown when result metadata is available.
 /// Empty diagnostics (including None and CLINR traces) produce no decoding artifacts.
 ///
 /// @param description Encoding geometry and code identifier.
@@ -191,6 +201,8 @@ void RenderDecoderDiagnostics(const CircuitDiagramDescription& description,
 ///
 /// Defects are red and corrections green; neutral nodes follow the theme.
 /// Native links show check adjacency/history, not matching decisions.
+/// Steane checks share a layer per syndrome round; matching boundary stubs are not
+/// physical code boundaries. Calibrated single-fault lifts are identified in the heading.
 ///
 /// @param description Encoding-provided physical geometry.
 /// @param diagnostic One already-separated check family, with recorded detector events.
@@ -240,7 +252,9 @@ class Configurator;
 /// Restores ReplaySetup and verifies acceptance and accepted contributions before rendering.
 /// Existing trial data and rejection-coverage partitions are read without modification.
 ///
-/// @param cfg Concrete/composite contexts, ranges, source/output roots, and diagnostic limits.
+/// @param cfg Concrete/composite contexts, ranges, and source/output roots.
+/// @param limit Maximum records per source, strength, and stratum; direct backends have one
+/// group per strength. Defaults to 10; zero disables rendering.
 /// @throws std::runtime_error If no records match or any context fails to execute or render.
 ////////////////////////////////////////////////////////////
-void VisualizeCircuitDiagrams(const Configurator& cfg);
+void VisualizeCircuitDiagrams(const Configurator& cfg, std::size_t limit = 10);

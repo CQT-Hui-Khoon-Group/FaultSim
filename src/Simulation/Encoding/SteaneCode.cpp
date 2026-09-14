@@ -17,6 +17,7 @@
 #include <Simulation/Noise/Channel/ChannelCalculations.hpp>
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Simulator/Simulator.hpp>
+#include <Simulation/Simulator/StabilizerState.hpp>
 #include <Simulation/Utility/Numeric.hpp>
 
 #include <algorithm>
@@ -665,6 +666,7 @@ CircuitLayout SteaneCode::EncodeIdealLogicalCircuit(
   for (const InstructionCycle& logicalInstructionCycle : logicalCircuitLayout) {
     InstructionCycle encodedInstructionCycle;
     for (const auto& [logicalOperation, logicalOperationQubits] : logicalInstructionCycle) {
+      if (logicalOperation == "I") continue;
       if (logicalOperation.empty() || logicalOperation[0] == 'M' || logicalOperation[0] == 'R') {
         throw std::invalid_argument(
             "SteaneCode::EncodeIdealLogicalCircuit: expected only Clifford body operations");
@@ -1348,11 +1350,21 @@ void SteaneCode::CompleteCircuitTrace(
       }
     }
     diagnostic.executionCycles.resize(diagnostic.detectors.size());
+    diagnostic.syndromeRounds.resize(diagnostic.detectors.size());
     diagnostic.spatialSupports.resize(diagnostic.detectors.size());
     for (std::size_t row = 0; row < diagnostic.detectors.size(); ++row) {
       for (const auto& record : syndromeMeasurementRecords) {
         if (record.detectorIdentity == diagnostic.detectors[row]) {
           diagnostic.executionCycles[row] = record.simulatorMeasurementCycle;
+          // Local round indices restart at each encoded operation; count the
+          // actual check occurrences to keep the displayed history chronological.
+          diagnostic.syndromeRounds[row] = record.roundIndex < 0 ? -1 :
+              static_cast<int>(std::count_if(syndromeMeasurementRecords.begin(), syndromeMeasurementRecords.end(),
+                  [&](const auto& previous) {
+                    return previous.roundIndex >= 0 && previous.logicalBlockId == record.logicalBlockId &&
+                        previous.syndromeType == record.syndromeType && previous.checkIndex == record.checkIndex &&
+                        previous.simulatorMeasurementCycle < record.simulatorMeasurementCycle;
+                  }));
           for (const auto index : STEANE_CHECK_DATA_INDICES[record.checkIndex])
             diagnostic.spatialSupports[row].push_back({static_cast<std::uint16_t>(index),
                 static_cast<std::uint16_t>(record.logicalBlockId)});
@@ -1592,6 +1604,7 @@ PauliOperator SteaneCode::PauliOperatorFromSteanePauliString(
 
 PauliOperator SteaneCode::EncodeObservable(
     const PauliOperator& observable) const {
+  if (activeFaultOutcomeReadout != nullptr) return BuildReadoutObservable(observable);
   SteaneCode& mutableSelf = const_cast<SteaneCode&>(*this);
   mutableSelf.logicalBlockFrameX = logicalBlockBodyFrameX;
   mutableSelf.logicalBlockFrameZ = logicalBlockBodyFrameZ;
@@ -1942,6 +1955,8 @@ std::unordered_map<QubitCoordinates, std::vector<char>> SteaneCode::ExtractObser
     const PauliEigenstate& referenceInitialization) const {
   std::unordered_map<QubitCoordinates, std::vector<char>> observableFlips;
   for (const QubitCoordinates& logicalQubit : logicalQubits) {
+    if (activeFaultOutcomeReadout != nullptr && !activeFaultOutcomeReadout->second.second.empty() &&
+        !activeFaultOutcomeReadout->second.second.contains(logicalQubit)) continue;
     char axis = 'Z';
     bool plusEigen = true;
     const auto initIt = referenceInitialization.find(logicalQubit);
@@ -1955,24 +1970,22 @@ std::unordered_map<QubitCoordinates, std::vector<char>> SteaneCode::ExtractObser
     try {
       measuredSign = ReadLogicalMeasurementOutcome(state, blockId, axis, true);
     } catch (const std::runtime_error&) {
-      PauliOperator axisPauli{false, {}};
-      for (const QubitCoordinates& dataQubit : GetDataQubits(blockId)) {
-        axisPauli.second[dataQubit] = axis;
-      }
-      const double measuredExpectation = state().PeekPauliExpectation(axisPauli);
+      const double measuredExpectation = PeekSignedPauliExpectation(
+          state, BuildReadoutLogicalPauli(logicalQubit, axis));
       constexpr double deterministicTolerance = 1e-6;
       if (measuredExpectation >= 1.0 - deterministicTolerance) {
         measuredSign = 1;
       } else if (measuredExpectation <= -1.0 + deterministicTolerance) {
         measuredSign = -1;
       } else {
-        measuredSign = 0;
+        throw std::runtime_error("SteaneCode::ExtractObservableFlips: unresolved logical measurement branch");
       }
     }
     std::vector<char> flips;
     if (measuredSign != expectedSign) {
-      flips.push_back('X');
-      flips.push_back('Z');
+      // A single anticommuting logical Pauli represents a flipped readout bit.
+      // X and Z together would commute with Y and erase its predicted flip.
+      flips.push_back(axis == 'X' ? 'Z' : 'X');
     }
     if (!flips.empty()) {
       observableFlips.emplace(logicalQubit, std::move(flips));
@@ -2249,144 +2262,67 @@ std::array<std::int8_t, 6> SteaneCode::ReadIdealInitializationSyndromeParitySign
 std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>> SteaneCode::DecodeLogicalRegisters(
     Decoding& decoding,
     const Simulator& state,
-    const PauliOperator& observable) {
+    const PauliOperator& observable,
+    const PauliEigenstate& initialization) {
   const std::vector<Detector> defects = ExtractDetectorFlips(state);
+  auto nativeCorrections = Decode(defects, state);
+  decoding.RecordNativeDiagnostic(defects, nativeCorrections);
 
-  std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>> decodedFlipsByDecoder;
-  decodedFlipsByDecoder[NATIVE_DECODER_IDENTIFIER] = Decode(defects, state);
-  decoding.RecordNativeDiagnostic(defects, decodedFlipsByDecoder.at(NATIVE_DECODER_IDENTIFIER));
-
-  const auto algorithmicCorrections = decoding.Decode(defects);
-  for (const auto& [decoderIdentifier, correctionFlips] : algorithmicCorrections) {
-    decodedFlipsByDecoder[decoderIdentifier] = correctionFlips;
+  // Native corrections live on physical data qubits at the end of the body.
+  // Fidelity readout first undoes that body, so transport its correction too.
+  if (observable.second.empty() && !noisyObservables && !nativeCorrections.empty()) {
+    CircuitLayout body = logicalCircuit;
+    if (noisyInitalization && !body.empty()) body.erase(body.begin());
+    PauliOperator correction{false, {}};
+    for (const auto& [qubit, letters] : nativeCorrections) {
+      for (const char letter : letters) {
+        correction = MultiplyPauliOperators(correction, PauliOperator{false, {{qubit, letter}}});
+      }
+    }
+    const auto transported = StabilizerState::ConjugatePauliOperators(
+        {correction}, EncodeIdealLogicalCircuit(ConstructInverseCircuit(body))).front();
+    nativeCorrections.clear();
+    for (const auto& [qubit, letter] : transported.second) {
+      if (letter == 'X' || letter == 'Y') nativeCorrections[qubit].push_back('X');
+      if (letter == 'Z' || letter == 'Y') nativeCorrections[qubit].push_back('Z');
+    }
   }
 
-  std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>> logicalRegistersByDecoder;
-  for (const auto& [decoderIdentifier, decodedFlips] : decodedFlipsByDecoder) {
-    const bool applyHammingCorrection = true;
-    std::unordered_map<QubitCoordinates, std::int8_t> logicalRegister;
-    for (const QubitCoordinates& logicalQubit : logicalQubits) {
+  auto corrections = DecodeReadoutContext(decoding, defects, initialization, observable);
+  corrections[NATIVE_DECODER_IDENTIFIER] = std::move(nativeCorrections);
+  std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>> result;
+  for (const auto& [decoder, flips] : corrections) {
+    for (const auto& logicalQubit : logicalQubits) {
+      if (!observable.second.empty() && !observable.second.contains(logicalQubit)) continue;
+      const auto block = logicalQubitID.at(logicalQubit);
       char axis = 'Z';
-      if (!observable.second.empty()) {
-        const auto letterIt = observable.second.find(logicalQubit);
-        if (letterIt != observable.second.end()) {
-          axis = letterIt->second;
+      if (observable.second.contains(logicalQubit)) axis = observable.second.at(logicalQubit);
+      else if (initialization.contains(logicalQubit)) axis = initialization.at(logicalQubit).first;
+      else if (destructiveReadoutBasisByBlock.contains(block)) axis = destructiveReadoutBasisByBlock.at(block);
+
+      std::int8_t sign;
+      if (decoder == NATIVE_DECODER_IDENTIFIER) {
+        // The phenomenological Y convention already includes terminal recovery.
+        // All other native paths correct raw bits before residual Hamming recovery.
+        if (phenomenologicalAbsoluteSyndromeDetectors && axis == 'Y') {
+          sign = ReadLogicalMeasurementOutcome(state, block, axis, true);
+        } else {
+          sign = ReadLogicalMeasurementOutcomeWithSyndromeBitCorrections(state, block, axis, true, flips);
         }
       } else {
-        const std::size_t blockId = logicalQubitID.at(logicalQubit);
-        const auto basisIt = destructiveReadoutBasisByBlock.find(blockId);
-        if (basisIt != destructiveReadoutBasisByBlock.end()) {
-          axis = basisIt->second;
-        }
-      }
-      const std::size_t blockId = logicalQubitID.at(logicalQubit);
-      std::int8_t outcome = 0;
-      if (applyHammingCorrection && phenomenologicalAbsoluteSyndromeDetectors) {
-        if (axis == 'Y') {
-          // Transversal Y readout uses the terminal Hamming correction; also applying
-          // body-syndrome bit flips double-corrects single data faults in this basis.
-          outcome = ReadLogicalMeasurementOutcome(state, blockId, axis, applyHammingCorrection);
-        } else {
-          outcome = ReadLogicalMeasurementOutcomeWithSyndromeBitCorrections(
-              state, blockId, axis, applyHammingCorrection, decodedFlips);
-        }
-      } else {
-        outcome = ReadLogicalMeasurementOutcome(state, blockId, axis, applyHammingCorrection);
-      }
-      logicalRegister[logicalQubit] = outcome;
-    }
-
-    if (applyHammingCorrection && phenomenologicalAbsoluteSyndromeDetectors) {
-      logicalRegistersByDecoder[decoderIdentifier] = std::move(logicalRegister);
-      continue;
-    }
-
-    for (const auto& [dataQubit, pauliLetters] : decodedFlips) {
-      for (char pauliLetter : pauliLetters) {
-        for (const QubitCoordinates& logicalQubit : logicalQubits) {
-          const std::size_t blockId = logicalQubitID.at(logicalQubit);
-          const std::uint16_t blockCoordinate = CheckedIntegerCast<std::uint16_t>(
-              blockId,
-              "SteaneCode::DecodeLogicalRegisters logical block id");
-          const QubitCoordinates mappedDataQubit = {dataQubit[0], blockCoordinate};
-          if (mappedDataQubit != dataQubit && dataQubit.size() != 1) {
-            continue;
-          }
-          char observableAxis = 'Z';
-          if (!observable.second.empty()) {
-            const auto letterIt = observable.second.find(logicalQubit);
-            if (letterIt != observable.second.end()) {
-              observableAxis = letterIt->second;
-            }
-          } else {
-            const auto basisIt = destructiveReadoutBasisByBlock.find(blockId);
-            if (basisIt != destructiveReadoutBasisByBlock.end()) {
-              observableAxis = basisIt->second;
-            }
-          }
-          if (applyHammingCorrection && observableAxis == 'Z') {
-            continue;
-          }
-          const bool anticommutes =
-              (observableAxis == 'X' && pauliLetter == 'Z') ||
-              (observableAxis == 'Z' && pauliLetter == 'X') ||
-              (observableAxis == 'Y' && (pauliLetter == 'X' || pauliLetter == 'Z'));
-          if (anticommutes && logicalRegister.contains(logicalQubit)) {
-            logicalRegister[logicalQubit] = static_cast<std::int8_t>(-logicalRegister[logicalQubit]);
+        // Matching predicts parity flips of the calibrated terminal logical readout,
+        // not physical data-qubit corrections to feed into Hamming recovery.
+        sign = ReadLogicalMeasurementOutcome(state, block, axis, true);
+        if (const auto it = flips.find(logicalQubit); it != flips.end()) {
+          for (const char letter : it->second) {
+            if (letter != 'I' && letter != axis) sign = static_cast<std::int8_t>(-sign);
           }
         }
       }
+      result[decoder][logicalQubit] = sign;
     }
-
-    if (applyHammingCorrection) {
-      for (const QubitCoordinates& logicalQubit : logicalQubits) {
-        if (!logicalRegister.contains(logicalQubit)) {
-          continue;
-        }
-        const std::size_t blockId = logicalQubitID.at(logicalQubit);
-        char observableAxis = 'Z';
-        if (!observable.second.empty()) {
-          const auto letterIt = observable.second.find(logicalQubit);
-          if (letterIt != observable.second.end()) {
-            observableAxis = letterIt->second;
-          }
-        } else {
-          const auto basisIt = destructiveReadoutBasisByBlock.find(blockId);
-          if (basisIt != destructiveReadoutBasisByBlock.end()) {
-            observableAxis = basisIt->second;
-          }
-        }
-        if (observableAxis != 'Z') {
-          continue;
-        }
-        bool applyXCorrection = false;
-        bool applyZCorrection = false;
-        for (const auto& [dataQubit, pauliLetters] : decodedFlips) {
-          const std::uint16_t blockCoordinate = CheckedIntegerCast<std::uint16_t>(
-              blockId,
-              "SteaneCode::DecodeLogicalRegisters logical block id");
-          const QubitCoordinates mappedDataQubit = {dataQubit[0], blockCoordinate};
-          if (mappedDataQubit != dataQubit && dataQubit.size() != 1) {
-            continue;
-          }
-          for (const char pauliLetter : pauliLetters) {
-            if (pauliLetter == 'X') {
-              applyXCorrection = true;
-            } else if (pauliLetter == 'Z') {
-              applyZCorrection = true;
-            }
-          }
-        }
-        if (applyXCorrection && applyZCorrection) {
-          logicalRegister[logicalQubit] = static_cast<std::int8_t>(-logicalRegister[logicalQubit]);
-        }
-      }
-    }
-
-    logicalRegistersByDecoder[decoderIdentifier] = std::move(logicalRegister);
   }
-
-  return logicalRegistersByDecoder;
+  return result;
 }
 
 std::unordered_map<std::string, double> SteaneCode::DecodeObservableExpectations(
@@ -2401,17 +2337,20 @@ std::unordered_map<std::string, double> SteaneCode::DecodeObservableExpectations
   for (const auto& observableMeasurmentCircuit : observableMeasurmentCircuits) {
     workState().Evolve(observableMeasurmentCircuit);
   }
-  RecordTerminalRecoveryDiagnostic(decoding, state, workState);
-
   std::unordered_map<std::string, double> expectationsByDecoder;
   if (observable.second.empty()) {
+    const auto registers = DecodeLogicalRegisters(decoding, workState, observable, initialization);
+    // This helper's native projector uses analytical terminal recovery, not the
+    // sampled lookup used for external decoders or production fidelity runs.
+    RecordTerminalRecoveryDiagnostic(decoding, state, workState);
     for (const auto& decoderIdentifier : decoding.GetDecoderIdentifiers()) {
-      expectationsByDecoder[decoderIdentifier] = EvaluateRecoveredInitializationProjector(
-          workState,
-          initialization);
+      expectationsByDecoder[decoderIdentifier] = decoderIdentifier == NATIVE_DECODER_IDENTIFIER
+          ? EvaluateRecoveredInitializationProjector(workState, initialization)
+          : ComputeSampleFidelity(initialization, logicalQubits, registers.at(decoderIdentifier));
     }
     return expectationsByDecoder;
   }
+  RecordTerminalRecoveryDiagnostic(decoding, state, workState);
 
   PauliOperator uncachedReadoutObservable;
   const PauliOperator* readoutObservable = nullptr;
@@ -2426,8 +2365,22 @@ std::unordered_map<std::string, double> SteaneCode::DecodeObservableExpectations
   const double recoveredExpectation =
       EvaluateTerminalRecoveredPauliExpectation(workState, *readoutObservable);
 
+  const auto defects = ExtractDecoderDetectorFlips(workState, initialization);
+  const auto predictions = DecodeReadoutContext(decoding, defects, initialization, observable);
   for (const auto& decoderIdentifier : decoding.GetDecoderIdentifiers()) {
-    expectationsByDecoder[decoderIdentifier] = recoveredExpectation;
+    if (decoderIdentifier == NATIVE_DECODER_IDENTIFIER) {
+      expectationsByDecoder[decoderIdentifier] = recoveredExpectation;
+      continue;
+    }
+    double expectation = PeekSignedPauliExpectation(workState, *readoutObservable);
+    for (const auto& [qubit, letters] : predictions.at(decoderIdentifier)) {
+      const auto axis = observable.second.find(qubit);
+      if (axis == observable.second.end()) continue;
+      for (const char letter : letters) {
+        if (letter != 'I' && letter != axis->second) expectation = -expectation;
+      }
+    }
+    expectationsByDecoder[decoderIdentifier] = expectation;
   }
   return expectationsByDecoder;
 }

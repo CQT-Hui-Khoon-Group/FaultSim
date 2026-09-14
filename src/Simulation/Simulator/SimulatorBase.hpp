@@ -10,6 +10,7 @@
 #define SIMULATOR_BASE_HPP
 
 #include <Simulation/Utility/Utility.hpp>
+#include <Simulation/Simulator/OutcomeAnalysis.hpp>
 
 #include <cstdint>
 #include <limits>
@@ -34,6 +35,8 @@ class Noise;
 /// primitives remain pure virtual.
 /// Composite gate names denote operator products, applied right to left; shared
 /// implementations reproduce their action up to global phase.
+/// Target lists are ordered occurrences (consecutive pairs for two-qubit gates).
+/// Overlapping occurrences execute sequentially; targets within one pair must be distinct.
 ////////////////////////////////////////////////////////////
 class SimulatorBase {
   protected:
@@ -298,6 +301,11 @@ class SimulatorBase {
       /// @brief Whether this measurement was performed internally to implement a reset.
       ////////////////////////////////////////////////////////////
       bool resetMeasurement = false;
+
+      ////////////////////////////////////////////////////////////
+      /// @brief Symbolic occurrence when outcome analysis is active, including deterministic results.
+      ////////////////////////////////////////////////////////////
+      std::optional<std::size_t> symbolicOutcomeId;
 
       ////////////////////////////////////////////////////////////
       /// @brief Returns whether this recorded result has a random-branch index.
@@ -779,6 +787,10 @@ class SimulatorBase {
     virtual void AddQubits(const std::unordered_set<QubitCoordinates>& qubits);
 
   protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Optional per-instance symbolic state; only stabilizer execution enables it.
+    ////////////////////////////////////////////////////////////
+    std::optional<OutcomeAnalysis> outcomeAnalysis;
     ////////////////////////////////////////////////////////////
     /// @brief Optional borrowed diagnostic sink, null during normal simulation.
     ////////////////////////////////////////////////////////////

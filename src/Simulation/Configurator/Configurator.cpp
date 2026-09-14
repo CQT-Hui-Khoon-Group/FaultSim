@@ -84,7 +84,7 @@ Configurator::Configurator(
       .nargs(argparse::nargs_pattern::at_least_one);
 
   program.add_argument("-sf", "--sweep-factors")
-      .help("The factors of the simulation to sweep over when visualizing data.")
+      .help("The factors to visualize; CircuitDiagrams(N) limits saved trial replays (default 10).")
       .nargs(argparse::nargs_pattern::at_least_one);
 
   program.add_argument("-c", "--circuit-configs")
@@ -233,10 +233,6 @@ Configurator::Configurator(
     stringToVector(temp, encodings);
   }
 
-  std::string diagramLimit = "10";
-  inipp::get_value(ini.sections[SECTION_DATA_PROCESSING], "CircuitVisualizationLimit", diagramLimit);
-  circuitVisualizationLimit = ParseSize(diagramLimit, "CircuitVisualizationLimit");
-
   if (program.is_used("-sf")) {
     sweepFactors = program.get<std::vector<std::string>>("-sf");
   } else {
@@ -256,6 +252,9 @@ Configurator::Configurator(
         "StratifiedTrialWeight"};
     for (const auto& sweepFactor : sweepFactors) {
       const auto [sweepFactorRoot, sweepFactorAttribute] = ParseParameterizedIdentifier(sweepFactor);
+      if (sweepFactorRoot == "CircuitDiagrams" && RemoveWhitespace(sweepFactor) != "CircuitDiagrams") {
+        ParseSize(sweepFactorAttribute, "SweepFactors CircuitDiagrams");
+      }
       if (std::find(
               physicalSweepFactorRoots.begin(),
               physicalSweepFactorRoots.end(),

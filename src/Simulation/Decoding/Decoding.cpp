@@ -220,6 +220,7 @@ std::string Decoding::BuildContextDecoderKey(
     const EncodingBase& encoding,
     const std::string& circuitIdentifier) {
   if (encoding.HasNoisyInitalization() || encoding.HasNoisyObservables() ||
+      encoding.UsesReadoutParityFaultModel() ||
       circuitIdentifier.rfind("Memory(", 0) != 0) {
     return FilesystemPathSanitizer(circuitIdentifier);
   }

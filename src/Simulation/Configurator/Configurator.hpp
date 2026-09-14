@@ -166,13 +166,6 @@ class Configurator {
     /// @brief Number of points to sample within the physical-metric range.
     ///////////////////////////////////////////
     std::size_t resolution;
-    ////////////////////////////////////////////////////////////
-    /// @brief Maximum CircuitDiagrams records per accepted/rejected source, strength, and stratum.
-    ///
-    /// Direct backends have one record group per strength. Defaults to 10; zero disables the sweep.
-    ////////////////////////////////////////////////////////////
-    std::size_t circuitVisualizationLimit = 10;
-
     ///////////////////////////////////////////
     /// @brief Whether to reuse reference-parameter samples through rejection sampling during import.
     /// If false, collect samples separately at each configured physical-metric point.
@@ -304,6 +297,7 @@ class Configurator {
 
     ///////////////////////////////////////////
     /// @brief Factors to sweep over for visualization.
+    /// CircuitDiagrams(N) limits records per source and group; bare CircuitDiagrams uses 10.
     ///////////////////////////////////////////
     std::vector<std::string> sweepFactors;
 

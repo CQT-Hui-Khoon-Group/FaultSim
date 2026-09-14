@@ -238,10 +238,10 @@ class Decoding {
     ////////////////////////////////////////////////////////////
     /// @brief Builds the cache key for a context-specific decoder.
     ///
-    /// @param encoding Concrete encoding used to inspect noise placement.
+    /// @param encoding Concrete encoding supplying boundary-noise and readout-parity policies.
     /// @param circuitIdentifier Circuit layout identifier.
-    /// @return Context key grouped by memory readout axis for ideal boundaries;
-    ///         otherwise the sanitized circuit identifier.
+    /// @return Key grouped by memory readout axis for ideal boundaries with shared Pauli-frame labels;
+    ///         readout-parity models and other contexts retain the sanitized circuit identifier.
     ////////////////////////////////////////////////////////////
     static std::string BuildContextDecoderKey(
         const EncodingBase& encoding,

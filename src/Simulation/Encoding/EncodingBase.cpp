@@ -449,10 +449,6 @@ double EncodingBase::ComputeSampleFidelity(
 
     const std::int8_t measurementOutcome = outcomeIt->second;
     const std::int8_t outcomeSign = measurementOutcome < 0 ? static_cast<std::int8_t>(-1) : static_cast<std::int8_t>(1);
-    if (std::abs(measurementOutcome) == 2) {
-      trialSample *= 0.5;
-      continue;
-    }
     if ((outcomeSign == -1 && plusEigen) || (outcomeSign == 1 && !plusEigen)) {
       return 0.0;
     }

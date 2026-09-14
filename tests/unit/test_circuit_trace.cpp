@@ -13,6 +13,7 @@
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Simulator/Simulator.hpp>
 #include <Simulation/Visualization/CircuitTrace.hpp>
+#include <Simulation/Visualization/Visualization.hpp>
 
 #include <fstream>
 #include <gtest/gtest.h>
@@ -292,7 +293,7 @@ TEST(CircuitTraceTest, NativeSteaneRecordsSeparatedSyndromesAndExactRecovery) {
   noise.localization().Initialize(encoding, noise);
   noise.localization().UpdateNoiseParameter(0.001, 0);
   noise.localization().ConstructNoiseMap(encoding, noise);
-  Decoding decoding({"Native"});
+  Decoding decoding({"Native", "MWPM"});
   const auto trace = encoding().TraceFaultConfiguration(id, {}, noise, decoding, "StabilizerState", 42);
   ASSERT_TRUE(trace.accepted);
   const auto ordinary = encoding().Run(noise, decoding, "StabilizerState");
@@ -334,6 +335,10 @@ TEST(CircuitTraceTest, NativeSteaneRecordsSeparatedSyndromesAndExactRecovery) {
     EXPECT_EQ(script.find("selected path"), std::string::npos);
     EXPECT_NE(script.find("Terminal recovery marginal"), std::string::npos);
     EXPECT_NE(script.find("Analytical recovery probability"), std::string::npos);
+    std::ifstream matchingInput(directory / (std::string("decoding_MWPM_") + family + ".gnuplot"));
+    const std::string matchingScript(std::istreambuf_iterator<char>(matchingInput), {});
+    EXPECT_NE(matchingScript.find("Round 3"), std::string::npos);
+    EXPECT_EQ(matchingScript.find("Round 4"), std::string::npos);
   }
 }
 
@@ -747,8 +752,7 @@ TEST(
     out << "[CodeInit]\nCircuitLayouts = Memory(+Z)\nEncodings = None\nNoises = Unitary(X)[GateLevel], Unitary(X)[GateLevel(0)]\n"
         << "Decoders = Native\nSimulators = StabilizerState\nLogicalMetric = Infidelity\nPhysicalMetric = ChannelInfidelity(WRST)\n"
         << "[CodeSim]\nBatchSize = 10\nConvergenceThreshold = 0.1\nMinPhysicalMetric = 0.001\nMaxPhysicalMetric = 0.001\nResolution = 1\nUseRejectionSampling = False\n"
-        << "[DataProcessing]\nDarkMode = True\nSweepFactors = CircuitDiagrams\nConfidenceLevel = 95\nSimulate = False\nCollate = False\nVisualize = True\n"
-        << "CircuitVisualizationLimit = 2\n"
+        << "[DataProcessing]\nDarkMode = True\nSweepFactors = CircuitDiagrams(2)\nConfidenceLevel = 95\nSimulate = False\nCollate = False\nVisualize = True\n"
         << "ResultsDirectory = " << (root / "Results").string() << '\n'
         << "DataDirectory = " << (root / "Data").string() << '\n'
         << "LogsDirectory = " << (root / "Logs").string() << '\n'
@@ -758,7 +762,7 @@ TEST(
   const char* argv[] = {"FaultSim", filename.c_str()};
   Configurator cfg(2, const_cast<char**>(argv));
   RESOURCES_PATH = GetTestResourcesPath();
-  ASSERT_EQ(cfg.circuitVisualizationLimit, 2U);
+  ASSERT_EQ(cfg.sweepFactors, std::vector<std::string>{"CircuitDiagrams(2)"});
   const auto experiment = Experiment::GetExperimentPath("Memory(+Z)", "None", "Unitary(X)[GateLevel]", "ChannelInfidelity(WRST)", "StabilizerState", "Native", cfg.noisePlacement, cfg.decompositionApproximationTolerance);
   Circuit setup("Memory(+Z)", "Unitary(X)[GateLevel]", {0.001, 0.001, 1},
       cfg.physicalMetric, "None", {"Native"}, "StabilizerState", cfg.quickSimulation);
@@ -774,7 +778,7 @@ TEST(
     record.trialExpectation = 1.0;
     record.SetFaultConfiguration({});
     WriteCompressedTrialDataBatch(accepted, std::vector<TrialData>(3, record));
-    WriteCompressedTrialDataBatch(accepted, std::vector<TrialData>(4, record));
+    WriteCompressedTrialDataBatch(accepted, std::vector<TrialData>(9, record));
     std::ofstream rejected(rejectedFile, std::ios::binary);
     WriteCompressedRejectedConfigurationBatch(rejected, {});
   }
@@ -792,14 +796,20 @@ TEST(
     return count;
   };
   const auto before = countPDFs();
-  ASSERT_NO_THROW(VisualizeCircuitDiagrams(cfg));
+  ASSERT_NO_THROW(Visualization(cfg));
   EXPECT_EQ(countPDFs() - before, 3U);
   EXPECT_EQ(std::filesystem::last_write_time(acceptedFile), acceptedTime);
   EXPECT_EQ(std::filesystem::last_write_time(rejectedFile), rejectedTime);
-  cfg.circuitVisualizationLimit = 0;
+  cfg.sweepFactors = {"CircuitDiagrams(0)"};
   const auto after = countPDFs();
-  ASSERT_NO_THROW(VisualizeCircuitDiagrams(cfg));
+  ASSERT_NO_THROW(Visualization(cfg));
   EXPECT_EQ(countPDFs(), after);
+  cfg.sweepFactors = {"CircuitDiagrams"};
+  ASSERT_NO_THROW(Visualization(cfg));
+  // Ten saved trials plus the conceptual overview, even though twelve records exist.
+  EXPECT_EQ(countPDFs() - after, 11U);
+  EXPECT_EQ(std::filesystem::last_write_time(acceptedFile), acceptedTime);
+  EXPECT_EQ(std::filesystem::last_write_time(rejectedFile), rejectedTime);
   ApplyTestPathRedirects();
 }
 
@@ -1291,7 +1301,7 @@ TEST(TrialReplayTest, DirectVisualizationSweepUsesSavedSeeds) {
     out << "[CodeInit]\nCircuitLayouts = Memory(+X)\nEncodings = None\nNoises = Unitary(Z)[GateLevel]\n"
         << "Decoders = Native\nSimulators = StateVector, DensityMatrix\nLogicalMetric = Infidelity\nPhysicalMetric = ChannelInfidelity(WRST)\n"
         << "[CodeSim]\nBatchSize = 2\nConvergenceThreshold = 0.1\nMinPhysicalMetric = 0.01\nMaxPhysicalMetric = 0.01\nResolution = 1\nUseRejectionSampling = False\n"
-        << "[DataProcessing]\nDarkMode = True\nCircuitVisualizationLimit = 1\nSweepFactors = CircuitDiagrams\nConfidenceLevel = 95\nSimulate = False\nCollate = False\nVisualize = True\n"
+        << "[DataProcessing]\nDarkMode = True\nSweepFactors = CircuitDiagrams(1)\nConfidenceLevel = 95\nSimulate = False\nCollate = False\nVisualize = True\n"
         << "ResultsDirectory = " << (root / "Results").string() << '\n'
         << "DataDirectory = " << data.string() << '\n'
         << "LogsDirectory = " << (root / "Logs").string() << '\n'
@@ -1301,7 +1311,7 @@ TEST(TrialReplayTest, DirectVisualizationSweepUsesSavedSeeds) {
   const char* argv[] = {"FaultSim", name.c_str()};
   Configurator cfg(2, const_cast<char**>(argv));
   RESOURCES_PATH = GetTestResourcesPath();
-  ASSERT_NO_THROW(VisualizeCircuitDiagrams(cfg));
+  ASSERT_NO_THROW(Visualization(cfg));
   std::size_t replays = 0;
   for (const auto& entry : std::filesystem::recursive_directory_iterator(root / "Results")) {
     if (entry.path().filename() != "circuit.pdf" ||
@@ -1336,7 +1346,7 @@ TEST(TrialReplayTest, DirectVisualizationSweepUsesSavedSeeds) {
     WriteCompressedTrialDataBatch(output, records);
   }
   ASSERT_EQ(originalRecords.size(), 2U);
-  EXPECT_THROW(VisualizeCircuitDiagrams(cfg), std::runtime_error);
+  EXPECT_THROW(Visualization(cfg), std::runtime_error);
   for (const auto& [file, records] : originalRecords) {
     std::ofstream output(file, std::ios::binary | std::ios::trunc);
     WriteCompressedTrialDataBatch(output, records);

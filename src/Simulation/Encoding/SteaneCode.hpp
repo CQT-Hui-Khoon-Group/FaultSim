@@ -259,26 +259,38 @@ class SteaneCode : public ErrorCorrectionCodeBase {
         const std::string& simulatorIdentifier) override;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Steane fault labels are calibrated separately for each logical readout.
+    ////////////////////////////////////////////////////////////
+    bool UsesReadoutParityFaultModel() const override { return true; }
+
+    ////////////////////////////////////////////////////////////
     /// @brief Decodes syndrome defects into per-decoder logical measurement registers.
+    /// Native corrections act before Hamming recovery, except the phenomenological Y
+    /// convention, which uses Hamming recovery alone. Algorithmic predictions adjust the
+    /// recovered logical parity in their calibrated readout context.
     ///
     /// @param decoding Decoder registry used to process extracted defects.
     /// @param state Simulator state after circuit evolution.
     /// @param observable Logical observable whose support is being decoded.
+    /// @param initialization Preparation axes for fidelity readout.
     /// @return Logical measurement registers keyed by decoder id.
     ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>> DecodeLogicalRegisters(
         Decoding& decoding,
         const Simulator& state,
-        const PauliOperator& observable) override;
+        const PauliOperator& observable,
+        const PauliEigenstate& initialization = {}) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Evaluates ideal terminal recovery after evolving a copy through ideal readout.
     ///
-    /// The same recovered value is assigned to every configured decoder identifier;
-    /// algorithmic decoding is not invoked by this path. A nonempty observable gives
-    /// its unsigned Pauli expectation; empty support gives initialization-projector fidelity.
+    /// Native decoding uses exact terminal CSS recovery. For a Pauli observable, algorithmic
+    /// decoding adjusts the unrecovered expectation with its own parity prediction. Empty
+    /// support selects fidelity after the ideal inverse, using decoder-specific registers
+    /// for algorithmic decoding and the exact recovered projector for native decoding.
+    /// Production fidelity runs use DecodeLogicalRegisters instead of this analytical helper.
     ///
-    /// @param decoding Decoder registry supplying result identifiers.
+    /// @param decoding Decoder registry supplying native recovery or matching predictions.
     /// @param state Simulator state after circuit evolution.
     /// @param initialization Logical preparation used as the expected reference.
     /// @param observable Logical observable to evaluate.
@@ -395,8 +407,8 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     ///
     /// @param state Simulator after logical readout measurements.
     /// @param referenceInitialization Expected logical eigenstate signs.
-    /// @return Logical coordinates with both X and Z tags on disagreement. If destructive
-    /// readout is unavailable, uses a transversal expectation; unresolved values also disagree.
+    /// @return Logical coordinates with one anticommuting Pauli tag on disagreement.
+    /// Uses Hamming-recovered destructive readout or the signed physical logical Pauli.
     ////////////////////////////////////////////////////////////
     std::unordered_map<QubitCoordinates, std::vector<char>> ExtractObservableFlips(
         const Simulator& state,

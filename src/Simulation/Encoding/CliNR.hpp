@@ -45,6 +45,7 @@ inline constexpr double CLI_NR_NUMERICALLY_DERIVED_SUBCIRCUIT_SCALE = 12.0;
 // Forward Declaration
 class Noise;
 class Decoding;
+class StabilizerState;
 
 ////////////////////////////////////////////////////////////
 /// @class CliNR
@@ -57,6 +58,12 @@ class Decoding;
 ////////////////////////////////////////////////////////////
 class CliNR : public EncodingBase {
   public:
+    ////////////////////////////////////////////////////////////
+    /// @brief Enables exact conditional contributions for stabilizer execution (default true).
+    /// Disable before a run for sampled-reference comparisons; direct backends are unaffected.
+    /// This execution policy is not serialized: regenerate data when changing it.
+    ////////////////////////////////////////////////////////////
+    void SetOutcomeAnalysisEnabled(bool enabled) { analyzeMeasurementOutcomes = enabled; }
     ////////////////////////////////////////////////////////////
     /// @brief Saves resolved check operators as `checks_<index>.bin` in the replay directory.
     /// @param directory Destination replay directory.
@@ -575,6 +582,16 @@ class CliNR : public EncodingBase {
     ////////////////////////////////////////////////////////////
     template <bool recordExecution>
     EncodingRunResult RunImpl(Noise& noise, Decoding& decoding, const std::string& simulatorIdentifier, CircuitExecutionTrace* trace);
+    ////////////////////////////////////////////////////////////
+    /// @brief Whether supported stabilizer attempts marginalize internal measurement histories.
+    ////////////////////////////////////////////////////////////
+    bool analyzeMeasurementOutcomes = true;
+    ////////////////////////////////////////////////////////////
+    /// @brief Conditional success of an already executed block-zero readout.
+    /// Empty Pauli support selects the full initialization-state survival test.
+    ////////////////////////////////////////////////////////////
+    double ConditionalReadout(const StabilizerState& state, const PauliEigenstate& initialization,
+        const PauliOperator& observable) const;
 };
 
 #endif  // CLINR_HPP

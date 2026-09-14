@@ -66,15 +66,18 @@ class FaultOutcomesIoTestAccessor : public ErrorCorrectionCodeBase {
     /// @param decoding Decoder collection used by the fixture. Unused in this fixture.
     /// @param state Simulator state to inspect or evolve. Unused in this fixture.
     /// @param observable Signed logical Pauli observable. Unused in this fixture.
+    /// @param initialization Logical preparation. Unused in this fixture.
     /// @return Empty decoder/register map; all inputs are unused.
     ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>> DecodeLogicalRegisters(
         Decoding& decoding,
         const Simulator& state,
-        const PauliOperator& observable) override {
+        const PauliOperator& observable,
+        const PauliEigenstate& initialization = {}) override {
       (void)(decoding);
       (void)(state);
       (void)(observable);
+      (void)(initialization);
       return {};
     }
 

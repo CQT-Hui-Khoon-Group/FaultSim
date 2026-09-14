@@ -31,6 +31,7 @@
 /// The frame stores, for each qubit, two boolean bits (x,z) indicating the
 /// local Pauli correction: I(0,0), X(1,0), Z(0,1), Y(1,1). Global phases are
 /// irrelevant for frame tracking and therefore ignored.
+/// Batched targets are ordered occurrences; overlapping pairs are conjugated sequentially.
 ///////////////////////////////////////////
 class PauliFrame {
   public:
