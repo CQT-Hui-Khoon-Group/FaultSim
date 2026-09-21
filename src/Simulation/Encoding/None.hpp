@@ -7,7 +7,7 @@
 /// or correction. Missing idle operations in each circuit-body cycle are represented
 /// explicitly as identities, making them available to the selected noise localization.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -31,29 +31,28 @@ class None : public EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @copydoc EncodingBase::TraceFaultConfiguration
     ////////////////////////////////////////////////////////////
-    CircuitExecutionTrace TraceFaultConfiguration(const std::string& circuitConfig,
+    CircuitExecutionTrace TraceFaultConfiguration(
+        const std::string& circuitConfig,
         const SampledFaultConfiguration& faults,
         Noise& noise,
         Decoding& decoding,
         const std::string& simulatorIdentifier,
         std::optional<std::uint64_t> seed = std::nullopt) override;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Construct with identifier (e.g., "None").
     ///
     /// @param encodingArgs Text inside the None parentheses, usually empty (no arguments allowed).
     /// @param simulatorIdentifier Quantum simulator backend (@c StabilizerState, @c StateVector, @c DensityMatrix).
-    ///////////////////////////////////////////
-    None(
-        const std::string& encodingArgs,
-        const std::string& simulatorIdentifier = "StabilizerState");
+    ////////////////////////////////////////////////////////////
+    None(const std::string& encodingArgs, const std::string& simulatorIdentifier = "StabilizerState");
 
-    ///////////////////////////////////////////
-    /// @brief Defaulted destructor
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
+    /// @brief Default destructor for the None encoding.
+    ////////////////////////////////////////////////////////////
     ~None() = default;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Runs the None encoding with the given noise and decoding.
     ///
     /// Executes the logical circuit directly (no encoding). With noisy terminal measurement,
@@ -69,13 +68,11 @@ class None : public EncodingBase {
     /// @param simulatorIdentifier Backend used for direct logical-circuit evolution.
     /// @return Accepted trial data keyed by decoder then circuit/observable configuration (always
     ///         the native entry for None); the rejected map is empty.
-    ///////////////////////////////////////////
-    EncodingRunResult Run(
-        Noise& noise,
-        Decoding& decoding,
-        const std::string& simulatorIdentifier = "StabilizerState") override;
+    ////////////////////////////////////////////////////////////
+    EncodingRunResult Run(Noise& noise, Decoding& decoding, const std::string& simulatorIdentifier = "StabilizerState")
+        override;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Builds the None-encoded circuit batches from `logicalCircuit`.
     ///
     /// Logical gates are copied into `encodedCircuit`. Each existing body cycle receives an
@@ -90,11 +87,10 @@ class None : public EncodingBase {
     /// inverse action. Ideal Pauli layouts are empty and @c Run peeks on the post-body state.
     ///
     /// @param noise Reserved for parity with `EncodingBase::EncodeCircuit`; unused for None.
-    ///////////////////////////////////////////
-    void EncodeCircuit(
-        Noise& noise) override;
+    ////////////////////////////////////////////////////////////
+    void EncodeCircuit(Noise& noise) override;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Prepares the logical stabilizer state for the requested initialization label.
     ///
     /// Applies the register-wide preparation implied by `initializationState` on the logical qubit
@@ -104,35 +100,44 @@ class None : public EncodingBase {
     /// @param noise Reserved for parity with `EncodingBase::EncodeState`; unused for None.
     /// @param simulatorIdentifier Backend used to allocate the logical state.
     /// @return Prepared state on `logicalQubits.size()` qubits using the requested backend.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     Simulator EncodeState(
         const PauliEigenstate& initializationState,
         Noise& noise,
         const std::string& simulatorIdentifier) override;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Clone implementation
     ///
     /// @return A unique pointer to a copy of the None object.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::unique_ptr<EncodingBase> Clone() const override;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Normalize argument format (no args for None)
     ///
     /// @param encodingArgs The arguments for the None encoding.
     /// @return The normalized argument format.
     /// @throws std::invalid_argument If arguments are nonempty.
-    ///////////////////////////////////////////
-    static std::string NormalizeArgumentFormat(
-        const std::string& encodingArgs);
+    ////////////////////////////////////////////////////////////
+    static std::string NormalizeArgumentFormat(const std::string& encodingArgs);
 
   private:
     ////////////////////////////////////////////////////////////
     /// @brief Shared production/diagnostic execution; recording is compiled out for production.
+    ///
+    /// @param noise Configured noise model and localized channel schedule.
+    /// @param decoding Configured decoders and their execution context.
+    /// @param simulatorIdentifier Simulation backend identifier.
+    /// @param trace Optional execution trace populated by the recording specialization.
+    /// @return Accepted and rejected trial contributions indexed by decoder and circuit.
     ////////////////////////////////////////////////////////////
     template <bool recordExecution>
-    EncodingRunResult RunImpl(Noise& noise, Decoding& decoding, const std::string& simulatorIdentifier, CircuitExecutionTrace* trace);
+    EncodingRunResult RunImpl(
+        Noise& noise,
+        Decoding& decoding,
+        const std::string& simulatorIdentifier,
+        CircuitExecutionTrace* trace);
 };
 
 #endif  // NONE_HPP

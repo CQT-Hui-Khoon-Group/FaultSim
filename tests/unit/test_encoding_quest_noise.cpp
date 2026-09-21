@@ -8,29 +8,28 @@
 /// CliNR on QuEST backends is covered by `CliNRSimulatorBackendTest` in
 /// `test_encoding_clinr.cpp`; this file exercises only direct encoding.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
-#include <gtest/gtest.h>
 #include <Simulation/Circuit/Random.hpp>
 #include <Simulation/Decoding/Decoding.hpp>
 #include <Simulation/Encoding/Encoding.hpp>
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Utility/Utility.hpp>
 
-#include <cstdint>
 #include <cmath>
+#include <cstdint>
+#include <gtest/gtest.h>
 #include <sstream>
 #include <string>
 #include <vector>
-
-namespace {
 
 ////////////////////////////////////////////////////////////
 /// @brief Circuit key shared by the brickwork test inputs and expected results.
 ////////////////////////////////////////////////////////////
 constexpr const char* BRICKWORK_CIRCUIT_ID = "BrickworkLogical";
+
 ////////////////////////////////////////////////////////////
 /// @brief Number of accepted trials requested per parameterized case.
 ////////////////////////////////////////////////////////////
@@ -39,39 +38,43 @@ constexpr std::size_t SHOTS_PER_CASE = 3;
 ////////////////////////////////////////////////////////////
 /// @brief Backend, encoding, noise, and circuit dimensions for one QuEST workload.
 ////////////////////////////////////////////////////////////
-struct QuestEncodingNoiseCase {
-  ////////////////////////////////////////////////////////////
-  /// @brief Encoding identifier for this parameterized case.
-  ////////////////////////////////////////////////////////////
-  std::string encodingScheme;
-  ////////////////////////////////////////////////////////////
-  /// @brief Simulator backend identifier for this parameterized case.
-  ////////////////////////////////////////////////////////////
-  std::string simulatorIdentifier;
-  ////////////////////////////////////////////////////////////
-  /// @brief Noise identifier for this parameterized case.
-  ////////////////////////////////////////////////////////////
-  std::string noiseScheme;
-  ////////////////////////////////////////////////////////////
-  /// @brief Logical register width for this workload.
-  ////////////////////////////////////////////////////////////
-  int logicalQubits = 0;
-  ////////////////////////////////////////////////////////////
-  /// @brief Number of generated brickwork cycles.
-  ////////////////////////////////////////////////////////////
-  int brickworkDepth = 0;
+struct TestEncodingQuestNoiseQuestEncodingNoiseCase {
+    ////////////////////////////////////////////////////////////
+    /// @brief Encoding identifier for this parameterized case.
+    ////////////////////////////////////////////////////////////
+    std::string encodingScheme;
 
-  ////////////////////////////////////////////////////////////
-  /// @brief Build a readable label for a backend, encoding, and noise test case.
-  ///
-  /// @return Combined case label.
-  ////////////////////////////////////////////////////////////
-  std::string Label() const {
-    std::ostringstream label;
-    label << encodingScheme << "__" << simulatorIdentifier << "__" << noiseScheme << "__n"
-          << logicalQubits << "__d" << brickworkDepth;
-    return label.str();
-  }
+    ////////////////////////////////////////////////////////////
+    /// @brief Simulator backend identifier for this parameterized case.
+    ////////////////////////////////////////////////////////////
+    std::string simulatorIdentifier;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Noise identifier for this parameterized case.
+    ////////////////////////////////////////////////////////////
+    std::string noiseScheme;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Logical register width for this workload.
+    ////////////////////////////////////////////////////////////
+    int logicalQubits = 0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Number of generated brickwork cycles.
+    ////////////////////////////////////////////////////////////
+    int brickworkDepth = 0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Build a readable label for a backend, encoding, and noise test case.
+    ///
+    /// @return Combined case label.
+    ////////////////////////////////////////////////////////////
+    std::string Label() const {
+      std::ostringstream label;
+      label << encodingScheme << "__" << simulatorIdentifier << "__" << noiseScheme << "__n" << logicalQubits << "__d"
+            << brickworkDepth;
+      return label.str();
+    }
 };
 
 ////////////////////////////////////////////////////////////
@@ -79,16 +82,12 @@ struct QuestEncodingNoiseCase {
 ///
 /// @return Unitary-only state-vector cases and unitary/nonunitary density-matrix cases.
 ////////////////////////////////////////////////////////////
-std::vector<QuestEncodingNoiseCase> BuildQuestEncodingNoiseCases() {
-  std::vector<QuestEncodingNoiseCase> cases;
+static std::vector<TestEncodingQuestNoiseQuestEncodingNoiseCase> TestEncodingQuestNoiseBuildQuestEncodingNoiseCases() {
+  std::vector<TestEncodingQuestNoiseQuestEncodingNoiseCase> cases;
 
-  const std::vector<std::string> stateVectorNoiseSchemes = {
-      "Unitary(Z)[GateLevel]",
-      "Unitary(X)[GateLevel]"};
+  const std::vector<std::string> stateVectorNoiseSchemes = {"Unitary(Z)[GateLevel]", "Unitary(X)[GateLevel]"};
   const std::vector<std::string> densityMatrixNoiseSchemes = {
-      "Unitary(Z)[GateLevel]",
-      "Depolarizing(X:1|Y:1|Z:1)[GateLevel]",
-      "AmplitudeDamping[GateLevel]"};
+      "Unitary(Z)[GateLevel]", "Depolarizing(X:1|Y:1|Z:1)[GateLevel]", "AmplitudeDamping[GateLevel]"};
 
   for (const auto& noiseScheme : stateVectorNoiseSchemes) {
     cases.push_back({"None", "StateVector", noiseScheme, 11, 4});
@@ -106,7 +105,7 @@ std::vector<QuestEncodingNoiseCase> BuildQuestEncodingNoiseCases() {
 /// @param numQubits Number of qubits in the test register.
 /// @return Register-wide preparation map.
 ////////////////////////////////////////////////////////////
-PauliEigenstate BuildPlusZRegister(const std::size_t numQubits) {
+static PauliEigenstate TestEncodingQuestNoiseBuildPlusZRegister(const std::size_t numQubits) {
   PauliEigenstate init;
   for (std::size_t q = 0; q < numQubits; ++q) {
     init[{static_cast<std::uint16_t>(q)}] = {'Z', true};
@@ -124,7 +123,7 @@ PauliEigenstate BuildPlusZRegister(const std::size_t numQubits) {
 /// @param logicalQubits Logical register coordinates, keyed by circuit when a map is supplied.
 /// @param circuitInfo Circuit identifiers mapped to declared logical-qubit counts.
 ////////////////////////////////////////////////////////////
-void BuildBrickworkInitializeInputs(
+static void TestEncodingQuestNoiseBuildBrickworkInitializeInputs(
     const CircuitLayout& body,
     const std::size_t numQubits,
     std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
@@ -137,7 +136,7 @@ void BuildBrickworkInitializeInputs(
   circuitInfo.clear();
 
   circuitLayouts[BRICKWORK_CIRCUIT_ID] = body;
-  const PauliEigenstate init = BuildPlusZRegister(numQubits);
+  const PauliEigenstate init = TestEncodingQuestNoiseBuildPlusZRegister(numQubits);
   initObs[init] = {{PauliOperator{false, {}}, BRICKWORK_CIRCUIT_ID}};
 
   logicalQubits[BRICKWORK_CIRCUIT_ID].reserve(numQubits);
@@ -155,7 +154,7 @@ void BuildBrickworkInitializeInputs(
 /// @param simulatorIdentifier Simulator backend identifier.
 /// @return Accepted brickwork trial expectation.
 ////////////////////////////////////////////////////////////
-double RunNativeExpectation(
+static double TestEncodingQuestNoiseRunNativeExpectation(
     Encoding& encoding,
     Noise& noise,
     const std::string& simulatorIdentifier) {
@@ -179,30 +178,19 @@ double RunNativeExpectation(
 /// @param testCase Parameterized backend/encoding/noise workload.
 /// @param body Logical circuit body.
 ////////////////////////////////////////////////////////////
-void InitializeEncodingRun(
+static void TestEncodingQuestNoiseInitializeEncodingRun(
     Encoding& encoding,
     Noise& noise,
-    const QuestEncodingNoiseCase& testCase,
+    const TestEncodingQuestNoiseQuestEncodingNoiseCase& testCase,
     const CircuitLayout& body) {
   std::unordered_map<std::string, CircuitLayout> circuitLayouts;
   std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs;
   std::unordered_map<std::string, std::vector<QubitCoordinates>> logicalQubits;
   std::unordered_map<std::string, int> circuitInfo;
-  BuildBrickworkInitializeInputs(
-      body,
-      testCase.logicalQubits,
-      circuitLayouts,
-      initObs,
-      logicalQubits,
-      circuitInfo);
+  TestEncodingQuestNoiseBuildBrickworkInitializeInputs(
+      body, testCase.logicalQubits, circuitLayouts, initObs, logicalQubits, circuitInfo);
 
-  encoding().Initialize(
-      circuitLayouts,
-      initObs,
-      noise,
-      false,
-      false,
-      testCase.simulatorIdentifier);
+  encoding().Initialize(circuitLayouts, initObs, noise, false, false, testCase.simulatorIdentifier);
   noise.localization().Initialize(encoding, noise);
   noise.localization().UpdateNoiseParameter(5e-3, 0);
   noise.localization().ConstructNoiseMap(encoding, noise);
@@ -214,40 +202,38 @@ void InitializeEncodingRun(
 /// @param info GoogleTest parameter descriptor.
 /// @return Sanitized case label.
 ////////////////////////////////////////////////////////////
-std::string QuestEncodingNoiseCaseName(
-    const testing::TestParamInfo<QuestEncodingNoiseCase>& info) {
+static std::string TestEncodingQuestNoiseQuestEncodingNoiseCaseName(
+    const testing::TestParamInfo<TestEncodingQuestNoiseQuestEncodingNoiseCase>& info) {
   return FilesystemPathSanitizer(info.param.Label());
 }
-
-}  // namespace
 
 ////////////////////////////////////////////////////////////
 /// @brief Parameterized QuEST encoding/noise execution fixture.
 ////////////////////////////////////////////////////////////
 class QuestEncodingNoiseIntegrationTest
-    : public ::testing::TestWithParam<QuestEncodingNoiseCase> {};
+    : public ::testing::TestWithParam<TestEncodingQuestNoiseQuestEncodingNoiseCase> {};
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify brickwork encoding run completes with valid expectation.
 ////////////////////////////////////////////////////////////
 TEST_P(QuestEncodingNoiseIntegrationTest, BrickworkEncodingRunCompletesWithValidExpectation) {
-  const QuestEncodingNoiseCase testCase = GetParam();
+  const TestEncodingQuestNoiseQuestEncodingNoiseCase testCase = GetParam();
   SCOPED_TRACE(testCase.Label());
 
   const CircuitLayout body = Random::GenerateBrickworkCliffordCircuit(
-      static_cast<std::uint64_t>(testCase.logicalQubits),
-      static_cast<std::uint64_t>(testCase.brickworkDepth));
+      static_cast<std::uint64_t>(testCase.logicalQubits), static_cast<std::uint64_t>(testCase.brickworkDepth));
 
   const std::tuple<double, double, std::size_t> noiseRange = {5e-3, 5e-3, 1};
   Noise noise(testCase.noiseScheme, noiseRange);
   Encoding encoding(testCase.encodingScheme, testCase.simulatorIdentifier);
 
-  ASSERT_NO_THROW({ InitializeEncodingRun(encoding, noise, testCase, body); });
+  ASSERT_NO_THROW({ TestEncodingQuestNoiseInitializeEncodingRun(encoding, noise, testCase, body); });
 
   for (std::size_t shot = 0; shot < SHOTS_PER_CASE; ++shot) {
     SCOPED_TRACE("shot=" + std::to_string(shot));
     double expectation = 0.0;
-    ASSERT_NO_THROW({ expectation = RunNativeExpectation(encoding, noise, testCase.simulatorIdentifier); });
+    ASSERT_NO_THROW(
+        { expectation = TestEncodingQuestNoiseRunNativeExpectation(encoding, noise, testCase.simulatorIdentifier); });
     EXPECT_TRUE(std::isfinite(expectation)) << "Expectation must be finite";
     EXPECT_GE(expectation, 0.0);
     EXPECT_LE(expectation, 1.0);
@@ -260,8 +246,8 @@ TEST_P(QuestEncodingNoiseIntegrationTest, BrickworkEncodingRunCompletesWithValid
 INSTANTIATE_TEST_SUITE_P(
     QuestEncodingNoiseMatrix,
     QuestEncodingNoiseIntegrationTest,
-    ::testing::ValuesIn(BuildQuestEncodingNoiseCases()),
-    QuestEncodingNoiseCaseName);
+    ::testing::ValuesIn(TestEncodingQuestNoiseBuildQuestEncodingNoiseCases()),
+    TestEncodingQuestNoiseQuestEncodingNoiseCaseName);
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify none brickwork unitary noise runs on both QuEST backends.
@@ -269,9 +255,7 @@ INSTANTIATE_TEST_SUITE_P(
 TEST(QuestEncodingNoiseCrossSimulator, NoneBrickworkUnitaryNoiseRunsOnBothQuestBackends) {
   constexpr int logicalQubits = 5;
   constexpr int brickworkDepth = 4;
-  const CircuitLayout body = Random::GenerateBrickworkCliffordCircuit(
-      logicalQubits,
-      brickworkDepth);
+  const CircuitLayout body = Random::GenerateBrickworkCliffordCircuit(logicalQubits, brickworkDepth);
 
   const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-4, 1};
   const std::string noiseScheme = "Unitary(Z)[GateLevel]";
@@ -281,21 +265,24 @@ TEST(QuestEncodingNoiseCrossSimulator, NoneBrickworkUnitaryNoiseRunsOnBothQuestB
   Encoding encodingStateVector("None", "StateVector");
   Encoding encodingDensityMatrix("None", "DensityMatrix");
 
-  const QuestEncodingNoiseCase stateVectorCase{
+  const TestEncodingQuestNoiseQuestEncodingNoiseCase stateVectorCase{
       "None", "StateVector", noiseScheme, logicalQubits, brickworkDepth};
-  const QuestEncodingNoiseCase densityMatrixCase{
+  const TestEncodingQuestNoiseQuestEncodingNoiseCase densityMatrixCase{
       "None", "DensityMatrix", noiseScheme, logicalQubits, brickworkDepth};
 
-  ASSERT_NO_THROW({ InitializeEncodingRun(encodingStateVector, noiseStateVector, stateVectorCase, body); });
-  ASSERT_NO_THROW({ InitializeEncodingRun(encodingDensityMatrix, noiseDensityMatrix, densityMatrixCase, body); });
+  ASSERT_NO_THROW(
+      { TestEncodingQuestNoiseInitializeEncodingRun(encodingStateVector, noiseStateVector, stateVectorCase, body); });
+  ASSERT_NO_THROW({
+    TestEncodingQuestNoiseInitializeEncodingRun(encodingDensityMatrix, noiseDensityMatrix, densityMatrixCase, body);
+  });
 
   constexpr std::size_t comparisonShots = 5;
   for (std::size_t shot = 0; shot < comparisonShots; ++shot) {
     SCOPED_TRACE("shot=" + std::to_string(shot));
     const double svExpectation =
-        RunNativeExpectation(encodingStateVector, noiseStateVector, "StateVector");
+        TestEncodingQuestNoiseRunNativeExpectation(encodingStateVector, noiseStateVector, "StateVector");
     const double dmExpectation =
-        RunNativeExpectation(encodingDensityMatrix, noiseDensityMatrix, "DensityMatrix");
+        TestEncodingQuestNoiseRunNativeExpectation(encodingDensityMatrix, noiseDensityMatrix, "DensityMatrix");
     EXPECT_TRUE(std::isfinite(svExpectation));
     EXPECT_TRUE(std::isfinite(dmExpectation));
     EXPECT_GE(svExpectation, 0.0);

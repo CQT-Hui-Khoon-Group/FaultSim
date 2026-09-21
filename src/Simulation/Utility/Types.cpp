@@ -2,12 +2,16 @@
 /// @file Types.cpp
 /// @brief Shared circuit, fault, Pauli, and trial data type implementations.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Defines the common coordinate, circuit, Pauli, fault-event and trial records
+/// shared by simulation, persistence and replay. Associated conversions and
+/// serialization helpers preserve their sign, ordering and measurement conventions.
+///
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
-#include <Simulation/Utility/Types.hpp>
 #include <Simulation/Utility/Serialization.hpp>
+#include <Simulation/Utility/Types.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -16,18 +20,18 @@
 #include <stdexcept>
 
 NoisePlacement ParseNoisePlacement(const std::string& value) {
-  const auto first = std::find_if_not(
-      value.begin(), value.end(), [](unsigned char character) { return std::isspace(character); });
-  const auto last = std::find_if_not(
-      value.rbegin(), value.rend(), [](unsigned char character) { return std::isspace(character); }).base();
+  const auto first =
+      std::find_if_not(value.begin(), value.end(), [](unsigned char character) { return std::isspace(character); });
+  const auto last = std::find_if_not(value.rbegin(), value.rend(), [](unsigned char character) {
+                      return std::isspace(character);
+                    }).base();
   std::string normalizedValue;
   if (first < last) {
     normalizedValue.assign(first, last);
     std::transform(
-        normalizedValue.begin(),
-        normalizedValue.end(),
-        normalizedValue.begin(),
-        [](unsigned char character) { return static_cast<char>(std::toupper(character)); });
+        normalizedValue.begin(), normalizedValue.end(), normalizedValue.begin(), [](unsigned char character) {
+          return static_cast<char>(std::toupper(character));
+        });
   }
   if (normalizedValue == "BEFORE") {
     return NoisePlacement::before;
@@ -35,8 +39,7 @@ NoisePlacement ParseNoisePlacement(const std::string& value) {
   if (normalizedValue == "AFTER") {
     return NoisePlacement::after;
   }
-  throw std::invalid_argument(
-      "Unsupported NoisePlacement value '" + value + "'. Supported values are Before, After.");
+  throw std::invalid_argument("Unsupported NoisePlacement value '" + value + "'. Supported values are Before, After.");
 }
 
 std::string NoisePlacementToString(const NoisePlacement noisePlacement) {
@@ -71,8 +74,7 @@ DetectorFamily ParseDetectorFamily(const std::string& value) {
   if (value == "ZCheck") {
     return DetectorFamily::ZCheck;
   }
-  throw std::invalid_argument(
-      "ParseDetectorFamily: invalid detector family '" + value + "'.");
+  throw std::invalid_argument("ParseDetectorFamily: invalid detector family '" + value + "'.");
 }
 
 QubitCoordinates EncodeFlatQubitIndex(std::uint64_t flatIndex) {
@@ -96,7 +98,6 @@ std::uint64_t DecodeFlatQubitIndex(const QubitCoordinates& coords) {
   return flat;
 }
 
-
 std::size_t std::hash<PauliEigenstate>::operator()(const PauliEigenstate& m) const noexcept {
   std::size_t seed = m.size();
   for (const auto& [q, axisPlus] : m) {
@@ -105,6 +106,56 @@ std::size_t std::hash<PauliEigenstate>::operator()(const PauliEigenstate& m) con
     seed ^= std::hash<bool>{}(axisPlus.second) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
   }
   return seed;
+}
+
+Detector::Detector(std::initializer_list<std::pair<QubitCoordinates, std::vector<std::uint64_t>>> entries) {
+  for (const auto& [qubit, cycles] : entries) {
+    components.emplace(qubit, cycles);
+  }
+}
+
+decltype(Detector::components)::iterator Detector::begin() {
+  return components.begin();
+}
+
+decltype(Detector::components)::const_iterator Detector::begin() const {
+  return components.begin();
+}
+
+decltype(Detector::components)::iterator Detector::end() {
+  return components.end();
+}
+
+decltype(Detector::components)::const_iterator Detector::end() const {
+  return components.end();
+}
+
+decltype(Detector::components)::iterator Detector::find(const QubitCoordinates& qubit) {
+  return components.find(qubit);
+}
+
+decltype(Detector::components)::const_iterator Detector::find(const QubitCoordinates& qubit) const {
+  return components.find(qubit);
+}
+
+bool Detector::empty() const {
+  return components.empty();
+}
+
+std::size_t Detector::size() const {
+  return components.size();
+}
+
+void Detector::clear() {
+  components.clear();
+}
+
+std::vector<std::uint64_t>& Detector::operator[](const QubitCoordinates& qubit) {
+  return components[qubit];
+}
+
+const std::vector<std::uint64_t>& Detector::at(const QubitCoordinates& qubit) const {
+  return components.at(qubit);
 }
 
 std::size_t std::hash<PauliOperator>::operator()(const PauliOperator& p) const noexcept {
@@ -118,9 +169,7 @@ std::size_t std::hash<PauliOperator>::operator()(const PauliOperator& p) const n
 }
 
 bool CircuitLocation::operator==(const CircuitLocation& rhs) const {
-  return cycleIndex == rhs.cycleIndex &&
-      operationType == rhs.operationType &&
-      qubits == rhs.qubits;
+  return cycleIndex == rhs.cycleIndex && operationType == rhs.operationType && qubits == rhs.qubits;
 }
 
 bool CircuitLocation::operator<(const CircuitLocation& rhs) const {
@@ -148,41 +197,36 @@ void TrialData::SetFaultConfiguration(const SampledFaultConfiguration& faultConf
 }
 
 double TrialData::GetNumConfigs() const {
-  return static_cast<double>(
-      std::max<std::size_t>(trialFaultConfiguration.size(), 1));
+  return static_cast<double>(std::max<std::size_t>(trialFaultConfiguration.size(), 1));
 }
 
-std::ostream& WriteSampledFaultConfiguration(
-    std::ostream& out,
-    const SampledFaultConfiguration& faultConfiguration) {
+std::ostream& WriteSampledFaultConfiguration(std::ostream& out, const SampledFaultConfiguration& faultConfiguration) {
   WriteVarUint(out, faultConfiguration.size());
   for (const auto& [cycleIndex, cycleFaultConfiguration] : faultConfiguration) {
     WriteVarUint(out, cycleIndex);
-    const auto WriteCycleFaults = [&](const std::pair<std::vector<std::size_t>, std::vector<std::uint16_t>>& cycleFaults) {
-      WriteVarUint(out, cycleFaults.first.size());
-      for (const std::size_t scheduleIndex : cycleFaults.first) {
-        WriteVarUint(out, scheduleIndex);
-      }
-      for (const std::uint16_t labelIndex : cycleFaults.second) {
-        WriteVarUint(out, labelIndex);
-      }
-    };
+    const auto WriteCycleFaults =
+        [&](const std::pair<std::vector<std::size_t>, std::vector<std::uint16_t>>& cycleFaults) {
+          WriteVarUint(out, cycleFaults.first.size());
+          for (const std::size_t scheduleIndex : cycleFaults.first) {
+            WriteVarUint(out, scheduleIndex);
+          }
+          for (const std::uint16_t labelIndex : cycleFaults.second) {
+            WriteVarUint(out, labelIndex);
+          }
+        };
     WriteCycleFaults(cycleFaultConfiguration.first);
     WriteCycleFaults(cycleFaultConfiguration.second);
   }
   return out;
 }
 
-bool ReadSampledFaultConfiguration(
-    std::istream& in,
-    SampledFaultConfiguration& faultConfiguration) {
+bool ReadSampledFaultConfiguration(std::istream& in, SampledFaultConfiguration& faultConfiguration) {
   faultConfiguration.clear();
   std::uint64_t numCycles = 0;
   if (!ReadVarUint(in, numCycles)) {
     return false;
   }
-  for (std::uint64_t cycleFaultConfigurationIndex = 0;
-       cycleFaultConfigurationIndex < numCycles;
+  for (std::uint64_t cycleFaultConfigurationIndex = 0; cycleFaultConfigurationIndex < numCycles;
        ++cycleFaultConfigurationIndex) {
     std::uint64_t cycleIndex = 0;
     if (!ReadVarUint(in, cycleIndex)) {
@@ -198,9 +242,7 @@ bool ReadSampledFaultConfiguration(
       }
       std::size_t faultCountSize = 0;
       try {
-        faultCountSize = CheckedIntegerCast<std::size_t>(
-            faultCount,
-            "ReadSampledFaultConfiguration fault count");
+        faultCountSize = CheckedIntegerCast<std::size_t>(faultCount, "ReadSampledFaultConfiguration fault count");
       } catch (const std::overflow_error&) {
         in.setstate(std::ios::failbit);
         return false;
@@ -213,9 +255,8 @@ bool ReadSampledFaultConfiguration(
           return false;
         }
         try {
-          cycleFaults.first[faultIndex] = CheckedIntegerCast<std::size_t>(
-              scheduleIndex,
-              "ReadSampledFaultConfiguration schedule index");
+          cycleFaults.first[faultIndex] =
+              CheckedIntegerCast<std::size_t>(scheduleIndex, "ReadSampledFaultConfiguration schedule index");
         } catch (const std::overflow_error&) {
           in.setstate(std::ios::failbit);
           return false;
@@ -227,9 +268,8 @@ bool ReadSampledFaultConfiguration(
           return false;
         }
         try {
-          cycleFaults.second[faultIndex] = CheckedIntegerCast<std::uint16_t>(
-              labelIndex,
-              "ReadSampledFaultConfiguration label index");
+          cycleFaults.second[faultIndex] =
+              CheckedIntegerCast<std::uint16_t>(labelIndex, "ReadSampledFaultConfiguration label index");
         } catch (const std::overflow_error&) {
           in.setstate(std::ios::failbit);
           return false;
@@ -240,9 +280,7 @@ bool ReadSampledFaultConfiguration(
     if (!ReadCycleFaults(preCycleFaults) || !ReadCycleFaults(postCycleFaults)) {
       return false;
     }
-    faultConfiguration.emplace(
-        cycleIndex,
-        std::make_pair(std::move(preCycleFaults), std::move(postCycleFaults)));
+    faultConfiguration.emplace(cycleIndex, std::make_pair(std::move(preCycleFaults), std::move(postCycleFaults)));
   }
   return true;
 }
@@ -251,7 +289,8 @@ std::ostream& TrialData::Write(std::ostream& out) const {
   out.write(reinterpret_cast<const char*>(&randomSeed), sizeof(randomSeed));
   out.write(reinterpret_cast<const char*>(&trialWeight), sizeof(trialWeight));
   out.write(reinterpret_cast<const char*>(&trialExpectation), sizeof(trialExpectation));
-  out.write(reinterpret_cast<const char*>(&configurationAcceptanceProbability), sizeof(configurationAcceptanceProbability));
+  out.write(
+      reinterpret_cast<const char*>(&configurationAcceptanceProbability), sizeof(configurationAcceptanceProbability));
   WriteVarUint(out, trialFaultConfiguration.size());
   for (const auto& faultConfiguration : trialFaultConfiguration) {
     WriteSampledFaultConfiguration(out, faultConfiguration);
@@ -278,9 +317,7 @@ std::istream& TrialData::Read(std::istream& in) {
   }
   std::size_t outerSizeCount = 0;
   try {
-    outerSizeCount = CheckedIntegerCast<std::size_t>(
-        outerSize,
-        "TrialData::Read trial fault configuration count");
+    outerSizeCount = CheckedIntegerCast<std::size_t>(outerSize, "TrialData::Read trial fault configuration count");
   } catch (const std::overflow_error&) {
     in.setstate(std::ios::failbit);
     return in;
@@ -350,10 +387,8 @@ std::size_t std::hash<Stabilizer>::operator()(const Stabilizer& stab) const {
       const auto& [cycleIndex, operationType, controlQubits, targetQubits] = gate;
       seed ^= std::hash<std::uint64_t>()(cycleIndex) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
       seed ^= std::hash<char>()(operationType) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
-      seed ^= std::hash<std::vector<QubitCoordinates>>()(controlQubits) +
-          0x9e3779b9 + (seed << 6) + (seed >> 2);
-      seed ^= std::hash<std::vector<QubitCoordinates>>()(targetQubits) +
-          0x9e3779b9 + (seed << 6) + (seed >> 2);
+      seed ^= std::hash<std::vector<QubitCoordinates>>()(controlQubits) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+      seed ^= std::hash<std::vector<QubitCoordinates>>()(targetQubits) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
     }
   }
   return seed;

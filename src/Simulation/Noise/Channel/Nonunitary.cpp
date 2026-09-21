@@ -6,7 +6,7 @@
 /// which implements a customizable non-unitary noise model as a derived
 /// class of ChannelBase.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -17,9 +17,7 @@
 #include <cmath>
 #include <numeric>
 
-Nonunitary::Nonunitary(
-    const std::string& channelArgs,
-    const std::tuple<double, double, std::size_t>& noiseRange)
+Nonunitary::Nonunitary(const std::string& channelArgs, const std::tuple<double, double, std::size_t>& noiseRange)
     : ChannelBase(ConstructParameterizedIdentifier("Nonunitary", NormalizeArgumentFormat(channelArgs)), noiseRange) {
   ParseArgs(NormalizeArgumentFormat(channelArgs));
   SetKrausOperatorSeed();
@@ -29,18 +27,17 @@ std::string Nonunitary::NormalizeArgumentFormat(const std::string& encodingArgs)
   const std::string normalizedArgs = RemoveWhitespace(encodingArgs);
   const auto tokens = SplitStringEveryDelimiter(normalizedArgs, '|');
   if (tokens.size() != 2 && tokens.size() != 5) {
-    throw std::invalid_argument("Nonunitary::NormalizeArgumentFormat: Invalid format. Expected 'a|b' or 'a|b|alpha1|alpha2|alpha3'.");
+    throw std::invalid_argument(
+        "Nonunitary::NormalizeArgumentFormat: Invalid format. Expected 'a|b' or 'a|b|alpha1|alpha2|alpha3'.");
   }
 
   try {
-    const std::size_t numKrausOperators = ParseSize(
-        tokens[0],
-        "Nonunitary::NormalizeArgumentFormat Kraus operator count");
-    const std::size_t identifier = ParseSize(
-        tokens[1],
-        "Nonunitary::NormalizeArgumentFormat identifier");
+    const std::size_t numKrausOperators =
+        ParseSize(tokens[0], "Nonunitary::NormalizeArgumentFormat Kraus operator count");
+    const std::size_t identifier = ParseSize(tokens[1], "Nonunitary::NormalizeArgumentFormat identifier");
     if (numKrausOperators <= 1) {
-      throw std::invalid_argument("Nonunitary::NormalizeArgumentFormat: Number of Kraus operators must be greater than 1.");
+      throw std::invalid_argument(
+          "Nonunitary::NormalizeArgumentFormat: Number of Kraus operators must be greater than 1.");
     }
     if (tokens.size() == 2) {
       return std::to_string(numKrausOperators) + "|" + std::to_string(identifier);
@@ -51,9 +48,7 @@ std::string Nonunitary::NormalizeArgumentFormat(const std::string& encodingArgs)
     std::size_t gcd = 0;
     for (std::size_t i = 0; i < 3; ++i) {
       const std::string& token = tokens[i + 2];
-      alpha[i] = ParseSize(
-          token,
-          "Nonunitary::NormalizeArgumentFormat alpha weight");
+      alpha[i] = ParseSize(token, "Nonunitary::NormalizeArgumentFormat alpha weight");
       total += alpha[i];
       gcd = std::gcd(gcd, alpha[i]);
     }
@@ -69,15 +64,14 @@ std::string Nonunitary::NormalizeArgumentFormat(const std::string& encodingArgs)
       return std::to_string(numKrausOperators) + "|" + std::to_string(identifier);
     }
 
-    return std::to_string(numKrausOperators) + "|" + std::to_string(identifier) + "|" +
-        std::to_string(alpha[0]) + "|" + std::to_string(alpha[1]) + "|" + std::to_string(alpha[2]);
+    return std::to_string(numKrausOperators) + "|" + std::to_string(identifier) + "|" + std::to_string(alpha[0]) + "|" +
+        std::to_string(alpha[1]) + "|" + std::to_string(alpha[2]);
   } catch (const std::exception& e) {
     throw std::invalid_argument("Nonunitary::NormalizeArgumentFormat: Invalid argument format: " + encodingArgs);
   }
 }
 
-void Nonunitary::ParseArgs(
-    const std::string& args) {
+void Nonunitary::ParseArgs(const std::string& args) {
   const auto tokens = SplitStringEveryDelimiter(args, '|');
   if (tokens.size() != 2 && tokens.size() != 5) {
     throw std::invalid_argument("Invalid format for Nonunitary channel args. Expected 'a|b'.");
@@ -107,8 +101,7 @@ void Nonunitary::ParseArgs(
 
 void Nonunitary::SetKrausOperatorSeed() {
   const std::string baseArgs = std::to_string(numKrausOperators) + "|" + std::to_string(identifier);
-  const std::string seedIdentifier =
-      ConstructParameterizedIdentifier("Nonunitary", baseArgs);
+  const std::string seedIdentifier = ConstructParameterizedIdentifier("Nonunitary", baseArgs);
   const std::filesystem::path seedDir =
       GetChannelDir() / ConstructParameterizedIdentifier("Nonunitary", baseArgs, "()", true);
   const std::filesystem::path filePath = seedDir / "KrausSeed.bin";
@@ -125,16 +118,10 @@ void Nonunitary::SetKrausOperatorSeed() {
   if (std::filesystem::exists(filePath)) {
     LoadKrausOperatorSeedFromFile(filePath);
   } else {
-    ClearCachePath(
-        GetChannelDir() /
-        GetChannelIdentifier(true) /
-        "StableDistributionRegions" /
-        "1q.bin");
+    ClearCachePath(GetChannelDir() / GetChannelIdentifier(true) / "StableDistributionRegions" / "1q.bin");
     GenerateRandomKrausSeed();
     SaveKrausOperatorSeedToFile(filePath);
-    SaveStableChannelDistributionRegionsToFile(
-        1,
-        cachedStableChannelDistributionRegions.at(1));
+    SaveStableChannelDistributionRegionsToFile(1, cachedStableChannelDistributionRegions.at(1));
   }
   if (alpha3 > 0.0 && std::filesystem::exists(correlatedFilePath)) {
     LoadCorrelatedKrausOperatorSeedFromFile(correlatedFilePath);
@@ -160,8 +147,7 @@ void Nonunitary::GenerateRandomKrausSeed() {
   const auto& stabilizerChannelPTMs = GetStabilizerChannelPTMs(1);
 
   constexpr std::size_t maxAttempts = 200;
-  std::string lastValidationFailure =
-      "candidate failed validation without an exception";
+  std::string lastValidationFailure = "candidate failed validation without an exception";
   cachedStableChannelDistributionRegions.erase(1);
   for (std::size_t attempt = 0; attempt < maxAttempts; ++attempt) {
     try {
@@ -206,16 +192,13 @@ void Nonunitary::GenerateRandomKrausSeed() {
           }
           break;
         }
-
       }
       if (!valid) {
-        lastValidationFailure =
-            "candidate failed physical-channel validation";
+        lastValidationFailure = "candidate failed physical-channel validation";
         continue;
       }
 
-      const auto stableRegions =
-          ConstructStableChannelDistributionRegions(1);
+      const auto stableRegions = ConstructStableChannelDistributionRegions(1);
 
       for (const auto& infidelity : infidelities) {
         if (infidelity < minimumStableInfidelity) {
@@ -238,10 +221,8 @@ void Nonunitary::GenerateRandomKrausSeed() {
           throw std::runtime_error(
               "Nonunitary::GenerateRandomKrausSeed: stable regions do not cover a validation target.");
         }
-        auto distribution = CalculateRestrictedChannelDistribution(
-            channelPTM,
-            infidelity,
-            regionIt->referenceDistribution);
+        auto distribution =
+            CalculateRestrictedChannelDistribution(channelPTM, infidelity, regionIt->referenceDistribution);
         auto samplingDist = CalculateSamplingDistribution(distribution);
         double negativity = 0;
         double maxWeight = 0;
@@ -258,19 +239,15 @@ void Nonunitary::GenerateRandomKrausSeed() {
         if (!channelPTM.isApprox(constructedChannelPTM, 1e-12)) {
           valid = false;
         }
-        if (std::abs(1.0 - exactSum) > infidelity / 100 ||
-            negativity < infidelity / 100) {
+        if (std::abs(1.0 - exactSum) > infidelity / 100 || negativity < infidelity / 100) {
           valid = false;
         }
         if (Verbose()) {
-          std::cout << std::scientific << "\tInfidelity: " << infidelity
-                    << " | Negativity: " << negativity
-                    << " | Exact Dist. Precision: " << std::abs(1.0 - exactSum)
-                    << std::fixed << "\n";
+          std::cout << std::scientific << "\tInfidelity: " << infidelity << " | Negativity: " << negativity
+                    << " | Exact Dist. Precision: " << std::abs(1.0 - exactSum) << std::fixed << "\n";
         }
         if (!valid) {
-          lastValidationFailure =
-              "candidate failed physical, reconstruction, or negativity validation";
+          lastValidationFailure = "candidate failed physical, reconstruction, or negativity validation";
           break;
         }
       }
@@ -278,8 +255,7 @@ void Nonunitary::GenerateRandomKrausSeed() {
         continue;
       }
 
-      cachedStableChannelDistributionRegions[1] =
-          stableRegions;
+      cachedStableChannelDistributionRegions[1] = stableRegions;
       if (Verbose()) {
         std::cout << "\n";
       }
@@ -290,8 +266,7 @@ void Nonunitary::GenerateRandomKrausSeed() {
         std::cerr << "Exception caught: " << e.what() << ". Retrying...\n";
       }
     } catch (...) {
-      lastValidationFailure =
-          "unknown exception";
+      lastValidationFailure = "unknown exception";
       if (Verbose()) {
         std::cerr << "Unknown exception caught. Retrying...\n";
       }
@@ -301,9 +276,7 @@ void Nonunitary::GenerateRandomKrausSeed() {
   krausSeed.clear();
   throw std::runtime_error(
       "Nonunitary::GenerateRandomKrausSeed: failed to generate a valid channel seed after " +
-      std::to_string(maxAttempts) +
-      " attempts; last validation failure: " +
-      lastValidationFailure + ".");
+      std::to_string(maxAttempts) + " attempts; last validation failure: " + lastValidationFailure + ".");
 }
 
 void Nonunitary::GenerateRandomCorrelatedKrausSeed() const {
@@ -318,8 +291,7 @@ void Nonunitary::GenerateRandomCorrelatedKrausSeed() const {
   std::sort(infidelities.begin(), infidelities.end(), std::greater<double>());
 
   constexpr std::size_t maxAttempts = 200;
-  std::string lastValidationFailure =
-      "candidate failed validation without an exception";
+  std::string lastValidationFailure = "candidate failed validation without an exception";
   cachedStableChannelDistributionRegions.erase(2);
   for (std::size_t attempt = 0; attempt < maxAttempts; ++attempt) {
     try {
@@ -339,16 +311,12 @@ void Nonunitary::GenerateRandomCorrelatedKrausSeed() const {
       bool valid = true;
       for (const auto& infidelity : infidelities) {
         const std::size_t activeFamilies =
-            (alpha1 > 0.0 ? 1U : 0U) +
-            (alpha2 > 0.0 ? 1U : 0U) +
-            (alpha3 > 0.0 ? 1U : 0U);
-        const std::size_t expectedKrausCount =
-            activeFamilies * (numKrausOperators - 1) + 1;
+            ((alpha1 > 0.0) ? 1U : 0U) + ((alpha2 > 0.0) ? 1U : 0U) + ((alpha3 > 0.0) ? 1U : 0U);
+        const std::size_t expectedKrausCount = activeFamilies * (numKrausOperators - 1) + 1;
 
         const double channelStrengthTwoQubit = ComputeChannelStrengthAtTargetInfidelity(infidelity, 2);
         const std::vector<Eigen::MatrixXcd> krausTwoQubit = GenerateKrausOperators(channelStrengthTwoQubit, 2);
-        if (channelStrengthTwoQubit <= 0.0 ||
-            krausTwoQubit.size() != expectedKrausCount) {
+        if (channelStrengthTwoQubit <= 0.0 || krausTwoQubit.size() != expectedKrausCount) {
           valid = false;
           break;
         }
@@ -372,40 +340,32 @@ void Nonunitary::GenerateRandomCorrelatedKrausSeed() const {
       }
 
       if (!valid) {
-        lastValidationFailure =
-            "candidate failed Kraus or target-infidelity validation";
+        lastValidationFailure = "candidate failed Kraus or target-infidelity validation";
         continue;
       }
 
-      cachedStableChannelDistributionRegions[2] =
-          ConstructStableChannelDistributionRegions(2);
+      cachedStableChannelDistributionRegions[2] = ConstructStableChannelDistributionRegions(2);
       return;
     } catch (const std::exception& e) {
       lastValidationFailure = e.what();
     } catch (...) {
-      lastValidationFailure =
-          "unknown exception";
+      lastValidationFailure = "unknown exception";
     }
   }
 
   correlatedKrausSeed.clear();
   throw std::runtime_error(
       "Nonunitary::GenerateRandomCorrelatedKrausSeed: failed to generate a valid two-qubit correlated seed after " +
-      std::to_string(maxAttempts) +
-      " attempts; last validation failure: " +
-      lastValidationFailure + ".");
+      std::to_string(maxAttempts) + " attempts; last validation failure: " + lastValidationFailure + ".");
 }
 
-std::vector<Eigen::MatrixXcd> Nonunitary::GenerateKrausOperators(
-    double channelStrength,
-    std::size_t numQubits) const {
+std::vector<Eigen::MatrixXcd> Nonunitary::GenerateKrausOperators(double channelStrength, std::size_t numQubits) const {
   std::vector<Eigen::MatrixXcd> krausOperators;
 
   if (numQubits == 2) {
     if (alpha3 > 0.0 && correlatedKrausSeed.empty()) {
       const std::string baseArgs = std::to_string(numKrausOperators) + "|" + std::to_string(identifier);
-      const std::string seedIdentifier =
-          ConstructParameterizedIdentifier("Nonunitary", baseArgs);
+      const std::string seedIdentifier = ConstructParameterizedIdentifier("Nonunitary", baseArgs);
       const std::filesystem::path seedDir =
           GetChannelDir() / ConstructParameterizedIdentifier("Nonunitary", baseArgs, "()", true);
       const std::filesystem::path correlatedSeedDir = seedDir / "TwoQubitSeeds";
@@ -419,16 +379,10 @@ std::vector<Eigen::MatrixXcd> Nonunitary::GenerateKrausOperators(
       if (std::filesystem::exists(correlatedFilePath)) {
         LoadCorrelatedKrausOperatorSeedFromFile(correlatedFilePath);
       } else {
-        ClearCachePath(
-            GetChannelDir() /
-            GetChannelIdentifier(true) /
-            "StableDistributionRegions" /
-            "2q.bin");
+        ClearCachePath(GetChannelDir() / GetChannelIdentifier(true) / "StableDistributionRegions" / "2q.bin");
         GenerateRandomCorrelatedKrausSeed();
         SaveCorrelatedKrausOperatorSeedToFile(correlatedFilePath);
-        SaveStableChannelDistributionRegionsToFile(
-            2,
-            cachedStableChannelDistributionRegions.at(2));
+        SaveStableChannelDistributionRegionsToFile(2, cachedStableChannelDistributionRegions.at(2));
       }
     }
 
@@ -454,7 +408,8 @@ std::vector<Eigen::MatrixXcd> Nonunitary::GenerateKrausOperators(
     correctionTerm = 0.5 * (correctionTerm + correctionTerm.adjoint()).eval();
     Eigen::SelfAdjointEigenSolver<Eigen::MatrixXcd> eigensolver(correctionTerm);
     if (eigensolver.info() != Eigen::Success || eigensolver.eigenvalues().minCoeff() < -1e-10) {
-      throw std::runtime_error("Nonunitary::GenerateKrausOperators: two-qubit completion is not positive semidefinite.");
+      throw std::runtime_error(
+          "Nonunitary::GenerateKrausOperators: two-qubit completion is not positive semidefinite.");
     }
     krausOperators.push_back(correctionTerm.sqrt());
     return krausOperators;
@@ -478,8 +433,7 @@ std::vector<Eigen::MatrixXcd> Nonunitary::GenerateKrausOperators(
   return ExtendChannel(krausOperators, numQubits);
 }
 
-void Nonunitary::SaveKrausOperatorSeedToFile(
-    const std::filesystem::path& filePath) const {
+void Nonunitary::SaveKrausOperatorSeedToFile(const std::filesystem::path& filePath) const {
   std::ofstream file(filePath, std::ios::binary);
   for (const auto& matrix : krausSeed) {
     for (Eigen::Index i = 0; i < matrix.rows(); ++i) {
@@ -493,8 +447,7 @@ void Nonunitary::SaveKrausOperatorSeedToFile(
   }
 }
 
-void Nonunitary::SaveCorrelatedKrausOperatorSeedToFile(
-    const std::filesystem::path& filePath) const {
+void Nonunitary::SaveCorrelatedKrausOperatorSeedToFile(const std::filesystem::path& filePath) const {
   std::ofstream file(filePath, std::ios::binary);
   for (const auto& matrix : correlatedKrausSeed) {
     for (Eigen::Index i = 0; i < matrix.rows(); ++i) {
@@ -508,8 +461,7 @@ void Nonunitary::SaveCorrelatedKrausOperatorSeedToFile(
   }
 }
 
-void Nonunitary::LoadKrausOperatorSeedFromFile(
-    const std::filesystem::path& filePath) {
+void Nonunitary::LoadKrausOperatorSeedFromFile(const std::filesystem::path& filePath) {
   std::ifstream file(filePath, std::ios::binary);
   krausSeed.clear();
 
@@ -528,8 +480,7 @@ void Nonunitary::LoadKrausOperatorSeedFromFile(
   }
 }
 
-void Nonunitary::LoadCorrelatedKrausOperatorSeedFromFile(
-    const std::filesystem::path& filePath) const {
+void Nonunitary::LoadCorrelatedKrausOperatorSeedFromFile(const std::filesystem::path& filePath) const {
   std::ifstream file(filePath, std::ios::binary);
   correlatedKrausSeed.clear();
 

@@ -6,7 +6,7 @@
 /// for logging messages in the program. By default, the verbosity level is set to `INFO`, enabling standard informational messages.
 /// The verbosity can be modified at runtime (e.g., via command-line arguments or configuration files) to control the amount of output.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 

@@ -18,9 +18,10 @@ IndentCaseLabels: true
 BreakBeforeBraces: Attach
 AlwaysBreakTemplateDeclarations: Yes
 AlwaysBreakAfterReturnType: None
-PenaltyReturnTypeOnItsOwnLine: 0
-InsertBraces: true
-RemoveParentheses: MultipleParentheses
+PenaltyReturnTypeOnItsOwnLine: 1000000000
+PenaltyBreakScopeResolution: 1000000000
+InsertBraces: false
+RemoveParentheses: Leave
 
 # Keep short things expanded (no single-line funcs/ifs/loops)
 AllowShortFunctionsOnASingleLine: None
@@ -31,13 +32,14 @@ AllowShortBlocksOnASingleLine: Never
 # Parameters & call arguments → one per line when wrapping
 BinPackParameters: false
 BinPackArguments: false
-AlignAfterOpenBracket: DontAlign     # fixed continuation indent instead of lining up under '('
+AllowAllParametersOfDeclarationOnNextLine: false
+AlignAfterOpenBracket: AlwaysBreak   # put wrapped parameters on separate lines
 PenaltyBreakBeforeFirstCallParameter: 1
 
 # Constructor initializer lists
 BreakConstructorInitializers: BeforeColon
 ConstructorInitializerAllOnOneLineOrOnePerLine: true
-BreakFunctionDefinitionParameters: true
+BreakFunctionDefinitionParameters: false
 
 # Expressions & literals
 BreakStringLiterals: true
@@ -61,7 +63,7 @@ ReflowComments: false                # keep your /// banners untouched
 AlignTrailingComments: false
 KeepEmptyLinesAtTheStartOfBlocks: false
 MaxEmptyLinesToKeep: 1
-ColumnLimit: 0                       # don’t hard-wrap long lines/comments
+ColumnLimit: 120                     # wrap parameters individually when a signature does not fit
 
 # ----- Include sorting -----
 SortIncludes: true

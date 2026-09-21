@@ -8,50 +8,56 @@
 /// channel infidelity calculations. Fidelity optimization callbacks receive the
 /// Kraus operators defining the channel.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
 #ifndef CHANNEL_CALCULATIONS_HPP
 #define CHANNEL_CALCULATIONS_HPP
 
+#include <Simulation/Logging/Logging.hpp>
 #include <Simulation/Numerics/Statistics.hpp>
 #include <Simulation/Utility/Utility.hpp>
-#include <Simulation/Logging/Logging.hpp>
 
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wclass-memaccess"
-#include <Eigen/Dense>
-#include <unsupported/Eigen/KroneckerProduct>
-#include <unsupported/Eigen/MatrixFunctions>
-#pragma GCC diagnostic pop
-#include <Eigen/Sparse>
-#include <scs.h>
 #include <ClpSimplex.hpp>
 #include <CoinPackedMatrix.hpp>
 #include <CoinPackedVector.hpp>
+#include <Eigen/Dense>
+#include <Eigen/Sparse>
+#include <algorithm>
+#include <array>
 #include <bit>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <glpk.h>
 #include <limits>
 #include <nlopt.hpp>
+#include <optional>
+#include <quest.h>
+#include <random>
 #include <scip/scip.h>
 #include <scip/scipdefplugins.h>
-#include <random>
+#include <scs.h>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <unordered_map>
+#include <unsupported/Eigen/KroneckerProduct>
+#include <unsupported/Eigen/MatrixFunctions>
 #include <utility>
 #include <vector>
 
-#include <quest.h>
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wclass-memaccess"
+#pragma GCC diagnostic pop
 
 ////////////////////////////////////////////////////////////
 /// Forward declaration of `ChannelBase` (full definition included where implementations require it).
@@ -62,15 +68,8 @@ class ChannelBase;
 /// @brief String labels for single-qubit stabilizer channels used when constructing channels.
 ////////////////////////////////////////////////////////////
 inline const std::vector<std::string> SINGLE_QUBIT_STABILIZER_CHANNELS = {
-    "I", "X", "Y", "Z", 
-    "H", "HX", "HY", "HZ", 
-    "V", "VX", "VY", "VZ", 
-    "W", "WX", "WY", "WZ", 
-    "HW", "HWX", "HWY", "HWZ", 
-    "HV", "HVX", "HVY", "HVZ", 
-    "RX", "RY", "RZ", 
-    "R_X", "R_Y", "R_Z"
-};
+    "I",  "X",  "Y",   "Z",   "H",   "HX", "HY",  "HZ",  "V",   "VX", "VY", "VZ", "W",   "WX",  "WY",
+    "WZ", "HW", "HWX", "HWY", "HWZ", "HV", "HVX", "HVY", "HVZ", "RX", "RY", "RZ", "R_X", "R_Y", "R_Z"};
 
 ////////////////////////////////////////////////////////////
 /// @brief One-qubit identity matrix in the computational basis.
@@ -85,7 +84,9 @@ inline const Eigen::MatrixXcd X = (Eigen::Matrix<std::complex<double>, 2, 2>() <
 ////////////////////////////////////////////////////////////
 /// @brief One-qubit Pauli-Y matrix in the computational basis.
 ////////////////////////////////////////////////////////////
-inline const Eigen::MatrixXcd Y = (Eigen::Matrix<std::complex<double>, 2, 2>() << 0, -std::complex<double>(0, 1), std::complex<double>(0, 1), 0).finished();
+inline const Eigen::MatrixXcd Y =
+    (Eigen::Matrix<std::complex<double>, 2, 2>() << 0, -std::complex<double>(0, 1), std::complex<double>(0, 1), 0)
+        .finished();
 
 ////////////////////////////////////////////////////////////
 /// @brief One-qubit Pauli-Z matrix in the computational basis.
@@ -95,12 +96,14 @@ inline const Eigen::MatrixXcd Z = (Eigen::Matrix<std::complex<double>, 2, 2>() <
 ////////////////////////////////////////////////////////////
 /// @brief One-qubit Hadamard matrix used in channel decompositions.
 ////////////////////////////////////////////////////////////
-inline const Eigen::MatrixXcd H = (Eigen::Matrix<std::complex<double>, 2, 2>() << 1, 1, 1, -1).finished() / std::sqrt(2);
+inline const Eigen::MatrixXcd H =
+    (Eigen::Matrix<std::complex<double>, 2, 2>() << 1, 1, 1, -1).finished() / std::sqrt(2);
 
 ////////////////////////////////////////////////////////////
 /// @brief One-qubit phase matrix used in channel decompositions.
 ////////////////////////////////////////////////////////////
-inline const Eigen::MatrixXcd S = (Eigen::Matrix<std::complex<double>, 2, 2>() << 1, 0, 0, std::complex<double>(0, 1)).finished();
+inline const Eigen::MatrixXcd S =
+    (Eigen::Matrix<std::complex<double>, 2, 2>() << 1, 0, 0, std::complex<double>(0, 1)).finished();
 
 ////////////////////////////////////////////////////////////
 /// @brief Derived one-qubit Clifford matrix @f$V=(HS)^2@f$.
@@ -115,12 +118,14 @@ inline const Eigen::MatrixXcd W = (H * S);
 ////////////////////////////////////////////////////////////
 /// @brief CNOT matrix with qubit 0 controlling qubit 1.
 ////////////////////////////////////////////////////////////
-inline const Eigen::MatrixXcd CNOT_01 = (Eigen::Matrix<std::complex<double>, 4, 4>() << 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0).finished();
+inline const Eigen::MatrixXcd CNOT_01 =
+    (Eigen::Matrix<std::complex<double>, 4, 4>() << 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0).finished();
 
 ////////////////////////////////////////////////////////////
 /// @brief CNOT matrix with qubit 1 controlling qubit 0.
 ////////////////////////////////////////////////////////////
-inline const Eigen::MatrixXcd CNOT_10 = (Eigen::Matrix<std::complex<double>, 4, 4>() << 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0).finished();
+inline const Eigen::MatrixXcd CNOT_10 =
+    (Eigen::Matrix<std::complex<double>, 4, 4>() << 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0).finished();
 
 ////////////////////////////////////////////////////////////
 /// @brief iSWAP-like Clifford product used as a two-qubit channel basis element.
@@ -135,56 +140,53 @@ inline const Eigen::MatrixXcd SWAP = CNOT_01 * CNOT_10 * CNOT_01;
 ////////////////////////////////////////////////////////////
 /// @brief Kraus pair for projective reset to @f$+Z@f$.
 ////////////////////////////////////////////////////////////
-inline const std::vector<Eigen::MatrixXcd> RESET_Z_PLUS = {0.5 * (I + Z), 0.5 * X * (I - Z)};
+inline const std::vector<Eigen::MatrixXcd> RESET_Z_PLUS = {0.5 * (I + Z), 0.5 * X*(I - Z)};
 
 ////////////////////////////////////////////////////////////
 /// @brief Kraus pair for projective reset to @f$-Z@f$.
 ////////////////////////////////////////////////////////////
-inline const std::vector<Eigen::MatrixXcd> RESET_Z_MINUS = {0.5 * (I - Z), 0.5 * X * (I + Z)};
+inline const std::vector<Eigen::MatrixXcd> RESET_Z_MINUS = {0.5 * (I - Z), 0.5 * X*(I + Z)};
 
 ////////////////////////////////////////////////////////////
 /// @brief Kraus pair for projective reset to @f$+X@f$.
 ////////////////////////////////////////////////////////////
-inline const std::vector<Eigen::MatrixXcd> RESET_X_PLUS = {0.5 * (I + X), 0.5 * Z * (I - X)};
+inline const std::vector<Eigen::MatrixXcd> RESET_X_PLUS = {0.5 * (I + X), 0.5 * Z*(I - X)};
 
 ////////////////////////////////////////////////////////////
 /// @brief Kraus pair for projective reset to @f$-X@f$.
 ////////////////////////////////////////////////////////////
-inline const std::vector<Eigen::MatrixXcd> RESET_X_MINUS = {0.5 * (I - X), 0.5 * Z * (I + X)};
+inline const std::vector<Eigen::MatrixXcd> RESET_X_MINUS = {0.5 * (I - X), 0.5 * Z*(I + X)};
 
 ////////////////////////////////////////////////////////////
 /// @brief Kraus pair for projective reset to @f$+Y@f$.
 ////////////////////////////////////////////////////////////
-inline const std::vector<Eigen::MatrixXcd> RESET_Y_PLUS = {0.5 * (I + Y), 0.5 * X * (I - Y)};
+inline const std::vector<Eigen::MatrixXcd> RESET_Y_PLUS = {0.5 * (I + Y), 0.5 * X*(I - Y)};
 
 ////////////////////////////////////////////////////////////
 /// @brief Kraus pair for projective reset to @f$-Y@f$.
 ////////////////////////////////////////////////////////////
-inline const std::vector<Eigen::MatrixXcd> RESET_Y_MINUS = {0.5 * (I - Y), 0.5 * X * (I + Y)};
+inline const std::vector<Eigen::MatrixXcd> RESET_Y_MINUS = {0.5 * (I - Y), 0.5 * X*(I + Y)};
 
 ////////////////////////////////////////////////////////////
 /// @brief Lookup from reset direction labels to the corresponding Kraus operator lists.
 ////////////////////////////////////////////////////////////
 inline const std::unordered_map<std::string, std::vector<Eigen::MatrixXcd>> RESET_CHANNELS = {
-  {"+Z", RESET_Z_PLUS},
-  {"-Z", RESET_Z_MINUS},
-  {"+X", RESET_X_PLUS},
-  {"-X", RESET_X_MINUS},
-  {"+Y", RESET_Y_PLUS},
-  {"-Y", RESET_Y_MINUS}
-};
+    {"+Z", RESET_Z_PLUS},
+    {"-Z", RESET_Z_MINUS},
+    {"+X", RESET_X_PLUS},
+    {"-X", RESET_X_MINUS},
+    {"+Y", RESET_Y_PLUS},
+    {"-Y", RESET_Y_MINUS}};
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Removes near-zero entries from a Pauli-string probability distribution.
 ///
 /// @param[in,out] distribution Distribution keyed by Pauli-string label.
 /// @param threshold Absolute value cutoff; entries at or below this value are erased.
-//////////////////////////////////////////////////////////////////////////////////////////////////
-void PruneDistributionByThreshold(
-    std::unordered_map<std::string, double>& distribution,
-    double threshold);
+////////////////////////////////////////////////////////////
+void PruneDistributionByThreshold(std::unordered_map<std::string, double>& distribution, double threshold);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Returns the cached stabilizer-channel circuit layouts for 1 or 2 qubits.
 ///
 /// Unlike `ConstructStabilizerChannelCircuitLayouts`, this returns a reference to a
@@ -192,11 +194,10 @@ void PruneDistributionByThreshold(
 ///
 /// @param numQubits Number of qubits (1 or 2).
 /// @return Reference to the map from stabilizer operation label to circuit layout.
-//////////////////////////////////////////////////////////////////////////////////////////////////
-const std::unordered_map<std::string, CircuitLayout>& GetStabilizerChannelCircuitLayouts(
-    std::size_t numQubits);
+////////////////////////////////////////////////////////////
+const std::unordered_map<std::string, CircuitLayout>& GetStabilizerChannelCircuitLayouts(std::size_t numQubits);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Constructs an uncached Clifford circuit layout that prepares an n-qubit GHZ state.
 ///
 /// The layout uses relative qubit indices `{0}` through `{n-1}` and the standard
@@ -205,11 +206,10 @@ const std::unordered_map<std::string, CircuitLayout>& GetStabilizerChannelCircui
 /// @param n Number of qubits in the GHZ block (supported range 2-9).
 /// @return Circuit layout that prepares the GHZ state from computational zero state.
 /// @throws std::invalid_argument if @p n is outside the supported range.
-//////////////////////////////////////////////////////////////////////////////////////////////////
-CircuitLayout ConstructGHZCircuit(
-    std::size_t n);
+////////////////////////////////////////////////////////////
+CircuitLayout ConstructGHZCircuit(std::size_t n);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Returns the cached Clifford circuit layout that prepares an n-qubit GHZ state.
 ///
 /// The layout uses relative qubit indices `{0}` through `{n-1}` and the standard
@@ -217,10 +217,10 @@ CircuitLayout ConstructGHZCircuit(
 ///
 /// @param n Number of qubits in the GHZ block (supported range 2-9).
 /// @return Reference to a process-lifetime cached circuit layout.
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 const CircuitLayout& GetGhzCircuitLayout(std::size_t n);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Generates the named Pauli operator basis for a given number of qubits.
 ///
 /// Uses the labels from GetOrderedPauliBasis, with tensor factors separated by
@@ -228,10 +228,10 @@ const CircuitLayout& GetGhzCircuitLayout(std::size_t n);
 ///
 /// @param numQubits The number of qubits in the system.
 /// @return A map from Pauli operator label to its d x d matrix, where d = 2^numQubits.
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 std::unordered_map<std::string, Eigen::MatrixXcd> GetPauliOperators(std::size_t numQubits);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Generates the ordered Pauli operator basis for deterministic PTM indexing.
 ///
 /// This function returns Pauli labels and matrices in canonical tensor-product order
@@ -240,21 +240,20 @@ std::unordered_map<std::string, Eigen::MatrixXcd> GetPauliOperators(std::size_t 
 ///
 /// @param numQubits The number of qubits in the system.
 /// @return Ordered labels and matrices for the full Pauli basis.
-//////////////////////////////////////////////////////////////////////////////////////////////////
-std::vector<std::pair<std::string, Eigen::MatrixXcd>> GetOrderedPauliBasis(
-    std::size_t numQubits);
+////////////////////////////////////////////////////////////
+std::vector<std::pair<std::string, Eigen::MatrixXcd>> GetOrderedPauliBasis(std::size_t numQubits);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Retrieves the 24 single-qubit Clifford operators as matrices.
 ///
 /// Reset channels are intentionally excluded. The returned matrices are unitary
 /// Kraus operators indexed by the same labels used elsewhere in the codebase.
 ///
 /// @return Reference to a process-lifetime map from single-qubit Clifford label to its 2 x 2 matrix.
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 const std::unordered_map<std::string, Eigen::MatrixXcd>& GetSingleQubitCliffordOperators();
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Retrieves the 11520 two-qubit Clifford operators as matrices.
 ///
 /// Reset channels are intentionally excluded. The labels match the existing
@@ -262,31 +261,30 @@ const std::unordered_map<std::string, Eigen::MatrixXcd>& GetSingleQubitCliffordO
 /// templates' execution order: each subsequent gate multiplies on the left.
 ///
 /// @return Reference to a process-lifetime map from two-qubit Clifford label to its 4 x 4 matrix.
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 const std::unordered_map<std::string, Eigen::MatrixXcd>& GetTwoQubitCliffordOperators();
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Retrieves the Clifford operator dictionary for a supported qubit count.
 ///
 /// Only one- and two-qubit Clifford dictionaries are supported.
 ///
 /// @param numQubits The number of qubits acted on by the operators.
 /// @return Reference to a process-lifetime map from Clifford label to its corresponding unitary matrix.
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 const std::unordered_map<std::string, Eigen::MatrixXcd>& GetCliffordOperators(std::size_t numQubits);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Constructs the circuit layouts for the stabilizer channels.
 ///
 /// Supports the one- and two-qubit dictionaries; other arities are rejected.
 ///
 /// @param numQubits The number of qubits in the circuit.
 /// @return A map of stabilizer channel names to their corresponding circuit layouts.
-//////////////////////////////////////////////////////////////////////////////////////////////////
-std::unordered_map<std::string, CircuitLayout> ConstructStabilizerChannelCircuitLayouts(
-    std::size_t numQubits);
+////////////////////////////////////////////////////////////
+std::unordered_map<std::string, CircuitLayout> ConstructStabilizerChannelCircuitLayouts(std::size_t numQubits);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Applies a quantum channel in Pauli Transfer Matrix (PTM) form to a quantum state.
 ///
 /// This function applies a quantum channel represented as a real-valued Pauli Transfer Matrix
@@ -305,12 +303,10 @@ std::unordered_map<std::string, CircuitLayout> ConstructStabilizerChannelCircuit
 /// @param channelPTM A real matrix representing the Pauli Transfer Matrix of the channel with dimension d^2 x d^2.
 /// @param rho The input quantum state represented as a complex density matrix with dimension d x d.
 /// @return The resulting quantum state after applying the channel with dimension d x d.
-//////////////////////////////////////////////////////////////////////////////////////////////////
-Eigen::MatrixXcd ApplyChannel(
-    const Eigen::MatrixXd& channelPTM,
-    const Eigen::MatrixXcd& rho);
+////////////////////////////////////////////////////////////
+Eigen::MatrixXcd ApplyChannel(const Eigen::MatrixXd& channelPTM, const Eigen::MatrixXcd& rho);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Applies a quantum channel to a given quantum state.
 ///
 /// This function applies a quantum channel represented by a set of Kraus operators
@@ -322,12 +318,10 @@ Eigen::MatrixXcd ApplyChannel(
 /// @param krausOperators A vector of complex Kraus operators defining the channel with dimension d x d.
 /// @param rho The input quantum state represented as a complex density matrix with dimension d x d.
 /// @return The resulting quantum state after applying the channel with dimension d x d.
-//////////////////////////////////////////////////////////////////////////////////////////////////
-Eigen::MatrixXcd ApplyChannel(
-    const std::vector<Eigen::MatrixXcd>& krausOperators,
-    const Eigen::MatrixXcd& rho);
+////////////////////////////////////////////////////////////
+Eigen::MatrixXcd ApplyChannel(const std::vector<Eigen::MatrixXcd>& krausOperators, const Eigen::MatrixXcd& rho);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Compute the Pauli Transfer Matrix (PTM) from Kraus operators.
 ///
 /// This function converts a quantum channel specified by its Kraus operator representation
@@ -340,11 +334,10 @@ Eigen::MatrixXcd ApplyChannel(
 ///
 /// @param krausOperators The set of Kraus operators defining the channel with dimension d x d.
 /// @return A real matrix representing the channel's Pauli Transfer Matrix with dimension d^2 x d^2.
-//////////////////////////////////////////////////////////////////////////////////////////////////
-Eigen::MatrixXd ComputePauliTransferMatrix(
-    const std::vector<Eigen::MatrixXcd>& krausOperators);
+////////////////////////////////////////////////////////////
+Eigen::MatrixXd ComputePauliTransferMatrix(const std::vector<Eigen::MatrixXcd>& krausOperators);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Decomposes a nonzero operator in the Pauli basis within the coefficient tolerance.
 ///
 /// Coefficients refer to the Hilbert-Schmidt-normalized operator
@@ -362,12 +355,12 @@ Eigen::MatrixXd ComputePauliTransferMatrix(
 /// @param coefficientTolerance Coefficients smaller than this magnitude are dropped.
 /// @return First: sparse map from Pauli label to complex coefficient. Second: weight
 ///         @f$w = \mathrm{Tr}(A^\dagger A) / d@f$ for the input operator A.
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 std::pair<std::unordered_map<std::string, std::complex<double>>, double> DecomposeOperatorInPauliBasis(
     const Eigen::MatrixXcd& quantumOperator,
     double coefficientTolerance = 1e-12);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Decomposes an operator in the Clifford dictionary via an SOCP.
 ///
 /// The solver minimizes the sum of coefficient magnitudes subject to exact
@@ -381,13 +374,13 @@ std::pair<std::unordered_map<std::string, std::complex<double>>, double> Decompo
 /// @param solverTolerance Residual tolerance used when validating the recovered solution.
 /// @return First: sparse map from Clifford label to complex coefficient. Second:
 ///         @f$w = \mathrm{Tr}(A^\dagger A) / d@f$ for the input operator A.
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 std::pair<std::unordered_map<std::string, std::complex<double>>, double> DecomposeOperatorInCliffordBasis(
     const Eigen::MatrixXcd& quantumOperator,
     double coefficientTolerance = 1e-10,
     double solverTolerance = 1e-8);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Decomposes each Kraus operator after Hilbert-Schmidt normalization.
 ///
 /// For each nonzero Kraus operator K_i, this routine computes
@@ -406,14 +399,14 @@ std::pair<std::unordered_map<std::string, std::complex<double>>, double> Decompo
 /// @param coefficientTolerance Coefficients smaller than this magnitude are dropped.
 /// @param solverTolerance Residual tolerance used when validating Clifford solutions.
 /// @return One (coefficient map, weight) pair per input Kraus operator, in order.
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 std::vector<std::pair<std::unordered_map<std::string, std::complex<double>>, double>> DecomposeKrausOperators(
     const std::vector<Eigen::MatrixXcd>& krausOperators,
     const std::string& basisType,
     double coefficientTolerance = 1e-10,
     double solverTolerance = 1e-8);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Retrieves the Pauli Transfer Matrix (PTM) for each single-qubit stabilizer channel.
 ///
 /// This function returns a map of stabilizer channel names to their corresponding Pauli Transfer Matrix (PTM).
@@ -421,10 +414,10 @@ std::vector<std::pair<std::unordered_map<std::string, std::complex<double>>, dou
 /// and accumulating the resulting real-valued coefficients.
 ///
 /// @return Reference to a process-lifetime map of stabilizer channel names to their PTM.
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 const std::unordered_map<std::string, Eigen::MatrixXd>& GetSingleQubitStabilizerChannelPTMs();
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Retrieves the Pauli Transfer Matrix (PTM) for each two-qubit stabilizer channel.
 ///
 /// This function returns a map of stabilizer channel names to their corresponding Pauli Transfer Matrix (PTM).
@@ -440,10 +433,10 @@ const std::unordered_map<std::string, Eigen::MatrixXd>& GetSingleQubitStabilizer
 /// These are local resets, not joint parity projections preserving an eigenspace.
 ///
 /// @return Reference to a process-lifetime map of stabilizer channel names to their PTM.
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 const std::unordered_map<std::string, Eigen::MatrixXd>& GetTwoQubitStabilizerChannelPTMs();
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Retrieves the Pauli Transfer Matrix (PTM) for each stabilizer channel.
 ///
 /// This function returns a map of stabilizer channel names to their corresponding Pauli Transfer Matrix (PTM).
@@ -452,11 +445,10 @@ const std::unordered_map<std::string, Eigen::MatrixXd>& GetTwoQubitStabilizerCha
 ///
 /// @param numQubits The number of qubits that the channel acts on.
 /// @return Reference to a process-lifetime map of stabilizer channel names to their PTM.
-//////////////////////////////////////////////////////////////////////////////////////////////////
-const std::unordered_map<std::string, Eigen::MatrixXd>& GetStabilizerChannelPTMs(
-    std::size_t numQubits);
+////////////////////////////////////////////////////////////
+const std::unordered_map<std::string, Eigen::MatrixXd>& GetStabilizerChannelPTMs(std::size_t numQubits);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Construct Choi matrix from Pauli Transfer Matrix.
 ///
 /// Generates the normalized Choi matrix representation of a channel given its PTM.
@@ -465,11 +457,10 @@ const std::unordered_map<std::string, Eigen::MatrixXd>& GetStabilizerChannelPTMs
 ///
 /// @param channelPTM The Pauli Transfer Matrix.
 /// @return A complex matrix containing the normalized Choi matrix.
-//////////////////////////////////////////////////////////////////////////////////////////////////
-Eigen::MatrixXcd ConstructChoiFromPTM(
-    const Eigen::MatrixXd& channelPTM);
+////////////////////////////////////////////////////////////
+Eigen::MatrixXcd ConstructChoiFromPTM(const Eigen::MatrixXd& channelPTM);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Recover Kraus operators from Choi matrix.
 ///
 /// Computes Kraus operators for a channel by performing eigendecomposition
@@ -486,11 +477,10 @@ Eigen::MatrixXcd ConstructChoiFromPTM(
 ///
 /// @param choi Normalized Choi matrix of a qubit channel, with dimension d^2 x d^2.
 /// @return A vector of Kraus operators reconstructing the channel.
-//////////////////////////////////////////////////////////////////////////////////////////////////
-std::vector<Eigen::MatrixXcd> ConstructKrausFromChoi(
-    const Eigen::MatrixXcd& choi);
+////////////////////////////////////////////////////////////
+std::vector<Eigen::MatrixXcd> ConstructKrausFromChoi(const Eigen::MatrixXcd& choi);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Construct Choi matrix from Kraus operators.
 ///
 /// Generates the Choi matrix representation of a channel directly from its Kraus decomposition.
@@ -498,20 +488,18 @@ std::vector<Eigen::MatrixXcd> ConstructKrausFromChoi(
 ///
 /// @param krausOperators Nonempty vector of consistently sized square Kraus operators.
 /// @return A complex matrix representing the channel's normalized Choi matrix.
-//////////////////////////////////////////////////////////////////////////////////////////////////
-Eigen::MatrixXcd ConstructChoiFromKraus(
-    const std::vector<Eigen::MatrixXcd>& krausOperators);
+////////////////////////////////////////////////////////////
+Eigen::MatrixXcd ConstructChoiFromKraus(const std::vector<Eigen::MatrixXcd>& krausOperators);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Construct Pauli Transfer Matrix (PTM) from Choi matrix.
 ///
 /// Generates the Pauli Transfer Matrix (PTM) representation of a channel from its Choi matrix.
 ///
 /// @param choi Normalized Choi matrix of a qubit channel, with dimension d^2 x d^2.
 /// @return A real matrix representing the channel's Pauli Transfer Matrix.
-//////////////////////////////////////////////////////////////////////////////////////////////////
-Eigen::MatrixXd ConstructPTMFromChoi(
-    const Eigen::MatrixXcd& choi);
+////////////////////////////////////////////////////////////
+Eigen::MatrixXd ConstructPTMFromChoi(const Eigen::MatrixXcd& choi);
 
 ////////////////////////////////////////////////////////////
 /// @brief Decomposes a given PTM into a distribution over a basis of channels.
@@ -625,8 +613,7 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
 /// @param basisChannelPTMs An unordered map of basis channel labels (string) to their corresponding Pauli Transfer Matrix (PTM) representations.
 /// @return True if the channels span the TP space; linear independence is not required.
 ////////////////////////////////////////////////////////////
-bool CheckChannelsFormBasis(
-    const std::unordered_map<std::string, Eigen::MatrixXd>& basisChannelPTMs);
+bool CheckChannelsFormBasis(const std::unordered_map<std::string, Eigen::MatrixXd>& basisChannelPTMs);
 
 ////////////////////////////////////////////////////////////
 /// @brief Checks whether a target PTM lies in the linear span of a set of channel PTMs.
@@ -702,7 +689,7 @@ std::unordered_map<std::string, double> CalculateRestrictedChannelDistribution(
 std::unordered_map<std::string, double> CalculateSamplingDistribution(
     const std::unordered_map<std::string, double>& quasiDistribution);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Extends a single-qubit channel to an n-qubit channel using tensor products.
 ///
 /// This function takes a single-qubit channel represented as a Pauli Transfer Matrix (PTM)
@@ -712,12 +699,10 @@ std::unordered_map<std::string, double> CalculateSamplingDistribution(
 /// @param singleQubitChannelPTM The single-qubit channel PTM with dimension 4x4.
 /// @param numQubits The number of qubits to extend the channel to (n).
 /// @return The n-qubit channel PTM with dimension 4^n x 4^n.
-//////////////////////////////////////////////////////////////////////////////////////////////////
-Eigen::MatrixXd ExtendChannel(
-    const Eigen::MatrixXd& singleQubitChannelPTM,
-    std::size_t numQubits);
+////////////////////////////////////////////////////////////
+Eigen::MatrixXd ExtendChannel(const Eigen::MatrixXd& singleQubitChannelPTM, std::size_t numQubits);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Extends a single-qubit channel to an n-qubit channel using tensor products.
 ///
 /// This function takes a single-qubit channel represented as Kraus operators
@@ -727,12 +712,12 @@ Eigen::MatrixXd ExtendChannel(
 /// @param singleQubitKrausOperators The single-qubit channel Kraus operators with dimension 2x2.
 /// @param numQubits The number of qubits to extend the channel to (n).
 /// @return The n-qubit channel Kraus operators with dimension 2^n x 2^n.
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 std::vector<Eigen::MatrixXcd> ExtendChannel(
     const std::vector<Eigen::MatrixXcd>& singleQubitKrausOperators,
     std::size_t numQubits);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Calculates the channel infidelity for a given channel in pauli transfer matrix form.
 ///
 /// This function converts PTM -> Choi -> Kraus and then computes the worst-case
@@ -742,11 +727,10 @@ std::vector<Eigen::MatrixXcd> ExtendChannel(
 ///
 /// @param channelPTM A matrix representing the channel in pauli transfer matrix form with dimension d^2 x d^2.
 /// @return The computed channel infidelity as a double.
-//////////////////////////////////////////////////////////////////////////////////////////////////
-double CalculateChannelInfidelity(
-    const Eigen::MatrixXd& channelPTM);
+////////////////////////////////////////////////////////////
+double CalculateChannelInfidelity(const Eigen::MatrixXd& channelPTM);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Calculates the channel infidelity for a given set of Kraus operators.
 ///
 /// This function estimates worst-case pure-state channel fidelity for the given
@@ -757,11 +741,10 @@ double CalculateChannelInfidelity(
 ///
 /// @param krausOperators A vector of Kraus operators as complex matrices with dimension d x d.
 /// @return The computed channel infidelity as a double.
-//////////////////////////////////////////////////////////////////////////////////////////////////
-double CalculateChannelInfidelity(
-    const std::vector<Eigen::MatrixXcd>& krausOperators);
+////////////////////////////////////////////////////////////
+double CalculateChannelInfidelity(const std::vector<Eigen::MatrixXcd>& krausOperators);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Calculates average channel infidelity from Kraus operators.
 ///
 /// Uses @f$F_{avg} = (d + \sum_a |\mathrm{Tr}(K_a)|^2) / (d(d+1))@f$ and returns
@@ -770,11 +753,10 @@ double CalculateChannelInfidelity(
 ///
 /// @param krausOperators A non-empty vector of square Kraus operators with identical dimension.
 /// @return Average channel infidelity, with tiny numerical negatives clamped to zero.
-//////////////////////////////////////////////////////////////////////////////////////////////////
-double CalculateAverageChannelInfidelity(
-    const std::vector<Eigen::MatrixXcd>& krausOperators);
+////////////////////////////////////////////////////////////
+double CalculateAverageChannelInfidelity(const std::vector<Eigen::MatrixXcd>& krausOperators);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Objective function to compute channel fidelity for given density matrix parameters.
 ///
 /// This function computes the fidelity of a given density matrix after applying the channel
@@ -786,13 +768,10 @@ double CalculateAverageChannelInfidelity(
 /// @param grad Gradient vector for optimization (not used in this function).
 /// @param data A pointer to a vector of Kraus operators used to define the quantum channel.
 /// @return The computed channel fidelity as a double.
-//////////////////////////////////////////////////////////////////////////////////////////////////
-double ObjectiveChannelFidelityKraus(
-    const std::vector<double>& angles,
-    std::vector<double>& grad,
-    void* data);
+////////////////////////////////////////////////////////////
+double ObjectiveChannelFidelityKraus(const std::vector<double>& angles, std::vector<double>& grad, void* data);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Solves a conic linear program with SCS (no quadratic term) and returns the primal
 ///        solution vector.
 ///
@@ -815,7 +794,7 @@ double ObjectiveChannelFidelityKraus(
 /// @throw std::invalid_argument if A is inconsistent with b or c dimensions.
 /// @throw std::overflow_error if a dimension cannot be represented as `scs_int`.
 /// @throw std::runtime_error if SCS does not return `SCS_SOLVED` or `SCS_SOLVED_INACCURATE`.
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 Eigen::VectorXd SolveConicProblemWithSCS(
     const Eigen::SparseMatrix<double>& constraintMatrix,
     const Eigen::VectorXd& constraintVector,
@@ -825,7 +804,7 @@ Eigen::VectorXd SolveConicProblemWithSCS(
     double solverTolerance,
     const std::string& context);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Builds a QuEST single-qubit dense matrix from an Eigen operator.
 ///
 /// Converts a 2 x 2 complex matrix into the @c CompMatr1 layout expected by
@@ -834,10 +813,10 @@ Eigen::VectorXd SolveConicProblemWithSCS(
 /// @param matrix Input 2 x 2 unitary or Kraus operator in Eigen layout.
 /// @return Populated @c CompMatr1 with @c numQubits = 1 and @c numRows = 2.
 /// @throw std::invalid_argument if @p matrix is not exactly 2 x 2.
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 CompMatr1 BuildCompMatr1(const Eigen::MatrixXcd& matrix);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Converts Eigen Kraus operators into a QuEST KrausMap.
 ///
 /// This function converts dense Eigen complex matrices into the nested matrix format expected by
@@ -849,9 +828,136 @@ CompMatr1 BuildCompMatr1(const Eigen::MatrixXcd& matrix);
 /// @return The corresponding QuEST KrausMap (caller must call @c destroyKrausMap).
 /// @throw std::invalid_argument if @p krausOperators is empty, @p numQubits is invalid, or any
 ///         operator dimension does not match @f$2^{\mathrm{numQubits}}@f$.
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 KrausMap ConvertEigenKrausOperatorsToQuestKrausMap(
     const std::vector<Eigen::MatrixXcd>& krausOperators,
     std::size_t numQubits);
+
+////////////////////////////////////////////////////////////
+/// @brief Tests finiteness without relying on fast-math floating-point predicates.
+///
+/// @param value Value to inspect.
+/// @return True unless the exponent denotes infinity or NaN.
+////////////////////////////////////////////////////////////
+bool IsFiniteDistributionDouble(double value);
+
+////////////////////////////////////////////////////////////
+/// @brief Reconstructs a PTM from labeled basis-channel coefficients.
+///
+/// @param distribution Signed coefficients keyed by basis label.
+/// @param basisChannelPTMs Basis matrices matching the requested dimension.
+/// @param dimension Number of rows and columns of the returned PTM.
+/// @return Weighted sum of the basis matrices.
+/// @throws std::invalid_argument If a coefficient label is absent from the basis.
+////////////////////////////////////////////////////////////
+Eigen::MatrixXd ReconstructDistributionPTM(
+    const std::unordered_map<std::string, double>& distribution,
+    const std::unordered_map<std::string, Eigen::MatrixXd>& basisChannelPTMs,
+    Eigen::Index dimension);
+
+////////////////////////////////////////////////////////////
+/// @brief Calculates conditional quasiprobability negativity after removing identity dilution.
+///
+/// For nonidentity mass @f$\gamma=1-c_I@f$, this returns
+/// @f$\max(0,(\sum_{j\ne I}|c_j/\gamma|-1)/2)@f$. A purely identity
+/// distribution has zero proxy negativity.
+///
+/// @param distribution Labeled basis-channel coefficients.
+/// @return Conditional nonidentity negativity proxy.
+////////////////////////////////////////////////////////////
+double CalculateDistributionProxyNegativity(const std::unordered_map<std::string, double>& distribution);
+
+////////////////////////////////////////////////////////////
+/// @brief Independently certifies a proposed approximate CPTP reconstruction.
+///
+/// Certification checks finite known coefficients, normalization, relative PTM error,
+/// Hermiticity, complete positivity, trace preservation, Kraus completeness, target
+/// infidelity, and non-increasing proxy negativity relative to the exact incumbent.
+///
+/// @param candidate Approximate labeled channel distribution to certify.
+/// @param exactIncumbent Exact decomposition used as the allowed-negativity baseline.
+/// @param basisChannelPTMs PTM representation of every supported basis label.
+/// @param targetPTM Channel PTM being approximated.
+/// @param targetInfidelity Required worst-case channel infidelity.
+/// @param approximationTolerance Maximum permitted relative PTM error.
+/// @return True only when every independent validity check passes.
+////////////////////////////////////////////////////////////
+bool CertifyApproximateDistribution(
+    const std::unordered_map<std::string, double>& candidate,
+    const std::unordered_map<std::string, double>& exactIncumbent,
+    const std::unordered_map<std::string, Eigen::MatrixXd>& basisChannelPTMs,
+    const Eigen::MatrixXd& targetPTM,
+    double targetInfidelity,
+    double approximationTolerance);
+
+////////////////////////////////////////////////////////////
+/// @brief Finds a certified zero-proxy-negativity sparse CPTP candidate.
+///
+/// Identity dilution of a fixed CPTP conditional channel scales its WRST
+/// infidelity linearly.  This permits direct calibration of one- and two-term
+/// stochastic stabilizer mixtures without assuming a channel-family metric
+/// formula.  Every candidate is still checked by the independent certifier.
+///
+/// @param targetPTM Channel PTM being approximated.
+/// @param targetInfidelity Required worst-case channel infidelity.
+/// @param approximationTolerance Maximum permitted relative PTM error.
+/// @param numQubits Channel arity used to restrict the candidate basis search.
+/// @param exactIncumbent Exact decomposition used as the allowed-negativity baseline.
+/// @param basisChannelPTMs PTM representation of every supported basis label.
+/// @return Best certified candidate in the searched set, preferring one term to
+///         two. Pair weights are searched on a fixed 0.1 grid, not optimized continuously.
+///         Returns @c std::nullopt if no candidate passes.
+////////////////////////////////////////////////////////////
+std::optional<std::unordered_map<std::string, double>> FindCertifiedStochasticApproximation(
+    const Eigen::MatrixXd& targetPTM,
+    double targetInfidelity,
+    double approximationTolerance,
+    std::size_t numQubits,
+    const std::unordered_map<std::string, double>& exactIncumbent,
+    const std::unordered_map<std::string, Eigen::MatrixXd>& basisChannelPTMs);
+
+////////////////////////////////////////////////////////////
+/// @brief Recalibrates identity dilution while preserving conditional nonidentity ratios.
+///
+/// The nonidentity coefficients are normalized into a fixed conditional channel. Its
+/// identity dilution is then chosen to reproduce @p targetInfidelity, after which the
+/// resulting distribution must pass the independent approximation certifier.
+///
+/// @param candidate Approximate distribution whose conditional ratios are retained.
+/// @param exactIncumbent Exact decomposition used as the allowed-negativity baseline.
+/// @param basisChannelPTMs PTM representation of every supported basis label.
+/// @param targetPTM Channel PTM being approximated.
+/// @param targetInfidelity Required worst-case channel infidelity.
+/// @param approximationTolerance Maximum permitted relative PTM error.
+/// @return Certified recalibrated distribution, or @c std::nullopt.
+////////////////////////////////////////////////////////////
+std::optional<std::unordered_map<std::string, double>> CalibrateApproximateDistributionInfidelity(
+    const std::unordered_map<std::string, double>& candidate,
+    const std::unordered_map<std::string, double>& exactIncumbent,
+    const std::unordered_map<std::string, Eigen::MatrixXd>& basisChannelPTMs,
+    const Eigen::MatrixXd& targetPTM,
+    double targetInfidelity,
+    double approximationTolerance);
+
+////////////////////////////////////////////////////////////
+/// @brief Selects a restricted reconstruction close to the normalized reference coefficients.
+///
+/// Minimizes the maximum relative coefficient deviation under reconstruction and
+/// conditional-negativity constraints. Signs may change or coefficients become zero.
+/// If the LP cannot be solved, validates and returns the restricted minimum with
+/// zero entries inserted for missing reference labels.
+///
+/// @param channelPTM Target channel PTM.
+/// @param minimumNegativityDistribution Restricted minimum establishing identity weight and L1 bound.
+/// @param referenceDistribution Signed support and normalized coefficients to continue from.
+/// @param restrictedBasis PTMs for all retained labels, including identity.
+/// @return Validated signed reconstruction on the retained support.
+/// @throws std::runtime_error If inputs or the resulting reconstruction fail validation.
+////////////////////////////////////////////////////////////
+std::unordered_map<std::string, double> ChannelCalculationsStabilizeRestrictedDistributionByContinuation(
+    const Eigen::MatrixXd& channelPTM,
+    const std::unordered_map<std::string, double>& minimumNegativityDistribution,
+    const std::unordered_map<std::string, double>& referenceDistribution,
+    const std::unordered_map<std::string, Eigen::MatrixXd>& restrictedBasis);
 
 #endif  // CHANNEL_CALCULATIONS_HPP

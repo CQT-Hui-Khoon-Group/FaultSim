@@ -40,9 +40,7 @@ class Mixture : public ChannelBase {
     /// @param channelArgs Arguments formatted as `w1|Channel1|w2|Channel2|...`.
     /// @param noiseRange Configured physical noise-parameter range.
     ////////////////////////////////////////////////////////////
-    Mixture(
-        const std::string& channelArgs,
-        const std::tuple<double, double, std::size_t>& noiseRange);
+    Mixture(const std::string& channelArgs, const std::tuple<double, double, std::size_t>& noiseRange);
 
     ////////////////////////////////////////////////////////////
     /// @brief Canonicalizes weights and recursively canonicalizes child channels.
@@ -56,8 +54,7 @@ class Mixture : public ChannelBase {
     /// @throws std::invalid_argument If weights, delimiters, or child channels
     ///         are invalid, or fewer than two distinct children remain.
     ////////////////////////////////////////////////////////////
-    static std::string NormalizeArgumentFormat(
-        const std::string& channelArgs);
+    static std::string NormalizeArgumentFormat(const std::string& channelArgs);
 
     ////////////////////////////////////////////////////////////
     /// @brief Creates a polymorphic copy of this channel mixture.
@@ -73,8 +70,7 @@ class Mixture : public ChannelBase {
     /// @param channelArgs Argument text to split.
     /// @return Top-level tokens.
     ////////////////////////////////////////////////////////////
-    static std::vector<std::string> SplitTopLevelTerms(
-        const std::string& channelArgs);
+    static std::vector<std::string> SplitTopLevelTerms(const std::string& channelArgs);
 
     ////////////////////////////////////////////////////////////
     /// @brief Formats a finite probability with a shortest round-trip representation.
@@ -82,8 +78,7 @@ class Mixture : public ChannelBase {
     /// @param value Probability to format.
     /// @return Canonical floating-point token.
     ////////////////////////////////////////////////////////////
-    static std::string FormatProbability(
-        double value);
+    static std::string FormatProbability(double value);
 
     ////////////////////////////////////////////////////////////
     /// @brief Parses canonical components and constructs child channel wrappers.
@@ -91,9 +86,7 @@ class Mixture : public ChannelBase {
     /// @param channelArgs Canonical argument text.
     /// @param noiseRange Configured physical noise-parameter range.
     ////////////////////////////////////////////////////////////
-    void ParseArgs(
-        const std::string& channelArgs,
-        const std::tuple<double, double, std::size_t>& noiseRange);
+    void ParseArgs(const std::string& channelArgs, const std::tuple<double, double, std::size_t>& noiseRange);
 
     ////////////////////////////////////////////////////////////
     /// @brief Generates the union of child Kraus sets with square-root weights.
@@ -105,9 +98,7 @@ class Mixture : public ChannelBase {
     /// @throws std::runtime_error If a child misses the requested WRST metric or
     ///         the combined Kraus representation is malformed or incomplete.
     ////////////////////////////////////////////////////////////
-    std::vector<Eigen::MatrixXcd> GenerateKrausOperators(
-        double channelStrength,
-        std::size_t numQubits) const override;
+    std::vector<Eigen::MatrixXcd> GenerateKrausOperators(double channelStrength, std::size_t numQubits) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Normalized child-channel probabilities.

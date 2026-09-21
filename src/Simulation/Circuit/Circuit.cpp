@@ -6,7 +6,7 @@
 /// which provides a dynamic interface for constructing and simulating
 /// arbitrary quantum circuits in the FaultSim program.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -25,23 +25,54 @@ Circuit::Circuit(
     const double decompositionApproximationTolerance) {
   auto circuitIdentifier = ConstructCircuitIdentifier(circuitConfig);
   auto [circuitType, circuitArgs] = ParseParameterizedIdentifier(circuitIdentifier);
-  
+
   // Create the corresponding CircuitBase object based on circuitType
   if (circuitType == "Memory") {
-    circuitBase = std::make_unique<Memory>(circuitIdentifier, noiseScheme, noiseRange, physicalMetric, encodingScheme, decoderNames, simulatorIdentifier, quickSimulation, noisePlacement, decompositionApproximationTolerance);
+    circuitBase = std::make_unique<Memory>(
+        circuitIdentifier,
+        noiseScheme,
+        noiseRange,
+        physicalMetric,
+        encodingScheme,
+        decoderNames,
+        simulatorIdentifier,
+        quickSimulation,
+        noisePlacement,
+        decompositionApproximationTolerance);
   } else if (circuitType == "Random") {
-    circuitBase = std::make_unique<Random>(circuitIdentifier, noiseScheme, noiseRange, physicalMetric, encodingScheme, decoderNames, simulatorIdentifier, quickSimulation, noisePlacement, decompositionApproximationTolerance);
+    circuitBase = std::make_unique<Random>(
+        circuitIdentifier,
+        noiseScheme,
+        noiseRange,
+        physicalMetric,
+        encodingScheme,
+        decoderNames,
+        simulatorIdentifier,
+        quickSimulation,
+        noisePlacement,
+        decompositionApproximationTolerance);
   } else if (circuitType == "CircuitFile") {
-    circuitBase = std::make_unique<CircuitFile>(circuitIdentifier, noiseScheme, noiseRange, physicalMetric, encodingScheme, decoderNames, simulatorIdentifier, quickSimulation, noisePlacement, decompositionApproximationTolerance);
+    circuitBase = std::make_unique<CircuitFile>(
+        circuitIdentifier,
+        noiseScheme,
+        noiseRange,
+        physicalMetric,
+        encodingScheme,
+        decoderNames,
+        simulatorIdentifier,
+        quickSimulation,
+        noisePlacement,
+        decompositionApproximationTolerance);
   }
-  ////////////////////////////////////////////////////////////////////////////////
+
+  ////////////////////////////////////////////////////////////
   /// Add additional circuit types here.
   ///
   /// Example:
   /// else if (circuitType == "OtherCircuit") {
   ///   circuitBase = std::make_unique<OtherCircuit>(...);
   /// }
-  ////////////////////////////////////////////////////////////////////////////////
+  ////////////////////////////////////////////////////////////
   else {
     throw std::invalid_argument(
         "The specified circuit '" + circuitType +
@@ -51,9 +82,7 @@ Circuit::Circuit(
   }
 }
 
-std::string Circuit::ConstructCircuitIdentifier(
-    const std::string& circuitConfig,
-    bool filesystemSafe) {
+std::string Circuit::ConstructCircuitIdentifier(const std::string& circuitConfig, bool filesystemSafe) {
   auto [circuitType, circuitArgs] = ParseParameterizedIdentifier(circuitConfig);
 
   std::string circuitIdentifier = circuitType;
@@ -69,8 +98,7 @@ std::string Circuit::ConstructCircuitIdentifier(
   return ConstructParameterizedIdentifier(circuitIdentifier, circuitArgs, "()", filesystemSafe);
 }
 
-std::vector<std::string> Circuit::GetComponentCircuitConfigurations(
-    const std::string& compositeConfig) {
+std::vector<std::string> Circuit::GetComponentCircuitConfigurations(const std::string& compositeConfig) {
   auto [circuitType, circuitArgs] = ParseParameterizedIdentifier(compositeConfig);
 
   if (circuitType == "Memory") {
@@ -80,23 +108,23 @@ std::vector<std::string> Circuit::GetComponentCircuitConfigurations(
   } else if (circuitType == "CircuitFile") {
     return CircuitFile::GetComponentCircuitConfigurations(circuitArgs);
   }
-  ////////////////////////////////////////////////////////////////////////////////
+
+  ////////////////////////////////////////////////////////////
   /// Add additional circuit types here if they support composite configurations.
   ///
   /// Example:
   /// else if (circuitType == "YourCircuitType") {
   ///   return YourCircuitClass::GetComponentCircuitConfigurations(circuitArgs);
   /// }
-  ////////////////////////////////////////////////////////////////////////////////
+  ////////////////////////////////////////////////////////////
   else {
-    throw std::invalid_argument("Unknown composite circuit configuration '" + circuitType + "' in configuration string: " + compositeConfig);
+    throw std::invalid_argument(
+        "Unknown composite circuit configuration '" + circuitType + "' in configuration string: " + compositeConfig);
   }
 }
 
-std::pair<std::size_t, std::size_t> Circuit::GetLogicalQubitAndGateCount(
-    const std::string& circuitConfig) {
-  const auto [circuitType, circuitArgs] =
-      ParseParameterizedIdentifier(ConstructCircuitIdentifier(circuitConfig));
+std::pair<std::size_t, std::size_t> Circuit::GetLogicalQubitAndGateCount(const std::string& circuitConfig) {
+  const auto [circuitType, circuitArgs] = ParseParameterizedIdentifier(ConstructCircuitIdentifier(circuitConfig));
 
   if (circuitType == "Memory") {
     return Memory::GetLogicalQubitAndGateCount(circuitArgs);
@@ -105,9 +133,7 @@ std::pair<std::size_t, std::size_t> Circuit::GetLogicalQubitAndGateCount(
   } else if (circuitType == "CircuitFile") {
     return CircuitFile::GetLogicalQubitAndGateCount(circuitArgs);
   }
-  throw std::invalid_argument(
-      "Circuit::GetLogicalQubitAndGateCount: unknown circuit type: " +
-      circuitType);
+  throw std::invalid_argument("Circuit::GetLogicalQubitAndGateCount: unknown circuit type: " + circuitType);
 }
 
 std::vector<std::vector<double>> Circuit::AggregateData(
@@ -124,16 +150,18 @@ std::vector<std::vector<double>> Circuit::AggregateData(
   } else if (circuitType == "CircuitFile") {
     return CircuitFile::AggregateData(circuitArgs, componentResults, uncertaintyColumns, confidenceLevel);
   }
-  ////////////////////////////////////////////////////////////////////////////////
+
+  ////////////////////////////////////////////////////////////
   /// Add additional circuit types here if they implement custom aggregation logic.
   ///
   /// Example:
   /// else if (circuitType == "YourCircuitType") {
   ///   return YourCircuitClass::AggregateData(circuitArgs, componentResults);
   /// }
-  ////////////////////////////////////////////////////////////////////////////////
+  ////////////////////////////////////////////////////////////
   else {
-    throw std::invalid_argument("Unknown circuit type '" + circuitType + "' in AggregateData call for configuration: " + circuitConfig);
+    throw std::invalid_argument(
+        "Unknown circuit type '" + circuitType + "' in AggregateData call for configuration: " + circuitConfig);
   }
 }
 
@@ -157,10 +185,12 @@ std::pair<std::string, std::unordered_map<std::string, std::unordered_map<std::s
       double extractedAttributeValue = 1;
       if (circuitType == "Random") {
         std::uint64_t extractedAttributeUint = 0;
-        std::tie(circuitIdentifierWithoutAttribute, extractedAttributeUint) = Random::ExtractAttribute(circuitArgs, circuitAttribute);
+        std::tie(circuitIdentifierWithoutAttribute, extractedAttributeUint) =
+            Random::ExtractAttribute(circuitArgs, circuitAttribute);
         extractedAttributeValue = extractedAttributeUint;
       } else {
-        throw std::invalid_argument("Unknown circuit configuration '" + circuitType + "' in configuration string: " + componentCircuitConfig);
+        throw std::invalid_argument(
+            "Unknown circuit configuration '" + circuitType + "' in configuration string: " + componentCircuitConfig);
       }
 
       relevantCircuitInfo[circuitIdentifierWithoutAttribute][circuitIdentifier] = extractedAttributeValue;
@@ -201,9 +231,7 @@ const CircuitBase& Circuit::operator()() const {
   return *circuitBase;
 }
 
-bool Circuit::HasSPAMErrors(
-    const std::string& componentCircuitConfig,
-    Noise& noise) {
+bool Circuit::HasSPAMErrors(const std::string& componentCircuitConfig, Noise& noise) {
   const std::string identifier = ConstructCircuitIdentifier(componentCircuitConfig);
   const auto [circuitType, circuitArgs] = ParseParameterizedIdentifier(identifier);
   if (circuitType == "Memory") {
@@ -216,13 +244,10 @@ bool Circuit::HasSPAMErrors(
     return CircuitFile::HasSPAMErrors(circuitArgs, noise);
   }
   throw std::invalid_argument(
-      "Circuit::HasSPAMErrors: unsupported circuit type '" + circuitType +
-      "' in '" + componentCircuitConfig + "'");
+      "Circuit::HasSPAMErrors: unsupported circuit type '" + circuitType + "' in '" + componentCircuitConfig + "'");
 }
 
-bool Circuit::ComponentsShareCircuitBody(
-    const std::string& circuitConfig,
-    Noise& noise) {
+bool Circuit::ComponentsShareCircuitBody(const std::string& circuitConfig, Noise& noise) {
   const std::string circuitIdentifier = ConstructCircuitIdentifier(circuitConfig);
   const auto [circuitType, circuitArgs] = ParseParameterizedIdentifier(circuitIdentifier);
   if (circuitType == "Memory") {
@@ -235,8 +260,7 @@ bool Circuit::ComponentsShareCircuitBody(
     return CircuitFile::ComponentsShareCircuitBody(circuitArgs, noise);
   }
   throw std::invalid_argument(
-      "Circuit::ComponentsShareCircuitBody: unsupported circuit type '" + circuitType +
-      "' in '" + circuitConfig + "'");
+      "Circuit::ComponentsShareCircuitBody: unsupported circuit type '" + circuitType + "' in '" + circuitConfig + "'");
 }
 
 std::vector<std::string> Circuit::ResolveCompositeCircuitConfigurations(

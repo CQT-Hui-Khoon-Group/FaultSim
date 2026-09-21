@@ -1,83 +1,133 @@
 ////////////////////////////////////////////////////////////
 /// @file MWPM.cpp
 /// @brief Implements the Minimum Weight Perfect Matching decoder.
+///
+/// Builds detector graphs from calibrated fault outcomes, assigns probabilistic
+/// edge weights, and solves matching problems for observed syndromes. Validated
+/// topology caches and diagnostic snapshots support reuse and saved-trial replay.
+///
+/// Author: Mark Myers II with the aid of Codex
+/// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
 #include <Simulation/Decoding/MWPM.hpp>
-
 #include <Simulation/Encoding/Encoding.hpp>
 #include <Simulation/Encoding/EncodingBase.hpp>
 #include <Simulation/Encoding/ErrorCorrectionCodeBase.hpp>
+#include <Simulation/Logging/Logging.hpp>
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Utility/Operations.hpp>
 #include <Simulation/Utility/Paths.hpp>
 #include <Simulation/Utility/Utility.hpp>
 
-#include <pymatching/sparse_blossom/driver/mwpm_decoding.h>
-
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <execution>
 #include <exception>
+#include <execution>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <limits>
 #include <memory>
 #include <numeric>
+#include <pymatching/sparse_blossom/driver/mwpm_decoding.h>
 #include <sstream>
 #include <stdexcept>
+#include <syncstream>
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
-MWPM::MWPM(
-    const Encoding& encoding,
-    const Noise& noise,
-    const std::string& circuitIdentifier)
-    : MWPM(encoding(), noise, circuitIdentifier) {}
+std::uint64_t TopologyChecksum(const std::filesystem::path& path) {
+  std::ifstream input(path, std::ios::binary);
+  if (!input)
+    throw std::runtime_error("Cannot read topology checksum: " + path.string());
+  std::uint64_t hash = 14695981039346656037ULL;
+  char buffer[65536];
+  while (input.read(buffer, sizeof(buffer)) || input.gcount())
+    for (std::streamsize i = 0; i < input.gcount(); ++i) {
+      hash ^= static_cast<unsigned char>(buffer[i]);
+      hash *= 1099511628211ULL;
+    }
+  if (!input.eof())
+    throw std::runtime_error("Cannot finish topology checksum.");
+  return hash;
+}
 
-MWPM::MWPM(
-    const EncodingBase& encoding,
-    const Noise& noise,
-    const std::string& circuitIdentifier) {
+MWPM::MWPM(const Encoding& encoding, const Noise& noise, const std::string& circuitIdentifier)
+    : MWPM(encoding(), noise, circuitIdentifier) {
+}
+
+MWPM::MWPM(const EncodingBase& encoding, const Noise& noise, const std::string& circuitIdentifier) {
   cacheRoot = BuildCacheRoot(encoding, noise, circuitIdentifier);
   topologyContextKey = BuildTopologyContextKey(encoding, noise, circuitIdentifier);
   cacheEnabled = true;
 
-  if (ShouldInvalidateCache() ||
-      ShouldInvalidateDataCache("Decoding", "MWPM")) {
+  if (ShouldInvalidateCache() || ShouldInvalidateDataCache("Decoding", "MWPM")) {
     ClearCachePath(cacheRoot);
   }
 
   const std::filesystem::path topologyPath = cacheRoot / "Topology.bin";
-  const auto& faultEvents = encoding.GetFaultOutcomes(noise, circuitIdentifier);
+  const auto* correctionCode = dynamic_cast<const ErrorCorrectionCodeBase*>(&encoding);
+  const std::string modelIdentity =
+      (correctionCode ? correctionCode->GetFaultCalibrationIdentity(noise) : std::string{});
+  const auto validationPath = cacheRoot / "Topology.validation";
   bool loadedTopology = false;
+  bool validatedModel = false;
   if (std::filesystem::exists(topologyPath)) {
     try {
       LoadTopology(topologyPath, topologyContextKey);
-      loadedTopology = TopologyCoversLocalization(noise) && TopologyMatchesFaultEvents(faultEvents);
+      loadedTopology = TopologyCoversLocalization(noise);
+      if (loadedTopology && !modelIdentity.empty()) {
+        std::ifstream validation(validationPath);
+        if (validation) {
+          const auto saved = nlohmann::json::parse(validation);
+          validatedModel =
+              ((saved.at("model") == modelIdentity || saved.at("resolvedModel") == modelIdentity) &&
+               saved.at("checksum").get<std::uint64_t>() == TopologyChecksum(topologyPath));
+          if (!validatedModel)
+            loadedTopology = false;
+        }
+      }
     } catch (const std::exception&) {
       ClearTopology();
       loadedTopology = false;
     }
   }
 
-  if (!loadedTopology) {
-    ClearTopology();
-    BuildTopologyFromFaultEvents(faultEvents, noise);
-    SaveTopology(topologyPath);
+  if (!loadedTopology || !validatedModel) {
+    if (!Quiet())
+      std::osyncstream(std::cout) << "MWPM: validating fault outcomes ("
+                                  << (loadedTopology ? "resolved model not validated" : "topology missing or rejected")
+                                  << ") | " << cacheRoot.string() << std::endl;
+    const auto& faultEvents = encoding.GetFaultOutcomes(noise, circuitIdentifier);
+    if (!loadedTopology || !TopologyMatchesFaultEvents(faultEvents)) {
+      ClearTopology();
+      BuildTopologyFromFaultEvents(faultEvents, noise);
+      SaveTopology(topologyPath);
+    }
+    if (!modelIdentity.empty()) {
+      std::ofstream validation(validationPath);
+      // Training lazily binds terminal detectors and synthetic reference probes.
+      // Both exact identities describe this validation, before and after that binding.
+      validation
+          << nlohmann::json{{"model", modelIdentity}, {"resolvedModel", correctionCode->GetFaultCalibrationIdentity(noise)}, {"checksum", TopologyChecksum(topologyPath)}}
+                 .dump();
+      if (!validation)
+        throw std::runtime_error("Cannot save topology validation.");
+    }
+  } else if (!Quiet()) {
+    std::osyncstream(std::cout) << "MWPM: reused validated topology | " << cacheRoot.string() << std::endl;
   }
 
   LoadOrComputeWeights(noise);
   BuildUserGraph();
 }
 
-MWPM::MWPM(
-    const std::vector<FaultEvent>& faultEvents,
-    const Noise& noise) {
+MWPM::MWPM(const std::vector<FaultEvent>& faultEvents, const Noise& noise) {
   cacheRoot.clear();
   topologyContextKey.clear();
   cacheEnabled = false;
@@ -86,8 +136,7 @@ MWPM::MWPM(
   BuildUserGraph();
 }
 
-MWPM::MWPM(
-    const MWPM& other)
+MWPM::MWPM(const MWPM& other)
     : detectorToRow(other.detectorToRow),
       rowToDetector(other.rowToDetector),
       observableToRow(other.observableToRow),
@@ -105,8 +154,7 @@ MWPM::MWPM(
   BuildUserGraph();
 }
 
-std::unordered_map<QubitCoordinates, std::vector<char>> MWPM::Decode(
-    const std::vector<Detector>& defects) {
+std::unordered_map<QubitCoordinates, std::vector<char>> MWPM::Decode(const std::vector<Detector>& defects) {
   std::vector<std::uint64_t> detectionEvents = DefectsToRows(defects);
   if (detectionEvents.empty()) {
     return {};
@@ -117,7 +165,8 @@ std::unordered_map<QubitCoordinates, std::vector<char>> MWPM::Decode(
 
   if (const auto lift = SingleFaultLift(detectionEvents)) {
     std::vector<std::uint8_t> parity(rowToObservable.size(), 0);
-    for (const auto row : logicalObservableMatrix.at(*lift)) parity.at(row) = 1;
+    for (const auto row : logicalObservableMatrix.at(*lift))
+      parity.at(row) = 1;
     return ObservableRowsToLogicalFlips(parity);
   }
 
@@ -129,14 +178,15 @@ std::unordered_map<QubitCoordinates, std::vector<char>> MWPM::Decode(
   std::set<std::pair<std::size_t, std::size_t>> selectedPairs;
   for (std::size_t i = 0; i < selected.size(); i += 2) {
     const auto first = static_cast<std::size_t>(selected[i]);
-    const std::size_t second = selected[i + 1] < 0 ? BoundaryNode() : static_cast<std::size_t>(selected[i + 1]);
+    const std::size_t second = ((selected[i + 1] < 0) ? BOUNDARY_NODE : static_cast<std::size_t>(selected[i + 1]));
     selectedPairs.emplace(std::min(first, second), std::max(first, second));
   }
   std::vector<std::uint8_t> observableParity(rowToObservable.size(), 0);
   for (const auto& [first, second] : selectedPairs) {
     const auto& node = userGraph->nodes.at(first);
     const auto& edge = *node.neighbors.at(node.index_of_neighbor(second)).edge_it;
-    for (const auto row : edge.observable_indices) observableParity.at(row) ^= 1;
+    for (const auto row : edge.observable_indices)
+      observableParity.at(row) ^= 1;
   }
   return ObservableRowsToLogicalFlips(observableParity);
 }
@@ -146,7 +196,8 @@ std::unique_ptr<DecoderBase> MWPM::Clone() const {
 }
 
 std::unordered_map<QubitCoordinates, std::vector<char>> MWPM::DecodeWithDiagnostics(
-    const std::vector<Detector>& defects, DecoderDiagnostic& diagnostic) {
+    const std::vector<Detector>& defects,
+    DecoderDiagnostic& diagnostic) {
   if (!userGraph) {
     throw std::runtime_error("MWPM diagnostic graph is not initialized.");
   }
@@ -161,9 +212,13 @@ std::unordered_map<QubitCoordinates, std::vector<char>> MWPM::DecodeWithDiagnost
       const auto& spec = edgeSpecs[index];
       DecoderDiagnosticEdge edge;
       edge.first = spec.firstDetectorNodeID;
-      if (spec.secondDetectorNodeID != BoundaryNode()) edge.second = spec.secondDetectorNodeID;
+      if (spec.secondDetectorNodeID != BOUNDARY_NODE)
+        edge.second = spec.secondDetectorNodeID;
       edge.weight = edgeWeights.at(index);
       edge.selected = selectedEdges.contains(index);
+      edge.syntheticBoundary = std::all_of(spec.columns.begin(), spec.columns.end(), [&](const auto column) {
+        return columnDescriptors[column].syntheticBoundary;
+      });
       for (const auto column : spec.columns) {
         if (!columnDescriptors[column].syntheticBoundary && effectiveColumnProbabilities[column] > 0)
           edge.operationLabels.insert(columnDescriptors[column].operationLabel);
@@ -171,7 +226,8 @@ std::unordered_map<QubitCoordinates, std::vector<char>> MWPM::DecodeWithDiagnost
       diagnostic.edges.push_back(std::move(edge));
     }
     std::vector<std::uint8_t> parity(rowToObservable.size(), 0);
-    for (const auto row : logicalObservableMatrix.at(*lift)) parity.at(row) = 1;
+    for (const auto row : logicalObservableMatrix.at(*lift))
+      parity.at(row) = 1;
     const auto result = ObservableRowsToLogicalFlips(parity);
     diagnostic.predictedFlips.insert(result.begin(), result.end());
     return result;
@@ -184,7 +240,7 @@ std::unordered_map<QubitCoordinates, std::vector<char>> MWPM::DecodeWithDiagnost
   std::set<std::pair<std::size_t, std::size_t>> selectedPairs;
   for (std::size_t i = 0; i < selected.size(); i += 2) {
     const auto first = static_cast<std::size_t>(selected[i]);
-    const std::size_t second = selected[i + 1] < 0 ? BoundaryNode() : selected[i + 1];
+    const std::size_t second = ((selected[i + 1] < 0) ? BOUNDARY_NODE : selected[i + 1]);
     selectedPairs.emplace(std::min(first, second), std::max(first, second));
   }
   std::vector<std::uint8_t> parity(rowToObservable.size(), 0);
@@ -192,11 +248,14 @@ std::unordered_map<QubitCoordinates, std::vector<char>> MWPM::DecodeWithDiagnost
     const auto& spec = edgeSpecs[index];
     DecoderDiagnosticEdge record;
     record.first = spec.firstDetectorNodeID;
-    if (spec.secondDetectorNodeID != BoundaryNode()) {
+    if (spec.secondDetectorNodeID != BOUNDARY_NODE) {
       record.second = spec.secondDetectorNodeID;
     }
     record.weight = edgeWeights.at(index);
     record.selected = selectedPairs.contains(representativeGraphEdges.at(index));
+    record.syntheticBoundary = std::all_of(spec.columns.begin(), spec.columns.end(), [&](const auto column) {
+      return columnDescriptors[column].syntheticBoundary;
+    });
     if (record.selected) {
       for (const auto observable : spec.logicalRows) {
         parity.at(observable) ^= 1;
@@ -214,10 +273,19 @@ std::unordered_map<QubitCoordinates, std::vector<char>> MWPM::DecodeWithDiagnost
   return result;
 }
 
-void MWPM::RefreshDecoderWeights(
-    const Noise& noise) {
+void MWPM::RefreshDecoderWeights(const Noise& noise) {
+  const auto previous = effectiveColumnProbabilities;
   LoadOrComputeWeights(noise);
-  BuildUserGraph();
+  if (previous == effectiveColumnProbabilities)
+    return;
+  // Single-fault lift ambiguity depends on support, not the positive weights.
+  const bool supportChanged =
+      (previous.size() != effectiveColumnProbabilities.size() ||
+       !std::equal(
+           previous.begin(), previous.end(), effectiveColumnProbabilities.begin(), [](double before, double after) {
+             return (before > 0) == (after > 0);
+           }));
+  BuildUserGraph(supportChanged);
 }
 
 void MWPM::ClearTopology() {
@@ -236,9 +304,7 @@ void MWPM::ClearTopology() {
   edgeWeights.clear();
 }
 
-void MWPM::BuildTopologyFromFaultEvents(
-    const std::vector<FaultEvent>& faultEvents,
-    const Noise& noise) {
+void MWPM::BuildTopologyFromFaultEvents(const std::vector<FaultEvent>& faultEvents, const Noise& noise) {
   (void)noise;
   ClearTopology();
   std::vector<const FaultOutcome*> columnSources;
@@ -249,7 +315,8 @@ void MWPM::BuildTopologyFromFaultEvents(
     }
     for (const FaultOutcome& outcome : faultEvent.outcomes) {
       if (!std::isfinite(outcome.probability) || outcome.probability < 0.0 || outcome.probability > 1.0) {
-        throw std::invalid_argument("MWPM::BuildTopologyFromFaultEvents: fault outcome probability must be finite and in [0, 1].");
+        throw std::invalid_argument(
+            "MWPM::BuildTopologyFromFaultEvents: fault outcome probability must be finite and in [0, 1].");
       }
       MWPMColumnDescriptor descriptor;
       descriptor.circuitLocation = faultEvent.circuitLocation;
@@ -284,34 +351,28 @@ void MWPM::BuildTopologyFromFaultEvents(
   std::vector<std::size_t> columnIndices(columnSources.size());
   std::iota(columnIndices.begin(), columnIndices.end(), std::size_t{0});
   std::vector<std::exception_ptr> columnErrors(columnSources.size());
-  std::for_each(
-      std::execution::par_unseq, columnIndices.begin(), columnIndices.end(),
-      [&](const std::size_t column) {
-        try {
-          const FaultOutcome& outcome = *columnSources[column];
-          for (const Detector& detector : outcome.detectors) {
-            const std::uint64_t detectorRow = DetectorRow(detector);
-            ToggleSparseMatrixEntry(
-                decodingMatrix[column][detector.family],
-                detectorRow);
-            ToggleSparseMatrixEntry(
-                detectorRowsByColumn[column],
-                detectorRow);
+  std::for_each(std::execution::par_unseq, columnIndices.begin(), columnIndices.end(), [&](const std::size_t column) {
+    try {
+      const FaultOutcome& outcome = *columnSources[column];
+      for (const Detector& detector : outcome.detectors) {
+        const std::uint64_t detectorRow = DetectorRow(detector);
+        ToggleSparseMatrixEntry(decodingMatrix[column][detector.family], detectorRow);
+        ToggleSparseMatrixEntry(detectorRowsByColumn[column], detectorRow);
+      }
+      for (const auto& [logicalQubit, observables] : outcome.observables) {
+        for (char observable : observables) {
+          const std::size_t logicalRow = ObservableRow(logicalQubit, observable);
+          auto& columnRows = logicalObservableMatrix[column];
+          const auto [it, inserted] = columnRows.insert(logicalRow);
+          if (!inserted) {
+            columnRows.erase(it);
           }
-          for (const auto& [logicalQubit, observables] : outcome.observables) {
-            for (char observable : observables) {
-              const std::size_t logicalRow = ObservableRow(logicalQubit, observable);
-              auto& columnRows = logicalObservableMatrix[column];
-              const auto [it, inserted] = columnRows.insert(logicalRow);
-              if (!inserted) {
-                columnRows.erase(it);
-              }
-            }
-          }
-        } catch (...) {
-          columnErrors[column] = std::current_exception();
         }
-      });
+      }
+    } catch (...) {
+      columnErrors[column] = std::current_exception();
+    }
+  });
   for (const auto& error : columnErrors) {
     if (error) {
       std::rethrow_exception(error);
@@ -319,92 +380,90 @@ void MWPM::BuildTopologyFromFaultEvents(
   }
 
   edgeSpecs.clear();
+
   ////////////////////////////////////////////////////////////
   /// @brief One outcome column's contribution to a matching edge.
   ////////////////////////////////////////////////////////////
   struct ColumnEdgeContribution {
-    ////////////////////////////////////////////////////////////
-    /// @brief Detector family containing the graph edge.
-    ////////////////////////////////////////////////////////////
-    DetectorFamily detectorFamily = DetectorFamily::Generic;
-    ////////////////////////////////////////////////////////////
-    /// @brief First endpoint in the matching graph.
-    ////////////////////////////////////////////////////////////
-    std::uint64_t firstDetectorNodeID = 0;
-    ////////////////////////////////////////////////////////////
-    /// @brief Second endpoint, possibly a boundary node.
-    ////////////////////////////////////////////////////////////
-    std::uint64_t secondDetectorNodeID = 0;
-    ////////////////////////////////////////////////////////////
-    /// @brief Logical-observable rows toggled by this edge contribution.
-    ////////////////////////////////////////////////////////////
-    std::set<std::size_t> logicalRows;
+      ////////////////////////////////////////////////////////////
+      /// @brief Detector family containing the graph edge.
+      ////////////////////////////////////////////////////////////
+      DetectorFamily detectorFamily = DetectorFamily::Generic;
+
+      ////////////////////////////////////////////////////////////
+      /// @brief First endpoint in the matching graph.
+      ////////////////////////////////////////////////////////////
+      std::uint64_t firstDetectorNodeID = 0;
+
+      ////////////////////////////////////////////////////////////
+      /// @brief Second endpoint, possibly a boundary node.
+      ////////////////////////////////////////////////////////////
+      std::uint64_t secondDetectorNodeID = 0;
+
+      ////////////////////////////////////////////////////////////
+      /// @brief Logical-observable rows toggled by this edge contribution.
+      ////////////////////////////////////////////////////////////
+      std::set<std::size_t> logicalRows;
   };
 
   std::vector<std::vector<ColumnEdgeContribution>> columnEdges(decodingMatrix.size());
-  std::for_each(
-      std::execution::par_unseq, columnIndices.begin(), columnIndices.end(),
-      [&](const std::size_t column) {
-        try {
-          std::set<DetectorFamily> activeFamilies;
-          for (const auto& [detectorFamily, detectorRows] : decodingMatrix[column]) {
-            if (!detectorRows.empty()) {
-              activeFamilies.insert(detectorFamily);
-            }
-          }
-          if (activeFamilies.empty()) {
-            return;
-          }
-
-          const DetectorFamily fallbackFamily = activeFamilies.contains(DetectorFamily::Generic) ?
-              DetectorFamily::Generic : *activeFamilies.begin();
-          std::map<DetectorFamily, std::set<std::size_t>> logicalRowsByFamily;
-          for (const std::size_t logicalRow : logicalObservableMatrix[column]) {
-            const char correction = rowToObservable.at(logicalRow).second;
-            // CSS duality determines ownership: X corrections are inferred from Z checks, while
-            // Z corrections are inferred from X checks. Keeping that label on one family path
-            // prevents the same logical parity from being counted once in each disconnected graph.
-            const DetectorFamily preferredFamily = correction == 'X' ?
-                DetectorFamily::ZCheck : DetectorFamily::XCheck;
-            const DetectorFamily targetFamily = activeFamilies.contains(preferredFamily) ?
-                preferredFamily : fallbackFamily;
-            logicalRowsByFamily[targetFamily].insert(logicalRow);
-          }
-
-          for (const auto& [detectorFamily, detectorRowSet] : decodingMatrix[column]) {
-            if (detectorRowSet.empty()) {
-              continue;
-            }
-            std::vector<std::uint64_t> detectorRows(
-                detectorRowSet.begin(), detectorRowSet.end());
-            // PyMatching accepts graph edges rather than hyperedges. Project a multi-detector
-            // outcome into deterministic nearby pairs; edgeIndicesByColumn later preserves their
-            // common parent so correlated decoding can still treat the pairs as joint evidence.
-            const auto pairedEdges = PairMultiDetectorOutcome(std::move(detectorRows));
-            if (pairedEdges.empty()) {
-              continue;
-            }
-            std::size_t logicalEdgeIndex = 0;
-            for (std::size_t pairIndex = 0; pairIndex < pairedEdges.size(); ++pairIndex) {
-              if (pairedEdges[pairIndex].second == BoundaryNode()) {
-                logicalEdgeIndex = pairIndex;
-                break;
-              }
-            }
-            for (std::size_t pairIndex = 0; pairIndex < pairedEdges.size(); ++pairIndex) {
-              columnEdges[column].push_back({
-                  detectorFamily,
-                  pairedEdges[pairIndex].first,
-                  pairedEdges[pairIndex].second,
-                  pairIndex == logicalEdgeIndex ?
-                      logicalRowsByFamily[detectorFamily] :
-                      std::set<std::size_t>{}});
-            }
-          }
-        } catch (...) {
-          columnErrors[column] = std::current_exception();
+  std::for_each(std::execution::par_unseq, columnIndices.begin(), columnIndices.end(), [&](const std::size_t column) {
+    try {
+      std::set<DetectorFamily> activeFamilies;
+      for (const auto& [detectorFamily, detectorRows] : decodingMatrix[column]) {
+        if (!detectorRows.empty()) {
+          activeFamilies.insert(detectorFamily);
         }
-      });
+      }
+      if (activeFamilies.empty()) {
+        return;
+      }
+
+      const DetectorFamily fallbackFamily =
+          (activeFamilies.contains(DetectorFamily::Generic) ? DetectorFamily::Generic : *activeFamilies.begin());
+      std::map<DetectorFamily, std::set<std::size_t>> logicalRowsByFamily;
+      for (const std::size_t logicalRow : logicalObservableMatrix[column]) {
+        const char correction = rowToObservable.at(logicalRow).second;
+        // CSS duality determines ownership: X corrections are inferred from Z checks, while
+        // Z corrections are inferred from X checks. Keeping that label on one family path
+        // prevents the same logical parity from being counted once in each disconnected graph.
+        const DetectorFamily preferredFamily = ((correction == 'X') ? DetectorFamily::ZCheck : DetectorFamily::XCheck);
+        const DetectorFamily targetFamily =
+            (activeFamilies.contains(preferredFamily) ? preferredFamily : fallbackFamily);
+        logicalRowsByFamily[targetFamily].insert(logicalRow);
+      }
+
+      for (const auto& [detectorFamily, detectorRowSet] : decodingMatrix[column]) {
+        if (detectorRowSet.empty()) {
+          continue;
+        }
+        std::vector<std::uint64_t> detectorRows(detectorRowSet.begin(), detectorRowSet.end());
+        // PyMatching accepts graph edges rather than hyperedges. Project a multi-detector
+        // outcome into deterministic nearby pairs; edgeIndicesByColumn later preserves their
+        // common parent so correlated decoding can still treat the pairs as joint evidence.
+        const auto pairedEdges = PairMultiDetectorOutcome(std::move(detectorRows));
+        if (pairedEdges.empty()) {
+          continue;
+        }
+        std::size_t logicalEdgeIndex = 0;
+        for (std::size_t pairIndex = 0; pairIndex < pairedEdges.size(); ++pairIndex) {
+          if (pairedEdges[pairIndex].second == BOUNDARY_NODE) {
+            logicalEdgeIndex = pairIndex;
+            break;
+          }
+        }
+        for (std::size_t pairIndex = 0; pairIndex < pairedEdges.size(); ++pairIndex) {
+          columnEdges[column].push_back(
+              {detectorFamily,
+               pairedEdges[pairIndex].first,
+               pairedEdges[pairIndex].second,
+               (pairIndex == logicalEdgeIndex) ? logicalRowsByFamily[detectorFamily] : std::set<std::size_t>{}});
+        }
+      }
+    } catch (...) {
+      columnErrors[column] = std::current_exception();
+    }
+  });
   for (const auto& error : columnErrors) {
     if (error) {
       std::rethrow_exception(error);
@@ -418,15 +477,10 @@ void MWPM::BuildTopologyFromFaultEvents(
   std::map<EdgeClassKey, std::vector<std::size_t>> edgeClassToColumns;
   for (std::size_t column = 0; column < decodingMatrix.size(); ++column) {
     for (const ColumnEdgeContribution& edgeContribution : columnEdges[column]) {
-      const auto edgeKey = EdgeKey(
-          edgeContribution.firstDetectorNodeID,
-          edgeContribution.secondDetectorNodeID);
-      edgeClassToColumns[
-          EdgeClassKey(
-              edgeContribution.detectorFamily,
-              edgeKey.first,
-              edgeKey.second,
-              edgeContribution.logicalRows)].push_back(column);
+      const auto edgeKey = EdgeKey(edgeContribution.firstDetectorNodeID, edgeContribution.secondDetectorNodeID);
+      edgeClassToColumns
+          [EdgeClassKey(edgeContribution.detectorFamily, edgeKey.first, edgeKey.second, edgeContribution.logicalRows)]
+              .push_back(column);
     }
   }
 
@@ -438,31 +492,34 @@ void MWPM::BuildTopologyFromFaultEvents(
   RebuildColumnEdgeIndex();
 }
 
-void MWPM::BuildUserGraph() {
+void MWPM::BuildUserGraph(bool rebuildLifts) {
   if (edgeWeights.size() != edgeSpecs.size()) {
     ComputeMergedEdgeWeights();
   }
-  userGraph = CreateUserGraph(
-      edgeWeights,
-      effectiveColumnProbabilities, &representativeGraphEdges);
-  BuildSingleFaultLifts();
+  userGraph = CreateUserGraph(edgeWeights, effectiveColumnProbabilities, &representativeGraphEdges);
+  if (rebuildLifts)
+    BuildSingleFaultLifts();
 }
 
 void MWPM::BuildSingleFaultLifts() {
   singleFaultLifts.clear();
   bool nonGraphlike = false;
   for (std::size_t column = 0; column < detectorRowsByColumn.size(); ++column) {
-    if (columnDescriptors[column].syntheticBoundary || effectiveColumnProbabilities[column] <= 0) continue;
+    if (columnDescriptors[column].syntheticBoundary || effectiveColumnProbabilities[column] <= 0)
+      continue;
     const auto& rows = detectorRowsByColumn[column];
     std::map<DetectorFamily, std::size_t> counts;
     for (const auto row : rows) {
-      if (++counts[rowToDetector.at(row).family] > 2) nonGraphlike = true;
+      if (++counts[rowToDetector.at(row).family] > 2)
+        nonGraphlike = true;
     }
   }
-  if (!nonGraphlike) return;
+  if (!nonGraphlike)
+    return;
   for (std::size_t column = 0; column < detectorRowsByColumn.size(); ++column) {
     const auto& rows = detectorRowsByColumn[column];
-    if (rows.empty() || columnDescriptors[column].syntheticBoundary || effectiveColumnProbabilities[column] <= 0) continue;
+    if (rows.empty() || columnDescriptors[column].syntheticBoundary || effectiveColumnProbabilities[column] <= 0)
+      continue;
     const std::vector<std::uint64_t> key(rows.begin(), rows.end());
     auto [it, inserted] = singleFaultLifts.try_emplace(key, column);
     if (!inserted && it->second && logicalObservableMatrix.at(*it->second) != logicalObservableMatrix[column]) {
@@ -475,7 +532,7 @@ std::optional<std::size_t> MWPM::SingleFaultLift(const std::vector<std::uint64_t
   auto key = rows;
   std::sort(key.begin(), key.end());
   const auto it = singleFaultLifts.find(key);
-  return it == singleFaultLifts.end() ? std::nullopt : it->second;
+  return (it == singleFaultLifts.end()) ? std::nullopt : it->second;
 }
 
 std::unique_ptr<pm::UserGraph> MWPM::CreateUserGraph(
@@ -485,9 +542,7 @@ std::unique_ptr<pm::UserGraph> MWPM::CreateUserGraph(
   if (weights.size() != edgeSpecs.size()) {
     throw std::invalid_argument("MWPM::CreateUserGraph: edge weight count mismatch.");
   }
-  auto graph = std::make_unique<pm::UserGraph>(
-      rowToDetector.size(),
-      rowToObservable.size());
+  auto graph = std::make_unique<pm::UserGraph>(rowToDetector.size(), rowToObservable.size());
 
   ////////////////////////////////////////////////////////////
   /// @brief Detector family and endpoints grouping parallel edges regardless of logical parity.
@@ -496,24 +551,21 @@ std::unique_ptr<pm::UserGraph> MWPM::CreateUserGraph(
   std::map<EndpointClass, std::vector<std::size_t>> parallelClasses;
   for (std::size_t edgeIndex = 0; edgeIndex < edgeSpecs.size(); ++edgeIndex) {
     const MWPMEdgeSpec& edgeSpec = edgeSpecs[edgeIndex];
-    parallelClasses[{edgeSpec.detectorFamily,
-                     edgeSpec.firstDetectorNodeID,
-                     edgeSpec.secondDetectorNodeID}]
-        .push_back(edgeIndex);
+    parallelClasses[{edgeSpec.detectorFamily, edgeSpec.firstDetectorNodeID, edgeSpec.secondDetectorNodeID}].push_back(
+        edgeIndex);
   }
 
   std::vector<std::pair<std::uint64_t, std::uint64_t>> representativeEdges(
-      edgeSpecs.size(),
-      {BoundaryNode(), BoundaryNode()});
+      edgeSpecs.size(), {BOUNDARY_NODE, BOUNDARY_NODE});
   std::uint64_t nextAuxiliaryNode = rowToDetector.size();
 
   const auto AddEdge = [&graph](
-      const std::uint64_t first,
-      const std::uint64_t second,
-      const std::vector<std::size_t>& observables,
-      const double weight,
-      const double probability) {
-    if (second == BoundaryNode()) {
+                           const std::uint64_t first,
+                           const std::uint64_t second,
+                           const std::vector<std::size_t>& observables,
+                           const double weight,
+                           const double probability) {
+    if (second == BOUNDARY_NODE) {
       graph->add_or_merge_boundary_edge(
           CheckedIntegerCast<int>(first, "MWPM::CreateUserGraph boundary node"),
           observables,
@@ -533,53 +585,31 @@ std::unique_ptr<pm::UserGraph> MWPM::CreateUserGraph(
 
   for (const auto& [endpointClass, edgeIndices] : parallelClasses) {
     (void)endpointClass;
-    const bool needsDistinctPaths = edgeIndices.size() > 1;
+    const bool needsDistinctPaths = (edgeIndices.size() > 1);
     for (const std::size_t edgeIndex : edgeIndices) {
       const MWPMEdgeSpec& edgeSpec = edgeSpecs[edgeIndex];
-      std::vector<std::size_t> observables(
-          edgeSpec.logicalRows.begin(),
-          edgeSpec.logicalRows.end());
+      std::vector<std::size_t> observables(edgeSpec.logicalRows.begin(), edgeSpec.logicalRows.end());
       const double probability = 1.0 / (1.0 + std::exp(weights[edgeIndex]));
 
       if (!needsDistinctPaths) {
         AddEdge(
-            edgeSpec.firstDetectorNodeID,
-            edgeSpec.secondDetectorNodeID,
-            observables,
-            weights[edgeIndex],
-            probability);
-        representativeEdges[edgeIndex] = EdgeKey(
-            edgeSpec.firstDetectorNodeID,
-            edgeSpec.secondDetectorNodeID);
+            edgeSpec.firstDetectorNodeID, edgeSpec.secondDetectorNodeID, observables, weights[edgeIndex], probability);
+        representativeEdges[edgeIndex] = EdgeKey(edgeSpec.firstDetectorNodeID, edgeSpec.secondDetectorNodeID);
         continue;
       }
 
       const std::uint64_t auxiliaryNode = nextAuxiliaryNode++;
       // PyMatching merges parallel edges. A private zero-syndrome connector gives every logical
       // alternative a distinct path while leaving its total cost and observable parity unchanged.
-      AddEdge(
-          edgeSpec.firstDetectorNodeID,
-          auxiliaryNode,
-          observables,
-          weights[edgeIndex],
-          probability);
-      AddEdge(
-          auxiliaryNode,
-          edgeSpec.secondDetectorNodeID,
-          {},
-          0.0,
-          -1.0);
-      representativeEdges[edgeIndex] = EdgeKey(
-          edgeSpec.firstDetectorNodeID,
-          auxiliaryNode);
+      AddEdge(edgeSpec.firstDetectorNodeID, auxiliaryNode, observables, weights[edgeIndex], probability);
+      AddEdge(auxiliaryNode, edgeSpec.secondDetectorNodeID, {}, 0.0, -1.0);
+      representativeEdges[edgeIndex] = EdgeKey(edgeSpec.firstDetectorNodeID, auxiliaryNode);
     }
   }
 
-  PopulateCorrelationMetadata(
-      *graph,
-      representativeEdges,
-      columnProbabilities);
-  if (representatives) *representatives = std::move(representativeEdges);
+  PopulateCorrelationMetadata(*graph, representativeEdges, columnProbabilities);
+  if (representatives)
+    *representatives = std::move(representativeEdges);
   return graph;
 }
 
@@ -587,8 +617,7 @@ void MWPM::PopulateCorrelationMetadata(
     pm::UserGraph& graph,
     const std::vector<std::pair<std::uint64_t, std::uint64_t>>& representativeEdges,
     const std::vector<double>& columnProbabilities) const {
-  if (representativeEdges.size() != edgeSpecs.size() ||
-      columnProbabilities.size() != columnDescriptors.size() ||
+  if (representativeEdges.size() != edgeSpecs.size() || columnProbabilities.size() != columnDescriptors.size() ||
       edgeIndicesByColumn.size() != columnDescriptors.size()) {
     throw std::invalid_argument("MWPM::PopulateCorrelationMetadata: topology size mismatch.");
   }
@@ -597,14 +626,15 @@ void MWPM::PopulateCorrelationMetadata(
   /// @brief Joint edge activation for one categorical physical fault state.
   ////////////////////////////////////////////////////////////
   struct LocationState {
-    ////////////////////////////////////////////////////////////
-    /// @brief Probability of one mutually exclusive label/branch state at the location.
-    ////////////////////////////////////////////////////////////
-    double probability = 0.0;
-    ////////////////////////////////////////////////////////////
-    /// @brief Graph-edge indices jointly triggered by this state.
-    ////////////////////////////////////////////////////////////
-    std::set<std::size_t> edges;
+      ////////////////////////////////////////////////////////////
+      /// @brief Probability of one mutually exclusive label/branch state at the location.
+      ////////////////////////////////////////////////////////////
+      double probability = 0.0;
+
+      ////////////////////////////////////////////////////////////
+      /// @brief Graph-edge indices jointly triggered by this state.
+      ////////////////////////////////////////////////////////////
+      std::set<std::size_t> edges;
   };
   std::map<std::string, std::map<std::string, LocationState>> statesByLocation;
   for (std::size_t column = 0; column < columnDescriptors.size(); ++column) {
@@ -625,9 +655,7 @@ void MWPM::PopulateCorrelationMetadata(
       throw std::runtime_error(
           "MWPM::PopulateCorrelationMetadata: duplicate outcome identity has conflicting probabilities.");
     }
-    state.edges.insert(
-        edgeIndicesByColumn[column].begin(),
-        edgeIndicesByColumn[column].end());
+    state.edges.insert(edgeIndicesByColumn[column].begin(), edgeIndicesByColumn[column].end());
   }
 
   ////////////////////////////////////////////////////////////
@@ -635,12 +663,12 @@ void MWPM::PopulateCorrelationMetadata(
   ////////////////////////////////////////////////////////////
   using GraphEdge = std::pair<std::size_t, std::size_t>;
   std::map<GraphEdge, std::map<GraphEdge, double>> jointProbabilities;
+
   ////////////////////////////////////////////////////////////
   /// @brief Pair of edge-specification indices used to accumulate joint event probabilities.
   ////////////////////////////////////////////////////////////
   using EdgePair = std::pair<std::size_t, std::size_t>;
-  std::vector<std::unordered_map<std::size_t, double>> localEdgeProbabilities(
-      edgeSpecs.size());
+  std::vector<std::unordered_map<std::size_t, double>> localEdgeProbabilities(edgeSpecs.size());
   std::map<EdgePair, std::unordered_map<std::size_t, double>> localJointProbabilities;
   std::size_t locationIndex = 0;
   for (const auto& [locationKey, states] : statesByLocation) {
@@ -654,8 +682,7 @@ void MWPM::PopulateCorrelationMetadata(
         auto second = first;
         ++second;
         for (; second != state.edges.end(); ++second) {
-          localJointProbabilities[std::minmax(*first, *second)][locationIndex] +=
-              state.probability;
+          localJointProbabilities[std::minmax(*first, *second)][locationIndex] += state.probability;
         }
       }
     }
@@ -664,13 +691,9 @@ void MWPM::PopulateCorrelationMetadata(
 
   std::vector<double> marginalProbabilities(edgeSpecs.size(), 0.0);
   for (std::size_t edgeIndex = 0; edgeIndex < edgeSpecs.size(); ++edgeIndex) {
-    marginalProbabilities[edgeIndex] = MergeEquivalentColumnProbabilities(
-        edgeSpecs[edgeIndex].columns,
-        columnProbabilities,
-        columnDescriptors);
-    const auto representative = EdgeKey(
-        representativeEdges[edgeIndex].first,
-        representativeEdges[edgeIndex].second);
+    marginalProbabilities[edgeIndex] =
+        MergeEquivalentColumnProbabilities(edgeSpecs[edgeIndex].columns, columnProbabilities, columnDescriptors);
+    const auto representative = EdgeKey(representativeEdges[edgeIndex].first, representativeEdges[edgeIndex].second);
     jointProbabilities[representative][representative] = marginalProbabilities[edgeIndex];
   }
 
@@ -684,10 +707,10 @@ void MWPM::PopulateCorrelationMetadata(
     // P(A and B) = (1 - E[-1]^A - E[-1]^B + E[-1]^(A xor B)) / 4.
     for (const auto& [localIndex, firstLocal] : localEdgeProbabilities[firstEdge]) {
       firstBias *= 1.0 - (2.0 * std::clamp(firstLocal, 0.0, 1.0));
-      const double secondLocal = localEdgeProbabilities[secondEdge].contains(localIndex) ?
-          localEdgeProbabilities[secondEdge].at(localIndex) : 0.0;
-      const double bothLocal = localJointByLocation.contains(localIndex) ?
-          localJointByLocation.at(localIndex) : 0.0;
+      const double secondLocal =
+          (localEdgeProbabilities[secondEdge].contains(localIndex) ? localEdgeProbabilities[secondEdge].at(localIndex)
+                                                                   : 0.0);
+      const double bothLocal = (localJointByLocation.contains(localIndex) ? localJointByLocation.at(localIndex) : 0.0);
       const double localXor = firstLocal + secondLocal - (2.0 * bothLocal);
       xorBias *= 1.0 - (2.0 * std::clamp(localXor, 0.0, 1.0));
     }
@@ -696,8 +719,7 @@ void MWPM::PopulateCorrelationMetadata(
       if (localEdgeProbabilities[firstEdge].contains(localIndex)) {
         continue;
       }
-      const double bothLocal = localJointByLocation.contains(localIndex) ?
-          localJointByLocation.at(localIndex) : 0.0;
+      const double bothLocal = (localJointByLocation.contains(localIndex) ? localJointByLocation.at(localIndex) : 0.0);
       const double localXor = secondLocal - (2.0 * bothLocal);
       xorBias *= 1.0 - (2.0 * std::clamp(localXor, 0.0, 1.0));
     }
@@ -708,12 +730,10 @@ void MWPM::PopulateCorrelationMetadata(
     if (jointProbability <= 0.0) {
       continue;
     }
-    const GraphEdge firstRepresentative = EdgeKey(
-        representativeEdges[firstEdge].first,
-        representativeEdges[firstEdge].second);
-    const GraphEdge secondRepresentative = EdgeKey(
-        representativeEdges[secondEdge].first,
-        representativeEdges[secondEdge].second);
+    const GraphEdge firstRepresentative =
+        EdgeKey(representativeEdges[firstEdge].first, representativeEdges[firstEdge].second);
+    const GraphEdge secondRepresentative =
+        EdgeKey(representativeEdges[secondEdge].first, representativeEdges[secondEdge].second);
     jointProbabilities[firstRepresentative][secondRepresentative] = jointProbability;
     jointProbabilities[secondRepresentative][firstRepresentative] = jointProbability;
   }
@@ -733,28 +753,20 @@ void MWPM::RebuildColumnEdgeIndex() {
   }
 }
 
-std::vector<double> MWPM::ComputeEdgeWeights(
-    const std::vector<double>& columnProbabilities) const {
+std::vector<double> MWPM::ComputeEdgeWeights(const std::vector<double>& columnProbabilities) const {
   if (columnProbabilities.size() != columnDescriptors.size()) {
     throw std::invalid_argument("MWPM::ComputeEdgeWeights: column probability count mismatch.");
   }
   std::vector<double> weights(edgeSpecs.size(), 0.0);
   std::vector<std::size_t> edgeIndices(edgeSpecs.size());
   std::iota(edgeIndices.begin(), edgeIndices.end(), std::size_t{0});
-  std::for_each(
-      std::execution::par_unseq,
-      edgeIndices.begin(),
-      edgeIndices.end(),
-      [&](const std::size_t edgeIndex) {
-        const auto& columns = edgeSpecs[edgeIndex].columns;
-        if (!columns.empty()) {
-          weights[edgeIndex] = ProbabilityToWeight(
-              MergeEquivalentColumnProbabilities(
-                  columns,
-                  columnProbabilities,
-                  columnDescriptors));
-        }
-      });
+  std::for_each(std::execution::par_unseq, edgeIndices.begin(), edgeIndices.end(), [&](const std::size_t edgeIndex) {
+    const auto& columns = edgeSpecs[edgeIndex].columns;
+    if (!columns.empty()) {
+      weights[edgeIndex] =
+          ProbabilityToWeight(MergeEquivalentColumnProbabilities(columns, columnProbabilities, columnDescriptors));
+    }
+  });
   return weights;
 }
 
@@ -762,13 +774,11 @@ void MWPM::ComputeMergedEdgeWeights() {
   edgeWeights = ComputeEdgeWeights(effectiveColumnProbabilities);
 }
 
-void MWPM::LoadOrComputeWeights(
-    const Noise& noise) {
+void MWPM::LoadOrComputeWeights(const Noise& noise) {
   ComputeWeights(noise);
 }
 
-void MWPM::ComputeWeights(
-    const Noise& noise) {
+void MWPM::ComputeWeights(const Noise& noise) {
   const MWPMFaultProbabilityContext probabilityContext = BuildFaultProbabilityContext(noise);
   if (!probabilityContext.topologyCoversActiveLocalization) {
     throw std::runtime_error(
@@ -778,23 +788,20 @@ void MWPM::ComputeWeights(
   effectiveColumnProbabilities.assign(columnDescriptors.size(), 0.0);
 
   auto ResolveColumn = [&](const std::size_t column) {
-    effectiveColumnProbabilities[column] =
-        ResolveColumnProbability(columnDescriptors[column], probabilityContext);
+    effectiveColumnProbabilities[column] = ResolveColumnProbability(columnDescriptors[column], probabilityContext);
   };
 
   if (cacheEnabled) {
     std::vector<std::size_t> columnIndices(columnDescriptors.size());
     std::iota(columnIndices.begin(), columnIndices.end(), std::size_t{0});
     std::vector<std::exception_ptr> columnErrors(columnDescriptors.size());
-    std::for_each(
-        std::execution::par_unseq, columnIndices.begin(), columnIndices.end(),
-        [&](const std::size_t column) {
-          try {
-            ResolveColumn(column);
-          } catch (...) {
-            columnErrors[column] = std::current_exception();
-          }
-        });
+    std::for_each(std::execution::par_unseq, columnIndices.begin(), columnIndices.end(), [&](const std::size_t column) {
+      try {
+        ResolveColumn(column);
+      } catch (...) {
+        columnErrors[column] = std::current_exception();
+      }
+    });
     for (const auto& error : columnErrors) {
       if (error) {
         std::rethrow_exception(error);
@@ -812,27 +819,20 @@ void MWPM::ComputeWeights(
 double MWPM::ResolveColumnProbability(
     const MWPMColumnDescriptor& descriptor,
     const MWPMFaultProbabilityContext& probabilityContext) const {
-  const std::string eventKey =
-      DecoderFaultEventKey(
-          descriptor.circuitLocation,
-          descriptor.operationLabel);
-  const auto probabilityIt =
-      probabilityContext.operationProbabilities.find(eventKey);
+  const std::string eventKey = DecoderFaultEventKey(descriptor.circuitLocation, descriptor.operationLabel);
+  const auto probabilityIt = probabilityContext.operationProbabilities.find(eventKey);
 
-  if (probabilityIt ==
-      probabilityContext.operationProbabilities.end()) {
+  if (probabilityIt == probabilityContext.operationProbabilities.end()) {
     if (descriptor.syntheticBoundary) {
       return descriptor.outcomeProbability;
     }
     return 0.0;
   }
 
-  return probabilityIt->second *
-      descriptor.outcomeProbability;
+  return probabilityIt->second * descriptor.outcomeProbability;
 }
 
-MWPMFaultProbabilityContext MWPM::BuildFaultProbabilityContext(
-    const Noise& noise) const {
+MWPMFaultProbabilityContext MWPM::BuildFaultProbabilityContext(const Noise& noise) const {
   MWPMFaultProbabilityContext context;
   context.topologyCoversActiveLocalization = true;
   const auto& localizedSchedule = noise.localization().GetEncodedLocalizedSchedule();
@@ -851,21 +851,20 @@ MWPMFaultProbabilityContext MWPM::BuildFaultProbabilityContext(
   for (std::size_t siteIndex = 0; siteIndex < localizedSchedule.size(); ++siteIndex) {
     const auto& [circuitLocation, channelIndex] = localizedSchedule[siteIndex];
     const double configuredPhysicalMetricValue = localizedMultipliers[siteIndex];
-    const double effectivePhysicalMetricValue = noise.RelativePhysicalMetricValues() ?
-        (configuredPhysicalMetricValue * noiseParameter) :
-        configuredPhysicalMetricValue;
+    const double effectivePhysicalMetricValue =
+        (noise.RelativePhysicalMetricValues() ? (configuredPhysicalMetricValue * noiseParameter)
+                                              : configuredPhysicalMetricValue);
     const int channelQubitArity = DecoderFaultChannelArity(noise, circuitLocation);
     const auto& channel = noise.GetChannel(channelIndex);
     const double channelInfidelity =
         channel().ResolveChannelInfidelity(effectivePhysicalMetricValue, channelQubitArity, noise.GetPhysicalMetric());
     const auto& physicalDistribution = channel().GetSamplingDistribution(
-        channelInfidelity,
-        channelQubitArity,
-        noise.GetDecompositionApproximationTolerance());
+        channelInfidelity, channelQubitArity, noise.GetDecompositionApproximationTolerance());
 
     for (const auto& [operationLabel, probability] : physicalDistribution) {
       if (!std::isfinite(probability) || probability < 0.0 || probability > 1.0) {
-        throw std::invalid_argument("MWPM::BuildFaultProbabilityContext: active fault probability must be finite and in [0, 1].");
+        throw std::invalid_argument(
+            "MWPM::BuildFaultProbabilityContext: active fault probability must be finite and in [0, 1].");
       }
       if (operationLabel == "I" || probability == 0.0) {
         continue;
@@ -885,8 +884,7 @@ MWPMFaultProbabilityContext MWPM::BuildFaultProbabilityContext(
   return context;
 }
 
-bool MWPM::TopologyCoversLocalization(
-    const Noise& noise) const {
+bool MWPM::TopologyCoversLocalization(const Noise& noise) const {
   const auto& localizedSchedule = noise.localization().GetEncodedLocalizedSchedule();
   const auto& localizedMultipliers = noise.localization().GetEncodedLocalizedMultipliers();
   if (localizedSchedule.size() != localizedMultipliers.size()) {
@@ -903,11 +901,7 @@ bool MWPM::TopologyCoversLocalization(
   for (std::size_t siteIndex = 0; siteIndex < localizedSchedule.size(); ++siteIndex) {
     const auto& [circuitLocation, channelIndex] = localizedSchedule[siteIndex];
     for (const std::string& operationLabel : FaultOutcomeOperationLabels(
-             noise,
-             circuitLocation,
-             channelIndex,
-             localizedMultipliers[siteIndex],
-             noiseParameter)) {
+             noise, circuitLocation, channelIndex, localizedMultipliers[siteIndex], noiseParameter)) {
       if (!topologyEventKeys.contains(DecoderFaultEventKey(circuitLocation, operationLabel))) {
         return false;
       }
@@ -916,41 +910,46 @@ bool MWPM::TopologyCoversLocalization(
   return true;
 }
 
-bool MWPM::TopologyMatchesFaultEvents(
-    const std::vector<FaultEvent>& faultEvents) const {
+bool MWPM::TopologyMatchesFaultEvents(const std::vector<FaultEvent>& faultEvents) const {
   std::size_t column = 0;
   for (const auto& event : faultEvents) {
     for (const auto& outcome : event.outcomes) {
-      if (column >= columnDescriptors.size()) return false;
+      if (column >= columnDescriptors.size())
+        return false;
       const auto& descriptor = columnDescriptors[column];
       if (DecoderFaultEventKey(descriptor.circuitLocation, descriptor.operationLabel) !=
               DecoderFaultEventKey(event.circuitLocation, event.faultOperationType) ||
-          descriptor.branchId != outcome.branchId ||
-          descriptor.outcomeProbability != outcome.probability ||
+          descriptor.branchId != outcome.branchId || descriptor.outcomeProbability != outcome.probability ||
           descriptor.syntheticBoundary != DecoderIsSyntheticBoundaryOutcome(outcome)) {
         return false;
       }
       std::set<std::uint64_t> detectors;
       std::set<std::size_t> observables;
       for (const auto& detector : outcome.detectors) {
-        ToggleSparseMatrixEntry(detectors, DetectorRow(detector));
+        const auto row = detectorToRow.find(CanonicalDetectorKey(detector));
+        if (row == detectorToRow.end())
+          return false;
+        ToggleSparseMatrixEntry(detectors, row->second);
       }
       for (const auto& [qubit, letters] : outcome.observables) {
         for (const char letter : letters) {
-          const auto [it, inserted] = observables.insert(ObservableRow(qubit, letter));
-          if (!inserted) observables.erase(it);
+          const auto row = observableToRow.find(ObservableKey(qubit, letter));
+          if (row == observableToRow.end())
+            return false;
+          const auto [it, inserted] = observables.insert(row->second);
+          if (!inserted)
+            observables.erase(it);
         }
       }
-      if (detectors != detectorRowsByColumn[column] || observables != logicalObservableMatrix[column]) return false;
+      if (detectors != detectorRowsByColumn[column] || observables != logicalObservableMatrix[column])
+        return false;
       ++column;
     }
   }
   return column == columnDescriptors.size();
 }
 
-void MWPM::LoadTopology(
-    const std::filesystem::path& topologyPath,
-    const std::string& expectedContextKey) {
+void MWPM::LoadTopology(const std::filesystem::path& topologyPath, const std::string& expectedContextKey) {
   ClearTopology();
   std::ifstream file(topologyPath, std::ios::binary);
   if (!file.is_open()) {
@@ -987,13 +986,9 @@ void MWPM::LoadTopology(
   const auto columnCount = ReadBinaryPod<std::uint64_t>(file, topologyPath);
   const auto cacheByteCount = std::filesystem::file_size(topologyPath);
   const auto ValidateCount = [cacheByteCount](
-      const std::uint64_t count,
-      const std::uint64_t maximum,
-      const std::string& field) {
-    if (count > maximum ||
-        count > cacheByteCount / sizeof(std::uint64_t)) {
-      throw std::runtime_error(
-          "MWPM::LoadTopology: invalid " + field + ".");
+                                 const std::uint64_t count, const std::uint64_t maximum, const std::string& field) {
+    if (count > maximum || count > cacheByteCount / sizeof(std::uint64_t)) {
+      throw std::runtime_error("MWPM::LoadTopology: invalid " + field + ".");
     }
   };
   ValidateCount(columnCount, cacheByteCount, "column count");
@@ -1006,19 +1001,15 @@ void MWPM::LoadTopology(
     descriptor.operationLabel = ReadBinaryString(file, topologyPath);
     descriptor.branchId = ReadBinaryPod<std::uint64_t>(file, topologyPath);
     descriptor.outcomeProbability = ReadBinaryPod<double>(file, topologyPath);
-    if (!std::isfinite(descriptor.outcomeProbability) ||
-        descriptor.outcomeProbability < 0.0 ||
+    if (!std::isfinite(descriptor.outcomeProbability) || descriptor.outcomeProbability < 0.0 ||
         descriptor.outcomeProbability > 1.0) {
-      throw std::runtime_error(
-          "MWPM::LoadTopology: invalid outcome probability.");
+      throw std::runtime_error("MWPM::LoadTopology: invalid outcome probability.");
     }
-    const std::uint8_t syntheticBoundary =
-        ReadBinaryPod<std::uint8_t>(file, topologyPath);
+    const std::uint8_t syntheticBoundary = ReadBinaryPod<std::uint8_t>(file, topologyPath);
     if (syntheticBoundary > 1U) {
-      throw std::runtime_error(
-          "MWPM::LoadTopology: invalid synthetic-boundary flag.");
+      throw std::runtime_error("MWPM::LoadTopology: invalid synthetic-boundary flag.");
     }
-    descriptor.syntheticBoundary = syntheticBoundary != 0;
+    descriptor.syntheticBoundary = (syntheticBoundary != 0);
     columnDescriptors.push_back(std::move(descriptor));
 
     std::set<std::size_t> logicalRows;
@@ -1029,9 +1020,7 @@ void MWPM::LoadTopology(
       if (logicalRow >= rowToObservable.size()) {
         throw std::runtime_error("MWPM::LoadTopology: logical row is out of range.");
       }
-      logicalRows.insert(CheckedIntegerCast<std::size_t>(
-          logicalRow,
-          "MWPM::LoadTopology logical row"));
+      logicalRows.insert(CheckedIntegerCast<std::size_t>(logicalRow, "MWPM::LoadTopology logical row"));
     }
     logicalObservableMatrix.push_back(std::move(logicalRows));
 
@@ -1057,8 +1046,7 @@ void MWPM::LoadTopology(
     edgeSpec.firstDetectorNodeID = ReadBinaryPod<std::uint64_t>(file, topologyPath);
     edgeSpec.secondDetectorNodeID = ReadBinaryPod<std::uint64_t>(file, topologyPath);
     if (edgeSpec.firstDetectorNodeID >= rowToDetector.size() ||
-        (edgeSpec.secondDetectorNodeID != BoundaryNode() &&
-         edgeSpec.secondDetectorNodeID >= rowToDetector.size())) {
+        (edgeSpec.secondDetectorNodeID != BOUNDARY_NODE && edgeSpec.secondDetectorNodeID >= rowToDetector.size())) {
       throw std::runtime_error("MWPM::LoadTopology: edge endpoint is out of range.");
     }
     const auto logicalRowCount = ReadBinaryPod<std::uint64_t>(file, topologyPath);
@@ -1068,9 +1056,7 @@ void MWPM::LoadTopology(
       if (logicalRow >= rowToObservable.size()) {
         throw std::runtime_error("MWPM::LoadTopology: edge logical row is out of range.");
       }
-      edgeSpec.logicalRows.insert(CheckedIntegerCast<std::size_t>(
-          logicalRow,
-          "MWPM::LoadTopology edge logical row"));
+      edgeSpec.logicalRows.insert(CheckedIntegerCast<std::size_t>(logicalRow, "MWPM::LoadTopology edge logical row"));
     }
     const auto columnRefCount = ReadBinaryPod<std::uint64_t>(file, topologyPath);
     ValidateCount(columnRefCount, columnDescriptors.size(), "edge column-reference count");
@@ -1080,9 +1066,7 @@ void MWPM::LoadTopology(
       if (column >= columnDescriptors.size()) {
         throw std::runtime_error("MWPM::LoadTopology: edge column is out of range.");
       }
-      edgeSpec.columns.push_back(CheckedIntegerCast<std::size_t>(
-          column,
-          "MWPM::LoadTopology edge column"));
+      edgeSpec.columns.push_back(CheckedIntegerCast<std::size_t>(column, "MWPM::LoadTopology edge column"));
     }
     edgeSpecs.push_back(std::move(edgeSpec));
   }
@@ -1096,8 +1080,7 @@ void MWPM::LoadTopology(
   RebuildColumnEdgeIndex();
 }
 
-void MWPM::SaveTopology(
-    const std::filesystem::path& topologyPath) const {
+void MWPM::SaveTopology(const std::filesystem::path& topologyPath) const {
   std::filesystem::create_directories(topologyPath.parent_path());
   std::ofstream file(topologyPath, std::ios::binary);
   if (!file.is_open()) {
@@ -1157,15 +1140,13 @@ void MWPM::SaveTopology(
   EnsureGoodBinaryWrite(file, topologyPath);
 }
 
-std::vector<std::uint64_t> MWPM::DefectsToRows(
-    const std::vector<Detector>& defects) const {
+std::vector<std::uint64_t> MWPM::DefectsToRows(const std::vector<Detector>& defects) const {
   std::set<std::uint64_t> activeRows;
   for (const auto& defect : defects) {
     const auto key = CanonicalDetectorKey(defect);
     const auto rowIt = detectorToRow.find(key);
     if (rowIt == detectorToRow.end()) {
-      throw std::invalid_argument(
-          "MWPM::DefectsToRows: defect detector is not present in the decoder: " + key);
+      throw std::invalid_argument("MWPM::DefectsToRows: defect detector is not present in the decoder: " + key);
     }
     if (!activeRows.insert(rowIt->second).second) {
       activeRows.erase(rowIt->second);
@@ -1194,19 +1175,15 @@ std::unordered_map<QubitCoordinates, std::vector<char>> MWPM::ObservableRowsToLo
   return logicalFlips;
 }
 
-std::size_t MWPM::DetectorRow(
-    const Detector& detector) const {
+std::size_t MWPM::DetectorRow(const Detector& detector) const {
   return detectorToRow.at(CanonicalDetectorKey(detector));
 }
 
-std::size_t MWPM::ObservableRow(
-    const QubitCoordinates& logicalQubit,
-    char observable) const {
+std::size_t MWPM::ObservableRow(const QubitCoordinates& logicalQubit, char observable) const {
   return observableToRow.at(ObservableKey(logicalQubit, observable));
 }
 
-void MWPM::RegisterDetector(
-    const Detector& detector) {
+void MWPM::RegisterDetector(const Detector& detector) {
   const auto key = CanonicalDetectorKey(detector);
   if (detectorToRow.contains(key)) {
     return;
@@ -1215,9 +1192,7 @@ void MWPM::RegisterDetector(
   rowToDetector.push_back(detector);
 }
 
-void MWPM::RegisterObservable(
-    const QubitCoordinates& logicalQubit,
-    char observable) {
+void MWPM::RegisterObservable(const QubitCoordinates& logicalQubit, char observable) {
   const auto key = ObservableKey(logicalQubit, observable);
   if (observableToRow.contains(key)) {
     return;
@@ -1229,23 +1204,18 @@ void MWPM::RegisterObservable(
 std::pair<std::uint64_t, std::uint64_t> MWPM::EdgeKey(
     std::uint64_t firstDetectorNodeID,
     std::uint64_t secondDetectorNodeID) {
-  if (secondDetectorNodeID == BoundaryNode()) {
-    return {firstDetectorNodeID, BoundaryNode()};
+  if (secondDetectorNodeID == BOUNDARY_NODE) {
+    return {firstDetectorNodeID, BOUNDARY_NODE};
   }
-  return {
-      std::min(firstDetectorNodeID, secondDetectorNodeID),
-      std::max(firstDetectorNodeID, secondDetectorNodeID)};
+  return {std::min(firstDetectorNodeID, secondDetectorNodeID), std::max(firstDetectorNodeID, secondDetectorNodeID)};
 }
 
-double MWPM::ProbabilityToWeight(
-    double probability) {
+double MWPM::ProbabilityToWeight(double probability) {
   if (!std::isfinite(probability) || probability < 0.0 || probability > 1.0) {
     throw std::invalid_argument("MWPM::ProbabilityToWeight: probability must be finite and in [0, 1].");
   }
-  const double clampedProbability = std::clamp(
-      probability,
-      std::numeric_limits<double>::epsilon(),
-      1.0 - std::numeric_limits<double>::epsilon());
+  const double clampedProbability =
+      std::clamp(probability, std::numeric_limits<double>::epsilon(), 1.0 - std::numeric_limits<double>::epsilon());
   return std::log((1.0 - clampedProbability) / clampedProbability);
 }
 
@@ -1266,9 +1236,7 @@ double MWPM::MergeEquivalentColumnProbabilities(
     const MWPMColumnDescriptor& descriptor = descriptors[column];
     const std::string locationKey = DecoderCircuitLocationKey(descriptor.circuitLocation);
     const std::string stateKey = descriptor.operationLabel + "|" + std::to_string(descriptor.branchId);
-    auto [stateIt, inserted] = stateProbabilitiesByLocation[locationKey].emplace(
-        stateKey,
-        probability);
+    auto [stateIt, inserted] = stateProbabilitiesByLocation[locationKey].emplace(stateKey, probability);
     if (!inserted && std::abs(stateIt->second - probability) > 1e-15) {
       throw std::runtime_error(
           "MWPM::MergeEquivalentColumnProbabilities: duplicate outcome identity has conflicting probabilities.");
@@ -1315,14 +1283,12 @@ std::vector<std::pair<std::uint64_t, std::uint64_t>> MWPM::PairMultiDetectorOutc
     detectorRows.erase(detectorRows.begin() + static_cast<std::ptrdiff_t>(bestI));
   }
   if (!detectorRows.empty()) {
-    pairs.emplace_back(detectorRows.front(), BoundaryNode());
+    pairs.emplace_back(detectorRows.front(), BOUNDARY_NODE);
   }
   return pairs;
 }
 
-std::uint64_t MWPM::DetectorDistance(
-    std::uint64_t lhsRow,
-    std::uint64_t rhsRow) const {
+std::uint64_t MWPM::DetectorDistance(std::uint64_t lhsRow, std::uint64_t rhsRow) const {
   const auto lhs = FirstDetectorComponent(rowToDetector.at(lhsRow));
   const auto rhs = FirstDetectorComponent(rowToDetector.at(rhsRow));
   const auto& lhsQubit = lhs.first;
@@ -1331,16 +1297,15 @@ std::uint64_t MWPM::DetectorDistance(
 
   std::uint64_t distance = 0;
   for (std::size_t i = 0; i < maxSize; ++i) {
-    const std::uint64_t lhsCoord = (i < lhsQubit.size()) ? lhsQubit[i] : 0;
-    const std::uint64_t rhsCoord = (i < rhsQubit.size()) ? rhsQubit[i] : 0;
+    const std::uint64_t lhsCoord = ((i < lhsQubit.size()) ? lhsQubit[i] : 0);
+    const std::uint64_t rhsCoord = ((i < rhsQubit.size()) ? rhsQubit[i] : 0);
     distance += (lhsCoord > rhsCoord) ? (lhsCoord - rhsCoord) : (rhsCoord - lhsCoord);
   }
   distance += (lhs.second > rhs.second) ? (lhs.second - rhs.second) : (rhs.second - lhs.second);
   return distance;
 }
 
-std::pair<QubitCoordinates, std::uint64_t> MWPM::FirstDetectorComponent(
-    const Detector& detector) {
+std::pair<QubitCoordinates, std::uint64_t> MWPM::FirstDetectorComponent(const Detector& detector) {
   if (detector.empty()) {
     throw std::invalid_argument("MWPM::FirstDetectorComponent: detector cannot be empty.");
   }
@@ -1356,17 +1321,14 @@ std::pair<QubitCoordinates, std::uint64_t> MWPM::FirstDetectorComponent(
   return {bestIt->first, *std::min_element(bestIt->second.begin(), bestIt->second.end())};
 }
 
-void MWPM::ToggleSparseMatrixEntry(
-    std::set<std::uint64_t>& columnRows,
-    std::uint64_t row) {
+void MWPM::ToggleSparseMatrixEntry(std::set<std::uint64_t>& columnRows, std::uint64_t row) {
   const auto [it, inserted] = columnRows.insert(row);
   if (!inserted) {
     columnRows.erase(it);
   }
 }
 
-std::string MWPM::CanonicalDetectorKey(
-    const Detector& detector) {
+std::string MWPM::CanonicalDetectorKey(const Detector& detector) {
   std::vector<std::pair<QubitCoordinates, std::vector<std::uint64_t>>> entries(detector.begin(), detector.end());
   for (auto& [qubit, cycles] : entries) {
     (void)qubit;
@@ -1389,9 +1351,7 @@ std::string MWPM::CanonicalDetectorKey(
   return key.str();
 }
 
-std::string MWPM::ObservableKey(
-    const QubitCoordinates& logicalQubit,
-    char observable) {
+std::string MWPM::ObservableKey(const QubitCoordinates& logicalQubit, char observable) {
   std::ostringstream key;
   for (const auto coord : logicalQubit) {
     key << coord << ',';
@@ -1409,12 +1369,7 @@ std::filesystem::path MWPM::BuildCacheRoot(
     const auto& [initialization, observable, configuredCircuitIdentifier] = contexts.front();
     return BuildMWPMTopologyCacheRoot(encoding, noise, configuredCircuitIdentifier, initialization, observable);
   }
-  return BuildMWPMTopologyCacheRoot(
-      encoding,
-      noise,
-      circuitIdentifier,
-      PauliEigenstate{},
-      PauliOperator{false, {}});
+  return BuildMWPMTopologyCacheRoot(encoding, noise, circuitIdentifier, PauliEigenstate{}, PauliOperator{false, {}});
 }
 
 std::string MWPM::BuildTopologyContextKey(
@@ -1427,15 +1382,10 @@ std::string MWPM::BuildTopologyContextKey(
     return BuildMWPMTopologyCacheContextKey(encoding, noise, configuredCircuitIdentifier, initialization, observable);
   }
   return BuildMWPMTopologyCacheContextKey(
-      encoding,
-      noise,
-      circuitIdentifier,
-      PauliEigenstate{},
-      PauliOperator{false, {}});
+      encoding, noise, circuitIdentifier, PauliEigenstate{}, PauliOperator{false, {}});
 }
 
-double MWPM::ActiveNoiseParameter(
-    const Noise& noise) {
+double MWPM::ActiveNoiseParameter(const Noise& noise) {
   auto [noiseParameter, faultCount] = noise.localization().GetNoiseParameter();
   (void)faultCount;
   if (noiseParameter <= 0.0) {

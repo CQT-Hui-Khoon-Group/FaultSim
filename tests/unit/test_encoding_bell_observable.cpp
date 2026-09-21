@@ -4,9 +4,10 @@
 ///
 /// Verifies trialExpectation == 1.0 for the +ZZ projector on |Phi+>, and 0.0
 /// for the -ZZ projector in the direct-encoding case.
+///
+/// Author: Mark Myers II with the aid of Codex
+/// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
-
-#include <gtest/gtest.h>
 
 #include <Simulation/Decoding/Decoding.hpp>
 #include <Simulation/Encoding/Encoding.hpp>
@@ -14,11 +15,10 @@
 #include <Simulation/Utility/Utility.hpp>
 
 #include <filesystem>
+#include <gtest/gtest.h>
 #include <string>
 #include <tuple>
 #include <vector>
-
-namespace {
 
 ////////////////////////////////////////////////////////////
 /// @brief Circuit key used for the positive Bell/ZZ fixture.
@@ -30,7 +30,7 @@ constexpr const char* BELL_PLUS_ZZ_CIRCUIT_ID = "BellPhiPlus_PlusZZ";
 ///
 /// @return Bell-preparation circuit body.
 ////////////////////////////////////////////////////////////
-CircuitLayout BuildLogicalBellPrepBody() {
+static CircuitLayout TestEncodingBellObservableBuildLogicalBellPrepBody() {
   CircuitLayout layout;
   layout.push_back({{"H", {{0}}}});
   layout.push_back({{"CNOT", {{0}, {1}}}});
@@ -42,7 +42,7 @@ CircuitLayout BuildLogicalBellPrepBody() {
 ///
 /// @return Pauli operator with a positive global sign.
 ////////////////////////////////////////////////////////////
-PauliOperator MakeObservablePlusZZ() {
+static PauliOperator TestEncodingBellObservableMakeObservablePlusZZ() {
   return PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}};
 }
 
@@ -51,7 +51,7 @@ PauliOperator MakeObservablePlusZZ() {
 ///
 /// @return Pauli operator with a negative global sign.
 ////////////////////////////////////////////////////////////
-PauliOperator MakeObservableMinusZZ() {
+static PauliOperator TestEncodingBellObservableMakeObservableMinusZZ() {
   return PauliOperator{true, {{{0}, 'Z'}, {{1}, 'Z'}}};
 }
 
@@ -60,7 +60,7 @@ PauliOperator MakeObservableMinusZZ() {
 ///
 /// @return Two-coordinate register.
 ////////////////////////////////////////////////////////////
-std::vector<QubitCoordinates> MakeTwoLogicalQubits() {
+static std::vector<QubitCoordinates> TestEncodingBellObservableMakeTwoLogicalQubits() {
   return {{{0}}, {{1}}};
 }
 
@@ -73,7 +73,7 @@ std::vector<QubitCoordinates> MakeTwoLogicalQubits() {
 /// @param circuitInfo Circuit identifiers mapped to declared logical-qubit counts.
 /// @param body Logical circuit body.
 ////////////////////////////////////////////////////////////
-void BuildBellPlusZZInitializeInputs(
+static void TestEncodingBellObservableBuildBellPlusZZInitializeInputs(
     std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
     std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>& initObs,
     std::unordered_map<std::string, std::vector<QubitCoordinates>>& logicalQubits,
@@ -85,8 +85,8 @@ void BuildBellPlusZZInitializeInputs(
   circuitInfo.clear();
 
   circuitLayouts[BELL_PLUS_ZZ_CIRCUIT_ID] = body;
-  initObs[PauliEigenstate{}] = {{MakeObservablePlusZZ(), BELL_PLUS_ZZ_CIRCUIT_ID}};
-  logicalQubits[BELL_PLUS_ZZ_CIRCUIT_ID] = MakeTwoLogicalQubits();
+  initObs[PauliEigenstate{}] = {{TestEncodingBellObservableMakeObservablePlusZZ(), BELL_PLUS_ZZ_CIRCUIT_ID}};
+  logicalQubits[BELL_PLUS_ZZ_CIRCUIT_ID] = TestEncodingBellObservableMakeTwoLogicalQubits();
   circuitInfo[BELL_PLUS_ZZ_CIRCUIT_ID] = 2;
 }
 
@@ -95,7 +95,7 @@ void BuildBellPlusZZInitializeInputs(
 ///
 /// @return Zero-strength noise object.
 ////////////////////////////////////////////////////////////
-Noise MakeNoiselessDepolarizing() {
+static Noise TestEncodingBellObservableMakeNoiselessDepolarizing() {
   std::tuple<double, double, std::size_t> noiseRange{0.0, 0.0, 1};
   Noise noise("Depolarizing", noiseRange);
   noise.localization().UpdateNoiseParameter(0.0, 0);
@@ -111,7 +111,7 @@ Noise MakeNoiselessDepolarizing() {
 /// @param simulatorIdentifier Simulator backend identifier.
 /// @return Accepted trial's signed-observable +1 outcome probability.
 ////////////////////////////////////////////////////////////
-double RunSingleShot(
+static double TestEncodingBellObservableRunSingleShot(
     Encoding& enc,
     Noise& noise,
     const std::string& circuitConfig,
@@ -134,30 +134,28 @@ double RunSingleShot(
 /// @param encodingScheme Encoding identifier.
 /// @param circuitConfigName Circuit configuration identifier used in the resource path.
 ////////////////////////////////////////////////////////////
-void RemoveCliNRStabilizerCache(
+static void TestEncodingBellObservableRemoveCliNRStabilizerCache(
     const std::string& encodingScheme,
     const std::string& circuitConfigName) {
-  const std::filesystem::path path = GetEncodingsPath() / FilesystemPathSanitizer(encodingScheme) /
-      FilesystemPathSanitizer(circuitConfigName);
+  const std::filesystem::path path =
+      GetEncodingsPath() / FilesystemPathSanitizer(encodingScheme) / FilesystemPathSanitizer(circuitConfigName);
   std::error_code ec;
   (void)std::filesystem::remove_all(path, ec);
 }
-
-}  // namespace
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify unit probability for the +ZZ projector on a noiseless Bell state.
 ////////////////////////////////////////////////////////////
 TEST(NoneEncodingBellObservable, PhiPlus_PlusZZ_NoiselessExpectationOne) {
-  Noise noise = MakeNoiselessDepolarizing();
+  Noise noise = TestEncodingBellObservableMakeNoiselessDepolarizing();
   Encoding enc("None");
 
   std::unordered_map<std::string, CircuitLayout> circuitLayouts;
   std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs;
   std::unordered_map<std::string, std::vector<QubitCoordinates>> logicalQubits;
   std::unordered_map<std::string, int> circuitInfo;
-  BuildBellPlusZZInitializeInputs(
-      circuitLayouts, initObs, logicalQubits, circuitInfo, BuildLogicalBellPrepBody());
+  TestEncodingBellObservableBuildBellPlusZZInitializeInputs(
+      circuitLayouts, initObs, logicalQubits, circuitInfo, TestEncodingBellObservableBuildLogicalBellPrepBody());
 
   enc().Initialize(circuitLayouts, initObs, noise, false, false);
   noise.localization().Initialize(enc, noise);
@@ -165,7 +163,7 @@ TEST(NoneEncodingBellObservable, PhiPlus_PlusZZ_NoiselessExpectationOne) {
 
   for (std::size_t shot = 0; shot < 30; ++shot) {
     SCOPED_TRACE("shot=" + std::to_string(shot));
-    const double expectation = RunSingleShot(enc, noise, BELL_PLUS_ZZ_CIRCUIT_ID);
+    const double expectation = TestEncodingBellObservableRunSingleShot(enc, noise, BELL_PLUS_ZZ_CIRCUIT_ID);
     EXPECT_DOUBLE_EQ(expectation, 1.0);
   }
 }
@@ -174,7 +172,7 @@ TEST(NoneEncodingBellObservable, PhiPlus_PlusZZ_NoiselessExpectationOne) {
 /// @brief Verify zero probability for the -ZZ projector on a noiseless Bell state.
 ////////////////////////////////////////////////////////////
 TEST(NoneEncodingBellObservable, PhiPlus_MinusZZ_NoiselessExpectationZero) {
-  Noise noise = MakeNoiselessDepolarizing();
+  Noise noise = TestEncodingBellObservableMakeNoiselessDepolarizing();
   Encoding enc("None");
 
   std::unordered_map<std::string, CircuitLayout> circuitLayouts;
@@ -182,9 +180,9 @@ TEST(NoneEncodingBellObservable, PhiPlus_MinusZZ_NoiselessExpectationZero) {
   std::unordered_map<std::string, std::vector<QubitCoordinates>> logicalQubits;
   std::unordered_map<std::string, int> circuitInfo;
 
-  circuitLayouts[BELL_PLUS_ZZ_CIRCUIT_ID] = BuildLogicalBellPrepBody();
-  initObs[PauliEigenstate{}] = {{MakeObservableMinusZZ(), BELL_PLUS_ZZ_CIRCUIT_ID}};
-  logicalQubits[BELL_PLUS_ZZ_CIRCUIT_ID] = MakeTwoLogicalQubits();
+  circuitLayouts[BELL_PLUS_ZZ_CIRCUIT_ID] = TestEncodingBellObservableBuildLogicalBellPrepBody();
+  initObs[PauliEigenstate{}] = {{TestEncodingBellObservableMakeObservableMinusZZ(), BELL_PLUS_ZZ_CIRCUIT_ID}};
+  logicalQubits[BELL_PLUS_ZZ_CIRCUIT_ID] = TestEncodingBellObservableMakeTwoLogicalQubits();
   circuitInfo[BELL_PLUS_ZZ_CIRCUIT_ID] = 2;
 
   enc().Initialize(circuitLayouts, initObs, noise, false, false);
@@ -193,7 +191,7 @@ TEST(NoneEncodingBellObservable, PhiPlus_MinusZZ_NoiselessExpectationZero) {
 
   for (std::size_t shot = 0; shot < 10; ++shot) {
     SCOPED_TRACE("shot=" + std::to_string(shot));
-    const double expectation = RunSingleShot(enc, noise, BELL_PLUS_ZZ_CIRCUIT_ID);
+    const double expectation = TestEncodingBellObservableRunSingleShot(enc, noise, BELL_PLUS_ZZ_CIRCUIT_ID);
     EXPECT_DOUBLE_EQ(expectation, 0.0);
   }
 }
@@ -209,17 +207,17 @@ class CliNREncodingBellObservableTest : public ::testing::TestWithParam<std::str
 TEST_P(CliNREncodingBellObservableTest, PhiPlus_PlusZZ_NoiselessExpectationOne) {
   const std::string& encodingScheme = GetParam();
   SCOPED_TRACE("encodingScheme=" + encodingScheme);
-  RemoveCliNRStabilizerCache(encodingScheme, BELL_PLUS_ZZ_CIRCUIT_ID);
+  TestEncodingBellObservableRemoveCliNRStabilizerCache(encodingScheme, BELL_PLUS_ZZ_CIRCUIT_ID);
 
-  Noise noise = MakeNoiselessDepolarizing();
+  Noise noise = TestEncodingBellObservableMakeNoiselessDepolarizing();
   Encoding enc(encodingScheme);
 
   std::unordered_map<std::string, CircuitLayout> circuitLayouts;
   std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs;
   std::unordered_map<std::string, std::vector<QubitCoordinates>> logicalQubits;
   std::unordered_map<std::string, int> circuitInfo;
-  BuildBellPlusZZInitializeInputs(
-      circuitLayouts, initObs, logicalQubits, circuitInfo, BuildLogicalBellPrepBody());
+  TestEncodingBellObservableBuildBellPlusZZInitializeInputs(
+      circuitLayouts, initObs, logicalQubits, circuitInfo, TestEncodingBellObservableBuildLogicalBellPrepBody());
 
   enc().Initialize(circuitLayouts, initObs, noise, false, false);
   noise.localization().Initialize(enc, noise);
@@ -227,7 +225,7 @@ TEST_P(CliNREncodingBellObservableTest, PhiPlus_PlusZZ_NoiselessExpectationOne) 
 
   for (std::size_t shot = 0; shot < 50; ++shot) {
     SCOPED_TRACE("shot=" + std::to_string(shot));
-    const double expectation = RunSingleShot(enc, noise, BELL_PLUS_ZZ_CIRCUIT_ID);
+    const double expectation = TestEncodingBellObservableRunSingleShot(enc, noise, BELL_PLUS_ZZ_CIRCUIT_ID);
     EXPECT_DOUBLE_EQ(expectation, 1.0);
   }
 }

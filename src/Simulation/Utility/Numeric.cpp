@@ -2,7 +2,11 @@
 /// @file Numeric.cpp
 /// @brief Numeric formatting, quantization, and matrix-column helpers.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Centralizes scalar formatting, quantized numeric keys and matrix utilities
+/// used throughout the simulation. Header templates also provide hash support
+/// for compound keys without defining a separate numerical backend.
+///
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -29,11 +33,8 @@ std::string ToScientificString(double value, int precision) {
   if (value > 0.0 && value < 1.0) {
     const double deltaFromUnity = 1.0 - value;
     if (deltaFromUnity > unityTolerance && deltaFromUnity < nearUnityThreshold) {
-      const int minimumPrecision =
-          std::ceil(-std::log10(deltaFromUnity)) + precision - 3;
-      adjustedPrecision = std::max(
-          precision,
-          minimumPrecision);
+      const int minimumPrecision = std::ceil(-std::log10(deltaFromUnity)) + precision - 3;
+      adjustedPrecision = std::max(precision, minimumPrecision);
     }
   }
   std::ostringstream stream;
@@ -56,8 +57,8 @@ std::vector<std::vector<double>> ExtractColumns(
   for (const auto columnIndex : columnIndices) {
     if (columnIndex >= columns.size()) {
       throw std::out_of_range(
-          "ExtractColumns: requested column index " + std::to_string(columnIndex) +
-          " exceeds column count " + std::to_string(columns.size()) + ".");
+          "ExtractColumns: requested column index " + std::to_string(columnIndex) + " exceeds column count " +
+          std::to_string(columns.size()) + ".");
     }
     extractedColumns.push_back(columns[columnIndex]);
   }

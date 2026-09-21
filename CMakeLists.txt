@@ -306,6 +306,15 @@ file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS
 )
 list(REMOVE_ITEM SOURCES "${CMAKE_SOURCE_DIR}/src/Main.cpp")
 add_library(FaultSimLib STATIC ${SOURCES})
+include(cmake/Gnuplot.cmake)
+
+# Circuit visualization uses Cairo/Poppler for native vector-PDF composition.
+pkg_check_modules(FAULTSIM_NATIVE_PDF REQUIRED IMPORTED_TARGET poppler-glib cairo-pdf)
+target_link_libraries(FaultSimLib PUBLIC PkgConfig::FAULTSIM_NATIVE_PDF)
+find_package(PNG REQUIRED)
+target_sources(FaultSimLib PRIVATE ${CMAKE_SOURCE_DIR}/cmake/FastPng.cpp)
+target_link_libraries(FaultSimLib PRIVATE PNG::PNG)
+target_include_directories(FaultSimLib PRIVATE ${CMAKE_SOURCE_DIR}/cmake)
 
 # Preserve finite-value checks in plot generation, decoder probabilities, and fitting.
 # Fitting also requires small projected losses to survive arithmetic reassociation.
@@ -313,6 +322,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
   set_source_files_properties(
     "${CMAKE_SOURCE_DIR}/src/Simulation/Visualization/Visualization.cpp"
     "${CMAKE_SOURCE_DIR}/src/Simulation/Visualization/VisualizationHelpers.cpp"
+    "${CMAKE_SOURCE_DIR}/src/Simulation/Visualization/CircuitVisualization.cpp"
     "${CMAKE_SOURCE_DIR}/src/Simulation/Decoding/MWPM.cpp"
     "${CMAKE_SOURCE_DIR}/src/Simulation/Experiment/Experiment.cpp"
     "${CMAKE_SOURCE_DIR}/src/Simulation/Experiment/ExperimentHelpers.cpp"
@@ -435,69 +445,32 @@ add_test(
 set_tests_properties(FaultSimSimulatorPerformanceCombinedPlot PROPERTIES
   DEPENDS FaultSimTests)
 
-find_package(Doxygen QUIET)
-if(DOXYGEN_FOUND)
-  find_program(DOT_EXECUTABLE dot)
-  if(NOT DOT_EXECUTABLE)
-    message(WARNING "Graphviz (dot) was not found. Doxygen diagrams may fail; install Graphviz for full documentation support.")
-  endif()
+find_package(Doxygen REQUIRED)
+find_program(DOT_EXECUTABLE dot REQUIRED)
+find_program(LATEX_EXECUTABLE pdflatex REQUIRED)
+find_program(XELATEX_EXECUTABLE xelatex REQUIRED)
+find_program(MAKEINDEX_EXECUTABLE makeindex REQUIRED)
+find_program(FFMPEG_EXECUTABLE ffmpeg REQUIRED)
 
-  find_program(LATEX_EXECUTABLE pdflatex)
-  if(NOT LATEX_EXECUTABLE)
-    message(WARNING "LaTeX (pdflatex) not found. PDF documentation will not be generated. Install LaTeX for full documentation support.")
-  endif()
+set(DOXYGEN_INPUT_DIRS
+  "${CMAKE_SOURCE_DIR}/src"
+  "${CMAKE_SOURCE_DIR}/README.md"
+  "${CMAKE_SOURCE_DIR}/CONTRIBUTING.md"
+)
+set(DOXYGEN_OUTPUT_DIR "${CMAKE_SOURCE_DIR}/docs")
+set(DOXYGEN_MAINPAGE "${CMAKE_SOURCE_DIR}/README.md")
+set(DOXYFILE_IN "${CMAKE_SOURCE_DIR}/Doxyfile.in")
+set(DOXYFILE_OUT "${CMAKE_BINARY_DIR}/Doxyfile")
+string(JOIN " " DOXYGEN_INPUT ${DOXYGEN_INPUT_DIRS})
+configure_file("${DOXYFILE_IN}" "${DOXYFILE_OUT}" @ONLY)
 
-  find_program(MAKEINDEX_EXECUTABLE makeindex)
-  if(NOT MAKEINDEX_EXECUTABLE)
-    message(WARNING "makeindex not found. LaTeX index generation will be limited. Install LaTeX for full documentation support.")
-  endif()
-
-  set(DOXYGEN_INPUT_DIRS
-    "${CMAKE_SOURCE_DIR}/src"
-    "${CMAKE_SOURCE_DIR}/README.md"
-    "${CMAKE_SOURCE_DIR}/CONTRIBUTING.md"
-  )
-
-  set(DOXYGEN_OUTPUT_DIR "${CMAKE_SOURCE_DIR}/docs")
-  set(DOXYGEN_MAINPAGE "${CMAKE_SOURCE_DIR}/README.md")
-  set(DOXYFILE_IN  "${CMAKE_SOURCE_DIR}/Doxyfile.in")
-  set(DOXYFILE_OUT "${CMAKE_BINARY_DIR}/Doxyfile")
-
-  string(JOIN " " DOXYGEN_INPUT ${DOXYGEN_INPUT_DIRS})
-
-  configure_file("${DOXYFILE_IN}" "${DOXYFILE_OUT}" @ONLY)
-
-  add_custom_target(docs
-    COMMENT "Generating FaultSim documentation with Doxygen"
-    COMMAND ${DOXYGEN_EXECUTABLE} "${DOXYFILE_OUT}"
-    WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
-    VERBATIM
-  )
-
-  message(STATUS "Documentation (optional): `cmake --build <dir> --target docs` — Doxygen: ${DOXYGEN_EXECUTABLE}")
-  if(DOT_EXECUTABLE)
-    message(STATUS "  Graphviz (dot): ${DOT_EXECUTABLE}")
-  else()
-    message(STATUS "  Graphviz (dot): NOT FOUND")
-  endif()
-  if(LATEX_EXECUTABLE)
-    message(STATUS "  LaTeX (pdflatex): ${LATEX_EXECUTABLE}")
-  else()
-    message(STATUS "  LaTeX (pdflatex): NOT FOUND")
-  endif()
-  if(MAKEINDEX_EXECUTABLE)
-    message(STATUS "  makeindex: ${MAKEINDEX_EXECUTABLE}")
-  else()
-    message(STATUS "  makeindex: NOT FOUND")
-  endif()
-else()
-  add_custom_target(docs
-    COMMENT "Doxygen not available"
-    COMMAND ${CMAKE_COMMAND} -E echo "Doxygen was not found. Install it and re-run CMake to enable the docs target."
-    COMMAND ${CMAKE_COMMAND} -E false
-    VERBATIM
-  )
-endif()
+add_custom_target(docs
+  COMMENT "Generating FaultSim documentation with Doxygen"
+  COMMAND ${DOXYGEN_EXECUTABLE} "${DOXYFILE_OUT}"
+  WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+  VERBATIM
+)
+message(STATUS "Documentation: `cmake --build <dir> --target docs` — Doxygen: ${DOXYGEN_EXECUTABLE}")
 
 # Nuke build tree outputs, generated HTML/LaTeX under docs, and the FaultSim binary in repo root.
 set(_faultsim_exe_path "${CMAKE_SOURCE_DIR}/FaultSim")

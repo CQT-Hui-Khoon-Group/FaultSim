@@ -4,19 +4,21 @@
 ///
 /// The CTest entry for this test depends on the main `FaultSimTests` entry so
 /// performance benchmark data exists before the overlay is generated.
+///
+/// Author: Mark Myers II with the aid of Codex
+/// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
-#include <gtest/gtest.h>
-#include <Simulation/Visualization/VisualizationHelpers.hpp>
-#include <visualization_test_theme.hpp>
 #include <Simulation/Configurator/Configurator.hpp>
 #include <Simulation/Visualization/VisualizationHelpers.hpp>
-#include <simulator_performance_combined_plot.hpp>
-#include <test_paths.hpp>
 
 #include <filesystem>
 #include <fstream>
+#include <gtest/gtest.h>
+#include <simulator_performance_combined_plot.hpp>
 #include <sstream>
+#include <test_paths.hpp>
+#include <visualization_test_theme.hpp>
 
 CombinedPlotResult TryGenerateSimulatorPerformanceCombinedPlot() {
   ApplyTestPathRedirects();
@@ -27,7 +29,8 @@ CombinedPlotResult TryGenerateSimulatorPerformanceCombinedPlot() {
 
   const std::vector<std::string> backends = {"StabilizerState", "StateVector", "DensityMatrix"};
   std::stringstream plotCmd;
-  plotCmd << "set terminal pngcairo size 1920,1080 background rgb '" << ThemePlotColor("white", TEST_PLOT_DARK_MODE) << "'\n";
+  plotCmd << "set terminal pngcairo size 1920,1080 background rgb '" << ThemePlotColor("white", TEST_PLOT_DARK_MODE)
+          << "'\n";
   WriteGnuplotTheme(plotCmd, TEST_PLOT_DARK_MODE);
   plotCmd << "set output '" << (outDir / "Runtime_vs_QubitCount.png").string() << "'\n";
   plotCmd << "set title 'Simulator runtime vs qubit count'\n";

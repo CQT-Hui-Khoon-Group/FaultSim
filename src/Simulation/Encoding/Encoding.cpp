@@ -6,7 +6,7 @@
 /// declared in Encoding.hpp. It wires encoding identifiers to concrete
 /// implementations and provides metadata utilities and accessors.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -16,9 +16,7 @@
 
 #include <stdexcept>
 
-Encoding::Encoding(
-    const std::string& encodingScheme,
-    const std::string& simulatorIdentifier) {
+Encoding::Encoding(const std::string& encodingScheme, const std::string& simulatorIdentifier) {
   auto encodingIdentifier = ConstructEncodingIdentifier(encodingScheme);
   auto [encodingType, encodingArgs] = ParseParameterizedIdentifier(encodingScheme);
 
@@ -30,8 +28,7 @@ Encoding::Encoding(
     encodingBase = std::make_unique<CliNR>(encodingArgs, simulatorIdentifier);
   } else if (encodingType == "None") {
     encodingBase = std::make_unique<None>(encodingArgs, simulatorIdentifier);
-  }
-  else {
+  } else {
     throw std::invalid_argument(
         "The specified encoding '" + encodingIdentifier +
         "' has not been implemented or registered in the encoding factory. \n"
@@ -40,9 +37,7 @@ Encoding::Encoding(
   }
 }
 
-std::string Encoding::ConstructEncodingIdentifier(
-    const std::string& encodingScheme,
-    bool filesystemSafe) {
+std::string Encoding::ConstructEncodingIdentifier(const std::string& encodingScheme, bool filesystemSafe) {
   auto [encodingType, encodingArgs] = ParseParameterizedIdentifier(encodingScheme);
 
   if (encodingType == "RotatedSurfaceCode") {
@@ -66,20 +61,14 @@ std::vector<std::string> Encoding::GetComponentEncodingSchemes(
     const std::tuple<double, double, std::size_t>& noiseRange) {
   const auto [encodingType, encodingArgs] = ParseParameterizedIdentifier(encodingScheme);
   if (encodingType == "CliNR") {
-    const auto [numLogicalQubits, gateCount] =
-        Circuit::GetLogicalQubitAndGateCount(circuitConfig);
-    return CliNR::GetComponentEncodingSchemes(
-        encodingArgs,
-        numLogicalQubits,
-        gateCount,
-        noiseRange);
+    const auto [numLogicalQubits, gateCount] = Circuit::GetLogicalQubitAndGateCount(circuitConfig);
+    return CliNR::GetComponentEncodingSchemes(encodingArgs, numLogicalQubits, gateCount, noiseRange);
   } else {
-    return { ConstructEncodingIdentifier(encodingScheme) };
+    return {ConstructEncodingIdentifier(encodingScheme)};
   }
 }
 
-bool Encoding::CheckRejectionSupport(
-    const std::string& encodingScheme) {
+bool Encoding::CheckRejectionSupport(const std::string& encodingScheme) {
   const auto [encodingType, encodingArgs] = ParseParameterizedIdentifier(encodingScheme);
   (void)(encodingArgs);
   if (encodingType == "CliNR") {
@@ -96,12 +85,7 @@ std::vector<std::vector<double>> Encoding::AggregateData(
     double confidenceLevel) {
   const auto [encodingType, encodingArgs] = ParseParameterizedIdentifier(parentEncodingScheme);
   if (encodingType == "CliNR") {
-    return CliNR::AggregateData(
-        encodingArgs,
-        circuitConfig,
-        componentResults,
-        uncertaintyColumns,
-        confidenceLevel);
+    return CliNR::AggregateData(encodingArgs, circuitConfig, componentResults, uncertaintyColumns, confidenceLevel);
   }
   if (componentResults.size() == 1) {
     return componentResults.begin()->second;
@@ -128,8 +112,9 @@ std::pair<std::string, std::unordered_map<std::string, std::unordered_map<std::s
     std::string encodingIdentifierWithoutAttribute = encodingType;
     double extractedAttributeValue = 1;
     // No encoding-specific attribute extractor is registered; every nonempty request throws.
-    throw std::invalid_argument("Encoding::GetRelevantEncodingInfo - Encoding type does not implement ExtractAttribute: " + encodingType);
-    
+    throw std::invalid_argument(
+        "Encoding::GetRelevantEncodingInfo - Encoding type does not implement ExtractAttribute: " + encodingType);
+
     relevantEncodingInfo[encodingIdentifierWithoutAttribute][encodingIdentifier] = extractedAttributeValue;
   }
 

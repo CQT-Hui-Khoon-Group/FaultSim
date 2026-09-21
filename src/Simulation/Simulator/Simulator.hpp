@@ -2,7 +2,11 @@
 /// @file Simulator.hpp
 /// @brief Runtime facade over registered quantum-simulation backends.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Selects the configured backend and forwards state, gate, measurement and
+/// noise operations through SimulatorBase. Copying the facade clones its backend
+/// state rather than sharing a mutable quantum register.
+///
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -72,9 +76,10 @@ class Simulator {
     ////////////////////////////////////////////////////////////
     /// @brief Move-assigns backend ownership and identifier from another simulator.
     ///
+    /// @param other Simulator whose backend ownership is transferred.
     /// @return Reference to this simulator.
     ////////////////////////////////////////////////////////////
-    Simulator& operator=(Simulator&&) noexcept = default;
+    Simulator& operator=(Simulator&& other) noexcept = default;
 
     ////////////////////////////////////////////////////////////
     /// @brief Replaces the active backend's measurement-randomness stream.
@@ -82,8 +87,7 @@ class Simulator {
     /// @param seed Optional explicit seed; omit it to use fresh entropy.
     /// @throws std::logic_error If no backend is owned.
     ////////////////////////////////////////////////////////////
-    void ReseedMeasurementRNG(
-        std::optional<std::uint64_t> seed = std::nullopt);
+    void ReseedMeasurementRNG(std::optional<std::uint64_t> seed = std::nullopt);
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns whether a backend is owned (false after default construction or move-from).
@@ -143,4 +147,4 @@ class Simulator {
     std::unique_ptr<SimulatorBase> backend;
 };
 
-#endif // SIMULATOR_HPP
+#endif  // SIMULATOR_HPP

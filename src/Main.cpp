@@ -7,19 +7,19 @@
 /// configuration initialization, simulation execution, result collation, data visualization,
 /// and program termination with top-level exception handling.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
 #include "Main.hpp"
 
+#include <Simulation/Circuit/Circuit.hpp>
 #include <Simulation/Collation/Collation.hpp>
 #include <Simulation/Configurator/Configurator.hpp>
-#include <Simulation/Circuit/Circuit.hpp>
 #include <Simulation/Encoding/Encoding.hpp>
 #include <Simulation/Logging/Logging.hpp>
-#include <Simulation/Numerics/Statistics.hpp>
 #include <Simulation/Noise/Noise.hpp>
+#include <Simulation/Numerics/Statistics.hpp>
 #include <Simulation/Simulation.hpp>
 #include <Simulation/Utility/DataIO.hpp>
 #include <Simulation/Utility/Strings.hpp>
@@ -33,17 +33,16 @@
 #include <thread>
 #include <unordered_set>
 
-void Welcome(
-    const Configurator& cfg) {
+void Welcome(const Configurator& cfg) {
   if (!Quiet()) {
-    std::cout << "\nWelcome to FaultSim! A general-purpose simulator for noisy Clifford circuits, with specialized support for fault-tolerance protocols.\n"
+    std::cout << "\nWelcome to FaultSim! A general-purpose simulator for noisy Clifford circuits, with specialized "
+                 "support for fault-tolerance protocols.\n"
               << "The configuration file, \"" << cfg.configFile << "\", was successfully loaded.\n\n"
               << "We will now be running the designated procedures.\n\n";
   }
 }
 
-void Simulate(
-    const Configurator& cfg) {
+void Simulate(const Configurator& cfg) {
   if (cfg.simulate) {
     if (!Quiet()) {
       std::cout << "Simulations will now commence...\n\n"
@@ -68,15 +67,11 @@ void Simulate(
       for (const auto& noise : cfg.noises) {
         const auto noiseRange = std::make_tuple(cfg.minPhysicalMetric, cfg.maxPhysicalMetric, cfg.resolution);
         Noise noiseProbe(
-            noise,
-            noiseRange,
-            cfg.physicalMetric,
-            cfg.noisePlacement,
-            cfg.decompositionApproximationTolerance);
+            noise, noiseRange, cfg.physicalMetric, cfg.noisePlacement, cfg.decompositionApproximationTolerance);
         if (simulatorIdentifier == "StateVector" && noiseProbe.ContainsNonunitaryEffects()) {
           if (!Quiet()) {
             std::cout << "Skipping StateVector simulation for Noise \"" << noise
-                      << "\": StateVector supports only unitary noise channels.\n";
+                      << "\": StateVector supports only unitary noise channels.\n ";
           }
           continue;
         }
@@ -86,10 +81,8 @@ void Simulate(
           for (const auto& resolvedCircuitConfig : resolvedCircuitConfigs) {
             std::unordered_set<std::string> simulatedEncodingIdentifiers;
             for (const auto& rawEncoding : cfg.encodings) {
-              const auto componentEncodings = Encoding::GetComponentEncodingSchemes(
-                  rawEncoding,
-                  resolvedCircuitConfig,
-                  noiseRange);
+              const auto componentEncodings =
+                  Encoding::GetComponentEncodingSchemes(rawEncoding, resolvedCircuitConfig, noiseRange);
               for (const auto& encoding : componentEncodings) {
                 if (!simulatedEncodingIdentifiers.insert(encoding).second) {
                   continue;
@@ -102,7 +95,7 @@ void Simulate(
                             << "\tNoise: " << noise << "\n"
                             << "\tNoise Placement: " << NoisePlacementToString(cfg.noisePlacement) << "\n"
                             << "\tPhysical Metric: " << cfg.physicalMetric << "\n"
-                            << "\tDecoder" << (cfg.decoders.size() > 1 ? "s" : "") << ": ";
+                            << "\tDecoder" << ((cfg.decoders.size() > 1) ? "s" : "") << ": ";
                   for (std::size_t d = 0; d + 1 < cfg.decoders.size(); ++d) {
                     std::cout << cfg.decoders[d] << ", ";
                   }
@@ -165,16 +158,18 @@ void Simulate(
   }
 }
 
-void Collate(
-    const Configurator& cfg) {
-  if (!cfg.sweepFactors.empty() && std::all_of(cfg.sweepFactors.begin(), cfg.sweepFactors.end(),
-          [](const auto& factor) { return ParseParameterizedIdentifier(factor).first == "CircuitDiagrams"; })) {
+void Collate(const Configurator& cfg) {
+  if (!cfg.sweepFactors.empty() &&
+      std::all_of(cfg.sweepFactors.begin(), cfg.sweepFactors.end(), [](const auto& factor) {
+        return ParseParameterizedIdentifier(factor).first == "CircuitDiagrams";
+      })) {
     return;
   }
   if (cfg.collate) {
     CompletedCollations completedCollations;
     if (!Quiet()) {
-      std::cout << "The data will now be collated to obtain averages and confidence interval metrics for the designated simulation parameters.\n\n";
+      std::cout << "The data will now be collated to obtain averages and confidence interval metrics for the "
+                   "designated simulation parameters.\n\n";
     }
     for (const auto& simulatorIdentifier : cfg.simulators) {
       for (const auto& encoding : cfg.encodings) {
@@ -217,14 +212,13 @@ void Collate(
       }
     }
     if (!Quiet()) {
-      std::cout << "The data has been collated! You can find the results in the \""
-                << cfg.resultsDir << "\" directory.\n\n";
+      std::cout << "The data has been collated! You can find the results in the \"" << cfg.resultsDir
+                << "\" directory.\n\n";
     }
   }
 }
 
-void Visualize(
-    const Configurator& cfg) {
+void Visualize(const Configurator& cfg) {
   if (cfg.visualize) {
     if (!Quiet()) {
       std::cout << "The collated data will now be visualized...\n\n";
@@ -251,9 +245,7 @@ void Conclude() {
 /// @return Failure if an exception reaches this handler; success otherwise. Per-configuration
 ///         collation errors are handled within Collate() and do not change this exit code.
 ////////////////////////////////////////////////////////////
-int main(
-    int argc,
-    char** argv) {
+int main(int argc, char** argv) {
   try {
     Configurator cfg(argc, argv);
     Welcome(cfg);
@@ -262,8 +254,7 @@ int main(
     Visualize(cfg);
     Conclude();
   } catch (const std::exception& e) {
-    std::cerr << "EXCEPTION:\n"
-              << e.what() << std::endl;
+    std::cerr << "EXCEPTION:\n" << e.what() << std::endl;
     return EXIT_FAILURE;
   }
   return EXIT_SUCCESS;

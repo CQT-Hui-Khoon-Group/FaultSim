@@ -2,20 +2,24 @@
 /// @file test_state_vector.cpp
 /// @brief Unit tests for the QuEST-backed StateVector simulator.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Checks pure-state gates, measurements and noise application through the
+/// common simulator interface. Results are compared with known states and
+/// probabilities for small registers.
+///
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
-#include <gtest/gtest.h>
 #include <Simulation/Circuit/Random.hpp>
 #include <Simulation/Encoding/Encoding.hpp>
 #include <Simulation/Noise/Noise.hpp>
-#include <Simulation/Simulator/StateVector.hpp>
 #include <Simulation/Simulator/StabilizerState.hpp>
+#include <Simulation/Simulator/StateVector.hpp>
 #include <Simulation/Utility/Utility.hpp>
 
-#include <cstdint>
 #include <cmath>
+#include <cstdint>
+#include <gtest/gtest.h>
 #include <random>
 #include <vector>
 
@@ -23,11 +27,11 @@
 /// @brief QuEST state-vector fixture with a seeded construction RNG.
 ////////////////////////////////////////////////////////////
 class StateVectorTest : public ::testing::Test {
-protected:
-  ////////////////////////////////////////////////////////////
-  /// @brief Random engine used to construct simulator or circuit fixtures.
-  ////////////////////////////////////////////////////////////
-  std::mt19937 rng{42};
+  protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Random engine used to construct simulator or circuit fixtures.
+    ////////////////////////////////////////////////////////////
+    std::mt19937 rng{42};
 };
 
 ////////////////////////////////////////////////////////////
@@ -36,8 +40,7 @@ protected:
 /// @param qubit Coordinate measured by the generated `MZ` operation.
 /// @return Circuit layout containing one measurement cycle.
 ////////////////////////////////////////////////////////////
-static CircuitLayout BuildStateVectorMzMeasurementLayout(
-    const QubitCoordinates& qubit) {
+static CircuitLayout BuildStateVectorMzMeasurementLayout(const QubitCoordinates& qubit) {
   CircuitLayout measurementLayout;
   measurementLayout.push_back({{"MZ", {qubit}}});
   return measurementLayout;
@@ -54,8 +57,7 @@ static void InitializeStateVectorMeasurementNoise(
     Noise& noise,
     Encoding& encoding,
     const CircuitLayout& measurementLayout) {
-  std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
-      {"MeasuredCircuit", measurementLayout}};
+  std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"MeasuredCircuit", measurementLayout}};
   std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "MeasuredCircuit"}}}};
   encoding().Initialize(circuitLayouts, initObs, noise, false, true, "StateVector");
@@ -76,8 +78,7 @@ TEST_F(StateVectorTest, Construction) {
 ////////////////////////////////////////////////////////////
 /// @brief State-vector gate tests parameterized by register width.
 ////////////////////////////////////////////////////////////
-class StateVectorNQubitsTest : public StateVectorTest,
-                               public ::testing::WithParamInterface<int> {};
+class StateVectorNQubitsTest : public StateVectorTest, public ::testing::WithParamInterface<int> {};
 
 ////////////////////////////////////////////////////////////
 /// @brief Check signed Bloch components after each dispatched gate and preserve spectator qubits.
@@ -158,18 +159,12 @@ TEST_P(StateVectorNQubitsTest, RandomCliffordEvolveMatchesTableauStabilizers) {
 ////////////////////////////////////////////////////////////
 /// @brief Register the explicit qubit-count cases for the parameterized simulator tests.
 ////////////////////////////////////////////////////////////
-INSTANTIATE_TEST_SUITE_P(
-    N1Through7,
-    StateVectorNQubitsTest,
-    ::testing::Values(1, 2, 3, 4, 5, 6, 7));
+INSTANTIATE_TEST_SUITE_P(N1Through7, StateVectorNQubitsTest, ::testing::Values(1, 2, 3, 4, 5, 6, 7));
 
 ////////////////////////////////////////////////////////////
 /// @brief Register two-qubit gate cases only for supported register widths.
 ////////////////////////////////////////////////////////////
-INSTANTIATE_TEST_SUITE_P(
-    N2Through7,
-    StateVectorTwoQubitGateTest,
-    ::testing::Values(2, 3, 4, 5, 6, 7));
+INSTANTIATE_TEST_SUITE_P(N2Through7, StateVectorTwoQubitGateTest, ::testing::Values(2, 3, 4, 5, 6, 7));
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify identity body then mz readout.
@@ -216,8 +211,8 @@ TEST_F(StateVectorTest, BellStateMzOutcomesValid) {
     for (const std::int8_t outcome : outcomes) {
       EXPECT_TRUE(outcome == 1 || outcome == -1 || outcome == 2 || outcome == -2);
     }
-    const std::int8_t sign0 = outcomes[0] < 0 ? static_cast<std::int8_t>(-1) : static_cast<std::int8_t>(1);
-    const std::int8_t sign1 = outcomes[1] < 0 ? static_cast<std::int8_t>(-1) : static_cast<std::int8_t>(1);
+    const std::int8_t sign0 = ((outcomes[0] < 0) ? static_cast<std::int8_t>(-1) : static_cast<std::int8_t>(1));
+    const std::int8_t sign1 = ((outcomes[1] < 0) ? static_cast<std::int8_t>(-1) : static_cast<std::int8_t>(1));
     EXPECT_EQ(sign0, sign1);
   };
 
@@ -246,8 +241,7 @@ TEST_F(StateVectorTest, ConditionedResetReportsProbabilitiesAndPreservesBellBran
     state.BeginConditionedMeasurements({measuredOne ? std::int8_t{-1} : std::int8_t{1}});
     state.RZ({0});
     const std::vector<std::int8_t> partnerOutcome = state.MZ({1});
-    const std::vector<SimulatorBase::MeasurementResult> measurements =
-        state.EndConditionedMeasurements();
+    const std::vector<SimulatorBase::MeasurementResult> measurements = state.EndConditionedMeasurements();
 
     ASSERT_EQ(measurements.size(), 2U);
     EXPECT_EQ(measurements[0].measurementEigenvalue, measuredOne ? -1 : 1);
@@ -269,9 +263,7 @@ TEST_F(StateVectorTest, ConditionedResetReportsProbabilitiesAndPreservesBellBran
 ////////////////////////////////////////////////////////////
 TEST_F(StateVectorTest, ConditionedMeasurementsRejectInvalidEigenvalues) {
   StateVector state(1, rng);
-  EXPECT_THROW(
-      state.BeginConditionedMeasurements({std::int8_t{0}}),
-      std::invalid_argument);
+  EXPECT_THROW(state.BeginConditionedMeasurements({std::int8_t{0}}), std::invalid_argument);
   EXPECT_NO_THROW(state.BeginConditionedMeasurements({std::int8_t{-1}, std::int8_t{1}}));
   EXPECT_NO_THROW((void)state.EndConditionedMeasurements());
 }
@@ -323,11 +315,7 @@ TEST_F(StateVectorTest, AppliesMeasurementNoiseBeforeIdealMeasurement) {
   const QubitCoordinates qubit{{0}};
   const CircuitLayout measurementLayout = BuildStateVectorMzMeasurementLayout(qubit);
   for (const NoisePlacement placement : {NoisePlacement::before, NoisePlacement::after}) {
-    Noise noise(
-        "Unitary(X)[CircuitLevel]",
-        {1.0, 1.0, 1},
-        "ChannelInfidelity(WRST)",
-        placement);
+    Noise noise("Unitary(X)[CircuitLevel]", {1.0, 1.0, 1}, "ChannelInfidelity(WRST)", placement);
     Encoding encoding("None", "StateVector");
     InitializeStateVectorMeasurementNoise(noise, encoding, measurementLayout);
 
@@ -337,7 +325,6 @@ TEST_F(StateVectorTest, AppliesMeasurementNoiseBeforeIdealMeasurement) {
     ASSERT_FALSE(measurementHistory.empty());
     const auto& outcomes = measurementHistory.rbegin()->second;
     ASSERT_TRUE(outcomes.contains(qubit));
-    EXPECT_EQ(outcomes.at(qubit), -1)
-        << "placement=" << NoisePlacementToString(placement);
+    EXPECT_EQ(outcomes.at(qubit), -1) << "placement=" << NoisePlacementToString(placement);
   }
 }

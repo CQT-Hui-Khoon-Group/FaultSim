@@ -2,7 +2,11 @@
 /// @file Serialization.hpp
 /// @brief Binary varint and operation-label table serialization helpers.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Encodes the shared binary fields used by saved trials and derived caches.
+/// Primitive native-value I/O, compact unsigned integers and operation-label tables
+/// are separated from higher-level record ownership and compression.
+///
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -33,9 +37,7 @@
 /// @param value Value to write.
 ////////////////////////////////////////////////////////////
 template <typename T>
-void WriteBinaryPod(
-    std::ostream& out,
-    const T& value) {
+void WriteBinaryPod(std::ostream& out, const T& value) {
   static_assert(std::is_trivially_copyable_v<T>, "WriteBinaryPod requires a trivially copyable type.");
   out.write(reinterpret_cast<const char*>(&value), sizeof(T));
 }
@@ -50,9 +52,7 @@ void WriteBinaryPod(
 /// @throws std::runtime_error If the requested bytes cannot be read; field values are not validated.
 ////////////////////////////////////////////////////////////
 template <typename T>
-T ReadBinaryPod(
-    std::istream& in,
-    const std::filesystem::path& path) {
+T ReadBinaryPod(std::istream& in, const std::filesystem::path& path) {
   static_assert(std::is_trivially_copyable_v<T>, "ReadBinaryPod requires a trivially copyable type.");
   T value{};
   in.read(reinterpret_cast<char*>(&value), sizeof(T));
@@ -90,9 +90,7 @@ bool ReadVarUint(std::istream& in, std::uint64_t& value);
 /// @param out Output stream.
 /// @param value String payload to write.
 ////////////////////////////////////////////////////////////
-void WriteBinaryString(
-    std::ostream& out,
-    const std::string& value);
+void WriteBinaryString(std::ostream& out, const std::string& value);
 
 ////////////////////////////////////////////////////////////
 /// @brief Reads a length-prefixed string from a binary stream.
@@ -102,9 +100,7 @@ void WriteBinaryString(
 /// @return String payload.
 /// @throws std::runtime_error If the stream is truncated or corrupt.
 ////////////////////////////////////////////////////////////
-std::string ReadBinaryString(
-    std::istream& in,
-    const std::filesystem::path& path);
+std::string ReadBinaryString(std::istream& in, const std::filesystem::path& path);
 
 ////////////////////////////////////////////////////////////
 /// @brief Writes qubit coordinates to a binary stream.
@@ -114,9 +110,7 @@ std::string ReadBinaryString(
 /// @param out Output stream.
 /// @param qubit Coordinate vector to write.
 ////////////////////////////////////////////////////////////
-void WriteBinaryQubitCoordinates(
-    std::ostream& out,
-    const QubitCoordinates& qubit);
+void WriteBinaryQubitCoordinates(std::ostream& out, const QubitCoordinates& qubit);
 
 ////////////////////////////////////////////////////////////
 /// @brief Reads qubit coordinates from a binary stream.
@@ -125,9 +119,7 @@ void WriteBinaryQubitCoordinates(
 /// @param path File path used in corruption/truncation diagnostics.
 /// @return Coordinate vector.
 ////////////////////////////////////////////////////////////
-QubitCoordinates ReadBinaryQubitCoordinates(
-    std::istream& in,
-    const std::filesystem::path& path);
+QubitCoordinates ReadBinaryQubitCoordinates(std::istream& in, const std::filesystem::path& path);
 
 ////////////////////////////////////////////////////////////
 /// @brief Writes a circuit location to a binary stream.
@@ -138,9 +130,7 @@ QubitCoordinates ReadBinaryQubitCoordinates(
 /// @param out Output stream.
 /// @param location Circuit location to write.
 ////////////////////////////////////////////////////////////
-void WriteBinaryCircuitLocation(
-    std::ostream& out,
-    const CircuitLocation& location);
+void WriteBinaryCircuitLocation(std::ostream& out, const CircuitLocation& location);
 
 ////////////////////////////////////////////////////////////
 /// @brief Reads a circuit location from a binary stream.
@@ -149,9 +139,7 @@ void WriteBinaryCircuitLocation(
 /// @param path File path used in corruption/truncation diagnostics.
 /// @return Circuit location.
 ////////////////////////////////////////////////////////////
-CircuitLocation ReadBinaryCircuitLocation(
-    std::istream& in,
-    const std::filesystem::path& path);
+CircuitLocation ReadBinaryCircuitLocation(std::istream& in, const std::filesystem::path& path);
 
 ////////////////////////////////////////////////////////////
 /// @brief Writes a detector identity to a binary stream.
@@ -164,9 +152,7 @@ CircuitLocation ReadBinaryCircuitLocation(
 /// @param out Output stream.
 /// @param detector Detector identity to write.
 ////////////////////////////////////////////////////////////
-void WriteBinaryDetector(
-    std::ostream& out,
-    const Detector& detector);
+void WriteBinaryDetector(std::ostream& out, const Detector& detector);
 
 ////////////////////////////////////////////////////////////
 /// @brief Reads a detector identity from a binary stream.
@@ -175,9 +161,7 @@ void WriteBinaryDetector(
 /// @param path File path used in corruption/truncation diagnostics.
 /// @return Detector identity.
 ////////////////////////////////////////////////////////////
-Detector ReadBinaryDetector(
-    std::istream& in,
-    const std::filesystem::path& path);
+Detector ReadBinaryDetector(std::istream& in, const std::filesystem::path& path);
 
 ////////////////////////////////////////////////////////////
 /// @brief Throws if a binary output stream failed.
@@ -186,9 +170,7 @@ Detector ReadBinaryDetector(
 /// @param path File path used in write-failure diagnostics.
 /// @throws std::runtime_error If @p out is in a failed state.
 ////////////////////////////////////////////////////////////
-void EnsureGoodBinaryWrite(
-    const std::ostream& out,
-    const std::filesystem::path& path);
+void EnsureGoodBinaryWrite(const std::ostream& out, const std::filesystem::path& path);
 
 ////////////////////////////////////////////////////////////
 /// @brief Builds the deterministic serialized lookup table for sampled fault-operation labels.
@@ -210,8 +192,7 @@ const std::vector<std::string>& GetSerializedFaultOperationLabelTable();
 /// @param labels Label table with fewer than 65,536 entries; this size precondition is not checked.
 /// @return Label-to-index map; duplicate labels retain their first index.
 ////////////////////////////////////////////////////////////
-std::unordered_map<std::string, std::uint16_t> BuildSerializedStringIndexMap(
-    const std::vector<std::string>& labels);
+std::unordered_map<std::string, std::uint16_t> BuildSerializedStringIndexMap(const std::vector<std::string>& labels);
 
 ////////////////////////////////////////////////////////////
 /// @brief Returns the reverse lookup map for serialized fault-operation labels.

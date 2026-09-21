@@ -4,18 +4,17 @@
 ///
 /// Writes timing tables under RESULTS_PATH/CollatedData/Performance/QuestKrausConversion/.
 /// Run: ./build/FaultSimTests --gtest_filter='QuestKrausConversionPerformance.*'
+///
+/// Author: Mark Myers II with the aid of Codex
+/// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
-#include <gtest/gtest.h>
 #include <Simulation/Configurator/Configurator.hpp>
 #include <Simulation/Encoding/Encoding.hpp>
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Simulator/DensityMatrix.hpp>
 #include <Simulation/Simulator/StateVector.hpp>
 #include <Simulation/Utility/Utility.hpp>
-#include <test_paths.hpp>
-
-#include <quest.h>
 
 #include <algorithm>
 #include <chrono>
@@ -23,12 +22,13 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <gtest/gtest.h>
 #include <iomanip>
+#include <quest.h>
 #include <string>
+#include <test_paths.hpp>
 #include <unordered_map>
 #include <vector>
-
-namespace {
 
 ////////////////////////////////////////////////////////////
 /// @brief Warm up a callable and measure individual executions.
@@ -38,7 +38,7 @@ namespace {
 /// @param sampleIterations Number of timed calls; must be positive.
 /// @return Sorted sample at index sampleIterations / 2, in seconds (upper median for an even count).
 ////////////////////////////////////////////////////////////
-double MedianSeconds(
+static double TestQuestKrausConversionPerformanceMedianSeconds(
     const std::function<void()>& fn,
     std::size_t warmupIterations,
     std::size_t sampleIterations) {
@@ -51,8 +51,7 @@ double MedianSeconds(
     const auto start = std::chrono::high_resolution_clock::now();
     fn();
     const auto end = std::chrono::high_resolution_clock::now();
-    samples.push_back(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count() / 1e9);
+    samples.push_back(std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count() / 1e9);
   }
   std::sort(samples.begin(), samples.end());
   return samples[samples.size() / 2];
@@ -65,9 +64,7 @@ double MedianSeconds(
 /// @param depth Number of circuit cycles.
 /// @return Circuit containing depth register-wide Hadamard cycles.
 ////////////////////////////////////////////////////////////
-CircuitLayout BuildHadamardCycles(
-    std::size_t numQubits,
-    std::size_t depth) {
+static CircuitLayout TestQuestKrausConversionPerformanceBuildHadamardCycles(std::size_t numQubits, std::size_t depth) {
   std::vector<QubitCoordinates> reg;
   reg.reserve(numQubits);
   for (std::size_t q = 0; q < numQubits; ++q) {
@@ -90,7 +87,7 @@ CircuitLayout BuildHadamardCycles(
 /// @param numQubits Number of qubits in the test register.
 /// @param circuitDepth Number of body cycles.
 ////////////////////////////////////////////////////////////
-void InitializeNoneEncodingForProfiling(
+static void TestQuestKrausConversionPerformanceInitializeNoneEncodingForProfiling(
     Encoding& encoding,
     Noise& noise,
     const std::string& simulatorIdentifier,
@@ -102,7 +99,7 @@ void InitializeNoneEncodingForProfiling(
   std::unordered_map<std::string, std::vector<QubitCoordinates>> logicalQubits;
   std::unordered_map<std::string, std::size_t> circuitInfo;
 
-  circuitLayouts[circuitId] = BuildHadamardCycles(numQubits, circuitDepth);
+  circuitLayouts[circuitId] = TestQuestKrausConversionPerformanceBuildHadamardCycles(numQubits, circuitDepth);
   PauliEigenstate init;
   for (std::size_t q = 0; q < numQubits; ++q) {
     init[{static_cast<std::uint16_t>(q)}] = {'Z', true};
@@ -119,8 +116,6 @@ void InitializeNoneEncodingForProfiling(
   noise.localization().UpdateNoiseParameter(1e-3, 0);
 }
 
-}  // namespace
-
 ////////////////////////////////////////////////////////////
 /// @brief Compare noisy and gates-only evolution timings and estimate StateVector overhead per localized slot.
 ////////////////////////////////////////////////////////////
@@ -135,20 +130,18 @@ TEST(QuestKrausConversionPerformance, BenchmarkNoisyEvolutionAndEstimatedPerSlot
   const std::tuple<double, double, std::size_t> noiseRange{1e-3, 1e-3, 1};
   Noise gateLevelNoise("Unitary(Z)[GateLevel]", noiseRange);
   Encoding encoding("None", "StateVector");
-  InitializeNoneEncodingForProfiling(
+  TestQuestKrausConversionPerformanceInitializeNoneEncodingForProfiling(
       encoding, gateLevelNoise, "StateVector", numQubitsIntegration, circuitDepth);
 
   const auto& schedule = gateLevelNoise.localization().GetEncodedLocalizedSchedule();
   const std::size_t totalLocalizedApplies = schedule.size();
   const std::size_t scheduleEntriesPerCycle =
-      circuitDepth > 0 ? (totalLocalizedApplies + circuitDepth - 1) / circuitDepth
-                       : totalLocalizedApplies;
+      ((circuitDepth > 0) ? (totalLocalizedApplies + circuitDepth - 1) / circuitDepth : totalLocalizedApplies);
 
-  const CircuitLayout body =
-      BuildHadamardCycles(numQubitsIntegration, circuitDepth);
+  const CircuitLayout body = TestQuestKrausConversionPerformanceBuildHadamardCycles(numQubitsIntegration, circuitDepth);
   const SampledFaultConfiguration emptyFaultConfiguration;
 
-  const double secondsSvEvolveNoise = MedianSeconds(
+  const double secondsSvEvolveNoise = TestQuestKrausConversionPerformanceMedianSeconds(
       [&]() {
         StateVector state(numQubitsIntegration);
         state.Evolve(body, emptyFaultConfiguration, gateLevelNoise);
@@ -156,7 +149,7 @@ TEST(QuestKrausConversionPerformance, BenchmarkNoisyEvolutionAndEstimatedPerSlot
       warmup,
       integrationSamples);
 
-  const double secondsSvEvolveGatesOnly = MedianSeconds(
+  const double secondsSvEvolveGatesOnly = TestQuestKrausConversionPerformanceMedianSeconds(
       [&]() {
         StateVector state(numQubitsIntegration);
         state.Evolve(body);
@@ -164,7 +157,7 @@ TEST(QuestKrausConversionPerformance, BenchmarkNoisyEvolutionAndEstimatedPerSlot
       warmup,
       integrationSamples);
 
-  const double secondsDmEvolveNoise = MedianSeconds(
+  const double secondsDmEvolveNoise = TestQuestKrausConversionPerformanceMedianSeconds(
       [&]() {
         DensityMatrix state(numQubitsIntegration);
         state.Evolve(body, emptyFaultConfiguration, gateLevelNoise);
@@ -172,15 +165,11 @@ TEST(QuestKrausConversionPerformance, BenchmarkNoisyEvolutionAndEstimatedPerSlot
       warmup,
       integrationSamples);
 
-  const double localizedOverheadSv =
-      std::max(0.0, secondsSvEvolveNoise - secondsSvEvolveGatesOnly);
+  const double localizedOverheadSv = std::max(0.0, secondsSvEvolveNoise - secondsSvEvolveGatesOnly);
   const double nsPerLocalizedFromEvolveSv =
-      totalLocalizedApplies > 0
-          ? (localizedOverheadSv / totalLocalizedApplies) * 1e9
-          : 0.0;
+      ((totalLocalizedApplies > 0) ? (localizedOverheadSv / totalLocalizedApplies) * 1e9 : 0.0);
 
-  const std::filesystem::path outDir =
-      RESULTS_PATH / "CollatedData" / "Performance" / "QuestKrausConversion";
+  const std::filesystem::path outDir = RESULTS_PATH / "CollatedData" / "Performance" / "QuestKrausConversion";
   std::filesystem::create_directories(outDir);
   std::ofstream report(outDir / "KrausConversion_Profile.txt");
   ASSERT_TRUE(report.is_open());
@@ -192,8 +181,7 @@ TEST(QuestKrausConversionPerformance, BenchmarkNoisyEvolutionAndEstimatedPerSlot
 
   report << "StateVector_Evolve_with_noise_s " << secondsSvEvolveNoise << "\n";
   report << "StateVector_Evolve_gates_only_s " << secondsSvEvolveGatesOnly << "\n";
-  report << "StateVector_localized_overhead_per_slot_from_evolve_ns "
-         << nsPerLocalizedFromEvolveSv << "\n";
+  report << "StateVector_localized_overhead_per_slot_from_evolve_ns " << nsPerLocalizedFromEvolveSv << "\n";
   report << "DensityMatrix_Evolve_with_noise_s " << secondsDmEvolveNoise << "\n";
 
   SUCCEED();

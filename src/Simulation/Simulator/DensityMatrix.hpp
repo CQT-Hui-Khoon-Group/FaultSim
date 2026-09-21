@@ -2,7 +2,11 @@
 /// @file DensityMatrix.hpp
 /// @brief Density-matrix quantum simulator backed by QuEST.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Implements mixed-state evolution, measurement and observables using QuEST
+/// density registers. Kraus channels act directly on the state, while the common
+/// simulator interface supplies circuit execution and seeded measurement control.
+///
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -10,12 +14,12 @@
 #define DENSITY_MATRIX_HPP
 
 #include <Simulation/Simulator/SimulatorBase.hpp>
-#include <quest.h>
 #include <Simulation/Utility/Utility.hpp>
 
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <quest.h>
 #include <random>
 #include <string>
 #include <unordered_map>
@@ -39,9 +43,7 @@ class DensityMatrix : public SimulatorBase {
     /// @param numQubits Number of qubits in the QuEST density register.
     /// @param rng Random engine used for measurement sampling.
     ////////////////////////////////////////////////////////////
-    DensityMatrix(
-        uint64_t numQubits = 1,
-        std::mt19937 rng = std::mt19937(std::random_device{}()));
+    DensityMatrix(uint64_t numQubits = 1, std::mt19937 rng = std::mt19937(std::random_device{}()));
 
     ////////////////////////////////////////////////////////////
     /// @brief Copy constructor (clones the QuEST register, bookkeeping, and RNG state).
@@ -77,8 +79,7 @@ class DensityMatrix : public SimulatorBase {
     ///
     /// @param seed Optional explicit seed; omit it to use fresh entropy.
     ////////////////////////////////////////////////////////////
-    void ReseedMeasurementRNG(
-        std::optional<std::uint64_t> seed = std::nullopt) override;
+    void ReseedMeasurementRNG(std::optional<std::uint64_t> seed = std::nullopt) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the number of qubits in the QuEST register.
@@ -87,10 +88,7 @@ class DensityMatrix : public SimulatorBase {
     ////////////////////////////////////////////////////////////
     uint64_t GetNumQubits() const override;
 
-    ////////////////////////////////////////////////////////////
-    /// @brief Expose base-class Evolve overloads alongside the noisy execution overrides.
-    /// @see SimulatorBase::Evolve for each overload's input and execution contract.
-    ////////////////////////////////////////////////////////////
+    // Expose inherited overloads; their contracts are documented in SimulatorBase.
     using SimulatorBase::Evolve;
 
     ////////////////////////////////////////////////////////////
@@ -100,7 +98,8 @@ class DensityMatrix : public SimulatorBase {
     /// @param faultConfiguration Ignored by this direct QuEST backend.
     /// @param noise Localized channels applied at scheduled pre/post-cycle positions.
     ////////////////////////////////////////////////////////////
-    void Evolve(const PreparedCircuit& circuit, const SampledFaultConfiguration& faultConfiguration, const Noise& noise) override;
+    void Evolve(const PreparedCircuit& circuit, const SampledFaultConfiguration& faultConfiguration, const Noise& noise)
+        override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Evolves circuits and applies localized channel noise.
@@ -229,7 +228,7 @@ class DensityMatrix : public SimulatorBase {
     /// @param qubits Logical coordinates that should be available in the backend.
     ////////////////////////////////////////////////////////////
     using SimulatorBase::AddQubits;
-        
+
     ////////////////////////////////////////////////////////////
     /// @brief Appends zero-initialized qubits to the density register.
     ///
@@ -275,4 +274,4 @@ class DensityMatrix : public SimulatorBase {
     Qureg qureg{};
 };
 
-#endif // DENSITY_MATRIX_HPP
+#endif  // DENSITY_MATRIX_HPP

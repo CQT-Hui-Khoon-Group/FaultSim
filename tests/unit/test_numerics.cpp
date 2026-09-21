@@ -5,7 +5,7 @@
 /// Complements test_statistics.cpp with repeated values, mismatched weights,
 /// uniform-weight scaling, and a 10,000-value sequence. No scratch files are needed.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 

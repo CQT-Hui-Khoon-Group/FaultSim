@@ -2,12 +2,15 @@
 /// @file StateVector.cpp
 /// @brief Pure statevector quantum simulator backed by QuEST.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Provides pure-state evolution, measurement and observables with QuEST
+/// statevectors. Direct noise evolution accepts unitary channels; nonunitary
+/// channel evolution belongs to the density-matrix backend.
+///
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
 #include "StateVector.hpp"
-#include "OperationBatch.hpp"
 
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Utility/Numeric.hpp>
@@ -18,11 +21,9 @@
 #include <stdexcept>
 #include <vector>
 
-StateVector::StateVector(
-    const uint64_t numQubits,
-    std::mt19937 rng)
-    : rng(std::move(rng)),
-      allocatedQubits(numQubits) {
+#include "SimulatorBase.hpp"
+
+StateVector::StateVector(const uint64_t numQubits, std::mt19937 rng) : rng(std::move(rng)), allocatedQubits(numQubits) {
   if (!isQuESTEnvInit()) {
     initQuESTEnv();
   }
@@ -32,17 +33,14 @@ StateVector::StateVector(
 }
 
 StateVector::StateVector(const StateVector& other)
-    : SimulatorBase(other),
-      rng(other.rng),
-      allocatedQubits(other.allocatedQubits) {
+    : SimulatorBase(other), rng(other.rng), allocatedQubits(other.allocatedQubits) {
   if (!isQuESTEnvInit()) {
     initQuESTEnv();
   }
   qureg = createCloneQureg(other.qureg);
 }
 
-void StateVector::ReseedMeasurementRNG(
-    const std::optional<std::uint64_t> seed) {
+void StateVector::ReseedMeasurementRNG(const std::optional<std::uint64_t> seed) {
   ReseedRandomEngine(rng, seed);
 }
 
@@ -52,7 +50,8 @@ void StateVector::Evolve(
     const Noise& noise) {
   (void)faultConfiguration;
   ValidatePreparedCircuit(circuit);
-  if (executionRecord) RecordExecution(circuit, nullptr, &noise, noisyCycleIndex);
+  if (executionRecord)
+    RecordExecution(circuit, nullptr, &noise, noisyCycleIndex);
   const double channelInfidelity = std::get<0>(noise.localization().GetNoiseParameter());
   for (std::size_t i = 0; i < PreparedCircuitDepth(circuit); ++i) {
     const auto& [preNoiseIndices, postNoiseIndices] =
@@ -70,7 +69,8 @@ void StateVector::Evolve(
     const SampledFaultConfiguration& faultConfiguration,
     const Noise& noise) {
   (void)faultConfiguration;
-  if (executionRecord) RecordExecution(*PrepareCircuit(circuitLayout), nullptr, &noise, noisyCycleIndex);
+  if (executionRecord)
+    RecordExecution(*PrepareCircuit(circuitLayout), nullptr, &noise, noisyCycleIndex);
 
   const double channelInfidelity = std::get<0>(noise.localization().GetNoiseParameter());
 
@@ -91,7 +91,8 @@ void StateVector::Evolve(
     const SampledFaultConfiguration& faultConfiguration,
     const Noise& noise) {
   (void)faultConfiguration;
-  if (executionRecord) RecordExecution(*PrepareCircuit(instructionCycleCircuits), nullptr, &noise, noisyCycleIndex);
+  if (executionRecord)
+    RecordExecution(*PrepareCircuit(instructionCycleCircuits), nullptr, &noise, noisyCycleIndex);
 
   const double channelInfidelity = std::get<0>(noise.localization().GetNoiseParameter());
 
@@ -123,7 +124,8 @@ void StateVector::ApplyLocalizedUnitaryChannels(
     const std::vector<std::size_t>& localizedIndices) {
   if (noise.ContainsNonunitaryEffects()) {
     throw std::runtime_error(
-        "StateVector::ApplyLocalizedUnitaryChannels: non-unitary direct evolution is not supported on the statevector backend");
+        "StateVector::ApplyLocalizedUnitaryChannels: non-unitary direct evolution is not supported on the statevector "
+        "backend");
   }
 
   const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
@@ -131,17 +133,15 @@ void StateVector::ApplyLocalizedUnitaryChannels(
   for (const auto localizedIndex : localizedIndices) {
     const auto& [location, channelIndex] = schedule.at(localizedIndex);
     const double configuredPhysicalMetricValue = localizedMultipliers.at(localizedIndex);
-    const double effectivePhysicalMetricValue = noise.RelativePhysicalMetricValues()
-        ? configuredPhysicalMetricValue * channelInfidelity
-        : configuredPhysicalMetricValue;
+    const double effectivePhysicalMetricValue =
+        (noise.RelativePhysicalMetricValues() ? configuredPhysicalMetricValue * channelInfidelity
+                                              : configuredPhysicalMetricValue);
     AddQubits(std::unordered_set<QubitCoordinates>(location.qubits.begin(), location.qubits.end()));
     std::vector<int> targets;
     targets.reserve(location.qubits.size());
     for (const auto& coord : location.qubits) {
       const std::uint64_t target = qubitCoordinateToID.at(coord);
-      targets.push_back(CheckedIntegerCast<int>(
-          target,
-          "StateVector::ApplyLocalizedUnitaryChannels target qubit"));
+      targets.push_back(CheckedIntegerCast<int>(target, "StateVector::ApplyLocalizedUnitaryChannels target qubit"));
     }
     const auto& channel = noise.GetChannel(channelIndex);
     const std::size_t numChannelQubits = targets.size();
@@ -206,7 +206,7 @@ void StateVector::S(const std::vector<std::uint64_t>& qubits) {
 }
 
 void StateVector::CNOT(const std::vector<std::uint64_t>& qubits) {
-  OperationBatch::ValidatePairs(qubits);
+  ValidateOperationPairs(qubits);
   for (std::size_t i = 0; i < qubits.size(); i += 2) {
     const int control = CheckedIntegerCast<int>(qubits[i], "StateVector::CNOT control qubit id");
     const int target = CheckedIntegerCast<int>(qubits[i + 1], "StateVector::CNOT target qubit id");
@@ -215,7 +215,7 @@ void StateVector::CNOT(const std::vector<std::uint64_t>& qubits) {
 }
 
 void StateVector::CZ(const std::vector<std::uint64_t>& qubits) {
-  OperationBatch::ValidatePairs(qubits);
+  ValidateOperationPairs(qubits);
   for (std::size_t i = 0; i < qubits.size(); i += 2) {
     const int control = CheckedIntegerCast<int>(qubits[i], "StateVector::CZ control qubit id");
     const int target = CheckedIntegerCast<int>(qubits[i + 1], "StateVector::CZ target qubit id");
@@ -224,7 +224,7 @@ void StateVector::CZ(const std::vector<std::uint64_t>& qubits) {
 }
 
 void StateVector::CY(const std::vector<std::uint64_t>& qubits) {
-  OperationBatch::ValidatePairs(qubits);
+  ValidateOperationPairs(qubits);
   for (std::size_t i = 0; i < qubits.size(); i += 2) {
     const int control = CheckedIntegerCast<int>(qubits[i], "StateVector::CY control qubit id");
     const int target = CheckedIntegerCast<int>(qubits[i + 1], "StateVector::CY target qubit id");
@@ -233,7 +233,7 @@ void StateVector::CY(const std::vector<std::uint64_t>& qubits) {
 }
 
 void StateVector::SWAP(const std::vector<std::uint64_t>& qubits) {
-  OperationBatch::ValidatePairs(qubits);
+  ValidateOperationPairs(qubits);
   for (std::size_t i = 0; i < qubits.size(); i += 2) {
     const int firstQubit = CheckedIntegerCast<int>(qubits[i], "StateVector::SWAP first qubit id");
     const int secondQubit = CheckedIntegerCast<int>(qubits[i + 1], "StateVector::SWAP second qubit id");
@@ -268,29 +268,22 @@ std::vector<std::int8_t> StateVector::MZ(const std::vector<std::uint64_t>& qubit
     double minusProbability = 0.0;
     plusProbability = calcProbOfQubitOutcome(qureg, target, 0);
     minusProbability = calcProbOfQubitOutcome(qureg, target, 1);
-    const MeasurementControl control = PrepareMeasurement(
-        plusProbability,
-        minusProbability);
+    const MeasurementControl control = PrepareMeasurement(plusProbability, minusProbability);
 
     bool measuredOne = false;
     if (control.forcedMeasurementEigenvalue.has_value()) {
-      measuredOne = control.forcedMeasurementEigenvalue.value() < 0;
+      measuredOne = (control.forcedMeasurementEigenvalue.value() < 0);
     } else if (minusProbability <= MEASUREMENT_BRANCH_TOLERANCE) {
       measuredOne = false;
     } else if (plusProbability <= MEASUREMENT_BRANCH_TOLERANCE) {
       measuredOne = true;
     } else {
-      std::bernoulli_distribution sampleMeasuredOne(
-          std::clamp(minusProbability, 0.0, 1.0));
+      std::bernoulli_distribution sampleMeasuredOne(std::clamp(minusProbability, 0.0, 1.0));
       measuredOne = sampleMeasuredOne(rng);
     }
     applyForcedQubitMeasurement(qureg, target, measuredOne ? 1 : 0);
     outcomes.push_back(CompleteMeasurement(
-        control,
-        measuredOne ? std::int8_t{-1} : std::int8_t{1},
-        plusProbability,
-        minusProbability,
-        target));
+        control, measuredOne ? std::int8_t{-1} : std::int8_t{1}, plusProbability, minusProbability, target));
   }
   return outcomes;
 }
@@ -306,9 +299,7 @@ double StateVector::PeekPauliExpectation(const PauliOperator& pauli) const {
     }
     pauliLetters.push_back(supportLetter);
     const std::uint64_t target = const_cast<StateVector*>(this)->GetQubitID(supportQubit);
-    targets.push_back(CheckedIntegerCast<int>(
-        target,
-        "StateVector::PeekPauliExpectation target qubit"));
+    targets.push_back(CheckedIntegerCast<int>(target, "StateVector::PeekPauliExpectation target qubit"));
   }
   if (pauliLetters.empty()) {
     return 1.0;
@@ -316,15 +307,12 @@ double StateVector::PeekPauliExpectation(const PauliOperator& pauli) const {
   return calcExpecPauliStr(qureg, getPauliStr(pauliLetters, targets));
 }
 
-void StateVector::EmbedStateVectorIntoLargerQureg(
-    Qureg& qureg,
-    const std::uint64_t newNumQubits) {
+void StateVector::EmbedStateVectorIntoLargerQureg(Qureg& qureg, const std::uint64_t newNumQubits) {
   if (newNumQubits <= static_cast<std::uint64_t>(qureg.numQubits)) {
     return;
   }
-  const int questNumQubits = CheckedIntegerCast<int>(
-      newNumQubits,
-      "StateVector::EmbedStateVectorIntoLargerQureg numQubits");
+  const int questNumQubits =
+      CheckedIntegerCast<int>(newNumQubits, "StateVector::EmbedStateVectorIntoLargerQureg numQubits");
   const qindex oldNumAmps = qureg.numAmps;
   Qureg enlarged = createQureg(questNumQubits);
   initZeroState(enlarged);

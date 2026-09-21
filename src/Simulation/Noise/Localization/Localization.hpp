@@ -6,7 +6,7 @@
 /// constructs registered `LocalizationBase` implementations, and provides uniform access to
 /// policies that place channel instances across circuit locations.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -23,8 +23,8 @@
 #include "CircuitLevel.hpp"
 #include "CodeCapacity.hpp"
 #include "GateLevel.hpp"
-#include "LocalizationFile.hpp"
 #include "LocalizationBase.hpp"
+#include "LocalizationFile.hpp"
 #include "Phenomenological.hpp"
 
 ////////////////////////////////////////////////////////////
@@ -63,10 +63,9 @@ class Localization {
     /// @param localizationScheme Registered identifier and optional arguments; empty selects CircuitLevel.
     /// @throws std::invalid_argument If the specified localization type is not implemented.
     ////////////////////////////////////////////////////////////
-    Localization(
-        const std::string& localizationScheme);
+    Localization(const std::string& localizationScheme);
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Constructs a unique identifier string for a noise localization scheme.
     ///
     /// Normalizes arguments for registered schemes and optionally sanitizes the result for paths.
@@ -82,7 +81,7 @@ class Localization {
     /// @param localizationScheme Name or configuration string of the localization scheme.
     /// @param filesystemSafe Whether to sanitize the identifier for path usage.
     /// @return Unique localization identifier string.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     static std::string ConstructLocalizationIdentifier(
         const std::string& localizationScheme,
         bool filesystemSafe = false);
@@ -122,9 +121,10 @@ class Localization {
     ///
     /// Moves localization implementation ownership into this wrapper.
     ///
+    /// @param other Localization wrapper whose implementation is transferred.
     /// @return Reference to this Localization object.
     ////////////////////////////////////////////////////////////
-    Localization& operator=(Localization&&) noexcept = default;
+    Localization& operator=(Localization&& other) noexcept = default;
 
     ////////////////////////////////////////////////////////////
     /// @brief Provides access to the underlying LocalizationBase instance.
@@ -150,9 +150,9 @@ class Localization {
     const LocalizationBase& operator()() const;
 
   private:
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// Unique pointer to the localization implementation.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::unique_ptr<LocalizationBase> localizationBase;
 };
 

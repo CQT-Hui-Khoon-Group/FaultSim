@@ -8,7 +8,7 @@
 /// Hill function fitting, and data aggregation across multiple circuit configurations,
 /// providing processed results for visualization and further analysis.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -18,11 +18,21 @@
 #include <Simulation/Experiment/ExperimentHelpers.hpp>
 
 #include <alglib/ap.h>
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <filesystem>
 #include <functional>
+#include <iomanip>
+#include <iostream>
+#include <limits>
 #include <map>
+#include <numeric>
+#include <optional>
+#include <random>
 #include <set>
+#include <sstream>
+#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <unordered_map>
@@ -30,29 +40,31 @@
 
 class Experiment;
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Freshness information for one concrete result successfully read during this invocation.
-/// @details Records input metadata, not simulation objects. Changed paths, modification times,
-///          file sizes, analysis settings, or data roots prevent pre-construction reuse.
-///          File contents are not compared; same-size edits preserving timestamps are not detected.
-//////////////////////////////////////////////////////////////////////////////////////////////////
+///
+/// Records input metadata, not simulation objects. Changed paths, modification times,
+/// file sizes, analysis settings, or data roots prevent pre-construction reuse.
+/// File contents are not compared; same-size edits preserving timestamps are not detected.
+////////////////////////////////////////////////////////////
 struct CompletedCollation {
-  ////////////////////////////////////////////////////////////
-  /// @brief Lossless serialization of the analysis settings and input resource roots.
-  ////////////////////////////////////////////////////////////
-  std::string settings;
-  ////////////////////////////////////////////////////////////
-  /// @brief Input paths mapped to modification time and file size; directories have size zero.
-  ////////////////////////////////////////////////////////////
-  std::map<std::filesystem::path, std::pair<std::filesystem::file_time_type, std::uintmax_t>> inputMetadata;
+    ////////////////////////////////////////////////////////////
+    /// @brief Lossless serialization of the analysis settings and input resource roots.
+    ////////////////////////////////////////////////////////////
+    std::string settings;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Input paths mapped to modification time and file size; directories have size zero.
+    ////////////////////////////////////////////////////////////
+    std::map<std::filesystem::path, std::pair<std::filesystem::file_time_type, std::uintmax_t>> inputMetadata;
 };
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Concrete result directories and their invocation-local freshness records; caller-serialized.
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 using CompletedCollations = std::map<std::filesystem::path, CompletedCollation>;
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Runs collation process for a circuit or set of component circuits.
 ///
 /// Aggregates encoding components for each concrete circuit, then aggregates circuit
@@ -90,7 +102,7 @@ using CompletedCollations = std::map<std::filesystem::path, CompletedCollation>;
 ///        constructing an Experiment, including repeated forced or invalidation-driven requests.
 ///        Changed settings or inputs invalidate the record and force regeneration. Use a new map
 ///        for each invocation. Null preserves independent-call behavior. Access must be serialized.
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 void Collation(
     const std::string& circuitConfig,
     const std::string& encodingScheme,
@@ -117,7 +129,7 @@ void Collation(
     double convergenceThreshold = 0.01,
     CompletedCollations* completedCollations = nullptr);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Loads or triggers collation of data for a specific circuit configuration.
 ///
 /// If the existing collated data is outdated, this function will regenerate the data.
@@ -152,7 +164,7 @@ void Collation(
 ///
 /// @return The fitted data for the single requested estimator or direct simulation.
 /// @throws std::invalid_argument If multiple estimator series are requested.
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 std::vector<std::vector<double>> GetCollatedData(
     const std::string& circuitConfig,
     const std::string& encodingScheme,
@@ -178,7 +190,7 @@ std::vector<std::vector<double>> GetCollatedData(
     double decompositionApproximationTolerance = 0.0,
     double convergenceThreshold = 0.01);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Computes collated and fitted results from raw simulation data.
 ///
 /// For fault-stratified simulation data, this function computes raw IS/NIS/RIS estimators and complete
@@ -211,7 +223,7 @@ std::vector<std::vector<double>> GetCollatedData(
 /// @param convergenceThreshold Absolute and relative CI half-width threshold for measured fidelity endpoints.
 /// @throws std::runtime_error If no accepted trials are available for endpoint selection or an
 ///         unresolved endpoint lacks valid unweighted statistics. Import and fitting errors propagate.
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 void CollateData(
     Experiment& experiment,
     const std::string& circuitConfig,
@@ -226,7 +238,7 @@ void CollateData(
     std::size_t batchSize,
     double convergenceThreshold = 0.01);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Applies a statistical predictor to input values and computes confidence intervals.
 ///
 /// Given a mean and variance predictor, this function returns vectors of the mean, variance,
@@ -237,13 +249,13 @@ void CollateData(
 /// @param confidenceLevel Confidence level to compute CI bounds.
 ///
 /// @return A tuple of vectors: (mean, variance, lower CI, upper CI).
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 std::tuple<std::vector<double>, std::vector<double>, std::vector<double>, std::vector<double>> ApplyPredictor(
     const std::function<std::tuple<double, double>(double)>& predictor,
     const std::vector<double> inputValues,
     const double& confidenceLevel);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Applies a fault-count predictor at integer @c k.
 ///
 /// This overload accepts a precomputed confidence half-width, not a variance.
@@ -255,13 +267,13 @@ std::tuple<std::vector<double>, std::vector<double>, std::vector<double>, std::v
 /// @param confidenceLevel Unused (CI width is already encoded in the predictor).
 /// @return Tuple of vectors: mean, squared nonnegative half-width, lower CI, and upper CI.
 ///         The second vector is not a calibrated estimator variance.
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 std::tuple<std::vector<double>, std::vector<double>, std::vector<double>, std::vector<double>> ApplyPredictor(
     const std::function<std::tuple<double, double>(std::size_t)>& predictor,
     const std::vector<std::size_t>& inputFaultCounts,
     const double& confidenceLevel);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Computes the stratified estimator for logical error based on fault distribution.
 ///
 /// Weights means by P(k) and variances by P(k)^2, without cross-stratum covariance.
@@ -273,13 +285,13 @@ std::tuple<std::vector<double>, std::vector<double>, std::vector<double>, std::v
 /// @param confidenceLevel The confidence level for CI estimation.
 ///
 /// @return A tuple: (mean, variance, lower CI, upper CI).
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 std::tuple<double, double, double, double> ComputeStratifiedEstimator(
     const std::function<std::tuple<double, double>(double)>& strataPredictor,
     const std::vector<std::pair<std::size_t, double>>& faultDistribution,
     const double& confidenceLevel);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Integer-fault-count counterpart of the double-predictor stratified estimator.
 ///
 /// Uses the same weighted mean, squared-weight variance, and averaged endpoint formulas.
@@ -288,13 +300,13 @@ std::tuple<double, double, double, double> ComputeStratifiedEstimator(
 /// @param faultDistribution Fault-count probabilities used as stratum weights.
 /// @param confidenceLevel Confidence level for CI estimation.
 /// @return A tuple: (mean, variance, lower CI, upper CI).
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 std::tuple<double, double, double, double> ComputeStratifiedEstimator(
     const std::function<std::tuple<double, double>(std::size_t)>& strataPredictor,
     const std::vector<std::pair<std::size_t, double>>& faultDistribution,
     const double& confidenceLevel);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Computes importance sampling estimators for each fault count value.
 ///
 /// Given raw IS statistics from simulation and weight magnitude normalization, this function
@@ -308,17 +320,14 @@ std::tuple<double, double, double, double> ComputeStratifiedEstimator(
 /// @return A tuple:
 ///   - map from fault count to (mean, variance)
 ///   - matrix of vectors: {faultCount, mean, variance, lowerCI, upperCI, trialCount}
-//////////////////////////////////////////////////////////////////////////////////////////////////
-std::tuple<
-    std::map<std::size_t, std::tuple<double, double>>,
-    std::vector<std::vector<double>>>
-ComputeISEstimators(
+////////////////////////////////////////////////////////////
+std::tuple<std::map<std::size_t, std::tuple<double, double>>, std::vector<std::vector<double>>> ComputeISEstimators(
     const Experiment& experiment,
     double channelInfidelity,
     const std::map<std::size_t, ExperimentStats>& faultData,
     const double confidenceLevel);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Computes regression importance-sampling estimators for each fault count value.
 ///
 /// Uses the same stored moments as standard IS and estimates the control-variate coefficient
@@ -330,17 +339,14 @@ ComputeISEstimators(
 /// @param confidenceLevel The confidence level for CI estimation.
 /// @return The mean/variance map for strata with trials and the exported columns
 ///         {faultCount, mean, variance, lowerCI, upperCI, trialCount} for all input strata.
-//////////////////////////////////////////////////////////////////////////////////////////////////
-std::tuple<
-    std::map<std::size_t, std::tuple<double, double>>,
-    std::vector<std::vector<double>>>
-ComputeRISEstimators(
+////////////////////////////////////////////////////////////
+std::tuple<std::map<std::size_t, std::tuple<double, double>>, std::vector<std::vector<double>>> ComputeRISEstimators(
     const Experiment& experiment,
     double channelInfidelity,
     const std::map<std::size_t, ExperimentStats>& faultData,
     double confidenceLevel);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Computes normalized importance sampling (NIS) estimators for each fault count.
 ///
 /// Computes mean and variance from raw NIS statistics, clamps the mean to [0,1], and
@@ -353,15 +359,12 @@ ComputeRISEstimators(
 /// @return A tuple:
 ///   - map from fault count to (mean, variance)
 ///   - matrix of vectors: {faultCount, mean, variance, lowerCI, upperCI, trialCount}
-//////////////////////////////////////////////////////////////////////////////////////////////////
-std::tuple<
-    std::map<std::size_t, std::tuple<double, double>>,
-    std::vector<std::vector<double>>>
-ComputeNISEstimators(
+////////////////////////////////////////////////////////////
+std::tuple<std::map<std::size_t, std::tuple<double, double>>, std::vector<std::vector<double>>> ComputeNISEstimators(
     const std::map<std::size_t, ExperimentStats>& faultData,
     const double confidenceLevel);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Computes direct-simulation mean and estimator variance from fault-count-zero stats.
 ///
 /// Direct statevector/density-matrix runs store per-trial expectations with unit trial
@@ -374,10 +377,8 @@ ComputeNISEstimators(
 /// @param confidenceLevel Confidence level for CI estimation.
 /// @return A tuple: (mean, variance, lower CI, upper CI).
 /// @throws std::runtime_error If accepted trials have unavailable or invalid unweighted totals.
-//////////////////////////////////////////////////////////////////////////////////////////////////
-std::tuple<double, double, double, double> ComputeDirectEstimator(
-    const ExperimentStats& stats,
-    double confidenceLevel);
+////////////////////////////////////////////////////////////
+std::tuple<double, double, double, double> ComputeDirectEstimator(const ExperimentStats& stats, double confidenceLevel);
 
 ////////////////////////////////////////////////////////////
 /// @brief ALGLIB callback: computes
@@ -398,6 +399,7 @@ void HillFunction(
 /// @brief Fit a 4-parameter "Hill" curve
 ///        y = A*(x/B)^C * [1+(x/B)^(1/D)]^(-C*D)
 ///        to weighted data via ALGLIB nonlinear least squares.
+///
 /// @param xData            vector of x_i
 /// @param yData            vector of mean y_i
 /// @param variances        vector of Var[y_i]
@@ -406,15 +408,12 @@ void HillFunction(
 /// @throws std::invalid_argument If inputs are empty, have unequal lengths, or contain
 ///         fewer than four data points.
 ////////////////////////////////////////////////////////////
-std::tuple<
-    std::function<std::tuple<double, double>(double)>,
-    std::vector<std::tuple<double, double>>>
-FitHill(
+std::tuple<std::function<std::tuple<double, double>(double)>, std::vector<std::tuple<double, double>>> FitHill(
     const std::vector<double>& xData,
     const std::vector<double>& yData,
     const std::vector<double>& variances);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Finds direct-simulation noise-parameter folders with non-empty @c Direct/trials_data.bin.zst files.
 ///
 /// @param circuitConfig Circuit configuration string.
@@ -429,7 +428,7 @@ FitHill(
 /// @param decompositionApproximationTolerance Relative PTM allowance encoded
 ///        in the experiment path.
 /// @return Sorted noise parameters with data on disk.
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 std::vector<double> DiscoverDirectChannelInfidelitiesWithDataOnDisk(
     const std::string& circuitConfig,
     const std::string& encodingScheme,
@@ -441,5 +440,130 @@ std::vector<double> DiscoverDirectChannelInfidelitiesWithDataOnDisk(
     double upperBound,
     NoisePlacement noisePlacement = NoisePlacement::after,
     double decompositionApproximationTolerance = 0.0);
+
+////////////////////////////////////////////////////////////
+/// @brief Column-major physical-metric series.
+///
+/// Columns are physical-metric value, logical infidelity, estimator variance, lower confidence bound,
+/// and upper confidence bound, in that order.
+////////////////////////////////////////////////////////////
+using CollatedSeries = std::vector<std::vector<double>>;
+
+////////////////////////////////////////////////////////////
+/// @brief Raw and fitted physical-metric series keyed by estimator identifier.
+///
+/// Each mapped pair stores the raw collated series first and its fitted series second.
+/// Direct-evolution data use an empty estimator identifier because IS estimators do not apply.
+////////////////////////////////////////////////////////////
+using CollatedEstimatorData = std::map<std::string, std::pair<CollatedSeries, CollatedSeries>>;
+
+////////////////////////////////////////////////////////////
+/// @brief Snapshots a concrete experiment's input files and directories without constructing it.
+///
+/// Records paths, regular-file sizes, and modification times rather than content hashes.
+/// Added or removed entries change the snapshot; same-size edits preserving timestamps
+/// do not. Symlinked subdirectories disable this fast path.
+///
+/// @param directory Concrete experiment directory below DATA_PATH.
+/// @return Path-ordered modification times and sizes, or null when traversal cannot be completed.
+////////////////////////////////////////////////////////////
+std::optional<decltype(CompletedCollation::inputMetadata)> SnapshotCollationInputs(
+    const std::filesystem::path& directory);
+
+////////////////////////////////////////////////////////////
+/// @brief Discovers direct-simulation data below a resolved experiment directory.
+///
+/// @param experimentDir Directory containing physical-parameter subdirectories.
+/// @param lowerBound Inclusive lower physical-metric bound.
+/// @param upperBound Inclusive upper physical-metric bound.
+/// @return Sorted unique quantized values with nonempty Direct/trials_data.bin.zst files.
+////////////////////////////////////////////////////////////
+std::vector<double> DiscoverDirectNoiseParametersAtPath(
+    const std::filesystem::path& experimentDir,
+    double lowerBound,
+    double upperBound);
+
+////////////////////////////////////////////////////////////
+/// @brief Samples acceptance-conditioned fault-count distributions from a fitted binomial model.
+///
+/// Each bootstrap replicate draws accepted counts at the recorded stratum attempt counts, refits
+/// the non-increasing acceptance curve, and conditions the supplied fault distribution on that
+/// curve. Attempt counts are validated and rounded, and nominal acceptance probabilities are
+/// evaluated and clamped to [0,1], once per stratum. Replicates reuse those binomial parameters,
+/// not the draws or refitted curves.
+///
+/// @param faultDistribution Unconditioned fault-count distribution.
+/// @param trialsByFaultCount Recorded configuration-attempt counts by fault count.
+/// @param acceptancePredictor Fitted nominal acceptance probability by fault count; must return
+///        a finite value that depends only on the fault count.
+/// @param bootstrapSampleCount Number of conditional distributions to sample.
+/// @return Bootstrap samples of the acceptance-conditioned fault distribution.
+/// @throws std::runtime_error If a recorded attempt count is negative, nonfinite, or exceeds
+///         the supported count range.
+////////////////////////////////////////////////////////////
+std::vector<std::vector<std::pair<std::size_t, double>>> BuildConditionalFaultDistributionSamples(
+    const std::vector<std::pair<std::size_t, double>>& faultDistribution,
+    const std::vector<std::pair<std::size_t, double>>& trialsByFaultCount,
+    const std::function<double(std::size_t)>& acceptancePredictor,
+    std::size_t bootstrapSampleCount);
+
+////////////////////////////////////////////////////////////
+/// @brief Loads or regenerates separate raw and fitted series for every requested estimator.
+///
+/// @param circuitConfig Resolved circuit identifier.
+/// @param encodingScheme Encoding identifier.
+/// @param noiseScheme Noise identifier.
+/// @param noiseRange Physical-metric minimum, maximum, and resolution.
+/// @param physicalMetric Metric used by the supplied range.
+/// @param simulatorIdentifier Simulator backend identifier.
+/// @param decoderName Decoder identifier.
+/// @param confidenceLevel Confidence percentage for interval bounds.
+/// @param quickSimulation Whether to enable simulation shortcuts.
+/// @param curveFittingMode Physical-curve fitting mode.
+/// @param estimators Requested IS, NIS, or RIS series.
+/// @param plotExtension Forwarded to CollateData; unused by collation.
+/// @param batchSize Import batch-size hint.
+/// @param useRejectionSampling Whether to reuse compatible reference data.
+/// @param minimumRejectionAcceptance Minimum reference-envelope acceptance.
+/// @param interpolateFaultCounts Forwarded to Experiment; collation uses a dense fault-count grid.
+/// @param useFaultCountRange Whether explicit fault-count bounds apply.
+/// @param minFaultCount Inclusive lower fault-count bound.
+/// @param maxFaultCount Inclusive upper fault-count bound.
+/// @param forceCollation Whether to regenerate data not already completed and fresh in this run.
+/// @param noisePlacement Placement of ordinary gate noise.
+/// @param decompositionApproximationTolerance Relative PTM approximation allowance.
+/// @param convergenceThreshold Absolute and relative CI half-width threshold for measured fidelity endpoints.
+/// @param completedCollations Optional concrete outputs and input metadata from this invocation.
+///        Reuse requires expected files, matching settings, and unchanged inputs. Fresh entries
+///        bypass forced or invalidation-driven regeneration; the caller serializes access.
+///
+/// @return Estimator-keyed raw/fitted series. Direct-evolution data contain one entry with
+///         an empty estimator identifier.
+////////////////////////////////////////////////////////////
+CollatedEstimatorData GetCollatedDataByEstimator(
+    const std::string& circuitConfig,
+    const std::string& encodingScheme,
+    const std::string& noiseScheme,
+    const std::tuple<double, double, std::size_t>& noiseRange,
+    const std::string& physicalMetric,
+    const std::string& simulatorIdentifier,
+    const std::string& decoderName,
+    double confidenceLevel,
+    bool quickSimulation,
+    const std::string& curveFittingMode,
+    const std::vector<std::string>& estimators,
+    const std::string& plotExtension,
+    std::size_t batchSize,
+    bool useRejectionSampling,
+    double minimumRejectionAcceptance,
+    bool interpolateFaultCounts,
+    bool useFaultCountRange,
+    std::size_t minFaultCount,
+    std::size_t maxFaultCount,
+    bool forceCollation,
+    NoisePlacement noisePlacement,
+    double decompositionApproximationTolerance,
+    double convergenceThreshold,
+    CompletedCollations* completedCollations = nullptr);
 
 #endif  // COLLATION_HPP

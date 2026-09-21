@@ -6,7 +6,7 @@
 /// including weighted means, probability distributions, confidence intervals, importance-sampling
 /// estimators, and sampling with or without replacement. Selected operations use STL parallel policies.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -30,31 +30,34 @@
 #include <valarray>
 #include <vector>
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Mean, variance, and potentially asymmetric confidence bounds for an estimator.
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 struct EstimatorStats {
-  ////////////////////////////////////////////////////////////
-  /// @brief Estimated mean.
-  ////////////////////////////////////////////////////////////
-  double mean = 0.0;
-  ////////////////////////////////////////////////////////////
-  /// @brief Estimated variance of the mean.
-  ////////////////////////////////////////////////////////////
-  double variance = 0.0;
-  ////////////////////////////////////////////////////////////
-  /// @brief Lower confidence bound.
-  ////////////////////////////////////////////////////////////
-  double lowerCI = 0.0;
-  ////////////////////////////////////////////////////////////
-  /// @brief Upper confidence bound.
-  ////////////////////////////////////////////////////////////
-  double upperCI = 0.0;
+    ////////////////////////////////////////////////////////////
+    /// @brief Estimated mean.
+    ////////////////////////////////////////////////////////////
+    double mean = 0.0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Estimated variance of the mean.
+    ////////////////////////////////////////////////////////////
+    double variance = 0.0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Lower confidence bound.
+    ////////////////////////////////////////////////////////////
+    double lowerCI = 0.0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Upper confidence bound.
+    ////////////////////////////////////////////////////////////
+    double upperCI = 0.0;
 };
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Number of fitted-curve and acceptance-bootstrap samples used for uncertainty propagation.
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 inline constexpr std::size_t ESTIMATOR_UNCERTAINTY_SAMPLE_COUNT = 2000;
 
 ////////////////////////////////////////////////////////////
@@ -69,9 +72,7 @@ inline constexpr std::size_t ESTIMATOR_UNCERTAINTY_SAMPLE_COUNT = 2000;
 /// @return The computed mean value.
 /// @throws std::invalid_argument If data is empty or nonempty weights have a different size.
 ////////////////////////////////////////////////////////////
-double Mean(
-    const std::vector<double>& data,
-    const std::vector<double>& weights = {});
+double Mean(const std::vector<double>& data, const std::vector<double>& weights = {});
 
 ////////////////////////////////////////////////////////////
 /// @brief Generates an evenly-spaced range on a linear or log-10 scale.
@@ -90,11 +91,7 @@ double Mean(
 /// @param logScale true: logarithmic spacing (default); false: linear.
 /// @return Sorted vector of generated values.
 ////////////////////////////////////////////////////////////
-std::vector<double> GenerateRange(
-    double minValue,
-    double maxValue,
-    std::size_t resolution,
-    bool logScale = true);
+std::vector<double> GenerateRange(double minValue, double maxValue, std::size_t resolution, bool logScale = true);
 
 ////////////////////////////////////////////////////////////
 /// @brief Computes the z-score corresponding to a two-sided confidence level under the normal distribution.
@@ -107,10 +104,9 @@ std::vector<double> GenerateRange(
 /// @return z-value corresponding to the provided confidence level.
 /// @throws std::invalid_argument If the confidence level is at or outside (0, 100).
 ////////////////////////////////////////////////////////////
-double NormalDistributionQuantile(
-    double confidenceLevel);
+double NormalDistributionQuantile(double confidenceLevel);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Fits non-increasing binomial isotonic P(A|k) with P(A|0)=1.
 ///
 /// Uses weighted pool-adjacent-violators on raw rates successes/trials with weights trials.
@@ -124,24 +120,24 @@ double NormalDistributionQuantile(
 /// @param successesByFaultCount Pairs (k, accepted trial count) for sampled strata.
 /// @param trialsByFaultCount Pairs of fault count and recorded configuration-attempt count.
 /// @return Callable mapping fault count k to fitted P(A|k) in [0,1].
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 std::function<double(std::size_t)> FitBinomialIsotonic(
     const std::vector<std::pair<std::size_t, double>>& successesByFaultCount,
     const std::vector<std::pair<std::size_t, double>>& trialsByFaultCount);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Builds P(k|A) from P(k) and a fitted per-stratum acceptance predictor.
 ///
 /// @param faultDistribution Fault-count distribution P(k).
 /// @param acceptancePredictor Fitted P(A|k) evaluated at integer fault counts.
 /// @return Pairs normalized over the input support when the total acceptance mass is positive;
 /// otherwise returns the unnormalized products. Inputs are not validated.
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 std::vector<std::pair<std::size_t, double>> BuildConditionalFaultDistribution(
     const std::vector<std::pair<std::size_t, double>>& faultDistribution,
     const std::function<double(std::size_t)>& acceptancePredictor);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Computes the Binomial Probability Mass Function (PMF).
 ///
 /// This function evaluates the PMF of a Binomial distribution B(N, p),
@@ -155,10 +151,8 @@ std::vector<std::pair<std::size_t, double>> BuildConditionalFaultDistribution(
 /// @param successProbability Success probability strictly between zero and one. The log formula
 ///        does not special-case endpoints or validate the probability range.
 /// @return A vector containing binomial PMF values from k = 0 to N.
-//////////////////////////////////////////////////////////////////////////////////////////////////
-std::vector<double> BinomialPMF(
-    std::size_t numTrials,
-    double successProbability);
+////////////////////////////////////////////////////////////
+std::vector<double> BinomialPMF(std::size_t numTrials, double successProbability);
 
 ////////////////////////////////////////////////////////////
 /// @brief Computes the Poisson-Binomial Probability Mass Function (PMF) for a set of independent probabilities.
@@ -169,10 +163,9 @@ std::vector<double> BinomialPMF(
 ///        Entries must lie in [0,1]; this condition is not checked.
 /// @return A vector of doubles representing the probability for each value from [0, N].
 ////////////////////////////////////////////////////////////
-std::vector<double> PoissonBinomialPMF(
-    const std::vector<double>& probabilities);
+std::vector<double> PoissonBinomialPMF(const std::vector<double>& probabilities);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Computes the mean and variance of the Normalized Importance Sampling (NIS) estimator.
 ///
 /// This function uses the following sufficient statistics:
@@ -192,7 +185,7 @@ std::vector<double> PoissonBinomialPMF(
 /// @param totalSqrWeightSum Sum \f$\sum_i w_i^2\f$.
 /// @param confidenceLevel Confidence level used for lower/upper confidence bounds.
 /// @return A tuple: {mean_NIS, variance_NIS, lowerCI, upperCI}
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 std::tuple<double, double, double, double> ComputeNISEstimators(
     double totalWeightSum,
     double totalWeightExpectSum,
@@ -201,7 +194,7 @@ std::tuple<double, double, double, double> ComputeNISEstimators(
     double totalSqrWeightSum,
     double confidenceLevel);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Computes the mean and variance of the standard Importance Sampling (IS) estimator.
 ///
 /// This function uses the following sufficient statistics:
@@ -219,7 +212,7 @@ std::tuple<double, double, double, double> ComputeNISEstimators(
 /// @param totalNumTrials Number of samples N.
 /// @param confidenceLevel Confidence level used for lower/upper confidence bounds.
 /// @return A tuple: {mean_IS, variance_IS, lowerCI, upperCI}
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 std::tuple<double, double, double, double> ComputeISEstimators(
     double weightMagnitude,
     double totalWeightExpectSum,
@@ -227,7 +220,7 @@ std::tuple<double, double, double, double> ComputeISEstimators(
     double totalNumTrials,
     double confidenceLevel);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Computes an IS estimator for the complementary observable @f$1-f@f$.
 ///
 /// Uses the stored moments of @f$f@f$ to form
@@ -243,7 +236,7 @@ std::tuple<double, double, double, double> ComputeISEstimators(
 /// @param totalNumTrials Number of sampled trials represented by the moments.
 /// @param confidenceLevel Two-sided confidence level, expressed as a percentage.
 /// @return A tuple: {mean complement, variance, lowerCI, upperCI}.
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 std::tuple<double, double, double, double> ComputeISComplementEstimators(
     double weightMagnitude,
     double totalWeightSum,
@@ -254,7 +247,7 @@ std::tuple<double, double, double, double> ComputeISComplementEstimators(
     double totalNumTrials,
     double confidenceLevel);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Selects the lower-variance direct or complemented IS fidelity estimate.
 ///
 /// Evaluates both the direct estimator of @f$f@f$ and one minus the direct estimator of
@@ -271,7 +264,7 @@ std::tuple<double, double, double, double> ComputeISComplementEstimators(
 /// @param totalNumTrials Number of sampled trials represented by the moments.
 /// @param confidenceLevel Two-sided confidence level, expressed as a percentage.
 /// @return A tuple: {mean fidelity, variance, lowerCI, upperCI}.
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 std::tuple<double, double, double, double> ComputeMinimumVarianceISEstimators(
     double weightMagnitude,
     double totalWeightSum,
@@ -282,7 +275,7 @@ std::tuple<double, double, double, double> ComputeMinimumVarianceISEstimators(
     double totalNumTrials,
     double confidenceLevel);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Computes a same-sample regression importance-sampling fidelity estimator.
 ///
 /// Uses the known identity @f$E[W]=1@f$ as a control variate and estimates the regression
@@ -302,7 +295,7 @@ std::tuple<double, double, double, double> ComputeMinimumVarianceISEstimators(
 /// @param totalNumTrials Number of sampled trials represented by the moments.
 /// @param confidenceLevel Two-sided confidence level, expressed as a percentage.
 /// @return A tuple: {mean fidelity, variance, lowerCI, upperCI}.
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 std::tuple<double, double, double, double> ComputeRegressionISEstimators(
     double weightMagnitude,
     double totalWeightSum,
@@ -313,7 +306,7 @@ std::tuple<double, double, double, double> ComputeRegressionISEstimators(
     double totalNumTrials,
     double confidenceLevel);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Relative half-width of a two-sided confidence interval about the mean.
 ///
 /// Returns @f$\max(|L-\mu|, |U-\mu|) / \max(|\mu|, \mathrm{meanMagnitudeFloor})@f$.
@@ -323,12 +316,8 @@ std::tuple<double, double, double, double> ComputeRegressionISEstimators(
 /// @param upperCI Upper confidence bound.
 /// @param meanMagnitudeFloor Minimum denominator magnitude.
 /// @return Relative CI width used for convergence checks.
-//////////////////////////////////////////////////////////////////////////////////////////////////
-double RelativeConfidenceIntervalWidth(
-    double mean,
-    double lowerCI,
-    double upperCI,
-    double meanMagnitudeFloor = 1e-12);
+////////////////////////////////////////////////////////////
+double RelativeConfidenceIntervalWidth(double mean, double lowerCI, double upperCI, double meanMagnitudeFloor = 1e-12);
 
 ////////////////////////////////////////////////////////////
 /// @brief Samples from the input data with or without replacement.
@@ -346,7 +335,7 @@ double RelativeConfidenceIntervalWidth(
 /// @param parallel An indicator of whether to run the function in parallel, if supported.
 /// @return Tuple of sampled values and their original input weights (ones for unweighted sampling).
 ////////////////////////////////////////////////////////////
-template<typename T>
+template <typename T>
 std::tuple<std::vector<T>, std::vector<double>> Sample(
     const std::vector<T>& data,
     std::size_t numSamples,
@@ -404,15 +393,16 @@ std::tuple<std::vector<T>, std::vector<double>> Sample(
         std::iota(indices.begin(), indices.end(), std::size_t{0});
 
         if (parallel) {
-          std::transform(std::execution::par_unseq, weights.begin(), weights.end(), modifiedWeights.begin(), [&](double w) {
-            if (w <= 0.0) {
-              return -std::numeric_limits<double>::infinity();
-            }
-            std::mt19937& gen = MakeThreadLocalRng();
-            std::uniform_real_distribution<double> dist(0.0, 1.0);
-            double u = std::max(dist(gen), std::numeric_limits<double>::min());
-            return std::log(u) / w;
-          });
+          std::transform(
+              std::execution::par_unseq, weights.begin(), weights.end(), modifiedWeights.begin(), [&](double w) {
+                if (w <= 0.0) {
+                  return -std::numeric_limits<double>::infinity();
+                }
+                std::mt19937& gen = MakeThreadLocalRng();
+                std::uniform_real_distribution<double> dist(0.0, 1.0);
+                double u = std::max(dist(gen), std::numeric_limits<double>::min());
+                return std::log(u) / w;
+              });
           std::sort(std::execution::par_unseq, indices.begin(), indices.end(), [&](std::size_t i, std::size_t j) {
             return modifiedWeights[i] > modifiedWeights[j];
           });

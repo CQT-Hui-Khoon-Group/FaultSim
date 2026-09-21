@@ -14,12 +14,10 @@
 /// The benchmark compares runtime, not final-state equivalence: inlined tableau errors
 /// follow operation-map iteration order, whereas frame errors precede each ideal cycle.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
-#include <gtest/gtest.h>
-#include <visualization_test_theme.hpp>
 #include <Simulation/Circuit/Random.hpp>
 #include <Simulation/Configurator/Configurator.hpp>
 #include <Simulation/Numerics/Statistics.hpp>
@@ -27,7 +25,6 @@
 #include <Simulation/Simulator/StabilizerState.hpp>
 #include <Simulation/Utility/Numeric.hpp>
 #include <Simulation/Visualization/Visualization.hpp>
-#include <test_paths.hpp>
 
 #include <chrono>
 #include <cmath>
@@ -35,49 +32,53 @@
 #include <execution>
 #include <filesystem>
 #include <fstream>
+#include <gtest/gtest.h>
 #include <iomanip>
 #include <iostream>
 #include <limits>
 #include <numeric>
 #include <random>
+#include <test_paths.hpp>
 #include <tuple>
 #include <vector>
-
-namespace {
+#include <visualization_test_theme.hpp>
 
 ////////////////////////////////////////////////////////////
 /// @brief Runtime sample mean, sample variance, and a normal confidence interval for the mean.
 ////////////////////////////////////////////////////////////
-struct MeanAndCI {
-  ////////////////////////////////////////////////////////////
-  /// @brief Mean runtime in seconds.
-  ////////////////////////////////////////////////////////////
-  double mean = 0.0;
-  ////////////////////////////////////////////////////////////
-  /// @brief Lower normal confidence bound for the mean runtime, in seconds.
-  ////////////////////////////////////////////////////////////
-  double lower = 0.0;
-  ////////////////////////////////////////////////////////////
-  /// @brief Upper normal confidence bound for the mean runtime, in seconds.
-  ////////////////////////////////////////////////////////////
-  double upper = 0.0;
-  ////////////////////////////////////////////////////////////
-  /// @brief Sample variance of individual runtimes, in squared seconds.
-  ////////////////////////////////////////////////////////////
-  double sampleVariance = 0.0;
+struct TestPauliFramePerformanceMeanAndCI {
+    ////////////////////////////////////////////////////////////
+    /// @brief Mean runtime in seconds.
+    ////////////////////////////////////////////////////////////
+    double mean = 0.0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Lower normal confidence bound for the mean runtime, in seconds.
+    ////////////////////////////////////////////////////////////
+    double lower = 0.0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Upper normal confidence bound for the mean runtime, in seconds.
+    ////////////////////////////////////////////////////////////
+    double upper = 0.0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Sample variance of individual runtimes, in squared seconds.
+    ////////////////////////////////////////////////////////////
+    double sampleVariance = 0.0;
 };
 
-/////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Compute the mean, sample variance, and two-sided normal-approximation CI.
 ///
 /// @param samples Per-trial runtime samples (seconds).
 /// @param zScore Quantile of the standard normal for the desired confidence level.
 /// @return Aggregated statistics; zero-initialised when @p samples is empty.
-/////////////////////////////////////////////////////////////
-MeanAndCI ComputeMeanAndCI(
+////////////////////////////////////////////////////////////
+static TestPauliFramePerformanceMeanAndCI TestPauliFramePerformanceComputeMeanAndCI(
     const std::vector<double>& samples,
     double zScore) {
-  MeanAndCI out;
+  TestPauliFramePerformanceMeanAndCI out;
   if (samples.empty()) {
     return out;
   }
@@ -95,7 +96,7 @@ MeanAndCI ComputeMeanAndCI(
   return out;
 }
 
-/////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Coerce the lower CI bound to a strictly positive, finite value.
 ///
 /// Gnuplot's log y-scale rejects zero or negative band edges (yields NaN); this
@@ -106,11 +107,8 @@ MeanAndCI ComputeMeanAndCI(
 /// @param mean Sample mean (used as a positive reference scale).
 /// @param upperCI Raw upper confidence bound.
 /// @return A finite, positive lower edge suitable for log-scaled plotting.
-/////////////////////////////////////////////////////////////
-double ClampLowerForLogPlot(
-    double lowerCI,
-    double mean,
-    double upperCI) {
+////////////////////////////////////////////////////////////
+static double TestPauliFramePerformanceClampLowerForLogPlot(double lowerCI, double mean, double upperCI) {
   constexpr double positiveFloor = 1e-300;
   double lo = lowerCI;
   if (!std::isfinite(lo) || lo <= 0.0) {
@@ -129,22 +127,24 @@ double ClampLowerForLogPlot(
 ////////////////////////////////////////////////////////////
 /// @brief Single-qubit Pauli fault assigned to a benchmark circuit cycle.
 ////////////////////////////////////////////////////////////
-struct FaultLocation {
-  ////////////////////////////////////////////////////////////
-  /// @brief Zero-based circuit cycle at which this Pauli fault is applied.
-  ////////////////////////////////////////////////////////////
-  std::size_t cycleIndex = 0;
-  ////////////////////////////////////////////////////////////
-  /// @brief Zero-based target qubit for this Pauli fault.
-  ////////////////////////////////////////////////////////////
-  std::size_t qubit = 0;
-  ////////////////////////////////////////////////////////////
-  /// @brief Single-qubit Pauli fault label.
-  ////////////////////////////////////////////////////////////
-  char pauli = 'I';
+struct TestPauliFramePerformanceFaultLocation {
+    ////////////////////////////////////////////////////////////
+    /// @brief Zero-based circuit cycle at which this Pauli fault is applied.
+    ////////////////////////////////////////////////////////////
+    std::size_t cycleIndex = 0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Zero-based target qubit for this Pauli fault.
+    ////////////////////////////////////////////////////////////
+    std::size_t qubit = 0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Single-qubit Pauli fault label.
+    ////////////////////////////////////////////////////////////
+    char pauli = 'I';
 };
 
-/////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Sample @p numFaults Pauli error locations spread over the circuit.
 ///
 /// Locations are drawn uniformly with replacement over `(cycle, qubit)` pairs in the
@@ -157,13 +157,13 @@ struct FaultLocation {
 /// @param numFaults Total number of Pauli errors to inject.
 /// @param seed PRNG seed used for both location and Pauli-letter sampling.
 /// @return Sampled fault locations in unspecified order.
-/////////////////////////////////////////////////////////////
-std::vector<FaultLocation> SampleFaultLocations(
+////////////////////////////////////////////////////////////
+static std::vector<TestPauliFramePerformanceFaultLocation> TestPauliFramePerformanceSampleFaultLocations(
     const CircuitLayout& baseline,
     std::size_t numQubits,
     std::size_t numFaults,
     std::uint64_t seed) {
-  std::vector<FaultLocation> faults;
+  std::vector<TestPauliFramePerformanceFaultLocation> faults;
   if (baseline.empty() || numQubits == 0 || numFaults == 0) {
     return faults;
   }
@@ -172,12 +172,13 @@ std::vector<FaultLocation> SampleFaultLocations(
   std::uniform_int_distribution<std::size_t> cycleDist(0, baseline.size() - 1);
   std::uniform_int_distribution<std::size_t> qubitDist(0, numQubits - 1);
   std::uniform_int_distribution<int> pauliDist(0, 2);
+
   ////////////////////////////////////////////////////////////
   /// @brief Nonidentity Pauli labels used to generate benchmark fault operations.
   ////////////////////////////////////////////////////////////
   static constexpr char pauliLetters[3] = {'X', 'Y', 'Z'};
   for (std::size_t i = 0; i < numFaults; ++i) {
-    FaultLocation f;
+    TestPauliFramePerformanceFaultLocation f;
     f.cycleIndex = cycleDist(rng);
     f.qubit = qubitDist(rng);
     f.pauli = pauliLetters[pauliDist(rng)];
@@ -186,7 +187,7 @@ std::vector<FaultLocation> SampleFaultLocations(
   return faults;
 }
 
-/////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Build a deep copy of @p baseline with Pauli errors inlined as gates.
 ///
 /// Each fault is appended into the matching cycle's `InstructionCycle` under the
@@ -196,35 +197,34 @@ std::vector<FaultLocation> SampleFaultLocations(
 /// @param baseline Baseline Clifford circuit (unchanged).
 /// @param faults Faults sampled by `SampleFaultLocations`.
 /// @return Augmented circuit with the same number of cycles as @p baseline.
-/////////////////////////////////////////////////////////////
-CircuitLayout BuildAugmentedCircuit(
+////////////////////////////////////////////////////////////
+static CircuitLayout TestPauliFramePerformanceBuildAugmentedCircuit(
     const CircuitLayout& baseline,
-    const std::vector<FaultLocation>& faults) {
+    const std::vector<TestPauliFramePerformanceFaultLocation>& faults) {
   CircuitLayout augmented = baseline;
   for (const auto& fault : faults) {
     if (fault.cycleIndex >= augmented.size()) {
       continue;
     }
     const std::string label(1, fault.pauli);
-    const std::uint16_t qb = CheckedIntegerCast<std::uint16_t>(
-        fault.qubit,
-        "PauliFramePerformance fault qubit coordinate");
+    const std::uint16_t qb =
+        CheckedIntegerCast<std::uint16_t>(fault.qubit, "PauliFramePerformance fault qubit coordinate");
     augmented[fault.cycleIndex][label].push_back(QubitCoordinates{qb});
   }
   return augmented;
 }
 
-/////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Group fault locations by cycle index for the Pauli-frame walk.
 ///
 /// @param baseline Baseline Clifford circuit (used only for size).
 /// @param faults Faults sampled by `SampleFaultLocations`.
 /// @return Per-cycle fault lists; the outer vector has size `baseline.size()`.
-/////////////////////////////////////////////////////////////
-std::vector<std::vector<FaultLocation>> BucketFaultsByCycle(
+////////////////////////////////////////////////////////////
+static std::vector<std::vector<TestPauliFramePerformanceFaultLocation>> TestPauliFramePerformanceBucketFaultsByCycle(
     const CircuitLayout& baseline,
-    const std::vector<FaultLocation>& faults) {
-  std::vector<std::vector<FaultLocation>> buckets(baseline.size());
+    const std::vector<TestPauliFramePerformanceFaultLocation>& faults) {
+  std::vector<std::vector<TestPauliFramePerformanceFaultLocation>> buckets(baseline.size());
   for (const auto& fault : faults) {
     if (fault.cycleIndex >= buckets.size()) {
       continue;
@@ -233,8 +233,6 @@ std::vector<std::vector<FaultLocation>> BucketFaultsByCycle(
   }
   return buckets;
 }
-
-}  // namespace
 
 ////////////////////////////////////////////////////////////
 /// @test Benchmark tableau simulation with inserted Paulis vs. Pauli-frame propagation.
@@ -247,11 +245,9 @@ TEST(PauliFramePerformance, BenchmarkVsTableauWithPauliErrors) {
   ApplyTestPathRedirects();
 
   const bool verbose =
-      (std::getenv("FAULTSIM_TEST_DEBUG") != nullptr) ||
-      (std::getenv("FAULTSIM_PERF_VERBOSE") != nullptr);
+      ((std::getenv("FAULTSIM_TEST_DEBUG") != nullptr) || (std::getenv("FAULTSIM_PERF_VERBOSE") != nullptr));
 
-  const std::vector<std::size_t> qubitCounts =
-      {1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048};
+  const std::vector<std::size_t> qubitCounts = {1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048};
   const std::size_t numTrials = 100;
   const double confidenceLevel = 99.0;
   const double stopThresholdSeconds = 0.1;
@@ -275,7 +271,7 @@ TEST(PauliFramePerformance, BenchmarkVsTableauWithPauliErrors) {
 
   const double zScore = NormalDistributionQuantile(confidenceLevel);
 
-  std::vector<std::tuple<std::size_t, MeanAndCI, MeanAndCI>> rows;
+  std::vector<std::tuple<std::size_t, TestPauliFramePerformanceMeanAndCI, TestPauliFramePerformanceMeanAndCI>> rows;
   rows.reserve(qubitCounts.size());
 
   for (std::size_t numQubits : qubitCounts) {
@@ -288,87 +284,85 @@ TEST(PauliFramePerformance, BenchmarkVsTableauWithPauliErrors) {
       baseline = Random::GenerateRandomUniformCliffordCircuit(numQubits, numQubits, false);
     } catch (const std::exception& e) {
       if (verbose) {
-        std::cerr << "  Warning: Failed to generate circuit for " << numQubits
-                  << " qubits: " << e.what() << std::endl;
+        std::cerr << "  Warning: Failed to generate circuit for " << numQubits << " qubits: " << e.what() << std::endl;
       }
       continue;
     }
 
-    const std::vector<FaultLocation> faults =
-        SampleFaultLocations(baseline, numQubits, numQubits, faultSeed);
-    const CircuitLayout augmented = BuildAugmentedCircuit(baseline, faults);
-    const std::vector<std::vector<FaultLocation>> faultsByCycle =
-        BucketFaultsByCycle(baseline, faults);
+    const std::vector<TestPauliFramePerformanceFaultLocation> faults =
+        TestPauliFramePerformanceSampleFaultLocations(baseline, numQubits, numQubits, faultSeed);
+    const CircuitLayout augmented = TestPauliFramePerformanceBuildAugmentedCircuit(baseline, faults);
+    const std::vector<std::vector<TestPauliFramePerformanceFaultLocation>> faultsByCycle =
+        TestPauliFramePerformanceBucketFaultsByCycle(baseline, faults);
 
     std::vector<std::size_t> trialIndices(numTrials);
     std::iota(trialIndices.begin(), trialIndices.end(), std::size_t{0});
 
     std::vector<double> tableauRuntimes(numTrials);
-    std::for_each(std::execution::par_unseq, trialIndices.begin(), trialIndices.end(),
-      [&](std::size_t trialIdx) {
-        StabilizerState state(numQubits);
+    std::for_each(std::execution::par_unseq, trialIndices.begin(), trialIndices.end(), [&](std::size_t trialIdx) {
+      StabilizerState state(numQubits);
 
-        auto start = std::chrono::high_resolution_clock::now();
+      auto start = std::chrono::high_resolution_clock::now();
 
-        state.Evolve(augmented);
+      state.Evolve(augmented);
 
-        auto end = std::chrono::high_resolution_clock::now();
+      auto end = std::chrono::high_resolution_clock::now();
 
-        auto duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start);
-        tableauRuntimes[trialIdx] = duration.count() / 1e9;
-      });
+      auto duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start);
+      tableauRuntimes[trialIdx] = duration.count() / 1e9;
+    });
 
     std::vector<double> frameRuntimes(numTrials);
-    std::for_each(std::execution::par_unseq, trialIndices.begin(), trialIndices.end(),
-      [&](std::size_t trialIdx) {
-        PauliFrame frame(numQubits);
+    std::for_each(std::execution::par_unseq, trialIndices.begin(), trialIndices.end(), [&](std::size_t trialIdx) {
+      PauliFrame frame(numQubits);
 
-        auto start = std::chrono::high_resolution_clock::now();
+      auto start = std::chrono::high_resolution_clock::now();
 
-        for (std::size_t cycleIdx = 0; cycleIdx < baseline.size(); ++cycleIdx) {
-          for (const auto& fault : faultsByCycle[cycleIdx]) {
-            const std::uint16_t qb = CheckedIntegerCast<std::uint16_t>(
-                fault.qubit,
-                "PauliFramePerformance fault qubit coordinate");
-            const std::vector<QubitCoordinates> target{QubitCoordinates{qb}};
-            switch (fault.pauli) {
-              case 'X': frame.ToggleX(target); break;
-              case 'Y': frame.ToggleY(target); break;
-              case 'Z': frame.ToggleZ(target); break;
-              default: break;
-            }
+      for (std::size_t cycleIdx = 0; cycleIdx < baseline.size(); ++cycleIdx) {
+        for (const auto& fault : faultsByCycle[cycleIdx]) {
+          const std::uint16_t qb =
+              CheckedIntegerCast<std::uint16_t>(fault.qubit, "PauliFramePerformance fault qubit coordinate");
+          const std::vector<QubitCoordinates> target{QubitCoordinates{qb}};
+          switch (fault.pauli) {
+            case 'X':
+              frame.ToggleX(target);
+              break;
+            case 'Y':
+              frame.ToggleY(target);
+              break;
+            case 'Z':
+              frame.ToggleZ(target);
+              break;
+            default:
+              break;
           }
-          frame.ApplyInstructionCycle(baseline[cycleIdx]);
         }
+        frame.ApplyInstructionCycle(baseline[cycleIdx]);
+      }
 
-        auto end = std::chrono::high_resolution_clock::now();
+      auto end = std::chrono::high_resolution_clock::now();
 
-        auto duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start);
-        frameRuntimes[trialIdx] = duration.count() / 1e9;
-      });
+      auto duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start);
+      frameRuntimes[trialIdx] = duration.count() / 1e9;
+    });
 
-    const MeanAndCI tableauStats = ComputeMeanAndCI(tableauRuntimes, zScore);
-    const MeanAndCI frameStats = ComputeMeanAndCI(frameRuntimes, zScore);
+    const TestPauliFramePerformanceMeanAndCI tableauStats =
+        TestPauliFramePerformanceComputeMeanAndCI(tableauRuntimes, zScore);
+    const TestPauliFramePerformanceMeanAndCI frameStats =
+        TestPauliFramePerformanceComputeMeanAndCI(frameRuntimes, zScore);
 
-    dataStream << numQubits
-               << " " << tableauStats.mean
-               << " " << tableauStats.sampleVariance
-               << " " << tableauStats.lower
-               << " " << tableauStats.upper
-               << " " << frameStats.mean
-               << " " << frameStats.sampleVariance
-               << " " << frameStats.lower
-               << " " << frameStats.upper
-               << "\n";
+    dataStream << numQubits << " " << tableauStats.mean << " " << tableauStats.sampleVariance << " "
+               << tableauStats.lower << " " << tableauStats.upper << " " << frameStats.mean << " "
+               << frameStats.sampleVariance << " " << frameStats.lower << " " << frameStats.upper << "\n";
     dataStream.flush();
 
     rows.emplace_back(numQubits, tableauStats, frameStats);
 
     if (verbose) {
-      std::cout << "  Tableau mean: " << tableauStats.mean << " s, CI: ["
-                << tableauStats.lower << ", " << tableauStats.upper << "] s\n";
-      std::cout << "  Frame   mean: " << frameStats.mean << " s, CI: ["
-                << frameStats.lower << ", " << frameStats.upper << "] s" << std::endl;
+      std::cout << "  Tableau mean: " << tableauStats.mean << " s, CI: [" << tableauStats.lower << ", "
+                << tableauStats.upper << "] s\n";
+      std::cout << "  Frame   mean: " << frameStats.mean << " s, CI: [" << frameStats.lower << ", " << frameStats.upper
+                << "] s" << std::endl;
     }
 
     if (tableauStats.mean >= stopThresholdSeconds || frameStats.mean >= stopThresholdSeconds) {
@@ -400,22 +394,16 @@ TEST(PauliFramePerformance, BenchmarkVsTableauWithPauliErrors) {
   plotDataStream << "# QubitCount TableauMean TableauLower TableauUpper FrameMean FrameLower FrameUpper\n";
   plotDataStream << std::scientific << std::setprecision(15);
   for (const auto& [n, tab, frm] : rows) {
-    double tabLower = ClampLowerForLogPlot(tab.lower, tab.mean, tab.upper);
-    double tabUpper = std::isfinite(tab.upper) && tab.upper > 0.0
-                          ? std::max(tab.upper, tabLower * 1.0000001)
-                          : std::max(tab.mean, tabLower) * 1.0001;
-    double frmLower = ClampLowerForLogPlot(frm.lower, frm.mean, frm.upper);
-    double frmUpper = std::isfinite(frm.upper) && frm.upper > 0.0
-                          ? std::max(frm.upper, frmLower * 1.0000001)
-                          : std::max(frm.mean, frmLower) * 1.0001;
-    plotDataStream << n
-                   << " " << tab.mean
-                   << " " << tabLower
-                   << " " << tabUpper
-                   << " " << frm.mean
-                   << " " << frmLower
-                   << " " << frmUpper
-                   << "\n";
+    double tabLower = TestPauliFramePerformanceClampLowerForLogPlot(tab.lower, tab.mean, tab.upper);
+    double tabUpper =
+        ((std::isfinite(tab.upper) && tab.upper > 0.0) ? std::max(tab.upper, tabLower * 1.0000001)
+                                                       : std::max(tab.mean, tabLower) * 1.0001);
+    double frmLower = TestPauliFramePerformanceClampLowerForLogPlot(frm.lower, frm.mean, frm.upper);
+    double frmUpper =
+        ((std::isfinite(frm.upper) && frm.upper > 0.0) ? std::max(frm.upper, frmLower * 1.0000001)
+                                                       : std::max(frm.mean, frmLower) * 1.0001);
+    plotDataStream << n << " " << tab.mean << " " << tabLower << " " << tabUpper << " " << frm.mean << " " << frmLower
+                   << " " << frmUpper << "\n";
   }
   plotDataStream.close();
 
@@ -434,14 +422,10 @@ TEST(PauliFramePerformance, BenchmarkVsTableauWithPauliErrors) {
   plotConfig.plotFont = "Arial,32";
   plotConfig.plotSize = "3240,1440";
 
-  plotConfig.dataFileInfo.emplace_back(
-      plotDataFile.string(), "1:3:4", "", "#FF6666", -1);
-  plotConfig.dataFileInfo.emplace_back(
-      plotDataFile.string(), "1:6:7", "", "#6699FF", -1);
-  plotConfig.dataFileInfo.emplace_back(
-      plotDataFile.string(), "1:2", "Tableau (with Paulis)", "#D62728", 1);
-  plotConfig.dataFileInfo.emplace_back(
-      plotDataFile.string(), "1:5", "Pauli-Frame Propagation", "#1F77B4", 2);
+  plotConfig.dataFileInfo.emplace_back(plotDataFile.string(), "1:3:4", "", "#FF6666", -1);
+  plotConfig.dataFileInfo.emplace_back(plotDataFile.string(), "1:6:7", "", "#6699FF", -1);
+  plotConfig.dataFileInfo.emplace_back(plotDataFile.string(), "1:2", "Tableau (with Paulis)", "#D62728", 1);
+  plotConfig.dataFileInfo.emplace_back(plotDataFile.string(), "1:5", "Pauli-Frame Propagation", "#1F77B4", 2);
 
   try {
     ExecuteGnuplotCommand(BuildGnuplotCommand(plotConfig));

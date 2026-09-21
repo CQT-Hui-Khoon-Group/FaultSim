@@ -6,7 +6,7 @@
 /// The Unitary class introduces rotation noise along a specified axis
 /// or a random rotation based on saved or generated angles.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -32,9 +32,7 @@ class Unitary : public ChannelBase {
     /// @param channelArgs Normalized argument string inside the channel parentheses.
     /// @param noiseRange Configured physical noise-parameter range used by channel-strength solvers.
     ////////////////////////////////////////////////////////////
-    Unitary(
-        const std::string& channelArgs,
-        const std::tuple<double, double, std::size_t>& noiseRange);
+    Unitary(const std::string& channelArgs, const std::tuple<double, double, std::size_t>& noiseRange);
 
     ////////////////////////////////////////////////////////////
     /// @brief Normalizes the argument format for the Unitary channel.
@@ -70,9 +68,7 @@ class Unitary : public ChannelBase {
     /// @throws std::invalid_argument If the target is outside @f$[0,1]@f$.
     /// @throws std::runtime_error If the target is unreachable.
     ////////////////////////////////////////////////////////////
-    double ComputeChannelStrengthAtTargetInfidelity(
-        double targetInfidelity,
-        std::size_t numQubits) const override;
+    double ComputeChannelStrengthAtTargetInfidelity(double targetInfidelity, std::size_t numQubits) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Calculates the rotation strength that produces a
@@ -88,9 +84,8 @@ class Unitary : public ChannelBase {
     /// @throws std::invalid_argument If the target is outside @f$[0,1]@f$.
     /// @throws std::runtime_error If the target is unreachable.
     ////////////////////////////////////////////////////////////
-    double ComputeChannelStrengthAtTargetAverageInfidelity(
-        double targetInfidelity,
-        std::size_t numQubits) const override;
+    double ComputeChannelStrengthAtTargetAverageInfidelity(double targetInfidelity, std::size_t numQubits)
+        const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Resolves a configured AVG or WRST metric value to
@@ -103,10 +98,8 @@ class Unitary : public ChannelBase {
     /// @throws std::invalid_argument If the metric identifier or value is invalid.
     /// @throws std::runtime_error If the requested metric is unreachable.
     ////////////////////////////////////////////////////////////
-    double ResolveChannelInfidelity(
-        double noiseParameter,
-        std::size_t numQubits,
-        const std::string& physicalMetric) const override;
+    double ResolveChannelInfidelity(double noiseParameter, std::size_t numQubits, const std::string& physicalMetric)
+        const override;
 
   private:
     ////////////////////////////////////////////////////////////
@@ -120,8 +113,7 @@ class Unitary : public ChannelBase {
     /// @return Generator eigenvalues.
     /// @throws std::invalid_argument For unsupported arity.
     ////////////////////////////////////////////////////////////
-    std::vector<double> CalculateGeneratorEigenvalues(
-        std::size_t numQubits) const;
+    std::vector<double> CalculateGeneratorEigenvalues(std::size_t numQubits) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Calculates exact WRST infidelity at a rotation
@@ -135,9 +127,7 @@ class Unitary : public ChannelBase {
     /// @throws std::runtime_error If the generator spectrum is invalid or
     ///         leaves the supported monotone unit-circle branch.
     ////////////////////////////////////////////////////////////
-    double CalculateWrstInfidelityAtStrength(
-        double channelStrength,
-        std::size_t numQubits) const;
+    double CalculateWrstInfidelityAtStrength(double channelStrength, std::size_t numQubits) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Calculates exact AVG infidelity at a rotation
@@ -149,38 +139,36 @@ class Unitary : public ChannelBase {
     /// @throws std::invalid_argument If the arity is unsupported or strength
     ///         lies outside @f$[0,\pi]@f$.
     ////////////////////////////////////////////////////////////
-    double CalculateAverageInfidelityAtStrength(
-        double channelStrength,
-        std::size_t numQubits) const;
+    double CalculateAverageInfidelityAtStrength(double channelStrength, std::size_t numQubits) const;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Polar rotation angle for random unitary channels.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     double theta;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Azimuthal rotation angle for random unitary channels.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     double phi;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Base rotation argument used for random-axis seed files.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::string rotationSeedArgs;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Normalized weight for @f$A\otimes I@f$ generator terms.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     double twoQubitAIWeight = 0.0;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Normalized weight for @f$I\otimes A@f$ generator terms.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     double twoQubitIAWeight = 0.0;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Normalized weight for @f$A\otimes A@f$ generator terms.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     double twoQubitAAWeight = 1.0;
 
     ////////////////////////////////////////////////////////////
@@ -189,8 +177,7 @@ class Unitary : public ChannelBase {
     ///
     /// @param args Normalized axis/cache index, optionally followed by AI|IA|AA integer weights.
     ////////////////////////////////////////////////////////////
-    void ParseRotation(
-        const std::string& args);
+    void ParseRotation(const std::string& args);
 
     ////////////////////////////////////////////////////////////
     /// @brief Loads or generates random angles for rotation,
@@ -208,6 +195,7 @@ class Unitary : public ChannelBase {
     /// Proposes theta and phi from scaled normal samples, not a uniform sphere distribution.
     /// Checks both arities and tests restricted-distribution normalization and nonzero negativity
     /// on a fixed infidelity grid. Successful stable regions are retained in memory.
+    ///
     /// @throws std::runtime_error If no candidate passes within the attempt limit.
     ////////////////////////////////////////////////////////////
     void GenerateRandomRotation();
@@ -224,9 +212,7 @@ class Unitary : public ChannelBase {
     /// @param numQubits The number of qubits in the channel.
     /// @return A vector of Kraus operators as complex matrices with dimension d x d.
     ////////////////////////////////////////////////////////////
-    std::vector<Eigen::MatrixXcd> GenerateKrausOperators(
-        double channelStrength,
-        std::size_t numQubits) const override;
+    std::vector<Eigen::MatrixXcd> GenerateKrausOperators(double channelStrength, std::size_t numQubits) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Creates a copy of the current Unitary object.

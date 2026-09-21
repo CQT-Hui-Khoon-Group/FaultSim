@@ -6,7 +6,7 @@
 /// which implements an amplitude damping noise model as a derived
 /// class of ChannelBase.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -19,7 +19,9 @@
 AmplitudeDamping::AmplitudeDamping(
     const std::string& channelArgs,
     const std::tuple<double, double, std::size_t>& noiseRange)
-    : ChannelBase(ConstructParameterizedIdentifier("AmplitudeDamping", NormalizeArgumentFormat(channelArgs)), noiseRange) {
+    : ChannelBase(
+          ConstructParameterizedIdentifier("AmplitudeDamping", NormalizeArgumentFormat(channelArgs)),
+          noiseRange) {
   ParseAndFormatChannelArgs(channelArgs, this);
 }
 
@@ -27,9 +29,8 @@ std::string AmplitudeDamping::NormalizeArgumentFormat(const std::string& encodin
   return ParseAndFormatChannelArgs(encodingArgs, nullptr);
 }
 
-std::vector<Eigen::MatrixXcd> AmplitudeDamping::GenerateKrausOperators(
-    double dampingStrength,
-    std::size_t numQubits) const {
+std::vector<Eigen::MatrixXcd> AmplitudeDamping::GenerateKrausOperators(double dampingStrength, std::size_t numQubits)
+    const {
   if (numQubits == 1) {
     return BuildSingleQubitAmplitudeDampingKraus(dampingStrength);
   }
@@ -39,13 +40,7 @@ std::vector<Eigen::MatrixXcd> AmplitudeDamping::GenerateKrausOperators(
       return BuildTensorTwoQubitAmplitudeDampingKraus(dampingStrength, tensorModifier);
     }
     if (argMode == AmplitudeDampingArgMode::generalRates) {
-      return BuildGeneralTwoQubitAmplitudeDampingKraus(
-          dampingStrength,
-          r01to00,
-          r10to00,
-          r11to10,
-          r11to01,
-          r11to00);
+      return BuildGeneralTwoQubitAmplitudeDampingKraus(dampingStrength, r01to00, r10to00, r11to10, r11to01, r11to00);
     }
     return ExtendChannel(BuildSingleQubitAmplitudeDampingKraus(dampingStrength), numQubits);
   }
@@ -63,9 +58,7 @@ std::unique_ptr<ChannelBase> AmplitudeDamping::Clone() const {
   return std::make_unique<AmplitudeDamping>(*this);
 }
 
-std::string AmplitudeDamping::ParseAndFormatChannelArgs(
-    const std::string& encodingArgs,
-    AmplitudeDamping* channel) {
+std::string AmplitudeDamping::ParseAndFormatChannelArgs(const std::string& encodingArgs, AmplitudeDamping* channel) {
   const std::string normalizedArgs = RemoveWhitespace(encodingArgs);
 
   if (normalizedArgs.empty()) {
@@ -122,14 +115,11 @@ std::string AmplitudeDamping::ParseAndFormatChannelArgs(
       channel->r11to00 = rate11to00;
     }
 
-    return FormatRate(rate01to00) + "|" + FormatRate(rate10to00) + "|" +
-        FormatRate(rate11to10) + "|" + FormatRate(rate11to01) + "|" +
-        FormatRate(rate11to00);
+    return FormatRate(rate01to00) + "|" + FormatRate(rate10to00) + "|" + FormatRate(rate11to10) + "|" +
+        FormatRate(rate11to01) + "|" + FormatRate(rate11to00);
   }
 
-  const double modifier = ParseNonNegativeFloatingPoint(
-      normalizedArgs,
-      "AmplitudeDamping tensor modifier");
+  const double modifier = ParseNonNegativeFloatingPoint(normalizedArgs, "AmplitudeDamping tensor modifier");
   if (channel != nullptr) {
     channel->argMode = AmplitudeDampingArgMode::tensorModifier;
     channel->tensorModifier = modifier;
@@ -157,11 +147,9 @@ std::string AmplitudeDamping::FormatRate(double value) {
   return formatted;
 }
 
-std::vector<Eigen::MatrixXcd> AmplitudeDamping::BuildSingleQubitAmplitudeDampingKraus(
-    double gamma) {
+std::vector<Eigen::MatrixXcd> AmplitudeDamping::BuildSingleQubitAmplitudeDampingKraus(double gamma) {
   if (gamma < 0.0 || gamma > 1.0) {
-    throw std::invalid_argument(
-        "AmplitudeDamping::BuildSingleQubitAmplitudeDampingKraus: gamma must be in [0, 1].");
+    throw std::invalid_argument("AmplitudeDamping::BuildSingleQubitAmplitudeDampingKraus: gamma must be in [0, 1].");
   }
 
   const double noJumpExcitedAmplitude = std::sqrt(1.0 - gamma);
@@ -200,8 +188,7 @@ std::vector<Eigen::MatrixXcd> AmplitudeDamping::BuildGeneralTwoQubitAmplitudeDam
   const double probability11to10 = gamma * rate11to10;
   const double probability11to01 = gamma * rate11to01;
   const double probability11to00 = gamma * rate11to00;
-  const double probability11Total =
-      probability11to10 + probability11to01 + probability11to00;
+  const double probability11Total = probability11to10 + probability11to01 + probability11to00;
 
   if (probability01to00 > 1.0 || probability10to00 > 1.0 || probability11Total > 1.0) {
     throw std::invalid_argument(
@@ -213,9 +200,7 @@ std::vector<Eigen::MatrixXcd> AmplitudeDamping::BuildGeneralTwoQubitAmplitudeDam
   krausOperators.reserve(6);
 
   krausOperators.push_back(
-      PROJ_00_2Q +
-      std::sqrt(1.0 - probability01to00) * PROJ_01_2Q +
-      std::sqrt(1.0 - probability10to00) * PROJ_10_2Q +
+      PROJ_00_2Q + std::sqrt(1.0 - probability01to00) * PROJ_01_2Q + std::sqrt(1.0 - probability10to00) * PROJ_10_2Q +
       std::sqrt(1.0 - probability11Total) * PROJ_11_2Q);
 
   if (rate01to00 > 0.0) {

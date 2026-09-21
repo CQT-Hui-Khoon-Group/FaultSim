@@ -1,6 +1,13 @@
 ////////////////////////////////////////////////////////////
 /// @file test_steane_css_initialization.cpp
 /// @brief Verifies CSS-style Steane logical initialization (product prep + dual syndromes).
+///
+/// Checks product-state preparation followed by complementary CSS syndrome
+/// measurements. The resulting logical states are validated through stabilizers
+/// and observables rather than only their computational-basis probabilities.
+///
+/// Author: Mark Myers II with the aid of Codex
+/// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
 #include <Simulation/Decoding/Decoding.hpp>
@@ -9,20 +16,18 @@
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Utility/Utility.hpp>
 
-#include <gtest/gtest.h>
-#include <test_paths.hpp>
-
 #include <array>
 #include <cstdint>
+#include <gtest/gtest.h>
 #include <string>
+#include <test_paths.hpp>
 #include <vector>
-
-namespace {
 
 ////////////////////////////////////////////////////////////
 /// @brief Logical block identifier used by the Steane fixture.
 ////////////////////////////////////////////////////////////
 constexpr int STEANE_BLOCK_ID = 0;
+
 ////////////////////////////////////////////////////////////
 /// @brief Seven data qubits plus four syndrome ancillas.
 ////////////////////////////////////////////////////////////
@@ -33,7 +38,7 @@ constexpr std::uint64_t STEANE_PHYSICAL_QUBIT_COUNT = 11;
 ///
 /// @return One-cycle identity body.
 ////////////////////////////////////////////////////////////
-CircuitLayout BuildSingleQubitIdentityBody() {
+static CircuitLayout TestSteaneCssInitializationBuildSingleQubitIdentityBody() {
   return {{{"I", {{0}}}}};
 }
 
@@ -43,11 +48,9 @@ CircuitLayout BuildSingleQubitIdentityBody() {
 /// @param prepLabel Signed Pauli preparation label.
 /// @return Two-cycle logical layout.
 ////////////////////////////////////////////////////////////
-CircuitLayout BuildLogicalCircuitWithResetAndIdentityBody(
+static CircuitLayout TestSteaneCssInitializationBuildLogicalCircuitWithResetAndIdentityBody(
     const std::string& prepLabel) {
-  return {
-      {{{INITIALIZATION_OPERATIONS.at(prepLabel), {{0}}}}},
-      {{{"I", {{0}}}}}};
+  return {{{{INITIALIZATION_OPERATIONS.at(prepLabel), {{0}}}}}, {{{"I", {{0}}}}}};
 }
 
 ////////////////////////////////////////////////////////////
@@ -55,7 +58,7 @@ CircuitLayout BuildLogicalCircuitWithResetAndIdentityBody(
 ///
 /// @return Zero-strength noise object.
 ////////////////////////////////////////////////////////////
-Noise MakeNoiselessDepolarizing() {
+static Noise TestSteaneCssInitializationMakeNoiselessDepolarizing() {
   const std::tuple<double, double, std::size_t> noiseRange{0.0, 0.0, 1};
   Noise noise("Depolarizing[CodeCapacity]", noiseRange);
   noise.localization().UpdateNoiseParameter(0.0, 0);
@@ -68,8 +71,7 @@ Noise MakeNoiselessDepolarizing() {
 /// @param prepLabel Signed Pauli preparation label.
 /// @return Preparation map; +Z uses the implicit empty representation.
 ////////////////////////////////////////////////////////////
-PauliEigenstate BuildLogicalPrepState(
-    const std::string& prepLabel) {
+static PauliEigenstate TestSteaneCssInitializationBuildLogicalPrepState(const std::string& prepLabel) {
   PauliEigenstate initializationState;
   if (prepLabel == "+Z") {
     return initializationState;
@@ -86,8 +88,7 @@ PauliEigenstate BuildLogicalPrepState(
 /// @param pauliLabel Signed Pauli label.
 /// @return Observable acting on the configured Steane block.
 ////////////////////////////////////////////////////////////
-PauliOperator BuildPauliObservableFromLabel(
-    const std::string& pauliLabel) {
+static PauliOperator TestSteaneCssInitializationBuildPauliObservableFromLabel(const std::string& pauliLabel) {
   PauliOperator observable{pauliLabel[0] == '-', {}};
   observable.second[{static_cast<std::uint16_t>(STEANE_BLOCK_ID)}] = pauliLabel[1];
   return observable;
@@ -99,8 +100,7 @@ PauliOperator BuildPauliObservableFromLabel(
 /// @param encoding Encoding wrapper used by the fixture.
 /// @return Reference to that instance; throws for another encoding type.
 ////////////////////////////////////////////////////////////
-SteaneCode& GetSteaneEncoding(
-    Encoding& encoding) {
+SteaneCode& GetSteaneEncoding(Encoding& encoding) {
   SteaneCode* steaneCode = dynamic_cast<SteaneCode*>(&encoding());
   if (steaneCode == nullptr) {
     throw std::runtime_error("GetSteaneEncoding: encoding is not SteaneCode");
@@ -117,7 +117,7 @@ SteaneCode& GetSteaneEncoding(
 /// @param logicalBody Logical body layout.
 /// @param noisyLogicalInitialization Whether logical preparation is noisy.
 ////////////////////////////////////////////////////////////
-void InitializeSteaneMemoryEncoding(
+static void TestSteaneCssInitializationInitializeSteaneMemoryEncoding(
     Encoding& encoding,
     Noise& noise,
     const PauliEigenstate& initializationState,
@@ -126,7 +126,7 @@ void InitializeSteaneMemoryEncoding(
   const std::string circuitId = "Memory(+Z)";
   encoding().Initialize(
       {{circuitId, logicalBody}},
-      {{initializationState, {{BuildPauliObservableFromLabel("+Z"), circuitId}}}},
+      {{initializationState, {{TestSteaneCssInitializationBuildPauliObservableFromLabel("+Z"), circuitId}}}},
       noise,
       noisyLogicalInitialization,
       false,
@@ -141,8 +141,7 @@ void InitializeSteaneMemoryEncoding(
 /// @param syndromeParitySigns Six CSS syndrome eigenvalues.
 /// @return True only when every sign is +1.
 ////////////////////////////////////////////////////////////
-bool AllSyndromeSignsPlusOne(
-    const std::array<std::int8_t, 6>& syndromeParitySigns) {
+static bool TestSteaneCssInitializationAllSyndromeSignsPlusOne(const std::array<std::int8_t, 6>& syndromeParitySigns) {
   for (const std::int8_t sign : syndromeParitySigns) {
     if (sign != static_cast<std::int8_t>(1)) {
       return false;
@@ -157,12 +156,13 @@ bool AllSyndromeSignsPlusOne(
 /// @param prepLabel Signed Pauli preparation label.
 /// @return Six syndrome parity signs.
 ////////////////////////////////////////////////////////////
-std::array<std::int8_t, 6> SampleIdealCssInitializationSyndromes(
+static std::array<std::int8_t, 6> TestSteaneCssInitializationSampleIdealCssInitializationSyndromes(
     const std::string& prepLabel) {
-  const PauliEigenstate initializationState = BuildLogicalPrepState(prepLabel);
+  const PauliEigenstate initializationState = TestSteaneCssInitializationBuildLogicalPrepState(prepLabel);
   Encoding encoding("SteaneCode(1|1)", "StabilizerState");
-  Noise noise = MakeNoiselessDepolarizing();
-  InitializeSteaneMemoryEncoding(encoding, noise, initializationState, BuildSingleQubitIdentityBody(), false);
+  Noise noise = TestSteaneCssInitializationMakeNoiselessDepolarizing();
+  TestSteaneCssInitializationInitializeSteaneMemoryEncoding(
+      encoding, noise, initializationState, TestSteaneCssInitializationBuildSingleQubitIdentityBody(), false);
   return GetSteaneEncoding(encoding).ReadIdealInitializationSyndromeParitySigns(initializationState);
 }
 
@@ -173,7 +173,7 @@ std::array<std::int8_t, 6> SampleIdealCssInitializationSyndromes(
 /// @param operation Operation label to count.
 /// @return Total target-vector length; intended for the single-qubit preparation operations in these tests.
 ////////////////////////////////////////////////////////////
-std::size_t CountOperationApplications(
+static std::size_t TestSteaneCssInitializationCountOperationApplications(
     const CircuitLayout& layout,
     const std::string& operation) {
   std::size_t applicationCount = 0;
@@ -193,7 +193,7 @@ std::size_t CountOperationApplications(
 /// @param prepOperation Single-qubit reset operation to locate.
 /// @return True if a complete transversal preparation cycle is present.
 ////////////////////////////////////////////////////////////
-bool LayoutContainsTransversalDataPrep(
+static bool TestSteaneCssInitializationLayoutContainsTransversalDataPrep(
     const CircuitLayout& layout,
     const std::string& prepOperation) {
   for (const InstructionCycle& cycle : layout) {
@@ -213,8 +213,6 @@ bool LayoutContainsTransversalDataPrep(
   }
   return false;
 }
-
-}  // namespace
 
 ////////////////////////////////////////////////////////////
 /// @brief CSS preparation checks with redirected test resource paths.
@@ -236,8 +234,9 @@ TEST_F(SteaneCssInitializationTest, IdealEncodeState_AllSixPauliLabels_TrivialSt
   const std::vector<std::string> pauliLabels = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
   for (const std::string& prepLabel : pauliLabels) {
     SCOPED_TRACE("prep=" + prepLabel);
-    const std::array<std::int8_t, 6> syndromeSigns = SampleIdealCssInitializationSyndromes(prepLabel);
-    EXPECT_TRUE(AllSyndromeSignsPlusOne(syndromeSigns))
+    const std::array<std::int8_t, 6> syndromeSigns =
+        TestSteaneCssInitializationSampleIdealCssInitializationSyndromes(prepLabel);
+    EXPECT_TRUE(TestSteaneCssInitializationAllSyndromeSignsPlusOne(syndromeSigns))
         << "CSS logical initialization should leave all stabilizer parities +1 in the corrected frame.";
   }
 }
@@ -249,14 +248,14 @@ TEST_F(SteaneCssInitializationTest, IdealRun_AllSixPauliLabels_SameBasisFidelity
   const std::vector<std::string> pauliLabels = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
   for (const std::string& prepLabel : pauliLabels) {
     SCOPED_TRACE("prep=" + prepLabel);
-    const PauliEigenstate initializationState = BuildLogicalPrepState(prepLabel);
+    const PauliEigenstate initializationState = TestSteaneCssInitializationBuildLogicalPrepState(prepLabel);
     const std::string circuitId = "Memory(" + prepLabel + ")";
 
     Encoding encoding("SteaneCode(1|1)", "StabilizerState");
-    Noise noise = MakeNoiselessDepolarizing();
+    Noise noise = TestSteaneCssInitializationMakeNoiselessDepolarizing();
     encoding().Initialize(
-        {{circuitId, BuildSingleQubitIdentityBody()}},
-        {{initializationState, {{BuildPauliObservableFromLabel(prepLabel), circuitId}}}},
+        {{circuitId, TestSteaneCssInitializationBuildSingleQubitIdentityBody()}},
+        {{initializationState, {{TestSteaneCssInitializationBuildPauliObservableFromLabel(prepLabel), circuitId}}}},
         noise,
         false,
         false,
@@ -276,14 +275,14 @@ TEST_F(SteaneCssInitializationTest, IdealRun_AllSixPauliLabels_SameBasisFidelity
 /// @brief Check that explicit +Z initialization contains transversal RZ preparation and at least six MZ targets.
 ////////////////////////////////////////////////////////////
 TEST_F(SteaneCssInitializationTest, NoisyResetCircuit_PlusZ_HasProductPrepAndSyndromeMeasurements) {
-  const PauliEigenstate initializationState = BuildLogicalPrepState("+Z");
+  const PauliEigenstate initializationState = TestSteaneCssInitializationBuildLogicalPrepState("+Z");
   Encoding encoding("SteaneCode(1|1)", "StabilizerState");
-  Noise noise = MakeNoiselessDepolarizing();
-  InitializeSteaneMemoryEncoding(
+  Noise noise = TestSteaneCssInitializationMakeNoiselessDepolarizing();
+  TestSteaneCssInitializationInitializeSteaneMemoryEncoding(
       encoding,
       noise,
       initializationState,
-      BuildLogicalCircuitWithResetAndIdentityBody("+Z"),
+      TestSteaneCssInitializationBuildLogicalCircuitWithResetAndIdentityBody("+Z"),
       true);
 
   const auto& encodedCircuit = encoding().GetEncodedCircuit();
@@ -291,49 +290,49 @@ TEST_F(SteaneCssInitializationTest, NoisyResetCircuit_PlusZ_HasProductPrepAndSyn
   ASSERT_FALSE(encodedCircuit[0].empty());
   const CircuitLayout& initializationCircuit = encodedCircuit[0].front();
 
-  EXPECT_TRUE(LayoutContainsTransversalDataPrep(initializationCircuit, "RZ"));
-  EXPECT_GE(CountOperationApplications(initializationCircuit, "MZ"), 6)
+  EXPECT_TRUE(TestSteaneCssInitializationLayoutContainsTransversalDataPrep(initializationCircuit, "RZ"));
+  EXPECT_GE(TestSteaneCssInitializationCountOperationApplications(initializationCircuit, "MZ"), 6)
       << "CSS initialization should include X-type and Z-type stabilizer measurements.";
-  EXPECT_FALSE(LayoutContainsTransversalDataPrep(initializationCircuit, "R_Z"));
+  EXPECT_FALSE(TestSteaneCssInitializationLayoutContainsTransversalDataPrep(initializationCircuit, "R_Z"));
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Check that explicit +X initialization contains transversal RX preparation and at least six MZ targets, but no transversal RZ.
 ////////////////////////////////////////////////////////////
 TEST_F(SteaneCssInitializationTest, NoisyResetCircuit_PlusX_HasProductPrepAndSyndromeMeasurements) {
-  const PauliEigenstate initializationState = BuildLogicalPrepState("+X");
+  const PauliEigenstate initializationState = TestSteaneCssInitializationBuildLogicalPrepState("+X");
   Encoding encoding("SteaneCode(1|1)", "StabilizerState");
-  Noise noise = MakeNoiselessDepolarizing();
-  InitializeSteaneMemoryEncoding(
+  Noise noise = TestSteaneCssInitializationMakeNoiselessDepolarizing();
+  TestSteaneCssInitializationInitializeSteaneMemoryEncoding(
       encoding,
       noise,
       initializationState,
-      BuildLogicalCircuitWithResetAndIdentityBody("+X"),
+      TestSteaneCssInitializationBuildLogicalCircuitWithResetAndIdentityBody("+X"),
       true);
 
   const CircuitLayout& initializationCircuit = encoding().GetEncodedCircuit()[0].front();
-  EXPECT_TRUE(LayoutContainsTransversalDataPrep(initializationCircuit, "RX"));
-  EXPECT_GE(CountOperationApplications(initializationCircuit, "MZ"), 6);
-  EXPECT_FALSE(LayoutContainsTransversalDataPrep(initializationCircuit, "RZ"));
+  EXPECT_TRUE(TestSteaneCssInitializationLayoutContainsTransversalDataPrep(initializationCircuit, "RX"));
+  EXPECT_GE(TestSteaneCssInitializationCountOperationApplications(initializationCircuit, "MZ"), 6);
+  EXPECT_FALSE(TestSteaneCssInitializationLayoutContainsTransversalDataPrep(initializationCircuit, "RZ"));
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Check that explicit +Y initialization contains transversal RX preparation and at least seven St targets.
 ////////////////////////////////////////////////////////////
 TEST_F(SteaneCssInitializationTest, NoisyResetCircuit_PlusY_ContainsXPrepAndStOperations) {
-  const PauliEigenstate initializationState = BuildLogicalPrepState("+Y");
+  const PauliEigenstate initializationState = TestSteaneCssInitializationBuildLogicalPrepState("+Y");
   Encoding encoding("SteaneCode(1|1)", "StabilizerState");
-  Noise noise = MakeNoiselessDepolarizing();
-  InitializeSteaneMemoryEncoding(
+  Noise noise = TestSteaneCssInitializationMakeNoiselessDepolarizing();
+  TestSteaneCssInitializationInitializeSteaneMemoryEncoding(
       encoding,
       noise,
       initializationState,
-      BuildLogicalCircuitWithResetAndIdentityBody("+Y"),
+      TestSteaneCssInitializationBuildLogicalCircuitWithResetAndIdentityBody("+Y"),
       true);
 
   const CircuitLayout& initializationCircuit = encoding().GetEncodedCircuit()[0].front();
-  EXPECT_TRUE(LayoutContainsTransversalDataPrep(initializationCircuit, "RX"));
-  EXPECT_GE(CountOperationApplications(initializationCircuit, "St"), 7)
+  EXPECT_TRUE(TestSteaneCssInitializationLayoutContainsTransversalDataPrep(initializationCircuit, "RX"));
+  EXPECT_GE(TestSteaneCssInitializationCountOperationApplications(initializationCircuit, "St"), 7)
       << "|+Y>_L should follow |+X>_L-style CSS prep with a transversal S^\\dagger (St) layer.";
 }
 
@@ -341,19 +340,19 @@ TEST_F(SteaneCssInitializationTest, NoisyResetCircuit_PlusY_ContainsXPrepAndStOp
 /// @brief Verify minus z uses product one prep not transversal flip after zero.
 ////////////////////////////////////////////////////////////
 TEST_F(SteaneCssInitializationTest, MinusZ_UsesProductOnePrep_NotTransversalFlipAfterZero) {
-  const PauliEigenstate initializationState = BuildLogicalPrepState("-Z");
+  const PauliEigenstate initializationState = TestSteaneCssInitializationBuildLogicalPrepState("-Z");
   Encoding encoding("SteaneCode(1|1)", "StabilizerState");
-  Noise noise = MakeNoiselessDepolarizing();
-  InitializeSteaneMemoryEncoding(
+  Noise noise = TestSteaneCssInitializationMakeNoiselessDepolarizing();
+  TestSteaneCssInitializationInitializeSteaneMemoryEncoding(
       encoding,
       noise,
       initializationState,
-      BuildLogicalCircuitWithResetAndIdentityBody("-Z"),
+      TestSteaneCssInitializationBuildLogicalCircuitWithResetAndIdentityBody("-Z"),
       true);
 
   const CircuitLayout& initializationCircuit = encoding().GetEncodedCircuit()[0].front();
-  EXPECT_TRUE(LayoutContainsTransversalDataPrep(initializationCircuit, "R_Z"))
+  EXPECT_TRUE(TestSteaneCssInitializationLayoutContainsTransversalDataPrep(initializationCircuit, "R_Z"))
       << "|-Z>_L should start from |1>^{\\otimes 7}, not |0>_L followed by logical X.";
-  EXPECT_FALSE(LayoutContainsTransversalDataPrep(initializationCircuit, "RZ"))
+  EXPECT_FALSE(TestSteaneCssInitializationLayoutContainsTransversalDataPrep(initializationCircuit, "RZ"))
       << "|-Z>_L must not reuse the |+Z>_L product |0>^{\\otimes 7} prep.";
 }

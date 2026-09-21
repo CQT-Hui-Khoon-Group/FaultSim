@@ -7,30 +7,28 @@
 /// operation naming of StabilizerState for drop-in circuit evolution where only
 /// Pauli tracking is desired.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
 #include "PauliFrame.hpp"
-#include "OperationBatch.hpp"
 
 #include <Simulation/Noise/Channel/ChannelCalculations.hpp>
 
 #include <sstream>
 #include <stdexcept>
 
+#include "SimulatorBase.hpp"
+
 PauliFrame::PauliFrame(uint64_t numQubits)
-    : numQubits(numQubits),
-      packed64Cols((numQubits + 63) >> 6),
-      xBits(packed64Cols, 0ULL),
-      zBits(packed64Cols, 0ULL) {}
+    : numQubits(numQubits), packed64Cols((numQubits + 63) >> 6), xBits(packed64Cols, 0ULL), zBits(packed64Cols, 0ULL) {
+}
 
 uint64_t PauliFrame::GetNumQubits() const {
   return numQubits;
 }
 
-std::uint64_t PauliFrame::GetQubitID(
-    const QubitCoordinates& qubit) {
+std::uint64_t PauliFrame::GetQubitID(const QubitCoordinates& qubit) {
   if (!qubitCoordinateToID.contains(qubit)) {
     const std::uint64_t id = qubitCoordinateToID.size();
     qubitCoordinateToID[qubit] = id;
@@ -43,8 +41,7 @@ std::uint64_t PauliFrame::GetQubitID(
   return qubitCoordinateToID.at(qubit);
 }
 
-std::vector<std::uint64_t> PauliFrame::GetQubitIDs(
-    const std::vector<QubitCoordinates>& qubits) {
+std::vector<std::uint64_t> PauliFrame::GetQubitIDs(const std::vector<QubitCoordinates>& qubits) {
   std::vector<std::uint64_t> qubitIDs;
   qubitIDs.reserve(qubits.size());
   for (const auto& qubit : qubits) {
@@ -86,9 +83,7 @@ void PauliFrame::ApplyTemplatedOperation(
   }
 }
 
-void PauliFrame::ApplyOperation(
-    const std::string& operation, 
-    const std::vector<QubitCoordinates>& qubits) {
+void PauliFrame::ApplyOperation(const std::string& operation, const std::vector<QubitCoordinates>& qubits) {
   if (qubits.empty()) {
     return;
   }
@@ -160,8 +155,9 @@ void PauliFrame::ApplyOperation(
     XCY(qubitIDs);
   } else if (operation == "SWAP") {
     SWAP(qubitIDs);
-  } else if (operation.size() == 5 && operation[0] == 'R' && operation[1] == 'G' &&
-             operation[2] == 'H' && operation[3] == 'Z') {
+  } else if (
+      operation.size() == 5 && operation[0] == 'R' && operation[1] == 'G' && operation[2] == 'H' &&
+      operation[3] == 'Z') {
     const std::uint16_t n = static_cast<std::uint16_t>(operation.back() - '0');
     ApplyTemplatedOperation(GetGhzCircuitLayout(n), n, qubits);
   } else {
@@ -367,7 +363,7 @@ void PauliFrame::HVZ(const std::vector<std::uint64_t>& qubitIDs) {
 }
 
 void PauliFrame::CNOT(const std::vector<std::uint64_t>& qubitIDs) {
-  OperationBatch::ValidatePairs(qubitIDs);
+  ValidateOperationPairs(qubitIDs);
   if (qubitIDs.size() % 2 != 0) {
     throw std::invalid_argument("PauliFrame::CNOT: controlTargets must be pairs");
   }
@@ -386,8 +382,8 @@ void PauliFrame::CNOT(const std::vector<std::uint64_t>& qubitIDs) {
 }
 
 void PauliFrame::CZ(const std::vector<std::uint64_t>& qubitIDs) {
-  if (OperationBatch::ApplySequentiallyIfOverlapping(qubitIDs, 2,
-      [this](const auto& occurrence) { CZ(occurrence); })) return;
+  if (ApplySequentiallyIfOverlapping(qubitIDs, 2, [this](const auto& occurrence) { CZ(occurrence); }))
+    return;
   if (qubitIDs.size() % 2 != 0) {
     throw std::invalid_argument("PauliFrame::CZ: controlTargets must be pairs");
   }
@@ -402,8 +398,8 @@ void PauliFrame::CZ(const std::vector<std::uint64_t>& qubitIDs) {
 }
 
 void PauliFrame::CY(const std::vector<std::uint64_t>& qubitIDs) {
-  if (OperationBatch::ApplySequentiallyIfOverlapping(qubitIDs, 2,
-      [this](const auto& occurrence) { CY(occurrence); })) return;
+  if (ApplySequentiallyIfOverlapping(qubitIDs, 2, [this](const auto& occurrence) { CY(occurrence); }))
+    return;
   if (qubitIDs.size() % 2 != 0) {
     throw std::invalid_argument("PauliFrame::CY: controlTargets must be pairs");
   }
@@ -418,8 +414,8 @@ void PauliFrame::CY(const std::vector<std::uint64_t>& qubitIDs) {
 }
 
 void PauliFrame::XCY(const std::vector<std::uint64_t>& qubitIDs) {
-  if (OperationBatch::ApplySequentiallyIfOverlapping(qubitIDs, 2,
-      [this](const auto& occurrence) { XCY(occurrence); })) return;
+  if (ApplySequentiallyIfOverlapping(qubitIDs, 2, [this](const auto& occurrence) { XCY(occurrence); }))
+    return;
   if (qubitIDs.size() % 2 != 0) {
     throw std::invalid_argument("PauliFrame::XCY: controlTargets must be pairs");
   }
@@ -439,7 +435,7 @@ void PauliFrame::XCY(const std::vector<std::uint64_t>& qubitIDs) {
 }
 
 void PauliFrame::SWAP(const std::vector<std::uint64_t>& qubitIDs) {
-  OperationBatch::ValidatePairs(qubitIDs);
+  ValidateOperationPairs(qubitIDs);
   if (qubitIDs.size() % 2 != 0) {
     throw std::invalid_argument("PauliFrame::SWAP: requires pairs");
   }
@@ -466,15 +462,18 @@ void PauliFrame::SWAP(const std::vector<std::uint64_t>& qubitIDs) {
 /// @param frame Pauli frame to print.
 /// @return Reference to @p os after writing.
 ////////////////////////////////////////////////////////////
-std::ostream& operator<<(
-    std::ostream& os,
-    const PauliFrame& frame) {
+std::ostream& operator<<(std::ostream& os, const PauliFrame& frame) {
   os << "PauliFrame for " << frame.numQubits << " qubits:\n";
   for (uint64_t q = 0; q < frame.numQubits; ++q) {
     char p = 'I';
     bool x = frame.GetXBit(q);
     bool z = frame.GetZBit(q);
-    if (x && z) p = 'Y'; else if (x) p = 'X'; else if (z) p = 'Z';
+    if (x && z)
+      p = 'Y';
+    else if (x)
+      p = 'X';
+    else if (z)
+      p = 'Z';
     os << "q" << q << ": " << p << "\n";
   }
   return os;
@@ -488,8 +487,9 @@ PauliFrame::operator std::string() const {
 
 uint64_t PauliFrame::GetPackedWordIndex(uint64_t qubitID) const {
   if (qubitID >= numQubits) {
-    throw std::invalid_argument("PauliFrame::GetPackedWordIndex: qubitID out of bounds: qubitID = " + std::to_string(qubitID) +
-        " not in [0, " + std::to_string(numQubits - 1) + "]");
+    throw std::invalid_argument(
+        "PauliFrame::GetPackedWordIndex: qubitID out of bounds: qubitID = " + std::to_string(qubitID) + " not in [0, " +
+        std::to_string(numQubits - 1) + "]");
   }
   return (qubitID >> 6);
 }

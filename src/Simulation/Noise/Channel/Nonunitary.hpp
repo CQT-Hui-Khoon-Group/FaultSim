@@ -6,7 +6,7 @@
 /// The Nonunitary class generates a random non-unitary noise model with
 /// a specified number of Kraus operators and an identifier for loading/saving.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -33,9 +33,7 @@ class Nonunitary : public ChannelBase {
     /// @param channelArgs Normalized argument string inside the channel parentheses.
     /// @param noiseRange Configured physical noise-parameter range used by channel-strength solvers.
     ////////////////////////////////////////////////////////////
-    Nonunitary(
-        const std::string& channelArgs,
-        const std::tuple<double, double, std::size_t>& noiseRange);
+    Nonunitary(const std::string& channelArgs, const std::tuple<double, double, std::size_t>& noiseRange);
 
     ////////////////////////////////////////////////////////////
     /// @brief Normalizes the Kraus count, cache index, and optional two-qubit weights.
@@ -56,8 +54,7 @@ class Nonunitary : public ChannelBase {
     ///
     /// @param args Canonical count/index arguments with optional three weights.
     ////////////////////////////////////////////////////////////
-    void ParseArgs(
-        const std::string& args);
+    void ParseArgs(const std::string& args);
 
     ////////////////////////////////////////////////////////////
     /// @brief Loads or generates the shared single-qubit seed and loads any cached correlated seed.
@@ -87,9 +84,7 @@ class Nonunitary : public ChannelBase {
     /// @param numQubits The number of qubits in the channel.
     /// @return A vector of Kraus operators as complex matrices with dimension d x d.
     ////////////////////////////////////////////////////////////
-    std::vector<Eigen::MatrixXcd> GenerateKrausOperators(
-        double channelStrength,
-        std::size_t numQubits) const override;
+    std::vector<Eigen::MatrixXcd> GenerateKrausOperators(double channelStrength, std::size_t numQubits) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Saves the single-qubit seed matrices to a native binary file.
@@ -100,8 +95,7 @@ class Nonunitary : public ChannelBase {
     ///
     /// @param filePath The file path where the Kraus operators will be saved.
     ////////////////////////////////////////////////////////////
-    void SaveKrausOperatorSeedToFile(
-        const std::filesystem::path& filePath) const;
+    void SaveKrausOperatorSeedToFile(const std::filesystem::path& filePath) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Saves the two-qubit correlated Kraus seed matrices.
@@ -110,8 +104,7 @@ class Nonunitary : public ChannelBase {
     ///
     /// @param filePath Destination path for the correlated seed data.
     ////////////////////////////////////////////////////////////
-    void SaveCorrelatedKrausOperatorSeedToFile(
-        const std::filesystem::path& filePath) const;
+    void SaveCorrelatedKrausOperatorSeedToFile(const std::filesystem::path& filePath) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Loads count-minus-one single-qubit seed matrices from the native binary format.
@@ -121,8 +114,7 @@ class Nonunitary : public ChannelBase {
     ///
     /// @param filePath The file path where the Kraus operators are saved.
     ////////////////////////////////////////////////////////////
-    void LoadKrausOperatorSeedFromFile(
-        const std::filesystem::path& filePath);
+    void LoadKrausOperatorSeedFromFile(const std::filesystem::path& filePath);
 
     ////////////////////////////////////////////////////////////
     /// @brief Loads the two-qubit correlated Kraus seed matrices.
@@ -132,8 +124,7 @@ class Nonunitary : public ChannelBase {
     ///
     /// @param filePath Source path containing the correlated seed data.
     ////////////////////////////////////////////////////////////
-    void LoadCorrelatedKrausOperatorSeedFromFile(
-        const std::filesystem::path& filePath) const;
+    void LoadCorrelatedKrausOperatorSeedFromFile(const std::filesystem::path& filePath) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Generates correlated two-qubit seed matrices for an existing single-qubit seed.
@@ -154,45 +145,46 @@ class Nonunitary : public ChannelBase {
     std::unique_ptr<ChannelBase> Clone() const override;
 
   private:
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Single-qubit Kraus count, including the appended completeness operator.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::size_t numKrausOperators;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Identifier for saving/loading.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::size_t identifier;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Relative multiplier for @f$K\otimes I@f$ terms.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     double alpha1 = 1.0;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Relative multiplier for @f$I\otimes K@f$ terms.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     double alpha2 = 1.0;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Relative multiplier for correlated two-qubit terms.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     double alpha3 = 1.0;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Reduced integer-ratio key for two-qubit correlated seed storage.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::string twoQubitSeedKey = "1_1_1";
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Vector of random single-qubit matrices (Kraus seed).
+    ///
     /// Supplies local two-qubit families and the channel extended to higher arities.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::vector<Eigen::MatrixXcd> krausSeed;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Vector of random two-qubit correlated matrices.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     mutable std::vector<Eigen::MatrixXcd> correlatedKrausSeed;
 };
 

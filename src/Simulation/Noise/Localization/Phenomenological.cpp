@@ -5,7 +5,7 @@
 /// Builds candidate active and idle locations; the encoded-operation filter
 /// retains only absolute circuit cycle zero, not every measurement round.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -13,13 +13,16 @@
 
 #include <Simulation/Noise/Noise.hpp>
 
-Phenomenological::Phenomenological(
-    const std::string& localizationArgs)
-    : LocalizationBase(ConstructParameterizedIdentifier("Phenomenological", NormalizeArgumentFormat(localizationArgs))) {
+#include <set>
+
+Phenomenological::Phenomenological(const std::string& localizationArgs)
+    : LocalizationBase(
+          ConstructParameterizedIdentifier("Phenomenological", NormalizeArgumentFormat(localizationArgs))) {
   requiresFaultTolerance = true;
 
   const std::string normalizedArgs = NormalizeArgumentFormat(localizationArgs);
-  const auto [useTwoQubitChannelsFlag, singleQubitMultiplier, twoQubitMultiplier] = ParseTwoQubitChannelArguments(normalizedArgs);
+  const auto [useTwoQubitChannelsFlag, singleQubitMultiplier, twoQubitMultiplier] =
+      ParseTwoQubitChannelArguments(normalizedArgs);
   useTwoQubitChannels = useTwoQubitChannelsFlag;
   singleQubitPhysicalMetricMultiplier = singleQubitMultiplier;
   twoQubitPhysicalMetricMultiplier = twoQubitMultiplier;
@@ -29,16 +32,15 @@ std::string Phenomenological::NormalizeArgumentFormat(const std::string& localiz
   return NormalizeTwoQubitChannelArgumentFormat(localizationArgs);
 }
 
-void Phenomenological::Initialize(
-    const Encoding& encoding,
-    const Noise& noise) {
+void Phenomenological::Initialize(const Encoding& encoding, const Noise& noise) {
   encodedLocalizedInfo.clear();
   encodedLocalizedMultipliers.clear();
   encodedLocalizedFaultProbabilities.clear();
 
   if (noise.GetChannelCount() != 1) {
     throw std::invalid_argument(
-        "Phenomenological::Initialize: built-in localization requires exactly one configured channel; use LocalizationFile for heterogeneous channel assignment.");
+        "Phenomenological::Initialize: built-in localization requires exactly one configured channel; use "
+        "LocalizationFile for heterogeneous channel assignment.");
   }
   constexpr uint8_t channelIndex = 0;
 
@@ -48,7 +50,7 @@ void Phenomenological::Initialize(
   }
   std::uint64_t encodedCycleOffset = 0;
 
-  std::unordered_set<QubitCoordinates> allEncodedQubits = {};
+  std::set<QubitCoordinates> allEncodedQubits = {};
   for (const auto& encodedInstructionCycle : encodedCircuit) {
     for (const auto& encodedSubcircuit : encodedInstructionCycle) {
       auto qubits = GetQubitCoordinates(encodedSubcircuit);
@@ -76,7 +78,7 @@ void Phenomenological::Initialize(
     }
 
     for (std::size_t cycle = 0; cycle < maxSubcircuitDepth; cycle++) {
-      std::unordered_set<QubitCoordinates> idleQubits = allEncodedQubits;
+      std::set<QubitCoordinates> idleQubits = allEncodedQubits;
 
       for (const auto& encodedSubcircuit : encodedInstructionCycle) {
         if (cycle >= encodedSubcircuit.size()) {
@@ -92,8 +94,7 @@ void Phenomenological::Initialize(
         if (skipCycle) {
           for (const auto& [operation, qubits] : encodedSubcircuit[cycle]) {
             for (const auto& qubit : qubits) {
-              if (measuredQubits.contains(qubit) &&
-                  operation[0] != 'R') {
+              if (measuredQubits.contains(qubit) && operation[0] != 'R') {
                 skipCycle = false;
                 break;
               }
@@ -130,8 +131,7 @@ void Phenomenological::Initialize(
           for (std::size_t i = 0; i < qubits.size(); i++) {
             circuitLocation.qubits.clear();
 
-            if (useTwoQubitChannels &&
-                TWO_QUBIT_OPERATIONS.contains(operation)) {
+            if (useTwoQubitChannels && TWO_QUBIT_OPERATIONS.contains(operation)) {
               circuitLocation.qubits.push_back(qubits[i]);
               circuitLocation.qubits.push_back(qubits[i + 1]);
               i++;
@@ -174,12 +174,10 @@ void Phenomenological::Initialize(
   ConstructNoisePlacementMap(noise);
 }
 
-bool Phenomenological::IsNoisyOperation(
-    const CircuitLocation circuitLocation,
-    const std::string& operationLevel) const {
+bool Phenomenological::IsNoisyOperation(const CircuitLocation circuitLocation, const std::string& operationLevel)
+    const {
   if (operationLevel == "Logical") {
-    if (circuitLocation.operationType[0] == 'M' ||
-        circuitLocation.operationType[0] == 'R') {
+    if (circuitLocation.operationType[0] == 'M' || circuitLocation.operationType[0] == 'R') {
       return false;
     }
   } else if (operationLevel == "Encoded") {

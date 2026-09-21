@@ -13,56 +13,56 @@
 /// The tests check public circuit APIs, supported file formats, parameter validation,
 /// and interactions with noise and encoding setup.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
-#include <gtest/gtest.h>
-#include <Eigen/Dense>
 #include <Simulation/Circuit/Circuit.hpp>
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Utility/Utility.hpp>
-#include <test_paths.hpp>
+
+#include <Eigen/Dense>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
-#include <sstream>
+#include <gtest/gtest.h>
 #include <memory>
+#include <sstream>
 #include <string>
+#include <test_paths.hpp>
 #include <vector>
-
-namespace {
 
 ////////////////////////////////////////////////////////////
 /// @brief Worst-case channel-infidelity metric used by this fixture.
 ////////////////////////////////////////////////////////////
 constexpr const char* DEFAULT_PHYSICAL_METRIC = "ChannelInfidelity(WRST)";
-///////////////////////////////////////////
+
+////////////////////////////////////////////////////////////
 /// @brief Write a text fixture file and return its path.
 ///
 /// @param filePath Path to create and write.
 /// @param contents Text written to @p filePath.
 /// @return The same path passed in @p filePath.
-///////////////////////////////////////////
-std::filesystem::path WriteTextFile(
+////////////////////////////////////////////////////////////
+static std::filesystem::path TestCircuitWriteTextFile(
     const std::filesystem::path& filePath,
     const std::string& contents) {
-    std::filesystem::create_directories(filePath.parent_path());
-    std::ofstream out(filePath);
-    out << contents;
-    return filePath;
+  std::filesystem::create_directories(filePath.parent_path());
+  std::ofstream out(filePath);
+  out << contents;
+  return filePath;
 }
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Standard OpenQASM 2 header and two-qubit register used by paired Stim/QASM layout tests.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 const char* QASM2_DECL_TWO_QUBIT_TWO_CREG =
     "OPENQASM 2.0;\n"
     "include \"qelib1.inc\";\n\n"
     "qreg q[2];\n"
     "creg c[2];\n\n";
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Writes matching `.stim` and `.qasm` fixtures (same logical content where the QASM subset allows).
 ///
 /// `qasmBodyAfterDecl` is appended after `QASM2_DECL_TWO_QUBIT_TWO_CREG` (gates, resets, measures, no version header).
@@ -72,29 +72,29 @@ const char* QASM2_DECL_TWO_QUBIT_TWO_CREG =
 /// @param stimContents Full contents written to the `.stim` file.
 /// @param qasmBodyAfterDecl QASM statements appended after the shared declaration header.
 /// @return Paths to the written Stim and QASM fixtures, in that order.
-///////////////////////////////////////////
-std::vector<std::filesystem::path> WriteStimAndQasm(
+////////////////////////////////////////////////////////////
+static std::vector<std::filesystem::path> TestCircuitWriteStimAndQasm(
     const std::filesystem::path& testDir,
     const std::string& baseName,
     const std::string& stimContents,
     const std::string& qasmBodyAfterDecl) {
-    const std::string qasmFull = std::string(QASM2_DECL_TWO_QUBIT_TWO_CREG) + qasmBodyAfterDecl;
-    return {
-        WriteTextFile(testDir / (baseName + ".stim"), stimContents),
-        WriteTextFile(testDir / (baseName + ".qasm"), qasmFull),
-    };
+  const std::string qasmFull = std::string(QASM2_DECL_TWO_QUBIT_TWO_CREG) + qasmBodyAfterDecl;
+  return {
+      TestCircuitWriteTextFile(testDir / (baseName + ".stim"), stimContents),
+      TestCircuitWriteTextFile(testDir / (baseName + ".qasm"), qasmFull),
+  };
 }
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief OpenQASM 2 header with three-qubit register (paired with three-index Stim fixtures).
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 const char* QASM2_DECL_THREE_QUBIT_THREE_CREG =
     "OPENQASM 2.0;\n"
     "include \"qelib1.inc\";\n\n"
     "qreg q[3];\n"
     "creg c[3];\n\n";
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Same as `WriteStimAndQasm` for a three-qubit `qreg q[3]` / Stim targets `0,1,2`.
 ///
 /// @param testDir Directory receiving both fixture files.
@@ -102,20 +102,20 @@ const char* QASM2_DECL_THREE_QUBIT_THREE_CREG =
 /// @param stimContents Full contents written to the `.stim` file.
 /// @param qasmBodyAfterDecl QASM statements appended after the three-qubit declaration header.
 /// @return Paths to the written Stim and QASM fixtures, in that order.
-///////////////////////////////////////////
-std::vector<std::filesystem::path> WriteStimAndQasmThree(
+////////////////////////////////////////////////////////////
+static std::vector<std::filesystem::path> TestCircuitWriteStimAndQasmThree(
     const std::filesystem::path& testDir,
     const std::string& baseName,
     const std::string& stimContents,
     const std::string& qasmBodyAfterDecl) {
-    const std::string qasmFull = std::string(QASM2_DECL_THREE_QUBIT_THREE_CREG) + qasmBodyAfterDecl;
-    return {
-        WriteTextFile(testDir / (baseName + ".stim"), stimContents),
-        WriteTextFile(testDir / (baseName + ".qasm"), qasmFull),
-    };
+  const std::string qasmFull = std::string(QASM2_DECL_THREE_QUBIT_THREE_CREG) + qasmBodyAfterDecl;
+  return {
+      TestCircuitWriteTextFile(testDir / (baseName + ".stim"), stimContents),
+      TestCircuitWriteTextFile(testDir / (baseName + ".qasm"), qasmFull),
+  };
 }
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief True when `cycle` is exactly one `expectedOp` on `orderedQubits` in order (test-only; mirrors the layout
 ///        check used inside `CountLeadingRegisterWidePauliResets` in `Utility.hpp`).
 ///
@@ -123,28 +123,27 @@ std::vector<std::filesystem::path> WriteStimAndQasmThree(
 /// @param expectedOp Operation name expected in the single cycle entry.
 /// @param orderedQubits Exact qubit order expected for @p expectedOp.
 /// @return True when @p cycle contains exactly the expected operation/qubit tuple.
-///////////////////////////////////////////
-bool ExpectSingleUnaryOpOnOrderedQubits(
+////////////////////////////////////////////////////////////
+static bool TestCircuitExpectSingleUnaryOpOnOrderedQubits(
     const InstructionCycle& cycle,
     const std::string& expectedOp,
     const std::vector<QubitCoordinates>& orderedQubits) {
-    if (cycle.size() != 1) {
-        return false;
+  if (cycle.size() != 1) {
+    return false;
+  }
+  const auto& [operation, qubits] = *cycle.begin();
+  if (operation != expectedOp || qubits.size() != orderedQubits.size()) {
+    return false;
+  }
+  for (std::size_t i = 0; i < orderedQubits.size(); ++i) {
+    if (qubits[i] != orderedQubits[i]) {
+      return false;
     }
-    const auto& [operation, qubits] = *cycle.begin();
-    if (operation != expectedOp || qubits.size() != orderedQubits.size()) {
-        return false;
-    }
-    for (std::size_t i = 0; i < orderedQubits.size(); ++i) {
-        if (qubits[i] != orderedQubits[i]) {
-            return false;
-        }
-    }
-    return true;
+  }
+  return true;
 }
-}  // namespace
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Test fixture for circuit functionality tests
 ///
 /// This fixture provides a controlled testing environment with:
@@ -154,83 +153,83 @@ bool ExpectSingleUnaryOpOnOrderedQubits(
 ///
 /// The temporary directory holds file-based circuit fixtures. Setup also writes
 /// canonical resource files; teardown removes the files created by the fixture.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 class CircuitTest : public ::testing::Test {
-protected:
+  protected:
     ////////////////////////////////////////////////////////////
     /// @brief Initialize the per-test fixtures and test environment.
     ////////////////////////////////////////////////////////////
     void SetUp() override {
-        // Create temporary test directory
-        testDir = std::filesystem::temp_directory_path() / "FaultSimCircuitTest";
-        std::filesystem::create_directories(testDir);
+      // Create temporary test directory
+      testDir = std::filesystem::temp_directory_path() / "FaultSimCircuitTest";
+      std::filesystem::create_directories(testDir);
 
-        // Create canonical CircuitFile fixtures under Testing/Resources/... for normalization tests.
-        circuitFileResourceDir = GetCircuitFileDir();
-        std::filesystem::create_directories(circuitFileResourceDir);
-        WriteTextFile(
-            circuitFileResourceDir / "bell_pair.stim",
-            "# Bell pair preparation in Stim format.\n"
-            "R 0 1\n"
-            "TICK\n"
-            "H 0\n"
-            "TICK\n"
-            "CX 0 1\n"
-            "TICK\n"
-            "M 0 1\n");
-        WriteTextFile(
-            circuitFileResourceDir / "bell_pair.qasm",
-            "OPENQASM 2.0;\n"
-            "include \"qelib1.inc\";\n\n"
-            "qreg q[2];\n"
-            "creg c[2];\n\n"
-            "reset q[0];\n"
-            "reset q[1];\n"
-            "h q[0];\n"
-            "cx q[0], q[1];\n"
-            "measure q[0] -> c[0];\n"
-            "measure q[1] -> c[1];\n");
+      // Create canonical CircuitFile fixtures under Testing/Resources/... for normalization tests.
+      circuitFileResourceDir = GetCircuitFileDir();
+      std::filesystem::create_directories(circuitFileResourceDir);
+      TestCircuitWriteTextFile(
+          circuitFileResourceDir / "bell_pair.stim",
+          "# Bell pair preparation in Stim format.\n"
+          "R 0 1\n"
+          "TICK\n"
+          "H 0\n"
+          "TICK\n"
+          "CX 0 1\n"
+          "TICK\n"
+          "M 0 1\n");
+      TestCircuitWriteTextFile(
+          circuitFileResourceDir / "bell_pair.qasm",
+          "OPENQASM 2.0;\n"
+          "include \"qelib1.inc\";\n\n"
+          "qreg q[2];\n"
+          "creg c[2];\n\n"
+          "reset q[0];\n"
+          "reset q[1];\n"
+          "h q[0];\n"
+          "cx q[0], q[1];\n"
+          "measure q[0] -> c[0];\n"
+          "measure q[1] -> c[1];\n");
     }
-    
+
     ////////////////////////////////////////////////////////////
     /// @brief Remove temporary circuit and registered noise fixture files.
     ////////////////////////////////////////////////////////////
     void TearDown() override {
-        for (const auto& noisePath : noiseJsonFixturePaths) {
-            std::error_code ec;
-            std::filesystem::remove(noisePath, ec);
-        }
-        noiseJsonFixturePaths.clear();
-        // Clean up test directory
-        std::filesystem::remove_all(testDir);
-        std::filesystem::remove(circuitFileResourceDir / "bell_pair.stim");
-        std::filesystem::remove(circuitFileResourceDir / "bell_pair.qasm");
+      for (const auto& noisePath : noiseJsonFixturePaths) {
+        std::error_code ec;
+        std::filesystem::remove(noisePath, ec);
+      }
+      noiseJsonFixturePaths.clear();
+      // Clean up test directory
+      std::filesystem::remove_all(testDir);
+      std::filesystem::remove(circuitFileResourceDir / "bell_pair.stim");
+      std::filesystem::remove(circuitFileResourceDir / "bell_pair.qasm");
     }
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Writes a noise JSON under `Testing/Configs/Noise/` and registers it for teardown.
     ///        Returns the basename to pass to `Noise(basename, noiseRange)`.
     ///
     /// @param basename Noise JSON basename written under the test noise config directory.
     /// @param jsonContents Full JSON document body.
     /// @return Basename to pass to `Noise`.
-    ///////////////////////////////////////////
-    std::string RegisterCircuitFileNoiseJson(
-        const std::string& basename,
-        const std::string& jsonContents) {
-        const std::string absPath = WriteTestNoiseConfigFile(basename, jsonContents);
-        noiseJsonFixturePaths.push_back(absPath);
-        return basename;
+    ////////////////////////////////////////////////////////////
+    std::string RegisterCircuitFileNoiseJson(const std::string& basename, const std::string& jsonContents) {
+      const std::string absPath = WriteTestNoiseConfigFile(basename, jsonContents);
+      noiseJsonFixturePaths.push_back(absPath);
+      return basename;
     }
 
     ////////////////////////////////////////////////////////////
     /// @brief Directory holding per-test fixture files.
     ////////////////////////////////////////////////////////////
     std::filesystem::path testDir;
+
     ////////////////////////////////////////////////////////////
     /// @brief Resource directory for circuit-file fixtures.
     ////////////////////////////////////////////////////////////
     std::filesystem::path circuitFileResourceDir;
+
     ////////////////////////////////////////////////////////////
     /// @brief Noise JSON fixture files retained for teardown cleanup.
     ////////////////////////////////////////////////////////////
@@ -241,160 +240,138 @@ protected:
 /// @brief Verify circuit file argument normalization resolves resource files.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileArgumentNormalizationResolvesResourceFiles) {
-    const std::string normalizedStim = CircuitFile::NormalizeArgumentFormat("bell_pair.stim");
-    const std::string normalizedQasm = CircuitFile::NormalizeArgumentFormat("bell_pair.qasm");
+  const std::string normalizedStim = CircuitFile::NormalizeArgumentFormat("bell_pair.stim");
+  const std::string normalizedQasm = CircuitFile::NormalizeArgumentFormat("bell_pair.qasm");
 
-    EXPECT_TRUE(std::filesystem::exists(normalizedStim));
-    EXPECT_TRUE(std::filesystem::exists(normalizedQasm));
-    EXPECT_TRUE(normalizedStim.ends_with("Resources/Circuits/CircuitFiles/bell_pair.stim"));
-    EXPECT_TRUE(normalizedQasm.ends_with("Resources/Circuits/CircuitFiles/bell_pair.qasm"));
+  EXPECT_TRUE(std::filesystem::exists(normalizedStim));
+  EXPECT_TRUE(std::filesystem::exists(normalizedQasm));
+  EXPECT_TRUE(normalizedStim.ends_with("Resources/Circuits/CircuitFiles/bell_pair.stim"));
+  EXPECT_TRUE(normalizedQasm.ends_with("Resources/Circuits/CircuitFiles/bell_pair.qasm"));
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file component configurations return single normalized entry.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileComponentConfigurationsReturnSingleNormalizedEntry) {
-    const auto components = CircuitFile::GetComponentCircuitConfigurations("bell_pair.stim");
-    const std::string normalizedStim = CircuitFile::NormalizeArgumentFormat("bell_pair.stim");
+  const auto components = CircuitFile::GetComponentCircuitConfigurations("bell_pair.stim");
+  const std::string normalizedStim = CircuitFile::NormalizeArgumentFormat("bell_pair.stim");
 
-    ASSERT_EQ(components.size(), 1u);
-    EXPECT_EQ(components[0], "CircuitFile(" + normalizedStim + ")");
+  ASSERT_EQ(components.size(), 1u);
+  EXPECT_EQ(components[0], "CircuitFile(" + normalizedStim + ")");
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file Stim logical circuit layout parses expected operations.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileStimLogicalCircuitLayoutParsesExpectedOperations) {
-    const CircuitLayout layout =
-        CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath("bell_pair.stim"));
+  const CircuitLayout layout = CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath("bell_pair.stim"));
 
-    const CircuitLayout expectedLayout = {
-        {{"RZ", {{0}, {1}}}},
-        {{"H", {{0}}}},
-        {{"CNOT", {{0}, {1}}}},
-        {{"MZ", {{0}, {1}}}}
-    };
-    EXPECT_EQ(layout, expectedLayout);
+  const CircuitLayout expectedLayout = {
+      {{"RZ", {{0}, {1}}}}, {{"H", {{0}}}}, {{"CNOT", {{0}, {1}}}}, {{"MZ", {{0}, {1}}}}};
+  EXPECT_EQ(layout, expectedLayout);
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file qasm logical circuit layout parses expected operations.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileQasmLogicalCircuitLayoutParsesExpectedOperations) {
-    const CircuitLayout layout =
-        CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath("bell_pair.qasm"));
+  const CircuitLayout layout = CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath("bell_pair.qasm"));
 
-    const CircuitLayout expectedLayout = {
-        {{"RZ", {{0}}}},
-        {{"RZ", {{1}}}},
-        {{"H", {{0}}}},
-        {{"CNOT", {{0}, {1}}}},
-        {{"MZ", {{0}}}},
-        {{"MZ", {{1}}}}
-    };
-    EXPECT_EQ(layout, expectedLayout);
+  const CircuitLayout expectedLayout = {
+      {{"RZ", {{0}}}}, {{"RZ", {{1}}}}, {{"H", {{0}}}}, {{"CNOT", {{0}, {1}}}}, {{"MZ", {{0}}}}, {{"MZ", {{1}}}}};
+  EXPECT_EQ(layout, expectedLayout);
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file qasm supports open qasm3 registers and broadcasts.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileQasmSupportsOpenQasm3RegistersAndBroadcasts) {
-    const auto qasmPath = WriteTextFile(
-        testDir / "broadcast.qasm",
-        "OPENQASM 3.0;\n"
-        "include \"stdgates.inc\";\n"
-        "qubit[2] q;\n"
-        "bit[2] c;\n"
-        "reset q;\n"
-        "h q;\n"
-        "cx q[0], q[1];\n"
-        "c = measure q;\n");
+  const auto qasmPath = TestCircuitWriteTextFile(
+      testDir / "broadcast.qasm",
+      "OPENQASM 3.0;\n"
+      "include \"stdgates.inc\";\n"
+      "qubit[2] q;\n"
+      "bit[2] c;\n"
+      "reset q;\n"
+      "h q;\n"
+      "cx q[0], q[1];\n"
+      "c = measure q;\n");
 
-    const CircuitLayout layout =
-        CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(qasmPath.string()));
+  const CircuitLayout layout = CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(qasmPath.string()));
 
-    const CircuitLayout expectedLayout = {
-        {{"RZ", {{0}, {1}}}},
-        {{"H", {{0}, {1}}}},
-        {{"CNOT", {{0}, {1}}}},
-        {{"MZ", {{0}, {1}}}}
-    };
-    EXPECT_EQ(layout, expectedLayout);
+  const CircuitLayout expectedLayout = {
+      {{"RZ", {{0}, {1}}}}, {{"H", {{0}, {1}}}}, {{"CNOT", {{0}, {1}}}}, {{"MZ", {{0}, {1}}}}};
+  EXPECT_EQ(layout, expectedLayout);
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file Stim supports moment grouping with tick.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileStimSupportsMomentGroupingWithTick) {
-    const auto stimPath = WriteTextFile(
-        testDir / "moments.stim",
-        "R 0 1\n"
-        "TICK\n"
-        "H 0\n"
-        "X 1\n"
-        "TICK\n"
-        "M 0 1\n");
+  const auto stimPath = TestCircuitWriteTextFile(
+      testDir / "moments.stim",
+      "R 0 1\n"
+      "TICK\n"
+      "H 0\n"
+      "X 1\n"
+      "TICK\n"
+      "M 0 1\n");
 
-    const CircuitLayout layout =
-        CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(stimPath.string()));
+  const CircuitLayout layout = CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(stimPath.string()));
 
-    const CircuitLayout expectedLayout = {
-        {{"RZ", {{0}, {1}}}},
-        {{"H", {{0}}}, {"X", {{1}}}},
-        {{"MZ", {{0}, {1}}}}
-    };
-    EXPECT_EQ(layout, expectedLayout);
+  const CircuitLayout expectedLayout = {{{"RZ", {{0}, {1}}}}, {{"H", {{0}}}, {"X", {{1}}}}, {{"MZ", {{0}, {1}}}}};
+  EXPECT_EQ(layout, expectedLayout);
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file construction and copy semantics work.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileConstructionAndCopySemanticsWork) {
-    const auto paths = WriteStimAndQasm(
-        testDir,
-        "body_only",
-        "H 0\n"
-        "TICK\n"
-        "CX 0 1\n",
-        "h q[0];\n"
-        "cx q[0], q[1];\n");
+  const auto paths = TestCircuitWriteStimAndQasm(
+      testDir,
+      "body_only",
+      "H 0\n"
+      "TICK\n"
+      "CX 0 1\n",
+      "h q[0];\n"
+      "cx q[0], q[1];\n");
 
-    for (const auto& circuitFilePath : paths) {
-        Circuit circuit(
-            "CircuitFile(" + circuitFilePath.string() + ")",
-            "Depolarizing",
-            std::make_tuple(0.001, 0.1, 10),
-            DEFAULT_PHYSICAL_METRIC, "None",
-            std::vector<std::string>{"None"},
-            "StabilizerState",
-            false
-        );
+  for (const auto& circuitFilePath : paths) {
+    Circuit circuit(
+        "CircuitFile(" + circuitFilePath.string() + ")",
+        "Depolarizing",
+        std::make_tuple(0.001, 0.1, 10),
+        DEFAULT_PHYSICAL_METRIC,
+        "None",
+        std::vector<std::string>{"None"},
+        "StabilizerState",
+        false);
 
-        const std::string expectedIdentifier =
-            "CircuitFile(" + CircuitFile::NormalizeArgumentFormat(circuitFilePath.string()) + ")";
-        EXPECT_EQ(circuit().GetCircuitIdentifier(), expectedIdentifier) << circuitFilePath;
+    const std::string expectedIdentifier =
+        "CircuitFile(" + CircuitFile::NormalizeArgumentFormat(circuitFilePath.string()) + ")";
+    EXPECT_EQ(circuit().GetCircuitIdentifier(), expectedIdentifier) << circuitFilePath;
 
-        Circuit copy(circuit);
-        EXPECT_EQ(copy().GetCircuitIdentifier(), expectedIdentifier) << circuitFilePath;
+    Circuit copy(circuit);
+    EXPECT_EQ(copy().GetCircuitIdentifier(), expectedIdentifier) << circuitFilePath;
 
-        Circuit assigned(
-            "Memory(+Z)",
-            "Depolarizing",
-            std::make_tuple(0.001, 0.1, 10),
-            DEFAULT_PHYSICAL_METRIC, "None",
-            std::vector<std::string>{"None"},
-            "StabilizerState",
-            false
-        );
-        assigned = circuit;
-        EXPECT_EQ(assigned().GetCircuitIdentifier(), expectedIdentifier) << circuitFilePath;
-    }
+    Circuit assigned(
+        "Memory(+Z)",
+        "Depolarizing",
+        std::make_tuple(0.001, 0.1, 10),
+        DEFAULT_PHYSICAL_METRIC,
+        "None",
+        std::vector<std::string>{"None"},
+        "StabilizerState",
+        false);
+    assigned = circuit;
+    EXPECT_EQ(assigned().GetCircuitIdentifier(), expectedIdentifier) << circuitFilePath;
+  }
 }
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Local noise-fixture helpers for CircuitFile preparation tests.
-///////////////////////////////////////////
-namespace {
+////////////////////////////////////////////////////////////
+
 ////////////////////////////////////////////////////////////
 /// @brief JSON fixture applying physical identity-location noise for circuit-file tests.
 ////////////////////////////////////////////////////////////
@@ -412,920 +389,963 @@ const char* CIRCUIT_FILE_TEST_NOISE_PHYSICAL_I = R"json(
 /// @param logicalGates JSON fragment specifying the logical gate selector.
 /// @return Complete JSON text using the supplied gate-selector JSON fragment.
 ////////////////////////////////////////////////////////////
-std::string NoiseJsonLogical(
-    bool noisyInit,
-    bool noisyMeas,
-    const char* logicalGates = "\"NONE\"") {
-    return std::string(R"json({
+static std::string TestCircuitNoiseJsonLogical(bool noisyInit, bool noisyMeas, const char* logicalGates = "\"NONE\"") {
+  return std::string(R"json({
   "useTwoQubitChannels": false,
   "relativePhysicalMetricValues": true,
   "logicalNoise": {
     "gates": )json") +
-        std::string(logicalGates) + R"json(,
+      std::string(logicalGates) + R"json(,
     "initialization": )json" +
-        std::string(noisyInit ? "true" : "false") + R"json(,
+      std::string(noisyInit ? "true" : "false") + R"json(,
     "measurement": )json" +
-        std::string(noisyMeas ? "true" : "false") + R"json(
+      std::string(noisyMeas ? "true" : "false") + R"json(
   },
 )json" +
-        CIRCUIT_FILE_TEST_NOISE_PHYSICAL_I;
+      CIRCUIT_FILE_TEST_NOISE_PHYSICAL_I;
 }
-}  // namespace
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Implicit preparation and readout produce empty +Z/fidelity labels.
 ///
 /// CircuitFile scenario tests pair `.stim` and `.qasm` via `WriteStimAndQasm` when the supported QASM subset matches
 /// the logical layout. RX/RY register prep, MX/MY terminals, and mixed Pauli-reset/measurement layers are Stim-only
 /// with comments (QASM maps `reset`→RZ and `measure`→MZ only). Three-qubit lines use `WriteStimAndQasmThree` so
 /// register-wide prep/meas, multi-qubit CNOT chains, and SPAM paths are covered on both formats.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 
 TEST_F(CircuitTest, CircuitFileInitializationAndObservableLabelsImplicitPlusZFidelity) {
-    const auto paths = WriteStimAndQasm(
-        testDir,
-        "implicit_plusz",
-        "H 0\n"
-        "TICK\n"
-        "CX 0 1\n",
-        "h q[0];\n"
-        "cx q[0], q[1];\n");
-    for (const auto& path : paths) {
-        const CircuitLayout layout =
-            CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(path.string()));
-        const auto labels = CircuitFile::InitializationAndObservableLabelsFromLogicalLayout(layout);
-        EXPECT_TRUE(labels.first.empty()) << path;
-        EXPECT_TRUE(labels.second.second.empty()) << path;
-    }
+  const auto paths = TestCircuitWriteStimAndQasm(
+      testDir,
+      "implicit_plusz",
+      "H 0\n"
+      "TICK\n"
+      "CX 0 1\n",
+      "h q[0];\n"
+      "cx q[0], q[1];\n");
+  for (const auto& path : paths) {
+    const CircuitLayout layout = CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(path.string()));
+    const auto labels = CircuitFile::InitializationAndObservableLabelsFromLogicalLayout(layout);
+    EXPECT_TRUE(labels.first.empty()) << path;
+    EXPECT_TRUE(labels.second.second.empty()) << path;
+  }
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file initialization and observable labels from register wide prep and meas.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileInitializationAndObservableLabelsFromRegisterWidePrepAndMeas) {
-    for (const char* bell : {"bell_pair.stim", "bell_pair.qasm"}) {
-        const CircuitLayout layout =
-            CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(bell));
-        const auto labels = CircuitFile::InitializationAndObservableLabelsFromLogicalLayout(layout);
-        EXPECT_TRUE(labels.first.empty()) << bell;
-        EXPECT_EQ(labels.second, (PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}})) << bell;
-    }
+  for (const char* bell : {"bell_pair.stim", "bell_pair.qasm"}) {
+    const CircuitLayout layout = CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(bell));
+    const auto labels = CircuitFile::InitializationAndObservableLabelsFromLogicalLayout(layout);
+    EXPECT_TRUE(labels.first.empty()) << bell;
+    EXPECT_EQ(labels.second, (PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}})) << bell;
+  }
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file initialization and observable labels plus x prep from stim.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileInitializationAndObservableLabelsPlusXPrepFromStim) {
-    // ParseQasmCircuit maps supported unary gates only (no RX/RY); register-wide +X preparation is STIM-only here.
-    const auto path = WriteTextFile(
-        testDir / "plusx_prep.stim",
-        "RX 0 1\n"
-        "TICK\n"
-        "H 0\n"
-        "TICK\n"
-        "CX 0 1\n");
-    const CircuitLayout layout =
-        CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(path.string()));
-    const auto labels = CircuitFile::InitializationAndObservableLabelsFromLogicalLayout(layout);
-    PauliEigenstate expectedPlusX;
-    expectedPlusX[{0}] = {'X', true};
-    expectedPlusX[{1}] = {'X', true};
-    EXPECT_EQ(labels.first, expectedPlusX);
-    EXPECT_TRUE(labels.second.second.empty());
+  // ParseQasmCircuit maps supported unary gates only (no RX/RY); register-wide +X preparation is STIM-only here.
+  const auto path = TestCircuitWriteTextFile(
+      testDir / "plusx_prep.stim",
+      "RX 0 1\n"
+      "TICK\n"
+      "H 0\n"
+      "TICK\n"
+      "CX 0 1\n");
+  const CircuitLayout layout = CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(path.string()));
+  const auto labels = CircuitFile::InitializationAndObservableLabelsFromLogicalLayout(layout);
+  PauliEigenstate expectedPlusX;
+  expectedPlusX[{0}] = {'X', true};
+  expectedPlusX[{1}] = {'X', true};
+  EXPECT_EQ(labels.first, expectedPlusX);
+  EXPECT_TRUE(labels.second.second.empty());
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file initialization and observable labels mixed leading prep primitives.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileInitializationAndObservableLabelsMixedLeadingPrepPrimitives) {
-    const auto path = WriteTextFile(
-        testDir / "mixed_prep.stim",
-        "R 0\n"
-        "TICK\n"
-        "RX 1\n");
-    const CircuitLayout layout =
-        CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(path.string()));
-    const auto labels = CircuitFile::InitializationAndObservableLabelsFromLogicalLayout(layout);
-    PauliEigenstate expected;
-    expected[{0}] = {'Z', true};
-    expected[{1}] = {'X', true};
-    EXPECT_EQ(labels.first, expected);
-    EXPECT_TRUE(labels.second.second.empty());
+  const auto path = TestCircuitWriteTextFile(
+      testDir / "mixed_prep.stim",
+      "R 0\n"
+      "TICK\n"
+      "RX 1\n");
+  const CircuitLayout layout = CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(path.string()));
+  const auto labels = CircuitFile::InitializationAndObservableLabelsFromLogicalLayout(layout);
+  PauliEigenstate expected;
+  expected[{0}] = {'Z', true};
+  expected[{1}] = {'X', true};
+  EXPECT_EQ(labels.first, expected);
+  EXPECT_TRUE(labels.second.second.empty());
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file initialization and observable labels reject partial leading resets.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileInitializationAndObservableLabelsRejectPartialLeadingResets) {
-    const auto paths = WriteStimAndQasm(
-        testDir,
-        "partial_prep",
-        "R 0\n"
-        "TICK\n"
-        "CX 0 1\n",
-        "reset q[0];\n"
-        "cx q[0], q[1];\n");
-    for (const auto& path : paths) {
-        const CircuitLayout layout =
-            CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(path.string()));
-        EXPECT_THROW(
-            (void)CircuitFile::InitializationAndObservableLabelsFromLogicalLayout(layout), std::invalid_argument)
-            << path;
-    }
+  const auto paths = TestCircuitWriteStimAndQasm(
+      testDir,
+      "partial_prep",
+      "R 0\n"
+      "TICK\n"
+      "CX 0 1\n",
+      "reset q[0];\n"
+      "cx q[0], q[1];\n");
+  for (const auto& path : paths) {
+    const CircuitLayout layout = CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(path.string()));
+    EXPECT_THROW((void)CircuitFile::InitializationAndObservableLabelsFromLogicalLayout(layout), std::invalid_argument)
+        << path;
+  }
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file initialization and observable labels mixed terminal measurements.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileInitializationAndObservableLabelsMixedTerminalMeasurements) {
-    const auto path = WriteTextFile(
-        testDir / "mixed_meas.stim",
-        "MX 1\n"
-        "TICK\n"
-        "M 0\n");
-    const CircuitLayout layout =
-        CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(path.string()));
-    const auto labels = CircuitFile::InitializationAndObservableLabelsFromLogicalLayout(layout);
-    PauliOperator expected{false, {}};
-    expected.second[{0}] = 'Z';
-    expected.second[{1}] = 'X';
-    EXPECT_EQ(labels.second, expected);
-    EXPECT_TRUE(labels.first.empty());
+  const auto path = TestCircuitWriteTextFile(
+      testDir / "mixed_meas.stim",
+      "MX 1\n"
+      "TICK\n"
+      "M 0\n");
+  const CircuitLayout layout = CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(path.string()));
+  const auto labels = CircuitFile::InitializationAndObservableLabelsFromLogicalLayout(layout);
+  PauliOperator expected{false, {}};
+  expected.second[{0}] = 'Z';
+  expected.second[{1}] = 'X';
+  EXPECT_EQ(labels.second, expected);
+  EXPECT_TRUE(labels.first.empty());
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file initialization and observable labels partial terminal measurements.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileInitializationAndObservableLabelsPartialTerminalMeasurements) {
-    const auto paths = WriteStimAndQasm(
-        testDir,
-        "partial_meas",
-        "H 0\n"
-        "TICK\n"
-        "CX 0 1\n"
-        "TICK\n"
-        "M 0\n",
-        "h q[0];\n"
-        "cx q[0], q[1];\n"
-        "measure q[0] -> c[0];\n");
-    for (const auto& path : paths) {
-        const CircuitLayout layout =
-            CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(path.string()));
-        const auto labels = CircuitFile::InitializationAndObservableLabelsFromLogicalLayout(layout);
-        EXPECT_TRUE(labels.first.empty()) << path;
-        PauliOperator expected{false, {}};
-        expected.second[{0}] = 'Z';
-        EXPECT_EQ(labels.second, expected) << path;
-    }
+  const auto paths = TestCircuitWriteStimAndQasm(
+      testDir,
+      "partial_meas",
+      "H 0\n"
+      "TICK\n"
+      "CX 0 1\n"
+      "TICK\n"
+      "M 0\n",
+      "h q[0];\n"
+      "cx q[0], q[1];\n"
+      "measure q[0] -> c[0];\n");
+  for (const auto& path : paths) {
+    const CircuitLayout layout = CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(path.string()));
+    const auto labels = CircuitFile::InitializationAndObservableLabelsFromLogicalLayout(layout);
+    EXPECT_TRUE(labels.first.empty()) << path;
+    PauliOperator expected{false, {}};
+    expected.second[{0}] = 'Z';
+    EXPECT_EQ(labels.second, expected) << path;
+  }
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file initialization and observable labels reject empty layout.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileInitializationAndObservableLabelsRejectEmptyLayout) {
-    EXPECT_THROW(
-        (void)CircuitFile::InitializationAndObservableLabelsFromLogicalLayout(CircuitLayout{}),
-        std::invalid_argument);
+  EXPECT_THROW(
+      (void)CircuitFile::InitializationAndObservableLabelsFromLogicalLayout(CircuitLayout{}), std::invalid_argument);
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file strips ideal leading prep when localization marks initialization noiseless.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileStripsIdealLeadingPrepWhenLocalizationMarksInitializationNoiseless) {
-    const std::string noiseBasename =
-        RegisterCircuitFileNoiseJson("circuitfile_test_strip_prep.json", NoiseJsonLogical(false, false));
-    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
+  const std::string noiseBasename =
+      RegisterCircuitFileNoiseJson("circuitfile_test_strip_prep.json", TestCircuitNoiseJsonLogical(false, false));
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
 
-    for (const char* bell : {"bell_pair.stim", "bell_pair.qasm"}) {
-        const std::string circuitId =
-            "CircuitFile(" + CircuitFile::NormalizeArgumentFormat(bell) + ")";
-        Circuit circuit(circuitId, noiseBasename, noiseRange, DEFAULT_PHYSICAL_METRIC, "None", std::vector<std::string>{"None"}, "StabilizerState", false);
+  for (const char* bell : {"bell_pair.stim", "bell_pair.qasm"}) {
+    const std::string circuitId = "CircuitFile(" + CircuitFile::NormalizeArgumentFormat(bell) + ")";
+    Circuit circuit(
+        circuitId,
+        noiseBasename,
+        noiseRange,
+        DEFAULT_PHYSICAL_METRIC,
+        "None",
+        std::vector<std::string>{"None"},
+        "StabilizerState",
+        false);
 
-        const CircuitLayout& logical = circuit().encoding().GetLogicalCircuit();
-        const bool isQasm = std::string(bell).find(".qasm") != std::string::npos;
-        if (isQasm) {
-            ASSERT_EQ(logical.size(), 4u) << bell;
-            EXPECT_TRUE(ExpectSingleUnaryOpOnOrderedQubits(logical[0], "H", {{0}})) << bell;
-            EXPECT_TRUE(ExpectSingleUnaryOpOnOrderedQubits(logical[1], "CNOT", {{0}, {1}})) << bell;
-            EXPECT_TRUE(ExpectSingleUnaryOpOnOrderedQubits(logical[2], "MZ", {{0}})) << bell;
-            EXPECT_TRUE(ExpectSingleUnaryOpOnOrderedQubits(logical[3], "MZ", {{1}})) << bell;
-        } else {
-            ASSERT_EQ(logical.size(), 3u) << bell;
-            EXPECT_TRUE(ExpectSingleUnaryOpOnOrderedQubits(logical[0], "H", {{0}})) << bell;
-            EXPECT_TRUE(ExpectSingleUnaryOpOnOrderedQubits(logical[1], "CNOT", {{0}, {1}})) << bell;
-            EXPECT_TRUE(ExpectSingleUnaryOpOnOrderedQubits(logical[2], "MZ", {{0}, {1}})) << bell;
-        }
+    const CircuitLayout& logical = circuit().encoding().GetLogicalCircuit();
+    const bool isQasm = (std::string(bell).find(".qasm") != std::string::npos);
+    if (isQasm) {
+      ASSERT_EQ(logical.size(), 4u) << bell;
+      EXPECT_TRUE(TestCircuitExpectSingleUnaryOpOnOrderedQubits(logical[0], "H", {{0}})) << bell;
+      EXPECT_TRUE(TestCircuitExpectSingleUnaryOpOnOrderedQubits(logical[1], "CNOT", {{0}, {1}})) << bell;
+      EXPECT_TRUE(TestCircuitExpectSingleUnaryOpOnOrderedQubits(logical[2], "MZ", {{0}})) << bell;
+      EXPECT_TRUE(TestCircuitExpectSingleUnaryOpOnOrderedQubits(logical[3], "MZ", {{1}})) << bell;
+    } else {
+      ASSERT_EQ(logical.size(), 3u) << bell;
+      EXPECT_TRUE(TestCircuitExpectSingleUnaryOpOnOrderedQubits(logical[0], "H", {{0}})) << bell;
+      EXPECT_TRUE(TestCircuitExpectSingleUnaryOpOnOrderedQubits(logical[1], "CNOT", {{0}, {1}})) << bell;
+      EXPECT_TRUE(TestCircuitExpectSingleUnaryOpOnOrderedQubits(logical[2], "MZ", {{0}, {1}})) << bell;
     }
+  }
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file keeps leading prep when localization marks initialization noisy.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileKeepsLeadingPrepWhenLocalizationMarksInitializationNoisy) {
-    const std::string noiseBasename =
-        RegisterCircuitFileNoiseJson("circuitfile_test_keep_prep.json", NoiseJsonLogical(true, false));
-    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
+  const std::string noiseBasename =
+      RegisterCircuitFileNoiseJson("circuitfile_test_keep_prep.json", TestCircuitNoiseJsonLogical(true, false));
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
 
-    for (const char* bell : {"bell_pair.stim", "bell_pair.qasm"}) {
-        const std::string circuitId =
-            "CircuitFile(" + CircuitFile::NormalizeArgumentFormat(bell) + ")";
-        Circuit circuit(circuitId, noiseBasename, noiseRange, DEFAULT_PHYSICAL_METRIC, "None", std::vector<std::string>{"None"}, "StabilizerState", false);
+  for (const char* bell : {"bell_pair.stim", "bell_pair.qasm"}) {
+    const std::string circuitId = "CircuitFile(" + CircuitFile::NormalizeArgumentFormat(bell) + ")";
+    Circuit circuit(
+        circuitId,
+        noiseBasename,
+        noiseRange,
+        DEFAULT_PHYSICAL_METRIC,
+        "None",
+        std::vector<std::string>{"None"},
+        "StabilizerState",
+        false);
 
-        const CircuitLayout& logical = circuit().encoding().GetLogicalCircuit();
-        const bool isQasm = std::string(bell).find(".qasm") != std::string::npos;
-        if (isQasm) {
-            ASSERT_EQ(logical.size(), 6u) << bell;
-            EXPECT_TRUE(ExpectSingleUnaryOpOnOrderedQubits(logical[0], "RZ", {{0}})) << bell;
-            EXPECT_TRUE(ExpectSingleUnaryOpOnOrderedQubits(logical[1], "RZ", {{1}})) << bell;
-        } else {
-            ASSERT_EQ(logical.size(), 4u) << bell;
-            EXPECT_TRUE(ExpectSingleUnaryOpOnOrderedQubits(logical[0], "RZ", {{0}, {1}})) << bell;
-        }
+    const CircuitLayout& logical = circuit().encoding().GetLogicalCircuit();
+    const bool isQasm = (std::string(bell).find(".qasm") != std::string::npos);
+    if (isQasm) {
+      ASSERT_EQ(logical.size(), 6u) << bell;
+      EXPECT_TRUE(TestCircuitExpectSingleUnaryOpOnOrderedQubits(logical[0], "RZ", {{0}})) << bell;
+      EXPECT_TRUE(TestCircuitExpectSingleUnaryOpOnOrderedQubits(logical[1], "RZ", {{1}})) << bell;
+    } else {
+      ASSERT_EQ(logical.size(), 4u) << bell;
+      EXPECT_TRUE(TestCircuitExpectSingleUnaryOpOnOrderedQubits(logical[0], "RZ", {{0}, {1}})) << bell;
     }
+  }
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file augments implicit noisy terminal with inverse core and register wide meas.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileAugmentsImplicitNoisyTerminalWithInverseCoreAndRegisterWideMeas) {
-    const auto paths = WriteStimAndQasm(
-        testDir,
-        "body_no_meas",
-        "H 0\n"
-        "TICK\n"
-        "CX 0 1\n",
-        "h q[0];\n"
-        "cx q[0], q[1];\n");
-    const std::string noiseBasename = RegisterCircuitFileNoiseJson(
-        "circuitfile_test_implicit_meas_noisy.json", NoiseJsonLogical(false, true));
-    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
-    Noise noise(noiseBasename, noiseRange);
+  const auto paths = TestCircuitWriteStimAndQasm(
+      testDir,
+      "body_no_meas",
+      "H 0\n"
+      "TICK\n"
+      "CX 0 1\n",
+      "h q[0];\n"
+      "cx q[0], q[1];\n");
+  const std::string noiseBasename = RegisterCircuitFileNoiseJson(
+      "circuitfile_test_implicit_meas_noisy.json", TestCircuitNoiseJsonLogical(false, true));
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
+  Noise noise(noiseBasename, noiseRange);
 
-    for (const auto& path : paths) {
-        const std::string circuitId =
-            "CircuitFile(" + CircuitFile::NormalizeArgumentFormat(path.string()) + ")";
+  for (const auto& path : paths) {
+    const std::string circuitId = "CircuitFile(" + CircuitFile::NormalizeArgumentFormat(path.string()) + ")";
 
-        Circuit circuit(circuitId, noiseBasename, noiseRange, DEFAULT_PHYSICAL_METRIC, "None", std::vector<std::string>{"None"}, "StabilizerState", false);
+    Circuit circuit(
+        circuitId,
+        noiseBasename,
+        noiseRange,
+        DEFAULT_PHYSICAL_METRIC,
+        "None",
+        std::vector<std::string>{"None"},
+        "StabilizerState",
+        false);
 
-        const CircuitLayout& logical = circuit().encoding().GetLogicalCircuit();
-        ASSERT_EQ(logical.size(), 5u) << path;
-        EXPECT_TRUE(ExpectSingleUnaryOpOnOrderedQubits(logical[0], "H", {{0}})) << path;
-        EXPECT_TRUE(ExpectSingleUnaryOpOnOrderedQubits(logical[1], "CNOT", {{0}, {1}})) << path;
-        EXPECT_TRUE(ExpectSingleUnaryOpOnOrderedQubits(logical[4], "MZ", {{0}, {1}})) << path;
+    const CircuitLayout& logical = circuit().encoding().GetLogicalCircuit();
+    ASSERT_EQ(logical.size(), 5u) << path;
+    EXPECT_TRUE(TestCircuitExpectSingleUnaryOpOnOrderedQubits(logical[0], "H", {{0}})) << path;
+    EXPECT_TRUE(TestCircuitExpectSingleUnaryOpOnOrderedQubits(logical[1], "CNOT", {{0}, {1}})) << path;
+    EXPECT_TRUE(TestCircuitExpectSingleUnaryOpOnOrderedQubits(logical[4], "MZ", {{0}, {1}})) << path;
 
-        EXPECT_TRUE(circuit().encoding().HasNoisyObservables()) << path;
+    EXPECT_TRUE(circuit().encoding().HasNoisyObservables()) << path;
 
-        const auto& rows = circuit().encoding().GetCircuitConfigurations().at(PauliEigenstate{});
-        ASSERT_EQ(rows.size(), 1u) << path;
-        EXPECT_TRUE(rows[0].first.second.empty()) << path;
+    const auto& rows = circuit().encoding().GetCircuitConfigurations().at(PauliEigenstate{});
+    ASSERT_EQ(rows.size(), 1u) << path;
+    EXPECT_TRUE(rows[0].first.second.empty()) << path;
 
-        EXPECT_TRUE(Circuit::HasSPAMErrors(circuitId, noise)) << path;
-    }
+    EXPECT_TRUE(Circuit::HasSPAMErrors(circuitId, noise)) << path;
+  }
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file does not augment implicit terminal when localization marks measurement noiseless.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileDoesNotAugmentImplicitTerminalWhenLocalizationMarksMeasurementNoiseless) {
-    const auto paths = WriteStimAndQasm(
-        testDir,
-        "body_no_meas_quiet",
-        "H 0\n"
-        "TICK\n"
-        "CX 0 1\n",
-        "h q[0];\n"
-        "cx q[0], q[1];\n");
-    const std::string noiseBasename = RegisterCircuitFileNoiseJson(
-        "circuitfile_test_implicit_meas_quiet.json", NoiseJsonLogical(false, false));
-    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
-    Noise noise(noiseBasename, noiseRange);
+  const auto paths = TestCircuitWriteStimAndQasm(
+      testDir,
+      "body_no_meas_quiet",
+      "H 0\n"
+      "TICK\n"
+      "CX 0 1\n",
+      "h q[0];\n"
+      "cx q[0], q[1];\n");
+  const std::string noiseBasename = RegisterCircuitFileNoiseJson(
+      "circuitfile_test_implicit_meas_quiet.json", TestCircuitNoiseJsonLogical(false, false));
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
+  Noise noise(noiseBasename, noiseRange);
 
-    for (const auto& path : paths) {
-        const std::string circuitId =
-            "CircuitFile(" + CircuitFile::NormalizeArgumentFormat(path.string()) + ")";
+  for (const auto& path : paths) {
+    const std::string circuitId = "CircuitFile(" + CircuitFile::NormalizeArgumentFormat(path.string()) + ")";
 
-        Circuit circuit(circuitId, noiseBasename, noiseRange, DEFAULT_PHYSICAL_METRIC, "None", std::vector<std::string>{"None"}, "StabilizerState", false);
+    Circuit circuit(
+        circuitId,
+        noiseBasename,
+        noiseRange,
+        DEFAULT_PHYSICAL_METRIC,
+        "None",
+        std::vector<std::string>{"None"},
+        "StabilizerState",
+        false);
 
-        EXPECT_EQ(circuit().encoding().GetLogicalCircuit().size(), 2u) << path;
-        EXPECT_FALSE(circuit().encoding().HasNoisyObservables()) << path;
-        EXPECT_FALSE(Circuit::HasSPAMErrors(circuitId, noise)) << path;
-    }
+    EXPECT_EQ(circuit().encoding().GetLogicalCircuit().size(), 2u) << path;
+    EXPECT_FALSE(circuit().encoding().HasNoisyObservables()) << path;
+    EXPECT_FALSE(Circuit::HasSPAMErrors(circuitId, noise)) << path;
+  }
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file implicit noisy terminal uses measurement basis matching initialization.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileImplicitNoisyTerminalUsesMeasurementBasisMatchingInitialization) {
-    // +X preparation uses STIM RX; supported QASM does not include RX/RY register-wide prep for this path.
-    const auto stimPath = WriteTextFile(
-        testDir / "plusx_body_no_meas.stim",
-        "RX 0 1\n"
-        "TICK\n"
-        "H 0\n"
-        "TICK\n"
-        "CX 0 1\n");
-    const std::string noiseBasename = RegisterCircuitFileNoiseJson(
-        "circuitfile_test_implicit_mx.json", NoiseJsonLogical(false, true));
-    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
+  // +X preparation uses STIM RX; supported QASM does not include RX/RY register-wide prep for this path.
+  const auto stimPath = TestCircuitWriteTextFile(
+      testDir / "plusx_body_no_meas.stim",
+      "RX 0 1\n"
+      "TICK\n"
+      "H 0\n"
+      "TICK\n"
+      "CX 0 1\n");
+  const std::string noiseBasename =
+      RegisterCircuitFileNoiseJson("circuitfile_test_implicit_mx.json", TestCircuitNoiseJsonLogical(false, true));
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
 
-    const std::string circuitId =
-        "CircuitFile(" + CircuitFile::NormalizeArgumentFormat(stimPath.string()) + ")";
+  const std::string circuitId = "CircuitFile(" + CircuitFile::NormalizeArgumentFormat(stimPath.string()) + ")";
 
-    Circuit circuit(circuitId, noiseBasename, noiseRange, DEFAULT_PHYSICAL_METRIC, "None", std::vector<std::string>{"None"}, "StabilizerState", false);
+  Circuit circuit(
+      circuitId,
+      noiseBasename,
+      noiseRange,
+      DEFAULT_PHYSICAL_METRIC,
+      "None",
+      std::vector<std::string>{"None"},
+      "StabilizerState",
+      false);
 
-    const CircuitLayout& logical = circuit().encoding().GetLogicalCircuit();
-    ASSERT_GE(logical.size(), 1u);
-    EXPECT_TRUE(ExpectSingleUnaryOpOnOrderedQubits(logical.back(), "MX", {{0}, {1}}));
+  const CircuitLayout& logical = circuit().encoding().GetLogicalCircuit();
+  ASSERT_GE(logical.size(), 1u);
+  EXPECT_TRUE(TestCircuitExpectSingleUnaryOpOnOrderedQubits(logical.back(), "MX", {{0}, {1}}));
 
-    PauliEigenstate plusXTwo;
-    plusXTwo[{0}] = {'X', true};
-    plusXTwo[{1}] = {'X', true};
-    const auto& rows = circuit().encoding().GetCircuitConfigurations().at(plusXTwo);
-    ASSERT_EQ(rows.size(), 1u);
-    EXPECT_TRUE(rows[0].first.second.empty());
+  PauliEigenstate plusXTwo;
+  plusXTwo[{0}] = {'X', true};
+  plusXTwo[{1}] = {'X', true};
+  const auto& rows = circuit().encoding().GetCircuitConfigurations().at(plusXTwo);
+  ASSERT_EQ(rows.size(), 1u);
+  EXPECT_TRUE(rows[0].first.second.empty());
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file prepare rejects empty layout after stripping ideal prep only file.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFilePrepareRejectsEmptyLayoutAfterStrippingIdealPrepOnlyFile) {
-    const std::vector<std::filesystem::path> paths = {
-        WriteTextFile(testDir / "prep_only.stim", "R 0 1\n"),
-        WriteTextFile(
-            testDir / "prep_only.qasm",
-            "OPENQASM 3.0;\n"
-            "include \"stdgates.inc\";\n"
-            "qubit[2] q;\n"
-            "bit[2] b;\n"
-            "reset q;\n"),
-    };
-    const std::string noiseBasename = RegisterCircuitFileNoiseJson(
-        "circuitfile_test_prep_only_strip.json", NoiseJsonLogical(false, false));
-    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
+  const std::vector<std::filesystem::path> paths = {
+      TestCircuitWriteTextFile(testDir / "prep_only.stim", "R 0 1\n"),
+      TestCircuitWriteTextFile(
+          testDir / "prep_only.qasm",
+          "OPENQASM 3.0;\n"
+          "include \"stdgates.inc\";\n"
+          "qubit[2] q;\n"
+          "bit[2] b;\n"
+          "reset q;\n"),
+  };
+  const std::string noiseBasename =
+      RegisterCircuitFileNoiseJson("circuitfile_test_prep_only_strip.json", TestCircuitNoiseJsonLogical(false, false));
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
 
-    for (const auto& path : paths) {
-        EXPECT_THROW(
-            (void)Circuit(
-                "CircuitFile(" + CircuitFile::NormalizeArgumentFormat(path.string()) + ")",
-                noiseBasename,
-                noiseRange,
-                DEFAULT_PHYSICAL_METRIC,
-                "None",
-                std::vector<std::string>{"None"},
-                "StabilizerState",
-                false),
-            std::invalid_argument)
-            << path;
-    }
+  for (const auto& path : paths) {
+    EXPECT_THROW(
+        (void)Circuit(
+            "CircuitFile(" + CircuitFile::NormalizeArgumentFormat(path.string()) + ")",
+            noiseBasename,
+            noiseRange,
+            DEFAULT_PHYSICAL_METRIC,
+            "None",
+            std::vector<std::string>{"None"},
+            "StabilizerState",
+            false),
+        std::invalid_argument)
+        << path;
+  }
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file prepare rejects empty core when only resets remain for noisy implicit terminal.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFilePrepareRejectsEmptyCoreWhenOnlyResetsRemainForNoisyImplicitTerminal) {
-    const std::vector<std::filesystem::path> paths = {
-        WriteTextFile(testDir / "reset_only_noisy.stim", "R 0 1\n"),
-        WriteTextFile(
-            testDir / "reset_only_noisy.qasm",
-            "OPENQASM 3.0;\n"
-            "include \"stdgates.inc\";\n"
-            "qubit[2] q;\n"
-            "bit[2] b;\n"
-            "reset q;\n"),
-    };
-    const std::string noiseBasename = RegisterCircuitFileNoiseJson(
-        "circuitfile_test_reset_only_augment.json", NoiseJsonLogical(true, true));
-    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
+  const std::vector<std::filesystem::path> paths = {
+      TestCircuitWriteTextFile(testDir / "reset_only_noisy.stim", "R 0 1\n"),
+      TestCircuitWriteTextFile(
+          testDir / "reset_only_noisy.qasm",
+          "OPENQASM 3.0;\n"
+          "include \"stdgates.inc\";\n"
+          "qubit[2] q;\n"
+          "bit[2] b;\n"
+          "reset q;\n"),
+  };
+  const std::string noiseBasename =
+      RegisterCircuitFileNoiseJson("circuitfile_test_reset_only_augment.json", TestCircuitNoiseJsonLogical(true, true));
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
 
-    for (const auto& path : paths) {
-        EXPECT_THROW(
-            (void)Circuit(
-                "CircuitFile(" + CircuitFile::NormalizeArgumentFormat(path.string()) + ")",
-                noiseBasename,
-                noiseRange,
-                DEFAULT_PHYSICAL_METRIC,
-                "None",
-                std::vector<std::string>{"None"},
-                "StabilizerState",
-                false),
-            std::invalid_argument)
-            << path;
-    }
+  for (const auto& path : paths) {
+    EXPECT_THROW(
+        (void)Circuit(
+            "CircuitFile(" + CircuitFile::NormalizeArgumentFormat(path.string()) + ")",
+            noiseBasename,
+            noiseRange,
+            DEFAULT_PHYSICAL_METRIC,
+            "None",
+            std::vector<std::string>{"None"},
+            "StabilizerState",
+            false),
+        std::invalid_argument)
+        << path;
+  }
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file initialization and observable labels plus y prep and plus x observable.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileInitializationAndObservableLabelsPlusYPrepAndPlusXObservable) {
-    // Terminal MX and RY prep are not expressible in the supported OpenQASM 2 subset (measure -> MZ only).
-    const auto path = WriteTextFile(
-        testDir / "plusy_plusx_obs.stim",
-        "RY 0 1\n"
-        "TICK\n"
-        "H 0\n"
-        "TICK\n"
-        "CX 0 1\n"
-        "TICK\n"
-        "MX 0 1\n");
-    const CircuitLayout layout =
-        CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(path.string()));
-    const auto labels = CircuitFile::InitializationAndObservableLabelsFromLogicalLayout(layout);
-    PauliEigenstate expectedPrep;
-    expectedPrep[{0}] = {'Y', true};
-    expectedPrep[{1}] = {'Y', true};
-    PauliOperator expectedObs{false, {}};
-    expectedObs.second[{0}] = 'X';
-    expectedObs.second[{1}] = 'X';
-    EXPECT_EQ(labels.first, expectedPrep);
-    EXPECT_EQ(labels.second, expectedObs);
+  // Terminal MX and RY prep are not expressible in the supported OpenQASM 2 subset (measure -> MZ only).
+  const auto path = TestCircuitWriteTextFile(
+      testDir / "plusy_plusx_obs.stim",
+      "RY 0 1\n"
+      "TICK\n"
+      "H 0\n"
+      "TICK\n"
+      "CX 0 1\n"
+      "TICK\n"
+      "MX 0 1\n");
+  const CircuitLayout layout = CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(path.string()));
+  const auto labels = CircuitFile::InitializationAndObservableLabelsFromLogicalLayout(layout);
+  PauliEigenstate expectedPrep;
+  expectedPrep[{0}] = {'Y', true};
+  expectedPrep[{1}] = {'Y', true};
+  PauliOperator expectedObs{false, {}};
+  expectedObs.second[{0}] = 'X';
+  expectedObs.second[{1}] = 'X';
+  EXPECT_EQ(labels.first, expectedPrep);
+  EXPECT_EQ(labels.second, expectedObs);
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file has SPAM errors matches prepared layout for Bell pair.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileHasSPAMErrorsMatchesPreparedLayoutForBellPair) {
-    const std::string noiseMeasNoisy =
-        RegisterCircuitFileNoiseJson("circuitfile_test_bell_meas_noisy.json", NoiseJsonLogical(false, true));
-    const std::string noiseMeasQuiet =
-        RegisterCircuitFileNoiseJson("circuitfile_test_bell_meas_quiet.json", NoiseJsonLogical(false, false));
-    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
-    Noise noisyBellNoise(noiseMeasNoisy, noiseRange);
-    Noise quietBellNoise(noiseMeasQuiet, noiseRange);
+  const std::string noiseMeasNoisy =
+      RegisterCircuitFileNoiseJson("circuitfile_test_bell_meas_noisy.json", TestCircuitNoiseJsonLogical(false, true));
+  const std::string noiseMeasQuiet =
+      RegisterCircuitFileNoiseJson("circuitfile_test_bell_meas_quiet.json", TestCircuitNoiseJsonLogical(false, false));
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
+  Noise noisyBellNoise(noiseMeasNoisy, noiseRange);
+  Noise quietBellNoise(noiseMeasQuiet, noiseRange);
 
-    for (const char* bell : {"bell_pair.stim", "bell_pair.qasm"}) {
-        const std::string bellId =
-            "CircuitFile(" + CircuitFile::NormalizeArgumentFormat(bell) + ")";
+  for (const char* bell : {"bell_pair.stim", "bell_pair.qasm"}) {
+    const std::string bellId = "CircuitFile(" + CircuitFile::NormalizeArgumentFormat(bell) + ")";
 
-        EXPECT_TRUE(Circuit::HasSPAMErrors(bellId, noisyBellNoise)) << bell;
-        EXPECT_FALSE(Circuit::HasSPAMErrors(bellId, quietBellNoise)) << bell;
-    }
+    EXPECT_TRUE(Circuit::HasSPAMErrors(bellId, noisyBellNoise)) << bell;
+    EXPECT_FALSE(Circuit::HasSPAMErrors(bellId, quietBellNoise)) << bell;
+  }
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file three qubit register wide prep meas labels Stim and qasm.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileThreeQubitRegisterWidePrepMeasLabelsStimAndQasm) {
-    const auto paths = WriteStimAndQasmThree(
-        testDir,
-        "ghz_like_labels",
-        "R 0 1 2\n"
-        "TICK\n"
-        "H 0\n"
-        "TICK\n"
-        "CX 0 1\n"
-        "TICK\n"
-        "CX 1 2\n"
-        "TICK\n"
-        "M 0 1 2\n",
-        "reset q[0];\n"
-        "reset q[1];\n"
-        "reset q[2];\n"
-        "h q[0];\n"
-        "cx q[0], q[1];\n"
-        "cx q[1], q[2];\n"
-        "measure q[0] -> c[0];\n"
-        "measure q[1] -> c[1];\n"
-        "measure q[2] -> c[2];\n");
-    const std::vector<QubitCoordinates> threeRegister = {{0}, {1}, {2}};
-    for (const auto& path : paths) {
-        const CircuitLayout layout =
-            CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(path.string()));
-        const auto labels = CircuitFile::InitializationAndObservableLabelsFromLogicalLayout(layout);
-        EXPECT_TRUE(labels.first.empty()) << path;
-        EXPECT_EQ(labels.second, (PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}, {{2}, 'Z'}}})) << path;
-        if (path.extension() == ".qasm") {
-            ASSERT_GE(layout.size(), 8u) << path;
-            EXPECT_TRUE(ExpectSingleUnaryOpOnOrderedQubits(layout[0], "RZ", {{0}})) << path;
-            EXPECT_TRUE(ExpectSingleUnaryOpOnOrderedQubits(layout[1], "RZ", {{1}})) << path;
-            EXPECT_TRUE(ExpectSingleUnaryOpOnOrderedQubits(layout[2], "RZ", {{2}})) << path;
-            EXPECT_TRUE(ExpectSingleUnaryOpOnOrderedQubits(layout.back(), "MZ", {{2}})) << path;
-        } else {
-            ASSERT_GE(layout.size(), 2u) << path;
-            EXPECT_TRUE(ExpectSingleUnaryOpOnOrderedQubits(layout[0], "RZ", threeRegister)) << path;
-            EXPECT_TRUE(ExpectSingleUnaryOpOnOrderedQubits(layout.back(), "MZ", threeRegister)) << path;
-        }
+  const auto paths = TestCircuitWriteStimAndQasmThree(
+      testDir,
+      "ghz_like_labels",
+      "R 0 1 2\n"
+      "TICK\n"
+      "H 0\n"
+      "TICK\n"
+      "CX 0 1\n"
+      "TICK\n"
+      "CX 1 2\n"
+      "TICK\n"
+      "M 0 1 2\n",
+      "reset q[0];\n"
+      "reset q[1];\n"
+      "reset q[2];\n"
+      "h q[0];\n"
+      "cx q[0], q[1];\n"
+      "cx q[1], q[2];\n"
+      "measure q[0] -> c[0];\n"
+      "measure q[1] -> c[1];\n"
+      "measure q[2] -> c[2];\n");
+  const std::vector<QubitCoordinates> threeRegister = {{0}, {1}, {2}};
+  for (const auto& path : paths) {
+    const CircuitLayout layout = CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(path.string()));
+    const auto labels = CircuitFile::InitializationAndObservableLabelsFromLogicalLayout(layout);
+    EXPECT_TRUE(labels.first.empty()) << path;
+    EXPECT_EQ(labels.second, (PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}, {{2}, 'Z'}}})) << path;
+    if (path.extension() == ".qasm") {
+      ASSERT_GE(layout.size(), 8u) << path;
+      EXPECT_TRUE(TestCircuitExpectSingleUnaryOpOnOrderedQubits(layout[0], "RZ", {{0}})) << path;
+      EXPECT_TRUE(TestCircuitExpectSingleUnaryOpOnOrderedQubits(layout[1], "RZ", {{1}})) << path;
+      EXPECT_TRUE(TestCircuitExpectSingleUnaryOpOnOrderedQubits(layout[2], "RZ", {{2}})) << path;
+      EXPECT_TRUE(TestCircuitExpectSingleUnaryOpOnOrderedQubits(layout.back(), "MZ", {{2}})) << path;
+    } else {
+      ASSERT_GE(layout.size(), 2u) << path;
+      EXPECT_TRUE(TestCircuitExpectSingleUnaryOpOnOrderedQubits(layout[0], "RZ", threeRegister)) << path;
+      EXPECT_TRUE(TestCircuitExpectSingleUnaryOpOnOrderedQubits(layout.back(), "MZ", threeRegister)) << path;
     }
+  }
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file three qubit strips ideal leading prep Stim and qasm.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileThreeQubitStripsIdealLeadingPrepStimAndQasm) {
-    const auto paths = WriteStimAndQasmThree(
-        testDir,
-        "ghz_like_strip",
-        "R 0 1 2\n"
-        "TICK\n"
-        "H 0\n"
-        "TICK\n"
-        "CX 0 1\n"
-        "TICK\n"
-        "CX 1 2\n"
-        "TICK\n"
-        "M 0 1 2\n",
-        "reset q[0];\n"
-        "reset q[1];\n"
-        "reset q[2];\n"
-        "h q[0];\n"
-        "cx q[0], q[1];\n"
-        "cx q[1], q[2];\n"
-        "measure q[0] -> c[0];\n"
-        "measure q[1] -> c[1];\n"
-        "measure q[2] -> c[2];\n");
-    const std::string noiseBasename =
-        RegisterCircuitFileNoiseJson("circuitfile_test_strip_prep_3q.json", NoiseJsonLogical(false, false));
-    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
+  const auto paths = TestCircuitWriteStimAndQasmThree(
+      testDir,
+      "ghz_like_strip",
+      "R 0 1 2\n"
+      "TICK\n"
+      "H 0\n"
+      "TICK\n"
+      "CX 0 1\n"
+      "TICK\n"
+      "CX 1 2\n"
+      "TICK\n"
+      "M 0 1 2\n",
+      "reset q[0];\n"
+      "reset q[1];\n"
+      "reset q[2];\n"
+      "h q[0];\n"
+      "cx q[0], q[1];\n"
+      "cx q[1], q[2];\n"
+      "measure q[0] -> c[0];\n"
+      "measure q[1] -> c[1];\n"
+      "measure q[2] -> c[2];\n");
+  const std::string noiseBasename =
+      RegisterCircuitFileNoiseJson("circuitfile_test_strip_prep_3q.json", TestCircuitNoiseJsonLogical(false, false));
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
 
-    for (const auto& path : paths) {
-        const std::string circuitId =
-            "CircuitFile(" + CircuitFile::NormalizeArgumentFormat(path.string()) + ")";
-        Circuit circuit(circuitId, noiseBasename, noiseRange, DEFAULT_PHYSICAL_METRIC, "None", std::vector<std::string>{"None"}, "StabilizerState", false);
+  for (const auto& path : paths) {
+    const std::string circuitId = "CircuitFile(" + CircuitFile::NormalizeArgumentFormat(path.string()) + ")";
+    Circuit circuit(
+        circuitId,
+        noiseBasename,
+        noiseRange,
+        DEFAULT_PHYSICAL_METRIC,
+        "None",
+        std::vector<std::string>{"None"},
+        "StabilizerState",
+        false);
 
-        const CircuitLayout& logical = circuit().encoding().GetLogicalCircuit();
-        const bool isQasm = path.extension() == ".qasm";
-        if (isQasm) {
-            ASSERT_EQ(logical.size(), 6u) << path;
-            EXPECT_TRUE(ExpectSingleUnaryOpOnOrderedQubits(logical[0], "H", {{0}})) << path;
-            EXPECT_TRUE(ExpectSingleUnaryOpOnOrderedQubits(logical[1], "CNOT", {{0}, {1}})) << path;
-            EXPECT_TRUE(ExpectSingleUnaryOpOnOrderedQubits(logical[2], "CNOT", {{1}, {2}})) << path;
-            EXPECT_TRUE(ExpectSingleUnaryOpOnOrderedQubits(logical[3], "MZ", {{0}})) << path;
-            EXPECT_TRUE(ExpectSingleUnaryOpOnOrderedQubits(logical[4], "MZ", {{1}})) << path;
-            EXPECT_TRUE(ExpectSingleUnaryOpOnOrderedQubits(logical[5], "MZ", {{2}})) << path;
-        } else {
-            ASSERT_EQ(logical.size(), 4u) << path;
-            EXPECT_TRUE(ExpectSingleUnaryOpOnOrderedQubits(logical[0], "H", {{0}})) << path;
-            EXPECT_TRUE(ExpectSingleUnaryOpOnOrderedQubits(logical[1], "CNOT", {{0}, {1}})) << path;
-            EXPECT_TRUE(ExpectSingleUnaryOpOnOrderedQubits(logical[2], "CNOT", {{1}, {2}})) << path;
-            EXPECT_TRUE(ExpectSingleUnaryOpOnOrderedQubits(logical[3], "MZ", {{0}, {1}, {2}})) << path;
-        }
+    const CircuitLayout& logical = circuit().encoding().GetLogicalCircuit();
+    const bool isQasm = (path.extension() == ".qasm");
+    if (isQasm) {
+      ASSERT_EQ(logical.size(), 6u) << path;
+      EXPECT_TRUE(TestCircuitExpectSingleUnaryOpOnOrderedQubits(logical[0], "H", {{0}})) << path;
+      EXPECT_TRUE(TestCircuitExpectSingleUnaryOpOnOrderedQubits(logical[1], "CNOT", {{0}, {1}})) << path;
+      EXPECT_TRUE(TestCircuitExpectSingleUnaryOpOnOrderedQubits(logical[2], "CNOT", {{1}, {2}})) << path;
+      EXPECT_TRUE(TestCircuitExpectSingleUnaryOpOnOrderedQubits(logical[3], "MZ", {{0}})) << path;
+      EXPECT_TRUE(TestCircuitExpectSingleUnaryOpOnOrderedQubits(logical[4], "MZ", {{1}})) << path;
+      EXPECT_TRUE(TestCircuitExpectSingleUnaryOpOnOrderedQubits(logical[5], "MZ", {{2}})) << path;
+    } else {
+      ASSERT_EQ(logical.size(), 4u) << path;
+      EXPECT_TRUE(TestCircuitExpectSingleUnaryOpOnOrderedQubits(logical[0], "H", {{0}})) << path;
+      EXPECT_TRUE(TestCircuitExpectSingleUnaryOpOnOrderedQubits(logical[1], "CNOT", {{0}, {1}})) << path;
+      EXPECT_TRUE(TestCircuitExpectSingleUnaryOpOnOrderedQubits(logical[2], "CNOT", {{1}, {2}})) << path;
+      EXPECT_TRUE(TestCircuitExpectSingleUnaryOpOnOrderedQubits(logical[3], "MZ", {{0}, {1}, {2}})) << path;
     }
+  }
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file three qubit augments implicit noisy terminal Stim and qasm.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileThreeQubitAugmentsImplicitNoisyTerminalStimAndQasm) {
-    const auto paths = WriteStimAndQasmThree(
-        testDir,
-        "three_body_no_meas",
-        "H 0\n"
-        "TICK\n"
-        "CX 0 1\n"
-        "TICK\n"
-        "CX 1 2\n",
-        "h q[0];\n"
-        "cx q[0], q[1];\n"
-        "cx q[1], q[2];\n");
-    const std::string noiseBasename = RegisterCircuitFileNoiseJson(
-        "circuitfile_test_implicit_meas_noisy_3q.json", NoiseJsonLogical(false, true));
-    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
-    Noise noise(noiseBasename, noiseRange);
-    const std::vector<QubitCoordinates> threeRegister = {{0}, {1}, {2}};
+  const auto paths = TestCircuitWriteStimAndQasmThree(
+      testDir,
+      "three_body_no_meas",
+      "H 0\n"
+      "TICK\n"
+      "CX 0 1\n"
+      "TICK\n"
+      "CX 1 2\n",
+      "h q[0];\n"
+      "cx q[0], q[1];\n"
+      "cx q[1], q[2];\n");
+  const std::string noiseBasename = RegisterCircuitFileNoiseJson(
+      "circuitfile_test_implicit_meas_noisy_3q.json", TestCircuitNoiseJsonLogical(false, true));
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
+  Noise noise(noiseBasename, noiseRange);
+  const std::vector<QubitCoordinates> threeRegister = {{0}, {1}, {2}};
 
-    for (const auto& path : paths) {
-        const std::string circuitId =
-            "CircuitFile(" + CircuitFile::NormalizeArgumentFormat(path.string()) + ")";
-        Circuit circuit(circuitId, noiseBasename, noiseRange, DEFAULT_PHYSICAL_METRIC, "None", std::vector<std::string>{"None"}, "StabilizerState", false);
+  for (const auto& path : paths) {
+    const std::string circuitId = "CircuitFile(" + CircuitFile::NormalizeArgumentFormat(path.string()) + ")";
+    Circuit circuit(
+        circuitId,
+        noiseBasename,
+        noiseRange,
+        DEFAULT_PHYSICAL_METRIC,
+        "None",
+        std::vector<std::string>{"None"},
+        "StabilizerState",
+        false);
 
-        const CircuitLayout& logical = circuit().encoding().GetLogicalCircuit();
-        ASSERT_EQ(logical.size(), 7u) << path;
-        EXPECT_TRUE(ExpectSingleUnaryOpOnOrderedQubits(logical[0], "H", {{0}})) << path;
-        EXPECT_TRUE(ExpectSingleUnaryOpOnOrderedQubits(logical[1], "CNOT", {{0}, {1}})) << path;
-        EXPECT_TRUE(ExpectSingleUnaryOpOnOrderedQubits(logical[2], "CNOT", {{1}, {2}})) << path;
-        EXPECT_TRUE(ExpectSingleUnaryOpOnOrderedQubits(logical[6], "MZ", threeRegister)) << path;
-        EXPECT_TRUE(Circuit::HasSPAMErrors(circuitId, noise)) << path;
-    }
+    const CircuitLayout& logical = circuit().encoding().GetLogicalCircuit();
+    ASSERT_EQ(logical.size(), 7u) << path;
+    EXPECT_TRUE(TestCircuitExpectSingleUnaryOpOnOrderedQubits(logical[0], "H", {{0}})) << path;
+    EXPECT_TRUE(TestCircuitExpectSingleUnaryOpOnOrderedQubits(logical[1], "CNOT", {{0}, {1}})) << path;
+    EXPECT_TRUE(TestCircuitExpectSingleUnaryOpOnOrderedQubits(logical[2], "CNOT", {{1}, {2}})) << path;
+    EXPECT_TRUE(TestCircuitExpectSingleUnaryOpOnOrderedQubits(logical[6], "MZ", threeRegister)) << path;
+    EXPECT_TRUE(Circuit::HasSPAMErrors(circuitId, noise)) << path;
+  }
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file three qubit partial prep reject Stim and qasm.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileThreeQubitPartialPrepRejectStimAndQasm) {
-    const auto partialPrepPaths = WriteStimAndQasmThree(
-        testDir,
-        "three_partial_prep",
-        "R 0\n"
-        "TICK\n"
-        "CX 0 1\n"
-        "TICK\n"
-        "CX 1 2\n",
-        "reset q[0];\n"
-        "cx q[0], q[1];\n"
-        "cx q[1], q[2];\n");
-    for (const auto& path : partialPrepPaths) {
-        const CircuitLayout layout =
-            CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(path.string()));
-        EXPECT_THROW(
-            (void)CircuitFile::InitializationAndObservableLabelsFromLogicalLayout(layout), std::invalid_argument)
-            << path;
-    }
+  const auto partialPrepPaths = TestCircuitWriteStimAndQasmThree(
+      testDir,
+      "three_partial_prep",
+      "R 0\n"
+      "TICK\n"
+      "CX 0 1\n"
+      "TICK\n"
+      "CX 1 2\n",
+      "reset q[0];\n"
+      "cx q[0], q[1];\n"
+      "cx q[1], q[2];\n");
+  for (const auto& path : partialPrepPaths) {
+    const CircuitLayout layout = CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(path.string()));
+    EXPECT_THROW((void)CircuitFile::InitializationAndObservableLabelsFromLogicalLayout(layout), std::invalid_argument)
+        << path;
+  }
 
-    const auto partialMeasPaths = WriteStimAndQasmThree(
-        testDir,
-        "three_partial_meas",
-        "H 0\n"
-        "TICK\n"
-        "CX 0 1\n"
-        "TICK\n"
-        "CX 1 2\n"
-        "TICK\n"
-        "M 0\n",
-        "h q[0];\n"
-        "cx q[0], q[1];\n"
-        "cx q[1], q[2];\n"
-        "measure q[0] -> c[0];\n");
-    for (const auto& path : partialMeasPaths) {
-        const CircuitLayout layout =
-            CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(path.string()));
-        const auto labels = CircuitFile::InitializationAndObservableLabelsFromLogicalLayout(layout);
-        EXPECT_TRUE(labels.first.empty()) << path;
-        PauliOperator expected{false, {}};
-        expected.second[{0}] = 'Z';
-        EXPECT_EQ(labels.second, expected) << path;
-    }
+  const auto partialMeasPaths = TestCircuitWriteStimAndQasmThree(
+      testDir,
+      "three_partial_meas",
+      "H 0\n"
+      "TICK\n"
+      "CX 0 1\n"
+      "TICK\n"
+      "CX 1 2\n"
+      "TICK\n"
+      "M 0\n",
+      "h q[0];\n"
+      "cx q[0], q[1];\n"
+      "cx q[1], q[2];\n"
+      "measure q[0] -> c[0];\n");
+  for (const auto& path : partialMeasPaths) {
+    const CircuitLayout layout = CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(path.string()));
+    const auto labels = CircuitFile::InitializationAndObservableLabelsFromLogicalLayout(layout);
+    EXPECT_TRUE(labels.first.empty()) << path;
+    PauliOperator expected{false, {}};
+    expected.second[{0}] = 'Z';
+    EXPECT_EQ(labels.second, expected) << path;
+  }
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file three qubit prep only strip fails Stim and oq3 qasm.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileThreeQubitPrepOnlyStripFailsStimAndOq3Qasm) {
-    const std::vector<std::filesystem::path> paths = {
-        WriteTextFile(testDir / "prep_only_3q.stim", "R 0 1 2\n"),
-        WriteTextFile(
-            testDir / "prep_only_3q.qasm",
-            "OPENQASM 3.0;\n"
-            "include \"stdgates.inc\";\n"
-            "qubit[3] q;\n"
-            "bit[3] b;\n"
-            "reset q;\n"),
-    };
-    const std::string noiseBasename = RegisterCircuitFileNoiseJson(
-        "circuitfile_test_prep_only_strip_3q.json", NoiseJsonLogical(false, false));
-    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
+  const std::vector<std::filesystem::path> paths = {
+      TestCircuitWriteTextFile(testDir / "prep_only_3q.stim", "R 0 1 2\n"),
+      TestCircuitWriteTextFile(
+          testDir / "prep_only_3q.qasm",
+          "OPENQASM 3.0;\n"
+          "include \"stdgates.inc\";\n"
+          "qubit[3] q;\n"
+          "bit[3] b;\n"
+          "reset q;\n"),
+  };
+  const std::string noiseBasename = RegisterCircuitFileNoiseJson(
+      "circuitfile_test_prep_only_strip_3q.json", TestCircuitNoiseJsonLogical(false, false));
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
 
-    for (const auto& path : paths) {
-        EXPECT_THROW(
-            (void)Circuit(
-                "CircuitFile(" + CircuitFile::NormalizeArgumentFormat(path.string()) + ")",
-                noiseBasename,
-                noiseRange,
-                DEFAULT_PHYSICAL_METRIC,
-                "None",
-                std::vector<std::string>{"None"},
-                "StabilizerState",
-                false),
-            std::invalid_argument)
-            << path;
-    }
+  for (const auto& path : paths) {
+    EXPECT_THROW(
+        (void)Circuit(
+            "CircuitFile(" + CircuitFile::NormalizeArgumentFormat(path.string()) + ")",
+            noiseBasename,
+            noiseRange,
+            DEFAULT_PHYSICAL_METRIC,
+            "None",
+            std::vector<std::string>{"None"},
+            "StabilizerState",
+            false),
+        std::invalid_argument)
+        << path;
+  }
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file three qubit does not augment implicit terminal when measurement noiseless Stim and qasm.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileThreeQubitDoesNotAugmentImplicitTerminalWhenMeasurementNoiselessStimAndQasm) {
-    const auto paths = WriteStimAndQasmThree(
-        testDir,
-        "three_body_no_meas_quiet",
-        "H 0\n"
-        "TICK\n"
-        "CX 0 1\n"
-        "TICK\n"
-        "CX 1 2\n",
-        "h q[0];\n"
-        "cx q[0], q[1];\n"
-        "cx q[1], q[2];\n");
-    const std::string noiseBasename = RegisterCircuitFileNoiseJson(
-        "circuitfile_test_implicit_meas_quiet_3q.json", NoiseJsonLogical(false, false));
-    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
-    Noise noise(noiseBasename, noiseRange);
+  const auto paths = TestCircuitWriteStimAndQasmThree(
+      testDir,
+      "three_body_no_meas_quiet",
+      "H 0\n"
+      "TICK\n"
+      "CX 0 1\n"
+      "TICK\n"
+      "CX 1 2\n",
+      "h q[0];\n"
+      "cx q[0], q[1];\n"
+      "cx q[1], q[2];\n");
+  const std::string noiseBasename = RegisterCircuitFileNoiseJson(
+      "circuitfile_test_implicit_meas_quiet_3q.json", TestCircuitNoiseJsonLogical(false, false));
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
+  Noise noise(noiseBasename, noiseRange);
 
-    for (const auto& path : paths) {
-        const std::string circuitId =
-            "CircuitFile(" + CircuitFile::NormalizeArgumentFormat(path.string()) + ")";
-        Circuit circuit(circuitId, noiseBasename, noiseRange, DEFAULT_PHYSICAL_METRIC, "None", std::vector<std::string>{"None"}, "StabilizerState", false);
+  for (const auto& path : paths) {
+    const std::string circuitId = "CircuitFile(" + CircuitFile::NormalizeArgumentFormat(path.string()) + ")";
+    Circuit circuit(
+        circuitId,
+        noiseBasename,
+        noiseRange,
+        DEFAULT_PHYSICAL_METRIC,
+        "None",
+        std::vector<std::string>{"None"},
+        "StabilizerState",
+        false);
 
-        EXPECT_EQ(circuit().encoding().GetLogicalCircuit().size(), 3u) << path;
-        EXPECT_FALSE(circuit().encoding().HasNoisyObservables()) << path;
-        EXPECT_FALSE(Circuit::HasSPAMErrors(circuitId, noise)) << path;
-    }
+    EXPECT_EQ(circuit().encoding().GetLogicalCircuit().size(), 3u) << path;
+    EXPECT_FALSE(circuit().encoding().HasNoisyObservables()) << path;
+    EXPECT_FALSE(Circuit::HasSPAMErrors(circuitId, noise)) << path;
+  }
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file three qubit has SPAM errors matches prepared ghz like Stim and qasm.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileThreeQubitHasSPAMErrorsMatchesPreparedGhzLikeStimAndQasm) {
-    const auto paths = WriteStimAndQasmThree(
-        testDir,
-        "ghz_like_spam",
-        "R 0 1 2\n"
-        "TICK\n"
-        "H 0\n"
-        "TICK\n"
-        "CX 0 1\n"
-        "TICK\n"
-        "CX 1 2\n"
-        "TICK\n"
-        "M 0 1 2\n",
-        "reset q[0];\n"
-        "reset q[1];\n"
-        "reset q[2];\n"
-        "h q[0];\n"
-        "cx q[0], q[1];\n"
-        "cx q[1], q[2];\n"
-        "measure q[0] -> c[0];\n"
-        "measure q[1] -> c[1];\n"
-        "measure q[2] -> c[2];\n");
-    const std::string noiseMeasNoisy =
-        RegisterCircuitFileNoiseJson("circuitfile_test_3q_meas_noisy.json", NoiseJsonLogical(false, true));
-    const std::string noiseMeasQuiet =
-        RegisterCircuitFileNoiseJson("circuitfile_test_3q_meas_quiet.json", NoiseJsonLogical(false, false));
-    const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
-    Noise noisyNoise(noiseMeasNoisy, noiseRange);
-    Noise quietNoise(noiseMeasQuiet, noiseRange);
+  const auto paths = TestCircuitWriteStimAndQasmThree(
+      testDir,
+      "ghz_like_spam",
+      "R 0 1 2\n"
+      "TICK\n"
+      "H 0\n"
+      "TICK\n"
+      "CX 0 1\n"
+      "TICK\n"
+      "CX 1 2\n"
+      "TICK\n"
+      "M 0 1 2\n",
+      "reset q[0];\n"
+      "reset q[1];\n"
+      "reset q[2];\n"
+      "h q[0];\n"
+      "cx q[0], q[1];\n"
+      "cx q[1], q[2];\n"
+      "measure q[0] -> c[0];\n"
+      "measure q[1] -> c[1];\n"
+      "measure q[2] -> c[2];\n");
+  const std::string noiseMeasNoisy =
+      RegisterCircuitFileNoiseJson("circuitfile_test_3q_meas_noisy.json", TestCircuitNoiseJsonLogical(false, true));
+  const std::string noiseMeasQuiet =
+      RegisterCircuitFileNoiseJson("circuitfile_test_3q_meas_quiet.json", TestCircuitNoiseJsonLogical(false, false));
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
+  Noise noisyNoise(noiseMeasNoisy, noiseRange);
+  Noise quietNoise(noiseMeasQuiet, noiseRange);
 
-    for (const auto& path : paths) {
-        const std::string circuitId =
-            "CircuitFile(" + CircuitFile::NormalizeArgumentFormat(path.string()) + ")";
-        EXPECT_TRUE(Circuit::HasSPAMErrors(circuitId, noisyNoise)) << path;
-        EXPECT_FALSE(Circuit::HasSPAMErrors(circuitId, quietNoise)) << path;
-    }
+  for (const auto& path : paths) {
+    const std::string circuitId = "CircuitFile(" + CircuitFile::NormalizeArgumentFormat(path.string()) + ")";
+    EXPECT_TRUE(Circuit::HasSPAMErrors(circuitId, noisyNoise)) << path;
+    EXPECT_FALSE(Circuit::HasSPAMErrors(circuitId, quietNoise)) << path;
+  }
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file aggregate data requires single component.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileAggregateDataRequiresSingleComponent) {
-    const std::unordered_map<std::string, std::vector<std::vector<double>>> singleComponentData = {
-        {"CircuitFile(bell_pair.stim)", {{1.0, 2.0}, {3.0, 4.0}}}
-    };
+  const std::unordered_map<std::string, std::vector<std::vector<double>>> singleComponentData = {
+      {"CircuitFile(bell_pair.stim)", {{1.0, 2.0}, {3.0, 4.0}}}};
 
-    EXPECT_EQ(CircuitFile::AggregateData("bell_pair.stim", singleComponentData), singleComponentData.begin()->second);
+  EXPECT_EQ(CircuitFile::AggregateData("bell_pair.stim", singleComponentData), singleComponentData.begin()->second);
 
-    const std::unordered_map<std::string, std::vector<std::vector<double>>> invalidData = {
-        {"CircuitFile(a.stim)", {{1.0}}},
-        {"CircuitFile(b.stim)", {{2.0}}}
-    };
-    EXPECT_THROW(CircuitFile::AggregateData("bell_pair.stim", invalidData), std::invalid_argument);
+  const std::unordered_map<std::string, std::vector<std::vector<double>>> invalidData = {
+      {"CircuitFile(a.stim)", {{1.0}}}, {"CircuitFile(b.stim)", {{2.0}}}};
+  EXPECT_THROW(CircuitFile::AggregateData("bell_pair.stim", invalidData), std::invalid_argument);
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify logical qubit and gate count dispatches to circuit implementations.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, LogicalQubitAndGateCountDispatchesToCircuitImplementations) {
-    EXPECT_EQ(
-        Circuit::GetLogicalQubitAndGateCount("Memory(+Z|+Z)"),
-        (std::pair<std::size_t, std::size_t>{1, 0}));
+  EXPECT_EQ(Circuit::GetLogicalQubitAndGateCount("Memory(+Z|+Z)"), (std::pair<std::size_t, std::size_t>{1, 0}));
 
-    const auto circuitPath = WriteTextFile(
-        testDir / "clinr_metadata.stim",
-        "R 0 1\n"
-        "TICK\n"
-        "H 0\n"
-        "TICK\n"
-        "CX 0 1\n"
-        "TICK\n"
-        "M 0 1\n");
-    const std::string circuitConfig =
-        "CircuitFile(" + circuitPath.string() + ")";
-    EXPECT_EQ(
-        CircuitFile::GetLogicalQubitAndGateCount(circuitPath.string()),
-        (std::pair<std::size_t, std::size_t>{2, 2}));
-    EXPECT_EQ(
-        Circuit::GetLogicalQubitAndGateCount(circuitConfig),
-        (std::pair<std::size_t, std::size_t>{2, 2}));
+  const auto circuitPath = TestCircuitWriteTextFile(
+      testDir / "clinr_metadata.stim",
+      "R 0 1\n"
+      "TICK\n"
+      "H 0\n"
+      "TICK\n"
+      "CX 0 1\n"
+      "TICK\n"
+      "M 0 1\n");
+  const std::string circuitConfig = "CircuitFile(" + circuitPath.string() + ")";
+  EXPECT_EQ(
+      CircuitFile::GetLogicalQubitAndGateCount(circuitPath.string()), (std::pair<std::size_t, std::size_t>{2, 2}));
+  EXPECT_EQ(Circuit::GetLogicalQubitAndGateCount(circuitConfig), (std::pair<std::size_t, std::size_t>{2, 2}));
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file rejects missing and unsupported files.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileRejectsMissingAndUnsupportedFiles) {
-    EXPECT_THROW(
-        CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath("does_not_exist.stim")),
-        std::invalid_argument);
+  EXPECT_THROW(
+      CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath("does_not_exist.stim")), std::invalid_argument);
 
-    const auto unsupportedPath = WriteTextFile(testDir / "unsupported.txt", "hello");
-    EXPECT_THROW(
-        CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(unsupportedPath.string())),
-        std::invalid_argument);
+  const auto unsupportedPath = TestCircuitWriteTextFile(testDir / "unsupported.txt", "hello");
+  EXPECT_THROW(
+      CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(unsupportedPath.string())),
+      std::invalid_argument);
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file rejects invalid Stim content.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileRejectsInvalidStimContent) {
-    const auto invalidStimPath = WriteTextFile(
-        testDir / "invalid.stim",
-        "CX 0\n");
+  const auto invalidStimPath = TestCircuitWriteTextFile(testDir / "invalid.stim", "CX 0\n");
 
-    EXPECT_THROW(
-        CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(invalidStimPath.string())),
-        std::invalid_argument);
+  EXPECT_THROW(
+      CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(invalidStimPath.string())),
+      std::invalid_argument);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Reject conflicting targets in imported cycles while permitting sequential reuse.
+////////////////////////////////////////////////////////////
+TEST_F(CircuitTest, CircuitFileRejectsOverlappingTargetsWithinOneCycle) {
+  const auto overlap = TestCircuitWriteTextFile(testDir / "overlap.stim", "H 0\nX 0\n");
+  EXPECT_THROW(CircuitFile::LoadCircuitFile(overlap), std::invalid_argument);
+  const auto repeated = TestCircuitWriteTextFile(testDir / "repeated.stim", "CX 0 1 1 2\n");
+  EXPECT_THROW(CircuitFile::LoadCircuitFile(repeated), std::invalid_argument);
+  const auto sequential = TestCircuitWriteTextFile(testDir / "sequential.stim", "H 0\nTICK\nX 0\n");
+  EXPECT_EQ(CircuitFile::LoadCircuitFile(sequential).size(), 2U);
+  const auto qasm = TestCircuitWriteTextFile(testDir / "overlap.qasm", "OPENQASM 2.0; qreg q[2]; cx q[0],q[0];");
+  EXPECT_THROW(CircuitFile::LoadCircuitFile(qasm), std::invalid_argument);
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file rejects non Clifford Stim operations.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileRejectsNonCliffordStimOperations) {
-    const auto nonCliffordStimPath = WriteTextFile(
-        testDir / "non_clifford.stim",
-        "T 0\n");
+  const auto nonCliffordStimPath = TestCircuitWriteTextFile(testDir / "non_clifford.stim", "T 0\n");
 
-    try {
-        (void)CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(nonCliffordStimPath.string()));
-        FAIL() << "Expected non-Clifford Stim instructions to be rejected";
-    } catch (const std::invalid_argument& error) {
-        EXPECT_TRUE(std::string(error.what()).find("FaultSim is not compatible with non-Clifford operations") != std::string::npos);
-    }
+  try {
+    (void)CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(nonCliffordStimPath.string()));
+    FAIL() << "Expected non-Clifford Stim instructions to be rejected";
+  } catch (const std::invalid_argument& error) {
+    EXPECT_TRUE(
+        std::string(error.what()).find("FaultSim is not compatible with non-Clifford operations") != std::string::npos);
+  }
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file rejects invalid qasm content.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileRejectsInvalidQasmContent) {
-    const auto invalidQasmPath = WriteTextFile(
-        testDir / "invalid.qasm",
-        "OPENQASM 2.0;\n"
-        "qreg q[1];\n"
-        "t q[0];\n");
+  const auto invalidQasmPath = TestCircuitWriteTextFile(
+      testDir / "invalid.qasm",
+      "OPENQASM 2.0;\n"
+      "qreg q[1];\n"
+      "t q[0];\n");
 
-    EXPECT_THROW(
-        CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(invalidQasmPath.string())),
-        std::invalid_argument);
+  EXPECT_THROW(
+      CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(invalidQasmPath.string())),
+      std::invalid_argument);
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file rejects classically controlled Stim operations.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileRejectsClassicallyControlledStimOperations) {
-    const auto controlledStimPath = WriteTextFile(
-        testDir / "controlled.stim",
-        "M 0\n"
-        "CX rec[-1] 1\n");
+  const auto controlledStimPath = TestCircuitWriteTextFile(
+      testDir / "controlled.stim",
+      "M 0\n"
+      "CX rec[-1] 1\n");
 
-    try {
-        (void)CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(controlledStimPath.string()));
-        FAIL() << "Expected classically controlled Stim instructions to be rejected";
-    } catch (const std::invalid_argument& error) {
-        EXPECT_TRUE(std::string(error.what()).find("FaultSim is not compatible with classically controlled operations") != std::string::npos);
-    }
+  try {
+    (void)CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(controlledStimPath.string()));
+    FAIL() << "Expected classically controlled Stim instructions to be rejected";
+  } catch (const std::invalid_argument& error) {
+    EXPECT_TRUE(
+        std::string(error.what()).find("FaultSim is not compatible with classically controlled operations") !=
+        std::string::npos);
+  }
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file rejects non Clifford qasm operations.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileRejectsNonCliffordQasmOperations) {
-    const auto nonCliffordQasmPath = WriteTextFile(
-        testDir / "non_clifford.qasm",
-        "OPENQASM 2.0;\n"
-        "qreg q[1];\n"
-        "t q[0];\n");
+  const auto nonCliffordQasmPath = TestCircuitWriteTextFile(
+      testDir / "non_clifford.qasm",
+      "OPENQASM 2.0;\n"
+      "qreg q[1];\n"
+      "t q[0];\n");
 
-    try {
-        (void)CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(nonCliffordQasmPath.string()));
-        FAIL() << "Expected non-Clifford QASM instructions to be rejected";
-    } catch (const std::invalid_argument& error) {
-        EXPECT_TRUE(std::string(error.what()).find("FaultSim is not compatible with non-Clifford operations") != std::string::npos);
-    }
+  try {
+    (void)CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(nonCliffordQasmPath.string()));
+    FAIL() << "Expected non-Clifford QASM instructions to be rejected";
+  } catch (const std::invalid_argument& error) {
+    EXPECT_TRUE(
+        std::string(error.what()).find("FaultSim is not compatible with non-Clifford operations") != std::string::npos);
+  }
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file rejects parameterized qasm operations.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileRejectsParameterizedQasmOperations) {
-    const auto parameterizedQasmPath = WriteTextFile(
-        testDir / "parameterized.qasm",
-        "OPENQASM 2.0;\n"
-        "qreg q[1];\n"
-        "rz(pi/4) q[0];\n");
+  const auto parameterizedQasmPath = TestCircuitWriteTextFile(
+      testDir / "parameterized.qasm",
+      "OPENQASM 2.0;\n"
+      "qreg q[1];\n"
+      "rz(pi/4) q[0];\n");
 
-    try {
-        (void)CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(parameterizedQasmPath.string()));
-        FAIL() << "Expected parameterized QASM instructions to be rejected";
-    } catch (const std::invalid_argument& error) {
-        EXPECT_TRUE(std::string(error.what()).find("FaultSim is not compatible with non-Clifford operations") != std::string::npos);
-    }
+  try {
+    (void)CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(parameterizedQasmPath.string()));
+    FAIL() << "Expected parameterized QASM instructions to be rejected";
+  } catch (const std::invalid_argument& error) {
+    EXPECT_TRUE(
+        std::string(error.what()).find("FaultSim is not compatible with non-Clifford operations") != std::string::npos);
+  }
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file rejects classically controlled qasm operations.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileRejectsClassicallyControlledQasmOperations) {
-    const auto controlledQasmPath = WriteTextFile(
-        testDir / "controlled.qasm",
-        "OPENQASM 2.0;\n"
-        "qreg q[1];\n"
-        "creg c[1];\n"
-        "if (c==1) x q[0];\n");
+  const auto controlledQasmPath = TestCircuitWriteTextFile(
+      testDir / "controlled.qasm",
+      "OPENQASM 2.0;\n"
+      "qreg q[1];\n"
+      "creg c[1];\n"
+      "if (c==1) x q[0];\n");
 
-    try {
-        (void)CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(controlledQasmPath.string()));
-        FAIL() << "Expected classically controlled QASM instructions to be rejected";
-    } catch (const std::invalid_argument& error) {
-        EXPECT_TRUE(std::string(error.what()).find("FaultSim is not compatible with classically controlled operations") != std::string::npos);
-    }
+  try {
+    (void)CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(controlledQasmPath.string()));
+    FAIL() << "Expected classically controlled QASM instructions to be rejected";
+  } catch (const std::invalid_argument& error) {
+    EXPECT_TRUE(
+        std::string(error.what()).find("FaultSim is not compatible with classically controlled operations") !=
+        std::string::npos);
+  }
 }
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Test for basic circuit construction and initialization
 ///
 /// This test checks that circuit objects can be constructed successfully
@@ -1339,25 +1359,25 @@ TEST_F(CircuitTest, CircuitFileRejectsClassicallyControlledQasmOperations) {
 /// The test verifies that no exceptions are thrown during construction,
 /// indicating that the circuit can be initialized with standard
 /// parameters and component configurations.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitConstruction) {
-    // Test that we can create a Circuit object with required parameters
-    EXPECT_NO_THROW({
-        Circuit circuit(
-            "Memory(+X)",                     // circuitConfig
-            "Depolarizing",                   // noiseScheme
-            std::make_tuple(0.001, 0.1, 10),  // noiseRange
-            DEFAULT_PHYSICAL_METRIC,
-            "CliNR(2|1)",                       // encodingScheme
-            std::vector<std::string>{"Native"}, // decoderNames
-            "StabilizerState",
-            false                             // quickSimulation
-        );
-        // Basic construction should work
-    });
+  // Test that we can create a Circuit object with required parameters
+  EXPECT_NO_THROW({
+    Circuit circuit(
+        "Memory(+X)",  // circuitConfig
+        "Depolarizing",  // noiseScheme
+        std::make_tuple(0.001, 0.1, 10),  // noiseRange
+        DEFAULT_PHYSICAL_METRIC,
+        "CliNR(2|1)",  // encodingScheme
+        std::vector<std::string>{"Native"},  // decoderNames
+        "StabilizerState",
+        false  // quickSimulation
+    );
+    // Basic construction should work
+  });
 }
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Extract Memory and Random types and arguments with the generic parser.
 ///
 /// This test checks the parameter parsing functionality for different
@@ -1370,90 +1390,72 @@ TEST_F(CircuitTest, CircuitConstruction) {
 /// The test checks that the parameter parsing correctly extracts circuit
 /// types and arguments, which is crucial for expected circuit initialization
 /// and configuration in the simulation framework.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitParameterParsing) {
-    // Test Memory circuit parameter parsing
-    std::string circuitConfig = "Memory(+X)";
-    auto [circuitType, circuitArgs] = ParseParameterizedIdentifier(circuitConfig);
-    EXPECT_EQ(circuitType, "Memory");
-    EXPECT_EQ(circuitArgs, "+X");
-    
-    // Test Random circuit parameter parsing
-    std::string randomConfig = "Random(Unitary|2|1)";
-    auto [randomType, randomArgs] = ParseParameterizedIdentifier(randomConfig);
-    EXPECT_EQ(randomType, "Random");
-    EXPECT_EQ(randomArgs, "Unitary|2|1");
+  // Test Memory circuit parameter parsing
+  std::string circuitConfig = "Memory(+X)";
+  auto [circuitType, circuitArgs] = ParseParameterizedIdentifier(circuitConfig);
+  EXPECT_EQ(circuitType, "Memory");
+  EXPECT_EQ(circuitArgs, "+X");
+
+  // Test Random circuit parameter parsing
+  std::string randomConfig = "Random(Unitary|2|1)";
+  auto [randomType, randomArgs] = ParseParameterizedIdentifier(randomConfig);
+  EXPECT_EQ(randomType, "Random");
+  EXPECT_EQ(randomArgs, "Unitary|2|1");
 }
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Check generic parsing of the supplied Memory and Random identifiers.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, GenericParserRecognizesMemoryAndRandomIdentifiers) {
-    // Test valid Memory circuit configurations
-    std::vector<std::string> validMemoryCircuits = {
-        "Memory(+X)",
-        "Memory(-X)",
-        "Memory(+Y)",
-        "Memory(-Y)",
-        "Memory(+Z)",
-        "Memory(-Z)"
-    };
-    
-    for (const auto& circuit : validMemoryCircuits) {
-        auto [type, args] = ParseParameterizedIdentifier(circuit);
-        EXPECT_EQ(type, "Memory");
-        EXPECT_FALSE(args.empty());
-        EXPECT_TRUE(args == "+X" || args == "-X" || args == "+Y" || args == "-Y" || args == "+Z" || args == "-Z");
-    }
-    
-    // Test valid Random circuit configurations
-    std::vector<std::string> validRandomCircuits = {
-        "Random(Unitary|2|1)",
-        "Random(Uniform|2|4|1|1)"
-    };
-    
-    for (const auto& circuit : validRandomCircuits) {
-        auto [type, args] = ParseParameterizedIdentifier(circuit);
-        EXPECT_EQ(type, "Random");
-        EXPECT_FALSE(args.empty());
-    }
+  // Test valid Memory circuit configurations
+  std::vector<std::string> validMemoryCircuits = {
+      "Memory(+X)", "Memory(-X)", "Memory(+Y)", "Memory(-Y)", "Memory(+Z)", "Memory(-Z)"};
+
+  for (const auto& circuit : validMemoryCircuits) {
+    auto [type, args] = ParseParameterizedIdentifier(circuit);
+    EXPECT_EQ(type, "Memory");
+    EXPECT_FALSE(args.empty());
+    EXPECT_TRUE(args == "+X" || args == "-X" || args == "+Y" || args == "-Y" || args == "+Z" || args == "-Z");
+  }
+
+  // Test valid Random circuit configurations
+  std::vector<std::string> validRandomCircuits = {"Random(Unitary|2|1)", "Random(Uniform|2|4|1|1)"};
+
+  for (const auto& circuit : validRandomCircuits) {
+    auto [type, args] = ParseParameterizedIdentifier(circuit);
+    EXPECT_EQ(type, "Random");
+    EXPECT_FALSE(args.empty());
+  }
 }
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Parse all six signed Pauli memory labels and two Random examples.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, GenericParserRecognizesSixPauliLabelsAndRandomExamples) {
-    // Test edge case Memory circuit configurations
-    std::vector<std::string> edgeCaseMemoryCircuits = {
-        "Memory(+X)",
-        "Memory(-X)",
-        "Memory(+Y)",
-        "Memory(-Y)",
-        "Memory(+Z)",
-        "Memory(-Z)"
-    };
-    
-    for (const auto& circuit : edgeCaseMemoryCircuits) {
-        auto [type, args] = ParseParameterizedIdentifier(circuit);
-        EXPECT_EQ(type, "Memory");
-        EXPECT_FALSE(args.empty());
-        EXPECT_TRUE(args == "+X" || args == "-X" || args == "+Y" || args == "-Y" || args == "+Z" || args == "-Z");
-    }
-    
-    // Test edge case Random circuit configurations
-    std::vector<std::string> edgeCaseRandomCircuits = {
-        "Random(Unitary|2|1)",
-        "Random(Brickwork|2|4|1)"
-    };
-    
-    for (const auto& circuit : edgeCaseRandomCircuits) {
-        auto [type, args] = ParseParameterizedIdentifier(circuit);
-        EXPECT_EQ(type, "Random");
-        EXPECT_FALSE(args.empty());
-    }
+  // Test edge case Memory circuit configurations
+  std::vector<std::string> edgeCaseMemoryCircuits = {
+      "Memory(+X)", "Memory(-X)", "Memory(+Y)", "Memory(-Y)", "Memory(+Z)", "Memory(-Z)"};
+
+  for (const auto& circuit : edgeCaseMemoryCircuits) {
+    auto [type, args] = ParseParameterizedIdentifier(circuit);
+    EXPECT_EQ(type, "Memory");
+    EXPECT_FALSE(args.empty());
+    EXPECT_TRUE(args == "+X" || args == "-X" || args == "+Y" || args == "-Y" || args == "+Z" || args == "-Z");
+  }
+
+  // Test edge case Random circuit configurations
+  std::vector<std::string> edgeCaseRandomCircuits = {"Random(Unitary|2|1)", "Random(Brickwork|2|4|1)"};
+
+  for (const auto& circuit : edgeCaseRandomCircuits) {
+    auto [type, args] = ParseParameterizedIdentifier(circuit);
+    EXPECT_EQ(type, "Random");
+    EXPECT_FALSE(args.empty());
+  }
 }
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Test for circuit parameter parsing edge cases
 ///
 /// This test checks the circuit system's ability to handle edge cases
@@ -1466,80 +1468,75 @@ TEST_F(CircuitTest, GenericParserRecognizesSixPauliLabelsAndRandomExamples) {
 /// The test checks that the circuit system is tolerant of common formatting
 /// variations and can report edge cases without failing.
 /// This is important for user-friendly configuration handling.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitParameterParsingEdgeCases) {
-    // Test parsing with extra whitespace
-    std::string circuitWithWhitespace = " Memory(+X) ";
-    auto [type, args] = ParseParameterizedIdentifier(circuitWithWhitespace);
-    EXPECT_EQ(type, "Memory");
-    EXPECT_EQ(args, "+X");
-    
-    // Test parsing with extra parentheses
-    std::string circuitWithExtraParens = "Memory((+X))";
-    auto [type2, args2] = ParseParameterizedIdentifier(circuitWithExtraParens);
-    EXPECT_EQ(type2, "Memory");
-    EXPECT_EQ(args2, "(+X)");
-    
-    // Test parsing with an empty argument list
-    std::string circuitNoArgs = "Memory()";
-    auto [type3, args3] = ParseParameterizedIdentifier(circuitNoArgs);
-    EXPECT_EQ(type3, "Memory");
-    EXPECT_TRUE(args3.empty());
+  // Test parsing with extra whitespace
+  std::string circuitWithWhitespace = " Memory(+X) ";
+  auto [type, args] = ParseParameterizedIdentifier(circuitWithWhitespace);
+  EXPECT_EQ(type, "Memory");
+  EXPECT_EQ(args, "+X");
+
+  // Test parsing with extra parentheses
+  std::string circuitWithExtraParens = "Memory((+X))";
+  auto [type2, args2] = ParseParameterizedIdentifier(circuitWithExtraParens);
+  EXPECT_EQ(type2, "Memory");
+  EXPECT_EQ(args2, "(+X)");
+
+  // Test parsing with an empty argument list
+  std::string circuitNoArgs = "Memory()";
+  auto [type3, args3] = ParseParameterizedIdentifier(circuitNoArgs);
+  EXPECT_EQ(type3, "Memory");
+  EXPECT_TRUE(args3.empty());
 }
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Require 1,000 generic parses of Memory(+X) to finish within one millisecond.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitParameterParsingPerformance) {
-    // Test that parsing is fast
-    auto start = std::chrono::high_resolution_clock::now();
-    
-    // Parse many circuit configurations
-    for (std::size_t i = 0; i < 1000; ++i) {
-        std::string circuitConfig = "Memory(+X)";
-        auto [type, args] = ParseParameterizedIdentifier(circuitConfig);
-        (void)type;
-        (void)args;
-    }
-    
-    auto end = std::chrono::high_resolution_clock::now();
-    auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
-    
-    // 1000 parses should be very fast (less than 1 millisecond)
-    EXPECT_LT(duration.count(), 1000);
+  // Test that parsing is fast
+  auto start = std::chrono::high_resolution_clock::now();
+
+  // Parse many circuit configurations
+  for (std::size_t i = 0; i < 1000; ++i) {
+    std::string circuitConfig = "Memory(+X)";
+    auto [type, args] = ParseParameterizedIdentifier(circuitConfig);
+    (void)type;
+    (void)args;
+  }
+
+  auto end = std::chrono::high_resolution_clock::now();
+  auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
+
+  // 1000 parses should be very fast (less than 1 millisecond)
+  EXPECT_LT(duration.count(), 1000);
 }
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Require 4,000 generic identifier parses to finish within ten milliseconds.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, MixedCircuitIdentifierParsingPerformance) {
-    // Time generic identifier parsing, not circuit-specific validation.
-    auto start = std::chrono::high_resolution_clock::now();
-    
-    // Parse many circuit configurations.
-    std::vector<std::string> circuitConfigs = {
-        "Memory(+X)",
-        "Memory(-Y)",
-        "Memory(+Z)",
-        "Random(Unitary|2|1)"
-    };
-    
-    for (std::size_t i = 0; i < 1000; ++i) {
-        for (const auto& config : circuitConfigs) {
-            auto [type, args] = ParseParameterizedIdentifier(config);
-            (void)type;
-            (void)args;
-        }
+  // Time generic identifier parsing, not circuit-specific validation.
+  auto start = std::chrono::high_resolution_clock::now();
+
+  // Parse many circuit configurations.
+  std::vector<std::string> circuitConfigs = {"Memory(+X)", "Memory(-Y)", "Memory(+Z)", "Random(Unitary|2|1)"};
+
+  for (std::size_t i = 0; i < 1000; ++i) {
+    for (const auto& config : circuitConfigs) {
+      auto [type, args] = ParseParameterizedIdentifier(config);
+      (void)type;
+      (void)args;
     }
-    
-    auto end = std::chrono::high_resolution_clock::now();
-    auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
-    
-    // 4000 parses should finish in less than 10 milliseconds.
-    EXPECT_LT(duration.count(), 10000);
+  }
+
+  auto end = std::chrono::high_resolution_clock::now();
+  auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
+
+  // 4000 parses should finish in less than 10 milliseconds.
+  EXPECT_LT(duration.count(), 10000);
 }
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Test for Circuit::ConstructCircuitIdentifier static method
 ///
 /// This test checks the static method that constructs unique circuit identifiers
@@ -1550,45 +1547,42 @@ TEST_F(CircuitTest, MixedCircuitIdentifierParsingPerformance) {
 ///
 /// The test covers Memory and Random circuit types to check
 /// representative identifier generation functionality.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitIdentifierConstruction) {
-    // Test Memory circuit identifier construction
-    std::string memoryConfig = "Memory(+X)";
-    std::string memoryId = Circuit::ConstructCircuitIdentifier(memoryConfig);
-    EXPECT_FALSE(memoryId.empty()) << "Memory circuit identifier should not be empty";
-    EXPECT_TRUE(memoryId.find("Memory") != std::string::npos) 
-        << "Memory identifier should contain 'Memory'";
-    
-    // Test Random circuit identifier construction
-    std::string randomConfig = "Random(Uniform|5|10|1|42)";
-    std::string randomId = Circuit::ConstructCircuitIdentifier(randomConfig);
-    EXPECT_FALSE(randomId.empty()) << "Random circuit identifier should not be empty";
-    EXPECT_TRUE(randomId.find("Random") != std::string::npos) 
-        << "Random identifier should contain 'Random'";
-    
-    // Test that different configurations produce different identifiers
-    std::string memoryConfig2 = "Memory(-Y)";
-    std::string memoryId2 = Circuit::ConstructCircuitIdentifier(memoryConfig2);
-    EXPECT_NE(memoryId, memoryId2) 
-        << "Different Memory configurations should produce different identifiers";
+  // Test Memory circuit identifier construction
+  std::string memoryConfig = "Memory(+X)";
+  std::string memoryId = Circuit::ConstructCircuitIdentifier(memoryConfig);
+  EXPECT_FALSE(memoryId.empty()) << "Memory circuit identifier should not be empty";
+  EXPECT_TRUE(memoryId.find("Memory") != std::string::npos) << "Memory identifier should contain 'Memory'";
+
+  // Test Random circuit identifier construction
+  std::string randomConfig = "Random(Uniform|5|10|1|42)";
+  std::string randomId = Circuit::ConstructCircuitIdentifier(randomConfig);
+  EXPECT_FALSE(randomId.empty()) << "Random circuit identifier should not be empty";
+  EXPECT_TRUE(randomId.find("Random") != std::string::npos) << "Random identifier should contain 'Random'";
+
+  // Test that different configurations produce different identifiers
+  std::string memoryConfig2 = "Memory(-Y)";
+  std::string memoryId2 = Circuit::ConstructCircuitIdentifier(memoryConfig2);
+  EXPECT_NE(memoryId, memoryId2) << "Different Memory configurations should produce different identifiers";
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit file identifier filesystem safe keeps file name and removes separators.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitFileIdentifierFilesystemSafeKeepsFileNameAndRemovesSeparators) {
-    const std::string raw = Circuit::ConstructCircuitIdentifier("CircuitFile(bell_pair.stim)");
-    const std::string safe = Circuit::ConstructCircuitIdentifier("CircuitFile(bell_pair.stim)", true);
-    const std::string normalized = CircuitFile::NormalizeArgumentFormat("bell_pair.stim");
+  const std::string raw = Circuit::ConstructCircuitIdentifier("CircuitFile(bell_pair.stim)");
+  const std::string safe = Circuit::ConstructCircuitIdentifier("CircuitFile(bell_pair.stim)", true);
+  const std::string normalized = CircuitFile::NormalizeArgumentFormat("bell_pair.stim");
 
-    EXPECT_EQ(raw, "CircuitFile(" + normalized + ")");
-    EXPECT_TRUE(safe.find("CircuitFile_") != std::string::npos);
-    EXPECT_TRUE(safe.find("bell_pair_stim") != std::string::npos);
-    EXPECT_EQ(safe.find('/'), std::string::npos);
-    EXPECT_EQ(safe.find('\\'), std::string::npos);
+  EXPECT_EQ(raw, "CircuitFile(" + normalized + ")");
+  EXPECT_TRUE(safe.find("CircuitFile_") != std::string::npos);
+  EXPECT_TRUE(safe.find("bell_pair_stim") != std::string::npos);
+  EXPECT_EQ(safe.find('/'), std::string::npos);
+  EXPECT_EQ(safe.find('\\'), std::string::npos);
 }
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Test for Circuit::GetComponentCircuitConfigurations static method
 ///
 /// This test checks the static method that extracts component circuit configurations
@@ -1598,82 +1592,83 @@ TEST_F(CircuitTest, CircuitFileIdentifierFilesystemSafeKeepsFileNameAndRemovesSe
 ///
 /// The test covers various circuit types to check component
 /// extraction functionality.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, ComponentCircuitConfigurations) {
-    // Test single Memory circuit configuration
-    std::string singleConfig = "Memory(+X)";
-    auto components = Circuit::GetComponentCircuitConfigurations(singleConfig);
-    EXPECT_EQ(components.size(), 1) << "Single circuit should return one component";
-    EXPECT_EQ(components[0], singleConfig) << "Single circuit should return itself";
-    
-    // Test single Random circuit configuration
-    std::string randomConfig = "Random(Uniform|5|10|1|42)";
-    auto randomComponents = Circuit::GetComponentCircuitConfigurations(randomConfig);
-    EXPECT_EQ(randomComponents.size(), 1) << "Single Random should return one component";
-    EXPECT_EQ(randomComponents[0], randomConfig) << "Single Random should return itself";
+  // Test single Memory circuit configuration
+  std::string singleConfig = "Memory(+X)";
+  auto components = Circuit::GetComponentCircuitConfigurations(singleConfig);
+  EXPECT_EQ(components.size(), 1) << "Single circuit should return one component";
+  EXPECT_EQ(components[0], singleConfig) << "Single circuit should return itself";
+
+  // Test single Random circuit configuration
+  std::string randomConfig = "Random(Uniform|5|10|1|42)";
+  auto randomComponents = Circuit::GetComponentCircuitConfigurations(randomConfig);
+  EXPECT_EQ(randomComponents.size(), 1) << "Single Random should return one component";
+  EXPECT_EQ(randomComponents[0], randomConfig) << "Single Random should return itself";
 }
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Test for Circuit::AggregateData static method
 ///
 /// This test checks the static method that aggregates data from multiple
 /// component circuits on shared x-values. It checks Memory AVG values,
 /// WRST output dimensions, and Random averages.
 ///
-/// The test covers various aggregation scenarios to check 
+/// The test covers various aggregation scenarios to check
 /// data aggregation functionality.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitDataAggregation) {
-    // Test Memory AVG aggregation
-    std::string memoryConfig = "Memory(" + MEMORY_AVG + ")";
-    std::unordered_map<std::string, std::vector<std::vector<double>>> memoryData;
-    memoryData["Memory(+X)"] = {{1.0, 2.0}, {3.0, 4.0}};
-    memoryData["Memory(-X)"] = {{2.0, 3.0}, {4.0, 5.0}};
-    
-    auto memoryAggregated = Circuit::AggregateData(memoryConfig, memoryData);
-    EXPECT_FALSE(memoryAggregated.empty()) << "Memory AVG aggregation should produce results";
-    EXPECT_EQ(memoryAggregated.size(), 2) << "Should return 2 data vectors";
-    ASSERT_EQ(memoryAggregated[0].size(), 1) << "Should restrict to the common x-grid";
-    EXPECT_DOUBLE_EQ(memoryAggregated[0][0], 2.0) << "Should keep the shared x-value";
-    EXPECT_DOUBLE_EQ(memoryAggregated[1][0], 4.0) << "Should average y-values at the shared x-value";
+  // Test Memory AVG aggregation
+  std::string memoryConfig = "Memory(" + MEMORY_AVG + ")";
+  std::unordered_map<std::string, std::vector<std::vector<double>>> memoryData;
+  memoryData["Memory(+X)"] = {{1.0, 2.0}, {3.0, 4.0}};
+  memoryData["Memory(-X)"] = {{2.0, 3.0}, {4.0, 5.0}};
 
-    std::string memoryWorstConfig = "Memory(" + MEMORY_WRST + ")";
-    std::unordered_map<std::string, std::vector<std::vector<double>>> worstCaseData;
-    
-    // Generate all 36 memory circuit combinations in the format Memory(\pmP_i|\pmP_k)
-    const std::vector<std::string> states = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
-    for (const auto& state1 : states) {
-        for (const auto& state2 : states) {
-            std::string key = state1 + "|" + state2;
-            std::string circuitConfig = "Memory(" + Memory::NormalizeArgumentFormat(key) + ")";
-            // Each circuit has 2 data vectors with 2 data points each
-            worstCaseData[circuitConfig] = {{0.1, 0.2}, {1.0 + (state1 == state2 ? 0.1 : 0.0), 2.0 + (state1 == state2 ? 0.1 : 0.0)}};
-        }
+  auto memoryAggregated = Circuit::AggregateData(memoryConfig, memoryData);
+  EXPECT_FALSE(memoryAggregated.empty()) << "Memory AVG aggregation should produce results";
+  EXPECT_EQ(memoryAggregated.size(), 2) << "Should return 2 data vectors";
+  ASSERT_EQ(memoryAggregated[0].size(), 1) << "Should restrict to the common x-grid";
+  EXPECT_DOUBLE_EQ(memoryAggregated[0][0], 2.0) << "Should keep the shared x-value";
+  EXPECT_DOUBLE_EQ(memoryAggregated[1][0], 4.0) << "Should average y-values at the shared x-value";
+
+  std::string memoryWorstConfig = "Memory(" + MEMORY_WRST + ")";
+  std::unordered_map<std::string, std::vector<std::vector<double>>> worstCaseData;
+
+  // Generate all 36 memory circuit combinations in the format Memory(\pmP_i|\pmP_k)
+  const std::vector<std::string> states = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
+  for (const auto& state1 : states) {
+    for (const auto& state2 : states) {
+      std::string key = state1 + "|" + state2;
+      std::string circuitConfig = "Memory(" + Memory::NormalizeArgumentFormat(key) + ")";
+      // Each circuit has 2 data vectors with 2 data points each
+      worstCaseData[circuitConfig] = {
+          {0.1, 0.2}, {1.0 + ((state1 == state2) ? 0.1 : 0.0), 2.0 + ((state1 == state2) ? 0.1 : 0.0)}};
     }
-    
-    EXPECT_NO_THROW({
-        auto worstCaseAggregated = Circuit::AggregateData(memoryWorstConfig, worstCaseData);
-        EXPECT_FALSE(worstCaseAggregated.empty()) << "WRST aggregation should produce results";
-        EXPECT_EQ(worstCaseAggregated.size(), 2) << "Should return 2 data vectors";
-        EXPECT_EQ(worstCaseAggregated[0].size(), 2) << "Should return 2 data points per vector";
-    }) << "Memory WRST aggregation should work with complete data set";
-    
-    // Test Random circuit aggregation
-    std::string randomConfig = "Random(Uniform|5|10|1|42:44)";
-    std::unordered_map<std::string, std::vector<std::vector<double>>> randomData;
-    randomData["Random(Uniform|5|10|1|42)"] = {{1.0, 2.0}, {3.0, 4.0}};
-    randomData["Random(Uniform|5|10|1|43)"] = {{1.0, 2.0}, {4.0, 5.0}};
-    randomData["Random(Uniform|5|10|1|44)"] = {{1.0, 2.0}, {5.0, 6.0}};
-    
-    auto randomAggregated = Circuit::AggregateData(randomConfig, randomData);
-    EXPECT_FALSE(randomAggregated.empty()) << "Random aggregation should produce results";
-    EXPECT_EQ(randomAggregated.size(), 2) << "Should return 2 data vectors";
-    EXPECT_EQ(randomAggregated[0].size(), 2) << "Should return 2 data points per vector";
-    EXPECT_DOUBLE_EQ(randomAggregated[0][0], 1.0) << "Should keep the first shared x-value";
-    EXPECT_DOUBLE_EQ(randomAggregated[1][0], 4.0) << "Should average y-values at the first shared x-value";
+  }
+
+  EXPECT_NO_THROW({
+    auto worstCaseAggregated = Circuit::AggregateData(memoryWorstConfig, worstCaseData);
+    EXPECT_FALSE(worstCaseAggregated.empty()) << "WRST aggregation should produce results";
+    EXPECT_EQ(worstCaseAggregated.size(), 2) << "Should return 2 data vectors";
+    EXPECT_EQ(worstCaseAggregated[0].size(), 2) << "Should return 2 data points per vector";
+  }) << "Memory WRST aggregation should work with complete data set";
+
+  // Test Random circuit aggregation
+  std::string randomConfig = "Random(Uniform|5|10|1|42:44)";
+  std::unordered_map<std::string, std::vector<std::vector<double>>> randomData;
+  randomData["Random(Uniform|5|10|1|42)"] = {{1.0, 2.0}, {3.0, 4.0}};
+  randomData["Random(Uniform|5|10|1|43)"] = {{1.0, 2.0}, {4.0, 5.0}};
+  randomData["Random(Uniform|5|10|1|44)"] = {{1.0, 2.0}, {5.0, 6.0}};
+
+  auto randomAggregated = Circuit::AggregateData(randomConfig, randomData);
+  EXPECT_FALSE(randomAggregated.empty()) << "Random aggregation should produce results";
+  EXPECT_EQ(randomAggregated.size(), 2) << "Should return 2 data vectors";
+  EXPECT_EQ(randomAggregated[0].size(), 2) << "Should return 2 data points per vector";
+  EXPECT_DOUBLE_EQ(randomAggregated[0][0], 1.0) << "Should keep the first shared x-value";
+  EXPECT_DOUBLE_EQ(randomAggregated[1][0], 4.0) << "Should average y-values at the first shared x-value";
 }
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Test for Circuit::GetRelevantCircuitInfo static method
 ///
 /// This test checks the static method that extracts sweep-factor information
@@ -1684,79 +1679,71 @@ TEST_F(CircuitTest, CircuitDataAggregation) {
 ///
 /// The test covers various circuit configurations and attributes to check
 /// circuit information extraction functionality.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitInfoExtraction) {
-    // Test circuit info extraction for QubitCount attribute
-    std::vector<std::string> circuitConfigs = {
-        "Random(Uniform|5|10|1|42)",
-        "Random(Uniform|3|15|1|43)"
-    };
-    
-    auto [attrName, circuitInfo] = Circuit::GetRelevantCircuitInfo(circuitConfigs, "QubitCount");
-    EXPECT_FALSE(attrName.empty()) << "Attribute name should not be empty";
-    EXPECT_FALSE(circuitInfo.empty()) << "Circuit info should not be empty";
-    EXPECT_EQ(attrName, "Qubit Count") << "Attribute name should be formatted correctly";
-    
-    // Memory does not expose QubitCount sweep-factor extraction through this helper.
-    std::vector<std::string> memoryConfigs = {
-        "Memory(+X)",
-        "Memory(-Y)"
-    };
-    
-    EXPECT_THROW(Circuit::GetRelevantCircuitInfo(memoryConfigs, "QubitCount"), std::invalid_argument) 
-        << "Memory should throw for QubitCount extraction via GetRelevantCircuitInfo";
+  // Test circuit info extraction for QubitCount attribute
+  std::vector<std::string> circuitConfigs = {"Random(Uniform|5|10|1|42)", "Random(Uniform|3|15|1|43)"};
+
+  auto [attrName, circuitInfo] = Circuit::GetRelevantCircuitInfo(circuitConfigs, "QubitCount");
+  EXPECT_FALSE(attrName.empty()) << "Attribute name should not be empty";
+  EXPECT_FALSE(circuitInfo.empty()) << "Circuit info should not be empty";
+  EXPECT_EQ(attrName, "Qubit Count") << "Attribute name should be formatted correctly";
+
+  // Memory does not expose QubitCount sweep-factor extraction through this helper.
+  std::vector<std::string> memoryConfigs = {"Memory(+X)", "Memory(-Y)"};
+
+  EXPECT_THROW(Circuit::GetRelevantCircuitInfo(memoryConfigs, "QubitCount"), std::invalid_argument)
+      << "Memory should throw for QubitCount extraction via GetRelevantCircuitInfo";
 }
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Check identifiers and quick-simulation flags after copy construction,
 ///        then identifiers after move construction and assignment.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitCopyAndMovePreserveIdentifiersAndFlags) {
-    // Test copy constructor
-    Circuit original(
-        "Memory(+X)",
-        "Depolarizing",
-        std::make_tuple(0.001, 0.1, 10),
-        DEFAULT_PHYSICAL_METRIC, "CliNR(2|1)",
-        std::vector<std::string>{"Native"},
-        "StabilizerState",
-        false
-    );
-    
-    Circuit copy(original);
-    EXPECT_EQ(copy().GetCircuitIdentifier(), original().GetCircuitIdentifier()) 
-        << "Copy should have same circuit identifier";
-    EXPECT_EQ(copy().CheckQuickSimulation(), original().CheckQuickSimulation()) 
-        << "Copy should have same quick simulation flag";
-    
-    // Copy-initialize another wrapper.
-    Circuit assigned = original;
-    EXPECT_EQ(assigned().GetCircuitIdentifier(), original().GetCircuitIdentifier()) 
-        << "Assigned should have same circuit identifier";
-    EXPECT_EQ(assigned().CheckQuickSimulation(), original().CheckQuickSimulation()) 
-        << "Assigned should have same quick simulation flag";
-    
-    // Test move constructor
-    Circuit moved(std::move(original));
-    EXPECT_FALSE(moved().GetCircuitIdentifier().empty()) 
-        << "Moved circuit should have valid identifier";
-    
-    // Test move assignment operator
-    Circuit moveAssigned(
-        "Memory(+Y)",
-        "Depolarizing",
-        std::make_tuple(0.001, 0.1, 10),
-        DEFAULT_PHYSICAL_METRIC, "CliNR(2|1)",
-        std::vector<std::string>{"Native"},
-        "StabilizerState",
-        false
-    );
-    moveAssigned = std::move(copy);
-    EXPECT_FALSE(moveAssigned().GetCircuitIdentifier().empty()) 
-        << "Move assigned circuit should have valid identifier";
+  // Test copy constructor
+  Circuit original(
+      "Memory(+X)",
+      "Depolarizing",
+      std::make_tuple(0.001, 0.1, 10),
+      DEFAULT_PHYSICAL_METRIC,
+      "CliNR(2|1)",
+      std::vector<std::string>{"Native"},
+      "StabilizerState",
+      false);
+
+  Circuit copy(original);
+  EXPECT_EQ(copy().GetCircuitIdentifier(), original().GetCircuitIdentifier())
+      << "Copy should have same circuit identifier";
+  EXPECT_EQ(copy().CheckQuickSimulation(), original().CheckQuickSimulation())
+      << "Copy should have same quick simulation flag";
+
+  // Copy-initialize another wrapper.
+  Circuit assigned = original;
+  EXPECT_EQ(assigned().GetCircuitIdentifier(), original().GetCircuitIdentifier())
+      << "Assigned should have same circuit identifier";
+  EXPECT_EQ(assigned().CheckQuickSimulation(), original().CheckQuickSimulation())
+      << "Assigned should have same quick simulation flag";
+
+  // Test move constructor
+  Circuit moved(std::move(original));
+  EXPECT_FALSE(moved().GetCircuitIdentifier().empty()) << "Moved circuit should have valid identifier";
+
+  // Test move assignment operator
+  Circuit moveAssigned(
+      "Memory(+Y)",
+      "Depolarizing",
+      std::make_tuple(0.001, 0.1, 10),
+      DEFAULT_PHYSICAL_METRIC,
+      "CliNR(2|1)",
+      std::vector<std::string>{"Native"},
+      "StabilizerState",
+      false);
+  moveAssigned = std::move(copy);
+  EXPECT_FALSE(moveAssigned().GetCircuitIdentifier().empty()) << "Move assigned circuit should have valid identifier";
 }
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Test for Circuit operator()() methods
 ///
 /// This test checks the operator()() methods that provide access to the
@@ -1766,43 +1753,43 @@ TEST_F(CircuitTest, CircuitCopyAndMovePreserveIdentifiersAndFlags) {
 /// - Both accessors are callable for the Memory fixture
 ///
 /// No other circuit implementation is exercised in this test.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitOperatorAccess) {
-    // Test non-const operator()()
-    Circuit circuit(
-        "Memory(+X)",
-        "Depolarizing",
-        std::make_tuple(0.001, 0.1, 10),
-        DEFAULT_PHYSICAL_METRIC, "CliNR(2|1)",
-        std::vector<std::string>{"Native"},
-        "StabilizerState",
-        false
-    );
-    
-    // Test that we can access the underlying CircuitBase
-    EXPECT_NO_THROW({
-        auto& circuitBase = circuit();
-        (void)circuitBase;
-    }) << "Non-const operator()() should work";
-    
-    // Test const operator()()
-    const Circuit constCircuit(
-        "Memory(+X)",
-        "Depolarizing",
-        std::make_tuple(0.001, 0.1, 10),
-        DEFAULT_PHYSICAL_METRIC, "CliNR(2|1)",
-        std::vector<std::string>{"Native"},
-        "StabilizerState",
-        false
-    );
-    
-    EXPECT_NO_THROW({
-        const auto& circuitBase = constCircuit();
-        (void)circuitBase;
-    }) << "Const operator()() should work";
+  // Test non-const operator()()
+  Circuit circuit(
+      "Memory(+X)",
+      "Depolarizing",
+      std::make_tuple(0.001, 0.1, 10),
+      DEFAULT_PHYSICAL_METRIC,
+      "CliNR(2|1)",
+      std::vector<std::string>{"Native"},
+      "StabilizerState",
+      false);
+
+  // Test that we can access the underlying CircuitBase
+  EXPECT_NO_THROW({
+    auto& circuitBase = circuit();
+    (void)circuitBase;
+  }) << "Non-const operator()() should work";
+
+  // Test const operator()()
+  const Circuit constCircuit(
+      "Memory(+X)",
+      "Depolarizing",
+      std::make_tuple(0.001, 0.1, 10),
+      DEFAULT_PHYSICAL_METRIC,
+      "CliNR(2|1)",
+      std::vector<std::string>{"Native"},
+      "StabilizerState",
+      false);
+
+  EXPECT_NO_THROW({
+    const auto& circuitBase = constCircuit();
+    (void)circuitBase;
+  }) << "Const operator()() should work";
 }
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Test for Memory::NormalizeArgumentFormat static method
 ///
 /// This test checks the static method that normalizes Memory circuit arguments
@@ -1814,38 +1801,30 @@ TEST_F(CircuitTest, CircuitOperatorAccess) {
 ///
 /// The test covers various valid and invalid input formats to check
 /// argument normalization functionality.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, MemoryArgumentNormalization) {
-    // Test valid single state normalization
-    EXPECT_EQ(Memory::NormalizeArgumentFormat("+X"), "+X") 
-        << "Single +X state should be normalized correctly";
-    EXPECT_EQ(Memory::NormalizeArgumentFormat("-Y"), "-Y") 
-        << "Single -Y state should be normalized correctly";
-    EXPECT_EQ(Memory::NormalizeArgumentFormat("+Z"), "+Z") 
-        << "Single +Z state should be normalized correctly";
-    
-    // Test valid state pair normalization
-    EXPECT_EQ(Memory::NormalizeArgumentFormat("+X|-Z"), "+X|-Z") 
-        << "State pair +X|-Z should be normalized correctly";
-    EXPECT_EQ(Memory::NormalizeArgumentFormat("-Y|+X"), "-Y|+X") 
-        << "State pair -Y|+X should be normalized correctly";
-    
-    // Test case sensitivity handling
-    EXPECT_EQ(Memory::NormalizeArgumentFormat("+x"), "+X") 
-        << "Lowercase should be converted to uppercase";
-    EXPECT_EQ(Memory::NormalizeArgumentFormat("-y"), "-Y") 
-        << "Lowercase should be converted to uppercase";
-    
-    // Test invalid formats
-    EXPECT_THROW(Memory::NormalizeArgumentFormat("invalid"), std::invalid_argument) 
-        << "Invalid format should throw exception";
-    EXPECT_THROW(Memory::NormalizeArgumentFormat("+A"), std::invalid_argument) 
-        << "Invalid state should throw exception";
-    EXPECT_THROW(Memory::NormalizeArgumentFormat("+X|invalid"), std::invalid_argument) 
-        << "Invalid state pair should throw exception";
+  // Test valid single state normalization
+  EXPECT_EQ(Memory::NormalizeArgumentFormat("+X"), "+X") << "Single +X state should be normalized correctly";
+  EXPECT_EQ(Memory::NormalizeArgumentFormat("-Y"), "-Y") << "Single -Y state should be normalized correctly";
+  EXPECT_EQ(Memory::NormalizeArgumentFormat("+Z"), "+Z") << "Single +Z state should be normalized correctly";
+
+  // Test valid state pair normalization
+  EXPECT_EQ(Memory::NormalizeArgumentFormat("+X|-Z"), "+X|-Z") << "State pair +X|-Z should be normalized correctly";
+  EXPECT_EQ(Memory::NormalizeArgumentFormat("-Y|+X"), "-Y|+X") << "State pair -Y|+X should be normalized correctly";
+
+  // Test case sensitivity handling
+  EXPECT_EQ(Memory::NormalizeArgumentFormat("+x"), "+X") << "Lowercase should be converted to uppercase";
+  EXPECT_EQ(Memory::NormalizeArgumentFormat("-y"), "-Y") << "Lowercase should be converted to uppercase";
+
+  // Test invalid formats
+  EXPECT_THROW(Memory::NormalizeArgumentFormat("invalid"), std::invalid_argument)
+      << "Invalid format should throw exception";
+  EXPECT_THROW(Memory::NormalizeArgumentFormat("+A"), std::invalid_argument) << "Invalid state should throw exception";
+  EXPECT_THROW(Memory::NormalizeArgumentFormat("+X|invalid"), std::invalid_argument)
+      << "Invalid state pair should throw exception";
 }
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Test for Memory::GetComponentCircuitConfigurations static method
 ///
 /// This test checks the static method that returns component circuit configurations
@@ -1855,260 +1834,244 @@ TEST_F(CircuitTest, MemoryArgumentNormalization) {
 /// - All 36 state combinations are generated for WRST
 /// - All 6 single states are generated for "AVG"
 ///
-/// The test covers various composite configurations to check 
+/// The test covers various composite configurations to check
 /// component extraction functionality.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, MemoryComponentConfigurations) {
-    // Test single state configuration
-    auto singleComponents = Memory::GetComponentCircuitConfigurations("+X");
-    EXPECT_EQ(singleComponents.size(), 1) << "Single state should return one component";
-    EXPECT_EQ(singleComponents[0], "Memory(+X)") << "Single state should return full config";
-    
-    // Test state pair configuration
-    auto pairComponents = Memory::GetComponentCircuitConfigurations("+X|-Z");
-    EXPECT_EQ(pairComponents.size(), 1) << "State pair should return one component";
-    EXPECT_EQ(pairComponents[0], "Memory(+X|-Z)") << "State pair should return full config";
-    
-    // Test WORST configuration (should return all 36 combinations)
-    auto worstComponents = Memory::GetComponentCircuitConfigurations(MEMORY_WRST);
-    EXPECT_EQ(worstComponents.size(), 36) << "WORST should return 36 combinations";
-    
-    // Test AVG configuration (should return all 6 single states)
-    auto avgComponents = Memory::GetComponentCircuitConfigurations(MEMORY_AVG);
-    EXPECT_EQ(avgComponents.size(), 6) << "AVG should return 6 single states";
-    
-    // Verify that WORST components are either single states or state pairs
-    int singleStates = 0, statePairs = 0;
-    for (const auto& component : worstComponents) {
-        if (component.find('|') != std::string::npos) {
-            statePairs++;
-        } else {
-            singleStates++;
-        }
+  // Test single state configuration
+  auto singleComponents = Memory::GetComponentCircuitConfigurations("+X");
+  EXPECT_EQ(singleComponents.size(), 1) << "Single state should return one component";
+  EXPECT_EQ(singleComponents[0], "Memory(+X)") << "Single state should return full config";
+
+  // Test state pair configuration
+  auto pairComponents = Memory::GetComponentCircuitConfigurations("+X|-Z");
+  EXPECT_EQ(pairComponents.size(), 1) << "State pair should return one component";
+  EXPECT_EQ(pairComponents[0], "Memory(+X|-Z)") << "State pair should return full config";
+
+  // Test WORST configuration (should return all 36 combinations)
+  auto worstComponents = Memory::GetComponentCircuitConfigurations(MEMORY_WRST);
+  EXPECT_EQ(worstComponents.size(), 36) << "WORST should return 36 combinations";
+
+  // Test AVG configuration (should return all 6 single states)
+  auto avgComponents = Memory::GetComponentCircuitConfigurations(MEMORY_AVG);
+  EXPECT_EQ(avgComponents.size(), 6) << "AVG should return 6 single states";
+
+  // Verify that WORST components are either single states or state pairs
+  int singleStates = 0, statePairs = 0;
+  for (const auto& component : worstComponents) {
+    if (component.find('|') != std::string::npos) {
+      statePairs++;
+    } else {
+      singleStates++;
     }
-    EXPECT_EQ(singleStates, 6) << "WORST should have 6 single states";
-    EXPECT_EQ(statePairs, 30) << "WORST should have 30 state pairs";
-    
-    // Verify that all AVG components are valid single states
-    for (const auto& component : avgComponents) {
-        EXPECT_TRUE(component.find('|') == std::string::npos) 
-            << "AVG components should be single states: " << component;
-    }
+  }
+  EXPECT_EQ(singleStates, 6) << "WORST should have 6 single states";
+  EXPECT_EQ(statePairs, 30) << "WORST should have 30 state pairs";
+
+  // Verify that all AVG components are valid single states
+  for (const auto& component : avgComponents) {
+    EXPECT_TRUE(component.find('|') == std::string::npos) << "AVG components should be single states: " << component;
+  }
 }
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Test for Memory::AggregateData static method
 ///
 /// This test checks the static method that aggregates Memory circuit results
 /// on shared x-values. It checks AVG values and an analytic WRST quadratic form.
 ///
-/// The test covers various aggregation scenarios to check 
+/// The test covers various aggregation scenarios to check
 /// data aggregation functionality.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, MemoryDataAggregation) {
-    // Test AVG aggregation on the shared x-grid.
-    std::string avgConfig = MEMORY_AVG;
-    std::unordered_map<std::string, std::vector<std::vector<double>>> avgData;
-    avgData["Memory(+X)"] = {{1.0, 2.0}, {3.0, 4.0}};
-    avgData["Memory(-X)"] = {{2.0, 3.0}, {4.0, 5.0}};
-    
-    auto avgAggregated = Memory::AggregateData(avgConfig, avgData);
-    EXPECT_FALSE(avgAggregated.empty()) << "AVG aggregation should produce results";
-    EXPECT_EQ(avgAggregated.size(), 2) << "AVG should return 2 data vectors";
-    ASSERT_EQ(avgAggregated[0].size(), 1) << "AVG should restrict to the common x-grid";
-    EXPECT_DOUBLE_EQ(avgAggregated[0][0], 2.0);
-    EXPECT_DOUBLE_EQ(avgAggregated[1][0], 4.0);
-    
-    std::string worstConfig = MEMORY_WRST;  // Using the value that AggregateData expects
-    std::unordered_map<std::string, std::vector<std::vector<double>>> worstData;
-    
-    // Generate all 36 memory circuit combinations in the format Memory(\pmP_i|\pmP_k)
-    const std::vector<std::string> states = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
-    for (const auto& state1 : states) {
-        for (const auto& state2 : states) {
-            std::string key = state1 + "|" + state2;
-            std::string circuitConfig = "Memory(" + Memory::NormalizeArgumentFormat(key) + ")";
-            // Each circuit has 2 data vectors with 2 data points each
-            worstData[circuitConfig] = {{0.1, 0.2}, {1.0 + (state1 == state2 ? 0.1 : 0.0), 2.0 + (state1 == state2 ? 0.1 : 0.0)}};
-        }
+  // Test AVG aggregation on the shared x-grid.
+  std::string avgConfig = MEMORY_AVG;
+  std::unordered_map<std::string, std::vector<std::vector<double>>> avgData;
+  avgData["Memory(+X)"] = {{1.0, 2.0}, {3.0, 4.0}};
+  avgData["Memory(-X)"] = {{2.0, 3.0}, {4.0, 5.0}};
+
+  auto avgAggregated = Memory::AggregateData(avgConfig, avgData);
+  EXPECT_FALSE(avgAggregated.empty()) << "AVG aggregation should produce results";
+  EXPECT_EQ(avgAggregated.size(), 2) << "AVG should return 2 data vectors";
+  ASSERT_EQ(avgAggregated[0].size(), 1) << "AVG should restrict to the common x-grid";
+  EXPECT_DOUBLE_EQ(avgAggregated[0][0], 2.0);
+  EXPECT_DOUBLE_EQ(avgAggregated[1][0], 4.0);
+
+  std::string worstConfig = MEMORY_WRST;  // Using the value that AggregateData expects
+  std::unordered_map<std::string, std::vector<std::vector<double>>> worstData;
+
+  // Generate all 36 memory circuit combinations in the format Memory(\pmP_i|\pmP_k)
+  const std::vector<std::string> states = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
+  for (const auto& state1 : states) {
+    for (const auto& state2 : states) {
+      std::string key = state1 + "|" + state2;
+      std::string circuitConfig = "Memory(" + Memory::NormalizeArgumentFormat(key) + ")";
+      // Each circuit has 2 data vectors with 2 data points each
+      worstData[circuitConfig] = {
+          {0.1, 0.2}, {1.0 + ((state1 == state2) ? 0.1 : 0.0), 2.0 + ((state1 == state2) ? 0.1 : 0.0)}};
     }
-    
-    // For a pure Bloch state, the fixed pair sums imply sum(c_i^2) = 2/3.
-    // The fixture matrix is a constant matrix plus 0.1 times the identity.
-    auto worstAggregated = Memory::AggregateData(worstConfig, worstData);
-    ASSERT_EQ(worstAggregated.size(), 2u);
-    ASSERT_EQ(worstAggregated[1].size(), 2u);
-    EXPECT_EQ(worstAggregated[0], (std::vector<double>{0.1, 0.2}));
-    EXPECT_NEAR(worstAggregated[1][0], 1.0 + 0.1 * 2.0 / 3.0, 1e-6);
-    EXPECT_NEAR(worstAggregated[1][1], 2.0 + 0.1 * 2.0 / 3.0, 1e-6);
+  }
+
+  // For a pure Bloch state, the fixed pair sums imply sum(c_i^2) = 2/3.
+  // The fixture matrix is a constant matrix plus 0.1 times the identity.
+  auto worstAggregated = Memory::AggregateData(worstConfig, worstData);
+  ASSERT_EQ(worstAggregated.size(), 2u);
+  ASSERT_EQ(worstAggregated[1].size(), 2u);
+  EXPECT_EQ(worstAggregated[0], (std::vector<double>{0.1, 0.2}));
+  EXPECT_NEAR(worstAggregated[1][0], 1.0 + 0.1 * 2.0 / 3.0, 1e-6);
+  EXPECT_NEAR(worstAggregated[1][1], 2.0 + 0.1 * 2.0 / 3.0, 1e-6);
 }
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Memory WRST reference selection scans from the largest physical metric.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, MemoryWorstReferenceSelectionUsesLargestSeparatedPhysicalMetric) {
-    std::unordered_map<std::string, std::vector<std::vector<double>>> componentResults;
-    const std::vector<std::string> states = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
+  std::unordered_map<std::string, std::vector<std::vector<double>>> componentResults;
+  const std::vector<std::string> states = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
 
-    for (const auto& state1 : states) {
-        for (const auto& state2 : states) {
-            const std::string key = state1 + "|" + state2;
-            const std::string circuitConfig = "Memory(" + Memory::NormalizeArgumentFormat(key) + ")";
-            const bool separatedAtMiddlePoint = (state1 == "+Z" && state2 == "+Z");
-            componentResults[circuitConfig] = {
-                {0.1, 0.2, 0.3},
-                {0.10, separatedAtMiddlePoint ? 0.14 : 0.10, 0.101}};
-        }
+  for (const auto& state1 : states) {
+    for (const auto& state2 : states) {
+      const std::string key = state1 + "|" + state2;
+      const std::string circuitConfig = "Memory(" + Memory::NormalizeArgumentFormat(key) + ")";
+      const bool separatedAtMiddlePoint = (state1 == "+Z" && state2 == "+Z");
+      componentResults[circuitConfig] = {{0.1, 0.2, 0.3}, {0.10, separatedAtMiddlePoint ? 0.14 : 0.10, 0.101}};
     }
+  }
 
-    const std::size_t selectedIndex =
-        Memory::SelectWorstCaseReferencePhysicalMetricIndex(componentResults, 0.02);
-    EXPECT_EQ(selectedIndex, 1u);
+  const std::size_t selectedIndex = Memory::SelectWorstCaseReferencePhysicalMetricIndex(componentResults, 0.02);
+  EXPECT_EQ(selectedIndex, 1u);
 }
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Memory WRST reference selection falls back to the largest physical metric.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, MemoryWorstReferenceSelectionFallsBackToLargestPhysicalMetric) {
-    std::unordered_map<std::string, std::vector<std::vector<double>>> componentResults;
-    const std::vector<std::string> states = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
+  std::unordered_map<std::string, std::vector<std::vector<double>>> componentResults;
+  const std::vector<std::string> states = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
 
-    for (const auto& state1 : states) {
-        for (const auto& state2 : states) {
-            const std::string key = state1 + "|" + state2;
-            const std::string circuitConfig = "Memory(" + Memory::NormalizeArgumentFormat(key) + ")";
-            componentResults[circuitConfig] = {{0.1, 0.2, 0.3}, {0.10, 0.101, 0.102}};
-        }
+  for (const auto& state1 : states) {
+    for (const auto& state2 : states) {
+      const std::string key = state1 + "|" + state2;
+      const std::string circuitConfig = "Memory(" + Memory::NormalizeArgumentFormat(key) + ")";
+      componentResults[circuitConfig] = {{0.1, 0.2, 0.3}, {0.10, 0.101, 0.102}};
     }
+  }
 
-    const std::size_t selectedIndex =
-        Memory::SelectWorstCaseReferencePhysicalMetricIndex(componentResults, 0.05);
-    EXPECT_EQ(selectedIndex, 2u);
+  const std::size_t selectedIndex = Memory::SelectWorstCaseReferencePhysicalMetricIndex(componentResults, 0.05);
+  EXPECT_EQ(selectedIndex, 2u);
 }
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Memory WRST matrix extraction orders Pauli-pair components deterministically.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, MemoryPairMatrixExtractorUsesCanonicalOrder) {
-    std::unordered_map<std::string, std::vector<std::vector<double>>> componentResults;
-    const std::vector<std::string> states = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
+  std::unordered_map<std::string, std::vector<std::vector<double>>> componentResults;
+  const std::vector<std::string> states = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
 
-    for (std::size_t state1Index = 0; state1Index < states.size(); ++state1Index) {
-        for (std::size_t state2Index = 0; state2Index < states.size(); ++state2Index) {
-            const std::string key = states[state1Index] + "|" + states[state2Index];
-            const std::string circuitConfig = "Memory(" + Memory::NormalizeArgumentFormat(key) + ")";
-            const double mean = 10.0 * state1Index + state2Index;
-            const double variance = 100.0 + mean;
-            componentResults[circuitConfig] = {{0.0}, {mean}, {variance}};
-        }
+  for (std::size_t state1Index = 0; state1Index < states.size(); ++state1Index) {
+    for (std::size_t state2Index = 0; state2Index < states.size(); ++state2Index) {
+      const std::string key = states[state1Index] + "|" + states[state2Index];
+      const std::string circuitConfig = "Memory(" + Memory::NormalizeArgumentFormat(key) + ")";
+      const double mean = 10.0 * state1Index + state2Index;
+      const double variance = 100.0 + mean;
+      componentResults[circuitConfig] = {{0.0}, {mean}, {variance}};
     }
+  }
 
-    const Eigen::MatrixXd meanMatrix =
-        Memory::BuildMemoryPairMatrixAtPhysicalMetricIndex(componentResults, 0, 1);
-    const Eigen::MatrixXd varianceMatrix =
-        Memory::BuildMemoryPairMatrixAtPhysicalMetricIndex(componentResults, 0, 2);
+  const Eigen::MatrixXd meanMatrix = Memory::BuildMemoryPairMatrixAtPhysicalMetricIndex(componentResults, 0, 1);
+  const Eigen::MatrixXd varianceMatrix = Memory::BuildMemoryPairMatrixAtPhysicalMetricIndex(componentResults, 0, 2);
 
-    ASSERT_EQ(meanMatrix.rows(), 6);
-    ASSERT_EQ(meanMatrix.cols(), 6);
-    EXPECT_DOUBLE_EQ(meanMatrix(4, 5), 45.0);
-    EXPECT_DOUBLE_EQ(varianceMatrix(4, 5), 145.0);
+  ASSERT_EQ(meanMatrix.rows(), 6);
+  ASSERT_EQ(meanMatrix.cols(), 6);
+  EXPECT_DOUBLE_EQ(meanMatrix(4, 5), 45.0);
+  EXPECT_DOUBLE_EQ(varianceMatrix(4, 5), 145.0);
 
-    componentResults.at("Memory(+Z|-Z)")[2][0] = -5e-12;
-    const Eigen::MatrixXd roundoffVarianceMatrix =
-        Memory::BuildMemoryPairMatrixAtPhysicalMetricIndex(componentResults, 0, 2);
-    EXPECT_DOUBLE_EQ(roundoffVarianceMatrix(4, 5), 0.0);
-    componentResults.at("Memory(+Z|-Z)")[2][0] = -1e-6;
-    EXPECT_THROW(
-        Memory::BuildMemoryPairMatrixAtPhysicalMetricIndex(componentResults, 0, 2),
-        std::invalid_argument);
+  componentResults.at("Memory(+Z|-Z)")[2][0] = -5e-12;
+  const Eigen::MatrixXd roundoffVarianceMatrix =
+      Memory::BuildMemoryPairMatrixAtPhysicalMetricIndex(componentResults, 0, 2);
+  EXPECT_DOUBLE_EQ(roundoffVarianceMatrix(4, 5), 0.0);
+  componentResults.at("Memory(+Z|-Z)")[2][0] = -1e-6;
+  EXPECT_THROW(Memory::BuildMemoryPairMatrixAtPhysicalMetricIndex(componentResults, 0, 2), std::invalid_argument);
 
-    componentResults.erase("Memory(+Z|-Z)");
-    EXPECT_THROW(
-        Memory::BuildMemoryPairMatrixAtPhysicalMetricIndex(componentResults, 0, 1),
-        std::invalid_argument);
+  componentResults.erase("Memory(+Z|-Z)");
+  EXPECT_THROW(Memory::BuildMemoryPairMatrixAtPhysicalMetricIndex(componentResults, 0, 1), std::invalid_argument);
 }
 
-
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief The SCIP worst-state solve respects pair sums and the pure-state constraint.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, MemoryWorstInfidelityScipSolveReturnsPureState) {
-    Eigen::MatrixXd infidelityMatrix = Eigen::MatrixXd::Zero(6, 6);
-    infidelityMatrix(4, 4) = 1.0;
-    infidelityMatrix(5, 5) = 1.0;
+  Eigen::MatrixXd infidelityMatrix = Eigen::MatrixXd::Zero(6, 6);
+  infidelityMatrix(4, 4) = 1.0;
+  infidelityMatrix(5, 5) = 1.0;
 
-    const Eigen::VectorXd coefficients =
-        Memory::SolveWorstInfidelityStateWithScip(infidelityMatrix);
+  const Eigen::VectorXd coefficients = Memory::SolveWorstInfidelityStateWithScip(infidelityMatrix);
 
-    ASSERT_EQ(coefficients.size(), 6);
-    EXPECT_NEAR(coefficients[0] + coefficients[1], 1.0 / 3.0, 1e-7);
-    EXPECT_NEAR(coefficients[2] + coefficients[3], 1.0 / 3.0, 1e-7);
-    EXPECT_NEAR(coefficients[4] + coefficients[5], 1.0 / 3.0, 1e-7);
-    const double diffX = coefficients[0] - coefficients[1];
-    const double diffY = coefficients[2] - coefficients[3];
-    const double diffZ = coefficients[4] - coefficients[5];
-    EXPECT_NEAR(diffX * diffX + diffY * diffY + diffZ * diffZ, 1.0, 1e-7);
-    EXPECT_NEAR(coefficients.dot(infidelityMatrix * coefficients), 5.0 / 9.0, 1e-7);
+  ASSERT_EQ(coefficients.size(), 6);
+  EXPECT_NEAR(coefficients[0] + coefficients[1], 1.0 / 3.0, 1e-7);
+  EXPECT_NEAR(coefficients[2] + coefficients[3], 1.0 / 3.0, 1e-7);
+  EXPECT_NEAR(coefficients[4] + coefficients[5], 1.0 / 3.0, 1e-7);
+  const double diffX = coefficients[0] - coefficients[1];
+  const double diffY = coefficients[2] - coefficients[3];
+  const double diffZ = coefficients[4] - coefficients[5];
+  EXPECT_NEAR(diffX * diffX + diffY * diffY + diffZ * diffZ, 1.0, 1e-7);
+  EXPECT_NEAR(coefficients.dot(infidelityMatrix * coefficients), 5.0 / 9.0, 1e-7);
 }
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief The per-point SCIP decomposition preserves state while reducing variance.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, MemoryMinimumVarianceDecompositionPreservesSelectedState) {
-    Eigen::VectorXd selectedStateCoefficients(6);
-    selectedStateCoefficients << 1.0 / 6.0, 1.0 / 6.0, 1.0 / 6.0, 1.0 / 6.0, 2.0 / 3.0, -1.0 / 3.0;
-    Eigen::MatrixXd varianceMatrix = Eigen::MatrixXd::Constant(6, 6, 0.001);
-    varianceMatrix.diagonal().array() = 0.01;
+  Eigen::VectorXd selectedStateCoefficients(6);
+  selectedStateCoefficients << 1.0 / 6.0, 1.0 / 6.0, 1.0 / 6.0, 1.0 / 6.0, 2.0 / 3.0, -1.0 / 3.0;
+  Eigen::MatrixXd varianceMatrix = Eigen::MatrixXd::Constant(6, 6, 0.001);
+  varianceMatrix.diagonal().array() = 0.01;
 
-    const Eigen::VectorXd freeCoefficients =
-        Memory::SolveMinimumVarianceDecompositionWithScip(selectedStateCoefficients, varianceMatrix);
+  const Eigen::VectorXd freeCoefficients =
+      Memory::SolveMinimumVarianceDecompositionWithScip(selectedStateCoefficients, varianceMatrix);
 
-    ASSERT_EQ(freeCoefficients.size(), 6);
-    EXPECT_NEAR(freeCoefficients.sum(), 1.0, 1e-7);
-    EXPECT_NEAR(freeCoefficients[0] - freeCoefficients[1], 0.0, 1e-7);
-    EXPECT_NEAR(freeCoefficients[2] - freeCoefficients[3], 0.0, 1e-7);
-    EXPECT_NEAR(freeCoefficients[4] - freeCoefficients[5], 1.0, 1e-7);
+  ASSERT_EQ(freeCoefficients.size(), 6);
+  EXPECT_NEAR(freeCoefficients.sum(), 1.0, 1e-7);
+  EXPECT_NEAR(freeCoefficients[0] - freeCoefficients[1], 0.0, 1e-7);
+  EXPECT_NEAR(freeCoefficients[2] - freeCoefficients[3], 0.0, 1e-7);
+  EXPECT_NEAR(freeCoefficients[4] - freeCoefficients[5], 1.0, 1e-7);
 
-    const Eigen::VectorXd selectedSquared = selectedStateCoefficients.array().square().matrix();
-    const Eigen::VectorXd freeSquared = freeCoefficients.array().square().matrix();
-    EXPECT_LE(
-        freeSquared.dot(varianceMatrix * freeSquared),
-        selectedSquared.dot(varianceMatrix * selectedSquared) + 1e-7);
+  const Eigen::VectorXd selectedSquared = selectedStateCoefficients.array().square().matrix();
+  const Eigen::VectorXd freeSquared = freeCoefficients.array().square().matrix();
+  EXPECT_LE(
+      freeSquared.dot(varianceMatrix * freeSquared), selectedSquared.dot(varianceMatrix * selectedSquared) + 1e-7);
 }
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Memory WRST aggregation returns a finite mean and nonnegative variance.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, MemoryWorstDataAggregationReturnsFiniteMeanAndNonnegativeVariance) {
-    std::unordered_map<std::string, std::vector<std::vector<double>>> componentResults;
-    const std::vector<std::string> states = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
+  std::unordered_map<std::string, std::vector<std::vector<double>>> componentResults;
+  const std::vector<std::string> states = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
 
-    for (std::size_t state1Index = 0; state1Index < states.size(); ++state1Index) {
-        for (std::size_t state2Index = 0; state2Index < states.size(); ++state2Index) {
-            const std::string key = states[state1Index] + "|" + states[state2Index];
-            const std::string circuitConfig = "Memory(" + Memory::NormalizeArgumentFormat(key) + ")";
-            double mean = 0.0;
-            if ((state1Index == 4 && state2Index == 4) || (state1Index == 5 && state2Index == 5)) {
-                mean = 1.0;
-            }
-            const double variance = state1Index == state2Index ? 0.01 : 0.001;
-            componentResults[circuitConfig] = {{0.0}, {mean}, {variance}};
-        }
+  for (std::size_t state1Index = 0; state1Index < states.size(); ++state1Index) {
+    for (std::size_t state2Index = 0; state2Index < states.size(); ++state2Index) {
+      const std::string key = states[state1Index] + "|" + states[state2Index];
+      const std::string circuitConfig = "Memory(" + Memory::NormalizeArgumentFormat(key) + ")";
+      double mean = 0.0;
+      if ((state1Index == 4 && state2Index == 4) || (state1Index == 5 && state2Index == 5)) {
+        mean = 1.0;
+      }
+      const double variance = ((state1Index == state2Index) ? 0.01 : 0.001);
+      componentResults[circuitConfig] = {{0.0}, {mean}, {variance}};
     }
+  }
 
-    const auto aggregated = Memory::AggregateData(
-        MEMORY_WRST,
-        componentResults,
-        std::tuple<int, int, int>{2, -1, -1},
-        95.0);
+  const auto aggregated =
+      Memory::AggregateData(MEMORY_WRST, componentResults, std::tuple<int, int, int>{2, -1, -1}, 95.0);
 
-    ASSERT_EQ(aggregated.size(), 3u);
-    ASSERT_EQ(aggregated[2].size(), 1u);
-    EXPECT_TRUE(std::isfinite(aggregated[1][0]));
-    EXPECT_GE(aggregated[2][0], 0.0);
+  ASSERT_EQ(aggregated.size(), 3u);
+  ASSERT_EQ(aggregated[2].size(), 1u);
+  EXPECT_TRUE(std::isfinite(aggregated[1][0]));
+  EXPECT_GE(aggregated[2][0], 0.0);
 }
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Test for Random::NormalizeArgumentFormat static method
 ///
 /// This test checks the static method that normalizes Random circuit arguments
@@ -2120,37 +2083,36 @@ TEST_F(CircuitTest, MemoryWorstDataAggregationReturnsFiniteMeanAndNonnegativeVar
 ///
 /// The test covers various valid and invalid input formats to check
 /// argument normalization functionality.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, RandomArgumentNormalization) {
-    // Test Uniform generator normalization
-    std::string uniformConfig = "Uniform|5|10|1|42";
-    std::string normalizedUniform = Random::NormalizeArgumentFormat(uniformConfig);
-    EXPECT_FALSE(normalizedUniform.empty()) << "Uniform config should be normalized";
-    
-    // Test Brickwork generator normalization
-    std::string brickworkConfig = "Brickwork|3|15|17";
-    std::string normalizedBrickwork = Random::NormalizeArgumentFormat(brickworkConfig);
-    EXPECT_FALSE(normalizedBrickwork.empty()) << "Brickwork config should be normalized";
-    
-    // Test Unitary generator normalization
-    std::string unitaryConfig = "Unitary|4|100";
-    std::string normalizedUnitary = Random::NormalizeArgumentFormat(unitaryConfig);
-    EXPECT_FALSE(normalizedUnitary.empty()) << "Unitary config should be normalized";
-    
-    // Test invalid ID formats.
-    EXPECT_THROW(Random::NormalizeArgumentFormat("Uniform|5|10|1|invalid"), std::invalid_argument) 
-        << "Invalid ID format should throw exception";
-    EXPECT_THROW(Random::NormalizeArgumentFormat("Uniform|5|10|1|5:3"), std::invalid_argument) 
-        << "Invalid ID range should throw exception";
-    
-    // Test valid ID formats
-    EXPECT_NO_THROW(Random::NormalizeArgumentFormat("Uniform|5|10|1|42")) 
-        << "Valid single ID should not throw exception";
-    EXPECT_NO_THROW(Random::NormalizeArgumentFormat("Uniform|5|10|1|42:45")) 
-        << "Valid ID range should not throw exception";
+  // Test Uniform generator normalization
+  std::string uniformConfig = "Uniform|5|10|1|42";
+  std::string normalizedUniform = Random::NormalizeArgumentFormat(uniformConfig);
+  EXPECT_FALSE(normalizedUniform.empty()) << "Uniform config should be normalized";
+
+  // Test Brickwork generator normalization
+  std::string brickworkConfig = "Brickwork|3|15|17";
+  std::string normalizedBrickwork = Random::NormalizeArgumentFormat(brickworkConfig);
+  EXPECT_FALSE(normalizedBrickwork.empty()) << "Brickwork config should be normalized";
+
+  // Test Unitary generator normalization
+  std::string unitaryConfig = "Unitary|4|100";
+  std::string normalizedUnitary = Random::NormalizeArgumentFormat(unitaryConfig);
+  EXPECT_FALSE(normalizedUnitary.empty()) << "Unitary config should be normalized";
+
+  // Test invalid ID formats.
+  EXPECT_THROW(Random::NormalizeArgumentFormat("Uniform|5|10|1|invalid"), std::invalid_argument)
+      << "Invalid ID format should throw exception";
+  EXPECT_THROW(Random::NormalizeArgumentFormat("Uniform|5|10|1|5:3"), std::invalid_argument)
+      << "Invalid ID range should throw exception";
+
+  // Test valid ID formats
+  EXPECT_NO_THROW(Random::NormalizeArgumentFormat("Uniform|5|10|1|42")) << "Valid single ID should not throw exception";
+  EXPECT_NO_THROW(Random::NormalizeArgumentFormat("Uniform|5|10|1|42:45"))
+      << "Valid ID range should not throw exception";
 }
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Test for Random::GetComponentCircuitConfigurations static method
 ///
 /// This test checks the static method that returns component circuit configurations
@@ -2160,89 +2122,89 @@ TEST_F(CircuitTest, RandomArgumentNormalization) {
 /// - Different generator types are handled correctly
 /// - Edge cases are handled
 ///
-/// The test covers various composite configurations to check 
+/// The test covers various composite configurations to check
 /// component extraction functionality.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, RandomComponentConfigurations) {
-    // Test single circuit configuration
-    std::string singleConfig = "Uniform|5|10|1|42";
-    auto singleComponents = Random::GetComponentCircuitConfigurations(singleConfig);
-    EXPECT_EQ(singleComponents.size(), 1) << "Single circuit should return one component";
-    EXPECT_EQ(singleComponents[0], "Random(" + singleConfig + ")") << "Single circuit should return full config";
-    
-    // Test range configuration
-    std::string rangeConfig = "Uniform|5|10|1|42:45";
-    auto rangeComponents = Random::GetComponentCircuitConfigurations(rangeConfig);
-    EXPECT_EQ(rangeComponents.size(), 4) << "Range should return 4 components (42, 43, 44, 45)";
-    
-    // Test Brickwork configuration
-    std::string brickworkConfig = "Brickwork|3|15|17:19";
-    auto brickworkComponents = Random::GetComponentCircuitConfigurations(brickworkConfig);
-    EXPECT_EQ(brickworkComponents.size(), 3) << "Brickwork range should return 3 components";
-    
-    // Test Unitary configuration
-    std::string unitaryConfig = "Unitary|4|100:102";
-    auto unitaryComponents = Random::GetComponentCircuitConfigurations(unitaryConfig);
-    EXPECT_EQ(unitaryComponents.size(), 3) << "Unitary range should return 3 components";
+  // Test single circuit configuration
+  std::string singleConfig = "Uniform|5|10|1|42";
+  auto singleComponents = Random::GetComponentCircuitConfigurations(singleConfig);
+  EXPECT_EQ(singleComponents.size(), 1) << "Single circuit should return one component";
+  EXPECT_EQ(singleComponents[0], "Random(" + singleConfig + ")") << "Single circuit should return full config";
+
+  // Test range configuration
+  std::string rangeConfig = "Uniform|5|10|1|42:45";
+  auto rangeComponents = Random::GetComponentCircuitConfigurations(rangeConfig);
+  EXPECT_EQ(rangeComponents.size(), 4) << "Range should return 4 components (42, 43, 44, 45)";
+
+  // Test Brickwork configuration
+  std::string brickworkConfig = "Brickwork|3|15|17:19";
+  auto brickworkComponents = Random::GetComponentCircuitConfigurations(brickworkConfig);
+  EXPECT_EQ(brickworkComponents.size(), 3) << "Brickwork range should return 3 components";
+
+  // Test Unitary configuration
+  std::string unitaryConfig = "Unitary|4|100:102";
+  auto unitaryComponents = Random::GetComponentCircuitConfigurations(unitaryConfig);
+  EXPECT_EQ(unitaryComponents.size(), 3) << "Unitary range should return 3 components";
 }
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Extract the qubit count from one Uniform circuit identifier.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, RandomUniformQubitCountExtraction) {
-    const std::string uniformConfig = "Uniform|5|10|1|42";
-    auto [uniformId, qubitCount] = Random::ExtractAttribute(uniformConfig, "QubitCount");
-    EXPECT_EQ(qubitCount, 5) << "QubitCount should be extracted correctly";
+  const std::string uniformConfig = "Uniform|5|10|1|42";
+  auto [uniformId, qubitCount] = Random::ExtractAttribute(uniformConfig, "QubitCount");
+  EXPECT_EQ(qubitCount, 5) << "QubitCount should be extracted correctly";
 }
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Test for Random::AggregateData static method
 ///
 /// This test checks the static method that aggregates Random circuit results
 /// on aligned x-grids. It checks exact single-component preservation and
 /// pointwise arithmetic means for Uniform and Brickwork examples.
 ///
-/// The test covers various aggregation scenarios to check 
+/// The test covers various aggregation scenarios to check
 /// data aggregation functionality.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, RandomDataAggregation) {
-    // Test single component aggregation (should return as-is)
-    std::string singleConfig = "Uniform|5|10|1|42";
-    std::unordered_map<std::string, std::vector<std::vector<double>>> singleData;
-    singleData["Uniform|5|10|1|42"] = {{1.0, 2.0, 3.0}, {4.0, 5.0, 6.0}};
-    
-    auto singleAggregated = Random::AggregateData(singleConfig, singleData);
-    EXPECT_EQ(singleAggregated, singleData.at("Uniform|5|10|1|42"));
-    
-    // Test multiple component aggregation
-    std::string multiConfig = "Uniform|5|10|1|42:44";
-    std::unordered_map<std::string, std::vector<std::vector<double>>> multiData;
-    multiData["Uniform|5|10|1|42"] = {{1.0, 2.0}, {3.0, 4.0}};
-    multiData["Uniform|5|10|1|43"] = {{1.0, 2.0}, {4.0, 5.0}};
-    multiData["Uniform|5|10|1|44"] = {{1.0, 2.0}, {5.0, 6.0}};
-    
-    auto multiAggregated = Random::AggregateData(multiConfig, multiData);
-    ASSERT_EQ(multiAggregated.size(), 2u);
-    ASSERT_EQ(multiAggregated[0].size(), 2u);
-    ASSERT_EQ(multiAggregated[1].size(), 2u);
-    EXPECT_NEAR(multiAggregated[0][0], 1.0, 1e-12);
-    EXPECT_NEAR(multiAggregated[0][1], 2.0, 1e-12);
-    EXPECT_NEAR(multiAggregated[1][0], 4.0, 1e-12);
-    EXPECT_NEAR(multiAggregated[1][1], 5.0, 1e-12);
-    
-    // Test Brickwork aggregation
-    std::string brickworkConfig = "Brickwork|3|15|17:19";
-    std::unordered_map<std::string, std::vector<std::vector<double>>> brickworkData;
-    brickworkData["Brickwork|3|15|17"] = {{1.0, 2.0}, {3.0, 4.0}};
-    brickworkData["Brickwork|3|15|18"] = {{1.0, 2.0}, {4.0, 5.0}};
-    brickworkData["Brickwork|3|15|19"] = {{1.0, 2.0}, {5.0, 6.0}};
-    
-    auto brickworkAggregated = Random::AggregateData(brickworkConfig, brickworkData);
-    ASSERT_EQ(brickworkAggregated.size(), 2u);
-    ASSERT_EQ(brickworkAggregated[0].size(), 2u);
-    ASSERT_EQ(brickworkAggregated[1].size(), 2u);
-    EXPECT_NEAR(brickworkAggregated[0][0], 1.0, 1e-12);
-    EXPECT_NEAR(brickworkAggregated[0][1], 2.0, 1e-12);
-    EXPECT_NEAR(brickworkAggregated[1][0], 4.0, 1e-12);
-    EXPECT_NEAR(brickworkAggregated[1][1], 5.0, 1e-12);
+  // Test single component aggregation (should return as-is)
+  std::string singleConfig = "Uniform|5|10|1|42";
+  std::unordered_map<std::string, std::vector<std::vector<double>>> singleData;
+  singleData["Uniform|5|10|1|42"] = {{1.0, 2.0, 3.0}, {4.0, 5.0, 6.0}};
+
+  auto singleAggregated = Random::AggregateData(singleConfig, singleData);
+  EXPECT_EQ(singleAggregated, singleData.at("Uniform|5|10|1|42"));
+
+  // Test multiple component aggregation
+  std::string multiConfig = "Uniform|5|10|1|42:44";
+  std::unordered_map<std::string, std::vector<std::vector<double>>> multiData;
+  multiData["Uniform|5|10|1|42"] = {{1.0, 2.0}, {3.0, 4.0}};
+  multiData["Uniform|5|10|1|43"] = {{1.0, 2.0}, {4.0, 5.0}};
+  multiData["Uniform|5|10|1|44"] = {{1.0, 2.0}, {5.0, 6.0}};
+
+  auto multiAggregated = Random::AggregateData(multiConfig, multiData);
+  ASSERT_EQ(multiAggregated.size(), 2u);
+  ASSERT_EQ(multiAggregated[0].size(), 2u);
+  ASSERT_EQ(multiAggregated[1].size(), 2u);
+  EXPECT_NEAR(multiAggregated[0][0], 1.0, 1e-12);
+  EXPECT_NEAR(multiAggregated[0][1], 2.0, 1e-12);
+  EXPECT_NEAR(multiAggregated[1][0], 4.0, 1e-12);
+  EXPECT_NEAR(multiAggregated[1][1], 5.0, 1e-12);
+
+  // Test Brickwork aggregation
+  std::string brickworkConfig = "Brickwork|3|15|17:19";
+  std::unordered_map<std::string, std::vector<std::vector<double>>> brickworkData;
+  brickworkData["Brickwork|3|15|17"] = {{1.0, 2.0}, {3.0, 4.0}};
+  brickworkData["Brickwork|3|15|18"] = {{1.0, 2.0}, {4.0, 5.0}};
+  brickworkData["Brickwork|3|15|19"] = {{1.0, 2.0}, {5.0, 6.0}};
+
+  auto brickworkAggregated = Random::AggregateData(brickworkConfig, brickworkData);
+  ASSERT_EQ(brickworkAggregated.size(), 2u);
+  ASSERT_EQ(brickworkAggregated[0].size(), 2u);
+  ASSERT_EQ(brickworkAggregated[1].size(), 2u);
+  EXPECT_NEAR(brickworkAggregated[0][0], 1.0, 1e-12);
+  EXPECT_NEAR(brickworkAggregated[0][1], 2.0, 1e-12);
+  EXPECT_NEAR(brickworkAggregated[1][0], 4.0, 1e-12);
+  EXPECT_NEAR(brickworkAggregated[1][1], 5.0, 1e-12);
 }

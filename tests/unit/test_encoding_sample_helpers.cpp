@@ -1,12 +1,18 @@
 ////////////////////////////////////////////////////////////
 /// @file test_encoding_sample_helpers.cpp
 /// @brief Tests for sample fidelity and unsigned-observable outcome products.
+///
+/// Checks the conversion of measured outcomes into fidelity and unsigned
+/// projector products. The cases exercise signs and multi-qubit products rather
+/// than treating every random measurement as a single one-half contribution.
+///
+/// Author: Mark Myers II with the aid of Codex
+/// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
 #include <Simulation/Encoding/None.hpp>
 
 #include <gtest/gtest.h>
-
 #include <unordered_map>
 
 ////////////////////////////////////////////////////////////
@@ -27,9 +33,7 @@ TEST(EncodingSampleHelpers, ComputeSampleFidelity_allMatch) {
       {q1, -1},
   };
 
-  EXPECT_DOUBLE_EQ(
-      encoding.ComputeSampleFidelity(initialization, qubitsToCheck, measurementRegister),
-      1.0);
+  EXPECT_DOUBLE_EQ(encoding.ComputeSampleFidelity(initialization, qubitsToCheck, measurementRegister), 1.0);
 }
 
 ////////////////////////////////////////////////////////////
@@ -45,9 +49,7 @@ TEST(EncodingSampleHelpers, ComputeSampleFidelity_mismatch) {
   const std::vector<QubitCoordinates> qubitsToCheck{q0};
   const std::unordered_map<QubitCoordinates, std::int8_t> measurementRegister{{q0, -1}};
 
-  EXPECT_DOUBLE_EQ(
-      encoding.ComputeSampleFidelity(initialization, qubitsToCheck, measurementRegister),
-      0.0);
+  EXPECT_DOUBLE_EQ(encoding.ComputeSampleFidelity(initialization, qubitsToCheck, measurementRegister), 0.0);
 }
 
 ////////////////////////////////////////////////////////////
@@ -68,9 +70,7 @@ TEST(EncodingSampleHelpers, ComputeSampleFidelity_randomOutcomeUsesSign) {
       {q1, 1},
   };
 
-  EXPECT_DOUBLE_EQ(
-      encoding.ComputeSampleFidelity(initialization, qubitsToCheck, measurementRegister),
-      1.0);
+  EXPECT_DOUBLE_EQ(encoding.ComputeSampleFidelity(initialization, qubitsToCheck, measurementRegister), 1.0);
 }
 
 ////////////////////////////////////////////////////////////
@@ -86,8 +86,7 @@ TEST(EncodingSampleHelpers, ComputeSampleFidelity_missingQubitThrows) {
   const std::unordered_map<QubitCoordinates, std::int8_t> measurementRegister{{q0, 1}};
 
   EXPECT_THROW(
-      (void)encoding.ComputeSampleFidelity(initialization, qubitsToCheck, measurementRegister),
-      std::runtime_error);
+      (void)encoding.ComputeSampleFidelity(initialization, qubitsToCheck, measurementRegister), std::runtime_error);
 }
 
 ////////////////////////////////////////////////////////////
@@ -104,9 +103,7 @@ TEST(EncodingSampleHelpers, ComputeSampleObservableExpectation_positiveProductSa
       {q1, 1},
   };
 
-  EXPECT_DOUBLE_EQ(
-      encoding.ComputeSampleObservableExpectation(observable, measurementRegister),
-      1.0);
+  EXPECT_DOUBLE_EQ(encoding.ComputeSampleObservableExpectation(observable, measurementRegister), 1.0);
 }
 
 ////////////////////////////////////////////////////////////
@@ -123,9 +120,7 @@ TEST(EncodingSampleHelpers, ComputeSampleObservableExpectation_positiveProductSa
       {q1, 1},
   };
 
-  EXPECT_DOUBLE_EQ(
-      encoding.ComputeSampleObservableExpectation(observable, measurementRegister),
-      1.0);
+  EXPECT_DOUBLE_EQ(encoding.ComputeSampleObservableExpectation(observable, measurementRegister), 1.0);
 }
 
 ////////////////////////////////////////////////////////////
@@ -142,9 +137,7 @@ TEST(EncodingSampleHelpers, ComputeSampleObservableExpectation_negativeProductSa
       {q1, -1},
   };
 
-  EXPECT_DOUBLE_EQ(
-      encoding.ComputeSampleObservableExpectation(observable, measurementRegister),
-      -1.0);
+  EXPECT_DOUBLE_EQ(encoding.ComputeSampleObservableExpectation(observable, measurementRegister), -1.0);
 }
 
 ////////////////////////////////////////////////////////////
@@ -158,7 +151,5 @@ TEST(EncodingSampleHelpers, ComputeSampleObservableExpectation_missingSupportQub
   const PauliOperator observable{false, {{q0, 'Z'}, {q1, 'Z'}}};
   const std::unordered_map<QubitCoordinates, std::int8_t> measurementRegister{{q0, 1}};
 
-  EXPECT_THROW(
-      (void)encoding.ComputeSampleObservableExpectation(observable, measurementRegister),
-      std::runtime_error);
+  EXPECT_THROW((void)encoding.ComputeSampleObservableExpectation(observable, measurementRegister), std::runtime_error);
 }

@@ -6,7 +6,7 @@
 /// which serves as the foundational abstract base class for arbitrary quantum
 /// circuit simulation in FaultSim.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -38,18 +38,15 @@ CircuitBase::CircuitBase(
     const double decompositionApproximationTolerance)
     : circuitIdentifier(circuitConfig),
       quickSimulation(quickSimulation),
-      noise(
-          noiseScheme,
-          noiseRange,
-          physicalMetric,
-          noisePlacement,
-          decompositionApproximationTolerance),
+      noise(noiseScheme, noiseRange, physicalMetric, noisePlacement, decompositionApproximationTolerance),
       encoding(encodingScheme, simulatorIdentifier),
-      decoding(decoderNames) {}
+      decoding(decoderNames) {
+}
 
 void CircuitBase::Setup(
     const std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
-    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>& initalStateObservableConfigs,
+    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>&
+        initalStateObservableConfigs,
     bool noisyLogicalInitialization,
     bool noisyLogicalObservables,
     const std::string& simulatorIdentifier,
@@ -69,13 +66,11 @@ void CircuitBase::Setup(
   idealCircuitObservableExpectation = CalculateIdealCircuitObservableExpectation();
 }
 
-EncodingRunResult CircuitBase::Run(
-    const std::string& simulatorIdentifier) {
+EncodingRunResult CircuitBase::Run(const std::string& simulatorIdentifier) {
   return encoding().Run(noise, decoding, simulatorIdentifier);
 }
 
-std::string CircuitBase::GetCircuitIdentifier(
-    bool filesystemSafe) const {
+std::string CircuitBase::GetCircuitIdentifier(bool filesystemSafe) const {
   if (!filesystemSafe) {
     return circuitIdentifier;
   }
@@ -114,7 +109,7 @@ std::unordered_map<std::string, double> CircuitBase::CalculateIdealCircuitObserv
         }
         state().Evolve(resetCircuit);
         state().Evolve(logicalCircuit);
-        const int eigenspaceSign = observable.first ? -1 : 1;
+        const int eigenspaceSign = (observable.first ? -1 : 1);
         const double pauliExpectation = state().PeekPauliExpectation(observable);
         rowExpectation = std::abs(1.0 + eigenspaceSign * pauliExpectation) / 2.0;
       }

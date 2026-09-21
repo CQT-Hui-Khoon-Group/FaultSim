@@ -6,7 +6,7 @@
 /// constructs registered `CircuitBase` implementations, and delegates circuit-specific
 /// expansion, metadata, compatibility, aggregation, and execution behavior.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -52,7 +52,7 @@ inline const std::array<std::string, 3> CIRCUIT_SUBMODULES = {
 ////////////////////////////////////////////////////////////
 class Circuit {
   public:
-    ////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Constructs a Circuit object based on a descriptor string.
     ///
     /// This constructor parses @p circuitConfig to select a registered circuit implementation.
@@ -70,7 +70,7 @@ class Circuit {
     /// @param decompositionApproximationTolerance Relative PTM allowance for
     ///        stabilizer-channel quasi-distribution approximation.
     /// @throws std::invalid_argument If the specified circuit type is not implemented or not integrated.
-    ////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     Circuit(
         const std::string& circuitConfig,
         const std::string& noiseScheme,
@@ -83,7 +83,7 @@ class Circuit {
         NoisePlacement noisePlacement = NoisePlacement::after,
         double decompositionApproximationTolerance = 0.0);
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Constructs a unique identifier string for a given circuit layout.
     ///
     /// Converts a circuit layout name or configuration into a standardized identifier string used for
@@ -93,12 +93,10 @@ class Circuit {
     /// @param circuitConfig Name of the circuit configuration.
     /// @param filesystemSafe Whether to sanitize the identifier for path usage.
     /// @return Unique circuit layout identifier string.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
-    static std::string ConstructCircuitIdentifier(
-        const std::string& circuitConfig,
-        bool filesystemSafe = false);
+    ////////////////////////////////////////////////////////////
+    static std::string ConstructCircuitIdentifier(const std::string& circuitConfig, bool filesystemSafe = false);
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Returns the list of component circuits in a composite configuration.
     ///
     /// Parses the given circuit configuration string and determines whether
@@ -107,11 +105,10 @@ class Circuit {
     /// @param compositeConfig The name of the (possibly composite) circuit configuration.
     /// @return A vector of circuit configuration strings representing component circuits.
     /// @throws std::invalid_argument If the circuit type is unknown for composite handling.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
-    static std::vector<std::string> GetComponentCircuitConfigurations(
-        const std::string& compositeConfig);
+    ////////////////////////////////////////////////////////////
+    static std::vector<std::string> GetComponentCircuitConfigurations(const std::string& compositeConfig);
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Returns the logical qubit count and nonidentity gate count for one concrete circuit.
     ///
     /// Dispatches circuit-specific loading and interpretation to the registered circuit type. The
@@ -119,11 +116,10 @@ class Circuit {
     ///
     /// @param circuitConfig Full concrete circuit configuration.
     /// @return Pair whose first value is logical qubit count and second value is nonidentity gate count.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
-    static std::pair<std::size_t, std::size_t> GetLogicalQubitAndGateCount(
-        const std::string& circuitConfig);
+    ////////////////////////////////////////////////////////////
+    static std::pair<std::size_t, std::size_t> GetLogicalQubitAndGateCount(const std::string& circuitConfig);
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief True if logical state-preparation and/or measurement (SPAM) is localized as noisy for this component.
     ///
     /// Delegates the logical preparation/measurement-site test to the registered circuit type.
@@ -131,12 +127,10 @@ class Circuit {
     /// @param componentCircuitConfig Full component circuit identifier.
     /// @param noise Noise model providing localization.
     /// @return True if the component's logical preparation or measurement sites are noisy.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
-    static bool HasSPAMErrors(
-        const std::string& componentCircuitConfig,
-        Noise& noise);
+    ////////////////////////////////////////////////////////////
+    static bool HasSPAMErrors(const std::string& componentCircuitConfig, Noise& noise);
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Per-type merge hint for keeping a multi-component configuration as one simulation string.
     ///
     /// Delegates to the registered circuit type after applying the same identifier normalization used
@@ -145,12 +139,10 @@ class Circuit {
     /// @param circuitConfig Full circuit configuration string (same form as `ResolveCompositeCircuitConfigurations`).
     /// @param noise Noise model (passed through for a uniform signature; not all implementations use it).
     /// @return Whether `ResolveCompositeCircuitConfigurations` may keep the composite intact after SPAM checks pass.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
-    static bool ComponentsShareCircuitBody(
-        const std::string& circuitConfig,
-        Noise& noise);
+    ////////////////////////////////////////////////////////////
+    static bool ComponentsShareCircuitBody(const std::string& circuitConfig, Noise& noise);
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Resolves whether a composite circuit should be simulated as a whole or by components.
     ///
     /// Expands a composite configuration into its component circuit identifiers. If any component has
@@ -158,17 +150,18 @@ class Circuit {
     /// `ComponentsShareCircuitBody` is false for this composite type, returns that same list (split).
     /// Otherwise returns a one-element vector containing the original `circuitConfig` so one encoding run
     /// can treat the composite as a unit.
+    ///
     /// @param circuitConfig The user-requested circuit configuration.
     /// @param noise Configured noise model (same instance as used for compatibility checks in `Main`).
     /// @note Merge-vs-split after SPAM is decided only by `Circuit::ComponentsShareCircuitBody` dispatching to the
     ///       concrete circuit type (see per-type `ComponentsShareCircuitBody` implementations).
     /// @return A vector of circuit configurations to simulate explicitly.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     static std::vector<std::string> ResolveCompositeCircuitConfigurations(
         const std::string& circuitConfig,
         Noise& noise);
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Aggregates result matrices from the components of a circuit configuration.
     ///
     /// Delegates raw or fitted component results and uncertainty-column indices to
@@ -182,14 +175,14 @@ class Circuit {
     /// @param confidenceLevel Confidence level used for CI/variance conversion.
     /// @return A matrix (vector of vectors) representing the aggregated data.
     /// @throws std::invalid_argument If the circuit type is unknown for aggregation.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     static std::vector<std::vector<double>> AggregateData(
         const std::string& circuitConfig,
         const std::unordered_map<std::string, std::vector<std::vector<double>>>& componentResults,
         std::tuple<int, int, int> uncertaintyColumns = std::tuple<int, int, int>{-1, -1, -1},
         double confidenceLevel = 95.0);
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Extracts and formats sweep-factor information for circuit layouts.
     ///
     /// Given a set of circuit layouts and a sweep-factor attribute (e.g., "QubitCount"),
@@ -201,7 +194,7 @@ class Circuit {
     /// @param circuitAttribute Attribute to be swept (e.g., "QubitCount").
     /// @return Pair of (formatted attribute name, group key -> concrete circuit id -> attribute value).
     /// @throws std::invalid_argument If a component type has no sweep-attribute dispatch.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     static std::pair<std::string, std::unordered_map<std::string, std::unordered_map<std::string, double>>> GetRelevantCircuitInfo(
         const std::vector<std::string>& circuitConfigs,
         const std::string& circuitAttribute);
@@ -239,9 +232,10 @@ class Circuit {
     ///
     /// Moves circuit implementation ownership into this wrapper.
     ///
+    /// @param other Circuit wrapper whose implementation is transferred.
     /// @return Reference to this Circuit object.
     ////////////////////////////////////////////////////////////
-    Circuit& operator=(Circuit&&) noexcept = default;
+    Circuit& operator=(Circuit&& other) noexcept = default;
 
     ////////////////////////////////////////////////////////////
     /// @brief Provides access to the underlying CircuitBase instance.
@@ -258,11 +252,11 @@ class Circuit {
     /// @throws std::runtime_error If the Circuit has not been initialized.
     ////////////////////////////////////////////////////////////
     const CircuitBase& operator()() const;
-    
+
   private:
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// Unique pointer to the CircuitBase object.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::unique_ptr<CircuitBase> circuitBase;
 };
 

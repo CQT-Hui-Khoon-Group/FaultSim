@@ -6,7 +6,7 @@
 /// which provides a dynamic interface for managing quantum noise channels
 /// in FaultSim simulations.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -14,10 +14,11 @@
 
 #include "AmplitudeDamping.hpp"
 #include "Depolarizing.hpp"
+#include "DirectComposition.hpp"
 #include "Mixture.hpp"
 #include "Nonunitary.hpp"
-#include "NonunitaryWithFixedRatios.hpp"
 #include "NonunitaryWithDilutedUnitaryKraus.hpp"
+#include "NonunitaryWithFixedRatios.hpp"
 #include "NonunitaryWithUnitaryKraus.hpp"
 #include "PauliTwirling.hpp"
 #include "StochasticStabilizer.hpp"
@@ -25,7 +26,8 @@
 
 Channel::Channel(
     const std::string& channelScheme,
-    const std::tuple<double, double, std::size_t>& noiseRange) {
+    const std::tuple<double, double, std::size_t>& noiseRange,
+    const std::string& referenceMetric) {
   auto channelIdentifier = ConstructChannelIdentifier(channelScheme);
   auto [channelType, channelArgs] = ParseParameterizedIdentifier(channelIdentifier);
 
@@ -47,10 +49,11 @@ Channel::Channel(
     channelBase = std::make_unique<StochasticStabilizer>(channelArgs, noiseRange);
   } else if (channelType == "Mixture") {
     channelBase = std::make_unique<Mixture>(channelArgs, noiseRange);
+  } else if (channelType == "DirectComposition") {
+    channelBase = std::make_unique<DirectComposition>(channelArgs, noiseRange, referenceMetric);
   } else if (channelType == "PauliTwirling") {
     channelBase = std::make_unique<PauliTwirling>(channelArgs, noiseRange);
-  }
-  else {
+  } else {
     throw std::invalid_argument(
         "The specified channel '" + channelScheme +
         "' is not implemented.\n"
@@ -59,9 +62,7 @@ Channel::Channel(
   }
 }
 
-std::string Channel::ConstructChannelIdentifier(
-    const std::string& channelName,
-    bool filesystemSafe) {
+std::string Channel::ConstructChannelIdentifier(const std::string& channelName, bool filesystemSafe) {
   auto [channelType, channelArgs] = ParseParameterizedIdentifier(channelName);
 
   std::string channelIdentifier = channelType;
@@ -83,22 +84,22 @@ std::string Channel::ConstructChannelIdentifier(
     channelArgs = StochasticStabilizer::NormalizeArgumentFormat(channelArgs);
   } else if (channelType == "Mixture") {
     channelArgs = Mixture::NormalizeArgumentFormat(channelArgs);
+  } else if (channelType == "DirectComposition") {
+    channelArgs = DirectComposition::NormalizeArgumentFormat(channelArgs);
   } else if (channelType == "PauliTwirling") {
     channelArgs = PauliTwirling::NormalizeArgumentFormat(channelArgs);
   }
   return ConstructParameterizedIdentifier(channelIdentifier, channelArgs, "()", filesystemSafe);
 }
 
-Channel::Channel(
-    const Channel& other) {
+Channel::Channel(const Channel& other) {
   channelBase = nullptr;
   if (other.channelBase) {
     channelBase = other.channelBase->Clone();
   }
 }
 
-Channel& Channel::operator=(
-    const Channel& other) {
+Channel& Channel::operator=(const Channel& other) {
   if (this != &other) {
     channelBase.reset();
     if (other.channelBase) {

@@ -1,6 +1,13 @@
 ////////////////////////////////////////////////////////////
 /// @file CircuitFile.cpp
 /// @brief Implementation of file-backed quantum circuit loading.
+///
+/// Loads supported Stim and OpenQASM instructions into the common circuit layout.
+/// Parsing helpers resolve qubit labels, initialization and readout metadata, and
+/// reject unsupported instructions or conflicting targets within a cycle.
+///
+/// Author: Mark Myers II with the aid of Codex
+/// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
 #include "CircuitFile.hpp"
@@ -27,7 +34,17 @@ CircuitFile::CircuitFile(
     const bool quickSimulation,
     const NoisePlacement noisePlacement,
     const double decompositionApproximationTolerance)
-    : CircuitBase(circuitIdentifier, noiseScheme, noiseRange, physicalMetric, encodingScheme, decoderNames, simulatorIdentifier, quickSimulation, noisePlacement, decompositionApproximationTolerance) {
+    : CircuitBase(
+          circuitIdentifier,
+          noiseScheme,
+          noiseRange,
+          physicalMetric,
+          encodingScheme,
+          decoderNames,
+          simulatorIdentifier,
+          quickSimulation,
+          noisePlacement,
+          decompositionApproximationTolerance) {
   auto [_, circuitArgs] = ParseParameterizedIdentifier(circuitIdentifier);
   const auto filePath = ResolveCircuitFilePath(circuitArgs);
   CircuitLayout loadedLayout = LoadCircuitFile(filePath);
@@ -52,8 +69,7 @@ std::pair<PauliEigenstate, std::size_t> CircuitFile::PauliEigenstateAndLeadingPr
   PauliEigenstate eigenstate;
   for (std::size_t index = 0; index < layout.size(); ++index) {
     std::string operation;
-    if (!TryExtractSingleCycleUnaryOperation(
-            layout[index], CIRCUIT_FILE_LOGICAL_PREP_PRIMITIVE_NAMES, operation)) {
+    if (!TryExtractSingleCycleUnaryOperation(layout[index], CIRCUIT_FILE_LOGICAL_PREP_PRIMITIVE_NAMES, operation)) {
       break;
     }
     const std::pair<char, bool> axisPlus = SINGLE_QUBIT_RESET_PRIMITIVE_TO_PAULI_EIGENSTATE.at(operation);
@@ -115,9 +131,7 @@ std::pair<PauliEigenstate, std::size_t> CircuitFile::PauliEigenstateAndLeadingPr
   return {PauliEigenstate{}, 0};
 }
 
-std::pair<bool, bool> CircuitFile::LogicalSpamNoiseFlagsFromLayout(
-    const CircuitLayout& layout,
-    Noise& noise) {
+std::pair<bool, bool> CircuitFile::LogicalSpamNoiseFlagsFromLayout(const CircuitLayout& layout, Noise& noise) {
   bool anyNoisyInitializations = false;
   bool anyNoisyObservables = false;
   std::size_t cycleIndex = 0;
@@ -192,10 +206,7 @@ std::tuple<CircuitLayout, bool, bool> CircuitFile::PrepareCircuitFileLayoutForSe
       throw std::invalid_argument("CircuitFile::PrepareCircuitFileLayoutForSetup: invalid leading reset depth.");
     }
     CircuitLayout core;
-    core.insert(
-        core.end(),
-        working.begin() + static_cast<std::ptrdiff_t>(leadingResetCycles),
-        working.end());
+    core.insert(core.end(), working.begin() + static_cast<std::ptrdiff_t>(leadingResetCycles), working.end());
     if (core.empty()) {
       throw std::invalid_argument(
           "CircuitFile::PrepareCircuitFileLayoutForSetup: empty logical core before implicit noisy terminal "
@@ -220,40 +231,28 @@ std::tuple<CircuitLayout, bool, bool> CircuitFile::PrepareCircuitFileLayoutForSe
   return {std::move(working), finalSpam.first, finalSpam.second};
 }
 
-std::string CircuitFile::NormalizeArgumentFormat(
-    const std::string& circuitArgs) {
+std::string CircuitFile::NormalizeArgumentFormat(const std::string& circuitArgs) {
   return ResolveCircuitFilePath(circuitArgs).lexically_normal().generic_string();
 }
 
-std::vector<std::string> CircuitFile::GetComponentCircuitConfigurations(
-    const std::string& circuitArgs) {
+std::vector<std::string> CircuitFile::GetComponentCircuitConfigurations(const std::string& circuitArgs) {
   return {ConstructParameterizedIdentifier("CircuitFile", NormalizeArgumentFormat(circuitArgs))};
 }
 
-std::pair<std::size_t, std::size_t> CircuitFile::GetLogicalQubitAndGateCount(
-    const std::string& circuitArgs) {
-  const CircuitLayout circuitLayout =
-      LoadCircuitFile(ResolveCircuitFilePath(circuitArgs));
-  const std::set<QubitCoordinates> logicalQubits =
-      GetQubitCoordinates(circuitLayout);
+std::pair<std::size_t, std::size_t> CircuitFile::GetLogicalQubitAndGateCount(const std::string& circuitArgs) {
+  const CircuitLayout circuitLayout = LoadCircuitFile(ResolveCircuitFilePath(circuitArgs));
+  const std::set<QubitCoordinates> logicalQubits = GetQubitCoordinates(circuitLayout);
   if (logicalQubits.empty()) {
-    throw std::invalid_argument(
-        "CircuitFile::GetLogicalQubitAndGateCount: circuit has no logical qubits");
+    throw std::invalid_argument("CircuitFile::GetLogicalQubitAndGateCount: circuit has no logical qubits");
   }
 
   const std::size_t initializationCycleCount =
-      PauliEigenstateAndLeadingPrepCycleCount(
-          circuitLayout,
-          logicalQubits).second;
+      PauliEigenstateAndLeadingPrepCycleCount(circuitLayout, logicalQubits).second;
   std::size_t measurementCycleCount = 0;
-  for (std::size_t cycleIndex = circuitLayout.size();
-       cycleIndex > initializationCycleCount;
-       --cycleIndex) {
+  for (std::size_t cycleIndex = circuitLayout.size(); cycleIndex > initializationCycleCount; --cycleIndex) {
     std::string operation;
     if (!TryExtractSingleCycleUnaryOperation(
-            circuitLayout[cycleIndex - 1],
-            CIRCUIT_FILE_LOGICAL_MEASUREMENT_PRIMITIVE_NAMES,
-            operation)) {
+            circuitLayout[cycleIndex - 1], CIRCUIT_FILE_LOGICAL_MEASUREMENT_PRIMITIVE_NAMES, operation)) {
       break;
     }
     ++measurementCycleCount;
@@ -265,19 +264,14 @@ std::pair<std::size_t, std::size_t> CircuitFile::GetLogicalQubitAndGateCount(
   return {logicalQubits.size(), CountCircuitGates(bodyCircuitLayout)};
 }
 
-bool CircuitFile::HasSPAMErrors(
-    const std::string& circuitArgs,
-    Noise& noise) {
+bool CircuitFile::HasSPAMErrors(const std::string& circuitArgs, Noise& noise) {
   CircuitLayout loadedLayout = LoadCircuitFile(ResolveCircuitFilePath(circuitArgs));
-  const auto [preparedLayout, noisyInit, noisyObs] =
-      PrepareCircuitFileLayoutForSetup(std::move(loadedLayout), noise);
+  const auto [preparedLayout, noisyInit, noisyObs] = PrepareCircuitFileLayoutForSetup(std::move(loadedLayout), noise);
   (void)(preparedLayout);
   return noisyInit || noisyObs;
 }
 
-bool CircuitFile::ComponentsShareCircuitBody(
-    const std::string& circuitArgs,
-    Noise& noise) {
+bool CircuitFile::ComponentsShareCircuitBody(const std::string& circuitArgs, Noise& noise) {
   (void)(circuitArgs);
   (void)(noise);
   return false;
@@ -300,8 +294,7 @@ std::unique_ptr<CircuitBase> CircuitFile::Clone() const {
   return std::make_unique<CircuitFile>(*this);
 }
 
-std::filesystem::path CircuitFile::ResolveCircuitFilePath(
-    const std::string& circuitArgs) {
+std::filesystem::path CircuitFile::ResolveCircuitFilePath(const std::string& circuitArgs) {
   const std::filesystem::path rawPath = StripMatchingQuotes(Trim(circuitArgs));
   if (rawPath.empty()) {
     throw std::invalid_argument("CircuitFile: empty circuit file path.");
@@ -328,29 +321,30 @@ std::filesystem::path CircuitFile::ResolveCircuitFilePath(
   return rawPath;
 }
 
-CircuitLayout CircuitFile::LoadCircuitFile(
-    const std::filesystem::path& filePath) {
+CircuitLayout CircuitFile::LoadCircuitFile(const std::filesystem::path& filePath) {
   if (!std::filesystem::exists(filePath)) {
     throw std::invalid_argument("CircuitFile: file does not exist: " + filePath.string());
   }
 
   const std::string extension = ToUpperCopy(filePath.extension().string());
+  CircuitLayout layout;
   if (extension == ".STIM") {
-    return ParseStimCircuit(filePath);
+    layout = ParseStimCircuit(filePath);
+  } else if (extension == ".QASM") {
+    layout = ParseQasmCircuit(filePath);
+  } else {
+    throw std::invalid_argument("CircuitFile: unsupported file extension '" + filePath.extension().string() + "'");
   }
-  if (extension == ".QASM") {
-    return ParseQasmCircuit(filePath);
-  }
-
-  throw std::invalid_argument("CircuitFile: unsupported file extension '" + filePath.extension().string() + "'");
+  for (std::size_t cycle = 0; cycle < layout.size(); ++cycle)
+    ValidateDisjointTargets(layout[cycle], cycle);
+  return layout;
 }
 
 std::filesystem::path GetProjectRootPath() {
   return std::filesystem::path(__FILE__).parent_path().parent_path().parent_path().parent_path();
 }
 
-std::string Trim(
-    const std::string& input) {
+std::string Trim(const std::string& input) {
   const auto start = input.find_first_not_of(" \t\n\r\f\v");
   if (start == std::string::npos) {
     return "";
@@ -359,26 +353,22 @@ std::string Trim(
   return input.substr(start, end - start + 1);
 }
 
-std::string ToUpperCopy(
-    std::string value) {
+std::string ToUpperCopy(std::string value) {
   std::transform(value.begin(), value.end(), value.begin(), [](unsigned char token) {
     return static_cast<char>(std::toupper(token));
   });
   return value;
 }
 
-std::string StripMatchingQuotes(
-    const std::string& value) {
+std::string StripMatchingQuotes(const std::string& value) {
   if (value.size() >= 2 &&
-      ((value.front() == '"' && value.back() == '"') ||
-       (value.front() == '\'' && value.back() == '\''))) {
+      ((value.front() == '"' && value.back() == '"') || (value.front() == '\'' && value.back() == '\''))) {
     return value.substr(1, value.size() - 2);
   }
   return value;
 }
 
-std::vector<std::string> SplitCommaSeparated(
-    const std::string& value) {
+std::vector<std::string> SplitCommaSeparated(const std::string& value) {
   std::vector<std::string> parts;
   std::stringstream ss(value);
   std::string part;
@@ -394,14 +384,15 @@ std::vector<QubitCoordinates> ParseStimTargets(
   std::vector<QubitCoordinates> targets;
   targets.reserve(tokens.size());
   for (const auto& token : tokens) {
-    if (token.starts_with("rec[") || token.starts_with("sweep[") ||
-        token.starts_with("!rec[") || token.starts_with("!sweep[")) {
+    if (token.starts_with("rec[") || token.starts_with("sweep[") || token.starts_with("!rec[") ||
+        token.starts_with("!sweep[")) {
       throw std::invalid_argument(
           "FaultSim is not compatible with classically controlled operations. Found Stim target '" + token +
           "' in instruction: " + rawInstruction);
     }
     if (!std::regex_match(token, std::regex(R"([0-9]+)"))) {
-      throw std::invalid_argument("CircuitFile: unsupported Stim target '" + token + "' in instruction: " + rawInstruction);
+      throw std::invalid_argument(
+          "CircuitFile: unsupported Stim target '" + token + "' in instruction: " + rawInstruction);
     }
     const std::uint64_t parsed = ParseUInt64(token, "CircuitFile Stim target");
     targets.push_back(EncodeFlatQubitIndex(parsed));
@@ -409,46 +400,39 @@ std::vector<QubitCoordinates> ParseStimTargets(
   return targets;
 }
 
-bool IsKnownNonCliffordStimGate(
-    const std::string& gateName) {
+bool IsKnownNonCliffordStimGate(const std::string& gateName) {
   ////////////////////////////////////////////////////////////
   /// @brief Stim gate names explicitly rejected by this importer, including unsupported Clifford forms.
   ////////////////////////////////////////////////////////////
   static const std::unordered_set<std::string> nonCliffordStimGates = {
-      "T", "T_DAG", "SQRT_Y", "SQRT_Y_DAG", "SQRT_Z", "SQRT_Z_DAG",
-      "CCX", "CCZ", "TOFFOLI", "ISWAP", "RZ", "MXX", "MYY", "MZZ"};
+      "T",
+      "T_DAG",
+      "SQRT_Y",
+      "SQRT_Y_DAG",
+      "SQRT_Z",
+      "SQRT_Z_DAG",
+      "CCX",
+      "CCZ",
+      "TOFFOLI",
+      "ISWAP",
+      "RZ",
+      "MXX",
+      "MYY",
+      "MZZ"};
   return nonCliffordStimGates.contains(gateName);
 }
 
-std::string MapStimGate(
-    const std::string& gateName,
-    std::size_t numTargets) {
+std::string MapStimGate(const std::string& gateName, std::size_t numTargets) {
   ////////////////////////////////////////////////////////////
   /// @brief Supported Stim gate spellings mapped to FaultSim operation labels.
   ////////////////////////////////////////////////////////////
   static const std::unordered_map<std::string, std::string> gateMap = {
-      {"I", "I"},
-      {"H", "H"},
-      {"S", "S"},
-      {"S_DAG", "St"},
-      {"X", "X"},
-      {"Y", "Y"},
-      {"Z", "Z"},
-      {"R", "RZ"},
-      {"RX", "RX"},
-      {"RY", "RY"},
-      {"M", "MZ"},
-      {"MZ", "MZ"},
-      {"MX", "MX"},
-      {"MY", "MY"},
-      {"SQRT_X", "SqrtX"},
-      {"SQRT_X_DAG", "SqrtXt"},
-      {"CX", "CNOT"},
-      {"CNOT", "CNOT"},
-      {"CZ", "CZ"},
-      {"CY", "CY"},
-      {"XCY", "XCY"},
-      {"SWAP", "SWAP"},
+      {"I", "I"},     {"H", "H"},       {"S", "S"},          {"S_DAG", "St"},
+      {"X", "X"},     {"Y", "Y"},       {"Z", "Z"},          {"R", "RZ"},
+      {"RX", "RX"},   {"RY", "RY"},     {"M", "MZ"},         {"MZ", "MZ"},
+      {"MX", "MX"},   {"MY", "MY"},     {"SQRT_X", "SqrtX"}, {"SQRT_X_DAG", "SqrtXt"},
+      {"CX", "CNOT"}, {"CNOT", "CNOT"}, {"CZ", "CZ"},        {"CY", "CY"},
+      {"XCY", "XCY"}, {"SWAP", "SWAP"},
   };
 
   const auto gateIt = gateMap.find(gateName);
@@ -460,9 +444,9 @@ std::string MapStimGate(
     throw std::invalid_argument("CircuitFile: unsupported Stim gate '" + gateName + "'");
   }
 
-  const bool isTwoQubitGate = gateIt->second == "CNOT" || gateIt->second == "CZ" ||
-                              gateIt->second == "CY" || gateIt->second == "XCY" ||
-                              gateIt->second == "SWAP";
+  const bool isTwoQubitGate =
+      (gateIt->second == "CNOT" || gateIt->second == "CZ" || gateIt->second == "CY" || gateIt->second == "XCY" ||
+       gateIt->second == "SWAP");
   if (numTargets == 0) {
     throw std::invalid_argument("CircuitFile: Stim gate '" + gateName + "' requires at least one target");
   }
@@ -472,8 +456,7 @@ std::string MapStimGate(
   return gateIt->second;
 }
 
-CircuitLayout ParseStimCircuit(
-    const std::filesystem::path& filePath) {
+CircuitLayout ParseStimCircuit(const std::filesystem::path& filePath) {
   std::ifstream file(filePath);
   if (!file.is_open()) {
     throw std::runtime_error("CircuitFile: failed to open Stim file '" + filePath.string() + "'");
@@ -526,21 +509,20 @@ CircuitLayout ParseStimCircuit(
   FlushCycle();
 
   if (circuitLayout.empty()) {
-    throw std::invalid_argument("CircuitFile: Stim file '" + filePath.string() + "' did not contain any supported circuit operations");
+    throw std::invalid_argument(
+        "CircuitFile: Stim file '" + filePath.string() + "' did not contain any supported circuit operations");
   }
 
   return circuitLayout;
 }
 
-bool IsKnownNonCliffordQasmGate(
-    const std::string& gateName) {
+bool IsKnownNonCliffordQasmGate(const std::string& gateName) {
   ////////////////////////////////////////////////////////////
   /// @brief QASM gate names rejected without parameter-dependent Clifford simplification.
   ////////////////////////////////////////////////////////////
   static const std::unordered_set<std::string> nonCliffordQasmGates = {
-      "T", "TDG", "U", "U1", "U2", "U3", "P", "PHASE",
-      "RX", "RY", "RZ", "CCX", "CCZ", "CSWAP", "CP", "CRX", "CRY", "CRZ",
-      "CU", "CU1", "CU3", "RXX", "RYY", "RZZ", "XXPLUSYY", "XXMINUSYY", "ECR"};
+      "T",  "TDG", "U",   "U1",  "U2", "U3",  "P",   "PHASE", "RX",  "RY",  "RZ",       "CCX",       "CCZ", "CSWAP",
+      "CP", "CRX", "CRY", "CRZ", "CU", "CU1", "CU3", "RXX",   "RYY", "RZZ", "XXPLUSYY", "XXMINUSYY", "ECR"};
   return nonCliffordQasmGates.contains(gateName);
 }
 
@@ -552,6 +534,7 @@ std::vector<QubitCoordinates> ResolveQasmOperand(
   /// @brief Captures a QASM register name and one decimal element index.
   ////////////////////////////////////////////////////////////
   static const std::regex indexedRegisterRegex(R"(^([A-Za-z_][A-Za-z0-9_]*)\[(\d+)\]$)");
+
   ////////////////////////////////////////////////////////////
   /// @brief Recognizes a whole-register QASM operand.
   ////////////////////////////////////////////////////////////
@@ -561,9 +544,7 @@ std::vector<QubitCoordinates> ResolveQasmOperand(
 
   if (std::regex_match(trimmedOperand, match, indexedRegisterRegex)) {
     const std::string registerName = match[1].str();
-    const std::size_t index = ParseSize(
-        match[2].str(),
-        "CircuitFile QASM qubit index");
+    const std::size_t index = ParseSize(match[2].str(), "CircuitFile QASM qubit index");
     if (!qubitRegisters.contains(registerName)) {
       throw std::invalid_argument("CircuitFile: unknown QASM qubit register '" + registerName + "'");
     }
@@ -618,9 +599,8 @@ std::vector<QubitCoordinates> ResolveQasmOperationTargets(
     return targets;
   }
 
-  const bool allSingletons = std::all_of(operandGroups.begin(), operandGroups.end(), [](const auto& group) {
-    return group.size() == 1;
-  });
+  const bool allSingletons =
+      std::all_of(operandGroups.begin(), operandGroups.end(), [](const auto& group) { return group.size() == 1; });
   if (gateArity == 2 && allSingletons && (operandGroups.size() % 2 == 0)) {
     for (const auto& group : operandGroups) {
       targets.push_back(group.front());
@@ -631,8 +611,7 @@ std::vector<QubitCoordinates> ResolveQasmOperationTargets(
   throw std::invalid_argument("CircuitFile: unsupported QASM operand grouping in statement: " + statement);
 }
 
-CircuitLayout ParseQasmCircuit(
-    const std::filesystem::path& filePath) {
+CircuitLayout ParseQasmCircuit(const std::filesystem::path& filePath) {
   std::ifstream file(filePath);
   if (!file.is_open()) {
     throw std::runtime_error("CircuitFile: failed to open QASM file '" + filePath.string() + "'");
@@ -672,42 +651,54 @@ CircuitLayout ParseQasmCircuit(
   /// @brief Recognizes an OPENQASM version declaration.
   ////////////////////////////////////////////////////////////
   static const std::regex openQasmRegex(R"(^OPENQASM\s+[0-9]+(\.[0-9]+)?$)", std::regex::icase);
+
   ////////////////////////////////////////////////////////////
   /// @brief Recognizes a quoted QASM include directive.
   ////////////////////////////////////////////////////////////
   static const std::regex includeRegex(R"(^include\s+\"[^\"]+\"$)", std::regex::icase);
+
   ////////////////////////////////////////////////////////////
   /// @brief Captures the kind, name, and size of a QASM 2 register declaration.
   ////////////////////////////////////////////////////////////
-  static const std::regex legacyRegisterRegex(R"(^(qreg|creg)\s+([A-Za-z_][A-Za-z0-9_]*)\[(\d+)\]$)", std::regex::icase);
+  static const std::regex legacyRegisterRegex(
+      R"(^(qreg|creg)\s+([A-Za-z_][A-Za-z0-9_]*)\[(\d+)\]$)", std::regex::icase);
+
   ////////////////////////////////////////////////////////////
   /// @brief Captures the kind, size, and name of a QASM 3 register declaration.
   ////////////////////////////////////////////////////////////
-  static const std::regex modernRegisterRegex(R"(^(qubit|bit)\[(\d+)\]\s+([A-Za-z_][A-Za-z0-9_]*)$)", std::regex::icase);
+  static const std::regex modernRegisterRegex(
+      R"(^(qubit|bit)\[(\d+)\]\s+([A-Za-z_][A-Za-z0-9_]*)$)", std::regex::icase);
+
   ////////////////////////////////////////////////////////////
   /// @brief Captures quantum source and classical destination in arrow-form measurement.
   ////////////////////////////////////////////////////////////
   static const std::regex measureArrowRegex(R"(^measure\s+(.+)\s*->\s*(.+)$)", std::regex::icase);
+
   ////////////////////////////////////////////////////////////
   /// @brief Captures classical destination and quantum source in assignment-form measurement.
   ////////////////////////////////////////////////////////////
   static const std::regex measureAssignRegex(R"(^(.+)\s*=\s*measure\s+(.+)$)", std::regex::icase);
+
   ////////////////////////////////////////////////////////////
   /// @brief Captures the quantum operand of a reset instruction.
   ////////////////////////////////////////////////////////////
   static const std::regex resetRegex(R"(^reset\s+(.+)$)", std::regex::icase);
+
   ////////////////////////////////////////////////////////////
   /// @brief Recognizes barrier statements used to delimit execution cycles.
   ////////////////////////////////////////////////////////////
   static const std::regex barrierRegex(R"(^barrier\b.*$)", std::regex::icase);
+
   ////////////////////////////////////////////////////////////
   /// @brief Recognizes unsupported classical control-flow statements.
   ////////////////////////////////////////////////////////////
   static const std::regex classicalControlRegex(R"(^(if|while|for|switch)\b.*$)", std::regex::icase);
+
   ////////////////////////////////////////////////////////////
   /// @brief Captures a parameterized gate's name, parameter text, and operands for validation.
   ////////////////////////////////////////////////////////////
   static const std::regex parameterizedGateRegex(R"(^([A-Za-z_][A-Za-z0-9_]*)\s*\((.*)\)\s+(.+)$)");
+
   ////////////////////////////////////////////////////////////
   /// @brief Captures an unparameterized gate name and its operands.
   ////////////////////////////////////////////////////////////
@@ -716,8 +707,7 @@ CircuitLayout ParseQasmCircuit(
 
   CircuitLayout circuitLayout;
   for (const auto& statement : statements) {
-    if (std::regex_match(statement, openQasmRegex) ||
-        std::regex_match(statement, includeRegex) ||
+    if (std::regex_match(statement, openQasmRegex) || std::regex_match(statement, includeRegex) ||
         std::regex_match(statement, barrierRegex)) {
       continue;
     }
@@ -730,9 +720,7 @@ CircuitLayout ParseQasmCircuit(
     if (std::regex_match(statement, match, legacyRegisterRegex)) {
       const std::string registerType = ToUpperCopy(match[1].str());
       const std::string registerName = match[2].str();
-      const std::size_t registerSize = ParseSize(
-          match[3].str(),
-          "CircuitFile QASM register size");
+      const std::size_t registerSize = ParseSize(match[3].str(), "CircuitFile QASM register size");
       if (registerType == "QREG") {
         qubitRegisters[registerName] = registerSize;
         qubitRegisterOffsets[registerName] = nextQubitOffset;
@@ -745,9 +733,7 @@ CircuitLayout ParseQasmCircuit(
 
     if (std::regex_match(statement, match, modernRegisterRegex)) {
       const std::string registerType = ToUpperCopy(match[1].str());
-      const std::size_t registerSize = ParseSize(
-          match[2].str(),
-          "CircuitFile QASM register size");
+      const std::size_t registerSize = ParseSize(match[2].str(), "CircuitFile QASM register size");
       const std::string registerName = match[3].str();
       if (registerType == "QUBIT") {
         qubitRegisters[registerName] = registerSize;
@@ -762,7 +748,7 @@ CircuitLayout ParseQasmCircuit(
     if (std::regex_match(statement, match, measureArrowRegex) ||
         std::regex_match(statement, match, measureAssignRegex)) {
       const std::string operandExpression =
-          ToUpperCopy(statement).find("MEASURE") == 0 ? match[1].str() : match[2].str();
+          ((ToUpperCopy(statement).find("MEASURE") == 0) ? match[1].str() : match[2].str());
       const auto targets = ResolveQasmOperationTargets(
           SplitCommaSeparated(operandExpression), qubitRegisters, qubitRegisterOffsets, 1, statement);
       circuitLayout.push_back({{"MZ", targets}});
@@ -779,8 +765,8 @@ CircuitLayout ParseQasmCircuit(
     if (std::regex_match(statement, match, parameterizedGateRegex)) {
       const std::string gateName = ToUpperCopy(match[1].str());
       throw std::invalid_argument(
-          "FaultSim is not compatible with non-Clifford operations. Found parameterized QASM gate '" +
-          gateName + "' in statement: " + statement);
+          "FaultSim is not compatible with non-Clifford operations. Found parameterized QASM gate '" + gateName +
+          "' in statement: " + statement);
     }
 
     if (!std::regex_match(statement, match, gateRegex)) {
@@ -818,12 +804,14 @@ CircuitLayout ParseQasmCircuit(
       throw std::invalid_argument("CircuitFile: unsupported QASM gate '" + match[1].str() + "'");
     }
 
-    const auto targets = ResolveQasmOperationTargets(rawOperands, qubitRegisters, qubitRegisterOffsets, gateIt->second.second, statement);
+    const auto targets = ResolveQasmOperationTargets(
+        rawOperands, qubitRegisters, qubitRegisterOffsets, gateIt->second.second, statement);
     circuitLayout.push_back({{gateIt->second.first, targets}});
   }
 
   if (circuitLayout.empty()) {
-    throw std::invalid_argument("CircuitFile: QASM file '" + filePath.string() + "' did not contain any supported circuit operations");
+    throw std::invalid_argument(
+        "CircuitFile: QASM file '" + filePath.string() + "' did not contain any supported circuit operations");
   }
 
   return circuitLayout;
@@ -852,8 +840,7 @@ std::pair<PauliEigenstate, PauliOperator> CircuitFile::InitializationAndObservab
         "CircuitFile::InitializationAndObservableLabelsFromLogicalLayout: layout must not be empty.");
   }
   const std::set<QubitCoordinates> orderedLogicalQubits = GetQubitCoordinates(layout);
-  const PauliEigenstate initialization =
-      PauliEigenstateAndLeadingPrepCycleCount(layout, orderedLogicalQubits).first;
+  const PauliEigenstate initialization = PauliEigenstateAndLeadingPrepCycleCount(layout, orderedLogicalQubits).first;
 
   PauliOperator observable{false, {}};
   for (std::size_t index = layout.size(); index-- > 0;) {
@@ -882,4 +869,8 @@ std::pair<PauliEigenstate, PauliOperator> CircuitFile::InitializationAndObservab
   }
 
   return {initialization, observable};
+}
+
+std::filesystem::path GetCircuitFileDir() {
+  return GetCircuitsPath() / "CircuitFiles";
 }

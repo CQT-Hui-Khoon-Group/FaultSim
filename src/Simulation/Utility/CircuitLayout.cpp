@@ -2,7 +2,11 @@
 /// @file CircuitLayout.cpp
 /// @brief Circuit layout transformation and inspection helpers.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Transforms and inspects the shared cycle/operation/target representation.
+/// Helpers shift coordinates, compose or invert layouts, and expand circuit
+/// structure for simulation, localization and visualization.
+///
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -14,9 +18,54 @@
 #include <stdexcept>
 #include <unordered_set>
 
+void ValidateDisjointTargets(const InstructionCycle& cycle, std::uint64_t cycleIndex) {
+  std::map<QubitCoordinates, std::string> occupied;
+  for (const auto& [operation, targets] : cycle) {
+    if (TWO_QUBIT_OPERATIONS.contains(operation) && targets.size() % 2 != 0) {
+      throw std::invalid_argument(
+          "ValidateDisjointTargets: incomplete target pair for " + operation + " in cycle " +
+          std::to_string(cycleIndex));
+    }
+    for (const auto& target : targets) {
+      const auto [it, inserted] = occupied.emplace(target, operation);
+      if (!inserted) {
+        std::string coordinate = "(";
+        for (const auto value : target)
+          coordinate += std::to_string(value) + ",";
+        coordinate.back() = ')';
+        throw std::invalid_argument(
+            "ValidateDisjointTargets: target " + coordinate + " overlaps " + it->second + " and " + operation +
+            " in cycle " + std::to_string(cycleIndex));
+      }
+    }
+  }
+}
+
+void ValidateDisjointTargets(const std::vector<std::vector<CircuitLayout>>& circuit) {
+  std::uint64_t offset = 0;
+  for (const auto& batch : circuit) {
+    std::size_t depth = 0;
+    for (const auto& layout : batch)
+      depth = std::max(depth, layout.size());
+    for (std::size_t i = 0; i < depth; ++i) {
+      InstructionCycle combined;
+      for (const auto& layout : batch) {
+        if (i >= layout.size())
+          continue;
+        for (const auto& [operation, targets] : layout[i]) {
+          auto& output = combined[operation];
+          output.insert(output.end(), targets.begin(), targets.end());
+        }
+      }
+      ValidateDisjointTargets(combined, offset + i);
+    }
+    offset += depth;
+  }
+}
+
 CircuitLayout ConstructInverseCircuit(const CircuitLayout& circuitLayout) {
   CircuitLayout inverseCircuitLayout;
-  
+
   for (const auto& instructionCycle : circuitLayout) {
     InstructionCycle inverseInstructionCycle;
     for (const auto& [operation, qubits] : instructionCycle) {
@@ -62,8 +111,7 @@ CircuitLayout ExpandCliffordOperationToPrimitiveExecutionLayout(
   };
   const auto ReversePairs = [&qubits]() {
     if (qubits.size() % 2 != 0) {
-      throw std::invalid_argument(
-          "ExpandCliffordOperationToPrimitiveExecutionLayout: SWAP requires pairs");
+      throw std::invalid_argument("ExpandCliffordOperationToPrimitiveExecutionLayout: SWAP requires pairs");
     }
     std::vector<QubitCoordinates> reversed;
     reversed.reserve(qubits.size());
@@ -76,8 +124,7 @@ CircuitLayout ExpandCliffordOperationToPrimitiveExecutionLayout(
 
   CircuitLayout expandedLayout;
 
-  const auto allQubitExpansionIt =
-      CLIFFORD_PRIMITIVE_EXECUTION_EXPANSIONS_ALL_QUBITS.find(operation);
+  const auto allQubitExpansionIt = CLIFFORD_PRIMITIVE_EXECUTION_EXPANSIONS_ALL_QUBITS.find(operation);
   if (allQubitExpansionIt != CLIFFORD_PRIMITIVE_EXECUTION_EXPANSIONS_ALL_QUBITS.end()) {
     for (const std::string& primitiveOperation : allQubitExpansionIt->second) {
       if (!qubits.empty()) {
@@ -139,21 +186,15 @@ CircuitLayout ExpandCliffordOperationToPrimitiveExecutionLayout(
   }
 
   throw std::invalid_argument(
-      "ExpandCliffordOperationToPrimitiveExecutionLayout: unsupported Clifford operation: " +
-      operation);
+      "ExpandCliffordOperationToPrimitiveExecutionLayout: unsupported Clifford operation: " + operation);
 }
 
-CircuitLayout ExpandCliffordCircuitToPrimitiveExecutionLayout(
-    const CircuitLayout& circuitLayout) {
+CircuitLayout ExpandCliffordCircuitToPrimitiveExecutionLayout(const CircuitLayout& circuitLayout) {
   CircuitLayout expandedLayout;
   for (const InstructionCycle& instructionCycle : circuitLayout) {
     for (const auto& [operation, qubits] : instructionCycle) {
-      CircuitLayout expandedOperation =
-          ExpandCliffordOperationToPrimitiveExecutionLayout(operation, qubits);
-      expandedLayout.insert(
-          expandedLayout.end(),
-          expandedOperation.begin(),
-          expandedOperation.end());
+      CircuitLayout expandedOperation = ExpandCliffordOperationToPrimitiveExecutionLayout(operation, qubits);
+      expandedLayout.insert(expandedLayout.end(), expandedOperation.begin(), expandedOperation.end());
     }
   }
   return expandedLayout;
@@ -224,7 +265,7 @@ CircuitLayout ConstructInterleavedCircuit(const std::vector<CircuitLayout>& circ
 }
 
 std::set<QubitCoordinates> GetQubitCoordinates(const CircuitLayout& circuitLayout) {
-  std::set<QubitCoordinates> uniqueQubitCoordinates; 
+  std::set<QubitCoordinates> uniqueQubitCoordinates;
   for (const auto& instructionCycle : circuitLayout) {
     for (const auto& [operation, qubits] : instructionCycle) {
       for (const auto& qubit : qubits) {
@@ -235,11 +276,9 @@ std::set<QubitCoordinates> GetQubitCoordinates(const CircuitLayout& circuitLayou
   return uniqueQubitCoordinates;
 }
 
-std::size_t CountCircuitGates(
-    const CircuitLayout& circuitLayout,
-    bool includeIdleQubits) {
+std::size_t CountCircuitGates(const CircuitLayout& circuitLayout, bool includeIdleQubits) {
   const std::set<QubitCoordinates> circuitQubits =
-      includeIdleQubits ? GetQubitCoordinates(circuitLayout) : std::set<QubitCoordinates>{};
+      (includeIdleQubits ? GetQubitCoordinates(circuitLayout) : std::set<QubitCoordinates>{});
   std::size_t gateCount = 0;
 
   for (const auto& instructionCycle : circuitLayout) {
@@ -250,8 +289,7 @@ std::size_t CountCircuitGates(
       }
       if (TWO_QUBIT_OPERATIONS.contains(operation)) {
         if (qubits.size() % 2 != 0) {
-          throw std::invalid_argument(
-              "CountCircuitGates: two-qubit operation has an odd target count");
+          throw std::invalid_argument("CountCircuitGates: two-qubit operation has an odd target count");
         }
         gateCount += qubits.size() / 2;
       } else {
@@ -276,21 +314,19 @@ std::vector<CircuitLayout> SplitCircuitIntoSubcircuits(
   if (numSubcircuits == 0) {
     throw std::invalid_argument("Number of subcircuits must be positive");
   }
-  
+
   if (circuitLayout.empty()) {
     return std::vector<CircuitLayout>(numSubcircuits);
   }
-  
+
   std::vector<CircuitLayout> subcircuits(numSubcircuits);
-  
+
   if (!splitByDepth) {
     const std::size_t gateCount = CountCircuitGates(circuitLayout);
     const std::size_t baseChunkGateCount = gateCount / numSubcircuits;
     const std::size_t numLargerChunks = gateCount % numSubcircuits;
     std::vector<std::size_t> targetGateCounts(numSubcircuits, baseChunkGateCount);
-    for (std::size_t subcircuitIndex = 0;
-         subcircuitIndex < numLargerChunks;
-         ++subcircuitIndex) {
+    for (std::size_t subcircuitIndex = 0; subcircuitIndex < numLargerChunks; ++subcircuitIndex) {
       ++targetGateCounts[subcircuitIndex];
     }
 
@@ -298,28 +334,15 @@ std::vector<CircuitLayout> SplitCircuitIntoSubcircuits(
     std::size_t currentSubcircuit = 0;
 
     for (const auto& instructionCycle : circuitLayout) {
-      std::vector<std::string> operationNames;
-      operationNames.reserve(instructionCycle.size());
-      for (const auto& [operation, qubits] : instructionCycle) {
-        (void)qubits;
-        if (!operation.empty() && operation != "I") {
-          operationNames.push_back(operation);
-        }
-      }
-      std::sort(operationNames.begin(), operationNames.end());
       std::vector<bool> cycleFragmentCreated(numSubcircuits, false);
 
-      const auto AppendGate = [&](
-                                  const std::string& operation,
-                                  std::span<const QubitCoordinates> targetQubits) {
+      const auto AppendGate = [&](const std::string& operation, std::span<const QubitCoordinates> targetQubits) {
         while (currentSubcircuit < numSubcircuits &&
-               assignedGateCounts[currentSubcircuit] ==
-                   targetGateCounts[currentSubcircuit]) {
+               assignedGateCounts[currentSubcircuit] == targetGateCounts[currentSubcircuit]) {
           ++currentSubcircuit;
         }
         if (currentSubcircuit == numSubcircuits) {
-          throw std::logic_error(
-              "SplitCircuitIntoSubcircuits: gate count exceeds calculated chunk targets");
+          throw std::logic_error("SplitCircuitIntoSubcircuits: gate count exceeds calculated chunk targets");
         }
         if (!cycleFragmentCreated[currentSubcircuit]) {
           subcircuits[currentSubcircuit].emplace_back();
@@ -330,16 +353,12 @@ std::vector<CircuitLayout> SplitCircuitIntoSubcircuits(
         ++assignedGateCounts[currentSubcircuit];
       };
 
-      for (const std::string& operation : operationNames) {
-        const auto& qubits = instructionCycle.at(operation);
-        const std::size_t operationArity =
-            TWO_QUBIT_OPERATIONS.contains(operation) ? 2 : 1;
-        for (std::size_t targetIndex = 0;
-             targetIndex < qubits.size();
-             targetIndex += operationArity) {
-          AppendGate(
-              operation,
-              std::span<const QubitCoordinates>(&qubits[targetIndex], operationArity));
+      for (const auto& [operation, qubits] : instructionCycle) {
+        if (operation.empty() || operation == "I")
+          continue;
+        const std::size_t operationArity = (TWO_QUBIT_OPERATIONS.contains(operation) ? 2 : 1);
+        for (std::size_t targetIndex = 0; targetIndex < qubits.size(); targetIndex += operationArity) {
+          AppendGate(operation, std::span<const QubitCoordinates>(&qubits[targetIndex], operationArity));
         }
       }
     }
@@ -348,21 +367,19 @@ std::vector<CircuitLayout> SplitCircuitIntoSubcircuits(
     const std::size_t subcircuitSize = circuitLayout.size() / numSubcircuits;
     const std::size_t remainder = circuitLayout.size() % numSubcircuits;
     std::size_t circuitIndex = 0;
-    
+
     for (std::size_t t = 0; t < numSubcircuits; t++) {
-      const std::size_t currentSubcircuitSize = subcircuitSize + (t < remainder ? 1 : 0);
+      const std::size_t currentSubcircuitSize = subcircuitSize + ((t < remainder) ? 1 : 0);
       for (std::size_t i = 0; i < currentSubcircuitSize; i++) {
         subcircuits[t].push_back(circuitLayout[circuitIndex++]);
       }
     }
   }
-  
+
   return subcircuits;
 }
 
-CircuitLayout AppendQubitCoordinate(
-    const CircuitLayout& circuitLayout,
-    std::uint16_t value) {
+CircuitLayout AppendQubitCoordinate(const CircuitLayout& circuitLayout, std::uint16_t value) {
   CircuitLayout newCircuitLayout = circuitLayout;
   for (auto& instructionCycle : newCircuitLayout) {
     for (auto& [operation, qubits] : instructionCycle) {

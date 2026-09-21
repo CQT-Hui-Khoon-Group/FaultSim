@@ -6,29 +6,406 @@
 /// separate from Visualization.hpp so ordinary call sites only include the public
 /// plotting entry points.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
 #ifndef VISUALIZATION_HELPERS_HPP
 #define VISUALIZATION_HELPERS_HPP
 
-#include <Simulation/Visualization/Visualization.hpp>
+#include <Simulation/Collation/FaultCountData.hpp>
 #include <Simulation/Utility/Types.hpp>
+#include <Simulation/Visualization/Visualization.hpp>
 
+#include <algorithm>
+#include <atomic>
+#include <cairo.h>
+#include <cctype>
+#include <chrono>
+#include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <execution>
 #include <filesystem>
+#include <fstream>
+#include <functional>
+#include <future>
+#include <iomanip>
+#include <iostream>
+#include <iterator>
+#include <limits>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <numeric>
+#include <optional>
 #include <ostream>
+#include <set>
+#include <sstream>
+#include <stdexcept>
 #include <string>
+#include <syncstream>
+#include <thread>
 #include <tuple>
+#include <unistd.h>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
 ////////////////////////////////////////////////////////////
+/// @brief Synchronously consumes consecutive byte spans from one frame.
+////////////////////////////////////////////////////////////
+using PlotFrameWriter = std::function<void(const std::string&)>;
+
+////////////////////////////////////////////////////////////
+/// @brief Owns immutable layers and emits one complete packed-RGBA frame on demand.
+////////////////////////////////////////////////////////////
+using PlotFrameProducer = std::function<void(const PlotFrameWriter&)>;
+
+////////////////////////////////////////////////////////////
+/// @struct MetricSeriesStyle
+/// @brief Color, decoder dash type, and estimator marker for a metric series.
+///
+/// Resolved plotting attributes shared by metric curves and fault-count plots.
+////////////////////////////////////////////////////////////
+struct MetricSeriesStyle {
+    ////////////////////////////////////////////////////////////
+    /// @brief Hexadecimal RGB context color with distance-dependent shade.
+    ////////////////////////////////////////////////////////////
+    std::string color;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief GNUplot dash type: one for solid; two for MWPM in a decoder comparison.
+    ////////////////////////////////////////////////////////////
+    int dashType;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Estimator-specific GNUplot marker; zero for direct results.
+    ////////////////////////////////////////////////////////////
+    int pointType;
+};
+
+////////////////////////////////////////////////////////////
+/// @class MetricSeriesStyles
+/// @brief Shared metric styling: context hue, distance shade, decoder dash, estimator marker.
+///
+/// Register all contexts before querying. Sorted keys make configuration order irrelevant.
+/// Only RotatedSurfaceCode has a variable distance; other encoding arguments retain identity.
+////////////////////////////////////////////////////////////
+class MetricSeriesStyles {
+  public:
+    ////////////////////////////////////////////////////////////
+    /// @brief Uses solid lines unless a multi-decoder comparison needs dash distinctions.
+    ///
+    /// @param compareDecoders Whether multiple decoders are configured.
+    ////////////////////////////////////////////////////////////
+    explicit MetricSeriesStyles(bool compareDecoders = false);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Registers one circuit/noise/encoding/backend context before rendering.
+    ///
+    /// @param circuit Circuit configuration identifier.
+    /// @param noise Noise scheme identifier.
+    /// @param encoding Encoding identifier, including any distance.
+    /// @param simulator Simulation backend identifier.
+    ////////////////////////////////////////////////////////////
+    void Register(
+        const std::string& circuit,
+        const std::string& noise,
+        const std::string& encoding,
+        const std::string& simulator);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Resolves a registered context, decoder, and estimator for the chosen theme.
+    ///
+    /// Lines default to solid; decoder comparisons use Native solid and MWPM dashed.
+    /// NIS/IS/RIS use circle/square/triangle markers.
+    ///
+    /// @param circuit Registered circuit configuration.
+    /// @param noise Registered noise scheme.
+    /// @param encoding Registered encoding and distance.
+    /// @param simulator Registered simulation backend.
+    /// @param decoder Native or MWPM decoder identifier.
+    /// @param estimator NIS, IS, RIS, or empty for direct results.
+    /// @param darkMode Whether to use shades suitable for a dark background.
+    /// @return Context color, decoder dash type, and estimator point type.
+    ////////////////////////////////////////////////////////////
+    MetricSeriesStyle Get(
+        const std::string& circuit,
+        const std::string& noise,
+        const std::string& encoding,
+        const std::string& simulator,
+        const std::string& decoder,
+        const std::string& estimator,
+        bool darkMode) const;
+
+  private:
+    ////////////////////////////////////////////////////////////
+    /// @brief Whether the configured comparison distinguishes multiple decoders.
+    ////////////////////////////////////////////////////////////
+    bool compareDecoders;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Context key ordered as circuit, noise, encoding family, and simulator.
+    ///
+    /// Surface-code distance is stored separately; other encoding parameters remain in the key.
+    ////////////////////////////////////////////////////////////
+    using Key = std::tuple<std::string, std::string, std::string, std::string>;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Sorted distances per context; zero denotes an encoding without a distance parameter.
+    ////////////////////////////////////////////////////////////
+    std::map<Key, std::set<std::size_t>> groups;
+};
+
+////////////////////////////////////////////////////////////
+/// @struct LogTic
+/// @brief Intermediate GNUplot log-scale tic description.
+///
+/// Represents one generated tic value, optional label, and major/minor level
+/// before it is formatted into a GNUplot `set tics` command.
+////////////////////////////////////////////////////////////
+struct LogTic {
+    ////////////////////////////////////////////////////////////
+    /// @brief Numeric tic value.
+    ////////////////////////////////////////////////////////////
+    double value;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Optional tic label.
+    ////////////////////////////////////////////////////////////
+    std::string label;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief GNUplot tic level, where 0 is a major tic.
+    ////////////////////////////////////////////////////////////
+    int level;
+};
+
+////////////////////////////////////////////////////////////
+/// @brief Shared immutable layer pixels; mutable drawing surfaces remain job-local.
+///
+/// Active consumers share mappings; completed consumers leave only weak references.
+/// A later animation can reload its layers without retaining an entire run's pixels.
+////////////////////////////////////////////////////////////
+class PlotHeaderCache {
+  public:
+    ////////////////////////////////////////////////////////////
+    /// @brief Creates an empty cache of shared immutable layers.
+    ////////////////////////////////////////////////////////////
+    PlotHeaderCache();
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Reports pixel-cache usage and releases the registry.
+    ///
+    /// Outstanding consumers keep their mappings and scratch owner alive until their last use.
+    ////////////////////////////////////////////////////////////
+    ~PlotHeaderCache();
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Private implementation, independent of public Cairo headers.
+    ////////////////////////////////////////////////////////////
+    struct Storage;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Decoded layers and synchronized publication.
+    ////////////////////////////////////////////////////////////
+    std::unique_ptr<Storage> storage;
+};
+
+////////////////////////////////////////////////////////////
+/// @brief Owns disposable renderer intermediates, never raw or collated simulation data.
+///
+/// Each instance owns a unique directory under LogsDirectory/Temporary and removes only that directory.
+/// Same-filesystem publication renames completed scratch files directly. Byte writes and
+/// cross-filesystem copies use destination-side partial files before atomic rename.
+/// Cleanup never removes another owner's directory or retained visualization artifacts.
+////////////////////////////////////////////////////////////
+class RenderScratch {
+  public:
+    ////////////////////////////////////////////////////////////
+    /// @brief Creates a unique directory for temporary renderer files.
+    ///
+    /// Uses the configured logging path even when ordinary logging is disabled.
+    /// Failure to create scratch is reported without falling back to system temporary storage.
+    ////////////////////////////////////////////////////////////
+    RenderScratch();
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Removes this instance's temporary renderer directory.
+    ///
+    /// Cleanup failures are reported without throwing during stack unwinding.
+    ////////////////////////////////////////////////////////////
+    ~RenderScratch();
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Disallows copying ownership of temporary renderer files.
+    ///
+    /// @param other Scratch owner that must not be copied.
+    ////////////////////////////////////////////////////////////
+    RenderScratch(const RenderScratch& other) = delete;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Disallows assigning ownership of temporary renderer files.
+    ///
+    /// @param other Scratch owner that must not be copied.
+    ////////////////////////////////////////////////////////////
+    RenderScratch& operator=(const RenderScratch& other) = delete;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Unique logging-directory scratch owned by this scope.
+    ////////////////////////////////////////////////////////////
+    std::filesystem::path directory;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Publishes already-serialized bytes without a temporary source file or copy.
+    ///
+    /// @param bytes Complete immutable artifact contents.
+    /// @param target Destination published atomically.
+    ////////////////////////////////////////////////////////////
+    static void PublishBytes(const std::string& bytes, const std::filesystem::path& target);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Publishes an artifact without exposing a partially copied destination.
+    ///
+    /// Renames within a filesystem, otherwise copies through a destination-side partial file.
+    /// The source is removed only after successful publication; identical paths are a no-op.
+    /// A failure to remove a copied source is reported even though the target was published.
+    ///
+    /// @param source Completed scratch artifact, removed after successful publication.
+    /// @param target Destination published atomically.
+    ////////////////////////////////////////////////////////////
+    static void Publish(const std::filesystem::path& source, const std::filesystem::path& target);
+};
+
+////////////////////////////////////////////////////////////
+/// @brief Weak layer registry and in-progress loads shared by active consumers.
+////////////////////////////////////////////////////////////
+struct PlotHeaderCache::Storage {
+    ////////////////////////////////////////////////////////////
+    /// @brief One mapped native raster, without shared mutable Cairo state.
+    ////////////////////////////////////////////////////////////
+    struct Pixels {
+        ////////////////////////////////////////////////////////////
+        /// @brief Canvas width in pixels.
+        ////////////////////////////////////////////////////////////
+        int width;
+
+        ////////////////////////////////////////////////////////////
+        /// @brief Canvas height in pixels.
+        ////////////////////////////////////////////////////////////
+        int height;
+
+        ////////////////////////////////////////////////////////////
+        /// @brief Validated blank top margin in rows.
+        ////////////////////////////////////////////////////////////
+        int blankRows;
+
+        ////////////////////////////////////////////////////////////
+        /// @brief Last row with a nonopaque native alpha byte, regardless of format.
+        ////////////////////////////////////////////////////////////
+        int lastNonopaqueRow = -1;
+
+        ////////////////////////////////////////////////////////////
+        /// @brief Native Cairo pixel format.
+        ////////////////////////////////////////////////////////////
+        cairo_format_t format;
+
+        ////////////////////////////////////////////////////////////
+        /// @brief Immutable packed native pixels.
+        ///
+        /// The last owner unmaps the raster and removes its backing file. Captured scratch
+        /// ownership permits a retained frame producer to outlive the cache itself.
+        ////////////////////////////////////////////////////////////
+        std::shared_ptr<const char> bytes;
+    };
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Backing directory kept alive by any outstanding pixel consumer.
+    ////////////////////////////////////////////////////////////
+    std::shared_ptr<RenderScratch> scratch = std::make_shared<RenderScratch>();
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Protects load registration, weak entries, identifiers and peak accounting.
+    ///
+    /// Never held during image decoding, pixel streaming or waits on another load.
+    ////////////////////////////////////////////////////////////
+    std::mutex mutex;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Active loads only; completed futures must not retain pixels.
+    ////////////////////////////////////////////////////////////
+    std::map<std::filesystem::path, std::shared_future<std::shared_ptr<const Pixels>>> headers;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Non-owning registry for reuse between simultaneous animations.
+    ////////////////////////////////////////////////////////////
+    std::map<std::filesystem::path, std::weak_ptr<const Pixels>> loaded;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Monotonic load-attempt identifier, protected by mutex.
+    ///
+    /// Failed attempts and reloads consume identifiers too, preventing backing-file collisions.
+    ////////////////////////////////////////////////////////////
+    std::size_t generation = 0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Live mapped bytes; shared with consumers that outlive this registry.
+    ////////////////////////////////////////////////////////////
+    std::shared_ptr<std::atomic<std::size_t>> liveBytes = std::make_shared<std::atomic<std::size_t>>(0);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Largest observed live-byte count at load publication, protected by mutex.
+    ////////////////////////////////////////////////////////////
+    std::size_t peakBytes = 0;
+};
+
+////////////////////////////////////////////////////////////
+/// @brief Owns one job-local Cairo image; decoded images are not shared across workers.
+////////////////////////////////////////////////////////////
+using PlotFramesImage = std::unique_ptr<cairo_surface_t, decltype(&cairo_surface_destroy)>;
+
+////////////////////////////////////////////////////////////
+/// @brief Maps file-extension to GNUplot terminal keyword.
+////////////////////////////////////////////////////////////
+inline const std::unordered_map<std::string, std::string> PLOT_EXTENSIONS{
+    {"png", "pngcairo"},
+    {"pdf", "pdfcairo"},
+    {"svg", "svg"}};
+
+////////////////////////////////////////////////////////////
+/// @brief Default color palette cycled across generated plot series.
+////////////////////////////////////////////////////////////
+inline const std::vector<std::string> COLORS =
+    {"#FF0000", "#0000FF", "#FFA500", "#FF00FF", "#00FFFF", "#00FFA5", "#A500FF", "#00FF00", "#00A5FF"};
+
+////////////////////////////////////////////////////////////
+/// @brief Dash-pattern codes cycled when extra line styles are required.
+////////////////////////////////////////////////////////////
+inline const std::vector<int> DASH_TYPES = {1, 2, 3, 4, 5, 6};
+
+////////////////////////////////////////////////////////////
+/// @brief Default number of histogram bins.
+////////////////////////////////////////////////////////////
+constexpr int BINS = 50;
+
+////////////////////////////////////////////////////////////
+/// @brief Registers configured metric contexts and component circuits for shared plot styling.
+///
+/// @param cfg Visualization configuration defining the compared contexts.
+/// @return Style registry populated for the configured comparison.
+////////////////////////////////////////////////////////////
+MetricSeriesStyles BuildMetricSeriesStyles(const Configurator& cfg);
+
+////////////////////////////////////////////////////////////
 /// @brief Resolves black/white names and six-digit grayscale RGB colors for the selected theme.
 ///
 /// Dark mode reverses these neutral intensities; all other color strings pass through unchanged.
+///
 /// @param color GNUplot color name or hexadecimal RGB color.
 /// @param darkMode Whether to use a dark background.
 /// @return Resolved color string.
@@ -39,6 +416,7 @@ std::string ThemePlotColor(const std::string& color, bool darkMode);
 /// @brief Writes neutral colors for GNUplot borders, ticks, titles, and axis labels.
 ///
 /// Call after terminal selection. Callers set the background, legend, grid, and series styles.
+///
 /// @param out Destination script stream.
 /// @param darkMode Whether to use white foregrounds on black.
 ////////////////////////////////////////////////////////////
@@ -48,70 +426,11 @@ void WriteGnuplotTheme(std::ostream& out, bool darkMode);
 /// @brief Defines semantic circuit colors and sets an opaque LaTeX page background.
 ///
 /// Requires xcolor, directly or through TikZ.
+///
 /// @param out Destination LaTeX stream.
 /// @param darkMode Whether to use a black page and light neutral elements.
 ////////////////////////////////////////////////////////////
 void WriteLatexTheme(std::ostream& out, bool darkMode);
-
-////////////////////////////////////////////
-/// Maps file-extension to GNUplot terminal keyword.
-////////////////////////////////////////////
-inline const std::unordered_map<std::string, std::string> PLOT_EXTENSIONS{
-    {"png", "pngcairo"},
-    {"pdf", "pdfcairo"},
-    {"svg", "svg"}};
-
-////////////////////////////////////////////
-/// @brief Default color palette cycled across generated plot series.
-////////////////////////////////////////////
-inline const std::vector<std::string> COLORS = {
-    "#FF0000", "#0000FF", "#FFA500", "#FF00FF", "#00FFFF", "#00FFA5", "#A500FF", "#00FF00", "#00A5FF"};
-
-////////////////////////////////////////////
-/// @brief Dash-pattern codes cycled when extra line styles are required.
-////////////////////////////////////////////
-inline const std::vector<int> DASH_TYPES = {1, 2, 3, 4, 5, 6};
-
-////////////////////////////////////////////
-/// @brief Default number of histogram bins.
-////////////////////////////////////////////
-constexpr int BINS = 50;
-
-////////////////////////////////////////////////////////////
-/// @struct LogTic
-/// @brief Intermediate GNUplot log-scale tic description.
-///
-/// Represents one generated tic value, optional label, and major/minor level
-/// before it is formatted into a GNUplot `set tics` command.
-////////////////////////////////////////////////////////////
-struct LogTic {
-    ///////////////////////////////////////////
-    /// @brief Numeric tic value.
-    ///////////////////////////////////////////
-    double value;
-
-    ///////////////////////////////////////////
-    /// @brief Optional tic label.
-    ///////////////////////////////////////////
-    std::string label;
-
-    ///////////////////////////////////////////
-    /// @brief GNUplot tic level, where 0 is a major tic.
-    ///////////////////////////////////////////
-    int level;
-};
-
-////////////////////////////////////////////////////////////
-/// @brief Complements a fault-count expectation series in place.
-///
-/// This maps the mean column to `1 - mean` and, when present, flips the
-/// lower/upper confidence interval columns consistently, clamping transformed values
-/// to [0,1]. Expects mean in column 1 and bounds in columns 3 and 4; variance is unchanged.
-///
-/// @param[in,out] series Columnar fault-count series to complement.
-////////////////////////////////////////////////////////////
-void ComplementFaultCountExpectationSpace(
-    std::vector<std::vector<double>>& series);
 
 ////////////////////////////////////////////////////////////
 /// @brief Validates fault-count expectation plot columns and confidence bands.
@@ -126,36 +445,13 @@ void ValidateFaultCountExpectationPlotSeries(
     const std::string& context);
 
 ////////////////////////////////////////////////////////////
-/// @brief Extracts integer fault-count coordinates from a collated series.
-///
-/// @param collatedSeries Collated columns with fault count in column 0.
-/// @return Rounded integer fault-count grid in input order, or empty if any rounded value is negative.
-////////////////////////////////////////////////////////////
-std::vector<std::size_t> FaultCountGrid(
-    const std::vector<std::vector<double>>& collatedSeries);
-
-////////////////////////////////////////////////////////////
-/// @brief Returns whether all component plot series share the same fault-count grid.
-///
-/// @param seriesByComponent Plot series keyed by component circuit.
-/// @param componentsWithData Components expected to provide data.
-/// @return True when at least one listed component is present and all present components
-///         have the same nonempty grid. Missing components are skipped.
-////////////////////////////////////////////////////////////
-bool ComponentFaultCountGridsAlign(
-    const std::unordered_map<std::string, std::vector<std::vector<double>>>& seriesByComponent,
-    const std::vector<std::string>& componentsWithData);
-
-////////////////////////////////////////////////////////////
 /// @brief Returns whether two floating-point values are equal at plotting tolerance.
 ///
 /// @param lhs Left-hand value.
 /// @param rhs Right-hand value.
 /// @return True when the difference is at most 1e-10 times max(1, abs(lhs), abs(rhs)).
 ////////////////////////////////////////////////////////////
-bool ApproximatelyEqual(
-    double lhs,
-    double rhs);
+bool ApproximatelyEqual(double lhs, double rhs);
 
 ////////////////////////////////////////////////////////////
 /// @brief Returns whether a value falls within a bounded axis range at plotting tolerance.
@@ -165,10 +461,7 @@ bool ApproximatelyEqual(
 /// @param axisMax Upper axis bound.
 /// @return True when the value is inside the tolerated range.
 ////////////////////////////////////////////////////////////
-bool InRange(
-    double value,
-    double axisMin,
-    double axisMax);
+bool InRange(double value, double axisMin, double axisMax);
 
 ////////////////////////////////////////////////////////////
 /// @brief Formats a numeric value for a GNUplot command.
@@ -176,8 +469,7 @@ bool InRange(
 /// @param value Numeric value to format.
 /// @return String formatted with enough precision for plotting.
 ////////////////////////////////////////////////////////////
-std::string FormatGnuplotValue(
-    double value);
+std::string FormatGnuplotValue(double value);
 
 ////////////////////////////////////////////////////////////
 /// @brief Formats a log-scale tic label using a printf-style format.
@@ -186,9 +478,7 @@ std::string FormatGnuplotValue(
 /// @param labelFormat printf-style format, or empty for `%g`.
 /// @return Formatted tic label.
 ////////////////////////////////////////////////////////////
-std::string FormatTicLabel(
-    double value,
-    const std::string& labelFormat);
+std::string FormatTicLabel(double value, const std::string& labelFormat);
 
 ////////////////////////////////////////////////////////////
 /// @brief Adds or merges a log-scale tic into a tic collection.
@@ -216,10 +506,20 @@ void AddLogTic(
 /// @param labelFormat printf-style format used for labeled major tics.
 /// @return Parenthesized GNUplot tic specification, or empty when bounds are invalid.
 ////////////////////////////////////////////////////////////
-std::string BuildLogScaleTics(
-    double axisMin,
-    double axisMax,
-    const std::string& labelFormat);
+std::string BuildLogScaleTics(double axisMin, double axisMax, const std::string& labelFormat);
+
+////////////////////////////////////////////////////////////
+/// @brief Wraps and quotes a GNUplot heading using approximate available text width.
+///
+/// @param text Heading with actual or escaped newlines; existing breaks are retained.
+/// @param plotSize Terminal width,height; defaults are used for unrecognized sizes.
+/// @param plotFont Terminal font name,size; defaults are used for unrecognized fonts.
+/// @return Quoted GNUplot string, split preferably between pipe-separated fields.
+////////////////////////////////////////////////////////////
+std::string FormatGnuplotHeading(
+    const std::string& text,
+    const std::string& plotSize = "3240,1440",
+    const std::string& plotFont = "Arial,32");
 
 ////////////////////////////////////////////////////////////
 /// @brief Maps collated infidelity statistics to sweep-plot fidelity or infidelity axes.
@@ -229,116 +529,12 @@ std::string BuildLogScaleTics(
 /// @param[in,out] lowerCi Lower confidence bound.
 /// @param[in,out] upperCi Upper confidence bound.
 ////////////////////////////////////////////////////////////
-void MapCollatedInfidelityToSweepPlotMetric(
-    bool plotInfidelity,
-    double& mean,
-    double& lowerCi,
-    double& upperCi);
-
-////////////////////////////////////////////////////////////
-/// @brief Produces fault-count expectation and variance plots per component and composite lane.
-/// @details Prepares data sequentially, then renders independent scripts for each reference
-///          group using the configured parallel-execution setting.
-///
-/// @param cfg Fully-initialized configurator.
-/// @param sweepFactorAttribute Optional `FaultCount(...)` sweep attribute.
-////////////////////////////////////////////////////////////
-void VisualizeFaultCountInternal(
-    const Configurator& cfg,
-    const std::string& sweepFactorAttribute = "");
-
-////////////////////////////////////////////////////////////
-/// @brief Loads collated fault-count series for all components at one reference noise parameter.
-///
-/// @param inputDir Directory containing collated data files.
-/// @param componentCircuitConfigs Component circuit names to inspect.
-/// @param encoding Encoding name.
-/// @param noise Noise name.
-/// @param physicalMetric Physical metric used by the stored run.
-/// @param decoder Decoder name.
-/// @param noisePlacement Configured placement for noise around ordinary operations.
-/// @param decompositionApproximationTolerance Relative PTM allowance encoded
-///        in the experiment path.
-/// @param referenceNoiseParameter Reference noise parameter.
-/// @param estimators Estimators to load.
-/// @param exactByEstimator Output exact series keyed by estimator and circuit.
-/// @param fitByEstimator Output fit series keyed by estimator and circuit.
-////////////////////////////////////////////////////////////
-void LoadFaultCountCollatedMaps(
-    const std::filesystem::path& inputDir,
-    const std::vector<std::string>& componentCircuitConfigs,
-    const std::string& encoding,
-    const std::string& noise,
-    const std::string& physicalMetric,
-    const std::string& decoder,
-    NoisePlacement noisePlacement,
-    double decompositionApproximationTolerance,
-    double referenceNoiseParameter,
-    const std::vector<std::string>& estimators,
-    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
-    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& fitByEstimator);
-
-////////////////////////////////////////////////////////////
-/// @brief Appends per-stratum trial counts to exact collated series when missing from disk.
-///
-/// @param componentCircuit Component circuit name.
-/// @param componentEncoding Component encoding name.
-/// @param noise Noise name.
-/// @param physicalMetric Physical metric used by the stored run.
-/// @param decoder Decoder name.
-/// @param noisePlacement Configured placement for noise around ordinary operations.
-/// @param decompositionApproximationTolerance Relative PTM allowance encoded
-///        in the experiment path.
-/// @param referenceNoiseParameter Reference noise parameter.
-/// @param exactByEstimator Exact collated series to augment.
-////////////////////////////////////////////////////////////
-void AugmentFaultCountCollatedMapsWithTrialCounts(
-    const std::string& componentCircuit,
-    const std::string& componentEncoding,
-    const std::string& noise,
-    const std::string& physicalMetric,
-    const std::string& decoder,
-    NoisePlacement noisePlacement,
-    double decompositionApproximationTolerance,
-    double referenceNoiseParameter,
-    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator);
-
-////////////////////////////////////////////////////////////
-/// @brief Returns whether composite fault-count plots may be averaged across components.
-///
-/// @param exactByEstimator Collated exact series keyed by estimator then circuit.
-/// @param fitByEstimator Collated fit series keyed by estimator then circuit.
-/// @param componentsWithData Component circuits that have exact collated data.
-/// @param estimators Estimators to inspect.
-/// @return True when more than one component is listed and each nonempty estimator map
-///         has aligned full grids among its available components. Missing entries are skipped;
-///         at least one usable estimator map is required.
-////////////////////////////////////////////////////////////
-bool CanAggregateFaultCountAcrossComponents(
-    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
-    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& fitByEstimator,
-    const std::vector<std::string>& componentsWithData,
-    const std::vector<std::string>& estimators);
-
-////////////////////////////////////////////////////////////
-/// @brief Aggregates component fault-count maps into the parent composite circuit key.
-///
-/// @param circuitConfig Parent circuit key.
-/// @param estimators Estimators to aggregate.
-/// @param confidenceLevel Confidence level used to reconstruct aggregate CIs.
-/// @param exactByEstimator Exact maps to update.
-/// @param fitByEstimator Fit maps to update.
-////////////////////////////////////////////////////////////
-void AggregateCompositeFaultCountMaps(
-    const std::string& circuitConfig,
-    const std::vector<std::string>& estimators,
-    double confidenceLevel,
-    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
-    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& fitByEstimator);
+void MapCollatedInfidelityToSweepPlotMetric(bool plotInfidelity, double& mean, double& lowerCi, double& upperCi);
 
 ////////////////////////////////////////////////////////////
 /// @brief Writes plot data and prepares expectation and variance scripts for one circuit target.
-/// @details Does not start a renderer. Data files are closed before the scripts are returned.
+///
+/// Does not start a renderer. Data files are closed before the scripts are returned.
 ///
 /// @param cfg Full visualization configuration.
 /// @param targetCircuit Circuit key to plot.
@@ -359,6 +555,7 @@ void AggregateCompositeFaultCountMaps(
 /// @param sweepFactorAttribute Optional `FaultCount(...)` sweep attribute.
 /// @param zeroVarianceTolerance Variance threshold for assumed strata.
 /// @param probabilitySeriesLabel Label for the probability series.
+/// @param sharedStyles Optional immutable style registry prepared for the whole sweep.
 /// @return Expectation script followed by a variance script when variance data are present.
 ////////////////////////////////////////////////////////////
 std::vector<std::string> PrepareFaultCountPlotsForTarget(
@@ -372,15 +569,18 @@ std::vector<std::string> PrepareFaultCountPlotsForTarget(
     const std::string& varianceImageStem,
     const std::vector<std::vector<double>>& probabilitySeries,
     const std::filesystem::path& probabilityDataFile,
-    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
-    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& fitByEstimator,
+    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>&
+        exactByEstimator,
+    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>&
+        fitByEstimator,
     const std::vector<std::string>& trialCountSourceCircuits,
     const std::string& trialCountLookupEstimator,
     double referenceNoiseParameter,
     double coverageTarget,
     const std::string& sweepFactorAttribute,
     double zeroVarianceTolerance,
-    const std::string& probabilitySeriesLabel = "P(k)");
+    const std::string& probabilitySeriesLabel = "P(k)",
+    const MetricSeriesStyles* sharedStyles = nullptr);
 
 ////////////////////////////////////////////////////////////
 /// @brief Builds gnuplot labels for exact-estimator sample counts by fault count.
@@ -394,7 +594,8 @@ std::vector<std::string> PrepareFaultCountPlotsForTarget(
 ///         sample counts, not their sum.
 ////////////////////////////////////////////////////////////
 std::vector<std::pair<std::size_t, std::string>> BuildFaultCountTrialCountLabels(
-    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
+    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>&
+        exactByEstimator,
     const std::string& estimator,
     const std::vector<std::string>& sourceCircuits,
     double xMin,
@@ -406,8 +607,22 @@ std::vector<std::pair<std::size_t, std::string>> BuildFaultCountTrialCountLabels
 /// @param inSeries Input aligned columnar series.
 /// @return Filtered series containing only rows with `x >= 0`.
 ////////////////////////////////////////////////////////////
-std::vector<std::vector<double>> FilterNonNegativeXSeries(
-    const std::vector<std::vector<double>>& inSeries);
+std::vector<std::vector<double>> FilterNonNegativeXSeries(const std::vector<std::vector<double>>& inSeries);
+
+////////////////////////////////////////////////////////////
+/// @brief Keeps visible fit rows and adjacent segments needed for exact clipping.
+///
+/// Does not resample the fit or alter scientific collation data.
+///
+/// @param series Equal-length columns with x coordinates in column zero.
+/// @param xMin Lower visible coordinate.
+/// @param xMax Upper visible coordinate.
+/// @return Original-order rows, including nonfinite gap markers and crossing endpoints.
+////////////////////////////////////////////////////////////
+std::vector<std::vector<double>> FilterPlotRange(
+    const std::vector<std::vector<double>>& series,
+    double xMin,
+    double xMax);
 
 ////////////////////////////////////////////////////////////
 /// @brief Sorts `{k, P(k)}` columns by integer fault count and merges duplicate `k`.
@@ -447,16 +662,18 @@ std::vector<std::vector<double>> FilterCollatedSeriesToFaultCountRange(
 ////////////////////////////////////////////////////////////
 /// @brief Computes fault-count x-axis bounds for gnuplot.
 ///
-/// Explicit attributes select a fixed a:b interval, the N most probable counts, or counts
-/// exceeding a probability threshold. Automatic mode covers the requested fraction of
-/// non-excluded mass and always includes up to three most probable counts.
+/// Automatic mode covers the requested fraction of the full probability mass, including
+/// ideal and unsampled strata. An a:b interval is expanded to include that coverage.
+/// Automatic coverage includes at least the three most probable counts when available.
+/// Integer N selects the N most probable counts; a decimal selects P(k) above its threshold.
+/// All ranges include intermediate counts and half-bin padding.
 ///
 /// @param probabilitySeries Probability columns `{k, P(k)}`.
-/// @param varianceByFaultCount Exact variance indexed by fault count.
-/// @param expectationByFaultCount Exact mean indexed by fault count (ideal-stratum detection).
-/// @param coverageTarget Target mass coverage in `(0, 1]` for auto mode.
+/// @param varianceByFaultCount Unused for display-range selection.
+/// @param expectationByFaultCount Unused for display-range selection.
+/// @param coverageTarget Target mass coverage in `(0, 1]` for automatic and a:b ranges.
 /// @param faultCountRangeAttribute Optional `FaultCount(...)` sweep attribute.
-/// @param zeroVarianceTolerance Strata at or below this variance are excluded.
+/// @param zeroVarianceTolerance Unused; no strata are excluded by variance.
 /// @return Inclusive plotting range with half-step padding.
 /// @throws std::invalid_argument if `faultCountRangeAttribute` is malformed.
 ////////////////////////////////////////////////////////////
@@ -468,7 +685,7 @@ std::pair<double, double> ComputeSignificantFaultCountRange(
     const std::string& faultCountRangeAttribute = "",
     double zeroVarianceTolerance = 1e-12);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Build a pipe-separated subtitle listing the active mono factors.
 ///
 /// @param monoCircuit Whether to include the circuit.
@@ -480,7 +697,7 @@ std::pair<double, double> ComputeSignificantFaultCountRange(
 /// @param monoEncoding Whether to include the encoding.
 /// @param encoding Encoding scheme name.
 /// @return Formatted subtitle string.
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 std::string MakeMonoSubtitle(
     bool monoCircuit,
     const std::string& circuit,
@@ -529,8 +746,7 @@ std::string GetTimestamp();
 /// @param hexColor Nonempty valid `#RRGGBB` string; input syntax is not validated.
 /// @return RGB tuple of integer values.
 ////////////////////////////////////////////////////////////
-std::tuple<int, int, int> HEXtoRGB(
-    const std::string& hexColor);
+std::tuple<int, int, int> HEXtoRGB(const std::string& hexColor);
 
 ////////////////////////////////////////////////////////////
 /// @brief Converts an RGB tuple to HEX string.
@@ -538,8 +754,7 @@ std::tuple<int, int, int> HEXtoRGB(
 /// @param rgb Tuple of integer components in [0,255]; values are not clamped.
 /// @return Uppercase `#RRGGBB` string for valid component values.
 ////////////////////////////////////////////////////////////
-std::string RGBtoHEX(
-    const std::tuple<int, int, int>& rgb);
+std::string RGBtoHEX(const std::tuple<int, int, int>& rgb);
 
 ////////////////////////////////////////////////////////////
 /// @brief Converts RGB to HSV color space.
@@ -547,8 +762,7 @@ std::string RGBtoHEX(
 /// @param rgb Tuple of integer components in [0,255].
 /// @return HSV tuple with hue in degrees [0,360) and saturation/value in [0,1].
 ////////////////////////////////////////////////////////////
-std::tuple<double, double, double> RGBtoHSV(
-    const std::tuple<int, int, int>& rgb);
+std::tuple<double, double, double> RGBtoHSV(const std::tuple<int, int, int>& rgb);
 
 ////////////////////////////////////////////////////////////
 /// @brief Converts HSV to RGB color space.
@@ -556,8 +770,7 @@ std::tuple<double, double, double> RGBtoHSV(
 /// @param hsv Hue in degrees [0,360), saturation/value in [0,1]; inputs are not normalized.
 /// @return Rounded integer RGB components in [0,255] for valid input.
 ////////////////////////////////////////////////////////////
-std::tuple<int, int, int> HSVtoRGB(
-    const std::tuple<double, double, double>& hsv);
+std::tuple<int, int, int> HSVtoRGB(const std::tuple<double, double, double>& hsv);
 
 ////////////////////////////////////////////////////////////
 /// @brief Generates hue-preserving saturation/value variants around a base HEX color.
@@ -571,9 +784,7 @@ std::tuple<int, int, int> HSVtoRGB(
 /// @return Vector of HEX color strings.
 /// @throws std::invalid_argument If @p numShades is zero.
 ////////////////////////////////////////////////////////////
-std::vector<std::string> GetColorShades(
-    const std::string& hexColor,
-    std::size_t numShades);
+std::vector<std::string> GetColorShades(const std::string& hexColor, std::size_t numShades);
 
 ////////////////////////////////////////////////////////////
 /// @brief Builds a fault-count-to-variance map from collated columns.
@@ -603,8 +814,7 @@ bool IsZeroVarianceStratum(
 /// @param probabilitySeries Probability columns `{k, P(k)}`.
 /// @return `{min(k) - 0.5, max(k) + 0.5}`, or `{0, 0}` when empty.
 ////////////////////////////////////////////////////////////
-std::pair<double, double> ProbabilitySeriesFullBounds(
-    const std::vector<std::vector<double>>& probabilitySeries);
+std::pair<double, double> ProbabilitySeriesFullBounds(const std::vector<std::vector<double>>& probabilitySeries);
 
 ////////////////////////////////////////////////////////////
 /// @brief Splits P(k) mass into eligible strata and excluded zero-variance mass.
@@ -625,5 +835,134 @@ std::vector<std::pair<std::size_t, double>> CollectNonExcludedProbabilityMass(
     const std::unordered_map<std::size_t, double>& expectationByFaultCount,
     double zeroVarianceTolerance,
     double& excludedMassOut);
+
+////////////////////////////////////////////////////////////
+/// @brief Retains the top rows of an independently rendered label canvas.
+///
+/// @param path PNG canvas replaced atomically by its cropped label strip.
+/// @param height Number of rows to retain; omitted trims below the last non-background pixel.
+/// @throws std::runtime_error If the image cannot be read, cropped or written.
+////////////////////////////////////////////////////////////
+void CropPlotHeader(const std::filesystem::path& path, std::optional<unsigned> height = std::nullopt);
+
+////////////////////////////////////////////////////////////
+/// @brief Copies exact label pixels onto cached graph bodies, without rerasterizing either.
+///
+/// Layers are loaded on first use and retained until their last occurrence in this sequence.
+/// Simultaneous animations share active mappings; a retained pixel producer extends its layer
+/// lifetimes. A body's header area must be blank; overlap is rejected rather than erased,
+/// including when consecutive titles have different heights.
+///
+/// @param layers Body and cropped header PNGs in presentation order.
+/// @param outputs Destination PNGs; empty prepares pixels without PNG encoding or publication.
+/// @param write Per-frame consumer of encoded PNG bytes, or empty bytes when outputs is empty.
+/// @param cache Optional shared cache of immutable decoded layer pixels.
+/// @param pixels Optional consumer of a reusable packed-RGBA producer, after any requested PNG publication.
+/// @throws std::runtime_error If dimensions, blank margins, reads or writes are invalid.
+////////////////////////////////////////////////////////////
+void ComposePlotFrames(
+    const std::vector<std::pair<std::filesystem::path, std::filesystem::path>>& layers,
+    const std::vector<std::filesystem::path>& outputs,
+    const std::function<void(const std::string&)>& write = {},
+    PlotHeaderCache* cache = nullptr,
+    const std::function<void(int, int, const PlotFrameProducer&)>& pixels = {});
+
+////////////////////////////////////////////////////////////
+/// @brief Returns validated PNG canvas dimensions without exposing renderer-specific types.
+///
+/// @param path PNG file to inspect.
+/// @return Image width and height in pixels.
+////////////////////////////////////////////////////////////
+std::pair<int, int> PlotFrameDimensions(const std::filesystem::path& path);
+
+////////////////////////////////////////////////////////////
+/// @brief Separates the surface distance without discarding other encoding parameters.
+///
+/// @param encoding Encoding identifier to classify.
+/// @return Encoding family and distance; unchanged identifier and zero for other encodings.
+////////////////////////////////////////////////////////////
+std::pair<std::string, std::size_t> MetricEncodingGroup(const std::string& encoding);
+
+////////////////////////////////////////////////////////////
+/// @brief Extends the base palette by bisecting hue gaps instead of cycling colors.
+///
+/// @param index Zero-based color-group index.
+/// @return Hexadecimal RGB base color.
+////////////////////////////////////////////////////////////
+std::string MetricBaseColor(std::size_t index);
+
+////////////////////////////////////////////////////////////
+/// @brief Loads and validates an opaque or premultiplied four-byte PNG image.
+///
+/// @param path PNG file to decode.
+/// @return Owned Cairo image surface.
+////////////////////////////////////////////////////////////
+PlotFramesImage PlotFramesReadImage(const std::filesystem::path& path);
+
+////////////////////////////////////////////////////////////
+/// @brief Shares active decoded layers; expired layers are reloaded on demand.
+///
+/// Concurrent requests share one in-progress load. Completed registry entries are weak;
+/// callers own the mapped pixels and their backing file until the last consumer releases them.
+///
+/// @param cache Registry coordinating active loads and weak references to mapped pixels.
+/// @param path PNG layer to load.
+/// @param stagedBytes Accumulator updated with newly staged pixel bytes.
+/// @return Shared immutable layer pixels whose last release removes their backing file.
+////////////////////////////////////////////////////////////
+std::shared_ptr<const PlotHeaderCache::Storage::Pixels> PlotFramesLoadLayer(
+    PlotHeaderCache::Storage& cache,
+    const std::filesystem::path& path,
+    std::size_t& stagedBytes);
+
+////////////////////////////////////////////////////////////
+/// @brief Publishes a complete lossless PNG only after serialization succeeds.
+///
+/// @param image Complete image surface to encode.
+/// @param path PNG destination.
+/// @param encoding Optional accumulator for encoding seconds.
+/// @param publication Optional accumulator for publication seconds.
+/// @return Encoded PNG bytes.
+////////////////////////////////////////////////////////////
+std::string PlotFramesWriteImage(
+    cairo_surface_t* image,
+    const std::filesystem::path& path,
+    double* encoding = nullptr,
+    double* publication = nullptr);
+
+////////////////////////////////////////////////////////////
+/// @brief Converts a native row using the destination body's interpretation of alpha.
+///
+/// @param source Source native Cairo pixels.
+/// @param target Destination packed RGB or RGBA row.
+/// @param width Number of pixels in the row.
+/// @param format Source Cairo pixel format.
+/// @param channels Destination channel count.
+/// @param clamp Whether to clamp color channels during alpha conversion.
+////////////////////////////////////////////////////////////
+void PlotFramesConvertRow(
+    const std::uint32_t* source,
+    unsigned char* target,
+    int width,
+    cairo_format_t format,
+    int channels,
+    bool clamp);
+
+////////////////////////////////////////////////////////////
+/// @brief Encodes immutable layer rows directly, without a mutable composition canvas.
+///
+/// @param body Immutable graph-body pixels.
+/// @param header Immutable title-strip pixels.
+/// @param path Composed PNG destination.
+/// @param encoding Accumulator for encoding seconds.
+/// @param publication Accumulator for publication seconds.
+/// @return Encoded composite PNG bytes.
+////////////////////////////////////////////////////////////
+std::string PlotFramesWriteLayers(
+    const PlotHeaderCache::Storage::Pixels& body,
+    const PlotHeaderCache::Storage::Pixels& header,
+    const std::filesystem::path& path,
+    double& encoding,
+    double& publication);
 
 #endif  // VISUALIZATION_HELPERS_HPP

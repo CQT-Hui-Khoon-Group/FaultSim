@@ -6,7 +6,7 @@
 /// owns the selected `EncodingBase` implementation, and delegates construction,
 /// component expansion, aggregation, initialization, and execution to registered encodings.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -24,11 +24,11 @@
 #include <utility>
 #include <vector>
 
+#include "CliNR.hpp"
 #include "EncodingBase.hpp"
 #include "None.hpp"
 #include "RotatedSurfaceCode.hpp"
 #include "SteaneCode.hpp"
-#include "CliNR.hpp"
 
 ////////////////////////////////////////////////////////////
 /// @brief Encoding submodule names accepted by dynamic encoding construction.
@@ -62,11 +62,9 @@ class Encoding {
     /// @param simulatorIdentifier Registered quantum-simulator backend identifier.
     /// @throws std::invalid_argument if the encoding scheme is not implemented.
     ////////////////////////////////////////////////////////////
-    Encoding(
-        const std::string& encodingScheme,
-        const std::string& simulatorIdentifier = "StabilizerState");
+    Encoding(const std::string& encodingScheme, const std::string& simulatorIdentifier = "StabilizerState");
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Normalizes a registered encoding identifier through its derived argument formatter.
     ///
     /// Converts an encoding name or configuration into a standardized identifier string used for
@@ -75,12 +73,10 @@ class Encoding {
     /// @param encodingScheme Name or configuration of the encoding scheme.
     /// @param filesystemSafe Whether to sanitize the identifier for path usage.
     /// @return Canonical encoding identifier.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
-    static std::string ConstructEncodingIdentifier(
-        const std::string& encodingScheme,
-        bool filesystemSafe = false);
+    ////////////////////////////////////////////////////////////
+    static std::string ConstructEncodingIdentifier(const std::string& encodingScheme, bool filesystemSafe = false);
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Expands a possibly composite encoding configuration into per-simulation scheme strings.
     ///
     /// Registered encodings may expand a parent configuration using the concrete logical circuit and
@@ -91,22 +87,21 @@ class Encoding {
     /// @param circuitConfig Concrete circuit configuration used by this simulation.
     /// @param noiseRange Minimum and maximum physical-metric values and configured resolution.
     /// @return A vector of full encoding strings, one for each `Simulation` / concrete `Encoding` run.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     static std::vector<std::string> GetComponentEncodingSchemes(
         const std::string& encodingScheme,
         const std::string& circuitConfig,
         const std::tuple<double, double, std::size_t>& noiseRange);
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Whether the encoding scheme can reject sampled fault configurations.
     ///
     /// @param encodingScheme Full encoding configuration string.
     /// @return True when rejection statistics must be tracked for conditional estimators.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
-    static bool CheckRejectionSupport(
-        const std::string& encodingScheme);
+    ////////////////////////////////////////////////////////////
+    static bool CheckRejectionSupport(const std::string& encodingScheme);
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Combines per-component result matrices (from several child encodings) into one matrix.
     ///
     /// Used when a parent configuration maps to several runs that must be fused for collation or
@@ -123,7 +118,7 @@ class Encoding {
     /// @return One combined matrix, or the only component matrix unchanged.
     /// @throws std::invalid_argument If several components are supplied without a registered
     ///         aggregation policy.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     static std::vector<std::vector<double>> AggregateData(
         const std::string& parentEncodingScheme,
         const std::string& circuitConfig,
@@ -131,7 +126,7 @@ class Encoding {
         std::tuple<int, int, int> uncertaintyColumns = std::tuple<int, int, int>{-1, -1, -1},
         double confidenceLevel = 95.0);
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Extracts and formats sweep-factor information for encodings.
     ///
     /// This entry point is reserved for encoding sweep-factor extraction. The current
@@ -142,7 +137,7 @@ class Encoding {
     /// @param encodingAttribute Encoding attribute to be swept (e.g., "Distance").
     /// @return Pair of formatted attribute name and extracted encoding information when implemented.
     /// @throws std::invalid_argument For every currently registered encoding type.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     static std::pair<std::string, std::unordered_map<std::string, std::unordered_map<std::string, double>>> GetRelevantEncodingInfo(
         const std::vector<std::string>& encodingSchemes,
         const std::string& encodingAttribute);
@@ -180,9 +175,10 @@ class Encoding {
     ///
     /// Moves encoding implementation ownership into this wrapper.
     ///
+    /// @param other Encoding wrapper whose implementation is transferred.
     /// @return Reference to this Encoding object.
     ////////////////////////////////////////////////////////////
-    Encoding& operator=(Encoding&&) noexcept = default;
+    Encoding& operator=(Encoding&& other) noexcept = default;
 
     ////////////////////////////////////////////////////////////
     /// @brief Provides access to the underlying EncodingBase instance.
@@ -208,9 +204,9 @@ class Encoding {
     const EncodingBase& operator()() const;
 
   private:
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// Unique pointer to the encoding implementation.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::unique_ptr<EncodingBase> encodingBase;
 };
 

@@ -2,7 +2,11 @@
 /// @file Simulator.cpp
 /// @brief Runtime facade over stabilizer, statevector, and density-matrix backends.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Selects the configured backend and forwards state, gate, measurement and
+/// noise operations through SimulatorBase. Copying the facade clones its backend
+/// state rather than sharing a mutable quantum register.
+///
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -15,10 +19,7 @@
 
 #include <stdexcept>
 
-Simulator::Simulator(
-    const std::string& simulatorIdentifier,
-    const uint64_t numQubits,
-    std::mt19937 rng)
+Simulator::Simulator(const std::string& simulatorIdentifier, const uint64_t numQubits, std::mt19937 rng)
     : simulatorIdentifier(simulatorIdentifier) {
   if (simulatorIdentifier == "StabilizerState") {
     backend = std::make_unique<StabilizerState>(numQubits, std::move(rng));
@@ -34,8 +35,8 @@ Simulator::Simulator(
 }
 
 Simulator::Simulator(const Simulator& other)
-    : simulatorIdentifier(other.simulatorIdentifier),
-      backend(other.backend ? other.backend->Clone() : nullptr) {}
+    : simulatorIdentifier(other.simulatorIdentifier), backend(other.backend ? other.backend->Clone() : nullptr) {
+}
 
 Simulator& Simulator::operator=(const Simulator& other) {
   if (this == &other) {
@@ -50,8 +51,7 @@ Simulator& Simulator::operator=(const Simulator& other) {
   return *this;
 }
 
-void Simulator::ReseedMeasurementRNG(
-    const std::optional<std::uint64_t> seed) {
+void Simulator::ReseedMeasurementRNG(const std::optional<std::uint64_t> seed) {
   EnsureHasBackend();
   backend->ReseedMeasurementRNG(seed);
 }
@@ -62,8 +62,7 @@ bool Simulator::HasBackend() const noexcept {
 
 void Simulator::EnsureHasBackend() const {
   if (!backend) {
-    throw std::logic_error(
-        "Simulator: no backend (default-constructed, moved-from, or copied from empty)");
+    throw std::logic_error("Simulator: no backend (default-constructed, moved-from, or copied from empty)");
   }
 }
 
@@ -81,9 +80,7 @@ const std::string& Simulator::GetSimulatorIdentifier() const {
   return simulatorIdentifier;
 }
 
-std::string Simulator::ConstructSimulatorIdentifier(
-    const std::string& simulatorIdentifier,
-    bool filesystemSafe) {
+std::string Simulator::ConstructSimulatorIdentifier(const std::string& simulatorIdentifier, bool filesystemSafe) {
   if (!filesystemSafe) {
     return simulatorIdentifier;
   }

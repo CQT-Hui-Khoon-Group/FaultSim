@@ -6,7 +6,7 @@
 /// which apply noise to explicit gates and identities, with optional encoded
 /// preparation/readout noise and no implicit waiting-idle locations.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -14,8 +14,7 @@
 
 #include <Simulation/Noise/Noise.hpp>
 
-GateLevel::GateLevel(
-    const std::string& localizationArgs)
+GateLevel::GateLevel(const std::string& localizationArgs)
     : LocalizationBase(ConstructParameterizedIdentifier("GateLevel", NormalizeArgumentFormat(localizationArgs))) {
   requiresFaultTolerance = true;
 
@@ -27,14 +26,14 @@ GateLevel::GateLevel(
     normalizedArgs.resize(normalizedArgs.size() - spamSuffix.size());
   }
 
-  const auto [useTwoQubitChannelsFlag, singleQubitMultiplier, twoQubitMultiplier] = ParseTwoQubitChannelArguments(normalizedArgs);
+  const auto [useTwoQubitChannelsFlag, singleQubitMultiplier, twoQubitMultiplier] =
+      ParseTwoQubitChannelArguments(normalizedArgs);
   useTwoQubitChannels = useTwoQubitChannelsFlag;
   singleQubitPhysicalMetricMultiplier = singleQubitMultiplier;
   twoQubitPhysicalMetricMultiplier = twoQubitMultiplier;
 }
 
-std::string GateLevel::NormalizeArgumentFormat(
-    const std::string& localizationArgs) {
+std::string GateLevel::NormalizeArgumentFormat(const std::string& localizationArgs) {
   std::string multiplierArgs = RemoveWhitespace(localizationArgs);
   const std::string spamSuffix = "|SPAM";
   const bool hasSPAM = multiplierArgs.ends_with(spamSuffix);
@@ -46,16 +45,15 @@ std::string GateLevel::NormalizeArgumentFormat(
   return NormalizeTwoQubitChannelArgumentFormat(multiplierArgs) + (hasSPAM ? spamSuffix : "");
 }
 
-void GateLevel::Initialize(
-    const Encoding& encoding,
-    const Noise& noise) {
+void GateLevel::Initialize(const Encoding& encoding, const Noise& noise) {
   encodedLocalizedInfo.clear();
   encodedLocalizedMultipliers.clear();
   encodedLocalizedFaultProbabilities.clear();
 
   if (noise.GetChannelCount() != 1) {
     throw std::invalid_argument(
-        "GateLevel::Initialize: built-in localization requires exactly one configured channel; use LocalizationFile for heterogeneous channel assignment.");
+        "GateLevel::Initialize: built-in localization requires exactly one configured channel; use LocalizationFile "
+        "for heterogeneous channel assignment.");
   }
   constexpr uint8_t channelIndex = 0;
 
@@ -84,8 +82,7 @@ void GateLevel::Initialize(
           for (std::size_t i = 0; i < qubits.size(); i++) {
             circuitLocation.qubits.clear();
 
-            if (useTwoQubitChannels &&
-                TWO_QUBIT_OPERATIONS.contains(operation)) {
+            if (useTwoQubitChannels && TWO_QUBIT_OPERATIONS.contains(operation)) {
               circuitLocation.qubits.push_back(qubits[i]);
               circuitLocation.qubits.push_back(qubits[i + 1]);
               i++;
@@ -112,9 +109,7 @@ void GateLevel::Initialize(
   ConstructNoisePlacementMap(noise);
 }
 
-bool GateLevel::IsNoisyOperation(
-    const CircuitLocation circuitLocation,
-    const std::string& operationLevel) const {
+bool GateLevel::IsNoisyOperation(const CircuitLocation circuitLocation, const std::string& operationLevel) const {
   if (!circuitLocation.operationType.empty()) {
     const char operationPrefix = circuitLocation.operationType[0];
     if (operationPrefix == 'M' || operationPrefix == 'R') {

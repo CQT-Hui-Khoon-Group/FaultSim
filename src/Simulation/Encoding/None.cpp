@@ -1,7 +1,16 @@
 ////////////////////////////////////////////////////////////
 /// @file None.cpp
 /// @brief Trivial pass-through encoding implementation.
+///
+/// Executes logical circuits without an error-correcting encoding. Preparation,
+/// noise application and observable evaluation still use the common simulator
+/// interfaces so unencoded results can be compared with encoded experiments.
+///
+/// Author: Mark Myers II with the aid of Codex
+/// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
+
+#include "None.hpp"
 
 #include <Simulation/Configurator/Configurator.hpp>
 #include <Simulation/Decoding/Decoding.hpp>
@@ -12,23 +21,18 @@
 #include <Simulation/Utility/Utility.hpp>
 #include <Simulation/Visualization/CircuitVisualization.hpp>
 
-#include "None.hpp"
-
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <set>
 #include <stdexcept>
 
-None::None(
-    const std::string& encodingArgs,
-    const std::string& simulatorIdentifier)
+None::None(const std::string& encodingArgs, const std::string& simulatorIdentifier)
     : EncodingBase("None", simulatorIdentifier) {
   (void)None::NormalizeArgumentFormat(encodingArgs);
 }
 
-EncodingRunResult None::Run(
-    Noise& noise, Decoding& decoding, const std::string& simulatorIdentifier) {
+EncodingRunResult None::Run(Noise& noise, Decoding& decoding, const std::string& simulatorIdentifier) {
   return RunImpl<false>(noise, decoding, simulatorIdentifier, nullptr);
 }
 
@@ -61,7 +65,10 @@ CircuitExecutionTrace None::TraceFaultConfiguration(
 
 template <bool recordExecution>
 EncodingRunResult None::RunImpl(
-    Noise& noise, Decoding& decoding, const std::string& simulatorIdentifier, CircuitExecutionTrace* trace) {
+    Noise& noise,
+    Decoding& decoding,
+    const std::string& simulatorIdentifier,
+    CircuitExecutionTrace* trace) {
   (void)(decoding);
   if (uninitialized) {
     throw std::runtime_error("None must be initialized before running");
@@ -93,7 +100,7 @@ EncodingRunResult None::RunImpl(
     }
     const auto& prepared = *preparedEncodedCircuits.at(initialization);
     const std::uint64_t numEncodedQubits = encodedQubitCount;
-    const auto attemptSeed = recordExecution ? *trace->seed : GenerateTrialSeed();
+    const auto attemptSeed = (recordExecution ? *trace->seed : GenerateTrialSeed());
     trialData.randomSeed = attemptSeed;
     Simulator state;
 
@@ -136,7 +143,7 @@ EncodingRunResult None::RunImpl(
           trialSample = ComputeSampleFidelity(initialization, logicalQubits, measurementRegister);
         } else {
           trialSample = ComputeSampleObservableExpectation(observable, measurementRegister);
-          const int eigenspaceSign = observable.first ? -1 : 1;
+          const int eigenspaceSign = (observable.first ? -1 : 1);
           trialSample = std::abs(1.0 + (eigenspaceSign * trialSample)) / 2.0;
         }
       } else if (observable.second.empty()) {
@@ -147,14 +154,15 @@ EncodingRunResult None::RunImpl(
         trialSample = ComputeSampleFidelity(initialization, logicalQubits, measurementRegister);
       } else {
         const double pauliExpectation = state().PeekPauliExpectation(observable);
-        const int eigenspaceSign = observable.first ? -1 : 1;
+        const int eigenspaceSign = (observable.first ? -1 : 1);
         trialSample = std::abs(1.0 + eigenspaceSign * pauliExpectation) / 2.0;
       }
 
       trialData.trialExpectation = trialSample;
       results.acceptedTrials[NATIVE_DECODER_IDENTIFIER][circuitConfig] = trialData;
       if constexpr (recordExecution) {
-        if (circuitConfig == trace->circuitConfig) return results;
+        if (circuitConfig == trace->circuitConfig)
+          return results;
       }
     }
   }
@@ -162,8 +170,7 @@ EncodingRunResult None::RunImpl(
   return results;
 }
 
-void None::EncodeCircuit(
-    Noise& noise) {
+void None::EncodeCircuit(Noise& noise) {
   (void)(noise);
   const auto& logicalCircuitRef = logicalCircuit;
   const auto& logicalQubitsRef = logicalQubits;
@@ -278,8 +285,7 @@ std::unique_ptr<EncodingBase> None::Clone() const {
   return std::make_unique<None>(*this);
 }
 
-std::string None::NormalizeArgumentFormat(
-    const std::string& encodingArgs) {
+std::string None::NormalizeArgumentFormat(const std::string& encodingArgs) {
   if (!encodingArgs.empty()) {
     throw std::invalid_argument("None: Invalid encoding arguments : " + encodingArgs);
   }

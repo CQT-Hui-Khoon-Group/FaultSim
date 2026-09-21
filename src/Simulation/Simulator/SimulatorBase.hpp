@@ -2,22 +2,28 @@
 /// @file SimulatorBase.hpp
 /// @brief Shared simulator API and Clifford gate composition logic.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Defines common gate dispatch, measurement bookkeeping and execution tracing
+/// for all backends. Composite operations expand through the same ordered execution
+/// path so batch behavior, seeded replay and recorded operations remain consistent.
+///
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
 #ifndef SIMULATOR_BASE_HPP
 #define SIMULATOR_BASE_HPP
 
-#include <Simulation/Utility/Utility.hpp>
 #include <Simulation/Simulator/OutcomeAnalysis.hpp>
+#include <Simulation/Utility/Utility.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <limits>
 #include <map>
 #include <memory>
 #include <optional>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <typeindex>
 #include <unordered_map>
@@ -50,131 +56,163 @@ class SimulatorBase {
     ////////////////////////////////////////////////////////////
     /// @struct PreparedOperation
     /// @brief One operation with resolved targets and optional direct gate dispatch.
+    ///
+    /// Target IDs belong to the prepared circuit's register mapping. The retained
+    /// label permits generic execution when no direct backend gate is available.
     ////////////////////////////////////////////////////////////
     struct PreparedOperation {
-      ////////////////////////////////////////////////////////////
-      /// @brief Original label used for generic dispatch and diagnostics.
-      ////////////////////////////////////////////////////////////
-      std::string operation;
-      ////////////////////////////////////////////////////////////
-      /// @brief Ordered simulator target IDs, including repetitions.
-      ////////////////////////////////////////////////////////////
-      std::vector<std::uint64_t> qubits;
-      ////////////////////////////////////////////////////////////
-      /// @brief Direct gate function; null selects generic dispatch.
-      ////////////////////////////////////////////////////////////
-      PreparedGateFunction gate = nullptr;
-      ////////////////////////////////////////////////////////////
-      /// @brief Zero-based operation index, unique within the owning prepared circuit.
-      ////////////////////////////////////////////////////////////
-      std::size_t index = 0;
+        ////////////////////////////////////////////////////////////
+        /// @brief Original label used for generic dispatch and diagnostics.
+        ////////////////////////////////////////////////////////////
+        std::string operation;
+
+        ////////////////////////////////////////////////////////////
+        /// @brief Ordered simulator target IDs, including repetitions.
+        ////////////////////////////////////////////////////////////
+        std::vector<std::uint64_t> qubits;
+
+        ////////////////////////////////////////////////////////////
+        /// @brief Direct gate function; null selects generic dispatch.
+        ////////////////////////////////////////////////////////////
+        PreparedGateFunction gate = nullptr;
+
+        ////////////////////////////////////////////////////////////
+        /// @brief Zero-based operation index, unique within the owning prepared circuit.
+        ////////////////////////////////////////////////////////////
+        std::size_t index = 0;
     };
 
   public:
     ////////////////////////////////////////////////////////////
     /// @struct ExecutionOperation
     /// @brief Gate, sampled fault, or direct channel at a physical execution cycle.
+    ///
+    /// The record preserves execution order and placement without adding circuit cycles
+    /// for noise. Rendering may group operations visually but must retain that order.
     ////////////////////////////////////////////////////////////
     struct ExecutionOperation {
         ////////////////////////////////////////////////////////////
         /// @brief Execution cycle, including ideal operations.
         ////////////////////////////////////////////////////////////
         std::uint64_t cycle = 0;
+
         ////////////////////////////////////////////////////////////
         /// @brief Original operation label.
         ////////////////////////////////////////////////////////////
         std::string label;
+
         ////////////////////////////////////////////////////////////
         /// @brief Ordered physical targets; control first for controlled gates.
         ////////////////////////////////////////////////////////////
         std::vector<QubitCoordinates> qubits;
+
         ////////////////////////////////////////////////////////////
         /// @brief Whether the operation belongs to ideal evolution.
         ////////////////////////////////////////////////////////////
         bool ideal = false;
+
         ////////////////////////////////////////////////////////////
         /// @brief Noise placement: -1 before, +1 after, or zero for an ordinary gate.
         ////////////////////////////////////////////////////////////
         int faultSlot = 0;
     };
+
     ////////////////////////////////////////////////////////////
     /// @struct ExecutionMeasurement
     /// @brief Measurement occurrence with its pre-collapse outcome probability.
+    ///
+    /// Probability describes this occurrence conditional on the preceding history,
+    /// not the probability of the complete trial or its final acceptance.
     ////////////////////////////////////////////////////////////
     struct ExecutionMeasurement {
         ////////////////////////////////////////////////////////////
         /// @brief Execution cycle of the measurement.
         ////////////////////////////////////////////////////////////
         std::uint64_t cycle = 0;
+
         ////////////////////////////////////////////////////////////
         /// @brief Physical coordinate measured.
         ////////////////////////////////////////////////////////////
         QubitCoordinates qubit;
+
         ////////////////////////////////////////////////////////////
         /// @brief Measured Pauli basis.
         ////////////////////////////////////////////////////////////
         char basis = 'Z';
+
         ////////////////////////////////////////////////////////////
         /// @brief Selected eigenvalue, +1 or -1.
         ////////////////////////////////////////////////////////////
         std::int8_t eigenvalue = 1;
+
         ////////////////////////////////////////////////////////////
         /// @brief Conditional probability of this eigenvalue before collapse.
         ////////////////////////////////////////////////////////////
         double probability = 1.0;
+
         ////////////////////////////////////////////////////////////
         /// @brief Whether the protocol explicitly selected a random branch.
         ////////////////////////////////////////////////////////////
         bool conditioned = false;
+
         ////////////////////////////////////////////////////////////
         /// @brief Whether the measurement implements a reset.
         ////////////////////////////////////////////////////////////
         bool reset = false;
     };
+
     ////////////////////////////////////////////////////////////
     /// @struct ExecutionRecord
     /// @brief Borrowed diagnostic sink independent of measurement conditioning.
+    ///
+    /// Attaching a sink records ordinary execution; it does not select branches.
+    /// The owner must keep it alive until every simulator using it has finished.
     ////////////////////////////////////////////////////////////
     struct ExecutionRecord {
         ////////////////////////////////////////////////////////////
         /// @brief First execution cycle after attaching this record, excluding cached preparation history.
         ////////////////////////////////////////////////////////////
         std::uint64_t firstCycle = 0;
+
         ////////////////////////////////////////////////////////////
         /// @brief Gates and sampled faults or direct channels in execution order.
         ////////////////////////////////////////////////////////////
         std::vector<ExecutionOperation> operations;
+
         ////////////////////////////////////////////////////////////
         /// @brief Completed measurement occurrences in execution order.
         ////////////////////////////////////////////////////////////
         std::vector<ExecutionMeasurement> measurements;
+
         ////////////////////////////////////////////////////////////
         /// @brief Exclusive end of recorded evolution, including cycles without operations.
         ////////////////////////////////////////////////////////////
         std::uint64_t endCycle = 0;
     };
+
     ////////////////////////////////////////////////////////////
     /// @brief Attaches a borrowed sink; null disables diagnostic recording.
+    ///
     /// The sink must outlive all executing simulator copies that reference it.
+    ///
+    /// @param record Execution sink; null disables recording.
     ////////////////////////////////////////////////////////////
-    void SetExecutionRecord(
-        ExecutionRecord* record) {
-      if (record && record->operations.empty() && record->measurements.empty() && record->endCycle == 0) {
-        record->firstCycle = cycleIndex;
-        record->endCycle = cycleIndex;
-      }
-      executionRecord = record;
-    }
+    void SetExecutionRecord(ExecutionRecord* record);
+
     ////////////////////////////////////////////////////////////
     /// @brief Returns whether execution recording is enabled.
+    ///
+    /// @return True when execution recording has an attached sink.
     ////////////////////////////////////////////////////////////
-    bool ExecutionRecordingActive() const {
-      return executionRecord != nullptr;
-    }
+    bool ExecutionRecordingActive() const;
+
     ////////////////////////////////////////////////////////////
     /// @brief Returns the registered physical coordinates in simulator-ID order.
+    ///
+    /// @return Registered physical coordinates in simulator index order.
     ////////////////////////////////////////////////////////////
     std::vector<QubitCoordinates> GetRegisteredQubits() const;
+
     ////////////////////////////////////////////////////////////
     /// @class PreparedCircuit
     /// @brief Executable circuit shared as immutable data after preparation.
@@ -189,21 +227,25 @@ class SimulatorBase {
         /// @brief Releases common and backend-specific instruction storage.
         ////////////////////////////////////////////////////////////
         virtual ~PreparedCircuit() = default;
+
       private:
         ////////////////////////////////////////////////////////////
         /// @brief Allows the simulator to prepare and execute the private instruction storage.
         ////////////////////////////////////////////////////////////
         friend class SimulatorBase;
+
         ////////////////////////////////////////////////////////////
         /// @brief Execution cycle, then participating layout group, then ordered operations.
         ///
         /// Groups retain input layout order; layouts ending before a cycle contribute no group.
         ////////////////////////////////////////////////////////////
         std::vector<std::vector<std::vector<PreparedOperation>>> cycles;
+
         ////////////////////////////////////////////////////////////
         /// @brief Required (coordinate, simulator ID) pairs, ordered by numeric ID.
         ////////////////////////////////////////////////////////////
         std::vector<std::pair<QubitCoordinates, std::uint64_t>> mapping;
+
         ////////////////////////////////////////////////////////////
         /// @brief Concrete backend type that prepared this circuit.
         ////////////////////////////////////////////////////////////
@@ -267,7 +309,11 @@ class SimulatorBase {
     /// @param noise Localized channels or schedule resolving sampled faults.
     /// @throws std::invalid_argument If backend, mapping, or register size is incompatible.
     ////////////////////////////////////////////////////////////
-    virtual void Evolve(const PreparedCircuit& circuit, const SampledFaultConfiguration& faultConfiguration, const Noise& noise) = 0;
+    virtual void Evolve(
+        const PreparedCircuit& circuit,
+        const SampledFaultConfiguration& faultConfiguration,
+        const Noise& noise) = 0;
+
     ////////////////////////////////////////////////////////////
     /// @struct MeasurementResult
     /// @brief One conditioned or sampled Pauli-measurement result.
@@ -277,43 +323,42 @@ class SimulatorBase {
     /// branch-decision index; deterministic measurements have no branch index.
     ////////////////////////////////////////////////////////////
     struct MeasurementResult {
-      ////////////////////////////////////////////////////////////
-      /// @brief Selected Pauli-measurement eigenvalue, either +1 or -1.
-      ////////////////////////////////////////////////////////////
-      std::int8_t measurementEigenvalue = 1;
+        ////////////////////////////////////////////////////////////
+        /// @brief Selected Pauli-measurement eigenvalue, either +1 or -1.
+        ////////////////////////////////////////////////////////////
+        std::int8_t measurementEigenvalue = 1;
 
-      ////////////////////////////////////////////////////////////
-      /// @brief Probability of the +1 Pauli eigenvalue before collapse.
-      ////////////////////////////////////////////////////////////
-      double plusProbability = 1.0;
+        ////////////////////////////////////////////////////////////
+        /// @brief Probability of the +1 Pauli eigenvalue before collapse.
+        ////////////////////////////////////////////////////////////
+        double plusProbability = 1.0;
 
-      ////////////////////////////////////////////////////////////
-      /// @brief Probability of the -1 Pauli eigenvalue before collapse.
-      ////////////////////////////////////////////////////////////
-      double minusProbability = 0.0;
+        ////////////////////////////////////////////////////////////
+        /// @brief Probability of the -1 Pauli eigenvalue before collapse.
+        ////////////////////////////////////////////////////////////
+        double minusProbability = 0.0;
 
-      ////////////////////////////////////////////////////////////
-      /// @brief Random-branch decision consumed by this measurement, when applicable.
-      ////////////////////////////////////////////////////////////
-      std::optional<std::size_t> branchDecisionIndex;
+        ////////////////////////////////////////////////////////////
+        /// @brief Random-branch decision consumed by this measurement, when applicable.
+        ////////////////////////////////////////////////////////////
+        std::optional<std::size_t> branchDecisionIndex;
 
-      ////////////////////////////////////////////////////////////
-      /// @brief Whether this measurement was performed internally to implement a reset.
-      ////////////////////////////////////////////////////////////
-      bool resetMeasurement = false;
+        ////////////////////////////////////////////////////////////
+        /// @brief Whether this measurement was performed internally to implement a reset.
+        ////////////////////////////////////////////////////////////
+        bool resetMeasurement = false;
 
-      ////////////////////////////////////////////////////////////
-      /// @brief Symbolic occurrence when outcome analysis is active, including deterministic results.
-      ////////////////////////////////////////////////////////////
-      std::optional<std::size_t> symbolicOutcomeId;
+        ////////////////////////////////////////////////////////////
+        /// @brief Symbolic occurrence when outcome analysis is active, including deterministic results.
+        ////////////////////////////////////////////////////////////
+        std::optional<std::size_t> symbolicOutcomeId;
 
-      ////////////////////////////////////////////////////////////
-      /// @brief Returns whether this recorded result has a random-branch index.
-      /// @return True when an active recording session assigned a random branch decision.
-      ////////////////////////////////////////////////////////////
-      bool IsRandom() const {
-        return branchDecisionIndex.has_value();
-      }
+        ////////////////////////////////////////////////////////////
+        /// @brief Returns whether this recorded result has a random-branch index.
+        ///
+        /// @return True when an active recording session assigned a random branch decision.
+        ////////////////////////////////////////////////////////////
+        bool IsRandom() const;
     };
 
     ////////////////////////////////////////////////////////////
@@ -337,8 +382,7 @@ class SimulatorBase {
     ///
     /// @param seed Optional explicit 64-bit seed.
     ////////////////////////////////////////////////////////////
-    virtual void ReseedMeasurementRNG(
-        std::optional<std::uint64_t> seed = std::nullopt) = 0;
+    virtual void ReseedMeasurementRNG(std::optional<std::uint64_t> seed = std::nullopt) = 0;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the number of backend-allocated qubits.
@@ -366,7 +410,8 @@ class SimulatorBase {
     ///
     /// @return Recorded measurement outcomes by cycle and logical qubit coordinate.
     ////////////////////////////////////////////////////////////
-    virtual const std::map<std::uint64_t, std::unordered_map<QubitCoordinates, std::int8_t>>& GetMeasurementRegister() const;
+    virtual const std::map<std::uint64_t, std::unordered_map<QubitCoordinates, std::int8_t>>& GetMeasurementRegister()
+        const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Starts recording measurement probabilities and optionally conditioning branches.
@@ -377,8 +422,7 @@ class SimulatorBase {
     ///
     /// @param measurementEigenvalues Ordered requested eigenvalues for random measurements.
     ////////////////////////////////////////////////////////////
-    void BeginConditionedMeasurements(
-        std::vector<std::int8_t> measurementEigenvalues = {});
+    void BeginConditionedMeasurements(std::vector<std::int8_t> measurementEigenvalues = {});
 
     ////////////////////////////////////////////////////////////
     /// @brief Ends conditioned-measurement recording and returns the recorded results.
@@ -791,37 +835,51 @@ class SimulatorBase {
     /// @brief Optional per-instance symbolic state; only stabilizer execution enables it.
     ////////////////////////////////////////////////////////////
     std::optional<OutcomeAnalysis> outcomeAnalysis;
+
     ////////////////////////////////////////////////////////////
     /// @brief Optional borrowed diagnostic sink, null during normal simulation.
     ////////////////////////////////////////////////////////////
     ExecutionRecord* executionRecord = nullptr;
+
     ////////////////////////////////////////////////////////////
     /// @brief Records prepared instructions and their sampled faults or direct channels.
     ///
     /// Called at evolution boundaries only when recording is active.
+    ///
     /// @param circuit Prepared instructions being executed.
     /// @param faults Fixed faults; null selects direct channels when noise is supplied.
     /// @param noise Localized noise model; null marks ideal evolution.
     /// @param firstNoiseCycle Starting index in the localized noisy schedule.
     ////////////////////////////////////////////////////////////
-    void RecordExecution(const PreparedCircuit& circuit, const SampledFaultConfiguration* faults = nullptr, const Noise* noise = nullptr, std::uint64_t firstNoiseCycle = 0);
+    void RecordExecution(
+        const PreparedCircuit& circuit,
+        const SampledFaultConfiguration* faults = nullptr,
+        const Noise* noise = nullptr,
+        std::uint64_t firstNoiseCycle = 0);
+
     ////////////////////////////////////////////////////////////
     /// @brief Appends readable ideal instructions at the current execution position.
+    ///
+    /// @param circuit Operation layout to append to the active execution record.
     ////////////////////////////////////////////////////////////
     void RecordExecution(const CircuitLayout& circuit);
+
     ////////////////////////////////////////////////////////////
     /// @brief Prepares borrowed layouts without constructing copies of their cycles.
     ///
     /// @param layouts Layout pointers valid for this synchronous call.
     /// @return Immutable prepared circuit.
     ////////////////////////////////////////////////////////////
-    std::shared_ptr<const PreparedCircuit> PrepareCircuitLayouts(const std::vector<const CircuitLayout*>& layouts) const;
+    std::shared_ptr<const PreparedCircuit> PrepareCircuitLayouts(
+        const std::vector<const CircuitLayout*>& layouts) const;
+
     ////////////////////////////////////////////////////////////
     /// @brief Allocates the backend's prepared circuit container.
     ///
     /// @return Mutable container used only while preparing instructions.
     ////////////////////////////////////////////////////////////
     virtual std::shared_ptr<PreparedCircuit> CreatePreparedCircuit() const;
+
     ////////////////////////////////////////////////////////////
     /// @brief Adds backend-specific targets for a resolved operation.
     ///
@@ -831,6 +889,7 @@ class SimulatorBase {
     /// @param operation Resolved operation with a unique storage index.
     ////////////////////////////////////////////////////////////
     virtual void PrepareBackendOperation(PreparedCircuit& circuit, const PreparedOperation& operation) const;
+
     ////////////////////////////////////////////////////////////
     /// @brief Executes a resolved operation through direct or generic dispatch.
     ///
@@ -838,7 +897,11 @@ class SimulatorBase {
     /// @param operation Operation to execute.
     /// @param measurements Receives outcomes for the original instruction cycle.
     ////////////////////////////////////////////////////////////
-    virtual void ApplyPreparedOperation(const PreparedCircuit& circuit, const PreparedOperation& operation, std::unordered_map<std::uint64_t, std::int8_t>& measurements);
+    virtual void ApplyPreparedOperation(
+        const PreparedCircuit& circuit,
+        const PreparedOperation& operation,
+        std::unordered_map<std::uint64_t, std::int8_t>& measurements);
+
     ////////////////////////////////////////////////////////////
     /// @brief Checks prepared backend, coordinate IDs, and register capacity before execution.
     ///
@@ -846,6 +909,7 @@ class SimulatorBase {
     /// @throws std::invalid_argument If the concrete backend or any required coordinate/ID differs.
     ////////////////////////////////////////////////////////////
     void ValidatePreparedCircuit(const PreparedCircuit& circuit) const;
+
     ////////////////////////////////////////////////////////////
     /// @brief Returns the number of interleaved execution cycles.
     ///
@@ -853,6 +917,7 @@ class SimulatorBase {
     /// @return Execution depth.
     ////////////////////////////////////////////////////////////
     static std::size_t PreparedCircuitDepth(const PreparedCircuit& circuit);
+
     ////////////////////////////////////////////////////////////
     /// @brief Executes one prepared cycle while retaining per-layout measurement handling.
     ///
@@ -862,6 +927,7 @@ class SimulatorBase {
     /// @param index Execution cycle index within the prepared circuit.
     ////////////////////////////////////////////////////////////
     void ApplyPreparedCycle(const PreparedCircuit& circuit, std::size_t index);
+
     ////////////////////////////////////////////////////////////
     /// @brief Resolves built-in nonmeasurement, nonreset operations.
     ///
@@ -869,6 +935,7 @@ class SimulatorBase {
     /// @return Gate function, or null for generic dispatch.
     ////////////////////////////////////////////////////////////
     static PreparedGateFunction ResolvePreparedGate(const std::string& operation);
+
     ////////////////////////////////////////////////////////////
     /// @brief Resolves a 64-bit seed and applies it to a 32-bit Mersenne Twister.
     ///
@@ -888,24 +955,25 @@ class SimulatorBase {
     /// @brief Backend-independent decision prepared for one pending measurement.
     ////////////////////////////////////////////////////////////
     struct MeasurementControl {
-      ////////////////////////////////////////////////////////////
-      /// @brief Requested eigenvalue, or no value when this measurement should be sampled.
-      ////////////////////////////////////////////////////////////
-      std::optional<std::int8_t> forcedMeasurementEigenvalue;
+        ////////////////////////////////////////////////////////////
+        /// @brief Requested eigenvalue, or no value when this measurement should be sampled.
+        ////////////////////////////////////////////////////////////
+        std::optional<std::int8_t> forcedMeasurementEigenvalue;
 
-      ////////////////////////////////////////////////////////////
-      /// @brief Whether the measurement is internal to a reset operation.
-      ////////////////////////////////////////////////////////////
-      bool resetMeasurement = false;
+        ////////////////////////////////////////////////////////////
+        /// @brief Whether the measurement is internal to a reset operation.
+        ////////////////////////////////////////////////////////////
+        bool resetMeasurement = false;
 
-      ////////////////////////////////////////////////////////////
-      /// @brief Random-branch index, present only while a session is active.
-      ////////////////////////////////////////////////////////////
-      std::optional<std::size_t> branchDecisionIndex;
+        ////////////////////////////////////////////////////////////
+        /// @brief Random-branch index, present only while a session is active.
+        ////////////////////////////////////////////////////////////
+        std::optional<std::size_t> branchDecisionIndex;
     };
 
     ////////////////////////////////////////////////////////////
     /// @brief Whether conditioned-measurement recording is currently active.
+    ///
     /// @return True between matching begin/end calls.
     ////////////////////////////////////////////////////////////
     bool ConditionedMeasurementsActive() const;
@@ -917,9 +985,7 @@ class SimulatorBase {
     /// @param minusProbability Probability of the -1 Pauli eigenvalue.
     /// @return Control information for the backend measurement primitive.
     ////////////////////////////////////////////////////////////
-    MeasurementControl PrepareMeasurement(
-        double plusProbability,
-        double minusProbability);
+    MeasurementControl PrepareMeasurement(double plusProbability, double minusProbability);
 
     ////////////////////////////////////////////////////////////
     /// @brief Records a completed measurement and returns its FaultSim sign encoding.
@@ -948,8 +1014,7 @@ class SimulatorBase {
     ////////////////////////////////////////////////////////////
     /// @brief Machine-scale cutoff separating numerical residue from an available branch.
     ////////////////////////////////////////////////////////////
-    static constexpr double MEASUREMENT_BRANCH_TOLERANCE =
-        64.0 * std::numeric_limits<double>::epsilon();
+    static constexpr double MEASUREMENT_BRANCH_TOLERANCE = 64.0 * std::numeric_limits<double>::epsilon();
 
     ////////////////////////////////////////////////////////////
     /// @brief Resolves a coordinate to a backend qubit ID, registering it if needed.
@@ -1010,4 +1075,46 @@ class SimulatorBase {
     std::size_t resetMeasurementDepth = 0;
 };
 
-#endif // SIMULATOR_BASE_HPP
+////////////////////////////////////////////////////////////
+/// @brief Whether any physical target occurs more than once in an ordered batch.
+///
+/// Small batches avoid allocation; larger batches use a linear-time hash lookup.
+///
+/// @param targets Flattened physical target indices in batch order.
+/// @return True when a target occurs more than once.
+////////////////////////////////////////////////////////////
+bool HasRepeatedOperationTargets(const std::vector<std::uint64_t>& targets);
+
+////////////////////////////////////////////////////////////
+/// @brief Validates complete, non-self pairs before execution; different pairs may overlap.
+///
+/// @throws std::invalid_argument If a pair is incomplete or uses the same target twice.
+///
+/// @param targets Flattened pairs of physical target indices to validate.
+////////////////////////////////////////////////////////////
+void ValidateOperationPairs(const std::vector<std::uint64_t>& targets);
+
+////////////////////////////////////////////////////////////
+/// @brief Runs complete one- or two-qubit occurrences in order when their supports overlap.
+///
+/// Returns false without executing disjoint batches, leaving their existing fast path intact.
+///
+/// @param targets Ordered physical targets, grouped into consecutive occurrences.
+/// @param width One for single-qubit operations or two for paired operations.
+/// @param apply Callback applying one complete occurrence, not one decomposition primitive.
+/// @return Whether the overlapping batch was executed.
+////////////////////////////////////////////////////////////
+template <typename Apply>
+bool ApplySequentiallyIfOverlapping(const std::vector<std::uint64_t>& targets, std::size_t width, Apply apply) {
+  if (width == 2)
+    ValidateOperationPairs(targets);
+  else if (width != 1)
+    throw std::invalid_argument("Unsupported operation batch width.");
+  if (!HasRepeatedOperationTargets(targets))
+    return false;
+  for (std::size_t i = 0; i < targets.size(); i += width)
+    apply(std::vector<std::uint64_t>(targets.begin() + i, targets.begin() + i + width));
+  return true;
+}
+
+#endif  // SIMULATOR_BASE_HPP

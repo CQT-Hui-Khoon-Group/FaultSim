@@ -2,12 +2,16 @@
 /// @file Serialization.cpp
 /// @brief Binary varint and operation-label table serialization helpers.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Encodes the shared binary fields used by saved trials and derived caches.
+/// Primitive native-value I/O, compact unsigned integers and operation-label tables
+/// are separated from higher-level record ownership and compression.
+///
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
-#include <Simulation/Utility/Serialization.hpp>
 #include <Simulation/Utility/Operations.hpp>
+#include <Simulation/Utility/Serialization.hpp>
 #include <Simulation/Utility/Strings.hpp>
 
 #include <algorithm>
@@ -21,9 +25,7 @@
 #include <utility>
 #include <vector>
 
-void WriteVarUint(
-    std::ostream& out,
-    std::uint64_t value) {
+void WriteVarUint(std::ostream& out, std::uint64_t value) {
   while (value >= 0x80U) {
     const std::uint8_t byte = static_cast<std::uint8_t>(value) | 0x80U;
     out.put(static_cast<char>(byte));
@@ -32,9 +34,7 @@ void WriteVarUint(
   out.put(static_cast<char>(static_cast<std::uint8_t>(value)));
 }
 
-bool ReadVarUint(
-    std::istream& in,
-    std::uint64_t& value) {
+bool ReadVarUint(std::istream& in, std::uint64_t& value) {
   value = 0;
   int shift = 0;
   while (shift < 64) {
@@ -55,9 +55,7 @@ bool ReadVarUint(
   return false;
 }
 
-void WriteBinaryString(
-    std::ostream& out,
-    const std::string& value) {
+void WriteBinaryString(std::ostream& out, const std::string& value) {
   const auto size = static_cast<std::uint64_t>(value.size());
   WriteBinaryPod(out, size);
   if (!value.empty()) {
@@ -65,9 +63,7 @@ void WriteBinaryString(
   }
 }
 
-std::string ReadBinaryString(
-    std::istream& in,
-    const std::filesystem::path& path) {
+std::string ReadBinaryString(std::istream& in, const std::filesystem::path& path) {
   const auto size = ReadBinaryPod<std::uint64_t>(in, path);
   std::string value(size, '\0');
   if (size > 0) {
@@ -79,9 +75,7 @@ std::string ReadBinaryString(
   return value;
 }
 
-void WriteBinaryQubitCoordinates(
-    std::ostream& out,
-    const QubitCoordinates& qubit) {
+void WriteBinaryQubitCoordinates(std::ostream& out, const QubitCoordinates& qubit) {
   const auto size = static_cast<std::uint64_t>(qubit.size());
   WriteBinaryPod(out, size);
   for (const auto coordinate : qubit) {
@@ -89,9 +83,7 @@ void WriteBinaryQubitCoordinates(
   }
 }
 
-QubitCoordinates ReadBinaryQubitCoordinates(
-    std::istream& in,
-    const std::filesystem::path& path) {
+QubitCoordinates ReadBinaryQubitCoordinates(std::istream& in, const std::filesystem::path& path) {
   const auto size = ReadBinaryPod<std::uint64_t>(in, path);
   QubitCoordinates qubit;
   qubit.reserve(size);
@@ -101,9 +93,7 @@ QubitCoordinates ReadBinaryQubitCoordinates(
   return qubit;
 }
 
-void WriteBinaryCircuitLocation(
-    std::ostream& out,
-    const CircuitLocation& location) {
+void WriteBinaryCircuitLocation(std::ostream& out, const CircuitLocation& location) {
   WriteBinaryPod(out, location.cycleIndex);
   WriteBinaryString(out, location.operationType);
   const auto qubitCount = static_cast<std::uint64_t>(location.qubits.size());
@@ -113,9 +103,7 @@ void WriteBinaryCircuitLocation(
   }
 }
 
-CircuitLocation ReadBinaryCircuitLocation(
-    std::istream& in,
-    const std::filesystem::path& path) {
+CircuitLocation ReadBinaryCircuitLocation(std::istream& in, const std::filesystem::path& path) {
   CircuitLocation location;
   location.cycleIndex = ReadBinaryPod<std::uint64_t>(in, path);
   location.operationType = ReadBinaryString(in, path);
@@ -127,9 +115,7 @@ CircuitLocation ReadBinaryCircuitLocation(
   return location;
 }
 
-void WriteBinaryDetector(
-    std::ostream& out,
-    const Detector& detector) {
+void WriteBinaryDetector(std::ostream& out, const Detector& detector) {
   WriteBinaryString(out, DetectorFamilyToString(detector.family));
   std::vector<std::pair<QubitCoordinates, std::vector<std::uint64_t>>> entries(detector.begin(), detector.end());
   for (auto& [qubit, cycles] : entries) {
@@ -150,9 +136,7 @@ void WriteBinaryDetector(
   }
 }
 
-Detector ReadBinaryDetector(
-    std::istream& in,
-    const std::filesystem::path& path) {
+Detector ReadBinaryDetector(std::istream& in, const std::filesystem::path& path) {
   Detector detector;
   detector.family = ParseDetectorFamily(ReadBinaryString(in, path));
   const auto entryCount = ReadBinaryPod<std::uint64_t>(in, path);
@@ -169,9 +153,7 @@ Detector ReadBinaryDetector(
   return detector;
 }
 
-void EnsureGoodBinaryWrite(
-    const std::ostream& out,
-    const std::filesystem::path& path) {
+void EnsureGoodBinaryWrite(const std::ostream& out, const std::filesystem::path& path) {
   if (!out) {
     throw std::runtime_error("Binary cache write failed: " + path.string());
   }
@@ -196,10 +178,8 @@ std::vector<std::string> BuildSerializedFaultOperationLabelTable() {
         for (const auto& sOperation1 : phaseGroup) {
           for (const auto& pOperation0 : pauliGroup) {
             for (const auto& pOperation1 : pauliGroup) {
-              std::string cliffordOperator0 =
-                  JoinStringsExcept({hOperation0, sOperation0, pOperation0}, "I");
-              std::string cliffordOperator1 =
-                  JoinStringsExcept({hOperation1, sOperation1, pOperation1}, "I");
+              std::string cliffordOperator0 = JoinStringsExcept({hOperation0, sOperation0, pOperation0}, "I");
+              std::string cliffordOperator1 = JoinStringsExcept({hOperation1, sOperation1, pOperation1}, "I");
               if (cliffordOperator0.empty()) {
                 cliffordOperator0 = "I";
               }
@@ -222,15 +202,12 @@ std::vector<std::string> BuildSerializedFaultOperationLabelTable() {
                 hsOperator1 = "I";
               }
 
-              labels.push_back(
-                  hsOperator0 + "|" + hsOperator1 + "SWAP" + pOperation0 + "|" + pOperation1);
+              labels.push_back(hsOperator0 + "|" + hsOperator1 + "SWAP" + pOperation0 + "|" + pOperation1);
 
               for (const auto& sOperation0Prime : phaseGroup) {
                 for (const auto& sOperation1Prime : phaseGroup) {
-                  std::string spOperator0 =
-                      JoinStringsExcept({sOperation0Prime, pOperation0}, "I");
-                  std::string spOperator1 =
-                      JoinStringsExcept({sOperation1Prime, pOperation1}, "I");
+                  std::string spOperator0 = JoinStringsExcept({sOperation0Prime, pOperation0}, "I");
+                  std::string spOperator1 = JoinStringsExcept({sOperation1Prime, pOperation1}, "I");
                   if (spOperator0.empty()) {
                     spOperator0 = "I";
                   }
@@ -238,10 +215,8 @@ std::vector<std::string> BuildSerializedFaultOperationLabelTable() {
                     spOperator1 = "I";
                   }
 
-                  labels.push_back(
-                      hsOperator0 + "|" + hsOperator1 + "CNOT" + spOperator0 + "|" + spOperator1);
-                  labels.push_back(
-                      hsOperator0 + "|" + hsOperator1 + "iSWAP" + spOperator0 + "|" + spOperator1);
+                  labels.push_back(hsOperator0 + "|" + hsOperator1 + "CNOT" + spOperator0 + "|" + spOperator1);
+                  labels.push_back(hsOperator0 + "|" + hsOperator1 + "iSWAP" + spOperator0 + "|" + spOperator1);
                 }
               }
             }
@@ -274,8 +249,7 @@ const std::vector<std::string>& GetSerializedFaultOperationLabelTable() {
   return labels;
 }
 
-std::unordered_map<std::string, std::uint16_t> BuildSerializedStringIndexMap(
-    const std::vector<std::string>& labels) {
+std::unordered_map<std::string, std::uint16_t> BuildSerializedStringIndexMap(const std::vector<std::string>& labels) {
   std::unordered_map<std::string, std::uint16_t> indices;
   indices.reserve(labels.size());
   for (std::uint16_t i = 0; i < labels.size(); ++i) {

@@ -7,7 +7,7 @@
 /// damping probability, which represents the probability of energy decay from the
 /// excited state to the ground state.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -19,14 +19,12 @@
 ////////////////////////////////////////////////////////////
 /// @brief Single-qubit lowering operator @f$|0\rangle\langle 1|@f$.
 ////////////////////////////////////////////////////////////
-inline const Eigen::MatrixXcd LOWER_01 =
-    (Eigen::Matrix<std::complex<double>, 2, 2>() << 0, 1, 0, 0).finished();
+inline const Eigen::MatrixXcd LOWER_01 = (Eigen::Matrix<std::complex<double>, 2, 2>() << 0, 1, 0, 0).finished();
 
 ////////////////////////////////////////////////////////////
 /// @brief Single-qubit projector @f$|0\rangle\langle 0|@f$.
 ////////////////////////////////////////////////////////////
-inline const Eigen::MatrixXcd PROJ_00 =
-    (Eigen::Matrix<std::complex<double>, 2, 2>() << 1, 0, 0, 0).finished();
+inline const Eigen::MatrixXcd PROJ_00 = (Eigen::Matrix<std::complex<double>, 2, 2>() << 1, 0, 0, 0).finished();
 
 ////////////////////////////////////////////////////////////
 /// @brief Two-qubit projector @f$|00\rangle\langle 00|@f$.
@@ -91,10 +89,12 @@ enum class AmplitudeDampingArgMode {
   /// No optional arguments; use the default independently extended damping channel.
   ////////////////////////////////////////////////////////////
   none,
+
   ////////////////////////////////////////////////////////////
   /// One scalar modifies the second qubit's damping rate in the tensor two-qubit channel.
   ////////////////////////////////////////////////////////////
   tensorModifier,
+
   ////////////////////////////////////////////////////////////
   /// Five relative rates define the supported two-qubit transition probabilities.
   ////////////////////////////////////////////////////////////
@@ -127,9 +127,7 @@ class AmplitudeDamping : public ChannelBase {
     /// @param channelArgs Normalized argument string inside the channel parentheses.
     /// @param noiseRange Configured physical noise-parameter range used by channel-strength solvers.
     ////////////////////////////////////////////////////////////
-    AmplitudeDamping(
-        const std::string& channelArgs,
-        const std::tuple<double, double, std::size_t>& noiseRange);
+    AmplitudeDamping(const std::string& channelArgs, const std::tuple<double, double, std::size_t>& noiseRange);
 
     ////////////////////////////////////////////////////////////
     /// @brief Normalizes the argument format for the AmplitudeDamping channel.
@@ -151,9 +149,7 @@ class AmplitudeDamping : public ChannelBase {
     /// @param numQubits The number of qubits in the channel.
     /// @return A vector of Kraus operators as complex matrices with dimension d x d.
     ////////////////////////////////////////////////////////////
-    std::vector<Eigen::MatrixXcd> GenerateKrausOperators(
-        double dampingStrength,
-        std::size_t numQubits) const override;
+    std::vector<Eigen::MatrixXcd> GenerateKrausOperators(double dampingStrength, std::size_t numQubits) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Creates a copy of the current AmplitudeDamping object.
@@ -175,9 +171,7 @@ class AmplitudeDamping : public ChannelBase {
     /// @param channel Optional channel instance to populate (may be null).
     /// @return Normalized argument string for cache keys.
     ////////////////////////////////////////////////////////////
-    static std::string ParseAndFormatChannelArgs(
-        const std::string& encodingArgs,
-        AmplitudeDamping* channel = nullptr);
+    static std::string ParseAndFormatChannelArgs(const std::string& encodingArgs, AmplitudeDamping* channel = nullptr);
 
     ////////////////////////////////////////////////////////////
     /// @brief Formats a rate with default stream precision, then removes trailing zeros when a decimal point is present.
@@ -202,9 +196,7 @@ class AmplitudeDamping : public ChannelBase {
     /// @param modifier Multiplier applied to the second-qubit damping rate.
     /// @return Tensor-product two-qubit Kraus operators.
     ////////////////////////////////////////////////////////////
-    static std::vector<Eigen::MatrixXcd> BuildTensorTwoQubitAmplitudeDampingKraus(
-        double gamma,
-        double modifier);
+    static std::vector<Eigen::MatrixXcd> BuildTensorTwoQubitAmplitudeDampingKraus(double gamma, double modifier);
 
     ////////////////////////////////////////////////////////////
     /// @brief Builds general first-order two-qubit amplitude-damping Kraus operators.

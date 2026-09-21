@@ -8,9 +8,11 @@
 /// bands, and comparative analysis plots, utilizing GNUplot for automated report generation
 /// and figure creation.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
+
+#include "Visualization.hpp"
 
 #include <Simulation/Circuit/Circuit.hpp>
 #include <Simulation/Configurator/Configurator.hpp>
@@ -22,12 +24,15 @@
 #include <Simulation/Numerics/Statistics.hpp>
 #include <Simulation/Progress/ProgressBar.hpp>
 #include <Simulation/Utility/Operations.hpp>
+#include <Simulation/Utility/Process.hpp>
 #include <Simulation/Utility/Utility.hpp>
 #include <Simulation/Visualization/CircuitTrace.hpp>
 #include <Simulation/Visualization/VisualizationHelpers.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <exception>
@@ -37,23 +42,26 @@
 #include <map>
 #include <mutex>
 #include <numeric>
+#include <regex>
 #include <set>
 #include <stdexcept>
+#include <syncstream>
 #include <tuple>
 #include <unordered_map>
 
-void Visualization(
-    const Configurator& cfg) {
+void Visualization(const Configurator& cfg) {
   for (const auto& sweepFactor : cfg.sweepFactors) {
     const auto [sweepFactorRoot, sweepFactorAttribute] = ParseParameterizedIdentifier(sweepFactor);
     if (sweepFactorRoot == "CircuitDiagrams") {
-      VisualizeCircuitDiagrams(cfg, RemoveWhitespace(sweepFactor) == "CircuitDiagrams"
-          ? 10 : ParseSize(sweepFactorAttribute, "SweepFactors CircuitDiagrams"));
+      VisualizeCircuitDiagrams(
+          cfg,
+          (RemoveWhitespace(sweepFactor) == "CircuitDiagrams")
+              ? 10
+              : ParseSize(sweepFactorAttribute, "SweepFactors CircuitDiagrams"));
     } else if (sweepFactorRoot == "ChannelInfidelity") {
       RequireExactPhysicalSweepFactor(sweepFactor, sweepFactorRoot, sweepFactorAttribute);
       VisualizeChannelInfidelitySweepCurves(
-          cfg,
-          CanonicalChannelPhysicalMetric(sweepFactorAttribute, "SweepFactors ChannelInfidelity"));
+          cfg, CanonicalChannelPhysicalMetric(sweepFactorAttribute, "SweepFactors ChannelInfidelity"));
     } else if (sweepFactor == "ChannelStrength") {
       VisualizeChannelStrength(
           cfg.noises,
@@ -118,14 +126,11 @@ void Visualization(
           cfg.decompositionApproximationTolerance,
           cfg.darkMode);
     } else if (sweepFactor == "RejectionRanges") {
-      VisualizeRejectionRanges(
-          cfg,
-          CanonicalChannelPhysicalMetric("", "SweepFactors RejectionRanges"));
+      VisualizeRejectionRanges(cfg, CanonicalChannelPhysicalMetric("", "SweepFactors RejectionRanges"));
     } else if (sweepFactorRoot == "RejectionRanges") {
       RequireExactPhysicalSweepFactor(sweepFactor, sweepFactorRoot, sweepFactorAttribute);
       VisualizeRejectionRanges(
-          cfg,
-          CanonicalChannelPhysicalMetric(sweepFactorAttribute, "SweepFactors RejectionRanges"));
+          cfg, CanonicalChannelPhysicalMetric(sweepFactorAttribute, "SweepFactors RejectionRanges"));
     } else if (sweepFactor == "ProxyNegativity") {
       VisualizeProxyNegativity(
           cfg.noises,
@@ -170,8 +175,7 @@ void Visualization(
           cfg.plotExtension,
           cfg.decompositionApproximationTolerance,
           cfg.darkMode);
-    } else if (sweepFactorRoot == "SamplingDistribution" ||
-        sweepFactorRoot == "QuasiDistribution") {
+    } else if (sweepFactorRoot == "SamplingDistribution" || sweepFactorRoot == "QuasiDistribution") {
       RequireExactPhysicalSweepFactor(sweepFactor, sweepFactorRoot, sweepFactorAttribute);
       const std::string diagnosticPhysicalMetric =
           CanonicalChannelPhysicalMetric(sweepFactorAttribute, "SweepFactors " + sweepFactorRoot);
@@ -207,10 +211,9 @@ void Visualization(
   }
 }
 
-void VisualizeChannelInfidelitySweepCurves(
-    const Configurator& cfg,
-    const std::string& requestedPhysicalMetric) {
-  int colorIndex = 0;
+void VisualizeChannelInfidelitySweepCurves(const Configurator& cfg, const std::string& requestedPhysicalMetric) {
+  const auto phaseStart = std::chrono::steady_clock::now();
+  const auto styles = BuildMetricSeriesStyles(cfg);
 
   bool monoCircuit = (cfg.circuitConfigs.size() == 1);
   bool monoDecoder = (cfg.decoders.size() == 1);
@@ -219,7 +222,7 @@ void VisualizeChannelInfidelitySweepCurves(
   bool monoSimulator = (cfg.simulators.size() == 1);
   const bool plotInfidelity = (cfg.logicalMetric == "Infidelity");
   const std::string dependentVariable = "Logical " + cfg.logicalMetric;
-  const bool displayLinearReference = cfg.displayLinearReference && plotInfidelity;
+  const bool displayLinearReference = (cfg.displayLinearReference && plotInfidelity);
   const std::string physicalAxisLabel = PhysicalMetricDisplayLabel(requestedPhysicalMetric);
   const std::string visualizationProgressLabel = "Visualization | Channel Infidelity | " + physicalAxisLabel;
   auto AppendPlotTerm = [](std::string base, const std::string& term) {
@@ -229,17 +232,18 @@ void VisualizeChannelInfidelitySweepCurves(
     return base.empty() ? term : base + " | " + term;
   };
 
-  std::filesystem::path outputDir = RESULTS_PATH / "Visualizations" / "ChannelInfidelity" /
-      FilesystemPathSanitizer(requestedPhysicalMetric);
-  const std::filesystem::path combinedOutputDir = outputDir / "NoisePlacement" /
-      NoisePlacementToString(cfg.noisePlacement);
+  std::filesystem::path outputDir =
+      RESULTS_PATH / "Visualizations" / "ChannelInfidelity" / FilesystemPathSanitizer(requestedPhysicalMetric);
+  const std::filesystem::path combinedOutputDir =
+      outputDir / "NoisePlacement" / NoisePlacementToString(cfg.noisePlacement);
   std::filesystem::path inputDir = RESULTS_PATH / "CollatedData";
   if (ShouldInvalidateDataCache("Visualization", "")) {
     ClearCachePath(combinedOutputDir);
   }
   std::filesystem::create_directories(combinedOutputDir);
 
-  std::filesystem::path combinedImageFilename = combinedOutputDir / ("Combined_Plot_" + GetTimestamp() + "." + cfg.plotExtension);
+  std::filesystem::path combinedImageFilename =
+      combinedOutputDir / ("Combined_Plot_" + GetTimestamp() + "." + cfg.plotExtension);
   PlotCommandConfig combinedPlotCommandConfig;
   combinedPlotCommandConfig.darkMode = cfg.darkMode;
   combinedPlotCommandConfig.plotExtension = cfg.plotExtension;
@@ -248,16 +252,23 @@ void VisualizeChannelInfidelitySweepCurves(
   combinedPlotCommandConfig.independentVariable = physicalAxisLabel;
   combinedPlotCommandConfig.xLogScale = cfg.sweptAxisLogScale;
   combinedPlotCommandConfig.yLogScale = cfg.metricAxisLogScale;
-  combinedPlotCommandConfig.useErrorBarsForUncertainty = !cfg.displayShadedUncertainty;
+  combinedPlotCommandConfig.useErrorBarsForUncertainty = (!cfg.displayShadedUncertainty);
   combinedPlotCommandConfig.displayLinearReference = displayLinearReference;
-  combinedPlotCommandConfig.subtitle = MakeMonoSubtitle(monoCircuit, cfg.circuitConfigs[0], monoDecoder, cfg.decoders[0], monoNoise, cfg.noises[0], monoEncoding, cfg.encodings[0]);
+  combinedPlotCommandConfig.subtitle = MakeMonoSubtitle(
+      monoCircuit,
+      cfg.circuitConfigs[0],
+      monoDecoder,
+      cfg.decoders[0],
+      monoNoise,
+      cfg.noises[0],
+      monoEncoding,
+      cfg.encodings[0]);
   if (monoSimulator) {
     combinedPlotCommandConfig.subtitle =
         AppendPlotTerm(combinedPlotCommandConfig.subtitle, "Simulator: " + cfg.simulators.front());
   }
   combinedPlotCommandConfig.subtitle = AppendPlotTerm(
-      combinedPlotCommandConfig.subtitle,
-      "Noise Placement: " + NoisePlacementToString(cfg.noisePlacement));
+      combinedPlotCommandConfig.subtitle, "Noise Placement: " + NoisePlacementToString(cfg.noisePlacement));
 
   double combinedXMax = 0.0;
   double combinedXMin = 1.0;
@@ -274,30 +285,29 @@ void VisualizeChannelInfidelitySweepCurves(
   }
   std::size_t simulatorSeriesCount = 0;
   for (const auto& simulatorIdentifier : cfg.simulators) {
-    simulatorSeriesCount += simulatorIdentifier == "StabilizerState"
-        ? cfg.estimators.size()
-        : 1;
+    simulatorSeriesCount += (simulatorIdentifier == "StabilizerState") ? cfg.estimators.size() : 1;
   }
-  numPlotTasks *=
-      cfg.decoders.size() * cfg.noises.size() * cfg.encodings.size() *
-      simulatorSeriesCount;
+  numPlotTasks *= cfg.decoders.size() * cfg.noises.size() * cfg.encodings.size() * simulatorSeriesCount;
   ProgressBar progressBar(numPlotTasks + 1);
   std::size_t skippedMissingDataTerms = 0;
   std::size_t skippedMalformedDataTerms = 0;
   std::size_t skippedMetricConversionPoints = 0;
   std::size_t affectedMetricConversionTerms = 0;
   std::size_t emptyMetricConversionTerms = 0;
+  std::vector<std::string> renderCommands;
+  std::set<std::filesystem::path> clearedDirectories;
+  double dataReadSeconds = 0, dataWriteSeconds = 0;
 
-  auto RenderChannelInfidelityPlot = [&](
-      const std::string& targetCircuitConfig,
-      const std::string& decoder,
-      const std::string& noise,
-      const std::string& encoding,
-      const std::string& simulatorIdentifier,
-      const std::string& estimator,
-      const std::string& color,
-      int dashType,
-      bool appendToCombined) {
+  auto RenderChannelInfidelityPlot = [&](const std::string& targetCircuitConfig,
+                                         const std::string& decoder,
+                                         const std::string& noise,
+                                         const std::string& encoding,
+                                         const std::string& simulatorIdentifier,
+                                         const std::string& estimator,
+                                         const std::string& color,
+                                         int dashType,
+                                         int pointType,
+                                         bool appendToCombined) {
     progressBar.StartTask();
 
     std::filesystem::path experimentPath = Experiment::GetExperimentPath(
@@ -310,26 +320,24 @@ void VisualizeChannelInfidelitySweepCurves(
         cfg.noisePlacement,
         cfg.decompositionApproximationTolerance);
 
-    const std::string estimatorSuffix =
-        estimator.empty() ? "" : "_" + estimator;
+    const std::string estimatorSuffix = (estimator.empty() ? "" : "_" + estimator);
     std::filesystem::path imageFilename =
-        outputDir / experimentPath /
-        ("Plot" + estimatorSuffix + "_" + GetTimestamp() + "." +
-         cfg.plotExtension);
-    if (ShouldInvalidateDataCache("Visualization", "")) {
+        outputDir / experimentPath / ("Plot" + estimatorSuffix + "_" + GetTimestamp() + "." + cfg.plotExtension);
+    if (ShouldInvalidateDataCache("Visualization", "") &&
+        clearedDirectories.insert(imageFilename.parent_path()).second) {
       ClearCachePath(imageFilename.parent_path());
     }
 
-    const std::string fitDataFilename =
-        estimator.empty() ? "Fit_Data.txt" : estimator + "_Fit_Data.txt";
-    std::filesystem::path dataFilename =
-        inputDir / experimentPath / fitDataFilename;
+    const std::string fitDataFilename = (estimator.empty() ? "Fit_Data.txt" : estimator + "_Fit_Data.txt");
+    std::filesystem::path dataFilename = inputDir / experimentPath / fitDataFilename;
     if (!std::filesystem::exists(dataFilename)) {
       ++skippedMissingDataTerms;
       progressBar.EndTask("Channel Infidelity | " + physicalAxisLabel);
       return;
     }
+    const auto readStart = std::chrono::steady_clock::now();
     auto dataVectors = ReadData(dataFilename);
+    dataReadSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - readStart).count();
     if (dataVectors.size() < 5 || dataVectors[0].empty()) {
       ++skippedMalformedDataTerms;
       progressBar.EndTask("Channel Infidelity | " + physicalAxisLabel);
@@ -339,8 +347,7 @@ void VisualizeChannelInfidelitySweepCurves(
     std::vector<double> metricMeans = dataVectors[1];
     std::vector<double> lowerCIs = dataVectors[3];
     std::vector<double> upperCIs = dataVectors[4];
-    if (metricMeans.size() != channelInfidelities.size() ||
-        lowerCIs.size() != channelInfidelities.size() ||
+    if (metricMeans.size() != channelInfidelities.size() || lowerCIs.size() != channelInfidelities.size() ||
         upperCIs.size() != channelInfidelities.size()) {
       ++skippedMalformedDataTerms;
       progressBar.EndTask("Channel Infidelity | " + physicalAxisLabel);
@@ -348,10 +355,7 @@ void VisualizeChannelInfidelitySweepCurves(
     }
     for (std::size_t dataIndex = 0; dataIndex < metricMeans.size(); ++dataIndex) {
       MapCollatedInfidelityToSweepPlotMetric(
-          plotInfidelity,
-          metricMeans[dataIndex],
-          lowerCIs[dataIndex],
-          upperCIs[dataIndex]);
+          plotInfidelity, metricMeans[dataIndex], lowerCIs[dataIndex], upperCIs[dataIndex]);
     }
 
     if (requestedPhysicalMetric != cfg.physicalMetric) {
@@ -372,10 +376,7 @@ void VisualizeChannelInfidelitySweepCurves(
       std::size_t validMetricConversionPoints = 0;
       for (double& channelInfidelity : channelInfidelities) {
         channelInfidelity = ConvertChannelPhysicalMetricValue(
-            conversionNoise,
-            channelInfidelity,
-            cfg.physicalMetric,
-            requestedPhysicalMetric);
+            conversionNoise, channelInfidelity, cfg.physicalMetric, requestedPhysicalMetric);
         if (std::isnan(channelInfidelity)) {
           ++skippedMetricConversionPoints;
           termContainsSkippedConversion = true;
@@ -399,10 +400,11 @@ void VisualizeChannelInfidelitySweepCurves(
     std::filesystem::create_directories(imageFilename.parent_path());
     if (!plotInfidelity || requestedPhysicalMetric != cfg.physicalMetric) {
       plotDataFilename = imageFilename.parent_path() /
-          ((estimator.empty() ? "" : estimator + "_") +
-           "Fit_Data_" + FilesystemPathSanitizer(requestedPhysicalMetric) +
+          ((estimator.empty() ? "" : estimator + "_") + "Fit_Data_" + FilesystemPathSanitizer(requestedPhysicalMetric) +
            (plotInfidelity ? "" : "_Fidelity") + ".txt");
+      const auto writeStart = std::chrono::steady_clock::now();
       WriteData(plotDataFilename, {channelInfidelities, metricMeans, lowerCIs, upperCIs});
+      dataWriteSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - writeStart).count();
       shadedUncertaintyColumns = "1:3:4";
       errorBarUncertaintyColumns = "1:2:3:4";
     }
@@ -424,8 +426,7 @@ void VisualizeChannelInfidelitySweepCurves(
             "Simulator: " + simulatorIdentifier),
         "Noise Placement: " + NoisePlacementToString(cfg.noisePlacement));
     if (!estimator.empty()) {
-      plotCommandConfig.subtitle =
-          AppendPlotTerm(plotCommandConfig.subtitle, "Estimator: " + estimator);
+      plotCommandConfig.subtitle = AppendPlotTerm(plotCommandConfig.subtitle, "Estimator: " + estimator);
     }
     plotCommandConfig.xMax = xMax;
     plotCommandConfig.xMin = xMin;
@@ -433,19 +434,53 @@ void VisualizeChannelInfidelitySweepCurves(
     plotCommandConfig.yMin = yMin;
     plotCommandConfig.xLogScale = cfg.sweptAxisLogScale;
     plotCommandConfig.yLogScale = cfg.metricAxisLogScale;
-    plotCommandConfig.useErrorBarsForUncertainty = !cfg.displayShadedUncertainty;
+    plotCommandConfig.useErrorBarsForUncertainty = (!cfg.displayShadedUncertainty);
     plotCommandConfig.displayLinearReference = displayLinearReference;
     plotCommandConfig.dataFileInfo.emplace_back(
         plotDataFilename.string(),
-        cfg.displayShadedUncertainty
-            ? shadedUncertaintyColumns
-            : errorBarUncertaintyColumns,
+        cfg.displayShadedUncertainty ? shadedUncertaintyColumns : errorBarUncertaintyColumns,
         "",
         color,
         -1);
     plotCommandConfig.dataFileInfo.emplace_back(plotDataFilename.string(), "1:2", "", color, dashType);
+    plotCommandConfig.dataSeriesPointTypes[0] = 0;
+    // Mark collated evaluation points, never the dense physical-fit grid.
+    std::filesystem::path markerFile;
+    if (cfg.estimators.size() > 1 && pointType != 0) {
+      const auto source =
+          dataFilename.parent_path() / (estimator.empty() ? "Collated_Data.txt" : estimator + "_Collated_Data.txt");
+      if (std::filesystem::exists(source)) {
+        auto points = ReadData(source);
+        if (points.size() >= 2 && points[0].size() == points[1].size()) {
+          if (!plotInfidelity)
+            for (auto& value : points[1])
+              value = 1.0 - value;
+          if (requestedPhysicalMetric != cfg.physicalMetric) {
+            Circuit conversionCircuit(
+                targetCircuitConfig,
+                noise,
+                std::make_tuple(cfg.minPhysicalMetric, cfg.maxPhysicalMetric, cfg.resolution),
+                cfg.physicalMetric,
+                encoding,
+                {decoder},
+                simulatorIdentifier,
+                cfg.quickSimulation,
+                cfg.noisePlacement,
+                cfg.decompositionApproximationTolerance);
+            for (auto& value : points[0])
+              value = ConvertChannelPhysicalMetricValue(
+                  conversionCircuit().noise, value, cfg.physicalMetric, requestedPhysicalMetric);
+          }
+          markerFile = imageFilename.parent_path() / (estimator + "_MetricMarkers.txt");
+          WriteData(markerFile, {points[0], points[1]});
+          plotCommandConfig.dataSeriesStyles[2] = "points";
+          plotCommandConfig.dataSeriesPointTypes[2] = pointType;
+          plotCommandConfig.dataFileInfo.emplace_back(markerFile.string(), "1:2", "", color, -1);
+        }
+      }
+    }
 
-    ExecuteGnuplotCommand(BuildGnuplotCommand(plotCommandConfig));
+    renderCommands.push_back(BuildGnuplotCommand(plotCommandConfig));
 
     if (appendToCombined) {
       combinedXMax = std::max(combinedXMax, xMax);
@@ -455,20 +490,32 @@ void VisualizeChannelInfidelitySweepCurves(
 
       combinedPlotCommandConfig.dataFileInfo.emplace_back(
           plotDataFilename.string(),
-          cfg.displayShadedUncertainty
-              ? shadedUncertaintyColumns
-              : errorBarUncertaintyColumns,
+          cfg.displayShadedUncertainty ? shadedUncertaintyColumns : errorBarUncertaintyColumns,
           "",
           color,
           -1);
-      std::string monoPlotLabel = MakeMonoSubtitle(!monoCircuit, targetCircuitConfig, !monoDecoder, decoder, !monoNoise, noise, !monoEncoding, encoding);
+      std::string monoPlotLabel = MakeMonoSubtitle(
+          !monoCircuit, targetCircuitConfig, !monoDecoder, decoder, !monoNoise, noise, !monoEncoding, encoding);
       if (!monoSimulator) {
         monoPlotLabel = AppendPlotTerm(monoPlotLabel, "Simulator: " + simulatorIdentifier);
       }
       if (!estimator.empty()) {
         monoPlotLabel = AppendPlotTerm(monoPlotLabel, "Estimator: " + estimator);
       }
-      combinedPlotCommandConfig.dataFileInfo.emplace_back(plotDataFilename.string(), "1:2", monoPlotLabel, color, dashType);
+      combinedPlotCommandConfig.dataFileInfo.emplace_back(
+          plotDataFilename.string(), "1:2", monoPlotLabel, color, dashType);
+      const auto curveIndex = combinedPlotCommandConfig.dataFileInfo.size() - 1;
+      combinedPlotCommandConfig.dataSeriesPointTypes[curveIndex - 1] = 0;
+      if (!markerFile.empty()) {
+        const auto markerIndex = combinedPlotCommandConfig.dataFileInfo.size();
+        combinedPlotCommandConfig.dataSeriesStyles[markerIndex] = "points";
+        combinedPlotCommandConfig.dataSeriesPointTypes[markerIndex] = pointType;
+        combinedPlotCommandConfig.dataFileInfo.emplace_back(markerFile.string(), "1:2", monoPlotLabel, color, -1);
+        // One legend entry combines the curve's dash and the marker's shape.
+        combinedPlotCommandConfig.dataSeriesStyles[curveIndex] = "linespoints-key";
+        combinedPlotCommandConfig.dataSeriesPointTypes[curveIndex] = pointType;
+        std::get<2>(combinedPlotCommandConfig.dataFileInfo.back()).clear();
+      }
     }
 
     progressBar.EndTask();
@@ -476,41 +523,19 @@ void VisualizeChannelInfidelitySweepCurves(
 
   for (const auto& circuitConfig : cfg.circuitConfigs) {
     const auto componentCircuitConfigs = Circuit::GetComponentCircuitConfigurations(circuitConfig);
-    const bool hasCompositeComponents = componentCircuitConfigs.size() > 1;
+    const bool hasCompositeComponents = (componentCircuitConfigs.size() > 1);
     for (std::size_t decoderIndex = 0; decoderIndex < cfg.decoders.size(); ++decoderIndex) {
       const auto& decoder = cfg.decoders[decoderIndex];
-      colorIndex = 0;
-
       for (const auto& noise : cfg.noises) {
-        std::size_t colorShadeIndex = 0;
-        std::vector<std::string> colorShades = GetColorShades(COLORS[colorIndex], cfg.encodings.size());
-
         for (const auto& encoding : cfg.encodings) {
           for (std::size_t simulatorIndex = 0; simulatorIndex < cfg.simulators.size(); ++simulatorIndex) {
             const auto& simulatorIdentifier = cfg.simulators[simulatorIndex];
             const std::vector<std::string> estimatorSeries =
-                simulatorIdentifier == "StabilizerState"
-                    ? cfg.estimators
-                    : std::vector<std::string>{""};
-            const std::unordered_map<std::string, std::string> estimatorColors{
-                {"IS", "#FF0000"},
-                {"NIS", "#0000FF"},
-                {"RIS", "#008000"}};
-            for (std::size_t estimatorIndex = 0;
-                 estimatorIndex < estimatorSeries.size();
-                 ++estimatorIndex) {
+                ((simulatorIdentifier == "StabilizerState") ? cfg.estimators : std::vector<std::string>{""});
+            for (std::size_t estimatorIndex = 0; estimatorIndex < estimatorSeries.size(); ++estimatorIndex) {
               const auto& estimator = estimatorSeries[estimatorIndex];
-              const std::size_t dashLane =
-                  simulatorIndex * cfg.decoders.size() *
-                      std::max<std::size_t>(1, estimatorSeries.size()) +
-                  decoderIndex * std::max<std::size_t>(
-                      std::size_t{1}, estimatorSeries.size()) +
-                  estimatorIndex;
-              const int dashType = DASH_TYPES[dashLane % DASH_TYPES.size()];
-              const std::string seriesColor =
-                  estimatorColors.contains(estimator)
-                      ? estimatorColors.at(estimator)
-                      : colorShades[colorShadeIndex];
+              const auto style =
+                  styles.Get(circuitConfig, noise, encoding, simulatorIdentifier, decoder, estimator, cfg.darkMode);
               RenderChannelInfidelityPlot(
                   circuitConfig,
                   decoder,
@@ -518,11 +543,14 @@ void VisualizeChannelInfidelitySweepCurves(
                   encoding,
                   simulatorIdentifier,
                   estimator,
-                  seriesColor,
-                  dashType,
+                  style.color,
+                  style.dashType,
+                  style.pointType,
                   true);
               if (hasCompositeComponents) {
                 for (const auto& componentCircuitConfig : componentCircuitConfigs) {
+                  const auto componentStyle = styles.Get(
+                      componentCircuitConfig, noise, encoding, simulatorIdentifier, decoder, estimator, cfg.darkMode);
                   RenderChannelInfidelityPlot(
                       componentCircuitConfig,
                       decoder,
@@ -530,16 +558,15 @@ void VisualizeChannelInfidelitySweepCurves(
                       encoding,
                       simulatorIdentifier,
                       estimator,
-                      seriesColor,
-                      dashType,
+                      componentStyle.color,
+                      componentStyle.dashType,
+                      componentStyle.pointType,
                       false);
                 }
               }
             }
           }
-          colorShadeIndex = (colorShadeIndex + 1) % colorShades.size();
         }
-        colorIndex = (colorIndex + 1) % COLORS.size();
       }
     }
   }
@@ -552,22 +579,18 @@ void VisualizeChannelInfidelitySweepCurves(
   auto ReportSkippedPlotData = [&]() {
     const auto skippedTotal = skippedMissingDataTerms + skippedMalformedDataTerms;
     if (!Quiet() && skippedTotal > 0) {
-      std::cerr << "Visualization skipped " << skippedTotal
-                << " ChannelInfidelity plot terms ("
-                << skippedMissingDataTerms << " missing, "
-                << skippedMalformedDataTerms << " malformed).\n";
+      std::cerr << "Visualization skipped " << skippedTotal << " ChannelInfidelity plot terms ("
+                << skippedMissingDataTerms << " missing, " << skippedMalformedDataTerms << " malformed).\n";
     }
     if (!Quiet() && skippedMetricConversionPoints > 0) {
-      std::cerr << "Visualization skipped " << skippedMetricConversionPoints
-                << " ChannelInfidelity data points across "
-                << affectedMetricConversionTerms
-                << " plot terms because active localized AVG/WRST mappings disagreed; "
-                << emptyMetricConversionTerms
-                << " plot terms had no convertible points.\n";
+      std::cerr << "Visualization skipped " << skippedMetricConversionPoints << " ChannelInfidelity data points across "
+                << affectedMetricConversionTerms << " plot terms because active localized AVG/WRST mappings disagreed; "
+                << emptyMetricConversionTerms << " plot terms had no convertible points.\n";
     }
   };
 
   if (combinedPlotCommandConfig.dataFileInfo.empty()) {
+    ExecuteGnuplotCommands(renderCommands);
     progressBar.StartTask();
     progressBar.EndTask(visualizationProgressLabel);
     ReportSkippedPlotData();
@@ -575,7 +598,17 @@ void VisualizeChannelInfidelitySweepCurves(
   }
 
   progressBar.StartTask();
-  ExecuteGnuplotCommand(BuildGnuplotCommand(combinedPlotCommandConfig));
+  renderCommands.push_back(BuildGnuplotCommand(combinedPlotCommandConfig));
+  if (!Quiet()) {
+    std::cout << "ChannelInfidelity: rendering " << renderCommands.size() << " plots in parallel" << std::endl;
+  }
+  const auto renderStart = std::chrono::steady_clock::now();
+  ExecuteGnuplotCommands(renderCommands);
+  if (!Quiet())
+    std::cout << "ChannelInfidelity: phase seconds: preparation="
+              << std::chrono::duration<double>(renderStart - phaseStart).count()
+              << " rendering=" << std::chrono::duration<double>(std::chrono::steady_clock::now() - renderStart).count()
+              << " data-read=" << dataReadSeconds << " data-write=" << dataWriteSeconds << '\n';
   progressBar.EndTask(visualizationProgressLabel);
   ReportSkippedPlotData();
 }
@@ -589,18 +622,13 @@ void VisualizeChannelStrength(
     const std::string& plotExtension,
     const double decompositionApproximationTolerance,
     bool darkMode) {
-  const auto noiseRange =
-      std::make_tuple(minNoiseParameter, maxNoiseParameter, resolution);
+  const auto noiseRange = std::make_tuple(minNoiseParameter, maxNoiseParameter, resolution);
   std::vector<Noise> configuredNoises;
   configuredNoises.reserve(noises.size());
   std::size_t seriesCount = 0;
   for (const std::string& noiseScheme : noises) {
     configuredNoises.emplace_back(
-        noiseScheme,
-        noiseRange,
-        physicalMetric,
-        NoisePlacement::after,
-        decompositionApproximationTolerance);
+        noiseScheme, noiseRange, physicalMetric, NoisePlacement::after, decompositionApproximationTolerance);
     const Noise& noise = configuredNoises.back();
     seriesCount += noise.GetChannelCount() * (noise.UseTwoQubitChannels() ? 2 : 1);
   }
@@ -632,6 +660,8 @@ void VisualizeChannelStrength(
   int colorIndex = 0;
   double combinedXMin = std::numeric_limits<double>::max();
   double combinedXMax = -std::numeric_limits<double>::max();
+  double combinedYMin = std::numeric_limits<double>::max();
+  double combinedYMax = -std::numeric_limits<double>::max();
   for (const Noise& noise : configuredNoises) {
     std::vector<std::size_t> arities = {1};
     if (noise.UseTwoQubitChannels()) {
@@ -644,23 +674,17 @@ void VisualizeChannelStrength(
       const std::string channelIdentifierPath = channel().GetChannelIdentifier(true);
 
       for (const std::size_t arity : arities) {
-        const std::string seriesLabel =
-            channelIdentifier + " | " + std::to_string(arity) + "Q";
-        progressBar.StartTask(
-            "Channel Strength | " + physicalMetricLabel + " | " + seriesLabel);
+        const std::string seriesLabel = channelIdentifier + " | " + std::to_string(arity) + "Q";
+        progressBar.StartTask("Channel Strength | " + physicalMetricLabel + " | " + seriesLabel);
 
-        const std::filesystem::path relativeSeriesPath =
-            std::filesystem::path(noise.GetNoiseCacheIdentifier(true)) /
-            ("Channel_" + std::to_string(channelIndex)) /
-            channelIdentifierPath /
-            (std::to_string(arity) + "Q");
+        const std::filesystem::path relativeSeriesPath = std::filesystem::path(noise.GetNoiseCacheIdentifier(true)) /
+            ("Channel_" + std::to_string(channelIndex)) / channelIdentifierPath / (std::to_string(arity) + "Q");
         const std::filesystem::path channelDataDir = dataDir / relativeSeriesPath;
         const std::filesystem::path channelOutputDir = outputDir / relativeSeriesPath;
         std::filesystem::create_directories(channelDataDir);
         std::filesystem::create_directories(channelOutputDir);
 
-        const std::filesystem::path imageFilename =
-            channelOutputDir / ("ChannelStrength." + plotExtension);
+        const std::filesystem::path imageFilename = channelOutputDir / ("ChannelStrength." + plotExtension);
         PlotCommandConfig plotConfig;
         plotConfig.darkMode = darkMode;
         plotConfig.plotExtension = plotExtension;
@@ -672,30 +696,35 @@ void VisualizeChannelStrength(
         plotConfig.yMax = maxNoiseParameter;
 
         std::vector<double> channelStrengths;
+        std::vector<double> achievedInfidelities;
         double channelXMin = std::numeric_limits<double>::max();
         double channelXMax = -std::numeric_limits<double>::max();
         for (const double noiseParameter : noiseParameters) {
-          const double channelInfidelity =
-              channel().ResolveChannelInfidelity(noiseParameter, arity, physicalMetric);
-          const double channelStrength =
-              channel().GetStrength(channelInfidelity, arity);
+          const double channelInfidelity = channel().ResolveChannelInfidelity(noiseParameter, arity, physicalMetric);
+          const double channelStrength = channel().GetStrength(channelInfidelity, arity);
           channelStrengths.push_back(channelStrength);
+          achievedInfidelities.push_back(
+              (physicalMetric == "ChannelInfidelity(AVG)")
+                  ? CalculateAverageChannelInfidelity(channel().GetKrausOperators(channelInfidelity, arity))
+                  : channelInfidelity);
           channelXMin = std::min(channelXMin, channelStrength);
           channelXMax = std::max(channelXMax, channelStrength);
         }
 
         plotConfig.xMin = channelXMin * 0.5;
         plotConfig.xMax = channelXMax * 1.5;
+        plotConfig.yMin = *std::min_element(achievedInfidelities.begin(), achievedInfidelities.end());
+        plotConfig.yMax = *std::max_element(achievedInfidelities.begin(), achievedInfidelities.end());
+        combinedYMin = std::min(combinedYMin, plotConfig.yMin);
+        combinedYMax = std::max(combinedYMax, plotConfig.yMax);
         combinedXMin = std::min(combinedXMin, channelXMin);
         combinedXMax = std::max(combinedXMax, channelXMax);
 
-        const std::filesystem::path dataFile =
-            channelDataDir / "ChannelStrength_Data.txt";
-        WriteData(dataFile, {channelStrengths, noiseParameters});
+        const std::filesystem::path dataFile = channelDataDir / "ChannelStrength_Data.txt";
+        WriteData(dataFile, {channelStrengths, achievedInfidelities});
 
         const int dashIndex = static_cast<int>((arity - 1) % DASH_TYPES.size());
-        plotConfig.dataFileInfo.emplace_back(
-            dataFile.string(), "1:2", "", COLORS[colorIndex], DASH_TYPES[dashIndex]);
+        plotConfig.dataFileInfo.emplace_back(dataFile.string(), "1:2", "", COLORS[colorIndex], DASH_TYPES[dashIndex]);
         combinedPlotConfig.dataFileInfo.emplace_back(
             dataFile.string(), "1:2", seriesLabel, COLORS[colorIndex], DASH_TYPES[dashIndex]);
 
@@ -714,6 +743,8 @@ void VisualizeChannelStrength(
 
   combinedPlotConfig.xMin = combinedXMin * 0.5;
   combinedPlotConfig.xMax = combinedXMax * 1.5;
+  combinedPlotConfig.yMin = combinedYMin;
+  combinedPlotConfig.yMax = combinedYMax;
 
   progressBar.StartTask();
   ExecuteGnuplotCommand(BuildGnuplotCommand(combinedPlotConfig));
@@ -729,18 +760,13 @@ void VisualizeFaultProbability(
     const std::string& plotExtension,
     const double decompositionApproximationTolerance,
     bool darkMode) {
-  const auto noiseRange =
-      std::make_tuple(minNoiseParameter, maxNoiseParameter, resolution);
+  const auto noiseRange = std::make_tuple(minNoiseParameter, maxNoiseParameter, resolution);
   std::vector<Noise> configuredNoises;
   configuredNoises.reserve(noises.size());
   std::size_t seriesCount = 0;
   for (const std::string& noiseScheme : noises) {
     configuredNoises.emplace_back(
-        noiseScheme,
-        noiseRange,
-        physicalMetric,
-        NoisePlacement::after,
-        decompositionApproximationTolerance);
+        noiseScheme, noiseRange, physicalMetric, NoisePlacement::after, decompositionApproximationTolerance);
     const Noise& noise = configuredNoises.back();
     seriesCount += noise.GetChannelCount() * (noise.UseTwoQubitChannels() ? 2 : 1);
   }
@@ -756,7 +782,8 @@ void VisualizeFaultProbability(
   std::filesystem::create_directories(outputDir);
   std::filesystem::create_directories(dataDir);
 
-  std::filesystem::path combinedImageFilename = outputDir / ("Combined_FaultProbability_" + GetTimestamp() + "." + plotExtension);
+  std::filesystem::path combinedImageFilename =
+      outputDir / ("Combined_FaultProbability_" + GetTimestamp() + "." + plotExtension);
   PlotCommandConfig combinedPlotConfig;
   combinedPlotConfig.darkMode = darkMode;
   combinedPlotConfig.plotExtension = plotExtension;
@@ -784,23 +811,17 @@ void VisualizeFaultProbability(
       const std::string channelIdentifierPath = channel().GetChannelIdentifier(true);
 
       for (const std::size_t arity : arities) {
-        const std::string seriesLabel =
-            channelIdentifier + " | " + std::to_string(arity) + "Q";
-        progressBar.StartTask(
-            "Fault Probability | " + physicalMetricLabel + " | " + seriesLabel);
+        const std::string seriesLabel = channelIdentifier + " | " + std::to_string(arity) + "Q";
+        progressBar.StartTask("Fault Probability | " + physicalMetricLabel + " | " + seriesLabel);
 
-        const std::filesystem::path relativeSeriesPath =
-            std::filesystem::path(noise.GetNoiseCacheIdentifier(true)) /
-            ("Channel_" + std::to_string(channelIndex)) /
-            channelIdentifierPath /
-            (std::to_string(arity) + "Q");
+        const std::filesystem::path relativeSeriesPath = std::filesystem::path(noise.GetNoiseCacheIdentifier(true)) /
+            ("Channel_" + std::to_string(channelIndex)) / channelIdentifierPath / (std::to_string(arity) + "Q");
         const std::filesystem::path channelDataDir = dataDir / relativeSeriesPath;
         const std::filesystem::path channelOutputDir = outputDir / relativeSeriesPath;
         std::filesystem::create_directories(channelDataDir);
         std::filesystem::create_directories(channelOutputDir);
 
-        const std::filesystem::path imageFilename =
-            channelOutputDir / ("FaultProbability." + plotExtension);
+        const std::filesystem::path imageFilename = channelOutputDir / ("FaultProbability." + plotExtension);
         PlotCommandConfig plotConfig;
         plotConfig.darkMode = darkMode;
         plotConfig.plotExtension = plotExtension;
@@ -815,13 +836,9 @@ void VisualizeFaultProbability(
         double channelYMin = std::numeric_limits<double>::max();
         double channelYMax = -std::numeric_limits<double>::max();
         for (const double noiseParameter : noiseParameters) {
-          const double channelInfidelity =
-              channel().ResolveChannelInfidelity(noiseParameter, arity, physicalMetric);
-          const auto& samplingDistribution =
-              channel().GetSamplingDistribution(
-                  channelInfidelity,
-                  arity,
-                  noise.GetDecompositionApproximationTolerance());
+          const double channelInfidelity = channel().ResolveChannelInfidelity(noiseParameter, arity, physicalMetric);
+          const auto& samplingDistribution = channel().GetSamplingDistribution(
+              channelInfidelity, arity, noise.GetDecompositionApproximationTolerance());
 
           double faultProbability = 0.0;
           for (const auto& [operation, probability] : samplingDistribution) {
@@ -840,13 +857,11 @@ void VisualizeFaultProbability(
         combinedYMin = std::min(combinedYMin, channelYMin);
         combinedYMax = std::max(combinedYMax, channelYMax);
 
-        const std::filesystem::path dataFile =
-            channelDataDir / "FaultProbability_Data.txt";
+        const std::filesystem::path dataFile = channelDataDir / "FaultProbability_Data.txt";
         WriteData(dataFile, {noiseParameters, faultProbabilities});
 
         const int dashIndex = static_cast<int>((arity - 1) % DASH_TYPES.size());
-        plotConfig.dataFileInfo.emplace_back(
-            dataFile.string(), "1:2", "", COLORS[colorIndex], DASH_TYPES[dashIndex]);
+        plotConfig.dataFileInfo.emplace_back(dataFile.string(), "1:2", "", COLORS[colorIndex], DASH_TYPES[dashIndex]);
         combinedPlotConfig.dataFileInfo.emplace_back(
             dataFile.string(), "1:2", seriesLabel, COLORS[colorIndex], DASH_TYPES[dashIndex]);
 
@@ -880,18 +895,13 @@ void VisualizeNegativity(
     const std::string& plotExtension,
     const double decompositionApproximationTolerance,
     bool darkMode) {
-  const auto noiseRange =
-      std::make_tuple(minNoiseParameter, maxNoiseParameter, resolution);
+  const auto noiseRange = std::make_tuple(minNoiseParameter, maxNoiseParameter, resolution);
   std::vector<Noise> configuredNoises;
   configuredNoises.reserve(noises.size());
   std::size_t seriesCount = 0;
   for (const std::string& noiseScheme : noises) {
     configuredNoises.emplace_back(
-        noiseScheme,
-        noiseRange,
-        physicalMetric,
-        NoisePlacement::after,
-        decompositionApproximationTolerance);
+        noiseScheme, noiseRange, physicalMetric, NoisePlacement::after, decompositionApproximationTolerance);
     const Noise& noise = configuredNoises.back();
     seriesCount += noise.GetChannelCount() * (noise.UseTwoQubitChannels() ? 2 : 1);
   }
@@ -907,7 +917,8 @@ void VisualizeNegativity(
   std::filesystem::create_directories(outputDir);
   std::filesystem::create_directories(dataDir);
 
-  std::filesystem::path combinedImageFilename = outputDir / ("Combined_Negativity_" + GetTimestamp() + "." + plotExtension);
+  std::filesystem::path combinedImageFilename =
+      outputDir / ("Combined_Negativity_" + GetTimestamp() + "." + plotExtension);
   PlotCommandConfig combinedPlotConfig;
   combinedPlotConfig.darkMode = darkMode;
   combinedPlotConfig.plotExtension = plotExtension;
@@ -935,16 +946,11 @@ void VisualizeNegativity(
       const std::string channelIdentifierPath = channel().GetChannelIdentifier(true);
 
       for (const std::size_t arity : arities) {
-        const std::string seriesLabel =
-            channelIdentifier + " | " + std::to_string(arity) + "Q";
-        progressBar.StartTask(
-            "Negativity | " + physicalMetricLabel + " | " + seriesLabel);
+        const std::string seriesLabel = channelIdentifier + " | " + std::to_string(arity) + "Q";
+        progressBar.StartTask("Negativity | " + physicalMetricLabel + " | " + seriesLabel);
 
-        const std::filesystem::path relativeSeriesPath =
-            std::filesystem::path(noise.GetNoiseCacheIdentifier(true)) /
-            ("Channel_" + std::to_string(channelIndex)) /
-            channelIdentifierPath /
-            (std::to_string(arity) + "Q");
+        const std::filesystem::path relativeSeriesPath = std::filesystem::path(noise.GetNoiseCacheIdentifier(true)) /
+            ("Channel_" + std::to_string(channelIndex)) / channelIdentifierPath / (std::to_string(arity) + "Q");
         const std::filesystem::path channelDataDir = dataDir / relativeSeriesPath;
         const std::filesystem::path channelOutputDir = outputDir / relativeSeriesPath;
 
@@ -955,13 +961,9 @@ void VisualizeNegativity(
         for (const double noiseParameter : noiseParameters) {
           std::unordered_map<std::string, double> quasiDistribution;
           try {
-            const double channelInfidelity =
-                channel().ResolveChannelInfidelity(noiseParameter, arity, physicalMetric);
-            quasiDistribution =
-                channel().GetQuasiDistribution(
-                    channelInfidelity,
-                    arity,
-                    noise.GetDecompositionApproximationTolerance());
+            const double channelInfidelity = channel().ResolveChannelInfidelity(noiseParameter, arity, physicalMetric);
+            quasiDistribution = channel().GetQuasiDistribution(
+                channelInfidelity, arity, noise.GetDecompositionApproximationTolerance());
           } catch (const std::exception&) {
             continue;
           }
@@ -992,8 +994,7 @@ void VisualizeNegativity(
         std::filesystem::create_directories(channelDataDir);
         std::filesystem::create_directories(channelOutputDir);
 
-        const std::filesystem::path imageFilename =
-            channelOutputDir / ("Negativity." + plotExtension);
+        const std::filesystem::path imageFilename = channelOutputDir / ("Negativity." + plotExtension);
         PlotCommandConfig plotConfig;
         plotConfig.darkMode = darkMode;
         plotConfig.plotExtension = plotExtension;
@@ -1009,13 +1010,11 @@ void VisualizeNegativity(
         combinedYMin = std::min(combinedYMin, channelYMin);
         combinedYMax = std::max(combinedYMax, channelYMax);
 
-        const std::filesystem::path dataFile =
-            channelDataDir / "Negativity_Data.txt";
+        const std::filesystem::path dataFile = channelDataDir / "Negativity_Data.txt";
         WriteData(dataFile, {validNoiseParameters, negativities});
 
         const int dashIndex = static_cast<int>((arity - 1) % DASH_TYPES.size());
-        plotConfig.dataFileInfo.emplace_back(
-            dataFile.string(), "1:2", "", COLORS[colorIndex], DASH_TYPES[dashIndex]);
+        plotConfig.dataFileInfo.emplace_back(dataFile.string(), "1:2", "", COLORS[colorIndex], DASH_TYPES[dashIndex]);
         combinedPlotConfig.dataFileInfo.emplace_back(
             dataFile.string(), "1:2", seriesLabel, COLORS[colorIndex], DASH_TYPES[dashIndex]);
 
@@ -1050,18 +1049,13 @@ void VisualizeProxyNegativity(
     bool verbose,
     const double decompositionApproximationTolerance,
     bool darkMode) {
-  const auto noiseRange =
-      std::make_tuple(minNoiseParameter, maxNoiseParameter, resolution);
+  const auto noiseRange = std::make_tuple(minNoiseParameter, maxNoiseParameter, resolution);
   std::vector<Noise> configuredNoises;
   configuredNoises.reserve(noises.size());
   std::size_t seriesCount = 0;
   for (const std::string& noiseScheme : noises) {
     configuredNoises.emplace_back(
-        noiseScheme,
-        noiseRange,
-        physicalMetric,
-        NoisePlacement::after,
-        decompositionApproximationTolerance);
+        noiseScheme, noiseRange, physicalMetric, NoisePlacement::after, decompositionApproximationTolerance);
     const Noise& noise = configuredNoises.back();
     seriesCount += noise.GetChannelCount() * (noise.UseTwoQubitChannels() ? 2 : 1);
   }
@@ -1079,7 +1073,8 @@ void VisualizeProxyNegativity(
   std::filesystem::create_directories(outputDir);
   std::filesystem::create_directories(dataDir);
 
-  std::filesystem::path combinedImageFilename = outputDir / ("Combined_ProxyNegativity_" + GetTimestamp() + "." + plotExtension);
+  std::filesystem::path combinedImageFilename =
+      outputDir / ("Combined_ProxyNegativity_" + GetTimestamp() + "." + plotExtension);
   PlotCommandConfig combinedPlotConfig;
   combinedPlotConfig.darkMode = darkMode;
   combinedPlotConfig.plotExtension = plotExtension;
@@ -1107,16 +1102,11 @@ void VisualizeProxyNegativity(
       const std::string channelIdentifierPath = channel().GetChannelIdentifier(true);
 
       for (const std::size_t arity : arities) {
-        const std::string seriesLabel =
-            channelIdentifier + " | " + std::to_string(arity) + "Q";
-        progressBar.StartTask(
-            "Proxy Negativity | " + physicalMetricLabel + " | " + seriesLabel);
+        const std::string seriesLabel = channelIdentifier + " | " + std::to_string(arity) + "Q";
+        progressBar.StartTask("Proxy Negativity | " + physicalMetricLabel + " | " + seriesLabel);
 
-        const std::filesystem::path relativeSeriesPath =
-            std::filesystem::path(noise.GetNoiseCacheIdentifier(true)) /
-            ("Channel_" + std::to_string(channelIndex)) /
-            channelIdentifierPath /
-            (std::to_string(arity) + "Q");
+        const std::filesystem::path relativeSeriesPath = std::filesystem::path(noise.GetNoiseCacheIdentifier(true)) /
+            ("Channel_" + std::to_string(channelIndex)) / channelIdentifierPath / (std::to_string(arity) + "Q");
         const std::filesystem::path channelDataDir = dataDir / relativeSeriesPath;
         const std::filesystem::path channelOutputDir = outputDir / relativeSeriesPath;
 
@@ -1127,13 +1117,9 @@ void VisualizeProxyNegativity(
         for (const double noiseParameter : noiseParameters) {
           std::unordered_map<std::string, double> quasiDistribution;
           try {
-            const double channelInfidelity =
-                channel().ResolveChannelInfidelity(noiseParameter, arity, physicalMetric);
-            quasiDistribution =
-                channel().GetQuasiDistribution(
-                    channelInfidelity,
-                    arity,
-                    noise.GetDecompositionApproximationTolerance());
+            const double channelInfidelity = channel().ResolveChannelInfidelity(noiseParameter, arity, physicalMetric);
+            quasiDistribution = channel().GetQuasiDistribution(
+                channelInfidelity, arity, noise.GetDecompositionApproximationTolerance());
           } catch (const std::exception&) {
             continue;
           }
@@ -1167,8 +1153,7 @@ void VisualizeProxyNegativity(
           continue;
         }
 
-        maxProxyNegativities[noise.GetNoiseIdentifier() + " | " + seriesLabel] =
-            channelYMax;
+        maxProxyNegativities[noise.GetNoiseIdentifier() + " | " + seriesLabel] = channelYMax;
         std::filesystem::create_directories(channelDataDir);
         std::filesystem::create_directories(channelOutputDir);
 
@@ -1179,8 +1164,7 @@ void VisualizeProxyNegativity(
           channelYMax *= 2.0;
         }
 
-        const std::filesystem::path imageFilename =
-            channelOutputDir / ("ProxyNegativity." + plotExtension);
+        const std::filesystem::path imageFilename = channelOutputDir / ("ProxyNegativity." + plotExtension);
         PlotCommandConfig plotConfig;
         plotConfig.darkMode = darkMode;
         plotConfig.plotExtension = plotExtension;
@@ -1193,13 +1177,11 @@ void VisualizeProxyNegativity(
         plotConfig.yMin = channelYMin * 0.9;
         plotConfig.yMax = channelYMax * 1.1;
 
-        const std::filesystem::path dataFile =
-            channelDataDir / "ProxyNegativity_Data.txt";
+        const std::filesystem::path dataFile = channelDataDir / "ProxyNegativity_Data.txt";
         WriteData(dataFile, {validNoiseParameters, proxyNegativities});
 
         const int dashIndex = static_cast<int>((arity - 1) % DASH_TYPES.size());
-        plotConfig.dataFileInfo.emplace_back(
-            dataFile.string(), "1:2", "", COLORS[colorIndex], DASH_TYPES[dashIndex]);
+        plotConfig.dataFileInfo.emplace_back(dataFile.string(), "1:2", "", COLORS[colorIndex], DASH_TYPES[dashIndex]);
         combinedPlotConfig.dataFileInfo.emplace_back(
             dataFile.string(), "1:2", seriesLabel, COLORS[colorIndex], DASH_TYPES[dashIndex]);
 
@@ -1241,28 +1223,21 @@ void VisualizeStratifiedTrialWeight(
     const std::string& plotExtension,
     const double decompositionApproximationTolerance,
     bool darkMode) {
-  const auto noiseRange =
-      std::make_tuple(minNoiseParameter, maxNoiseParameter, resolution);
+  const auto noiseRange = std::make_tuple(minNoiseParameter, maxNoiseParameter, resolution);
   std::vector<Noise> configuredNoises;
   configuredNoises.reserve(noises.size());
   std::size_t seriesCount = 0;
   for (const std::string& noiseScheme : noises) {
     configuredNoises.emplace_back(
-        noiseScheme,
-        noiseRange,
-        physicalMetric,
-        NoisePlacement::after,
-        decompositionApproximationTolerance);
+        noiseScheme, noiseRange, physicalMetric, NoisePlacement::after, decompositionApproximationTolerance);
     const Noise& noise = configuredNoises.back();
     seriesCount += noise.GetChannelCount() * (noise.UseTwoQubitChannels() ? 2 : 1);
   }
 
   const std::filesystem::path physicalMetricPath = FilesystemPathSanitizer(physicalMetric);
   const std::string physicalMetricLabel = PhysicalMetricDisplayLabel(physicalMetric);
-  std::filesystem::path outputDir =
-      RESULTS_PATH / "Visualizations" / "StratifiedTrialWeight" / physicalMetricPath;
-  std::filesystem::path dataDir =
-      RESULTS_PATH / "CollatedData" / "StratifiedTrialWeight" / physicalMetricPath;
+  std::filesystem::path outputDir = RESULTS_PATH / "Visualizations" / "StratifiedTrialWeight" / physicalMetricPath;
+  std::filesystem::path dataDir = RESULTS_PATH / "CollatedData" / "StratifiedTrialWeight" / physicalMetricPath;
   if (ShouldInvalidateDataCache("Visualization", "")) {
     ClearCachePath(outputDir);
     ClearCachePath(dataDir);
@@ -1271,16 +1246,17 @@ void VisualizeStratifiedTrialWeight(
   std::filesystem::create_directories(dataDir);
 
   // Create combined plot
-  std::filesystem::path combinedImageFilename = outputDir / ("Combined_StratifiedTrialWeight_" + GetTimestamp() + "." + plotExtension);
+  std::filesystem::path combinedImageFilename =
+      outputDir / ("Combined_StratifiedTrialWeight_" + GetTimestamp() + "." + plotExtension);
   PlotCommandConfig combinedPlotConfig;
   combinedPlotConfig.darkMode = darkMode;
   combinedPlotConfig.plotExtension = plotExtension;
   combinedPlotConfig.imageFilename = combinedImageFilename.string();
   combinedPlotConfig.independentVariable = "Fault Count k";
   combinedPlotConfig.dependentVariable = "Trial Weight w_k";
-  combinedPlotConfig.xLogScale = false; // Linear x-axis
+  combinedPlotConfig.xLogScale = false;  // Linear x-axis
   combinedPlotConfig.yLogScale = true;  // Log y-axis
-  combinedPlotConfig.xLabelFormat = "%.0f"; // Compact integer format for x-axis
+  combinedPlotConfig.xLabelFormat = "%.0f";  // Compact integer format for x-axis
 
   ProgressBar progressBar(seriesCount + 1);
 
@@ -1303,29 +1279,20 @@ void VisualizeStratifiedTrialWeight(
       const std::string channelIdentifierPath = channel().GetChannelIdentifier(true);
 
       for (const std::size_t arity : arities) {
-        const std::string seriesLabel =
-            channelIdentifier + " | " + std::to_string(arity) + "Q";
-        progressBar.StartTask(
-            "Stratified Trial Weight | " + physicalMetricLabel + " | " + seriesLabel);
+        const std::string seriesLabel = channelIdentifier + " | " + std::to_string(arity) + "Q";
+        progressBar.StartTask("Stratified Trial Weight | " + physicalMetricLabel + " | " + seriesLabel);
 
-        const std::filesystem::path relativeSeriesPath =
-            std::filesystem::path(noise.GetNoiseCacheIdentifier(true)) /
-            ("Channel_" + std::to_string(channelIndex)) /
-            channelIdentifierPath /
-            (std::to_string(arity) + "Q");
+        const std::filesystem::path relativeSeriesPath = std::filesystem::path(noise.GetNoiseCacheIdentifier(true)) /
+            ("Channel_" + std::to_string(channelIndex)) / channelIdentifierPath / (std::to_string(arity) + "Q");
         const std::filesystem::path channelDataDir = dataDir / relativeSeriesPath;
         const std::filesystem::path channelOutputDir = outputDir / relativeSeriesPath;
 
         std::unordered_map<std::string, double> quasiDistribution;
         try {
           const double channelInfidelity =
-              channel().ResolveChannelInfidelity(
-                  REFERENCE_NOISE_PARAMETER, arity, physicalMetric);
+              channel().ResolveChannelInfidelity(REFERENCE_NOISE_PARAMETER, arity, physicalMetric);
           quasiDistribution =
-              channel().GetQuasiDistribution(
-                  channelInfidelity,
-                  arity,
-                  noise.GetDecompositionApproximationTolerance());
+              channel().GetQuasiDistribution(channelInfidelity, arity, noise.GetDecompositionApproximationTolerance());
         } catch (const std::exception&) {
           progressBar.EndTask();
           continue;
@@ -1375,15 +1342,12 @@ void VisualizeStratifiedTrialWeight(
         std::filesystem::create_directories(channelOutputDir);
 
         minMaxFaultIndex = std::min(minMaxFaultIndex, maxFaultIndex);
-        const double channelYMin =
-            *std::min_element(trialWeights.begin(), trialWeights.end());
-        const double channelYMax =
-            *std::max_element(trialWeights.begin(), trialWeights.end());
+        const double channelYMin = *std::min_element(trialWeights.begin(), trialWeights.end());
+        const double channelYMax = *std::max_element(trialWeights.begin(), trialWeights.end());
         combinedYMin = std::min(combinedYMin, channelYMin);
         combinedYMax = std::max(combinedYMax, channelYMax);
 
-        const std::filesystem::path imageFilename =
-            channelOutputDir / ("StratifiedTrialWeight." + plotExtension);
+        const std::filesystem::path imageFilename = channelOutputDir / ("StratifiedTrialWeight." + plotExtension);
         PlotCommandConfig plotConfig;
         plotConfig.darkMode = darkMode;
         plotConfig.plotExtension = plotExtension;
@@ -1399,13 +1363,11 @@ void VisualizeStratifiedTrialWeight(
         plotConfig.yMin = channelYMin * 0.9;
         plotConfig.yMax = channelYMax * 1.1;
 
-        const std::filesystem::path dataFile =
-            channelDataDir / "StratifiedTrialWeight_Data.txt";
+        const std::filesystem::path dataFile = channelDataDir / "StratifiedTrialWeight_Data.txt";
         WriteData(dataFile, {faultCounts, trialWeights});
 
         const int dashIndex = static_cast<int>((arity - 1) % DASH_TYPES.size());
-        plotConfig.dataFileInfo.emplace_back(
-            dataFile.string(), "1:2", "", COLORS[colorIndex], DASH_TYPES[dashIndex]);
+        plotConfig.dataFileInfo.emplace_back(dataFile.string(), "1:2", "", COLORS[colorIndex], DASH_TYPES[dashIndex]);
         combinedPlotConfig.dataFileInfo.emplace_back(
             dataFile.string(), "1:2", seriesLabel, COLORS[colorIndex], DASH_TYPES[dashIndex]);
 
@@ -1432,19 +1394,11 @@ void VisualizeStratifiedTrialWeight(
   progressBar.EndTask("Visualization | Stratified Trial Weight | " + physicalMetricLabel);
 }
 
-void VisualizeRejectionRanges(
-    const Configurator& cfg,
-    const std::string& physicalMetric) {
-  const std::string physicalMetricLabel =
-      PhysicalMetricDisplayLabel(physicalMetric);
-  const std::filesystem::path physicalMetricPath =
-      FilesystemPathSanitizer(physicalMetric);
-  const std::filesystem::path outputDir =
-      RESULTS_PATH / "Visualizations" / "RejectionRanges" /
-      physicalMetricPath;
-  const std::filesystem::path dataDir =
-      RESULTS_PATH / "CollatedData" / "RejectionRanges" /
-      physicalMetricPath;
+void VisualizeRejectionRanges(const Configurator& cfg, const std::string& physicalMetric) {
+  const std::string physicalMetricLabel = PhysicalMetricDisplayLabel(physicalMetric);
+  const std::filesystem::path physicalMetricPath = FilesystemPathSanitizer(physicalMetric);
+  const std::filesystem::path outputDir = RESULTS_PATH / "Visualizations" / "RejectionRanges" / physicalMetricPath;
+  const std::filesystem::path dataDir = RESULTS_PATH / "CollatedData" / "RejectionRanges" / physicalMetricPath;
   if (ShouldInvalidateDataCache("Visualization", "")) {
     ClearCachePath(outputDir);
     ClearCachePath(dataDir);
@@ -1452,28 +1406,19 @@ void VisualizeRejectionRanges(
   std::filesystem::create_directories(outputDir);
   std::filesystem::create_directories(dataDir);
 
-  const std::filesystem::path combinedDataFile =
-      dataDir / "Combined_RejectionRanges_Data.txt";
+  const std::filesystem::path combinedDataFile = dataDir / "Combined_RejectionRanges_Data.txt";
   std::ofstream combinedOutput(combinedDataFile);
   if (!combinedOutput.is_open()) {
-    throw std::runtime_error(
-        "VisualizeRejectionRanges: failed to open " +
-        combinedDataFile.string() + ".");
+    throw std::runtime_error("VisualizeRejectionRanges: failed to open " + combinedDataFile.string() + ".");
   }
 
   std::unordered_map<int, std::string> seriesLabels;
   const std::vector<std::string> rejectionRangeColors = {
-      "#1F4E79",
-      "#7A3E00",
-      "#3B6B35",
-      "#6A3D7A",
-      "#7A3030",
-      "#315E66"};
-  const bool monoCircuit = cfg.circuitConfigs.size() == 1;
-  const bool monoNoise = cfg.noises.size() == 1;
-  const bool monoEncoding = cfg.encodings.size() == 1;
-  std::string combinedTitle =
-      "Rejection Ranges | " + physicalMetricLabel;
+      "#1F4E79", "#7A3E00", "#3B6B35", "#6A3D7A", "#7A3030", "#315E66"};
+  const bool monoCircuit = (cfg.circuitConfigs.size() == 1);
+  const bool monoNoise = (cfg.noises.size() == 1);
+  const bool monoEncoding = (cfg.encodings.size() == 1);
+  std::string combinedTitle = "Rejection Ranges | " + physicalMetricLabel;
   if (monoCircuit || monoEncoding) {
     combinedTitle += "\\n";
     if (monoCircuit) {
@@ -1498,24 +1443,15 @@ void VisualizeRejectionRanges(
   double combinedDisplayedMinimum = cfg.minPhysicalMetric;
   double combinedDisplayedMaximum = cfg.maxPhysicalMetric;
 
-  const std::size_t configurationCount =
-      cfg.circuitConfigs.size() * cfg.noises.size() *
-      cfg.encodings.size();
+  const std::size_t configurationCount = cfg.circuitConfigs.size() * cfg.noises.size() * cfg.encodings.size();
   ProgressBar progressBar(configurationCount + 1);
-  const auto noiseRange = std::make_tuple(
-      cfg.minPhysicalMetric,
-      cfg.maxPhysicalMetric,
-      cfg.resolution);
+  const auto noiseRange = std::make_tuple(cfg.minPhysicalMetric, cfg.maxPhysicalMetric, cfg.resolution);
 
   for (const auto& circuitConfig : cfg.circuitConfigs) {
     for (const auto& noiseScheme : cfg.noises) {
       for (const auto& encodingScheme : cfg.encodings) {
-        const std::string taskLabel =
-            circuitConfig + " | " + encodingScheme + " | " +
-            noiseScheme;
-        progressBar.StartTask(
-            "Rejection Ranges | " + physicalMetricLabel +
-            " | " + taskLabel);
+        const std::string taskLabel = circuitConfig + " | " + encodingScheme + " | " + noiseScheme;
+        progressBar.StartTask("Rejection Ranges | " + physicalMetricLabel + " | " + taskLabel);
 
         if (!cfg.useRejectionSampling) {
           ++disabledConfigurationCount;
@@ -1540,31 +1476,26 @@ void VisualizeRejectionRanges(
             progressBar.EndTask();
             continue;
           }
-          const std::string localizationIdentifier =
-              circuit().noise.localization().GetLocalizationIdentifier();
+          const std::string localizationIdentifier = circuit().noise.localization().GetLocalizationIdentifier();
           if (commonLocalizationIdentifier.empty()) {
             commonLocalizationIdentifier = localizationIdentifier;
           } else if (commonLocalizationIdentifier != localizationIdentifier) {
             monoLocalization = false;
           }
 
-          const auto simulatedReferenceParameters =
-              circuit().noise.localization().GetNoiseParameters(
-                  circuit().GetCircuitIdentifier(true),
-                  circuit().noise,
-                  circuit().encoding,
-                  cfg.minimumRejectionAcceptance);
+          const auto simulatedReferenceParameters = circuit().noise.localization().GetNoiseParameters(
+              circuit().GetCircuitIdentifier(true),
+              circuit().noise,
+              circuit().encoding,
+              cfg.minimumRejectionAcceptance);
           if (simulatedReferenceParameters.empty()) {
             ++failedConfigurationCount;
             progressBar.EndTask();
             continue;
           }
 
-          std::vector<double> referenceParameters =
-              simulatedReferenceParameters;
-          std::sort(
-              referenceParameters.begin(),
-              referenceParameters.end());
+          std::vector<double> referenceParameters = simulatedReferenceParameters;
+          std::sort(referenceParameters.begin(), referenceParameters.end());
 
           std::string seriesLabel;
           if (!monoCircuit) {
@@ -1585,124 +1516,78 @@ void VisualizeRejectionRanges(
           if (!seriesLabel.empty()) {
             seriesLabel += " | ";
           }
-          seriesLabel += "References: " +
-              std::to_string(referenceParameters.size());
+          seriesLabel += "References: " + std::to_string(referenceParameters.size());
           seriesLabels[yPosition] = seriesLabel;
 
-          const std::filesystem::path seriesDataDir =
-              dataDir /
-              circuit().GetCircuitIdentifier(true) /
-              circuit().encoding().GetEncodingIdentifier(true) /
-              circuit().noise.GetNoiseCacheIdentifier(true);
-          const std::filesystem::path seriesOutputDir =
-              outputDir /
-              circuit().GetCircuitIdentifier(true) /
-              circuit().encoding().GetEncodingIdentifier(true) /
-              circuit().noise.GetNoiseCacheIdentifier(true);
+          const std::filesystem::path seriesDataDir = dataDir / circuit().GetCircuitIdentifier(true) /
+              circuit().encoding().GetEncodingIdentifier(true) / circuit().noise.GetNoiseCacheIdentifier(true);
+          const std::filesystem::path seriesOutputDir = outputDir / circuit().GetCircuitIdentifier(true) /
+              circuit().encoding().GetEncodingIdentifier(true) / circuit().noise.GetNoiseCacheIdentifier(true);
           std::filesystem::create_directories(seriesDataDir);
           std::filesystem::create_directories(seriesOutputDir);
-          const std::filesystem::path seriesDataFile =
-              seriesDataDir / "RejectionRanges_Data.txt";
+          const std::filesystem::path seriesDataFile = seriesDataDir / "RejectionRanges_Data.txt";
           std::ofstream seriesOutput(seriesDataFile);
           if (!seriesOutput.is_open()) {
-            throw std::runtime_error(
-                "VisualizeRejectionRanges: failed to open " +
-                seriesDataFile.string() + ".");
+            throw std::runtime_error("VisualizeRejectionRanges: failed to open " + seriesDataFile.string() + ".");
           }
 
           double displayedMinimum = cfg.minPhysicalMetric;
           double displayedMaximum = cfg.maxPhysicalMetric;
-          for (std::size_t index = 0;
-               index < referenceParameters.size();
-               ++index) {
-            const double referenceParameter =
-                referenceParameters[index];
+          for (std::size_t index = 0; index < referenceParameters.size(); ++index) {
+            const double referenceParameter = referenceParameters[index];
             double worstAcceptance = 1.0;
             std::size_t lowerFaultCount = 0;
             std::size_t upperFaultCount = 0;
             const auto [rangeMinimum, rangeMaximum] =
-                circuit().noise.localization().GetCoveredRange(
-                    referenceParameter);
+                circuit().noise.localization().GetCoveredRange(referenceParameter);
             const auto diagnosticIt =
-                circuit().noise.localization().coveredRanges.find(
-                    QuantizeDouble(referenceParameter));
-            if (diagnosticIt !=
-                circuit().noise.localization().coveredRanges.end()) {
-              std::tie(
-                  std::ignore,
-                  std::ignore,
-                  worstAcceptance,
-                  lowerFaultCount,
-                  upperFaultCount) = diagnosticIt->second;
+                circuit().noise.localization().coveredRanges.find(QuantizeDouble(referenceParameter));
+            if (diagnosticIt != circuit().noise.localization().coveredRanges.end()) {
+              std::tie(std::ignore, std::ignore, worstAcceptance, lowerFaultCount, upperFaultCount) =
+                  diagnosticIt->second;
             }
-            displayedMinimum =
-                std::min({displayedMinimum, referenceParameter, rangeMinimum});
-            displayedMaximum =
-                std::max({displayedMaximum, referenceParameter, rangeMaximum});
-            combinedDisplayedMinimum =
-                std::min(combinedDisplayedMinimum, displayedMinimum);
-            combinedDisplayedMaximum =
-                std::max(combinedDisplayedMaximum, displayedMaximum);
-            const std::size_t colorIndex =
-                static_cast<std::size_t>((yPosition - 1) / 2) %
-                rejectionRangeColors.size();
+            displayedMinimum = std::min({displayedMinimum, referenceParameter, rangeMinimum});
+            displayedMaximum = std::max({displayedMaximum, referenceParameter, rangeMaximum});
+            combinedDisplayedMinimum = std::min(combinedDisplayedMinimum, displayedMinimum);
+            combinedDisplayedMaximum = std::max(combinedDisplayedMaximum, displayedMaximum);
+            const std::size_t colorIndex = static_cast<std::size_t>((yPosition - 1) / 2) % rejectionRangeColors.size();
 
             const auto WriteRange = [&](std::ostream& output) {
-              output << ToScientificString(referenceParameter) << "\t"
-                     << yPosition << "\t"
-                     << ToScientificString(rangeMinimum) << "\t"
-                     << ToScientificString(rangeMaximum) << "\t"
-                     << yPosition - 0.4 << "\t"
-                     << yPosition + 0.4 << "\t"
-                     << "\"" << rejectionRangeColors[colorIndex] << "\"\t"
-                     << worstAcceptance << "\t"
-                     << lowerFaultCount << "\t"
-                     << upperFaultCount << "\n";
+              output << ToScientificString(referenceParameter) << "\t" << yPosition << "\t"
+                     << ToScientificString(rangeMinimum) << "\t" << ToScientificString(rangeMaximum) << "\t"
+                     << yPosition - 0.4 << "\t" << yPosition + 0.4 << "\t"
+                     << "\"" << rejectionRangeColors[colorIndex] << "\"\t" << worstAcceptance << "\t" << lowerFaultCount
+                     << "\t" << upperFaultCount << "\n";
             };
             WriteRange(seriesOutput);
             WriteRange(combinedOutput);
           }
           seriesOutput.close();
 
-          const std::filesystem::path plotFile =
-              seriesOutputDir /
-              ("Plot_" + GetTimestamp() + "." +
-               cfg.plotExtension);
-          std::string channelIdentifier =
-              circuit().noise.GetNoiseIdentifier();
-          const std::string localizationSuffix =
-              "[" + localizationIdentifier + "]";
+          const std::filesystem::path plotFile = seriesOutputDir / ("Plot_" + GetTimestamp() + "." + cfg.plotExtension);
+          std::string channelIdentifier = circuit().noise.GetNoiseIdentifier();
+          const std::string localizationSuffix = "[" + localizationIdentifier + "]";
           if (channelIdentifier.ends_with(localizationSuffix)) {
-            channelIdentifier.erase(
-                channelIdentifier.size() - localizationSuffix.size());
+            channelIdentifier.erase(channelIdentifier.size() - localizationSuffix.size());
           }
-          ExecuteGnuplotCommand(
-              BuildRejectionRangesGnuplotCommand(
-                  plotFile.string(),
-                  seriesDataFile.string(),
-                  "Rejection Ranges | " + physicalMetricLabel +
-                      "\\nCircuit: " +
-                      circuit().GetCircuitIdentifier() +
-                      " | Encoding: " +
-                      circuit().encoding().GetEncodingIdentifier() +
-                      "\\nNoise: " +
-                      channelIdentifier +
-                      " | Localization: " +
-                      localizationIdentifier,
-                  {{yPosition,
-                    "References: " +
-                        std::to_string(referenceParameters.size())}},
-                  cfg.plotExtension,
-                  physicalMetricLabel,
-                  displayedMinimum,
-                  displayedMaximum, cfg.darkMode));
+          ExecuteGnuplotCommand(BuildRejectionRangesGnuplotCommand(
+              plotFile.string(),
+              seriesDataFile.string(),
+              "Rejection Ranges | " + physicalMetricLabel + "\\nCircuit: " + circuit().GetCircuitIdentifier() +
+                  " | Encoding: " + circuit().encoding().GetEncodingIdentifier() + "\\nNoise: " + channelIdentifier +
+                  " | Localization: " + localizationIdentifier,
+              {{yPosition, "References: " + std::to_string(referenceParameters.size())}},
+              cfg.plotExtension,
+              physicalMetricLabel,
+              displayedMinimum,
+              displayedMaximum,
+              cfg.darkMode));
           yPosition += 2;
         } catch (const std::exception& exception) {
           ++failedConfigurationCount;
           if (Verbose()) {
-            std::cerr
-                << "Warning: rejection-range visualization failed for "
-                << taskLabel << ": " << exception.what() << "\n";
+            std::cerr << "Warning: rejection-range visualization failed for " << taskLabel << ": " << exception.what()
+                      << "\n";
           }
         }
 
@@ -1713,63 +1598,42 @@ void VisualizeRejectionRanges(
   combinedOutput.close();
 
   if (!seriesLabels.empty()) {
-    if (monoLocalization &&
-        !commonLocalizationIdentifier.empty()) {
-      const std::string localizationSuffix =
-          "[" + commonLocalizationIdentifier + "]";
-      std::size_t titlePosition =
-          combinedTitle.find(localizationSuffix);
+    if (monoLocalization && !commonLocalizationIdentifier.empty()) {
+      const std::string localizationSuffix = "[" + commonLocalizationIdentifier + "]";
+      std::size_t titlePosition = combinedTitle.find(localizationSuffix);
       if (titlePosition != std::string::npos) {
-        combinedTitle.erase(
-            titlePosition,
-            localizationSuffix.size());
+        combinedTitle.erase(titlePosition, localizationSuffix.size());
       }
       for (auto& [position, label] : seriesLabels) {
         (void)position;
-        const std::size_t labelPosition =
-            label.find(localizationSuffix);
+        const std::size_t labelPosition = label.find(localizationSuffix);
         if (labelPosition != std::string::npos) {
-          label.erase(
-              labelPosition,
-              localizationSuffix.size());
+          label.erase(labelPosition, localizationSuffix.size());
         }
       }
-      combinedTitle +=
-          "\\nLocalization: " +
-          commonLocalizationIdentifier;
+      combinedTitle += "\\nLocalization: " + commonLocalizationIdentifier;
     }
     const std::filesystem::path combinedPlot =
-        outputDir /
-        ("Combined_Plot_" + GetTimestamp() + "." +
-         cfg.plotExtension);
-    ExecuteGnuplotCommand(
-        BuildRejectionRangesGnuplotCommand(
-            combinedPlot.string(),
-            combinedDataFile.string(),
-            combinedTitle,
-            seriesLabels,
-            cfg.plotExtension,
-            physicalMetricLabel,
-            combinedDisplayedMinimum,
-            combinedDisplayedMaximum, cfg.darkMode));
+        outputDir / ("Combined_Plot_" + GetTimestamp() + "." + cfg.plotExtension);
+    ExecuteGnuplotCommand(BuildRejectionRangesGnuplotCommand(
+        combinedPlot.string(),
+        combinedDataFile.string(),
+        combinedTitle,
+        seriesLabels,
+        cfg.plotExtension,
+        physicalMetricLabel,
+        combinedDisplayedMinimum,
+        combinedDisplayedMaximum,
+        cfg.darkMode));
   }
 
-  progressBar.EndTask(
-      "Visualization | Rejection Ranges | " +
-      physicalMetricLabel);
+  progressBar.EndTask("Visualization | Rejection Ranges | " + physicalMetricLabel);
 
-  if (!Quiet() &&
-      (disabledConfigurationCount > 0 ||
-       absoluteConfigurationCount > 0 ||
-       failedConfigurationCount > 0)) {
-    std::cerr
-        << "Warning: Rejection-range visualization omitted "
-        << disabledConfigurationCount
-        << " configurations using direct simulation and "
-        << absoluteConfigurationCount
-        << " configurations using absolute localized physical metrics; "
-        << failedConfigurationCount
-        << " configurations failed during initialization or range calculation.\n";
+  if (!Quiet() && (disabledConfigurationCount > 0 || absoluteConfigurationCount > 0 || failedConfigurationCount > 0)) {
+    std::cerr << "Warning: Rejection-range visualization omitted " << disabledConfigurationCount
+              << " configurations using direct simulation and " << absoluteConfigurationCount
+              << " configurations using absolute localized physical metrics; " << failedConfigurationCount
+              << " configurations failed during initialization or range calculation.\n";
   }
 }
 
@@ -1784,10 +1648,9 @@ void VisualizeDistributions(
     bool normalize,
     const double decompositionApproximationTolerance,
     bool darkMode) {
-  bool isSampling =
-      distributionType == "SamplingDistribution";
-  std::string formattedDistributionType = isSampling ? "Sampling Distribution" : "Quasi Distribution";
-  std::string yAxisLabel = isSampling ? "Probability" : "Quasi-Probability";
+  bool isSampling = (distributionType == "SamplingDistribution");
+  std::string formattedDistributionType = (isSampling ? "Sampling Distribution" : "Quasi Distribution");
+  std::string yAxisLabel = (isSampling ? "Probability" : "Quasi-Probability");
   std::string locDistributionType = distributionType;
   if (normalize) {
     yAxisLabel = "Normalized " + yAxisLabel;
@@ -1797,10 +1660,8 @@ void VisualizeDistributions(
 
   const std::filesystem::path physicalMetricPath = FilesystemPathSanitizer(physicalMetric);
   const std::string physicalMetricLabel = PhysicalMetricDisplayLabel(physicalMetric);
-  const std::filesystem::path outputDir =
-      RESULTS_PATH / "Visualizations" / locDistributionType / physicalMetricPath;
-  const std::filesystem::path dataDir =
-      RESULTS_PATH / "CollatedData" / locDistributionType / physicalMetricPath;
+  const std::filesystem::path outputDir = RESULTS_PATH / "Visualizations" / locDistributionType / physicalMetricPath;
+  const std::filesystem::path dataDir = RESULTS_PATH / "CollatedData" / locDistributionType / physicalMetricPath;
   if (ShouldInvalidateDataCache("Visualization", "")) {
     ClearCachePath(outputDir);
     ClearCachePath(dataDir);
@@ -1810,18 +1671,13 @@ void VisualizeDistributions(
 
   std::vector<double> noiseParameters = GenerateRange(minNoiseParameter, maxNoiseParameter, resolution);
 
-  const auto noiseRange =
-      std::make_tuple(minNoiseParameter, maxNoiseParameter, resolution);
+  const auto noiseRange = std::make_tuple(minNoiseParameter, maxNoiseParameter, resolution);
   std::vector<Noise> configuredNoises;
   configuredNoises.reserve(noises.size());
   std::size_t seriesCount = 0;
   for (const std::string& noiseScheme : noises) {
     configuredNoises.emplace_back(
-        noiseScheme,
-        noiseRange,
-        physicalMetric,
-        NoisePlacement::after,
-        decompositionApproximationTolerance);
+        noiseScheme, noiseRange, physicalMetric, NoisePlacement::after, decompositionApproximationTolerance);
     const Noise& noise = configuredNoises.back();
     seriesCount += noise.GetChannelCount() * (noise.UseTwoQubitChannels() ? 2 : 1);
   }
@@ -1839,56 +1695,42 @@ void VisualizeDistributions(
       const std::string channelIdentifierPath = channel().GetChannelIdentifier(true);
 
       for (const std::size_t arity : arities) {
-        const std::string seriesLabel =
-            channelIdentifier + " | " + std::to_string(arity) + "Q";
-        progressBar.StartTask(
-            formattedDistributionType + " | " + physicalMetricLabel + " | " + seriesLabel);
+        const std::string seriesLabel = channelIdentifier + " | " + std::to_string(arity) + "Q";
+        progressBar.StartTask(formattedDistributionType + " | " + physicalMetricLabel + " | " + seriesLabel);
 
-        const std::filesystem::path relativeSeriesPath =
-            std::filesystem::path(noise.GetNoiseCacheIdentifier(true)) /
-            ("Channel_" + std::to_string(channelIndex)) /
-            channelIdentifierPath /
-            (std::to_string(arity) + "Q");
+        const std::filesystem::path relativeSeriesPath = std::filesystem::path(noise.GetNoiseCacheIdentifier(true)) /
+            ("Channel_" + std::to_string(channelIndex)) / channelIdentifierPath / (std::to_string(arity) + "Q");
         const std::filesystem::path channelOutputDir = outputDir / relativeSeriesPath;
         const std::filesystem::path channelDataDir = dataDir / relativeSeriesPath;
         std::filesystem::create_directories(channelOutputDir / "Slices");
         std::filesystem::create_directories(channelDataDir);
 
-        auto GetDistribution =
-            [&channel, &noise, arity, isSampling, normalize, &physicalMetric](
-                const double noiseParameter) {
-              std::unordered_map<std::string, double> distribution;
-              const double channelInfidelity =
-                  channel().ResolveChannelInfidelity(
-                      noiseParameter, arity, physicalMetric);
-              if (isSampling) {
-                distribution =
-                    channel().GetSamplingDistribution(
-                        channelInfidelity,
-                        arity,
-                        noise.GetDecompositionApproximationTolerance());
-              } else {
-                distribution =
-                    channel().GetQuasiDistribution(
-                        channelInfidelity,
-                        arity,
-                        noise.GetDecompositionApproximationTolerance());
-              }
+        auto GetDistribution = [&channel, &noise, arity, isSampling, normalize, &physicalMetric](
+                                   const double noiseParameter) {
+          std::unordered_map<std::string, double> distribution;
+          const double channelInfidelity = channel().ResolveChannelInfidelity(noiseParameter, arity, physicalMetric);
+          if (isSampling) {
+            distribution = channel().GetSamplingDistribution(
+                channelInfidelity, arity, noise.GetDecompositionApproximationTolerance());
+          } else {
+            distribution = channel().GetQuasiDistribution(
+                channelInfidelity, arity, noise.GetDecompositionApproximationTolerance());
+          }
 
-              if (normalize) {
-                double identityWeight = 0.0;
-                if (distribution.contains("I")) {
-                  identityWeight = distribution.at("I");
-                  distribution.erase("I");
-                }
-                for (auto& [operation, weight] : distribution) {
-                  (void)operation;
-                  weight /= (1.0 - identityWeight);
-                }
-              }
+          if (normalize) {
+            double identityWeight = 0.0;
+            if (distribution.contains("I")) {
+              identityWeight = distribution.at("I");
+              distribution.erase("I");
+            }
+            for (auto& [operation, weight] : distribution) {
+              (void)operation;
+              weight /= (1.0 - identityWeight);
+            }
+          }
 
-              return distribution;
-            };
+          return distribution;
+        };
 
         std::vector<std::unordered_map<std::string, double>> distributions;
         distributions.reserve(noiseParameters.size());
@@ -1902,8 +1744,7 @@ void VisualizeDistributions(
           distributions.push_back(std::move(distribution));
         }
 
-        const std::vector<std::string> operationLabels(
-            operationLabelSet.begin(), operationLabelSet.end());
+        const std::vector<std::string> operationLabels(operationLabelSet.begin(), operationLabelSet.end());
         std::unordered_map<std::string, double> operationLabelIndex;
         for (std::size_t index = 0; index < operationLabels.size(); ++index) {
           operationLabelIndex[operationLabels[index]] = index + 0.5;
@@ -1915,9 +1756,7 @@ void VisualizeDistributions(
             xTicsCommand += ", ";
           }
           const std::string& operation = operationLabels[index];
-          xTicsCommand +=
-              "\"" + operation + "\" " +
-              std::to_string(operationLabelIndex.at(operation));
+          xTicsCommand += "\"" + operation + "\" " + std::to_string(operationLabelIndex.at(operation));
         }
         xTicsCommand += ")";
 
@@ -1925,9 +1764,7 @@ void VisualizeDistributions(
         std::vector<double> combinedWeightData;
         std::vector<double> noiseParameterData;
 
-        for (std::size_t parameterIndex = 0;
-             parameterIndex < noiseParameters.size();
-             ++parameterIndex) {
+        for (std::size_t parameterIndex = 0; parameterIndex < noiseParameters.size(); ++parameterIndex) {
           const double noiseParameter = noiseParameters[parameterIndex];
           const auto& distribution = distributions[parameterIndex];
           double maxWeight = 0.0;
@@ -1936,10 +1773,7 @@ void VisualizeDistributions(
           std::vector<double> opIndexData;
           std::vector<double> weightData;
           for (const std::string& operation : operationLabels) {
-            const double weight =
-                distribution.contains(operation)
-                    ? distribution.at(operation)
-                    : 0.0;
+            const double weight = (distribution.contains(operation) ? distribution.at(operation) : 0.0);
             const double operationIndex = operationLabelIndex.at(operation);
             opIndexData.push_back(operationIndex);
             weightData.push_back(weight);
@@ -1950,24 +1784,20 @@ void VisualizeDistributions(
             noiseParameterData.push_back(noiseParameter);
           }
 
-          std::string distDataFilename =
-              ToScientificString(noiseParameter) + "_Data";
+          std::string distDataFilename = ToScientificString(noiseParameter) + "_Data";
           if (normalize) {
             distDataFilename += "_Norm";
           }
           distDataFilename += ".txt";
-          const std::filesystem::path distDataFilePath =
-              channelDataDir / distDataFilename;
+          const std::filesystem::path distDataFilePath = channelDataDir / distDataFilename;
           WriteData(distDataFilePath, {opIndexData, weightData});
 
-          std::string distImageFilename =
-              ToScientificString(noiseParameter) + "_Plot";
+          std::string distImageFilename = ToScientificString(noiseParameter) + "_Plot";
           if (normalize) {
             distImageFilename += "_Norm";
           }
           const std::filesystem::path distImageFilePath =
-              channelOutputDir / "Slices" /
-              (distImageFilename + "." + plotExtension);
+              channelOutputDir / "Slices" / (distImageFilename + "." + plotExtension);
 
           PlotCommandConfig plotConfig;
           plotConfig.darkMode = darkMode;
@@ -1975,9 +1805,8 @@ void VisualizeDistributions(
           plotConfig.imageFilename = distImageFilePath.string();
           plotConfig.independentVariable = "Noise Operation";
           plotConfig.dependentVariable = yAxisLabel;
-          plotConfig.subtitle =
-              noise.GetNoiseIdentifier() + " | " + seriesLabel + " | " +
-              physicalMetricLabel + ": " + ToScientificString(noiseParameter);
+          plotConfig.subtitle = noise.GetNoiseIdentifier() + " | " + seriesLabel + " | " + physicalMetricLabel + ": " +
+              ToScientificString(noiseParameter);
           plotConfig.xMin = 0.0;
           plotConfig.xMax = operationLabels.size();
           plotConfig.yMin = std::min(0.0, minWeight);
@@ -1985,8 +1814,7 @@ void VisualizeDistributions(
           plotConfig.xLogScale = false;
           plotConfig.yLogScale = false;
           plotConfig.xTics = xTicsCommand;
-          plotConfig.dataFileInfo.emplace_back(
-              distDataFilePath.string(), "1:2", "", "#FF0000", -1);
+          plotConfig.dataFileInfo.emplace_back(distDataFilePath.string(), "1:2", "", "#FF0000", -1);
           ExecuteGnuplotCommand(BuildGnuplotCommand(plotConfig, true));
         }
 
@@ -1995,11 +1823,8 @@ void VisualizeDistributions(
           dist3DDataFilename += "_Norm";
         }
         dist3DDataFilename += ".txt";
-        const std::filesystem::path dist3DDataFilePath =
-            channelDataDir / dist3DDataFilename;
-        WriteData(
-            dist3DDataFilePath,
-            {combinedOpIndexData, noiseParameterData, combinedWeightData});
+        const std::filesystem::path dist3DDataFilePath = channelDataDir / dist3DDataFilename;
+        WriteData(dist3DDataFilePath, {combinedOpIndexData, noiseParameterData, combinedWeightData});
 
         std::string dist3DImageFilename = "3D_Plot";
         if (normalize) {
@@ -2008,28 +1833,40 @@ void VisualizeDistributions(
         const std::filesystem::path dist3DImageFilePath =
             channelOutputDir / (dist3DImageFilename + "." + plotExtension);
 
-        std::string plot3DCommands =
-            "set terminal " + PLOT_EXTENSIONS.at(plotExtension) +
-            " enhanced font 'Arial,32' size 3240,1440 background rgb '" + ThemePlotColor("white", darkMode) + "'\n"
-            "set output '" + dist3DImageFilePath.string() + "'\n"
-            "set title \"3D " + formattedDistributionType + "\\n" +
-            noise.GetNoiseIdentifier() + " | " + seriesLabel + "\"\n"
-            "set ylabel '" + physicalMetricLabel + "'\n"
+        std::string plot3DCommands = "set terminal " + PLOT_EXTENSIONS.at(plotExtension) +
+            " enhanced font 'Arial,32' size 3240,1440 background rgb '" + ThemePlotColor("white", darkMode) +
+            "'\n"
+            "set output '" +
+            dist3DImageFilePath.string() +
+            "'\n"
+            "set title " +
+            FormatGnuplotHeading("3D " + formattedDistributionType + "\n" + noise.GetNoiseIdentifier() + " | " +
+                                 seriesLabel) +
+            "\n"
+            "set ylabel '" +
+            physicalMetricLabel +
+            "'\n"
             "set xlabel 'Noise Operation'\n"
-            "set zlabel '" + yAxisLabel + "'\n"
+            "set zlabel '" +
+            yAxisLabel +
+            "'\n"
             "set boxwidth 0.9 relative\n"
             "set view 60,30\n"
-            "set style fill solid 1.0 border lc rgb '" + ThemePlotColor("black", darkMode) + "'\n"
+            "set style fill solid 1.0 border lc rgb '" +
+            ThemePlotColor("black", darkMode) +
+            "'\n"
             "set logscale y\n"
             "set format z \"%.1e\"\n"
             "set format y \"%.1e\"\n"
-            "set grid lc rgb '" + ThemePlotColor("#cccccc", darkMode) + "'\n"
+            "set grid lc rgb '" +
+            ThemePlotColor("#cccccc", darkMode) +
+            "'\n"
             "set hidden3d\n"
-            "set xrange [0:" + std::to_string(operationLabels.size()) + "]\n";
+            "set xrange [0:" +
+            std::to_string(operationLabels.size()) + "]\n";
         plot3DCommands += "set xtics " + xTicsCommand + "\n";
         plot3DCommands +=
-            "splot '" + dist3DDataFilePath.string() +
-            "' using 1:2:3 with boxes lc rgb \"#FF0000\" notitle\n";
+            "splot '" + dist3DDataFilePath.string() + "' using 1:2:3 with boxes lc rgb \"#FF0000\" notitle\n";
         std::ostringstream themed3D;
         WriteGnuplotTheme(themed3D, darkMode);
         const auto terminalEnd = plot3DCommands.find('\n') + 1;
@@ -2041,8 +1878,7 @@ void VisualizeDistributions(
   }
 
   progressBar.StartTask();
-  progressBar.EndTask(
-      "Visualization | " + formattedDistributionType + " | " + physicalMetricLabel);
+  progressBar.EndTask("Visualization | " + formattedDistributionType + " | " + physicalMetricLabel);
 }
 
 void VisualizeSweepFactorCurves(
@@ -2059,21 +1895,36 @@ void VisualizeSweepFactorCurves(
   std::filesystem::create_directories(outputDir);
 
   const bool plotInfidelity = (cfg.logicalMetric == "Infidelity");
-  const std::string sweepDependentVariable =
-      plotInfidelity ? "Logical Infidelity" : "Logical Fidelity";
-  const bool sweepYLogScale = cfg.metricAxisLogScale && plotInfidelity;
+  const std::string sweepDependentVariable = (plotInfidelity ? "Logical Infidelity" : "Logical Fidelity");
+  const bool sweepYLogScale = (cfg.metricAxisLogScale && plotInfidelity);
 
   std::string formattedSweepFactorAttribute;
   std::unordered_map<std::string, std::unordered_map<std::string, double>> relevantSweepFactorInfo;
   if (sweepFactorRoot == "Circuit") {
-    std::tie(formattedSweepFactorAttribute, relevantSweepFactorInfo) = Circuit::GetRelevantCircuitInfo(cfg.circuitConfigs, sweepFactorAttribute);
+    std::tie(formattedSweepFactorAttribute, relevantSweepFactorInfo) =
+        Circuit::GetRelevantCircuitInfo(cfg.circuitConfigs, sweepFactorAttribute);
   } else if (sweepFactorRoot == "Encoding") {
-    std::tie(formattedSweepFactorAttribute, relevantSweepFactorInfo) = Encoding::GetRelevantEncodingInfo(cfg.encodings, sweepFactorAttribute);
+    std::tie(formattedSweepFactorAttribute, relevantSweepFactorInfo) =
+        Encoding::GetRelevantEncodingInfo(cfg.encodings, sweepFactorAttribute);
   }
 
   const auto channelInfidelities = GenerateRange(cfg.minPhysicalMetric, cfg.maxPhysicalMetric, cfg.resolution);
 
-  std::size_t numConfigs = channelInfidelities.size() * cfg.decoders.size() * cfg.noises.size() * cfg.encodings.size() * cfg.circuitConfigs.size() * relevantSweepFactorInfo.size();
+  std::size_t numConfigs = channelInfidelities.size() * cfg.decoders.size() * cfg.noises.size() * cfg.encodings.size() *
+      cfg.circuitConfigs.size() * relevantSweepFactorInfo.size();
+  MetricSeriesStyles styles(cfg.decoders.size() > 1);
+  for (const auto& [sweepType, components] : relevantSweepFactorInfo) {
+    (void)components;
+    const auto& outer = ((sweepFactorRoot == "Circuit") ? cfg.encodings : cfg.circuitConfigs);
+    for (const auto& factor : outer)
+      for (const auto& noise : cfg.noises)
+        for (const auto& simulator : cfg.simulators)
+          styles.Register(
+              (sweepFactorRoot == "Circuit") ? sweepType : factor,
+              noise,
+              (sweepFactorRoot == "Circuit") ? factor : sweepType,
+              simulator);
+  }
   if (sweepFactorRoot == "Circuit") {
     numConfigs /= cfg.circuitConfigs.size();
   } else if (sweepFactorRoot == "Encoding") {
@@ -2081,17 +1932,12 @@ void VisualizeSweepFactorCurves(
   }
   std::size_t simulatorSeriesCount = 0;
   for (const auto& simulator : cfg.simulators) {
-    simulatorSeriesCount += simulator == "StabilizerState"
-        ? cfg.estimators.size()
-        : 1;
+    simulatorSeriesCount += (simulator == "StabilizerState") ? cfg.estimators.size() : 1;
   }
   numConfigs *= simulatorSeriesCount;
 
   ProgressBar progressBar(numConfigs + channelInfidelities.size());
   for (const auto& channelInfidelity : channelInfidelities) {
-    int colorIndex = 0;
-    int dashIndex = 0;
-
     bool monoEncoding = (cfg.encodings.size() == 1);
     bool monoDecoder = (cfg.decoders.size() == 1);
     bool monoNoise = (cfg.noises.size() == 1);
@@ -2102,7 +1948,8 @@ void VisualizeSweepFactorCurves(
     } else if (sweepFactorRoot == "Encoding") {
       monoEncoding = (relevantSweepFactorInfo.size() == 1);
     }
-    std::filesystem::path combinedImageFilename = outputDir / ("Combined_Plot_" + ToScientificString(channelInfidelity) + "_" + GetTimestamp() + "." + cfg.plotExtension);
+    std::filesystem::path combinedImageFilename = outputDir /
+        ("Combined_Plot_" + ToScientificString(channelInfidelity) + "_" + GetTimestamp() + "." + cfg.plotExtension);
 
     PlotCommandConfig combinedPlotCommandConfig;
     combinedPlotCommandConfig.darkMode = cfg.darkMode;
@@ -2112,16 +1959,31 @@ void VisualizeSweepFactorCurves(
     combinedPlotCommandConfig.independentVariable = formattedSweepFactorAttribute;
     combinedPlotCommandConfig.xLogScale = cfg.sweptAxisLogScale;
     combinedPlotCommandConfig.yLogScale = sweepYLogScale;
-    combinedPlotCommandConfig.useErrorBarsForUncertainty = !cfg.displayShadedUncertainty;
+    combinedPlotCommandConfig.useErrorBarsForUncertainty = (!cfg.displayShadedUncertainty);
     combinedPlotCommandConfig.xLabelFormat = "%.0f";
 
     if (sweepFactorRoot == "Circuit") {
-      combinedPlotCommandConfig.subtitle = MakeMonoSubtitle(monoCircuit, relevantSweepFactorInfo.begin()->first, monoDecoder, cfg.decoders[0], monoNoise, cfg.noises[0], monoEncoding, cfg.encodings[0]);
+      combinedPlotCommandConfig.subtitle = MakeMonoSubtitle(
+          monoCircuit,
+          relevantSweepFactorInfo.begin()->first,
+          monoDecoder,
+          cfg.decoders[0],
+          monoNoise,
+          cfg.noises[0],
+          monoEncoding,
+          cfg.encodings[0]);
     } else if (sweepFactorRoot == "Encoding") {
-      combinedPlotCommandConfig.subtitle = MakeMonoSubtitle(monoCircuit, cfg.circuitConfigs[0], monoDecoder, cfg.decoders[0], monoNoise, cfg.noises[0], monoEncoding, relevantSweepFactorInfo.begin()->first);
+      combinedPlotCommandConfig.subtitle = MakeMonoSubtitle(
+          monoCircuit,
+          cfg.circuitConfigs[0],
+          monoDecoder,
+          cfg.decoders[0],
+          monoNoise,
+          cfg.noises[0],
+          monoEncoding,
+          relevantSweepFactorInfo.begin()->first);
     }
-    combinedPlotCommandConfig.subtitle +=
-        (combinedPlotCommandConfig.subtitle.empty() ? "" : " | ") +
+    combinedPlotCommandConfig.subtitle += (combinedPlotCommandConfig.subtitle.empty() ? "" : " | ") +
         std::string("Noise Placement: ") + NoisePlacementToString(cfg.noisePlacement);
 
     double combinedXMax = 0.0;
@@ -2129,7 +1991,6 @@ void VisualizeSweepFactorCurves(
     double combinedYMax = -std::numeric_limits<double>::max();
     double combinedYMin = std::numeric_limits<double>::max();
 
-    dashIndex = 0;
     std::string encodingIdentifier, circuitIdentifier;
 
     std::vector<std::string> outermostFactors;
@@ -2149,19 +2010,14 @@ void VisualizeSweepFactorCurves(
       for (const auto& decoder : cfg.decoders) {
         const auto decoderIdentifier = Decoding::ConstructDecoderIdentifier(decoder, true);
 
-        colorIndex = 0;
         for (const auto& noise : cfg.noises) {
-          const auto noiseIdentifier = Noise::ConstructNoiseCacheIdentifier(
-              noise,
-              cfg.decompositionApproximationTolerance,
-              true);
+          const auto noiseIdentifier =
+              Noise::ConstructNoiseCacheIdentifier(noise, cfg.decompositionApproximationTolerance, true);
 
           for (const auto& [sweepFactorType, componentSweepFactor] : relevantSweepFactorInfo) {
             for (const auto& simulator : cfg.simulators) {
               const std::vector<std::string> estimatorSeries =
-                  simulator == "StabilizerState"
-                      ? cfg.estimators
-                      : std::vector<std::string>{""};
+                  ((simulator == "StabilizerState") ? cfg.estimators : std::vector<std::string>{""});
               for (const auto& estimator : estimatorSeries) {
                 progressBar.StartTask();
 
@@ -2179,7 +2035,8 @@ void VisualizeSweepFactorCurves(
                 if (!estimator.empty()) {
                   configStem /= estimator;
                 }
-                std::filesystem::path imageFilename = outputDir / configStem / ("Plot_" + ToScientificString(channelInfidelity) + "_" + GetTimestamp() + "." + cfg.plotExtension);
+                std::filesystem::path imageFilename = outputDir / configStem /
+                    ("Plot_" + ToScientificString(channelInfidelity) + "_" + GetTimestamp() + "." + cfg.plotExtension);
                 std::filesystem::create_directories(imageFilename.parent_path());
 
                 double xMin = std::numeric_limits<double>::max();
@@ -2188,9 +2045,7 @@ void VisualizeSweepFactorCurves(
                 double yMax = -std::numeric_limits<double>::max();
 
                 std::vector<double> x, y, yLowerCI, yUpperCI;
-                std::map<
-                    std::int64_t,
-                    std::unordered_map<std::string, std::vector<std::vector<double>>>>
+                std::map<std::int64_t, std::unordered_map<std::string, std::vector<std::vector<double>>>>
                     componentResultsBySweepValue;
                 for (const auto& [sweepFactorSubtype, component] : componentSweepFactor) {
                   if (sweepFactorRoot == "Circuit") {
@@ -2203,9 +2058,9 @@ void VisualizeSweepFactorCurves(
                   xMax = std::max(xMax, component);
 
                   const std::string& circuitConfig =
-                      (sweepFactorRoot == "Circuit") ? sweepFactorSubtype : outermostFactor;
+                      ((sweepFactorRoot == "Circuit") ? sweepFactorSubtype : outermostFactor);
                   const std::string& encodingScheme =
-                      (sweepFactorRoot == "Encoding") ? sweepFactorSubtype : outermostFactor;
+                      ((sweepFactorRoot == "Encoding") ? sweepFactorSubtype : outermostFactor);
 
                   const std::filesystem::path experimentPath = Experiment::GetExperimentPath(
                       circuitConfig,
@@ -2217,20 +2072,14 @@ void VisualizeSweepFactorCurves(
                       cfg.noisePlacement,
                       cfg.decompositionApproximationTolerance);
                   const std::string fitDataFilename =
-                      estimator.empty()
-                          ? "Fit_Data.txt"
-                          : estimator + "_Fit_Data.txt";
-                  const std::filesystem::path dataFilename =
-                      inputDir / experimentPath / fitDataFilename;
+                      (estimator.empty() ? "Fit_Data.txt" : estimator + "_Fit_Data.txt");
+                  const std::filesystem::path dataFilename = inputDir / experimentPath / fitDataFilename;
                   if (!std::filesystem::exists(dataFilename)) {
                     continue;
                   }
-                  const EstimatorStats targetStats =
-                      InterpolateFromFile(dataFilename, channelInfidelity);
-                  if (std::isnan(targetStats.mean) ||
-                      std::isnan(targetStats.variance) ||
-                      std::isnan(targetStats.lowerCI) ||
-                      std::isnan(targetStats.upperCI)) {
+                  const EstimatorStats targetStats = InterpolateFromFile(dataFilename, channelInfidelity);
+                  if (std::isnan(targetStats.mean) || std::isnan(targetStats.variance) ||
+                      std::isnan(targetStats.lowerCI) || std::isnan(targetStats.upperCI)) {
                     continue;
                   }
                   componentResultsBySweepValue[QuantizeDouble(component)].emplace(
@@ -2245,9 +2094,7 @@ void VisualizeSweepFactorCurves(
                 for (const auto& [sweepLane, componentResults] : componentResultsBySweepValue) {
                   const double component = RepresentativeDouble(sweepLane);
                   const auto aggregatedResults = UniformAverageKeyedDataVectors(
-                      componentResults,
-                      std::tuple<int, int, int>{2, 3, 4},
-                      cfg.confidenceLevel);
+                      componentResults, std::tuple<int, int, int>{2, 3, 4}, cfg.confidenceLevel);
 
                   double plotMean = aggregatedResults[1][0];
                   double plotLower = aggregatedResults[3][0];
@@ -2261,18 +2108,15 @@ void VisualizeSweepFactorCurves(
 
                   xMin = std::min(xMin, component);
                   xMax = std::max(xMax, component);
-                  const double viewLow =
-                      plotInfidelity ? cfg.minLogicalView : (1.0 - cfg.maxLogicalView);
-                  const double viewHigh =
-                      plotInfidelity ? cfg.maxLogicalView : (1.0 - cfg.minLogicalView);
+                  const double viewLow = (plotInfidelity ? cfg.minLogicalView : (1.0 - cfg.maxLogicalView));
+                  const double viewHigh = (plotInfidelity ? cfg.maxLogicalView : (1.0 - cfg.minLogicalView));
                   yMin = std::min(yMin, plotLower);
                   yMin = std::max(yMin, viewLow);
                   yMax = std::max(yMax, plotUpper);
                   yMax = std::min(yMax, viewHigh);
                 }
                 if (x.empty()) {
-                  progressBar.EndTask(
-                      "Visualization | " + sweepFactorRoot);
+                  progressBar.EndTask("Visualization | " + sweepFactorRoot);
                   continue;
                 }
                 if (xMin == xMax) {
@@ -2300,15 +2144,16 @@ void VisualizeSweepFactorCurves(
                 plotCommandConfig.independentVariable = formattedSweepFactorAttribute;
                 plotCommandConfig.xLogScale = cfg.sweptAxisLogScale;
                 plotCommandConfig.yLogScale = sweepYLogScale;
-                plotCommandConfig.useErrorBarsForUncertainty = !cfg.displayShadedUncertainty;
+                plotCommandConfig.useErrorBarsForUncertainty = (!cfg.displayShadedUncertainty);
                 plotCommandConfig.xLabelFormat = "%.0f";
                 if (sweepFactorRoot == "Circuit") {
-                  plotCommandConfig.subtitle = MakeMonoSubtitle(true, sweepFactorType, true, decoder, true, noise, true, outermostFactor);
+                  plotCommandConfig.subtitle =
+                      MakeMonoSubtitle(true, sweepFactorType, true, decoder, true, noise, true, outermostFactor);
                 } else if (sweepFactorRoot == "Encoding") {
-                  plotCommandConfig.subtitle = MakeMonoSubtitle(true, outermostFactor, true, decoder, true, noise, true, sweepFactorType);
+                  plotCommandConfig.subtitle =
+                      MakeMonoSubtitle(true, outermostFactor, true, decoder, true, noise, true, sweepFactorType);
                 }
-                plotCommandConfig.subtitle +=
-                    (plotCommandConfig.subtitle.empty() ? "" : " | ") +
+                plotCommandConfig.subtitle += (plotCommandConfig.subtitle.empty() ? "" : " | ") +
                     std::string("Noise Placement: ") + NoisePlacementToString(cfg.noisePlacement);
                 plotCommandConfig.subtitle += " | Simulator: " + simulator;
                 if (!estimator.empty()) {
@@ -2318,52 +2163,70 @@ void VisualizeSweepFactorCurves(
                 plotCommandConfig.xMin = xMin;
                 plotCommandConfig.yMax = yMax;
                 plotCommandConfig.yMin = yMin;
-                const std::unordered_map<std::string, std::string> estimatorColors{
-                    {"IS", "#FF0000"},
-                    {"NIS", "#0000FF"},
-                    {"RIS", "#008000"}};
-                const std::string seriesColor =
-                    estimatorColors.contains(estimator)
-                        ? estimatorColors.at(estimator)
-                        : COLORS[colorIndex];
+                const auto style = styles.Get(
+                    (sweepFactorRoot == "Circuit") ? sweepFactorType : outermostFactor,
+                    noise,
+                    (sweepFactorRoot == "Circuit") ? outermostFactor : sweepFactorType,
+                    simulator,
+                    decoder,
+                    estimator,
+                    cfg.darkMode);
+                const auto& seriesColor = style.color;
                 plotCommandConfig.dataFileInfo.emplace_back(
-                    rootDataFile.string(),
-                    cfg.displayShadedUncertainty ? "1:3:4" : "1:2:3:4",
-                    "",
-                    seriesColor,
-                    -1);
-                plotCommandConfig.dataFileInfo.emplace_back(rootDataFile.string(), "1:2", "", seriesColor, DASH_TYPES[dashIndex]);
+                    rootDataFile.string(), cfg.displayShadedUncertainty ? "1:3:4" : "1:2:3:4", "", seriesColor, -1);
+                plotCommandConfig.dataFileInfo.emplace_back(
+                    rootDataFile.string(), "1:2", "", seriesColor, style.dashType);
+                plotCommandConfig.dataSeriesPointTypes[0] = style.pointType;
+                if (cfg.estimators.size() > 1 && style.pointType != 0) {
+                  plotCommandConfig.dataSeriesStyles[1] = "linespoints";
+                  plotCommandConfig.dataSeriesPointTypes[1] = style.pointType;
+                }
 
                 ExecuteGnuplotCommand(BuildGnuplotCommand(plotCommandConfig));
 
                 combinedPlotCommandConfig.dataFileInfo.emplace_back(
-                    rootDataFile.string(),
-                    cfg.displayShadedUncertainty ? "1:3:4" : "1:2:3:4",
-                    "",
-                    seriesColor,
-                    -1);
+                    rootDataFile.string(), cfg.displayShadedUncertainty ? "1:3:4" : "1:2:3:4", "", seriesColor, -1);
                 std::string monoPlotLabel;
 
                 if (sweepFactorRoot == "Circuit") {
-                  monoPlotLabel = MakeMonoSubtitle(!monoCircuit, sweepFactorType, !monoDecoder, decoder, !monoNoise, noise, !monoEncoding, outermostFactor);
+                  monoPlotLabel = MakeMonoSubtitle(
+                      !monoCircuit,
+                      sweepFactorType,
+                      !monoDecoder,
+                      decoder,
+                      !monoNoise,
+                      noise,
+                      !monoEncoding,
+                      outermostFactor);
                 } else if (sweepFactorRoot == "Encoding") {
-                  monoPlotLabel = MakeMonoSubtitle(!monoCircuit, outermostFactor, !monoDecoder, decoder, !monoNoise, noise, !monoEncoding, sweepFactorType);
+                  monoPlotLabel = MakeMonoSubtitle(
+                      !monoCircuit,
+                      outermostFactor,
+                      !monoDecoder,
+                      decoder,
+                      !monoNoise,
+                      noise,
+                      !monoEncoding,
+                      sweepFactorType);
                 }
-                monoPlotLabel +=
-                    (monoPlotLabel.empty() ? "" : " | ") +
-                    std::string("Simulator: ") + simulator;
+                monoPlotLabel += (monoPlotLabel.empty() ? "" : " | ") + std::string("Simulator: ") + simulator;
                 if (!estimator.empty()) {
                   monoPlotLabel += " | Estimator: " + estimator;
                 }
-                combinedPlotCommandConfig.dataFileInfo.emplace_back(rootDataFile.string(), "1:2", monoPlotLabel, seriesColor, DASH_TYPES[dashIndex]);
+                combinedPlotCommandConfig.dataFileInfo.emplace_back(
+                    rootDataFile.string(), "1:2", monoPlotLabel, seriesColor, style.dashType);
+                const auto curveIndex = combinedPlotCommandConfig.dataFileInfo.size() - 1;
+                combinedPlotCommandConfig.dataSeriesPointTypes[curveIndex - 1] = style.pointType;
+                if (cfg.estimators.size() > 1 && style.pointType != 0) {
+                  combinedPlotCommandConfig.dataSeriesStyles[curveIndex] = "linespoints";
+                  combinedPlotCommandConfig.dataSeriesPointTypes[curveIndex] = style.pointType;
+                }
 
                 progressBar.EndTask();
-                colorIndex = (colorIndex + 1) % COLORS.size();
               }
             }
           }
         }
-        dashIndex = (dashIndex + 1) % DASH_TYPES.size();
       }
     }
 
@@ -2393,34 +2256,54 @@ void VisualizeSweepFactorCurves(
   progressBar.EndTask("Visualization | " + formattedSweepFactorAttribute);
 }
 
-std::string BuildGnuplotCommand(
-    const PlotCommandConfig& cfg,
-    bool withBoxes) {
-  std::stringstream gnuplotCommand;
-  gnuplotCommand << "set terminal " << PLOT_EXTENSIONS.at(cfg.plotExtension) << " enhanced font '" << cfg.plotFont << "' size " << cfg.plotSize << " background rgb '" << ThemePlotColor("white", cfg.darkMode) << "'\n";
-  WriteGnuplotTheme(gnuplotCommand, cfg.darkMode);
-  gnuplotCommand << "set output '" << cfg.imageFilename << "'\n";
-  gnuplotCommand << "set title \"" << cfg.dependentVariable << " vs " << cfg.independentVariable;
-  if (!cfg.subtitle.empty()) {
-    gnuplotCommand << "\\n"
-                   << cfg.subtitle;
+std::string BuildGnuplotCommand(const PlotCommandConfig& cfg, bool withBoxes) {
+  const auto legendEntries = std::count_if(cfg.dataFileInfo.begin(), cfg.dataFileInfo.end(), [](const auto& series) {
+    return !std::get<2>(series).empty();
+  });
+  const bool bottomLegend = (legendEntries > 12);
+  std::string plotSize = cfg.plotSize;
+  // Dense comparison legends need their own space, not the plot's horizontal area.
+  if (bottomLegend && (cfg.plotExtension == "png" || cfg.plotExtension == "svg")) {
+    std::istringstream dimensions(cfg.plotSize);
+    double width = 0, height = 0;
+    char comma = 0;
+    if ((dimensions >> width >> comma >> height) && comma == ',' && width > 100 && height > 100) {
+      double fontSize = 20;
+      std::istringstream(cfg.keyFont.substr(cfg.keyFont.find_last_of(',') + 1)) >> fontSize;
+      std::ostringstream expanded;
+      expanded << width << ',' << height + ((legendEntries + 1) / 2 + 2) * std::max(1.0, fontSize) * 2.2;
+      plotSize = expanded.str();
+    }
   }
-  gnuplotCommand << "\"\n"
+  std::stringstream gnuplotCommand;
+  // Each plot is self-contained when several plots share one renderer process.
+  gnuplotCommand << "unset output\nreset session\n";
+  gnuplotCommand << "set terminal " << PLOT_EXTENSIONS.at(cfg.plotExtension) << " enhanced font '" << cfg.plotFont
+                 << "' size " << plotSize << " background rgb '" << ThemePlotColor("white", cfg.darkMode) << "'\n";
+  WriteGnuplotTheme(gnuplotCommand, cfg.darkMode);
+  if (bottomLegend) {
+    // Center the plot and its outside legend on the canvas, leaving label room.
+    gnuplotCommand << "set lmargin at screen 0.08\nset rmargin at screen 0.92\n";
+  }
+  gnuplotCommand << "set output '" << cfg.imageFilename << "'\n";
+  const std::string heading =
+      cfg.dependentVariable + " vs " + cfg.independentVariable + (cfg.subtitle.empty() ? "" : "\n" + cfg.subtitle);
+  gnuplotCommand << "set title " << FormatGnuplotHeading(heading, cfg.plotSize, cfg.plotFont) << "\n"
                  << "set xlabel '" << cfg.independentVariable << "'\n"
                  << "set ylabel '" << cfg.dependentVariable << "'\n"
                  << "set style fill solid 0.2\n";
   const std::string generatedXTics =
-      (cfg.xLogScale && cfg.xTics.empty() && cfg.xMinorTics.empty())
-          ? BuildLogScaleTics(cfg.xMin, cfg.xMax, cfg.xLabelFormat)
-          : "";
+      ((cfg.xLogScale && cfg.xTics.empty() && cfg.xMinorTics.empty())
+           ? BuildLogScaleTics(cfg.xMin, cfg.xMax, cfg.xLabelFormat)
+           : "");
   const std::string generatedYTics =
-      (cfg.yLogScale && cfg.yTics.empty() && cfg.yMinorTics.empty())
-          ? BuildLogScaleTics(cfg.yMin, cfg.yMax, cfg.yLabelFormat)
-          : "";
+      ((cfg.yLogScale && cfg.yTics.empty() && cfg.yMinorTics.empty())
+           ? BuildLogScaleTics(cfg.yMin, cfg.yMax, cfg.yLabelFormat)
+           : "");
   const std::string generatedY2Tics =
-      (cfg.enableY2Axis && cfg.y2LogScale && cfg.y2Tics.empty())
-          ? BuildLogScaleTics(cfg.y2Min, cfg.y2Max, cfg.y2LabelFormat)
-          : "";
+      ((cfg.enableY2Axis && cfg.y2LogScale && cfg.y2Tics.empty())
+           ? BuildLogScaleTics(cfg.y2Min, cfg.y2Max, cfg.y2LabelFormat)
+           : "");
   if (!cfg.yLabelFormat.empty()) {
     gnuplotCommand << "set format y '" << cfg.yLabelFormat << "'\n";
   }
@@ -2481,7 +2364,8 @@ std::string BuildGnuplotCommand(
   if (!cfg.yMinorTics.empty()) {
     gnuplotCommand << "set mytics " << cfg.yMinorTics << "\n";
   }
-  gnuplotCommand << "set grid xtics ytics mxtics mytics lt 1 lw 1 lc rgb '" << ThemePlotColor("#B0B0B0", cfg.darkMode) << "', lt 1 lw 0.5 lc rgb '" << ThemePlotColor("#C0C0C0", cfg.darkMode) << "' front\n";
+  gnuplotCommand << "set grid xtics ytics mxtics mytics lt 1 lw 1 lc rgb '" << ThemePlotColor("#B0B0B0", cfg.darkMode)
+                 << "', lt 1 lw 0.5 lc rgb '" << ThemePlotColor("#C0C0C0", cfg.darkMode) << "' front\n";
   if (cfg.yLogScale) {
     gnuplotCommand << "set logscale y\n";
   }
@@ -2510,57 +2394,67 @@ std::string BuildGnuplotCommand(
         quoteIndex++;
       }
     }
-    gnuplotCommand << "set label " << faultCountLabelIndex << " '" << escapedLabelText << "' at "
-                   << faultCount << ", graph 1 offset char 0, 0.6 center font '" << cfg.keyFont << "' textcolor rgb '" << ThemePlotColor("black", cfg.darkMode) << "'\n";
+    gnuplotCommand << "set label " << faultCountLabelIndex << " '" << escapedLabelText << "' at " << faultCount
+                   << ", graph 1 offset char 0, 0.6 center font '" << cfg.keyFont << "' textcolor rgb '"
+                   << ThemePlotColor("black", cfg.darkMode) << "'\n";
     faultCountLabelIndex++;
   }
-  gnuplotCommand << "set key outside right font '" << cfg.keyFont << "' box lc rgb '" << ThemePlotColor("black", cfg.darkMode) << "' spacing 1.5 sample 2 textcolor rgb '" << ThemePlotColor("black", cfg.darkMode) << "'\n"
+  gnuplotCommand << "set key " << (bottomLegend ? "outside bottom center horizontal columns 2" : "outside right")
+                 << " font '" << cfg.keyFont << "' box lc rgb '" << ThemePlotColor("black", cfg.darkMode)
+                 << "' spacing 1.5 sample 2 textcolor rgb '" << ThemePlotColor("black", cfg.darkMode) << "'\n"
                  << "plot \\\n";
 
   std::size_t dataFileIndex = 0;
   for (const auto& [dataFilename, dataColumns, dataLabel, rawDataColor, dashIndex] : cfg.dataFileInfo) {
     const auto dataColor = ThemePlotColor(rawDataColor, cfg.darkMode);
-    const std::string seriesStyle = cfg.dataSeriesStyles.contains(dataFileIndex)
-        ? cfg.dataSeriesStyles.at(dataFileIndex)
-        : "";
-    const std::string seriesAxes = cfg.dataSeriesAxes.contains(dataFileIndex)
-        ? cfg.dataSeriesAxes.at(dataFileIndex)
-        : "";
+    const int pointType =
+        (cfg.dataSeriesPointTypes.contains(dataFileIndex) ? cfg.dataSeriesPointTypes.at(dataFileIndex) : 7);
+    const std::string seriesStyle =
+        (cfg.dataSeriesStyles.contains(dataFileIndex) ? cfg.dataSeriesStyles.at(dataFileIndex) : "");
+    const std::string seriesAxes =
+        (cfg.dataSeriesAxes.contains(dataFileIndex) ? cfg.dataSeriesAxes.at(dataFileIndex) : "");
     std::size_t numColons = std::count(dataColumns.begin(), dataColumns.end(), ':');
     if (seriesStyle == "boxes") {
-      gnuplotCommand << "'" << dataFilename << "' using " << dataColumns
-                     << " with boxes fs " << (cfg.darkMode ? "transparent " : "") << "pattern " << cfg.barFillPattern << " border lc rgb '" << ThemePlotColor("#202020", cfg.darkMode) << "' lw 1 ";
+      gnuplotCommand << "'" << dataFilename << "' using " << dataColumns << " with boxes fs "
+                     << (cfg.darkMode ? "transparent " : "") << "pattern " << cfg.barFillPattern << " border lc rgb '"
+                     << ThemePlotColor("#202020", cfg.darkMode) << "' lw 1 fc rgb '" << dataColor << "' ";
     } else if (seriesStyle == "points") {
-      gnuplotCommand << "'" << dataFilename << "' using " << dataColumns
-                     << " with points pt 7 ps 1.0 lc rgb '" << dataColor << "' ";
+      gnuplotCommand << "'" << dataFilename << "' using " << dataColumns << " with points pt " << pointType << " ps "
+                     << ((pointType == 0) ? "0" : "1.0") << " lc rgb '" << dataColor << "' ";
     } else if (seriesStyle == "linespoints") {
-      gnuplotCommand << "'" << dataFilename << "' using " << dataColumns
-                     << " with linespoints pt 7 ps 0.9 lw 2 lc rgb '" << dataColor << "' ";
+      gnuplotCommand << "'" << dataFilename << "' using " << dataColumns << " with linespoints pt " << pointType
+                     << " ps " << ((pointType == 0) ? "0" : "0.9") << " lw 2 lc rgb '" << dataColor << "' ";
       if (dashIndex != -1) {
         gnuplotCommand << "dt " << dashIndex << " ";
       }
     } else if (seriesStyle == "yerrorbars") {
-      gnuplotCommand << "'" << dataFilename << "' using " << dataColumns
-                     << " with yerrorbars pt 7 ps 0.8 lw 2 lc rgb '" << dataColor << "' ";
+      gnuplotCommand << "'" << dataFilename << "' using " << dataColumns << " with yerrorbars pt " << pointType
+                     << " ps " << ((pointType == 0) ? "0" : "0.8") << " lw 2 lc rgb '" << dataColor << "' ";
     } else if (seriesStyle == "filledcurves") {
       gnuplotCommand << "'" << dataFilename << "' using " << dataColumns
                      << " with filledcurves fs transparent solid 0.2 fc rgb '" << dataColor << "' ";
     } else if (numColons == 1 && !withBoxes) {
-      gnuplotCommand << "'" << dataFilename << "' using " << dataColumns << " with lines lw 2 lc rgb '" << dataColor << "' ";
+      gnuplotCommand << "'" << dataFilename << "' using " << dataColumns << " with lines lw 2 lc rgb '" << dataColor
+                     << "' ";
       if (dashIndex != -1) {
         gnuplotCommand << "dt " << dashIndex << " ";
       }
     } else if (numColons == 1 && withBoxes) {
       gnuplotCommand << "'" << dataFilename << "' using " << dataColumns << " with boxes fc rgb '" << dataColor << "' ";
     } else if (numColons == 2) {
-      gnuplotCommand << "'" << dataFilename << "' using " << dataColumns << " with filledcurves fs transparent solid 0.2 fc rgb '" << dataColor << "' ";
+      gnuplotCommand << "'" << dataFilename << "' using " << dataColumns
+                     << " with filledcurves fs transparent solid 0.2 fc rgb '" << dataColor << "' ";
     } else if (numColons == 3 && cfg.useErrorBarsForUncertainty) {
-      gnuplotCommand << "'" << dataFilename << "' using " << dataColumns << " with yerrorbars pt 7 ps 0.8 lw 2 lc rgb '" << dataColor << "' ";
+      gnuplotCommand << "'" << dataFilename << "' using " << dataColumns << " with yerrorbars pt " << pointType
+                     << " ps " << ((pointType == 0) ? "0" : "0.8") << " lw 2 lc rgb '" << dataColor << "' ";
     }
     if (!seriesAxes.empty()) {
       gnuplotCommand << "axes " << seriesAxes << " ";
     }
-    if (dataLabel.empty()) {
+    if (seriesStyle == "linespoints-key" && !dataLabel.empty()) {
+      gnuplotCommand << "notitle, keyentry with linespoints lw 2 lc rgb '" << dataColor << "' dt "
+                     << ((dashIndex == -1) ? 1 : dashIndex) << " pt " << pointType << " title '" << dataLabel << "'";
+    } else if (dataLabel.empty()) {
       gnuplotCommand << "notitle";
     } else {
       gnuplotCommand << "title '" << dataLabel << "'";
@@ -2573,12 +2467,13 @@ std::string BuildGnuplotCommand(
   if (cfg.displayLinearReference) {
     gnuplotCommand << "x with lines lw 2 lc rgb '" << ThemePlotColor("#000000", cfg.darkMode) << "' dt 2 notitle";
   }
-  gnuplotCommand << "\n";
+  gnuplotCommand << "\nunset output\n";
   return gnuplotCommand.str();
 }
 
-void ExecuteGnuplotCommand(
-    const std::string& gnuplotCommands) {
+void ExecuteGnuplotCommand(const std::string& gnuplotCommands) {
+  RenderScratch scratch;
+  const auto command = "TMPDIR=" + ShellPath(scratch.directory) + " " + GnuplotCommand();
   ////////////////////////////////////////////////////////////
   /// @brief Serializes pipe creation and close-on-exec setup before another renderer is spawned.
   ////////////////////////////////////////////////////////////
@@ -2586,7 +2481,7 @@ void ExecuteGnuplotCommand(
   FILE* gnuplotPipe;
   {
     std::lock_guard lock(launchMutex);
-    gnuplotPipe = popen("gnuplot", "w");
+    gnuplotPipe = popen(command.c_str(), "w");
     if (gnuplotPipe == nullptr) {
       throw std::runtime_error("Could not open pipe to gnuplot.");
     }
@@ -2604,32 +2499,74 @@ void ExecuteGnuplotCommand(
   }
 }
 
-void ExecuteGnuplotCommands(
-    const std::vector<std::string>& commands,
-    const bool parallel) {
+void ExecuteGnuplotCommands(const std::vector<std::string>& commands) {
   std::vector<std::size_t> indices(commands.size());
   std::iota(indices.begin(), indices.end(), 0);
   std::vector<std::exception_ptr> failures(commands.size());
+  std::vector<std::array<double, 3>> phases(commands.size());
   const auto execute = [&](const std::size_t index) {
     try {
-      ExecuteGnuplotCommand(commands[index]);
+      const auto start = std::chrono::steady_clock::now();
+      RenderScratch scratch;
+      std::map<std::string, std::filesystem::path> inputs, outputs;
+      // Only rewrite the two path forms emitted by BuildGnuplotCommand. The
+      // retained command and tabular artifacts always refer to final paths.
+      const std::regex paths("(set output )?'([^']+)'( using |\\n)");
+      const auto& command = commands[index];
+      std::string staged;
+      std::size_t position = 0;
+      for (std::sregex_iterator it(command.begin(), command.end(), paths), end; it != end; ++it) {
+        const auto& match = *it;
+        const bool output = match[1].matched;
+        if (!output && match[3] != " using ")
+          continue;
+        const std::string path = match[2];
+        if (!output && !std::filesystem::is_regular_file(path))
+          continue;
+        auto& mapping = (output ? outputs : inputs);
+        auto found = mapping.find(path);
+        if (found == mapping.end()) {
+          const auto local = scratch.directory /
+              ((output ? "plot-" : "data-") + std::to_string(mapping.size()) +
+               std::filesystem::path(path).extension().string());
+          if (!output)
+            std::filesystem::copy_file(path, local);
+          found = mapping.emplace(path, local).first;
+        }
+        const auto begin = static_cast<std::size_t>(match.position(2));
+        staged.append(command, position, begin - position);
+        staged += found->second.string();
+        position = begin + match.length(2);
+      }
+      staged.append(command, position);
+      const auto prepared = std::chrono::steady_clock::now();
+      ExecuteGnuplotCommand(staged);
+      const auto rendered = std::chrono::steady_clock::now();
+      for (const auto& [target, local] : outputs)
+        RenderScratch::Publish(local, target);
+      phases[index] = {
+          std::chrono::duration<double>(prepared - start).count(),
+          std::chrono::duration<double>(rendered - prepared).count(),
+          std::chrono::duration<double>(std::chrono::steady_clock::now() - rendered).count()};
     } catch (...) {
       failures[index] = std::current_exception();
     }
   };
-  if (parallel) {
-    std::for_each(std::execution::par, indices.begin(), indices.end(), execute);
-  } else {
-    std::for_each(std::execution::seq, indices.begin(), indices.end(), execute);
-  }
+  std::for_each(std::execution::par, indices.begin(), indices.end(), execute);
   for (const auto& failure : failures) {
-    if (failure) std::rethrow_exception(failure);
+    if (failure)
+      std::rethrow_exception(failure);
   }
+  std::array<double, 3> sums{};
+  for (const auto& phase : phases)
+    for (std::size_t i = 0; i < sums.size(); ++i)
+      sums[i] += phase[i];
+  if (!Quiet())
+    std::osyncstream(std::cout) << "Plot sessions: count=" << commands.size() << " worker seconds: staging=" << sums[0]
+                                << " renderer=" << sums[1] << " publication=" << sums[2] << '\n';
 }
 
-std::string CanonicalChannelPhysicalMetric(
-    const std::string& attribute,
-    const std::string& context) {
+std::string CanonicalChannelPhysicalMetric(const std::string& attribute, const std::string& context) {
   if (attribute.empty() || attribute == "WRST") {
     return "ChannelInfidelity(WRST)";
   }
@@ -2663,76 +2600,52 @@ double ConvertChannelPhysicalMetricValue(
   }
 
   const bool averageToWorst =
-      storedPhysicalMetric == "ChannelInfidelity(AVG)" &&
-      requestedPhysicalMetric == "ChannelInfidelity(WRST)";
+      (storedPhysicalMetric == "ChannelInfidelity(AVG)" && requestedPhysicalMetric == "ChannelInfidelity(WRST)");
   const bool worstToAverage =
-      storedPhysicalMetric == "ChannelInfidelity(WRST)" &&
-      requestedPhysicalMetric == "ChannelInfidelity(AVG)";
+      (storedPhysicalMetric == "ChannelInfidelity(WRST)" && requestedPhysicalMetric == "ChannelInfidelity(AVG)");
   if (!averageToWorst && !worstToAverage) {
     throw std::invalid_argument(
-        "ConvertChannelPhysicalMetricValue: unsupported conversion from " +
-        storedPhysicalMetric + " to " + requestedPhysicalMetric + ".");
+        "ConvertChannelPhysicalMetricValue: unsupported conversion from " + storedPhysicalMetric + " to " +
+        requestedPhysicalMetric + ".");
   }
 
   if (!noise.RelativePhysicalMetricValues()) {
     return std::numeric_limits<double>::quiet_NaN();
   }
 
-  const auto& schedule =
-      noise.localization().GetEncodedLocalizedSchedule();
-  const auto& multipliers =
-      noise.localization().GetEncodedLocalizedMultipliers();
-  if (schedule.size() != multipliers.size()) {
-    throw std::runtime_error(
-        "ConvertChannelPhysicalMetricValue: localized schedule/multiplier size mismatch.");
-  }
-
   std::set<std::tuple<std::uint8_t, std::size_t, double>> activeSignatures;
-  for (std::size_t scheduleIndex = 0; scheduleIndex < schedule.size(); ++scheduleIndex) {
-    const auto& [circuitLocation, channelIndex] = schedule[scheduleIndex];
-    const double physicalMetricMultiplier = multipliers[scheduleIndex];
-    if (!std::isfinite(physicalMetricMultiplier) ||
-        physicalMetricMultiplier <= 0.0) {
+  for (std::size_t scheduleIndex = 0; scheduleIndex < noise.localization().GetFaultLocationCount(); ++scheduleIndex) {
+    const auto& [circuitLocation, channelIndex] = noise.localization().GetEncodedLocalizedSchedule().at(scheduleIndex);
+    const double physicalMetricMultiplier = noise.localization().GetEncodedLocalizedMultipliers().at(scheduleIndex);
+    if (!std::isfinite(physicalMetricMultiplier) || physicalMetricMultiplier <= 0.0) {
       throw std::runtime_error(
           "ConvertChannelPhysicalMetricValue: active physical-metric multiplier must be finite and positive.");
     }
 
     std::size_t channelQubitArity = 1;
-    if (noise.UseTwoQubitChannels() &&
-        circuitLocation.qubits.size() == 2 &&
+    if (noise.UseTwoQubitChannels() && circuitLocation.qubits.size() == 2 &&
         TWO_QUBIT_OPERATIONS.contains(circuitLocation.operationType)) {
       channelQubitArity = 2;
     }
-    activeSignatures.emplace(
-        channelIndex,
-        channelQubitArity,
-        physicalMetricMultiplier);
+    activeSignatures.emplace(channelIndex, channelQubitArity, physicalMetricMultiplier);
   }
 
   bool haveReference = false;
   double referenceValue = 0.0;
-  for (const auto& [channelIndex, channelQubitArity, physicalMetricMultiplier] :
-       activeSignatures) {
+  for (const auto& [channelIndex, channelQubitArity, physicalMetricMultiplier] : activeSignatures) {
     const auto& channel = noise.GetChannel(channelIndex);
-    const double effectiveStoredValue =
-        physicalMetricMultiplier * value;
+    const double effectiveStoredValue = physicalMetricMultiplier * value;
     double effectiveConvertedValue = effectiveStoredValue;
     if (averageToWorst) {
       effectiveConvertedValue =
-          channel().ResolveChannelInfidelity(
-              effectiveStoredValue,
-              channelQubitArity,
-              storedPhysicalMetric);
+          channel().ResolveChannelInfidelity(effectiveStoredValue, channelQubitArity, storedPhysicalMetric);
     } else {
-      const auto krausOperators =
-          channel().GetKrausOperators(
-              effectiveStoredValue,
-              channelQubitArity);
-      effectiveConvertedValue =
-          CalculateAverageChannelInfidelity(krausOperators);
+      const double resolvedInfidelity =
+          channel().ResolveChannelInfidelity(effectiveStoredValue, channelQubitArity, storedPhysicalMetric);
+      const auto krausOperators = channel().GetKrausOperators(resolvedInfidelity, channelQubitArity);
+      effectiveConvertedValue = CalculateAverageChannelInfidelity(krausOperators);
     }
-    const double candidateValue =
-        effectiveConvertedValue / physicalMetricMultiplier;
+    const double candidateValue = effectiveConvertedValue / physicalMetricMultiplier;
     if (!std::isfinite(candidateValue)) {
       return std::numeric_limits<double>::quiet_NaN();
     }
@@ -2744,18 +2657,151 @@ double ConvertChannelPhysicalMetricValue(
     }
 
     const double allowedDifference =
-        std::max(
-            1e-10,
-            1e-3 * std::max(
-                std::abs(referenceValue),
-                std::abs(candidateValue)));
-    if (std::abs(referenceValue - candidateValue) >
-        allowedDifference) {
+        std::max(1e-10, 1e-3 * std::max(std::abs(referenceValue), std::abs(candidateValue)));
+    if (std::abs(referenceValue - candidateValue) > allowedDifference) {
       return std::numeric_limits<double>::quiet_NaN();
     }
   }
 
-  return haveReference
-      ? referenceValue
-      : std::numeric_limits<double>::quiet_NaN();
+  return haveReference ? referenceValue : std::numeric_limits<double>::quiet_NaN();
+}
+
+void VisualizeFaultCountInternal(const Configurator& cfg, const std::string& sweepFactorAttribute) {
+  if (cfg.estimators.empty())
+    throw std::invalid_argument("FaultCount requires an estimator.");
+  const auto start = std::chrono::steady_clock::now();
+  const auto input = RESULTS_PATH / "CollatedData";
+  const auto output = RESULTS_PATH / "Visualizations" / "FaultCount";
+  const auto parameters = GenerateRange(cfg.minPhysicalMetric, cfg.maxPhysicalMetric, cfg.resolution);
+  const auto styles = BuildMetricSeriesStyles(cfg);
+  const auto coverage = std::clamp(cfg.confidenceLevel / 100.0, 1e-12, 1.0);
+  double rendering = 0, loading = 0;
+  std::size_t plots = 0;
+  for (const auto& circuit : cfg.circuitConfigs)
+    for (const auto& encoding : cfg.encodings)
+      for (const auto& noise : cfg.noises)
+        for (const auto& decoder : cfg.decoders) {
+          auto components = Circuit::GetComponentCircuitConfigurations(circuit);
+          auto targets = components;
+          const bool composite = (components.size() > 1);
+          if (composite)
+            targets.push_back(circuit);
+          const auto context = [&](const std::string& target) {
+            return Experiment::GetExperimentPath(
+                target,
+                encoding,
+                noise,
+                cfg.physicalMetric,
+                "StabilizerState",
+                decoder,
+                cfg.noisePlacement,
+                cfg.decompositionApproximationTolerance);
+          };
+          FaultCountFitCache fitCache;
+          // Rounded parameter directories cannot be prepared concurrently with one another.
+          std::size_t next = 0;
+          while (next < parameters.size()) {
+            const auto first = next;
+            std::set<std::string> directories;
+            while (next < parameters.size() && directories.insert(ToScientificString(parameters[next])).second)
+              ++next;
+            std::vector<std::size_t> indices(next - first);
+            std::iota(indices.begin(), indices.end(), 0);
+            std::vector<std::vector<std::string>> commands(indices.size());
+            std::vector<std::exception_ptr> failures(indices.size());
+            std::vector<double> reads(indices.size());
+            std::for_each(std::execution::par, indices.begin(), indices.end(), [&](std::size_t i) {
+              try {
+                const double parameter = parameters[first + i];
+                const auto strength = ToScientificString(parameter);
+                std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>
+                    exact, fit;
+                std::map<std::string, FaultCountData> metadata;
+                const auto loadStart = std::chrono::steady_clock::now();
+                for (const auto& target : targets) {
+                  for (const auto& estimator : cfg.estimators) {
+                    const auto file = input / context(target) / strength / (estimator + "_FaultCount.bin");
+                    auto data = ReadFaultCountData(file, cfg.confidenceLevel, std::nullopt, true, &fitCache);
+                    if (data.exact[0].empty())
+                      continue;  // Explicitly unavailable aggregate grid.
+                    exact[estimator][target] = std::move(data.exact);
+                    fit[estimator][target] = std::move(data.fit);
+                    metadata.try_emplace(target, std::move(data));
+                  }
+                }
+                reads[i] = std::chrono::duration<double>(std::chrono::steady_clock::now() - loadStart).count();
+                for (const auto& target : targets) {
+                  if (!metadata.contains(target))
+                    continue;
+                  const bool combined = (composite && target == circuit);
+                  const auto directory = output / context(target) / strength;
+                  const auto safe = SanitizeFilenameToken(target);
+                  const auto probabilityFile =
+                      directory / (combined ? "FaultProbability_Data.txt" : safe + "_FaultProbability_Data.txt");
+                  const auto& data = metadata.at(target);
+                  WriteData(probabilityFile, data.probability);
+                  auto prepared = PrepareFaultCountPlotsForTarget(
+                      cfg,
+                      target,
+                      encoding,
+                      noise,
+                      decoder,
+                      directory,
+                      combined ? "Combined_FaultCountExpectation" : safe + "_FaultCountExpectation",
+                      combined ? "Combined_FaultCountVariance" : safe + "_FaultCountVariance",
+                      data.probability,
+                      probabilityFile,
+                      exact,
+                      fit,
+                      combined ? components : std::vector<std::string>{target},
+                      cfg.estimators.front(),
+                      parameter,
+                      coverage,
+                      sweepFactorAttribute,
+                      1e-12,
+                      data.conditional ? "P(k|A)" : "P(k)",
+                      &styles);
+                  commands[i].insert(
+                      commands[i].end(),
+                      std::make_move_iterator(prepared.begin()),
+                      std::make_move_iterator(prepared.end()));
+                }
+              } catch (...) {
+                failures[i] = std::current_exception();
+              }
+            });
+            for (const auto& failure : failures)
+              if (failure)
+                std::rethrow_exception(failure);
+            loading += std::accumulate(reads.begin(), reads.end(), 0.0);
+            std::vector<std::string> sessions;
+            for (const auto& group : commands) {
+              plots += group.size();
+              if (commands.size() >= std::max(1u, std::thread::hardware_concurrency())) {
+                std::string session;
+                for (const auto& command : group)
+                  session += command;
+                if (!session.empty())
+                  sessions.push_back(std::move(session));
+              } else
+                sessions.insert(sessions.end(), group.begin(), group.end());
+            }
+            const auto renderStart = std::chrono::steady_clock::now();
+            if (!Quiet())
+              std::cout << "FaultCount: rendering "
+                        << std::accumulate(
+                               commands.begin(),
+                               commands.end(),
+                               std::size_t{0},
+                               [](std::size_t n, const auto& group) { return n + group.size(); })
+                        << " plots in " << sessions.size() << " sessions" << std::endl;
+            ExecuteGnuplotCommands(sessions);
+            rendering += std::chrono::duration<double>(std::chrono::steady_clock::now() - renderStart).count();
+          }
+        }
+  const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+  if (!Quiet())
+    std::cout << "FaultCount: elapsed=" << elapsed << " s; distribution contexts=0; plots=" << plots
+              << "; wall seconds: setup=0 probabilities=0 preparation=" << elapsed - rendering
+              << " rendering=" << rendering << "; worker seconds: collated-and-counts=" << loading << std::endl;
 }

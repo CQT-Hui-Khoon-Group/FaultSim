@@ -5,12 +5,12 @@
 /// This derived class localizes noise to cycle zero of every top-level encoded
 /// circuit segment. Later cycles within each segment are excluded.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
-#ifndef CODECAPACITY_HPP
-#define CODECAPACITY_HPP
+#ifndef CODE_CAPACITY_HPP
+#define CODE_CAPACITY_HPP
 
 #include "LocalizationBase.hpp"
 
@@ -32,8 +32,7 @@ class CodeCapacity : public LocalizationBase {
     ///
     /// @param localizationArgs Parsed localization argument string (must be empty).
     ////////////////////////////////////////////////////////////
-    CodeCapacity(
-        const std::string& localizationArgs);
+    CodeCapacity(const std::string& localizationArgs);
 
     ////////////////////////////////////////////////////////////
     /// @brief Normalizes the argument format for CodeCapacity localization.
@@ -52,9 +51,7 @@ class CodeCapacity : public LocalizationBase {
     /// @param encoding The Encoding object representing the circuit layout.
     /// @param noise The noise configuration and channel registry used within the localization.
     ////////////////////////////////////////////////////////////
-    void Initialize(
-        const Encoding& encoding,
-        const Noise& noise) override;
+    void Initialize(const Encoding& encoding, const Noise& noise) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Determines if an operation is noisy based on the localization scheme.
@@ -66,9 +63,7 @@ class CodeCapacity : public LocalizationBase {
     /// @param operationLevel The level of the operation (Logical or Encoded).
     /// @return True if the code-capacity localization marks the operation noisy.
     ////////////////////////////////////////////////////////////
-    bool IsNoisyOperation(
-        const CircuitLocation circuitLocation,
-        const std::string& operationLevel = "Encoded") const;
+    bool IsNoisyOperation(const CircuitLocation circuitLocation, const std::string& operationLevel = "Encoded") const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Creates a clone of the CodeCapacity localization object.
@@ -80,4 +75,4 @@ class CodeCapacity : public LocalizationBase {
     std::unique_ptr<LocalizationBase> Clone() const override;
 };
 
-#endif  // CODECAPACITY_HPP
+#endif  // CODE_CAPACITY_HPP

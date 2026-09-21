@@ -2,7 +2,11 @@
 /// @file Strings.cpp
 /// @brief Identifier parsing, string splitting, joining, and filename sanitizing helpers.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Parses nested parameterized identifiers and provides splitting, joining
+/// and filesystem-safe names. These helpers keep configuration expressions and
+/// their corresponding on-disk paths consistent across components.
+///
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -15,11 +19,8 @@
 #include <stdexcept>
 #include <system_error>
 
-std::string RemoveWhitespace(
-    std::string input) {
-  std::erase_if(input, [](unsigned char character) {
-    return std::isspace(character);
-  });
+std::string RemoveWhitespace(std::string input) {
+  std::erase_if(input, [](unsigned char character) { return std::isspace(character); });
   return input;
 }
 
@@ -27,7 +28,8 @@ std::pair<std::string, std::string> ParseParameterizedIdentifier(
     std::string identifier,
     const std::string& bracketType) {
   if (bracketType.size() != 2) {
-    throw std::invalid_argument("ParseParameterizedIdentifier: bracketType must be exactly two characters: " + bracketType + "\n");
+    throw std::invalid_argument(
+        "ParseParameterizedIdentifier: bracketType must be exactly two characters: " + bracketType + "\n");
   }
 
   identifier = RemoveWhitespace(identifier);
@@ -41,17 +43,18 @@ std::pair<std::string, std::string> ParseParameterizedIdentifier(
   }
 
   std::size_t closePos = identifier.rfind(closeToken);
-  if (closePos == std::string::npos ||
-      closePos < openPos) {
-    throw std::invalid_argument("ParseParameterizedIdentifier: missing closing delimiter \"" +
-        std::string(1, bracketType[1]) + "\" after \"" + std::string(1, bracketType[0]) + "\" in \"" + identifier + "\"\n");
+  if (closePos == std::string::npos || closePos < openPos) {
+    throw std::invalid_argument(
+        "ParseParameterizedIdentifier: missing closing delimiter \"" + std::string(1, bracketType[1]) + "\" after \"" +
+        std::string(1, bracketType[0]) + "\" in \"" + identifier + "\"\n");
   }
 
   std::string suffix = identifier.substr(closePos + 1);
   if (!suffix.empty()) {
     if (std::isalnum(static_cast<unsigned char>(suffix.front())) ||
         std::isalnum(static_cast<unsigned char>(suffix.back()))) {
-      throw std::invalid_argument("ParseParameterizedIdentifier: the substring \"" + suffix + "\" after \"" + std::string(1, bracketType[1]) +
+      throw std::invalid_argument(
+          "ParseParameterizedIdentifier: the substring \"" + suffix + "\" after \"" + std::string(1, bracketType[1]) +
           "\" must start and end with non-alphanumeric characters.\n");
     }
   }
@@ -72,26 +75,22 @@ std::string ConstructParameterizedIdentifier(
   }
   const auto SanitizeToken = [](std::string token) {
     std::replace_if(
-        token.begin(),
-        token.end(),
-        [](unsigned char c) { return !(std::isalnum(c) || c == '_' || c == '-'); },
-        '_');
+        token.begin(), token.end(), [](unsigned char c) { return !(std::isalnum(c) || c == '_' || c == '-'); }, '_');
     return token;
   };
-  const std::string sanitizedTypeName =
-      filesystemSafe ? SanitizeToken(typeName) : typeName;
-  const std::string sanitizedParameters =
-      filesystemSafe ? SanitizeToken(parameters) : parameters;
+  const std::string sanitizedTypeName = (filesystemSafe ? SanitizeToken(typeName) : typeName);
+  const std::string sanitizedParameters = (filesystemSafe ? SanitizeToken(parameters) : parameters);
   if (parameters.empty()) {
     return sanitizedTypeName;
   }
-  const std::string openBracket = filesystemSafe ? SanitizeToken(std::string(1, bracketType[0])) : std::string(1, bracketType[0]);
-  const std::string closeBracket = filesystemSafe ? SanitizeToken(std::string(1, bracketType[1])) : std::string(1, bracketType[1]);
+  const std::string openBracket =
+      (filesystemSafe ? SanitizeToken(std::string(1, bracketType[0])) : std::string(1, bracketType[0]));
+  const std::string closeBracket =
+      (filesystemSafe ? SanitizeToken(std::string(1, bracketType[1])) : std::string(1, bracketType[1]));
   return sanitizedTypeName + openBracket + sanitizedParameters + closeBracket;
 }
 
-std::string PhysicalMetricDisplayLabel(
-    const std::string& physicalMetric) {
+std::string PhysicalMetricDisplayLabel(const std::string& physicalMetric) {
   if (physicalMetric == "ChannelInfidelity" || physicalMetric == "ChannelInfidelity(WRST)") {
     return "Worst-Case Channel Infidelity";
   }
@@ -101,8 +100,7 @@ std::string PhysicalMetricDisplayLabel(
   throw std::invalid_argument("PhysicalMetricDisplayLabel: unsupported physical metric: " + physicalMetric);
 }
 
-bool IsInteger(
-    const std::string& token) {
+bool IsInteger(const std::string& token) {
   if (token.empty()) {
     return false;
   }
@@ -118,8 +116,7 @@ bool IsInteger(
   });
 }
 
-bool IsFloatingPoint(
-    const std::string& token) {
+bool IsFloatingPoint(const std::string& token) {
   try {
     (void)ParseFloatingPoint(token, "IsFloatingPoint");
     return true;
@@ -128,18 +125,13 @@ bool IsFloatingPoint(
   }
 }
 
-double ParseFloatingPoint(
-    const std::string& token,
-    const std::string& context) {
+double ParseFloatingPoint(const std::string& token, const std::string& context) {
   try {
     std::string normalizedToken = token;
-    std::transform(
-        normalizedToken.begin(),
-        normalizedToken.end(),
-        normalizedToken.begin(),
-        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    if (normalizedToken.find("nan") != std::string::npos ||
-        normalizedToken.find("inf") != std::string::npos) {
+    std::transform(normalizedToken.begin(), normalizedToken.end(), normalizedToken.begin(), [](unsigned char c) {
+      return static_cast<char>(std::tolower(c));
+    });
+    if (normalizedToken.find("nan") != std::string::npos || normalizedToken.find("inf") != std::string::npos) {
       throw std::invalid_argument("non-finite floating-point token");
     }
     std::size_t parsedLength = 0;
@@ -149,17 +141,13 @@ double ParseFloatingPoint(
     }
     return value;
   } catch (const std::exception&) {
-    throw std::invalid_argument(
-        context + ": expected a finite floating-point value, got '" + token + "'.");
+    throw std::invalid_argument(context + ": expected a finite floating-point value, got '" + token + "'.");
   }
 }
 
-std::size_t ParseSize(
-    const std::string& token,
-    const std::string& context) {
+std::size_t ParseSize(const std::string& token, const std::string& context) {
   if (token.empty() || token.front() == '-') {
-    throw std::invalid_argument(
-        context + ": expected a non-negative integer, got '" + token + "'.");
+    throw std::invalid_argument(context + ": expected a non-negative integer, got '" + token + "'.");
   }
   const char* begin = token.data();
   const char* end = token.data() + token.size();
@@ -167,35 +155,27 @@ std::size_t ParseSize(
     ++begin;
   }
   if (begin == end) {
-    throw std::invalid_argument(
-        context + ": expected a non-negative integer, got '" + token + "'.");
+    throw std::invalid_argument(context + ": expected a non-negative integer, got '" + token + "'.");
   }
   std::size_t value = 0;
   const auto [ptr, ec] = std::from_chars(begin, end, value);
   if (ec != std::errc{} || ptr != end) {
-    throw std::invalid_argument(
-        context + ": expected a non-negative integer, got '" + token + "'.");
+    throw std::invalid_argument(context + ": expected a non-negative integer, got '" + token + "'.");
   }
   return value;
 }
 
-std::size_t ParsePositiveSize(
-    const std::string& token,
-    const std::string& context) {
+std::size_t ParsePositiveSize(const std::string& token, const std::string& context) {
   const std::size_t value = ParseSize(token, context);
   if (value == 0) {
-    throw std::invalid_argument(
-        context + ": expected a positive integer, got '" + token + "'.");
+    throw std::invalid_argument(context + ": expected a positive integer, got '" + token + "'.");
   }
   return value;
 }
 
-std::uint64_t ParseUInt64(
-    const std::string& token,
-    const std::string& context) {
+std::uint64_t ParseUInt64(const std::string& token, const std::string& context) {
   if (token.empty() || token.front() == '-') {
-    throw std::invalid_argument(
-        context + ": expected a non-negative 64-bit integer, got '" + token + "'.");
+    throw std::invalid_argument(context + ": expected a non-negative 64-bit integer, got '" + token + "'.");
   }
   const char* begin = token.data();
   const char* end = token.data() + token.size();
@@ -203,57 +183,44 @@ std::uint64_t ParseUInt64(
     ++begin;
   }
   if (begin == end) {
-    throw std::invalid_argument(
-        context + ": expected a non-negative 64-bit integer, got '" + token + "'.");
+    throw std::invalid_argument(context + ": expected a non-negative 64-bit integer, got '" + token + "'.");
   }
   std::uint64_t value = 0;
   const auto [ptr, ec] = std::from_chars(begin, end, value);
   if (ec != std::errc{} || ptr != end) {
-    throw std::invalid_argument(
-        context + ": expected a non-negative 64-bit integer, got '" + token + "'.");
+    throw std::invalid_argument(context + ": expected a non-negative 64-bit integer, got '" + token + "'.");
   }
   return value;
 }
 
-std::uint64_t ParsePositiveUInt64(
-    const std::string& token,
-    const std::string& context) {
+std::uint64_t ParsePositiveUInt64(const std::string& token, const std::string& context) {
   const std::uint64_t value = ParseUInt64(token, context);
   if (value == 0) {
-    throw std::invalid_argument(
-        context + ": expected a positive 64-bit integer, got '" + token + "'.");
+    throw std::invalid_argument(context + ": expected a positive 64-bit integer, got '" + token + "'.");
   }
   return value;
 }
 
-double ParsePositiveFloatingPoint(
-    const std::string& token,
-    const std::string& context) {
+double ParsePositiveFloatingPoint(const std::string& token, const std::string& context) {
   const double value = ParseFloatingPoint(token, context);
   if (value <= 0.0) {
-    throw std::invalid_argument(
-        context + ": expected a positive floating-point value, got '" + token + "'.");
+    throw std::invalid_argument(context + ": expected a positive floating-point value, got '" + token + "'.");
   }
   return value;
 }
 
-double ParseNonNegativeFloatingPoint(
-    const std::string& token,
-    const std::string& context) {
+double ParseNonNegativeFloatingPoint(const std::string& token, const std::string& context) {
   const double value = ParseFloatingPoint(token, context);
   if (value < 0.0) {
-    throw std::invalid_argument(
-        context + ": expected a non-negative floating-point value, got '" + token + "'.");
+    throw std::invalid_argument(context + ": expected a non-negative floating-point value, got '" + token + "'.");
   }
   return value;
 }
 
-std::vector<std::string> SplitStringEveryDelimiter(
-    const std::string& str,
-    char delimiter) {
+std::vector<std::string> SplitStringEveryDelimiter(const std::string& str, char delimiter) {
   std::vector<std::string> result;
   std::string current;
-  
+
   for (char c : str) {
     if (c == delimiter) {
       // Trim whitespace from current substring
@@ -265,20 +232,18 @@ std::vector<std::string> SplitStringEveryDelimiter(
       current += c;
     }
   }
-  
+
   // Handle the last substring
   current.erase(0, current.find_first_not_of(" \t\n\r\f\v"));
   current.erase(current.find_last_not_of(" \t\n\r\f\v") + 1);
   result.push_back(current);
-  
+
   return result;
 }
 
-std::tuple<std::string, std::string> SplitStringFirstDelimiter(
-    const std::string& str,
-    char delimiter) {
+std::tuple<std::string, std::string> SplitStringFirstDelimiter(const std::string& str, char delimiter) {
   std::size_t pos = str.find(delimiter);
-  
+
   if (pos == std::string::npos) {
     // No delimiter found, return original string as left part and empty string as right part
     std::string trimmed = str;
@@ -286,18 +251,18 @@ std::tuple<std::string, std::string> SplitStringFirstDelimiter(
     trimmed.erase(trimmed.find_last_not_of(" \t\n\r\f\v") + 1);
     return {trimmed, ""};
   }
-  
+
   // Split at first occurrence
   std::string left = str.substr(0, pos);
   std::string right = str.substr(pos + 1);
-  
+
   // Trim whitespace from both parts
   left.erase(0, left.find_first_not_of(" \t\n\r\f\v"));
   left.erase(left.find_last_not_of(" \t\n\r\f\v") + 1);
-  
+
   right.erase(0, right.find_first_not_of(" \t\n\r\f\v"));
   right.erase(right.find_last_not_of(" \t\n\r\f\v") + 1);
-  
+
   return {left, right};
 }
 
@@ -319,9 +284,7 @@ std::string JoinStringsExcept(
   return result;
 }
 
-std::string JoinStrings(
-    const std::vector<std::string>& strings,
-    const std::string& delimiter) {
+std::string JoinStrings(const std::vector<std::string>& strings, const std::string& delimiter) {
   if (strings.empty()) {
     return "";
   }
@@ -341,10 +304,7 @@ std::string JoinStrings(
 std::string SanitizeFilenameToken(const std::string& input) {
   std::string out = input;
   std::replace_if(
-      out.begin(),
-      out.end(),
-      [](unsigned char c) { return !(std::isalnum(c) || c == '_' || c == '-'); },
-      '_');
+      out.begin(), out.end(), [](unsigned char c) { return !(std::isalnum(c) || c == '_' || c == '-'); }, '_');
   return out;
 }
 

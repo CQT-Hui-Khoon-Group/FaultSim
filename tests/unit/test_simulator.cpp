@@ -6,47 +6,49 @@
 /// resets, noise placement, and template dispatch. Legacy statistics cases exercise Mean
 /// independently of simulation.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
-#include <gtest/gtest.h>
-#include <Simulation/Noise/Channel/ChannelCalculations.hpp>
+#include <Simulation/Decoding/Decoding.hpp>
 #include <Simulation/Encoding/Encoding.hpp>
 #include <Simulation/Encoding/None.hpp>
-#include <Simulation/Decoding/Decoding.hpp>
+#include <Simulation/Noise/Channel/ChannelCalculations.hpp>
 #include <Simulation/Noise/Noise.hpp>
+#include <Simulation/Numerics/Statistics.hpp>
 #include <Simulation/Simulator/Simulator.hpp>
 #include <Simulation/Simulator/StabilizerState.hpp>
 #include <Simulation/Utility/Utility.hpp>
-#include <Simulation/Numerics/Statistics.hpp>
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <gtest/gtest.h>
 #include <map>
 #include <memory>
-#include <set>
 #include <random>
+#include <set>
 #include <sstream>
 #include <string>
+#include <test_paths.hpp>
 #include <unordered_map>
 #include <vector>
 
-namespace {
-
 ////////////////////////////////////////////////////////////
-/// @class PreparedNoneProbe
+/// @class TestSimulatorPreparedNoneProbe
 /// @brief Exposes prepared ownership and initialized state for direct-encoding checks.
 ////////////////////////////////////////////////////////////
-class PreparedNoneProbe : public None {
+class TestSimulatorPreparedNoneProbe : public None {
   public:
     ////////////////////////////////////////////////////////////
     /// @brief Uses the existing direct-encoding constructor.
+    ///
     /// @copydetails None::None
     ////////////////////////////////////////////////////////////
     using None::None;
+
     ////////////////////////////////////////////////////////////
     /// @brief Returns the first prepared batch for the requested initialization.
     ///
@@ -56,6 +58,7 @@ class PreparedNoneProbe : public None {
     std::shared_ptr<const SimulatorBase::PreparedCircuit> FirstBatch(const PauliEigenstate& initialization) const {
       return preparedEncodedCircuits.at(initialization)->batches.front();
     }
+
     ////////////////////////////////////////////////////////////
     /// @brief Copies the initialized state for independent readable/prepared comparison.
     ///
@@ -73,14 +76,15 @@ class PreparedNoneProbe : public None {
 /// @param first Simulator with registered coordinates {0}, {1}, and {2}.
 /// @param second Second simulator with the same coordinate mapping.
 ////////////////////////////////////////////////////////////
-void ExpectPreparedStateEqual(const SimulatorBase& first, const SimulatorBase& second) {
+static void TestSimulatorExpectPreparedStateEqual(const SimulatorBase& first, const SimulatorBase& second) {
   for (unsigned word = 0; word < 64; ++word) {
     PauliOperator pauli{false, {}};
     unsigned remaining = word;
     for (std::uint16_t q = 0; q < 3; ++q) {
       const char axis = "IXYZ"[remaining % 4];
       remaining /= 4;
-      if (axis != 'I') pauli.second.emplace(QubitCoordinates{q}, axis);
+      if (axis != 'I')
+        pauli.second.emplace(QubitCoordinates{q}, axis);
     }
     EXPECT_NEAR(first.PeekPauliExpectation(pauli), second.PeekPauliExpectation(pauli), 1e-10);
   }
@@ -88,16 +92,13 @@ void ExpectPreparedStateEqual(const SimulatorBase& first, const SimulatorBase& s
   EXPECT_EQ(first.GetMeasurementRegister(), second.GetMeasurementRegister());
 }
 
-} // namespace
-
 ////////////////////////////////////////////////////////////
 /// @brief Prepared gates, generic resets, and measurements match readable execution on all backends.
 ////////////////////////////////////////////////////////////
 TEST(SimulatorPreparedTest, PreparedCircuitsMatchCompletePauliBasisForEveryBackend) {
-  const std::vector<std::string> gates = {
-      "I", "H", "S", "St", "SqrtX", "SqrtXt", "X", "Y", "Z",
-      "V", "W", "HX", "HY", "HZ", "VX", "VY", "VZ", "WX", "WY", "WZ",
-      "HW", "HWX", "HWY", "HWZ", "HV", "HVX", "HVY", "HVZ"};
+  const std::vector<std::string> gates = {"I",  "H",   "S",   "St",  "SqrtX", "SqrtXt", "X",   "Y",  "Z",  "V",
+                                          "W",  "HX",  "HY",  "HZ",  "VX",    "VY",     "VZ",  "WX", "WY", "WZ",
+                                          "HW", "HWX", "HWY", "HWZ", "HV",    "HVX",    "HVY", "HVZ"};
   for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
     SCOPED_TRACE(backend);
     Simulator readable(backend, 3), prepared(backend, 3);
@@ -112,20 +113,24 @@ TEST(SimulatorPreparedTest, PreparedCircuitsMatchCompletePauliBasisForEveryBacke
       const auto executable = prepared().PrepareCircuit(layout);
       readable().Evolve(layout);
       prepared().Evolve(*executable);
-      ExpectPreparedStateEqual(readable(), prepared());
+      TestSimulatorExpectPreparedStateEqual(readable(), prepared());
     }
     for (const std::string gate : {"CNOT", "CX", "CY", "CZ", "XCY", "SWAP"}) {
       SCOPED_TRACE(gate);
       const CircuitLayout layout = {{{gate, {{0}, {1}, {1}, {2}, {2}, {0}, {2}, {0}}}}};
       readable().Evolve(layout);
       prepared().Evolve(*prepared().PrepareCircuit(layout));
-      ExpectPreparedStateEqual(readable(), prepared());
+      TestSimulatorExpectPreparedStateEqual(readable(), prepared());
     }
     const CircuitLayout readout = {
-        {{"RGHZ2", {{0}, {1}}}}, {{"MZ", {{0}, {1}}}},
-        {{"RX", {{0}, {2}}}}, {{"MY", {{0}, {1}, {2}}}},
-        {{"R_Y", {{0}, {1}}}}, {{"MX", {{0}, {1}}}},
-        {{"R_X", {{1}, {2}}}}, {{"R_Z", {{0}, {2}}}}};
+        {{"RGHZ2", {{0}, {1}}}},
+        {{"MZ", {{0}, {1}}}},
+        {{"RX", {{0}, {2}}}},
+        {{"MY", {{0}, {1}, {2}}}},
+        {{"R_Y", {{0}, {1}}}},
+        {{"MX", {{0}, {1}}}},
+        {{"R_X", {{1}, {2}}}},
+        {{"R_Z", {{0}, {2}}}}};
     readable().BeginConditionedMeasurements(std::vector<std::int8_t>(64, -1));
     prepared().BeginConditionedMeasurements(std::vector<std::int8_t>(64, -1));
     readable().Evolve(readout);
@@ -140,7 +145,7 @@ TEST(SimulatorPreparedTest, PreparedCircuitsMatchCompletePauliBasisForEveryBacke
       EXPECT_EQ(a[i].branchDecisionIndex, b[i].branchDecisionIndex);
       EXPECT_EQ(a[i].resetMeasurement, b[i].resetMeasurement);
     }
-    ExpectPreparedStateEqual(readable(), prepared());
+    TestSimulatorExpectPreparedStateEqual(readable(), prepared());
   }
 }
 
@@ -156,14 +161,13 @@ TEST(SimulatorPreparedTest, PreparedCircuitLifetimeInterleavingAndRandomness) {
     std::shared_ptr<const SimulatorBase::PreparedCircuit> executable;
     {
       const std::vector<CircuitLayout> layouts = {
-          {{{"H", {{0}}}}, {{"H", {{0}}}}, {{"MZ", {{0}}}}},
-          {{{"Z", {{0}}}}}, CircuitLayout{}};
+          {{{"H", {{0}}}}, {{"H", {{0}}}}, {{"MZ", {{0}}}}}, {{{"Z", {{0}}}}}, CircuitLayout{}};
       executable = prepared().PrepareCircuit(layouts);
-      ExpectPreparedStateEqual(readable(), prepared());
+      TestSimulatorExpectPreparedStateEqual(readable(), prepared());
       readable().Evolve(layouts);
     }
     prepared().Evolve(*executable);
-    ExpectPreparedStateEqual(readable(), prepared());
+    TestSimulatorExpectPreparedStateEqual(readable(), prepared());
     EXPECT_NEAR(prepared().PeekPauliExpectation(PauliOperator{false, {{{0}, 'Z'}}}), -1.0, 1e-12);
     const CircuitLayout random = {{{"RX", {{0}}}}, {{"MZ", {{0}}}}};
     prepared = readable;
@@ -179,7 +183,7 @@ TEST(SimulatorPreparedTest, PreparedCircuitLifetimeInterleavingAndRandomness) {
     }
     prepared().Evolve(*prepared().PrepareCircuit(CircuitLayout{}));
     prepared().Evolve(*prepared().PrepareCircuit(std::vector<CircuitLayout>{}));
-    ExpectPreparedStateEqual(readable(), prepared());
+    TestSimulatorExpectPreparedStateEqual(readable(), prepared());
   }
 }
 
@@ -224,39 +228,41 @@ TEST(SimulatorPreparedTest, EncodingCopiesSharePreparedCircuitsAndReinitializeIn
   Noise noise("Unitary(X)[CircuitLevel]", {0.001, 0.001, 1}, "ChannelInfidelity(WRST)");
   for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
     SCOPED_TRACE(backend);
-    PreparedNoneProbe encoding("", backend);
+    TestSimulatorPreparedNoneProbe encoding("", backend);
     const CircuitLayout body = {{{"H", {{0}, {2}}}}, {{"CNOT", {{0}, {1}}}}, {{"S", {{1}}}}};
     encoding.Initialize({{"PreparedNone", body}}, observables, noise, false, false, backend);
-    PreparedNoneProbe copied = encoding;
+    TestSimulatorPreparedNoneProbe copied = encoding;
     const auto oldBatch = encoding.FirstBatch(initialization);
     EXPECT_EQ(oldBatch.get(), copied.FirstBatch(initialization).get());
     Simulator readable = encoding.InitialState(initialization);
     Simulator prepared = readable;
     readable().Evolve(encoding.GetEncodedCircuit().front());
     prepared().Evolve(*oldBatch);
-    ExpectPreparedStateEqual(readable(), prepared());
-    encoding.Initialize({{"PreparedNone", CircuitLayout{{{"X", {{0}, {1}, {2}}}}}}}, observables, noise, false, false, backend);
+    TestSimulatorExpectPreparedStateEqual(readable(), prepared());
+    encoding.Initialize(
+        {{"PreparedNone", CircuitLayout{{{"X", {{0}, {1}, {2}}}}}}}, observables, noise, false, false, backend);
     EXPECT_NE(oldBatch.get(), encoding.FirstBatch(initialization).get());
     EXPECT_EQ(oldBatch.get(), copied.FirstBatch(initialization).get());
     Simulator independent = copied.InitialState(initialization);
     independent().Evolve(*oldBatch);
-    ExpectPreparedStateEqual(readable(), independent());
+    TestSimulatorExpectPreparedStateEqual(readable(), independent());
   }
 }
 
-
 ////////////////////////////////////////////////////////////
 /// @brief Prepared encoding execution preserves noiseless fidelity with ideal or explicit preparation/readout.
-/// @details Exercises direct and CliNR execution on all backends, and Steane execution
-///          on the stabilizer backend, without allocating a large density-matrix register.
+///
+/// Exercises direct and CliNR execution on all backends, and Steane execution
+/// on the stabilizer backend, without allocating a large density-matrix register.
 ////////////////////////////////////////////////////////////
 TEST(SimulatorPreparedTest, EncodingRunsPreserveIdealAndNoisyInitializationReadout) {
   for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
     for (const std::string scheme : {"None", "CliNR(1|1)", "SteaneCode(1|1)"}) {
-      if (scheme == "SteaneCode(1|1)" && backend != "StabilizerState") continue;
+      if (scheme == "SteaneCode(1|1)" && backend != "StabilizerState")
+        continue;
       for (const bool noisy : {false, true}) {
         SCOPED_TRACE(backend + "/" + scheme + (noisy ? "/explicit" : "/ideal"));
-        const std::string circuitId = noisy ? "PreparedEncodingExplicit_n1" : "PreparedEncodingIdeal_n1";
+        const std::string circuitId = (noisy ? "PreparedEncodingExplicit_n1" : "PreparedEncodingIdeal_n1");
         CircuitLayout layout = {{{"H", {{0}}}}, {{"H", {{0}}}}};
         if (noisy) {
           layout.insert(layout.begin(), {{"RZ", {{0}}}});
@@ -265,7 +271,13 @@ TEST(SimulatorPreparedTest, EncodingRunsPreserveIdealAndNoisyInitializationReado
         Noise noise("Unitary(Z)[GateLevel]", {0.0, 0.0, 1});
         Encoding encoding(scheme, backend);
         const PauliEigenstate initialization = {{{0}, {'Z', true}}};
-        encoding().Initialize({{circuitId, layout}}, {{initialization, {{PauliOperator{false, {}}, circuitId}}}}, noise, noisy, noisy, backend);
+        encoding().Initialize(
+            {{circuitId, layout}},
+            {{initialization, {{PauliOperator{false, {}}, circuitId}}}},
+            noise,
+            noisy,
+            noisy,
+            backend);
         noise.localization().Initialize(encoding, noise);
         noise.localization().UpdateNoiseParameter(0.0, 0);
         Decoding decoding({NATIVE_DECODER_IDENTIFIER});
@@ -282,36 +294,34 @@ TEST(SimulatorPreparedTest, EncodingRunsPreserveIdealAndNoisyInitializationReado
   }
 }
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Test fixture for simulator integration tests
 ///
 /// Uses a temporary directory for configs and scratch artifacts created per test.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 class SimulatorTest : public ::testing::Test {
-protected:
+  protected:
     ////////////////////////////////////////////////////////////
     /// @brief Initialize the per-test fixtures and test environment.
     ////////////////////////////////////////////////////////////
     void SetUp() override {
-        // Create temporary test directory
-        testDir = std::filesystem::temp_directory_path() / "FaultSimSimulatorTest";
-        std::filesystem::create_directories(testDir);
+      // Create temporary test directory
+      testDir = std::filesystem::temp_directory_path() / "FaultSimSimulatorTest";
+      std::filesystem::create_directories(testDir);
     }
-    
+
     ////////////////////////////////////////////////////////////
     /// @brief Remove the fixture's temporary directory.
     ////////////////////////////////////////////////////////////
     void TearDown() override {
-        std::filesystem::remove_all(testDir);
+      std::filesystem::remove_all(testDir);
     }
-    
+
     ////////////////////////////////////////////////////////////
     /// @brief Directory holding per-test fixture files.
     ////////////////////////////////////////////////////////////
     std::filesystem::path testDir;
 };
-
-namespace {
 
 ////////////////////////////////////////////////////////////
 /// @brief Build a positive Pauli on qubit {0}.
@@ -319,8 +329,8 @@ namespace {
 /// @param basis Pauli basis.
 /// @return Operator in the requested basis.
 ////////////////////////////////////////////////////////////
-PauliOperator SingleQubitPauli(const char basis) {
-    return PauliOperator{false, {{{0}, basis}}};
+static PauliOperator TestSimulatorSingleQubitPauli(const char basis) {
+  return PauliOperator{false, {{{0}, basis}}};
 }
 
 ////////////////////////////////////////////////////////////
@@ -329,12 +339,10 @@ PauliOperator SingleQubitPauli(const char basis) {
 /// @param simulator Simulator used for the test operation.
 /// @param resetOperation Reset primitive whose measurement basis is tested.
 ////////////////////////////////////////////////////////////
-void PrepareStateRandomInResetBasis(
-    SimulatorBase& simulator,
-    const std::string& resetOperation) {
-    if (resetOperation == "RZ" || resetOperation == "R_Z") {
-        simulator.ApplyInstructionCycle({{"H", {{0}}}});
-    }
+static void TestSimulatorPrepareStateRandomInResetBasis(SimulatorBase& simulator, const std::string& resetOperation) {
+  if (resetOperation == "RZ" || resetOperation == "R_Z") {
+    simulator.ApplyInstructionCycle({{"H", {{0}}}});
+  }
 }
 
 ////////////////////////////////////////////////////////////
@@ -349,7 +357,7 @@ void PrepareStateRandomInResetBasis(
 /// @param sampleCount Number of balanced Z measurements to collect.
 /// @return Measurement bits: true denotes eigenvalue -1, false denotes +1.
 ////////////////////////////////////////////////////////////
-std::vector<bool> SamplePlusStateMeasurementSequence(
+static std::vector<bool> TestSimulatorSamplePlusStateMeasurementSequence(
     Simulator& simulator,
     const std::size_t sampleCount) {
   std::vector<bool> measuredOneOutcomes;
@@ -361,8 +369,6 @@ std::vector<bool> SamplePlusStateMeasurementSequence(
   }
   return measuredOneOutcomes;
 }
-
-}  // namespace
 
 ////////////////////////////////////////////////////////////
 /// @brief Ordinary and recording-only GHZ readout preserve conditional probabilities and collapsed states.
@@ -376,15 +382,18 @@ TEST(SimulatorMeasurementTest, UnforcedMeasurementsMatchForcedBranchStates) {
       SCOPED_TRACE(backend + " " + axis);
       Simulator initial(backend, 3);
       CircuitLayout preparation = {{{"H", {{0}}}}, {{"CNOT", {{0}, {1}}}}, {{"CNOT", {{1}, {2}}}}};
-      if (axis != 'Z') preparation.push_back({{"H", {{0}, {1}, {2}}}});
-      if (axis == 'Y') preparation.push_back({{"S", {{0}, {1}, {2}}}});
+      if (axis != 'Z')
+        preparation.push_back({{"H", {{0}, {1}, {2}}}});
+      if (axis == 'Y')
+        preparation.push_back({{"S", {{0}, {1}, {2}}}});
       initial().Evolve(preparation);
       const auto Measure = [&](Simulator& simulator) {
         const std::vector<std::uint64_t> targets = {2, 0, 1};
-        auto outcomes = axis == 'X' ? simulator().MX(targets) :
-            (axis == 'Y' ? simulator().MY(targets) : simulator().MZ(targets));
-        const auto repeated = axis == 'X' ? simulator().MX({2}) :
-            (axis == 'Y' ? simulator().MY({2}) : simulator().MZ({2}));
+        auto outcomes =
+            ((axis == 'X') ? simulator().MX(targets)
+                           : ((axis == 'Y') ? simulator().MY(targets) : simulator().MZ(targets)));
+        const auto repeated =
+            ((axis == 'X') ? simulator().MX({2}) : ((axis == 'Y') ? simulator().MY({2}) : simulator().MZ({2})));
         outcomes.push_back(repeated.at(0));
         return outcomes;
       };
@@ -393,21 +402,24 @@ TEST(SimulatorMeasurementTest, UnforcedMeasurementsMatchForcedBranchStates) {
         for (std::size_t sample = 0; sample < 128; ++sample) {
           Simulator observed = initial;
           observed.ReseedMeasurementRNG(1900 + sample);
-          if (recording) observed().BeginConditionedMeasurements();
+          if (recording)
+            observed().BeginConditionedMeasurements();
           const auto outcomes = Measure(observed);
           ASSERT_EQ(outcomes.size(), 4u);
           EXPECT_EQ(std::abs(outcomes.front()), 2);
-          const std::int8_t eigenvalue = outcomes.front() < 0 ? -1 : 1;
+          const std::int8_t eigenvalue = ((outcomes.front() < 0) ? -1 : 1);
           negativeCount += eigenvalue < 0;
-          for (std::size_t index = 1; index < outcomes.size(); ++index) EXPECT_EQ(outcomes[index], eigenvalue);
+          for (std::size_t index = 1; index < outcomes.size(); ++index)
+            EXPECT_EQ(outcomes[index], eigenvalue);
           if (recording) {
             const auto records = observed().EndConditionedMeasurements();
             ASSERT_EQ(records.size(), outcomes.size());
             for (std::size_t index = 0; index < records.size(); ++index) {
               EXPECT_EQ(records[index].measurementEigenvalue, eigenvalue);
               EXPECT_FALSE(records[index].resetMeasurement);
-              EXPECT_EQ(records[index].branchDecisionIndex, index == 0 ? std::optional<std::size_t>{0} : std::nullopt);
-              EXPECT_NEAR(records[index].plusProbability, index == 0 ? 0.5 : (eigenvalue > 0 ? 1.0 : 0.0), 1e-12);
+              EXPECT_EQ(
+                  records[index].branchDecisionIndex, (index == 0) ? std::optional<std::size_t>{0} : std::nullopt);
+              EXPECT_NEAR(records[index].plusProbability, (index == 0) ? 0.5 : ((eigenvalue > 0) ? 1.0 : 0.0), 1e-12);
               EXPECT_NEAR(records[index].minusProbability, 1.0 - records[index].plusProbability, 1e-12);
             }
           }
@@ -415,7 +427,7 @@ TEST(SimulatorMeasurementTest, UnforcedMeasurementsMatchForcedBranchStates) {
           reference().BeginConditionedMeasurements({eigenvalue});
           EXPECT_EQ(Measure(reference), outcomes);
           reference().EndConditionedMeasurements();
-          ExpectPreparedStateEqual(observed(), reference());
+          TestSimulatorExpectPreparedStateEqual(observed(), reference());
         }
         EXPECT_GT(negativeCount, 32u);
         EXPECT_LT(negativeCount, 96u);
@@ -432,8 +444,10 @@ TEST(SimulatorMeasurementTest, StabilizerRepeatedTargetsMatchSequentialReadout) 
     for (const bool recording : {false, true}) {
       Simulator batch("StabilizerState", 3);
       batch().Evolve(CircuitLayout{{{"H", {{0}}}}, {{"CNOT", {{0}, {1}}}}, {{"CNOT", {{1}, {2}}}}});
-      if (axis != 'Z') batch().H({0, 1, 2});
-      if (axis == 'Y') batch().S({0, 1, 2});
+      if (axis != 'Z')
+        batch().H({0, 1, 2});
+      if (axis == 'Y')
+        batch().S({0, 1, 2});
       batch.ReseedMeasurementRNG(123);
       Simulator sequential = batch;
       if (recording) {
@@ -441,14 +455,17 @@ TEST(SimulatorMeasurementTest, StabilizerRepeatedTargetsMatchSequentialReadout) 
         sequential().BeginConditionedMeasurements();
       }
       const auto Measure = [&](Simulator& state, const std::vector<std::uint64_t>& targets) {
-        if (axis == 'X') return state().MX(targets);
-        if (axis == 'Y') return state().MY(targets);
+        if (axis == 'X')
+          return state().MX(targets);
+        if (axis == 'Y')
+          return state().MY(targets);
         return state().MZ(targets);
       };
       const std::vector<std::uint64_t> targets = {2, 0, 2, 1};
       const auto observed = Measure(batch, targets);
       std::vector<std::int8_t> expected;
-      for (const auto target : targets) expected.push_back(Measure(sequential, {target}).at(0));
+      for (const auto target : targets)
+        expected.push_back(Measure(sequential, {target}).at(0));
       EXPECT_EQ(observed, expected);
       if (recording) {
         const auto first = batch().EndConditionedMeasurements();
@@ -461,7 +478,7 @@ TEST(SimulatorMeasurementTest, StabilizerRepeatedTargetsMatchSequentialReadout) 
           EXPECT_DOUBLE_EQ(first[index].minusProbability, second[index].minusProbability);
         }
       }
-      ExpectPreparedStateEqual(batch(), sequential());
+      TestSimulatorExpectPreparedStateEqual(batch(), sequential());
     }
   }
 }
@@ -476,19 +493,24 @@ TEST(SimulatorMeasurementTest, ZBatchPreservesSequentialStateAndRandomStream) {
         SCOPED_TRACE(std::to_string(width) + ":" + std::to_string(deterministic) + ":" + std::to_string(seed));
         Simulator batch("StabilizerState", width);
         for (std::size_t index = 0; index < width; index += 3) {
-          if (!deterministic) batch().H({index});
-          else batch().X({index});
-          if (index + 1 < width) batch().CNOT({index, index + 1});
+          if (!deterministic)
+            batch().H({index});
+          else
+            batch().X({index});
+          if (index + 1 < width)
+            batch().CNOT({index, index + 1});
         }
         batch.ReseedMeasurementRNG(seed);
         Simulator reference = batch;
         std::vector<std::uint64_t> targets;
-        for (std::size_t index = width; index > 0; --index) targets.push_back(index - 1);
+        for (std::size_t index = width; index > 0; --index)
+          targets.push_back(index - 1);
         targets.push_back(width - 1);
         targets.push_back(0);
         reference().BeginConditionedMeasurements();
         std::vector<std::int8_t> expected;
-        for (const auto target : targets) expected.push_back(reference().MZ({target}).at(0));
+        for (const auto target : targets)
+          expected.push_back(reference().MZ({target}).at(0));
         const auto records = reference().EndConditionedMeasurements();
         const auto observed = batch().MZ(targets);
         ASSERT_EQ(observed, expected);
@@ -496,7 +518,9 @@ TEST(SimulatorMeasurementTest, ZBatchPreservesSequentialStateAndRandomStream) {
         for (std::size_t index = 0; index < targets.size(); ++index) {
           EXPECT_EQ(std::abs(observed[index]), records[index].branchDecisionIndex.has_value() ? 2 : 1);
         }
-        EXPECT_EQ(std::string(static_cast<const StabilizerState&>(batch())), std::string(static_cast<const StabilizerState&>(reference())));
+        EXPECT_EQ(
+            std::string(static_cast<const StabilizerState&>(batch())),
+            std::string(static_cast<const StabilizerState&>(reference())));
         EXPECT_TRUE(batch().MZ({}).empty());
         for (std::size_t index = 0; index < width; ++index) {
           batch().H({index});
@@ -504,10 +528,13 @@ TEST(SimulatorMeasurementTest, ZBatchPreservesSequentialStateAndRandomStream) {
         }
         reference().BeginConditionedMeasurements();
         expected.clear();
-        for (const auto target : targets) expected.push_back(reference().MZ({target}).at(0));
+        for (const auto target : targets)
+          expected.push_back(reference().MZ({target}).at(0));
         reference().EndConditionedMeasurements();
         EXPECT_EQ(batch().MZ(targets), expected);
-        EXPECT_EQ(std::string(static_cast<const StabilizerState&>(batch())), std::string(static_cast<const StabilizerState&>(reference())));
+        EXPECT_EQ(
+            std::string(static_cast<const StabilizerState&>(batch())),
+            std::string(static_cast<const StabilizerState&>(reference())));
       }
     }
   }
@@ -531,8 +558,8 @@ TEST(SimulatorMeasurementTest, PartialConditioningPreservesRandomBranchesAndRese
       EXPECT_EQ(outcomes[0], -2);
       EXPECT_EQ(outcomes[1], -1);
       EXPECT_EQ(std::abs(outcomes[2]), 2);
-      sawPositive |= outcomes[2] > 0;
-      sawNegative |= outcomes[2] < 0;
+      sawPositive |= (outcomes[2] > 0);
+      sawNegative |= (outcomes[2] < 0);
       state().RZ({2});
       EXPECT_EQ(state().MZ({2}).at(0), 1);
       const auto records = state().EndConditionedMeasurements();
@@ -556,32 +583,29 @@ TEST(SimulatorMeasurementTest, PartialConditioningPreservesRandomBranchesAndRese
   }
 }
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Simulator construction and basic functionality
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, SimulatorConstruction) {
-    EXPECT_NO_THROW(Simulator("StabilizerState", 2));
-    EXPECT_NO_THROW(Simulator("StateVector", 2));
-    EXPECT_NO_THROW(Simulator("DensityMatrix", 2));
+  EXPECT_NO_THROW(Simulator("StabilizerState", 2));
+  EXPECT_NO_THROW(Simulator("StateVector", 2));
+  EXPECT_NO_THROW(Simulator("DensityMatrix", 2));
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify simulator identifier query.
 ////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, SimulatorIdentifierQuery) {
-    EXPECT_EQ(Simulator("StabilizerState", 2).GetSimulatorIdentifier(), "StabilizerState");
-    EXPECT_EQ(Simulator("StateVector", 2).GetSimulatorIdentifier(), "StateVector");
-    EXPECT_EQ(Simulator("DensityMatrix", 2).GetSimulatorIdentifier(), "DensityMatrix");
+  EXPECT_EQ(Simulator("StabilizerState", 2).GetSimulatorIdentifier(), "StabilizerState");
+  EXPECT_EQ(Simulator("StateVector", 2).GetSimulatorIdentifier(), "StateVector");
+  EXPECT_EQ(Simulator("DensityMatrix", 2).GetSimulatorIdentifier(), "DensityMatrix");
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify measurement rng explicit seeds are backend local and reproducible.
 ////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, MeasurementRngExplicitSeedsAreBackendLocalAndReproducible) {
-  const std::vector<std::string> simulatorIdentifiers = {
-      "StabilizerState",
-      "StateVector",
-      "DensityMatrix"};
+  const std::vector<std::string> simulatorIdentifiers = {"StabilizerState", "StateVector", "DensityMatrix"};
 
   for (const std::string& simulatorIdentifier : simulatorIdentifiers) {
     Simulator first(simulatorIdentifier, 1);
@@ -591,17 +615,12 @@ TEST_F(SimulatorTest, MeasurementRngExplicitSeedsAreBackendLocalAndReproducible)
     second.ReseedMeasurementRNG(0x0123456789ABCDEFULL);
     different.ReseedMeasurementRNG(0xFEDCBA9876543210ULL);
 
-    const std::vector<bool> firstSequence =
-        SamplePlusStateMeasurementSequence(first, 128);
-    const std::vector<bool> secondSequence =
-        SamplePlusStateMeasurementSequence(second, 128);
-    const std::vector<bool> differentSequence =
-        SamplePlusStateMeasurementSequence(different, 128);
+    const std::vector<bool> firstSequence = TestSimulatorSamplePlusStateMeasurementSequence(first, 128);
+    const std::vector<bool> secondSequence = TestSimulatorSamplePlusStateMeasurementSequence(second, 128);
+    const std::vector<bool> differentSequence = TestSimulatorSamplePlusStateMeasurementSequence(different, 128);
 
-    EXPECT_EQ(firstSequence, secondSequence)
-        << "simulator=" << simulatorIdentifier;
-    EXPECT_NE(firstSequence, differentSequence)
-        << "simulator=" << simulatorIdentifier;
+    EXPECT_EQ(firstSequence, secondSequence) << "simulator=" << simulatorIdentifier;
+    EXPECT_NE(firstSequence, differentSequence) << "simulator=" << simulatorIdentifier;
   }
 }
 
@@ -609,10 +628,7 @@ TEST_F(SimulatorTest, MeasurementRngExplicitSeedsAreBackendLocalAndReproducible)
 /// @brief Verify cached state copies can receive independent measurement streams.
 ////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, CachedStateCopiesCanReceiveIndependentMeasurementStreams) {
-  const std::vector<std::string> simulatorIdentifiers = {
-      "StabilizerState",
-      "StateVector",
-      "DensityMatrix"};
+  const std::vector<std::string> simulatorIdentifiers = {"StabilizerState", "StateVector", "DensityMatrix"};
 
   for (const std::string& simulatorIdentifier : simulatorIdentifiers) {
     Simulator cachedIdealState(simulatorIdentifier, 1);
@@ -621,8 +637,7 @@ TEST_F(SimulatorTest, CachedStateCopiesCanReceiveIndependentMeasurementStreams) 
 
     Simulator unchangedCopyA = cachedIdealState;
     Simulator unchangedCopyB = cachedIdealState;
-    EXPECT_EQ(unchangedCopyA().MZ({0}), unchangedCopyB().MZ({0}))
-        << "simulator=" << simulatorIdentifier;
+    EXPECT_EQ(unchangedCopyA().MZ({0}), unchangedCopyB().MZ({0})) << "simulator=" << simulatorIdentifier;
 
     std::set<bool> observedBranches;
     for (std::uint64_t trialSeed = 0; trialSeed < 64; ++trialSeed) {
@@ -630,8 +645,7 @@ TEST_F(SimulatorTest, CachedStateCopiesCanReceiveIndependentMeasurementStreams) 
       trial.ReseedMeasurementRNG(trialSeed);
       observedBranches.insert(trial().MZ({0}).at(0) < 0);
     }
-    EXPECT_EQ(observedBranches.size(), 2U)
-        << "simulator=" << simulatorIdentifier;
+    EXPECT_EQ(observedBranches.size(), 2U) << "simulator=" << simulatorIdentifier;
   }
 }
 
@@ -639,31 +653,22 @@ TEST_F(SimulatorTest, CachedStateCopiesCanReceiveIndependentMeasurementStreams) 
 /// @brief Verify measurement rng reseeding preserves state and bookkeeping.
 ////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, MeasurementRngReseedingPreservesStateAndBookkeeping) {
-  const std::vector<std::string> simulatorIdentifiers = {
-      "StabilizerState",
-      "StateVector",
-      "DensityMatrix"};
+  const std::vector<std::string> simulatorIdentifiers = {"StabilizerState", "StateVector", "DensityMatrix"};
 
   for (const std::string& simulatorIdentifier : simulatorIdentifiers) {
     Simulator simulator(simulatorIdentifier, 1);
     simulator().ApplyInstructionCycle({{"MZ", {{0}}}});
     simulator().H({0});
 
-    const double expectationBefore =
-        simulator().PeekPauliExpectation(SingleQubitPauli('X'));
+    const double expectationBefore = simulator().PeekPauliExpectation(TestSimulatorSingleQubitPauli('X'));
     const auto measurementRegisterBefore = simulator().GetMeasurementRegister();
     const std::uint64_t cycleBefore = simulator().GetCycleIndex();
 
     EXPECT_NO_THROW(simulator.ReseedMeasurementRNG());
-    EXPECT_NEAR(
-        simulator().PeekPauliExpectation(SingleQubitPauli('X')),
-        expectationBefore,
-        1e-12)
+    EXPECT_NEAR(simulator().PeekPauliExpectation(TestSimulatorSingleQubitPauli('X')), expectationBefore, 1e-12)
         << "simulator=" << simulatorIdentifier;
-    EXPECT_EQ(simulator().GetMeasurementRegister(), measurementRegisterBefore)
-        << "simulator=" << simulatorIdentifier;
-    EXPECT_EQ(simulator().GetCycleIndex(), cycleBefore)
-        << "simulator=" << simulatorIdentifier;
+    EXPECT_EQ(simulator().GetMeasurementRegister(), measurementRegisterBefore) << "simulator=" << simulatorIdentifier;
+    EXPECT_EQ(simulator().GetCycleIndex(), cycleBefore) << "simulator=" << simulatorIdentifier;
   }
 }
 
@@ -671,10 +676,7 @@ TEST_F(SimulatorTest, MeasurementRngReseedingPreservesStateAndBookkeeping) {
 /// @brief Verify deterministic measurements do not advance measurement rng.
 ////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, DeterministicMeasurementsDoNotAdvanceMeasurementRng) {
-  const std::vector<std::string> simulatorIdentifiers = {
-      "StabilizerState",
-      "StateVector",
-      "DensityMatrix"};
+  const std::vector<std::string> simulatorIdentifiers = {"StabilizerState", "StateVector", "DensityMatrix"};
 
   for (const std::string& simulatorIdentifier : simulatorIdentifiers) {
     Simulator withDeterministicMeasurement(simulatorIdentifier, 1);
@@ -686,9 +688,7 @@ TEST_F(SimulatorTest, DeterministicMeasurementsDoNotAdvanceMeasurementRng) {
     withDeterministicMeasurement().H({0});
     withoutDeterministicMeasurement().H({0});
 
-    EXPECT_EQ(
-        withDeterministicMeasurement().MZ({0}).at(0),
-        withoutDeterministicMeasurement().MZ({0}).at(0))
+    EXPECT_EQ(withDeterministicMeasurement().MZ({0}).at(0), withoutDeterministicMeasurement().MZ({0}).at(0))
         << "simulator=" << simulatorIdentifier;
   }
 }
@@ -697,22 +697,16 @@ TEST_F(SimulatorTest, DeterministicMeasurementsDoNotAdvanceMeasurementRng) {
 /// @brief Verify measurement sampling matches balanced born probability.
 ////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, MeasurementSamplingMatchesBalancedBornProbability) {
-  const std::vector<std::string> simulatorIdentifiers = {
-      "StabilizerState",
-      "StateVector",
-      "DensityMatrix"};
+  const std::vector<std::string> simulatorIdentifiers = {"StabilizerState", "StateVector", "DensityMatrix"};
 
   constexpr std::size_t sampleCount = 4096;
   for (const std::string& simulatorIdentifier : simulatorIdentifiers) {
     Simulator simulator(simulatorIdentifier, 1);
     simulator.ReseedMeasurementRNG(0xC001D00D12345678ULL);
-    const std::vector<bool> outcomes =
-        SamplePlusStateMeasurementSequence(simulator, sampleCount);
+    const std::vector<bool> outcomes = TestSimulatorSamplePlusStateMeasurementSequence(simulator, sampleCount);
     const double measuredOneFrequency =
-        static_cast<double>(std::count(outcomes.begin(), outcomes.end(), true)) /
-        static_cast<double>(sampleCount);
-    EXPECT_NEAR(measuredOneFrequency, 0.5, 0.04)
-        << "simulator=" << simulatorIdentifier;
+        static_cast<double>(std::count(outcomes.begin(), outcomes.end(), true)) / static_cast<double>(sampleCount);
+    EXPECT_NEAR(measuredOneFrequency, 0.5, 0.04) << "simulator=" << simulatorIdentifier;
   }
 }
 
@@ -720,260 +714,181 @@ TEST_F(SimulatorTest, MeasurementSamplingMatchesBalancedBornProbability) {
 /// @brief Verify single qubit resets prepare requested eigenstates for all backends.
 ////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, SingleQubitResetsPrepareRequestedEigenstatesForAllBackends) {
-    ////////////////////////////////////////////////////////////
-    /// @brief Reset primitive and the expected Pauli eigenstate it prepares.
-    ////////////////////////////////////////////////////////////
-    struct ResetCase {
-        ////////////////////////////////////////////////////////////
-        /// @brief Reset primitive to apply.
-        ////////////////////////////////////////////////////////////
-        std::string operation;
-        ////////////////////////////////////////////////////////////
-        /// @brief Pauli basis in which the resulting state is checked.
-        ////////////////////////////////////////////////////////////
-        char basis;
-        ////////////////////////////////////////////////////////////
-        /// @brief Expected Pauli eigenvalue after reset, +1 or -1.
-        ////////////////////////////////////////////////////////////
-        double expectedExpectation;
-    };
+  ////////////////////////////////////////////////////////////
+  /// @brief Reset primitive and the expected Pauli eigenstate it prepares.
+  ////////////////////////////////////////////////////////////
+  struct ResetCase {
+      ////////////////////////////////////////////////////////////
+      /// @brief Reset primitive to apply.
+      ////////////////////////////////////////////////////////////
+      std::string operation;
 
-    const std::vector<std::string> simulatorIdentifiers = {
-        "StabilizerState",
-        "StateVector",
-        "DensityMatrix"
-    };
-    const std::vector<ResetCase> resetCases = {
-        {"RZ", 'Z', 1.0},
-        {"R_Z", 'Z', -1.0},
-        {"RX", 'X', 1.0},
-        {"R_X", 'X', -1.0},
-        {"RY", 'Y', 1.0},
-        {"R_Y", 'Y', -1.0}
-    };
+      ////////////////////////////////////////////////////////////
+      /// @brief Pauli basis in which the resulting state is checked.
+      ////////////////////////////////////////////////////////////
+      char basis;
 
-    constexpr std::uint32_t baseSeed = 0xC0FFEEu;
-    constexpr std::size_t trials = 64;
-    constexpr double tolerance = 1e-9;
+      ////////////////////////////////////////////////////////////
+      /// @brief Expected Pauli eigenvalue after reset, +1 or -1.
+      ////////////////////////////////////////////////////////////
+      double expectedExpectation;
+  };
 
-    for (const auto& simulatorIdentifier : simulatorIdentifiers) {
-        for (const auto& resetCase : resetCases) {
-            for (std::size_t trial = 0; trial < trials; trial++) {
-                Simulator simulator(
-                    simulatorIdentifier,
-                    1,
-                    std::mt19937(baseSeed + trial));
+  const std::vector<std::string> simulatorIdentifiers = {"StabilizerState", "StateVector", "DensityMatrix"};
+  const std::vector<ResetCase> resetCases = {
+      {"RZ", 'Z', 1.0}, {"R_Z", 'Z', -1.0}, {"RX", 'X', 1.0}, {"R_X", 'X', -1.0}, {"RY", 'Y', 1.0}, {"R_Y", 'Y', -1.0}};
 
-                PrepareStateRandomInResetBasis(simulator(), resetCase.operation);
-                simulator().ApplyInstructionCycle({{resetCase.operation, {{0}}}});
+  constexpr std::uint32_t baseSeed = 0xC0FFEEu;
+  constexpr std::size_t trials = 64;
+  constexpr double tolerance = 1e-9;
 
-                EXPECT_NEAR(
-                    simulator().PeekPauliExpectation(SingleQubitPauli(resetCase.basis)),
-                    resetCase.expectedExpectation,
-                    tolerance)
-                    << "simulator=" << simulatorIdentifier
-                    << " reset=" << resetCase.operation
-                    << " trial=" << trial;
-            }
-        }
+  for (const auto& simulatorIdentifier : simulatorIdentifiers) {
+    for (const auto& resetCase : resetCases) {
+      for (std::size_t trial = 0; trial < trials; trial++) {
+        Simulator simulator(simulatorIdentifier, 1, std::mt19937(baseSeed + trial));
+
+        TestSimulatorPrepareStateRandomInResetBasis(simulator(), resetCase.operation);
+        simulator().ApplyInstructionCycle({{resetCase.operation, {{0}}}});
+
+        EXPECT_NEAR(
+            simulator().PeekPauliExpectation(TestSimulatorSingleQubitPauli(resetCase.basis)),
+            resetCase.expectedExpectation,
+            tolerance)
+            << "simulator=" << simulatorIdentifier << " reset=" << resetCase.operation << " trial=" << trial;
+      }
     }
+  }
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify noise placement for ordinary and paired gates, resets, and measurement.
 ////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, NoisePlacementOrdersOrdinaryGatesAndOverridesResetAndMeasurement) {
-    if (!isQuESTEnvInit()) {
-        initQuESTEnv();
+  if (!isQuESTEnvInit()) {
+    initQuESTEnv();
+  }
+  const std::vector<std::string> simulatorIdentifiers = {"StabilizerState", "StateVector", "DensityMatrix"};
+  const std::vector<NoisePlacement> placements = {NoisePlacement::before, NoisePlacement::after};
+
+  const auto RunNoisyLayout = [](const std::string& simulatorIdentifier,
+                                 NoisePlacement placement,
+                                 const CircuitLayout& layout) {
+    Noise noise("Unitary(X)[CircuitLevel]", {0.1, 0.1, 1}, "ChannelInfidelity(WRST)", placement);
+    Encoding encoding("None", simulatorIdentifier);
+    const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"PlacementCircuit", layout}};
+    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+        {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "PlacementCircuit"}}}};
+    encoding().Initialize(circuitLayouts, initObs, noise, false, false, simulatorIdentifier);
+    noise.localization().Initialize(encoding, noise);
+    const std::size_t faultCount =
+        ((simulatorIdentifier == "StabilizerState") ? noise.localization().GetFaultLocationCount() : 0);
+    noise.localization().UpdateNoiseParameter(1.0, faultCount);
+
+    SampledFaultConfiguration faultConfiguration;
+    if (simulatorIdentifier == "StabilizerState") {
+      // Force the X branch at every site so this placement test does not
+      // depend on channel-decomposition preprocessing or random sampling.
+      const auto& labelIndexMap = GetSerializedFaultOperationLabelIndexMap();
+      const std::uint16_t xLabelIndex = labelIndexMap.at("X");
+      const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
+      for (std::size_t siteIndex = 0; siteIndex < schedule.size(); ++siteIndex) {
+        const CircuitLocation& location = schedule[siteIndex].first;
+        auto& cycleFaults = faultConfiguration[location.cycleIndex];
+        auto& placementFaults =
+            ((noise.localization().GetEncodedLocalizedNoisePlacement(siteIndex) == NoisePlacement::before)
+                 ? cycleFaults.first
+                 : cycleFaults.second);
+        placementFaults.first.push_back(siteIndex);
+        placementFaults.second.push_back(xLabelIndex);
+      }
     }
-    const std::vector<std::string> simulatorIdentifiers = {
-        "StabilizerState",
-        "StateVector",
-        "DensityMatrix"
-    };
-    const std::vector<NoisePlacement> placements = {
-        NoisePlacement::before,
-        NoisePlacement::after
-    };
 
-    const auto RunNoisyLayout = [](
-                                    const std::string& simulatorIdentifier,
-                                    NoisePlacement placement,
-                                    const CircuitLayout& layout) {
-        Noise noise(
-            "Unitary(X)[CircuitLevel]",
-            {0.1, 0.1, 1},
-            "ChannelInfidelity(WRST)",
-            placement);
-        Encoding encoding("None", simulatorIdentifier);
-        const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
-            {"PlacementCircuit", layout}
-        };
-        const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
-            {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "PlacementCircuit"}}}
-        };
-        encoding().Initialize(
-            circuitLayouts,
-            initObs,
-            noise,
-            false,
-            false,
-            simulatorIdentifier);
-        noise.localization().Initialize(encoding, noise);
-        const std::size_t faultCount = simulatorIdentifier == "StabilizerState"
-            ? noise.localization().GetFaultLocationCount()
-            : 0;
-        noise.localization().UpdateNoiseParameter(1.0, faultCount);
-
-        SampledFaultConfiguration faultConfiguration;
-        if (simulatorIdentifier == "StabilizerState") {
-            // Force the X branch at every site so this placement test does not
-            // depend on channel-decomposition preprocessing or random sampling.
-            const auto& labelIndexMap =
-                GetSerializedFaultOperationLabelIndexMap();
-            const std::uint16_t xLabelIndex = labelIndexMap.at("X");
-            const auto& schedule =
-                noise.localization().GetEncodedLocalizedSchedule();
-            for (std::size_t siteIndex = 0;
-                 siteIndex < schedule.size();
-                 ++siteIndex) {
-                const CircuitLocation& location = schedule[siteIndex].first;
-                auto& cycleFaults =
-                    faultConfiguration[location.cycleIndex];
-                auto& placementFaults =
-                    noise.localization().GetEncodedLocalizedNoisePlacement(
-                        siteIndex) == NoisePlacement::before
-                        ? cycleFaults.first
-                        : cycleFaults.second;
-                placementFaults.first.push_back(siteIndex);
-                placementFaults.second.push_back(xLabelIndex);
-            }
-        }
-
-        Simulator simulator(
-            simulatorIdentifier,
-            GetQubitCoordinates(layout).size(),
-            std::mt19937(0xBEEFu));
-        Simulator vectorSimulator = simulator;
-        const auto coordinates = GetQubitCoordinates(layout);
-        const std::vector<QubitCoordinates> registrationOrder(coordinates.begin(), coordinates.end());
-        simulator().RegisterQubits(registrationOrder);
-        vectorSimulator().RegisterQubits(registrationOrder);
-        Simulator preparedSimulator = simulator;
-        const auto preparedCircuit = simulator().PrepareCircuit(layout);
-        simulator().BeginConditionedMeasurements(std::vector<std::int8_t>(32, 1));
-        vectorSimulator().BeginConditionedMeasurements(std::vector<std::int8_t>(32, 1));
-        preparedSimulator().BeginConditionedMeasurements(std::vector<std::int8_t>(32, 1));
-        simulator().Evolve(CircuitLayout{}, faultConfiguration, noise);
-        simulator().Evolve(layout, faultConfiguration, noise);
-        vectorSimulator().Evolve(std::vector<CircuitLayout>{layout}, faultConfiguration, noise);
-        preparedSimulator().Evolve(*preparedCircuit, faultConfiguration, noise);
-        const auto measurements = simulator().EndConditionedMeasurements();
-        const auto vectorMeasurements = vectorSimulator().EndConditionedMeasurements();
-        const auto preparedMeasurements = preparedSimulator().EndConditionedMeasurements();
-        EXPECT_EQ(simulator().GetCycleIndex(), preparedSimulator().GetCycleIndex());
-        EXPECT_EQ(simulator().GetMeasurementRegister(), preparedSimulator().GetMeasurementRegister());
-        EXPECT_EQ(measurements.size(), preparedMeasurements.size());
-        for (std::size_t i = 0; i < std::min(measurements.size(), preparedMeasurements.size()); ++i) {
-            EXPECT_EQ(measurements[i].measurementEigenvalue, preparedMeasurements[i].measurementEigenvalue);
-            EXPECT_NEAR(measurements[i].plusProbability, preparedMeasurements[i].plusProbability, 1e-12);
-            EXPECT_NEAR(measurements[i].minusProbability, preparedMeasurements[i].minusProbability, 1e-12);
-            EXPECT_EQ(measurements[i].branchDecisionIndex, preparedMeasurements[i].branchDecisionIndex);
-            EXPECT_EQ(measurements[i].resetMeasurement, preparedMeasurements[i].resetMeasurement);
-        }
-        EXPECT_EQ(simulator().GetCycleIndex(), vectorSimulator().GetCycleIndex());
-        EXPECT_EQ(simulator().GetMeasurementRegister(), vectorSimulator().GetMeasurementRegister());
-        EXPECT_EQ(measurements.size(), vectorMeasurements.size());
-        for (std::size_t i = 0; i < std::min(measurements.size(), vectorMeasurements.size()); ++i) {
-            EXPECT_EQ(measurements[i].measurementEigenvalue, vectorMeasurements[i].measurementEigenvalue);
-            EXPECT_NEAR(measurements[i].plusProbability, vectorMeasurements[i].plusProbability, 1e-12);
-            EXPECT_EQ(measurements[i].branchDecisionIndex, vectorMeasurements[i].branchDecisionIndex);
-            EXPECT_EQ(measurements[i].resetMeasurement, vectorMeasurements[i].resetMeasurement);
-        }
-        for (const auto& qubit : GetQubitCoordinates(layout)) {
-            for (const char basis : {'X', 'Y', 'Z'}) {
-                const PauliOperator pauli{false, {{qubit, basis}}};
-                EXPECT_NEAR(simulator().PeekPauliExpectation(pauli), vectorSimulator().PeekPauliExpectation(pauli), 1e-12);
-                EXPECT_NEAR(simulator().PeekPauliExpectation(pauli), preparedSimulator().PeekPauliExpectation(pauli), 1e-12);
-            }
-        }
-        return simulator;
-    };
-
-    for (const auto& simulatorIdentifier : simulatorIdentifiers) {
-        for (const NoisePlacement placement : placements) {
-            Simulator ordinaryGate = RunNoisyLayout(
-                simulatorIdentifier,
-                placement,
-                {{{"H", {{0}}}}});
-            const double expectedX = placement == NoisePlacement::before ? -1.0 : 1.0;
-            EXPECT_NEAR(
-                ordinaryGate().PeekPauliExpectation(SingleQubitPauli('X')),
-                expectedX,
-                1e-9)
-                << "simulator=" << simulatorIdentifier
-                << " placement=" << NoisePlacementToString(placement);
-
-            Simulator reset = RunNoisyLayout(
-                simulatorIdentifier,
-                placement,
-                {{{"RZ", {{0}}}}});
-            EXPECT_NEAR(
-                reset().PeekPauliExpectation(SingleQubitPauli('Z')),
-                -1.0,
-                1e-9)
-                << "simulator=" << simulatorIdentifier
-                << " placement=" << NoisePlacementToString(placement);
-
-            Simulator resetBatch = RunNoisyLayout(
-                simulatorIdentifier,
-                placement,
-                {{{"RZ", {{0}, {1}}}}});
-            for (std::uint16_t coordinate : {0, 1}) {
-                EXPECT_NEAR(
-                    resetBatch().PeekPauliExpectation(PauliOperator{false, {{{coordinate}, 'Z'}}}),
-                    -1.0,
-                    1e-9);
-            }
-
-            Simulator pairedGates = RunNoisyLayout(
-                simulatorIdentifier,
-                placement,
-                {{{"CNOT", {{0}, {1}, {2}, {3}}}}});
-            EXPECT_NEAR(
-                pairedGates().PeekPauliExpectation(PauliOperator{false, {{{1}, 'Z'}}}),
-                placement == NoisePlacement::before ? 1.0 : -1.0,
-                1e-9);
-
-            Simulator measurement = RunNoisyLayout(
-                simulatorIdentifier,
-                placement,
-                {{{"MZ", {{0}}}}});
-            const auto& measurementHistory = measurement().GetMeasurementRegister();
-            ASSERT_FALSE(measurementHistory.empty());
-            const auto& outcomes = measurementHistory.rbegin()->second;
-            ASSERT_TRUE(outcomes.contains({{0}}));
-            EXPECT_EQ(outcomes.at({{0}}), -1)
-                << "simulator=" << simulatorIdentifier
-                << " placement=" << NoisePlacementToString(placement);
-
-            Simulator mixedCycle = RunNoisyLayout(
-                simulatorIdentifier,
-                placement,
-                {{{"H", {{0}}}, {"RZ", {{1}}}, {"MZ", {{2}}}}});
-            EXPECT_NEAR(
-                mixedCycle().PeekPauliExpectation(SingleQubitPauli('X')),
-                expectedX,
-                1e-9);
-            EXPECT_NEAR(
-                mixedCycle().PeekPauliExpectation(PauliOperator{false, {{{1}, 'Z'}}}),
-                -1.0,
-                1e-9);
-            const auto& mixedMeasurementHistory = mixedCycle().GetMeasurementRegister();
-            ASSERT_FALSE(mixedMeasurementHistory.empty());
-            EXPECT_EQ(mixedMeasurementHistory.rbegin()->second.at({{2}}), -1);
-        }
+    Simulator simulator(simulatorIdentifier, GetQubitCoordinates(layout).size(), std::mt19937(0xBEEFu));
+    Simulator vectorSimulator = simulator;
+    const auto coordinates = GetQubitCoordinates(layout);
+    const std::vector<QubitCoordinates> registrationOrder(coordinates.begin(), coordinates.end());
+    simulator().RegisterQubits(registrationOrder);
+    vectorSimulator().RegisterQubits(registrationOrder);
+    Simulator preparedSimulator = simulator;
+    const auto preparedCircuit = simulator().PrepareCircuit(layout);
+    simulator().BeginConditionedMeasurements(std::vector<std::int8_t>(32, 1));
+    vectorSimulator().BeginConditionedMeasurements(std::vector<std::int8_t>(32, 1));
+    preparedSimulator().BeginConditionedMeasurements(std::vector<std::int8_t>(32, 1));
+    simulator().Evolve(CircuitLayout{}, faultConfiguration, noise);
+    simulator().Evolve(layout, faultConfiguration, noise);
+    vectorSimulator().Evolve(std::vector<CircuitLayout>{layout}, faultConfiguration, noise);
+    preparedSimulator().Evolve(*preparedCircuit, faultConfiguration, noise);
+    const auto measurements = simulator().EndConditionedMeasurements();
+    const auto vectorMeasurements = vectorSimulator().EndConditionedMeasurements();
+    const auto preparedMeasurements = preparedSimulator().EndConditionedMeasurements();
+    EXPECT_EQ(simulator().GetCycleIndex(), preparedSimulator().GetCycleIndex());
+    EXPECT_EQ(simulator().GetMeasurementRegister(), preparedSimulator().GetMeasurementRegister());
+    EXPECT_EQ(measurements.size(), preparedMeasurements.size());
+    for (std::size_t i = 0; i < std::min(measurements.size(), preparedMeasurements.size()); ++i) {
+      EXPECT_EQ(measurements[i].measurementEigenvalue, preparedMeasurements[i].measurementEigenvalue);
+      EXPECT_NEAR(measurements[i].plusProbability, preparedMeasurements[i].plusProbability, 1e-12);
+      EXPECT_NEAR(measurements[i].minusProbability, preparedMeasurements[i].minusProbability, 1e-12);
+      EXPECT_EQ(measurements[i].branchDecisionIndex, preparedMeasurements[i].branchDecisionIndex);
+      EXPECT_EQ(measurements[i].resetMeasurement, preparedMeasurements[i].resetMeasurement);
     }
+    EXPECT_EQ(simulator().GetCycleIndex(), vectorSimulator().GetCycleIndex());
+    EXPECT_EQ(simulator().GetMeasurementRegister(), vectorSimulator().GetMeasurementRegister());
+    EXPECT_EQ(measurements.size(), vectorMeasurements.size());
+    for (std::size_t i = 0; i < std::min(measurements.size(), vectorMeasurements.size()); ++i) {
+      EXPECT_EQ(measurements[i].measurementEigenvalue, vectorMeasurements[i].measurementEigenvalue);
+      EXPECT_NEAR(measurements[i].plusProbability, vectorMeasurements[i].plusProbability, 1e-12);
+      EXPECT_EQ(measurements[i].branchDecisionIndex, vectorMeasurements[i].branchDecisionIndex);
+      EXPECT_EQ(measurements[i].resetMeasurement, vectorMeasurements[i].resetMeasurement);
+    }
+    for (const auto& qubit : GetQubitCoordinates(layout)) {
+      for (const char basis : {'X', 'Y', 'Z'}) {
+        const PauliOperator pauli{false, {{qubit, basis}}};
+        EXPECT_NEAR(simulator().PeekPauliExpectation(pauli), vectorSimulator().PeekPauliExpectation(pauli), 1e-12);
+        EXPECT_NEAR(simulator().PeekPauliExpectation(pauli), preparedSimulator().PeekPauliExpectation(pauli), 1e-12);
+      }
+    }
+    return simulator;
+  };
+
+  for (const auto& simulatorIdentifier : simulatorIdentifiers) {
+    for (const NoisePlacement placement : placements) {
+      Simulator ordinaryGate = RunNoisyLayout(simulatorIdentifier, placement, {{{"H", {{0}}}}});
+      const double expectedX = ((placement == NoisePlacement::before) ? -1.0 : 1.0);
+      EXPECT_NEAR(ordinaryGate().PeekPauliExpectation(TestSimulatorSingleQubitPauli('X')), expectedX, 1e-9)
+          << "simulator=" << simulatorIdentifier << " placement=" << NoisePlacementToString(placement);
+
+      Simulator reset = RunNoisyLayout(simulatorIdentifier, placement, {{{"RZ", {{0}}}}});
+      EXPECT_NEAR(reset().PeekPauliExpectation(TestSimulatorSingleQubitPauli('Z')), -1.0, 1e-9)
+          << "simulator=" << simulatorIdentifier << " placement=" << NoisePlacementToString(placement);
+
+      Simulator resetBatch = RunNoisyLayout(simulatorIdentifier, placement, {{{"RZ", {{0}, {1}}}}});
+      for (std::uint16_t coordinate : {0, 1}) {
+        EXPECT_NEAR(resetBatch().PeekPauliExpectation(PauliOperator{false, {{{coordinate}, 'Z'}}}), -1.0, 1e-9);
+      }
+
+      Simulator pairedGates = RunNoisyLayout(simulatorIdentifier, placement, {{{"CNOT", {{0}, {1}, {2}, {3}}}}});
+      EXPECT_NEAR(
+          pairedGates().PeekPauliExpectation(PauliOperator{false, {{{1}, 'Z'}}}),
+          (placement == NoisePlacement::before) ? 1.0 : -1.0,
+          1e-9);
+
+      Simulator measurement = RunNoisyLayout(simulatorIdentifier, placement, {{{"MZ", {{0}}}}});
+      const auto& measurementHistory = measurement().GetMeasurementRegister();
+      ASSERT_FALSE(measurementHistory.empty());
+      const auto& outcomes = measurementHistory.rbegin()->second;
+      ASSERT_TRUE(outcomes.contains({{0}}));
+      EXPECT_EQ(outcomes.at({{0}}), -1) << "simulator=" << simulatorIdentifier
+                                        << " placement=" << NoisePlacementToString(placement);
+
+      Simulator mixedCycle =
+          RunNoisyLayout(simulatorIdentifier, placement, {{{"H", {{0}}}, {"RZ", {{1}}}, {"MZ", {{2}}}}});
+      EXPECT_NEAR(mixedCycle().PeekPauliExpectation(TestSimulatorSingleQubitPauli('X')), expectedX, 1e-9);
+      EXPECT_NEAR(mixedCycle().PeekPauliExpectation(PauliOperator{false, {{{1}, 'Z'}}}), -1.0, 1e-9);
+      const auto& mixedMeasurementHistory = mixedCycle().GetMeasurementRegister();
+      ASSERT_FALSE(mixedMeasurementHistory.empty());
+      EXPECT_EQ(mixedMeasurementHistory.rbegin()->second.at({{2}}), -1);
+    }
+  }
 }
 
 ////////////////////////////////////////////////////////////
@@ -1027,7 +942,7 @@ TEST_F(SimulatorTest, VectorEvolutionPreservesInterleavingForEveryBackend) {
     const CircuitLayout second = {{{"Z", {{0}}}}};
     simulator().Evolve(std::vector<CircuitLayout>{first, second, CircuitLayout{}});
     EXPECT_EQ(simulator().GetCycleIndex(), 2U);
-    EXPECT_NEAR(simulator().PeekPauliExpectation(SingleQubitPauli('Z')), -1.0, 1e-12);
+    EXPECT_NEAR(simulator().PeekPauliExpectation(TestSimulatorSingleQubitPauli('Z')), -1.0, 1e-12);
   }
 }
 
@@ -1061,152 +976,146 @@ TEST_F(SimulatorTest, CopyAssignmentPreservesIndependentEntangledStateForEveryBa
 /// @brief Verify default constructed has no backend.
 ////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, DefaultConstructedHasNoBackend) {
-    Simulator empty;
-    EXPECT_FALSE(empty.HasBackend());
-    EXPECT_THROW(empty(), std::logic_error);
+  Simulator empty;
+  EXPECT_FALSE(empty.HasBackend());
+  EXPECT_THROW(empty(), std::logic_error);
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify copy assign populates default constructed.
 ////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, CopyAssignPopulatesDefaultConstructed) {
-    Simulator ideal("StabilizerState", 2);
-    Simulator trial;
-    trial = ideal;
-    EXPECT_TRUE(trial.HasBackend());
-    EXPECT_EQ(trial.GetSimulatorIdentifier(), "StabilizerState");
-    EXPECT_EQ(trial().GetNumQubits(), ideal().GetNumQubits());
+  Simulator ideal("StabilizerState", 2);
+  Simulator trial;
+  trial = ideal;
+  EXPECT_TRUE(trial.HasBackend());
+  EXPECT_EQ(trial.GetSimulatorIdentifier(), "StabilizerState");
+  EXPECT_EQ(trial().GetNumQubits(), ideal().GetNumQubits());
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify copy from empty simulator stays empty.
 ////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, CopyFromEmptySimulatorStaysEmpty) {
-    Simulator empty;
-    Simulator copy(empty);
-    EXPECT_FALSE(copy.HasBackend());
-    EXPECT_THROW(copy(), std::logic_error);
+  Simulator empty;
+  Simulator copy(empty);
+  EXPECT_FALSE(copy.HasBackend());
+  EXPECT_THROW(copy(), std::logic_error);
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify moved from has no backend.
 ////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, MovedFromHasNoBackend) {
-    Simulator source("StabilizerState", 2);
-    Simulator moved(std::move(source));
-    EXPECT_TRUE(moved.HasBackend());
-    EXPECT_FALSE(source.HasBackend());
-    EXPECT_THROW(source(), std::logic_error);
+  Simulator source("StabilizerState", 2);
+  Simulator moved(std::move(source));
+  EXPECT_TRUE(moved.HasBackend());
+  EXPECT_FALSE(source.HasBackend());
+  EXPECT_THROW(source(), std::logic_error);
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify simulator invalid identifier.
 ////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, SimulatorInvalidIdentifier) {
-    EXPECT_THROW(Simulator("QuestBackend", 2), std::invalid_argument);
+  EXPECT_THROW(Simulator("QuestBackend", 2), std::invalid_argument);
 }
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Smoke-test stabilizer construction for positive qubit counts one through five.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, StabilizerConstructionAcceptsOneThroughFiveQubits) {
-    // Test StabilizerState parameter validation
-    EXPECT_NO_THROW(StabilizerState(1)); // 1 qubit
-    EXPECT_NO_THROW(StabilizerState(2)); // 2 qubits
-    EXPECT_NO_THROW(StabilizerState(3)); // 3 qubits
-    
-    // Test that we can create states with different qubit counts
-    for (std::size_t numQubits = 1; numQubits <= 5; ++numQubits) {
-        EXPECT_NO_THROW(StabilizerState state(numQubits));
-    }
+  // Test StabilizerState parameter validation
+  EXPECT_NO_THROW(StabilizerState(1));  // 1 qubit
+  EXPECT_NO_THROW(StabilizerState(2));  // 2 qubits
+  EXPECT_NO_THROW(StabilizerState(3));  // 3 qubits
+
+  // Test that we can create states with different qubit counts
+  for (std::size_t numQubits = 1; numQubits <= 5; ++numQubits) {
+    EXPECT_NO_THROW(StabilizerState state(numQubits));
+  }
 }
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief simulator statistical computations
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, SimulatorStatisticalComputations) {
-    // Test statistical functions using available Statistics functions
-    std::vector<std::vector<double>> testDataSets = {
-        {1.0, 2.0, 3.0, 4.0, 5.0},
-        {0.1, 0.2, 0.3, 0.4, 0.5},
-        {10.0, 20.0, 30.0, 40.0, 50.0}
-    };
-    
-    for (const auto& data : testDataSets) {
-        // Test basic statistics using available functions
-        double mean = Mean(data);
-        EXPECT_GE(mean, 0.0);
-        EXPECT_TRUE(std::isfinite(mean));
-        
-        // Test that mean is within reasonable bounds
-        double minVal = *std::min_element(data.begin(), data.end());
-        double maxVal = *std::max_element(data.begin(), data.end());
-        EXPECT_GE(mean, minVal);
-        EXPECT_LE(mean, maxVal);
-    }
+  // Test statistical functions using available Statistics functions
+  std::vector<std::vector<double>> testDataSets = {
+      {1.0, 2.0, 3.0, 4.0, 5.0}, {0.1, 0.2, 0.3, 0.4, 0.5}, {10.0, 20.0, 30.0, 40.0, 50.0}};
+
+  for (const auto& data : testDataSets) {
+    // Test basic statistics using available functions
+    double mean = Mean(data);
+    EXPECT_GE(mean, 0.0);
+    EXPECT_TRUE(std::isfinite(mean));
+
+    // Test that mean is within reasonable bounds
+    double minVal = *std::min_element(data.begin(), data.end());
+    double maxVal = *std::max_element(data.begin(), data.end());
+    EXPECT_GE(mean, minVal);
+    EXPECT_LE(mean, maxVal);
+  }
 }
 
-
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Check Mean on all-one vectors with representative batch lengths.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, MeanOfOnesAcrossVectorLengths) {
-    // Exercise several positive vector lengths, without invoking batch execution.
-    std::vector<std::size_t> validBatchSizes = {1, 10, 100, 1000, 10000};
-    
-    for (std::size_t batchSize : validBatchSizes) {
-        EXPECT_GT(batchSize, 0U);
-        
-        // Test that batch size works with statistical functions
-        std::vector<double> batchData(batchSize, 1.0);
-        double mean = Mean(batchData);
-        EXPECT_DOUBLE_EQ(mean, 1.0);
-    }
+  // Exercise several positive vector lengths, without invoking batch execution.
+  std::vector<std::size_t> validBatchSizes = {1, 10, 100, 1000, 10000};
+
+  for (std::size_t batchSize : validBatchSizes) {
+    EXPECT_GT(batchSize, 0U);
+
+    // Test that batch size works with statistical functions
+    std::vector<double> batchData(batchSize, 1.0);
+    double mean = Mean(batchData);
+    EXPECT_DOUBLE_EQ(mean, 1.0);
+  }
 }
 
-
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief simulator error handling and edge cases
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, SimulatorErrorHandlingAndEdgeCases) {
-    // Test with empty data
-    std::vector<double> emptyData;
-    EXPECT_THROW(Mean(emptyData), std::invalid_argument);
-    
-    // Test with single value
-    std::vector<double> singleData = {42.0};
-    double singleMean = Mean(singleData);
-    EXPECT_NEAR(singleMean, 42.0, 1e-10);
-    
-    // Test with identical values
-    std::vector<double> identicalData = {5.0, 5.0, 5.0, 5.0, 5.0};
-    double identicalMean = Mean(identicalData);
-    EXPECT_NEAR(identicalMean, 5.0, 1e-10);
+  // Test with empty data
+  std::vector<double> emptyData;
+  EXPECT_THROW(Mean(emptyData), std::invalid_argument);
+
+  // Test with single value
+  std::vector<double> singleData = {42.0};
+  double singleMean = Mean(singleData);
+  EXPECT_NEAR(singleMean, 42.0, 1e-10);
+
+  // Test with identical values
+  std::vector<double> identicalData = {5.0, 5.0, 5.0, 5.0, 5.0};
+  double identicalMean = Mean(identicalData);
+  EXPECT_NEAR(identicalMean, 5.0, 1e-10);
 }
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Check unweighted and uniformly weighted means on 10,000 values, without timing.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, UniformWeightedMeanMatchesMeanForTenThousandValues) {
-    // Test with large dataset
-    std::vector<double> largeData;
-    for (std::size_t i = 0; i < 10000; ++i) {
-        largeData.push_back(i);
-    }
-    
-    double largeMean = Mean(largeData);
-    EXPECT_NEAR(largeMean, 4999.5, 1e-10);
-    
-    // Compare the uniformly weighted mean with the unweighted result.
-    std::vector<double> largeWeights(largeData.size(), 1.0);
-    double largeWeightedMean = Mean(largeData, largeWeights);
-    EXPECT_NEAR(largeWeightedMean, largeMean, 1e-10);
+  // Test with large dataset
+  std::vector<double> largeData;
+  for (std::size_t i = 0; i < 10000; ++i) {
+    largeData.push_back(i);
+  }
+
+  double largeMean = Mean(largeData);
+  EXPECT_NEAR(largeMean, 4999.5, 1e-10);
+
+  // Compare the uniformly weighted mean with the unweighted result.
+  std::vector<double> largeWeights(largeData.size(), 1.0);
+  double largeWeightedMean = Mean(largeData, largeWeights);
+  EXPECT_NEAR(largeWeightedMean, largeMean, 1e-10);
 }
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Local helpers for comparing coordinate-labeled stabilizer generators.
-///////////////////////////////////////////
-namespace {
+////////////////////////////////////////////////////////////
 
 ////////////////////////////////////////////////////////////
 /// @brief Serialize the global sign and sorted coordinate/axis terms.
@@ -1214,7 +1123,7 @@ namespace {
 /// @param p Pauli operator to serialize.
 /// @return Signed canonical Pauli comparison string.
 ////////////////////////////////////////////////////////////
-std::string SerializePauliOperator(const PauliOperator& p) {
+static std::string TestSimulatorSerializePauliOperator(const PauliOperator& p) {
   std::ostringstream oss;
   oss << (p.first ? '-' : '+');
   std::vector<std::pair<std::string, char>> entries;
@@ -1244,10 +1153,10 @@ std::string SerializePauliOperator(const PauliOperator& p) {
 /// @param gens Pauli generator list.
 /// @return Multiset of serialized Pauli generators.
 ////////////////////////////////////////////////////////////
-std::multiset<std::string> ToMultiset(const std::vector<PauliOperator>& gens) {
+static std::multiset<std::string> TestSimulatorToMultiset(const std::vector<PauliOperator>& gens) {
   std::multiset<std::string> out;
   for (const auto& g : gens) {
-    out.insert(SerializePauliOperator(g));
+    out.insert(TestSimulatorSerializePauliOperator(g));
   }
   return out;
 }
@@ -1259,7 +1168,7 @@ std::multiset<std::string> ToMultiset(const std::vector<PauliOperator>& gens) {
 /// @param rng Random engine used by the fixture.
 /// @return All-zero state with the requested coordinate mapping.
 ////////////////////////////////////////////////////////////
-StabilizerState MakeRegisteredState(std::size_t numQubits, std::mt19937& rng) {
+static StabilizerState TestSimulatorMakeRegisteredState(std::size_t numQubits, std::mt19937& rng) {
   StabilizerState state(0, rng);
   for (std::size_t i = 0; i < numQubits; ++i) {
     state.AddQubits({QubitCoordinates{static_cast<std::uint16_t>(i)}});
@@ -1267,15 +1176,13 @@ StabilizerState MakeRegisteredState(std::size_t numQubits, std::mt19937& rng) {
   return state;
 }
 
-}  // namespace
-
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief ApplyTemplatedOperation, RGHZn, and stabilizer-template dispatch
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 TEST(SimulatorTemplatedOperation, Rghz3MatchesManualGhzGenerators) {
   std::mt19937 rng;
   rng.seed(12345);
-  StabilizerState state = MakeRegisteredState(3, rng);
+  StabilizerState state = TestSimulatorMakeRegisteredState(3, rng);
   std::unordered_map<std::uint64_t, std::int8_t> meas;
   state.ApplyOperation("RGHZ3", {0, 1, 2}, meas);
 
@@ -1284,7 +1191,7 @@ TEST(SimulatorTemplatedOperation, Rghz3MatchesManualGhzGenerators) {
   PauliOperator xxx{false, {{{0}, 'X'}, {{1}, 'X'}, {{2}, 'X'}}};
   PauliOperator ziz{false, {{{0}, 'Z'}, {{2}, 'Z'}}};
   PauliOperator izz{false, {{{1}, 'Z'}, {{2}, 'Z'}}};
-  EXPECT_EQ(ToMultiset(gens), ToMultiset({xxx, ziz, izz}));
+  EXPECT_EQ(TestSimulatorToMultiset(gens), TestSimulatorToMultiset({xxx, ziz, izz}));
 }
 
 ////////////////////////////////////////////////////////////
@@ -1293,7 +1200,7 @@ TEST(SimulatorTemplatedOperation, Rghz3MatchesManualGhzGenerators) {
 TEST(SimulatorTemplatedOperation, Rghz3TwoGroupsHaveIndependentGhzCorrelations) {
   std::mt19937 rng;
   rng.seed(99);
-  StabilizerState state = MakeRegisteredState(6, rng);
+  StabilizerState state = TestSimulatorMakeRegisteredState(6, rng);
   std::unordered_map<std::uint64_t, std::int8_t> meas;
   EXPECT_NO_THROW(state.ApplyOperation("RGHZ3", {0, 1, 2, 3, 4, 5}, meas));
   EXPECT_EQ(state.GetStabilizerGenerators().size(), 6u);
@@ -1322,13 +1229,14 @@ TEST(SimulatorTemplatedOperation, Rghz3BadGroupingThrows) {
 TEST(SimulatorTemplatedOperation, OneQubitTemplateMatchesDirectV) {
   std::mt19937 rng;
   rng.seed(7);
-  StabilizerState viaTemplate = MakeRegisteredState(1, rng);
-  StabilizerState direct = MakeRegisteredState(1, rng);
+  StabilizerState viaTemplate = TestSimulatorMakeRegisteredState(1, rng);
+  StabilizerState direct = TestSimulatorMakeRegisteredState(1, rng);
   std::unordered_map<std::uint64_t, std::int8_t> meas;
   viaTemplate.ApplyTemplatedOperation(GetStabilizerChannelCircuitLayouts(1).at("V"), 1, {0}, meas);
   direct.V({0});
-  EXPECT_EQ(ToMultiset(viaTemplate.GetStabilizerGenerators()),
-            ToMultiset(direct.GetStabilizerGenerators()));
+  EXPECT_EQ(
+      TestSimulatorToMultiset(viaTemplate.GetStabilizerGenerators()),
+      TestSimulatorToMultiset(direct.GetStabilizerGenerators()));
 }
 
 ////////////////////////////////////////////////////////////
@@ -1362,18 +1270,18 @@ TEST(SimulatorTemplatedOperation, UnknownOperationThrows) {
 /// @brief Smoke-test stabilizer gate dispatch and independently check a fixed-data mean.
 ////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, GateDispatchAndIndependentMeanSmoke) {
-    // Test integration with StabilizerState
-    StabilizerState state(2);
-    std::unordered_map<std::uint64_t, std::int8_t> measurementRegister;
-    EXPECT_NO_THROW(state.ApplyOperation("H", {0}, measurementRegister));
-    EXPECT_NO_THROW(state.ApplyOperation("CNOT", {0, 1}, measurementRegister));
-    
-    // Test integration with statistical functions
-    std::vector<double> data = {1.0, 2.0, 3.0, 4.0, 5.0};
-    double mean = Mean(data);
-    EXPECT_NEAR(mean, 3.0, 1e-10);
-    
-    // Additional bounds on the independently calculated mean.
-    EXPECT_TRUE(std::isfinite(mean));
-    EXPECT_GE(mean, 0.0);
+  // Test integration with StabilizerState
+  StabilizerState state(2);
+  std::unordered_map<std::uint64_t, std::int8_t> measurementRegister;
+  EXPECT_NO_THROW(state.ApplyOperation("H", {0}, measurementRegister));
+  EXPECT_NO_THROW(state.ApplyOperation("CNOT", {0, 1}, measurementRegister));
+
+  // Test integration with statistical functions
+  std::vector<double> data = {1.0, 2.0, 3.0, 4.0, 5.0};
+  double mean = Mean(data);
+  EXPECT_NEAR(mean, 3.0, 1e-10);
+
+  // Additional bounds on the independently calculated mean.
+  EXPECT_TRUE(std::isfinite(mean));
+  EXPECT_GE(mean, 0.0);
 }

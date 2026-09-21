@@ -5,24 +5,23 @@
 /// Parametrized gate and inverse-readout sweeps cover one through three qubits.
 /// Additional cases check Bell correlations, conditioned resets, and measurement-noise placement.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
-#include <gtest/gtest.h>
 #include <Simulation/Circuit/Random.hpp>
 #include <Simulation/Encoding/Encoding.hpp>
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Simulator/DensityMatrix.hpp>
 #include <Simulation/Simulator/SimulatorBase.hpp>
-#include <Simulation/Simulator/StateVector.hpp>
 #include <Simulation/Simulator/StabilizerState.hpp>
+#include <Simulation/Simulator/StateVector.hpp>
 #include <Simulation/Utility/Utility.hpp>
 
-#include <quest.h>
-
-#include <cstdint>
 #include <cmath>
+#include <cstdint>
+#include <gtest/gtest.h>
+#include <quest.h>
 #include <random>
 #include <vector>
 
@@ -30,11 +29,11 @@
 /// @brief QuEST density-matrix fixture with a seeded construction RNG.
 ////////////////////////////////////////////////////////////
 class DensityMatrixTest : public ::testing::Test {
-protected:
-  ////////////////////////////////////////////////////////////
-  /// @brief Random engine used to construct simulator or circuit fixtures.
-  ////////////////////////////////////////////////////////////
-  std::mt19937 rng{42};
+  protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Random engine used to construct simulator or circuit fixtures.
+    ////////////////////////////////////////////////////////////
+    std::mt19937 rng{42};
 };
 
 ////////////////////////////////////////////////////////////
@@ -113,8 +112,7 @@ static void RunBodyCopyInverseMzReadout(
 /// @param qubit Coordinate measured by the generated `MZ` operation.
 /// @return Circuit layout containing one measurement cycle.
 ////////////////////////////////////////////////////////////
-static CircuitLayout BuildDensityMatrixMzMeasurementLayout(
-    const QubitCoordinates& qubit) {
+static CircuitLayout BuildDensityMatrixMzMeasurementLayout(const QubitCoordinates& qubit) {
   CircuitLayout measurementLayout;
   measurementLayout.push_back({{"MZ", {qubit}}});
   return measurementLayout;
@@ -131,8 +129,7 @@ static void InitializeDensityMatrixMeasurementNoise(
     Noise& noise,
     Encoding& encoding,
     const CircuitLayout& measurementLayout) {
-  std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
-      {"MeasuredCircuit", measurementLayout}};
+  std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"MeasuredCircuit", measurementLayout}};
   std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "MeasuredCircuit"}}}};
   encoding().Initialize(circuitLayouts, initObs, noise, false, true, "DensityMatrix");
@@ -148,8 +145,7 @@ static void InitializeDensityMatrixMeasurementNoise(
 /// @param registerQubits Register coordinates used by the generated gates.
 /// @return Circuit body containing a small deterministic Clifford sequence.
 ////////////////////////////////////////////////////////////
-static CircuitLayout BuildManualCliffordBody(
-    const std::vector<QubitCoordinates>& registerQubits) {
+static CircuitLayout BuildManualCliffordBody(const std::vector<QubitCoordinates>& registerQubits) {
   CircuitLayout body;
   body.push_back({{"H", {registerQubits.front()}}});
   if (registerQubits.size() >= 2) {
@@ -256,8 +252,8 @@ TEST_F(DensityMatrixTest, BellStateMzOutcomesValid) {
     for (const std::int8_t outcome : outcomes) {
       EXPECT_TRUE(outcome == 1 || outcome == -1 || outcome == 2 || outcome == -2);
     }
-    const std::int8_t sign0 = outcomes[0] < 0 ? static_cast<std::int8_t>(-1) : static_cast<std::int8_t>(1);
-    const std::int8_t sign1 = outcomes[1] < 0 ? static_cast<std::int8_t>(-1) : static_cast<std::int8_t>(1);
+    const std::int8_t sign0 = ((outcomes[0] < 0) ? static_cast<std::int8_t>(-1) : static_cast<std::int8_t>(1));
+    const std::int8_t sign1 = ((outcomes[1] < 0) ? static_cast<std::int8_t>(-1) : static_cast<std::int8_t>(1));
     EXPECT_EQ(sign0, sign1);
   };
 
@@ -344,8 +340,7 @@ TEST_F(DensityMatrixTest, ConditionedResetReportsProbabilitiesAndPreservesBellBr
     state.BeginConditionedMeasurements({measuredOne ? std::int8_t{-1} : std::int8_t{1}});
     state.RZ({0});
     const std::vector<std::int8_t> partnerOutcome = state.MZ({1});
-    const std::vector<SimulatorBase::MeasurementResult> measurements =
-        state.EndConditionedMeasurements();
+    const std::vector<SimulatorBase::MeasurementResult> measurements = state.EndConditionedMeasurements();
 
     ASSERT_EQ(measurements.size(), 2U);
     EXPECT_EQ(measurements[0].measurementEigenvalue, measuredOne ? -1 : 1);
@@ -370,11 +365,7 @@ TEST_F(DensityMatrixTest, AppliesMeasurementNoiseBeforeIdealMeasurement) {
   const QubitCoordinates qubit{{0}};
   const CircuitLayout measurementLayout = BuildDensityMatrixMzMeasurementLayout(qubit);
   for (const NoisePlacement placement : {NoisePlacement::before, NoisePlacement::after}) {
-    Noise noise(
-        "Unitary(X)[CircuitLevel]",
-        {1.0, 1.0, 1},
-        "ChannelInfidelity(WRST)",
-        placement);
+    Noise noise("Unitary(X)[CircuitLevel]", {1.0, 1.0, 1}, "ChannelInfidelity(WRST)", placement);
     Encoding encoding("None", "DensityMatrix");
     InitializeDensityMatrixMeasurementNoise(noise, encoding, measurementLayout);
 
@@ -384,16 +375,14 @@ TEST_F(DensityMatrixTest, AppliesMeasurementNoiseBeforeIdealMeasurement) {
     ASSERT_FALSE(measurementHistory.empty());
     const auto& outcomes = measurementHistory.rbegin()->second;
     ASSERT_TRUE(outcomes.contains(qubit));
-    EXPECT_EQ(outcomes.at(qubit), -1)
-        << "placement=" << NoisePlacementToString(placement);
+    EXPECT_EQ(outcomes.at(qubit), -1) << "placement=" << NoisePlacementToString(placement);
   }
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Density-matrix gate tests parameterized by register width.
 ////////////////////////////////////////////////////////////
-class DensityMatrixNQubitsTest : public DensityMatrixTest,
-                                 public ::testing::WithParamInterface<int> {};
+class DensityMatrixNQubitsTest : public DensityMatrixTest, public ::testing::WithParamInterface<int> {};
 
 ////////////////////////////////////////////////////////////
 /// @brief Check signed Bloch components after each dispatched gate and preserve spectator qubits.
@@ -504,15 +493,9 @@ TEST_P(DensityMatrixNQubitsTest, CliffordBodyThenMzReadout) {
 ////////////////////////////////////////////////////////////
 /// @brief Register the explicit qubit-count cases for the parameterized simulator tests.
 ////////////////////////////////////////////////////////////
-INSTANTIATE_TEST_SUITE_P(
-    N1Through3,
-    DensityMatrixNQubitsTest,
-    ::testing::Values(1, 2, 3));
+INSTANTIATE_TEST_SUITE_P(N1Through3, DensityMatrixNQubitsTest, ::testing::Values(1, 2, 3));
 
 ////////////////////////////////////////////////////////////
 /// @brief Register two-qubit gate cases only for supported register widths.
 ////////////////////////////////////////////////////////////
-INSTANTIATE_TEST_SUITE_P(
-    N2Through3,
-    DensityMatrixTwoQubitGateTest,
-    ::testing::Values(2, 3));
+INSTANTIATE_TEST_SUITE_P(N2Through3, DensityMatrixTwoQubitGateTest, ::testing::Values(2, 3));

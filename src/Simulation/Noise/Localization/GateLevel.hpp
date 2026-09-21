@@ -7,12 +7,12 @@
 /// at explicit gate locations, including explicit identities, without
 /// introducing implicit waiting-idle locations.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
-#ifndef GATELEVEL_HPP
-#define GATELEVEL_HPP
+#ifndef GATE_LEVEL_HPP
+#define GATE_LEVEL_HPP
 
 #include "LocalizationBase.hpp"
 
@@ -40,8 +40,7 @@ class GateLevel : public LocalizationBase {
     ///
     /// @param localizationArgs Parsed localization argument string.
     ////////////////////////////////////////////////////////////
-    GateLevel(
-        const std::string& localizationArgs);
+    GateLevel(const std::string& localizationArgs);
 
     ////////////////////////////////////////////////////////////
     /// @brief Normalizes the argument format for GateLevel localization.
@@ -67,9 +66,7 @@ class GateLevel : public LocalizationBase {
     /// @param encoding The Encoding object representing the circuit layout.
     /// @param noise The noise configuration and channel registry used within the localization.
     ////////////////////////////////////////////////////////////
-    void Initialize(
-        const Encoding& encoding,
-        const Noise& noise) override;
+    void Initialize(const Encoding& encoding, const Noise& noise) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Determines if an operation is noisy based on the localization scheme.
@@ -82,9 +79,7 @@ class GateLevel : public LocalizationBase {
     /// @param operationLevel The level of the operation (Logical or Encoded).
     /// @return True if the gate-level localization marks the operation noisy.
     ////////////////////////////////////////////////////////////
-    bool IsNoisyOperation(
-        const CircuitLocation circuitLocation,
-        const std::string& operationLevel = "Encoded") const;
+    bool IsNoisyOperation(const CircuitLocation circuitLocation, const std::string& operationLevel = "Encoded") const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Creates a clone of the GateLevel localization object.
@@ -102,4 +97,4 @@ class GateLevel : public LocalizationBase {
     bool includeSPAM = false;
 };
 
-#endif  // GATELEVEL_HPP
+#endif  // GATE_LEVEL_HPP

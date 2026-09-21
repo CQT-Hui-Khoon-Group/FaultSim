@@ -2,7 +2,11 @@
 /// @file StateVector.hpp
 /// @brief Pure statevector quantum simulator backed by QuEST.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Provides pure-state evolution, measurement and observables with QuEST
+/// statevectors. Direct noise evolution accepts unitary channels; nonunitary
+/// channel evolution belongs to the density-matrix backend.
+///
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -10,12 +14,12 @@
 #define STATE_VECTOR_HPP
 
 #include <Simulation/Simulator/SimulatorBase.hpp>
-#include <quest.h>
 #include <Simulation/Utility/Utility.hpp>
 
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <quest.h>
 #include <random>
 #include <string>
 #include <unordered_map>
@@ -43,9 +47,7 @@ class StateVector : public SimulatorBase {
     /// @param numQubits Number of qubits in the QuEST register.
     /// @param rng Random engine used for measurement sampling.
     ////////////////////////////////////////////////////////////
-    StateVector(
-        uint64_t numQubits = 1,
-        std::mt19937 rng = std::mt19937(std::random_device{}()));
+    StateVector(uint64_t numQubits = 1, std::mt19937 rng = std::mt19937(std::random_device{}()));
 
     ////////////////////////////////////////////////////////////
     /// @brief Copy constructor (independent QuEST register with copied RNG state).
@@ -81,8 +83,7 @@ class StateVector : public SimulatorBase {
     ///
     /// @param seed Optional explicit seed; omit it to use fresh entropy.
     ////////////////////////////////////////////////////////////
-    void ReseedMeasurementRNG(
-        std::optional<std::uint64_t> seed = std::nullopt) override;
+    void ReseedMeasurementRNG(std::optional<std::uint64_t> seed = std::nullopt) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the number of qubits in the QuEST register.
@@ -91,10 +92,7 @@ class StateVector : public SimulatorBase {
     ////////////////////////////////////////////////////////////
     uint64_t GetNumQubits() const override;
 
-    ////////////////////////////////////////////////////////////
-    /// @brief Expose base-class Evolve overloads alongside the noisy execution overrides.
-    /// @see SimulatorBase::Evolve for each overload's input and execution contract.
-    ////////////////////////////////////////////////////////////
+    // Expose inherited overloads; their contracts are documented in SimulatorBase.
     using SimulatorBase::Evolve;
 
     ////////////////////////////////////////////////////////////
@@ -104,7 +102,8 @@ class StateVector : public SimulatorBase {
     /// @param faultConfiguration Ignored by this direct QuEST backend.
     /// @param noise Localized unitary channels applied at scheduled pre/post-cycle positions.
     ////////////////////////////////////////////////////////////
-    void Evolve(const PreparedCircuit& circuit, const SampledFaultConfiguration& faultConfiguration, const Noise& noise) override;
+    void Evolve(const PreparedCircuit& circuit, const SampledFaultConfiguration& faultConfiguration, const Noise& noise)
+        override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Evolves under instruction cycles and applies localized channel noise.
@@ -271,4 +270,4 @@ class StateVector : public SimulatorBase {
     uint64_t allocatedQubits = 0;
 };
 
-#endif // STATE_VECTOR_HPP
+#endif  // STATE_VECTOR_HPP

@@ -2,7 +2,11 @@
 /// @file DataIO.hpp
 /// @brief Circuit-layout persistence, tabular I/O, interpolation, and aggregation helpers.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Provides binary circuit-layout storage and column-oriented numeric text I/O.
+/// Interpolation and aggregation helpers operate on the persisted result tables
+/// used by experiment collation and plotting.
+///
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -19,7 +23,7 @@
 #include <unordered_map>
 #include <vector>
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Saves the circuit layout to a binary file.
 ///
 /// Writes native size_t counts for cycles, operation entries, label bytes, qubits,
@@ -29,12 +33,10 @@
 ///
 /// @param circuitLayout Circuit layout to serialize.
 /// @param filePath Destination binary file path.
-//////////////////////////////////////////////////////////////////////////////////////////////////
-void SaveCircuitLayout(
-    const CircuitLayout& circuitLayout,
-    const std::filesystem::path& filePath);
+////////////////////////////////////////////////////////////
+void SaveCircuitLayout(const CircuitLayout& circuitLayout, const std::filesystem::path& filePath);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Loads a previously saved circuit layout from file.
 ///
 /// Expects a complete, trusted file in SaveCircuitLayout()'s native binary format.
@@ -42,10 +44,10 @@ void SaveCircuitLayout(
 ///
 /// @param filePath Source binary file path.
 /// @return Deserialized circuit layout.
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 CircuitLayout LoadCircuitLayout(const std::filesystem::path& filePath);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Writes columnar data to a text file.
 ///
 /// Writes tab-separated rows with round-trip double precision, replacing the destination.
@@ -53,35 +55,32 @@ CircuitLayout LoadCircuitLayout(const std::filesystem::path& filePath);
 ///
 /// @param filename Destination text file path.
 /// @param columns Column-major data matrix to write.
-//////////////////////////////////////////////////////////////////////////////////////////////////
-void WriteData(
-    const std::filesystem::path& filename,
-    const std::vector<std::vector<double>>& columns);
+////////////////////////////////////////////////////////////
+void WriteData(const std::filesystem::path& filename, const std::vector<std::vector<double>>& columns);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Sorts numeric points and formats them as decade-grouped terminal columns.
+///
 /// Nonpositive points occupy a separate first column. Input values must be finite.
 ///
 /// @param points Numeric points to format.
 /// @param precision Digits of precision for formatted values.
 /// @return Multiline string grouped by logarithmic decade.
-//////////////////////////////////////////////////////////////////////////////////////////////////
-std::string FormatLogGroupedPointColumns(
-    const std::vector<double>& points,
-    int precision = 3);
+////////////////////////////////////////////////////////////
+std::string FormatLogGroupedPointColumns(const std::vector<double>& points, int precision = 3);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Reads columnar data from a text file.
 ///
-/// Reads whitespace-separated doubles from each line until extraction fails. Row widths
-/// must match the first nonempty numeric row; trailing nonnumeric text is not rejected.
+/// Reads locale-independent, whitespace-separated doubles. Row widths must match
+/// the first nonempty numeric row; malformed or out-of-range tokens throw.
 ///
 /// @param filename Source text file path.
 /// @return Column-major data matrix.
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 std::vector<std::vector<double>> ReadData(const std::filesystem::path& filename);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Interpolates data from a file to find values at a target x-coordinate.
 ///
 /// Coordinates in the same QuantizeDouble lane return the stored row unchanged,
@@ -99,7 +98,7 @@ std::vector<std::vector<double>> ReadData(const std::filesystem::path& filename)
 /// @return Interpolated estimator statistics.
 /// @throws std::runtime_error If the file cannot be read, required columns are
 /// missing, or no matching row or interpolation bracket exists.
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 EstimatorStats InterpolateFromFile(
     const std::filesystem::path& filename,
     double targetX,
@@ -109,7 +108,7 @@ EstimatorStats InterpolateFromFile(
     std::size_t yLowerCol = 3,
     std::size_t yUpperCol = 4);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Restricts component matrices to their exactly shared x-values before aggregation.
 ///
 /// Exact comparison prevents nearby but distinct physical points from being merged. Text data
@@ -118,12 +117,12 @@ EstimatorStats InterpolateFromFile(
 /// @param componentResults Component id to columnar data matrix.
 /// @param context Context prefix for validation errors.
 /// @return Component matrices filtered to sorted shared x-values.
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 std::unordered_map<std::string, std::vector<std::vector<double>>> RestrictComponentResultsToCommonXGrid(
     const std::unordered_map<std::string, std::vector<std::vector<double>>>& componentResults,
     const std::string& context);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Validates an optional uncertainty-column index for x/mean data tables.
 ///
 /// @param column Column index to validate, or -1 when absent.
@@ -132,14 +131,14 @@ std::unordered_map<std::string, std::vector<std::vector<double>>> RestrictCompon
 /// @param context Caller label used as the error-message prefix.
 /// @throws std::invalid_argument if @p column is less than -1, points at x/mean columns,
 ///         or is outside the available column range.
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 void ValidateUncertaintyColumn(
     int column,
     std::size_t numDataVectors,
     const std::string& label,
     const std::string& context);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Unweighted average of component data on their exactly shared x-values.
 ///
 /// Estimator uncertainty is propagated through the average. When multiple components are
@@ -158,7 +157,7 @@ void ValidateUncertaintyColumn(
 /// @param confidenceLevel Confidence level used to decompose CI-only inputs and reconstruct
 ///        aggregate confidence intervals.
 /// @return Averaged matrix with propagated uncertainty columns when requested.
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 std::vector<std::vector<double>> UniformAverageKeyedDataVectors(
     const std::unordered_map<std::string, std::vector<std::vector<double>>>& perKeyData,
     std::tuple<int, int, int> uncertaintyColumns = std::tuple<int, int, int>{-1, -1, -1},
