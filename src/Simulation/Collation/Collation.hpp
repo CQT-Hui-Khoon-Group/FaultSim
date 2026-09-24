@@ -201,8 +201,11 @@ std::vector<std::vector<double>> GetCollatedData(
 /// Each fit selects its endpoint from the largest imported fault count with accepted trials.
 /// NIS may instead recover a measured full-fault endpoint from reference statistics when the
 /// reference and target share the same conditional fault distribution. Resolved endpoints retain
-/// their estimator mean and variance; unresolved endpoints require the unweighted accepted-trial
-/// average at that same fault count as a fixed anchor. Zero-trial strata cannot supply an endpoint.
+/// their estimator mean and variance; unresolved observed endpoints use a fixed 0.5 anchor.
+/// Accepted NIS endpoint trials with exactly cancelling signed weights use the same assumption;
+/// the undefined normalized observation is omitted from exact-data exports, not replaced by zero.
+/// Only distribution-derived scaling metadata is shared across target-specific fits.
+/// Zero-trial strata cannot supply an endpoint, and raw trial data are not modified.
 /// The evaluation grid still spans all fault locations, including unsampled counts beyond the anchor.
 /// Direct-evolution data bypass fault-count projection. Collated data are exported to the results
 /// directory. Fault-count modeling is performed independently of @p curveFittingMode;
@@ -221,8 +224,9 @@ std::vector<std::vector<double>> GetCollatedData(
 /// @param plotExtension Unused; this function exports data, not plots.
 /// @param batchSize Batch size forwarded when importing experiment data.
 /// @param convergenceThreshold Absolute and relative CI half-width threshold for measured fidelity endpoints.
-/// @throws std::runtime_error If no accepted trials are available for endpoint selection or an
-///         unresolved endpoint lacks valid unweighted statistics. Import and fitting errors propagate.
+/// @throws std::runtime_error If no accepted trials are available for endpoint selection or a
+///         selected endpoint is missing without a verified zero-weight assumption.
+///         Import and fitting errors propagate.
 ////////////////////////////////////////////////////////////
 void CollateData(
     Experiment& experiment,
@@ -351,7 +355,9 @@ std::tuple<std::map<std::size_t, std::tuple<double, double>>, std::vector<std::v
 ///
 /// Computes mean and variance from raw NIS statistics, clamps the mean to [0,1], and
 /// rebuilds normal confidence bounds clipped to [0,1]. The model map excludes strata
-/// without trials or with zero total weight; exported columns include every input stratum.
+/// without trials or with zero total weight. Accepted strata with cancelling weights
+/// are also omitted from exported observations because their normalized estimates are
+/// undefined. Their raw sampling status remains available to endpoint selection.
 ///
 /// @param faultData Accumulated NIS statistics keyed by fault count.
 /// @param confidenceLevel The confidence level for CI estimation.

@@ -5,6 +5,8 @@
 /// Collects trial persistence, fault-distribution and estimator utilities used
 /// by experiments. Compressed record access, reference-point reuse and bootstrap
 /// helpers share statistical conventions with collation and seeded replay.
+/// Shared scaling metadata, bounded logistic objectives, and analytic derivatives
+/// support constituent-specific fault-count fits without sharing observed fidelities.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -411,15 +413,41 @@ double EvaluateFixedAsymptoteLogistic(
     double steepnessG);
 
 ////////////////////////////////////////////////////////////
-/// @struct ProjectedOrderFitContext
-/// @brief Immutable inputs used by the constrained projected-order optimizer.
+/// @brief Estimates how expected fault count scales with channel infidelity.
 ///
-/// Stores observed fault-count rows, prepared channel-dependent fault
-/// distributions, asymptotes, target order, and fit constraints needed by
-/// `ProjectedOrderLogisticObjective`. Distribution inputs are prepared before
-/// evaluation; copying a context gives a fit its own prepared inputs.
+/// Uses valid positive physical points with weights exp(-E[K]). Zero physical points
+/// and zero expected counts are excluded. Positive-point distributions must sum to
+/// one within 1e-8; they are not renormalized. This is fitting metadata only;
+/// sharing the exponent does not share constituent observations.
+///
+/// @param projectedFaultDistributions Physical infidelities paired with complete P(k) distributions.
+/// @return Weighted positive log-log exponent, or zero when the data do not establish one.
+/// @throws std::runtime_error If a positive-point distribution is invalid or a physical
+///         value is negative or nonfinite.
 ////////////////////////////////////////////////////////////
-struct ProjectedOrderFitContext {
+double ComputeFaultProbabilityScalingExponent(
+    const std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>>& projectedFaultDistributions);
+
+////////////////////////////////////////////////////////////
+/// @brief Returns the maximum slope of a unit-scale normalized logistic transition.
+///
+/// The maximum normalized slope at scale C is h(G) / C.
+///
+/// @param steepness Finite logistic exponent G, strictly greater than one.
+/// @return Positive peak-slope factor h(G).
+/// @throws std::runtime_error When steepness is outside the supported domain.
+////////////////////////////////////////////////////////////
+double LogisticPeakSlope(double steepness);
+
+////////////////////////////////////////////////////////////
+/// @struct BoundedLogisticFitContext
+/// @brief Inputs used by the shared bounded logistic optimizer.
+///
+/// Stores one constituent's observed rows, asymptotes, and the coupled width
+/// and endpoint constraints. Each fit and bootstrap refit owns its context;
+/// no direct-simulation reference or another constituent's data enters the objective.
+////////////////////////////////////////////////////////////
+struct BoundedLogisticFitContext {
     ////////////////////////////////////////////////////////////
     /// @brief Fault counts corresponding to the observed fidelity rows.
     ////////////////////////////////////////////////////////////
@@ -437,22 +465,6 @@ struct ProjectedOrderFitContext {
     /// existing bounded weight for an assumed endpoint.
     ////////////////////////////////////////////////////////////
     std::vector<double> squaredResidualWeights;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Validates and prepares fault distributions for projected-order evaluation.
-    ///
-    /// Retains every nonzero probability in its original order and precomputes
-    /// each positive physical point's logarithm and unnormalized order weight.
-    /// Finite nonpositive physical points are excluded. Rejection-supporting
-    /// encodings supply the conditional distributions used by collation.
-    /// Existing inputs remain unchanged if preparation fails.
-    ///
-    /// @param distributions Physical channel infidelities paired with fault probabilities.
-    /// @throws std::runtime_error For non-finite physical points, invalid probabilities,
-    ///         or probability sums differing from one by more than 1e-8.
-    ////////////////////////////////////////////////////////////
-    void SetProjectedFaultDistributions(
-        const std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>>& distributions);
 
     ////////////////////////////////////////////////////////////
     /// @brief Largest low-fault count treated as exactly ideal.
@@ -475,17 +487,18 @@ struct ProjectedOrderFitContext {
     double asymptoteBottom = 0.5;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Required logical-infidelity power-law order in channel infidelity.
+    /// @brief Multiplier of LogisticPeakSlope(G) in the minimum allowed scale C.
+    ///
+    /// Set to lambda * (m - 1) when shared bounds apply; zero disables this
+    /// constraint. Calibration constants are shared across channels and codes.
     ////////////////////////////////////////////////////////////
-    double targetOrder = 0.0;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Absolute tolerance allowed around the required projected order.
-    ////////////////////////////////////////////////////////////
-    double projectedOrderTolerance = 0.01;
+    double minimumScaleFactor = 0.0;
 
     ////////////////////////////////////////////////////////////
     /// @brief Maximum normalized transition amplitude allowed at the endpoint.
+    ///
+    /// Normalizes the remaining distance to asymptoteBottom by the full transition
+    /// amplitude. This constrains the smooth tail; it does not pin its value exactly.
     ////////////////////////////////////////////////////////////
     double endpointExcessLimit = 1e-3;
 
@@ -501,32 +514,22 @@ struct ProjectedOrderFitContext {
     /// @param parameters Logistic parameters `{B, C, G}`.
     /// @param values Three objective/constraint values, in callback order.
     /// @param jacobian Optional three-by-three output matrix, with parameters in columns.
+    /// @throws std::runtime_error For invalid parameters, inconsistent fit inputs,
+    ///         or nonfinite derivatives.
     ////////////////////////////////////////////////////////////
     void Evaluate(
         const alglib::real_1d_array& parameters,
         alglib::real_1d_array& values,
         alglib::real_2d_array* jacobian) const;
 
-    ////////////////////////////////////////////////////////////
-    /// @brief Prepared physical points and their nonzero fault probabilities.
-    ///
-    /// Each tuple stores `{log(channelInfidelity), exp(-E[k]), probabilities}`.
-    /// Probability entries preserve their original fault counts and order.
-    ////////////////////////////////////////////////////////////
-    std::vector<std::tuple<double, double, std::vector<std::pair<std::size_t, double>>>> preparedFaultDistributions;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Allows the objective to read the prepared inputs without exposing mutable storage.
-    ////////////////////////////////////////////////////////////
-    friend void ProjectedOrderLogisticObjective(
+    // Grants access to constituent fit inputs; the callback is documented below.
+    friend void BoundedLogisticObjective(
         const alglib::real_1d_array& parameters,
         alglib::real_1d_array& values,
         void* context);
 
-    ////////////////////////////////////////////////////////////
-    /// @brief Allows the derivative callback to evaluate the prepared fit inputs.
-    ////////////////////////////////////////////////////////////
-    friend void ProjectedOrderLogisticJacobian(
+    // Grants access to constituent derivatives; the callback is documented below.
+    friend void BoundedLogisticJacobian(
         const alglib::real_1d_array& parameters,
         alglib::real_1d_array& values,
         alglib::real_2d_array& jacobian,
@@ -548,55 +551,36 @@ void LogisticFixedAsymptotes(
     void* context);
 
 ////////////////////////////////////////////////////////////
-/// @brief Evaluates fault-data error and projected-order fit constraints.
+/// @brief Evaluates weighted fault-data error and the shared nonlinear constraints.
 ///
-/// `values[0]` is the weighted fault-data objective.
-/// `values[1]` is the projected-order error normalized by its tolerance.
-/// `values[2]` is the normalized endpoint excess.
-/// Projected infidelity is accumulated from logistic losses directly, preserving positive
-/// values below machine epsilon without subtracting projected fidelity from the ideal.
-/// Distribution validation and removal of exactly-zero terms occur in
-/// `ProjectedOrderFitContext::SetProjectedFaultDistributions`; every nonzero term is retained.
-/// Prepared logarithms and unnormalized weights are reused, but zero-loss point exclusion
-/// and weight normalization are evaluated for each parameter vector.
-/// Loss fractions are evaluated on first use of each fault count and reused within this call only.
-/// The context describes one fitted curve; collation supplies multiple physical points together
-/// only when their localized conditional fault distributions agree. Separate fits and bootstrap
-/// refits do not share calculated losses. The local lookup grows through the largest evaluated count.
-/// Positive physical points with zero representable loss are omitted from the log-log
-/// regression. Fewer than two informative points yield order zero, not a fitted slope.
-/// Finite nonpositive physical points are excluded from this order calculation.
-/// Probability sums tolerate absolute roundoff up to 1e-8; distributions are not renormalized.
+/// Outputs are the data objective, minimumScaleFactor * h(G) / C, and normalized
+/// endpoint excess. Both constraint outputs must be at most one. A zero scale
+/// factor disables the width constraint. No physical-range order regression is used.
 ///
-/// @param parameters Logistic parameters in the order `{B, C, G}`.
-/// @param values Output objective and normalized nonlinear constraints.
-/// @param context Pointer to a `ProjectedOrderFitContext`.
-/// @throws std::runtime_error For invalid logistic parameters or invalid projected losses.
-/// @throws std::length_error If an evaluated fault count exceeds the lookup vector's capacity.
+/// @param parameters Logistic shape parameters in the order {B, C, G}.
+/// @param values Three output objective/constraint values, allocated by the caller.
+/// @param context Pointer to the constituent's BoundedLogisticFitContext.
+/// @throws std::runtime_error For invalid parameters or inconsistent fit inputs.
 ////////////////////////////////////////////////////////////
-void ProjectedOrderLogisticObjective(
+void BoundedLogisticObjective(
     const alglib::real_1d_array& parameters,
     alglib::real_1d_array& values,
     void* context);
 
 ////////////////////////////////////////////////////////////
-/// @brief Evaluates the projected-order objective and its analytic shape Jacobian.
+/// @brief Evaluates the bounded logistic objective and its analytic Jacobian.
 ///
-/// Values have the same definition as ProjectedOrderLogisticObjective.
-/// Rows correspond to the data objective, order constraint, and endpoint constraint;
-/// columns correspond to `{B, C, G}`. Derivatives use the current set of positive-loss
-/// physical points. Clipped values and the inactive transition branch use zero
-/// derivatives, including exactly at the transition boundary. A boundary with G=1
-/// has distinct one-sided derivatives; the inactive-side convention is used there.
+/// Rows are the weighted objective, coupled width constraint, and endpoint
+/// constraint; columns are {B, C, G}. Inactive or clipped transitions have zero
+/// derivatives. At a G=1 transition boundary the inactive-side convention is used.
 ///
 /// @param parameters Logistic shape parameters.
-/// @param values Output objective and normalized constraints.
+/// @param values Three output objective/constraint values.
 /// @param jacobian Output three-by-three derivative matrix, allocated by the caller.
-/// @param context Pointer to a ProjectedOrderFitContext.
-/// @throws std::runtime_error For invalid parameters, projected losses, or non-finite derivatives.
-/// @throws std::length_error If an evaluated fault count exceeds lookup capacity.
+/// @param context Pointer to the constituent's BoundedLogisticFitContext.
+/// @throws std::runtime_error For invalid inputs or non-finite derivatives.
 ////////////////////////////////////////////////////////////
-void ProjectedOrderLogisticJacobian(
+void BoundedLogisticJacobian(
     const alglib::real_1d_array& parameters,
     alglib::real_1d_array& values,
     alglib::real_2d_array& jacobian,

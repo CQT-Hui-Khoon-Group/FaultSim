@@ -5,6 +5,8 @@
 /// Collects trial persistence, fault-distribution and estimator utilities used
 /// by experiments. Compressed record access, reference-point reuse and bootstrap
 /// helpers share statistical conventions with collation and seeded replay.
+/// Implements distribution validation, shared scaling metadata, and bounded logistic
+/// objectives with analytic derivatives for constituent-specific fault-count fits.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -589,62 +591,115 @@ void LogisticFixedAsymptotes(
   ordinate = EvaluateFixedAsymptoteLogistic(abscissa[0], asymptotes[0], asymptotes[1], coeffs[0], coeffs[1], coeffs[2]);
 }
 
-void ProjectedOrderFitContext::SetProjectedFaultDistributions(
-    const std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>>& distributions) {
-  decltype(preparedFaultDistributions) preparedDistributions;
-  preparedDistributions.reserve(distributions.size());
+double ComputeFaultProbabilityScalingExponent(
+    const std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>>& projectedFaultDistributions) {
+  std::vector<double> logChannelInfidelities;
+  std::vector<double> logExpectedFaultCounts;
+  std::vector<double> laneWeights;
+  logChannelInfidelities.reserve(projectedFaultDistributions.size());
+  logExpectedFaultCounts.reserve(projectedFaultDistributions.size());
+  laneWeights.reserve(projectedFaultDistributions.size());
 
-  for (const auto& [channelInfidelity, faultDistribution] : distributions) {
-    if (!std::isfinite(channelInfidelity)) {
-      throw std::runtime_error("ProjectedOrderFitContext: non-finite channel infidelity");
+  for (const auto& [channelInfidelity, faultDistribution] : projectedFaultDistributions) {
+    if (!std::isfinite(channelInfidelity) || channelInfidelity < 0.0) {
+      throw std::runtime_error("ComputeFaultProbabilityScalingExponent: invalid channel infidelity");
     }
     if (!(channelInfidelity > 0.0)) {
       continue;
     }
 
-    double probabilitySum = 0.0;
     double expectedFaultCount = 0.0;
-    std::vector<std::pair<std::size_t, double>> nonzeroProbabilities;
+    double probabilitySum = 0.0;
     for (const auto& [faultCount, probability] : faultDistribution) {
       if (!std::isfinite(probability) || probability < 0.0) {
-        throw std::runtime_error("ProjectedOrderFitContext: invalid fault probability");
+        throw std::runtime_error("ComputeFaultProbabilityScalingExponent: invalid fault probability");
       }
-      if (probability == 0.0) {
-        continue;
-      }
-      nonzeroProbabilities.emplace_back(faultCount, probability);
+      expectedFaultCount += faultCount * probability;
       probabilitySum += probability;
-      expectedFaultCount += probability * faultCount;
+    }
+    if (!std::isfinite(expectedFaultCount) || std::abs(probabilitySum - 1.0) > 1e-8) {
+      throw std::runtime_error("ComputeFaultProbabilityScalingExponent: distribution must be normalized");
+    }
+    if (!(expectedFaultCount > 0.0)) {
+      continue;
     }
 
-    if (!std::isfinite(probabilitySum) || std::abs(probabilitySum - 1.0) > 1e-8) {
-      throw std::runtime_error("ProjectedOrderFitContext: invalid probability sum");
-    }
-    preparedDistributions.emplace_back(
-        std::log(channelInfidelity), std::exp(-expectedFaultCount), std::move(nonzeroProbabilities));
+    const double laneWeight = std::exp(-expectedFaultCount);
+    logChannelInfidelities.push_back(std::log(channelInfidelity));
+    logExpectedFaultCounts.push_back(std::log(expectedFaultCount));
+    laneWeights.push_back(laneWeight);
   }
 
-  preparedFaultDistributions = std::move(preparedDistributions);
+  if (logChannelInfidelities.size() < 2) {
+    return 0.0;
+  }
+
+  const double maximumLaneWeight = *std::max_element(laneWeights.begin(), laneWeights.end());
+  if (!(maximumLaneWeight > 0.0)) {
+    return 0.0;
+  }
+  for (double& laneWeight : laneWeights) {
+    laneWeight /= maximumLaneWeight;
+  }
+
+  const double laneWeightSum = std::accumulate(laneWeights.begin(), laneWeights.end(), 0.0);
+  if (!(laneWeightSum > 0.0)) {
+    return 0.0;
+  }
+
+  double weightedLogChannelMean = 0.0;
+  double weightedLogFaultMean = 0.0;
+  for (std::size_t laneIndex = 0; laneIndex < laneWeights.size(); ++laneIndex) {
+    weightedLogChannelMean += laneWeights[laneIndex] * logChannelInfidelities[laneIndex];
+    weightedLogFaultMean += laneWeights[laneIndex] * logExpectedFaultCounts[laneIndex];
+  }
+  weightedLogChannelMean /= laneWeightSum;
+  weightedLogFaultMean /= laneWeightSum;
+
+  double weightedCovariance = 0.0;
+  double weightedChannelVariance = 0.0;
+  for (std::size_t laneIndex = 0; laneIndex < laneWeights.size(); ++laneIndex) {
+    const double centeredChannel = logChannelInfidelities[laneIndex] - weightedLogChannelMean;
+    const double centeredFaultCount = logExpectedFaultCounts[laneIndex] - weightedLogFaultMean;
+    weightedCovariance += laneWeights[laneIndex] * centeredChannel * centeredFaultCount;
+    weightedChannelVariance += laneWeights[laneIndex] * centeredChannel * centeredChannel;
+  }
+
+  if (!(weightedChannelVariance > std::numeric_limits<double>::epsilon())) {
+    return 0.0;
+  }
+
+  const double scalingExponent = weightedCovariance / weightedChannelVariance;
+  return (std::isfinite(scalingExponent) && (scalingExponent > 0.0)) ? scalingExponent : 0.0;
 }
 
-void ProjectedOrderLogisticObjective(
+double LogisticPeakSlope(const double steepness) {
+  if (!std::isfinite(steepness) || steepness <= 1.0) {
+    throw std::runtime_error("LogisticPeakSlope: steepness must be finite and greater than one");
+  }
+  const double ratio = (steepness - 1.0) / (steepness + 1.0);
+  return (steepness + 1.0) * (steepness + 1.0) / (4.0 * steepness) *
+         std::pow(ratio, (steepness - 1.0) / steepness);
+}
+
+void BoundedLogisticObjective(
     const alglib::real_1d_array& parameters,
     alglib::real_1d_array& values,
     void* context) {
-  const auto* fitContext = static_cast<const ProjectedOrderFitContext*>(context);
+  const auto* fitContext = static_cast<const BoundedLogisticFitContext*>(context);
   fitContext->Evaluate(parameters, values, nullptr);
 }
 
-void ProjectedOrderLogisticJacobian(
+void BoundedLogisticJacobian(
     const alglib::real_1d_array& parameters,
     alglib::real_1d_array& values,
     alglib::real_2d_array& jacobian,
     void* context) {
-  const auto* fitContext = static_cast<const ProjectedOrderFitContext*>(context);
+  const auto* fitContext = static_cast<const BoundedLogisticFitContext*>(context);
   fitContext->Evaluate(parameters, values, &jacobian);
 }
 
-void ProjectedOrderFitContext::Evaluate(
+void BoundedLogisticFitContext::Evaluate(
     const alglib::real_1d_array& parameters,
     alglib::real_1d_array& values,
     alglib::real_2d_array* jacobian) const {
@@ -652,132 +707,34 @@ void ProjectedOrderFitContext::Evaluate(
   const double shiftB = parameters[0];
   const double scaleC = parameters[1];
   const double steepnessG = parameters[2];
+  const double logScaleC = std::log(scaleC);
 
   if (!std::isfinite(shiftB) || !std::isfinite(scaleC) || !std::isfinite(steepnessG) || scaleC <= 0.0 ||
       steepnessG <= 0.0) {
-    throw std::runtime_error("ProjectedOrderLogisticObjective: invalid logistic parameters");
+    throw std::runtime_error("BoundedLogisticObjective: invalid logistic parameters");
   }
 
-  std::vector<double> logChannelInfidelities;
-  std::vector<double> logLogicalInfidelities;
-  std::vector<double> orderWeights;
-  logChannelInfidelities.reserve(fitContext->preparedFaultDistributions.size());
-  logLogicalInfidelities.reserve(fitContext->preparedFaultDistributions.size());
-  orderWeights.reserve(fitContext->preparedFaultDistributions.size());
-  std::vector<double> lossFractions;
-  std::vector<std::array<double, 3>> lossGradients;
-  std::vector<std::array<double, 3>> logLogicalGradients;
-  const double logScaleC = (jacobian ? std::log(scaleC) : 0.0);
+  if (faultCounts.size() != observedFidelities.size() ||
+      faultCounts.size() != squaredResidualWeights.size() ||
+      !std::isfinite(minimumScaleFactor) || minimumScaleFactor < 0.0 ||
+      !std::isfinite(endpointExcessLimit) || endpointExcessLimit <= 0.0) {
+    throw std::runtime_error("BoundedLogisticObjective: invalid fit inputs");
+  }
   if (jacobian) {
-    logLogicalGradients.reserve(preparedFaultDistributions.size());
     for (int row = 0; row < 3; ++row) {
       for (int column = 0; column < 3; ++column) {
         (*jacobian)[row][column] = 0.0;
       }
     }
   }
-
-  for (const auto& [logChannelInfidelity, orderWeight, faultDistribution] : fitContext->preparedFaultDistributions) {
-    double logicalInfidelity = 0.0;
-    std::array<double, 3> logicalGradient{};
-    for (const auto& [faultCount, probability] : faultDistribution) {
-      const double transitionedFaultCount =
-          ((faultCount > fitContext->shiftFaultCountLeft)
-               ? std::max(0.0, faultCount - fitContext->shiftFaultCountLeft - shiftB)
-               : 0.0);
-      if (transitionedFaultCount > 0.0) {
-        if (faultCount >= lossFractions.size()) {
-          if (faultCount >= lossFractions.max_size()) {
-            throw std::length_error("ProjectedOrderLogisticObjective: fault count exceeds lookup capacity");
-          }
-          lossFractions.resize(faultCount + 1, -1.0);
-          if (jacobian) {
-            lossGradients.resize(faultCount + 1);
-          }
-        }
-        double& lossFraction = lossFractions[faultCount];
-        if (lossFraction < 0.0) {
-          const double transitionPower = std::pow(scaleC / transitionedFaultCount, steepnessG);
-          lossFraction = 1.0 / (1.0 + transitionPower);
-          if (jacobian && lossFraction > 0.0) {
-            const double slopeFactor = lossFraction * (transitionPower / (1.0 + transitionPower));
-            lossGradients[faultCount] = {
-                -slopeFactor * (steepnessG / transitionedFaultCount),
-                -slopeFactor * (steepnessG / scaleC),
-                slopeFactor * (std::log(transitionedFaultCount) - logScaleC)};
-          }
-        }
-        logicalInfidelity += probability * (fitContext->asymptoteTop - fitContext->asymptoteBottom) * lossFraction;
-        if (jacobian) {
-          for (int column = 0; column < 3; ++column) {
-            logicalGradient[column] +=
-                probability * (asymptoteTop - asymptoteBottom) * lossGradients[faultCount][column];
-          }
-        }
-      }
-    }
-
-    if (!std::isfinite(logicalInfidelity) || logicalInfidelity < 0.0) {
-      throw std::runtime_error("ProjectedOrderLogisticObjective: invalid projected infidelity");
-    }
-    if (logicalInfidelity == 0.0) {
-      continue;
-    }
-    logChannelInfidelities.push_back(logChannelInfidelity);
-    logLogicalInfidelities.push_back(std::log(logicalInfidelity));
-    orderWeights.push_back(orderWeight);
-    if (jacobian) {
-      for (double& derivative : logicalGradient) {
-        derivative /= logicalInfidelity;
-      }
-      logLogicalGradients.push_back(logicalGradient);
-    }
-  }
-
-  const double maximumOrderWeight =
-      (orderWeights.empty() ? 0.0 : *std::max_element(orderWeights.begin(), orderWeights.end()));
-  if (maximumOrderWeight > 0.0) {
-    for (double& orderWeight : orderWeights) {
-      orderWeight /= maximumOrderWeight;
-    }
-  }
-
-  double orderWeightSum = 0.0;
-  double weightedLogChannelMean = 0.0;
-  double weightedLogLogicalMean = 0.0;
-  for (std::size_t laneIndex = 0; laneIndex < logChannelInfidelities.size(); ++laneIndex) {
-    orderWeightSum += orderWeights[laneIndex];
-    weightedLogChannelMean += orderWeights[laneIndex] * logChannelInfidelities[laneIndex];
-    weightedLogLogicalMean += orderWeights[laneIndex] * logLogicalInfidelities[laneIndex];
-  }
-
-  double projectedOrder = 0.0;
-  if ((logChannelInfidelities.size() >= 2) && (orderWeightSum > 0.0)) {
-    weightedLogChannelMean /= orderWeightSum;
-    weightedLogLogicalMean /= orderWeightSum;
-    double weightedCovariance = 0.0;
-    double weightedChannelVariance = 0.0;
-    for (std::size_t laneIndex = 0; laneIndex < logChannelInfidelities.size(); ++laneIndex) {
-      const double centeredChannel = logChannelInfidelities[laneIndex] - weightedLogChannelMean;
-      const double centeredLogical = logLogicalInfidelities[laneIndex] - weightedLogLogicalMean;
-      weightedCovariance += orderWeights[laneIndex] * centeredChannel * centeredLogical;
-      weightedChannelVariance += orderWeights[laneIndex] * centeredChannel * centeredChannel;
-    }
-    if (weightedChannelVariance > std::numeric_limits<double>::epsilon()) {
-      projectedOrder = weightedCovariance / weightedChannelVariance;
-      if (jacobian) {
-        for (std::size_t laneIndex = 0; laneIndex < logChannelInfidelities.size(); ++laneIndex) {
-          const double centeredChannel = logChannelInfidelities[laneIndex] - weightedLogChannelMean;
-          for (int column = 0; column < 3; ++column) {
-            (*jacobian)[1][column] +=
-                orderWeights[laneIndex] * centeredChannel * logLogicalGradients[laneIndex][column];
-          }
-        }
-        for (int column = 0; column < 3; ++column) {
-          (*jacobian)[1][column] /= weightedChannelVariance * projectedOrderTolerance;
-        }
-      }
-    }
+  const double minimumScale =
+      ((minimumScaleFactor > 0.0) ? minimumScaleFactor * LogisticPeakSlope(steepnessG) : 0.0);
+  if (jacobian && minimumScaleFactor > 0.0) {
+    (*jacobian)[1][1] = -minimumScale / (scaleC * scaleC);
+    (*jacobian)[1][2] =
+        minimumScale / scaleC *
+        (1.0 / steepnessG +
+         std::log((steepnessG - 1.0) / (steepnessG + 1.0)) / (steepnessG * steepnessG));
   }
 
   ////////////////////////////////////////////////////////////
@@ -843,13 +800,13 @@ void ProjectedOrderFitContext::Evaluate(
   }
 
   values[0] = dataObjective;
-  values[1] = (projectedOrder - fitContext->targetOrder) / fitContext->projectedOrderTolerance;
+  values[1] = minimumScale / scaleC;
   values[2] = endpointExcess / fitContext->endpointExcessLimit;
   if (jacobian) {
     for (int row = 0; row < 3; ++row) {
       for (int column = 0; column < 3; ++column) {
         if (!std::isfinite((*jacobian)[row][column])) {
-          throw std::runtime_error("ProjectedOrderLogisticJacobian: non-finite derivative");
+          throw std::runtime_error("BoundedLogisticJacobian: non-finite derivative");
         }
       }
     }

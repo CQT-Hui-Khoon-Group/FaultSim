@@ -274,14 +274,12 @@ class Experiment {
     /// @brief Fits a weighted logistic model to fault-count data with fixed asymptotes.
     ///
     /// The left asymptote is the circuit ideal for @p circuitConfig. The right asymptote is
-    /// selected from endpoint precision. Projected-order constraints are applied only when
-    /// the decoder advertises distance preservation and the estimated fault-probability
-    /// scaling leaves a suppression-order deficit. This requires at least two projected
-    /// distributions and distinct asymptotes; otherwise the ordinary logistic fit is used.
-    /// Constrained optimization starts from the ordinary fitted parameters clipped to its
-    /// bounds. The scale has a positive numerical lower bound, independent of the physical
-    /// range's expected fault counts. Both projected-order and endpoint constraints are
-    /// checked after optimization; infeasible results are rejected with constraint details.
+    /// selected from endpoint precision; unresolved observed anchors use a fixed 0.5.
+    /// When distance and fault-probability scaling imply a suppression-order deficit,
+    /// shared bounds restrict the onset and steepness and couple the minimum scale to
+    /// steepness. Fits remain constituent-specific, including parameter-dependent channels.
+    /// Bounds and endpoint constraints are checked after optimization and applied to
+    /// bootstrap fits and accepted covariance samples.
     /// The constrained optimizer uses analytic shape derivatives of the objective and constraints,
     /// with the inactive-side derivative at the logistic transition boundary.
     /// Curve samples retain their common sample index across fault counts during projection.
@@ -300,16 +298,20 @@ class Experiment {
     ///        fault-count domain as @c {k, enabled}. When disabled, the largest observed
     ///        @p faultData key is used.
     /// @param projectedFaultDistributions Physical-metric values paired with complete fault-count
-    ///        distributions used to construct logical estimates and enforce a decoder-supported
-    ///        logical order.
+    ///        distributions used to construct logical estimates. Their scaling also supplies
+    ///        metadata for shared shape bounds when no explicit exponent is provided.
     /// @param conditionalFaultDistributionSamplesByPhysicalMetric Optional bootstrap samples of
     ///        the conditional fault distribution, keyed by quantized physical-metric value.
     ///        When fitted-curve samples are available, sample counts must match and every sampled fault
     ///        count must appear in @p faultCounts. Samples are combined by their common index.
     /// @param convergenceThreshold Absolute and relative endpoint CI half-width threshold.
     ///        Zero accepts only zero-width intervals. Defaults to 0.01.
-    /// @param unweightedEndpointFidelity Optional accepted-trial average at the selected endpoint.
-    ///        Used as a fixed assumed anchor only when the estimator endpoint is unresolved.
+    /// @param faultScalingExponent Optional shared exponent alpha in E[K] ~ r^alpha.
+    ///        When omitted, estimated from projectedFaultDistributions; zero means unknown.
+    ///        This metadata never shares observations across constituents or physical strengths.
+    /// @param assumeEndpoint Whether collation verified accepted endpoint trials whose signed
+    ///        weights sum to zero. Requires an explicit endpoint and fixes its anchor at 0.5
+    ///        without treating that assumption as a measured observation.
     ///
     /// @return
     ///     - Logical estimator statistics keyed by quantized physical-metric value. Each value
@@ -328,19 +330,21 @@ class Experiment {
     ///       Bootstrap inputs are generated serially and fitted in bounded batches with the
     ///       parallel execution policy. Solver contexts are private; successes are retained in attempt
     ///       order, with the same sample count and stopping rule as serial execution.
-    ///       Missing or unresolved estimator endpoints require the unweighted accepted-trial
-    ///       average at that same fault count. This assumed anchor is fixed; its sampling
-    ///       uncertainty and signed-estimator bias are not included in the fitted bands.
-    ///       A missing explicit endpoint never borrows a smaller-k observation. The input data
-    ///       are not modified.
+    ///       Unresolved observed endpoints use a fixed 0.5 anchor. Its uncertainty and
+    ///       possible model bias are not included in the fitted bands.
+    ///       Accepted endpoints with zero signed weight sum use the same anchor when
+    ///       collation supplies assumeEndpoint. A missing explicit endpoint otherwise never
+    ///       borrows a smaller-k observation. The input data are not modified.
     ///       If covariance-based curve sampling cannot produce the required sample count,
     ///       its uncertainty contribution is omitted; endpoint-bootstrap exhaustion throws.
     ///       Accepted covariance parameters are generated serially; independent fault-count rows
     ///       are evaluated with par_unseq into preallocated storage, preserving sample alignment.
-    /// @throws std::runtime_error If projected optimization fails or insufficient valid
-    ///        endpoint bootstrap refits are available for uncertainty propagation, or an
-    ///        unresolved endpoint has no valid unweighted fallback. Also thrown when conditional
-    ///        samples cannot be paired with fitted samples by sample count or fault-count grid.
+    ///
+    /// @throws std::runtime_error If bounded optimization fails, scaling metadata are invalid,
+    ///        or insufficient valid endpoint bootstrap refits are available. Also thrown when
+    ///        assumeEndpoint has no explicit endpoint, a selected endpoint has no observation
+    ///        or verified assumption, or conditional samples cannot be paired with fitted
+    ///        samples by sample count or fault-count grid.
     ////////////////////////////////////////////////////////////
     std::tuple<std::map<std::int64_t, EstimatorStats>, std::vector<std::tuple<double, double>>, std::vector<std::vector<double>>> ModelData(
         const std::map<std::size_t, std::tuple<double, double>>& faultData,
@@ -355,7 +359,8 @@ class Experiment {
         const std::map<std::int64_t, std::vector<std::vector<std::pair<std::size_t, double>>>>&
             conditionalFaultDistributionSamplesByPhysicalMetric = {},
         double convergenceThreshold = 0.01,
-        std::optional<double> unweightedEndpointFidelity = std::nullopt) const;
+        std::optional<double> faultScalingExponent = std::nullopt,
+        bool assumeEndpoint = false) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns fault counts that still need simulation for the active noise parameter.
@@ -372,7 +377,7 @@ class Experiment {
     ///   stops early when a confidence-bounded tail lies within one percentage point of an
     ///   established constant endpoint plateau.
     ///   Max-@c k endpoints that fail the configured precision criterion are matched as
-    ///   assumed unweighted endpoints; resolved anchors retain their measured variances.
+    ///   fixed 0.5 endpoints; resolved anchors retain their measured variances.
     ///
     /// @param confidenceLevel Confidence level for fits and estimator comparisons.
     /// @param convergenceThreshold Relative change threshold for mass-mode mean changes and
@@ -531,7 +536,7 @@ class Experiment {
         double anchorVariance = 0.0;
 
         ////////////////////////////////////////////////////////////
-        /// @brief Whether the high-fault anchor uses a fixed unweighted mean instead of a resolved estimator.
+        /// @brief Whether the high-fault anchor uses a fixed 0.5 instead of a resolved estimator.
         ////////////////////////////////////////////////////////////
         bool assumedEndpoint = false;
 
@@ -575,19 +580,6 @@ class Experiment {
         ////////////////////////////////////////////////////////////
         std::size_t bisectHigh = 0;
     };
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Estimates how expected fault count scales with channel infidelity.
-    ///
-    /// Uses all valid projected distributions and lane weights `exp(-E[K])`.
-    ///
-    /// @param projectedFaultDistributions Channel infidelities paired with complete
-    ///        @c P(k) distributions.
-    /// @return Weighted log-log scaling exponent, or @c 0 when it cannot be identified.
-    ////////////////////////////////////////////////////////////
-    double ComputeFaultProbabilityScalingExponent(
-        const std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>>& projectedFaultDistributions)
-        const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the weak-noise logical suppression order guaranteed by a decoder.
@@ -642,40 +634,20 @@ class Experiment {
     /// @brief Records the adaptive curve endpoint state for one decoder/circuit curve.
     ///
     /// Looks up @c adaptiveHighK in @p faultData and retains its measured mean and variance
-    /// when the precision criterion passes; otherwise records the supplied unweighted average
-    /// as a fixed assumed endpoint. The selected anchor is retained in @p curveState.
+    /// when the precision criterion passes; otherwise records 0.5 as a fixed assumed endpoint.
+    /// The selected anchor is retained in @p curveState; an absent endpoint is not invented.
     ///
     /// @param faultData Converged mean/variance values keyed by fault count.
     /// @param curveState Adaptive curve state to update.
     /// @param confidenceLevel Confidence level for endpoint precision.
     /// @param convergenceThreshold Absolute and relative endpoint CI half-width threshold.
-    /// @param unweightedEndpointFidelity Accepted-trial average specifically at @c adaptiveHighK.
     /// @return Whether the max-@c k endpoint was available and recorded.
-    /// @throws std::runtime_error If an unresolved endpoint has no valid unweighted fallback.
     ////////////////////////////////////////////////////////////
     bool RecordAdaptiveCurveEndpoint(
         const std::map<std::size_t, std::tuple<double, double>>& faultData,
         AdaptiveCurveState& curveState,
         double confidenceLevel,
-        double convergenceThreshold,
-        std::optional<double> unweightedEndpointFidelity = std::nullopt) const;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Retrieves the accepted-trial average for one simulation endpoint.
-    ///
-    /// Uses active batch totals at the requested fault count, otherwise its saved cumulative
-    /// statistics. No other fault count is substituted and no per-stratum mean cache is built.
-    ///
-    /// @param faultCount Endpoint fault count whose average is requested.
-    /// @param decoderName Decoder associated with the accepted trials.
-    /// @param circuitConfig Circuit associated with the accepted trials.
-    /// @return Valid unweighted average, or no value when the totals are unavailable or invalid.
-    /// @throws std::runtime_error If an existing statistics file cannot be read or has an invalid layout.
-    ////////////////////////////////////////////////////////////
-    std::optional<double> GetUnweightedEndpointFidelity(
-        std::size_t faultCount,
-        const std::string& decoderName,
-        const std::string& circuitConfig) const;
+        double convergenceThreshold) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Writes current @c batchStatistics into @c convergedFaultCountResults.

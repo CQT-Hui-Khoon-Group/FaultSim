@@ -874,10 +874,14 @@ Input freshness uses paths, sizes and modification times, not content checksums;
 same-size edits preserving timestamps are not detected. Resource-directory paths
 are included in the settings, but resource-file contents are not snapshotted.
 
-Fault-count fits retain a measured right endpoint when its confidence interval
+Fault-count fits retain a measured right endpoint when its confidence-interval half-width
 meets either the absolute or relative precision criterion set by
-`ConvergenceThreshold`. An unresolved endpoint instead requires the unweighted
-accepted-trial mean at that same fault count as a fixed assumed anchor.
+`ConvergenceThreshold`. An unresolved observed endpoint instead uses **0.5** as a fixed assumed anchor.
+An endpoint with accepted trials whose signed importance weights sum exactly to zero
+also uses the **0.5** anchor: its normalized estimate is undefined, not a precise zero.
+Collation records this decision and omits that undefined observation from the exact-data
+table; raw trial data are retained. No neighbouring-point rule or near-zero threshold is used.
+A genuinely missing endpoint observation remains an error, not permission to invent an anchor.
 The assumed anchor's uncertainty is not propagated.
 A resolved endpoint with nonzero variance is propagated through bootstrap refits.
 Collation parallelizes bootstrap fits and uncertainty-curve evaluation independently
@@ -889,11 +893,43 @@ match. Avoid modifying these files externally while a run is using them.
 
 `CurveFitting = None` disables the additional
 physical-metric curve fit, not the fault-count modeling used during collation.
-When decoder-supported suppression-order constraints apply, optimization starts
-from the ordinary fault-data fit with a positive numerical lower bound on scale.
-The order calculation accumulates logistic losses directly to preserve tiny positive
-infidelities. Invalid distributions and fits violating order or endpoint constraints
-are rejected.
+Fits are constructed separately for constituent circuits before average or worst-case
+aggregation. Parameter-dependent conditional fidelities retain separate fits at each
+physical-metric value; only the fault-probability scaling metadata is shared.
+
+Let `t` be the quick-simulation ideal-fault bound, `q` the decoder-supported logical
+suppression order, and `alpha` the weighted log-log slope of expected fault count
+against channel infidelity. Scaling uses weights `exp(-E[k])` to emphasize the
+low-fault regime. When `q - alpha*(t+1) > 1e-3`, and the asymptotes differ,
+set `m = max(t+1, ceil(q/alpha))` and constrain the existing logistic shape:
+
+- `m-1-t <= B <= m-t-0.001`;
+- `q+0.9 <= G <= q+1`;
+- `C >= 6*(m-1)*h(G)`, where
+  `h(G) = (G+1)^2/(4*G) * ((G-1)/(G+1))^((G-1)/G)`.
+
+The onset bound keeps integer fault counts below `m` ideal. The coupled scale
+bound limits the maximum transition slope, allowing a broader transition as more
+fault counts are protected. These are shared calibrated bounds, not
+channel-specific tuning or a guarantee of accuracy for every noise model.
+The fit still minimizes error against its own sampled constituent data.
+Without supported distance/scaling metadata or a suppression deficit, the
+ordinary fit is retained. Nominal fits, bootstrap refits, and covariance samples
+use the same bounds and the existing normalized endpoint-excess limit of `1e-3`.
+Invalid distributions and infeasible constrained fits are rejected explicitly.
+
+Here `q = floor((d-1)/2) + 1` for the smallest applicable advertised distance of a
+distance-preserving decoder; it is not fixed to two. The current `t` instead comes
+from the quick-simulation shortcut and is zero when that shortcut is disabled or
+not supported by every configured decoder.
+
+Covariance-based uncertainty currently requires at least three fitting rows and
+2,000 valid parameter draws from at most 200,000 Gaussian proposals. If the row or
+covariance checks fail, or too few proposals satisfy the constraints, the fitted-curve
+uncertainty contribution is omitted. Its exported fault-count intervals then have zero
+width; that does not establish statistical certainty. Conditional-distribution uncertainty
+can still contribute to the projected logical estimates. Endpoint-bootstrap exhaustion
+instead raises an error.
 
 ## 🤝 Contributing
 
