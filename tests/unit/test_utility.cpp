@@ -291,10 +291,10 @@ TEST_F(UtilityTest, ShouldInvalidateDataCacheMatchesTargetForms) {
         "Mixture(1|Depolarizing|1|AmplitudeDamping)"));
     EXPECT_TRUE(ShouldInvalidateDataCache(
         "Channel",
-        "Composition(2|AmplitudeDamping|1|PauliTwirling(Unitary(Z)))"));
+        "JointComposition(2|AmplitudeDamping|1|PauliTwirling(Unitary(Z)))"));
     EXPECT_TRUE(ShouldInvalidateDataCache(
         "Channel",
-        "PauliTwirling(Composition(1|Unitary(X)|1|Unitary(Z)))"));
+        "PauliTwirling(JointComposition(1|Unitary(X)|1|Unitary(Z)))"));
 
   CLEAR_DATA_TARGETS.clear();
   CLEAR_DATA_TARGETS.insert("StochasticStabilizer(3|7)");

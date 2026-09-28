@@ -318,7 +318,7 @@ void VisualizeSweepFactorCurves(
 /// @brief Plots physical metric values against their resolved channel strengths for each active arity.
 ///
 /// The vertical axis uses achieved channel infidelity in the selected metric.
-/// For DirectComposition this is the composite infidelity, while strength is the
+/// For ScaledComposition this is the composite infidelity, while strength is the
 /// reference child infidelity. Sweep bounds are resolved separately for each arity.
 ///
 /// @param noises Noise schemes to visualize.

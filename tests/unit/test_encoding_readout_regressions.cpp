@@ -119,7 +119,7 @@ TEST(EncodingReadoutRegression, AsymmetricStructuralNoiseSupport) {
   ApplyTestPathRedirects();
   for (const auto& channel : {"Depolarizing(Z)", "Depolarizing", "Unitary(Z)", "Depolarizing(X)",
                             "Depolarizing(Y)", "Depolarizing(X:1|Y:0|Z:1000000000000)",
-                            "DirectComposition(1|Depolarizing(Z)|1|Depolarizing(X))"}) {
+                            "ScaledComposition(1|Depolarizing(Z)|1|Depolarizing(X))"}) {
     SCOPED_TRACE(channel);
     Noise noise(std::string(channel) + "[GateLevel]", {1e-4, 1e-3, 2});
     Encoding wrapper("None", "StabilizerState");

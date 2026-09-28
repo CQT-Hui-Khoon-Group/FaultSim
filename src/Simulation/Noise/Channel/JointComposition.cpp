@@ -1,16 +1,16 @@
 ////////////////////////////////////////////////////////////
-/// @file Composition.cpp
-/// @brief Implements ordered composition of registered quantum channels.
+/// @file JointComposition.cpp
+/// @brief Implements joint calibration of ordered quantum channels.
 ///
 /// This file implements recursive identifier parsing, relative-WRST child
 /// calibration, ordered channel construction, and direct final-metric solving
-/// for @c Composition.
+/// for @c JointComposition.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
-#include "Composition.hpp"
+#include "JointComposition.hpp"
 
 #include "ChannelCalculations.hpp"
 
@@ -21,12 +21,12 @@
 #include <optional>
 #include <ranges>
 
-Composition::Composition(
+JointComposition::JointComposition(
     const std::string& channelArgs,
     const std::tuple<double, double, std::size_t>& noiseRange)
     : ChannelBase(
           ConstructParameterizedIdentifier(
-              "Composition",
+              "JointComposition",
               NormalizeArgumentFormat(channelArgs)),
           noiseRange) {
   ParseArgs(
@@ -34,14 +34,14 @@ Composition::Composition(
       noiseRange);
 }
 
-std::string Composition::NormalizeArgumentFormat(
+std::string JointComposition::NormalizeArgumentFormat(
     const std::string& channelArgs) {
   const std::vector<std::string> tokens =
       SplitTopLevelTerms(RemoveWhitespace(channelArgs));
   if (tokens.size() < 4 ||
       tokens.size() % 2 != 0) {
     throw std::invalid_argument(
-        "Composition::NormalizeArgumentFormat: expected at least two ratio/channel pairs.");
+        "JointComposition::NormalizeArgumentFormat: expected at least two ratio/channel pairs.");
   }
 
   std::vector<double> ratios;
@@ -54,10 +54,10 @@ std::string Composition::NormalizeArgumentFormat(
     ratios.push_back(
         ParsePositiveFloatingPoint(
             tokens[tokenIndex],
-            "Composition component WRST-infidelity ratio"));
+            "JointComposition component WRST-infidelity ratio"));
     if (tokens[tokenIndex + 1].empty()) {
       throw std::invalid_argument(
-          "Composition::NormalizeArgumentFormat: child channel cannot be empty.");
+          "JointComposition::NormalizeArgumentFormat: child channel cannot be empty.");
     }
 
     const std::string canonicalChannel =
@@ -70,7 +70,7 @@ std::string Composition::NormalizeArgumentFormat(
             CHANNEL_SUBMODULES,
             channelType) == CHANNEL_SUBMODULES.end()) {
       throw std::invalid_argument(
-          "Composition::NormalizeArgumentFormat: unsupported child channel '" +
+          "JointComposition::NormalizeArgumentFormat: unsupported child channel '" +
           tokens[tokenIndex + 1] + "'.");
     }
     channelIdentifiers.push_back(canonicalChannel);
@@ -83,7 +83,7 @@ std::string Composition::NormalizeArgumentFormat(
   if (!std::isfinite(minimumRatio) ||
       minimumRatio <= 0.0) {
     throw std::invalid_argument(
-        "Composition::NormalizeArgumentFormat: component ratios have an invalid minimum.");
+        "JointComposition::NormalizeArgumentFormat: component ratios have an invalid minimum.");
   }
 
   std::string canonicalArgs;
@@ -95,7 +95,7 @@ std::string Composition::NormalizeArgumentFormat(
     if (!std::isfinite(normalizedRatio) ||
         normalizedRatio < 1.0) {
       throw std::invalid_argument(
-          "Composition::NormalizeArgumentFormat: normalized ratio is invalid.");
+          "JointComposition::NormalizeArgumentFormat: normalized ratio is invalid.");
     }
 
     const double nearestInteger =
@@ -122,7 +122,7 @@ std::string Composition::NormalizeArgumentFormat(
   return canonicalArgs;
 }
 
-bool Composition::IsUnitary() const {
+bool JointComposition::IsUnitary() const {
   return componentChannels.size() >= 2 &&
       std::ranges::all_of(
           componentChannels,
@@ -131,18 +131,18 @@ bool Composition::IsUnitary() const {
           });
 }
 
-std::unique_ptr<ChannelBase> Composition::Clone() const {
-  return std::make_unique<Composition>(*this);
+std::unique_ptr<ChannelBase> JointComposition::Clone() const {
+  return std::make_unique<JointComposition>(*this);
 }
 
-double Composition::ComputeChannelStrengthAtTargetInfidelity(
+double JointComposition::ComputeChannelStrengthAtTargetInfidelity(
     double targetInfidelity,
     std::size_t numQubits) const {
   if (!std::isfinite(targetInfidelity) ||
       targetInfidelity < 0.0 ||
       targetInfidelity > 1.0) {
     throw std::invalid_argument(
-        "Composition::ComputeChannelStrengthAtTargetInfidelity: target infidelity must be in [0, 1].");
+        "JointComposition::ComputeChannelStrengthAtTargetInfidelity: target infidelity must be in [0, 1].");
   }
 
   const double allowedError =
@@ -162,19 +162,19 @@ double Composition::ComputeChannelStrengthAtTargetInfidelity(
           return std::nullopt;
         }
       },
-      "Composition::ComputeChannelStrengthAtTargetInfidelity for " +
+      "JointComposition::ComputeChannelStrengthAtTargetInfidelity for " +
           GetChannelIdentifier() + " on " +
           std::to_string(numQubits) + " qubits");
 }
 
-double Composition::ComputeChannelStrengthAtTargetAverageInfidelity(
+double JointComposition::ComputeChannelStrengthAtTargetAverageInfidelity(
     double targetInfidelity,
     std::size_t numQubits) const {
   if (!std::isfinite(targetInfidelity) ||
       targetInfidelity < 0.0 ||
       targetInfidelity > 1.0) {
     throw std::invalid_argument(
-        "Composition::ComputeChannelStrengthAtTargetAverageInfidelity: target infidelity must be in [0, 1].");
+        "JointComposition::ComputeChannelStrengthAtTargetAverageInfidelity: target infidelity must be in [0, 1].");
   }
 
   const double allowedError =
@@ -194,12 +194,12 @@ double Composition::ComputeChannelStrengthAtTargetAverageInfidelity(
           return std::nullopt;
         }
       },
-      "Composition::ComputeChannelStrengthAtTargetAverageInfidelity for " +
+      "JointComposition::ComputeChannelStrengthAtTargetAverageInfidelity for " +
           GetChannelIdentifier() + " on " +
           std::to_string(numQubits) + " qubits");
 }
 
-std::vector<std::string> Composition::SplitTopLevelTerms(
+std::vector<std::string> JointComposition::SplitTopLevelTerms(
     const std::string& channelArgs) {
   std::vector<std::string> tokens;
   std::string currentToken;
@@ -212,7 +212,7 @@ std::vector<std::string> Composition::SplitTopLevelTerms(
     } else if (character == ')') {
       if (parenthesisDepth == 0) {
         throw std::invalid_argument(
-            "Composition::SplitTopLevelTerms: unmatched closing parenthesis.");
+            "JointComposition::SplitTopLevelTerms: unmatched closing parenthesis.");
       }
       --parenthesisDepth;
     } else if (character == '[') {
@@ -220,7 +220,7 @@ std::vector<std::string> Composition::SplitTopLevelTerms(
     } else if (character == ']') {
       if (bracketDepth == 0) {
         throw std::invalid_argument(
-            "Composition::SplitTopLevelTerms: unmatched closing bracket.");
+            "JointComposition::SplitTopLevelTerms: unmatched closing bracket.");
       }
       --bracketDepth;
     }
@@ -238,13 +238,13 @@ std::vector<std::string> Composition::SplitTopLevelTerms(
   if (parenthesisDepth != 0 ||
       bracketDepth != 0) {
     throw std::invalid_argument(
-        "Composition::SplitTopLevelTerms: unclosed nested channel delimiter.");
+        "JointComposition::SplitTopLevelTerms: unclosed nested channel delimiter.");
   }
   tokens.push_back(currentToken);
   return tokens;
 }
 
-std::string Composition::FormatRatio(
+std::string JointComposition::FormatRatio(
     double value) {
   char buffer[128];
   const auto result = std::to_chars(
@@ -254,12 +254,12 @@ std::string Composition::FormatRatio(
       std::chars_format::general);
   if (result.ec != std::errc{}) {
     throw std::runtime_error(
-        "Composition::FormatRatio: failed to format ratio.");
+        "JointComposition::FormatRatio: failed to format ratio.");
   }
   return std::string(buffer, result.ptr);
 }
 
-void Composition::ParseArgs(
+void JointComposition::ParseArgs(
     const std::string& channelArgs,
     const std::tuple<double, double, std::size_t>& noiseRange) {
   const std::vector<std::string> tokens =
@@ -275,17 +275,17 @@ void Composition::ParseArgs(
     componentRatios.push_back(
         ParsePositiveFloatingPoint(
             tokens.at(tokenIndex),
-            "Composition normalized component ratio"));
+            "JointComposition normalized component ratio"));
     componentChannels.emplace_back(
         tokens.at(tokenIndex + 1),
         noiseRange);
   }
 }
 
-double Composition::GetMaximumLatentStrength() const {
+double JointComposition::GetMaximumLatentStrength() const {
   if (componentRatios.size() < 2) {
     throw std::runtime_error(
-        "Composition::GetMaximumLatentStrength: channel components are not initialized.");
+        "JointComposition::GetMaximumLatentStrength: channel components are not initialized.");
   }
   const double maximumRatio =
       *std::max_element(
@@ -294,12 +294,12 @@ double Composition::GetMaximumLatentStrength() const {
   if (!std::isfinite(maximumRatio) ||
       maximumRatio <= 0.0) {
     throw std::runtime_error(
-        "Composition::GetMaximumLatentStrength: maximum component ratio is invalid.");
+        "JointComposition::GetMaximumLatentStrength: maximum component ratio is invalid.");
   }
   return 1.0 / maximumRatio;
 }
 
-std::vector<Eigen::MatrixXcd> Composition::GenerateKrausOperators(
+std::vector<Eigen::MatrixXcd> JointComposition::GenerateKrausOperators(
     double channelStrength,
     std::size_t numQubits) const {
   const double maximumLatentStrength =
@@ -312,16 +312,16 @@ std::vector<Eigen::MatrixXcd> Composition::GenerateKrausOperators(
       channelStrength >
           maximumLatentStrength + strengthTolerance) {
     throw std::invalid_argument(
-        "Composition::GenerateKrausOperators: latent strength is outside the ratio-constrained interval.");
+        "JointComposition::GenerateKrausOperators: latent strength is outside the ratio-constrained interval.");
   }
   if (numQubits == 0) {
     throw std::invalid_argument(
-        "Composition::GenerateKrausOperators: channel arity must be positive.");
+        "JointComposition::GenerateKrausOperators: channel arity must be positive.");
   }
   if (componentChannels.size() != componentRatios.size() ||
       componentChannels.size() < 2) {
     throw std::runtime_error(
-        "Composition::GenerateKrausOperators: channel components are not initialized.");
+        "JointComposition::GenerateKrausOperators: channel components are not initialized.");
   }
 
   const double boundedStrength =
@@ -344,7 +344,7 @@ std::vector<Eigen::MatrixXcd> Composition::GenerateKrausOperators(
             numQubits);
     if (childKraus.empty()) {
       throw std::runtime_error(
-          "Composition::GenerateKrausOperators: a child channel returned no Kraus operators.");
+          "JointComposition::GenerateKrausOperators: a child channel returned no Kraus operators.");
     }
 
     const double achievedChildInfidelity =
@@ -356,7 +356,7 @@ std::vector<Eigen::MatrixXcd> Composition::GenerateKrausOperators(
             achievedChildInfidelity - childTarget) >
             childMetricTolerance) {
       throw std::runtime_error(
-          "Composition::GenerateKrausOperators: a child channel did not achieve its requested WRST-infidelity ratio.");
+          "JointComposition::GenerateKrausOperators: a child channel did not achieve its requested WRST-infidelity ratio.");
     }
 
     if (operatorDimension == 0) {
@@ -373,7 +373,7 @@ std::vector<Eigen::MatrixXcd> Composition::GenerateKrausOperators(
           krausOperator.cols() != operatorDimension ||
           !krausOperator.allFinite()) {
         throw std::runtime_error(
-            "Composition::GenerateKrausOperators: child Kraus dimensions or entries are invalid.");
+            "JointComposition::GenerateKrausOperators: child Kraus dimensions or entries are invalid.");
       }
       childCompleteness +=
           krausOperator.adjoint() * krausOperator;
@@ -384,7 +384,7 @@ std::vector<Eigen::MatrixXcd> Composition::GenerateKrausOperators(
                 operatorDimension),
             1e-10)) {
       throw std::runtime_error(
-          "Composition::GenerateKrausOperators: a child Kraus representation is not trace preserving.");
+          "JointComposition::GenerateKrausOperators: a child Kraus representation is not trace preserving.");
     }
     childKrausSets.push_back(
         std::move(childKraus));
@@ -399,7 +399,7 @@ std::vector<Eigen::MatrixXcd> Composition::GenerateKrausOperators(
     for (const auto& childKraus : childKrausSets) {
       if (childKraus.size() != 1) {
         throw std::runtime_error(
-            "Composition::GenerateKrausOperators: a unitary child did not provide exactly one Kraus operator.");
+            "JointComposition::GenerateKrausOperators: a unitary child did not provide exactly one Kraus operator.");
       }
       composedUnitary *= childKraus.front();
     }
@@ -411,7 +411,7 @@ std::vector<Eigen::MatrixXcd> Composition::GenerateKrausOperators(
                 operatorDimension),
             1e-10)) {
       throw std::runtime_error(
-          "Composition::GenerateKrausOperators: completed unitary product is not unitary.");
+          "JointComposition::GenerateKrausOperators: completed unitary product is not unitary.");
     }
     composedKrausOperators.push_back(
         std::move(composedUnitary));
@@ -429,13 +429,13 @@ std::vector<Eigen::MatrixXcd> Composition::GenerateKrausOperators(
           childPtm.cols() != ptmDimension ||
           !childPtm.allFinite()) {
         throw std::runtime_error(
-            "Composition::GenerateKrausOperators: child PTM dimensions or entries are invalid.");
+            "JointComposition::GenerateKrausOperators: child PTM dimensions or entries are invalid.");
       }
       composedPtm *= childPtm;
     }
     if (!composedPtm.allFinite()) {
       throw std::runtime_error(
-          "Composition::GenerateKrausOperators: completed PTM contains nonfinite entries.");
+          "JointComposition::GenerateKrausOperators: completed PTM contains nonfinite entries.");
     }
     composedKrausOperators =
         ConstructKrausFromChoi(
@@ -452,7 +452,7 @@ std::vector<Eigen::MatrixXcd> Composition::GenerateKrausOperators(
         krausOperator.cols() != operatorDimension ||
         !krausOperator.allFinite()) {
       throw std::runtime_error(
-          "Composition::GenerateKrausOperators: completed Kraus dimensions or entries are invalid.");
+          "JointComposition::GenerateKrausOperators: completed Kraus dimensions or entries are invalid.");
     }
     completeness +=
         krausOperator.adjoint() * krausOperator;
@@ -463,7 +463,7 @@ std::vector<Eigen::MatrixXcd> Composition::GenerateKrausOperators(
               operatorDimension),
           1e-10)) {
     throw std::runtime_error(
-        "Composition::GenerateKrausOperators: completed Kraus representation is not trace preserving.");
+        "JointComposition::GenerateKrausOperators: completed Kraus representation is not trace preserving.");
   }
   return composedKrausOperators;
 }

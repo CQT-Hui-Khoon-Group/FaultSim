@@ -57,7 +57,7 @@ FaultSim/
 │       │   │   ├── ChannelBase.hpp
 │       │   │   ├── Depolarizing.hpp
 │       │   │   ├── AmplitudeDamping.hpp
-│       │   │   ├── Composition.hpp
+│       │   │   ├── JointComposition.hpp
 │       │   │   ├── PauliTwirling.hpp
 │       │   │   ├── Nonunitary.hpp
 │       │   │   └── Unitary.hpp
@@ -136,8 +136,8 @@ The noise system models quantum noise with two components:
 - **`NonunitaryWithDilutedUnitaryKraus`**: Fixed-angle random-unitary errors diluted by an identity branch
 - **`StochasticStabilizer`**: Persisted nonnegative stabilizer-channel mixtures with exact sampling distributions
 - **`Mixture`**: Recursively weighted convex mixtures of registered channels
-- **`Composition`**: Ordered compositions whose positive constants set relative child WRST infidelities
-- **`DirectComposition`**: Argument-order compositions at unnormalized reference-child infidelities; not an alias for `Composition`
+- **`JointComposition`**: Right-to-left composition, jointly calibrated to the requested composite infidelity while preserving relative child WRST infidelities
+- **`ScaledComposition`**: Left-to-right composition at multiplier-scaled reference-child infidelities; the resulting composite infidelity is measured rather than fixed to that reference
 - **`PauliTwirling`**: Pauli-twirled channel approximations
 
 #### Localization (`src/Simulation/Noise/Localization/`)
@@ -417,10 +417,17 @@ ClearData =
 
 Ordered channel composition uses alternating relative-WRST ratios and complete
 child identifiers. For example,
-`Composition(2|AmplitudeDamping|1|Unitary(Z))` applies `Unitary(Z)` first and
+`JointComposition(2|AmplitudeDamping|1|Unitary(Z))` applies `Unitary(Z)` first and
 then `AmplitudeDamping`, with child WRST infidelities in a fixed `2:1` ratio.
 The ratios do not multiply channel matrices; FaultSim calibrates their common
 scale so the completed composition reaches the configured physical metric.
+`JointComposition` applies the rightmost child first; `ScaledComposition` applies
+the leftmost child first. Their distinct execution orders are intentional and unchanged.
+These are the current channel identifiers; older identifiers are not accepted as aliases.
+The previous names were `Composition` (now `JointComposition`) and
+`DirectComposition` (now `ScaledComposition`).
+Update saved configuration strings before reuse. Identifier-keyed cache/data paths also
+use the new names; existing directories are not automatically migrated or deleted.
 
 `NoisePlacement` accepts `Before` or `After` and defaults to `After` when omitted.
 It controls noise around ordinary operations. At locations selected as noisy, reset
@@ -453,7 +460,7 @@ disabled, each CNOT operand receives one composed one-qubit channel. Saved fault
 identify the localized target and operation; replay also retains the trial seed.
 
 The same channel can be selected directly:
-`DirectComposition(0.5|AmplitudeDamping|1|Depolarizing)[GateLevel]`.
+`ScaledComposition(0.5|AmplitudeDamping|1|Depolarizing)[GateLevel]`.
 Multipliers are not normalized, and child order and repetitions are preserved.
 Its scalar strength is the reference child infidelity `s`; its actual composite
 infidelity is computed from the resulting channel, without rescaling the children.
@@ -461,7 +468,7 @@ infidelity is computed from the resulting channel, without rescaling the childre
 `r` on the initial numerically increasing strength branch. Out-of-branch requests
 are rejected rather than silently choosing a different construction. The configured
 physical metric supplies the child metric; an explicit `AVG|` or `WRST|` prefix
-inside `DirectComposition(...)` fixes it in the channel identifier and must match the
+inside `ScaledComposition(...)` fixes it in the channel identifier and must match the
 configured physical metric when used in localization. Only one- and two-qubit
 compositions are supported by both direct QuEST backends, including Kraus trajectories in StateVector.
 

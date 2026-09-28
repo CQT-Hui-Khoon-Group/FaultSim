@@ -347,7 +347,7 @@ TEST_F(StateVectorTest, KrausEnsemblesMatchDensityMatrix) {
   for (const auto& [scheme, infidelity] : std::vector<std::pair<std::string, double>>{
            {"AmplitudeDamping", 0.1}, {"Depolarizing", 0.1},
            {"Mixture(1|AmplitudeDamping|1|Unitary(Z))", 0.1},
-           {"DirectComposition(1|AmplitudeDamping|0.5|Unitary(Z))", 0.1},
+           {"ScaledComposition(1|AmplitudeDamping|0.5|Unitary(Z))", 0.1},
            {"NonunitaryWithDilutedUnitaryKraus(2|74012|PI/4)", 0.05},
            {"StochasticStabilizer(2|95070)", 0.1}}) {
     for (const auto placement : {NoisePlacement::before, NoisePlacement::after}) {

@@ -12,7 +12,7 @@
 /// - NonunitaryWithDilutedUnitaryKraus channel with fixed-angle identity dilution
 /// - StochasticStabilizer channel with persisted nonnegative stabilizer mixtures
 /// - Mixture channel with recursively composed weighted child channels
-/// - Composition channel with ordered relative-infidelity child channels
+/// - JointComposition channel with ordered relative-infidelity child channels
 /// - Channel parameter parsing and validation
 /// - Channel-specific mathematical properties
 ///
@@ -33,7 +33,7 @@
 #include <Simulation/Noise/Channel/NonunitaryWithUnitaryKraus.hpp>
 #include <Simulation/Noise/Channel/StochasticStabilizer.hpp>
 #include <Simulation/Noise/Channel/Mixture.hpp>
-#include <Simulation/Noise/Channel/Composition.hpp>
+#include <Simulation/Noise/Channel/JointComposition.hpp>
 #include <Simulation/Noise/Channel/PauliTwirling.hpp>
 #include <Simulation/Noise/Channel/ChannelBase.hpp>
 #include <Simulation/Noise/Channel/ChannelCalculations.hpp>
@@ -2515,7 +2515,7 @@ TEST_F(ChannelImplementationsStandaloneTest, NestedApproximateDistributionCaches
     const std::vector<std::string> wrappedChannels = {
         "PauliTwirling(AmplitudeDamping)",
         "Mixture(2|Depolarizing|1|Unitary(Z))",
-        "Composition(2|AmplitudeDamping|1|Unitary(Z))"};
+        "JointComposition(2|AmplitudeDamping|1|Unitary(Z))"};
 
   for (const std::string& channelIdentifier : wrappedChannels) {
     Channel channel(channelIdentifier, noiseRange);
@@ -3383,36 +3383,36 @@ TEST_F(MixedUnitaryChannelTest, MixtureMetricVerificationAcrossComponentFamilies
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Composition identifiers preserve order, normalize ratios, and reject malformed inputs.
+/// @brief JointComposition identifiers preserve order, normalize ratios, and reject malformed inputs.
 ////////////////////////////////////////////////////////////
-TEST_F(MixedUnitaryChannelTest, CompositionNormalizationFactoryAndClone) {
+TEST_F(MixedUnitaryChannelTest, JointCompositionNormalizationFactoryAndClone) {
     const std::string canonicalComposition =
         "2|AmplitudeDamping|1|Unitary(Z)";
     EXPECT_EQ(
-        Composition::NormalizeArgumentFormat(
+        JointComposition::NormalizeArgumentFormat(
             " 4 | AmplitudeDamping | 2 | Unitary(z) "),
         canonicalComposition);
     EXPECT_EQ(
-        Composition::NormalizeArgumentFormat(
+        JointComposition::NormalizeArgumentFormat(
             "0.2|AmplitudeDamping|0.1|Unitary(Z)"),
         canonicalComposition);
     EXPECT_EQ(
-        Composition::NormalizeArgumentFormat(
+        JointComposition::NormalizeArgumentFormat(
             "1|Unitary(Z)|2|AmplitudeDamping"),
         "1|Unitary(Z)|2|AmplitudeDamping");
     EXPECT_EQ(
-        Composition::NormalizeArgumentFormat(
+        JointComposition::NormalizeArgumentFormat(
             "1|Unitary(Z)|1|Unitary(Z)"),
         "1|Unitary(Z)|1|Unitary(Z)");
     EXPECT_NE(
-        Composition::NormalizeArgumentFormat(
+        JointComposition::NormalizeArgumentFormat(
             "2|AmplitudeDamping|1|Unitary(Z)"),
-        Composition::NormalizeArgumentFormat(
+        JointComposition::NormalizeArgumentFormat(
             "1|Unitary(Z)|2|AmplitudeDamping"));
 
     EXPECT_NO_THROW(
         (void)Channel::ConstructChannelIdentifier(
-            "Composition(1|Composition(2|Unitary(X)|1|Unitary(Z))|1|Mixture(1|AmplitudeDamping|1|Depolarizing))"));
+            "JointComposition(1|JointComposition(2|Unitary(X)|1|Unitary(Z))|1|Mixture(1|AmplitudeDamping|1|Depolarizing))"));
 
     for (const std::string& invalidArgs : {
              std::string(""),
@@ -3426,7 +3426,7 @@ TEST_F(MixedUnitaryChannelTest, CompositionNormalizationFactoryAndClone) {
              std::string("1|UnknownChannel|1|Unitary(Z)"),
              std::string("1|AmplitudeDamping|1|Unitary(Z")}) {
         EXPECT_THROW(
-            Composition::NormalizeArgumentFormat(invalidArgs),
+            JointComposition::NormalizeArgumentFormat(invalidArgs),
             std::invalid_argument)
             << invalidArgs;
     }
@@ -3437,11 +3437,11 @@ TEST_F(MixedUnitaryChannelTest, CompositionNormalizationFactoryAndClone) {
     const std::tuple<double, double, std::size_t> noiseRange =
         {1e-6, 1e-1, 7};
     Channel composition(
-        "Composition(4|AmplitudeDamping|2|Unitary(z))",
+        "JointComposition(4|AmplitudeDamping|2|Unitary(z))",
         noiseRange);
     EXPECT_EQ(
         composition().GetChannelIdentifier(),
-        "Composition(" + canonicalComposition + ")");
+        "JointComposition(" + canonicalComposition + ")");
     EXPECT_EQ(
         composition().Clone()->GetChannelIdentifier(),
         composition().GetChannelIdentifier());
@@ -3457,13 +3457,13 @@ TEST_F(MixedUnitaryChannelTest, CompositionNormalizationFactoryAndClone) {
 ////////////////////////////////////////////////////////////
 /// @brief One- and two-qubit compositions match direct ordered PTM and state evolution.
 ////////////////////////////////////////////////////////////
-TEST_F(MixedUnitaryChannelTest, CompositionMatchesOrderedChildChannels) {
+TEST_F(MixedUnitaryChannelTest, JointCompositionMatchesOrderedChildChannels) {
     TestChannelImplementationsScopedResourcesPath scopedResources(
         std::filesystem::temp_directory_path() /
         "FaultSimCompositionDirectConstruction");
     const std::tuple<double, double, std::size_t> noiseRange =
         {1e-8, 1e-1, 9};
-    Composition composition(
+    JointComposition composition(
         "2|AmplitudeDamping|1|Unitary(X)",
         noiseRange);
     AmplitudeDamping amplitudeDamping(
@@ -3500,7 +3500,7 @@ TEST_F(MixedUnitaryChannelTest, CompositionMatchesOrderedChildChannels) {
                 numQubits);
         ExpectKrausCompletenessIdentity(
             composedKraus,
-            "Composition direct construction",
+            "JointComposition direct construction",
             1e-10);
         const Eigen::MatrixXd expectedPtm =
             ComputePauliTransferMatrix(dampingKraus) *
@@ -3580,18 +3580,18 @@ TEST_F(MixedUnitaryChannelTest, CompositionMatchesOrderedChildChannels) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Composition order is noncommutative and unitary products retain one Kraus operator.
+/// @brief JointComposition order is noncommutative and unitary products retain one Kraus operator.
 ////////////////////////////////////////////////////////////
-TEST_F(MixedUnitaryChannelTest, CompositionOrderUnitaryClassificationAndFirstCrossing) {
+TEST_F(MixedUnitaryChannelTest, JointCompositionOrderUnitaryClassificationAndFirstCrossing) {
     TestChannelImplementationsScopedResourcesPath scopedResources(
         std::filesystem::temp_directory_path() /
         "FaultSimCompositionUnitaryOrder");
     const std::tuple<double, double, std::size_t> noiseRange =
         {1e-6, 1e-1, 9};
-    Composition zxComposition(
+    JointComposition zxComposition(
         "1|Unitary(Z)|1|Unitary(X)",
         noiseRange);
-    Composition xzComposition(
+    JointComposition xzComposition(
         "1|Unitary(X)|1|Unitary(Z)",
         noiseRange);
     ChannelBase& zxBase = zxComposition;
@@ -3653,20 +3653,20 @@ TEST_F(MixedUnitaryChannelTest, CompositionOrderUnitaryClassificationAndFirstCro
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Composition integrates with direct simulators and inherited decompositions.
+/// @brief JointComposition integrates with direct simulators and inherited decompositions.
 ////////////////////////////////////////////////////////////
-TEST_F(MixedUnitaryChannelTest, CompositionBackendDecompositionAndNestedIntegration) {
+TEST_F(MixedUnitaryChannelTest, JointCompositionBackendDecompositionAndNestedIntegration) {
     TestChannelImplementationsScopedResourcesPath scopedResources(
         std::filesystem::temp_directory_path() /
         "FaultSimCompositionBackends");
     const std::tuple<double, double, std::size_t> noiseRange =
         {1e-3, 1e-3, 1};
     Noise unitaryNoise(
-        "Composition(1|Unitary(Z)|1|Unitary(X))[CircuitLevel]",
+        "JointComposition(1|Unitary(Z)|1|Unitary(X))[CircuitLevel]",
         noiseRange,
         "ChannelInfidelity(WRST)");
     Noise nonunitaryNoise(
-        "Composition(2|AmplitudeDamping|1|Unitary(Z))[CircuitLevel]",
+        "JointComposition(2|AmplitudeDamping|1|Unitary(Z))[CircuitLevel]",
         noiseRange,
         "ChannelInfidelity(WRST)");
     EXPECT_FALSE(unitaryNoise.ContainsNonunitaryEffects());
@@ -3697,10 +3697,10 @@ TEST_F(MixedUnitaryChannelTest, CompositionBackendDecompositionAndNestedIntegrat
             0.05));
 
     Channel nestedMixture(
-        "Mixture(1|Composition(2|AmplitudeDamping|1|Unitary(Z))|1|Depolarizing)",
+        "Mixture(1|JointComposition(2|AmplitudeDamping|1|Unitary(Z))|1|Depolarizing)",
         noiseRange);
     Channel twirledComposition(
-        "PauliTwirling(Composition(1|Unitary(Z)|1|Unitary(X)))",
+        "PauliTwirling(JointComposition(1|Unitary(Z)|1|Unitary(X)))",
         noiseRange);
     EXPECT_NO_THROW(
         (void)nestedMixture().GetKrausOperators(
@@ -3715,22 +3715,22 @@ TEST_F(MixedUnitaryChannelTest, CompositionBackendDecompositionAndNestedIntegrat
         {{"H", {{0}}}}};
     const std::unordered_map<std::string, CircuitLayout>
         circuitLayouts = {
-            {"CompositionBackend", layout}};
+            {"JointCompositionBackend", layout}};
     const std::unordered_map<
         PauliEigenstate,
         std::vector<std::pair<PauliOperator, std::string>>>
         initObs = {
             {PauliEigenstate{},
              {{PauliOperator{false, {{{0}, 'Z'}}},
-               "CompositionBackend"}}}};
+               "JointCompositionBackend"}}}};
 
     for (const std::pair<std::string, std::string>& backendCase : {
              std::pair<std::string, std::string>{
                  "StateVector",
-                 "Composition(1|Unitary(Z)|1|Unitary(X))[CircuitLevel]"},
+                 "JointComposition(1|Unitary(Z)|1|Unitary(X))[CircuitLevel]"},
              std::pair<std::string, std::string>{
                  "DensityMatrix",
-                 "Composition(2|AmplitudeDamping|1|Unitary(Z))[CircuitLevel]"}}) {
+                 "JointComposition(2|AmplitudeDamping|1|Unitary(Z))[CircuitLevel]"}}) {
         Noise backendNoise(
             backendCase.second,
             noiseRange,
@@ -3766,7 +3766,7 @@ TEST_F(MixedUnitaryChannelTest, CompositionBackendDecompositionAndNestedIntegrat
     }
 
     Noise trajectoryNoise(
-        "Composition(2|AmplitudeDamping|1|Unitary(Z))[CircuitLevel]",
+        "JointComposition(2|AmplitudeDamping|1|Unitary(Z))[CircuitLevel]",
         noiseRange,
         "ChannelInfidelity(WRST)");
     Encoding trajectoryEncoding(
@@ -3799,18 +3799,18 @@ TEST_F(MixedUnitaryChannelTest, CompositionBackendDecompositionAndNestedIntegrat
 ////////////////////////////////////////////////////////////
 /// @brief Final direct metrics are calibrated across representative composition families.
 ////////////////////////////////////////////////////////////
-TEST_F(MixedUnitaryChannelTest, CompositionMetricVerificationAcrossComponentFamilies) {
+TEST_F(MixedUnitaryChannelTest, JointCompositionMetricVerificationAcrossComponentFamilies) {
     TestChannelImplementationsScopedResourcesPath scopedResources(
         std::filesystem::temp_directory_path() /
         "FaultSimCompositionMetricFamilies");
     const std::tuple<double, double, std::size_t> noiseRange =
         {1e-6, 1e-1, 7};
     const std::vector<std::pair<std::string, bool>> cases = {
-        {"Composition(2|AmplitudeDamping|1|Unitary(Z))", false},
-        {"Composition(1|Depolarizing|2|Unitary(Z))", false},
-        {"Composition(1|Nonunitary(2|0)|1|Unitary(Z))", false},
-        {"Composition(1|Unitary(Z)|1|Unitary(X))", true},
-        {"Composition(1|Mixture(1|AmplitudeDamping|1|Depolarizing)|1|Unitary(Y))", false}};
+        {"JointComposition(2|AmplitudeDamping|1|Unitary(Z))", false},
+        {"JointComposition(1|Depolarizing|2|Unitary(Z))", false},
+        {"JointComposition(1|Nonunitary(2|0)|1|Unitary(Z))", false},
+        {"JointComposition(1|Unitary(Z)|1|Unitary(X))", true},
+        {"JointComposition(1|Mixture(1|AmplitudeDamping|1|Depolarizing)|1|Unitary(Y))", false}};
 
     constexpr double requestedWrst = 1e-3;
     for (const auto& [identifier, expectedUnitary] : cases) {

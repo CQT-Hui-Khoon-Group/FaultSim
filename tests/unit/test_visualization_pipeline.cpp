@@ -1189,8 +1189,8 @@ TEST_F(VisualizationPipelineTest, ChannelStrength_RealChannel) {
 ////////////////////////////////////////////////////////////
 /// @brief Verify strength plots use achieved composite infidelity rather than child reference values.
 ////////////////////////////////////////////////////////////
-TEST_F(VisualizationPipelineTest, DirectCompositionStrengthUsesAchievedInfidelity) {
-  const std::string scheme = "DirectComposition(1|Depolarizing|2|Depolarizing)[GateLevel]";
+TEST_F(VisualizationPipelineTest, ScaledCompositionStrengthUsesAchievedInfidelity) {
+  const std::string scheme = "ScaledComposition(1|Depolarizing|2|Depolarizing)[GateLevel]";
   for (const std::string metric : {"ChannelInfidelity(WRST)", "ChannelInfidelity(AVG)"}) {
     ASSERT_NO_THROW(TestVisualizationPipelineRunVisualizationQuiet(
         [&] { VisualizeChannelStrength({scheme}, 0.001, 0.002, 2, metric, "svg", 0.0, TEST_PLOT_DARK_MODE); }));

@@ -1,22 +1,22 @@
 ////////////////////////////////////////////////////////////
-/// @file Composition.hpp
+/// @file JointComposition.hpp
 /// @brief Defines ordered composition of registered quantum channels.
 ///
 /// A composition identifier contains alternating positive relative WRST
 /// infidelities and recursively parsed child identifiers, for example
-/// `Composition(2|AmplitudeDamping|1|Unitary(Z))`.
+/// `JointComposition(2|AmplitudeDamping|1|Unitary(Z))`.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
-#ifndef COMPOSITION_HPP
-#define COMPOSITION_HPP
+#ifndef JOINT_COMPOSITION_HPP
+#define JOINT_COMPOSITION_HPP
 
 #include "Channel.hpp"
 
 ////////////////////////////////////////////////////////////
-/// @class Composition
+/// @class JointComposition
 /// @brief Composes registered channels at fixed relative WRST infidelities.
 ///
 /// For positive ratios @f$a_i@f$ and latent strength @f$s@f$, the channel is
@@ -29,7 +29,7 @@
 /// never scale a child channel's Kraus operators or transfer matrix. The
 /// completed channel is calibrated directly to the requested outer metric.
 ////////////////////////////////////////////////////////////
-class Composition : public ChannelBase {
+class JointComposition : public ChannelBase {
   public:
     ////////////////////////////////////////////////////////////
     /// @brief Constructs an ordered composition from ratio/channel pairs.
@@ -38,7 +38,7 @@ class Composition : public ChannelBase {
     ///        `a1|Channel1|a2|Channel2|...`.
     /// @param noiseRange Configured physical noise-parameter range.
     ////////////////////////////////////////////////////////////
-    Composition(
+    JointComposition(
         const std::string& channelArgs,
         const std::tuple<double, double, std::size_t>& noiseRange);
 
@@ -161,4 +161,4 @@ class Composition : public ChannelBase {
     std::vector<Channel> componentChannels;
 };
 
-#endif  // COMPOSITION_HPP
+#endif  // JOINT_COMPOSITION_HPP
