@@ -14,9 +14,11 @@
 #define FOURTWOTWOCODE_HPP
 
 #include "ErrorCorrectionCodeBase.hpp"
+#include <Simulation/Numerics/FidelityFitting.hpp>
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <unordered_map>
 #include <vector>
 
@@ -53,6 +55,41 @@ struct FourTwoTwoSyndromeMeasurementRecord {
 ////////////////////////////////////////////////////////////
 class FourTwoTwoCode : public ErrorCorrectionCodeBase {
   public:
+    ////////////////////////////////////////////////////////////
+    /// @brief Interpolates measured proposal acceptance with a shape-preserving cubic (PCHIP).
+    ///
+    /// Anchors zero-fault acceptance at one, ignores zero-attempt observations, and
+    /// preserves local rises, falls, and plateaus without overshoot between knots.
+    /// Beyond the last observed fault count, holds its acceptance fraction constant;
+    /// this boundary convention is not an inferred physical asymptote. Sparse knots
+    /// do not establish unsampled tail behavior. No predictor uncertainty is propagated.
+    ///
+    /// @param args Encoding arguments; must be empty for this parameter-free code.
+    /// @param circuitConfig Concrete constituent circuit identifier.
+    /// @param successesByFaultCount Accepted proposal counts keyed by sampled fault count.
+    /// @param trialsByFaultCount Corresponding total proposal counts, including rejections.
+    /// @return Bounded acceptance probability as a function of fault count.
+    /// @throws std::invalid_argument If counts are inconsistent, duplicated, non-finite,
+    ///         or contain no positive-fault observation with positive attempts.
+    ////////////////////////////////////////////////////////////
+    static std::function<double(std::size_t)> GetAcceptancePredictor(
+        const std::string& args,
+        const std::string& circuitConfig,
+        const std::vector<std::pair<std::size_t, double>>& successesByFaultCount,
+        const std::vector<std::pair<std::size_t, double>>& trialsByFaultCount);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Fits conditional fidelity using the shared error-correction logistic policy.
+    ///
+    /// Retains the correction/scaling bounds, endpoint selection, and joint uncertainty
+    /// procedure used by the other error-correcting encodings.
+    ///
+    /// @param args Canonical encoding arguments; correction metadata is supplied in request.
+    /// @param request Estimator observations, correction metadata, and uncertainty settings.
+    /// @return Nominal fidelity and aligned uncertainty predictions.
+    ////////////////////////////////////////////////////////////
+    static FidelityPredictor GetFidelityPredictor(const std::string& args, const FidelityFitRequest& request);
+
     /// @brief Constructs the parameter-free code.
     /// @param encodingArgs Text inside optional parentheses; must be empty.
     /// @param simulatorIdentifier Simulator backend identifier.
@@ -90,11 +127,13 @@ class FourTwoTwoCode : public ErrorCorrectionCodeBase {
     /// @param decoding Decoder registry; only Native is supported.
     /// @param state State after destructive measurement.
     /// @param observable Requested logical observable.
+    /// @param initialization Preparation reference; configured readout metadata determines the axes.
     /// @return Native logical measurement register.
     std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>> DecodeLogicalRegisters(
         Decoding& decoding,
         const Simulator& state,
-        const PauliOperator& observable) override;
+        const PauliOperator& observable,
+        const PauliEigenstate& initialization = {}) override;
 
     /// @brief Evaluates the exact projector onto both replicated logical eigenspaces.
     /// @param decoding Decoder registry; only Native is supported.

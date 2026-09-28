@@ -5,7 +5,7 @@
 /// This file contains the implementation of the Random class methods,
 /// which implements random Clifford quantum circuit generation for FaultSim simulations.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -34,7 +34,17 @@ Random::Random(
     const bool quickSimulation,
     const NoisePlacement noisePlacement,
     const double decompositionApproximationTolerance)
-    : CircuitBase(circuitIdentifier, noiseScheme, noiseRange, physicalMetric, encodingScheme, decoderNames, simulatorIdentifier, quickSimulation, noisePlacement, decompositionApproximationTolerance) {
+    : CircuitBase(
+          circuitIdentifier,
+          noiseScheme,
+          noiseRange,
+          physicalMetric,
+          encodingScheme,
+          decoderNames,
+          simulatorIdentifier,
+          quickSimulation,
+          noisePlacement,
+          decompositionApproximationTolerance) {
   auto [_, randomConfig] = ParseParameterizedIdentifier(circuitIdentifier);
 
   const auto componentCircuitConfigs = GetComponentCircuitConfigurations(randomConfig);
@@ -98,17 +108,20 @@ Random::Random(
     if (noisyInitializations) {
       const auto initOperation = INITIALIZATION_OPERATIONS.at("+Z");
       InstructionCycle initializationCycle;
-      initializationCycle[initOperation].insert(initializationCycle[initOperation].end(), logicalQubits.begin(), logicalQubits.end());
+      initializationCycle[initOperation].insert(
+          initializationCycle[initOperation].end(), logicalQubits.begin(), logicalQubits.end());
       circuitLayout.insert(circuitLayout.begin(), std::move(initializationCycle));
     }
 
     initalStateObservableConfigs[initializationEigen].emplace_back(observableOp, componentCircuitConfig);
   }
-  
+
   if (anyNoisyInitializations || anyNoisyObservables) {
     if (componentCircuitLayouts.size() != 1) {
-      throw std::invalid_argument("Random: Invalid circuit configuration when noisy initializations or observables are "
-          " present: " + circuitIdentifier + " with " + noiseScheme + " noise scheme");
+      throw std::invalid_argument(
+          "Random: Invalid circuit configuration when noisy initializations or observables are "
+          " present: " +
+          circuitIdentifier + " with " + noiseScheme + " noise scheme");
     }
   }
 
@@ -121,8 +134,7 @@ Random::Random(
       declaredLogicalQubitCount);
 }
 
-std::string Random::NormalizeArgumentFormat(
-    const std::string& randomConfig) {
+std::string Random::NormalizeArgumentFormat(const std::string& randomConfig) {
   auto configArgs = SplitStringEveryDelimiter(randomConfig, '|');
   if (configArgs.empty()) {
     throw std::invalid_argument("Random: Invalid circuit configuration : " + randomConfig);
@@ -159,8 +171,7 @@ std::string Random::NormalizeArgumentFormat(
   return JoinStrings(configArgs, "|");
 }
 
-std::vector<std::string> Random::GetComponentCircuitConfigurations(
-    const std::string& randomConfig) {
+std::vector<std::string> Random::GetComponentCircuitConfigurations(const std::string& randomConfig) {
   std::vector<std::string> componentCircuitConfigs;
   auto configArgs = SplitStringEveryDelimiter(randomConfig, '|');
   if (configArgs.empty()) {
@@ -207,17 +218,13 @@ std::vector<std::string> Random::GetComponentCircuitConfigurations(
   return componentCircuitConfigs;
 }
 
-std::pair<std::size_t, std::size_t> Random::GetLogicalQubitAndGateCount(
-    const std::string& randomConfig) {
-  const auto [circuitLayout, numQubits, depth] =
-      GetRandomCircuit(ParseAttributes(randomConfig));
+std::pair<std::size_t, std::size_t> Random::GetLogicalQubitAndGateCount(const std::string& randomConfig) {
+  const auto [circuitLayout, numQubits, depth] = GetRandomCircuit(ParseAttributes(randomConfig));
   (void)depth;
   return {numQubits, CountCircuitGates(circuitLayout)};
 }
 
-bool Random::HasSPAMErrors(
-    const std::string& randomArgs,
-    Noise& noise) {
+bool Random::HasSPAMErrors(const std::string& randomArgs, Noise& noise) {
   auto [circuitLayout, numQubits, depth] = GetRandomCircuit(ParseAttributes(randomArgs));
 
   (void)depth;
@@ -239,9 +246,7 @@ bool Random::HasSPAMErrors(
   return false;
 }
 
-bool Random::ComponentsShareCircuitBody(
-    const std::string& randomConfig,
-    Noise& noise) {
+bool Random::ComponentsShareCircuitBody(const std::string& randomConfig, Noise& noise) {
   (void)(randomConfig);
   (void)(noise);
   return false;
@@ -326,8 +331,7 @@ CircuitLayout Random::GenerateRandomUniformCliffordCircuit(
       }
       if (chooseTwoQubit && enforceNearestNeighbor) {
         const std::uint64_t qi = q;
-        if (occupied[(qi + numQubits - 1U) % numQubits] &&
-            occupied[(qi + 1U) % numQubits]) {
+        if (occupied[(qi + numQubits - 1U) % numQubits] && occupied[(qi + 1U) % numQubits]) {
           chooseTwoQubit = false;
         }
       }
@@ -363,7 +367,7 @@ CircuitLayout Random::GenerateRandomUniformCliffordCircuit(
           std::uniform_int_distribution<std::size_t> partnerPick(0, candidates.size() - 1);
           std::vector<std::uint64_t> vectorizedCandidates(candidates.begin(), candidates.end());
           const std::uint64_t r = vectorizedCandidates[partnerPick(rng)];
-          bool qIsControl = coin(rng) < 0.5;
+          bool qIsControl = (coin(rng) < 0.5);
           if (qIsControl) {
             cycle["CNOT"].push_back(EncodeFlatQubitIndex(q));
             cycle["CNOT"].push_back(EncodeFlatQubitIndex(r));
@@ -382,9 +386,7 @@ CircuitLayout Random::GenerateRandomUniformCliffordCircuit(
   return circuitLayout;
 }
 
-CircuitLayout Random::GenerateBrickworkCliffordCircuit(
-    std::uint64_t numQubits,
-    std::uint64_t circuitDepth) {
+CircuitLayout Random::GenerateBrickworkCliffordCircuit(std::uint64_t numQubits, std::uint64_t circuitDepth) {
   if (numQubits == 0U) {
     throw std::invalid_argument("Random(Brickwork): numQubits must be >0\n");
   }
@@ -408,7 +410,7 @@ CircuitLayout Random::GenerateBrickworkCliffordCircuit(
       circuitLayout.push_back(std::move(sqCycle));
     } else {
       InstructionCycle cxCycle;
-      const std::uint64_t start = ((layer / 2U) % 2U == 0U) ? 0U : 1U;
+      const std::uint64_t start = (((layer / 2U) % 2U == 0U) ? 0U : 1U);
       for (std::uint64_t qi = start; qi < numQubits; qi += 2U) {
         if (start == 0U && (numQubits % 2U == 1U) && qi == numQubits - 1U) {
           continue;
@@ -425,8 +427,7 @@ CircuitLayout Random::GenerateBrickworkCliffordCircuit(
   return circuitLayout;
 }
 
-std::vector<std::pair<std::string, std::string>> Random::ParseAttributes(
-    const std::string& randomConfig) {
+std::vector<std::pair<std::string, std::string>> Random::ParseAttributes(const std::string& randomConfig) {
   std::vector<std::pair<std::string, std::string>> attributes;
   std::vector<std::string> fields = SplitStringEveryDelimiter(randomConfig, '|');
   if (fields.empty()) {
@@ -560,9 +561,7 @@ std::vector<std::uint64_t> Random::ExpandIntegerField(
 
   const std::uint64_t start = ParseUInt64(parts[0], "Random " + fieldName + " range start");
   const std::uint64_t end = ParseUInt64(parts[1], "Random " + fieldName + " range end");
-  const std::uint64_t step = (parts.size() == 3)
-      ? ParseUInt64(parts[2], "Random " + fieldName + " range step")
-      : 1;
+  const std::uint64_t step = ((parts.size() == 3) ? ParseUInt64(parts[2], "Random " + fieldName + " range step") : 1);
 
   if (step == 0 || start > end) {
     throw std::invalid_argument("Random: Invalid " + fieldName + " range: " + field);
@@ -579,10 +578,7 @@ std::vector<std::uint64_t> Random::ExpandIntegerField(
   return values;
 }
 
-std::string Random::NormalizeIntegerField(
-    const std::string& field,
-    const std::string& fieldName,
-    bool allowStep) {
+std::string Random::NormalizeIntegerField(const std::string& field, const std::string& fieldName, bool allowStep) {
   const auto parts = SplitStringEveryDelimiter(field, ':');
   if (parts.size() == 1) {
     return std::to_string(ExpandIntegerField(field, fieldName, allowStep).front());
@@ -593,4 +589,8 @@ std::string Random::NormalizeIntegerField(
     return std::to_string(values.front()) + ":" + std::to_string(values.back());
   }
   return std::to_string(values.front()) + ":" + std::to_string(values.back()) + ":" + parts[2];
+}
+
+std::filesystem::path GetRandomCircuitDir() {
+  return GetCircuitsPath() / "Random";
 }

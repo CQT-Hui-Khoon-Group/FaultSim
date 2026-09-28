@@ -8,7 +8,7 @@
 /// with features for circuit caching, nearest-neighbor gate restrictions, and parameterized
 /// circuit construction based on qubit count, depth, and persistent circuit indices.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -30,14 +30,12 @@
 
 #include "CircuitBase.hpp"
 
-////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Directory path for random circuit cache files.
 ///
 /// @return Path to the Random circuit cache directory.
-////////////////////////////////////////////
-inline std::filesystem::path GetRandomCircuitDir() {
-  return GetCircuitsPath() / "Random";
-}
+////////////////////////////////////////////////////////////
+std::filesystem::path GetRandomCircuitDir();
 
 ////////////////////////////////////////////////////////////
 /// @class Random
@@ -51,7 +49,7 @@ inline std::filesystem::path GetRandomCircuitDir() {
 ////////////////////////////////////////////////////////////
 class Random : public CircuitBase {
   public:
-    ////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Construct a random-clifford-circuit instance from a compact spec.
     ///
     /// The constructor parses the arguments of @p circuitIdentifier, loads the requested
@@ -93,7 +91,7 @@ class Random : public CircuitBase {
     /// @throws std::invalid_argument If the generator tag or field count is invalid, the qubit
     ///        count or a layered-generator depth is zero, or a numeric field is malformed.
     ///        Also thrown for mixed register widths or multiple components with noisy logical SPAM.
-    ////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     Random(
         const std::string& circuitIdentifier,
         const std::string& noiseScheme,
@@ -106,25 +104,23 @@ class Random : public CircuitBase {
         NoisePlacement noisePlacement = NoisePlacement::after,
         double decompositionApproximationTolerance = 0.0);
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Normalizes the argument format of a Random circuit configuration string.
     ///
     /// @param randomConfig The Random circuit configuration string.
     /// @return The normalized circuit configuration string.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
-    static std::string NormalizeArgumentFormat(
-        const std::string& randomConfig);
+    ////////////////////////////////////////////////////////////
+    static std::string NormalizeArgumentFormat(const std::string& randomConfig);
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Returns the component circuit configurations for a Random composite configuration.
     ///
     /// @param randomConfig The Random circuit configuration string.
     /// @return A vector of Random circuit configurations.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
-    static std::vector<std::string> GetComponentCircuitConfigurations(
-        const std::string& randomConfig);
+    ////////////////////////////////////////////////////////////
+    static std::vector<std::string> GetComponentCircuitConfigurations(const std::string& randomConfig);
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Loads one concrete random circuit and returns its qubit and gate counts.
     ///
     /// Uses the same generated or cached circuit body as simulation, and counts every nonidentity
@@ -132,11 +128,10 @@ class Random : public CircuitBase {
     ///
     /// @param randomConfig Concrete Random arguments.
     /// @return Pair whose first value is logical qubit count and second value is nonidentity gate count.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
-    static std::pair<std::size_t, std::size_t> GetLogicalQubitAndGateCount(
-        const std::string& randomConfig);
+    ////////////////////////////////////////////////////////////
+    static std::pair<std::size_t, std::size_t> GetLogicalQubitAndGateCount(const std::string& randomConfig);
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief True if logical cycle 0 (register prep / Pauli resets) or the final cycle (Pauli readout) is noisy.
     ///
     /// Loads one concrete body and queries every registered Pauli reset and readout
@@ -147,23 +142,19 @@ class Random : public CircuitBase {
     /// @param randomArgs Concrete argument string inside `Random(...)`.
     /// @param noise Noise model for localization queries.
     /// @return True if any logical preparation or readout site is noisy.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
-    static bool HasSPAMErrors(
-        const std::string& randomArgs,
-        Noise& noise);
+    ////////////////////////////////////////////////////////////
+    static bool HasSPAMErrors(const std::string& randomArgs, Noise& noise);
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Merge hint for Random composites: current implementation always returns false.
     ///
     /// @param randomConfig Argument string inside `Random(...)`.
     /// @param noise Unused by the current implementation; kept for a uniform API with other circuit types.
     /// @return Always `false` so multi-component Random configs are split when SPAM checks pass.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
-    static bool ComponentsShareCircuitBody(
-        const std::string& randomConfig,
-        Noise& noise);
+    ////////////////////////////////////////////////////////////
+    static bool ComponentsShareCircuitBody(const std::string& randomConfig, Noise& noise);
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Extracts a sweep-factor attribute value from a Random circuit configuration string.
     ///
     /// Given a Random circuit argument string (e.g., "Uniform|5|32|1|17") and an attribute name
@@ -176,12 +167,12 @@ class Random : public CircuitBase {
     /// @param randomConfig The Random circuit configuration string.
     /// @param attributeName The name of the attribute to extract.
     /// @return A pair containing the argument string without the attribute and the attribute value.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     static std::pair<std::string, std::uint64_t> ExtractAttribute(
         const std::string& randomConfig,
         const std::string& attributeName);
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Aggregates Random component result matrices into one result series.
     ///
     /// This function combines component result matrices corresponding to different
@@ -200,14 +191,14 @@ class Random : public CircuitBase {
     ///        finite-ensemble uncertainty as implemented by UniformAverageKeyedDataVectors.
     /// @param confidenceLevel Confidence level used to decompose CI-only inputs and reconstruct CIs.
     /// @return A single aggregated result matrix.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     static std::vector<std::vector<double>> AggregateData(
         const std::string& randomConfig,
         const std::unordered_map<std::string, std::vector<std::vector<double>>>& componentResults,
         std::tuple<int, int, int> uncertaintyColumns = std::tuple<int, int, int>{-1, -1, -1},
         double confidenceLevel = 95.0);
 
-    ////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Generate a random n-qubit Clifford circuit decomposed into H, S, and CX,
     ///        scheduled into disjoint clock cycles.
     ///
@@ -222,13 +213,13 @@ class Random : public CircuitBase {
     /// @throws std::invalid_argument For unsupported widths or optimization levels.
     /// @throws std::length_error For unrepresentable packed matrix storage sizes.
     /// @see GenerateCliffordUnitaryCircuit
-    ////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     static CircuitLayout GenerateRandomCliffordUnitaryCircuit(
         std::uint64_t numQubits,
         unsigned int optimizationLevel = 1,
         std::optional<std::uint64_t> seed = std::nullopt);
 
-    ////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Generate a fixed-depth circuit by sampling local Clifford gates and CX pairs.
     ///
     /// This is not uniform sampling from the full n-qubit Clifford group.
@@ -246,13 +237,13 @@ class Random : public CircuitBase {
     /// @param enforceNearestNeighbor Restrict CX partners to adjacent indices modulo numQubits.
     ///
     /// @return CircuitLayout with cycles 0 ... circuitDepth-1.
-    ////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     static CircuitLayout GenerateRandomUniformCliffordCircuit(
         std::uint64_t numQubits,
         std::uint64_t circuitDepth,
         bool enforceNearestNeighbor);
 
-    ////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Brick-work Clifford circuit: (SQ layer -> CX layer) repeated.
     ///
     /// Pattern:
@@ -267,12 +258,10 @@ class Random : public CircuitBase {
     /// @param circuitDepth number of circuit cycles
     ///
     /// @return CircuitLayout with numQubits qubits and circuitDepth cycles.
-    ////////////////////////////////////////////////////////////////////////////////
-    static CircuitLayout GenerateBrickworkCliffordCircuit(
-        std::uint64_t numQubits,
-        std::uint64_t circuitDepth);
+    ////////////////////////////////////////////////////////////
+    static CircuitLayout GenerateBrickworkCliffordCircuit(std::uint64_t numQubits, std::uint64_t circuitDepth);
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Parses a random circuit configuration string into a vector of (attribute, value) pairs.
     ///
     /// Supports Uniform, Brickwork, and Unitary tags. Maps each parameter to a user-friendly name.
@@ -280,11 +269,10 @@ class Random : public CircuitBase {
     /// @param randomConfig Generator tag and parameters separated by '|' (e.g. "Uniform|5|32|1|17").
     /// @return Vector of (attribute name, value as string) pairs.
     /// @throws std::invalid_argument if the config string is malformed.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
-    static std::vector<std::pair<std::string, std::string>> ParseAttributes(
-        const std::string& randomConfig);
+    ////////////////////////////////////////////////////////////
+    static std::vector<std::pair<std::string, std::string>> ParseAttributes(const std::string& randomConfig);
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Generates (or loads) a random Clifford circuit layout from an attribute vector.
     ///
     /// Supports Uniform, Brickwork, and Unitary types. Attributes are read in ParseAttributes
@@ -300,21 +288,21 @@ class Random : public CircuitBase {
     ///         layout's cycle count; layered generators return their requested depth.
     /// @throws std::invalid_argument For an unsupported generator, incorrect field count,
     ///         or malformed qubit/depth fields. Generator parameter checks run on cache misses.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     static std::tuple<CircuitLayout, std::uint64_t, std::uint64_t> GetRandomCircuit(
         const std::vector<std::pair<std::string, std::string>>& attributes);
 
-    /////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Creates a clone of the CircuitBase object.
     ///
     /// It returns a unique pointer to a new instance of the Random class.
     ///
     /// @return A unique pointer to a copy of the Random object.
-    /////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::unique_ptr<CircuitBase> Clone() const override;
 
   private:
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Expands an integer field that may be a single value or a range.
     ///
     /// Supports:
@@ -326,13 +314,13 @@ class Random : public CircuitBase {
     /// @param fieldName Friendly field name for error messages.
     /// @param allowStep Whether "start:end:step" is allowed.
     /// @return Expanded list of non-negative integer values.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     static std::vector<std::uint64_t> ExpandIntegerField(
         const std::string& field,
         const std::string& fieldName,
         bool allowStep);
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Normalizes an integer field to canonical string form.
     ///
     /// This validates the field and rewrites it into normalized format:
@@ -344,11 +332,8 @@ class Random : public CircuitBase {
     /// @param fieldName Friendly field name for error messages.
     /// @param allowStep Whether "start:end:step" is allowed.
     /// @return Normalized field string.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
-    static std::string NormalizeIntegerField(
-        const std::string& field,
-        const std::string& fieldName,
-        bool allowStep);
+    ////////////////////////////////////////////////////////////
+    static std::string NormalizeIntegerField(const std::string& field, const std::string& fieldName, bool allowStep);
 };
 
 #endif  // RANDOM_HPP

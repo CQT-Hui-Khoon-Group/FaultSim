@@ -10,6 +10,7 @@
 #define REPETITIONCODE_HPP
 
 #include "ErrorCorrectionCodeBase.hpp"
+#include <Simulation/Numerics/FidelityFitting.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -55,6 +56,18 @@ struct RepetitionSyndromeMeasurementRecord {
 ////////////////////////////////////////////////////////////
 class RepetitionCode : public ErrorCorrectionCodeBase {
   public:
+    ////////////////////////////////////////////////////////////
+    /// @brief Fits conditional fidelity using the shared error-correction logistic policy.
+    ///
+    /// Retains the correction/scaling bounds, endpoint selection, and joint uncertainty
+    /// procedure used by the other error-correcting encodings.
+    ///
+    /// @param args Canonical encoding arguments; correction metadata is supplied in request.
+    /// @param request Estimator observations, correction metadata, and uncertainty settings.
+    /// @return Nominal fidelity and aligned uncertainty predictions.
+    ////////////////////////////////////////////////////////////
+    static FidelityPredictor GetFidelityPredictor(const std::string& args, const FidelityFitRequest& request);
+
     /// @brief Constructs an axis-specific repetition code.
     /// @param encodingArgs Canonical fields @c axis|d or @c axis|d|r.
     /// @param simulatorIdentifier Simulator backend identifier.
@@ -88,11 +101,13 @@ class RepetitionCode : public ErrorCorrectionCodeBase {
     /// @param decoding Decoder registry.
     /// @param state State after destructive readout.
     /// @param observable Requested logical observable.
+    /// @param initialization Preparation reference; configured readout metadata determines the axes.
     /// @return Corrected logical registers keyed by decoder.
     std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>> DecodeLogicalRegisters(
         Decoding& decoding,
         const Simulator& state,
-        const PauliOperator& observable) override;
+        const PauliOperator& observable,
+        const PauliEigenstate& initialization = {}) override;
 
     /// @brief Decodes ideal logical observable expectations.
     /// @param decoding Decoder registry.

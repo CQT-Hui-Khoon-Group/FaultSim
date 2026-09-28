@@ -57,8 +57,7 @@ class NonunitaryWithUnitaryKraus : public ChannelBase {
     /// @throws std::invalid_argument If the count is below two, the index is
     ///         invalid, or @f$q\notin[0,1]@f$.
     ////////////////////////////////////////////////////////////
-    static std::string NormalizeArgumentFormat(
-        const std::string& channelArgs);
+    static std::string NormalizeArgumentFormat(const std::string& channelArgs);
 
     ////////////////////////////////////////////////////////////
     /// @brief Creates a polymorphic copy of this channel.
@@ -73,8 +72,7 @@ class NonunitaryWithUnitaryKraus : public ChannelBase {
     ///
     /// @param channelArgs Canonical argument text.
     ////////////////////////////////////////////////////////////
-    void ParseArgs(
-        const std::string& channelArgs);
+    void ParseArgs(const std::string& channelArgs);
 
     ////////////////////////////////////////////////////////////
     /// @brief Loads the shared random axes or creates and persists a new ensemble.
@@ -94,8 +92,7 @@ class NonunitaryWithUnitaryKraus : public ChannelBase {
     ///
     /// @param filePath Destination file.
     ////////////////////////////////////////////////////////////
-    void SaveRandomAxesToFile(
-        const std::filesystem::path& filePath) const;
+    void SaveRandomAxesToFile(const std::filesystem::path& filePath) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Loads and validates an axis ensemble from a binary cache file.
@@ -105,8 +102,7 @@ class NonunitaryWithUnitaryKraus : public ChannelBase {
     ///
     /// @param filePath Source file.
     ////////////////////////////////////////////////////////////
-    void LoadRandomAxesFromFile(
-        const std::filesystem::path& filePath);
+    void LoadRandomAxesFromFile(const std::filesystem::path& filePath);
 
     ////////////////////////////////////////////////////////////
     /// @brief Attempts to clear channel-directory entries matching the ensemble's cache-name prefix.
@@ -119,8 +115,7 @@ class NonunitaryWithUnitaryKraus : public ChannelBase {
     /// @param value Probability to format.
     /// @return Canonical floating-point token.
     ////////////////////////////////////////////////////////////
-    static std::string FormatProbability(
-        double value);
+    static std::string FormatProbability(double value);
 
     ////////////////////////////////////////////////////////////
     /// @brief Generates one- or two-qubit Kraus operators at a common rotation angle.
@@ -132,9 +127,7 @@ class NonunitaryWithUnitaryKraus : public ChannelBase {
     /// @throws std::runtime_error If the persisted ensemble is unavailable or
     ///         every branch has zero probability.
     ////////////////////////////////////////////////////////////
-    std::vector<Eigen::MatrixXcd> GenerateKrausOperators(
-        double channelStrength,
-        std::size_t numQubits) const override;
+    std::vector<Eigen::MatrixXcd> GenerateKrausOperators(double channelStrength, std::size_t numQubits) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Configured number of unitary component axes.

@@ -8,7 +8,7 @@
 /// for reset operations, identity evolution, and measurement in specified bases within the
 /// FaultSim quantum error correction framework.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -16,7 +16,6 @@
 #define MEMORY_HPP
 
 #include <Eigen/Dense>
-
 #include <cstddef>
 #include <stdexcept>
 #include <tuple>
@@ -75,7 +74,7 @@ class Memory : public CircuitBase {
         NoisePlacement noisePlacement = NoisePlacement::after,
         double decompositionApproximationTolerance = 0.0);
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Normalizes a Memory circuit argument into canonical form.
     ///
     /// Preserves the exact composite tokens WRST and AVG. Other arguments specify
@@ -86,11 +85,10 @@ class Memory : public CircuitBase {
     ///        measurement specification.
     /// @return A normalized canonical string, e.g., "+X|-Z".
     /// @throws std::invalid_argument if the input is not in the correct format or invalid states.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
-    static std::string NormalizeArgumentFormat(
-        const std::string& circuitArgs);
+    ////////////////////////////////////////////////////////////
+    static std::string NormalizeArgumentFormat(const std::string& circuitArgs);
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Returns the component configurations for a Memory composite configuration.
     ///
     /// If the argument is "WRST", this function returns all 36 @f$\rho|\phi@f$ combinations where
@@ -100,20 +98,18 @@ class Memory : public CircuitBase {
     ///
     /// @param circuitArgs Argument string passed to the Memory circuit config.
     /// @return A vector of Memory circuit configurations.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
-    static std::vector<std::string> GetComponentCircuitConfigurations(
-        const std::string& circuitArgs);
+    ////////////////////////////////////////////////////////////
+    static std::vector<std::string> GetComponentCircuitConfigurations(const std::string& circuitArgs);
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Returns metadata for the one-qubit identity memory body.
     ///
     /// @param circuitArgs Memory arguments, validated using the normal identifier rules.
     /// @return `{1, 0}`: one logical qubit and no nonidentity body gates.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
-    static std::pair<std::size_t, std::size_t> GetLogicalQubitAndGateCount(
-        const std::string& circuitArgs);
+    ////////////////////////////////////////////////////////////
+    static std::pair<std::size_t, std::size_t> GetLogicalQubitAndGateCount(const std::string& circuitArgs);
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief True if logical preparation (cycle 0) or terminal measurement (cycle 2) is noisy for this Memory row.
     ///
     /// Parses `inputState` / `projectionState` from the inner Memory arguments, maps them through
@@ -123,23 +119,19 @@ class Memory : public CircuitBase {
     /// @param circuitArgs Argument string inside `Memory(...)`.
     /// @param noise Noise model for localization queries.
     /// @return True if logical initialization or terminal measurement is noisy.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
-    static bool HasSPAMErrors(
-        const std::string& circuitArgs,
-        Noise& noise);
+    ////////////////////////////////////////////////////////////
+    static bool HasSPAMErrors(const std::string& circuitArgs, Noise& noise);
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Merge hint for Memory composites: current implementation always returns true.
     ///
     /// @param circuitArgs String inside `Memory(...)`.
     /// @param noise Unused by the current implementation; kept for a uniform API with other circuit types.
     /// @return Always `true` so multi-component Memory configs may remain merged when SPAM checks pass.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
-    static bool ComponentsShareCircuitBody(
-        const std::string& circuitArgs,
-        Noise& noise);
+    ////////////////////////////////////////////////////////////
+    static bool ComponentsShareCircuitBody(const std::string& circuitArgs, Noise& noise);
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Aggregates Memory component result matrices into one result series.
     ///
     /// This function combines component result matrices corresponding to different
@@ -165,14 +157,14 @@ class Memory : public CircuitBase {
     /// @param confidenceLevel Confidence level used to decompose CI-only inputs and reconstruct CIs.
     /// @return A single aggregated result matrix.
     /// @throws std::runtime_error If optimization fails for worst-case weighting.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     static std::vector<std::vector<double>> AggregateData(
         const std::string& circuitArgs,
         const std::unordered_map<std::string, std::vector<std::vector<double>>>& componentResults,
         std::tuple<int, int, int> uncertaintyColumns = std::tuple<int, int, int>{-1, -1, -1},
         double confidenceLevel = 95.0);
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Selects the physical metric point used to define the Memory(WRST) state.
     ///
     /// Scans from the largest physical metric value downward and returns the first index where
@@ -182,12 +174,12 @@ class Memory : public CircuitBase {
     /// @param alignedComponentResults Component result matrices already restricted to a common x-grid.
     /// @param relativeTolerance Minimum relative spread required to select a nontrivial reference point.
     /// @return Index of the selected physical metric row.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     static std::size_t SelectWorstCaseReferencePhysicalMetricIndex(
         const std::unordered_map<std::string, std::vector<std::vector<double>>>& alignedComponentResults,
         double relativeTolerance);
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Builds a 6x6 Memory pair matrix at one physical metric index from a fixed data column.
     ///
     /// @param alignedComponentResults Component result matrices keyed by Memory state-pair configuration.
@@ -196,34 +188,33 @@ class Memory : public CircuitBase {
     ///        other than 1 are treated as nonnegative: values below -1e-10 are rejected
     ///        and smaller roundoff negatives are clamped to zero.
     /// @return Matrix indexed by input-state row and projection-state column.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     static Eigen::MatrixXd BuildMemoryPairMatrixAtPhysicalMetricIndex(
         const std::unordered_map<std::string, std::vector<std::vector<double>>>& alignedComponentResults,
         std::size_t physicalMetricIndex,
         std::size_t valueColumn);
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Computes finite signed decomposition coefficient bounds for variance minimization.
     ///
     /// @param feasibleCoefficients Coefficients of a feasible signed decomposition.
     /// @param varianceMatrix Pairwise variance matrix used by the quadratic objective.
     /// @return Per-coefficient finite bounds large enough to contain the feasible point.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     static Eigen::VectorXd ComputeVarianceCoefficientBounds(
         const Eigen::VectorXd& feasibleCoefficients,
         const Eigen::MatrixXd& varianceMatrix);
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Solves for the pure state with worst logical infidelity at a reference point.
     ///
     /// @param infidelityMatrix Memory pair matrix of logical infidelities.
     /// @return Six signed projector coefficients in +X,-X,+Y,-Y,+Z,-Z order.
     ///         Each opposite-state pair sums to 1/3; its difference is a Bloch coordinate.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
-    static Eigen::VectorXd SolveWorstInfidelityStateWithScip(
-        const Eigen::MatrixXd& infidelityMatrix);
+    ////////////////////////////////////////////////////////////
+    static Eigen::VectorXd SolveWorstInfidelityStateWithScip(const Eigen::MatrixXd& infidelityMatrix);
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Chooses the minimum-variance state among all states preserving the worst infidelity.
     ///
     /// @param referenceInfidelityMatrix Memory pair infidelity matrix at the reference point.
@@ -231,31 +222,31 @@ class Memory : public CircuitBase {
     /// @param worstInfidelity Target worst-case infidelity that must be preserved.
     /// @return Six signed projector coefficients in +X,-X,+Y,-Y,+Z,-Z order,
     ///         with each opposite-state pair summing to 1/3.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     static Eigen::VectorXd SolveLowestVarianceWorstStateWithScip(
         const Eigen::MatrixXd& referenceInfidelityMatrix,
         const Eigen::MatrixXd& referenceVarianceMatrix,
         double worstInfidelity);
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Chooses the minimum-variance decomposition of an already selected pure state.
     ///
     /// @param selectedStateCoefficients Six signed projector coefficients of the chosen
     ///        state, ordered +X,-X,+Y,-Y,+Z,-Z. Pair differences fix its Bloch vector.
     /// @param varianceMatrix Memory pair variance matrix used by the decomposition objective.
     /// @return Signed decomposition coefficients over the six Pauli eigenstate projectors.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     static Eigen::VectorXd SolveMinimumVarianceDecompositionWithScip(
         const Eigen::VectorXd& selectedStateCoefficients,
         const Eigen::MatrixXd& varianceMatrix);
 
-    /////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Creates a clone of the CircuitBase object.
     ///
     /// It returns a unique pointer to a new instance of the Memory class.
     ///
     /// @return A unique pointer to a copy of the Memory object.
-    /////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::unique_ptr<CircuitBase> Clone() const override;
 };
 

@@ -6,18 +6,15 @@
 /// samples about 5% of detectors as defects, and measures average MWPM decode
 /// runtime over repeated shots for increasing lattice sizes.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
-
-#include <gtest/gtest.h>
 
 #include <Simulation/Configurator/Configurator.hpp>
 #include <Simulation/Decoding/Decoding.hpp>
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Utility/Utility.hpp>
 #include <Simulation/Visualization/Visualization.hpp>
-#include <test_paths.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -25,11 +22,14 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <gtest/gtest.h>
 #include <iomanip>
 #include <iostream>
 #include <numeric>
 #include <random>
+#include <test_paths.hpp>
 #include <vector>
+#include <visualization_test_theme.hpp>
 
 ////////////////////////////////////////////////////////////
 /// @brief Builds a detector at one 3D lattice coordinate.
@@ -39,16 +39,10 @@
 /// @param z Z coordinate.
 /// @return Detector keyed by the 3D coordinate at measurement cycle 0.
 ////////////////////////////////////////////////////////////
-Detector MakeMWPMLatticeDetector(
-    std::uint64_t x,
-    std::uint64_t y,
-    std::uint64_t z) {
-  return Detector{{
-      QubitCoordinates{
-          static_cast<std::uint16_t>(x),
-          static_cast<std::uint16_t>(y),
-          static_cast<std::uint16_t>(z)},
-      {0}}};
+Detector MakeMWPMLatticeDetector(std::uint64_t x, std::uint64_t y, std::uint64_t z) {
+  return Detector{
+      {QubitCoordinates{static_cast<std::uint16_t>(x), static_cast<std::uint16_t>(y), static_cast<std::uint16_t>(z)},
+       {0}}};
 }
 
 ////////////////////////////////////////////////////////////
@@ -58,9 +52,7 @@ Detector MakeMWPMLatticeDetector(
 /// @param latticeSize Number of sites per dimension.
 /// @return Detector corresponding to the flat index.
 ////////////////////////////////////////////////////////////
-Detector MakeMWPMLatticeDetectorFromIndex(
-    std::uint64_t nodeIndex,
-    std::uint64_t latticeSize) {
+Detector MakeMWPMLatticeDetectorFromIndex(std::uint64_t nodeIndex, std::uint64_t latticeSize) {
   const std::uint64_t x = nodeIndex % latticeSize;
   const std::uint64_t y = (nodeIndex / latticeSize) % latticeSize;
   const std::uint64_t z = nodeIndex / (latticeSize * latticeSize);
@@ -74,9 +66,7 @@ Detector MakeMWPMLatticeDetectorFromIndex(
 /// @param detectors Detectors flipped by the event outcome.
 /// @return Fault event with one conditional outcome and no logical flips.
 ////////////////////////////////////////////////////////////
-FaultEvent MakeMWPMLatticeFaultEvent(
-    const std::string& operationType,
-    const std::vector<Detector>& detectors) {
+FaultEvent MakeMWPMLatticeFaultEvent(const std::string& operationType, const std::vector<Detector>& detectors) {
   FaultEvent faultEvent;
   faultEvent.faultOperationType = "X";
   faultEvent.circuitLocation = {0, operationType, {detectors.front().begin()->first}};
@@ -93,8 +83,7 @@ FaultEvent MakeMWPMLatticeFaultEvent(
 /// @param latticeSize Number of detector sites per dimension.
 /// @return Fault events used to construct the MWPM graph.
 ////////////////////////////////////////////////////////////
-std::vector<FaultEvent> BuildMWPMLatticeFaultEvents(
-    std::uint64_t latticeSize) {
+std::vector<FaultEvent> BuildMWPMLatticeFaultEvents(std::uint64_t latticeSize) {
   const std::uint64_t nodeCount = latticeSize * latticeSize * latticeSize;
   std::vector<FaultEvent> faultEvents;
   faultEvents.reserve(3 * nodeCount + 6 * latticeSize * latticeSize);
@@ -104,22 +93,18 @@ std::vector<FaultEvent> BuildMWPMLatticeFaultEvents(
       for (std::uint64_t z = 0; z < latticeSize; ++z) {
         const Detector detector = MakeMWPMLatticeDetector(x, y, z);
         if (x + 1 < latticeSize) {
-          faultEvents.push_back(MakeMWPMLatticeFaultEvent(
-              "LatticeX",
-              {detector, MakeMWPMLatticeDetector(x + 1, y, z)}));
+          faultEvents.push_back(
+              MakeMWPMLatticeFaultEvent("LatticeX", {detector, MakeMWPMLatticeDetector(x + 1, y, z)}));
         }
         if (y + 1 < latticeSize) {
-          faultEvents.push_back(MakeMWPMLatticeFaultEvent(
-              "LatticeY",
-              {detector, MakeMWPMLatticeDetector(x, y + 1, z)}));
+          faultEvents.push_back(
+              MakeMWPMLatticeFaultEvent("LatticeY", {detector, MakeMWPMLatticeDetector(x, y + 1, z)}));
         }
         if (z + 1 < latticeSize) {
-          faultEvents.push_back(MakeMWPMLatticeFaultEvent(
-              "LatticeZ",
-              {detector, MakeMWPMLatticeDetector(x, y, z + 1)}));
+          faultEvents.push_back(
+              MakeMWPMLatticeFaultEvent("LatticeZ", {detector, MakeMWPMLatticeDetector(x, y, z + 1)}));
         }
-        if (x == 0 || y == 0 || z == 0 ||
-            x + 1 == latticeSize || y + 1 == latticeSize || z + 1 == latticeSize) {
+        if (x == 0 || y == 0 || z == 0 || x + 1 == latticeSize || y + 1 == latticeSize || z + 1 == latticeSize) {
           faultEvents.push_back(MakeMWPMLatticeFaultEvent("Boundary", {detector}));
         }
       }
@@ -164,8 +149,7 @@ TEST(DecodingPerformance, BenchmarkMWPM3DLatticeScaling) {
   ApplyTestPathRedirects();
 
   const bool verbose =
-      (std::getenv("FAULTSIM_TEST_DEBUG") != nullptr) ||
-      (std::getenv("FAULTSIM_PERF_VERBOSE") != nullptr);
+      ((std::getenv("FAULTSIM_TEST_DEBUG") != nullptr) || (std::getenv("FAULTSIM_PERF_VERBOSE") != nullptr));
   const std::vector<std::uint64_t> latticeSizes = {3, 5, 7, 9, 11, 16, 25, 35, 45, 55};
   const std::uint64_t repeatsPerSize = 100;
   const double defectFraction = 0.05;
@@ -187,10 +171,8 @@ TEST(DecodingPerformance, BenchmarkMWPM3DLatticeScaling) {
 
   for (const std::uint64_t latticeSize : latticeSizes) {
     const std::uint64_t detectorCount = latticeSize * latticeSize * latticeSize;
-    const long long roundedDefectsPerDecode =
-        std::llround(defectFraction * detectorCount);
-    const std::uint64_t defectsPerDecode =
-        std::max(1LL, roundedDefectsPerDecode);
+    const long long roundedDefectsPerDecode = std::llround(defectFraction * detectorCount);
+    const std::uint64_t defectsPerDecode = std::max(1LL, roundedDefectsPerDecode);
     const std::vector<FaultEvent> faultEvents = BuildMWPMLatticeFaultEvents(latticeSize);
     Decoding decoding({"MWPM"});
     decoding.Initialize(faultEvents, noise);
@@ -198,35 +180,23 @@ TEST(DecodingPerformance, BenchmarkMWPM3DLatticeScaling) {
     std::vector<double> runtimes;
     runtimes.reserve(repeatsPerSize);
     for (std::uint64_t repeat = 0; repeat < repeatsPerSize; ++repeat) {
-      const std::vector<Detector> defects = SampleMWPMLatticeDefects(
-          latticeSize,
-          defectsPerDecode,
-          rng);
+      const std::vector<Detector> defects = SampleMWPMLatticeDefects(latticeSize, defectsPerDecode, rng);
       const auto start = std::chrono::high_resolution_clock::now();
       const auto result = decoding.Decode(defects);
       const auto end = std::chrono::high_resolution_clock::now();
-      const double runtimeSeconds =
-          std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count() / 1e9;
+      const double runtimeSeconds = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count() / 1e9;
       runtimes.push_back(runtimeSeconds);
       sink += result.size();
     }
 
-    const double meanRuntime =
-        std::accumulate(runtimes.begin(), runtimes.end(), 0.0) / runtimes.size();
-    dataStream << latticeSize
-               << " " << detectorCount
-               << " " << faultEvents.size()
-               << " " << defectsPerDecode
-               << " " << meanRuntime
-               << "\n";
+    const double meanRuntime = std::accumulate(runtimes.begin(), runtimes.end(), 0.0) / runtimes.size();
+    dataStream << latticeSize << " " << detectorCount << " " << faultEvents.size() << " " << defectsPerDecode << " "
+               << meanRuntime << "\n";
     dataStream.flush();
 
     if (verbose) {
-      std::cout << "MWPM n=" << latticeSize
-                << " detectors=" << detectorCount
-                << " faults=" << faultEvents.size()
-                << " defects=" << defectsPerDecode
-                << " mean=" << meanRuntime << " s\n";
+      std::cout << "MWPM n=" << latticeSize << " detectors=" << detectorCount << " faults=" << faultEvents.size()
+                << " defects=" << defectsPerDecode << " mean=" << meanRuntime << " s\n";
     }
   }
   (void)sink;
@@ -234,6 +204,7 @@ TEST(DecodingPerformance, BenchmarkMWPM3DLatticeScaling) {
 
   std::filesystem::path plotFile = vizDir / "MWPM_Runtime_vs_3D_LatticeSize.png";
   PlotCommandConfig plotConfig;
+  plotConfig.darkMode = TEST_PLOT_DARK_MODE;
   plotConfig.plotExtension = "png";
   plotConfig.imageFilename = plotFile.string();
   plotConfig.independentVariable = "3D Lattice Side Length";
@@ -243,11 +214,6 @@ TEST(DecodingPerformance, BenchmarkMWPM3DLatticeScaling) {
   plotConfig.yLogScale = true;
   plotConfig.plotFont = "Arial,32";
   plotConfig.plotSize = "3240,1440";
-  plotConfig.dataFileInfo.emplace_back(
-      dataFile.string(),
-      "1:5",
-      "MWPM Decode",
-      "#1F77B4",
-      1);
+  plotConfig.dataFileInfo.emplace_back(dataFile.string(), "1:5", "MWPM Decode", "#1F77B4", 1);
   EXPECT_NO_THROW(ExecuteGnuplotCommand(BuildGnuplotCommand(plotConfig)));
 }

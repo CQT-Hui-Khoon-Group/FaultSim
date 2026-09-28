@@ -818,7 +818,9 @@ std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t
 RepetitionCode::DecodeLogicalRegisters(
     Decoding& decoding,
     const Simulator& state,
-    const PauliOperator& observable) {
+    const PauliOperator& observable,
+    const PauliEigenstate& initialization) {
+  (void)initialization;
   const std::vector<Detector> defects = ExtractDetectorFlips(state);
   std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>>
       correctionsByDecoder;
@@ -955,4 +957,9 @@ RepetitionCode::ExtractObservableFlips(
 
 std::unique_ptr<EncodingBase> RepetitionCode::Clone() const {
   return std::make_unique<RepetitionCode>(*this);
+}
+
+FidelityPredictor RepetitionCode::GetFidelityPredictor(const std::string& args, const FidelityFitRequest& request) {
+  (void)args;
+  return GetLogisticFidelityPredictor(request);
 }

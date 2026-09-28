@@ -5,7 +5,7 @@
 /// The `Noise` class owns the configured channel registry, localization policy, physical-metric
 /// range, placement policy, and canonical identifiers consumed by circuit simulation.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -16,9 +16,12 @@
 #include <Simulation/Utility/Types.hpp>
 
 #include <algorithm>
+#include <bit>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <regex>
 #include <stdexcept>
@@ -31,9 +34,9 @@
 #include "Channel/Channel.hpp"
 #include "Localization/Localization.hpp"
 
-/////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// Default directory for noise configuration files.
-/////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 inline std::filesystem::path NOISE_CONFIG_DIR = "Configs/Noise/";
 
 ////////////////////////////////////////////////////////////
@@ -89,9 +92,9 @@ class Noise {
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves the cache identity for this noise configuration.
     ///
-    /// The human-facing noise identifier is unchanged. A positive decomposition
-    /// tolerance adds a quantized suffix so decomposition-dependent artifacts
-    /// with different quantized tolerances use separate cache and result paths.
+    /// Includes a fingerprint of file-driven localization rules and options.
+    /// A positive decomposition tolerance adds a quantized suffix, separating
+    /// cache and result paths for different configurations and tolerances.
     ///
     /// @param filesystemSafe Whether to sanitize the returned identifier.
     /// @return Cache-specific noise identifier.
@@ -100,6 +103,8 @@ class Noise {
 
     ////////////////////////////////////////////////////////////
     /// @brief Constructs a cache-specific noise identifier.
+    ///
+    /// File-driven schemes are parsed to include their configuration fingerprint.
     ///
     /// @param noiseScheme Noise scheme or configuration-file label.
     /// @param approximationTolerance Relative PTM approximation allowance.
@@ -120,7 +125,7 @@ class Noise {
     ////////////////////////////////////////////////////////////
     std::string GetPhysicalMetric(bool filesystemSafe = false) const;
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Constructs a unique identifier string for a given noise channel or scheme.
     ///
     /// Converts a noise name or configuration into a standardized identifier string used for
@@ -130,10 +135,8 @@ class Noise {
     /// @param noiseScheme Name or configuration of the noise scheme.
     /// @param filesystemSafe Whether to sanitize the identifier for path usage.
     /// @return Unique noise identifier string.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
-    static std::string ConstructNoiseIdentifier(
-        const std::string& noiseScheme,
-        bool filesystemSafe = false);
+    ////////////////////////////////////////////////////////////
+    static std::string ConstructNoiseIdentifier(const std::string& noiseScheme, bool filesystemSafe = false);
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the configured placement for ordinary operations.
@@ -175,8 +178,7 @@ class Noise {
     /// @param channelIndex Index into the unified channel registry.
     /// @return Const reference to the requested channel.
     ////////////////////////////////////////////////////////////
-    const Channel& GetChannel(
-        std::size_t channelIndex) const;
+    const Channel& GetChannel(std::size_t channelIndex) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the registry index for a channel identifier.
@@ -184,8 +186,7 @@ class Noise {
     /// @param channelIdentifier The normalized channel identifier.
     /// @return The registry index for the requested channel.
     ////////////////////////////////////////////////////////////
-    uint8_t GetChannelIndex(
-        const std::string& channelIdentifier) const;
+    uint8_t GetChannelIndex(const std::string& channelIdentifier) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Indicates whether configured per-location physical-metric values are multipliers.
@@ -219,10 +220,12 @@ class Noise {
     std::size_t GetChannelCount() const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Reports whether any configured channel declares nonunitary behavior.
+    /// @brief Tests whether any registered channel is not a unitary family.
     ///
-    /// Delegates classification to each channel's IsUnitary() implementation.
-    /// @return True if any configured channel reports that it is not unitary.
+    /// Uses each channel's IsUnitary declaration, including ordered compositions.
+    /// This is not a numerical test at the current strength.
+    ///
+    /// @return True if any registered channel is not unitary.
     ////////////////////////////////////////////////////////////
     bool ContainsNonunitaryEffects() const;
 
@@ -237,54 +240,61 @@ class Noise {
     /// @param configPath Configuration path whose filename is loaded relative to NOISE_CONFIG_DIR.
     /// @throws std::runtime_error If the configuration file cannot be opened.
     ////////////////////////////////////////////////////////////
-    void ParseNoiseSchemeFile(
-        const std::filesystem::path& configPath);
+    void ParseNoiseSchemeFile(const std::filesystem::path& configPath);
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// Identifier for the noise scheme.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::string noiseIdentifier;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// Unified registry of channel identifiers.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::vector<std::string> channelLabels;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// Unified registry of channel implementations.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::vector<Channel> channels;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// Mapping from channel identifier to registry index.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, uint8_t> channelLabelToIndex;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// Common range and resolution of configured physical noise parameters.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::tuple<double, double, std::size_t> noiseRange;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// Canonical physical metric for values in noiseRange and localization caches.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::string physicalMetric;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// Placement of noise relative to ordinary ideal operations.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     NoisePlacement noisePlacement;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// Relative PTM allowance for quasi-distribution approximation.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     double decompositionApproximationTolerance;
 
   public:
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// Selected localization strategy defining noisy locations and their channel weights.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     Localization localization;
 };
+
+////////////////////////////////////////////////////////////
+/// @brief Tests tolerance finiteness without fast-math predicates.
+///
+/// @param value Approximation tolerance to inspect.
+/// @return True unless the exponent denotes infinity or NaN.
+////////////////////////////////////////////////////////////
+bool IsFiniteApproximationTolerance(double value);
 
 #endif  // NOISE_HPP

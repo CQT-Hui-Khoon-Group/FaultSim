@@ -2,15 +2,21 @@
 /// @file DataIO.cpp
 /// @brief Circuit-layout persistence, tabular I/O, interpolation, and aggregation helpers.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Provides binary circuit-layout storage and column-oriented numeric text I/O.
+/// Interpolation and aggregation helpers operate on the persisted result tables
+/// used by experiment collation and plotting.
+///
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
-#include <Simulation/Utility/DataIO.hpp>
 #include <Simulation/Numerics/Statistics.hpp>
+#include <Simulation/Utility/DataIO.hpp>
 #include <Simulation/Utility/Numeric.hpp>
 
 #include <algorithm>
+#include <cctype>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <fstream>
@@ -21,9 +27,7 @@
 #include <sstream>
 #include <stdexcept>
 
-void SaveCircuitLayout(
-    const CircuitLayout& circuitLayout,
-    const std::filesystem::path& filePath) {
+void SaveCircuitLayout(const CircuitLayout& circuitLayout, const std::filesystem::path& filePath) {
   std::filesystem::create_directories(filePath.parent_path());
   std::ofstream file(filePath, std::ios::binary);
   if (!file.is_open()) {
@@ -95,9 +99,7 @@ CircuitLayout LoadCircuitLayout(const std::filesystem::path& filePath) {
   return circuitLayout;
 }
 
-void WriteData(
-    const std::filesystem::path& filename,
-    const std::vector<std::vector<double>>& columns) {
+void WriteData(const std::filesystem::path& filename, const std::vector<std::vector<double>>& columns) {
   if (columns.empty()) {
     return;
   }
@@ -115,22 +117,40 @@ void WriteData(
     throw std::runtime_error("WriteData: Failed to open file for writing: " + filename.string());
   }
 
+  // Preserve the table's scientific precision without constructing a locale-aware
+  // stream for every value. Filenames and identifier formatting are unchanged.
+  std::string buffer;
+  buffer.reserve(65536);
   for (std::size_t row = 0; row < rowCount; row++) {
     for (std::size_t col = 0; col < columns.size(); col++) {
-      out << ToScientificString(
-          columns[col][row],
-          std::numeric_limits<double>::max_digits10);
+      const double value = columns[col][row];
+      int precision = std::numeric_limits<double>::max_digits10;
+      const double delta = 1.0 - value;
+      if (value > 0.0 && value < 1.0 && delta > 1e-12 && delta < 1e-3)
+        precision = std::max(precision, static_cast<int>(std::ceil(-std::log10(delta))) + precision - 3);
+      char number[128];
+      const auto result =
+          std::to_chars(number, number + sizeof(number), value, std::chars_format::scientific, precision);
+      if (result.ec != std::errc{})
+        throw std::runtime_error("WriteData: Cannot format numeric value.");
+      buffer.append(number, result.ptr);
       if (col + 1 < columns.size()) {
-        out << "\t";
+        buffer += '\t';
       }
     }
-    out << "\n";
+    buffer += '\n';
+    if (buffer.size() >= 65536) {
+      out.write(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+      buffer.clear();
+    }
   }
+  out.write(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+  out.close();
+  if (!out)
+    throw std::runtime_error("WriteData: Failed writing file: " + filename.string());
 }
 
-std::string FormatLogGroupedPointColumns(
-    const std::vector<double>& points,
-    int precision) {
+std::string FormatLogGroupedPointColumns(const std::vector<double>& points, int precision) {
   if (points.empty()) {
     return "";
   }
@@ -186,7 +206,7 @@ std::string FormatLogGroupedPointColumns(
 
     out << "  ";
     for (std::size_t col = 0; col <= lastNonEmptyColumn; ++col) {
-      const std::string cell = row < columns[col].size() ? columns[col][row] : "";
+      const std::string cell = ((row < columns[col].size()) ? columns[col][row] : "");
       if (col < lastNonEmptyColumn) {
         out << std::left << std::setw(cellWidth) << cell;
       } else {
@@ -212,11 +232,28 @@ std::vector<std::vector<double>> ReadData(const std::filesystem::path& filename)
   std::size_t expectedCols = 0;
 
   while (std::getline(in, line)) {
-    std::istringstream iss(line);
-    double value;
     std::size_t colIndex = 0;
-
-    while (iss >> value) {
+    const char* cursor = line.data();
+    const char* end = cursor + line.size();
+    while (cursor != end) {
+      while (cursor != end && std::isspace(static_cast<unsigned char>(*cursor)))
+        ++cursor;
+      if (cursor == end)
+        break;
+      const char* tokenEnd = cursor;
+      while (tokenEnd != end && !std::isspace(static_cast<unsigned char>(*tokenEnd)))
+        ++tokenEnd;
+      // Floating from_chars is locale-independent and does not accept a leading '+'.
+      if (*cursor == '+') {
+        ++cursor;
+        if (cursor == tokenEnd || *cursor == '-' || *cursor == '+')
+          throw std::runtime_error("ReadData: Invalid number in " + filename.string());
+      }
+      double value;
+      const auto parsed = std::from_chars(cursor, tokenEnd, value);
+      if (parsed.ec != std::errc{} || parsed.ptr != tokenEnd)
+        throw std::runtime_error("ReadData: Invalid number in " + filename.string());
+      cursor = tokenEnd;
       if (colIndex >= columns.size()) {
         columns.emplace_back();
       }
@@ -247,14 +284,10 @@ EstimatorStats InterpolateFromFile(
     throw std::runtime_error("InterpolateFromFile: Could not open file: " + filename.string());
   }
 
-  const std::size_t maxRelColumn =
-      std::max({xCol, yCol, varianceCol, yLowerCol, yUpperCol});
+  const std::size_t maxRelColumn = std::max({xCol, yCol, varianceCol, yLowerCol, yUpperCol});
 
   double prevX = std::numeric_limits<double>::quiet_NaN();
-  double prevY = 0.0,
-         prevVariance = 0.0,
-         prevLower = 0.0,
-         prevUpper = 0.0;
+  double prevY = 0.0, prevVariance = 0.0, prevLower = 0.0, prevUpper = 0.0;
 
   std::string line;
   while (std::getline(file, line)) {
@@ -279,9 +312,7 @@ EstimatorStats InterpolateFromFile(
       return {curY, curVariance, curLower, curUpper};
     }
 
-    if (!std::isnan(prevX) &&
-        ((prevX < targetX && curX > targetX) ||
-            (prevX > targetX && curX < targetX))) {
+    if (!std::isnan(prevX) && ((prevX < targetX && curX > targetX) || (prevX > targetX && curX < targetX))) {
       double t = (targetX - prevX) / (curX - prevX);
       auto InterpolateBetweenBracketValues = [t](double a, double b) { return a + t * (b - a); };
 
@@ -404,8 +435,7 @@ std::vector<std::vector<double>> UniformAverageKeyedDataVectors(
   if (perKeyData.size() == 1) {
     return perKeyData.begin()->second;
   }
-  const auto alignedPerKeyData =
-      RestrictComponentResultsToCommonXGrid(perKeyData, "UniformAverageKeyedDataVectors");
+  const auto alignedPerKeyData = RestrictComponentResultsToCommonXGrid(perKeyData, "UniformAverageKeyedDataVectors");
   const double w = 1.0 / alignedPerKeyData.size();
   const std::size_t numDataVectors = alignedPerKeyData.begin()->second.size();
   if (numDataVectors == 0) {
@@ -413,16 +443,17 @@ std::vector<std::vector<double>> UniformAverageKeyedDataVectors(
   }
   const std::size_t numDataPoints = alignedPerKeyData.begin()->second[0].size();
   const auto [varianceCol, lowerCICol, upperCICol] = uncertaintyColumns;
-  const bool hasVariance = varianceCol >= 0;
-  const bool hasLowerCI = lowerCICol >= 0;
-  const bool hasUpperCI = upperCICol >= 0;
+  const bool hasVariance = (varianceCol >= 0);
+  const bool hasLowerCI = (lowerCICol >= 0);
+  const bool hasUpperCI = (upperCICol >= 0);
   if (hasLowerCI != hasUpperCI) {
-    throw std::invalid_argument("UniformAverageKeyedDataVectors: lower and upper CI columns must both be present or absent");
+    throw std::invalid_argument(
+        "UniformAverageKeyedDataVectors: lower and upper CI columns must both be present or absent");
   }
   ValidateUncertaintyColumn(varianceCol, numDataVectors, "variance", "UniformAverageKeyedDataVectors");
   ValidateUncertaintyColumn(lowerCICol, numDataVectors, "lower CI", "UniformAverageKeyedDataVectors");
   ValidateUncertaintyColumn(upperCICol, numDataVectors, "upper CI", "UniformAverageKeyedDataVectors");
-  const double zScore = hasLowerCI ? NormalDistributionQuantile(confidenceLevel) : 0.0;
+  const double zScore = (hasLowerCI ? NormalDistributionQuantile(confidenceLevel) : 0.0);
 
   std::vector<std::vector<double>> out(numDataVectors, std::vector<double>(numDataPoints, 0.0));
   for (const auto& [key, rows] : alignedPerKeyData) {
@@ -454,15 +485,13 @@ std::vector<std::vector<double>> UniformAverageKeyedDataVectors(
         double lowerEquivalentVariance = 0.0;
         double upperEquivalentVariance = 0.0;
         if (hasLowerCI) {
-          lowerEquivalentVariance =
-              std::pow((componentMean - rows[lowerCICol][k]) / zScore, 2);
-          upperEquivalentVariance =
-              std::pow((rows[upperCICol][k] - componentMean) / zScore, 2);
+          lowerEquivalentVariance = std::pow((componentMean - rows[lowerCICol][k]) / zScore, 2);
+          upperEquivalentVariance = std::pow((rows[upperCICol][k] - componentMean) / zScore, 2);
         }
 
-        const double componentVariance = hasVariance
-            ? std::max(0.0, rows[varianceCol][k])
-            : 0.5 * (lowerEquivalentVariance + upperEquivalentVariance);
+        const double componentVariance =
+            (hasVariance ? std::max(0.0, rows[varianceCol][k])
+                         : 0.5 * (lowerEquivalentVariance + upperEquivalentVariance));
         if (!hasLowerCI) {
           lowerEquivalentVariance = componentVariance;
           upperEquivalentVariance = componentVariance;
@@ -477,12 +506,9 @@ std::vector<std::vector<double>> UniformAverageKeyedDataVectors(
       }
 
       const double observedComponentMeanVariance =
-          componentMeanSquaredDeviation /
-          static_cast<double>(alignedPerKeyData.size() - 1);
-      const double betweenComponentVariance =
-          std::max(0.0, observedComponentMeanVariance - averageEstimatorVariance);
-      const double betweenMeanVariance =
-          betweenComponentVariance / static_cast<double>(alignedPerKeyData.size());
+          componentMeanSquaredDeviation / static_cast<double>(alignedPerKeyData.size() - 1);
+      const double betweenComponentVariance = std::max(0.0, observedComponentMeanVariance - averageEstimatorVariance);
+      const double betweenMeanVariance = betweenComponentVariance / static_cast<double>(alignedPerKeyData.size());
       const double aggregateVariance = withinVariance + betweenMeanVariance;
       if (hasVariance) {
         out[varianceCol][k] = aggregateVariance;
@@ -492,10 +518,8 @@ std::vector<std::vector<double>> UniformAverageKeyedDataVectors(
             zScore * std::sqrt(std::max(0.0, withinLowerVariance + betweenMeanVariance));
         const double aggregateUpperHalfCI =
             zScore * std::sqrt(std::max(0.0, withinUpperVariance + betweenMeanVariance));
-        out[lowerCICol][k] =
-            std::clamp(out[1][k] - aggregateLowerHalfCI, 0.0, 1.0);
-        out[upperCICol][k] =
-            std::clamp(out[1][k] + aggregateUpperHalfCI, 0.0, 1.0);
+        out[lowerCICol][k] = std::clamp(out[1][k] - aggregateLowerHalfCI, 0.0, 1.0);
+        out[upperCICol][k] = std::clamp(out[1][k] + aggregateUpperHalfCI, 0.0, 1.0);
       }
     }
   }

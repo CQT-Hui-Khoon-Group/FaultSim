@@ -9,7 +9,7 @@
 /// @c DirectSimulation targets state-vector or density-matrix backends that
 /// sweep the configured physical noise parameter directly at each grid point.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 

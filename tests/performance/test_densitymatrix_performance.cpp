@@ -1,14 +1,19 @@
 ////////////////////////////////////////////////////////////
 /// @file test_densitymatrix_performance.cpp
 /// @brief Performance benchmark for the QuEST density-matrix simulator (collated data only).
+///
+/// Times density-matrix circuit execution across register sizes and writes
+/// collated runtime statistics. Shared performance-plot helpers consume those
+/// tables; this benchmark does not render a separate simulator-specific plot.
+///
+/// Author: Mark Myers II with the aid of Codex
+/// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
-#include <gtest/gtest.h>
 #include <Simulation/Circuit/Random.hpp>
+#include <Simulation/Configurator/Configurator.hpp>
 #include <Simulation/Numerics/Statistics.hpp>
 #include <Simulation/Simulator/DensityMatrix.hpp>
-#include <Simulation/Configurator/Configurator.hpp>
-#include <test_paths.hpp>
 
 #include <chrono>
 #include <cmath>
@@ -16,32 +21,35 @@
 #include <execution>
 #include <filesystem>
 #include <fstream>
+#include <gtest/gtest.h>
 #include <iomanip>
 #include <numeric>
+#include <test_paths.hpp>
 #include <vector>
-
-namespace {
 
 ////////////////////////////////////////////////////////////
 /// @brief Runtime sample mean, sample variance, and a normal confidence interval for the mean.
 ////////////////////////////////////////////////////////////
-struct MeanAndCI {
-  ////////////////////////////////////////////////////////////
-  /// @brief Mean runtime in seconds.
-  ////////////////////////////////////////////////////////////
-  double mean = 0.0;
-  ////////////////////////////////////////////////////////////
-  /// @brief Lower normal confidence bound for the mean runtime, in seconds.
-  ////////////////////////////////////////////////////////////
-  double lower = 0.0;
-  ////////////////////////////////////////////////////////////
-  /// @brief Upper normal confidence bound for the mean runtime, in seconds.
-  ////////////////////////////////////////////////////////////
-  double upper = 0.0;
-  ////////////////////////////////////////////////////////////
-  /// @brief Sample variance of individual runtimes, in squared seconds.
-  ////////////////////////////////////////////////////////////
-  double sampleVariance = 0.0;
+struct TestDensitymatrixPerformanceMeanAndCI {
+    ////////////////////////////////////////////////////////////
+    /// @brief Mean runtime in seconds.
+    ////////////////////////////////////////////////////////////
+    double mean = 0.0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Lower normal confidence bound for the mean runtime, in seconds.
+    ////////////////////////////////////////////////////////////
+    double lower = 0.0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Upper normal confidence bound for the mean runtime, in seconds.
+    ////////////////////////////////////////////////////////////
+    double upper = 0.0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Sample variance of individual runtimes, in squared seconds.
+    ////////////////////////////////////////////////////////////
+    double sampleVariance = 0.0;
 };
 
 ////////////////////////////////////////////////////////////
@@ -51,10 +59,10 @@ struct MeanAndCI {
 /// @param zScore Normal quantile used to form the mean's interval.
 /// @return Mean and interval statistics; all zero for empty input, zero width for one sample.
 ////////////////////////////////////////////////////////////
-MeanAndCI ComputeMeanAndCI(
+static TestDensitymatrixPerformanceMeanAndCI TestDensitymatrixPerformanceComputeMeanAndCI(
     const std::vector<double>& samples,
     double zScore) {
-  MeanAndCI out;
+  TestDensitymatrixPerformanceMeanAndCI out;
   if (samples.empty()) {
     return out;
   }
@@ -71,8 +79,6 @@ MeanAndCI ComputeMeanAndCI(
   return out;
 }
 
-}  // namespace
-
 ////////////////////////////////////////////////////////////
 /// @brief Measure random Clifford circuit execution time across qubit counts.
 ////////////////////////////////////////////////////////////
@@ -87,8 +93,7 @@ TEST(DensityMatrixPerformance, BenchmarkRandomCliffordCircuits) {
   const double confidenceLevel = 99.0;
   const double zScore = NormalDistributionQuantile(confidenceLevel);
 
-  const std::filesystem::path dataDir =
-      RESULTS_PATH / "CollatedData" / "Performance" / "DensityMatrix";
+  const std::filesystem::path dataDir = RESULTS_PATH / "CollatedData" / "Performance" / "DensityMatrix";
   std::filesystem::create_directories(dataDir);
 
   std::ofstream dataStream(dataDir / "Runtime_Data.txt");
@@ -113,18 +118,14 @@ TEST(DensityMatrixPerformance, BenchmarkRandomCliffordCircuits) {
       std::vector<double> runsForCircuit(numRunsPerCircuit);
       std::vector<std::size_t> runIndices(numRunsPerCircuit);
       std::iota(runIndices.begin(), runIndices.end(), std::size_t{0});
-      std::for_each(
-          runIndices.begin(),
-          runIndices.end(),
-          [&](std::size_t runIdx) {
-            (void)runIdx;
-            DensityMatrix state(numQubits);
-            const auto start = std::chrono::high_resolution_clock::now();
-            state.Evolve(circuit);
-            const auto end = std::chrono::high_resolution_clock::now();
-            runsForCircuit[runIdx] =
-                std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count() / 1e9;
-          });
+      std::for_each(runIndices.begin(), runIndices.end(), [&](std::size_t runIdx) {
+        (void)runIdx;
+        DensityMatrix state(numQubits);
+        const auto start = std::chrono::high_resolution_clock::now();
+        state.Evolve(circuit);
+        const auto end = std::chrono::high_resolution_clock::now();
+        runsForCircuit[runIdx] = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count() / 1e9;
+      });
       allRuntimes.insert(allRuntimes.end(), runsForCircuit.begin(), runsForCircuit.end());
     }
 
@@ -132,11 +133,11 @@ TEST(DensityMatrixPerformance, BenchmarkRandomCliffordCircuits) {
       continue;
     }
     wroteAnyData = true;
-    const MeanAndCI aggregate = ComputeMeanAndCI(allRuntimes, zScore);
-    dataStream << numQubits << " " << aggregate.mean << " " << aggregate.sampleVariance << " "
-               << aggregate.lower << " " << aggregate.upper << "\n";
-    plotStream << numQubits << " " << aggregate.mean << " " << aggregate.lower << " "
+    const TestDensitymatrixPerformanceMeanAndCI aggregate =
+        TestDensitymatrixPerformanceComputeMeanAndCI(allRuntimes, zScore);
+    dataStream << numQubits << " " << aggregate.mean << " " << aggregate.sampleVariance << " " << aggregate.lower << " "
                << aggregate.upper << "\n";
+    plotStream << numQubits << " " << aggregate.mean << " " << aggregate.lower << " " << aggregate.upper << "\n";
 
     if (aggregate.mean >= targetRuntimeLowSeconds) {
       break;

@@ -1,6 +1,13 @@
 ////////////////////////////////////////////////////////////
 /// @file test_steane_run_level_random_clifford.cpp
 /// @brief Run-level Steane-vs-None checks for random Clifford circuits.
+///
+/// Compares complete Steane and unencoded runs of shared random Clifford
+/// circuits. These integration cases test the combined preparation, execution
+/// and observable-readout path.
+///
+/// Author: Mark Myers II with the aid of Codex
+/// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
 #include <Simulation/Decoding/Decoding.hpp>
@@ -11,16 +18,15 @@
 #include <Simulation/Simulator/Simulator.hpp>
 #include <Simulation/Utility/Utility.hpp>
 
-#include <gtest/gtest.h>
-#include <test_paths.hpp>
-
 #include <algorithm>
 #include <cstdint>
+#include <gtest/gtest.h>
 #include <numeric>
 #include <random>
-#include <stdexcept>
 #include <sstream>
+#include <stdexcept>
 #include <string>
+#include <test_paths.hpp>
 #include <tuple>
 #include <unordered_map>
 #include <vector>
@@ -29,6 +35,7 @@
 /// @brief Backend used by this validation fixture.
 ////////////////////////////////////////////////////////////
 constexpr const char* SIMULATOR_IDENTIFIER = "StabilizerState";
+
 ////////////////////////////////////////////////////////////
 /// @brief Absolute tolerance for expectation comparisons.
 ////////////////////////////////////////////////////////////
@@ -40,8 +47,7 @@ constexpr double EXPECTATION_TOLERANCE = 1e-9;
 /// @param qubit Qubit coordinate.
 /// @return Diagnostic coordinate string.
 ////////////////////////////////////////////////////////////
-std::string FormatQubit(
-    const QubitCoordinates& qubit) {
+std::string FormatQubit(const QubitCoordinates& qubit) {
   std::ostringstream out;
   out << "{";
   for (std::size_t index = 0; index < qubit.size(); ++index) {
@@ -60,8 +66,7 @@ std::string FormatQubit(
 /// @param layout Instruction layout to inspect or construct.
 /// @return Diagnostic circuit string.
 ////////////////////////////////////////////////////////////
-std::string FormatCircuit(
-    const CircuitLayout& layout) {
+std::string FormatCircuit(const CircuitLayout& layout) {
   std::ostringstream out;
   for (std::size_t cycleIndex = 0; cycleIndex < layout.size(); ++cycleIndex) {
     if (cycleIndex > 0) {
@@ -88,8 +93,7 @@ std::string FormatCircuit(
 /// @param initialization Logical preparation map.
 /// @return Diagnostic initialization string.
 ////////////////////////////////////////////////////////////
-std::string FormatInitialization(
-    const PauliEigenstate& initialization) {
+std::string FormatInitialization(const PauliEigenstate& initialization) {
   std::ostringstream out;
   for (const auto& [qubit, axisSign] : initialization) {
     out << FormatQubit(qubit) << "=" << (axisSign.second ? "+" : "-") << axisSign.first << " ";
@@ -103,8 +107,7 @@ std::string FormatInitialization(
 /// @param observable Signed logical Pauli observable.
 /// @return Diagnostic observable string.
 ////////////////////////////////////////////////////////////
-std::string FormatObservable(
-    const PauliOperator& observable) {
+std::string FormatObservable(const PauliOperator& observable) {
   std::ostringstream out;
   out << (observable.first ? "-" : "+");
   for (const auto& [qubit, axis] : observable.second) {
@@ -130,9 +133,7 @@ CircuitLayout GenerateSeededBrickworkFullLabelCliffordCircuit(
   }
 
   std::mt19937 rng(seed);
-  std::vector<std::string> singleQubitCliffords(
-      SQ_CLIFFORD_OPERATIONS.begin(),
-      SQ_CLIFFORD_OPERATIONS.end());
+  std::vector<std::string> singleQubitCliffords(SQ_CLIFFORD_OPERATIONS.begin(), SQ_CLIFFORD_OPERATIONS.end());
   std::sort(singleQubitCliffords.begin(), singleQubitCliffords.end());
   std::uniform_int_distribution<std::size_t> gatePick(0, singleQubitCliffords.size() - 1);
   std::bernoulli_distribution controlCoin(0.5);
@@ -144,7 +145,7 @@ CircuitLayout GenerateSeededBrickworkFullLabelCliffordCircuit(
   for (std::size_t layer = 0; layer < circuitDepth; ++layer) {
     InstructionCycle cycle;
     if (qubitCount > 1 && layer % 2 == 1) {
-      const std::size_t start = ((layer / 2) % 2 == 0) ? 0U : 1U;
+      const std::size_t start = (((layer / 2) % 2 == 0) ? 0U : 1U);
       std::vector<bool> occupied(qubitCount, false);
       for (std::size_t control = start; control + 1 < qubitCount; control += 2) {
         const std::size_t target = control + 1;
@@ -194,9 +195,7 @@ CircuitLayout BuildCompoundCliffordRegressionBody() {
 /// @param seed Seed for this generated test case.
 /// @return Seeded product-state initialization map.
 ////////////////////////////////////////////////////////////
-PauliEigenstate GenerateSeededPauliEigenstate(
-    const std::size_t numQubits,
-    const std::uint32_t seed) {
+PauliEigenstate GenerateSeededPauliEigenstate(const std::size_t numQubits, const std::uint32_t seed) {
   std::mt19937 rng(seed);
   const std::vector<char> axes = {'X', 'Y', 'Z'};
   std::uniform_int_distribution<std::size_t> axisPick(0, axes.size() - 1);
@@ -216,9 +215,7 @@ PauliEigenstate GenerateSeededPauliEigenstate(
 /// @param seed Seed for this generated test case.
 /// @return Seeded full-support observable.
 ////////////////////////////////////////////////////////////
-PauliOperator GenerateSeededFullSupportPauliObservable(
-    const std::size_t numQubits,
-    const std::uint32_t seed) {
+PauliOperator GenerateSeededFullSupportPauliObservable(const std::size_t numQubits, const std::uint32_t seed) {
   std::mt19937 rng(seed);
   const std::vector<char> axes = {'X', 'Y', 'Z'};
   std::uniform_int_distribution<std::size_t> axisPick(0, axes.size() - 1);
@@ -247,8 +244,8 @@ CircuitLayout WithNoisyInitializationResetCycle(
   for (std::size_t qubit = 0; qubit < numQubits; ++qubit) {
     const QubitCoordinates logicalQubit = EncodeFlatQubitIndex(qubit);
     const auto initIt = initialization.find(logicalQubit);
-    const char axis = initIt == initialization.end() ? 'Z' : initIt->second.first;
-    const bool plusEigen = initIt == initialization.end() ? true : initIt->second.second;
+    const char axis = ((initIt == initialization.end()) ? 'Z' : initIt->second.first);
+    const bool plusEigen = ((initIt == initialization.end()) ? true : initIt->second.second);
     const std::string label = (plusEigen ? std::string("+") : std::string("-")) + axis;
     resetCycle[INITIALIZATION_OPERATIONS.at(label)].push_back(logicalQubit);
   }
@@ -280,11 +277,9 @@ double RunEncodingExpectation(
     const PauliOperator& observable,
     const bool noisyInitialization,
     const bool noisyObservable) {
-  const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
-      {circuitId, logicalCircuit}};
+  const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{circuitId, logicalCircuit}};
   const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-      initializationObservableConfigs = {
-          {initialization, {{observable, circuitId}}}};
+      initializationObservableConfigs = {{initialization, {{observable, circuitId}}}};
 
   Encoding encoding(encodingScheme, SIMULATOR_IDENTIFIER);
   Noise noise("Depolarizing[CodeCapacity]", std::tuple<double, double, std::size_t>{0.0, 0.0, 1});
@@ -308,54 +303,54 @@ double RunEncodingExpectation(
 /// @brief Probe exposing body-only detector extraction and explicit error injection.
 ////////////////////////////////////////////////////////////
 class SteaneDetectorTestAccessor : public SteaneCode {
- public:
-  ////////////////////////////////////////////////////////////
-  /// @brief Inherit Steane-code construction for detector extraction tests.
-  /// @copydetails SteaneCode::SteaneCode
-  ////////////////////////////////////////////////////////////
-  using SteaneCode::SteaneCode;
+  public:
+    ////////////////////////////////////////////////////////////
+    /// @brief Inherit Steane-code construction for detector extraction tests.
+    ///
+    /// @copydetails SteaneCode::SteaneCode
+    ////////////////////////////////////////////////////////////
+    using SteaneCode::SteaneCode;
 
-  ////////////////////////////////////////////////////////////
-  /// @brief Evolve the cached ideal state through the body, optionally inject one error, and extract detectors.
-  ///
-  /// @param noise Noise object used by the fixture.
-  /// @param initialization Logical preparation map.
-  /// @param injectedErrorOperation Optional injected operation label; empty disables injection.
-  /// @param injectedErrorQubit Target coordinate for the injected error.
-  /// @param injectAfterEncodedCycle Encoded cycle after which the error is inserted.
-  /// @return Detector flips after body evolution.
-  ////////////////////////////////////////////////////////////
-  std::vector<Detector> RunBodyAndExtractDefects(
-      Noise& noise,
-      const PauliEigenstate& initialization,
-      const std::string& injectedErrorOperation = "",
-      const QubitCoordinates& injectedErrorQubit = {},
-      const std::size_t injectAfterEncodedCycle = 0) {
-    Simulator state = encodedIdealInitalizationStates.at(initialization);
-    const SampledFaultConfiguration emptyFaultConfiguration;
-    for (std::size_t encodedCycleIndex = 0; encodedCycleIndex < encodedCircuit.size(); ++encodedCycleIndex) {
-      state().Evolve(encodedCircuit[encodedCycleIndex], emptyFaultConfiguration, noise);
-      if (!injectedErrorOperation.empty() && encodedCycleIndex == injectAfterEncodedCycle) {
-        CircuitLayout errorCircuit(1);
-        errorCircuit.back()[injectedErrorOperation].push_back(injectedErrorQubit);
-        state().Evolve(errorCircuit);
+    ////////////////////////////////////////////////////////////
+    /// @brief Evolve the cached ideal state through the body, optionally inject one error, and extract detectors.
+    ///
+    /// @param noise Noise object used by the fixture.
+    /// @param initialization Logical preparation map.
+    /// @param injectedErrorOperation Optional injected operation label; empty disables injection.
+    /// @param injectedErrorQubit Target coordinate for the injected error.
+    /// @param injectAfterEncodedCycle Encoded cycle after which the error is inserted.
+    /// @return Detector flips after body evolution.
+    ////////////////////////////////////////////////////////////
+    std::vector<Detector> RunBodyAndExtractDefects(
+        Noise& noise,
+        const PauliEigenstate& initialization,
+        const std::string& injectedErrorOperation = "",
+        const QubitCoordinates& injectedErrorQubit = {},
+        const std::size_t injectAfterEncodedCycle = 0) {
+      Simulator state = encodedIdealInitalizationStates.at(initialization);
+      const SampledFaultConfiguration emptyFaultConfiguration;
+      for (std::size_t encodedCycleIndex = 0; encodedCycleIndex < encodedCircuit.size(); ++encodedCycleIndex) {
+        state().Evolve(encodedCircuit[encodedCycleIndex], emptyFaultConfiguration, noise);
+        if (!injectedErrorOperation.empty() && encodedCycleIndex == injectAfterEncodedCycle) {
+          CircuitLayout errorCircuit(1);
+          errorCircuit.back()[injectedErrorOperation].push_back(injectedErrorQubit);
+          state().Evolve(errorCircuit);
+        }
       }
+      return ExtractDetectorFlips(state);
     }
-    return ExtractDetectorFlips(state);
-  }
 
-  ////////////////////////////////////////////////////////////
-  /// @brief Attempt detector extraction directly from the cached initial state.
-  ///
-  /// @param initialization Logical preparation map.
-  /// @return Extracted detectors.
-  /// @throws std::runtime_error If required body measurements are absent.
-  ////////////////////////////////////////////////////////////
-  std::vector<Detector> ExtractDefectsWithoutRunningBody(
-      const PauliEigenstate& initialization) {
-    Simulator state = encodedIdealInitalizationStates.at(initialization);
-    return ExtractDetectorFlips(state);
-  }
+    ////////////////////////////////////////////////////////////
+    /// @brief Attempt detector extraction directly from the cached initial state.
+    ///
+    /// @param initialization Logical preparation map.
+    /// @return Extracted detectors.
+    /// @throws std::runtime_error If required body measurements are absent.
+    ////////////////////////////////////////////////////////////
+    std::vector<Detector> ExtractDefectsWithoutRunningBody(const PauliEigenstate& initialization) {
+      Simulator state = encodedIdealInitalizationStates.at(initialization);
+      return ExtractDetectorFlips(state);
+    }
 };
 
 ////////////////////////////////////////////////////////////
@@ -375,53 +370,45 @@ void InitializeSteaneDetectorAccessor(
     const CircuitLayout& logicalCircuit,
     const PauliEigenstate& initialization,
     const PauliOperator& observable) {
-  const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
-      {circuitId, logicalCircuit}};
+  const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{circuitId, logicalCircuit}};
   const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-      initializationObservableConfigs = {
-          {initialization, {{observable, circuitId}}}};
+      initializationObservableConfigs = {{initialization, {{observable, circuitId}}}};
 
-  steane.Initialize(
-      circuitLayouts,
-      initializationObservableConfigs,
-      noise,
-      false,
-      false,
-      SIMULATOR_IDENTIFIER);
+  steane.Initialize(circuitLayouts, initializationObservableConfigs, noise, false, false, SIMULATOR_IDENTIFIER);
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Seeded Clifford-body validation fixture with isolated test paths and quiet logging.
 ////////////////////////////////////////////////////////////
 class SteaneRunLevelRandomCliffordTest : public ::testing::Test {
- protected:
-  ////////////////////////////////////////////////////////////
-  /// @brief Redirect shared test paths before this suite runs.
-  ////////////////////////////////////////////////////////////
-  static void SetUpTestSuite() {
-    ApplyTestPathRedirects();
-  }
+  protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Redirect shared test paths before this suite runs.
+    ////////////////////////////////////////////////////////////
+    static void SetUpTestSuite() {
+      ApplyTestPathRedirects();
+    }
 
-  ////////////////////////////////////////////////////////////
-  /// @brief Save the logging level and silence this test.
-  ////////////////////////////////////////////////////////////
-  void SetUp() override {
-    savedLogging_ = LOGGING;
-    LOGGING = Logging::NONE;
-  }
+    ////////////////////////////////////////////////////////////
+    /// @brief Save the logging level and silence this test.
+    ////////////////////////////////////////////////////////////
+    void SetUp() override {
+      savedLogging_ = LOGGING;
+      LOGGING = Logging::NONE;
+    }
 
-  ////////////////////////////////////////////////////////////
-  /// @brief Restore the logging level saved by SetUp.
-  ////////////////////////////////////////////////////////////
-  void TearDown() override {
-    LOGGING = savedLogging_;
-  }
+    ////////////////////////////////////////////////////////////
+    /// @brief Restore the logging level saved by SetUp.
+    ////////////////////////////////////////////////////////////
+    void TearDown() override {
+      LOGGING = savedLogging_;
+    }
 
- private:
-  ////////////////////////////////////////////////////////////
-  /// @brief Logging level saved for restoration.
-  ////////////////////////////////////////////////////////////
-  Logging savedLogging_ = Logging::INFO;
+  private:
+    ////////////////////////////////////////////////////////////
+    /// @brief Logging level saved for restoration.
+    ////////////////////////////////////////////////////////////
+    Logging savedLogging_ = Logging::INFO;
 };
 
 ////////////////////////////////////////////////////////////
@@ -431,38 +418,17 @@ TEST_F(SteaneRunLevelRandomCliffordTest, IdealSpamMatchesNoneForPauliEigenstateB
   for (std::size_t numQubits = 1; numQubits <= 5; ++numQubits) {
     const std::size_t depth = numQubits;
     const std::string circuitId = "RunLevelSteaneVsNone_N" + std::to_string(numQubits);
-    const CircuitLayout body = GenerateSeededBrickworkFullLabelCliffordCircuit(
-        numQubits,
-        depth,
-        8300U + numQubits);
-    const PauliEigenstate initialization = GenerateSeededPauliEigenstate(
-        numQubits,
-        8400U + numQubits);
-    const PauliOperator observable = GenerateSeededFullSupportPauliObservable(
-        numQubits,
-        8500U + numQubits);
+    const CircuitLayout body = GenerateSeededBrickworkFullLabelCliffordCircuit(numQubits, depth, 8300U + numQubits);
+    const PauliEigenstate initialization = GenerateSeededPauliEigenstate(numQubits, 8400U + numQubits);
+    const PauliOperator observable = GenerateSeededFullSupportPauliObservable(numQubits, 8500U + numQubits);
 
     SCOPED_TRACE(
-        "numQubits=" + std::to_string(numQubits) +
-        " body=" + FormatCircuit(body) +
-        " init=" + FormatInitialization(initialization) +
-        " observable=" + FormatObservable(observable));
-    const double noneExpectation = RunEncodingExpectation(
-        "None",
-        circuitId,
-        body,
-        initialization,
-        observable,
-        false,
-        false);
-    const double steaneExpectation = RunEncodingExpectation(
-        "SteaneCode(1|1)",
-        circuitId,
-        body,
-        initialization,
-        observable,
-        false,
-        false);
+        "numQubits=" + std::to_string(numQubits) + " body=" + FormatCircuit(body) +
+        " init=" + FormatInitialization(initialization) + " observable=" + FormatObservable(observable));
+    const double noneExpectation =
+        RunEncodingExpectation("None", circuitId, body, initialization, observable, false, false);
+    const double steaneExpectation =
+        RunEncodingExpectation("SteaneCode(1|1)", circuitId, body, initialization, observable, false, false);
     EXPECT_NEAR(steaneExpectation, noneExpectation, EXPECTATION_TOLERANCE);
   }
 }
@@ -478,9 +444,7 @@ TEST_F(SteaneRunLevelRandomCliffordTest, RandomCliffordBodyHasNoDefectsWithoutFa
   const PauliEigenstate initialization = GenerateSeededPauliEigenstate(numQubits, 9102U);
   const PauliOperator observable = GenerateSeededFullSupportPauliObservable(numQubits, 9103U);
 
-  const std::vector<std::string> noiseSchemes = {
-      "Depolarizing[CodeCapacity]",
-      "Depolarizing[Phenomenological]"};
+  const std::vector<std::string> noiseSchemes = {"Depolarizing[CodeCapacity]", "Depolarizing[Phenomenological]"};
   for (const std::string& noiseScheme : noiseSchemes) {
     SCOPED_TRACE("noiseScheme=" + noiseScheme + " body=" + FormatCircuit(body));
     Noise noise(noiseScheme, std::tuple<double, double, std::size_t>{0.0, 0.0, 1});
@@ -504,9 +468,7 @@ TEST_F(SteaneRunLevelRandomCliffordTest, RandomCliffordBodyDetectsInjectedDataEr
   const PauliEigenstate initialization = GenerateSeededPauliEigenstate(numQubits, 9202U);
   const PauliOperator observable = GenerateSeededFullSupportPauliObservable(numQubits, 9203U);
 
-  const std::vector<std::string> noiseSchemes = {
-      "Depolarizing[CodeCapacity]",
-      "Depolarizing[Phenomenological]"};
+  const std::vector<std::string> noiseSchemes = {"Depolarizing[CodeCapacity]", "Depolarizing[Phenomenological]"};
   for (const std::string& noiseScheme : noiseSchemes) {
     SCOPED_TRACE("noiseScheme=" + noiseScheme + " body=" + FormatCircuit(body));
     Noise noise(noiseScheme, std::tuple<double, double, std::size_t>{1e-3, 1e-3, 1});
@@ -514,12 +476,8 @@ TEST_F(SteaneRunLevelRandomCliffordTest, RandomCliffordBodyDetectsInjectedDataEr
     SteaneDetectorTestAccessor steane("1|3", SIMULATOR_IDENTIFIER);
     InitializeSteaneDetectorAccessor(steane, noise, circuitId, body, initialization, observable);
 
-    const std::vector<Detector> defects = steane.RunBodyAndExtractDefects(
-        noise,
-        initialization,
-        "X",
-        QubitCoordinates{0, 0},
-        0);
+    const std::vector<Detector> defects =
+        steane.RunBodyAndExtractDefects(noise, initialization, "X", QubitCoordinates{0, 0}, 0);
     EXPECT_FALSE(defects.empty());
   }
 }
@@ -540,9 +498,7 @@ TEST_F(SteaneRunLevelRandomCliffordTest, BodyDetectorExtractionRequiresBodySyndr
   SteaneDetectorTestAccessor steane("1|3", SIMULATOR_IDENTIFIER);
   InitializeSteaneDetectorAccessor(steane, noise, circuitId, body, initialization, observable);
 
-  EXPECT_THROW(
-      (void)steane.ExtractDefectsWithoutRunningBody(initialization),
-      std::runtime_error);
+  EXPECT_THROW((void)steane.ExtractDefectsWithoutRunningBody(initialization), std::runtime_error);
 }
 
 ////////////////////////////////////////////////////////////
@@ -555,21 +511,13 @@ TEST_F(SteaneRunLevelRandomCliffordTest, RandomCliffordPhenomenologicalFaultOutc
   const CircuitLayout body = GenerateSeededBrickworkFullLabelCliffordCircuit(numQubits, depth, 9301U);
   const PauliEigenstate initialization = GenerateSeededPauliEigenstate(numQubits, 9302U);
   const PauliOperator observable = GenerateSeededFullSupportPauliObservable(numQubits, 9303U);
-  const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
-      {circuitId, body}};
+  const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{circuitId, body}};
   const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-      initializationObservableConfigs = {
-          {initialization, {{observable, circuitId}}}};
+      initializationObservableConfigs = {{initialization, {{observable, circuitId}}}};
 
   Encoding encoding("SteaneCode(1|3)", SIMULATOR_IDENTIFIER);
   Noise noise("Depolarizing[Phenomenological]", std::tuple<double, double, std::size_t>{1e-3, 1e-3, 1});
-  encoding().Initialize(
-      circuitLayouts,
-      initializationObservableConfigs,
-      noise,
-      false,
-      false,
-      SIMULATOR_IDENTIFIER);
+  encoding().Initialize(circuitLayouts, initializationObservableConfigs, noise, false, false, SIMULATOR_IDENTIFIER);
   noise.localization().Initialize(encoding, noise);
   noise.localization().UpdateNoiseParameter(1e-3, 1);
   noise.localization().ConstructNoiseMap(encoding, noise);
@@ -599,42 +547,18 @@ TEST_F(SteaneRunLevelRandomCliffordTest, NoiselessExplicitResetInitializationMat
   for (std::size_t numQubits = 1; numQubits <= 4; ++numQubits) {
     const std::size_t depth = numQubits;
     const std::string circuitId = "NoisyInitSteaneVsNone_N" + std::to_string(numQubits);
-    const CircuitLayout body = GenerateSeededBrickworkFullLabelCliffordCircuit(
-        numQubits,
-        depth,
-        8600U + numQubits);
-    const PauliEigenstate initialization = GenerateSeededPauliEigenstate(
-        numQubits,
-        8700U + numQubits);
-    const PauliOperator observable = GenerateSeededFullSupportPauliObservable(
-        numQubits,
-        8800U + numQubits);
-    const CircuitLayout noisyInitLayout = WithNoisyInitializationResetCycle(
-        body,
-        initialization,
-        numQubits);
+    const CircuitLayout body = GenerateSeededBrickworkFullLabelCliffordCircuit(numQubits, depth, 8600U + numQubits);
+    const PauliEigenstate initialization = GenerateSeededPauliEigenstate(numQubits, 8700U + numQubits);
+    const PauliOperator observable = GenerateSeededFullSupportPauliObservable(numQubits, 8800U + numQubits);
+    const CircuitLayout noisyInitLayout = WithNoisyInitializationResetCycle(body, initialization, numQubits);
 
     SCOPED_TRACE(
-        "numQubits=" + std::to_string(numQubits) +
-        " body=" + FormatCircuit(body) +
-        " init=" + FormatInitialization(initialization) +
-        " observable=" + FormatObservable(observable));
-    const double noneExpectation = RunEncodingExpectation(
-        "None",
-        circuitId,
-        noisyInitLayout,
-        initialization,
-        observable,
-        true,
-        false);
-    const double steaneExpectation = RunEncodingExpectation(
-        "SteaneCode(1|1)",
-        circuitId,
-        noisyInitLayout,
-        initialization,
-        observable,
-        true,
-        false);
+        "numQubits=" + std::to_string(numQubits) + " body=" + FormatCircuit(body) +
+        " init=" + FormatInitialization(initialization) + " observable=" + FormatObservable(observable));
+    const double noneExpectation =
+        RunEncodingExpectation("None", circuitId, noisyInitLayout, initialization, observable, true, false);
+    const double steaneExpectation =
+        RunEncodingExpectation("SteaneCode(1|1)", circuitId, noisyInitLayout, initialization, observable, true, false);
     EXPECT_NEAR(steaneExpectation, noneExpectation, EXPECTATION_TOLERANCE);
   }
 }
@@ -646,50 +570,22 @@ TEST_F(SteaneRunLevelRandomCliffordTest, CompoundCliffordLabelsMatchNoneForObser
   const std::string circuitId = "CompoundCliffordLabels";
   const CircuitLayout body = BuildCompoundCliffordRegressionBody();
   const PauliEigenstate initialization = {
-      {EncodeFlatQubitIndex(0), {'X', true}},
-      {EncodeFlatQubitIndex(1), {'Y', false}}};
-  const PauliOperator observable{
-      false,
-      {{EncodeFlatQubitIndex(0), 'X'}, {EncodeFlatQubitIndex(1), 'Z'}}};
+      {EncodeFlatQubitIndex(0), {'X', true}}, {EncodeFlatQubitIndex(1), {'Y', false}}};
+  const PauliOperator observable{false, {{EncodeFlatQubitIndex(0), 'X'}, {EncodeFlatQubitIndex(1), 'Z'}}};
   const PauliOperator fidelityObservable{false, {}};
 
   SCOPED_TRACE(
-      "body=" + FormatCircuit(body) +
-      " init=" + FormatInitialization(initialization) +
+      "body=" + FormatCircuit(body) + " init=" + FormatInitialization(initialization) +
       " observable=" + FormatObservable(observable));
-  const double noneObservableExpectation = RunEncodingExpectation(
-      "None",
-      circuitId,
-      body,
-      initialization,
-      observable,
-      false,
-      false);
-  const double steaneObservableExpectation = RunEncodingExpectation(
-      "SteaneCode(1|1)",
-      circuitId,
-      body,
-      initialization,
-      observable,
-      false,
-      false);
+  const double noneObservableExpectation =
+      RunEncodingExpectation("None", circuitId, body, initialization, observable, false, false);
+  const double steaneObservableExpectation =
+      RunEncodingExpectation("SteaneCode(1|1)", circuitId, body, initialization, observable, false, false);
   EXPECT_NEAR(steaneObservableExpectation, noneObservableExpectation, EXPECTATION_TOLERANCE);
 
-  const double noneFidelityExpectation = RunEncodingExpectation(
-      "None",
-      circuitId,
-      body,
-      initialization,
-      fidelityObservable,
-      false,
-      false);
-  const double steaneFidelityExpectation = RunEncodingExpectation(
-      "SteaneCode(1|1)",
-      circuitId,
-      body,
-      initialization,
-      fidelityObservable,
-      false,
-      false);
+  const double noneFidelityExpectation =
+      RunEncodingExpectation("None", circuitId, body, initialization, fidelityObservable, false, false);
+  const double steaneFidelityExpectation =
+      RunEncodingExpectation("SteaneCode(1|1)", circuitId, body, initialization, fidelityObservable, false, false);
   EXPECT_NEAR(steaneFidelityExpectation, noneFidelityExpectation, EXPECTATION_TOLERANCE);
 }

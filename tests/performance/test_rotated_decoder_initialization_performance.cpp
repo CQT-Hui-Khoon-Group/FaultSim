@@ -5,9 +5,10 @@
 /// Builds distance 3/5/7 rotated memory circuits, forces fresh single-fault
 /// outcome generation, times MWPM initialization from those outcomes, and
 /// writes a timing table plus plot under the performance results directory.
+///
+/// Author: Mark Myers II with the aid of Codex
+/// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
-
-#include <gtest/gtest.h>
 
 #include <Simulation/Configurator/Configurator.hpp>
 #include <Simulation/Decoding/Decoding.hpp>
@@ -18,127 +19,137 @@
 #include <Simulation/Utility/Paths.hpp>
 #include <Simulation/Utility/Utility.hpp>
 #include <Simulation/Visualization/Visualization.hpp>
-#include <test_paths.hpp>
 
 #include <chrono>
 #include <cstddef>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <gtest/gtest.h>
 #include <iomanip>
 #include <iostream>
 #include <string>
+#include <test_paths.hpp>
 #include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
-
-namespace {
+#include <visualization_test_theme.hpp>
 
 ////////////////////////////////////////////////////////////
 /// @brief Per-stage decoder initialization timings and workload sizes.
 ////////////////////////////////////////////////////////////
-struct RotatedDecoderInitializationTiming {
-  ////////////////////////////////////////////////////////////
-  /// @brief Rotated-code distance used for this benchmark.
-  ////////////////////////////////////////////////////////////
-  int distance = 0;
-  ////////////////////////////////////////////////////////////
-  /// @brief Number of localized physical fault sites.
-  ////////////////////////////////////////////////////////////
-  std::size_t localizedFaultLocations = 0;
-  ////////////////////////////////////////////////////////////
-  /// @brief Number of localized fault-event records.
-  ////////////////////////////////////////////////////////////
-  std::size_t faultEventCount = 0;
-  ////////////////////////////////////////////////////////////
-  /// @brief Total number of conditional fault outcomes.
-  ////////////////////////////////////////////////////////////
-  std::size_t faultOutcomeCount = 0;
-  ////////////////////////////////////////////////////////////
-  /// @brief Wall-clock seconds spent constructing fault outcomes.
-  ////////////////////////////////////////////////////////////
-  double faultOutcomeGenerationSeconds = 0.0;
-  ////////////////////////////////////////////////////////////
-  /// @brief Wall-clock seconds for the first decoder initialization; an existing topology may be reused.
-  ////////////////////////////////////////////////////////////
-  double coldTopologyInitializationSeconds = 0.0;
-  ////////////////////////////////////////////////////////////
-  /// @brief Wall-clock seconds for cached decoder-topology initialization.
-  ////////////////////////////////////////////////////////////
-  double warmTopologyInitializationSeconds = 0.0;
-  ////////////////////////////////////////////////////////////
-  /// @brief Wall-clock seconds for the decoder weight refresh.
-  ////////////////////////////////////////////////////////////
-  double weightRefreshSeconds = 0.0;
+struct TestRotatedDecoderInitializationPerformanceRotatedDecoderInitializationTiming {
+    ////////////////////////////////////////////////////////////
+    /// @brief Rotated-code distance used for this benchmark.
+    ////////////////////////////////////////////////////////////
+    int distance = 0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Number of localized physical fault sites.
+    ////////////////////////////////////////////////////////////
+    std::size_t localizedFaultLocations = 0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Number of localized fault-event records.
+    ////////////////////////////////////////////////////////////
+    std::size_t faultEventCount = 0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Total number of conditional fault outcomes.
+    ////////////////////////////////////////////////////////////
+    std::size_t faultOutcomeCount = 0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Wall-clock seconds spent constructing fault outcomes.
+    ////////////////////////////////////////////////////////////
+    double faultOutcomeGenerationSeconds = 0.0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Wall-clock seconds for the first decoder initialization; an existing topology may be reused.
+    ////////////////////////////////////////////////////////////
+    double coldTopologyInitializationSeconds = 0.0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Wall-clock seconds for cached decoder-topology initialization.
+    ////////////////////////////////////////////////////////////
+    double warmTopologyInitializationSeconds = 0.0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Wall-clock seconds for the decoder weight refresh.
+    ////////////////////////////////////////////////////////////
+    double weightRefreshSeconds = 0.0;
 };
 
 ////////////////////////////////////////////////////////////
 /// @brief RAII resource/cache/logging scope for cold and warm initialization benchmarks.
 ////////////////////////////////////////////////////////////
-class ScopedBenchmarkCacheRoot {
- public:
-  ////////////////////////////////////////////////////////////
-  /// @brief Save the resource/cache settings and select this scope's test directory.
-  ///
-  /// @param resourcesPath Isolated resource directory used by the fixture.
-  ////////////////////////////////////////////////////////////
-  explicit ScopedBenchmarkCacheRoot(
-      const std::filesystem::path& resourcesPath)
-      : priorResourcesPath(RESOURCES_PATH),
-        priorResetCache(RESET_CACHE),
-        priorLogging(LOGGING) {
-    RESOURCES_PATH = resourcesPath;
-    std::filesystem::create_directories(RESOURCES_PATH);
-  }
+class TestRotatedDecoderInitializationPerformanceScopedBenchmarkCacheRoot {
+  public:
+    ////////////////////////////////////////////////////////////
+    /// @brief Save the resource/cache settings and select this scope's test directory.
+    ///
+    /// @param resourcesPath Isolated resource directory used by the fixture.
+    ////////////////////////////////////////////////////////////
+    explicit TestRotatedDecoderInitializationPerformanceScopedBenchmarkCacheRoot(
+        const std::filesystem::path& resourcesPath)
+        : priorResourcesPath(RESOURCES_PATH), priorResetCache(RESET_CACHE), priorLogging(LOGGING) {
+      RESOURCES_PATH = resourcesPath;
+      std::filesystem::create_directories(RESOURCES_PATH);
+    }
 
-  ////////////////////////////////////////////////////////////
-  /// @brief Restore the saved resource/cache settings.
-  ////////////////////////////////////////////////////////////
-  ~ScopedBenchmarkCacheRoot() {
-    RESET_CACHE = priorResetCache;
-    LOGGING = priorLogging;
-    RESOURCES_PATH = priorResourcesPath;
-  }
+    ////////////////////////////////////////////////////////////
+    /// @brief Restore the saved resource/cache settings.
+    ////////////////////////////////////////////////////////////
+    ~TestRotatedDecoderInitializationPerformanceScopedBenchmarkCacheRoot() {
+      RESET_CACHE = priorResetCache;
+      LOGGING = priorLogging;
+      RESOURCES_PATH = priorResourcesPath;
+    }
 
-  ////////////////////////////////////////////////////////////
-  /// @brief Disable copying of the scope guard to preserve single ownership of cleanup.
-  ////////////////////////////////////////////////////////////
-  ScopedBenchmarkCacheRoot(const ScopedBenchmarkCacheRoot&) = delete;
-  ////////////////////////////////////////////////////////////
-  /// @brief Disable assignment of the scope guard to preserve single ownership of cleanup.
-  ////////////////////////////////////////////////////////////
-  ScopedBenchmarkCacheRoot& operator=(const ScopedBenchmarkCacheRoot&) = delete;
+    ////////////////////////////////////////////////////////////
+    /// @brief Disable copying of the scope guard to preserve single ownership of cleanup.
+    ////////////////////////////////////////////////////////////
+    TestRotatedDecoderInitializationPerformanceScopedBenchmarkCacheRoot(
+        const TestRotatedDecoderInitializationPerformanceScopedBenchmarkCacheRoot&) = delete;
 
-  ////////////////////////////////////////////////////////////
-  /// @brief Enable RESET_CACHE and suppress logging for a cold benchmark pass.
-  ////////////////////////////////////////////////////////////
-  void ForceColdFaultOutcomeCache() const {
-    RESET_CACHE = true;
-    LOGGING = Logging::NONE;
-  }
+    ////////////////////////////////////////////////////////////
+    /// @brief Disable assignment of the scope guard to preserve single ownership of cleanup.
+    ////////////////////////////////////////////////////////////
+    TestRotatedDecoderInitializationPerformanceScopedBenchmarkCacheRoot& operator=(
+        const TestRotatedDecoderInitializationPerformanceScopedBenchmarkCacheRoot&) = delete;
 
-  ////////////////////////////////////////////////////////////
-  /// @brief Disable RESET_CACHE and suppress logging for a warm benchmark pass.
-  ////////////////////////////////////////////////////////////
-  void UseWarmCaches() const {
-    RESET_CACHE = false;
-    LOGGING = Logging::NONE;
-  }
+    ////////////////////////////////////////////////////////////
+    /// @brief Enable RESET_CACHE and suppress logging for a cold benchmark pass.
+    ////////////////////////////////////////////////////////////
+    void ForceColdFaultOutcomeCache() const {
+      RESET_CACHE = true;
+      LOGGING = Logging::NONE;
+    }
 
- private:
-  ////////////////////////////////////////////////////////////
-  /// @brief Resource root saved for restoration.
-  ////////////////////////////////////////////////////////////
-  std::filesystem::path priorResourcesPath;
-  ////////////////////////////////////////////////////////////
-  /// @brief Cache-reset flag saved for restoration.
-  ////////////////////////////////////////////////////////////
-  bool priorResetCache = false;
-  ////////////////////////////////////////////////////////////
-  /// @brief Logging level saved for restoration.
-  ////////////////////////////////////////////////////////////
-  Logging priorLogging = Logging::INFO;
+    ////////////////////////////////////////////////////////////
+    /// @brief Disable RESET_CACHE and suppress logging for a warm benchmark pass.
+    ////////////////////////////////////////////////////////////
+    void UseWarmCaches() const {
+      RESET_CACHE = false;
+      LOGGING = Logging::NONE;
+    }
+
+  private:
+    ////////////////////////////////////////////////////////////
+    /// @brief Resource root saved for restoration.
+    ////////////////////////////////////////////////////////////
+    std::filesystem::path priorResourcesPath;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Cache-reset flag saved for restoration.
+    ////////////////////////////////////////////////////////////
+    bool priorResetCache = false;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Logging level saved for restoration.
+    ////////////////////////////////////////////////////////////
+    Logging priorLogging = Logging::INFO;
 };
 
 ////////////////////////////////////////////////////////////
@@ -148,7 +159,7 @@ class ScopedBenchmarkCacheRoot {
 /// @param end End timestamp.
 /// @return Elapsed seconds from start to end.
 ////////////////////////////////////////////////////////////
-double SecondsSince(
+static double TestRotatedDecoderInitializationPerformanceSecondsSince(
     const std::chrono::high_resolution_clock::time_point& start,
     const std::chrono::high_resolution_clock::time_point& end) {
   return std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count() / 1e9;
@@ -160,7 +171,7 @@ double SecondsSince(
 /// @param faultEvents Localized fault events and their conditional outcomes.
 /// @return Total number of stored outcomes.
 ////////////////////////////////////////////////////////////
-std::size_t CountFaultOutcomes(
+static std::size_t TestRotatedDecoderInitializationPerformanceCountFaultOutcomes(
     const std::vector<FaultEvent>& faultEvents) {
   std::size_t outcomeCount = 0;
   for (const FaultEvent& faultEvent : faultEvents) {
@@ -174,10 +185,7 @@ std::size_t CountFaultOutcomes(
 ///
 /// @return Circuit-layout map and initialization-to-observable/circuit map.
 ////////////////////////////////////////////////////////////
-std::tuple<
-    std::unordered_map<std::string, CircuitLayout>,
-    std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>>
-BuildRotatedMemoryBenchmarkCircuits() {
+static std::tuple<std::unordered_map<std::string, CircuitLayout>, std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>> TestRotatedDecoderInitializationPerformanceBuildRotatedMemoryBenchmarkCircuits() {
   std::unordered_map<std::string, CircuitLayout> circuitLayouts;
   std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
       initializationObservableConfigs;
@@ -200,26 +208,18 @@ BuildRotatedMemoryBenchmarkCircuits() {
 /// @param distance Code distance.
 /// @return Timing record with event and outcome counts.
 ////////////////////////////////////////////////////////////
-RotatedDecoderInitializationTiming MeasureRotatedDecoderInitialization(
+static TestRotatedDecoderInitializationPerformanceRotatedDecoderInitializationTiming TestRotatedDecoderInitializationPerformanceMeasureRotatedDecoderInitialization(
     const int distance) {
   constexpr double noiseParameter = 1e-3;
   const std::tuple<double, double, std::size_t> fixedNoiseRange{noiseParameter, noiseParameter, 1};
-  const ScopedBenchmarkCacheRoot cacheRoot(
+  const TestRotatedDecoderInitializationPerformanceScopedBenchmarkCacheRoot cacheRoot(
       std::filesystem::path("Testing") / "Resources" / "Performance" / "RotatedDecoderInitialization");
   const auto [circuitLayouts, initializationObservableConfigs] =
-      BuildRotatedMemoryBenchmarkCircuits();
+      TestRotatedDecoderInitializationPerformanceBuildRotatedMemoryBenchmarkCircuits();
 
-  Encoding encoding(
-      "RotatedSurfaceCode(" + std::to_string(distance) + ")",
-      "StabilizerState");
+  Encoding encoding("RotatedSurfaceCode(" + std::to_string(distance) + ")", "StabilizerState");
   Noise noise("Depolarizing[CircuitLevel]", fixedNoiseRange);
-  encoding().Initialize(
-      circuitLayouts,
-      initializationObservableConfigs,
-      noise,
-      false,
-      false,
-      "StabilizerState");
+  encoding().Initialize(circuitLayouts, initializationObservableConfigs, noise, false, false, "StabilizerState");
   noise.localization().Initialize(encoding, noise);
   noise.localization().ConstructNoiseMap(encoding, noise);
 
@@ -241,27 +241,24 @@ RotatedDecoderInitializationTiming MeasureRotatedDecoderInitialization(
   const auto warmTopologyInitializationEnd = std::chrono::high_resolution_clock::now();
 
   const auto weightRefreshStart = std::chrono::high_resolution_clock::now();
-  warmDecoding.RefreshDecoderWeights(
-      encoding,
-      noise,
-      "RotatedMemoryDecoderInitializationBenchmark");
+  warmDecoding.RefreshDecoderWeights(encoding, noise, "RotatedMemoryDecoderInitializationBenchmark");
   const auto weightRefreshEnd = std::chrono::high_resolution_clock::now();
 
-  RotatedDecoderInitializationTiming timing;
+  TestRotatedDecoderInitializationPerformanceRotatedDecoderInitializationTiming timing;
   timing.distance = distance;
   timing.localizedFaultLocations = noise.localization().GetEncodedLocalizedSchedule().size();
   timing.faultEventCount = faultEvents.size();
-  timing.faultOutcomeCount = CountFaultOutcomes(faultEvents);
-  timing.faultOutcomeGenerationSeconds = SecondsSince(faultGenerationStart, faultGenerationEnd);
-  timing.coldTopologyInitializationSeconds =
-      SecondsSince(coldTopologyInitializationStart, coldTopologyInitializationEnd);
-  timing.warmTopologyInitializationSeconds =
-      SecondsSince(warmTopologyInitializationStart, warmTopologyInitializationEnd);
-  timing.weightRefreshSeconds = SecondsSince(weightRefreshStart, weightRefreshEnd);
+  timing.faultOutcomeCount = TestRotatedDecoderInitializationPerformanceCountFaultOutcomes(faultEvents);
+  timing.faultOutcomeGenerationSeconds =
+      TestRotatedDecoderInitializationPerformanceSecondsSince(faultGenerationStart, faultGenerationEnd);
+  timing.coldTopologyInitializationSeconds = TestRotatedDecoderInitializationPerformanceSecondsSince(
+      coldTopologyInitializationStart, coldTopologyInitializationEnd);
+  timing.warmTopologyInitializationSeconds = TestRotatedDecoderInitializationPerformanceSecondsSince(
+      warmTopologyInitializationStart, warmTopologyInitializationEnd);
+  timing.weightRefreshSeconds =
+      TestRotatedDecoderInitializationPerformanceSecondsSince(weightRefreshStart, weightRefreshEnd);
   return timing;
 }
-
-}  // namespace
 
 ////////////////////////////////////////////////////////////
 /// @brief Benchmarks rotated fault-outcome generation and MWPM initialization.
@@ -270,8 +267,7 @@ TEST(DecodingPerformance, BenchmarkRotatedSurfaceCodeDecoderInitializationScalin
   ApplyTestPathRedirects();
 
   const bool verbose =
-      (std::getenv("FAULTSIM_TEST_DEBUG") != nullptr) ||
-      (std::getenv("FAULTSIM_PERF_VERBOSE") != nullptr);
+      ((std::getenv("FAULTSIM_TEST_DEBUG") != nullptr) || (std::getenv("FAULTSIM_PERF_VERBOSE") != nullptr));
   const std::vector<int> distances = {3, 5, 7};
 
   const std::filesystem::path dataDir = RESULTS_PATH / "CollatedData" / "Performance" / "Decoding";
@@ -282,38 +278,28 @@ TEST(DecodingPerformance, BenchmarkRotatedSurfaceCodeDecoderInitializationScalin
   const std::filesystem::path dataFile = dataDir / "Rotated_MWPM_Initialization_Timing_Data.txt";
   std::ofstream dataStream(dataFile);
   ASSERT_TRUE(dataStream.is_open()) << "Failed to open benchmark output file: " << dataFile;
-  dataStream
-      << "# Distance LocalizedFaultLocations FaultEventCount FaultOutcomeCount "
-      << "FaultOutcomeGenerationRuntime(s) ColdMWPMTopologyInitializationRuntime(s) "
-      << "WarmMWPMTopologyInitializationRuntime(s) WeightRefreshRuntime(s) TotalColdRuntime(s)\n";
+  dataStream << "# Distance LocalizedFaultLocations FaultEventCount FaultOutcomeCount "
+             << "FaultOutcomeGenerationRuntime(s) ColdMWPMTopologyInitializationRuntime(s) "
+             << "WarmMWPMTopologyInitializationRuntime(s) WeightRefreshRuntime(s) TotalColdRuntime(s)\n";
   dataStream << std::scientific << std::setprecision(15);
 
   for (const int distance : distances) {
-    const RotatedDecoderInitializationTiming timing =
-        MeasureRotatedDecoderInitialization(distance);
+    const TestRotatedDecoderInitializationPerformanceRotatedDecoderInitializationTiming timing =
+        TestRotatedDecoderInitializationPerformanceMeasureRotatedDecoderInitialization(distance);
     ASSERT_GT(timing.localizedFaultLocations, 0U);
     ASSERT_GT(timing.faultEventCount, 0U);
     ASSERT_GT(timing.faultOutcomeCount, 0U);
 
-    const double totalColdRuntime =
-        timing.faultOutcomeGenerationSeconds + timing.coldTopologyInitializationSeconds;
-    dataStream << timing.distance
-               << " " << timing.localizedFaultLocations
-               << " " << timing.faultEventCount
-               << " " << timing.faultOutcomeCount
-               << " " << timing.faultOutcomeGenerationSeconds
-               << " " << timing.coldTopologyInitializationSeconds
-               << " " << timing.warmTopologyInitializationSeconds
-               << " " << timing.weightRefreshSeconds
-               << " " << totalColdRuntime
-               << "\n";
+    const double totalColdRuntime = timing.faultOutcomeGenerationSeconds + timing.coldTopologyInitializationSeconds;
+    dataStream << timing.distance << " " << timing.localizedFaultLocations << " " << timing.faultEventCount << " "
+               << timing.faultOutcomeCount << " " << timing.faultOutcomeGenerationSeconds << " "
+               << timing.coldTopologyInitializationSeconds << " " << timing.warmTopologyInitializationSeconds << " "
+               << timing.weightRefreshSeconds << " " << totalColdRuntime << "\n";
     dataStream.flush();
 
     if (verbose) {
-      std::cout << "RotatedSurfaceCode d=" << timing.distance
-                << " locations=" << timing.localizedFaultLocations
-                << " faultEvents=" << timing.faultEventCount
-                << " outcomes=" << timing.faultOutcomeCount
+      std::cout << "RotatedSurfaceCode d=" << timing.distance << " locations=" << timing.localizedFaultLocations
+                << " faultEvents=" << timing.faultEventCount << " outcomes=" << timing.faultOutcomeCount
                 << " faultGeneration=" << timing.faultOutcomeGenerationSeconds << " s"
                 << " coldTopologyInit=" << timing.coldTopologyInitializationSeconds << " s"
                 << " warmTopologyInit=" << timing.warmTopologyInitializationSeconds << " s"
@@ -324,9 +310,10 @@ TEST(DecodingPerformance, BenchmarkRotatedSurfaceCodeDecoderInitializationScalin
   dataStream.close();
 
   PlotCommandConfig plotConfig;
+
+  plotConfig.darkMode = TEST_PLOT_DARK_MODE;
   plotConfig.plotExtension = "png";
-  plotConfig.imageFilename =
-      (vizDir / "Rotated_MWPM_Initialization_Runtime_vs_Distance.png").string();
+  plotConfig.imageFilename = (vizDir / "Rotated_MWPM_Initialization_Runtime_vs_Distance.png").string();
   plotConfig.independentVariable = "Rotated Surface Code Distance";
   plotConfig.dependentVariable = "Runtime (s)";
   plotConfig.subtitle = "Circuit-level depolarizing memory fault outcomes and MWPM initialization";
@@ -336,33 +323,13 @@ TEST(DecodingPerformance, BenchmarkRotatedSurfaceCodeDecoderInitializationScalin
   plotConfig.xTics = "3,2,9";
   plotConfig.plotFont = "Arial,32";
   plotConfig.plotSize = "3240,1440";
-  plotConfig.dataFileInfo.emplace_back(
-      dataFile.string(),
-      "1:5",
-      "Fault outcome generation",
-      "#1F77B4",
-      1);
+  plotConfig.dataFileInfo.emplace_back(dataFile.string(), "1:5", "Fault outcome generation", "#1F77B4", 1);
   plotConfig.dataSeriesStyles[0] = "linespoints";
-  plotConfig.dataFileInfo.emplace_back(
-      dataFile.string(),
-      "1:6",
-      "Cold MWPM topology",
-      "#D62728",
-      2);
+  plotConfig.dataFileInfo.emplace_back(dataFile.string(), "1:6", "Cold MWPM topology", "#D62728", 2);
   plotConfig.dataSeriesStyles[1] = "linespoints";
-  plotConfig.dataFileInfo.emplace_back(
-      dataFile.string(),
-      "1:7",
-      "Warm MWPM topology",
-      "#2CA02C",
-      3);
+  plotConfig.dataFileInfo.emplace_back(dataFile.string(), "1:7", "Warm MWPM topology", "#2CA02C", 3);
   plotConfig.dataSeriesStyles[2] = "linespoints";
-  plotConfig.dataFileInfo.emplace_back(
-      dataFile.string(),
-      "1:8",
-      "Weight refresh",
-      "#9467BD",
-      4);
+  plotConfig.dataFileInfo.emplace_back(dataFile.string(), "1:8", "Weight refresh", "#9467BD", 4);
   plotConfig.dataSeriesStyles[3] = "linespoints";
   EXPECT_NO_THROW(ExecuteGnuplotCommand(BuildGnuplotCommand(plotConfig)));
 }

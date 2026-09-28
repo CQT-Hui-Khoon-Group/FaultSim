@@ -6,14 +6,13 @@
 /// which provides a dynamic interface for managing noise localization strategies
 /// in FaultSim simulations.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
 #include "Localization.hpp"
 
-Localization::Localization(
-    const std::string& localizationScheme) {
+Localization::Localization(const std::string& localizationScheme) {
   auto localizationIdentifier = ConstructLocalizationIdentifier(localizationScheme);
   auto [localizationType, localizationArgs] = ParseParameterizedIdentifier(localizationIdentifier);
 
@@ -27,8 +26,7 @@ Localization::Localization(
     localizationBase = std::make_unique<Phenomenological>(localizationArgs);
   } else if (localizationType == "LocalizationFile") {
     localizationBase = std::make_unique<LocalizationFile>(localizationArgs);
-  }
-  else {
+  } else {
     throw std::invalid_argument(
         "The specified localization '" + localizationScheme +
         "' is not implemented.\n"
@@ -37,10 +35,8 @@ Localization::Localization(
   }
 }
 
-std::string Localization::ConstructLocalizationIdentifier(
-    const std::string& localizationScheme,
-    bool filesystemSafe) {
-  const std::string effectiveScheme = localizationScheme.empty() ? std::string("CircuitLevel") : localizationScheme;
+std::string Localization::ConstructLocalizationIdentifier(const std::string& localizationScheme, bool filesystemSafe) {
+  const std::string effectiveScheme = (localizationScheme.empty() ? std::string("CircuitLevel") : localizationScheme);
   auto [localizationName, localizationArgs] = ParseParameterizedIdentifier(effectiveScheme);
   std::string localizationIdentifier = localizationName;
 

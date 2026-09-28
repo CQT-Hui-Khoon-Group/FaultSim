@@ -2,7 +2,11 @@
 /// @file Strings.hpp
 /// @brief Identifier parsing, string splitting, joining, and filename sanitizing helpers.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Parses nested parameterized identifiers and provides splitting, joining
+/// and filesystem-safe names. These helpers keep configuration expressions and
+/// their corresponding on-disk paths consistent across components.
+///
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -53,8 +57,7 @@ std::string ConstructParameterizedIdentifier(
 /// @param input String to normalize.
 /// @return A copy of @p input without spaces, tabs, newlines, or other whitespace.
 ////////////////////////////////////////////////////////////
-std::string RemoveWhitespace(
-    std::string input);
+std::string RemoveWhitespace(std::string input);
 
 ////////////////////////////////////////////////////////////
 /// @brief Returns the user-facing label for a physical channel metric.
@@ -63,8 +66,7 @@ std::string RemoveWhitespace(
 /// @return Readable metric label for logs, progress, and plot axes.
 /// @throws std::invalid_argument If the metric is not a supported channel-infidelity identifier.
 ////////////////////////////////////////////////////////////
-std::string PhysicalMetricDisplayLabel(
-    const std::string& physicalMetric);
+std::string PhysicalMetricDisplayLabel(const std::string& physicalMetric);
 
 ////////////////////////////////////////////////////////////
 /// @brief Returns whether a token is a base-10 integer.
@@ -72,8 +74,7 @@ std::string PhysicalMetricDisplayLabel(
 /// @param token String token to inspect.
 /// @return True when the whole token is an optional sign followed by digits.
 ////////////////////////////////////////////////////////////
-bool IsInteger(
-    const std::string& token);
+bool IsInteger(const std::string& token);
 
 ////////////////////////////////////////////////////////////
 /// @brief Returns whether a token is a finite floating-point value.
@@ -81,8 +82,7 @@ bool IsInteger(
 /// @param token String token to inspect.
 /// @return True when the whole token parses as a finite double.
 ////////////////////////////////////////////////////////////
-bool IsFloatingPoint(
-    const std::string& token);
+bool IsFloatingPoint(const std::string& token);
 
 ////////////////////////////////////////////////////////////
 /// @brief Parses a finite floating-point value.
@@ -92,9 +92,7 @@ bool IsFloatingPoint(
 /// @return Parsed finite double.
 /// @throws std::invalid_argument if the token is malformed or non-finite.
 ////////////////////////////////////////////////////////////
-double ParseFloatingPoint(
-    const std::string& token,
-    const std::string& context);
+double ParseFloatingPoint(const std::string& token, const std::string& context);
 
 ////////////////////////////////////////////////////////////
 /// @brief Parses a non-negative decimal integer as a size value.
@@ -104,9 +102,7 @@ double ParseFloatingPoint(
 /// @return Parsed non-negative size value.
 /// @throws std::invalid_argument if the token is malformed, negative, or outside std::size_t range.
 ////////////////////////////////////////////////////////////
-std::size_t ParseSize(
-    const std::string& token,
-    const std::string& context);
+std::size_t ParseSize(const std::string& token, const std::string& context);
 
 ////////////////////////////////////////////////////////////
 /// @brief Parses a positive decimal integer as a size value.
@@ -116,9 +112,7 @@ std::size_t ParseSize(
 /// @return Parsed positive size value.
 /// @throws std::invalid_argument if the token is malformed, zero, negative, or outside std::size_t range.
 ////////////////////////////////////////////////////////////
-std::size_t ParsePositiveSize(
-    const std::string& token,
-    const std::string& context);
+std::size_t ParsePositiveSize(const std::string& token, const std::string& context);
 
 ////////////////////////////////////////////////////////////
 /// @brief Parses a non-negative decimal integer as a 64-bit unsigned value.
@@ -128,9 +122,7 @@ std::size_t ParsePositiveSize(
 /// @return Parsed non-negative 64-bit unsigned value.
 /// @throws std::invalid_argument if the token is malformed, negative, or outside std::uint64_t range.
 ////////////////////////////////////////////////////////////
-std::uint64_t ParseUInt64(
-    const std::string& token,
-    const std::string& context);
+std::uint64_t ParseUInt64(const std::string& token, const std::string& context);
 
 ////////////////////////////////////////////////////////////
 /// @brief Parses a positive decimal integer as a 64-bit unsigned value.
@@ -140,9 +132,7 @@ std::uint64_t ParseUInt64(
 /// @return Parsed positive 64-bit unsigned value.
 /// @throws std::invalid_argument if the token is malformed, zero, negative, or outside std::uint64_t range.
 ////////////////////////////////////////////////////////////
-std::uint64_t ParsePositiveUInt64(
-    const std::string& token,
-    const std::string& context);
+std::uint64_t ParsePositiveUInt64(const std::string& token, const std::string& context);
 
 ////////////////////////////////////////////////////////////
 /// @brief Parses a finite positive floating-point value.
@@ -152,9 +142,7 @@ std::uint64_t ParsePositiveUInt64(
 /// @return Parsed finite value greater than zero.
 /// @throws std::invalid_argument if the token is malformed, non-finite, or not positive.
 ////////////////////////////////////////////////////////////
-double ParsePositiveFloatingPoint(
-    const std::string& token,
-    const std::string& context);
+double ParsePositiveFloatingPoint(const std::string& token, const std::string& context);
 
 ////////////////////////////////////////////////////////////
 /// @brief Parses a finite non-negative floating-point value.
@@ -164,9 +152,7 @@ double ParsePositiveFloatingPoint(
 /// @return Parsed finite value greater than or equal to zero.
 /// @throws std::invalid_argument if the token is malformed, non-finite, or negative.
 ////////////////////////////////////////////////////////////
-double ParseNonNegativeFloatingPoint(
-    const std::string& token,
-    const std::string& context);
+double ParseNonNegativeFloatingPoint(const std::string& token, const std::string& context);
 
 ////////////////////////////////////////////////////////////
 /// @brief Splits a string at all occurrences of a delimiter and trims substrings.
@@ -175,9 +161,7 @@ double ParseNonNegativeFloatingPoint(
 /// @param delimiter The delimiter character.
 /// @return Trimmed substrings.
 ////////////////////////////////////////////////////////////
-std::vector<std::string> SplitStringEveryDelimiter(
-    const std::string& str,
-    char delimiter);
+std::vector<std::string> SplitStringEveryDelimiter(const std::string& str, char delimiter);
 
 ////////////////////////////////////////////////////////////
 /// @brief Splits a string at the first occurrence of a delimiter and trims substrings.
@@ -186,9 +170,7 @@ std::vector<std::string> SplitStringEveryDelimiter(
 /// @param delimiter The delimiter character.
 /// @return Left and right substrings.
 ////////////////////////////////////////////////////////////
-std::tuple<std::string, std::string> SplitStringFirstDelimiter(
-    const std::string& str,
-    char delimiter);
+std::tuple<std::string, std::string> SplitStringFirstDelimiter(const std::string& str, char delimiter);
 
 ////////////////////////////////////////////////////////////
 /// @brief Joins strings while replacing occurrences of a specific token with empty text.
@@ -210,24 +192,22 @@ std::string JoinStringsExcept(
 /// @param delimiter Delimiter inserted between strings.
 /// @return Joined string.
 ////////////////////////////////////////////////////////////
-std::string JoinStrings(
-    const std::vector<std::string>& strings,
-    const std::string& delimiter = "");
+std::string JoinStrings(const std::vector<std::string>& strings, const std::string& delimiter = "");
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Sanitizes free-form text into a filename-safe token.
 ///
 /// @param input Raw text token.
 /// @return Filename-safe token.
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 std::string SanitizeFilenameToken(const std::string& input);
 
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Sanitizes a string for safe filesystem path-segment usage.
 ///
 /// @param input Raw text token.
 /// @return Filesystem-safe token.
-//////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////
 std::string FilesystemPathSanitizer(const std::string& input);
 
 #endif  // STRINGS_HPP

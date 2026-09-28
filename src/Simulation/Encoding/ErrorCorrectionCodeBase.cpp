@@ -1,7 +1,18 @@
 ////////////////////////////////////////////////////////////
 /// @file ErrorCorrectionCodeBase.cpp
 /// @brief Implementation for the ErrorCorrectionCodeBase class.
+///
+/// Connects encoded state preparation, syndrome extraction and logical readout
+/// to decoder training. Shared helpers enumerate fault outcomes, validate persisted
+/// calibration models, and expose execution metadata for replay and rendering.
+/// Structural operator support certifies error sectors for eligible independent-wire
+/// circuits, while explicit synthetic flags preserve decoder-only event identity.
+///
+/// Author: Mark Myers II with the aid of Codex
+/// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
+
+#include "ErrorCorrectionCodeBase.hpp"
 
 #include <Simulation/Configurator/Configurator.hpp>
 #include <Simulation/Decoding/Decoding.hpp>
@@ -11,10 +22,9 @@
 #include <Simulation/Numerics/Statistics.hpp>
 #include <Simulation/Progress/ProgressBar.hpp>
 #include <Simulation/Simulator/Simulator.hpp>
+#include <Simulation/Simulator/StabilizerState.hpp>
 #include <Simulation/Utility/Utility.hpp>
 #include <Simulation/Visualization/CircuitVisualization.hpp>
-
-#include "ErrorCorrectionCodeBase.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -44,46 +54,116 @@ ErrorCorrectionCodeBase::ErrorCorrectionCodeBase(
   distancePreservingDecoderIdentifiers.insert("MWPM");
 }
 
+std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>> ErrorCorrectionCodeBase::DecodeReadoutContext(
+    Decoding& decoding,
+    const std::vector<Detector>& defects,
+    const PauliEigenstate& initialization,
+    const PauliOperator& observable) {
+  if (readoutNoise != nullptr) {
+    const auto init = circuitConfigurations.find(initialization);
+    if (init != circuitConfigurations.end()) {
+      for (const auto& [configuredObservable, circuitConfig] : init->second) {
+        if (configuredObservable == observable) {
+          return decoding.DecodeWithContext(*this, *readoutNoise, circuitConfig, defects);
+        }
+      }
+    }
+    throw std::runtime_error("Decoder readout has no matching circuit configuration");
+  }
+  return decoding.Decode(defects);
+}
+
 EncodingRunResult ErrorCorrectionCodeBase::Run(
     Noise& noise,
     Decoding& decoding,
     const std::string& simulatorIdentifier) {
+  return RunImpl<false>(noise, decoding, simulatorIdentifier, nullptr);
+}
+
+CircuitExecutionTrace ErrorCorrectionCodeBase::TraceFaultConfiguration(
+    const std::string& circuitConfig,
+    const SampledFaultConfiguration& faults,
+    Noise& noise,
+    Decoding& decoding,
+    const std::string& simulatorIdentifier,
+    std::optional<std::uint64_t> seed) {
+  auto trace = InitializeCircuitTrace(circuitConfig, faults, simulatorIdentifier, seed);
+  decoding.SetDiagnosticOutput(&trace.decoders);
+  EncodingRunResult result;
+  try {
+    result = RunImpl<true>(noise, decoding, simulatorIdentifier, &trace);
+  } catch (...) {
+    decoding.SetDiagnosticOutput(nullptr);
+    throw;
+  }
+  decoding.SetDiagnosticOutput(nullptr);
+  for (const auto& [decoder, circuits] : result.acceptedTrials) {
+    const auto found = circuits.find(circuitConfig);
+    if (found != circuits.end()) {
+      trace.accepted = true;
+      trace.expectations[decoder] = found->second.trialExpectation;
+    }
+  }
+  const auto requestedDecoders = decoding.GetDecoderIdentifiers();
+  std::erase_if(trace.decoders, [&](const auto& entry) {
+    return std::find(requestedDecoders.begin(), requestedDecoders.end(), entry.first) == requestedDecoders.end();
+  });
+  CompleteCircuitTrace(trace);
+  return trace;
+}
+
+template <bool recordExecution>
+EncodingRunResult ErrorCorrectionCodeBase::RunImpl(
+    Noise& noise,
+    Decoding& decoding,
+    const std::string& simulatorIdentifier,
+    CircuitExecutionTrace* trace) {
   if (uninitialized) {
     throw std::runtime_error("ErrorCorrectionCodeBase must be initialized before running");
   }
 
   EncodingRunResult results;
-  std::mt19937_64 acceptanceRng(std::random_device{}());
+
+  struct ReadoutContextGuard {
+      const Noise*& slot;
+      const Noise* previous;
+      ~ReadoutContextGuard() {
+        slot = previous;
+      }
+  } readoutContextGuard{readoutNoise, readoutNoise};
+  readoutNoise = &noise;
+
   const auto& encodedCircuitRef = encodedCircuit;
+  SampledFaultConfiguration faultConfiguration;
+  double trialWeight = 1.0;
+  if constexpr (recordExecution) {
+    faultConfiguration = trace->faults;
+  } else if (simulatorIdentifier == "StabilizerState") {
+    std::tie(faultConfiguration, trialWeight) = noise.localization().SampleCircuit();
+  }
   for (const auto& [initialization, observableConfigs] : circuitConfigurations) {
+    if constexpr (recordExecution) {
+      if (std::none_of(observableConfigs.begin(), observableConfigs.end(), [&](const auto& item) {
+            return item.second == trace->circuitConfig;
+          })) {
+        continue;
+      }
+    }
     const auto& prepared = *preparedEncodedCircuits.at(initialization);
     for (;;) {
-      const auto& [faultConfiguration, trialWeight] = noise.localization().SampleCircuit();
-      if (Verbose()) {
-        std::filesystem::path faultTex = LOGGING_PATH / "CircuitDiagrams" / GetEncodingIdentifier(true) /
-            noise.GetNoiseCacheIdentifier(true) /
-            noise.GetPhysicalMetric(true) / "NoisePlacement" / noise.GetNoisePlacementIdentifier() /
-            ("fault_trial_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tex");
-        std::filesystem::create_directories(faultTex.parent_path());
-        CircuitDiagramExportParams faultParams;
-        faultParams.outputTex = std::move(faultTex);
-        faultParams.mode = CircuitDiagramMode::FaultTrial;
-        faultParams.encodedCircuit = &encodedCircuitRef;
-        faultParams.evolveBatches =
-            BuildEvolveBatchesErrorCorrectionCodeBase(encodedCircuitRef, noisyObservables);
-        faultParams.faultConfiguration = &faultConfiguration;
-        faultParams.encodedLocalizedSchedule = &noise.localization().GetEncodedLocalizedSchedule();
-        ExportCircuitDiagram(faultParams);
-      }
-
+      const auto attemptSeed = (recordExecution ? *trace->seed : GenerateTrialSeed());
+      std::mt19937_64 acceptanceRng(attemptSeed ^ 0x9e3779b97f4a7c15ULL);
       Simulator bodyState;
       std::size_t endingCycleIndex = encodedCircuitRef.size();
       if (!noisyInitalization) {
         bodyState = encodedIdealInitalizationStates.at(initialization);
-        bodyState.ReseedMeasurementRNG();
       } else {
         bodyState = Simulator(simulatorIdentifier, encodedQubitCount);
         bodyState().RegisterQubits(prepared.coordinates);
+      }
+      bodyState.ReseedMeasurementRNG(attemptSeed);
+      if constexpr (recordExecution) {
+        bodyState().SetExecutionRecord(&trace->execution);
       }
       if (noisyObservables) {
         --endingCycleIndex;
@@ -91,8 +171,7 @@ EncodingRunResult ErrorCorrectionCodeBase::Run(
 
       const double configurationAcceptanceProbability = EvolveAttemptAndConditionOnAcceptance(
           bodyState, initialization, faultConfiguration, noise, endingCycleIndex);
-      // Inspect the exponent directly because this translation unit permits fast-math.
-      if ((std::bit_cast<std::uint64_t>(configurationAcceptanceProbability) & 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL ||
+      if (!std::isfinite(configurationAcceptanceProbability) ||
           configurationAcceptanceProbability < 0.0 ||
           configurationAcceptanceProbability > 1.0) {
         throw std::runtime_error("ErrorCorrectionCodeBase::Run: invalid configuration acceptance probability");
@@ -103,23 +182,34 @@ EncodingRunResult ErrorCorrectionCodeBase::Run(
         for (const auto& [observable, circuitConfig] : observableConfigs) {
           (void)(observable);
           for (const auto& decoderIdentifier : decoding.GetDecoderIdentifiers()) {
-            results.rejectedConfigurations[decoderIdentifier][circuitConfig].push_back(faultConfiguration);
+            results.rejectedConfigurations[decoderIdentifier][circuitConfig].push_back({faultConfiguration, attemptSeed});
           }
+        }
+        if constexpr (recordExecution) {
+          return results;
+        }
+        if (simulatorIdentifier == "StabilizerState") {
+          std::tie(faultConfiguration, trialWeight) = noise.localization().SampleCircuit();
         }
         continue;
       }
 
       for (const auto& [observable, circuitConfig] : observableConfigs) {
+        if constexpr (recordExecution) {
+          if (circuitConfig != trace->circuitConfig)
+            continue;
+        }
         Simulator readoutState = bodyState;
         TrialData trialData;
         trialData.trialWeight = trialWeight;
+        trialData.randomSeed = attemptSeed;
         trialData.configurationAcceptanceProbability = configurationAcceptanceProbability;
         trialData.SetFaultConfiguration(faultConfiguration);
 
         if (noisyObservables) {
           const auto& observableMeasurmentCircuits = prepared.batches.back();
           readoutState().Evolve(*observableMeasurmentCircuits, faultConfiguration, noise);
-          const auto& decoderLogicalRegister = DecodeLogicalRegisters(decoding, readoutState, observable);
+          const auto& decoderLogicalRegister = DecodeLogicalRegisters(decoding, readoutState, observable, initialization);
           for (const auto& [decoderIdentifier, logicalRegister] : decoderLogicalRegister) {
             double trialSample = 0.0;
             if (observable.second.empty()) {
@@ -139,7 +229,7 @@ EncodingRunResult ErrorCorrectionCodeBase::Run(
           for (const auto& observableMeasurmentCircuit : observableMeasurmentCircuits) {
             readoutState().Evolve(observableMeasurmentCircuit);
           }
-          const auto& decoderLogicalRegister = DecodeLogicalRegisters(decoding, readoutState, observable);
+          const auto& decoderLogicalRegister = DecodeLogicalRegisters(decoding, readoutState, observable, initialization);
           for (const auto& [decoderIdentifier, logicalRegister] : decoderLogicalRegister) {
             TrialData decoderTrialData = trialData;
             decoderTrialData.trialExpectation =
@@ -158,6 +248,9 @@ EncodingRunResult ErrorCorrectionCodeBase::Run(
             results.acceptedTrials[decoderIdentifier][circuitConfig] = std::move(decoderTrialData);
           }
         }
+      }
+      if constexpr (recordExecution) {
+        return results;
       }
       break;
     }
@@ -187,35 +280,49 @@ void ErrorCorrectionCodeBase::ResolveFaultOutcomeLogicalMeasurements(
     Simulator& state,
     const PauliEigenstate& initialization) const {
   for (const auto& logicalQubit : logicalQubits) {
+    if (UsesReadoutParityFaultModel() && activeFaultOutcomeReadout != nullptr &&
+        !activeFaultOutcomeReadout->second.second.empty() &&
+        !activeFaultOutcomeReadout->second.second.contains(logicalQubit))
+      continue;
     const auto it = initialization.find(logicalQubit);
-    const char axis = it == initialization.end() ? 'Z' : it->second.first;
+    const char axis = ((it == initialization.end()) ? 'Z' : it->second.first);
     const auto pauli = EncodeObservable({false, {{logicalQubit, axis}}});
-    if (std::abs(state().PeekPauliExpectation(pauli)) > 1.0 - 1e-6) continue;
+    if (std::abs(state().PeekPauliExpectation(pauli)) > 1.0 - 1e-6)
+      continue;
     const std::map<QubitCoordinates, char> support(pauli.second.begin(), pauli.second.end());
     CircuitLayout basis, inverse;
     std::vector<QubitCoordinates> qubits;
     for (const auto& [qubit, letter] : support) {
-      if (letter == 'I') continue;
+      if (letter == 'I')
+        continue;
       qubits.push_back(qubit);
-      if (letter == 'Y') basis.push_back({{"St", {qubit}}});
-      if (letter == 'X' || letter == 'Y') basis.push_back({{"H", {qubit}}});
-      if (letter == 'X' || letter == 'Y') inverse.insert(inverse.begin(), {{"H", {qubit}}});
-      if (letter == 'Y') inverse.insert(inverse.begin() + 1, {{"S", {qubit}}});
+      if (letter == 'Y')
+        basis.push_back({{"St", {qubit}}});
+      if (letter == 'X' || letter == 'Y')
+        basis.push_back({{"H", {qubit}}});
+      if (letter == 'X' || letter == 'Y')
+        inverse.insert(inverse.begin(), {{"H", {qubit}}});
+      if (letter == 'Y')
+        inverse.insert(inverse.begin() + 1, {{"S", {qubit}}});
     }
-    if (qubits.empty()) throw std::logic_error("Fault-outcome logical readout has empty nondeterministic support.");
+    if (qubits.empty())
+      throw std::logic_error("Fault-outcome logical readout has empty nondeterministic support.");
     CircuitLayout readout = basis;
-    for (std::size_t index = 1; index < qubits.size(); ++index) readout.push_back({{"CNOT", {qubits[index], qubits.front()}}});
+    for (std::size_t index = 1; index < qubits.size(); ++index)
+      readout.push_back({{"CNOT", {qubits[index], qubits.front()}}});
     readout.push_back({{"MZ", {qubits.front()}}});
-    for (std::size_t index = qubits.size(); index > 1; --index) readout.push_back({{"CNOT", {qubits[index - 1], qubits.front()}}});
+    for (std::size_t index = qubits.size(); index > 1; --index)
+      readout.push_back({{"CNOT", {qubits[index - 1], qubits.front()}}});
     readout.insert(readout.end(), inverse.begin(), inverse.end());
     state().Evolve(readout);
   }
 }
 
 const Simulator* ErrorCorrectionCodeBase::GetDetectorReferenceState(const PauliEigenstate& initialization) const {
-  if (activeFaultOutcomeReferenceState != nullptr) return activeFaultOutcomeReferenceState;
+  if (activeFaultOutcomeReferenceState != nullptr)
+    return activeFaultOutcomeReferenceState;
   const auto cached = encodedIdealInitalizationStates.find(initialization);
-  return cached == encodedIdealInitalizationStates.end() ? nullptr : &cached->second;
+  return (cached == encodedIdealInitalizationStates.end()) ? nullptr : &cached->second;
 }
 
 std::vector<Detector> ErrorCorrectionCodeBase::ExtractDecoderDetectorFlips(
@@ -225,8 +332,7 @@ std::vector<Detector> ErrorCorrectionCodeBase::ExtractDecoderDetectorFlips(
   return ExtractDetectorFlips(state);
 }
 
-std::string ErrorCorrectionCodeBase::BuildInitializationCacheKey(
-    const PauliEigenstate& initialization) {
+std::string ErrorCorrectionCodeBase::BuildInitializationCacheKey(const PauliEigenstate& initialization) {
   std::ostringstream keyStream;
   std::vector<QubitCoordinates> sortedQubits;
   sortedQubits.reserve(initialization.size());
@@ -252,6 +358,172 @@ const std::unordered_map<char, std::uint16_t>& ErrorCorrectionCodeBase::GetCorre
   return codeDistances;
 }
 
+std::set<char> ErrorCorrectionCodeBase::GetRelevantErrorTypes(
+    const Noise& noise, const std::string& circuitIdentifier) const {
+  const std::set<char> conservative = {'X', 'Z'};
+  // Equal distances cannot benefit from sector narrowing. More complicated circuit
+  // schedules require a circuit-fault guarantee beyond their advertised code distance.
+  if (noisyInitalization || noisyObservables || encodedCircuit.size() != 1 || encodedCircuit.front().size() != 1 ||
+      (codeDistances.contains('X') && codeDistances.contains('Z') &&
+       codeDistances.at('X') == codeDistances.at('Z'))) {
+    return conservative;
+  }
+  // Separate from fault-outcome construction: this never invokes reference selection.
+  static std::mutex supportMutex;
+  const std::lock_guard lock(supportMutex);
+  const std::string identity = GetFaultCalibrationIdentity(noise) + circuitIdentifier +
+      nlohmann::json(noise.GetChannelInfidelityRange()).dump();
+  if (const auto found = relevantErrorTypesByIdentity.find(identity); found != relevantErrorTypesByIdentity.end()) {
+    return found->second;
+  }
+  const auto AnalyzeSupport = [&]() -> std::set<char> {
+    const auto& layout = encodedCircuit.front().front();
+    const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
+    const auto& multipliers = noise.localization().GetEncodedLocalizedMultipliers();
+    const auto [lower, upper, resolution] = noise.GetChannelInfidelityRange();
+    const auto targets = GenerateRange(lower, upper, resolution);
+    const auto paulis = GetPauliOperators(1);
+    // Omit Hadamard normalization: these Gaussian-integer representatives have
+    // exactly the same support, without cancellation residuals in nominal zeros.
+    // This is structural algebra, not a cutoff on an active fault probability.
+    const Eigen::Matrix2cd hadamard = (Eigen::Matrix2cd() << 1, 1, 1, -1).finished();
+    const std::map<char, Eigen::Matrix2cd> primitives = {
+        {'I', I}, {'X', X}, {'Y', Y}, {'Z', Z}, {'H', hadamard},
+        {'V', hadamard * S * hadamard * S}, {'W', hadamard * S}};
+    std::map<std::string, Eigen::Matrix2cd> cliffords;
+    for (const auto& [label, matrix] : GetCliffordOperators(1)) {
+      Eigen::Matrix2cd exact = Eigen::Matrix2cd::Identity();
+      for (const char primitive : label) exact = (exact * primitives.at(primitive)).eval();
+      cliffords.emplace(label, std::move(exact));
+    }
+    cliffords.emplace("S", S);
+    cliffords.emplace("St", S.adjoint());
+    cliffords.emplace("SqrtX", hadamard * S * hadamard);
+    cliffords.emplace("SqrtXt", hadamard * S.adjoint() * hadamard);
+    std::set<char> relevant;
+    for (std::size_t index = 0; index < schedule.size(); ++index) {
+      const auto& [location, channelIndex] = schedule[index];
+      if (location.qubits.size() != 1 || location.cycleIndex >= layout.size()) {
+        return conservative;
+      }
+      std::set<char> components;
+      for (const double target : targets) {
+        const double physical = (noise.RelativePhysicalMetricValues() ? multipliers.at(index) * target
+                                                                      : multipliers.at(index));
+        const auto& channel = noise.GetChannel(channelIndex)();
+        const double infidelity = channel.ResolveChannelInfidelity(physical, 1, noise.GetPhysicalMetric());
+        const auto& distribution = channel.GetSamplingDistribution(
+            infidelity, 1, noise.GetDecompositionApproximationTolerance());
+        for (const auto& [operation, probability] : distribution) {
+          if (probability == 0.0 || operation == "I") {
+            continue;
+          }
+          const auto found = cliffords.find(operation);
+          if (found == cliffords.end()) {
+            return conservative;
+          }
+          // Exact zeros establish absence; even a tiny residual retains its sector.
+          for (const char axis : {'X', 'Y', 'Z'}) {
+            if ((paulis.at(std::string(1, axis)) * found->second).trace() != std::complex<double>(0.0, 0.0)) {
+              components.insert(axis);
+            }
+          }
+        }
+      }
+      const std::size_t firstCycle = location.cycleIndex +
+          (noise.localization().GetEncodedLocalizedNoisePlacement(index) == NoisePlacement::after ? 1U : 0U);
+      for (std::size_t cycle = firstCycle; cycle < layout.size() && !components.empty(); ++cycle) {
+        for (const auto& [operation, qubits] : layout[cycle]) {
+          if (std::find(qubits.begin(), qubits.end(), location.qubits.front()) == qubits.end()) {
+            continue;
+          }
+          const auto gate = cliffords.find(operation);
+          if (gate == cliffords.end() || TWO_QUBIT_OPERATIONS.contains(operation)) {
+            return conservative;
+          }
+          std::set<char> propagated;
+          for (const char input : components) {
+            const Eigen::MatrixXcd output = gate->second * paulis.at(std::string(1, input)) * gate->second.adjoint();
+            for (const char axis : {'X', 'Y', 'Z'}) {
+              if ((paulis.at(std::string(1, axis)) * output).trace() != std::complex<double>(0.0, 0.0)) {
+                propagated.insert(axis);
+              }
+            }
+          }
+          components = std::move(propagated);
+        }
+      }
+      for (const char component : components) {
+        if (component == 'Y') {
+          relevant.insert({'X', 'Z'});
+        } else {
+          relevant.insert(component);
+        }
+      }
+    }
+    // These are operator-support unions, independent of the preparation/readout probe.
+    // Products on independent wires remain in the same sector algebra.
+    return relevant;
+  };
+  const auto result = AnalyzeSupport();
+  relevantErrorTypesByIdentity.emplace(identity, result);
+  return result;
+}
+
+std::string ErrorCorrectionCodeBase::GetDecoderCacheIdentity() const {
+  nlohmann::json model = {
+      {"encoding", GetEncodingIdentifier(true)},
+      {"circuit", encodedCircuit},
+      {"logicalCircuit", logicalCircuit},
+      {"logicalQubits", logicalQubits},
+      {"width", encodedQubitCount},
+      {"initializationNoisy", noisyInitalization},
+      {"readoutNoisy", noisyObservables},
+      {"readouts", std::map(encodedIdealObservableCircuits.begin(), encodedIdealObservableCircuits.end())},
+      {"contexts", std::map(circuitConfigurations.begin(), circuitConfigurations.end())}};
+  std::vector<std::string> detectorKeys;
+  for (const auto& detector : detectors)
+    detectorKeys.push_back(FaultOutcomeDetectorKey(detector));
+  model["detectors"] = detectorKeys;
+  std::vector<std::string> preparations;
+  for (const auto& [initialization, simulator] : encodedIdealInitalizationStates) {
+    const auto* state = dynamic_cast<const StabilizerState*>(&simulator());
+    if (!state)
+      return {};
+    preparations.push_back(
+        nlohmann::json{
+            {"initialization", initialization},
+            {"state", static_cast<std::string>(*state)},
+            {"coordinates", state->GetRegisteredQubits()},
+            {"measurements", state->GetMeasurementRegister()},
+            {"cycle", state->GetCycleIndex()}}
+            .dump());
+  }
+  std::sort(preparations.begin(), preparations.end());
+  model["preparations"] = preparations;
+  return model.dump();
+}
+
+std::string ErrorCorrectionCodeBase::GetFaultCalibrationIdentity(const Noise& noise) const {
+  nlohmann::json sites = nlohmann::json::array();
+  const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
+  const auto& multipliers = noise.localization().GetEncodedLocalizedMultipliers();
+  double reference = std::get<0>(noise.localization().GetNoiseParameter());
+  if (reference <= 0)
+    reference = std::get<1>(noise.GetChannelInfidelityRange());
+  for (std::size_t i = 0; i < schedule.size(); ++i) {
+    const auto& [location, channel] = schedule[i];
+    sites.push_back(
+        nlohmann::json{
+            {"cycle", location.cycleIndex},
+            {"gate", location.operationType},
+            {"targets", location.qubits},
+            {"placement", NoisePlacementToString(noise.localization().GetEncodedLocalizedNoisePlacement(i))},
+            {"operations", FaultOutcomeOperationLabels(noise, location, channel, multipliers.at(i), reference)}});
+  }
+  return nlohmann::json{{"model", GetDecoderCacheIdentity()}, {"sites", sites}}.dump();
+}
+
 const std::vector<FaultEvent>& ErrorCorrectionCodeBase::GetFaultOutcomes(
     const Noise& noise,
     const std::string& circuitIdentifier) const {
@@ -269,10 +541,7 @@ const std::vector<FaultEvent>& ErrorCorrectionCodeBase::GetFaultOutcomes(
   for (const auto& [initialization, observable, configuredCircuitIdentifier] : contexts) {
     const std::vector<FaultEvent>& contextFaultOutcomes =
         GetFaultOutcomesForContext(noise, configuredCircuitIdentifier, initialization, observable);
-    faultOutcomes.insert(
-        faultOutcomes.end(),
-        contextFaultOutcomes.begin(),
-        contextFaultOutcomes.end());
+    faultOutcomes.insert(faultOutcomes.end(), contextFaultOutcomes.begin(), contextFaultOutcomes.end());
   }
   return faultOutcomes;
 }
@@ -307,22 +576,22 @@ const std::vector<FaultEvent>& ErrorCorrectionCodeBase::GetFaultOutcomesForConte
       BuildFaultOutcomeCachePath(*this, noise, circuitIdentifier, initialization, observable);
   const std::string contextKey =
       BuildFaultOutcomeContextCacheKey(*this, noise, circuitIdentifier, initialization, observable);
+  const std::string modelIdentity = GetFaultCalibrationIdentity(noise);
+  const auto validationPath = std::filesystem::path(faultOutcomesPath.string() + ".model");
   const auto [channelIdentifier, localizationIdentifier] =
       ParseParameterizedIdentifier(noise.GetNoiseIdentifier(false), "[]");
   const bool shouldClearFaultOutcomes =
-      ShouldInvalidateCache() ||
-      ShouldInvalidateDataCache("Encoding", GetEncodingIdentifier(false)) ||
-      ShouldInvalidateDataCache("Channel", channelIdentifier) ||
-      ShouldInvalidateDataCache("Localization", localizationIdentifier);
+      (ShouldInvalidateCache() || ShouldInvalidateDataCache("Encoding", GetEncodingIdentifier(false)) ||
+       ShouldInvalidateDataCache("Channel", channelIdentifier) ||
+       ShouldInvalidateDataCache("Localization", localizationIdentifier));
 
-  const bool clearedFaultOutcomes =
-      shouldClearFaultOutcomes && ClearCachePath(faultOutcomesPath);
+  const bool clearedFaultOutcomes = (shouldClearFaultOutcomes && ClearCachePath(faultOutcomesPath));
   if (clearedFaultOutcomes) {
     faultOutcomesByInitKey.erase(contextKey);
   }
   if (!clearedFaultOutcomes) {
     const auto cachedIt = faultOutcomesByInitKey.find(contextKey);
-    if (cachedIt != faultOutcomesByInitKey.end() &&
+    if (cachedIt != faultOutcomesByInitKey.end() && faultOutcomeModels[contextKey] == modelIdentity &&
         FaultOutcomeCacheCoversLocalization(cachedIt->second, noise)) {
       faultOutcomes = cachedIt->second;
       return faultOutcomes;
@@ -331,11 +600,15 @@ const std::vector<FaultEvent>& ErrorCorrectionCodeBase::GetFaultOutcomesForConte
 
   if (std::filesystem::exists(faultOutcomesPath)) {
     try {
+      std::ifstream validation(validationPath);
+      const auto saved = nlohmann::json::parse(validation);
+      if (saved.at("model") != modelIdentity && saved.at("resolvedModel") != modelIdentity)
+        throw std::runtime_error("Fault calibration belongs to a different prepared model.");
       faultOutcomes = LoadFaultOutcomes(faultOutcomesPath);
-      if (!faultOutcomes.empty() &&
-          FaultOutcomeCacheMatchesDetectorModel(faultOutcomes, detectors) &&
+      if (!faultOutcomes.empty() && FaultOutcomeCacheMatchesDetectorModel(faultOutcomes, detectors) &&
           FaultOutcomeCacheCoversLocalization(faultOutcomes, noise)) {
         faultOutcomesByInitKey[contextKey] = faultOutcomes;
+        faultOutcomeModels[contextKey] = modelIdentity;
         return faultOutcomes;
       }
     } catch (const std::exception&) {
@@ -343,17 +616,22 @@ const std::vector<FaultEvent>& ErrorCorrectionCodeBase::GetFaultOutcomesForConte
     }
   }
 
-  faultOutcomes = const_cast<ErrorCorrectionCodeBase*>(this)->ComputeFaultOutcomes(
-      noise,
-      initialization,
-      observable);
+  faultOutcomes = const_cast<ErrorCorrectionCodeBase*>(this)->ComputeFaultOutcomes(noise, initialization, observable);
   SaveFaultOutcomes(faultOutcomesPath, faultOutcomes);
+  const auto resolvedIdentity = GetFaultCalibrationIdentity(noise);
+  std::ofstream validation(validationPath);
+  validation << nlohmann::json{{"model", modelIdentity}, {"resolvedModel", resolvedIdentity}}.dump();
+  validation.close();
+  if (!validation)
+    throw std::runtime_error("Cannot save fault calibration identity: " + validationPath.string());
   faultOutcomesByInitKey[contextKey] = faultOutcomes;
+  faultOutcomeModels[contextKey] = resolvedIdentity;
   return faultOutcomes;
 }
 
 std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>> ErrorCorrectionCodeBase::ApplyDecodedCorrections(
-    const std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>>& decodedFlipsByDecoder,
+    const std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>>&
+        decodedFlipsByDecoder,
     const Simulator& state,
     const PauliOperator& observable) const {
   std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>> logicalRegistersByDecoder;
@@ -434,12 +712,18 @@ FaultEvent ErrorCorrectionCodeBase::BuildFaultOutcomeBranch(
   faultEvent.circuitLocation = branch.circuitLocation;
   SampledFaultConfiguration faultConfiguration;
   auto& cycle = faultConfiguration[branch.circuitLocation.cycleIndex];
-  auto& slot = branch.prePostSlot == 0 ? cycle.first : cycle.second;
+  auto& slot = ((branch.prePostSlot == 0) ? cycle.first : cycle.second);
   slot.first.push_back(branch.siteIndex);
   slot.second.push_back(branch.operationLabelIndex);
   faultEvent.outcomes = BuildFaultConfigurationOutcomes(
-      faultConfiguration, noise, initialization, referenceInitialization, observable,
-      simulatorIdentifier, referenceState, extractionMutex);
+      faultConfiguration,
+      noise,
+      initialization,
+      referenceInitialization,
+      observable,
+      simulatorIdentifier,
+      referenceState,
+      extractionMutex);
   return faultEvent;
 }
 
@@ -452,17 +736,38 @@ std::vector<FaultOutcome> ErrorCorrectionCodeBase::BuildFaultConfigurationOutcom
     const std::string& simulatorIdentifier,
     const Simulator& referenceState,
     std::mutex& extractionMutex) {
+  const auto MakeReferenceState = [&]() {
+    if (!noisyInitalization)
+      return referenceState;
+    if (UsesReadoutParityFaultModel()) {
+      // Noisy preparation is already part of encodedCircuit, just as in RunImpl.
+      Simulator state(simulatorIdentifier, encodedQubitCount);
+      state().RegisterQubits(preparedEncodedCircuits.at(initialization)->coordinates);
+      return state;
+    }
+    return EncodeState(referenceInitialization, const_cast<Noise&>(noise), simulatorIdentifier);
+  };
+
+  // Calibrate observable flips in the requested output basis, not the input basis.
+  // The noiseless readout fixes signs changed by logical Clifford gates (e.g. St).
+  std::optional<Simulator> cleanReadout;
+  if (UsesReadoutParityFaultModel() && !observable.second.empty()) {
+    cleanReadout = MakeReferenceState();
+    for (const auto& cycle : encodedCircuit)
+      (*cleanReadout)().Evolve(cycle);
+    if (!noisyObservables) {
+      for (const auto& batch : encodedIdealObservableCircuits.at({initialization, observable}))
+        (*cleanReadout)().Evolve(batch);
+    }
+  }
 
   const auto SimulateBranch = [&](const std::vector<bool>& forcedOutcomes) {
-    Simulator state(simulatorIdentifier, encodedQubitCount);
+    Simulator state = MakeReferenceState();
     if (!noisyInitalization) {
-      state = referenceState;
       const auto& priorMeasurements = state().GetMeasurementRegister();
-      if (!priorMeasurements.empty()) {
+      if (!UsesReadoutParityFaultModel() && !priorMeasurements.empty()) {
         state().SetCycleIndex(priorMeasurements.rbegin()->first + 1);
       }
-    } else {
-      state = EncodeState(referenceInitialization, const_cast<Noise&>(noise), simulatorIdentifier);
     }
 
     std::vector<std::int8_t> forcedEigenvalues;
@@ -483,8 +788,7 @@ std::vector<FaultOutcome> ErrorCorrectionCodeBase::BuildFaultConfigurationOutcom
     if (noisyObservables) {
       state().Evolve(encodedCircuit.back(), faultConfiguration, noise);
     } else {
-      const auto& observableMeasurmentCircuits =
-          encodedIdealObservableCircuits.at({initialization, observable});
+      const auto& observableMeasurmentCircuits = encodedIdealObservableCircuits.at({initialization, observable});
       for (const auto& observableMeasurmentCircuit : observableMeasurmentCircuits) {
         state().Evolve(observableMeasurmentCircuit);
       }
@@ -494,24 +798,34 @@ std::vector<FaultOutcome> ErrorCorrectionCodeBase::BuildFaultConfigurationOutcom
     {
       std::lock_guard lock(extractionMutex);
       const auto* previousReference = activeFaultOutcomeReferenceState;
-      activeFaultOutcomeReferenceState = noisyInitalization ? nullptr : &referenceState;
+      const auto* previousReadout = activeFaultOutcomeReadout;
+      const std::pair readoutKey{initialization, observable};
+      activeFaultOutcomeReferenceState = (noisyInitalization ? nullptr : &referenceState);
+      activeFaultOutcomeReadout = &readoutKey;
       try {
         outcome.detectors = ExtractDecoderDetectorFlips(state, referenceInitialization);
-        ResolveFaultOutcomeLogicalMeasurements(state, referenceInitialization);
-        outcome.observables = ExtractObservableFlips(state, referenceInitialization);
+        PauliEigenstate readoutReference = referenceInitialization;
+        if (cleanReadout)
+          for (const auto& [qubit, axis] : observable.second) {
+            const auto pauli = EncodeObservable({false, {{qubit, axis}}});
+            const double referenceExpectation =
+                (pauli.first ? -1.0 : 1.0) * (*cleanReadout)().PeekPauliExpectation(pauli);
+            readoutReference[qubit] = {axis, referenceExpectation >= 0.0};
+          }
+        ResolveFaultOutcomeLogicalMeasurements(state, readoutReference);
+        outcome.observables = ExtractObservableFlips(state, readoutReference);
       } catch (...) {
         activeFaultOutcomeReferenceState = previousReference;
+        activeFaultOutcomeReadout = previousReadout;
         throw;
       }
       activeFaultOutcomeReferenceState = previousReference;
+      activeFaultOutcomeReadout = previousReadout;
     }
-    return std::pair{
-        std::move(outcome),
-        state().EndConditionedMeasurements()};
+    return std::pair{std::move(outcome), state().EndConditionedMeasurements()};
   };
 
-  const auto RandomMeasurements = [](
-      const std::vector<SimulatorBase::MeasurementResult>& measurements) {
+  const auto RandomMeasurements = [](const std::vector<SimulatorBase::MeasurementResult>& measurements) {
     std::vector<SimulatorBase::MeasurementResult> randomMeasurements;
     for (const SimulatorBase::MeasurementResult& measurement : measurements) {
       if (!measurement.branchDecisionIndex.has_value()) {
@@ -525,27 +839,22 @@ std::vector<FaultOutcome> ErrorCorrectionCodeBase::BuildFaultConfigurationOutcom
     }
     return randomMeasurements;
   };
-  const auto ValidateMeasurementBranches = [](
-      const std::vector<SimulatorBase::MeasurementResult>& expected,
-      const std::vector<SimulatorBase::MeasurementResult>& observed) {
+  const auto ValidateMeasurementBranches = [](const std::vector<SimulatorBase::MeasurementResult>& expected,
+                                              const std::vector<SimulatorBase::MeasurementResult>& observed) {
     if (observed.size() != expected.size()) {
-      throw std::runtime_error(
-          "ErrorCorrectionCodeBase::BuildFaultOutcomeBranch: branch-dependent measurement count.");
+      throw std::runtime_error("ErrorCorrectionCodeBase::BuildFaultOutcomeBranch: branch-dependent measurement count.");
     }
     constexpr double probabilityTolerance = 1e-10;
     for (std::size_t index = 0; index < expected.size(); ++index) {
-      if (expected[index].branchDecisionIndex !=
-          observed[index].branchDecisionIndex) {
+      if (expected[index].branchDecisionIndex != observed[index].branchDecisionIndex) {
         throw std::runtime_error(
             "ErrorCorrectionCodeBase::BuildFaultOutcomeBranch: branch-dependent random measurement positions.");
       }
       if (!expected[index].branchDecisionIndex.has_value()) {
         continue;
       }
-      if (std::abs(expected[index].plusProbability - observed[index].plusProbability) >
-              probabilityTolerance ||
-          std::abs(expected[index].minusProbability - observed[index].minusProbability) >
-              probabilityTolerance) {
+      if (std::abs(expected[index].plusProbability - observed[index].plusProbability) > probabilityTolerance ||
+          std::abs(expected[index].minusProbability - observed[index].minusProbability) > probabilityTolerance) {
         throw std::runtime_error(
             "ErrorCorrectionCodeBase::BuildFaultOutcomeBranch: branch-dependent measurement probabilities.");
       }
@@ -554,28 +863,24 @@ std::vector<FaultOutcome> ErrorCorrectionCodeBase::BuildFaultConfigurationOutcom
 
   auto [discoveryOutcome, discoveryMeasurements] = SimulateBranch({});
   (void)discoveryOutcome;
-  const std::size_t randomMeasurementCount =
-      RandomMeasurements(discoveryMeasurements).size();
-  auto [firstOutcome, zeroBranchMeasurements] = SimulateBranch(
-      std::vector<bool>(randomMeasurementCount, false));
-  const std::vector<SimulatorBase::MeasurementResult> branchMeasurements =
-      RandomMeasurements(zeroBranchMeasurements);
-  ValidateMeasurementBranches(
-      zeroBranchMeasurements,
-      discoveryMeasurements);
+  const std::size_t randomMeasurementCount = RandomMeasurements(discoveryMeasurements).size();
+  auto [firstOutcome, zeroBranchMeasurements] = SimulateBranch(std::vector<bool>(randomMeasurementCount, false));
+  const std::vector<SimulatorBase::MeasurementResult> branchMeasurements = RandomMeasurements(zeroBranchMeasurements);
+  ValidateMeasurementBranches(zeroBranchMeasurements, discoveryMeasurements);
 
   ////////////////////////////////////////////////////////////
   /// @brief Parity signatures used when combining conditioned fault outcomes.
   ////////////////////////////////////////////////////////////
   struct OutcomeParity {
-    ////////////////////////////////////////////////////////////
-    /// @brief Detector keys present with odd parity.
-    ////////////////////////////////////////////////////////////
-    std::set<std::string> detectorKeys;
-    ////////////////////////////////////////////////////////////
-    /// @brief Logical-observable keys present with odd parity.
-    ////////////////////////////////////////////////////////////
-    std::set<std::string> observableKeys;
+      ////////////////////////////////////////////////////////////
+      /// @brief Detector keys present with odd parity.
+      ////////////////////////////////////////////////////////////
+      std::set<std::string> detectorKeys;
+
+      ////////////////////////////////////////////////////////////
+      /// @brief Logical-observable keys present with odd parity.
+      ////////////////////////////////////////////////////////////
+      std::set<std::string> observableKeys;
   };
 
   std::map<std::string, Detector> detectorPool;
@@ -648,34 +953,26 @@ std::vector<FaultOutcome> ErrorCorrectionCodeBase::BuildFaultConfigurationOutcom
   const OutcomeParity baselineParity = ToParity(firstOutcome);
   std::vector<OutcomeParity> basisEffects;
   basisEffects.reserve(randomMeasurementCount);
-  for (std::size_t decisionIndex = 0;
-       decisionIndex < randomMeasurementCount;
-       ++decisionIndex) {
+  for (std::size_t decisionIndex = 0; decisionIndex < randomMeasurementCount; ++decisionIndex) {
     std::vector<bool> forcedOutcomes(randomMeasurementCount, false);
     forcedOutcomes[decisionIndex] = true;
-    auto [basisOutcome, basisMeasurements] =
-        SimulateBranch(forcedOutcomes);
-    ValidateMeasurementBranches(
-        zeroBranchMeasurements,
-        basisMeasurements);
-    basisEffects.push_back(
-        XorParity(baselineParity, ToParity(basisOutcome)));
+    auto [basisOutcome, basisMeasurements] = SimulateBranch(forcedOutcomes);
+    ValidateMeasurementBranches(zeroBranchMeasurements, basisMeasurements);
+    basisEffects.push_back(XorParity(baselineParity, ToParity(basisOutcome)));
   }
 
   if (randomMeasurementCount > 1) {
     const std::vector<bool> validationBits(randomMeasurementCount, true);
-    auto [validationOutcome, validationMeasurements] =
-        SimulateBranch(validationBits);
-    ValidateMeasurementBranches(
-        zeroBranchMeasurements,
-        validationMeasurements);
+    auto [validationOutcome, validationMeasurements] = SimulateBranch(validationBits);
+    ValidateMeasurementBranches(zeroBranchMeasurements, validationMeasurements);
     OutcomeParity predictedParity = baselineParity;
     for (const OutcomeParity& basisEffect : basisEffects) {
       predictedParity = XorParity(std::move(predictedParity), basisEffect);
     }
     if (ParityKey(predictedParity) != ParityKey(ToParity(validationOutcome))) {
       throw std::runtime_error(
-          "ErrorCorrectionCodeBase::BuildFaultOutcomeBranch: detector/logical outcomes are not affine in the random measurement decisions.");
+          "ErrorCorrectionCodeBase::BuildFaultOutcomeBranch: detector/logical outcomes are not affine in the random "
+          "measurement decisions.");
     }
   }
 
@@ -684,37 +981,24 @@ std::vector<FaultOutcome> ErrorCorrectionCodeBase::BuildFaultConfigurationOutcom
   ////////////////////////////////////////////////////////////
   using WeightedParity = std::pair<OutcomeParity, double>;
   std::map<std::string, WeightedParity> outcomeClasses;
-  outcomeClasses.emplace(
-      ParityKey(baselineParity),
-      WeightedParity{baselineParity, 1.0});
-  for (std::size_t decisionIndex = 0;
-       decisionIndex < basisEffects.size();
-       ++decisionIndex) {
+  outcomeClasses.emplace(ParityKey(baselineParity), WeightedParity{baselineParity, 1.0});
+  for (std::size_t decisionIndex = 0; decisionIndex < basisEffects.size(); ++decisionIndex) {
     const OutcomeParity& basisEffect = basisEffects[decisionIndex];
-    const double plusProbability =
-        branchMeasurements[decisionIndex].plusProbability;
-    const double minusProbability =
-        branchMeasurements[decisionIndex].minusProbability;
+    const double plusProbability = branchMeasurements[decisionIndex].plusProbability;
+    const double minusProbability = branchMeasurements[decisionIndex].minusProbability;
     std::map<std::string, WeightedParity> nextClasses;
     const auto AddClass = [&](OutcomeParity parity, const double probability) {
       const std::string key = ParityKey(parity);
-      const auto [classIt, inserted] = nextClasses.try_emplace(
-          key,
-          WeightedParity{std::move(parity), probability});
+      const auto [classIt, inserted] = nextClasses.try_emplace(key, WeightedParity{std::move(parity), probability});
       if (!inserted) {
         classIt->second.second += probability;
       }
     };
     for (const auto& [key, weightedParity] : outcomeClasses) {
       (void)key;
-      AddClass(
-          weightedParity.first,
-          plusProbability * weightedParity.second);
-      OutcomeParity toggledParity =
-          XorParity(weightedParity.first, basisEffect);
-      AddClass(
-          std::move(toggledParity),
-          minusProbability * weightedParity.second);
+      AddClass(weightedParity.first, plusProbability * weightedParity.second);
+      OutcomeParity toggledParity = XorParity(weightedParity.first, basisEffect);
+      AddClass(std::move(toggledParity), minusProbability * weightedParity.second);
     }
     outcomeClasses = std::move(nextClasses);
   }
@@ -732,7 +1016,6 @@ std::vector<FaultOutcome> ErrorCorrectionCodeBase::BuildFaultConfigurationOutcom
   return outcomes;
 }
 
-
 std::vector<FaultOutcome> ErrorCorrectionCodeBase::ComputeFaultConfigurationOutcomes(
     const SampledFaultConfiguration& faultConfiguration,
     const Noise& noise,
@@ -746,31 +1029,46 @@ std::vector<FaultOutcome> ErrorCorrectionCodeBase::ComputeFaultConfigurationOutc
   std::set<std::size_t> usedSites;
   for (const auto& [cycle, slots] : faultConfiguration) {
     for (const bool before : {true, false}) {
-      const auto& slot = before ? slots.first : slots.second;
+      const auto& slot = (before ? slots.first : slots.second);
       if (slot.first.size() != slot.second.size()) {
-        throw std::invalid_argument("ErrorCorrectionCodeBase::ComputeFaultConfigurationOutcomes: fault vector size mismatch.");
+        throw std::invalid_argument(
+            "ErrorCorrectionCodeBase::ComputeFaultConfigurationOutcomes: fault vector size mismatch.");
       }
       for (std::size_t index = 0; index < slot.first.size(); ++index) {
         const auto site = slot.first[index];
         if (site >= schedule.size() || slot.second[index] >= labels.size()) {
-          throw std::invalid_argument("ErrorCorrectionCodeBase::ComputeFaultConfigurationOutcomes: invalid fault index.");
+          throw std::invalid_argument(
+              "ErrorCorrectionCodeBase::ComputeFaultConfigurationOutcomes: invalid fault index.");
         }
         const auto& location = schedule[site].first;
         if (location.cycleIndex != cycle || !usedSites.insert(site).second ||
             (noise.localization().GetEncodedLocalizedNoisePlacement(site) == NoisePlacement::before) != before ||
             !GetStabilizerChannelCircuitLayouts(location.qubits.size()).contains(labels[slot.second[index]])) {
-          throw std::invalid_argument("ErrorCorrectionCodeBase::ComputeFaultConfigurationOutcomes: inconsistent fault location or operation.");
+          throw std::invalid_argument(
+              "ErrorCorrectionCodeBase::ComputeFaultConfigurationOutcomes: inconsistent fault location or operation.");
         }
       }
     }
   }
   const std::string simulatorIdentifier = "StabilizerState";
   Simulator referenceState(simulatorIdentifier, encodedQubitCount);
-  if (!noisyInitalization) referenceState = EncodeState(initialization, const_cast<Noise&>(noise), simulatorIdentifier);
+  if (!noisyInitalization) {
+    // Reuse the execution preparation: rebuilding it can change projection-round
+    // metadata and the number of trailing correction cycles.
+    referenceState =
+        (UsesReadoutParityFaultModel() ? encodedIdealInitalizationStates.at(initialization)
+                                       : EncodeState(initialization, const_cast<Noise&>(noise), simulatorIdentifier));
+  }
   std::mutex extractionMutex;
   return BuildFaultConfigurationOutcomes(
-      faultConfiguration, noise, initialization, initialization, observable,
-      simulatorIdentifier, referenceState, extractionMutex);
+      faultConfiguration,
+      noise,
+      initialization,
+      initialization,
+      observable,
+      simulatorIdentifier,
+      referenceState,
+      extractionMutex);
 }
 
 std::vector<FaultEvent> ErrorCorrectionCodeBase::ComputeFaultOutcomes(
@@ -781,13 +1079,17 @@ std::vector<FaultEvent> ErrorCorrectionCodeBase::ComputeFaultOutcomes(
   PauliEigenstate referenceInitialization = initialization;
   Simulator referenceState(simulatorIdentifier, encodedQubitCount);
   if (!noisyInitalization) {
-    referenceState = EncodeState(referenceInitialization, const_cast<Noise&>(noise), simulatorIdentifier);
+    referenceState =
+        (UsesReadoutParityFaultModel()
+             ? encodedIdealInitalizationStates.at(referenceInitialization)
+             : EncodeState(referenceInitialization, const_cast<Noise&>(noise), simulatorIdentifier));
   }
 
   const auto& localizedSchedule = noise.localization().GetEncodedLocalizedSchedule();
   const auto& localizedMultipliers = noise.localization().GetEncodedLocalizedMultipliers();
   if (localizedSchedule.size() != localizedMultipliers.size()) {
-    throw std::runtime_error("ErrorCorrectionCodeBase::ComputeFaultOutcomes: localized schedule/multiplier size mismatch");
+    throw std::runtime_error(
+        "ErrorCorrectionCodeBase::ComputeFaultOutcomes: localized schedule/multiplier size mismatch");
   }
 
   auto [noiseParameter, faultCount] = noise.localization().GetNoiseParameter();
@@ -800,16 +1102,10 @@ std::vector<FaultEvent> ErrorCorrectionCodeBase::ComputeFaultOutcomes(
   for (std::size_t siteIndex = 0; siteIndex < localizedSchedule.size(); ++siteIndex) {
     const auto& [circuitLocation, channelIndex] = localizedSchedule[siteIndex];
     const std::vector<std::string> operationLabels = FaultOutcomeOperationLabels(
-        noise,
-        circuitLocation,
-        channelIndex,
-        localizedMultipliers[siteIndex],
-        noiseParameter);
+        noise, circuitLocation, channelIndex, localizedMultipliers[siteIndex], noiseParameter);
 
     const int prePostSlot =
-        noise.localization().GetEncodedLocalizedNoisePlacement(siteIndex) == NoisePlacement::before
-        ? 0
-        : 1;
+        ((noise.localization().GetEncodedLocalizedNoisePlacement(siteIndex) == NoisePlacement::before) ? 0 : 1);
 
     const auto& labelIndexMap = GetSerializedFaultOperationLabelIndexMap();
     for (const std::string& operationLabel : operationLabels) {
@@ -818,12 +1114,7 @@ std::vector<FaultEvent> ErrorCorrectionCodeBase::ComputeFaultOutcomes(
         throw std::runtime_error(
             "ErrorCorrectionCodeBase: operation label is not in the serialized label table: " + operationLabel);
       }
-      branches.push_back({
-          siteIndex,
-          circuitLocation,
-          operationLabel,
-          prePostSlot,
-          labelIt->second});
+      branches.push_back({siteIndex, circuitLocation, operationLabel, prePostSlot, labelIt->second});
     }
   }
 
@@ -853,32 +1144,30 @@ std::vector<FaultEvent> ErrorCorrectionCodeBase::ComputeFaultOutcomes(
     std::vector<std::size_t> branchIndices(branches.size());
     std::iota(branchIndices.begin(), branchIndices.end(), std::size_t{0});
     // Branch extraction and exception collection synchronize through mutexes.
-    std::for_each(
-        std::execution::par, branchIndices.begin(), branchIndices.end(),
-        [&](const std::size_t branchIndex) {
-          if (generationFailed.load(std::memory_order_relaxed)) {
-            return;
+    std::for_each(std::execution::par, branchIndices.begin(), branchIndices.end(), [&](const std::size_t branchIndex) {
+      if (generationFailed.load(std::memory_order_relaxed)) {
+        return;
+      }
+      try {
+        generatedFaultEvents[branchIndex] = BuildFaultOutcomeBranch(
+            branches[branchIndex],
+            noise,
+            initialization,
+            referenceInitialization,
+            observable,
+            simulatorIdentifier,
+            referenceState,
+            extractionMutex);
+      } catch (...) {
+        {
+          const std::lock_guard exceptionLock(generationExceptionMutex);
+          if (!generationException) {
+            generationException = std::current_exception();
           }
-          try {
-            generatedFaultEvents[branchIndex] = BuildFaultOutcomeBranch(
-                branches[branchIndex],
-                noise,
-                initialization,
-                referenceInitialization,
-                observable,
-                simulatorIdentifier,
-                referenceState,
-                extractionMutex);
-          } catch (...) {
-            {
-              const std::lock_guard exceptionLock(generationExceptionMutex);
-              if (!generationException) {
-                generationException = std::current_exception();
-              }
-            }
-            generationFailed.store(true, std::memory_order_relaxed);
-          }
-        });
+        }
+        generationFailed.store(true, std::memory_order_relaxed);
+      }
+    });
     if (generationException) {
       std::rethrow_exception(generationException);
     }
@@ -892,8 +1181,7 @@ std::vector<FaultEvent> ErrorCorrectionCodeBase::ComputeFaultOutcomes(
   return generatedFaultEvents;
 }
 
-std::vector<FaultEvent> ErrorCorrectionCodeBase::LoadFaultOutcomes(
-    const std::filesystem::path& faultOutcomesPath) {
+std::vector<FaultEvent> ErrorCorrectionCodeBase::LoadFaultOutcomes(const std::filesystem::path& faultOutcomesPath) {
   std::ifstream file(faultOutcomesPath, std::ios::binary);
   if (!file.is_open()) {
     throw std::runtime_error(
@@ -912,6 +1200,13 @@ std::vector<FaultEvent> ErrorCorrectionCodeBase::LoadFaultOutcomes(
   for (std::uint64_t eventIndex = 0; eventIndex < faultEventCount; ++eventIndex) {
     FaultEvent faultEvent;
 
+    std::uint8_t synthetic = 0;
+    file.read(reinterpret_cast<char*>(&synthetic), sizeof(synthetic));
+    if (!file || synthetic > 1U) {
+      throw std::runtime_error("ErrorCorrectionCodeBase::LoadFaultOutcomes: invalid synthetic flag.");
+    }
+    faultEvent.synthetic = (synthetic != 0U);
+
     std::uint32_t faultOperationTypeLength = 0;
     file.read(reinterpret_cast<char*>(&faultOperationTypeLength), sizeof(faultOperationTypeLength));
     faultEvent.faultOperationType.resize(faultOperationTypeLength);
@@ -920,8 +1215,7 @@ std::vector<FaultEvent> ErrorCorrectionCodeBase::LoadFaultOutcomes(
     }
 
     file.read(
-        reinterpret_cast<char*>(&faultEvent.circuitLocation.cycleIndex),
-        sizeof(faultEvent.circuitLocation.cycleIndex));
+        reinterpret_cast<char*>(&faultEvent.circuitLocation.cycleIndex), sizeof(faultEvent.circuitLocation.cycleIndex));
 
     std::uint32_t operationTypeLength = 0;
     file.read(reinterpret_cast<char*>(&operationTypeLength), sizeof(operationTypeLength));
@@ -981,18 +1275,14 @@ std::vector<FaultEvent> ErrorCorrectionCodeBase::LoadFaultOutcomes(
           file.read(reinterpret_cast<char*>(&coordinateCount), sizeof(coordinateCount));
           qubitCoordinates.resize(coordinateCount);
           if (coordinateCount > 0) {
-            file.read(
-                reinterpret_cast<char*>(qubitCoordinates.data()),
-                coordinateCount * sizeof(std::uint16_t));
+            file.read(reinterpret_cast<char*>(qubitCoordinates.data()), coordinateCount * sizeof(std::uint16_t));
           }
 
           std::uint32_t measurementCycleCount = 0;
           file.read(reinterpret_cast<char*>(&measurementCycleCount), sizeof(measurementCycleCount));
           std::vector<std::uint64_t> measurementCycles(measurementCycleCount);
           if (measurementCycleCount > 0) {
-            file.read(
-                reinterpret_cast<char*>(measurementCycles.data()),
-                measurementCycleCount * sizeof(std::uint64_t));
+            file.read(reinterpret_cast<char*>(measurementCycles.data()), measurementCycleCount * sizeof(std::uint64_t));
           }
 
           detector.emplace(std::move(qubitCoordinates), std::move(measurementCycles));
@@ -1004,15 +1294,14 @@ std::vector<FaultEvent> ErrorCorrectionCodeBase::LoadFaultOutcomes(
       std::uint32_t observableEntryCount = 0;
       file.read(reinterpret_cast<char*>(&observableEntryCount), sizeof(observableEntryCount));
 
-      for (std::uint32_t observableEntryIndex = 0; observableEntryIndex < observableEntryCount; ++observableEntryIndex) {
+      for (std::uint32_t observableEntryIndex = 0; observableEntryIndex < observableEntryCount;
+           ++observableEntryIndex) {
         QubitCoordinates qubitCoordinates;
         std::uint16_t coordinateCount = 0;
         file.read(reinterpret_cast<char*>(&coordinateCount), sizeof(coordinateCount));
         qubitCoordinates.resize(coordinateCount);
         if (coordinateCount > 0) {
-          file.read(
-              reinterpret_cast<char*>(qubitCoordinates.data()),
-              coordinateCount * sizeof(std::uint16_t));
+          file.read(reinterpret_cast<char*>(qubitCoordinates.data()), coordinateCount * sizeof(std::uint16_t));
         }
 
         std::uint32_t flipCount = 0;
@@ -1055,9 +1344,10 @@ void ErrorCorrectionCodeBase::SaveFaultOutcomes(
   }
 
   for (const FaultEvent& faultEvent : faultOutcomesToSave) {
+    const std::uint8_t synthetic = (faultEvent.synthetic ? 1U : 0U);
+    file.write(reinterpret_cast<const char*>(&synthetic), sizeof(synthetic));
     const std::uint32_t faultOperationTypeLength = CheckedIntegerCast<std::uint32_t>(
-        faultEvent.faultOperationType.size(),
-        "ErrorCorrectionCodeBase::SaveFaultOutcomes fault operation type length");
+        faultEvent.faultOperationType.size(), "ErrorCorrectionCodeBase::SaveFaultOutcomes fault operation type length");
     file.write(reinterpret_cast<const char*>(&faultOperationTypeLength), sizeof(faultOperationTypeLength));
     if (faultOperationTypeLength > 0) {
       file.write(faultEvent.faultOperationType.data(), faultOperationTypeLength);
@@ -1076,47 +1366,39 @@ void ErrorCorrectionCodeBase::SaveFaultOutcomes(
     }
 
     const std::uint32_t qubitCount = CheckedIntegerCast<std::uint32_t>(
-        faultEvent.circuitLocation.qubits.size(),
-        "ErrorCorrectionCodeBase::SaveFaultOutcomes qubit count");
+        faultEvent.circuitLocation.qubits.size(), "ErrorCorrectionCodeBase::SaveFaultOutcomes qubit count");
     file.write(reinterpret_cast<const char*>(&qubitCount), sizeof(qubitCount));
     for (const QubitCoordinates& qubitCoordinates : faultEvent.circuitLocation.qubits) {
       const std::uint16_t coordinateCount = CheckedIntegerCast<std::uint16_t>(
-          qubitCoordinates.size(),
-          "ErrorCorrectionCodeBase::SaveFaultOutcomes qubit coordinate count");
+          qubitCoordinates.size(), "ErrorCorrectionCodeBase::SaveFaultOutcomes qubit coordinate count");
       file.write(reinterpret_cast<const char*>(&coordinateCount), sizeof(coordinateCount));
       if (coordinateCount > 0) {
-        file.write(
-            reinterpret_cast<const char*>(qubitCoordinates.data()),
-            coordinateCount * sizeof(std::uint16_t));
+        file.write(reinterpret_cast<const char*>(qubitCoordinates.data()), coordinateCount * sizeof(std::uint16_t));
       }
     }
 
     const std::uint32_t outcomeCount = CheckedIntegerCast<std::uint32_t>(
-        faultEvent.outcomes.size(),
-        "ErrorCorrectionCodeBase::SaveFaultOutcomes outcome count");
+        faultEvent.outcomes.size(), "ErrorCorrectionCodeBase::SaveFaultOutcomes outcome count");
     file.write(reinterpret_cast<const char*>(&outcomeCount), sizeof(outcomeCount));
 
     for (const FaultOutcome& faultOutcome : faultEvent.outcomes) {
       file.write(reinterpret_cast<const char*>(&faultOutcome.probability), sizeof(faultOutcome.probability));
 
       const std::uint32_t detectorCount = CheckedIntegerCast<std::uint32_t>(
-          faultOutcome.detectors.size(),
-          "ErrorCorrectionCodeBase::SaveFaultOutcomes detector count");
+          faultOutcome.detectors.size(), "ErrorCorrectionCodeBase::SaveFaultOutcomes detector count");
       file.write(reinterpret_cast<const char*>(&detectorCount), sizeof(detectorCount));
 
       for (const Detector& detector : faultOutcome.detectors) {
         const std::string detectorFamily = DetectorFamilyToString(detector.family);
         const std::uint32_t detectorFamilyLength = CheckedIntegerCast<std::uint32_t>(
-            detectorFamily.size(),
-            "ErrorCorrectionCodeBase::SaveFaultOutcomes detector family length");
+            detectorFamily.size(), "ErrorCorrectionCodeBase::SaveFaultOutcomes detector family length");
         file.write(reinterpret_cast<const char*>(&detectorFamilyLength), sizeof(detectorFamilyLength));
         if (detectorFamilyLength > 0) {
           file.write(detectorFamily.data(), detectorFamilyLength);
         }
 
         const std::uint32_t detectorEntryCount = CheckedIntegerCast<std::uint32_t>(
-            detector.size(),
-            "ErrorCorrectionCodeBase::SaveFaultOutcomes detector entry count");
+            detector.size(), "ErrorCorrectionCodeBase::SaveFaultOutcomes detector entry count");
         file.write(reinterpret_cast<const char*>(&detectorEntryCount), sizeof(detectorEntryCount));
 
         std::vector<QubitCoordinates> detectorQubitCoordinates;
@@ -1133,31 +1415,25 @@ void ErrorCorrectionCodeBase::SaveFaultOutcomes(
 
         for (const QubitCoordinates& qubitCoordinates : detectorQubitCoordinates) {
           const std::uint16_t coordinateCount = CheckedIntegerCast<std::uint16_t>(
-              qubitCoordinates.size(),
-              "ErrorCorrectionCodeBase::SaveFaultOutcomes detector coordinate count");
+              qubitCoordinates.size(), "ErrorCorrectionCodeBase::SaveFaultOutcomes detector coordinate count");
           file.write(reinterpret_cast<const char*>(&coordinateCount), sizeof(coordinateCount));
           if (coordinateCount > 0) {
-            file.write(
-                reinterpret_cast<const char*>(qubitCoordinates.data()),
-                coordinateCount * sizeof(std::uint16_t));
+            file.write(reinterpret_cast<const char*>(qubitCoordinates.data()), coordinateCount * sizeof(std::uint16_t));
           }
 
           const std::vector<std::uint64_t>& measurementCycles = detector.at(qubitCoordinates);
           const std::uint32_t measurementCycleCount = CheckedIntegerCast<std::uint32_t>(
-              measurementCycles.size(),
-              "ErrorCorrectionCodeBase::SaveFaultOutcomes measurement cycle count");
+              measurementCycles.size(), "ErrorCorrectionCodeBase::SaveFaultOutcomes measurement cycle count");
           file.write(reinterpret_cast<const char*>(&measurementCycleCount), sizeof(measurementCycleCount));
           if (measurementCycleCount > 0) {
             file.write(
-                reinterpret_cast<const char*>(measurementCycles.data()),
-                measurementCycleCount * sizeof(std::uint64_t));
+                reinterpret_cast<const char*>(measurementCycles.data()), measurementCycleCount * sizeof(std::uint64_t));
           }
         }
       }
 
       const std::uint32_t observableEntryCount = CheckedIntegerCast<std::uint32_t>(
-          faultOutcome.observables.size(),
-          "ErrorCorrectionCodeBase::SaveFaultOutcomes observable entry count");
+          faultOutcome.observables.size(), "ErrorCorrectionCodeBase::SaveFaultOutcomes observable entry count");
       file.write(reinterpret_cast<const char*>(&observableEntryCount), sizeof(observableEntryCount));
 
       std::vector<QubitCoordinates> observableQubitCoordinates;
@@ -1174,19 +1450,15 @@ void ErrorCorrectionCodeBase::SaveFaultOutcomes(
 
       for (const QubitCoordinates& qubitCoordinates : observableQubitCoordinates) {
         const std::uint16_t coordinateCount = CheckedIntegerCast<std::uint16_t>(
-            qubitCoordinates.size(),
-            "ErrorCorrectionCodeBase::SaveFaultOutcomes observable coordinate count");
+            qubitCoordinates.size(), "ErrorCorrectionCodeBase::SaveFaultOutcomes observable coordinate count");
         file.write(reinterpret_cast<const char*>(&coordinateCount), sizeof(coordinateCount));
         if (coordinateCount > 0) {
-          file.write(
-              reinterpret_cast<const char*>(qubitCoordinates.data()),
-              coordinateCount * sizeof(std::uint16_t));
+          file.write(reinterpret_cast<const char*>(qubitCoordinates.data()), coordinateCount * sizeof(std::uint16_t));
         }
 
         const std::vector<char>& flips = faultOutcome.observables.at(qubitCoordinates);
-        const std::uint32_t flipCount = CheckedIntegerCast<std::uint32_t>(
-            flips.size(),
-            "ErrorCorrectionCodeBase::SaveFaultOutcomes flip count");
+        const std::uint32_t flipCount =
+            CheckedIntegerCast<std::uint32_t>(flips.size(), "ErrorCorrectionCodeBase::SaveFaultOutcomes flip count");
         file.write(reinterpret_cast<const char*>(&flipCount), sizeof(flipCount));
         if (flipCount > 0) {
           file.write(flips.data(), flipCount);
@@ -1202,8 +1474,7 @@ void ErrorCorrectionCodeBase::SaveFaultOutcomes(
   }
 }
 
-bool FaultOutcomesContainDetectorColumn(
-    const std::vector<FaultEvent>& faultEvents) {
+bool FaultOutcomesContainDetectorColumn(const std::vector<FaultEvent>& faultEvents) {
   for (const FaultEvent& faultEvent : faultEvents) {
     for (const FaultOutcome& outcome : faultEvent.outcomes) {
       if (!outcome.detectors.empty()) {
@@ -1214,8 +1485,7 @@ bool FaultOutcomesContainDetectorColumn(
   return false;
 }
 
-std::string FaultOutcomeDetectorKey(
-    const Detector& detector) {
+std::string FaultOutcomeDetectorKey(const Detector& detector) {
   std::vector<std::pair<QubitCoordinates, std::vector<std::uint64_t>>> entries(detector.begin(), detector.end());
   for (auto& [qubit, cycles] : entries) {
     (void)(qubit);
@@ -1238,19 +1508,15 @@ std::string FaultOutcomeDetectorKey(
   return key.str();
 }
 
-int FaultOutcomeChannelArity(
-    const Noise& noise,
-    const CircuitLocation& circuitLocation) {
-  if (circuitLocation.qubits.size() == 2 &&
-      noise.UseTwoQubitChannels() &&
+int FaultOutcomeChannelArity(const Noise& noise, const CircuitLocation& circuitLocation) {
+  if (circuitLocation.qubits.size() == 2 && noise.UseTwoQubitChannels() &&
       TWO_QUBIT_OPERATIONS.contains(circuitLocation.operationType)) {
     return 2;
   }
   return 1;
 }
 
-std::string FaultOutcomeLocationKey(
-    const CircuitLocation& circuitLocation) {
+std::string FaultOutcomeLocationKey(const CircuitLocation& circuitLocation) {
   std::ostringstream key;
   key << circuitLocation.cycleIndex << '|' << circuitLocation.operationType << '|';
   for (const QubitCoordinates& qubit : circuitLocation.qubits) {
@@ -1263,9 +1529,7 @@ std::string FaultOutcomeLocationKey(
   return key.str();
 }
 
-std::string FaultOutcomeEventKey(
-    const CircuitLocation& circuitLocation,
-    const std::string& operationLabel) {
+std::string FaultOutcomeEventKey(const CircuitLocation& circuitLocation, const std::string& operationLabel) {
   return FaultOutcomeLocationKey(circuitLocation) + "|" + operationLabel;
 }
 
@@ -1353,9 +1617,7 @@ std::vector<std::string> FaultOutcomeOperationLabels(
   return {operationLabelSet.begin(), operationLabelSet.end()};
 }
 
-bool FaultOutcomeCacheCoversLocalization(
-    const std::vector<FaultEvent>& faultEvents,
-    const Noise& noise) {
+bool FaultOutcomeCacheCoversLocalization(const std::vector<FaultEvent>& faultEvents, const Noise& noise) {
   const auto& localizedSchedule = noise.localization().GetEncodedLocalizedSchedule();
   const auto& localizedMultipliers = noise.localization().GetEncodedLocalizedMultipliers();
   if (localizedSchedule.size() != localizedMultipliers.size()) {
@@ -1372,11 +1634,7 @@ bool FaultOutcomeCacheCoversLocalization(
   for (std::size_t siteIndex = 0; siteIndex < localizedSchedule.size(); ++siteIndex) {
     const auto& [circuitLocation, channelIndex] = localizedSchedule[siteIndex];
     for (const std::string& operationLabel : FaultOutcomeOperationLabels(
-             noise,
-             circuitLocation,
-             channelIndex,
-             localizedMultipliers[siteIndex],
-             noiseParameter)) {
+             noise, circuitLocation, channelIndex, localizedMultipliers[siteIndex], noiseParameter)) {
       expectedEvents.insert(FaultOutcomeEventKey(circuitLocation, operationLabel));
     }
   }
@@ -1467,6 +1725,7 @@ void AddMissingDetectorBoundaryFaultEvents(
     }
 
     FaultEvent boundaryFaultEvent;
+    boundaryFaultEvent.synthetic = true;
     boundaryFaultEvent.faultOperationType = templateFaultEvent.faultOperationType;
     boundaryFaultEvent.circuitLocation = templateFaultEvent.circuitLocation;
 
@@ -1532,42 +1791,33 @@ std::string BuildDenseObservableCacheKey(
   return FilesystemPathSanitizer(keyString);
 }
 
-std::string BuildDecodingCircuitCacheKey(
-    const std::string& circuitIdentifier) {
+std::string BuildDecodingCircuitCacheKey(const std::string& circuitIdentifier) {
   if (circuitIdentifier == "Memory" || circuitIdentifier.rfind("Memory(", 0) == 0) {
     return "Memory";
   }
   return FilesystemPathSanitizer(circuitIdentifier.empty() ? std::string("Default") : circuitIdentifier);
 }
 
-std::string BuildNoiseChannelCacheKey(
-    const Noise& noise) {
+std::string BuildNoiseChannelCacheKey(const Noise& noise) {
   const auto [channelIdentifier, localizationIdentifier] =
       ParseParameterizedIdentifier(noise.GetNoiseIdentifier(false), "[]");
   (void)localizationIdentifier;
-  std::string cacheKey = channelIdentifier.empty()
-      ? noise.GetNoiseIdentifier(false)
-      : channelIdentifier;
+  std::string cacheKey = (channelIdentifier.empty() ? noise.GetNoiseIdentifier(false) : channelIdentifier);
   if (noise.GetDecompositionApproximationTolerance() != 0.0) {
-    cacheKey +=
-        "__DecompositionApproximationTolerance_" +
-        std::to_string(QuantizeDouble(
-            noise.GetDecompositionApproximationTolerance()));
+    cacheKey += "__DecompositionApproximationTolerance_" +
+        std::to_string(QuantizeDouble(noise.GetDecompositionApproximationTolerance()));
   }
   return FilesystemPathSanitizer(cacheKey);
 }
 
-std::string BuildFaultOutcomeModelCacheKey(
-    const Noise& noise) {
+std::string BuildFaultOutcomeModelCacheKey(const Noise& noise) {
   if (noise.UseTwoQubitChannels()) {
     return BuildNoiseChannelCacheKey(noise);
   }
   std::string cacheKey = "SingleQubitStabilizerFaults";
   if (noise.GetDecompositionApproximationTolerance() != 0.0) {
-    cacheKey +=
-        "__DecompositionApproximationTolerance_" +
-        std::to_string(QuantizeDouble(
-            noise.GetDecompositionApproximationTolerance()));
+    cacheKey += "__DecompositionApproximationTolerance_" +
+        std::to_string(QuantizeDouble(noise.GetDecompositionApproximationTolerance()));
   }
   return cacheKey;
 }
@@ -1578,18 +1828,16 @@ std::string BuildFaultOutcomeContextCacheKey(
     const std::string& circuitIdentifier,
     const PauliEigenstate& initialization,
     const PauliOperator& observable) {
-  const std::string observableContext = observable.second.empty() ? std::string("Fidelity") :
-      (encoding.HasNoisyObservables() ?
-          BuildDenseObservableCacheKey(encoding.GetLogicalQubits(), observable) :
-          std::string("PauliFrame"));
-  return noise.localization().GetLocalizationIdentifier(true) + "|" +
-      BuildFaultOutcomeModelCacheKey(noise) + "|" +
-      "NoisePlacement=" + noise.GetNoisePlacementIdentifier() + "|" +
-      BuildDecodingCircuitCacheKey(circuitIdentifier) + "|" +
-      (encoding.HasNoisyInitalization() ? "InitNoisy" : "InitIdeal") + "|" +
+  const std::string observableContext =
+      (observable.second.empty() ? std::string("Fidelity")
+                                 : ((encoding.HasNoisyObservables() || encoding.UsesReadoutParityFaultModel())
+                                        ? BuildDenseObservableCacheKey(encoding.GetLogicalQubits(), observable)
+                                        : std::string("PauliFrame")));
+  return noise.localization().GetLocalizationIdentifier(true) + "|" + BuildFaultOutcomeModelCacheKey(noise) + "|" +
+      "NoisePlacement=" + noise.GetNoisePlacementIdentifier() + "|" + BuildDecodingCircuitCacheKey(circuitIdentifier) +
+      "|" + (encoding.HasNoisyInitalization() ? "InitNoisy" : "InitIdeal") + "|" +
       BuildDensePauliEigenstateCacheKey(encoding.GetLogicalQubits(), initialization) + "|" +
-      (encoding.HasNoisyObservables() ? "ObservableNoisy" : "ObservableIdeal") + "|" +
-      observableContext;
+      (encoding.HasNoisyObservables() ? "ObservableNoisy" : "ObservableIdeal") + "|" + observableContext;
 }
 
 std::vector<std::tuple<PauliEigenstate, PauliOperator, std::string>> ResolveFaultOutcomeCacheContexts(
@@ -1598,28 +1846,27 @@ std::vector<std::tuple<PauliEigenstate, PauliOperator, std::string>> ResolveFaul
   std::vector<std::tuple<PauliEigenstate, PauliOperator, std::string>> contexts;
   std::set<std::string> seenContextKeys;
   const std::string requestedCircuitKey = BuildDecodingCircuitCacheKey(circuitIdentifier);
-  const bool aggregateMemoryRequest = circuitIdentifier == "Memory" ||
-      circuitIdentifier == "Memory(AVG)" ||
-      circuitIdentifier == "Memory(WRST)";
+  const bool aggregateMemoryRequest =
+      (circuitIdentifier == "Memory" || circuitIdentifier == "Memory(AVG)" || circuitIdentifier == "Memory(WRST)");
 
   for (const auto& [initialization, observableConfigs] : encoding.GetCircuitConfigurations()) {
     for (const auto& [observable, configuredCircuitIdentifier] : observableConfigs) {
-      const bool matchesRequestedCircuit = circuitIdentifier.empty() ||
-          configuredCircuitIdentifier == circuitIdentifier ||
-          (aggregateMemoryRequest &&
-              BuildDecodingCircuitCacheKey(configuredCircuitIdentifier) == requestedCircuitKey);
+      const bool matchesRequestedCircuit =
+          (circuitIdentifier.empty() || configuredCircuitIdentifier == circuitIdentifier ||
+           (aggregateMemoryRequest &&
+            BuildDecodingCircuitCacheKey(configuredCircuitIdentifier) == requestedCircuitKey));
       if (!matchesRequestedCircuit) {
         continue;
       }
-      const std::string observableContext = observable.second.empty() ? std::string("Fidelity") :
-          (encoding.HasNoisyObservables() ?
-              BuildDenseObservableCacheKey(encoding.GetLogicalQubits(), observable) :
-              std::string("PauliFrame"));
+      const std::string observableContext =
+          (observable.second.empty() ? std::string("Fidelity")
+                                     : ((encoding.HasNoisyObservables() || encoding.UsesReadoutParityFaultModel())
+                                            ? BuildDenseObservableCacheKey(encoding.GetLogicalQubits(), observable)
+                                            : std::string("PauliFrame")));
       const std::string contextKey = BuildDecodingCircuitCacheKey(configuredCircuitIdentifier) + "|" +
           (encoding.HasNoisyInitalization() ? "InitNoisy" : "InitIdeal") + "|" +
           BuildDensePauliEigenstateCacheKey(encoding.GetLogicalQubits(), initialization) + "|" +
-          (encoding.HasNoisyObservables() ? "ObservableNoisy" : "ObservableIdeal") + "|" +
-          observableContext;
+          (encoding.HasNoisyObservables() ? "ObservableNoisy" : "ObservableIdeal") + "|" + observableContext;
       if (seenContextKeys.insert(contextKey).second) {
         contexts.emplace_back(initialization, observable, configuredCircuitIdentifier);
       }
@@ -1632,15 +1879,15 @@ std::vector<std::tuple<PauliEigenstate, PauliOperator, std::string>> ResolveFaul
   for (const auto& [initialization, observableConfigs] : encoding.GetCircuitConfigurations()) {
     for (const auto& [observable, configuredCircuitIdentifier] : observableConfigs) {
       (void)configuredCircuitIdentifier;
-      const std::string observableContext = observable.second.empty() ? std::string("Fidelity") :
-          (encoding.HasNoisyObservables() ?
-              BuildDenseObservableCacheKey(encoding.GetLogicalQubits(), observable) :
-              std::string("PauliFrame"));
+      const std::string observableContext =
+          (observable.second.empty() ? std::string("Fidelity")
+                                     : ((encoding.HasNoisyObservables() || encoding.UsesReadoutParityFaultModel())
+                                            ? BuildDenseObservableCacheKey(encoding.GetLogicalQubits(), observable)
+                                            : std::string("PauliFrame")));
       const std::string contextKey = BuildDecodingCircuitCacheKey(circuitIdentifier) + "|" +
           (encoding.HasNoisyInitalization() ? "InitNoisy" : "InitIdeal") + "|" +
           BuildDensePauliEigenstateCacheKey(encoding.GetLogicalQubits(), initialization) + "|" +
-          (encoding.HasNoisyObservables() ? "ObservableNoisy" : "ObservableIdeal") + "|" +
-          observableContext;
+          (encoding.HasNoisyObservables() ? "ObservableNoisy" : "ObservableIdeal") + "|" + observableContext;
       if (seenContextKeys.insert(contextKey).second) {
         contexts.emplace_back(initialization, observable, circuitIdentifier);
       }
@@ -1655,21 +1902,17 @@ std::filesystem::path BuildFaultOutcomeCachePath(
     const std::string& circuitIdentifier,
     const PauliEigenstate& initialization,
     const PauliOperator& observable) {
-  const std::string observableContext = observable.second.empty() ? std::string("Fidelity") :
-      (encoding.HasNoisyObservables() ?
-          BuildDenseObservableCacheKey(encoding.GetLogicalQubits(), observable) :
-          std::string("PauliFrame"));
-  return GetEncodingsPath() /
-      encoding.GetEncodingIdentifier(true) /
-      noise.localization().GetLocalizationIdentifier(true) /
-      BuildDecodingCircuitCacheKey(circuitIdentifier) /
-      BuildFaultOutcomeModelCacheKey(noise) /
-      "NoisePlacement" /
-      noise.GetNoisePlacementIdentifier() /
+  const std::string observableContext =
+      (observable.second.empty() ? std::string("Fidelity")
+                                 : ((encoding.HasNoisyObservables() || encoding.UsesReadoutParityFaultModel())
+                                        ? BuildDenseObservableCacheKey(encoding.GetLogicalQubits(), observable)
+                                        : std::string("PauliFrame")));
+  return GetEncodingsPath() / encoding.GetEncodingIdentifier(true) / "ExplicitReadout" /
+      noise.localization().GetLocalizationIdentifier(true) / BuildDecodingCircuitCacheKey(circuitIdentifier) /
+      BuildFaultOutcomeModelCacheKey(noise) / "NoisePlacement" / noise.GetNoisePlacementIdentifier() /
       (encoding.HasNoisyInitalization() ? "InitNoisy" : "InitIdeal") /
       BuildDensePauliEigenstateCacheKey(encoding.GetLogicalQubits(), initialization) /
-      (encoding.HasNoisyObservables() ? "ObservableNoisy" : "ObservableIdeal") /
-      observableContext /
+      (encoding.HasNoisyObservables() ? "ObservableNoisy" : "ObservableIdeal") / observableContext /
       "FaultOutcomes.bin";
 }
 
@@ -1679,22 +1922,17 @@ std::filesystem::path BuildMWPMTopologyCacheRoot(
     const std::string& circuitIdentifier,
     const PauliEigenstate& initialization,
     const PauliOperator& observable) {
-  const std::string observableContext = observable.second.empty() ? std::string("Fidelity") :
-      (encoding.HasNoisyObservables() ?
-          BuildDenseObservableCacheKey(encoding.GetLogicalQubits(), observable) :
-          std::string("PauliFrame"));
-  return GetEncodingsPath() /
-      encoding.GetEncodingIdentifier(true) /
-      noise.localization().GetLocalizationIdentifier(true) /
-      BuildDecodingCircuitCacheKey(circuitIdentifier) /
-      BuildNoiseChannelCacheKey(noise) /
-      "NoisePlacement" /
-      noise.GetNoisePlacementIdentifier() /
-      "MWPM" /
+  const std::string observableContext =
+      (observable.second.empty() ? std::string("Fidelity")
+                                 : ((encoding.HasNoisyObservables() || encoding.UsesReadoutParityFaultModel())
+                                        ? BuildDenseObservableCacheKey(encoding.GetLogicalQubits(), observable)
+                                        : std::string("PauliFrame")));
+  return GetEncodingsPath() / encoding.GetEncodingIdentifier(true) / "ExplicitReadout" /
+      noise.localization().GetLocalizationIdentifier(true) / BuildDecodingCircuitCacheKey(circuitIdentifier) /
+      BuildNoiseChannelCacheKey(noise) / "NoisePlacement" / noise.GetNoisePlacementIdentifier() / "MWPM" /
       (encoding.HasNoisyInitalization() ? "InitNoisy" : "InitIdeal") /
       BuildDensePauliEigenstateCacheKey(encoding.GetLogicalQubits(), initialization) /
-      (encoding.HasNoisyObservables() ? "ObservableNoisy" : "ObservableIdeal") /
-      observableContext;
+      (encoding.HasNoisyObservables() ? "ObservableNoisy" : "ObservableIdeal") / observableContext;
 }
 
 std::string BuildMWPMTopologyCacheContextKey(
@@ -1703,17 +1941,15 @@ std::string BuildMWPMTopologyCacheContextKey(
     const std::string& circuitIdentifier,
     const PauliEigenstate& initialization,
     const PauliOperator& observable) {
-  const std::string observableContext = observable.second.empty() ? std::string("Fidelity") :
-      (encoding.HasNoisyObservables() ?
-          BuildDenseObservableCacheKey(encoding.GetLogicalQubits(), observable) :
-          std::string("PauliFrame"));
-  return encoding.GetEncodingIdentifier(true) + "|" +
-      noise.localization().GetLocalizationIdentifier(true) + "|" +
-      BuildDecodingCircuitCacheKey(circuitIdentifier) + "|" +
-      BuildNoiseChannelCacheKey(noise) + "|" +
+  const std::string observableContext =
+      (observable.second.empty() ? std::string("Fidelity")
+                                 : ((encoding.HasNoisyObservables() || encoding.UsesReadoutParityFaultModel())
+                                        ? BuildDenseObservableCacheKey(encoding.GetLogicalQubits(), observable)
+                                        : std::string("PauliFrame")));
+  return encoding.GetEncodingIdentifier(true) + "|" + noise.localization().GetLocalizationIdentifier(true) + "|" +
+      BuildDecodingCircuitCacheKey(circuitIdentifier) + "|" + BuildNoiseChannelCacheKey(noise) + "|" +
       "NoisePlacement=" + noise.GetNoisePlacementIdentifier() + "|" +
       (encoding.HasNoisyInitalization() ? "InitNoisy" : "InitIdeal") + "|" +
       BuildDensePauliEigenstateCacheKey(encoding.GetLogicalQubits(), initialization) + "|" +
-      (encoding.HasNoisyObservables() ? "ObservableNoisy" : "ObservableIdeal") + "|" +
-      observableContext;
+      (encoding.HasNoisyObservables() ? "ObservableNoisy" : "ObservableIdeal") + "|" + observableContext;
 }

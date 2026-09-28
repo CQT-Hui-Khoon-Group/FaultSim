@@ -4,9 +4,11 @@
 ///
 /// Artifacts persist under ${CMAKE_BINARY_DIR}/Testing/Results/Visualizations/Testing/
 /// so you can open .tex / .pdf after running FaultSimTests from the build directory.
+///
+/// Author: Mark Myers II with the aid of Codex
+/// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
-#include <TestCircuitVizArtifactDir.hpp>
 #include <Simulation/Circuit/Random.hpp>
 #include <Simulation/Decoding/Decoding.hpp>
 #include <Simulation/Encoding/Encoding.hpp>
@@ -14,66 +16,21 @@
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Utility/Utility.hpp>
 #include <Simulation/Visualization/CircuitVisualization.hpp>
-#include <test_paths.hpp>
 
+#include <TestCircuitVizArtifactDir.hpp>
 #include <cstdint>
 #include <cstdlib>
-
 #include <filesystem>
 #include <fstream>
+#include <gtest/gtest.h>
 #include <iostream>
 #include <random>
 #include <set>
 #include <sstream>
 #include <string>
+#include <test_paths.hpp>
 #include <unordered_map>
-
-#include <gtest/gtest.h>
-
-namespace {
-
-////////////////////////////////////////////////////////////
-/// @class ScopedStreamSilencer
-/// @brief RAII redirect of `std::cout` and `std::cerr` to string sinks.
-///
-/// Suppresses console output during verbose encoding iterations without disabling
-/// their diagram exports.
-////////////////////////////////////////////////////////////
-class ScopedStreamSilencer {
-public:
-  ////////////////////////////////////////////////////////////
-  /// @brief Redirect stdout and stderr into this scope's capture buffers.
-  ////////////////////////////////////////////////////////////
-  ScopedStreamSilencer()
-      : oldCout_(std::cout.rdbuf(coutSink_.rdbuf())),
-        oldCerr_(std::cerr.rdbuf(cerrSink_.rdbuf())) {}
-
-  ////////////////////////////////////////////////////////////
-  /// @brief Restore the original stdout and stderr stream buffers.
-  ////////////////////////////////////////////////////////////
-  ~ScopedStreamSilencer() {
-    std::cout.rdbuf(oldCout_);
-    std::cerr.rdbuf(oldCerr_);
-  }
-
-private:
-  ////////////////////////////////////////////////////////////
-  /// @brief Buffer receiving redirected standard output.
-  ////////////////////////////////////////////////////////////
-  std::ostringstream coutSink_;
-  ////////////////////////////////////////////////////////////
-  /// @brief Buffer receiving redirected standard error.
-  ////////////////////////////////////////////////////////////
-  std::ostringstream cerrSink_;
-  ////////////////////////////////////////////////////////////
-  /// @brief Original standard-output stream buffer, restored at scope exit.
-  ////////////////////////////////////////////////////////////
-  std::streambuf* oldCout_;
-  ////////////////////////////////////////////////////////////
-  /// @brief Original standard-error stream buffer, restored at scope exit.
-  ////////////////////////////////////////////////////////////
-  std::streambuf* oldCerr_;
-};
+#include <visualization_test_theme.hpp>
 
 ////////////////////////////////////////////////////////////
 /// @brief Builds the path for a circuit-visualization `.tex` artifact under the test artifact root.
@@ -81,11 +38,10 @@ private:
 /// Creates the parent directory if needed.
 ///
 /// @param stem Filename stem (without extension) for the output TeX file.
-/// @return Absolute path `FaultSimCircuitVizTestArtifactDir() / (stem + ".tex")`.
+/// @return Absolute path `FAULTSIM_CIRCUIT_VIZ_TEST_ARTIFACT_DIR / (stem + ".tex")`.
 ////////////////////////////////////////////////////////////
-std::filesystem::path ArtifactTexPath(
-    const std::string& stem) {
-  const auto root = FaultSimCircuitVizTestArtifactDir();
+static std::filesystem::path TestCircuitVisualizationArtifactTexPath(const std::string& stem) {
+  const auto root = FAULTSIM_CIRCUIT_VIZ_TEST_ARTIFACT_DIR;
   std::filesystem::create_directories(root);
   return root / (stem + ".tex");
 }
@@ -96,8 +52,7 @@ std::filesystem::path ArtifactTexPath(
 /// @param texPath Path to a `.tex` file.
 /// @return Sibling path with `.pdf` extension.
 ////////////////////////////////////////////////////////////
-std::filesystem::path PdfSibling(
-    const std::filesystem::path& texPath) {
+static std::filesystem::path TestCircuitVisualizationPdfSibling(const std::filesystem::path& texPath) {
   return texPath.parent_path() / (texPath.stem().string() + ".pdf");
 }
 
@@ -110,20 +65,16 @@ std::filesystem::path PdfSibling(
 /// @param cmd Executable basename or path as passed to the shell.
 /// @return True if the probe command exits with status zero.
 ////////////////////////////////////////////////////////////
-bool CommandExists(
-    const char* cmd) {
-  std::string full =
-      std::string(cmd) + " --version >/dev/null 2>&1 || " + cmd + " -version >/dev/null 2>&1";
+static bool TestCircuitVisualizationCommandExists(const char* cmd) {
+  std::string full = std::string(cmd) + " --version >/dev/null 2>&1 || " + cmd + " -version >/dev/null 2>&1";
   return std::system(full.c_str()) == 0;
 }
-
-}  // namespace
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify conceptual writes non empty tex.
 ////////////////////////////////////////////////////////////
 TEST(CircuitVisualization, ConceptualWritesNonEmptyTex) {
-  const std::filesystem::path outTex = ArtifactTexPath("conceptual");
+  const std::filesystem::path outTex = TestCircuitVisualizationArtifactTexPath("conceptual");
 
   InstructionCycle c0;
   c0["H"].push_back({0, 0});
@@ -139,6 +90,8 @@ TEST(CircuitVisualization, ConceptualWritesNonEmptyTex) {
   sites.push_back({CircuitLocation{0, "H", {{0, 0}}}, "\\mathcal{N}_{D}", NoisePlacement::after});
 
   CircuitDiagramExportParams p;
+
+  p.darkMode = TEST_PLOT_DARK_MODE;
   p.outputTex = outTex;
   p.mode = CircuitDiagramMode::Conceptual;
   p.encodedCircuit = &encoded;
@@ -171,14 +124,13 @@ TEST(CircuitVisualization, ConceptualWritesNonEmptyTex) {
   ASSERT_NE(qzBegin, std::string::npos);
   EXPECT_LT(tex.find("\\Fsglabel{H}", qzBegin), tex.find("\\Fsglabel{\\mathcal{N}", qzBegin))
       << "Non-measurement noise should appear after ideal gates in conceptual mode.";
-
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify wire order groups by coordinate dimension descending.
 ////////////////////////////////////////////////////////////
 TEST(CircuitVisualization, WireOrderGroupsByCoordinateDimensionDescending) {
-  const std::filesystem::path outTex = ArtifactTexPath("wire_order_dimension_groups");
+  const std::filesystem::path outTex = TestCircuitVisualizationArtifactTexPath("wire_order_dimension_groups");
 
   InstructionCycle c0;
   c0["H"].push_back({0, 0});
@@ -187,6 +139,8 @@ TEST(CircuitVisualization, WireOrderGroupsByCoordinateDimensionDescending) {
   const std::vector<std::vector<CircuitLayout>> encoded = {{layout}};
 
   CircuitDiagramExportParams p;
+
+  p.darkMode = TEST_PLOT_DARK_MODE;
   p.outputTex = outTex;
   p.mode = CircuitDiagramMode::Conceptual;
   p.encodedCircuit = &encoded;
@@ -201,12 +155,11 @@ TEST(CircuitVisualization, WireOrderGroupsByCoordinateDimensionDescending) {
   buf << in.rdbuf();
   const std::string tex = buf.str();
 
-  const std::size_t pos2d = tex.find("\\lstick{$0,0$}");
-  const std::size_t pos1d = tex.find("\\lstick{$0$}");
+  const std::size_t pos2d = tex.find("\\lstick{$(0,0)$}");
+  const std::size_t pos1d = tex.find("\\lstick{$(0)$}");
   ASSERT_NE(pos2d, std::string::npos);
   ASSERT_NE(pos1d, std::string::npos);
-  EXPECT_LT(pos2d, pos1d)
-      << "Two-coordinate wires should appear above one-coordinate wires.";
+  EXPECT_LT(pos2d, pos1d) << "Two-coordinate wires should appear above one-coordinate wires.";
 }
 
 ////////////////////////////////////////////////////////////
@@ -216,7 +169,7 @@ TEST(CircuitVisualization, FaultTrialWritesTexWithFaultStyle) {
   const Logging saved = LOGGING;
   LOGGING = Logging::INFO;
 
-  const std::filesystem::path outTex = ArtifactTexPath("fault_trial");
+  const std::filesystem::path outTex = TestCircuitVisualizationArtifactTexPath("fault_trial");
 
   InstructionCycle c0;
   c0["H"].push_back({0, 0});
@@ -232,13 +185,15 @@ TEST(CircuitVisualization, FaultTrialWritesTexWithFaultStyle) {
   faults[0].second.second = {labelIndexMap.at("X")};
 
   CircuitDiagramExportParams p;
+
+  p.darkMode = TEST_PLOT_DARK_MODE;
   p.outputTex = outTex;
   p.mode = CircuitDiagramMode::FaultTrial;
   p.encodedCircuit = &encoded;
   p.evolveBatches = BuildEvolveBatchesErrorCorrectionCodeBase(encoded, false);
   p.faultConfiguration = &faults;
   p.encodedLocalizedSchedule = &encodedLocalizedSchedule;
-  p.tryCompilePdf = CommandExists("pdflatex");
+  p.tryCompilePdf = TestCircuitVisualizationCommandExists("pdflatex");
 
   ExportCircuitDiagram(p);
   LOGGING = saved;
@@ -253,10 +208,34 @@ TEST(CircuitVisualization, FaultTrialWritesTexWithFaultStyle) {
   EXPECT_NE(tex.find("fill=red"), std::string::npos);
 
   if (p.tryCompilePdf) {
-    const auto pdfPath = PdfSibling(outTex);
-    ASSERT_TRUE(std::filesystem::exists(pdfPath))
-        << "Expected PDF next to " << outTex.string();
+    const auto pdfPath = TestCircuitVisualizationPdfSibling(outTex);
+    ASSERT_TRUE(std::filesystem::exists(pdfPath)) << "Expected PDF next to " << outTex.string();
     EXPECT_GT(std::filesystem::file_size(pdfPath), 0u);
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Legacy circuit exports use semantic gate and canvas colors in both themes.
+////////////////////////////////////////////////////////////
+TEST(CircuitVisualization, DarkAndLightCircuitThemesCompile) {
+  const CircuitLayout layout = {{{"H", {{0}}}}, {{"CX", {{0}, {1}}}}, {{"MZ", {{0}, {1}}}}};
+  const std::vector<std::vector<CircuitLayout>> encoded = {{layout}};
+  CircuitDiagramExportParams params;
+  EXPECT_FALSE(params.darkMode);
+  params.encodedCircuit = &encoded;
+  params.mode = CircuitDiagramMode::Conceptual;
+  params.tryCompilePdf = true;
+  for (const bool dark : {true, false, true}) {
+    params.darkMode = dark;
+    params.outputTex = TestCircuitVisualizationArtifactTexPath(dark ? "theme-dark" : "theme-light");
+    std::filesystem::remove(TestCircuitVisualizationPdfSibling(params.outputTex));
+    ASSERT_NO_THROW(ExportCircuitDiagram(params));
+    ASSERT_TRUE(std::filesystem::exists(TestCircuitVisualizationPdfSibling(params.outputTex)));
+    EXPECT_GT(std::filesystem::file_size(TestCircuitVisualizationPdfSibling(params.outputTex)), 100U);
+    std::ifstream input(params.outputTex);
+    const std::string source(std::istreambuf_iterator<char>(input), {});
+    EXPECT_NE(source.find(dark ? "{fsBackground}{HTML}{000000}" : "{fsBackground}{HTML}{FFFFFF}"), std::string::npos);
+    EXPECT_NE(source.find("draw=fsForeground,fill=fsBackground,text=fsForeground"), std::string::npos);
   }
 }
 
@@ -264,12 +243,11 @@ TEST(CircuitVisualization, FaultTrialWritesTexWithFaultStyle) {
 /// @brief Verify fault trial uses sampled pre and post slots around ideal cycle.
 ////////////////////////////////////////////////////////////
 TEST(CircuitVisualization, FaultTrialUsesSampledPreAndPostSlotsAroundIdealCycle) {
-  const std::filesystem::path outTex = ArtifactTexPath("fault_trial_pre_and_post_order");
+  const std::filesystem::path outTex = TestCircuitVisualizationArtifactTexPath("fault_trial_pre_and_post_order");
   const CircuitLayout layout = {{{"H", {{0, 0}, {1, 0}}}}};
   const std::vector<std::vector<CircuitLayout>> encoded = {{layout}};
   const std::vector<std::pair<CircuitLocation, uint8_t>> encodedLocalizedSchedule = {
-      {CircuitLocation{0, "H", {{0, 0}}}, 0},
-      {CircuitLocation{0, "H", {{1, 0}}}, 0}};
+      {CircuitLocation{0, "H", {{0, 0}}}, 0}, {CircuitLocation{0, "H", {{1, 0}}}, 0}};
   const auto& labelIndexMap = GetSerializedFaultOperationLabelIndexMap();
   SampledFaultConfiguration faults;
   faults[0].first.first = {0};
@@ -278,13 +256,15 @@ TEST(CircuitVisualization, FaultTrialUsesSampledPreAndPostSlotsAroundIdealCycle)
   faults[0].second.second = {labelIndexMap.at("Z")};
 
   CircuitDiagramExportParams params;
+
+  params.darkMode = TEST_PLOT_DARK_MODE;
   params.outputTex = outTex;
   params.mode = CircuitDiagramMode::FaultTrial;
   params.encodedCircuit = &encoded;
   params.evolveBatches = BuildEvolveBatchesErrorCorrectionCodeBase(encoded, false);
   params.faultConfiguration = &faults;
   params.encodedLocalizedSchedule = &encodedLocalizedSchedule;
-  params.tryCompilePdf = CommandExists("pdflatex");
+  params.tryCompilePdf = TestCircuitVisualizationCommandExists("pdflatex");
   ExportCircuitDiagram(params);
 
   std::ifstream input(outTex);
@@ -302,7 +282,7 @@ TEST(CircuitVisualization, FaultTrialUsesSampledPreAndPostSlotsAroundIdealCycle)
   EXPECT_LT(preFaultPosition, preIdealPosition);
   EXPECT_LT(postIdealPosition, postFaultPosition);
   if (params.tryCompilePdf) {
-    ASSERT_TRUE(std::filesystem::exists(PdfSibling(outTex)));
+    ASSERT_TRUE(std::filesystem::exists(TestCircuitVisualizationPdfSibling(outTex)));
   }
 }
 
@@ -310,7 +290,7 @@ TEST(CircuitVisualization, FaultTrialUsesSampledPreAndPostSlotsAroundIdealCycle)
 /// @brief Verify conceptual measurement noise precedes measurement gate.
 ////////////////////////////////////////////////////////////
 TEST(CircuitVisualization, ConceptualMeasurementNoisePrecedesMeasurementGate) {
-  const std::filesystem::path outTex = ArtifactTexPath("conceptual_measurement_order");
+  const std::filesystem::path outTex = TestCircuitVisualizationArtifactTexPath("conceptual_measurement_order");
 
   InstructionCycle c0;
   c0["MZ"].push_back({0, 0});
@@ -321,6 +301,8 @@ TEST(CircuitVisualization, ConceptualMeasurementNoisePrecedesMeasurementGate) {
   sites.push_back({CircuitLocation{0, "MZ", {{0, 0}}}, "\\mathcal{N}_{m}", NoisePlacement::before});
 
   CircuitDiagramExportParams p;
+
+  p.darkMode = TEST_PLOT_DARK_MODE;
   p.outputTex = outTex;
   p.mode = CircuitDiagramMode::Conceptual;
   p.encodedCircuit = &encoded;
@@ -345,22 +327,20 @@ TEST(CircuitVisualization, ConceptualMeasurementNoisePrecedesMeasurementGate) {
 TEST(CircuitVisualization, ConceptualResolvedPlacementControlsOrdinaryGateAndResetColumns) {
   ////////////////////////////////////////////////////////////
   /// @brief Export one ideal operation and noise site, then return its TeX text.
+  ///
   /// Uses `stem` for the artifact filename, `operation` for the single-wire gate,
   /// and `placement` for its relative noise position. Returns the generated TeX document.
   ////////////////////////////////////////////////////////////
-  const auto ExportOneCycle = [](
-                                  const std::string& stem,
-                                  const std::string& operation,
-                                  NoisePlacement placement) {
-    const std::filesystem::path outTex = ArtifactTexPath(stem);
+  const auto ExportOneCycle = [](const std::string& stem, const std::string& operation, NoisePlacement placement) {
+    const std::filesystem::path outTex = TestCircuitVisualizationArtifactTexPath(stem);
     const CircuitLayout layout = {{{operation, {{0, 0}}}}};
     const std::vector<std::vector<CircuitLayout>> encoded = {{layout}};
     CircuitDiagramExportParams params;
+    params.darkMode = TEST_PLOT_DARK_MODE;
     params.outputTex = outTex;
     params.mode = CircuitDiagramMode::Conceptual;
     params.encodedCircuit = &encoded;
-    params.conceptualNoiseSites = {
-        {CircuitLocation{0, operation, {{0, 0}}}, "\\mathcal{N}_{p}", placement}};
+    params.conceptualNoiseSites = {{CircuitLocation{0, operation, {{0, 0}}}, "\\mathcal{N}_{p}", placement}};
     params.tryCompilePdf = false;
     ExportCircuitDiagram(params);
 
@@ -370,16 +350,13 @@ TEST(CircuitVisualization, ConceptualResolvedPlacementControlsOrdinaryGateAndRes
     return buffer.str();
   };
 
-  const std::string beforeGate = ExportOneCycle(
-      "conceptual_gate_before", "H", NoisePlacement::before);
+  const std::string beforeGate = ExportOneCycle("conceptual_gate_before", "H", NoisePlacement::before);
   EXPECT_LT(beforeGate.find(",style=fsnoisechannel"), beforeGate.find("\\Fsglabel{H}"));
 
-  const std::string afterGate = ExportOneCycle(
-      "conceptual_gate_after", "H", NoisePlacement::after);
+  const std::string afterGate = ExportOneCycle("conceptual_gate_after", "H", NoisePlacement::after);
   EXPECT_LT(afterGate.find("\\Fsglabel{H}"), afterGate.find(",style=fsnoisechannel"));
 
-  const std::string reset = ExportOneCycle(
-      "conceptual_reset_after", "RZ", NoisePlacement::after);
+  const std::string reset = ExportOneCycle("conceptual_reset_after", "RZ", NoisePlacement::after);
   EXPECT_LT(reset.find("\\mathrm{RZ}"), reset.find(",style=fsnoisechannel"));
 }
 
@@ -387,12 +364,13 @@ TEST(CircuitVisualization, ConceptualResolvedPlacementControlsOrdinaryGateAndRes
 /// @brief A mixed cycle with pre/post noise exports TeX and optionally compiles to PDF.
 ////////////////////////////////////////////////////////////
 TEST(CircuitVisualization, ConceptualMixedCycleWithPreAndPostNoiseExports) {
-  const std::filesystem::path outTex = ArtifactTexPath("conceptual_mixed_noise_order");
-  const CircuitLayout layout = {
-      {{"H", {{0, 0}}}, {"RZ", {{1, 0}}}, {"MZ", {{2, 0}}}}};
+  const std::filesystem::path outTex = TestCircuitVisualizationArtifactTexPath("conceptual_mixed_noise_order");
+  const CircuitLayout layout = {{{"H", {{0, 0}}}, {"RZ", {{1, 0}}}, {"MZ", {{2, 0}}}}};
   const std::vector<std::vector<CircuitLayout>> encoded = {{layout}};
 
   CircuitDiagramExportParams params;
+
+  params.darkMode = TEST_PLOT_DARK_MODE;
   params.outputTex = outTex;
   params.mode = CircuitDiagramMode::Conceptual;
   params.encodedCircuit = &encoded;
@@ -400,12 +378,12 @@ TEST(CircuitVisualization, ConceptualMixedCycleWithPreAndPostNoiseExports) {
       {CircuitLocation{0, "H", {{0, 0}}}, "\\mathcal{N}", NoisePlacement::before},
       {CircuitLocation{0, "RZ", {{1, 0}}}, "\\mathcal{N}", NoisePlacement::after},
       {CircuitLocation{0, "MZ", {{2, 0}}}, "\\mathcal{N}", NoisePlacement::before}};
-  params.tryCompilePdf = CommandExists("pdflatex");
+  params.tryCompilePdf = TestCircuitVisualizationCommandExists("pdflatex");
   ExportCircuitDiagram(params);
 
   ASSERT_TRUE(std::filesystem::exists(outTex));
   if (params.tryCompilePdf) {
-    ASSERT_TRUE(std::filesystem::exists(PdfSibling(outTex)));
+    ASSERT_TRUE(std::filesystem::exists(TestCircuitVisualizationPdfSibling(outTex)));
   }
 }
 
@@ -415,16 +393,16 @@ TEST(CircuitVisualization, ConceptualMixedCycleWithPreAndPostNoiseExports) {
 TEST(CircuitVisualization, ConceptualNoiseLabelsReflectOnlyMeaningfulChannelAndStrengthDifferences) {
   ////////////////////////////////////////////////////////////
   /// @brief Write a localization fixture with separate H and I noise choices.
+  ///
   /// Writes `filename` with `hChannel`/`hStrength` for H locations and
   /// `iChannel`/`iStrength` for I locations. Strengths are relative physical-metric
   /// multipliers. Returns the written fixture path.
   ////////////////////////////////////////////////////////////
-  const auto WriteNoiseFile = [](
-                                  const std::string& filename,
-                                  const std::string& hChannel,
-                                  double hStrength,
-                                  const std::string& iChannel,
-                                  double iStrength) {
+  const auto WriteNoiseFile = [](const std::string& filename,
+                                 const std::string& hChannel,
+                                 double hStrength,
+                                 const std::string& iChannel,
+                                 double iStrength) {
     std::ostringstream config;
     config << "{\n"
            << "  \"useTwoQubitChannels\": false,\n"
@@ -435,10 +413,10 @@ TEST(CircuitVisualization, ConceptualNoiseLabelsReflectOnlyMeaningfulChannelAndS
            << "    \"measurement\": false\n"
            << "  },\n"
            << "  \"physicalNoise\": [\n"
-           << "    { \"gateType\": \"H\", \"channel\": \"" << hChannel
-           << "\", \"channelInfidelity\": " << hStrength << " },\n"
-           << "    { \"gateType\": \"I\", \"channel\": \"" << iChannel
-           << "\", \"channelInfidelity\": " << iStrength << " }\n"
+           << "    { \"gateType\": \"H\", \"channel\": \"" << hChannel << "\", \"channelInfidelity\": " << hStrength
+           << " },\n"
+           << "    { \"gateType\": \"I\", \"channel\": \"" << iChannel << "\", \"channelInfidelity\": " << iStrength
+           << " }\n"
            << "  ]\n"
            << "}\n";
     return WriteTestNoiseConfigFile(filename, config.str());
@@ -446,53 +424,31 @@ TEST(CircuitVisualization, ConceptualNoiseLabelsReflectOnlyMeaningfulChannelAndS
 
   ////////////////////////////////////////////////////////////
   /// @brief Initialize a two-wire fixture and derive its conceptual noise labels.
+  ///
   /// Reads the localization fixture at `noiseFile` and returns conceptual noise
   /// sites for the H and I operations.
   ////////////////////////////////////////////////////////////
   const auto BuildSites = [](const std::string& noiseFile) {
     const CircuitLayout layout = {{{"H", {{0}}}, {"I", {{1}}}}};
-    const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
-        {"ConceptualLabels", layout}};
+    const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"ConceptualLabels", layout}};
     const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
         initializationObservableConfigs = {
-            {PauliEigenstate{},
-             {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}}, "ConceptualLabels"}}}};
+            {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}}, "ConceptualLabels"}}}};
     Noise noise(noiseFile, {1e-3, 1e-3, 1});
     Encoding encoding("None");
-    encoding().Initialize(
-        circuitLayouts,
-        initializationObservableConfigs,
-        noise,
-        false,
-        false);
+    encoding().Initialize(circuitLayouts, initializationObservableConfigs, noise, false, false);
     noise.localization().Initialize(encoding, noise);
     return BuildConceptualNoiseSites(noise);
   };
 
-  const std::string uniformFile = WriteNoiseFile(
-      "conceptual_uniform_channel.json",
-      "Depolarizing",
-      1.0,
-      "Depolarizing",
-      1.0);
-  const std::string multiChannelFile = WriteNoiseFile(
-      "conceptual_multiple_channels.json",
-      "Depolarizing",
-      1.0,
-      "Unitary(X)",
-      1.0);
-  const std::string relativeStrengthFile = WriteNoiseFile(
-      "conceptual_relative_strengths.json",
-      "Depolarizing",
-      1.0,
-      "Depolarizing",
-      0.5);
-  const std::string combinedFile = WriteNoiseFile(
-      "conceptual_channels_and_strengths.json",
-      "Depolarizing",
-      1.0,
-      "Unitary(X)",
-      0.5);
+  const std::string uniformFile =
+      WriteNoiseFile("conceptual_uniform_channel.json", "Depolarizing", 1.0, "Depolarizing", 1.0);
+  const std::string multiChannelFile =
+      WriteNoiseFile("conceptual_multiple_channels.json", "Depolarizing", 1.0, "Unitary(X)", 1.0);
+  const std::string relativeStrengthFile =
+      WriteNoiseFile("conceptual_relative_strengths.json", "Depolarizing", 1.0, "Depolarizing", 0.5);
+  const std::string combinedFile =
+      WriteNoiseFile("conceptual_channels_and_strengths.json", "Depolarizing", 1.0, "Unitary(X)", 0.5);
 
   const auto uniformSites = BuildSites(uniformFile);
   const auto multiChannelSites = BuildSites(multiChannelFile);
@@ -514,9 +470,8 @@ TEST(CircuitVisualization, ConceptualNoiseLabelsReflectOnlyMeaningfulChannelAndS
     multiChannelLabels.insert(site.label);
     EXPECT_EQ(site.label.find("r="), std::string::npos);
   }
-  EXPECT_EQ(multiChannelLabels, (std::set<std::string>{
-      "\\mathcal{N}_{0}",
-      "\\mathcal{N}_{1}"}));
+  const std::set<std::string> expectedChannelLabels = {"\\mathcal{N}_{0}", "\\mathcal{N}_{1}"};
+  EXPECT_EQ(multiChannelLabels, expectedChannelLabels);
 
   ASSERT_EQ(relativeStrengthSites.size(), 2u);
   std::unordered_map<std::string, std::string> relativeLabelByOperation;
@@ -531,23 +486,23 @@ TEST(CircuitVisualization, ConceptualNoiseLabelsReflectOnlyMeaningfulChannelAndS
   for (const ConceptualNoiseSite& site : combinedSites) {
     combinedLabels.insert(site.label);
   }
-  EXPECT_EQ(combinedLabels, (std::set<std::string>{
-      "\\mathcal{N}_{0}^{(r=1)}",
-      "\\mathcal{N}_{1}^{(r=0.5)}"}));
+  const std::set<std::string> expectedCombinedLabels = {"\\mathcal{N}_{0}^{(r=1)}", "\\mathcal{N}_{1}^{(r=0.5)}"};
+  EXPECT_EQ(combinedLabels, expectedCombinedLabels);
 
   const std::filesystem::path outTex =
-      ArtifactTexPath("conceptual_channel_and_strength_labels");
+      TestCircuitVisualizationArtifactTexPath("conceptual_channel_and_strength_labels");
   const CircuitLayout layout = {{{"H", {{0}}}, {"I", {{1}}}}};
   const std::vector<std::vector<CircuitLayout>> encoded = {{layout}};
   CircuitDiagramExportParams params;
+  params.darkMode = TEST_PLOT_DARK_MODE;
   params.outputTex = outTex;
   params.mode = CircuitDiagramMode::Conceptual;
   params.encodedCircuit = &encoded;
   params.conceptualNoiseSites = combinedSites;
-  params.tryCompilePdf = CommandExists("pdflatex");
+  params.tryCompilePdf = TestCircuitVisualizationCommandExists("pdflatex");
   ExportCircuitDiagram(params);
   if (params.tryCompilePdf) {
-    ASSERT_TRUE(std::filesystem::exists(PdfSibling(outTex)));
+    ASSERT_TRUE(std::filesystem::exists(TestCircuitVisualizationPdfSibling(outTex)));
   }
 }
 
@@ -555,7 +510,7 @@ TEST(CircuitVisualization, ConceptualNoiseLabelsReflectOnlyMeaningfulChannelAndS
 /// @brief Verify timestep dividers in a three-wire conceptual TeX export.
 ////////////////////////////////////////////////////////////
 TEST(CircuitVisualization, ConceptualThreeWiresTimestepDividers) {
-  const std::filesystem::path outTex = ArtifactTexPath("conceptual_three_wire");
+  const std::filesystem::path outTex = TestCircuitVisualizationArtifactTexPath("conceptual_three_wire");
 
   InstructionCycle c0;
   c0["H"].push_back({0, 0});
@@ -572,6 +527,8 @@ TEST(CircuitVisualization, ConceptualThreeWiresTimestepDividers) {
   sites.push_back({CircuitLocation{0, "H", {{0, 0}}}, "\\mathcal{N}_{0}", NoisePlacement::after});
 
   CircuitDiagramExportParams p;
+
+  p.darkMode = TEST_PLOT_DARK_MODE;
   p.outputTex = outTex;
   p.mode = CircuitDiagramMode::Conceptual;
   p.encodedCircuit = &encoded;
@@ -588,7 +545,6 @@ TEST(CircuitVisualization, ConceptualThreeWiresTimestepDividers) {
   const std::string tex = buf.str();
   EXPECT_NE(tex.find("\\slice{"), std::string::npos)
       << "Multi-timestep three-qubit export should include Quantikz \\slice dividers.";
-
 }
 
 ////////////////////////////////////////////////////////////
@@ -598,7 +554,7 @@ TEST(CircuitVisualization, FaultTrialWritesWhenNotVerbose) {
   const Logging saved = LOGGING;
   LOGGING = Logging::INFO;
 
-  const std::filesystem::path outTex = ArtifactTexPath("fault_trial_not_verbose");
+  const std::filesystem::path outTex = TestCircuitVisualizationArtifactTexPath("fault_trial_not_verbose");
 
   InstructionCycle c0;
   c0["H"].push_back({0, 0});
@@ -607,6 +563,8 @@ TEST(CircuitVisualization, FaultTrialWritesWhenNotVerbose) {
   SampledFaultConfiguration faults;
 
   CircuitDiagramExportParams p;
+
+  p.darkMode = TEST_PLOT_DARK_MODE;
   p.outputTex = outTex;
   p.mode = CircuitDiagramMode::FaultTrial;
   p.encodedCircuit = &encoded;
@@ -630,7 +588,7 @@ TEST(CircuitVisualization, FaultTrialWritesWhenNotVerbose) {
 /// @brief Verify fault trial uses slice for timestep boundaries.
 ////////////////////////////////////////////////////////////
 TEST(CircuitVisualization, FaultTrialUsesSliceForTimestepBoundaries) {
-  const std::filesystem::path outTex = ArtifactTexPath("fault_trial_slice");
+  const std::filesystem::path outTex = TestCircuitVisualizationArtifactTexPath("fault_trial_slice");
 
   InstructionCycle c0;
   c0["H"].push_back({0, 0});
@@ -641,6 +599,8 @@ TEST(CircuitVisualization, FaultTrialUsesSliceForTimestepBoundaries) {
   SampledFaultConfiguration faults;
 
   CircuitDiagramExportParams p;
+
+  p.darkMode = TEST_PLOT_DARK_MODE;
   p.outputTex = outTex;
   p.mode = CircuitDiagramMode::FaultTrial;
   p.encodedCircuit = &encoded;
@@ -663,7 +623,7 @@ TEST(CircuitVisualization, FaultTrialUsesSliceForTimestepBoundaries) {
 /// @brief Verify fault trial post gate fault remains before slice boundary.
 ////////////////////////////////////////////////////////////
 TEST(CircuitVisualization, FaultTrialPostGateFaultRemainsBeforeSliceBoundary) {
-  const std::filesystem::path outTex = ArtifactTexPath("fault_trial_post_fault_before_slice");
+  const std::filesystem::path outTex = TestCircuitVisualizationArtifactTexPath("fault_trial_post_fault_before_slice");
 
   InstructionCycle c0;
   c0["H"].push_back({0, 0});
@@ -680,6 +640,8 @@ TEST(CircuitVisualization, FaultTrialPostGateFaultRemainsBeforeSliceBoundary) {
   faults[0].second.second = {labelIndexMap.at("Z")};
 
   CircuitDiagramExportParams p;
+
+  p.darkMode = TEST_PLOT_DARK_MODE;
   p.outputTex = outTex;
   p.mode = CircuitDiagramMode::FaultTrial;
   p.encodedCircuit = &encoded;
@@ -701,10 +663,8 @@ TEST(CircuitVisualization, FaultTrialPostGateFaultRemainsBeforeSliceBoundary) {
   ASSERT_NE(idealPos, std::string::npos);
   ASSERT_NE(postFaultPos, std::string::npos);
   ASSERT_NE(slicePos, std::string::npos);
-  EXPECT_LT(idealPos, postFaultPos)
-      << "Post-gate faults must appear after the ideal gate column.";
-  EXPECT_LT(postFaultPos, slicePos)
-      << "Slice boundary should be attached after the post-gate fault column.";
+  EXPECT_LT(idealPos, postFaultPos) << "Post-gate faults must appear after the ideal gate column.";
+  EXPECT_LT(postFaultPos, slicePos) << "Slice boundary should be attached after the post-gate fault column.";
 }
 
 ////////////////////////////////////////////////////////////
@@ -717,8 +677,8 @@ TEST(CircuitVisualization, FaultTrialUnderLoggingPathExportsTexAndOptionalPdf) {
   LOGGING_PATH = mirrorRoot;
   LOGGING = Logging::INFO;
 
-  std::filesystem::path faultTex = LOGGING_PATH / "CircuitDiagrams" / "TestEncoding" / "TestNoise" /
-      ("fault_under_logging_path.tex");
+  std::filesystem::path faultTex =
+      LOGGING_PATH / "CircuitDiagrams" / "TestEncoding" / "TestNoise" / ("fault_under_logging_path.tex");
   std::filesystem::create_directories(faultTex.parent_path());
 
   InstructionCycle c0;
@@ -733,13 +693,15 @@ TEST(CircuitVisualization, FaultTrialUnderLoggingPathExportsTexAndOptionalPdf) {
   faults[0].second.second = {labelIndexMap.at("Z")};
 
   CircuitDiagramExportParams p;
+
+  p.darkMode = TEST_PLOT_DARK_MODE;
   p.outputTex = faultTex;
   p.mode = CircuitDiagramMode::FaultTrial;
   p.encodedCircuit = &encoded;
   p.evolveBatches = BuildEvolveBatchesErrorCorrectionCodeBase(encoded, false);
   p.faultConfiguration = &faults;
   p.encodedLocalizedSchedule = &encodedLocalizedSchedule;
-  p.tryCompilePdf = CommandExists("pdflatex");
+  p.tryCompilePdf = TestCircuitVisualizationCommandExists("pdflatex");
 
   ExportCircuitDiagram(p);
 
@@ -749,7 +711,7 @@ TEST(CircuitVisualization, FaultTrialUnderLoggingPathExportsTexAndOptionalPdf) {
   ASSERT_TRUE(std::filesystem::exists(faultTex));
   EXPECT_GT(std::filesystem::file_size(faultTex), 0u);
   if (p.tryCompilePdf) {
-    const auto pdfPath = PdfSibling(faultTex);
+    const auto pdfPath = TestCircuitVisualizationPdfSibling(faultTex);
     ASSERT_TRUE(std::filesystem::exists(pdfPath))
         << "PDF should appear next to .tex under mirrored LOGGING_PATH: " << pdfPath.string();
     EXPECT_GT(std::filesystem::file_size(pdfPath), 0u);
@@ -760,7 +722,7 @@ TEST(CircuitVisualization, FaultTrialUnderLoggingPathExportsTexAndOptionalPdf) {
 /// @brief Verify packs overlapping CNOT spans into separate columns.
 ////////////////////////////////////////////////////////////
 TEST(CircuitVisualization, PacksOverlappingCnotSpansIntoSeparateColumns) {
-  const std::filesystem::path outTex = ArtifactTexPath("cnot_overlap_split");
+  const std::filesystem::path outTex = TestCircuitVisualizationArtifactTexPath("cnot_overlap_split");
 
   InstructionCycle c0;
   c0["CNOT"].push_back({0, 0});
@@ -771,6 +733,8 @@ TEST(CircuitVisualization, PacksOverlappingCnotSpansIntoSeparateColumns) {
   const std::vector<std::vector<CircuitLayout>> encoded = {{layout}};
 
   CircuitDiagramExportParams p;
+
+  p.darkMode = TEST_PLOT_DARK_MODE;
   p.outputTex = outTex;
   p.mode = CircuitDiagramMode::Conceptual;
   p.encodedCircuit = &encoded;
@@ -784,15 +748,15 @@ TEST(CircuitVisualization, PacksOverlappingCnotSpansIntoSeparateColumns) {
   std::stringstream buf;
   buf << in.rdbuf();
   const std::string tex = buf.str();
-  EXPECT_NE(tex.find("\\lstick{$0,0$} & \\ctrl{3}  & \\qw"), std::string::npos);
-  EXPECT_NE(tex.find("\\lstick{$1,0$} & \\qw  & \\ctrl{1}"), std::string::npos);
+  EXPECT_NE(tex.find("\\lstick{$(0,0)$} & \\ctrl{3}  & \\qw"), std::string::npos);
+  EXPECT_NE(tex.find("\\lstick{$(1,0)$} & \\qw  & \\ctrl{1}"), std::string::npos);
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify packs CNOT and single qubit span conflicts into separate columns.
 ////////////////////////////////////////////////////////////
 TEST(CircuitVisualization, PacksCnotAndSingleQubitSpanConflictsIntoSeparateColumns) {
-  const std::filesystem::path outTex = ArtifactTexPath("cnot_single_span_split");
+  const std::filesystem::path outTex = TestCircuitVisualizationArtifactTexPath("cnot_single_span_split");
 
   InstructionCycle c0;
   c0["CNOT"].push_back({0, 0});
@@ -802,6 +766,8 @@ TEST(CircuitVisualization, PacksCnotAndSingleQubitSpanConflictsIntoSeparateColum
   const std::vector<std::vector<CircuitLayout>> encoded = {{layout}};
 
   CircuitDiagramExportParams p;
+
+  p.darkMode = TEST_PLOT_DARK_MODE;
   p.outputTex = outTex;
   p.mode = CircuitDiagramMode::Conceptual;
   p.encodedCircuit = &encoded;
@@ -815,13 +781,11 @@ TEST(CircuitVisualization, PacksCnotAndSingleQubitSpanConflictsIntoSeparateColum
   std::stringstream buf;
   buf << in.rdbuf();
   const std::string tex = buf.str();
-  const std::string rowPrefix = "\\lstick{$2,0$} & \\qw  & ";
+  const std::string rowPrefix = "\\lstick{$(2,0)$} & \\qw  & ";
   const std::size_t rowPos = tex.find(rowPrefix);
-  ASSERT_NE(rowPos, std::string::npos)
-      << "Qubit {2,0} should have an idle first ideal column before its H gate.";
+  ASSERT_NE(rowPos, std::string::npos) << "Qubit {2,0} should have an idle first ideal column before its H gate.";
   const std::size_t gatePos = tex.find("\\gate[disable auto height", rowPos);
-  ASSERT_NE(gatePos, std::string::npos)
-      << "Expected an ideal gate in the follow-up column for qubit {2,0}.";
+  ASSERT_NE(gatePos, std::string::npos) << "Expected an ideal gate in the follow-up column for qubit {2,0}.";
   EXPECT_NE(tex.find("{\\Fsglabel{H}}", gatePos), std::string::npos)
       << "Expected the follow-up gate on qubit {2,0} to be H.";
 }
@@ -830,7 +794,7 @@ TEST(CircuitVisualization, PacksCnotAndSingleQubitSpanConflictsIntoSeparateColum
 /// @brief Verify swap uses quantikz swap and target x.
 ////////////////////////////////////////////////////////////
 TEST(CircuitVisualization, SwapUsesQuantikzSwapAndTargetX) {
-  const std::filesystem::path outTex = ArtifactTexPath("swap_quantikz");
+  const std::filesystem::path outTex = TestCircuitVisualizationArtifactTexPath("swap_quantikz");
 
   InstructionCycle c0;
   c0["SWAP"].push_back({0, 0});
@@ -839,6 +803,8 @@ TEST(CircuitVisualization, SwapUsesQuantikzSwapAndTargetX) {
   const std::vector<std::vector<CircuitLayout>> encoded = {{layout}};
 
   CircuitDiagramExportParams p;
+
+  p.darkMode = TEST_PLOT_DARK_MODE;
   p.outputTex = outTex;
   p.mode = CircuitDiagramMode::Conceptual;
   p.encodedCircuit = &encoded;
@@ -862,7 +828,7 @@ TEST(CircuitVisualization, SwapUsesQuantikzSwapAndTargetX) {
 /// @brief Verify packs overlapping swap spans into separate columns.
 ////////////////////////////////////////////////////////////
 TEST(CircuitVisualization, PacksOverlappingSwapSpansIntoSeparateColumns) {
-  const std::filesystem::path outTex = ArtifactTexPath("swap_overlap_split");
+  const std::filesystem::path outTex = TestCircuitVisualizationArtifactTexPath("swap_overlap_split");
 
   InstructionCycle c0;
   c0["SWAP"].push_back({0, 0});
@@ -873,6 +839,8 @@ TEST(CircuitVisualization, PacksOverlappingSwapSpansIntoSeparateColumns) {
   const std::vector<std::vector<CircuitLayout>> encoded = {{layout}};
 
   CircuitDiagramExportParams p;
+
+  p.darkMode = TEST_PLOT_DARK_MODE;
   p.outputTex = outTex;
   p.mode = CircuitDiagramMode::Conceptual;
   p.encodedCircuit = &encoded;
@@ -886,15 +854,15 @@ TEST(CircuitVisualization, PacksOverlappingSwapSpansIntoSeparateColumns) {
   std::stringstream buf;
   buf << in.rdbuf();
   const std::string tex = buf.str();
-  EXPECT_NE(tex.find("\\lstick{$0,0$} & \\swap{3}  & \\qw"), std::string::npos);
-  EXPECT_NE(tex.find("\\lstick{$1,0$} & \\qw  & \\swap{1}"), std::string::npos);
+  EXPECT_NE(tex.find("\\lstick{$(0,0)$} & \\swap{3}  & \\qw"), std::string::npos);
+  EXPECT_NE(tex.find("\\lstick{$(1,0)$} & \\qw  & \\swap{1}"), std::string::npos);
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify controlled gate rendering for cx cy cz.
 ////////////////////////////////////////////////////////////
 TEST(CircuitVisualization, ControlledGateRenderingForCxCyCz) {
-  const std::filesystem::path outTex = ArtifactTexPath("controlled_gate_rendering");
+  const std::filesystem::path outTex = TestCircuitVisualizationArtifactTexPath("controlled_gate_rendering");
 
   InstructionCycle c0;
   c0["CX"].push_back({0, 0});
@@ -907,6 +875,8 @@ TEST(CircuitVisualization, ControlledGateRenderingForCxCyCz) {
   const std::vector<std::vector<CircuitLayout>> encoded = {{layout}};
 
   CircuitDiagramExportParams p;
+
+  p.darkMode = TEST_PLOT_DARK_MODE;
   p.outputTex = outTex;
   p.mode = CircuitDiagramMode::Conceptual;
   p.encodedCircuit = &encoded;
@@ -942,14 +912,16 @@ TEST(CircuitVisualization, SeededSmallScheduleExportsTexAndOptionalPdf) {
   const CircuitLayout layout = {c0};
   const std::vector<std::vector<CircuitLayout>> encoded = {{layout}};
 
-  const std::filesystem::path outTex = ArtifactTexPath("random");
+  const std::filesystem::path outTex = TestCircuitVisualizationArtifactTexPath("random");
 
   CircuitDiagramExportParams p;
+
+  p.darkMode = TEST_PLOT_DARK_MODE;
   p.outputTex = outTex;
   p.mode = CircuitDiagramMode::Conceptual;
   p.encodedCircuit = &encoded;
   p.evolveBatches.clear();
-  p.tryCompilePdf = CommandExists("pdflatex");
+  p.tryCompilePdf = TestCircuitVisualizationCommandExists("pdflatex");
 
   ExportCircuitDiagram(p);
 
@@ -957,96 +929,8 @@ TEST(CircuitVisualization, SeededSmallScheduleExportsTexAndOptionalPdf) {
   EXPECT_GT(std::filesystem::file_size(outTex), 0u);
 
   if (p.tryCompilePdf) {
-    const auto pdfPath = PdfSibling(outTex);
-    ASSERT_TRUE(std::filesystem::exists(pdfPath))
-        << "Expected PDF next to " << outTex.string();
+    const auto pdfPath = TestCircuitVisualizationPdfSibling(outTex);
+    ASSERT_TRUE(std::filesystem::exists(pdfPath)) << "Expected PDF next to " << outTex.string();
     EXPECT_GT(std::filesystem::file_size(pdfPath), 0u);
   }
-}
-
-////////////////////////////////////////////////////////////
-/// @brief Disabled check for fault-trial diagrams from verbose None and CliNR runs.
-////////////////////////////////////////////////////////////
-TEST(CircuitVisualization, DISABLED_VerboseEncodingRunsExportFaultTrialDiagramsForNoneAndCliNR) {
-  const Logging savedLog = LOGGING;
-  const std::filesystem::path savedLoggingPath = LOGGING_PATH;
-  const std::filesystem::path testLoggingPath = "Testing" / LOGGING_PATH;
-  std::filesystem::remove_all(testLoggingPath);
-  std::filesystem::create_directories(testLoggingPath);
-  LOGGING_PATH = testLoggingPath;
-  LOGGING = Logging::VERBOSE;
-
-  std::mt19937 rng(1337);
-  std::uniform_int_distribution<int> qubitDistribution(3, 4);
-  std::uniform_int_distribution<int> depthDistribution(5, 7);
-  const std::vector<std::string> encodingSchemes = {
-      "None",
-      "CliNR(2.0|1)",
-      "CliNR(4.0|1)"};
-  constexpr std::size_t trialsPerScheme = 5;
-  constexpr std::size_t circuitsPerTrial = 1;
-
-  for (const std::string& scheme : encodingSchemes) {
-    for (std::size_t trial = 0; trial < trialsPerScheme; ++trial) {
-      for (std::size_t circuitIdx = 0; circuitIdx < circuitsPerTrial; ++circuitIdx) {
-        ScopedStreamSilencer silenceEncodingIteration;
-        std::unordered_map<std::string, CircuitLayout> circuitLayouts;
-        const std::size_t qubits = qubitDistribution(rng);
-        const std::size_t depth = depthDistribution(rng);
-        const std::string name =
-            "RandomTrial_" + FilesystemPathSanitizer(scheme) + "_" + std::to_string(trial) + "_" +
-            std::to_string(circuitIdx);
-        circuitLayouts[name] = Random::GenerateRandomUniformCliffordCircuit(qubits, depth, true);
-
-        std::tuple<double, double, std::size_t> noiseRange{1e-3, 1e-3, 1};
-        Noise noise("Depolarizing", noiseRange);
-        Encoding enc(scheme);
-        std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs;
-        std::vector<QubitCoordinates> reg;
-        reg.reserve(qubits);
-        for (std::size_t i = 0; i < qubits; ++i) {
-          reg.push_back({{static_cast<std::uint16_t>(i)}});
-        }
-        PauliOperator registerWideZ{false, {}};
-        for (const auto& q : reg) {
-          registerWideZ.second[q] = 'Z';
-        }
-        initObs[PauliEigenstate{}] = {{std::move(registerWideZ), name}};
-        ASSERT_NO_THROW(enc().Initialize(circuitLayouts, initObs, noise, false, false));
-        ASSERT_NO_THROW(noise.localization().Initialize(enc, noise));
-        noise.localization().UpdateNoiseParameter(1e-3, 1);
-        ASSERT_NO_THROW(noise.localization().ConstructNoiseMap(enc, noise));
-        Decoding decoding({NATIVE_DECODER_IDENTIFIER});
-        ASSERT_NO_THROW((void)enc().Run(noise, decoding));
-      }
-    }
-  }
-
-  LOGGING = savedLog;
-  LOGGING_PATH = savedLoggingPath;
-
-  const std::filesystem::path diagramRoot = testLoggingPath / "CircuitDiagrams";
-  ASSERT_TRUE(std::filesystem::exists(diagramRoot));
-
-  std::size_t texCount = 0;
-  std::size_t redFaultGateCount = 0;
-  for (const auto& entry : std::filesystem::recursive_directory_iterator(diagramRoot)) {
-    if (!entry.is_regular_file() || entry.path().extension() != ".tex") {
-      continue;
-    }
-    ++texCount;
-    std::ifstream in(entry.path());
-    std::stringstream buf;
-    buf << in.rdbuf();
-    const std::string tex = buf.str();
-    if (tex.find("style=faultgate") != std::string::npos && tex.find("fill=red") != std::string::npos) {
-      ++redFaultGateCount;
-    }
-  }
-
-  const std::size_t expectedCount = encodingSchemes.size() * trialsPerScheme * circuitsPerTrial;
-  EXPECT_GE(texCount, expectedCount)
-      << "Expected at least one fault-trial .tex per scheme/trial under LOGGING_PATH/CircuitDiagrams.";
-  EXPECT_GE(redFaultGateCount, expectedCount)
-      << "Expected generated fault-trial diagrams to contain red fault gate styling and fault usage.";
 }

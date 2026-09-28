@@ -7,21 +7,22 @@
 /// stabilizer metadata, syndrome records, encoded logical circuits, and decoder
 /// hooks used by FaultSim's MWPM integration.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
 #ifndef ROTATED_SURFACE_CODE_HPP
 #define ROTATED_SURFACE_CODE_HPP
 
-#include "ErrorCorrectionCodeBase.hpp"
-
 #include <cstddef>
+#include <Simulation/Numerics/FidelityFitting.hpp>
 #include <cstdint>
 #include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
+
+#include "ErrorCorrectionCodeBase.hpp"
 
 ////////////////////////////////////////////////////////////
 /// @struct RotatedStabilizerSpec
@@ -31,36 +32,35 @@
 /// expectation used when building syndrome-extraction circuits.
 ////////////////////////////////////////////////////////////
 struct RotatedStabilizerSpec {
-  ///////////////////////////////////////////
-  /// @brief Stable index within a patch.
-  ///////////////////////////////////////////
-  std::size_t stabilizerId = 0;
+    ////////////////////////////////////////////////////////////
+    /// @brief Stable index within a patch.
+    ////////////////////////////////////////////////////////////
+    std::size_t stabilizerId = 0;
 
-  ///////////////////////////////////////////
-  /// @brief Pauli type measured by this stabilizer.
-  ///////////////////////////////////////////
-  char pauliType = 'Z';
+    ////////////////////////////////////////////////////////////
+    /// @brief Pauli type measured by this stabilizer.
+    ////////////////////////////////////////////////////////////
+    char pauliType = 'Z';
 
-  ///////////////////////////////////////////
-  /// @brief Data-qubit support of the check.
-  ///////////////////////////////////////////
-  std::vector<QubitCoordinates> support;
+    ////////////////////////////////////////////////////////////
+    /// @brief Data-qubit support of the check.
+    ////////////////////////////////////////////////////////////
+    std::vector<QubitCoordinates> support;
 
-  ///////////////////////////////////////////
-  /// @brief Ancilla qubit used to record the check.
-  ///////////////////////////////////////////
-  QubitCoordinates ancilla;
+    ////////////////////////////////////////////////////////////
+    /// @brief Ancilla qubit used to record the check.
+    ////////////////////////////////////////////////////////////
+    QubitCoordinates ancilla;
 
-  ///////////////////////////////////////////
-  /// @brief CNOT-layer index (0–3) assigned to each entry of support.
-  ///////////////////////////////////////////
-  std::vector<std::size_t> scheduleOrder;
+    ////////////////////////////////////////////////////////////
+    /// @brief CNOT-layer index (0–3) assigned to each entry of support.
+    ////////////////////////////////////////////////////////////
+    std::vector<std::size_t> scheduleOrder;
 
-  ///////////////////////////////////////////
-  /// @brief Expected sign for a clean detector round.
-  ///////////////////////////////////////////
-  std::int8_t expectedSign = 1;
-
+    ////////////////////////////////////////////////////////////
+    /// @brief Expected sign for a clean detector round.
+    ////////////////////////////////////////////////////////////
+    std::int8_t expectedSign = 1;
 };
 
 ////////////////////////////////////////////////////////////
@@ -71,40 +71,40 @@ struct RotatedStabilizerSpec {
 /// representatives for a single logical block.
 ////////////////////////////////////////////////////////////
 struct RotatedPatchGeometry {
-  ///////////////////////////////////////////
-  /// @brief Logical block index.
-  ///////////////////////////////////////////
-  std::size_t logicalBlockId = 0;
+    ////////////////////////////////////////////////////////////
+    /// @brief Logical block index.
+    ////////////////////////////////////////////////////////////
+    std::size_t logicalBlockId = 0;
 
-  ///////////////////////////////////////////
-  /// @brief Odd rotated-code distance.
-  ///////////////////////////////////////////
-  std::size_t distance = 3;
+    ////////////////////////////////////////////////////////////
+    /// @brief Odd rotated-code distance.
+    ////////////////////////////////////////////////////////////
+    std::size_t distance = 3;
 
-  ///////////////////////////////////////////
-  /// @brief Logical cell coordinate assigned by the router.
-  ///////////////////////////////////////////
-  QubitCoordinates latticeCell;
+    ////////////////////////////////////////////////////////////
+    /// @brief Logical cell coordinate assigned by the router.
+    ////////////////////////////////////////////////////////////
+    QubitCoordinates latticeCell;
 
-  ///////////////////////////////////////////
-  /// @brief Data qubits in row-major rotated-patch order.
-  ///////////////////////////////////////////
-  std::vector<QubitCoordinates> dataQubits;
+    ////////////////////////////////////////////////////////////
+    /// @brief Data qubits in row-major rotated-patch order.
+    ////////////////////////////////////////////////////////////
+    std::vector<QubitCoordinates> dataQubits;
 
-  ///////////////////////////////////////////
-  /// @brief Syndrome ancillas in stabilizer order.
-  ///////////////////////////////////////////
-  std::vector<QubitCoordinates> syndromeQubits;
+    ////////////////////////////////////////////////////////////
+    /// @brief Syndrome ancillas in stabilizer order.
+    ////////////////////////////////////////////////////////////
+    std::vector<QubitCoordinates> syndromeQubits;
 
-  ///////////////////////////////////////////
-  /// @brief Active logical X representative.
-  ///////////////////////////////////////////
-  std::vector<QubitCoordinates> logicalXRepresentative;
+    ////////////////////////////////////////////////////////////
+    /// @brief Active logical X representative.
+    ////////////////////////////////////////////////////////////
+    std::vector<QubitCoordinates> logicalXRepresentative;
 
-  ///////////////////////////////////////////
-  /// @brief Active logical Z representative.
-  ///////////////////////////////////////////
-  std::vector<QubitCoordinates> logicalZRepresentative;
+    ////////////////////////////////////////////////////////////
+    /// @brief Active logical Z representative.
+    ////////////////////////////////////////////////////////////
+    std::vector<QubitCoordinates> logicalZRepresentative;
 };
 
 ////////////////////////////////////////////////////////////
@@ -115,55 +115,55 @@ struct RotatedPatchGeometry {
 /// cycles and the detector identity emitted for decoding.
 ////////////////////////////////////////////////////////////
 struct RotatedMeasurementRecord {
-  ///////////////////////////////////////////
-  /// @brief Logical block index.
-  ///////////////////////////////////////////
-  std::size_t logicalBlockId = 0;
+    ////////////////////////////////////////////////////////////
+    /// @brief Logical block index.
+    ////////////////////////////////////////////////////////////
+    std::size_t logicalBlockId = 0;
 
-  ///////////////////////////////////////////
-  /// @brief Stabilizer index within the block.
-  ///////////////////////////////////////////
-  std::size_t stabilizerId = 0;
+    ////////////////////////////////////////////////////////////
+    /// @brief Stabilizer index within the block.
+    ////////////////////////////////////////////////////////////
+    std::size_t stabilizerId = 0;
 
-  ///////////////////////////////////////////
-  /// @brief Syndrome round index.
-  ///////////////////////////////////////////
-  std::size_t roundIndex = 0;
+    ////////////////////////////////////////////////////////////
+    /// @brief Syndrome round index.
+    ////////////////////////////////////////////////////////////
+    std::size_t roundIndex = 0;
 
-  ///////////////////////////////////////////
-  /// @brief Encoded layout cycle for this measurement.
-  ///////////////////////////////////////////
-  std::uint64_t measurementCycleIndex = 0;
+    ////////////////////////////////////////////////////////////
+    /// @brief Encoded layout cycle for this measurement.
+    ////////////////////////////////////////////////////////////
+    std::uint64_t measurementCycleIndex = 0;
 
-  ///////////////////////////////////////////
-  /// @brief Simulator measurement-register cycle bound after evolution.
-  ///////////////////////////////////////////
-  std::uint64_t simulatorMeasurementCycle = 0;
+    ////////////////////////////////////////////////////////////
+    /// @brief Simulator measurement-register cycle bound after evolution.
+    ////////////////////////////////////////////////////////////
+    std::uint64_t simulatorMeasurementCycle = 0;
 
-  ///////////////////////////////////////////
-  /// @brief Prior simulator measurement cycle used as a first-round reference.
-  ///////////////////////////////////////////
-  std::uint64_t referenceSimulatorMeasurementCycle = 0;
+    ////////////////////////////////////////////////////////////
+    /// @brief Prior simulator measurement cycle used as a first-round reference.
+    ////////////////////////////////////////////////////////////
+    std::uint64_t referenceSimulatorMeasurementCycle = 0;
 
-  ///////////////////////////////////////////
-  /// @brief Whether a prior reference measurement cycle is available.
-  ///////////////////////////////////////////
-  bool hasReferenceSimulatorMeasurementCycle = false;
+    ////////////////////////////////////////////////////////////
+    /// @brief Whether a prior reference measurement cycle is available.
+    ////////////////////////////////////////////////////////////
+    bool hasReferenceSimulatorMeasurementCycle = false;
 
-  ///////////////////////////////////////////
-  /// @brief Ancilla coordinate measured by this record.
-  ///////////////////////////////////////////
-  QubitCoordinates ancilla;
+    ////////////////////////////////////////////////////////////
+    /// @brief Ancilla coordinate measured by this record.
+    ////////////////////////////////////////////////////////////
+    QubitCoordinates ancilla;
 
-  ///////////////////////////////////////////
-  /// @brief Detector identity passed to algorithmic decoders.
-  ///////////////////////////////////////////
-  Detector detectorIdentity;
+    ////////////////////////////////////////////////////////////
+    /// @brief Detector identity passed to algorithmic decoders.
+    ////////////////////////////////////////////////////////////
+    Detector detectorIdentity;
 
-  ///////////////////////////////////////////
-  /// @brief Predicted clean sign.
-  ///////////////////////////////////////////
-  std::int8_t predictedSign = 1;
+    ////////////////////////////////////////////////////////////
+    /// @brief Predicted clean sign.
+    ////////////////////////////////////////////////////////////
+    std::int8_t predictedSign = 1;
 };
 
 ////////////////////////////////////////////////////////////
@@ -173,10 +173,10 @@ struct RotatedMeasurementRecord {
 /// Tracks whether logical X/Z representative supports have been exchanged.
 ////////////////////////////////////////////////////////////
 struct RotatedLogicalFrame {
-  ///////////////////////////////////////////
-  /// @brief True when X/Z representatives have been swapped by the frame.
-  ///////////////////////////////////////////
-  bool representativesSwapped = false;
+    ////////////////////////////////////////////////////////////
+    /// @brief True when X/Z representatives have been swapped by the frame.
+    ////////////////////////////////////////////////////////////
+    bool representativesSwapped = false;
 };
 
 ////////////////////////////////////////////////////////////
@@ -187,40 +187,40 @@ struct RotatedLogicalFrame {
 /// does not insert physical movement operations into the encoded circuit.
 ////////////////////////////////////////////////////////////
 struct RotatedPatchRouteStep {
-  ///////////////////////////////////////////
-  /// @brief Logical circuit cycle that requested the route.
-  ///////////////////////////////////////////
-  int logicalCycleIndex = 0;
+    ////////////////////////////////////////////////////////////
+    /// @brief Logical circuit cycle that requested the route.
+    ////////////////////////////////////////////////////////////
+    int logicalCycleIndex = 0;
 
-  ///////////////////////////////////////////
-  /// @brief Source logical block.
-  ///////////////////////////////////////////
-  std::size_t sourceBlockId = 0;
+    ////////////////////////////////////////////////////////////
+    /// @brief Source logical block.
+    ////////////////////////////////////////////////////////////
+    std::size_t sourceBlockId = 0;
 
-  ///////////////////////////////////////////
-  /// @brief Target logical block.
-  ///////////////////////////////////////////
-  std::size_t targetBlockId = 0;
+    ////////////////////////////////////////////////////////////
+    /// @brief Target logical block.
+    ////////////////////////////////////////////////////////////
+    std::size_t targetBlockId = 0;
 
-  ///////////////////////////////////////////
-  /// @brief Source router cell.
-  ///////////////////////////////////////////
-  QubitCoordinates sourceCell;
+    ////////////////////////////////////////////////////////////
+    /// @brief Source router cell.
+    ////////////////////////////////////////////////////////////
+    QubitCoordinates sourceCell;
 
-  ///////////////////////////////////////////
-  /// @brief Target router cell.
-  ///////////////////////////////////////////
-  QubitCoordinates targetCell;
+    ////////////////////////////////////////////////////////////
+    /// @brief Target router cell.
+    ////////////////////////////////////////////////////////////
+    QubitCoordinates targetCell;
 
-  ///////////////////////////////////////////
-  /// @brief Manhattan path through code-beat space.
-  ///////////////////////////////////////////
-  std::vector<QubitCoordinates> spaceTimePath;
+    ////////////////////////////////////////////////////////////
+    /// @brief Manhattan path through code-beat space.
+    ////////////////////////////////////////////////////////////
+    std::vector<QubitCoordinates> spaceTimePath;
 
-  ///////////////////////////////////////////
-  /// @brief Whether the source and target representative-swap flags differ.
-  ///////////////////////////////////////////
-  bool rotatesDuringMove = false;
+    ////////////////////////////////////////////////////////////
+    /// @brief Whether the source and target representative-swap flags differ.
+    ////////////////////////////////////////////////////////////
+    bool rotatesDuringMove = false;
 };
 
 ////////////////////////////////////////////////////////////
@@ -231,24 +231,23 @@ struct RotatedPatchRouteStep {
 /// the full event payload in deduplication sets.
 ////////////////////////////////////////////////////////////
 struct RotatedFaultEventFingerprint {
-  ///////////////////////////////////////////
-  /// @brief First mixed fingerprint lane.
-  ///////////////////////////////////////////
-  std::uint64_t first = 1469598103934665603ULL;
+    ////////////////////////////////////////////////////////////
+    /// @brief First mixed fingerprint lane.
+    ////////////////////////////////////////////////////////////
+    std::uint64_t first = 1469598103934665603ULL;
 
-  ///////////////////////////////////////////
-  /// @brief Second mixed fingerprint lane.
-  ///////////////////////////////////////////
-  std::uint64_t second = 1099511628211ULL;
+    ////////////////////////////////////////////////////////////
+    /// @brief Second mixed fingerprint lane.
+    ////////////////////////////////////////////////////////////
+    std::uint64_t second = 1099511628211ULL;
 
-  ////////////////////////////////////////////////////////////
-  /// @brief Compares two fingerprints for exact equality.
-  ///
-  /// @param rhs Fingerprint to compare against.
-  /// @return True when both fingerprint lanes match.
-  ////////////////////////////////////////////////////////////
-  bool operator==(
-      const RotatedFaultEventFingerprint& rhs) const;
+    ////////////////////////////////////////////////////////////
+    /// @brief Compares two fingerprints for exact equality.
+    ///
+    /// @param rhs Fingerprint to compare against.
+    /// @return True when both fingerprint lanes match.
+    ////////////////////////////////////////////////////////////
+    bool operator==(const RotatedFaultEventFingerprint& rhs) const;
 };
 
 ////////////////////////////////////////////////////////////
@@ -259,14 +258,13 @@ struct RotatedFaultEventFingerprint {
 /// fault-event deduplication.
 ////////////////////////////////////////////////////////////
 struct RotatedFaultEventFingerprintHash {
-  ////////////////////////////////////////////////////////////
-  /// @brief Combines both fingerprint lanes into a hash value.
-  ///
-  /// @param fingerprint Fingerprint to hash.
-  /// @return Hash value suitable for unordered containers.
-  ////////////////////////////////////////////////////////////
-  std::size_t operator()(
-      const RotatedFaultEventFingerprint& fingerprint) const;
+    ////////////////////////////////////////////////////////////
+    /// @brief Combines both fingerprint lanes into a hash value.
+    ///
+    /// @param fingerprint Fingerprint to hash.
+    /// @return Hash value suitable for unordered containers.
+    ////////////////////////////////////////////////////////////
+    std::size_t operator()(const RotatedFaultEventFingerprint& fingerprint) const;
 };
 
 ////////////////////////////////////////////////////////////
@@ -279,15 +277,51 @@ struct RotatedFaultEventFingerprintHash {
 ////////////////////////////////////////////////////////////
 class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
   public:
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Gets the encoding's configured-estimator fidelity model and paired uncertainty.
+    ///
+    /// Retains the existing logistic model, endpoint policy and correction constraints.
+    ///
+    /// @param args Normalized encoding arguments.
+    /// @param request Constituent estimator observations and structural fit metadata.
+    /// @return Owned predictor and cross-k paired uncertainty draws.
+    ////////////////////////////////////////////////////////////
+    static FidelityPredictor GetFidelityPredictor(
+        const std::string& args, const FidelityFitRequest& request);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Adds code-specific physical geometry to the diagnostic circuit description.
+    ///
+    /// @param circuitConfig Concrete initialization and observable configuration.
+    /// @param noise Configured noise model and localized channel schedule.
+    /// @param simulatorIdentifier Simulation backend identifier.
+    /// @return Concrete circuit geometry and conceptual operation description.
+    ////////////////////////////////////////////////////////////
+    CircuitDiagramDescription DescribeCircuit(
+        const std::string& circuitConfig,
+        Noise& noise,
+        const std::string& simulatorIdentifier) const override;
+
+    ////////////////////////////////////////////////////////////
+    /// @copydoc EncodingBase::TraceFaultConfiguration
+    /// @note Uses the same noise-dependent decoder context as Run().
+    ////////////////////////////////////////////////////////////
+    CircuitExecutionTrace TraceFaultConfiguration(
+        const std::string& circuitConfig,
+        const SampledFaultConfiguration& faults,
+        Noise& noise,
+        Decoding& decoding,
+        const std::string& simulatorIdentifier,
+        std::optional<std::uint64_t> seed = std::nullopt) override;
+
     ////////////////////////////////////////////////////////////
     /// @brief Constructor for the RotatedSurfaceCode class.
     ///
     /// @param encodingArgs Text inside RotatedSurfaceCode parentheses.
     /// @param simulatorIdentifier Quantum simulator backend identifier.
     ////////////////////////////////////////////////////////////
-    RotatedSurfaceCode(
-        const std::string& encodingArgs,
-        const std::string& simulatorIdentifier = "StabilizerState");
+    RotatedSurfaceCode(const std::string& encodingArgs, const std::string& simulatorIdentifier = "StabilizerState");
 
     ////////////////////////////////////////////////////////////
     /// @brief Virtual destructor for the RotatedSurfaceCode class.
@@ -304,16 +338,14 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @return Canonical distance string.
     /// @throws std::invalid_argument if the distance is even, less than 3, or malformed.
     ////////////////////////////////////////////////////////////
-    static std::string NormalizeArgumentFormat(
-        const std::string& encodingArgs);
+    static std::string NormalizeArgumentFormat(const std::string& encodingArgs);
 
     ////////////////////////////////////////////////////////////
     /// @brief Encodes the logical circuit into rotated-patch subcircuits.
     ///
     /// @param noise Noise policy used for syndrome-round depth.
     ////////////////////////////////////////////////////////////
-    void EncodeCircuit(
-        Noise& noise) override;
+    void EncodeCircuit(Noise& noise) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Runs trials with the active noise available to context decoders.
@@ -324,10 +356,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @return Accepted trial data keyed by decoder then circuit configuration; the rejected map
     ///         is empty because rotated-surface-code trials are not configuration-rejected.
     ////////////////////////////////////////////////////////////
-    EncodingRunResult Run(
-        Noise& noise,
-        Decoding& decoding,
-        const std::string& simulatorIdentifier = "StabilizerState") override;
+    EncodingRunResult Run(Noise& noise, Decoding& decoding, const std::string& simulatorIdentifier = "StabilizerState") override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Prepares a product of logical Pauli eigenstates by ideal projection.
@@ -352,12 +381,14 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param decoding Decoder registry used to process extracted defects.
     /// @param state Simulator state after circuit evolution.
     /// @param observable Logical observable whose support is being decoded.
+    /// @param initialization Preparation axes for fidelity readout.
     /// @return Logical measurement registers keyed by decoder id.
     ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>> DecodeLogicalRegisters(
         Decoding& decoding,
         const Simulator& state,
-        const PauliOperator& observable) override;
+        const PauliOperator& observable,
+        const PauliEigenstate& initialization = {}) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Joint Pauli observable expectation per decoder after ideal readout evolution.
@@ -388,9 +419,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param circuitIdentifier Circuit identifier from the owning circuit.
     /// @return Combined fault outcomes for the configured decoder contexts.
     ////////////////////////////////////////////////////////////
-    const std::vector<FaultEvent>& GetFaultOutcomes(
-        const Noise& noise,
-        const std::string& circuitIdentifier) const override;
+    const std::vector<FaultEvent>& GetFaultOutcomes(const Noise& noise, const std::string& circuitIdentifier) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Native decoder hook; currently returns no corrections.
@@ -409,8 +438,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param logicalBlockId Block index.
     /// @return Rotated patch geometry.
     ////////////////////////////////////////////////////////////
-    const RotatedPatchGeometry& GetPatchGeometry(
-        std::size_t logicalBlockId) const;
+    const RotatedPatchGeometry& GetPatchGeometry(std::size_t logicalBlockId) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns generated stabilizer metadata for a logical block.
@@ -418,8 +446,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param logicalBlockId Block index.
     /// @return Stabilizer specifications.
     ////////////////////////////////////////////////////////////
-    const std::vector<RotatedStabilizerSpec>& GetStabilizerSpecs(
-        std::size_t logicalBlockId) const;
+    const std::vector<RotatedStabilizerSpec>& GetStabilizerSpecs(std::size_t logicalBlockId) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the configured code distance.
@@ -444,6 +471,13 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
 
   protected:
     ////////////////////////////////////////////////////////////
+    /// @brief Resolves detector-round identities to bound measurement cycles and the terminal readout boundary.
+    ///
+    /// @param trace Recorded execution, measurements, and decoder diagnostics.
+    ////////////////////////////////////////////////////////////
+    void CompleteCircuitTrace(CircuitExecutionTrace& trace) const override;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Combines ideal-memory probes by physical fault and detector parity.
     ///
     /// Branch identifiers are local to each probe. Outcomes with equal detector
@@ -451,6 +485,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// Groups are joined only when their probabilities agree and each probe
     /// determines a unique logical parity. The primary probe validates the result;
     /// its individual branches and synthetic boundary events are retained.
+    /// Boundary events are identified by FaultEvent::synthetic, never by a probability cutoff.
     ///
     /// @param primaryFaults Outcomes whose detectors, probabilities, and identifiers are retained.
     /// @param xFaults Outcomes measured in the logical X basis.
@@ -471,8 +506,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param observable Logical observable using logical-qubit coordinates.
     /// @return Encoded Pauli representative, ignoring the input observable's global sign.
     ////////////////////////////////////////////////////////////
-    PauliOperator EncodeObservable(
-        const PauliOperator& observable) const override;
+    PauliOperator EncodeObservable(const PauliOperator& observable) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Extracts detector flips from syndrome measurement records.
@@ -480,8 +514,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param state Simulator after circuit evolution.
     /// @return Fired detector identities.
     ////////////////////////////////////////////////////////////
-    std::vector<Detector> ExtractDetectorFlips(
-        const Simulator& state) const override;
+    std::vector<Detector> ExtractDetectorFlips(const Simulator& state) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Extracts detector defects after subtracting the clean baseline.
@@ -517,8 +550,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param circuitIdentifier Circuit identifier from the owning circuit.
     /// @return Logical initialization labels used for decoder training.
     ////////////////////////////////////////////////////////////
-    std::vector<PauliEigenstate> BuildDecoderTrainingInitializations(
-        const std::string& circuitIdentifier) const;
+    std::vector<PauliEigenstate> BuildDecoderTrainingInitializations(const std::string& circuitIdentifier) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Finds the component circuit id for a configured readout row.
@@ -527,9 +559,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param observable Logical observable label for the configured row.
     /// @return First matching component identifier, or an empty string if no row matches.
     ////////////////////////////////////////////////////////////
-    std::string FindDecoderCircuitIdentifier(
-        const PauliEigenstate& initialization,
-        const PauliOperator& observable) const;
+    std::string FindDecoderCircuitIdentifier(const PauliEigenstate& initialization, const PauliOperator& observable) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Caches a missing ideal decoder-training state using StabilizerState.
@@ -539,9 +569,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param noise Noise model used by ideal-state encoding.
     /// @param initialization Logical preparation label to materialize.
     ////////////////////////////////////////////////////////////
-    void EnsureDecoderTrainingInitialization(
-        const Noise& noise,
-        const PauliEigenstate& initialization) const;
+    void EnsureDecoderTrainingInitialization(const Noise& noise, const PauliEigenstate& initialization) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Builds all patch geometry and stabilizer metadata.
@@ -554,8 +582,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param logicalBlockId Logical block index.
     /// @return Generated patch geometry.
     ////////////////////////////////////////////////////////////
-    RotatedPatchGeometry BuildPatchGeometry(
-        std::size_t logicalBlockId) const;
+    RotatedPatchGeometry BuildPatchGeometry(std::size_t logicalBlockId) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Builds stabilizer specifications for a patch.
@@ -568,8 +595,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param patchGeometry Patch geometry to inspect.
     /// @return Stabilizer specifications.
     ////////////////////////////////////////////////////////////
-    std::vector<RotatedStabilizerSpec> BuildStabilizerSpecs(
-        const RotatedPatchGeometry& patchGeometry) const;
+    std::vector<RotatedStabilizerSpec> BuildStabilizerSpecs(const RotatedPatchGeometry& patchGeometry) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns data qubits for a logical block.
@@ -577,8 +603,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param logicalBlockId Logical block index.
     /// @return Data qubits.
     ////////////////////////////////////////////////////////////
-    const std::vector<QubitCoordinates>& GetDataQubits(
-        std::size_t logicalBlockId) const;
+    const std::vector<QubitCoordinates>& GetDataQubits(std::size_t logicalBlockId) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the logical representative for a readout axis.
@@ -588,9 +613,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @return Frame-adjusted Z support for Z, or frame-adjusted X support otherwise.
     /// Y construction uses both supports through BuildLogicalPauliOperator.
     ////////////////////////////////////////////////////////////
-    std::vector<QubitCoordinates> GetLogicalRepresentative(
-        std::size_t logicalBlockId,
-        char axis) const;
+    std::vector<QubitCoordinates> GetLogicalRepresentative(std::size_t logicalBlockId, char axis) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Builds the logical Pauli operator for the current frame.
@@ -599,9 +622,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param axis Pauli axis X, Y, or Z.
     /// @return Encoded logical Pauli operator.
     ////////////////////////////////////////////////////////////
-    PauliOperator BuildLogicalPauliOperator(
-        std::size_t logicalBlockId,
-        char axis) const;
+    PauliOperator BuildLogicalPauliOperator(std::size_t logicalBlockId, char axis) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Applies a logical Pauli representative to the simulator state.
@@ -610,10 +631,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param logicalBlockId Logical block index.
     /// @param axis Logical Pauli axis X, Y, or Z.
     ////////////////////////////////////////////////////////////
-    void ApplyLogicalPauliOperation(
-        Simulator& state,
-        std::size_t logicalBlockId,
-        char axis) const;
+    void ApplyLogicalPauliOperation(Simulator& state, std::size_t logicalBlockId, char axis) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Measures a logical Pauli representative with a circuit-level ancilla.
@@ -626,10 +644,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param pauli Logical Pauli representative to measure.
     /// @return Measured eigenvalue sign.
     ////////////////////////////////////////////////////////////
-    std::int8_t MeasureLogicalPauliSign(
-        Simulator& state,
-        std::size_t logicalBlockId,
-        const PauliOperator& pauli) const;
+    std::int8_t MeasureLogicalPauliSign(Simulator& state, std::size_t logicalBlockId, const PauliOperator& pauli) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Builds a syndrome-measurement schedule for one block.
@@ -669,10 +684,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param noise Noise policy.
     /// @return Encoded reset circuit.
     ////////////////////////////////////////////////////////////
-    CircuitLayout EncodeReset(
-        const std::string& resetOperation,
-        std::size_t logicalBlockId,
-        const Noise& noise);
+    CircuitLayout EncodeReset(const std::string& resetOperation, std::size_t logicalBlockId, const Noise& noise);
 
     ////////////////////////////////////////////////////////////
     /// @brief Encodes one logical measurement.
@@ -681,9 +693,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param logicalBlockId Logical block index.
     /// @return Encoded measurement circuit.
     ////////////////////////////////////////////////////////////
-    CircuitLayout EncodeMeasurement(
-        const std::string& measurementOperation,
-        std::size_t logicalBlockId) const;
+    CircuitLayout EncodeMeasurement(const std::string& measurementOperation, std::size_t logicalBlockId) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Encodes a transversal single-qubit Clifford.
@@ -692,9 +702,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param logicalBlockId Logical block index.
     /// @return Encoded Clifford circuit.
     ////////////////////////////////////////////////////////////
-    CircuitLayout EncodeSingleQubitGate(
-        const std::string& logicalOperation,
-        std::size_t logicalBlockId);
+    CircuitLayout EncodeSingleQubitGate(const std::string& logicalOperation, std::size_t logicalBlockId);
 
     ////////////////////////////////////////////////////////////
     /// @brief Encodes a pairwise transversal two-qubit Clifford.
@@ -717,10 +725,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param logicalCycleIndex Logical cycle being scheduled.
     /// @return Route metadata.
     ////////////////////////////////////////////////////////////
-    RotatedPatchRouteStep BuildRouteStep(
-        std::size_t sourceBlockId,
-        std::size_t targetBlockId,
-        int logicalCycleIndex) const;
+    RotatedPatchRouteStep BuildRouteStep(std::size_t sourceBlockId, std::size_t targetBlockId, int logicalCycleIndex) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Builds an ideal logical readout circuit.
@@ -729,21 +734,18 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param axis Pauli readout axis.
     /// @return Readout circuit.
     ////////////////////////////////////////////////////////////
-    CircuitLayout BuildLogicalReadoutCircuit(
-        const QubitCoordinates& logicalQubit,
-        char axis) const;
+    CircuitLayout BuildLogicalReadoutCircuit(const QubitCoordinates& logicalQubit, char axis) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Binds registered syndrome records to simulator cycles.
-    /// @details Uses the active fault-extraction reference when present; ordinary decoding
-    ///          obtains the initialization measurement prefix from its cached trial state.
+    ///
+    /// Uses the active fault-extraction reference when present; ordinary decoding
+    /// obtains the initialization measurement prefix from its cached trial state.
     ///
     /// @param state Simulator measurement register to inspect.
     /// @param referenceInitialization Exact ideal initialization prefix, when known.
     ////////////////////////////////////////////////////////////
-    void EnsureSyndromeMeasurementCyclesBound(
-        const Simulator& state,
-        const PauliEigenstate* referenceInitialization) const;
+    void EnsureSyndromeMeasurementCyclesBound(const Simulator& state, const PauliEigenstate* referenceInitialization) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Extracts detector flips with an optional exact initialization prefix.
@@ -763,9 +765,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param record Measurement record to read.
     /// @return Measured sign.
     ////////////////////////////////////////////////////////////
-    std::int8_t ReadSyndromeSign(
-        const Simulator& state,
-        const RotatedMeasurementRecord& record) const;
+    std::int8_t ReadSyndromeSign(const Simulator& state, const RotatedMeasurementRecord& record) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Maps the terminal stabilizer expectation to -1 if negative, +1 otherwise.
@@ -774,9 +774,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param spec Stabilizer specification to evaluate.
     /// @return Stabilizer sign.
     ////////////////////////////////////////////////////////////
-    std::int8_t ReadTerminalSyndromeSign(
-        const Simulator& state,
-        const RotatedStabilizerSpec& spec) const;
+    std::int8_t ReadTerminalSyndromeSign(const Simulator& state, const RotatedStabilizerSpec& spec) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Reads the latest complete logical-support measurement, or peeks at the state.
@@ -784,25 +782,26 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param state Simulator measurement register.
     /// @param logicalQubit Logical qubit coordinate.
     /// @param axis Pauli readout axis.
-    /// @return Recorded sign, or a peek-derived ±1 within 1e-6 of an endpoint;
-    /// otherwise zero. An entirely empty measurement register throws.
+    /// @param readout Explicit physical representative after an ideal inverse, or null for the body frame.
+    /// @return Recorded sign, or a deterministic signed Pauli expectation.
+    /// @throws std::runtime_error If measurements are absent, or incomplete support has no deterministic fallback.
     ////////////////////////////////////////////////////////////
     std::int8_t ReadLogicalSign(
         const Simulator& state,
         const QubitCoordinates& logicalQubit,
-        char axis) const;
+        char axis,
+        const PauliOperator* readout = nullptr) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Infers readout axis from the observable or latest support.
+    /// @brief Resolves the readout axis from explicit observable or preparation metadata.
     ///
-    /// @param state Simulator measurement register.
+    /// @param initialization Preparation axes for fidelity readout.
     /// @param logicalQubit Logical qubit coordinate.
     /// @param observable Observable metadata from the run.
-    /// @return Explicit observable axis, otherwise the first complete latest-round
-    /// support in X/Y/Z order, with Z as the fallback.
+    /// @return Explicit observable or preparation axis; unspecified preparation means Z.
     ////////////////////////////////////////////////////////////
-    char InferReadoutAxis(
-        const Simulator& state,
+    char ResolveReadoutAxis(
+        const PauliEigenstate& initialization,
         const QubitCoordinates& logicalQubit,
         const PauliOperator& observable) const;
 
@@ -812,11 +811,13 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param registers Registers to update.
     /// @param decodedFlipsByDecoder Decoder corrections.
     /// @param observable Observable metadata.
+    /// @param initialization Preparation axes for fidelity readout.
     ////////////////////////////////////////////////////////////
     void ApplyLogicalCorrections(
         std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>>& registers,
         const std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>>& decodedFlipsByDecoder,
-        const PauliOperator& observable) const;
+        const PauliOperator& observable,
+        const PauliEigenstate& initialization) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns or computes the fault-free rotated detector baseline.
@@ -829,62 +830,64 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @return Detector identities from the active extraction or cached trial reference, or an empty
     /// baseline when the requested ideal initialization is unavailable.
     ////////////////////////////////////////////////////////////
-    std::vector<Detector> CleanDetectorBaseline(
-        const PauliEigenstate& referenceInitialization) const;
+    std::vector<Detector> CleanDetectorBaseline(const PauliEigenstate& referenceInitialization) const;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Configured odd code distance.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::size_t distance = 3;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Patch geometry by logical block id.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::unordered_map<std::size_t, RotatedPatchGeometry> patchGeometries;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Stabilizer specifications by logical block id.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::unordered_map<std::size_t, std::vector<RotatedStabilizerSpec>> stabilizerSpecsByBlock;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Software logical frame by logical block id.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::unordered_map<std::size_t, RotatedLogicalFrame> logicalFrames;
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Physical fidelity representatives in the restored preparation frame, keyed by preparation.
+    ////////////////////////////////////////////////////////////
+    std::unordered_map<PauliEigenstate, std::unordered_map<QubitCoordinates, PauliOperator>> fidelityReadoutPaulis;
+
   protected:
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Noise model active during Run for lazy context decoders.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     const Noise* activeDecodeNoise = nullptr;
 
   private:
-
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief 3D route schedule emitted while compiling two-patch operations.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::vector<RotatedPatchRouteStep> routeSchedule;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Ordered syndrome measurement records.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::vector<RotatedMeasurementRecord> measurementRecords;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Clean detector baseline by initialization cache key.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     mutable std::unordered_map<std::string, std::vector<Detector>> cleanDetectorBaselineByInitKey;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Monotonic encoded-layout cycle counter for detector records.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::uint64_t encodedLayoutStepCounter = 0;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Whether record-to-simulator cycle binding is current.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     mutable bool syndromeCycleBindingComplete = false;
-
 };
 
 ////////////////////////////////////////////////////////////
@@ -893,9 +896,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
 /// @param destination Circuit layout to extend.
 /// @param source Circuit layout whose cycles are appended in order.
 ////////////////////////////////////////////////////////////
-void AppendRotatedCircuitLayouts(
-    CircuitLayout& destination,
-    const CircuitLayout& source);
+void AppendRotatedCircuitLayouts(CircuitLayout& destination, const CircuitLayout& source);
 
 ////////////////////////////////////////////////////////////
 /// @brief Converts a simulator measurement value to a rotated readout sign.
@@ -903,8 +904,7 @@ void AppendRotatedCircuitLayouts(
 /// @param measurement Raw measurement value from the simulator register.
 /// @return @f$-1@f$ for negative values and @f$+1@f$ otherwise.
 ////////////////////////////////////////////////////////////
-std::int8_t RotatedMeasurementSign(
-    std::int8_t measurement);
+std::int8_t RotatedMeasurementSign(std::int8_t measurement);
 
 ////////////////////////////////////////////////////////////
 /// @brief Builds a deterministic pseudo-random seed for rotated initialization.
@@ -913,9 +913,7 @@ std::int8_t RotatedMeasurementSign(
 /// @param distance Rotated patch distance.
 /// @return Stable seed derived from sorted logical qubits and labels.
 ////////////////////////////////////////////////////////////
-std::uint32_t RotatedInitializationSeed(
-    const PauliEigenstate& initializationState,
-    std::size_t distance);
+std::uint32_t RotatedInitializationSeed(const PauliEigenstate& initializationState, std::size_t distance);
 
 ////////////////////////////////////////////////////////////
 /// @brief Toggles one detector in a keyed symmetric-difference map.
@@ -923,9 +921,7 @@ std::uint32_t RotatedInitializationSeed(
 /// @param activeDetectors Detector map keyed by canonical detector identity.
 /// @param detector Detector to add or remove.
 ////////////////////////////////////////////////////////////
-void ToggleRotatedDetector(
-    std::unordered_map<std::string, Detector>& activeDetectors,
-    const Detector& detector);
+void ToggleRotatedDetector(std::unordered_map<std::string, Detector>& activeDetectors, const Detector& detector);
 
 ////////////////////////////////////////////////////////////
 /// @brief Mixes one scalar into a rotated fault-event fingerprint.
@@ -933,9 +929,7 @@ void ToggleRotatedDetector(
 /// @param fingerprint Fingerprint updated in place.
 /// @param value Scalar value to mix.
 ////////////////////////////////////////////////////////////
-void MixRotatedFingerprint(
-    RotatedFaultEventFingerprint& fingerprint,
-    std::uint64_t value);
+void MixRotatedFingerprint(RotatedFaultEventFingerprint& fingerprint, std::uint64_t value);
 
 ////////////////////////////////////////////////////////////
 /// @brief Mixes a string into a rotated fault-event fingerprint.
@@ -943,9 +937,7 @@ void MixRotatedFingerprint(
 /// @param fingerprint Fingerprint updated in place.
 /// @param value String value to mix.
 ////////////////////////////////////////////////////////////
-void MixRotatedFingerprint(
-    RotatedFaultEventFingerprint& fingerprint,
-    const std::string& value);
+void MixRotatedFingerprint(RotatedFaultEventFingerprint& fingerprint, const std::string& value);
 
 ////////////////////////////////////////////////////////////
 /// @brief Mixes a qubit coordinate into a rotated fault-event fingerprint.
@@ -953,9 +945,7 @@ void MixRotatedFingerprint(
 /// @param fingerprint Fingerprint updated in place.
 /// @param qubit Qubit coordinate to mix.
 ////////////////////////////////////////////////////////////
-void MixRotatedFingerprint(
-    RotatedFaultEventFingerprint& fingerprint,
-    const QubitCoordinates& qubit);
+void MixRotatedFingerprint(RotatedFaultEventFingerprint& fingerprint, const QubitCoordinates& qubit);
 
 ////////////////////////////////////////////////////////////
 /// @brief Hashes detector family, sorted coordinates, and sorted measurement cycles.
@@ -963,20 +953,20 @@ void MixRotatedFingerprint(
 /// @param detector Detector identity to fingerprint.
 /// @return Deterministic detector fingerprint.
 ////////////////////////////////////////////////////////////
-RotatedFaultEventFingerprint BuildRotatedDetectorFingerprint(
-    const Detector& detector);
+RotatedFaultEventFingerprint BuildRotatedDetectorFingerprint(const Detector& detector);
 
 ////////////////////////////////////////////////////////////
 /// @brief Hashes a fault event after sorting location qubits and outcome contents.
 ///
 /// Used for deduplication without a full-payload equality check; hash collisions
 /// are possible, and location-qubit order is intentionally not distinguished.
+/// The synthetic-event flag is included so decoder-only boundary events are not
+/// identified with otherwise identical physical events.
 ///
 /// @param faultEvent Fault event to fingerprint.
 /// @return Deterministic fault-event fingerprint.
 ////////////////////////////////////////////////////////////
-RotatedFaultEventFingerprint BuildRotatedFaultEventFingerprint(
-    const FaultEvent& faultEvent);
+RotatedFaultEventFingerprint BuildRotatedFaultEventFingerprint(const FaultEvent& faultEvent);
 
 ////////////////////////////////////////////////////////////
 /// @brief Computes a deterministic symmetric difference of two detector lists.
@@ -995,8 +985,7 @@ std::vector<Detector> SymmetricDifferenceRotatedDetectors(
 /// @param value String to trim.
 /// @return Trimmed substring.
 ////////////////////////////////////////////////////////////
-std::string TrimRotatedArgument(
-    const std::string& value);
+std::string TrimRotatedArgument(const std::string& value);
 
 ////////////////////////////////////////////////////////////
 /// @brief Extracts the rotated-code distance from supported argument formats.
@@ -1008,8 +997,7 @@ std::string TrimRotatedArgument(
 /// @return Parsed distance value, before odd/minimum validation.
 /// @throws std::invalid_argument if no supported distance format is present.
 ////////////////////////////////////////////////////////////
-std::size_t ExtractRotatedDistanceValue(
-    const std::string& encodingArgs);
+std::size_t ExtractRotatedDistanceValue(const std::string& encodingArgs);
 
 ////////////////////////////////////////////////////////////
 /// @brief Returns syndrome-round count required for the active localization policy.
@@ -1018,9 +1006,7 @@ std::size_t ExtractRotatedDistanceValue(
 /// @param distance Rotated patch distance.
 /// @return @p distance for fault-tolerant localization, otherwise @c 1.
 ////////////////////////////////////////////////////////////
-std::size_t GetRotatedRoundCount(
-    const Noise& noise,
-    std::size_t distance);
+std::size_t GetRotatedRoundCount(const Noise& noise, std::size_t distance);
 
 ////////////////////////////////////////////////////////////
 /// @brief Multiplies measurement signs over a logical readout support.
@@ -1054,9 +1040,7 @@ bool RotatedRoundContainsSupport(
 /// @param logicalQubit Logical qubit to inspect.
 /// @return Expected sign for @p logicalQubit.
 ////////////////////////////////////////////////////////////
-std::int8_t RotatedExpectedSign(
-    const PauliEigenstate& initializationState,
-    const QubitCoordinates& logicalQubit);
+std::int8_t RotatedExpectedSign(const PauliEigenstate& initializationState, const QubitCoordinates& logicalQubit);
 
 ////////////////////////////////////////////////////////////
 /// @brief Decoder correction letters that anticommute with a readout axis.
@@ -1064,15 +1048,13 @@ std::int8_t RotatedExpectedSign(
 /// @param axis Logical readout axis.
 /// @return Pauli correction letters to emit for that axis.
 ////////////////////////////////////////////////////////////
-std::vector<char> RotatedCorrectionLettersForAxis(
-    char axis);
+std::vector<char> RotatedCorrectionLettersForAxis(char axis);
 
 ////////////////////////////////////////////////////////////
 /// @brief Advances simulator cycle index beyond all existing measurement rounds.
 ///
 /// @param simulator Simulator whose cycle index is updated in place.
 ////////////////////////////////////////////////////////////
-void AdvanceRotatedSimulatorCycleIndexPastMeasurements(
-    Simulator& simulator);
+void AdvanceRotatedSimulatorCycleIndexPastMeasurements(Simulator& simulator);
 
 #endif  // ROTATED_SURFACE_CODE_HPP

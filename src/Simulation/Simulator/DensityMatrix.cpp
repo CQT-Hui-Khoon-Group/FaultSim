@@ -2,7 +2,11 @@
 /// @file DensityMatrix.cpp
 /// @brief Density-matrix quantum simulator backed by QuEST.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Implements mixed-state evolution, measurement and observables using QuEST
+/// density registers. Kraus channels act directly on the state, while the common
+/// simulator interface supplies circuit execution and seeded measurement control.
+///
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -17,10 +21,9 @@
 #include <stdexcept>
 #include <vector>
 
-DensityMatrix::DensityMatrix(
-    const uint64_t numQubits,
-    std::mt19937 rng)
-    : rng(std::move(rng)) {
+#include "SimulatorBase.hpp"
+
+DensityMatrix::DensityMatrix(const uint64_t numQubits, std::mt19937 rng) : rng(std::move(rng)) {
   if (!isQuESTEnvInit()) {
     initQuESTEnv();
   }
@@ -29,17 +32,14 @@ DensityMatrix::DensityMatrix(
   initZeroState(qureg);
 }
 
-DensityMatrix::DensityMatrix(const DensityMatrix& other)
-    : SimulatorBase(other),
-      rng(other.rng) {
+DensityMatrix::DensityMatrix(const DensityMatrix& other) : SimulatorBase(other), rng(other.rng) {
   if (!isQuESTEnvInit()) {
     initQuESTEnv();
   }
   qureg = createCloneQureg(other.qureg);
 }
 
-void DensityMatrix::ReseedMeasurementRNG(
-    const std::optional<std::uint64_t> seed) {
+void DensityMatrix::ReseedMeasurementRNG(const std::optional<std::uint64_t> seed) {
   ReseedRandomEngine(rng, seed);
 }
 
@@ -49,6 +49,8 @@ void DensityMatrix::Evolve(
     const Noise& noise) {
   (void)faultConfiguration;
   ValidatePreparedCircuit(circuit);
+  if (executionRecord)
+    RecordExecution(circuit, nullptr, &noise, noisyCycleIndex);
   const double channelInfidelity = std::get<0>(noise.localization().GetNoiseParameter());
   for (std::size_t i = 0; i < PreparedCircuitDepth(circuit); ++i) {
     const auto& [preNoiseIndices, postNoiseIndices] =
@@ -66,6 +68,8 @@ void DensityMatrix::Evolve(
     const SampledFaultConfiguration& faultConfiguration,
     const Noise& noise) {
   (void)faultConfiguration;
+  if (executionRecord)
+    RecordExecution(*PrepareCircuit(circuitLayout), nullptr, &noise, noisyCycleIndex);
 
   const double channelInfidelity = std::get<0>(noise.localization().GetNoiseParameter());
   for (const auto& instructionCycle : circuitLayout) {
@@ -86,9 +90,11 @@ void DensityMatrix::Evolve(
     const SampledFaultConfiguration& faultConfiguration,
     const Noise& noise) {
   (void)faultConfiguration;
+  if (executionRecord)
+    RecordExecution(*PrepareCircuit(instructionCycleCircuits), nullptr, &noise, noisyCycleIndex);
 
   const double channelInfidelity = std::get<0>(noise.localization().GetNoiseParameter());
-  
+
   std::size_t maxDepth = 0;
   for (const auto& instructionCycleCircuit : instructionCycleCircuits) {
     maxDepth = std::max(maxDepth, instructionCycleCircuit.size());
@@ -121,17 +127,15 @@ void DensityMatrix::ApplyLocalizedChannels(
   for (const auto localizedIndex : localizedIndices) {
     const auto& [location, channelIndex] = schedule.at(localizedIndex);
     const double configuredPhysicalMetricValue = localizedMultipliers.at(localizedIndex);
-    const double effectivePhysicalMetricValue = noise.RelativePhysicalMetricValues()
-        ? configuredPhysicalMetricValue * channelInfidelity
-        : configuredPhysicalMetricValue;
+    const double effectivePhysicalMetricValue =
+        (noise.RelativePhysicalMetricValues() ? configuredPhysicalMetricValue * channelInfidelity
+                                              : configuredPhysicalMetricValue);
     AddQubits(std::unordered_set<QubitCoordinates>(location.qubits.begin(), location.qubits.end()));
     std::vector<int> targets;
     targets.reserve(location.qubits.size());
     for (const auto& coord : location.qubits) {
       const std::uint64_t target = qubitCoordinateToID.at(coord);
-      targets.push_back(CheckedIntegerCast<int>(
-          target,
-          "DensityMatrix::ApplyLocalizedChannels target qubit"));
+      targets.push_back(CheckedIntegerCast<int>(target, "DensityMatrix::ApplyLocalizedChannels target qubit"));
     }
     const auto& channel = noise.GetChannel(channelIndex);
     const std::size_t numChannelQubits = targets.size();
@@ -198,6 +202,7 @@ void DensityMatrix::S(const std::vector<std::uint64_t>& qubits) {
 }
 
 void DensityMatrix::CNOT(const std::vector<std::uint64_t>& qubits) {
+  ValidateOperationPairs(qubits);
   for (std::size_t i = 0; i < qubits.size(); i += 2) {
     const int control = CheckedIntegerCast<int>(qubits[i], "DensityMatrix::CNOT control qubit id");
     const int target = CheckedIntegerCast<int>(qubits[i + 1], "DensityMatrix::CNOT target qubit id");
@@ -206,6 +211,7 @@ void DensityMatrix::CNOT(const std::vector<std::uint64_t>& qubits) {
 }
 
 void DensityMatrix::CZ(const std::vector<std::uint64_t>& qubits) {
+  ValidateOperationPairs(qubits);
   for (std::size_t i = 0; i < qubits.size(); i += 2) {
     const int control = CheckedIntegerCast<int>(qubits[i], "DensityMatrix::CZ control qubit id");
     const int target = CheckedIntegerCast<int>(qubits[i + 1], "DensityMatrix::CZ target qubit id");
@@ -214,6 +220,7 @@ void DensityMatrix::CZ(const std::vector<std::uint64_t>& qubits) {
 }
 
 void DensityMatrix::CY(const std::vector<std::uint64_t>& qubits) {
+  ValidateOperationPairs(qubits);
   for (std::size_t i = 0; i < qubits.size(); i += 2) {
     const int control = CheckedIntegerCast<int>(qubits[i], "DensityMatrix::CY control qubit id");
     const int target = CheckedIntegerCast<int>(qubits[i + 1], "DensityMatrix::CY target qubit id");
@@ -222,6 +229,7 @@ void DensityMatrix::CY(const std::vector<std::uint64_t>& qubits) {
 }
 
 void DensityMatrix::SWAP(const std::vector<std::uint64_t>& qubits) {
+  ValidateOperationPairs(qubits);
   for (std::size_t i = 0; i < qubits.size(); i += 2) {
     const int firstQubit = CheckedIntegerCast<int>(qubits[i], "DensityMatrix::SWAP first qubit id");
     const int secondQubit = CheckedIntegerCast<int>(qubits[i + 1], "DensityMatrix::SWAP second qubit id");
@@ -273,22 +281,18 @@ std::vector<std::int8_t> DensityMatrix::MZ(const std::vector<std::uint64_t>& qub
 
     bool measuredOne = false;
     if (control.forcedMeasurementEigenvalue.has_value()) {
-      measuredOne = control.forcedMeasurementEigenvalue.value() < 0;
+      measuredOne = (control.forcedMeasurementEigenvalue.value() < 0);
     } else if (minusProbability <= MEASUREMENT_BRANCH_TOLERANCE) {
       measuredOne = false;
     } else if (plusProbability <= MEASUREMENT_BRANCH_TOLERANCE) {
       measuredOne = true;
     } else {
-      std::bernoulli_distribution sampleMeasuredOne(
-          std::clamp(minusProbability, 0.0, 1.0));
+      std::bernoulli_distribution sampleMeasuredOne(std::clamp(minusProbability, 0.0, 1.0));
       measuredOne = sampleMeasuredOne(rng);
     }
     applyForcedQubitMeasurement(qureg, target, measuredOne ? 1 : 0);
     outcomes.push_back(CompleteMeasurement(
-        control,
-        measuredOne ? std::int8_t{-1} : std::int8_t{1},
-        plusProbability,
-        minusProbability));
+        control, measuredOne ? std::int8_t{-1} : std::int8_t{1}, plusProbability, minusProbability, target));
   }
   return outcomes;
 }
@@ -304,9 +308,7 @@ double DensityMatrix::PeekPauliExpectation(const PauliOperator& pauli) const {
     }
     pauliLetters.push_back(supportLetter);
     const std::uint64_t target = const_cast<DensityMatrix*>(this)->GetQubitID(supportQubit);
-    targets.push_back(CheckedIntegerCast<int>(
-        target,
-        "DensityMatrix::PeekPauliExpectation target qubit"));
+    targets.push_back(CheckedIntegerCast<int>(target, "DensityMatrix::PeekPauliExpectation target qubit"));
   }
   if (pauliLetters.empty()) {
     return 1.0;
@@ -318,14 +320,12 @@ void DensityMatrix::EmbedDensityMatrixIntoLargerQureg(Qureg& qureg, const std::u
   if (newNumQubits <= static_cast<std::uint64_t>(qureg.numQubits)) {
     return;
   }
-  const int questNumQubits = CheckedIntegerCast<int>(
-      newNumQubits,
-      "DensityMatrix::EmbedDensityMatrixIntoLargerQureg numQubits");
+  const int questNumQubits =
+      CheckedIntegerCast<int>(newNumQubits, "DensityMatrix::EmbedDensityMatrixIntoLargerQureg numQubits");
   const qindex oldDimension = static_cast<qindex>(1ULL) << qureg.numQubits;
   Qureg enlarged = createDensityQureg(questNumQubits);
   initZeroState(enlarged);
-  const std::vector<std::vector<qcomp>> preserved =
-      getDensityQuregAmps(qureg, 0, 0, oldDimension, oldDimension);
+  const std::vector<std::vector<qcomp>> preserved = getDensityQuregAmps(qureg, 0, 0, oldDimension, oldDimension);
   setDensityQuregAmps(enlarged, 0, 0, preserved);
   destroyQureg(qureg);
   qureg = enlarged;

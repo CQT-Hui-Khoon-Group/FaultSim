@@ -5,12 +5,12 @@
 /// This derived class implements the CircuitLevel localization strategy, which
 /// applies noise at the granularity of each circuit operation, qubit, and cycle.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
-#ifndef CIRCUITLEVEL_HPP
-#define CIRCUITLEVEL_HPP
+#ifndef CIRCUIT_LEVEL_HPP
+#define CIRCUIT_LEVEL_HPP
 
 #include "LocalizationBase.hpp"
 
@@ -34,8 +34,7 @@ class CircuitLevel : public LocalizationBase {
     ///
     /// @param localizationArgs Parsed localization argument string.
     ////////////////////////////////////////////////////////////
-    CircuitLevel(
-        const std::string& localizationArgs);
+    CircuitLevel(const std::string& localizationArgs);
 
     ////////////////////////////////////////////////////////////
     /// @brief Normalizes the argument format for CircuitLevel localization.
@@ -54,9 +53,7 @@ class CircuitLevel : public LocalizationBase {
     /// @param encoding The Encoding object representing the circuit layout.
     /// @param noise The noise configuration and channel registry used within the localization.
     ////////////////////////////////////////////////////////////
-    void Initialize(
-        const Encoding& encoding,
-        const Noise& noise) override;
+    void Initialize(const Encoding& encoding, const Noise& noise) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Determines if an operation is noisy based on the localization scheme.
@@ -68,9 +65,7 @@ class CircuitLevel : public LocalizationBase {
     /// @param operationLevel The level of the operation (Logical or Encoded).
     /// @return True if the circuit-level localization marks the operation noisy.
     ////////////////////////////////////////////////////////////
-    bool IsNoisyOperation(
-        const CircuitLocation circuitLocation,
-        const std::string& operationLevel = "Encoded") const;
+    bool IsNoisyOperation(const CircuitLocation circuitLocation, const std::string& operationLevel = "Encoded") const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Creates a clone of the CircuitLevel localization object.
@@ -82,4 +77,4 @@ class CircuitLevel : public LocalizationBase {
     std::unique_ptr<LocalizationBase> Clone() const override;
 };
 
-#endif  // CIRCUITLEVEL_HPP
+#endif  // CIRCUIT_LEVEL_HPP

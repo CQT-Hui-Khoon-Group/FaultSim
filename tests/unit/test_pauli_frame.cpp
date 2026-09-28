@@ -10,67 +10,67 @@
 /// - InstructionCycle application path
 ///
 /// Each test is documented to describe what is being verified and why.
+///
+/// Author: Mark Myers II with the aid of Codex
+/// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
-
-#include <gtest/gtest.h>
-
-#include <cstdint>
 
 #include <Simulation/Simulator/PauliFrame.hpp>
 #include <Simulation/Utility/Utility.hpp>
 
+#include <cstdint>
+#include <gtest/gtest.h>
 #include <string>
 
-namespace {
+////////////////////////////////////////////////////////////
+/// @brief Helper: derive Pauli label from frame's X/Z bits.
+///
+/// Avoids relying on string formatting by using the public bit accessors.
+///
+/// @param frame Pauli frame to inspect.
+/// @param qubit Coordinate whose X/Z bits are read.
+/// @return `I`, `X`, `Y`, or `Z` for the stored Pauli on @p qubit.
+////////////////////////////////////////////////////////////
+static char TestPauliFrameGetPauliAt(const PauliFrame& frame, const QubitCoordinates& qubit) {
+  bool x = frame.GetXBit(qubit);
+  bool z = frame.GetZBit(qubit);
+  if (x && z)
+    return 'Y';
+  if (x)
+    return 'X';
+  if (z)
+    return 'Z';
+  return 'I';
+}
 
-  /////////////////////////////////////////////////////////////
-  /// @brief Helper: derive Pauli label from frame's X/Z bits.
-  ///
-  /// Avoids relying on string formatting by using the public bit accessors.
-  ///
-  /// @param frame Pauli frame to inspect.
-  /// @param qubit Coordinate whose X/Z bits are read.
-  /// @return `I`, `X`, `Y`, or `Z` for the stored Pauli on @p qubit.
-  /////////////////////////////////////////////////////////////
-  char GetPauliAt(const PauliFrame& frame, const QubitCoordinates& qubit) {
-    bool x = frame.GetXBit(qubit);
-    bool z = frame.GetZBit(qubit);
-    if (x && z) return 'Y';
-    if (x) return 'X';
-    if (z) return 'Z';
-    return 'I';
+////////////////////////////////////////////////////////////
+/// @brief Toggle a requested Pauli into an initially identity frame entry.
+///
+/// Applies X/Z to produce the requested letter from I.
+///
+/// @param frame Pauli frame modified in place.
+/// @param qubitID Integer qubit coordinate used for the target frame entry.
+/// @param pauli Pauli letter to toggle (`I`, `X`, `Y`, or `Z`), ignoring phase.
+////////////////////////////////////////////////////////////
+static void TestPauliFrameSetPauli(PauliFrame& frame, std::uint64_t qubitID, char pauli) {
+  const std::uint16_t q = static_cast<std::uint16_t>(qubitID);
+  switch (pauli) {
+    case 'I':
+      frame.I({qubitID});
+      break;
+    case 'X':
+      frame.ToggleX({QubitCoordinates{q}});
+      break;
+    case 'Z':
+      frame.ToggleZ({QubitCoordinates{q}});
+      break;
+    case 'Y':
+      frame.ToggleY({QubitCoordinates{q}});
+      break;
+    default:
+      FAIL() << "Unsupported pauli in SetPauli: " << pauli;
   }
-
-  /////////////////////////////////////////////////////////////
-  /// @brief Toggle a requested Pauli into an initially identity frame entry.
-  ///
-  /// Applies X/Z to produce the requested letter from I.
-  ///
-  /// @param frame Pauli frame modified in place.
-  /// @param qubitID Integer qubit coordinate used for the target frame entry.
-  /// @param pauli Pauli letter to toggle (`I`, `X`, `Y`, or `Z`), ignoring phase.
-  /////////////////////////////////////////////////////////////
-  void SetPauli(PauliFrame& frame, std::uint64_t qubitID, char pauli) {
-    const std::uint16_t q = static_cast<std::uint16_t>(qubitID);
-    switch (pauli) {
-      case 'I':
-        frame.I({qubitID});
-        break;
-      case 'X':
-        frame.ToggleX({QubitCoordinates{q}});
-        break;
-      case 'Z':
-        frame.ToggleZ({QubitCoordinates{q}});
-        break;
-      case 'Y':
-        frame.ToggleY({QubitCoordinates{q}});
-        break;
-      default:
-        FAIL() << "Unsupported pauli in SetPauli: " << pauli;
-    }
-  }
-
-}  // namespace
+}
 
 ////////////////////////////////////////////////////////////
 /// @test Construction initializes with requested number of qubits.
@@ -100,28 +100,28 @@ TEST(PauliFrame, CoordinateMappingAndGrowth) {
   f.ToggleX({{0}});
 
   // Conjugate Pauli Frame through X to coordinate {0} and verify letter
-  EXPECT_EQ(GetPauliAt(f, QubitCoordinates{0}), 'X');
+  EXPECT_EQ(TestPauliFrameGetPauliAt(f, QubitCoordinates{0}), 'X');
   InstructionCycle ic1{{"X", {{0}}}};
   f.ApplyInstructionCycle(ic1);
-  EXPECT_EQ(GetPauliAt(f, QubitCoordinates{0}), 'X');
+  EXPECT_EQ(TestPauliFrameGetPauliAt(f, QubitCoordinates{0}), 'X');
 
   // Apply H to the same coordinate {0} -> X maps to Z
   InstructionCycle ic2{{"H", {{0}}}};
   f.ApplyInstructionCycle(ic2);
-  EXPECT_EQ(GetPauliAt(f, QubitCoordinates{0}), 'Z');
+  EXPECT_EQ(TestPauliFrameGetPauliAt(f, QubitCoordinates{0}), 'Z');
 
   // Apply Z to a different coordinate {1}; qubit 0 unchanged
   f.ToggleZ({{1}});
   InstructionCycle ic3{{"Z", {{1}}}};
   f.ApplyInstructionCycle(ic3);
-  EXPECT_EQ(GetPauliAt(f, QubitCoordinates{0}), 'Z');
-  EXPECT_EQ(GetPauliAt(f, QubitCoordinates{1}), 'Z');
+  EXPECT_EQ(TestPauliFrameGetPauliAt(f, QubitCoordinates{0}), 'Z');
+  EXPECT_EQ(TestPauliFrameGetPauliAt(f, QubitCoordinates{1}), 'Z');
 
   // Introduce a new coordinate {2}; frame should grow as needed
   f.ToggleY({{2}});
   InstructionCycle ic4{{"X", {{2}}}};
   f.ApplyInstructionCycle(ic4);
-  EXPECT_EQ(GetPauliAt(f, QubitCoordinates{2}), 'Y');
+  EXPECT_EQ(TestPauliFrameGetPauliAt(f, QubitCoordinates{2}), 'Y');
   EXPECT_GE(f.GetNumQubits(), 3u);
 }
 
@@ -136,35 +136,35 @@ TEST(PauliFrame, SingleQubitOpsBasic) {
 
   // Toggle X bit
   f.ToggleX({{0}});
-  EXPECT_EQ(GetPauliAt(f, QubitCoordinates{0}), 'X') << "Apply X\n";
+  EXPECT_EQ(TestPauliFrameGetPauliAt(f, QubitCoordinates{0}), 'X') << "Apply X\n";
 
   // Toggle Z bit
   f.ToggleZ({{0}});
-  EXPECT_EQ(GetPauliAt(f, QubitCoordinates{0}), 'Y') << "Apply Z\n"; // XZ = Y
+  EXPECT_EQ(TestPauliFrameGetPauliAt(f, QubitCoordinates{0}), 'Y') << "Apply Z\n";  // XZ = Y
 
   // Another Z returns to X
   f.ToggleZ({{0}});
-  EXPECT_EQ(GetPauliAt(f, QubitCoordinates{0}), 'X') << "Apply Z\n";
+  EXPECT_EQ(TestPauliFrameGetPauliAt(f, QubitCoordinates{0}), 'X') << "Apply Z\n";
 
   // H swaps X/Z: X -> Z
   f.H({0});
-  EXPECT_EQ(GetPauliAt(f, QubitCoordinates{0}), 'Z') << "Apply H\n";
+  EXPECT_EQ(TestPauliFrameGetPauliAt(f, QubitCoordinates{0}), 'Z') << "Apply H\n";
 
   // S: Z ^= X, with Z-only unchanged; start from Z -> still Z
   f.S({0});
-  EXPECT_EQ(GetPauliAt(f, QubitCoordinates{0}), 'Z') << "Apply S\n";
+  EXPECT_EQ(TestPauliFrameGetPauliAt(f, QubitCoordinates{0}), 'Z') << "Apply S\n";
 
   // St: Z ^= X; from Z -> Z
   f.St({0});
-  EXPECT_EQ(GetPauliAt(f, QubitCoordinates{0}), 'Z') << "Apply St\n";
+  EXPECT_EQ(TestPauliFrameGetPauliAt(f, QubitCoordinates{0}), 'Z') << "Apply St\n";
 
   // SqrtX = HSH; from Z -> X -> Y -> Y
   f.SqrtX({0});
-  EXPECT_EQ(GetPauliAt(f, QubitCoordinates{0}), 'Y') << "Apply SqrtX\n";
+  EXPECT_EQ(TestPauliFrameGetPauliAt(f, QubitCoordinates{0}), 'Y') << "Apply SqrtX\n";
 
   // SqrtXt = HStH; from Y -> Y -> X -> Z
   f.SqrtXt({0});
-  EXPECT_EQ(GetPauliAt(f, QubitCoordinates{0}), 'Z') << "Apply SqrtXt\n";
+  EXPECT_EQ(TestPauliFrameGetPauliAt(f, QubitCoordinates{0}), 'Z') << "Apply SqrtXt\n";
 }
 
 ////////////////////////////////////////////////////////////
@@ -182,7 +182,7 @@ TEST(PauliFrame, SingleQubitInversePairs) {
 
     for (char seed : seeds) {
       PauliFrame f(1);
-      SetPauli(f, 0, seed);
+      TestPauliFrameSetPauli(f, 0, seed);
 
       // Build instruction cycles to use ApplyOperation path with coordinates
       InstructionCycle ic1{{op, {{0}}}};
@@ -190,7 +190,8 @@ TEST(PauliFrame, SingleQubitInversePairs) {
       f.ApplyInstructionCycle(ic1);
       f.ApplyInstructionCycle(ic2);
 
-      EXPECT_EQ(GetPauliAt(f, QubitCoordinates{0}), seed) << "Failed for op=" << op << " inv=" << inv << " seed=" << seed;
+      EXPECT_EQ(TestPauliFrameGetPauliAt(f, QubitCoordinates{0}), seed)
+          << "Failed for op=" << op << " inv=" << inv << " seed=" << seed;
     }
   }
 }
@@ -205,74 +206,74 @@ TEST(PauliFrame, TwoQubitOpsBasic) {
   // CNOT: X_c -> X_c X_t ; Z_t -> Z_c Z_t
   {
     PauliFrame f(2);
-    SetPauli(f, 0, 'X');
-    SetPauli(f, 1, 'I');
+    TestPauliFrameSetPauli(f, 0, 'X');
+    TestPauliFrameSetPauli(f, 1, 'I');
     InstructionCycle ic1{{"CNOT", {{0}, {1}}}};
     f.ApplyInstructionCycle(ic1);
-    EXPECT_EQ(GetPauliAt(f, QubitCoordinates{0}), 'X');
-    EXPECT_EQ(GetPauliAt(f, QubitCoordinates{1}), 'X');
+    EXPECT_EQ(TestPauliFrameGetPauliAt(f, QubitCoordinates{0}), 'X');
+    EXPECT_EQ(TestPauliFrameGetPauliAt(f, QubitCoordinates{1}), 'X');
   }
   {
     PauliFrame f(2);
-    SetPauli(f, 1, 'Z');
+    TestPauliFrameSetPauli(f, 1, 'Z');
     InstructionCycle ic1{{"CNOT", {{0}, {1}}}};
     f.ApplyInstructionCycle(ic1);
-    EXPECT_EQ(GetPauliAt(f, QubitCoordinates{0}), 'Z');
-    EXPECT_EQ(GetPauliAt(f, QubitCoordinates{1}), 'Z');
+    EXPECT_EQ(TestPauliFrameGetPauliAt(f, QubitCoordinates{0}), 'Z');
+    EXPECT_EQ(TestPauliFrameGetPauliAt(f, QubitCoordinates{1}), 'Z');
   }
 
   // SWAP: swap letters
   {
     PauliFrame f(2);
-    SetPauli(f, 0, 'Y');
-    SetPauli(f, 1, 'Z');
+    TestPauliFrameSetPauli(f, 0, 'Y');
+    TestPauliFrameSetPauli(f, 1, 'Z');
     InstructionCycle ic1{{"SWAP", {{0}, {1}}}};
     f.ApplyInstructionCycle(ic1);
-    EXPECT_EQ(GetPauliAt(f, QubitCoordinates{0}), 'Z');
-    EXPECT_EQ(GetPauliAt(f, QubitCoordinates{1}), 'Y');
+    EXPECT_EQ(TestPauliFrameGetPauliAt(f, QubitCoordinates{0}), 'Z');
+    EXPECT_EQ(TestPauliFrameGetPauliAt(f, QubitCoordinates{1}), 'Y');
   }
 
   // CZ self-inverse
   {
     PauliFrame f(2);
-    SetPauli(f, 0, 'X');
-    SetPauli(f, 1, 'I');
+    TestPauliFrameSetPauli(f, 0, 'X');
+    TestPauliFrameSetPauli(f, 1, 'I');
     InstructionCycle ic1{{"CZ", {{0}, {1}}}};
     f.ApplyInstructionCycle(ic1);
-    EXPECT_EQ(GetPauliAt(f, QubitCoordinates{0}), 'X');
-    EXPECT_EQ(GetPauliAt(f, QubitCoordinates{1}), 'Z');
+    EXPECT_EQ(TestPauliFrameGetPauliAt(f, QubitCoordinates{0}), 'X');
+    EXPECT_EQ(TestPauliFrameGetPauliAt(f, QubitCoordinates{1}), 'Z');
     InstructionCycle ic2{{"CZ", {{0}, {1}}}};
     f.ApplyInstructionCycle(ic2);
-    EXPECT_EQ(GetPauliAt(f, QubitCoordinates{0}), 'X');
-    EXPECT_EQ(GetPauliAt(f, QubitCoordinates{1}), 'I');
+    EXPECT_EQ(TestPauliFrameGetPauliAt(f, QubitCoordinates{0}), 'X');
+    EXPECT_EQ(TestPauliFrameGetPauliAt(f, QubitCoordinates{1}), 'I');
   }
 
   // CY self-inverse
   {
     PauliFrame f(2);
-    SetPauli(f, 0, 'X');
-    SetPauli(f, 1, 'I');
+    TestPauliFrameSetPauli(f, 0, 'X');
+    TestPauliFrameSetPauli(f, 1, 'I');
     InstructionCycle ic1{{"CY", {{0}, {1}}}};
     f.ApplyInstructionCycle(ic1);
-    EXPECT_EQ(GetPauliAt(f, QubitCoordinates{0}), 'X');
-    EXPECT_EQ(GetPauliAt(f, QubitCoordinates{1}), 'Y');
+    EXPECT_EQ(TestPauliFrameGetPauliAt(f, QubitCoordinates{0}), 'X');
+    EXPECT_EQ(TestPauliFrameGetPauliAt(f, QubitCoordinates{1}), 'Y');
     InstructionCycle ic2{{"CY", {{0}, {1}}}};
     f.ApplyInstructionCycle(ic2);
-    EXPECT_EQ(GetPauliAt(f, QubitCoordinates{0}), 'X');
-    EXPECT_EQ(GetPauliAt(f, QubitCoordinates{1}), 'I');
+    EXPECT_EQ(TestPauliFrameGetPauliAt(f, QubitCoordinates{0}), 'X');
+    EXPECT_EQ(TestPauliFrameGetPauliAt(f, QubitCoordinates{1}), 'I');
   }
 
   // XCY self-inverse
   {
     PauliFrame f(2);
-    SetPauli(f, 0, 'X');
-    SetPauli(f, 1, 'X');
+    TestPauliFrameSetPauli(f, 0, 'X');
+    TestPauliFrameSetPauli(f, 1, 'X');
     InstructionCycle ic1{{"XCY", {{0}, {1}}}};
     f.ApplyInstructionCycle(ic1);
     InstructionCycle ic2{{"XCY", {{0}, {1}}}};
     f.ApplyInstructionCycle(ic2);
-    EXPECT_EQ(GetPauliAt(f, QubitCoordinates{0}), 'X');
-    EXPECT_EQ(GetPauliAt(f, QubitCoordinates{1}), 'X');
+    EXPECT_EQ(TestPauliFrameGetPauliAt(f, QubitCoordinates{0}), 'X');
+    EXPECT_EQ(TestPauliFrameGetPauliAt(f, QubitCoordinates{1}), 'X');
   }
 }
 
@@ -284,12 +285,12 @@ TEST(PauliFrame, TwoQubitOpsBasic) {
 ////////////////////////////////////////////////////////////
 TEST(PauliFrame, ApplyInstructionCycleCoordinates) {
   PauliFrame f(2);
-  SetPauli(f, 0, 'X');
-  SetPauli(f, 1, 'Z');
+  TestPauliFrameSetPauli(f, 0, 'X');
+  TestPauliFrameSetPauli(f, 1, 'Z');
   InstructionCycle cycle{{"H", {{0}}}, {"S", {{1}}}};
   f.ApplyInstructionCycle(cycle);
-  EXPECT_EQ(GetPauliAt(f, QubitCoordinates{0}), 'Z');
-  EXPECT_EQ(GetPauliAt(f, QubitCoordinates{1}), 'Z');
+  EXPECT_EQ(TestPauliFrameGetPauliAt(f, QubitCoordinates{0}), 'Z');
+  EXPECT_EQ(TestPauliFrameGetPauliAt(f, QubitCoordinates{1}), 'Z');
 }
 
 ////////////////////////////////////////////////////////////

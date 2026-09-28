@@ -19,6 +19,11 @@ Thank you for your interest in contributing to FaultSim! This document outlines 
 - **Indentation**: Use **2 spaces** (not tabs)
 - **Line Endings**: Unix-style (LF)
 
+Parenthesize comparison and logical expressions used as assignment values, including
+variable initializers and compound assignments. Also parenthesize ternary assignment
+values and comparison/logical conditions within ternary expressions. Preserve existing
+parentheses rather than adding redundant pairs.
+
 ### C++ Standards
 
 - **C++ Standard**: C++23
@@ -36,6 +41,11 @@ fault extraction require `par`. Private allocations alone do not rule out
 Catch callback exceptions and rethrow after the algorithm when errors must reach
 the caller; exceptions escaping a standard-policy callback terminate the process.
 TBB may remain linked as the standard library's parallel backend.
+`Parallel` controls only core simulation trials. Collation and visualization use
+parallel policies unconditionally; do not add worker-count settings or serial
+switches for those stages. Serial reference implementations belong in tests.
+Use `RunShellCommand` for external renderer commands: `std::system` can serialize
+concurrent calls on macOS. Wait for each specific child and retain failure checks.
 
 ### Code Structure
 
@@ -185,11 +195,80 @@ auto TransformValue = [](const auto& param) {
 
 ## 📚 Documentation Standards
 
+### File Organization and Declarations
+
+Keep tightly coupled implementation in the same component: circuit page generation
+and PDF composition belong in `CircuitVisualization`, frame composition and renderer
+scratch in `VisualizationHelpers`, and saved-trial selection/replay in `CircuitTrace`.
+Complete plot workflows, including fault-count sweeps, belong in `Visualization`;
+their reusable styling and drawing helpers belong in `VisualizationHelpers`.
+Do not split a helper into a separate file merely because it has its own function.
+
+Place includes first, followed by forward declarations, independent aliases, and
+related type definitions in dependency order. Keep these out of the middle of the
+function API or implementation; group related functions together below them.
+
+Use conventional `#ifndef`/`#define` include guards, not `#pragma once`. Derive the
+guard from the filename in uppercase with underscores between words, including
+the extension: `CircuitTrace.hpp` uses `CIRCUIT_TRACE_HPP`. Do not add
+namespaces. Declare and document functions in their component header and implement
+non-template bodies in the corresponding implementation file. Template definitions
+remain visible in headers or their included `.tpp` files. Keep test cases in their
+GoogleTest source files. Use internal linkage for file-local test helpers.
+
+Document functions at their header declarations; do not repeat those documentation
+blocks at the corresponding `.cpp` definitions. Keep documentation at the definition
+for file-local helpers that have no header declaration.
+
+Keep includes together at the start of the file, after the file banner and header
+guard. Do not interleave includes with declarations or definitions. Preserve required
+conditional guards and configuration-macro ordering for conditional includes.
+Template implementation includes (`.tpp`) belong after the class declarations they
+define, not in the leading include group.
+Group consecutive declarations under one shared feature guard rather than repeating
+the same `#ifdef`/`#endif` around each declaration.
+Document destructors too, including explicitly defaulted destructors. Use a short
+description unless resource cleanup or lifetime behavior needs explanation.
+
+Prefer `const std::string&` for ordinary text. Retain `std::string_view` only where
+source slices avoid material allocation/copy costs: PDF batching references slices
+of retained TeX source. Frame streaming passes reusable owned strings by const
+reference, without allocating a string for each write. Document the lifetime/consumption contract at those APIs.
+
+Keep a function signature on one line when it fits. Keep its return type and function
+name together; if parameters need to wrap, put each parameter on its own line. Preserve explicit
+comparison/conditional parentheses. Prefer descriptive identifiers over comments
+that narrate statements; retain concise explanations of non-obvious invariants,
+numerical assumptions, ownership, or rendering-equivalence requirements.
+
+File banners identify `Mark Myers II with the aid of Codex` and `Tabsize: 2 spaces`.
+Every file banner also has a short overview after its `@brief`, separated by a blank
+`///` line. Explain what the file contains and where its responsibilities end; do
+not merely repeat the brief. Separate the overview from the author lines in the same way.
+
 ### Documentation Block Format
 
 Throughout `src` and `tests`, place documentation in standalone `///` blocks
 immediately before the documented declaration, definition, or test. Enclose every
-block with matching slash-only separator lines, including single-line descriptions:
+block with matching slash-only separator lines, including single-line descriptions.
+
+Leave one blank line between a declaration or definition and the next documentation
+block, including adjacent member variables, constants, aliases, and functions.
+
+Within function documentation, separate the brief/description from the first
+`@param` or `@tparam` entry with a blank `///` line. Keep the parameter entries
+together without blank lines between them.
+
+Separate a brief from any explanatory paragraph with a blank `///` line too.
+For types, members and functions, add that paragraph when ownership, lifetime,
+units, ordering, side effects, cache validity or numerical assumptions need context.
+Keep self-explanatory fields brief; extra prose is not required for every declaration.
+Put explanatory paragraphs before the parameter/return entries so the contract reads
+in order: summary, context, then individual inputs and outputs.
+
+Document every named function parameter with `@param`, including private helpers,
+overloads, callbacks, and parameters with default values. Describe its role and any
+relevant units, ownership, or output behavior rather than repeating its type.
 
 ```cpp
 ////////////////////////////////////////////////////////////
@@ -203,9 +282,9 @@ to match its declaration. Give each member its own preceding block; do not use
 trailing `///<` comments or unframed `/// @brief` lines. Ordinary implementation
 comments explaining local logic may continue to use `//` without separators.
 
-Document inherited member exposure in the same format. Use `@copydetails` for an
-unambiguous inherited function or link to the base API when a `using` declaration
-exposes several overloads; do not attach one overload's parameter list to all of them.
+Use an ordinary comment for a `using` declaration that exposes inherited overloads;
+their contracts belong to the base declarations. Do not attach one overload's
+parameter documentation to the entire overload set.
 
 ### Required Documentation Tags
 
@@ -428,8 +507,8 @@ Use the repository's `.clang-format` configuration as the authority. Its include
 ```
 
 Use `clang-format` for code-formatting changes rather than manually maintaining include ordering.
-For documentation-only changes, avoid reformatting unrelated code: this configuration
-can also insert braces and remove parentheses.
+For documentation-only changes, avoid reformatting unrelated code. The formatter
+preserves explicit parentheses and does not insert braces.
 
 ## 🧪 Testing Requirements
 
@@ -443,16 +522,13 @@ ctest --test-dir build --output-on-failure
 
 The application and tests require no Python, Qiskit, or pybind11. Run the test binary
 directly with `(cd build && ./FaultSimTests)` to retain CTest's working directory.
-When upgrading a previously Python-enabled checkout, use a fresh build directory
-such as `build-native` consistently in the configure, build, and test commands.
 
 Native Clifford tests compare signed Pauli-generator images against independent
 retained-layer interpretations, rather than only comparing the state prepared from
 all-zero input. They also check exact small-group coverage and sampling weights,
 declared register width for empty or partially touched bodies, and cache reuse.
 Keep these tests mandatory, not optional runtime-dependent skips. Native seeded
-outputs need not match legacy NumPy/Qiskit outputs; test their own reproducibility
-and unitary action. The large-register benchmark reports timing without imposing
+outputs are checked for reproducibility and unitary action. The large-register benchmark reports timing without imposing
 a machine-dependent timing threshold.
 
 For collation optimizations, test numerical results as well as reuse behavior.
@@ -465,6 +541,24 @@ must not claim detection of same-size edits that preserve timestamps.
 Parallel bootstrap tests must compare identical prepared inputs under serial and
 parallel execution, including rejected attempts and exhaustion. Random generation
 and result collection remain in attempt order; each solver owns its mutable state.
+Circuit-rendering tests should compare cached vector-page assembly with direct
+rendering, including page order and dimensions, controls, measurement outcomes,
+wire lifetimes, and both themes. Shared page caches are invocation-local; retain
+the complete TeX source so each diagram can also be compiled independently.
+Saved-record indexes must preserve uniform selection across unequal batch sizes,
+replay seeds and fault configurations. Test concurrent cache publication, source
+append/rewrite invalidation, corrupt sidecars, and propagation of malformed source data.
+Report batch wall time separately from overlapping worker-phase timings.
+The numeric-page compositor reuses TikZ symbol artwork and emits straight vector paths.
+Keep its accepted syntax narrow: unknown commands, coordinate systems, styles, scopes,
+and unsupported anchor routes must fall back to the original page, never be dropped.
+Compare optimized PDFs against standalone TeX, including bounds, text, colors and wires.
+For the required Cairo/Poppler backend, also compare imported glyphs, common-width
+assembly, both backgrounds, and unsupported-page fallbacks. Native composition
+must retain vector artwork rather than rasterizing circuit pages.
+Shared-symbol tests must cover concurrent requests, reordered local symbol identifiers,
+and theme isolation. Fallback-page tests must cover exact reuse, changed content/themes,
+concurrent requests and failed-compilation retries. Share immutable atlas bytes, not mutable drawing objects.
 
 When public documentation changes, also verify the documentation target:
 
@@ -475,7 +569,8 @@ cmake --build build --target docs
 Review the output for warnings as well as checking the exit status. The default
 Doxygen configuration uses `EXTRACT_ALL = YES`, which suppresses missing-member
 warnings. For a documentation audit, use a temporary configuration with
-`EXTRACT_ALL = NO`, `EXTRACT_PRIVATE = YES`, and `EXTRACT_ANON_NSPACES = YES` to
+`EXTRACT_ALL = NO`, `EXTRACT_PRIVATE = YES`, `EXTRACT_STATIC = YES`,
+`EXTRACT_ANON_NSPACES = YES`, and `WARN_NO_PARAMDOC = YES` to
 check internal helpers too. Include both `src` and `tests` in that audit's `INPUT`;
 the normal documentation target does not include the test sources. Local function-scope
 records, aliases, and static variables still need source review.

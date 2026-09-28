@@ -2,14 +2,20 @@
 /// @file ExperimentHelpers.cpp
 /// @brief Internal helper routines used by Experiment implementation.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Collects trial persistence, fault-distribution and estimator utilities used
+/// by experiments. Compressed record access, reference-point reuse and bootstrap
+/// helpers share statistical conventions with collation and seeded replay.
+/// Implements distribution validation, shared scaling metadata, and bounded logistic
+/// objectives with analytic derivatives for constituent-specific fault-count fits.
+/// Shape-information checks and constrained Gaussian sampling propagate uncertainty
+/// while retaining the physical bounds and validating chain diagnostics.
+///
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
-#include <Simulation/Experiment/ExperimentHelpers.hpp>
 #include <Simulation/Experiment/Experiment.hpp>
-
-#include <zstd.h>
+#include <Simulation/Experiment/ExperimentHelpers.hpp>
 
 #include <algorithm>
 #include <array>
@@ -23,21 +29,15 @@
 #include <random>
 #include <sstream>
 #include <stdexcept>
-#include <string_view>
-
-namespace {
+#include <string>
+#include <zstd.h>
 
 ////////////////////////////////////////////////////////////
 /// @brief Compression level for accepted-trial and rejection-configuration frames.
 ////////////////////////////////////////////////////////////
 constexpr int zstandardCompressionLevel = 9;
 
-////////////////////////////////////////////////////////////
-/// @brief Appends an unsigned base-128 integer, least-significant group first.
-/// @param payload Destination byte buffer, extended in place.
-/// @param value Integer to encode.
-////////////////////////////////////////////////////////////
-void AppendVarUint(std::vector<std::uint8_t>& payload, std::uint64_t value) {
+void ExperimentHelpersAppendVarUint(std::vector<std::uint8_t>& payload, std::uint64_t value) {
   while (value >= 0x80) {
     payload.push_back(static_cast<std::uint8_t>(value) | 0x80);
     value >>= 7;
@@ -45,107 +45,43 @@ void AppendVarUint(std::vector<std::uint8_t>& payload, std::uint64_t value) {
   payload.push_back(static_cast<std::uint8_t>(value));
 }
 
-////////////////////////////////////////////////////////////
-/// @brief Decodes a base-128 integer, rejecting truncation and overflow.
-/// @param payload Source byte buffer.
-/// @param offset Cursor advanced past the encoded integer.
-/// @param fieldName Field description included in errors.
-/// @return Decoded unsigned integer.
-/// @throws std::runtime_error For malformed or truncated input.
-////////////////////////////////////////////////////////////
-std::uint64_t ReadVarUint(
+std::uint64_t ExperimentHelpersReadVarUint(
     const std::vector<std::uint8_t>& payload,
     std::size_t& offset,
-    const std::string_view fieldName) {
+    const std::string& fieldName) {
   std::uint64_t value = 0;
   for (unsigned shift = 0; shift < 64; shift += 7) {
     if (offset >= payload.size()) {
-      throw std::runtime_error(
-          "Compressed experiment data ends while reading " + std::string(fieldName) + ".");
+      throw std::runtime_error("Compressed experiment data ends while reading " + std::string(fieldName) + ".");
     }
     const std::uint8_t byte = payload[offset++];
     if (shift == 63 && (byte & 0x7f) > 1) {
-      throw std::runtime_error(
-          "Compressed experiment data contains an overflowing " + std::string(fieldName) + ".");
+      throw std::runtime_error("Compressed experiment data contains an overflowing " + std::string(fieldName) + ".");
     }
     value |= static_cast<std::uint64_t>(byte & 0x7f) << shift;
     if ((byte & 0x80) == 0) {
       return value;
     }
   }
-  throw std::runtime_error(
-      "Compressed experiment data contains an invalid " + std::string(fieldName) + ".");
+  throw std::runtime_error("Compressed experiment data contains an invalid " + std::string(fieldName) + ".");
 }
 
-////////////////////////////////////////////////////////////
-/// @brief Appends a fixed-width value in host binary representation.
-/// @tparam T Trivially copyable serialized value type.
-/// @param payload Destination byte buffer, extended in place.
-/// @param value Value whose object bytes are copied.
-////////////////////////////////////////////////////////////
-template <typename T>
-void AppendPod(std::vector<std::uint8_t>& payload, const T& value) {
-  const std::size_t oldSize = payload.size();
-  payload.resize(oldSize + sizeof(T));
-  std::memcpy(payload.data() + oldSize, &value, sizeof(T));
-}
-
-////////////////////////////////////////////////////////////
-/// @brief Reads a fixed-width value in host binary representation.
-/// @tparam T Trivially copyable serialized value type.
-/// @param payload Source byte buffer.
-/// @param offset Cursor advanced by sizeof(T).
-/// @param fieldName Field description included in errors.
-/// @return Decoded value.
-/// @throws std::runtime_error If too few bytes remain.
-////////////////////////////////////////////////////////////
-template <typename T>
-T ReadPod(
+std::size_t ExperimentHelpersReadSize(
     const std::vector<std::uint8_t>& payload,
     std::size_t& offset,
-    const std::string_view fieldName) {
-  if (payload.size() - std::min(offset, payload.size()) < sizeof(T)) {
-    throw std::runtime_error(
-        "Compressed experiment data ends while reading " + std::string(fieldName) + ".");
-  }
-  T value;
-  std::memcpy(&value, payload.data() + offset, sizeof(T));
-  offset += sizeof(T);
-  return value;
-}
-
-////////////////////////////////////////////////////////////
-/// @brief Reads a base-128 count representable as size_t.
-/// @param payload Source byte buffer.
-/// @param offset Cursor advanced past the count.
-/// @param fieldName Field description included in errors.
-/// @return Decoded count.
-/// @throws std::runtime_error For malformed input or an unrepresentable count.
-////////////////////////////////////////////////////////////
-std::size_t ReadSize(
-    const std::vector<std::uint8_t>& payload,
-    std::size_t& offset,
-    const std::string_view fieldName) {
-  const std::uint64_t value = ReadVarUint(payload, offset, fieldName);
+    const std::string& fieldName) {
+  const std::uint64_t value = ExperimentHelpersReadVarUint(payload, offset, fieldName);
   if (value > std::numeric_limits<std::size_t>::max()) {
-    throw std::runtime_error(
-        "Compressed experiment data contains an oversized " + std::string(fieldName) + ".");
+    throw std::runtime_error("Compressed experiment data contains an oversized " + std::string(fieldName) + ".");
   }
   return static_cast<std::size_t>(value);
 }
 
-////////////////////////////////////////////////////////////
-/// @brief Appends sorted schedule-index deltas and labels for one cycle side.
-/// @param payload Destination byte buffer, extended in place.
-/// @param cycleFaults Parallel schedule-index and label-index vectors; not modified.
-/// @throws std::runtime_error If the vector lengths differ.
-////////////////////////////////////////////////////////////
-void AppendCompactCycleFaults(
+void ExperimentHelpersAppendCompactCycleFaults(
     std::vector<std::uint8_t>& payload,
     const std::pair<std::vector<std::size_t>, std::vector<std::uint16_t>>& cycleFaults) {
   if (cycleFaults.first.size() != cycleFaults.second.size()) {
-    throw std::runtime_error(
-        "Cannot serialize a fault configuration with mismatched location and label counts.");
+    throw std::runtime_error("Cannot serialize a fault configuration with mismatched location and label counts.");
   }
   std::vector<std::pair<std::size_t, std::uint16_t>> orderedFaults;
   orderedFaults.reserve(cycleFaults.first.size());
@@ -154,26 +90,18 @@ void AppendCompactCycleFaults(
   }
   std::sort(orderedFaults.begin(), orderedFaults.end());
 
-  AppendVarUint(payload, orderedFaults.size());
+  ExperimentHelpersAppendVarUint(payload, orderedFaults.size());
   std::size_t previousScheduleIndex = 0;
   for (std::size_t index = 0; index < orderedFaults.size(); ++index) {
     const auto [scheduleIndex, labelIndex] = orderedFaults[index];
-    const std::size_t scheduleDelta = index == 0
-        ? scheduleIndex
-        : scheduleIndex - previousScheduleIndex;
-    AppendVarUint(payload, scheduleDelta);
-    AppendVarUint(payload, labelIndex);
+    const std::size_t scheduleDelta = ((index == 0) ? scheduleIndex : scheduleIndex - previousScheduleIndex);
+    ExperimentHelpersAppendVarUint(payload, scheduleDelta);
+    ExperimentHelpersAppendVarUint(payload, labelIndex);
     previousScheduleIndex = scheduleIndex;
   }
 }
 
-////////////////////////////////////////////////////////////
-/// @brief Appends sorted cycle deltas followed by before/after fault lists.
-/// @param payload Destination byte buffer, extended in place.
-/// @param faultConfiguration Configuration to encode without modifying its ordering.
-/// @see WriteCompressedTrialDataBatch
-////////////////////////////////////////////////////////////
-void AppendCompactFaultConfiguration(
+void ExperimentHelpersAppendCompactFaultConfiguration(
     std::vector<std::uint8_t>& payload,
     const SampledFaultConfiguration& faultConfiguration) {
   std::vector<std::uint64_t> cycleIndices;
@@ -184,121 +112,89 @@ void AppendCompactFaultConfiguration(
   }
   std::sort(cycleIndices.begin(), cycleIndices.end());
 
-  AppendVarUint(payload, cycleIndices.size());
+  ExperimentHelpersAppendVarUint(payload, cycleIndices.size());
   std::uint64_t previousCycleIndex = 0;
   for (std::size_t index = 0; index < cycleIndices.size(); ++index) {
     const std::uint64_t cycleIndex = cycleIndices[index];
-    const std::uint64_t cycleDelta = index == 0
-        ? cycleIndex
-        : cycleIndex - previousCycleIndex;
-    AppendVarUint(payload, cycleDelta);
+    const std::uint64_t cycleDelta = ((index == 0) ? cycleIndex : cycleIndex - previousCycleIndex);
+    ExperimentHelpersAppendVarUint(payload, cycleDelta);
     const auto& cycleFaults = faultConfiguration.at(cycleIndex);
-    AppendCompactCycleFaults(payload, cycleFaults.first);
-    AppendCompactCycleFaults(payload, cycleFaults.second);
+    ExperimentHelpersAppendCompactCycleFaults(payload, cycleFaults.first);
+    ExperimentHelpersAppendCompactCycleFaults(payload, cycleFaults.second);
     previousCycleIndex = cycleIndex;
   }
 }
 
-////////////////////////////////////////////////////////////
-/// @brief Decodes the fault list for one side of a cycle.
-/// @param payload Source byte buffer.
-/// @param offset Cursor advanced past the fault list.
-/// @return Parallel schedule-index and label-index vectors.
-/// @throws std::runtime_error For malformed counts, deltas, labels, or truncation.
-////////////////////////////////////////////////////////////
-std::pair<std::vector<std::size_t>, std::vector<std::uint16_t>> ReadCompactCycleFaults(
+std::pair<std::vector<std::size_t>, std::vector<std::uint16_t>> ExperimentHelpersReadCompactCycleFaults(
     const std::vector<std::uint8_t>& payload,
-    std::size_t& offset) {
-  const std::size_t faultCount = ReadSize(payload, offset, "cycle fault count");
+    std::size_t& offset,
+    bool materialize) {
+  const std::size_t faultCount = ExperimentHelpersReadSize(payload, offset, "cycle fault count");
   if (faultCount > payload.size() - offset) {
-    throw std::runtime_error(
-        "Compressed experiment data contains an impossible cycle fault count.");
+    throw std::runtime_error("Compressed experiment data contains an impossible cycle fault count.");
   }
   std::pair<std::vector<std::size_t>, std::vector<std::uint16_t>> cycleFaults;
-  cycleFaults.first.reserve(faultCount);
-  cycleFaults.second.reserve(faultCount);
+  if (materialize)
+    cycleFaults.first.reserve(faultCount);
+  if (materialize)
+    cycleFaults.second.reserve(faultCount);
   std::size_t previousScheduleIndex = 0;
   for (std::size_t index = 0; index < faultCount; ++index) {
-    const std::size_t scheduleDelta = ReadSize(payload, offset, "fault schedule delta");
+    const std::size_t scheduleDelta = ExperimentHelpersReadSize(payload, offset, "fault schedule delta");
     if (index != 0 && scheduleDelta > std::numeric_limits<std::size_t>::max() - previousScheduleIndex) {
-      throw std::runtime_error(
-          "Compressed experiment data contains an overflowing fault schedule index.");
+      throw std::runtime_error("Compressed experiment data contains an overflowing fault schedule index.");
     }
-    const std::size_t scheduleIndex = index == 0
-        ? scheduleDelta
-        : previousScheduleIndex + scheduleDelta;
-    const std::uint64_t labelIndex = ReadVarUint(payload, offset, "fault label index");
+    const std::size_t scheduleIndex = ((index == 0) ? scheduleDelta : previousScheduleIndex + scheduleDelta);
+    const std::uint64_t labelIndex = ExperimentHelpersReadVarUint(payload, offset, "fault label index");
     if (labelIndex > std::numeric_limits<std::uint16_t>::max()) {
-      throw std::runtime_error(
-          "Compressed experiment data contains an oversized fault label index.");
+      throw std::runtime_error("Compressed experiment data contains an oversized fault label index.");
     }
-    cycleFaults.first.push_back(scheduleIndex);
-    cycleFaults.second.push_back(static_cast<std::uint16_t>(labelIndex));
+    if (materialize) {
+      cycleFaults.first.push_back(scheduleIndex);
+      cycleFaults.second.push_back(static_cast<std::uint16_t>(labelIndex));
+    }
     previousScheduleIndex = scheduleIndex;
   }
   return cycleFaults;
 }
 
-////////////////////////////////////////////////////////////
-/// @brief Decodes cycle deltas and both fault lists for one configuration.
-/// @param payload Source byte buffer.
-/// @param offset Cursor advanced past the configuration.
-/// @return Reconstructed configuration keyed by cycle index.
-/// @throws std::runtime_error For malformed input, overflow, or duplicate cycles.
-////////////////////////////////////////////////////////////
-SampledFaultConfiguration ReadCompactFaultConfiguration(
+SampledFaultConfiguration ExperimentHelpersReadCompactFaultConfiguration(
     const std::vector<std::uint8_t>& payload,
-    std::size_t& offset) {
-  const std::size_t cycleCount = ReadSize(payload, offset, "fault-configuration cycle count");
+    std::size_t& offset,
+    bool materialize) {
+  const std::size_t cycleCount = ExperimentHelpersReadSize(payload, offset, "fault-configuration cycle count");
   if (cycleCount > payload.size() - offset) {
-    throw std::runtime_error(
-        "Compressed experiment data contains an impossible cycle count.");
+    throw std::runtime_error("Compressed experiment data contains an impossible cycle count.");
   }
   SampledFaultConfiguration faultConfiguration;
-  faultConfiguration.reserve(cycleCount);
+  if (materialize)
+    faultConfiguration.reserve(cycleCount);
   std::uint64_t previousCycleIndex = 0;
   for (std::size_t index = 0; index < cycleCount; ++index) {
-    const std::uint64_t cycleDelta = ReadVarUint(payload, offset, "fault cycle delta");
+    const std::uint64_t cycleDelta = ExperimentHelpersReadVarUint(payload, offset, "fault cycle delta");
     if (index != 0 && cycleDelta > std::numeric_limits<std::uint64_t>::max() - previousCycleIndex) {
-      throw std::runtime_error(
-          "Compressed experiment data contains an overflowing fault cycle index.");
+      throw std::runtime_error("Compressed experiment data contains an overflowing fault cycle index.");
     }
-    const std::uint64_t cycleIndex = index == 0
-        ? cycleDelta
-        : previousCycleIndex + cycleDelta;
-    auto preCycleFaults = ReadCompactCycleFaults(payload, offset);
-    auto postCycleFaults = ReadCompactCycleFaults(payload, offset);
-    if (!faultConfiguration.emplace(
-            cycleIndex,
-            std::make_pair(std::move(preCycleFaults), std::move(postCycleFaults))).second) {
-      throw std::runtime_error(
-          "Compressed experiment data contains a duplicate fault cycle.");
+    const std::uint64_t cycleIndex = ((index == 0) ? cycleDelta : previousCycleIndex + cycleDelta);
+    auto preCycleFaults = ExperimentHelpersReadCompactCycleFaults(payload, offset, materialize);
+    auto postCycleFaults = ExperimentHelpersReadCompactCycleFaults(payload, offset, materialize);
+    if ((index && cycleDelta == 0) ||
+        (materialize &&
+         !faultConfiguration.emplace(cycleIndex, std::make_pair(std::move(preCycleFaults), std::move(postCycleFaults)))
+              .second)) {
+      throw std::runtime_error("Compressed experiment data contains a duplicate fault cycle.");
     }
     previousCycleIndex = cycleIndex;
   }
   return faultConfiguration;
 }
 
-////////////////////////////////////////////////////////////
-/// @brief Appends a host uint64_t byte count and one Zstandard frame.
-/// @param out Binary output stream positioned at the append location.
-/// @param payload Complete uncompressed batch payload.
-/// @throws std::runtime_error If compression or writing fails.
-////////////////////////////////////////////////////////////
-void WriteCompressedPayload(
-    std::ostream& out,
-    const std::vector<std::uint8_t>& payload) {
+void ExperimentHelpersWriteCompressedPayload(std::ostream& out, const std::vector<std::uint8_t>& payload) {
   std::vector<std::uint8_t> compressed(ZSTD_compressBound(payload.size()));
-  const std::size_t compressedSize = ZSTD_compress(
-      compressed.data(),
-      compressed.size(),
-      payload.data(),
-      payload.size(),
-      zstandardCompressionLevel);
+  const std::size_t compressedSize =
+      ZSTD_compress(compressed.data(), compressed.size(), payload.data(), payload.size(), zstandardCompressionLevel);
   if (ZSTD_isError(compressedSize)) {
-    throw std::runtime_error(
-        "Zstandard compression failed: " +
-        std::string(ZSTD_getErrorName(compressedSize)));
+    throw std::runtime_error("Zstandard compression failed: " + std::string(ZSTD_getErrorName(compressedSize)));
   }
   const std::uint64_t storedCompressedSize = compressedSize;
   out.write(reinterpret_cast<const char*>(&storedCompressedSize), sizeof(storedCompressedSize));
@@ -308,16 +204,7 @@ void WriteCompressedPayload(
   }
 }
 
-////////////////////////////////////////////////////////////
-/// @brief Reads and validates one size-prefixed Zstandard frame.
-/// @param in Binary input stream positioned at a size prefix.
-/// @param payload Destination cleared before reading and filled with decoded bytes.
-/// @return False if the initial peek reports EOF; true after decoding a complete frame.
-/// @throws std::runtime_error For invalid sizes, a malformed frame, or decompression failure.
-////////////////////////////////////////////////////////////
-bool ReadCompressedPayload(
-    std::istream& in,
-    std::vector<std::uint8_t>& payload) {
+bool ExperimentHelpersReadCompressedPayload(std::istream& in, std::vector<std::uint8_t>& payload) {
   payload.clear();
   if (in.peek() == std::char_traits<char>::eof()) {
     return false;
@@ -326,166 +213,157 @@ bool ReadCompressedPayload(
   std::uint64_t storedCompressedSize = 0;
   in.read(reinterpret_cast<char*>(&storedCompressedSize), sizeof(storedCompressedSize));
   if (!in) {
-    throw std::runtime_error(
-        "Compressed experiment data contains a truncated frame-size prefix.");
+    throw std::runtime_error("Compressed experiment data contains a truncated frame-size prefix.");
   }
-  if (storedCompressedSize == 0 ||
-      storedCompressedSize > std::numeric_limits<std::size_t>::max() ||
+  if (storedCompressedSize == 0 || storedCompressedSize > std::numeric_limits<std::size_t>::max() ||
       storedCompressedSize > static_cast<std::uint64_t>(std::numeric_limits<std::streamsize>::max())) {
-    throw std::runtime_error(
-        "Compressed experiment data contains an invalid frame size.");
+    throw std::runtime_error("Compressed experiment data contains an invalid frame size.");
   }
 
   std::vector<std::uint8_t> compressed(static_cast<std::size_t>(storedCompressedSize));
-  in.read(
-      reinterpret_cast<char*>(compressed.data()),
-      static_cast<std::streamsize>(compressed.size()));
+  in.read(reinterpret_cast<char*>(compressed.data()), static_cast<std::streamsize>(compressed.size()));
   if (!in) {
-    throw std::runtime_error(
-        "Compressed experiment data contains a truncated Zstandard frame.");
+    throw std::runtime_error("Compressed experiment data contains a truncated Zstandard frame.");
   }
-  const std::size_t actualFrameSize = ZSTD_findFrameCompressedSize(
-      compressed.data(),
-      compressed.size());
+  const std::size_t actualFrameSize = ZSTD_findFrameCompressedSize(compressed.data(), compressed.size());
   if (ZSTD_isError(actualFrameSize) || actualFrameSize != compressed.size()) {
-    throw std::runtime_error(
-        "Compressed experiment data contains an invalid Zstandard frame.");
+    throw std::runtime_error("Compressed experiment data contains an invalid Zstandard frame.");
   }
-  const unsigned long long decompressedSize = ZSTD_getFrameContentSize(
-      compressed.data(),
-      compressed.size());
-  if (decompressedSize == ZSTD_CONTENTSIZE_ERROR ||
-      decompressedSize == ZSTD_CONTENTSIZE_UNKNOWN ||
+  const unsigned long long decompressedSize = ZSTD_getFrameContentSize(compressed.data(), compressed.size());
+  if (decompressedSize == ZSTD_CONTENTSIZE_ERROR || decompressedSize == ZSTD_CONTENTSIZE_UNKNOWN ||
       decompressedSize > std::numeric_limits<std::size_t>::max()) {
-    throw std::runtime_error(
-        "Compressed experiment data does not contain a valid payload size.");
+    throw std::runtime_error("Compressed experiment data does not contain a valid payload size.");
   }
 
   payload.resize(static_cast<std::size_t>(decompressedSize));
-  const std::size_t decodedSize = ZSTD_decompress(
-      payload.data(),
-      payload.size(),
-      compressed.data(),
-      compressed.size());
+  const std::size_t decodedSize = ZSTD_decompress(payload.data(), payload.size(), compressed.data(), compressed.size());
   if (ZSTD_isError(decodedSize) || decodedSize != payload.size()) {
-    throw std::runtime_error(
-        "Zstandard decompression failed: " +
-        std::string(ZSTD_getErrorName(decodedSize)));
+    throw std::runtime_error("Zstandard decompression failed: " + std::string(ZSTD_getErrorName(decodedSize)));
   }
   return true;
 }
 
-////////////////////////////////////////////////////////////
-/// @brief Rejects bytes remaining after the expected payload has been decoded.
-/// @param payload Decoded byte buffer.
-/// @param offset Cursor expected to equal the payload size.
-/// @throws std::runtime_error If the cursor is not at the payload end.
-////////////////////////////////////////////////////////////
-void RequirePayloadEnd(
-    const std::vector<std::uint8_t>& payload,
-    const std::size_t offset) {
+void ExperimentHelpersRequirePayloadEnd(const std::vector<std::uint8_t>& payload, const std::size_t offset) {
   if (offset != payload.size()) {
-    throw std::runtime_error(
-        "Compressed experiment data contains trailing payload bytes.");
+    throw std::runtime_error("Compressed experiment data contains trailing payload bytes.");
   }
 }
 
-}  // namespace
+std::filesystem::path TrialStorageFile(const std::string& backend, std::size_t faultCount, const std::string& suffix) {
+  if (backend == "StabilizerState") {
+    return std::to_string(faultCount) + "_" + suffix;
+  }
+  return std::filesystem::path("Direct") / ((suffix == "cumulative_stats.bin") ? suffix : "trials_" + suffix);
+}
 
-void WriteCompressedTrialDataBatch(
-    std::ostream& out,
-    const std::vector<TrialData>& trialData) {
+void WriteCompressedTrialDataBatch(std::ostream& out, const std::vector<TrialData>& trialData) {
   std::vector<std::uint8_t> payload;
-  AppendVarUint(payload, trialData.size());
+  ExperimentHelpersAppendVarUint(payload, trialData.size());
   for (const auto& trial : trialData) {
+    AppendPod(payload, trial.randomSeed);
     AppendPod(payload, trial.trialWeight);
     AppendPod(payload, trial.trialExpectation);
     AppendPod(payload, trial.configurationAcceptanceProbability);
-    AppendVarUint(payload, trial.trialFaultConfiguration.size());
+    ExperimentHelpersAppendVarUint(payload, trial.trialFaultConfiguration.size());
     for (const auto& faultConfiguration : trial.trialFaultConfiguration) {
-      AppendCompactFaultConfiguration(payload, faultConfiguration);
+      ExperimentHelpersAppendCompactFaultConfiguration(payload, faultConfiguration);
     }
   }
-  WriteCompressedPayload(out, payload);
+  ExperimentHelpersWriteCompressedPayload(out, payload);
 }
 
 bool ReadCompressedTrialDataBatch(
     std::istream& in,
-    std::vector<TrialData>& trialData) {
+    std::vector<TrialData>& trialData,
+    const std::vector<std::size_t>* selected,
+    std::size_t* recordCount) {
   trialData.clear();
   std::vector<std::uint8_t> payload;
-  if (!ReadCompressedPayload(in, payload)) {
+  if (!ExperimentHelpersReadCompressedPayload(in, payload)) {
     return false;
   }
   std::size_t offset = 0;
-  const std::size_t trialCount = ReadSize(payload, offset, "trial count");
+  const std::size_t trialCount = ExperimentHelpersReadSize(payload, offset, "trial count");
   if (trialCount > payload.size() - offset) {
-    throw std::runtime_error(
-        "Compressed experiment data contains an impossible trial count.");
+    throw std::runtime_error("Compressed experiment data contains an impossible trial count.");
   }
-  trialData.reserve(trialCount);
+  if (recordCount)
+    *recordCount = trialCount;
+  if (selected &&
+      (!std::is_sorted(selected->begin(), selected->end()) ||
+       std::adjacent_find(selected->begin(), selected->end()) != selected->end() ||
+       (!selected->empty() && selected->back() >= trialCount)))
+    throw std::invalid_argument("Invalid selected trial indices.");
+  trialData.reserve(selected ? selected->size() : trialCount);
   for (std::size_t index = 0; index < trialCount; ++index) {
+    const bool materialize = (!selected || std::binary_search(selected->begin(), selected->end(), index));
     TrialData trial;
+    trial.randomSeed = ReadPod<std::uint64_t>(payload, offset, "trial seed");
     trial.trialWeight = ReadPod<double>(payload, offset, "trial weight");
     trial.trialExpectation = ReadPod<double>(payload, offset, "trial expectation");
-    trial.configurationAcceptanceProbability = ReadPod<double>(
-        payload,
-        offset,
-        "configuration acceptance probability");
-    const std::size_t configurationCount = ReadSize(
-        payload,
-        offset,
-        "trial fault-configuration count");
+    trial.configurationAcceptanceProbability = ReadPod<double>(payload, offset, "configuration acceptance probability");
+    const std::size_t configurationCount =
+        ExperimentHelpersReadSize(payload, offset, "trial fault-configuration count");
     if (configurationCount > payload.size() - offset) {
-      throw std::runtime_error(
-          "Compressed experiment data contains an impossible trial configuration count.");
+      throw std::runtime_error("Compressed experiment data contains an impossible trial configuration count.");
     }
-    trial.trialFaultConfiguration.reserve(configurationCount);
-    for (std::size_t configurationIndex = 0;
-         configurationIndex < configurationCount;
-         ++configurationIndex) {
-      trial.trialFaultConfiguration.push_back(
-          ReadCompactFaultConfiguration(payload, offset));
+    if (materialize)
+      trial.trialFaultConfiguration.reserve(configurationCount);
+    for (std::size_t configurationIndex = 0; configurationIndex < configurationCount; ++configurationIndex) {
+      auto configuration = ExperimentHelpersReadCompactFaultConfiguration(payload, offset, materialize);
+      if (materialize)
+        trial.trialFaultConfiguration.push_back(std::move(configuration));
     }
-    trialData.push_back(std::move(trial));
+    if (materialize)
+      trialData.push_back(std::move(trial));
   }
-  RequirePayloadEnd(payload, offset);
+  ExperimentHelpersRequirePayloadEnd(payload, offset);
   return true;
 }
 
 void WriteCompressedRejectedConfigurationBatch(
     std::ostream& out,
-    const std::vector<SampledFaultConfiguration>& configurations) {
+    const std::vector<RejectedTrialData>& configurations) {
   std::vector<std::uint8_t> payload;
-  AppendVarUint(payload, configurations.size());
+  ExperimentHelpersAppendVarUint(payload, configurations.size());
   for (const auto& configuration : configurations) {
-    AppendCompactFaultConfiguration(payload, configuration);
+    AppendPod(payload, configuration.randomSeed);
+    ExperimentHelpersAppendCompactFaultConfiguration(payload, configuration.faultConfiguration);
   }
-  WriteCompressedPayload(out, payload);
+  ExperimentHelpersWriteCompressedPayload(out, payload);
 }
 
 bool ReadCompressedRejectedConfigurationBatch(
     std::istream& in,
-    std::vector<SampledFaultConfiguration>& configurations) {
+    std::vector<RejectedTrialData>& configurations,
+    const std::vector<std::size_t>* selected,
+    std::size_t* recordCount) {
   configurations.clear();
   std::vector<std::uint8_t> payload;
-  if (!ReadCompressedPayload(in, payload)) {
+  if (!ExperimentHelpersReadCompressedPayload(in, payload)) {
     return false;
   }
   std::size_t offset = 0;
-  const std::size_t configurationCount = ReadSize(
-      payload,
-      offset,
-      "rejected-configuration count");
+  const std::size_t configurationCount = ExperimentHelpersReadSize(payload, offset, "rejected-configuration count");
   if (configurationCount > payload.size() - offset) {
-    throw std::runtime_error(
-        "Compressed experiment data contains an impossible rejected-configuration count.");
+    throw std::runtime_error("Compressed experiment data contains an impossible rejected-configuration count.");
   }
-  configurations.reserve(configurationCount);
+  if (recordCount)
+    *recordCount = configurationCount;
+  if (selected &&
+      (!std::is_sorted(selected->begin(), selected->end()) ||
+       std::adjacent_find(selected->begin(), selected->end()) != selected->end() ||
+       (!selected->empty() && selected->back() >= configurationCount)))
+    throw std::invalid_argument("Invalid selected rejected-trial indices.");
+  configurations.reserve(selected ? selected->size() : configurationCount);
   for (std::size_t index = 0; index < configurationCount; ++index) {
-    configurations.push_back(ReadCompactFaultConfiguration(payload, offset));
+    const auto seed = ReadPod<std::uint64_t>(payload, offset, "rejected trial seed");
+    const bool materialize = (!selected || std::binary_search(selected->begin(), selected->end(), index));
+    auto faults = ExperimentHelpersReadCompactFaultConfiguration(payload, offset, materialize);
+    if (materialize)
+      configurations.push_back({std::move(faults), seed});
   }
-  RequirePayloadEnd(payload, offset);
+  ExperimentHelpersRequirePayloadEnd(payload, offset);
   return true;
 }
 
@@ -499,16 +377,33 @@ void AccumulateExperimentStats(
   stats.totalSqrWeightSum += trialWeight * trialWeight;
   stats.totalWeightExpectSum += trialWeight * trialExpectation;
   stats.totalSqrWeightExpectSum += trialWeight * trialWeight * trialExpectation;
-  stats.totalSqrWeightSqrExpectSum +=
-      trialWeight * trialWeight * trialExpectation * trialExpectation;
+  stats.totalSqrWeightSqrExpectSum += trialWeight * trialWeight * trialExpectation * trialExpectation;
   stats.totalNumTrials += trialCountContribution;
   stats.totalExpectationSum += trialExpectation * trialCountContribution;
   stats.totalConfigurationAttempts += configurationAttemptContribution;
+  if (trialCountContribution > 0.0) {
+    stats.minimumTrialExpectation = std::min(stats.minimumTrialExpectation, trialExpectation);
+    stats.maximumTrialExpectation = std::max(stats.maximumTrialExpectation, trialExpectation);
+  }
 }
 
-void WriteExperimentStatsToFile(
-    const std::filesystem::path& path,
-    const ExperimentStats& data) {
+std::optional<double> GetConstantTrialExpectation(const ExperimentStats& stats) {
+  if (stats.totalNumTrials > 0.0 && stats.minimumTrialExpectation == stats.maximumTrialExpectation &&
+      (std::bit_cast<std::uint64_t>(stats.minimumTrialExpectation) & 0x7ff0000000000000ULL) != 0x7ff0000000000000ULL) {
+    return stats.minimumTrialExpectation;
+  }
+  return std::nullopt;
+}
+
+std::tuple<double, double, double, double> ComputeNISEstimators(const ExperimentStats& stats, double confidenceLevel) {
+  if (const auto constant = GetConstantTrialExpectation(stats)) {
+    return {*constant, 0.0, *constant, *constant};
+  }
+  return ComputeNISEstimators(stats.totalWeightSum, stats.totalWeightExpectSum, stats.totalSqrWeightExpectSum,
+                              stats.totalSqrWeightSqrExpectSum, stats.totalSqrWeightSum, confidenceLevel);
+}
+
+void WriteExperimentStatsToFile(const std::filesystem::path& path, const ExperimentStats& data) {
   std::ofstream fout(path, std::ios::binary);
   if (!fout.is_open()) {
     throw std::runtime_error("WriteExperimentStatsToFile - Failed to open file: " + path.string());
@@ -522,6 +417,8 @@ void WriteExperimentStatsToFile(
   fout.write(reinterpret_cast<const char*>(&data.totalNumTrials), sizeof(double));
   fout.write(reinterpret_cast<const char*>(&data.totalExpectationSum), sizeof(double));
   fout.write(reinterpret_cast<const char*>(&data.totalConfigurationAttempts), sizeof(double));
+  fout.write(reinterpret_cast<const char*>(&data.minimumTrialExpectation), sizeof(double));
+  fout.write(reinterpret_cast<const char*>(&data.maximumTrialExpectation), sizeof(double));
 }
 
 ExperimentStats ReadExperimentStatsFromFile(const std::filesystem::path& path) {
@@ -530,13 +427,9 @@ ExperimentStats ReadExperimentStatsFromFile(const std::filesystem::path& path) {
     throw std::runtime_error("ReadExperimentStatsFromFile - Failed to open file: " + path.string());
   }
 
-  constexpr std::uintmax_t legacyBatchStatsFileSize = 6 * sizeof(double);
-  constexpr std::uintmax_t legacyConfigurationAttemptStatsFileSize = 7 * sizeof(double);
-  constexpr std::uintmax_t currentStatsFileSize = 8 * sizeof(double);
+  constexpr std::uintmax_t currentStatsFileSize = 10 * sizeof(double);
   const std::uintmax_t statsFileSize = std::filesystem::file_size(path);
-  if (statsFileSize != legacyBatchStatsFileSize &&
-      statsFileSize != legacyConfigurationAttemptStatsFileSize &&
-      statsFileSize != currentStatsFileSize) {
+  if (statsFileSize != currentStatsFileSize) {
     throw std::runtime_error("ReadExperimentStatsFromFile - Unexpected stats file size: " + path.string());
   }
 
@@ -547,20 +440,14 @@ ExperimentStats ReadExperimentStatsFromFile(const std::filesystem::path& path) {
   fin.read(reinterpret_cast<char*>(&data.totalSqrWeightExpectSum), sizeof(double));
   fin.read(reinterpret_cast<char*>(&data.totalSqrWeightSqrExpectSum), sizeof(double));
   fin.read(reinterpret_cast<char*>(&data.totalNumTrials), sizeof(double));
-  if (statsFileSize == legacyBatchStatsFileSize) {
-    data.totalExpectationSum = std::numeric_limits<double>::quiet_NaN();
-  } else if (statsFileSize == legacyConfigurationAttemptStatsFileSize) {
-    fin.read(reinterpret_cast<char*>(&data.totalConfigurationAttempts), sizeof(double));
-    data.totalExpectationSum = std::numeric_limits<double>::quiet_NaN();
-  } else if (statsFileSize == currentStatsFileSize) {
-    fin.read(reinterpret_cast<char*>(&data.totalExpectationSum), sizeof(double));
-    fin.read(reinterpret_cast<char*>(&data.totalConfigurationAttempts), sizeof(double));
-  }
+  fin.read(reinterpret_cast<char*>(&data.totalExpectationSum), sizeof(double));
+  fin.read(reinterpret_cast<char*>(&data.totalConfigurationAttempts), sizeof(double));
+  fin.read(reinterpret_cast<char*>(&data.minimumTrialExpectation), sizeof(double));
+  fin.read(reinterpret_cast<char*>(&data.maximumTrialExpectation), sizeof(double));
   return data;
 }
 
-ExperimentStats SumExperimentStats(
-    const std::vector<ExperimentStats>& stats) {
+ExperimentStats SumExperimentStats(const std::vector<ExperimentStats>& stats) {
   ExperimentStats total;
   for (const auto& stat : stats) {
     total.totalWeightSum += stat.totalWeightSum;
@@ -571,6 +458,10 @@ ExperimentStats SumExperimentStats(
     total.totalNumTrials += stat.totalNumTrials;
     total.totalExpectationSum += stat.totalExpectationSum;
     total.totalConfigurationAttempts += stat.totalConfigurationAttempts;
+    if (stat.totalNumTrials > 0.0) {
+      total.minimumTrialExpectation = std::min(total.minimumTrialExpectation, stat.minimumTrialExpectation);
+      total.maximumTrialExpectation = std::max(total.maximumTrialExpectation, stat.maximumTrialExpectation);
+    }
   }
   return total;
 }
@@ -603,6 +494,8 @@ void WriteStratifiedRejectionResults(
       out.write(reinterpret_cast<const char*>(&stats.totalNumTrials), sizeof(double));
       out.write(reinterpret_cast<const char*>(&stats.totalExpectationSum), sizeof(double));
       out.write(reinterpret_cast<const char*>(&stats.totalConfigurationAttempts), sizeof(double));
+      out.write(reinterpret_cast<const char*>(&stats.minimumTrialExpectation), sizeof(double));
+      out.write(reinterpret_cast<const char*>(&stats.maximumTrialExpectation), sizeof(double));
     }
   }
 }
@@ -630,8 +523,7 @@ bool StratifiedResultsFileMatchesStatsValueCount(
     if (!probe) {
       return false;
     }
-    const auto recordSize = static_cast<std::streamoff>(
-        sizeof(std::size_t) + statsValueCount * sizeof(double));
+    const auto recordSize = static_cast<std::streamoff>(sizeof(std::size_t) + statsValueCount * sizeof(double));
     const auto skipSize = static_cast<std::streamoff>(innerSize) * recordSize;
     probe.seekg(skipSize, std::ios::cur);
     if (!probe) {
@@ -642,13 +534,9 @@ bool StratifiedResultsFileMatchesStatsValueCount(
   return probe.tellg() == fileSize;
 }
 
-std::size_t StratifiedResultsStatsValueCount(
-    const std::filesystem::path& filename) {
-  if (StratifiedResultsFileMatchesStatsValueCount(filename, 8)) {
-    return 8;
-  }
-  if (StratifiedResultsFileMatchesStatsValueCount(filename, 7)) {
-    return 7;
+std::size_t StratifiedResultsStatsValueCount(const std::filesystem::path& filename) {
+  if (StratifiedResultsFileMatchesStatsValueCount(filename, 10)) {
+    return 10;
   }
   throw std::runtime_error("ReadStratifiedRejectionResults: Unexpected stats file size: " + filename.string());
 }
@@ -661,7 +549,7 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> ReadStratifiedRej
   }
 
   std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> allResults;
-  const std::size_t statsValueCount = StratifiedResultsStatsValueCount(filename);
+  StratifiedResultsStatsValueCount(filename);
 
   std::size_t outerSize = 0;
   in.read(reinterpret_cast<char*>(&outerSize), sizeof(std::size_t));
@@ -685,13 +573,10 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> ReadStratifiedRej
       in.read(reinterpret_cast<char*>(&stats.totalSqrWeightExpectSum), sizeof(double));
       in.read(reinterpret_cast<char*>(&stats.totalSqrWeightSqrExpectSum), sizeof(double));
       in.read(reinterpret_cast<char*>(&stats.totalNumTrials), sizeof(double));
-      if (statsValueCount == 7) {
-        in.read(reinterpret_cast<char*>(&stats.totalConfigurationAttempts), sizeof(double));
-        stats.totalExpectationSum = std::numeric_limits<double>::quiet_NaN();
-      } else {
-        in.read(reinterpret_cast<char*>(&stats.totalExpectationSum), sizeof(double));
-        in.read(reinterpret_cast<char*>(&stats.totalConfigurationAttempts), sizeof(double));
-      }
+      in.read(reinterpret_cast<char*>(&stats.totalExpectationSum), sizeof(double));
+      in.read(reinterpret_cast<char*>(&stats.totalConfigurationAttempts), sizeof(double));
+      in.read(reinterpret_cast<char*>(&stats.minimumTrialExpectation), sizeof(double));
+      in.read(reinterpret_cast<char*>(&stats.maximumTrialExpectation), sizeof(double));
 
       allResults[lane][faultCount] = stats;
     }
@@ -709,8 +594,7 @@ double EvaluateFixedAsymptoteLogistic(
     const double steepnessG) {
   const double transitionedFaultCount = std::max(0.0, shiftedFaultCount - shiftB);
   const double transitionPower = std::pow(transitionedFaultCount / scaleC, steepnessG);
-  const double logisticValue =
-      asymptoteBottom + (asymptoteTop - asymptoteBottom) / (1.0 + transitionPower);
+  const double logisticValue = asymptoteBottom + (asymptoteTop - asymptoteBottom) / (1.0 + transitionPower);
   return std::clamp(logisticValue, 0.0, 1.0);
 }
 
@@ -720,73 +604,118 @@ void LogisticFixedAsymptotes(
     double& ordinate,
     void* context) {
   auto* asymptotes = static_cast<double*>(context);
-  ordinate = EvaluateFixedAsymptoteLogistic(
-      abscissa[0],
-      asymptotes[0],
-      asymptotes[1],
-      coeffs[0],
-      coeffs[1],
-      coeffs[2]);
+  ordinate = EvaluateFixedAsymptoteLogistic(abscissa[0], asymptotes[0], asymptotes[1], coeffs[0], coeffs[1], coeffs[2]);
 }
 
-void ProjectedOrderFitContext::SetProjectedFaultDistributions(
-    const std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>>& distributions) {
-  decltype(preparedFaultDistributions) preparedDistributions;
-  preparedDistributions.reserve(distributions.size());
+double GetFaultProbabilityScalingExponent(
+    const std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>>& projectedFaultDistributions) {
+  std::vector<double> logChannelInfidelities;
+  std::vector<double> logExpectedFaultCounts;
+  std::vector<double> laneWeights;
+  logChannelInfidelities.reserve(projectedFaultDistributions.size());
+  logExpectedFaultCounts.reserve(projectedFaultDistributions.size());
+  laneWeights.reserve(projectedFaultDistributions.size());
 
-  for (const auto& [channelInfidelity, faultDistribution] : distributions) {
-    if (!std::isfinite(channelInfidelity)) {
-      throw std::runtime_error("ProjectedOrderFitContext: non-finite channel infidelity");
+  for (const auto& [channelInfidelity, faultDistribution] : projectedFaultDistributions) {
+    if (!std::isfinite(channelInfidelity) || channelInfidelity < 0.0) {
+      throw std::runtime_error("GetFaultProbabilityScalingExponent: invalid channel infidelity");
     }
     if (!(channelInfidelity > 0.0)) {
       continue;
     }
 
-    double probabilitySum = 0.0;
     double expectedFaultCount = 0.0;
-    std::vector<std::pair<std::size_t, double>> nonzeroProbabilities;
+    double probabilitySum = 0.0;
     for (const auto& [faultCount, probability] : faultDistribution) {
       if (!std::isfinite(probability) || probability < 0.0) {
-        throw std::runtime_error("ProjectedOrderFitContext: invalid fault probability");
+        throw std::runtime_error("GetFaultProbabilityScalingExponent: invalid fault probability");
       }
-      if (probability == 0.0) {
-        continue;
-      }
-      nonzeroProbabilities.emplace_back(faultCount, probability);
+      expectedFaultCount += faultCount * probability;
       probabilitySum += probability;
-      expectedFaultCount += probability * faultCount;
+    }
+    if (!std::isfinite(expectedFaultCount) || std::abs(probabilitySum - 1.0) > 1e-8) {
+      throw std::runtime_error("GetFaultProbabilityScalingExponent: distribution must be normalized");
+    }
+    if (!(expectedFaultCount > 0.0)) {
+      continue;
     }
 
-    if (!std::isfinite(probabilitySum) || std::abs(probabilitySum - 1.0) > 1e-8) {
-      throw std::runtime_error("ProjectedOrderFitContext: invalid probability sum");
-    }
-    preparedDistributions.emplace_back(
-        std::log(channelInfidelity),
-        std::exp(-expectedFaultCount),
-        std::move(nonzeroProbabilities));
+    const double laneWeight = std::exp(-expectedFaultCount);
+    logChannelInfidelities.push_back(std::log(channelInfidelity));
+    logExpectedFaultCounts.push_back(std::log(expectedFaultCount));
+    laneWeights.push_back(laneWeight);
   }
 
-  preparedFaultDistributions = std::move(preparedDistributions);
+  if (logChannelInfidelities.size() < 2) {
+    return 0.0;
+  }
+
+  const double maximumLaneWeight = *std::max_element(laneWeights.begin(), laneWeights.end());
+  if (!(maximumLaneWeight > 0.0)) {
+    return 0.0;
+  }
+  for (double& laneWeight : laneWeights) {
+    laneWeight /= maximumLaneWeight;
+  }
+
+  const double laneWeightSum = std::accumulate(laneWeights.begin(), laneWeights.end(), 0.0);
+  if (!(laneWeightSum > 0.0)) {
+    return 0.0;
+  }
+
+  double weightedLogChannelMean = 0.0;
+  double weightedLogFaultMean = 0.0;
+  for (std::size_t laneIndex = 0; laneIndex < laneWeights.size(); ++laneIndex) {
+    weightedLogChannelMean += laneWeights[laneIndex] * logChannelInfidelities[laneIndex];
+    weightedLogFaultMean += laneWeights[laneIndex] * logExpectedFaultCounts[laneIndex];
+  }
+  weightedLogChannelMean /= laneWeightSum;
+  weightedLogFaultMean /= laneWeightSum;
+
+  double weightedCovariance = 0.0;
+  double weightedChannelVariance = 0.0;
+  for (std::size_t laneIndex = 0; laneIndex < laneWeights.size(); ++laneIndex) {
+    const double centeredChannel = logChannelInfidelities[laneIndex] - weightedLogChannelMean;
+    const double centeredFaultCount = logExpectedFaultCounts[laneIndex] - weightedLogFaultMean;
+    weightedCovariance += laneWeights[laneIndex] * centeredChannel * centeredFaultCount;
+    weightedChannelVariance += laneWeights[laneIndex] * centeredChannel * centeredChannel;
+  }
+
+  if (!(weightedChannelVariance > std::numeric_limits<double>::epsilon())) {
+    return 0.0;
+  }
+
+  const double scalingExponent = weightedCovariance / weightedChannelVariance;
+  return (std::isfinite(scalingExponent) && (scalingExponent > 0.0)) ? scalingExponent : 0.0;
 }
 
-void ProjectedOrderLogisticObjective(
+double LogisticPeakSlope(const double steepness) {
+  if (!std::isfinite(steepness) || steepness <= 1.0) {
+    throw std::runtime_error("LogisticPeakSlope: steepness must be finite and greater than one");
+  }
+  const double ratio = (steepness - 1.0) / (steepness + 1.0);
+  return (steepness + 1.0) * (steepness + 1.0) / (4.0 * steepness) *
+         std::pow(ratio, (steepness - 1.0) / steepness);
+}
+
+void BoundedLogisticObjective(
     const alglib::real_1d_array& parameters,
     alglib::real_1d_array& values,
     void* context) {
-  const auto* fitContext = static_cast<const ProjectedOrderFitContext*>(context);
+  const auto* fitContext = static_cast<const BoundedLogisticFitContext*>(context);
   fitContext->Evaluate(parameters, values, nullptr);
 }
 
-void ProjectedOrderLogisticJacobian(
+void BoundedLogisticJacobian(
     const alglib::real_1d_array& parameters,
     alglib::real_1d_array& values,
     alglib::real_2d_array& jacobian,
     void* context) {
-  const auto* fitContext = static_cast<const ProjectedOrderFitContext*>(context);
+  const auto* fitContext = static_cast<const BoundedLogisticFitContext*>(context);
   fitContext->Evaluate(parameters, values, &jacobian);
 }
 
-void ProjectedOrderFitContext::Evaluate(
+void BoundedLogisticFitContext::Evaluate(
     const alglib::real_1d_array& parameters,
     alglib::real_1d_array& values,
     alglib::real_2d_array* jacobian) const {
@@ -795,171 +724,50 @@ void ProjectedOrderFitContext::Evaluate(
   const double scaleC = parameters[1];
   const double steepnessG = parameters[2];
 
-  if (!std::isfinite(shiftB) || !std::isfinite(scaleC) || !std::isfinite(steepnessG) ||
-      scaleC <= 0.0 || steepnessG <= 0.0) {
-    throw std::runtime_error("ProjectedOrderLogisticObjective: invalid logistic parameters");
+  if (!std::isfinite(shiftB) || !std::isfinite(scaleC) || !std::isfinite(steepnessG) || scaleC <= 0.0 ||
+      steepnessG <= 0.0) {
+    throw std::runtime_error("BoundedLogisticObjective: invalid logistic parameters");
   }
 
-  std::vector<double> logChannelInfidelities;
-  std::vector<double> logLogicalInfidelities;
-  std::vector<double> orderWeights;
-  logChannelInfidelities.reserve(fitContext->preparedFaultDistributions.size());
-  logLogicalInfidelities.reserve(fitContext->preparedFaultDistributions.size());
-  orderWeights.reserve(fitContext->preparedFaultDistributions.size());
-  std::vector<double> lossFractions;
-  std::vector<std::array<double, 3>> lossGradients;
-  std::vector<std::array<double, 3>> logLogicalGradients;
-  const double logScaleC = jacobian ? std::log(scaleC) : 0.0;
+  if (faultCounts.size() != observedFidelities.size() ||
+      faultCounts.size() != squaredResidualWeights.size() ||
+      !std::isfinite(minimumScaleFactor) || minimumScaleFactor < 0.0 ||
+      !std::isfinite(endpointExcessLimit) || endpointExcessLimit <= 0.0) {
+    throw std::runtime_error("BoundedLogisticObjective: invalid fit inputs");
+  }
   if (jacobian) {
-    logLogicalGradients.reserve(preparedFaultDistributions.size());
     for (int row = 0; row < 3; ++row) {
       for (int column = 0; column < 3; ++column) {
         (*jacobian)[row][column] = 0.0;
       }
     }
   }
-
-  for (const auto& [logChannelInfidelity, orderWeight, faultDistribution] : fitContext->preparedFaultDistributions) {
-    double logicalInfidelity = 0.0;
-    std::array<double, 3> logicalGradient{};
-    for (const auto& [faultCount, probability] : faultDistribution) {
-      const double transitionedFaultCount = (faultCount > fitContext->shiftFaultCountLeft)
-          ? std::max(0.0, faultCount - fitContext->shiftFaultCountLeft - shiftB)
-          : 0.0;
-      if (transitionedFaultCount > 0.0) {
-        if (faultCount >= lossFractions.size()) {
-          if (faultCount >= lossFractions.max_size()) {
-            throw std::length_error("ProjectedOrderLogisticObjective: fault count exceeds lookup capacity");
-          }
-          lossFractions.resize(faultCount + 1, -1.0);
-          if (jacobian) {
-            lossGradients.resize(faultCount + 1);
-          }
-        }
-        double& lossFraction = lossFractions[faultCount];
-        if (lossFraction < 0.0) {
-          const double transitionPower = std::pow(scaleC / transitionedFaultCount, steepnessG);
-          lossFraction = 1.0 / (1.0 + transitionPower);
-          if (jacobian && lossFraction > 0.0) {
-            const double slopeFactor = lossFraction * (transitionPower / (1.0 + transitionPower));
-            lossGradients[faultCount] = {
-                -slopeFactor * (steepnessG / transitionedFaultCount),
-                -slopeFactor * (steepnessG / scaleC),
-                slopeFactor * (std::log(transitionedFaultCount) - logScaleC)};
-          }
-        }
-        logicalInfidelity += probability * (fitContext->asymptoteTop - fitContext->asymptoteBottom) * lossFraction;
-        if (jacobian) {
-          for (int column = 0; column < 3; ++column) {
-            logicalGradient[column] += probability * (asymptoteTop - asymptoteBottom) * lossGradients[faultCount][column];
-          }
-        }
-      }
-    }
-
-    if (!std::isfinite(logicalInfidelity) || logicalInfidelity < 0.0) {
-      throw std::runtime_error("ProjectedOrderLogisticObjective: invalid projected infidelity");
-    }
-    if (logicalInfidelity == 0.0) {
-      continue;
-    }
-    logChannelInfidelities.push_back(logChannelInfidelity);
-    logLogicalInfidelities.push_back(std::log(logicalInfidelity));
-    orderWeights.push_back(orderWeight);
-    if (jacobian) {
-      for (double& derivative : logicalGradient) {
-        derivative /= logicalInfidelity;
-      }
-      logLogicalGradients.push_back(logicalGradient);
-    }
+  const double minimumScale =
+      ((minimumScaleFactor > 0.0) ? minimumScaleFactor * LogisticPeakSlope(steepnessG) : 0.0);
+  if (jacobian && minimumScaleFactor > 0.0) {
+    (*jacobian)[1][1] = -minimumScale / (scaleC * scaleC);
+    (*jacobian)[1][2] =
+        minimumScale / scaleC *
+        (1.0 / steepnessG +
+         std::log((steepnessG - 1.0) / (steepnessG + 1.0)) / (steepnessG * steepnessG));
   }
-
-  const double maximumOrderWeight = orderWeights.empty()
-      ? 0.0
-      : *std::max_element(orderWeights.begin(), orderWeights.end());
-  if (maximumOrderWeight > 0.0) {
-    for (double& orderWeight : orderWeights) {
-      orderWeight /= maximumOrderWeight;
-    }
-  }
-
-  double orderWeightSum = 0.0;
-  double weightedLogChannelMean = 0.0;
-  double weightedLogLogicalMean = 0.0;
-  for (std::size_t laneIndex = 0; laneIndex < logChannelInfidelities.size(); ++laneIndex) {
-    orderWeightSum += orderWeights[laneIndex];
-    weightedLogChannelMean += orderWeights[laneIndex] * logChannelInfidelities[laneIndex];
-    weightedLogLogicalMean += orderWeights[laneIndex] * logLogicalInfidelities[laneIndex];
-  }
-
-  double projectedOrder = 0.0;
-  if ((logChannelInfidelities.size() >= 2) && (orderWeightSum > 0.0)) {
-    weightedLogChannelMean /= orderWeightSum;
-    weightedLogLogicalMean /= orderWeightSum;
-    double weightedCovariance = 0.0;
-    double weightedChannelVariance = 0.0;
-    for (std::size_t laneIndex = 0; laneIndex < logChannelInfidelities.size(); ++laneIndex) {
-      const double centeredChannel =
-          logChannelInfidelities[laneIndex] - weightedLogChannelMean;
-      const double centeredLogical =
-          logLogicalInfidelities[laneIndex] - weightedLogLogicalMean;
-      weightedCovariance += orderWeights[laneIndex] * centeredChannel * centeredLogical;
-      weightedChannelVariance += orderWeights[laneIndex] * centeredChannel * centeredChannel;
-    }
-    if (weightedChannelVariance > std::numeric_limits<double>::epsilon()) {
-      projectedOrder = weightedCovariance / weightedChannelVariance;
-      if (jacobian) {
-        for (std::size_t laneIndex = 0; laneIndex < logChannelInfidelities.size(); ++laneIndex) {
-          const double centeredChannel = logChannelInfidelities[laneIndex] - weightedLogChannelMean;
-          for (int column = 0; column < 3; ++column) {
-            (*jacobian)[1][column] += orderWeights[laneIndex] * centeredChannel * logLogicalGradients[laneIndex][column];
-          }
-        }
-        for (int column = 0; column < 3; ++column) {
-          (*jacobian)[1][column] /= weightedChannelVariance * projectedOrderTolerance;
-        }
-      }
-    }
-  }
-
-  ////////////////////////////////////////////////////////////
-  /// FidelityGradient takes a fault count shifted past the ideal low-fault region and its
-  /// evaluated, clamped fidelity. It returns derivatives in `{B, C, G}` order, with zeros
-  /// on inactive or clipped branches.
-  ////////////////////////////////////////////////////////////
-  const auto FidelityGradient = [&](double shiftedFaultCount, double fidelity) {
-    std::array<double, 3> gradient{};
-    const double transitionedFaultCount = shiftedFaultCount - shiftB;
-    if (transitionedFaultCount > 0.0 && fidelity > 0.0 && fidelity < 1.0) {
-      const double transitionPower = std::pow(transitionedFaultCount / scaleC, steepnessG);
-      if (std::isfinite(transitionPower)) {
-        const double slopeFactor = (asymptoteTop - asymptoteBottom) *
-            (transitionPower / (1.0 + transitionPower)) / (1.0 + transitionPower);
-        gradient = {
-            slopeFactor * (steepnessG / transitionedFaultCount),
-            slopeFactor * (steepnessG / scaleC),
-            -slopeFactor * (std::log(transitionedFaultCount) - logScaleC)};
-      }
-    }
-    return gradient;
-  };
 
   double dataObjective = 0.0;
   for (std::size_t rowIndex = 0; rowIndex < fitContext->faultCounts.size(); ++rowIndex) {
     const std::size_t faultCount = fitContext->faultCounts[rowIndex];
-    const double fittedFidelity = (faultCount <= fitContext->shiftFaultCountLeft)
-        ? fitContext->asymptoteTop
-        : EvaluateFixedAsymptoteLogistic(
-              faultCount - fitContext->shiftFaultCountLeft,
-              fitContext->asymptoteTop,
-              fitContext->asymptoteBottom,
-              shiftB,
-              scaleC,
-              steepnessG);
+    const double fittedFidelity =
+        ((faultCount <= fitContext->idealFaultCount) ? fitContext->asymptoteTop
+                                                         : EvaluateFixedAsymptoteLogistic(
+                                                               faultCount - fitContext->idealFaultCount,
+                                                               fitContext->asymptoteTop,
+                                                               fitContext->asymptoteBottom,
+                                                               shiftB,
+                                                               scaleC,
+                                                               steepnessG));
     const double residual = fittedFidelity - fitContext->observedFidelities[rowIndex];
     dataObjective += fitContext->squaredResidualWeights[rowIndex] * residual * residual;
-    if (jacobian && faultCount > shiftFaultCountLeft) {
-      const auto gradient = FidelityGradient(faultCount - shiftFaultCountLeft, fittedFidelity);
+    if (jacobian && faultCount > idealFaultCount) {
+      const auto gradient = GetLogisticGradient(*this, faultCount, Eigen::Vector3d(shiftB, scaleC, steepnessG));
       for (int column = 0; column < 3; ++column) {
         (*jacobian)[0][column] += 2.0 * squaredResidualWeights[rowIndex] * residual * gradient[column];
       }
@@ -968,24 +776,16 @@ void ProjectedOrderFitContext::Evaluate(
 
   double endpointExcess = 0.0;
   const double transitionAmplitude = fitContext->asymptoteTop - fitContext->asymptoteBottom;
-  if (fitContext->enforceEndpoint &&
-      (std::abs(transitionAmplitude) > std::numeric_limits<double>::epsilon())) {
-    const double shiftedEndpoint = (fitContext->endpointFaultCount > fitContext->shiftFaultCountLeft)
-        ? fitContext->endpointFaultCount - fitContext->shiftFaultCountLeft
-        : 0.0;
+  if (fitContext->enforceEndpoint && (std::abs(transitionAmplitude) > std::numeric_limits<double>::epsilon())) {
+    const double shiftedEndpoint =
+        ((fitContext->endpointFaultCount > fitContext->idealFaultCount)
+             ? fitContext->endpointFaultCount - fitContext->idealFaultCount
+             : 0.0);
     const double endpointFidelity = EvaluateFixedAsymptoteLogistic(
-        shiftedEndpoint,
-        fitContext->asymptoteTop,
-        fitContext->asymptoteBottom,
-        shiftB,
-        scaleC,
-        steepnessG);
-    endpointExcess = std::clamp(
-        (endpointFidelity - fitContext->asymptoteBottom) / transitionAmplitude,
-        0.0,
-        1.0);
+        shiftedEndpoint, fitContext->asymptoteTop, fitContext->asymptoteBottom, shiftB, scaleC, steepnessG);
+    endpointExcess = std::clamp((endpointFidelity - fitContext->asymptoteBottom) / transitionAmplitude, 0.0, 1.0);
     if (jacobian && endpointExcess > 0.0 && endpointExcess < 1.0) {
-      const auto gradient = FidelityGradient(shiftedEndpoint, endpointFidelity);
+      const auto gradient = GetLogisticGradient(*this, endpointFaultCount, Eigen::Vector3d(shiftB, scaleC, steepnessG));
       for (int column = 0; column < 3; ++column) {
         (*jacobian)[2][column] = gradient[column] / transitionAmplitude / endpointExcessLimit;
       }
@@ -993,14 +793,13 @@ void ProjectedOrderFitContext::Evaluate(
   }
 
   values[0] = dataObjective;
-  values[1] =
-      (projectedOrder - fitContext->targetOrder) / fitContext->projectedOrderTolerance;
+  values[1] = minimumScale / scaleC;
   values[2] = endpointExcess / fitContext->endpointExcessLimit;
   if (jacobian) {
     for (int row = 0; row < 3; ++row) {
       for (int column = 0; column < 3; ++column) {
         if (!std::isfinite((*jacobian)[row][column])) {
-          throw std::runtime_error("ProjectedOrderLogisticJacobian: non-finite derivative");
+          throw std::runtime_error("BoundedLogisticJacobian: non-finite derivative");
         }
       }
     }
@@ -1014,71 +813,383 @@ void ValidateConfidenceBandContainsMean(
     const double lowerCI,
     const double upperCI) {
   constexpr double tolerance = 1e-12;
-  if (!std::isfinite(mean) || !std::isfinite(lowerCI) || !std::isfinite(upperCI) ||
-      lowerCI > upperCI + tolerance ||
-      mean < lowerCI - tolerance ||
-      mean > upperCI + tolerance) {
+  if (!std::isfinite(mean) || !std::isfinite(lowerCI) || !std::isfinite(upperCI) || lowerCI > upperCI + tolerance ||
+      mean < lowerCI - tolerance || mean > upperCI + tolerance) {
     std::ostringstream message;
-    message << context
-            << ": invalid confidence band at fault count " << faultCount
-            << " (mean=" << mean
-            << ", lowerCI=" << lowerCI
-            << ", upperCI=" << upperCI << ")";
+    message << context << ": invalid confidence band at fault count " << faultCount << " (mean=" << mean
+            << ", lowerCI=" << lowerCI << ", upperCI=" << upperCI << ")";
     throw std::runtime_error(message.str());
   }
 }
 
-bool InvertInformationMatrix(
-    const Eigen::Matrix3d& information,
-    Eigen::Matrix3d& covariance) {
-  double trace = 0.0;
+bool InvertInformationMatrix(const Eigen::Matrix3d& information, Eigen::Matrix3d& covariance) {
+  covariance.setZero();
+  for (Eigen::Index i = 0; i < information.size(); ++i) {
+    if ((std::bit_cast<std::uint64_t>(information.data()[i]) & 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL) {
+      return false;
+    }
+  }
+  if (!information.allFinite() || (information.diagonal().array() < 0.0).any()) {
+    return false;
+  }
+  Eigen::Vector3d scales = Eigen::Vector3d::Ones();
   for (Eigen::Index i = 0; i < 3; ++i) {
-    trace += std::max(0.0, information(i, i));
-  }
-  const double averageDiagonal = std::max(trace / 3.0, 1.0);
-  for (const double ridgeScale : {1e-10, 1e-9, 1e-8, 1e-7, 1e-6}) {
-    Eigen::Matrix3d regularized = information;
-    const double ridge = ridgeScale * averageDiagonal;
-    for (Eigen::Index i = 0; i < 3; ++i) {
-      regularized(i, i) += ridge;
-    }
-    const Eigen::FullPivLU<Eigen::Matrix3d> decomposition(regularized);
-    if (!decomposition.isInvertible()) {
-      continue;
-    }
-    covariance = decomposition.inverse();
-    if (covariance.allFinite()) {
-      return true;
+    if (information(i, i) > 0.0) {
+      scales[i] = 1.0 / std::sqrt(information(i, i));
     }
   }
-  return false;
+  const Eigen::Matrix3d normalized = scales.asDiagonal() *
+      (0.5 * (information + information.transpose())) * scales.asDiagonal();
+  Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> solver(normalized);
+  if (solver.info() != Eigen::Success) {
+    return false;
+  }
+  const double precisionFloor = 1e-12 * std::max(1.0, solver.eigenvalues().maxCoeff());
+  if (solver.eigenvalues().minCoeff() < -precisionFloor) {
+    return false;
+  }
+  covariance = scales.asDiagonal() * solver.eigenvectors() *
+      solver.eigenvalues().cwiseMax(precisionFloor).cwiseInverse().asDiagonal() *
+      solver.eigenvectors().transpose() * scales.asDiagonal();
+  covariance = (0.5 * (covariance + covariance.transpose())).eval();
+  return covariance.allFinite();
 }
 
-bool IsResolvedFidelityEndpoint(
-    double mean,
-    double variance,
-    double confidenceLevel,
-    double convergenceThreshold) {
+Eigen::Vector3d GetLogisticGradient(
+    const BoundedLogisticFitContext& context, std::size_t faultCount, const Eigen::Vector3d& parameters) {
+  const double x = static_cast<double>(faultCount) - context.idealFaultCount - parameters[0];
+  if (!(x > 0.0) || !(parameters[1] > 0.0) || !(parameters[2] > 0.0)) {
+    return Eigen::Vector3d::Zero();
+  }
+  const double logRatio = std::log(x / parameters[1]);
+  const double power = parameters[2] * logRatio;
+  const double e = std::exp(-std::abs(power));
+  const double fraction = (power >= 0.0 ? e / (1.0 + e) : 1.0 / (1.0 + e));
+  const double fidelity = context.asymptoteBottom +
+      (context.asymptoteTop - context.asymptoteBottom) * fraction;
+  if (!(fidelity > 0.0 && fidelity < 1.0)) {
+    return Eigen::Vector3d::Zero();
+  }
+  const double sensitivity = (context.asymptoteTop - context.asymptoteBottom) * e / ((1.0 + e) * (1.0 + e));
+  return Eigen::Vector3d(sensitivity * parameters[2] / x,
+                         sensitivity * parameters[2] / parameters[1], -sensitivity * logRatio);
+}
+
+Eigen::Matrix3d GetFitInformation(const LogisticFitResult& fit, std::size_t& informativeStrata) {
+  informativeStrata = 0;
+  Eigen::Matrix3d information = Eigen::Matrix3d::Zero();
+  const Eigen::Vector3d parameters(fit.shiftB, fit.scaleC, fit.steepnessG);
+  const Eigen::Vector3d scales = parameters.cwiseAbs().cwiseMax(1.0);
+  std::set<std::size_t> included;
+  for (std::size_t row = 0; row < fit.fittedFaultCounts.size(); ++row) {
+    const auto k = fit.fittedFaultCounts[row];
+    if ((fit.endpointAnchorAssumed && k == fit.endpointFaultCount) ||
+        !std::isfinite(fit.informationWeights.at(row)) || !(fit.informationWeights[row] > 0.0) ||
+        !included.insert(k).second) {
+      continue;
+    }
+    const Eigen::Vector3d gradient = GetLogisticGradient(fit.context, k, parameters);
+    if (!gradient.allFinite() || gradient.cwiseProduct(scales).norm() <= 1e-10) {
+      continue;
+    }
+    ++informativeStrata;
+    information.noalias() += fit.informationWeights[row] * gradient * gradient.transpose();
+  }
+  return information;
+}
+
+double GetMinimumFitShift(std::optional<std::size_t> correctableFaultCount, double scalingExponent) {
+  if (!std::isfinite(scalingExponent) || scalingExponent < 0.0) {
+    throw std::runtime_error("GetMinimumFitShift: invalid fault scaling exponent");
+  }
+  if (!correctableFaultCount || scalingExponent == 0.0) return 0.0;
+  const double targetOrder = *correctableFaultCount + 1.0;
+  if (targetOrder * (1.0 - scalingExponent) <= 1e-3) return 0.0;
+  return std::max(0.0, std::ceil(targetOrder / scalingExponent) - targetOrder);
+}
+
+std::pair<double, double> BoundedLogisticFitContext::GetConditionalParameterBounds(
+    std::size_t parameter, const Eigen::Vector3d& parameters) const {
+  if (parameter >= 3 || !parameters.allFinite()) {
+    throw std::runtime_error("GetConditionalParameterBounds: invalid coordinate or shape");
+  }
+  double lower = lowerBounds[parameter];
+  double upper = upperBounds[parameter];
+  const double b = parameters[0], c = parameters[1], g = parameters[2];
+  if (minimumScaleFactor > 0.0) {
+    if (parameter == 1) {
+      lower = std::max(lower, minimumScaleFactor * LogisticPeakSlope(g));
+    } else if (parameter == 2) {
+      // The calibrated domain G >= 1.9 is on the increasing branch of h(G).
+      if (lower < 1.9 || !std::isfinite(upper)) {
+        throw std::runtime_error("GetConditionalParameterBounds: unsupported width-constraint domain");
+      }
+      if (minimumScaleFactor * LogisticPeakSlope(lower) > c) {
+        throw std::runtime_error("GetConditionalParameterBounds: empty width interval");
+      }
+      if (minimumScaleFactor * LogisticPeakSlope(upper) > c) {
+        double lo = lower, hi = upper;
+        for (int i = 0; i < 64; ++i) {
+          const double mid = 0.5 * (lo + hi);
+          if (minimumScaleFactor * LogisticPeakSlope(mid) <= c) lo = mid;
+          else hi = mid;
+        }
+        upper = lo;
+      }
+    }
+  }
+  if (enforceEndpoint) {
+    if (!(endpointExcessLimit > 0.0 && endpointExcessLimit < 0.5)) {
+      throw std::runtime_error("GetConditionalParameterBounds: invalid endpoint excess");
+    }
+    const double endpoint = static_cast<double>(endpointFaultCount) - idealFaultCount;
+    const double logTail = std::log(1.0 / endpointExcessLimit - 1.0);
+    if (parameter == 0) {
+      upper = std::min(upper, endpoint - c * std::exp(logTail / g));
+    } else if (parameter == 1) {
+      upper = std::min(upper, (endpoint - b) * std::exp(-logTail / g));
+    } else {
+      const double ratio = (endpoint - b) / c;
+      if (!(ratio > 1.0)) {
+        throw std::runtime_error("GetConditionalParameterBounds: infeasible endpoint tail");
+      }
+      lower = std::max(lower, logTail / std::log(ratio));
+    }
+  }
+  if (!(lower < upper)) {
+    throw std::runtime_error("GetConditionalParameterBounds: empty conditional interval");
+  }
+  return {lower, upper};
+}
+
+bool IsResolvedFidelityEndpoint(double mean, double variance, double confidenceLevel, double convergenceThreshold) {
   // Inspect IEEE exponent bits because fast-math may assume std::isfinite is always true.
   const auto IsFinite = [](double value) {
     return (std::bit_cast<std::uint64_t>(value) & 0x7ff0000000000000ULL) != 0x7ff0000000000000ULL;
   };
-  if (!IsFinite(mean) || mean < 0.0 || mean > 1.0 ||
-      !IsFinite(variance) || variance < 0.0) {
+  if (!IsFinite(mean) || mean < 0.0 || mean > 1.0 || !IsFinite(variance) || variance < 0.0) {
     return false;
   }
   const double halfCI = NormalDistributionQuantile(confidenceLevel) * std::sqrt(variance);
   const double scale = std::max(std::min(mean, 1.0 - mean), CONVERGENCE_RELATIVE_FLOOR);
-  return halfCI <= convergenceThreshold ||
-      (convergenceThreshold > 0.0 && halfCI / scale <= convergenceThreshold);
+  return halfCI <= convergenceThreshold || (convergenceThreshold > 0.0 && halfCI / scale <= convergenceThreshold);
+}
+
+std::vector<Eigen::VectorXd> SampleBoundedFitParameters(
+    const Eigen::VectorXd& mean,
+    const Eigen::MatrixXd& covariance,
+    const Eigen::VectorXd& lowerBounds,
+    const Eigen::VectorXd& upperBounds,
+    bool boxOnly,
+    const std::function<std::pair<double, double>(std::size_t, const Eigen::VectorXd&)>& conditionalBounds,
+    std::size_t minimumSampleCount,
+    std::mt19937& rng) {
+  if (minimumSampleCount == 0 || mean.size() < 2 || covariance.rows() != mean.size() ||
+      covariance.cols() != mean.size() || lowerBounds.size() != mean.size() ||
+      upperBounds.size() != mean.size() || !conditionalBounds || !mean.allFinite() || !covariance.allFinite()) {
+    throw std::runtime_error("SampleBoundedFitParameters: invalid input");
+  }
+  const Eigen::MatrixXd symmetric = 0.5 * (covariance + covariance.transpose());
+  Eigen::LLT<Eigen::MatrixXd> decomposition(symmetric);
+  if (decomposition.info() != Eigen::Success) {
+    throw std::runtime_error("SampleConstrainedFitParameters: covariance is not positive definite");
+  }
+  const Eigen::MatrixXd precision = decomposition.solve(Eigen::MatrixXd::Identity(mean.size(), mean.size()));
+  const Eigen::MatrixXd directions = decomposition.matrixL();
+  std::array<Eigen::VectorXd, 4> current;
+  std::array<std::vector<Eigen::VectorXd>, 4> chains;
+  std::uniform_real_distribution<double> uniform(0.0, 1.0);
+  for (std::size_t chain = 0; chain < chains.size(); ++chain) {
+    bool initialized = false;
+    for (std::size_t attempt = 0; attempt < 4096 && !initialized; ++attempt) {
+      Eigen::VectorXd start = mean;
+      for (int coordinate = 0; coordinate < mean.size(); ++coordinate) {
+        if (coordinate == 1) continue;
+        const double lower = lowerBounds[coordinate];
+        const double upper = upperBounds[coordinate];
+        start[coordinate] = (std::isfinite(upper) ? lower + (upper - lower) * uniform(rng)
+            : SampleTruncatedNormal(mean[coordinate], std::sqrt(symmetric(coordinate, coordinate)), lower, upper, rng));
+      }
+      try {
+        const auto [lower, upper] = conditionalBounds(1, start);
+        start[1] = SampleTruncatedNormal(mean[1], std::sqrt(symmetric(1, 1)), lower, upper, rng);
+        for (int coordinate = 0; coordinate < mean.size(); ++coordinate) {
+          const auto interval = conditionalBounds(coordinate, start);
+          if (start[coordinate] < interval.first || start[coordinate] > interval.second) {
+            throw std::runtime_error("infeasible start");
+          }
+        }
+        current[chain] = start;
+        initialized = true;
+      } catch (const std::runtime_error&) {
+        // Initial points are proposals only; no infeasible point enters a chain.
+      }
+    }
+    if (!initialized) {
+      throw std::runtime_error("SampleConstrainedFitParameters: no feasible dispersed start");
+    }
+  }
+  const auto Sweep = [&](Eigen::VectorXd& value) {
+    if (boxOnly) {
+      // Box constraints stay linear in whitened coordinates. Conditional Gibbs
+      // along covariance-aligned directions avoids almost immobile B/C/G updates
+      // on narrow Gaussian ridges; the original parameter bounds remain exact.
+      for (int coordinate = 0; coordinate < mean.size(); ++coordinate) {
+        const Eigen::VectorXd direction = directions.col(coordinate);
+        double lower = -std::numeric_limits<double>::infinity();
+        double upper = std::numeric_limits<double>::infinity();
+        for (int axis = 0; axis < mean.size(); ++axis) {
+          if (direction[axis] == 0.0) continue;
+          const double a = (lowerBounds[axis] - value[axis]) / direction[axis];
+          const double b = (upperBounds[axis] - value[axis]) / direction[axis];
+          lower = std::max(lower, std::min(a, b));
+          upper = std::min(upper, std::max(a, b));
+        }
+        const double inverseVariance = direction.dot(precision * direction);
+        const double conditionalMean = -direction.dot(precision * (value - mean)) / inverseVariance;
+        value += direction * SampleTruncatedNormal(
+            conditionalMean, 1.0 / std::sqrt(inverseVariance), lower, upper, rng);
+      }
+      return;
+    }
+    for (int coordinate = 0; coordinate < mean.size(); ++coordinate) {
+      double conditionalMean = mean[coordinate];
+      for (int other = 0; other < mean.size(); ++other) {
+        if (other != coordinate) {
+          conditionalMean -= precision(coordinate, other) * (value[other] - mean[other]) /
+              precision(coordinate, coordinate);
+        }
+      }
+      const auto [lower, upper] = conditionalBounds(coordinate, value);
+      const double deviation = 1.0 / std::sqrt(precision(coordinate, coordinate));
+      if (uniform(rng) < 0.125) {
+        value[coordinate] = SampleTruncatedNormal(conditionalMean, deviation, lower, upper, rng);
+      } else {
+        // Ordered overrelaxation is a reversible conditional-Gibbs update: reflect
+        // the old value's rank among seven independent conditional draws and itself.
+        // It reduces random walks along correlated ridges without changing the target.
+        std::array<double, 8> candidates;
+        candidates[0] = value[coordinate];
+        std::size_t rank = 0;
+        for (std::size_t i = 1; i < candidates.size(); ++i) {
+          candidates[i] = SampleTruncatedNormal(conditionalMean, deviation, lower, upper, rng);
+          rank += (candidates[i] < value[coordinate]);
+        }
+        std::sort(candidates.begin(), candidates.end());
+        value[coordinate] = candidates[candidates.size() - 1U - rank];
+      }
+    }
+  };
+  for (auto& value : current) {
+    for (std::size_t warmup = 0; warmup < 1024; ++warmup) Sweep(value);
+  }
+  double worstRhat = 0.0, minimumEffective = 0.0, worstTailDifference = 0.0;
+  for (std::size_t length = 1024; length <= 1048576; length *= 2) {
+    for (std::size_t chain = 0; chain < chains.size(); ++chain) {
+      while (chains[chain].size() < length) {
+        Sweep(current[chain]);
+        chains[chain].push_back(current[chain]);
+      }
+    }
+    worstRhat = 1.0;
+    minimumEffective = std::numeric_limits<double>::infinity();
+    worstTailDifference = 0.0;
+    // Extend discarded warm-up with the run: fixed short warm-up can contaminate
+    // extreme quantiles long after the means agree on a highly correlated ridge.
+    const std::size_t retainedLength = length / 2;
+    for (int coordinate = 0; coordinate < mean.size(); ++coordinate) {
+      std::array<double, 8> means{}, variances{};
+      std::array<std::array<double, 2>, 8> tails{};
+      const std::size_t half = retainedLength / 2;
+      double totalBatchVariance = 0.0;
+      const std::size_t batchSize = std::max<std::size_t>(16, std::sqrt(half));
+      const std::size_t batches = half / batchSize;
+      for (std::size_t segment = 0; segment < 8; ++segment) {
+        std::vector<double> values;
+        values.reserve(half);
+        for (std::size_t i = 0; i < half; ++i) {
+          values.push_back(chains[segment / 2][retainedLength + (segment % 2) * half + i][coordinate]);
+        }
+        means[segment] = std::accumulate(values.begin(), values.end(), 0.0) / half;
+        for (const double value : values) variances[segment] += std::pow(value - means[segment], 2);
+        variances[segment] /= half - 1;
+        double batchVariance = 0.0;
+        for (std::size_t batch = 0; batch < batches; ++batch) {
+          const auto begin = values.begin() + batch * batchSize;
+          const double batchMean = std::accumulate(begin, begin + batchSize, 0.0) / batchSize;
+          batchVariance += std::pow(batchMean - means[segment], 2);
+        }
+        totalBatchVariance += batchSize * batchVariance / (batches - 1);
+        std::sort(values.begin(), values.end());
+        tails[segment] = {values[static_cast<std::size_t>(0.005 * (half - 1))],
+                          values[static_cast<std::size_t>(0.995 * (half - 1))]};
+      }
+      const double within = std::accumulate(variances.begin(), variances.end(), 0.0) / 8.0;
+      const double grand = std::accumulate(means.begin(), means.end(), 0.0) / 8.0;
+      double between = 0.0;
+      for (const double value : means) between += std::pow(value - grand, 2);
+      between *= static_cast<double>(half) / 7.0;
+      if (!(within > 0.0)) {
+        throw std::runtime_error("SampleConstrainedFitParameters: chain has no measurable variation");
+      }
+      worstRhat = std::max(worstRhat, std::sqrt((1.0 - 1.0 / half) + between / (half * within)));
+      minimumEffective = std::min(minimumEffective,
+          4.0 * retainedLength * within / std::max(within, totalBatchVariance / 8.0));
+      for (int tail = 0; tail < 2; ++tail) {
+        double first = 0.0, second = 0.0;
+        for (std::size_t chain = 0; chain < 4; ++chain) {
+          first += tails[2 * chain][tail] / 4.0;
+          second += tails[2 * chain + 1][tail] / 4.0;
+        }
+        worstTailDifference = std::max(worstTailDifference, std::abs(first - second) / std::sqrt(within));
+      }
+    }
+    if (worstRhat <= 1.03 && minimumEffective >= 2.0 * minimumSampleCount && worstTailDifference <= 0.15) {
+      std::vector<Eigen::VectorXd> draws;
+      draws.reserve(minimumSampleCount);
+      std::uniform_int_distribution<std::size_t> select(0, chains.size() * retainedLength - 1U);
+      std::set<std::size_t> selected;
+      while (draws.size() < minimumSampleCount) {
+        const std::size_t index = select(rng);
+        if (!selected.insert(index).second) continue;
+        const auto& value = chains[index / retainedLength][retainedLength + index % retainedLength];
+        draws.push_back(value);
+      }
+      // Uniform sampling without replacement preserves pairing without copying entire chains.
+      return draws;
+    }
+  }
+  std::ostringstream message;
+  message << "SampleConstrainedFitParameters: diagnostics failed (split Rhat=" << worstRhat
+          << ", effective draws=" << minimumEffective << ", tail drift=" << worstTailDifference
+          << "; mean=" << mean.transpose() << "; covariance=" << symmetric << ')';
+  throw std::runtime_error(message.str());
+}
+
+
+std::vector<std::array<double, 3>> SampleConstrainedFitParameters(
+    const Eigen::Vector3d& mean,
+    const Eigen::Matrix3d& covariance,
+    const BoundedLogisticFitContext& context,
+    std::size_t minimumSampleCount,
+    std::mt19937& rng) {
+  const auto draws = SampleBoundedFitParameters(
+      mean, covariance, context.lowerBounds, context.upperBounds,
+      context.minimumScaleFactor == 0.0 && !context.enforceEndpoint,
+      [&](std::size_t coordinate, const Eigen::VectorXd& value) {
+        return context.GetConditionalParameterBounds(coordinate, value);
+      }, minimumSampleCount, rng);
+  std::vector<std::array<double, 3>> result;
+  result.reserve(draws.size());
+  for (const auto& draw : draws) result.push_back({draw[0], draw[1], draw[2]});
+  return result;
 }
 
 std::optional<double> ComputeUnweightedFidelity(const ExperimentStats& stats) {
   const auto IsFinite = [](double value) {
     return (std::bit_cast<std::uint64_t>(value) & 0x7ff0000000000000ULL) != 0x7ff0000000000000ULL;
   };
-  if (!IsFinite(stats.totalNumTrials) || stats.totalNumTrials <= 0.0 ||
-      !IsFinite(stats.totalExpectationSum)) {
+  if (!IsFinite(stats.totalNumTrials) || stats.totalNumTrials <= 0.0 || !IsFinite(stats.totalExpectationSum)) {
     return std::nullopt;
   }
   const double mean = stats.totalExpectationSum / stats.totalNumTrials;
@@ -1092,17 +1203,21 @@ int ClassifyFaultStratum(
     const double mean,
     const double variance,
     const double idealLogicalSuccess,
-    const bool canonicalEndpointOnly) {
+    const bool canonicalEndpointOnly,
+    const double confidenceLevel,
+    const double convergenceThreshold) {
   const double varianceTolerance = VARIANCE_GIVE_UP_CEILING;
   constexpr double pinTolerance = 1e-6;
   constexpr double idealTolerance = 1e-3;
   constexpr double highVarianceFraction = 0.25;
 
-  const bool lowVariance = variance < varianceTolerance;
+  const bool lowVariance = (variance < varianceTolerance);
+  if (!std::isfinite(mean) || !std::isfinite(variance) || variance < 0.0 || mean < 0.0 || mean > 1.0)
+    return 3;
   if (canonicalEndpointOnly) {
-    const bool nearZero = std::abs(mean) <= ANCHOR_MEAN_MATCH_TOLERANCE;
-    const bool nearHalf = std::abs(mean - 0.5) <= ANCHOR_MEAN_MATCH_TOLERANCE;
-    const bool nearOne = std::abs(mean - 1.0) <= ANCHOR_MEAN_MATCH_TOLERANCE;
+    const bool nearZero = (std::abs(mean) <= ANCHOR_MEAN_MATCH_TOLERANCE);
+    const bool nearHalf = (std::abs(mean - 0.5) <= ANCHOR_MEAN_MATCH_TOLERANCE);
+    const bool nearOne = (std::abs(mean - 1.0) <= ANCHOR_MEAN_MATCH_TOLERANCE);
     if (lowVariance && (nearZero || nearOne)) {
       return 1;
     }
@@ -1112,7 +1227,11 @@ int ClassifyFaultStratum(
     return 3;
   }
 
-  const bool pinnedAtZeroOrOne = mean < pinTolerance || mean > 1.0 - pinTolerance;
+  const bool pinnedAtZeroOrOne = (mean < pinTolerance || mean > 1.0 - pinTolerance);
+  const double halfWidth = NormalDistributionQuantile(confidenceLevel) * std::sqrt(variance);
+  if (convergenceThreshold > 0.0 &&
+      halfWidth <= convergenceThreshold * std::max(std::abs(mean), std::abs(1.0 - mean)))
+    return pinnedAtZeroOrOne ? 1 : 2;
   if (lowVariance && pinnedAtZeroOrOne) {
     return 1;
   }
@@ -1120,14 +1239,13 @@ int ClassifyFaultStratum(
     return 3;
   }
 
-  const bool nearIdeal = std::abs(mean - idealLogicalSuccess) < idealTolerance;
+  const bool nearIdeal = (std::abs(mean - idealLogicalSuccess) < idealTolerance);
   if (lowVariance && nearIdeal) {
     return 2;
   }
 
   const double binomialScale = mean * (1.0 - mean);
-  if (!pinnedAtZeroOrOne && binomialScale > 0.0 &&
-      variance > highVarianceFraction * binomialScale) {
+  if (!pinnedAtZeroOrOne && binomialScale > 0.0 && variance > highVarianceFraction * binomialScale) {
     return 3;
   }
 
@@ -1142,8 +1260,9 @@ double StratifiedMean(
     const std::function<std::tuple<double, double>(std::size_t)>& predictor,
     const std::vector<std::pair<std::size_t, double>>& faultDistribution) {
   auto sortedFaultDistribution = faultDistribution;
-  std::sort(sortedFaultDistribution.begin(), sortedFaultDistribution.end(),
-      [](const auto& left, const auto& right) { return left.second > right.second; });
+  std::sort(sortedFaultDistribution.begin(), sortedFaultDistribution.end(), [](const auto& left, const auto& right) {
+    return left.second > right.second;
+  });
 
   double stratifiedMean = 0.0;
   for (const auto& [faultCount, faultProbability] : sortedFaultDistribution) {
@@ -1171,11 +1290,8 @@ bool MeanMatchesAnchor(
   const double absoluteChange = std::abs(mean - anchorMean);
   const double uncertaintyChange = NormalDistributionQuantile(confidenceLevel) *
       (std::sqrt(std::max(0.0, variance)) + std::sqrt(std::max(0.0, anchorVariance)));
-  const double relativeScale = std::max(
-      std::max(std::abs(mean), std::abs(anchorMean)),
-      CONVERGENCE_RELATIVE_FLOOR);
-  return absoluteChange <= ANCHOR_MEAN_MATCH_TOLERANCE ||
-      absoluteChange <= uncertaintyChange ||
+  const double relativeScale = std::max(std::max(std::abs(mean), std::abs(anchorMean)), CONVERGENCE_RELATIVE_FLOOR);
+  return absoluteChange <= ANCHOR_MEAN_MATCH_TOLERANCE || absoluteChange <= uncertaintyChange ||
       absoluteChange / relativeScale <= convergenceThreshold;
 }
 
@@ -1199,7 +1315,8 @@ std::pair<bool, std::size_t> LargestNonMatchingFaultCountBelowHigh(
       continue;
     }
     const auto [mean, variance] = faultIt->second;
-    if (!MeanMatchesAnchor(mean, variance, anchorMean, anchorVariance, confidenceLevel, convergenceThreshold, anchorAssumed) &&
+    if (!MeanMatchesAnchor(
+            mean, variance, anchorMean, anchorVariance, confidenceLevel, convergenceThreshold, anchorAssumed) &&
         (!found || faultCount > largestNonMatching)) {
       found = true;
       largestNonMatching = faultCount;
@@ -1228,7 +1345,8 @@ std::pair<bool, std::size_t> SmallestMatchingFaultCountBelowHigh(
       continue;
     }
     const auto [mean, variance] = faultIt->second;
-    if (MeanMatchesAnchor(mean, variance, anchorMean, anchorVariance, confidenceLevel, convergenceThreshold, anchorAssumed) &&
+    if (MeanMatchesAnchor(
+            mean, variance, anchorMean, anchorVariance, confidenceLevel, convergenceThreshold, anchorAssumed) &&
         (!found || faultCount < smallestMatching)) {
       found = true;
       smallestMatching = faultCount;
@@ -1242,11 +1360,7 @@ void AccumulateTrialStats(
     const double trialWeight,
     const double trialExpectation,
     const double trialCountContribution) {
-  AccumulateExperimentStats(
-      stats,
-      trialWeight,
-      trialExpectation,
-      trialCountContribution);
+  AccumulateExperimentStats(stats, trialWeight, trialExpectation, trialCountContribution);
 }
 
 void AppendImportTrialBatch(
@@ -1278,12 +1392,10 @@ void AppendImportTrialBatch(
   double referenceAllIdentityLogProbability = 1.0;
   std::vector<double> targetAllIdentityLogProbabilities;
   if (hasRejectTargets) {
-    referenceAllIdentityLogProbability =
-        localization.GetAllIdentityLogProbability(noise, referanceNoiseParameter);
+    referenceAllIdentityLogProbability = localization.GetAllIdentityLogProbability(noise, referanceNoiseParameter);
     targetAllIdentityLogProbabilities.resize(rejectCount);
     for (std::size_t j = 0; j < rejectCount; ++j) {
-      targetAllIdentityLogProbabilities[j] =
-          localization.GetAllIdentityLogProbability(noise, rejectTargets[j]);
+      targetAllIdentityLogProbabilities[j] = localization.GetAllIdentityLogProbability(noise, rejectTargets[j]);
     }
   }
 
@@ -1297,25 +1409,18 @@ void AppendImportTrialBatch(
     if (!hasRejectTargets) {
       return;
     }
-    referenceEventLogProbabilities[row] = localization.GetEventLogProbability(
-        noise,
-        referanceNoiseParameter,
-        trial,
-        referenceAllIdentityLogProbability);
+    referenceEventLogProbabilities[row] =
+        localization.GetEventLogProbability(noise, referanceNoiseParameter, trial, referenceAllIdentityLogProbability);
     for (std::size_t j = 0; j < rejectCount; ++j) {
       targetEventLogProbabilitiesFlat[row * rejectCount + j] =
-          localization.GetEventLogProbability(
-              noise,
-              rejectTargets[j],
-              trial,
-              targetAllIdentityLogProbabilities[j]);
+          localization.GetEventLogProbability(noise, rejectTargets[j], trial, targetAllIdentityLogProbabilities[j]);
     }
   });
   trialBatch.clear();
 }
 
 void AppendImportRejectedConfigurationBatch(
-    std::vector<SampledFaultConfiguration>& configurationBatch,
+    std::vector<RejectedTrialData>& configurationBatch,
     const std::size_t rejectCount,
     const std::vector<double>& rejectTargets,
     const double& referanceNoiseParameter,
@@ -1341,27 +1446,19 @@ void AppendImportRejectedConfigurationBatch(
       localization.GetAllIdentityLogProbability(noise, referanceNoiseParameter);
   std::vector<double> targetAllIdentityLogProbabilities(rejectCount);
   for (std::size_t j = 0; j < rejectCount; ++j) {
-    targetAllIdentityLogProbabilities[j] =
-        localization.GetAllIdentityLogProbability(noise, rejectTargets[j]);
+    targetAllIdentityLogProbabilities[j] = localization.GetAllIdentityLogProbability(noise, rejectTargets[j]);
   }
 
   std::vector<std::size_t> rowIndex(batchRows);
   std::iota(rowIndex.begin(), rowIndex.end(), 0);
   std::for_each(std::execution::par_unseq, rowIndex.begin(), rowIndex.end(), [&](const std::size_t localRow) {
     const std::size_t row = baseRow + localRow;
-    const auto& configuration = configurationBatch[localRow];
+    const auto& configuration = configurationBatch[localRow].faultConfiguration;
     referenceEventLogProbabilities[row] = localization.GetEventLogProbability(
-        noise,
-        referanceNoiseParameter,
-        configuration,
-        referenceAllIdentityLogProbability);
+        noise, referanceNoiseParameter, configuration, referenceAllIdentityLogProbability);
     for (std::size_t j = 0; j < rejectCount; ++j) {
-      targetEventLogProbabilitiesFlat[row * rejectCount + j] =
-          localization.GetEventLogProbability(
-              noise,
-              rejectTargets[j],
-              configuration,
-              targetAllIdentityLogProbabilities[j]);
+      targetEventLogProbabilitiesFlat[row * rejectCount + j] = localization.GetEventLogProbability(
+          noise, rejectTargets[j], configuration, targetAllIdentityLogProbabilities[j]);
     }
   });
   configurationBatch.clear();
@@ -1382,18 +1479,13 @@ std::vector<double> ComputeImportRejectionCutoffs(
     logWeights.reserve(rowCount);
     double maxLogW = -std::numeric_limits<double>::infinity();
     for (std::size_t i = 0; i < rowCount; ++i) {
-      const double referenceLogProbability =
-          referenceEventLogProbabilities[i];
-      const double targetLogProbability =
-          targetEventLogProbabilitiesFlat[i * rejectCount + j];
-      if (referenceLogProbability ==
-              -std::numeric_limits<double>::infinity() ||
-          targetLogProbability ==
-              -std::numeric_limits<double>::infinity()) {
+      const double referenceLogProbability = referenceEventLogProbabilities[i];
+      const double targetLogProbability = targetEventLogProbabilitiesFlat[i * rejectCount + j];
+      if (referenceLogProbability == -std::numeric_limits<double>::infinity() ||
+          targetLogProbability == -std::numeric_limits<double>::infinity()) {
         continue;
       }
-      const double lw =
-          targetLogProbability - referenceLogProbability;
+      const double lw = targetLogProbability - referenceLogProbability;
       logWeights.push_back(lw);
       maxLogW = std::max(maxLogW, lw);
     }
@@ -1439,10 +1531,10 @@ std::vector<ExperimentStats> AccumulateImportRejectionStats(
   std::iota(targetIndex.begin(), targetIndex.end(), 0);
 
   std::for_each(std::execution::par_unseq, targetIndex.begin(), targetIndex.end(), [&](const std::size_t j) {
-    if (logImportRejectionCutoffs[j] ==
-        -std::numeric_limits<double>::infinity()) {
+    if (logImportRejectionCutoffs[j] == -std::numeric_limits<double>::infinity()) {
       return;
     }
+
     ////////////////////////////////////////////////////////////
     /// @brief Per-thread random stream for accepting reference records at target parameters.
     ////////////////////////////////////////////////////////////
@@ -1453,18 +1545,13 @@ std::vector<ExperimentStats> AccumulateImportRejectionStats(
     std::uniform_real_distribution<double> uniform(0.0, 1.0);
     ExperimentStats localStats;
     for (std::size_t i = 0; i < rowCount; ++i) {
-      const double referenceLogProbability =
-          referenceEventLogProbabilities[i];
-      const double targetLogProbability =
-          targetEventLogProbabilitiesFlat[i * rejectCount + j];
-      if (referenceLogProbability ==
-              -std::numeric_limits<double>::infinity() ||
-          targetLogProbability ==
-              -std::numeric_limits<double>::infinity()) {
+      const double referenceLogProbability = referenceEventLogProbabilities[i];
+      const double targetLogProbability = targetEventLogProbabilitiesFlat[i * rejectCount + j];
+      if (referenceLogProbability == -std::numeric_limits<double>::infinity() ||
+          targetLogProbability == -std::numeric_limits<double>::infinity()) {
         continue;
       }
-      const double logW =
-          targetLogProbability - referenceLogProbability;
+      const double logW = targetLogProbability - referenceLogProbability;
       if (logW > logImportRejectionCutoffs[j]) {
         continue;
       }
@@ -1472,11 +1559,7 @@ std::vector<ExperimentStats> AccumulateImportRejectionStats(
       if (uniform(rng) <= acceptProbability) {
         if (configurationAccepted[i] != 0) {
           AccumulateExperimentStats(
-              localStats,
-              trialWeight[i],
-              trialExpectation[i],
-              1.0,
-              countConfigurationAttempts ? 1.0 : 0.0);
+              localStats, trialWeight[i], trialExpectation[i], 1.0, countConfigurationAttempts ? 1.0 : 0.0);
         } else if (countConfigurationAttempts) {
           localStats.totalConfigurationAttempts += 1.0;
         }

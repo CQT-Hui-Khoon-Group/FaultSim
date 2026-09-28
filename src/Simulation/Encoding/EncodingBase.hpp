@@ -6,7 +6,7 @@
 /// abstract base class for various types of quantum encodings used in simulation,
 /// including full error-correcting codes and mitigation-oriented schemes.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -17,6 +17,7 @@
 #include <Simulation/Simulator/Simulator.hpp>
 #include <Simulation/Simulator/StabilizerState.hpp>
 #include <Simulation/Utility/Utility.hpp>
+#include <Simulation/Visualization/CircuitTrace.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -39,7 +40,7 @@ class Noise;
 
 ////////////////////////////////////////////////////////////
 /// @struct EncodingRunResult
-/// @brief Accepted trials and rejected fault configurations produced by one encoding run.
+/// @brief Accepted trials and seeded rejected attempts produced by one encoding run.
 ///
 /// Both maps use the same two-level result layout: an outer result identifier followed by the
 /// circuit-configuration identifier. For accepted trials, the outer identifier is the decoder that
@@ -54,9 +55,9 @@ struct EncodingRunResult {
     std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> acceptedTrials;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Rejected configurations keyed by result identifier and circuit configuration.
+    /// @brief Rejected attempts, including faults and seeds, keyed by result and circuit identifiers.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<SampledFaultConfiguration>>> rejectedConfigurations;
+    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<RejectedTrialData>>> rejectedConfigurations;
 };
 
 ////////////////////////////////////////////////////////////
@@ -68,6 +69,110 @@ struct EncodingRunResult {
 ////////////////////////////////////////////////////////////
 class EncodingBase {
   public:
+    ////////////////////////////////////////////////////////////
+    /// @brief Generates a full-width seed for one simulator attempt.
+    ///
+    /// @return A 64-bit seed; zero is a valid value.
+    ////////////////////////////////////////////////////////////
+    static std::uint64_t GenerateTrialSeed();
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Saves the resolved circuit, ordered readouts, and encoding checks for replay.
+    ///
+    /// An existing matching snapshot is left unchanged.
+    ///
+    /// @param directory Experiment's ReplaySetup directory.
+    /// @throws std::runtime_error If the saved context differs or writing fails.
+    ////////////////////////////////////////////////////////////
+    void SaveReplaySetup(const std::filesystem::path& directory) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Rebuilds an encoding from its saved replay setup.
+    ///
+    /// The caller must then initialize noise localization and decoding for the restored encoding.
+    ///
+    /// @param directory Experiment's ReplaySetup directory.
+    /// @param noise Noise model for the original experiment.
+    /// @param simulatorIdentifier Original simulator backend.
+    /// @throws std::exception If the snapshot is missing, invalid, or incompatible.
+    ////////////////////////////////////////////////////////////
+    void LoadReplaySetup(const std::filesystem::path& directory, Noise& noise, const std::string& simulatorIdentifier);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Saves encoding-specific checks in the supplied replay directory; the default does nothing.
+    ///
+    /// @param directory Replay directory for encoding-specific check data.
+    ////////////////////////////////////////////////////////////
+    virtual void SaveReplayChecks(const std::filesystem::path& directory) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Loads checks from the supplied replay directory before initialization; the default does nothing.
+    ///
+    /// @param directory Replay directory containing encoding-specific check data.
+    ////////////////////////////////////////////////////////////
+    virtual void LoadReplayChecks(const std::filesystem::path& directory);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Replays one saved attempt using its seed and optional sampled faults.
+    ///
+    /// Requires the original setup, noise strength, and decoder context. Earlier readouts
+    /// execute in their original order; rejected attempts are not retried. Saved
+    /// faults must belong to the restored localized schedule and channel support.
+    ///
+    /// @param circuitConfig Initialization/observable context to reproduce.
+    /// @param trial Saved contribution, seed, and at most one fault configuration.
+    /// @param noise Original noise model and localized schedule.
+    /// @param decoding Decoders initialized for the restored context.
+    /// @param simulatorIdentifier Original simulator backend.
+    /// @return Recorded operations, outcomes, and decoder results for this attempt.
+    /// @throws std::invalid_argument If the context or fault configuration is invalid.
+    ////////////////////////////////////////////////////////////
+    CircuitExecutionTrace ReplayTrial(
+        const std::string& circuitConfig,
+        const TrialData& trial,
+        Noise& noise,
+        Decoding& decoding,
+        const std::string& simulatorIdentifier);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Records one seeded attempt without fault sampling, retries, or rendering.
+    ///
+    /// Direct backends apply their channels and require empty sampled faults.
+    /// Use ReplayTrial() to supply a saved attempt's seed and faults together.
+    ///
+    /// @param circuitConfig Initialization/observable context to record.
+    /// @param faults Fixed sampled faults, or empty for direct-channel execution.
+    /// @param noise Initialized noise model and localized schedule.
+    /// @param decoding Decoders initialized for this context.
+    /// @param simulatorIdentifier Simulator backend to execute.
+    /// @param seed Measurement seed; omission generates and records a fresh seed.
+    /// @return Operations, measurements, acceptance, and decoder results.
+    /// @throws std::runtime_error If the encoding is uninitialized or tracing is unsupported.
+    /// @throws std::invalid_argument If the context or backend/fault combination is invalid.
+    ////////////////////////////////////////////////////////////
+    virtual CircuitExecutionTrace TraceFaultConfiguration(
+        const std::string& circuitConfig,
+        const SampledFaultConfiguration& faults,
+        Noise& noise,
+        Decoding& decoding,
+        const std::string& simulatorIdentifier,
+        std::optional<std::uint64_t> seed = std::nullopt);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Describes the circuit structure and ideal preparation without trial outcomes.
+    ///
+    /// Uses an encoding copy so description generation does not alter its execution state.
+    ///
+    /// @param circuitConfig Initialization/observable context to describe.
+    /// @param noise Initialized noise model and localized schedule.
+    /// @param simulatorIdentifier Simulator backend defining the register.
+    /// @return Owned layouts, noise annotations, and available topology geometry.
+    ////////////////////////////////////////////////////////////
+    virtual CircuitDiagramDescription DescribeCircuit(
+        const std::string& circuitConfig,
+        Noise& noise,
+        const std::string& simulatorIdentifier) const;
+
     ////////////////////////////////////////////////////////////
     /// @brief Constructor for the EncodingBase class.
     ///
@@ -133,8 +238,7 @@ class EncodingBase {
     ///
     /// @param noise The noise object that determines some structures of the encoding.
     ////////////////////////////////////////////////////////////
-    virtual void Setup(
-        Noise& noise);
+    virtual void Setup(Noise& noise);
 
     ////////////////////////////////////////////////////////////
     /// @brief Runs the encoding with the given noise and decoding.
@@ -155,15 +259,14 @@ class EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Encodes all logical circuits into their encoded forms.
     ///
-    /// Calls Setup(), caches EncodeState() for each initialization when preparation is ideal,
+    /// Calls Setup(), caches EncodeState() in canonical initialization order when preparation is ideal,
     /// then calls EncodeCircuit(). Derived implementations populate the encoded circuit and width.
+    /// Canonical order preserves shared preparation metadata after independent replay reconstruction.
     ///
     /// @param noise The noise object that determines some structures of the encoded circuit.
     /// @param simulatorIdentifier Quantum simulator backend for ideal-state materialization during encode.
     ////////////////////////////////////////////////////////////
-    virtual void EncodeCircuits(
-        Noise& noise,
-        const std::string& simulatorIdentifier = "StabilizerState");
+    virtual void EncodeCircuits(Noise& noise, const std::string& simulatorIdentifier = "StabilizerState");
 
     ////////////////////////////////////////////////////////////
     /// @brief Encodes a single circuit for the encoding scheme.
@@ -172,8 +275,7 @@ class EncodingBase {
     ///
     /// @param noise The noise object that determines some structures of the encoded circuit.
     ////////////////////////////////////////////////////////////
-    virtual void EncodeCircuit(
-        Noise& noise) = 0;
+    virtual void EncodeCircuit(Noise& noise) = 0;
 
     ////////////////////////////////////////////////////////////
     /// @brief Encodes a single state for the encoding scheme.
@@ -187,7 +289,14 @@ class EncodingBase {
         const PauliEigenstate& initializationState,
         Noise& noise,
         const std::string& simulatorIdentifier) = 0;
-    
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Whether fault labels predict the requested readout parity rather than a shared Pauli frame.
+    ///
+    /// @return True when decoding uses terminal readout-parity fault outcomes.
+    ////////////////////////////////////////////////////////////
+    virtual bool UsesReadoutParityFaultModel() const;
+
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves correction capacity details for the encoding scheme.
     ///
@@ -200,6 +309,18 @@ class EncodingBase {
     virtual const std::unordered_map<char, std::uint16_t>& GetCorrectionCapacities() const;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Gets physically relevant error components for correction-distance selection.
+    ///
+    /// The base implementation retains every advertised component. Overrides may
+    /// exclude a sector only with a structural guarantee, not from absent detector flips.
+    ///
+    /// @param noise Prepared localized noise and configured target range.
+    /// @param circuitIdentifier Circuit context being fitted or sampled.
+    /// @return Error components (X and Z, with Y activating both).
+    ////////////////////////////////////////////////////////////
+    virtual std::set<char> GetRelevantErrorTypes(const Noise& noise, const std::string& circuitIdentifier) const;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Checks whether this encoding supports the requested decoders.
     ///
     /// Concrete encodings explicitly declare native and algorithmic decoder support.
@@ -209,8 +330,7 @@ class EncodingBase {
     ///         native-only or empty requests.
     /// @throws std::invalid_argument If any requested decoder is unsupported.
     ////////////////////////////////////////////////////////////
-    virtual bool CheckDecoderSupport(
-        const std::vector<std::string>& decoderIdentifiers) const;
+    virtual bool CheckDecoderSupport(const std::vector<std::string>& decoderIdentifiers) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns whether a decoder preserves the advertised code distance.
@@ -221,8 +341,7 @@ class EncodingBase {
     /// @param decoderIdentifier Canonical decoder identifier.
     /// @return Whether the combination is registered as distance preserving; no validation is run here.
     ////////////////////////////////////////////////////////////
-    bool DecoderPreservesCodeDistance(
-        const std::string& decoderIdentifier) const;
+    bool DecoderPreservesCodeDistance(const std::string& decoderIdentifier) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves fault outcomes used to initialize algorithmic decoders.
@@ -233,9 +352,7 @@ class EncodingBase {
     /// @param circuitIdentifier Circuit layout identifier used for cache paths.
     /// @return Fault events generated by this encoding.
     ////////////////////////////////////////////////////////////
-    virtual const std::vector<FaultEvent>& GetFaultOutcomes(
-        const Noise& noise,
-        const std::string& circuitIdentifier) const;
+    virtual const std::vector<FaultEvent>& GetFaultOutcomes(const Noise& noise, const std::string& circuitIdentifier) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Augmented logical circuit used by localization and encoding (single pipeline per experiment).
@@ -319,7 +436,7 @@ class EncodingBase {
     /// @param initialization Prepared logical eigenstate signs.
     /// @param qubitsToCheck Logical qubits whose measurement outcomes are required.
     /// @param measurementRegister Measured eigenvalue samples keyed by qubit coordinates (@c +/-1 deterministic, @c +/-2 random).
-    /// @return Product of per-qubit factors: @c 1.0 on deterministic match, @c 0.0 on mismatch, @c 0.5 when @c abs(outcome)==2.
+    /// @return Joint sampled indicator: 1 if all signs match, otherwise 0; random results use their sampled sign.
     /// @throws std::runtime_error if a qubit in @p qubitsToCheck is missing from @p measurementRegister.
     ////////////////////////////////////////////////////////////
     double ComputeSampleFidelity(
@@ -345,25 +462,57 @@ class EncodingBase {
 
   protected:
     ////////////////////////////////////////////////////////////
+    /// @brief Adds encoding-specific coordinates to a completed diagnostic trace; the default adds none.
+    ///
+    /// Called only after recorded execution, never during ordinary trials.
+    ///
+    /// @param trace Completed execution and decoder records to annotate.
+    ////////////////////////////////////////////////////////////
+    virtual void CompleteCircuitTrace(CircuitExecutionTrace& trace) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Validates the context and backend/fault combination, then resolves the trace seed.
+    ///
+    /// @param circuitConfig Concrete initialization and observable configuration.
+    /// @param faults Sampled fault configuration to replay.
+    /// @param simulatorIdentifier Simulation backend identifier.
+    /// @param seed Random seed used to reproduce the selected trial.
+    /// @return Initialized trace containing preparation, provenance, and sampled faults.
+    ////////////////////////////////////////////////////////////
+    CircuitExecutionTrace InitializeCircuitTrace(
+        const std::string& circuitConfig,
+        const SampledFaultConfiguration& faults,
+        const std::string& simulatorIdentifier,
+        std::optional<std::uint64_t> seed) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Borrowed sink used only while rebuilding an ideal preparation description on a copy.
+    ////////////////////////////////////////////////////////////
+    SimulatorBase::ExecutionRecord* preparationRecord = nullptr;
+
+    ////////////////////////////////////////////////////////////
     /// @struct PreparedEncodingCircuits
     /// @brief Prepared batches and auxiliary circuits for one simulator coordinate mapping.
     ///
     /// Published through shared const pointers so encoding copies reuse instruction storage.
     ////////////////////////////////////////////////////////////
     struct PreparedEncodingCircuits {
-      ////////////////////////////////////////////////////////////
-      /// @brief One prepared circuit per encodedCircuit batch, retaining its interleaved layouts.
-      ////////////////////////////////////////////////////////////
-      std::vector<std::shared_ptr<const SimulatorBase::PreparedCircuit>> batches;
-      ////////////////////////////////////////////////////////////
-      /// @brief Fixed auxiliary circuits in GetPreparationAuxiliaryCircuits return order.
-      ////////////////////////////////////////////////////////////
-      std::vector<std::shared_ptr<const SimulatorBase::PreparedCircuit>> auxiliary;
-      ////////////////////////////////////////////////////////////
-      /// @brief Registration order for fresh noisy-initialization states; empty for cached ideal states.
-      ////////////////////////////////////////////////////////////
-      std::vector<QubitCoordinates> coordinates;
+        ////////////////////////////////////////////////////////////
+        /// @brief One prepared circuit per encodedCircuit batch, retaining its interleaved layouts.
+        ////////////////////////////////////////////////////////////
+        std::vector<std::shared_ptr<const SimulatorBase::PreparedCircuit>> batches;
+
+        ////////////////////////////////////////////////////////////
+        /// @brief Fixed auxiliary circuits in GetPreparationAuxiliaryCircuits return order.
+        ////////////////////////////////////////////////////////////
+        std::vector<std::shared_ptr<const SimulatorBase::PreparedCircuit>> auxiliary;
+
+        ////////////////////////////////////////////////////////////
+        /// @brief Registration order for fresh noisy-initialization states; empty for cached ideal states.
+        ////////////////////////////////////////////////////////////
+        std::vector<QubitCoordinates> coordinates;
     };
+
     ////////////////////////////////////////////////////////////
     /// @brief Prepared circuits keyed by initialization; shared by encoding copies.
     ///
@@ -371,6 +520,7 @@ class EncodingBase {
     /// share one collection built against the same fresh-register mapping.
     ////////////////////////////////////////////////////////////
     std::unordered_map<PauliEigenstate, std::shared_ptr<const PreparedEncodingCircuits>> preparedEncodedCircuits;
+
     ////////////////////////////////////////////////////////////
     /// @brief Prepares stable batches after layouts and initialization states exist.
     ///
@@ -380,6 +530,7 @@ class EncodingBase {
     /// @param simulatorIdentifier Backend used by the initialized encoding.
     ////////////////////////////////////////////////////////////
     void PrepareEncodedCircuits(const std::string& simulatorIdentifier);
+
     ////////////////////////////////////////////////////////////
     /// @brief Returns fixed auxiliary layouts to prepare with the encoded pipeline.
     ///
@@ -388,77 +539,83 @@ class EncodingBase {
     /// @return Borrowed layouts retained by the encoding throughout preparation.
     ////////////////////////////////////////////////////////////
     virtual std::vector<const CircuitLayout*> GetPreparationAuxiliaryCircuits() const;
-    ///////////////////////////////////////////
+
+    ////////////////////////////////////////////////////////////
     /// @brief Identifier for the encoding scheme.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::string encodingIdentifier;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Whether the encoding has not completed initialization.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     bool uninitialized = true;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Whether the encoding treats initialization as noisy.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     bool noisyInitalization = false;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Whether the encoding treats observable readout as noisy.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     bool noisyObservables = false;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Map from Pauli eigenstate configurations to encoded ideal states.
     ///
     /// Stores the ideal encoded states for each initialization configuration
     /// when initialization is not noisy.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::unordered_map<PauliEigenstate, Simulator> encodedIdealInitalizationStates;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Augmented logical layout shared by all component rows after `Initialize`.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     CircuitLayout logicalCircuit;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
+    /// @brief Explicit flat register width, retained for reconstructing idle logical qubits.
+    ////////////////////////////////////////////////////////////
+    std::optional<std::uint64_t> replayDeclaredWidth;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Logical coordinates in lexicographic order, inferred from the body or declared width.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::vector<QubitCoordinates> logicalQubits;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Map from logical qubit coordinates to their backend ID.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::unordered_map<QubitCoordinates, std::size_t> logicalQubitID;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Number of logical qubits (`logicalQubits.size()` cached for convenience).
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::size_t logicalQubitCount = 0;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Single encoded circuit pipeline (sub-circuit batches).
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::vector<std::vector<CircuitLayout>> encodedCircuit;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Ideal readout circuits keyed by initialization and observable.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::unordered_map<std::pair<PauliEigenstate, PauliOperator>, std::vector<std::vector<CircuitLayout>>> encodedIdealObservableCircuits;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Number of qubits in the encoded register.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::uint64_t encodedQubitCount = 0;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Initialization label to `(observable, component circuit id)` list.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> circuitConfigurations;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Canonical decoder identifiers supported by this encoding.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::unordered_set<std::string> supportedDecoderIdentifiers = {NATIVE_DECODER_IDENTIFIER};
 
     ////////////////////////////////////////////////////////////

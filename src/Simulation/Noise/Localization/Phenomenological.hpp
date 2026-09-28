@@ -6,7 +6,7 @@
 /// This derived class localizes encoded noise only to absolute circuit cycle zero.
 /// Later encoded cycles are excluded by @c IsNoisyOperation.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -34,8 +34,7 @@ class Phenomenological : public LocalizationBase {
     ///
     /// @param localizationArgs Parsed localization argument string.
     ////////////////////////////////////////////////////////////
-    Phenomenological(
-        const std::string& localizationArgs);
+    Phenomenological(const std::string& localizationArgs);
 
     ////////////////////////////////////////////////////////////
     /// @brief Normalizes the argument format for Phenomenological localization.
@@ -54,9 +53,7 @@ class Phenomenological : public LocalizationBase {
     /// @param encoding The Encoding object representing the circuit layout.
     /// @param noise The noise configuration and channel registry used within the localization.
     ////////////////////////////////////////////////////////////
-    void Initialize(
-        const Encoding& encoding,
-        const Noise& noise) override;
+    void Initialize(const Encoding& encoding, const Noise& noise) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Determines if an operation is noisy based on the localization scheme.
@@ -68,9 +65,7 @@ class Phenomenological : public LocalizationBase {
     /// @param operationLevel The level of the operation (Logical or Encoded).
     /// @return True if the phenomenological localization marks the operation noisy.
     ////////////////////////////////////////////////////////////
-    bool IsNoisyOperation(
-        const CircuitLocation circuitLocation,
-        const std::string& operationLevel = "Encoded") const;
+    bool IsNoisyOperation(const CircuitLocation circuitLocation, const std::string& operationLevel = "Encoded") const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Creates a clone of the Phenomenological localization object.

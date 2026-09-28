@@ -8,15 +8,13 @@
 /// infidelity calculations. Fidelity optimization callbacks receive the Kraus
 /// operators defining the channel.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
 #include "ChannelCalculations.hpp"
-#include "ChannelBase.hpp"
 
 #include <Eigen/Sparse>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -26,6 +24,8 @@
 #include <optional>
 #include <random>
 #include <tuple>
+
+#include "ChannelBase.hpp"
 
 ////////////////////////////////////////////////////////////
 /// @brief Absolute cutoff used when pruning negligible distribution entries.
@@ -37,61 +37,30 @@ constexpr double DISTRIBUTION_PRUNE_THRESHOLD = 1e-16;
 ////////////////////////////////////////////////////////////
 constexpr double PTM_DISTANCE_BAND_FACTOR = 10.0;
 
-////////////////////////////////////////////////////////////
-/// @brief Tests finiteness without relying on fast-math floating-point predicates.
-/// @param value Value to inspect.
-/// @return True unless the exponent denotes infinity or NaN.
-////////////////////////////////////////////////////////////
-static bool IsFiniteDistributionDouble(
-    double value) {
-  constexpr std::uint64_t exponentMask =
-      0x7ff0000000000000ULL;
-  return (std::bit_cast<std::uint64_t>(value) &
-          exponentMask) !=
-      exponentMask;
+bool IsFiniteDistributionDouble(double value) {
+  constexpr std::uint64_t exponentMask = 0x7ff0000000000000ULL;
+  return (std::bit_cast<std::uint64_t>(value) & exponentMask) != exponentMask;
 }
 
-////////////////////////////////////////////////////////////
-/// @brief Reconstructs a PTM from labeled basis-channel coefficients.
-/// @param distribution Signed coefficients keyed by basis label.
-/// @param basisChannelPTMs Basis matrices matching the requested dimension.
-/// @param dimension Number of rows and columns of the returned PTM.
-/// @return Weighted sum of the basis matrices.
-/// @throws std::invalid_argument If a coefficient label is absent from the basis.
-////////////////////////////////////////////////////////////
-static Eigen::MatrixXd ReconstructDistributionPTM(
+Eigen::MatrixXd ReconstructDistributionPTM(
     const std::unordered_map<std::string, double>& distribution,
     const std::unordered_map<std::string, Eigen::MatrixXd>& basisChannelPTMs,
     Eigen::Index dimension) {
-  Eigen::MatrixXd reconstructed =
-      Eigen::MatrixXd::Zero(dimension, dimension);
+  Eigen::MatrixXd reconstructed = Eigen::MatrixXd::Zero(dimension, dimension);
   for (const auto& [label, coefficient] : distribution) {
     const auto basisIt = basisChannelPTMs.find(label);
     if (basisIt == basisChannelPTMs.end()) {
       throw std::invalid_argument(
-          "ReconstructDistributionPTM: distribution contains unknown basis label '" +
-          label + "'.");
+          "ReconstructDistributionPTM: distribution contains unknown basis label '" + label + "'.");
     }
     reconstructed += coefficient * basisIt->second;
   }
   return reconstructed;
 }
 
-////////////////////////////////////////////////////////////
-/// @brief Calculates conditional quasiprobability negativity after removing identity dilution.
-///
-/// For nonidentity mass @f$\gamma=1-c_I@f$, this returns
-/// @f$\max(0,(\sum_{j\ne I}|c_j/\gamma|-1)/2)@f$. A purely identity
-/// distribution has zero proxy negativity.
-///
-/// @param distribution Labeled basis-channel coefficients.
-/// @return Conditional nonidentity negativity proxy.
-////////////////////////////////////////////////////////////
-static double CalculateDistributionProxyNegativity(
-    const std::unordered_map<std::string, double>& distribution) {
+double CalculateDistributionProxyNegativity(const std::unordered_map<std::string, double>& distribution) {
   const auto identityIt = distribution.find("I");
-  const double identityWeight =
-      identityIt == distribution.end() ? 0.0 : identityIt->second;
+  const double identityWeight = ((identityIt == distribution.end()) ? 0.0 : identityIt->second);
   const double gamma = 1.0 - identityWeight;
   if (std::abs(gamma) <= 1e-15) {
     return 0.0;
@@ -105,22 +74,7 @@ static double CalculateDistributionProxyNegativity(
   return std::max(0.0, 0.5 * (conditionalL1 - 1.0));
 }
 
-////////////////////////////////////////////////////////////
-/// @brief Independently certifies a proposed approximate CPTP reconstruction.
-///
-/// Certification checks finite known coefficients, normalization, relative PTM error,
-/// Hermiticity, complete positivity, trace preservation, Kraus completeness, target
-/// infidelity, and non-increasing proxy negativity relative to the exact incumbent.
-///
-/// @param candidate Approximate labeled channel distribution to certify.
-/// @param exactIncumbent Exact decomposition used as the allowed-negativity baseline.
-/// @param basisChannelPTMs PTM representation of every supported basis label.
-/// @param targetPTM Channel PTM being approximated.
-/// @param targetInfidelity Required worst-case channel infidelity.
-/// @param approximationTolerance Maximum permitted relative PTM error.
-/// @return True only when every independent validity check passes.
-////////////////////////////////////////////////////////////
-static bool CertifyApproximateDistribution(
+bool CertifyApproximateDistribution(
     const std::unordered_map<std::string, double>& candidate,
     const std::unordered_map<std::string, double>& exactIncumbent,
     const std::unordered_map<std::string, Eigen::MatrixXd>& basisChannelPTMs,
@@ -132,87 +86,56 @@ static bool CertifyApproximateDistribution(
   }
   double coefficientSum = 0.0;
   for (const auto& [label, coefficient] : candidate) {
-    if (!IsFiniteDistributionDouble(coefficient) ||
-        !basisChannelPTMs.contains(label)) {
+    if (!IsFiniteDistributionDouble(coefficient) || !basisChannelPTMs.contains(label)) {
       return false;
     }
     coefficientSum += coefficient;
   }
-  const double numericalTolerance =
-      std::max(64.0 * std::numeric_limits<double>::epsilon(), 1e-12);
+  const double numericalTolerance = std::max(64.0 * std::numeric_limits<double>::epsilon(), 1e-12);
   if (std::abs(coefficientSum - 1.0) > numericalTolerance) {
     return false;
   }
 
-  const Eigen::MatrixXd reconstructedPTM =
-      ReconstructDistributionPTM(
-          candidate,
-          basisChannelPTMs,
-          targetPTM.rows());
+  const Eigen::MatrixXd reconstructedPTM = ReconstructDistributionPTM(candidate, basisChannelPTMs, targetPTM.rows());
   if (!reconstructedPTM.allFinite()) {
     return false;
   }
-  const double relativePTMError =
-      (reconstructedPTM - targetPTM).norm() /
-      std::max(1.0, targetPTM.norm());
-  if (relativePTMError >
-      approximationTolerance + numericalTolerance) {
+  const double relativePTMError = (reconstructedPTM - targetPTM).norm() / std::max(1.0, targetPTM.norm());
+  if (relativePTMError > approximationTolerance + numericalTolerance) {
     return false;
   }
 
-  const Eigen::MatrixXcd choi =
-      ConstructChoiFromPTM(reconstructedPTM);
-  const double hermiticityResidual =
-      (choi - choi.adjoint()).norm();
-  if (hermiticityResidual >
-      std::max(1e-14, 1e-11 * std::max(1.0, choi.norm()))) {
+  const Eigen::MatrixXcd choi = ConstructChoiFromPTM(reconstructedPTM);
+  const double hermiticityResidual = (choi - choi.adjoint()).norm();
+  if (hermiticityResidual > std::max(1e-14, 1e-11 * std::max(1.0, choi.norm()))) {
     return false;
   }
-  const Eigen::MatrixXcd hermitianChoi =
-      0.5 * (choi + choi.adjoint());
-  Eigen::SelfAdjointEigenSolver<Eigen::MatrixXcd> eigenSolver(
-      hermitianChoi);
+  const Eigen::MatrixXcd hermitianChoi = 0.5 * (choi + choi.adjoint());
+  Eigen::SelfAdjointEigenSolver<Eigen::MatrixXcd> eigenSolver(hermitianChoi);
   if (eigenSolver.info() != Eigen::Success) {
     return false;
   }
-  const double choiTolerance =
-      std::max(1e-14, 1e-10 * std::max(1.0, choi.norm()));
+  const double choiTolerance = std::max(1e-14, 1e-10 * std::max(1.0, choi.norm()));
   if (eigenSolver.eigenvalues().minCoeff() < -choiTolerance) {
     return false;
   }
 
   const Eigen::Index hilbertDimension =
-      static_cast<Eigen::Index>(
-          std::llround(std::sqrt(static_cast<double>(choi.rows()))));
-  if (hilbertDimension <= 0 ||
-      hilbertDimension * hilbertDimension != choi.rows()) {
+      static_cast<Eigen::Index>(std::llround(std::sqrt(static_cast<double>(choi.rows()))));
+  if (hilbertDimension <= 0 || hilbertDimension * hilbertDimension != choi.rows()) {
     return false;
   }
-  Eigen::MatrixXcd inputPartialTrace =
-      Eigen::MatrixXcd::Zero(
-          hilbertDimension,
-          hilbertDimension);
-  for (Eigen::Index inputRow = 0;
-       inputRow < hilbertDimension;
-       ++inputRow) {
-    for (Eigen::Index inputColumn = 0;
-         inputColumn < hilbertDimension;
-         ++inputColumn) {
-      for (Eigen::Index outputIndex = 0;
-           outputIndex < hilbertDimension;
-           ++outputIndex) {
+  Eigen::MatrixXcd inputPartialTrace = Eigen::MatrixXcd::Zero(hilbertDimension, hilbertDimension);
+  for (Eigen::Index inputRow = 0; inputRow < hilbertDimension; ++inputRow) {
+    for (Eigen::Index inputColumn = 0; inputColumn < hilbertDimension; ++inputColumn) {
+      for (Eigen::Index outputIndex = 0; outputIndex < hilbertDimension; ++outputIndex) {
         inputPartialTrace(inputRow, inputColumn) +=
-            choi(
-                outputIndex + inputRow * hilbertDimension,
-                outputIndex + inputColumn * hilbertDimension);
+            choi(outputIndex + inputRow * hilbertDimension, outputIndex + inputColumn * hilbertDimension);
       }
     }
   }
   const Eigen::MatrixXcd normalizedTraceTarget =
-      Eigen::MatrixXcd::Identity(
-          hilbertDimension,
-          hilbertDimension) /
-      static_cast<double>(hilbertDimension);
+      Eigen::MatrixXcd::Identity(hilbertDimension, hilbertDimension) / static_cast<double>(hilbertDimension);
   if ((inputPartialTrace - normalizedTraceTarget).norm() > 1e-10) {
     return false;
   }
@@ -223,64 +146,33 @@ static bool CertifyApproximateDistribution(
   } catch (const std::exception&) {
     return false;
   }
-  Eigen::MatrixXcd completeness =
-      Eigen::MatrixXcd::Zero(
-          hilbertDimension,
-          hilbertDimension);
+  Eigen::MatrixXcd completeness = Eigen::MatrixXcd::Zero(hilbertDimension, hilbertDimension);
   for (const Eigen::MatrixXcd& kraus : krausOperators) {
     completeness += kraus.adjoint() * kraus;
   }
-  if ((completeness -
-       Eigen::MatrixXcd::Identity(
-           hilbertDimension,
-           hilbertDimension)).norm() > 1e-10) {
+  if ((completeness - Eigen::MatrixXcd::Identity(hilbertDimension, hilbertDimension)).norm() > 1e-10) {
     return false;
   }
 
   double achievedInfidelity = 0.0;
   try {
-    achievedInfidelity =
-        CalculateChannelInfidelity(krausOperators);
+    achievedInfidelity = CalculateChannelInfidelity(krausOperators);
   } catch (const std::exception&) {
     return false;
   }
-  const double infidelityTolerance =
-      std::max(
-          64.0 * std::numeric_limits<double>::epsilon(),
-          1e-3 * targetInfidelity);
+  const double infidelityTolerance = std::max(64.0 * std::numeric_limits<double>::epsilon(), 1e-3 * targetInfidelity);
   if (!IsFiniteDistributionDouble(achievedInfidelity) ||
-      std::abs(achievedInfidelity - targetInfidelity) >
-          infidelityTolerance) {
+      std::abs(achievedInfidelity - targetInfidelity) > infidelityTolerance) {
     return false;
   }
   if (CalculateDistributionProxyNegativity(candidate) >
-      CalculateDistributionProxyNegativity(exactIncumbent) +
-          numericalTolerance) {
+      CalculateDistributionProxyNegativity(exactIncumbent) + numericalTolerance) {
     return false;
   }
   return true;
 }
 
-////////////////////////////////////////////////////////////
-/// @brief Finds a certified zero-proxy-negativity sparse CPTP candidate.
-///
-/// Identity dilution of a fixed CPTP conditional channel scales its WRST
-/// infidelity linearly.  This permits direct calibration of one- and two-term
-/// stochastic stabilizer mixtures without assuming a channel-family metric
-/// formula.  Every candidate is still checked by the independent certifier.
-///
-/// @param targetPTM Channel PTM being approximated.
-/// @param targetInfidelity Required worst-case channel infidelity.
-/// @param approximationTolerance Maximum permitted relative PTM error.
-/// @param numQubits Channel arity used to restrict the candidate basis search.
-/// @param exactIncumbent Exact decomposition used as the allowed-negativity baseline.
-/// @param basisChannelPTMs PTM representation of every supported basis label.
-/// @return Best certified candidate in the searched set, preferring one term to
-///         two. Pair weights are searched on a fixed 0.1 grid, not optimized continuously.
-///         Returns @c std::nullopt if no candidate passes.
-////////////////////////////////////////////////////////////
-static std::optional<std::unordered_map<std::string, double>>
-FindCertifiedStochasticApproximation(
+std::optional<std::unordered_map<std::string, double>> FindCertifiedStochasticApproximation(
     const Eigen::MatrixXd& targetPTM,
     double targetInfidelity,
     double approximationTolerance,
@@ -300,8 +192,7 @@ FindCertifiedStochasticApproximation(
     }
     Eigen::MatrixXd offDiagonalPTM = basisPTM;
     offDiagonalPTM.diagonal().setZero();
-    const bool isPauliDiagonal =
-        offDiagonalPTM.norm() <= 1e-12;
+    const bool isPauliDiagonal = (offDiagonalPTM.norm() <= 1e-12);
     if (numQubits == 1 || isPauliDiagonal || exactIncumbent.contains(label)) {
       candidateLabels.push_back(label);
     }
@@ -312,26 +203,20 @@ FindCertifiedStochasticApproximation(
   std::sort(candidateLabels.begin(), candidateLabels.end());
   std::sort(pairLabels.begin(), pairLabels.end());
 
-  const auto BuildDilutedCandidate = [&]<typename ComponentRange>(
-      const ComponentRange& components)
-      -> std::optional<std::unordered_map<std::string, double>> {
-    Eigen::MatrixXd conditionalPTM =
-        Eigen::MatrixXd::Zero(
-            targetPTM.rows(),
-            targetPTM.cols());
+  const auto BuildDilutedCandidate =
+      [&]<typename ComponentRange>(
+          const ComponentRange& components) -> std::optional<std::unordered_map<std::string, double>> {
+    Eigen::MatrixXd conditionalPTM = Eigen::MatrixXd::Zero(targetPTM.rows(), targetPTM.cols());
     for (const auto& [label, conditionalWeight] : components) {
-      conditionalPTM +=
-          conditionalWeight * basisChannelPTMs.at(label);
+      conditionalPTM += conditionalWeight * basisChannelPTMs.at(label);
     }
     double conditionalInfidelity = 0.0;
     try {
-      conditionalInfidelity =
-          CalculateChannelInfidelity(conditionalPTM);
+      conditionalInfidelity = CalculateChannelInfidelity(conditionalPTM);
     } catch (const std::exception&) {
       return std::nullopt;
     }
-    if (!IsFiniteDistributionDouble(conditionalInfidelity) ||
-        conditionalInfidelity <= 0.0) {
+    if (!IsFiniteDistributionDouble(conditionalInfidelity) || conditionalInfidelity <= 0.0) {
       return std::nullopt;
     }
     const double gamma = targetInfidelity / conditionalInfidelity;
@@ -349,35 +234,20 @@ FindCertifiedStochasticApproximation(
         distribution[label] += coefficient;
       }
     }
-    const Eigen::MatrixXd reconstructedPTM =
-        (1.0 - gamma) * identityPTM +
-        gamma * conditionalPTM;
-    const double relativePTMError =
-        (reconstructedPTM - targetPTM).norm() /
-        std::max(1.0, targetPTM.norm());
+    const Eigen::MatrixXd reconstructedPTM = (1.0 - gamma) * identityPTM + gamma * conditionalPTM;
+    const double relativePTMError = (reconstructedPTM - targetPTM).norm() / std::max(1.0, targetPTM.norm());
     if (relativePTMError > approximationTolerance) {
       return std::nullopt;
     }
     if (!CertifyApproximateDistribution(
-            distribution,
-            exactIncumbent,
-            basisChannelPTMs,
-            targetPTM,
-            targetInfidelity,
-            approximationTolerance)) {
+            distribution, exactIncumbent, basisChannelPTMs, targetPTM, targetInfidelity, approximationTolerance)) {
       return std::nullopt;
     }
     return distribution;
   };
 
-  const auto CandidatePTMError = [&](
-      const std::unordered_map<std::string, double>& distribution) {
-    return (
-        ReconstructDistributionPTM(
-            distribution,
-            basisChannelPTMs,
-            targetPTM.rows()) -
-        targetPTM).norm();
+  const auto CandidatePTMError = [&](const std::unordered_map<std::string, double>& distribution) {
+    return (ReconstructDistributionPTM(distribution, basisChannelPTMs, targetPTM.rows()) - targetPTM).norm();
   };
   std::optional<std::unordered_map<std::string, double>> bestCandidate;
   double bestCandidateError = std::numeric_limits<double>::infinity();
@@ -390,8 +260,7 @@ FindCertifiedStochasticApproximation(
             bestCandidateError - candidateErrorTieTolerance;
   };
   for (const std::string& label : candidateLabels) {
-    const std::array<std::pair<std::string, double>, 1> components = {
-        std::pair<std::string, double>{label, 1.0}};
+    const std::array<std::pair<std::string, double>, 1> components = {std::pair<std::string, double>{label, 1.0}};
     if (auto candidate = BuildDilutedCandidate(components)) {
       const double candidateError = CandidatePTMError(*candidate);
       if (IsStrictlyBetterCandidate(candidateError)) {
@@ -407,22 +276,13 @@ FindCertifiedStochasticApproximation(
   ////////////////////////////////////////////////////////////
   /// @brief Candidate left-component probabilities when searching two-label diluted mixtures.
   ////////////////////////////////////////////////////////////
-  static constexpr std::array<double, 9> MIXTURE_WEIGHTS = {
-      0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9};
-  for (std::size_t leftIndex = 0;
-       leftIndex < pairLabels.size();
-       ++leftIndex) {
-    for (std::size_t rightIndex = leftIndex + 1;
-         rightIndex < pairLabels.size();
-         ++rightIndex) {
+  static constexpr std::array<double, 9> MIXTURE_WEIGHTS = {0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9};
+  for (std::size_t leftIndex = 0; leftIndex < pairLabels.size(); ++leftIndex) {
+    for (std::size_t rightIndex = leftIndex + 1; rightIndex < pairLabels.size(); ++rightIndex) {
       for (const double leftWeight : MIXTURE_WEIGHTS) {
         const std::array<std::pair<std::string, double>, 2> components = {
-            std::pair<std::string, double>{
-                pairLabels[leftIndex],
-                leftWeight},
-            std::pair<std::string, double>{
-                pairLabels[rightIndex],
-                1.0 - leftWeight}};
+            std::pair<std::string, double>{pairLabels[leftIndex], leftWeight},
+            std::pair<std::string, double>{pairLabels[rightIndex], 1.0 - leftWeight}};
         if (auto candidate = BuildDilutedCandidate(components)) {
           const double candidateError = CandidatePTMError(*candidate);
           if (IsStrictlyBetterCandidate(candidateError)) {
@@ -436,63 +296,36 @@ FindCertifiedStochasticApproximation(
   return bestCandidate;
 }
 
-////////////////////////////////////////////////////////////
-/// @brief Recalibrates identity dilution while preserving conditional nonidentity ratios.
-///
-/// The nonidentity coefficients are normalized into a fixed conditional channel. Its
-/// identity dilution is then chosen to reproduce @p targetInfidelity, after which the
-/// resulting distribution must pass the independent approximation certifier.
-///
-/// @param candidate Approximate distribution whose conditional ratios are retained.
-/// @param exactIncumbent Exact decomposition used as the allowed-negativity baseline.
-/// @param basisChannelPTMs PTM representation of every supported basis label.
-/// @param targetPTM Channel PTM being approximated.
-/// @param targetInfidelity Required worst-case channel infidelity.
-/// @param approximationTolerance Maximum permitted relative PTM error.
-/// @return Certified recalibrated distribution, or @c std::nullopt.
-////////////////////////////////////////////////////////////
-static std::optional<std::unordered_map<std::string, double>>
-CalibrateApproximateDistributionInfidelity(
+std::optional<std::unordered_map<std::string, double>> CalibrateApproximateDistributionInfidelity(
     const std::unordered_map<std::string, double>& candidate,
     const std::unordered_map<std::string, double>& exactIncumbent,
     const std::unordered_map<std::string, Eigen::MatrixXd>& basisChannelPTMs,
     const Eigen::MatrixXd& targetPTM,
     double targetInfidelity,
     double approximationTolerance) {
-  const double identityWeight = candidate.contains("I")
-      ? candidate.at("I")
-      : 0.0;
+  const double identityWeight = (candidate.contains("I") ? candidate.at("I") : 0.0);
   const double gamma = 1.0 - identityWeight;
   if (!IsFiniteDistributionDouble(gamma) || gamma <= 1e-15) {
     return std::nullopt;
   }
 
-  Eigen::MatrixXd conditionalPTM =
-      Eigen::MatrixXd::Zero(
-          targetPTM.rows(),
-          targetPTM.cols());
+  Eigen::MatrixXd conditionalPTM = Eigen::MatrixXd::Zero(targetPTM.rows(), targetPTM.cols());
   for (const auto& [label, coefficient] : candidate) {
     if (label != "I") {
-      conditionalPTM +=
-          (coefficient / gamma) *
-          basisChannelPTMs.at(label);
+      conditionalPTM += (coefficient / gamma) * basisChannelPTMs.at(label);
     }
   }
   double conditionalInfidelity = 0.0;
   try {
-    conditionalInfidelity =
-        CalculateChannelInfidelity(conditionalPTM);
+    conditionalInfidelity = CalculateChannelInfidelity(conditionalPTM);
   } catch (const std::exception&) {
     return std::nullopt;
   }
-  if (!IsFiniteDistributionDouble(conditionalInfidelity) ||
-      conditionalInfidelity <= 0.0) {
+  if (!IsFiniteDistributionDouble(conditionalInfidelity) || conditionalInfidelity <= 0.0) {
     return std::nullopt;
   }
-  const double calibratedGamma =
-      targetInfidelity / conditionalInfidelity;
-  if (!IsFiniteDistributionDouble(calibratedGamma) ||
-      calibratedGamma < 0.0 || calibratedGamma > 1.0) {
+  const double calibratedGamma = targetInfidelity / conditionalInfidelity;
+  if (!IsFiniteDistributionDouble(calibratedGamma) || calibratedGamma < 0.0 || calibratedGamma > 1.0) {
     return std::nullopt;
   }
 
@@ -504,27 +337,19 @@ CalibrateApproximateDistributionInfidelity(
     if (label == "I") {
       continue;
     }
-    const double calibratedCoefficient =
-        calibratedGamma * coefficient / gamma;
+    const double calibratedCoefficient = calibratedGamma * coefficient / gamma;
     if (std::abs(calibratedCoefficient) > DISTRIBUTION_PRUNE_THRESHOLD) {
       calibrated[label] = calibratedCoefficient;
     }
   }
   if (!CertifyApproximateDistribution(
-          calibrated,
-          exactIncumbent,
-          basisChannelPTMs,
-          targetPTM,
-          targetInfidelity,
-          approximationTolerance)) {
+          calibrated, exactIncumbent, basisChannelPTMs, targetPTM, targetInfidelity, approximationTolerance)) {
     return std::nullopt;
   }
   return calibrated;
 }
 
-void PruneDistributionByThreshold(
-    std::unordered_map<std::string, double>& distribution,
-    double threshold) {
+void PruneDistributionByThreshold(std::unordered_map<std::string, double>& distribution, double threshold) {
   for (auto it = distribution.begin(); it != distribution.end();) {
     if (std::abs(it->second) <= threshold) {
       it = distribution.erase(it);
@@ -576,8 +401,8 @@ Eigen::VectorXd SolveConicProblemWithSCS(
   }
 
   ScsMatrix scsConstraintMatrix{};
-  scsConstraintMatrix.x = matrixValues.empty() ? SCS_NULL : matrixValues.data();
-  scsConstraintMatrix.i = rowIndices.empty() ? SCS_NULL : rowIndices.data();
+  scsConstraintMatrix.x = (matrixValues.empty() ? SCS_NULL : matrixValues.data());
+  scsConstraintMatrix.i = (rowIndices.empty() ? SCS_NULL : rowIndices.data());
   scsConstraintMatrix.p = columnPointers.data();
   scsConstraintMatrix.m = ToScsInt(compressedConstraintMatrix.rows());
   scsConstraintMatrix.n = ToScsInt(compressedConstraintMatrix.cols());
@@ -602,10 +427,8 @@ Eigen::VectorXd SolveConicProblemWithSCS(
   std::vector<scs_int> socSizes = secondOrderConeSizes;
   ScsCone cone{};
   cone.z = zeroConeSize;
-  cone.q = socSizes.empty() ? SCS_NULL : socSizes.data();
-  cone.qsize = CheckedIntegerCast<scs_int>(
-      socSizes.size(),
-      context + " second-order cone count");
+  cone.q = (socSizes.empty() ? SCS_NULL : socSizes.data());
+  cone.qsize = CheckedIntegerCast<scs_int>(socSizes.size(), context + " second-order cone count");
 
   ScsSettings settings{};
   scs_set_default_settings(&settings);
@@ -626,8 +449,7 @@ Eigen::VectorXd SolveConicProblemWithSCS(
   ScsInfo info{};
   const scs_int status = scs(&problemData, &cone, &settings, &solution, &info);
   if (status != SCS_SOLVED && status != SCS_SOLVED_INACCURATE) {
-    throw std::runtime_error(
-        context + ": SCS failed with status " + std::string(info.status) + ".");
+    throw std::runtime_error(context + ": SCS failed with status " + std::string(info.status) + ".");
   }
 
   Eigen::VectorXd primalVector(problemData.n);
@@ -637,8 +459,7 @@ Eigen::VectorXd SolveConicProblemWithSCS(
   return primalVector;
 }
 
-const std::unordered_map<std::string, CircuitLayout>& GetStabilizerChannelCircuitLayouts(
-    std::size_t numQubits) {
+const std::unordered_map<std::string, CircuitLayout>& GetStabilizerChannelCircuitLayouts(std::size_t numQubits) {
   if (numQubits == 1) {
     ////////////////////////////////////////////////////////////
     /// @brief Lazily constructed single-qubit stabilizer-channel circuits, keyed by operation label.
@@ -661,8 +482,7 @@ const std::unordered_map<std::string, CircuitLayout>& GetStabilizerChannelCircui
 
 CircuitLayout ConstructGHZCircuit(std::size_t n) {
   if (n < 2 || n > 9) {
-    throw std::invalid_argument(
-        "ConstructGHZCircuit: n must be in [2, 9], got " + std::to_string(n));
+    throw std::invalid_argument("ConstructGHZCircuit: n must be in [2, 9], got " + std::to_string(n));
   }
 
   CircuitLayout layout;
@@ -694,9 +514,9 @@ CircuitLayout ConstructGHZCircuit(std::size_t n) {
 
 const CircuitLayout& GetGhzCircuitLayout(std::size_t n) {
   if (n < 2 || n > 9) {
-    throw std::invalid_argument(
-        "GetGhzCircuitLayout: n must be in [2, 9], got " + std::to_string(n));
+    throw std::invalid_argument("GetGhzCircuitLayout: n must be in [2, 9], got " + std::to_string(n));
   }
+
   ////////////////////////////////////////////////////////////
   /// @brief Shared GHZ preparation layouts indexed by qubit count minus two.
   ////////////////////////////////////////////////////////////
@@ -710,22 +530,15 @@ const CircuitLayout& GetGhzCircuitLayout(std::size_t n) {
   return ghzCircuitLayouts[n - 2];
 }
 
-std::vector<std::pair<std::string, Eigen::MatrixXcd>> GetOrderedPauliBasis(
-    std::size_t numQubits) {
+std::vector<std::pair<std::string, Eigen::MatrixXcd>> GetOrderedPauliBasis(std::size_t numQubits) {
   if (numQubits < 1) {
     throw std::invalid_argument("GetOrderedPauliBasis: numQubits must be at least 1.");
   }
 
   const std::vector<std::pair<std::string, Eigen::MatrixXcd>> singleQubitPaulis = {
-      {"I", I},
-      {"X", X},
-      {"Y", Y},
-      {"Z", Z}
-  };
+      {"I", I}, {"X", X}, {"Y", Y}, {"Z", Z}};
 
-  std::vector<std::pair<std::string, Eigen::MatrixXcd>> pauliOperators = {
-      {"", Eigen::MatrixXcd::Identity(1, 1)}
-  };
+  std::vector<std::pair<std::string, Eigen::MatrixXcd>> pauliOperators = {{"", Eigen::MatrixXcd::Identity(1, 1)}};
 
   for (std::size_t qubitIndex = 0; qubitIndex < numQubits; ++qubitIndex) {
     std::vector<std::pair<std::string, Eigen::MatrixXcd>> currentPaulis = std::move(pauliOperators);
@@ -735,7 +548,7 @@ std::vector<std::pair<std::string, Eigen::MatrixXcd>> GetOrderedPauliBasis(
 
     for (const auto& [currentLabel, currentMatrix] : currentPaulis) {
       for (const auto& [singleLabel, singleMatrix] : singleQubitPaulis) {
-        std::string newLabel; 
+        std::string newLabel;
         if (currentLabel.empty()) {
           newLabel = singleLabel;
         } else if (currentLabel == "I" && singleLabel == "I") {
@@ -751,8 +564,7 @@ std::vector<std::pair<std::string, Eigen::MatrixXcd>> GetOrderedPauliBasis(
   return pauliOperators;
 }
 
-std::unordered_map<std::string, Eigen::MatrixXcd> GetPauliOperators(
-    std::size_t numQubits) {
+std::unordered_map<std::string, Eigen::MatrixXcd> GetPauliOperators(std::size_t numQubits) {
   const auto orderedBasis = GetOrderedPauliBasis(numQubits);
   std::unordered_map<std::string, Eigen::MatrixXcd> namedPaulis;
   namedPaulis.reserve(orderedBasis.size());
@@ -767,21 +579,9 @@ const std::unordered_map<std::string, Eigen::MatrixXcd>& GetSingleQubitCliffordO
   /// @brief Shared single-qubit Clifford matrices keyed by canonical operation label.
   ////////////////////////////////////////////////////////////
   static const std::unordered_map<std::string, Eigen::MatrixXcd> singleQubitCliffordOperators = [] {
-    const std::unordered_map<std::string, Eigen::MatrixXcd> hadamardGroup = {
-        {"I", I},
-        {"H", H}
-    };
-    const std::unordered_map<std::string, Eigen::MatrixXcd> phaseGroup = {
-        {"I", I},
-        {"V", V},
-        {"W", W}
-    };
-    const std::unordered_map<std::string, Eigen::MatrixXcd> pauliGroup = {
-        {"I", I},
-        {"X", X},
-        {"Y", Y},
-        {"Z", Z}
-    };
+    const std::unordered_map<std::string, Eigen::MatrixXcd> hadamardGroup = {{"I", I}, {"H", H}};
+    const std::unordered_map<std::string, Eigen::MatrixXcd> phaseGroup = {{"I", I}, {"V", V}, {"W", W}};
+    const std::unordered_map<std::string, Eigen::MatrixXcd> pauliGroup = {{"I", I}, {"X", X}, {"Y", Y}, {"Z", Z}};
 
     std::unordered_map<std::string, Eigen::MatrixXcd> operators;
 
@@ -839,8 +639,7 @@ const std::unordered_map<std::string, Eigen::MatrixXcd>& GetTwoQubitCliffordOper
           } else if (operationLabel == "SWAP") {
             operatorMatrix = SWAP * operatorMatrix;
           } else {
-            const Eigen::MatrixXcd& singleQubitOperator =
-                singleQubitCliffordOperators.at(operationLabel);
+            const Eigen::MatrixXcd& singleQubitOperator = singleQubitCliffordOperators.at(operationLabel);
             for (const QubitCoordinates& qubit : qubits) {
               Eigen::MatrixXcd embeddedOperator;
               if (qubit[0] == 0) {
@@ -848,8 +647,7 @@ const std::unordered_map<std::string, Eigen::MatrixXcd>& GetTwoQubitCliffordOper
               } else if (qubit[0] == 1) {
                 embeddedOperator = Eigen::kroneckerProduct(I, singleQubitOperator).eval();
               } else {
-                throw std::invalid_argument(
-                    "GetTwoQubitCliffordOperators: invalid qubit index.");
+                throw std::invalid_argument("GetTwoQubitCliffordOperators: invalid qubit index.");
               }
               operatorMatrix = embeddedOperator * operatorMatrix;
             }
@@ -861,8 +659,6 @@ const std::unordered_map<std::string, Eigen::MatrixXcd>& GetTwoQubitCliffordOper
       }
       operators[operatorLabel] = operatorMatrix;
     }
-
-
 
     if (operators.size() != 11520) {
       throw std::runtime_error(
@@ -876,20 +672,17 @@ const std::unordered_map<std::string, Eigen::MatrixXcd>& GetTwoQubitCliffordOper
   return twoQubitCliffordOperators;
 }
 
-const std::unordered_map<std::string, Eigen::MatrixXcd>& GetCliffordOperators(
-    std::size_t numQubits) {
+const std::unordered_map<std::string, Eigen::MatrixXcd>& GetCliffordOperators(std::size_t numQubits) {
   if (numQubits == 1) {
     return GetSingleQubitCliffordOperators();
   }
   if (numQubits == 2) {
     return GetTwoQubitCliffordOperators();
   }
-  throw std::invalid_argument(
-      "GetCliffordOperators: Clifford operators are only supported for 1 or 2 qubits.");
+  throw std::invalid_argument("GetCliffordOperators: Clifford operators are only supported for 1 or 2 qubits.");
 }
 
-std::unordered_map<std::string, CircuitLayout> ConstructStabilizerChannelCircuitLayouts(
-    std::size_t numQubits) {
+std::unordered_map<std::string, CircuitLayout> ConstructStabilizerChannelCircuitLayouts(std::size_t numQubits) {
   std::unordered_map<std::string, CircuitLayout> stabilizerChannelCircuitLayouts;
 
   if (numQubits == 1) {
@@ -897,15 +690,9 @@ std::unordered_map<std::string, CircuitLayout> ConstructStabilizerChannelCircuit
       stabilizerChannelCircuitLayouts[stabilizerChannel] = {{{stabilizerChannel, {{0}}}}};
     }
   } else if (numQubits == 2) {
-    const std::vector<std::string> hadamardGroup = {
-        "I", "H"
-    };
-    const std::vector<std::string> phaseGroup = {
-        "I", "V", "W"
-    };
-    const std::vector<std::string> pauliGroup = {
-        "I", "X", "Y", "Z"
-    };
+    const std::vector<std::string> hadamardGroup = {"I", "H"};
+    const std::vector<std::string> phaseGroup = {"I", "V", "W"};
+    const std::vector<std::string> pauliGroup = {"I", "X", "Y", "Z"};
 
     for (const auto& hOperation0 : hadamardGroup) {
       for (const auto& hOperation1 : hadamardGroup) {
@@ -942,7 +729,8 @@ std::unordered_map<std::string, CircuitLayout> ConstructStabilizerChannelCircuit
                   class1Label = "I";
                 }
                 if (stabilizerChannelCircuitLayouts.contains(class1Label)) {
-                  throw std::runtime_error("ConstructStabilizerChannelCircuitLayouts: Duplicate class1Label: " + class1Label);
+                  throw std::runtime_error(
+                      "ConstructStabilizerChannelCircuitLayouts: Duplicate class1Label: " + class1Label);
                 }
                 stabilizerChannelCircuitLayouts[class1Label] = std::move(class1Layout);
 
@@ -983,10 +771,11 @@ std::unordered_map<std::string, CircuitLayout> ConstructStabilizerChannelCircuit
 
                   class4Layout.back()[pOperation1].push_back(QubitCoordinates{1});
                 }
-                
+
                 std::string class4Label = hsOperator0 + "|" + hsOperator1 + "SWAP" + pOperation0 + "|" + pOperation1;
                 if (stabilizerChannelCircuitLayouts.contains(class4Label)) {
-                  throw std::runtime_error("ConstructStabilizerChannelCircuitLayouts: Duplicate class4Label: " + class4Label);
+                  throw std::runtime_error(
+                      "ConstructStabilizerChannelCircuitLayouts: Duplicate class4Label: " + class4Label);
                 }
                 stabilizerChannelCircuitLayouts[class4Label] = std::move(class4Layout);
 
@@ -1007,7 +796,7 @@ std::unordered_map<std::string, CircuitLayout> ConstructStabilizerChannelCircuit
 
                     CircuitLayout class2Layout;
                     CircuitLayout class3Layout;
-                    
+
                     if (hsOperator0 != "I") {
                       class2Layout.emplace_back();
                       class3Layout.emplace_back();
@@ -1026,13 +815,13 @@ std::unordered_map<std::string, CircuitLayout> ConstructStabilizerChannelCircuit
                     }
 
                     class2Layout.emplace_back();
-                    class2Layout.back()["CNOT"] = {{0},{1}};
+                    class2Layout.back()["CNOT"] = {{0}, {1}};
 
                     class3Layout.emplace_back();
-                    class3Layout.back()["CNOT"] = {{0},{1}};
+                    class3Layout.back()["CNOT"] = {{0}, {1}};
                     class3Layout.emplace_back();
-                    class3Layout.back()["CNOT"] = {{1},{0}};
-                    
+                    class3Layout.back()["CNOT"] = {{1}, {0}};
+
                     if (spOperator0 != "I") {
                       class2Layout.emplace_back();
                       class3Layout.emplace_back();
@@ -1049,16 +838,20 @@ std::unordered_map<std::string, CircuitLayout> ConstructStabilizerChannelCircuit
                       class2Layout.back()[spOperator1].push_back(QubitCoordinates{1});
                       class3Layout.back()[spOperator1].push_back(QubitCoordinates{1});
                     }
-                    
-                    std::string class2Label = hsOperator0 + "|" + hsOperator1 + "CNOT" + spOperator0 + "|" + spOperator1;
+
+                    std::string class2Label =
+                        hsOperator0 + "|" + hsOperator1 + "CNOT" + spOperator0 + "|" + spOperator1;
                     if (stabilizerChannelCircuitLayouts.contains(class2Label)) {
-                      throw std::runtime_error("ConstructStabilizerChannelCircuitLayouts: Duplicate class2Label: " + class2Label);
+                      throw std::runtime_error(
+                          "ConstructStabilizerChannelCircuitLayouts: Duplicate class2Label: " + class2Label);
                     }
                     stabilizerChannelCircuitLayouts[class2Label] = std::move(class2Layout);
 
-                    std::string class3Label = hsOperator0 + "|" + hsOperator1 + "iSWAP" + spOperator0 + "|" + spOperator1;
+                    std::string class3Label =
+                        hsOperator0 + "|" + hsOperator1 + "iSWAP" + spOperator0 + "|" + spOperator1;
                     if (stabilizerChannelCircuitLayouts.contains(class3Label)) {
-                      throw std::runtime_error("ConstructStabilizerChannelCircuitLayouts: Duplicate class3Label: " + class3Label);
+                      throw std::runtime_error(
+                          "ConstructStabilizerChannelCircuitLayouts: Duplicate class3Label: " + class3Label);
                     }
                     stabilizerChannelCircuitLayouts[class3Label] = std::move(class3Layout);
                   }
@@ -1069,7 +862,7 @@ std::unordered_map<std::string, CircuitLayout> ConstructStabilizerChannelCircuit
         }
       }
     }
-    
+
     for (const auto& pauli0 : pauliGroup) {
       for (const auto& pauli1 : pauliGroup) {
         if (pauli0 == "I" && pauli1 == "I") {
@@ -1078,7 +871,7 @@ std::unordered_map<std::string, CircuitLayout> ConstructStabilizerChannelCircuit
 
         CircuitLayout resetOperatorPlusLayout(1);
         CircuitLayout resetOperatorMinusLayout(1);
-  
+
         std::string reset0Operator;
         std::string reset1Operator;
         if (pauli0 == "I") {
@@ -1118,9 +911,7 @@ std::unordered_map<std::string, CircuitLayout> ConstructStabilizerChannelCircuit
   return stabilizerChannelCircuitLayouts;
 }
 
-Eigen::MatrixXcd ApplyChannel(
-    const Eigen::MatrixXd& channelPTM,
-    const Eigen::MatrixXcd& rho) {
+Eigen::MatrixXcd ApplyChannel(const Eigen::MatrixXd& channelPTM, const Eigen::MatrixXcd& rho) {
   std::size_t dimension = rho.rows();
   if (!std::has_single_bit(dimension)) {
     throw std::invalid_argument("ApplyChannel: rho size is not a power of 2.");
@@ -1152,9 +943,7 @@ Eigen::MatrixXcd ApplyChannel(
   return rhoPrime;
 }
 
-Eigen::MatrixXcd ApplyChannel(
-    const std::vector<Eigen::MatrixXcd>& krausOperators,
-    const Eigen::MatrixXcd& rho) {
+Eigen::MatrixXcd ApplyChannel(const std::vector<Eigen::MatrixXcd>& krausOperators, const Eigen::MatrixXcd& rho) {
   const Eigen::Index dimension = rho.rows();
   Eigen::MatrixXcd result = Eigen::MatrixXcd::Zero(dimension, dimension);
   for (const auto& K : krausOperators) {
@@ -1163,8 +952,7 @@ Eigen::MatrixXcd ApplyChannel(
   return result;
 }
 
-Eigen::MatrixXd ComputePauliTransferMatrix(
-    const std::vector<Eigen::MatrixXcd>& krausOperators) {
+Eigen::MatrixXd ComputePauliTransferMatrix(const std::vector<Eigen::MatrixXcd>& krausOperators) {
   if (krausOperators.empty()) {
     throw std::invalid_argument("ComputePauliTransferMatrix: operator list cannot be empty.");
   }
@@ -1175,9 +963,8 @@ Eigen::MatrixXd ComputePauliTransferMatrix(
   if (linearDimension <= 0) {
     throw std::invalid_argument("ComputePauliTransferMatrix: operator dimension must be positive.");
   }
-  const std::size_t dimension = CheckedIntegerCast<std::size_t>(
-      linearDimension,
-      "ComputePauliTransferMatrix operator dimension");
+  const std::size_t dimension =
+      CheckedIntegerCast<std::size_t>(linearDimension, "ComputePauliTransferMatrix operator dimension");
   if (!std::has_single_bit(dimension)) {
     throw std::invalid_argument("ComputePauliTransferMatrix: operator dimension must be a power of 2.");
   }
@@ -1185,8 +972,7 @@ Eigen::MatrixXd ComputePauliTransferMatrix(
     const auto& op = krausOperators[index];
     if (op.rows() != linearDimension || op.cols() != linearDimension) {
       throw std::invalid_argument(
-          "ComputePauliTransferMatrix: operator " + std::to_string(index) +
-          " has inconsistent dimensions.");
+          "ComputePauliTransferMatrix: operator " + std::to_string(index) + " has inconsistent dimensions.");
     }
   }
 
@@ -1199,9 +985,8 @@ Eigen::MatrixXd ComputePauliTransferMatrix(
     const Eigen::MatrixXcd& colMat = pauliBasis[col].second;
     Eigen::MatrixXcd transformed = ApplyChannel(krausOperators, colMat);
     for (std::size_t row = 0; row < pauliBasisSize; ++row) {
-      const double elementSum =
-          (pauliBasis[row].second * transformed).trace().real() / dimension;
-      channelPTM(row, col) = (std::abs(elementSum) < 1e-10 ? 0.0 : elementSum);
+      const double elementSum = (pauliBasis[row].second * transformed).trace().real() / dimension;
+      channelPTM(row, col) = ((std::abs(elementSum) < 1e-10) ? 0.0 : elementSum);
     }
   }
 
@@ -1218,9 +1003,8 @@ std::pair<std::unordered_map<std::string, std::complex<double>>, double> Decompo
   if (opDim <= 0) {
     throw std::invalid_argument("DecomposeOperatorInPauliBasis: operator dimension must be positive.");
   }
-  const std::size_t dimension = CheckedIntegerCast<std::size_t>(
-      opDim,
-      "DecomposeOperatorInPauliBasis operator dimension");
+  const std::size_t dimension =
+      CheckedIntegerCast<std::size_t>(opDim, "DecomposeOperatorInPauliBasis operator dimension");
   if (!std::has_single_bit(dimension)) {
     throw std::invalid_argument("DecomposeOperatorInPauliBasis: operator dimension must be a power of 2.");
   }
@@ -1231,24 +1015,21 @@ std::pair<std::unordered_map<std::string, std::complex<double>>, double> Decompo
   double trace = (quantumOperator.adjoint() * quantumOperator).trace().real();
   double operatorWeight = trace / dimensionScale;
   auto normalizedOperator = quantumOperator / std::sqrt(operatorWeight);
-  
+
   std::unordered_map<std::string, std::complex<double>> pauliDecomposition;
   for (const auto& [pauliLabel, pauliOperator] : pauliOperators) {
-    const std::complex<double> coefficient =
-        (pauliOperator * normalizedOperator).trace() / dimension;
+    const std::complex<double> coefficient = (pauliOperator * normalizedOperator).trace() / dimension;
     if (std::abs(coefficient) >= coefficientTolerance) {
       pauliDecomposition[pauliLabel] = coefficient;
     }
   }
 
-  Eigen::MatrixXcd reconstructedOperator =
-      Eigen::MatrixXcd::Zero(normalizedOperator.rows(), normalizedOperator.cols());
+  Eigen::MatrixXcd reconstructedOperator = Eigen::MatrixXcd::Zero(normalizedOperator.rows(), normalizedOperator.cols());
   for (const auto& [pauliLabel, coefficient] : pauliDecomposition) {
     reconstructedOperator += coefficient * pauliOperators.at(pauliLabel);
   }
   if (!reconstructedOperator.isApprox(normalizedOperator, coefficientTolerance * 10.0)) {
-    throw std::runtime_error(
-        "DecomposeOperatorInPauliBasis: Pauli reconstruction check failed.");
+    throw std::runtime_error("DecomposeOperatorInPauliBasis: Pauli reconstruction check failed.");
   }
 
   return {pauliDecomposition, operatorWeight};
@@ -1265,9 +1046,8 @@ std::pair<std::unordered_map<std::string, std::complex<double>>, double> Decompo
   if (opDim <= 0) {
     throw std::invalid_argument("DecomposeOperatorInCliffordBasis: operator dimension must be positive.");
   }
-  const std::size_t dimensionSize = CheckedIntegerCast<std::size_t>(
-      opDim,
-      "DecomposeOperatorInCliffordBasis operator dimension");
+  const std::size_t dimensionSize =
+      CheckedIntegerCast<std::size_t>(opDim, "DecomposeOperatorInCliffordBasis operator dimension");
   if (!std::has_single_bit(dimensionSize)) {
     throw std::invalid_argument("DecomposeOperatorInCliffordBasis: operator dimension must be a power of 2.");
   }
@@ -1278,9 +1058,7 @@ std::pair<std::unordered_map<std::string, std::complex<double>>, double> Decompo
   auto normalizedOperator = quantumOperator / std::sqrt(operatorWeight);
 
   const auto ToScsInt = [](Eigen::Index value) -> scs_int {
-    return CheckedIntegerCast<scs_int>(
-        value,
-        "DecomposeOperatorInCliffordBasis SCS integer value");
+    return CheckedIntegerCast<scs_int>(value, "DecomposeOperatorInCliffordBasis SCS integer value");
   };
   const std::vector<std::pair<std::string, Eigen::MatrixXcd>>* sortedCliffordOperatorsPtr = nullptr;
   if (numQubits == 1) {
@@ -1294,11 +1072,7 @@ std::pair<std::unordered_map<std::string, std::complex<double>>, double> Decompo
         sorted.push_back(cliffordEntry);
       }
       std::sort(
-          sorted.begin(),
-          sorted.end(),
-          [](const auto& left, const auto& right) {
-            return left.first < right.first;
-          });
+          sorted.begin(), sorted.end(), [](const auto& left, const auto& right) { return left.first < right.first; });
       return sorted;
     }();
     sortedCliffordOperatorsPtr = &sortedCliffordOperators1Q;
@@ -1313,11 +1087,7 @@ std::pair<std::unordered_map<std::string, std::complex<double>>, double> Decompo
         sorted.push_back(cliffordEntry);
       }
       std::sort(
-          sorted.begin(),
-          sorted.end(),
-          [](const auto& left, const auto& right) {
-            return left.first < right.first;
-          });
+          sorted.begin(), sorted.end(), [](const auto& left, const auto& right) { return left.first < right.first; });
       return sorted;
     }();
     sortedCliffordOperatorsPtr = &sortedCliffordOperators2Q;
@@ -1325,13 +1095,11 @@ std::pair<std::unordered_map<std::string, std::complex<double>>, double> Decompo
     throw std::invalid_argument(
         "DecomposeOperatorInCliffordBasis: Clifford operators are only supported for 1 or 2 qubits.");
   }
-  const std::vector<std::pair<std::string, Eigen::MatrixXcd>>& sortedCliffordOperators =
-      *sortedCliffordOperatorsPtr;
+  const std::vector<std::pair<std::string, Eigen::MatrixXcd>>& sortedCliffordOperators = *sortedCliffordOperatorsPtr;
   const Eigen::Index dimension = normalizedOperator.rows();
   const Eigen::Index numMatrixEntries = dimension * dimension;
   const Eigen::Index numCoefficients = CheckedIntegerCast<Eigen::Index>(
-      sortedCliffordOperators.size(),
-      "DecomposeOperatorInCliffordBasis coefficient count");
+      sortedCliffordOperators.size(), "DecomposeOperatorInCliffordBasis coefficient count");
   const Eigen::Index numVariables = 3 * numCoefficients;
   const Eigen::Index numEqualityConstraints = 2 * numMatrixEntries;
   const Eigen::Index numConstraints = numEqualityConstraints + 3 * numCoefficients;
@@ -1351,8 +1119,7 @@ std::pair<std::unordered_map<std::string, std::complex<double>>, double> Decompo
       constraintVector(equalityRow + 1) = targetEntry.imag();
 
       for (Eigen::Index coefficientIndex = 0; coefficientIndex < numCoefficients; ++coefficientIndex) {
-        const std::complex<double> basisEntry =
-            sortedCliffordOperators[coefficientIndex].second(row, col);
+        const std::complex<double> basisEntry = sortedCliffordOperators[coefficientIndex].second(row, col);
         const double basisReal = basisEntry.real();
         const double basisImag = basisEntry.imag();
 
@@ -1398,13 +1165,11 @@ std::pair<std::unordered_map<std::string, std::complex<double>>, double> Decompo
       "DecomposeOperatorInCliffordBasis");
 
   std::unordered_map<std::string, std::complex<double>> cliffordDecomposition;
-  Eigen::MatrixXcd reconstructedOperator =
-      Eigen::MatrixXcd::Zero(normalizedOperator.rows(), normalizedOperator.cols());
+  Eigen::MatrixXcd reconstructedOperator = Eigen::MatrixXcd::Zero(normalizedOperator.rows(), normalizedOperator.cols());
 
   for (Eigen::Index coefficientIndex = 0; coefficientIndex < numCoefficients; ++coefficientIndex) {
     const std::complex<double> coefficient(
-        primalSolution(coefficientIndex),
-        primalSolution(numCoefficients + coefficientIndex));
+        primalSolution(coefficientIndex), primalSolution(numCoefficients + coefficientIndex));
     if (std::abs(coefficient) < coefficientTolerance) {
       continue;
     }
@@ -1415,8 +1180,7 @@ std::pair<std::unordered_map<std::string, std::complex<double>>, double> Decompo
 
   if ((reconstructedOperator - normalizedOperator).norm() >
       solverTolerance * std::max(1.0, normalizedOperator.norm())) {
-    throw std::runtime_error(
-        "DecomposeOperatorInCliffordBasis: Clifford reconstruction check failed.");
+    throw std::runtime_error("DecomposeOperatorInCliffordBasis: Clifford reconstruction check failed.");
   }
 
   return {cliffordDecomposition, operatorWeight};
@@ -1437,9 +1201,8 @@ std::vector<std::pair<std::unordered_map<std::string, std::complex<double>>, dou
   if (linearDimension <= 0) {
     throw std::invalid_argument("DecomposeKrausOperators: operator dimension must be positive.");
   }
-  const std::size_t dimensionSize = CheckedIntegerCast<std::size_t>(
-      linearDimension,
-      "DecomposeKrausOperators operator dimension");
+  const std::size_t dimensionSize =
+      CheckedIntegerCast<std::size_t>(linearDimension, "DecomposeKrausOperators operator dimension");
   if (!std::has_single_bit(dimensionSize)) {
     throw std::invalid_argument("DecomposeKrausOperators: operator dimension must be a power of 2.");
   }
@@ -1453,15 +1216,11 @@ std::vector<std::pair<std::unordered_map<std::string, std::complex<double>>, dou
 
   std::string normalizedBasisType = basisType;
   std::transform(
-      normalizedBasisType.begin(),
-      normalizedBasisType.end(),
-      normalizedBasisType.begin(),
-      [](unsigned char character) {
+      normalizedBasisType.begin(), normalizedBasisType.end(), normalizedBasisType.begin(), [](unsigned char character) {
         return static_cast<char>(std::toupper(character));
       });
   if (normalizedBasisType != "PAULI" && normalizedBasisType != "CLIFFORD") {
-    throw std::invalid_argument(
-        "DecomposeKrausOperators: basisType must be either 'Pauli' or 'Clifford'.");
+    throw std::invalid_argument("DecomposeKrausOperators: basisType must be either 'Pauli' or 'Clifford'.");
   }
 
   const double dimension = linearDimension;
@@ -1478,8 +1237,7 @@ std::vector<std::pair<std::unordered_map<std::string, std::complex<double>>, dou
     if (normalizedBasisType == "PAULI") {
       results.push_back(DecomposeOperatorInPauliBasis(krausOperator, coefficientTolerance));
     } else {
-      results.push_back(
-          DecomposeOperatorInCliffordBasis(krausOperator, coefficientTolerance, solverTolerance));
+      results.push_back(DecomposeOperatorInCliffordBasis(krausOperator, coefficientTolerance, solverTolerance));
     }
   }
 
@@ -1493,8 +1251,7 @@ const std::unordered_map<std::string, Eigen::MatrixXd>& GetSingleQubitStabilizer
   static const std::unordered_map<std::string, Eigen::MatrixXd> singleQubitStabilizerChannelPTMs = [] {
     std::unordered_map<std::string, Eigen::MatrixXd> ptms;
     for (const auto& [cliffordLabel, cliffordOperator] : GetSingleQubitCliffordOperators()) {
-      ptms[cliffordLabel] =
-          ComputePauliTransferMatrix({cliffordOperator});
+      ptms[cliffordLabel] = ComputePauliTransferMatrix({cliffordOperator});
     }
 
     ptms["RX"] = ComputePauliTransferMatrix(RESET_X_PLUS);
@@ -1505,7 +1262,10 @@ const std::unordered_map<std::string, Eigen::MatrixXd>& GetSingleQubitStabilizer
     ptms["R_Z"] = ComputePauliTransferMatrix(RESET_Z_MINUS);
 
     if (ptms.size() != 24 + 6) {
-      throw std::runtime_error("GetSingleQubitStabilizerChannelPTMs: Single qubit stabilizer channel PTMs size is not correct. Expected 24 + 6, got " + std::to_string(ptms.size()));
+      throw std::runtime_error(
+          "GetSingleQubitStabilizerChannelPTMs: Single qubit stabilizer channel PTMs size is not correct. Expected 24 "
+          "+ 6, got " +
+          std::to_string(ptms.size()));
     }
 
     return ptms;
@@ -1523,12 +1283,7 @@ const std::unordered_map<std::string, Eigen::MatrixXd>& GetTwoQubitStabilizerCha
       ptms[cliffordLabel] = ComputePauliTransferMatrix({cliffordOperator});
     }
 
-    const std::unordered_map<std::string, Eigen::MatrixXcd> pauliGroup = {
-        {"I", I},
-        {"X", X},
-        {"Y", Y},
-        {"Z", Z}
-    };
+    const std::unordered_map<std::string, Eigen::MatrixXcd> pauliGroup = {{"I", I}, {"X", X}, {"Y", Y}, {"Z", Z}};
     for (const auto& [pauli0, _] : pauliGroup) {
       for (const auto& [pauli1, _] : pauliGroup) {
         if (pauli0 == "I" && pauli1 == "I") {
@@ -1548,7 +1303,7 @@ const std::unordered_map<std::string, Eigen::MatrixXd>& GetTwoQubitStabilizerCha
 
           resetPTM1 = ComputePauliTransferMatrix(RESET_CHANNELS.at("+" + pauli1));
           resetPlus = Eigen::kroneckerProduct(resetPTM0, resetPTM1);
-          
+
           resetPTM1 = ComputePauliTransferMatrix(RESET_CHANNELS.at("-" + pauli1));
           resetMinus = Eigen::kroneckerProduct(resetPTM0, resetPTM1);
         } else if (pauli1 == "I") {
@@ -1575,7 +1330,10 @@ const std::unordered_map<std::string, Eigen::MatrixXd>& GetTwoQubitStabilizerCha
     }
 
     if (ptms.size() != 11520 + 30) {
-      throw std::runtime_error("GetTwoQubitStabilizerChannelPTMs: Two qubit stabilizer channel PTMs size is not correct. Expected 11520 + 30, got " + std::to_string(ptms.size()));
+      throw std::runtime_error(
+          "GetTwoQubitStabilizerChannelPTMs: Two qubit stabilizer channel PTMs size is not correct. Expected 11520 + "
+          "30, got " +
+          std::to_string(ptms.size()));
     }
 
     return ptms;
@@ -1583,8 +1341,7 @@ const std::unordered_map<std::string, Eigen::MatrixXd>& GetTwoQubitStabilizerCha
   return twoQubitStabilizerChannelPTMs;
 }
 
-const std::unordered_map<std::string, Eigen::MatrixXd>& GetStabilizerChannelPTMs(
-    std::size_t numQubits) {
+const std::unordered_map<std::string, Eigen::MatrixXd>& GetStabilizerChannelPTMs(std::size_t numQubits) {
   if (numQubits == 1) {
     return GetSingleQubitStabilizerChannelPTMs();
   } else if (numQubits == 2) {
@@ -1593,10 +1350,9 @@ const std::unordered_map<std::string, Eigen::MatrixXd>& GetStabilizerChannelPTMs
   throw std::invalid_argument("GetStabilizerChannelPTMs: Unsupported number of qubits.");
 }
 
-Eigen::MatrixXcd ConstructChoiFromKraus(
-    const std::vector<Eigen::MatrixXcd>& krausOperators) {
+Eigen::MatrixXcd ConstructChoiFromKraus(const std::vector<Eigen::MatrixXcd>& krausOperators) {
   std::size_t dimension = krausOperators.front().rows();
-  
+
   std::size_t choiDimension = dimension * dimension;
   Eigen::MatrixXcd choiMatrix = Eigen::MatrixXcd::Zero(choiDimension, choiDimension);
 
@@ -1612,8 +1368,7 @@ Eigen::MatrixXcd ConstructChoiFromKraus(
   return choiMatrix / dimension;
 }
 
-Eigen::MatrixXd ConstructPTMFromChoi(
-    const Eigen::MatrixXcd& choi) {
+Eigen::MatrixXd ConstructPTMFromChoi(const Eigen::MatrixXcd& choi) {
   std::size_t choiDimension = choi.rows();
   if (!std::has_single_bit(choiDimension)) {
     throw std::invalid_argument("ConstructPTMFromChoi: Choi size is not a power of 2.");
@@ -1635,8 +1390,7 @@ Eigen::MatrixXd ConstructPTMFromChoi(
   return channelPTM;
 }
 
-Eigen::MatrixXcd ConstructChoiFromPTM(
-    const Eigen::MatrixXd& channelPTM) {
+Eigen::MatrixXcd ConstructChoiFromPTM(const Eigen::MatrixXd& channelPTM) {
   std::size_t PTMDimension = channelPTM.rows();
   if (!std::has_single_bit(PTMDimension)) {
     throw std::invalid_argument("ConstructChoiFromPTM: Channel PTM size is not a power of 2.");
@@ -1655,8 +1409,7 @@ Eigen::MatrixXcd ConstructChoiFromPTM(
   return choi / (dimension * dimension);
 }
 
-std::vector<Eigen::MatrixXcd> ConstructKrausFromChoi(
-    const Eigen::MatrixXcd& choi) {
+std::vector<Eigen::MatrixXcd> ConstructKrausFromChoi(const Eigen::MatrixXcd& choi) {
   std::size_t choiDimension = choi.rows();
   const std::size_t choiColumnCount = choi.cols();
   if (choiDimension == 0 || choiDimension != choiColumnCount) {
@@ -1667,17 +1420,18 @@ std::vector<Eigen::MatrixXcd> ConstructKrausFromChoi(
   }
   const std::size_t numQubits = std::countr_zero(choiDimension) / 2;
   const std::size_t dimensionSize = std::size_t{1} << numQubits;
-  const Eigen::Index dimension = CheckedIntegerCast<Eigen::Index>(
-      dimensionSize,
-      "ConstructKrausFromChoi Kraus operator dimension");
+  const Eigen::Index dimension =
+      CheckedIntegerCast<Eigen::Index>(dimensionSize, "ConstructKrausFromChoi Kraus operator dimension");
 
   const Eigen::MatrixXcd skewHermitian = choi - choi.adjoint();
   const double skewNorm = skewHermitian.norm();
   const double choiNorm = choi.norm();
+
   ////////////////////////////////////////////////////////////
   /// @brief Relative tolerance for the Choi matrix's skew-Hermitian Frobenius norm.
   ////////////////////////////////////////////////////////////
   static constexpr double hermitianRelTol = 1e-11;
+
   ////////////////////////////////////////////////////////////
   /// @brief Absolute floor for the Choi Hermiticity tolerance.
   ////////////////////////////////////////////////////////////
@@ -1691,8 +1445,7 @@ std::vector<Eigen::MatrixXcd> ConstructKrausFromChoi(
   }
 
   const Eigen::MatrixXcd scaledChoi = dimension * choi;
-  const Eigen::MatrixXcd hermitianScaled =
-      0.5 * (scaledChoi + scaledChoi.adjoint());
+  const Eigen::MatrixXcd hermitianScaled = 0.5 * (scaledChoi + scaledChoi.adjoint());
 
   Eigen::SelfAdjointEigenSolver<Eigen::MatrixXcd> ces;
   ces.compute(hermitianScaled);
@@ -1701,23 +1454,23 @@ std::vector<Eigen::MatrixXcd> ConstructKrausFromChoi(
   const Eigen::MatrixXcd eigenVectors = ces.eigenvectors();
 
   const double maxAbsEigenvalue = eigenValues.cwiseAbs().maxCoeff();
+
   ////////////////////////////////////////////////////////////
   /// @brief Relative allowance for negative eigenvalues of the dimension-scaled Hermitian Choi matrix.
   ////////////////////////////////////////////////////////////
   static constexpr double psdRelativeTol = 1e-10;
+
   ////////////////////////////////////////////////////////////
   /// @brief Absolute floor for the negative-eigenvalue allowance.
   ////////////////////////////////////////////////////////////
   static constexpr double psdAbsoluteTol = 1e-14;
-  const double psdFloor =
-      -std::max(psdAbsoluteTol, psdRelativeTol * std::max(1.0, maxAbsEigenvalue));
+  const double psdFloor = -std::max(psdAbsoluteTol, psdRelativeTol * std::max(1.0, maxAbsEigenvalue));
   const double minEigenvalue = eigenValues.minCoeff();
   if (minEigenvalue < psdFloor) {
     throw std::invalid_argument(
         "ConstructKrausFromChoi: Choi matrix must be positive semidefinite (CPTP); "
         "most negative eigenvalue of d*(J+J^dag)/2 is " +
-        std::to_string(minEigenvalue) + ", tolerance floor " + std::to_string(psdFloor) +
-        ".");
+        std::to_string(minEigenvalue) + ", tolerance floor " + std::to_string(psdFloor) + ".");
   }
 
   std::vector<Eigen::MatrixXcd> krausOperators;
@@ -1745,45 +1498,44 @@ std::vector<Eigen::MatrixXcd> ConstructKrausFromChoi(
   return krausOperators;
 }
 
-bool CheckChannelsFormBasis(
-    const std::unordered_map<std::string, Eigen::MatrixXd>& basisChannelPTMs) {
+bool CheckChannelsFormBasis(const std::unordered_map<std::string, Eigen::MatrixXd>& basisChannelPTMs) {
   if (basisChannelPTMs.empty()) {
     return false;
   }
-  
+
   // Get the dimension from the first PTM
   auto firstPTM = basisChannelPTMs.begin()->second;
   const Eigen::Index PTMDimensionIndex = firstPTM.rows();
   if (PTMDimensionIndex <= 0 || firstPTM.cols() != PTMDimensionIndex) {
     throw std::invalid_argument("CheckChannelsFormBasis: Channel PTM must be square.");
   }
-  const std::size_t PTMDimension = CheckedIntegerCast<std::size_t>(
-      PTMDimensionIndex,
-      "CheckChannelsFormBasis PTM dimension");
-  if (!std::has_single_bit(PTMDimension) ||
-      (std::countr_zero(PTMDimension) % 2 != 0)) {
+  const std::size_t PTMDimension =
+      CheckedIntegerCast<std::size_t>(PTMDimensionIndex, "CheckChannelsFormBasis PTM dimension");
+  if (!std::has_single_bit(PTMDimension) || (std::countr_zero(PTMDimension) % 2 != 0)) {
     throw std::invalid_argument("CheckChannelsFormBasis: Channel PTM size is not a power of 2.");
   }
-  
+
   // Check that all PTMs have the same dimension and are trace-preserving
   for (const auto& [channelLabel, channelPTM] : basisChannelPTMs) {
-    if (channelPTM.rows() != PTMDimensionIndex ||
-        channelPTM.cols() != PTMDimensionIndex) {
+    if (channelPTM.rows() != PTMDimensionIndex || channelPTM.cols() != PTMDimensionIndex) {
       throw std::invalid_argument("CheckChannelsFormBasis: All PTMs must have the same dimension.");
     }
-    
+
     // Check if the channel is trace-preserving
     // For a TP channel, the first row should be [1, 0, 0, ...] (identity coefficient = 1, others = 0)
     if (std::abs(channelPTM(0, 0) - 1.0) > 1e-10) {
-      throw std::invalid_argument("CheckChannelsFormBasis: Channel " + channelLabel + " is not trace-preserving (identity coefficient != 1).");
+      throw std::invalid_argument(
+          "CheckChannelsFormBasis: Channel " + channelLabel + " is not trace-preserving (identity coefficient != 1).");
     }
     for (std::size_t j = 1; j < PTMDimension; ++j) {
       if (std::abs(channelPTM(0, j)) > 1e-10) {
-        throw std::invalid_argument("CheckChannelsFormBasis: Channel " + channelLabel + " is not trace-preserving (non-identity coefficients in first row != 0).");
+        throw std::invalid_argument(
+            "CheckChannelsFormBasis: Channel " + channelLabel +
+            " is not trace-preserving (non-identity coefficients in first row != 0).");
       }
     }
   }
-  
+
   // For trace-preserving maps, the affine space has dimension d^2(d^2-1).
   // We flatten full PTMs and correct for the fixed affine offset by subtracting
   // one unit from the measured matrix rank.
@@ -1793,21 +1545,21 @@ bool CheckChannelsFormBasis(
   if (basisChannelPTMs.size() < expectedRank) {
     return false;
   }
-  
+
   // Create a matrix where each column is a flattened full PTM.
   Eigen::MatrixXd basisMatrix(PTMDimension * PTMDimension, basisChannelPTMs.size());
-  
+
   std::size_t col = 0;
   for (const auto& [channelLabel, channelPTM] : basisChannelPTMs) {
     // Flatten full PTM in column-major order.
     Eigen::VectorXd componentVector = channelPTM.reshaped(PTMDimension * PTMDimension, 1);
     basisMatrix.col(col++) = componentVector;
   }
-  
+
   // Numerical rank via LU decomposition
   Eigen::FullPivLU<Eigen::MatrixXd> lu(basisMatrix);
   std::size_t rank = lu.rank() - 1;
-  
+
   // The channels form a basis if the rank equals the expected dimension
   return rank == expectedRank;
 }
@@ -1828,14 +1580,14 @@ bool CheckChannelsSpanChannel(
   for (const auto& spanningEntry : spanningChannelPTMs) {
     const Eigen::MatrixXd& spanningPTM = spanningEntry.second;
     if (spanningPTM.rows() != PTMDimension || spanningPTM.cols() != PTMDimension) {
-      throw std::invalid_argument("CheckChannelsSpanChannel: All PTMs must match the dimensions of channelPTM (" + spanningEntry.first + ").");
+      throw std::invalid_argument(
+          "CheckChannelsSpanChannel: All PTMs must match the dimensions of channelPTM (" + spanningEntry.first + ").");
     }
   }
 
   const Eigen::Index numFlattenedEntries = PTMDimension * PTMDimension;
-  const Eigen::Index numSpanningPTMs = CheckedIntegerCast<Eigen::Index>(
-      spanningChannelPTMs.size(),
-      "CheckChannelsSpanChannel spanning channel count");
+  const Eigen::Index numSpanningPTMs =
+      CheckedIntegerCast<Eigen::Index>(spanningChannelPTMs.size(), "CheckChannelsSpanChannel spanning channel count");
   Eigen::MatrixXd spanningColumnMatrix(numFlattenedEntries, numSpanningPTMs);
   Eigen::Index columnIndex = 0;
   for (const auto& spanningEntry : spanningChannelPTMs) {
@@ -1846,7 +1598,8 @@ bool CheckChannelsSpanChannel(
   Eigen::ColPivHouseholderQR<Eigen::MatrixXd> columnSpaceQR(spanningColumnMatrix);
   columnSpaceQR.setThreshold(relativeTolerance);
   const Eigen::VectorXd spanningCombinationCoefficients = columnSpaceQR.solve(targetChannelVector);
-  const double leastSquaresResidual = (spanningColumnMatrix * spanningCombinationCoefficients - targetChannelVector).norm();
+  const double leastSquaresResidual =
+      (spanningColumnMatrix * spanningCombinationCoefficients - targetChannelVector).norm();
   const double targetVectorNormScale = std::max(1.0, targetChannelVector.norm());
   return leastSquaresResidual <= relativeTolerance * targetVectorNormScale;
 }
@@ -1859,19 +1612,20 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
   const double TOLERANCE = std::min(1e-10, targetInfidelity / 1000.0);
   const double frobeniusTolerance = std::max(TOLERANCE, 1e-6);
   const double validationTolerance = std::max(TOLERANCE, 1e-12);
-  
+
   std::size_t PTMDimension = channelPTM.rows();
   if (!std::has_single_bit(PTMDimension)) {
     throw std::invalid_argument("CalculateChannelDistribution: Channel PTM size is not a power of 2.");
   }
   std::size_t numQubits = std::countr_zero(PTMDimension) / 2;
-  
-  if (std::fabs(channelPTM(0, 0) - 1.0) > 1e-12) {
+
+  if (std::fabs(channelPTM(0, 0) - 1.0) > 1e-10) {
     throw std::invalid_argument(
-        "CalculateChannelDistribution: Channel PTM is not trace-preserving. PTM(0,0) must be 1 : off by " + ToScientificString(std::fabs(channelPTM(0, 0) - 1.0)));
+        "CalculateChannelDistribution: Channel PTM is not trace-preserving. PTM(0,0) must be 1 : off by " +
+        ToScientificString(std::fabs(channelPTM(0, 0) - 1.0)));
   }
   for (Eigen::Index col = 1; col < channelPTM.cols(); ++col) {
-    if (std::fabs(channelPTM(0, col)) > 1e-12) {
+    if (std::fabs(channelPTM(0, col)) > 1e-10) {
       throw std::invalid_argument(
           "CalculateChannelDistribution: Channel PTM is not trace-preserving. First row must be [1, 0, ..., 0].");
     }
@@ -1883,7 +1637,8 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
   } else {
     std::size_t basisPTMDimension = basisChannelPTMs.begin()->second.rows();
     if (basisPTMDimension != PTMDimension) {
-      throw std::invalid_argument("CalculateChannelDistribution: Basis channel PTMs dimension is not the same as the channel PTM dimension.");
+      throw std::invalid_argument(
+          "CalculateChannelDistribution: Basis channel PTMs dimension is not the same as the channel PTM dimension.");
     }
     relevantBasisChannelPTMsPtr = &basisChannelPTMs;
   }
@@ -1895,13 +1650,11 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
     channelLabels.push_back(channelLabel);
   }
   std::sort(channelLabels.begin(), channelLabels.end());
-  const int solverNumChannels = CheckedIntegerCast<int>(
-      numChannels,
-      "CalculateChannelDistribution basis channel count");
+  const int solverNumChannels =
+      CheckedIntegerCast<int>(numChannels, "CalculateChannelDistribution basis channel count");
   const Eigen::Index numPTMEntries = channelPTM.rows() * channelPTM.cols();
-  const int solverNumPTMEntries = CheckedIntegerCast<int>(
-      numPTMEntries,
-      "CalculateChannelDistribution PTM entry count");
+  const int solverNumPTMEntries =
+      CheckedIntegerCast<int>(numPTMEntries, "CalculateChannelDistribution PTM entry count");
 
   std::string dominantChannelLabel;
   Eigen::MatrixXd dominantChannelPTM;
@@ -1911,8 +1664,7 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
   } else {
     double minNorm = std::numeric_limits<double>::max();
     for (const std::string& channelLabel : channelLabels) {
-      const Eigen::MatrixXd& basisChannelPTM =
-          relevantBasisChannelPTMs.at(channelLabel);
+      const Eigen::MatrixXd& basisChannelPTM = relevantBasisChannelPTMs.at(channelLabel);
       double frobeniusNorm = (channelPTM - basisChannelPTM).array().square().sum();
       if (frobeniusNorm < minNorm) {
         minNorm = frobeniusNorm;
@@ -1927,7 +1679,7 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
   Eigen::VectorXd channelVector = channelPTM.reshaped(numPTMEntries, 1).eval();
   Eigen::VectorXd deltaVector = channelVector - dominantVector;
   const double dominantChannelDistance = deltaVector.norm() / std::max(1.0, dominantVector.norm());
-  const double alphaScale = dominantChannelDistance > 0.0 ? dominantChannelDistance : 1.0;
+  const double alphaScale = ((dominantChannelDistance > 0.0) ? dominantChannelDistance : 1.0);
   // Prevent sub-validation PTM roundoff from distorting CLP row scaling.
   Eigen::VectorXd solverDeltaVector = deltaVector;
   for (Eigen::Index entryIndex = 0; entryIndex < solverDeltaVector.size(); ++entryIndex) {
@@ -1939,21 +1691,18 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
   std::unordered_map<std::string, Eigen::MatrixXd> nonDominantBasisChannelPTMs;
   for (const std::string& channelLabel : channelLabels) {
     if (channelLabel != dominantChannelLabel) {
-      nonDominantBasisChannelPTMs[channelLabel] =
-          relevantBasisChannelPTMs.at(channelLabel);
+      nonDominantBasisChannelPTMs[channelLabel] = relevantBasisChannelPTMs.at(channelLabel);
     }
   }
 
   const bool includeDominantChannel =
-      (forceIdentityDominantChannel && dominantChannelLabel == "I") ? false :
-      !CheckChannelsSpanChannel(
-          dominantChannelPTM,
-          nonDominantBasisChannelPTMs,
-          TOLERANCE);
-  const int numOptimizedChannels = includeDominantChannel ? solverNumChannels : solverNumChannels - 1;
+      ((forceIdentityDominantChannel && dominantChannelLabel == "I")
+           ? false
+           : !CheckChannelsSpanChannel(dominantChannelPTM, nonDominantBasisChannelPTMs, TOLERANCE));
+  const int numOptimizedChannels = (includeDominantChannel ? solverNumChannels : solverNumChannels - 1);
 
   const int numEqConst = solverNumPTMEntries + 1;  // +1 for normalization constraint
-  const int numIneqConst = includeDominantChannel ? 2 : 0;
+  const int numIneqConst = (includeDominantChannel ? 2 : 0);
   const int numVars = 2 * numOptimizedChannels + 1;  // 2 vars per optimized channel + 1 for alpha
 
   // Build equality constraint matrix for LP (including normalization constraint row)
@@ -1973,8 +1722,7 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
       continue;
     }
 
-    const Eigen::MatrixXd& basisChannelPTM =
-        relevantBasisChannelPTMs.at(channelLabel);
+    const Eigen::MatrixXd& basisChannelPTM = relevantBasisChannelPTMs.at(channelLabel);
     auto reshaped = basisChannelPTM.reshaped(numPTMEntries, 1).eval();
     eqA.col(col).head(numPTMEntries) = reshaped;
     eqA.col(col + 1).head(numPTMEntries) = -reshaped;
@@ -1999,10 +1747,8 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
       }
       varCol += 2;
     }
-    ineqA(0, numVars - 1) =
-        dominantChannelDistance / (PTM_DISTANCE_BAND_FACTOR * alphaScale);
-    ineqA(1, numVars - 1) =
-        PTM_DISTANCE_BAND_FACTOR * dominantChannelDistance / alphaScale;
+    ineqA(0, numVars - 1) = dominantChannelDistance / (PTM_DISTANCE_BAND_FACTOR * alphaScale);
+    ineqA(1, numVars - 1) = PTM_DISTANCE_BAND_FACTOR * dominantChannelDistance / alphaScale;
   }
 
   // Convert to CLP sparse matrix format
@@ -2037,11 +1783,9 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
   std::vector<double> upperBounds(numVars, COIN_DBL_MAX);
   lowerBounds[numVars - 1] = (1.0 + TOLERANCE) * alphaScale;
   if (!includeDominantChannel && dominantChannelDistance > 0.0) {
-    lowerBounds[numVars - 1] = std::max(
-        (1.0 + TOLERANCE) * alphaScale,
-        alphaScale / (PTM_DISTANCE_BAND_FACTOR * dominantChannelDistance));
-    upperBounds[numVars - 1] =
-        PTM_DISTANCE_BAND_FACTOR * alphaScale / dominantChannelDistance;
+    lowerBounds[numVars - 1] =
+        std::max((1.0 + TOLERANCE) * alphaScale, alphaScale / (PTM_DISTANCE_BAND_FACTOR * dominantChannelDistance));
+    upperBounds[numVars - 1] = PTM_DISTANCE_BAND_FACTOR * alphaScale / dominantChannelDistance;
   }
   std::vector<double> rowLowerBounds = rhs;
   std::vector<double> rowUpperBounds = rhs;
@@ -2054,13 +1798,12 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
 
   // Initialize CLP model
   ClpSimplex model;
-  const double solverPrimalTolerance =
-      std::max(TOLERANCE / 10000.0, 1e-8);
+  const double solverPrimalTolerance = std::max(TOLERANCE / 10000.0, 1e-8);
   model.setLogLevel(0);
   model.setPrimalTolerance(solverPrimalTolerance);
   // Load problem into CLP
-  model.loadProblem(matrix, lowerBounds.data(), upperBounds.data(),
-                    obj.data(), rowLowerBounds.data(), rowUpperBounds.data());
+  model.loadProblem(
+      matrix, lowerBounds.data(), upperBounds.data(), obj.data(), rowLowerBounds.data(), rowUpperBounds.data());
 
   std::string validationFailure;
   const auto ValidateSolution = [&]() {
@@ -2072,82 +1815,49 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
     }
     for (int variableIndex = 0; variableIndex < numVars; ++variableIndex) {
       const double boundValidationTolerance =
-          variableIndex == numVars - 1
-              ? solverPrimalTolerance
-              : 4.0 * solverPrimalTolerance;
+          ((variableIndex == numVars - 1) ? solverPrimalTolerance : 4.0 * solverPrimalTolerance);
       if (!std::isfinite(candidate[variableIndex]) ||
-          candidate[variableIndex] <
-              lowerBounds[variableIndex] - boundValidationTolerance ||
-          candidate[variableIndex] >
-              upperBounds[variableIndex] + boundValidationTolerance) {
-        validationFailure =
-            "variable bound " +
-            std::to_string(variableIndex) +
-            " value=" +
-            ToScientificString(candidate[variableIndex]);
+          candidate[variableIndex] < lowerBounds[variableIndex] - boundValidationTolerance ||
+          candidate[variableIndex] > upperBounds[variableIndex] + boundValidationTolerance) {
+        validationFailure = "variable bound " + std::to_string(variableIndex) +
+            " value=" + ToScientificString(candidate[variableIndex]);
         return false;
       }
     }
 
-    const Eigen::Map<const Eigen::VectorXd> candidateSolution(
-        candidate,
-        numVars);
-    const double equalityResidual =
-        (eqA * candidateSolution - eqB).norm();
-    const double candidateGamma =
-        alphaScale / candidate[numVars - 1];
-    const double reconstructedEqualityResidual =
-        candidateGamma * equalityResidual;
-    if (!std::isfinite(equalityResidual) ||
-        !std::isfinite(reconstructedEqualityResidual) ||
-        reconstructedEqualityResidual >
-            solverPrimalTolerance) {
-      validationFailure =
-          "equality residual=" +
-          ToScientificString(equalityResidual) +
-          " reconstructed=" +
-          ToScientificString(reconstructedEqualityResidual);
+    const Eigen::Map<const Eigen::VectorXd> candidateSolution(candidate, numVars);
+    const double equalityResidual = (eqA * candidateSolution - eqB).norm();
+    const double candidateGamma = alphaScale / candidate[numVars - 1];
+    const double reconstructedEqualityResidual = candidateGamma * equalityResidual;
+    if (!std::isfinite(equalityResidual) || !std::isfinite(reconstructedEqualityResidual) ||
+        reconstructedEqualityResidual > solverPrimalTolerance) {
+      validationFailure = "equality residual=" + ToScientificString(equalityResidual) +
+          " reconstructed=" + ToScientificString(reconstructedEqualityResidual);
       return false;
     }
 
-    for (Eigen::Index rowIndex = 0;
-         rowIndex < ineqA.rows();
-         ++rowIndex) {
-      const double rowActivity =
-          ineqA.row(rowIndex).dot(candidateSolution);
+    for (Eigen::Index rowIndex = 0; rowIndex < ineqA.rows(); ++rowIndex) {
+      const double rowActivity = ineqA.row(rowIndex).dot(candidateSolution);
       const std::size_t constraintIndex =
-          CheckedIntegerCast<std::size_t>(
-              eqA.rows() + rowIndex,
-              "CalculateChannelDistribution inequality row index");
-      if (!std::isfinite(rowActivity) ||
-          rowActivity <
-              rowLowerBounds[constraintIndex] -
-                  solverPrimalTolerance ||
-          rowActivity >
-              rowUpperBounds[constraintIndex] +
-                  solverPrimalTolerance) {
+          CheckedIntegerCast<std::size_t>(eqA.rows() + rowIndex, "CalculateChannelDistribution inequality row index");
+      if (!std::isfinite(rowActivity) || rowActivity < rowLowerBounds[constraintIndex] - solverPrimalTolerance ||
+          rowActivity > rowUpperBounds[constraintIndex] + solverPrimalTolerance) {
         validationFailure =
-            "inequality row=" +
-            std::to_string(rowIndex) +
-            " activity=" +
-            ToScientificString(rowActivity);
+            "inequality row=" + std::to_string(rowIndex) + " activity=" + ToScientificString(rowActivity);
         return false;
       }
     }
     return true;
   };
 
-  const bool preferDualSimplex =
-      numChannels > 256;
+  const bool preferDualSimplex = (numChannels > 256);
   if (preferDualSimplex) {
     model.dual();
   } else {
     model.primal();
   }
   bool validSolution = ValidateSolution();
-  if (!(model.status() == 0 &&
-        model.problemStatus() == 0 &&
-        validSolution)) {
+  if (!(model.status() == 0 && model.problemStatus() == 0 && validSolution)) {
     if (preferDualSimplex) {
       model.primal();
     } else {
@@ -2158,8 +1868,8 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
   // Restart with different row scaling before treating a numerical status as
   // evidence that the restricted representation is unavailable.
   for (const int scaling : {0, 1}) {
-    if (validSolution && (model.status() == 0 ||
-        (!includeDominantChannel && dominantChannelDistance <= solverPrimalTolerance))) {
+    if (validSolution &&
+        (model.status() == 0 || (!includeDominantChannel && dominantChannelDistance <= solverPrimalTolerance))) {
       break;
     }
     model.scaling(scaling);
@@ -2168,17 +1878,12 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
     validSolution = ValidateSolution();
   }
   const bool validatedWeakNoiseSolution =
-      !includeDominantChannel &&
-      dominantChannelDistance <=
-          solverPrimalTolerance &&
-      validSolution;
+      (!includeDominantChannel && dominantChannelDistance <= solverPrimalTolerance && validSolution);
   const bool solvedLinearProgram =
-      (model.status() == 0 &&
-        model.problemStatus() == 0 &&
-        validSolution) || validatedWeakNoiseSolution;
+      ((model.status() == 0 && model.problemStatus() == 0 && validSolution) || validatedWeakNoiseSolution);
   std::unordered_map<std::string, double> distribution;
-  if (!solvedLinearProgram && dominantChannelLabel == "I" &&
-      !includeDominantChannel && numChannels > 1 && solverNumChannels - 1 <= numPTMEntries) {
+  if (!solvedLinearProgram && dominantChannelLabel == "I" && !includeDominantChannel && numChannels > 1 &&
+      solverNumChannels - 1 <= numPTMEntries) {
     // A full-column-rank residual basis has no coefficient freedom to optimize.
     // Do not replace minimum-negativity optimization on an underdetermined basis
     // with a minimum-norm least-squares solution.
@@ -2196,17 +1901,14 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
       const double fallbackScaledAlpha = alphaScale / fallbackGamma;
       const Eigen::VectorXd normalizedTarget = (channelVector - (1.0 - fallbackGamma) * dominantVector) / fallbackGamma;
       const double reconstructionError = (residualBasis * coefficients - deltaVector).norm();
-      const double normalizedError =
-          reconstructionError /
-          (fallbackGamma * std::max(1.0, normalizedTarget.norm()));
+      const double normalizedError = reconstructionError / (fallbackGamma * std::max(1.0, normalizedTarget.norm()));
       bool finiteCoefficients = true;
       for (Eigen::Index coefficientIndex = 0; coefficientIndex < coefficients.size(); ++coefficientIndex) {
-        finiteCoefficients = finiteCoefficients && IsFiniteDistributionDouble(coefficients(coefficientIndex));
+        finiteCoefficients = (finiteCoefficients && IsFiniteDistributionDouble(coefficients(coefficientIndex)));
       }
       if (finiteCoefficients && IsFiniteDistributionDouble(fallbackGamma) && fallbackGamma > 0.0 &&
           IsFiniteDistributionDouble(fallbackScaledAlpha) && IsFiniteDistributionDouble(normalizedError) &&
-          reconstructionError <= solverPrimalTolerance &&
-          normalizedError <= 1e-7 &&
+          reconstructionError <= solverPrimalTolerance && normalizedError <= 1e-7 &&
           fallbackScaledAlpha >= lowerBounds.back() - solverPrimalTolerance &&
           fallbackScaledAlpha <= upperBounds.back() + solverPrimalTolerance) {
         distribution["I"] = 1.0 - fallbackGamma;
@@ -2222,8 +1924,8 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
   if (!solvedLinearProgram && distribution.empty()) {
     throw std::runtime_error(
         "CalculateChannelDistribution: CLP did not return a feasible channel decomposition. "
-        "status=" + std::to_string(model.status()) +
-        ", problem_status=" + std::to_string(model.problemStatus()) +
+        "status=" +
+        std::to_string(model.status()) + ", problem_status=" + std::to_string(model.problemStatus()) +
         ", dominant_distance=" + ToScientificString(dominantChannelDistance) +
         ", validation_failure=" + validationFailure + ".");
   }
@@ -2260,9 +1962,10 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
   if (std::abs(weightSum - 1.0) > validationTolerance) {
     throw std::runtime_error(
         "CalculateChannelDistribution: Decomposition failed. "
-        "1 - weight_sum=" + ToScientificString(1.0 - weightSum) + ".");
+        "1 - weight_sum=" +
+        ToScientificString(1.0 - weightSum) + ".");
   }
-  
+
   Eigen::MatrixXd distributionMatrix = Eigen::MatrixXd::Zero(PTMDimension, PTMDimension);
   for (const auto& [channelLabel, weight] : distribution) {
     distributionMatrix += weight * relevantBasisChannelPTMs.at(channelLabel);
@@ -2271,8 +1974,8 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
   if (frobeniusNorm > frobeniusTolerance) {
     throw std::runtime_error(
         "CalculateChannelDistribution: Decomposition failed. "
-        "squared_frobenius_error=" + ToScientificString(frobeniusNorm) +
-        ", allowed_threshold=" + ToScientificString(frobeniusTolerance) + ".");
+        "squared_frobenius_error=" +
+        ToScientificString(frobeniusNorm) + ", allowed_threshold=" + ToScientificString(frobeniusTolerance) + ".");
   }
   return distribution;
 }
@@ -2285,24 +1988,22 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
   const double TOLERANCE = std::min(1e-10, targetInfidelity / 1000.0);
   const double frobeniusTolerance = std::max(TOLERANCE, 1e-6);
   const double validationTolerance = std::max(TOLERANCE, 1e-12);
-  const double standardSolverPrimalTolerance =
-      std::max(TOLERANCE / 10000.0, 1e-8);
+  const double standardSolverPrimalTolerance = std::max(TOLERANCE / 10000.0, 1e-8);
 
   const std::size_t PTMDimension = channelPTM.rows();
   if (!std::has_single_bit(PTMDimension)) {
-    throw std::invalid_argument(
-        "CalculateSparseChannelDistribution: Channel PTM size is not a power of 2.");
+    throw std::invalid_argument("CalculateSparseChannelDistribution: Channel PTM size is not a power of 2.");
   }
   const std::size_t numQubits = std::countr_zero(PTMDimension) / 2;
 
-  if (std::fabs(channelPTM(0, 0) - 1.0) > 1e-12) {
+  if (std::fabs(channelPTM(0, 0) - 1.0) > 1e-10) {
     throw std::invalid_argument(
         "CalculateSparseChannelDistribution: Channel PTM is not trace-preserving. "
         "PTM(0,0) must be 1 : off by " +
         ToScientificString(std::fabs(channelPTM(0, 0) - 1.0)));
   }
   for (Eigen::Index col = 1; col < channelPTM.cols(); ++col) {
-    if (std::fabs(channelPTM(0, col)) > 1e-12) {
+    if (std::fabs(channelPTM(0, col)) > 1e-10) {
       throw std::invalid_argument(
           "CalculateSparseChannelDistribution: Channel PTM is not trace-preserving. "
           "First row must be [1, 0, ..., 0].");
@@ -2321,8 +2022,7 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
     }
     relevantBasisChannelPTMsPtr = &basisChannelPTMs;
   }
-  const std::unordered_map<std::string, Eigen::MatrixXd>& relevantBasisChannelPTMs =
-      *relevantBasisChannelPTMsPtr;
+  const std::unordered_map<std::string, Eigen::MatrixXd>& relevantBasisChannelPTMs = *relevantBasisChannelPTMsPtr;
 
   std::vector<std::string> channelLabels;
   channelLabels.reserve(relevantBasisChannelPTMs.size());
@@ -2332,9 +2032,8 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
   std::sort(channelLabels.begin(), channelLabels.end());
 
   const Eigen::Index numPTMEntries = channelPTM.size();
-  const int solverNumPTMEntries = CheckedIntegerCast<int>(
-      numPTMEntries,
-      "ComputeClosestProbabilisticMixture PTM entry count");
+  const int solverNumPTMEntries =
+      CheckedIntegerCast<int>(numPTMEntries, "ComputeClosestProbabilisticMixture PTM entry count");
   const Eigen::VectorXd targetVector = channelPTM.reshaped(numPTMEntries, 1).eval();
 
   std::string nearestChannelLabel;
@@ -2342,8 +2041,7 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
   double minimumSquaredDistance = std::numeric_limits<double>::max();
   for (const std::string& channelLabel : channelLabels) {
     const Eigen::MatrixXd& basisChannelPTM = relevantBasisChannelPTMs.at(channelLabel);
-    const double squaredDistance =
-        (channelPTM - basisChannelPTM).array().square().sum();
+    const double squaredDistance = (channelPTM - basisChannelPTM).array().square().sum();
     if (squaredDistance < minimumSquaredDistance) {
       minimumSquaredDistance = squaredDistance;
       nearestChannelLabel = channelLabel;
@@ -2351,24 +2049,14 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
     }
   }
 
-  const double endpointRoundoffTolerance =
-      64.0 * std::numeric_limits<double>::epsilon() *
-      std::max(
-          1.0,
-          std::max(
-              channelPTM.cwiseAbs().maxCoeff(),
-              nearestChannelPTM.cwiseAbs().maxCoeff()));
-  const double basisEndpointEntryTolerance = std::max(
-      endpointRoundoffTolerance,
-      targetInfidelity * standardSolverPrimalTolerance);
+  const double endpointRoundoffTolerance = 64.0 * std::numeric_limits<double>::epsilon() *
+      std::max(1.0, std::max(channelPTM.cwiseAbs().maxCoeff(), nearestChannelPTM.cwiseAbs().maxCoeff()));
+  const double basisEndpointEntryTolerance =
+      std::max(endpointRoundoffTolerance, targetInfidelity * standardSolverPrimalTolerance);
   const double basisEndpointSquaredTolerance =
-      basisEndpointEntryTolerance *
-      basisEndpointEntryTolerance *
-      static_cast<double>(numPTMEntries);
-  const bool identityEndpointEligible =
-      nearestChannelLabel != "I" || targetInfidelity == 0.0;
-  if (identityEndpointEligible &&
-      minimumSquaredDistance <= basisEndpointSquaredTolerance) {
+      basisEndpointEntryTolerance * basisEndpointEntryTolerance * static_cast<double>(numPTMEntries);
+  const bool identityEndpointEligible = (nearestChannelLabel != "I" || targetInfidelity == 0.0);
+  if (identityEndpointEligible && minimumSquaredDistance <= basisEndpointSquaredTolerance) {
     return {{nearestChannelLabel, 1.0}};
   }
 
@@ -2385,7 +2073,7 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
   const Eigen::VectorXd dominantVector = dominantChannelPTM.reshaped(numPTMEntries, 1).eval();
   const Eigen::VectorXd deltaVector = targetVector - dominantVector;
   const double dominantChannelDistance = deltaVector.norm() / std::max(1.0, dominantVector.norm());
-  const double alphaScale = dominantChannelDistance > 0.0 ? dominantChannelDistance : 1.0;
+  const double alphaScale = ((dominantChannelDistance > 0.0) ? dominantChannelDistance : 1.0);
   // Prevent sub-validation PTM roundoff from distorting CLP row scaling.
   Eigen::VectorXd solverDeltaVector = deltaVector;
   for (Eigen::Index entryIndex = 0; entryIndex < solverDeltaVector.size(); ++entryIndex) {
@@ -2402,11 +2090,9 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
   }
 
   const bool includeDominantChannel =
-      (forceIdentityDominantChannel && dominantChannelLabel == "I") ? false :
-      !CheckChannelsSpanChannel(
-          dominantChannelPTM,
-          nonDominantBasisChannelPTMs,
-          TOLERANCE);
+      ((forceIdentityDominantChannel && dominantChannelLabel == "I")
+           ? false
+           : !CheckChannelsSpanChannel(dominantChannelPTM, nonDominantBasisChannelPTMs, TOLERANCE));
 
   std::vector<std::string> optimizedChannelLabels;
   optimizedChannelLabels.reserve(channelLabels.size());
@@ -2417,8 +2103,7 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
     optimizedChannelLabels.push_back(channelLabel);
   }
   const int numOptimizedChannels = CheckedIntegerCast<int>(
-      optimizedChannelLabels.size(),
-      "ComputeClosestProbabilisticMixture optimized channel count");
+      optimizedChannelLabels.size(), "ComputeClosestProbabilisticMixture optimized channel count");
   int dominantChannelIndex = -1;
   if (includeDominantChannel) {
     const auto dominantChannelIterator =
@@ -2439,7 +2124,7 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
   }
 
   const int standardNumEqConst = solverNumPTMEntries + 1;
-  const int standardNumIneqConst = includeDominantChannel ? 2 : 0;
+  const int standardNumIneqConst = (includeDominantChannel ? 2 : 0);
   const int standardNumVars = 2 * numOptimizedChannels + 1;
   Eigen::MatrixXd standardEqA(standardNumEqConst, standardNumVars);
   Eigen::VectorXd standardEqB(standardNumEqConst);
@@ -2458,8 +2143,7 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
     standardEqA(numPTMEntries, standardCol + 1) = -1.0;
     standardCol += 2;
   }
-  standardEqA.col(standardNumVars - 1).head(numPTMEntries) =
-      -solverDeltaVector / alphaScale;
+  standardEqA.col(standardNumVars - 1).head(numPTMEntries) = -solverDeltaVector / alphaScale;
 
   Eigen::MatrixXd standardIneqA(standardNumIneqConst, standardNumVars);
   standardIneqA.setZero();
@@ -2468,10 +2152,8 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
     standardIneqA(0, 2 * dominantChannelIndex + 1) = -1.0;
     standardIneqA(1, 2 * dominantChannelIndex) = 1.0;
     standardIneqA(1, 2 * dominantChannelIndex + 1) = -1.0;
-    standardIneqA(0, standardNumVars - 1) =
-        dominantChannelDistance / (PTM_DISTANCE_BAND_FACTOR * alphaScale);
-    standardIneqA(1, standardNumVars - 1) =
-        PTM_DISTANCE_BAND_FACTOR * dominantChannelDistance / alphaScale;
+    standardIneqA(0, standardNumVars - 1) = dominantChannelDistance / (PTM_DISTANCE_BAND_FACTOR * alphaScale);
+    standardIneqA(1, standardNumVars - 1) = PTM_DISTANCE_BAND_FACTOR * dominantChannelDistance / alphaScale;
   }
 
   CoinPackedMatrix standardMatrix(false, 0, 0);
@@ -2499,18 +2181,13 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
 
   std::vector<double> standardLowerBounds(standardNumVars, 0.0);
   std::vector<double> standardUpperBounds(standardNumVars, COIN_DBL_MAX);
-  standardLowerBounds[standardNumVars - 1] =
-      (1.0 + TOLERANCE) * alphaScale;
+  standardLowerBounds[standardNumVars - 1] = (1.0 + TOLERANCE) * alphaScale;
   if (!includeDominantChannel && dominantChannelDistance > 0.0) {
-    standardLowerBounds[standardNumVars - 1] = std::max(
-        (1.0 + TOLERANCE) * alphaScale,
-        alphaScale / (PTM_DISTANCE_BAND_FACTOR * dominantChannelDistance));
-    standardUpperBounds[standardNumVars - 1] =
-        PTM_DISTANCE_BAND_FACTOR * alphaScale / dominantChannelDistance;
+    standardLowerBounds[standardNumVars - 1] =
+        std::max((1.0 + TOLERANCE) * alphaScale, alphaScale / (PTM_DISTANCE_BAND_FACTOR * dominantChannelDistance));
+    standardUpperBounds[standardNumVars - 1] = PTM_DISTANCE_BAND_FACTOR * alphaScale / dominantChannelDistance;
   }
-  std::vector<double> standardRowLowerBounds(
-      standardEqB.data(),
-      standardEqB.data() + standardEqB.size());
+  std::vector<double> standardRowLowerBounds(standardEqB.data(), standardEqB.data() + standardEqB.size());
   std::vector<double> standardRowUpperBounds = standardRowLowerBounds;
   if (includeDominantChannel) {
     standardRowLowerBounds.push_back(-COIN_DBL_MAX);
@@ -2521,8 +2198,7 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
 
   ClpSimplex standardModel;
   standardModel.setLogLevel(0);
-  standardModel.setPrimalTolerance(
-      standardSolverPrimalTolerance);
+  standardModel.setPrimalTolerance(standardSolverPrimalTolerance);
   standardModel.loadProblem(
       standardMatrix,
       standardLowerBounds.data(),
@@ -2532,60 +2208,34 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
       standardRowUpperBounds.data());
 
   const auto ValidateStandardSolution = [&]() {
-    const double* candidate =
-        standardModel.primalColumnSolution();
+    const double* candidate = standardModel.primalColumnSolution();
     if (candidate == nullptr) {
       return false;
     }
-    for (int variableIndex = 0;
-         variableIndex < standardNumVars;
-         ++variableIndex) {
+    for (int variableIndex = 0; variableIndex < standardNumVars; ++variableIndex) {
       if (!std::isfinite(candidate[variableIndex]) ||
-          candidate[variableIndex] <
-              standardLowerBounds[variableIndex] -
-                  standardSolverPrimalTolerance ||
-          candidate[variableIndex] >
-              standardUpperBounds[variableIndex] +
-                  standardSolverPrimalTolerance) {
+          candidate[variableIndex] < standardLowerBounds[variableIndex] - standardSolverPrimalTolerance ||
+          candidate[variableIndex] > standardUpperBounds[variableIndex] + standardSolverPrimalTolerance) {
         return false;
       }
     }
 
-    const Eigen::Map<const Eigen::VectorXd> candidateSolution(
-        candidate,
-        standardNumVars);
-    const double equalityResidual =
-        (standardEqA * candidateSolution -
-         standardEqB).norm();
-    const double candidateGamma =
-        alphaScale /
-        candidate[standardNumVars - 1];
-    const double reconstructedEqualityResidual =
-        candidateGamma * equalityResidual;
-    if (!std::isfinite(equalityResidual) ||
-        !std::isfinite(reconstructedEqualityResidual) ||
-        reconstructedEqualityResidual >
-            standardSolverPrimalTolerance) {
+    const Eigen::Map<const Eigen::VectorXd> candidateSolution(candidate, standardNumVars);
+    const double equalityResidual = (standardEqA * candidateSolution - standardEqB).norm();
+    const double candidateGamma = alphaScale / candidate[standardNumVars - 1];
+    const double reconstructedEqualityResidual = candidateGamma * equalityResidual;
+    if (!std::isfinite(equalityResidual) || !std::isfinite(reconstructedEqualityResidual) ||
+        reconstructedEqualityResidual > standardSolverPrimalTolerance) {
       return false;
     }
 
-    for (Eigen::Index rowIndex = 0;
-         rowIndex < standardIneqA.rows();
-         ++rowIndex) {
-      const double rowActivity =
-          standardIneqA.row(rowIndex).dot(
-              candidateSolution);
-      const std::size_t constraintIndex =
-          CheckedIntegerCast<std::size_t>(
-              standardEqA.rows() + rowIndex,
-              "CalculateSparseChannelDistribution inequality row index");
+    for (Eigen::Index rowIndex = 0; rowIndex < standardIneqA.rows(); ++rowIndex) {
+      const double rowActivity = standardIneqA.row(rowIndex).dot(candidateSolution);
+      const std::size_t constraintIndex = CheckedIntegerCast<std::size_t>(
+          standardEqA.rows() + rowIndex, "CalculateSparseChannelDistribution inequality row index");
       if (!std::isfinite(rowActivity) ||
-          rowActivity <
-              standardRowLowerBounds[constraintIndex] -
-                  standardSolverPrimalTolerance ||
-          rowActivity >
-              standardRowUpperBounds[constraintIndex] +
-                  standardSolverPrimalTolerance) {
+          rowActivity < standardRowLowerBounds[constraintIndex] - standardSolverPrimalTolerance ||
+          rowActivity > standardRowUpperBounds[constraintIndex] + standardSolverPrimalTolerance) {
         return false;
       }
     }
@@ -2593,27 +2243,19 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
   };
 
   standardModel.primal();
-  bool validStandardSolution =
-      ValidateStandardSolution();
-  if (!(standardModel.status() == 0 && standardModel.problemStatus() == 0 &&
-        validStandardSolution)) {
+  bool validStandardSolution = ValidateStandardSolution();
+  if (!(standardModel.status() == 0 && standardModel.problemStatus() == 0 && validStandardSolution)) {
     standardModel.dual();
-    validStandardSolution =
-        ValidateStandardSolution();
+    validStandardSolution = ValidateStandardSolution();
   }
   const bool validatedWeakNoiseSolution =
-      !includeDominantChannel &&
-      dominantChannelDistance <=
-          standardSolverPrimalTolerance &&
-      validStandardSolution;
-  if (!(standardModel.status() == 0 &&
-        standardModel.problemStatus() == 0 &&
-        validStandardSolution) &&
+      (!includeDominantChannel && dominantChannelDistance <= standardSolverPrimalTolerance && validStandardSolution);
+  if (!(standardModel.status() == 0 && standardModel.problemStatus() == 0 && validStandardSolution) &&
       !validatedWeakNoiseSolution) {
     throw std::runtime_error(
         "CalculateSparseChannelDistribution: CLP did not return a feasible dense decomposition. "
-        "status=" + std::to_string(standardModel.status()) +
-        ", problem_status=" + std::to_string(standardModel.problemStatus()) +
+        "status=" +
+        std::to_string(standardModel.status()) + ", problem_status=" + std::to_string(standardModel.problemStatus()) +
         ", dominant_distance=" + ToScientificString(dominantChannelDistance) + ".");
   }
 
@@ -2624,8 +2266,7 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
   for (int channelIndex = 0; channelIndex < numOptimizedChannels; ++channelIndex) {
     standardPositiveProxyWeights[channelIndex] = standardSolution[2 * channelIndex];
     standardNegativeProxyWeights[channelIndex] = standardSolution[2 * channelIndex + 1];
-    standardProxyL1 += standardPositiveProxyWeights[channelIndex] +
-        standardNegativeProxyWeights[channelIndex];
+    standardProxyL1 += standardPositiveProxyWeights[channelIndex] + standardNegativeProxyWeights[channelIndex];
   }
   const double standardScaledAlpha = standardSolution[standardNumVars - 1];
   const double sparseProxyL1UpperBound = 1.05 * standardProxyL1;
@@ -2670,48 +2311,31 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
   const auto RequireScipSuccess = [&](SCIP_RETCODE returnCode, const std::string& action) {
     if (returnCode != SCIP_OKAY) {
       throw std::runtime_error(
-          "CalculateSparseChannelDistribution: SCIP failed while " + action +
-          " (code " + std::to_string(static_cast<int>(returnCode)) + ").");
+          "CalculateSparseChannelDistribution: SCIP failed while " + action + " (code " +
+          std::to_string(static_cast<int>(returnCode)) + ").");
     }
   };
 
   try {
     RequireScipSuccess(SCIPcreate(&scip), "creating the solver");
     RequireScipSuccess(SCIPincludeDefaultPlugins(scip), "including default plugins");
+    RequireScipSuccess(SCIPcreateProbBasic(scip, "sparse_channel_distribution"), "creating the MILP problem");
+    RequireScipSuccess(SCIPsetObjsense(scip, SCIP_OBJSENSE_MINIMIZE), "setting the objective sense");
+    RequireScipSuccess(SCIPsetIntParam(scip, "display/verblevel", 0), "silencing solver output");
     RequireScipSuccess(
-        SCIPcreateProbBasic(scip, "sparse_channel_distribution"),
-        "creating the MILP problem");
-    RequireScipSuccess(
-        SCIPsetObjsense(scip, SCIP_OBJSENSE_MINIMIZE),
-        "setting the objective sense");
-    RequireScipSuccess(
-        SCIPsetIntParam(scip, "display/verblevel", 0),
-        "silencing solver output");
-    RequireScipSuccess(
-        SCIPsetRealParam(scip, "numerics/feastol", TOLERANCE / 10.0),
-        "setting the feasibility tolerance");
+        SCIPsetRealParam(scip, "numerics/feastol", TOLERANCE / 10.0), "setting the feasibility tolerance");
 
     const double alphaLowerBound =
-        (!includeDominantChannel && dominantChannelDistance > 0.0)
-            ? std::max(
-                  (1.0 + TOLERANCE) * alphaScale,
-                  alphaScale /
-                      (PTM_DISTANCE_BAND_FACTOR * dominantChannelDistance))
-            : (1.0 + TOLERANCE) * alphaScale;
+        ((!includeDominantChannel && dominantChannelDistance > 0.0)
+             ? std::max(
+                   (1.0 + TOLERANCE) * alphaScale, alphaScale / (PTM_DISTANCE_BAND_FACTOR * dominantChannelDistance))
+             : (1.0 + TOLERANCE) * alphaScale);
     const double alphaUpperBound =
-        (!includeDominantChannel && dominantChannelDistance > 0.0)
-            ? PTM_DISTANCE_BAND_FACTOR * alphaScale /
-                  dominantChannelDistance
-            : SCIPinfinity(scip);
+        ((!includeDominantChannel && dominantChannelDistance > 0.0)
+             ? PTM_DISTANCE_BAND_FACTOR * alphaScale / dominantChannelDistance
+             : SCIPinfinity(scip));
     RequireScipSuccess(
-        SCIPcreateVarBasic(
-            scip,
-            &alphaVar,
-            "alpha",
-            alphaLowerBound,
-            alphaUpperBound,
-            0.0,
-            SCIP_VARTYPE_CONTINUOUS),
+        SCIPcreateVarBasic(scip, &alphaVar, "alpha", alphaLowerBound, alphaUpperBound, 0.0, SCIP_VARTYPE_CONTINUOUS),
         "creating alpha variable");
     RequireScipSuccess(SCIPaddVar(scip, alphaVar), "adding alpha variable");
 
@@ -2722,10 +2346,8 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
       SCIP_VAR* positiveProxyWeightVar = nullptr;
       SCIP_VAR* negativeProxyWeightVar = nullptr;
       SCIP_VAR* supportVar = nullptr;
-      const std::string positiveProxyWeightName =
-          "positiveProxyWeight" + optimizedChannelLabels[channelIndex];
-      const std::string negativeProxyWeightName =
-          "negativeProxyWeight" + optimizedChannelLabels[channelIndex];
+      const std::string positiveProxyWeightName = "positiveProxyWeight" + optimizedChannelLabels[channelIndex];
+      const std::string negativeProxyWeightName = "negativeProxyWeight" + optimizedChannelLabels[channelIndex];
       const std::string supportName = "support" + optimizedChannelLabels[channelIndex];
 
       RequireScipSuccess(
@@ -2749,21 +2371,10 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
               SCIP_VARTYPE_CONTINUOUS),
           "creating negative proxy-weight variable " + negativeProxyWeightName);
       RequireScipSuccess(
-          SCIPcreateVarBasic(
-              scip,
-              &supportVar,
-              supportName.c_str(),
-              0.0,
-              1.0,
-              1.0,
-              SCIP_VARTYPE_BINARY),
+          SCIPcreateVarBasic(scip, &supportVar, supportName.c_str(), 0.0, 1.0, 1.0, SCIP_VARTYPE_BINARY),
           "creating support variable " + supportName);
-      RequireScipSuccess(
-          SCIPaddVar(scip, positiveProxyWeightVar),
-          "adding variable " + positiveProxyWeightName);
-      RequireScipSuccess(
-          SCIPaddVar(scip, negativeProxyWeightVar),
-          "adding variable " + negativeProxyWeightName);
+      RequireScipSuccess(SCIPaddVar(scip, positiveProxyWeightVar), "adding variable " + positiveProxyWeightName);
+      RequireScipSuccess(SCIPaddVar(scip, negativeProxyWeightVar), "adding variable " + negativeProxyWeightName);
       RequireScipSuccess(SCIPaddVar(scip, supportVar), "adding variable " + supportName);
       positiveProxyWeightVars.push_back(positiveProxyWeightVar);
       negativeProxyWeightVars.push_back(negativeProxyWeightVar);
@@ -2785,29 +2396,21 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
           "creating the dominant-weight upper-bound constraint");
       RequireScipSuccess(
           SCIPaddCoefLinear(
-              scip,
-              dominantWeightUpperBoundConstraint,
-              positiveProxyWeightVars[dominantChannelIndex],
-              1.0),
+              scip, dominantWeightUpperBoundConstraint, positiveProxyWeightVars[dominantChannelIndex], 1.0),
           "adding the positive dominant proxy-weight upper-bound coefficient");
       RequireScipSuccess(
           SCIPaddCoefLinear(
-              scip,
-              dominantWeightUpperBoundConstraint,
-              negativeProxyWeightVars[dominantChannelIndex],
-              -1.0),
+              scip, dominantWeightUpperBoundConstraint, negativeProxyWeightVars[dominantChannelIndex], -1.0),
           "adding the negative dominant proxy-weight upper-bound coefficient");
       RequireScipSuccess(
           SCIPaddCoefLinear(
               scip,
               dominantWeightUpperBoundConstraint,
               alphaVar,
-              dominantChannelDistance /
-                  (PTM_DISTANCE_BAND_FACTOR * alphaScale)),
+              dominantChannelDistance / (PTM_DISTANCE_BAND_FACTOR * alphaScale)),
           "adding the alpha dominant-weight upper-bound coefficient");
       RequireScipSuccess(
-          SCIPaddCons(scip, dominantWeightUpperBoundConstraint),
-          "adding the dominant-weight upper-bound constraint");
+          SCIPaddCons(scip, dominantWeightUpperBoundConstraint), "adding the dominant-weight upper-bound constraint");
       constraints.push_back(dominantWeightUpperBoundConstraint);
 
       SCIP_CONS* dominantWeightLowerBoundConstraint = nullptr;
@@ -2824,29 +2427,21 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
           "creating the dominant-weight lower-bound constraint");
       RequireScipSuccess(
           SCIPaddCoefLinear(
-              scip,
-              dominantWeightLowerBoundConstraint,
-              positiveProxyWeightVars[dominantChannelIndex],
-              1.0),
+              scip, dominantWeightLowerBoundConstraint, positiveProxyWeightVars[dominantChannelIndex], 1.0),
           "adding the positive dominant proxy-weight lower-bound coefficient");
       RequireScipSuccess(
           SCIPaddCoefLinear(
-              scip,
-              dominantWeightLowerBoundConstraint,
-              negativeProxyWeightVars[dominantChannelIndex],
-              -1.0),
+              scip, dominantWeightLowerBoundConstraint, negativeProxyWeightVars[dominantChannelIndex], -1.0),
           "adding the negative dominant proxy-weight lower-bound coefficient");
       RequireScipSuccess(
           SCIPaddCoefLinear(
               scip,
               dominantWeightLowerBoundConstraint,
               alphaVar,
-              PTM_DISTANCE_BAND_FACTOR *
-                  dominantChannelDistance / alphaScale),
+              PTM_DISTANCE_BAND_FACTOR * dominantChannelDistance / alphaScale),
           "adding the alpha dominant-weight lower-bound coefficient");
       RequireScipSuccess(
-          SCIPaddCons(scip, dominantWeightLowerBoundConstraint),
-          "adding the dominant-weight lower-bound constraint");
+          SCIPaddCons(scip, dominantWeightLowerBoundConstraint), "adding the dominant-weight lower-bound constraint");
       constraints.push_back(dominantWeightLowerBoundConstraint);
     }
 
@@ -2865,29 +2460,16 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
               0.0),
           "creating the support link constraint for " + channelLabel);
       RequireScipSuccess(
-          SCIPaddCoefLinear(
-              scip,
-              supportLinkConstraint,
-              positiveProxyWeightVars[channelIndex],
-              1.0),
+          SCIPaddCoefLinear(scip, supportLinkConstraint, positiveProxyWeightVars[channelIndex], 1.0),
           "adding a positive proxy-weight support-link coefficient");
       RequireScipSuccess(
-          SCIPaddCoefLinear(
-              scip,
-              supportLinkConstraint,
-              negativeProxyWeightVars[channelIndex],
-              1.0),
+          SCIPaddCoefLinear(scip, supportLinkConstraint, negativeProxyWeightVars[channelIndex], 1.0),
           "adding a negative proxy-weight support-link coefficient");
       RequireScipSuccess(
-          SCIPaddCoefLinear(
-              scip,
-              supportLinkConstraint,
-              supportVars[channelIndex],
-              -sparseProxyL1UpperBound),
+          SCIPaddCoefLinear(scip, supportLinkConstraint, supportVars[channelIndex], -sparseProxyL1UpperBound),
           "adding a support coefficient");
       RequireScipSuccess(
-          SCIPaddCons(scip, supportLinkConstraint),
-          "adding the support link constraint for " + channelLabel);
+          SCIPaddCons(scip, supportLinkConstraint), "adding the support link constraint for " + channelLabel);
       constraints.push_back(supportLinkConstraint);
     }
 
@@ -2895,14 +2477,7 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
       SCIP_CONS* proxyL1BoundConstraint = nullptr;
       RequireScipSuccess(
           SCIPcreateConsBasicLinear(
-              scip,
-              &proxyL1BoundConstraint,
-              "proxyL1Bound",
-              0,
-              nullptr,
-              nullptr,
-              0.0,
-              sparseProxyL1UpperBound),
+              scip, &proxyL1BoundConstraint, "proxyL1Bound", 0, nullptr, nullptr, 0.0, sparseProxyL1UpperBound),
           "creating the proxy L1 bound constraint");
       for (SCIP_VAR* positiveProxyWeightVar : positiveProxyWeightVars) {
         RequireScipSuccess(
@@ -2914,9 +2489,7 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
             SCIPaddCoefLinear(scip, proxyL1BoundConstraint, negativeProxyWeightVar, 1.0),
             "adding a negative proxy L1 coefficient");
       }
-      RequireScipSuccess(
-          SCIPaddCons(scip, proxyL1BoundConstraint),
-          "adding the proxy L1 bound constraint");
+      RequireScipSuccess(SCIPaddCons(scip, proxyL1BoundConstraint), "adding the proxy L1 bound constraint");
       constraints.push_back(proxyL1BoundConstraint);
     }
 
@@ -2941,22 +2514,13 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
           continue;
         }
         RequireScipSuccess(
-            SCIPaddCoefLinear(
-                scip,
-                reconstructionConstraint,
-                positiveProxyWeightVars[channelIndex],
-                coefficient),
+            SCIPaddCoefLinear(scip, reconstructionConstraint, positiveProxyWeightVars[channelIndex], coefficient),
             "adding positive reconstruction coefficient for " + optimizedChannelLabels[channelIndex]);
         RequireScipSuccess(
-            SCIPaddCoefLinear(
-                scip,
-                reconstructionConstraint,
-                negativeProxyWeightVars[channelIndex],
-                -coefficient),
+            SCIPaddCoefLinear(scip, reconstructionConstraint, negativeProxyWeightVars[channelIndex], -coefficient),
             "adding negative reconstruction coefficient for " + optimizedChannelLabels[channelIndex]);
       }
-      const double alphaCoefficient =
-          -solverDeltaVector(entryIndex) / alphaScale;
+      const double alphaCoefficient = -solverDeltaVector(entryIndex) / alphaScale;
       if (alphaCoefficient != 0.0) {
         RequireScipSuccess(
             SCIPaddCoefLinear(scip, reconstructionConstraint, alphaVar, alphaCoefficient),
@@ -2972,53 +2536,28 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
     {
       SCIP_CONS* normalizationConstraint = nullptr;
       RequireScipSuccess(
-          SCIPcreateConsBasicLinear(
-              scip,
-              &normalizationConstraint,
-              "normalization",
-              0,
-              nullptr,
-              nullptr,
-              1.0,
-              1.0),
+          SCIPcreateConsBasicLinear(scip, &normalizationConstraint, "normalization", 0, nullptr, nullptr, 1.0, 1.0),
           "creating the normalization constraint");
       for (int channelIndex = 0; channelIndex < numOptimizedChannels; ++channelIndex) {
         RequireScipSuccess(
-            SCIPaddCoefLinear(
-                scip,
-                normalizationConstraint,
-                positiveProxyWeightVars[channelIndex],
-                1.0),
+            SCIPaddCoefLinear(scip, normalizationConstraint, positiveProxyWeightVars[channelIndex], 1.0),
             "adding a positive normalization coefficient");
         RequireScipSuccess(
-            SCIPaddCoefLinear(
-                scip,
-                normalizationConstraint,
-                negativeProxyWeightVars[channelIndex],
-                -1.0),
+            SCIPaddCoefLinear(scip, normalizationConstraint, negativeProxyWeightVars[channelIndex], -1.0),
             "adding a negative normalization coefficient");
       }
-      RequireScipSuccess(
-          SCIPaddCons(scip, normalizationConstraint),
-          "adding the normalization constraint");
+      RequireScipSuccess(SCIPaddCons(scip, normalizationConstraint), "adding the normalization constraint");
       constraints.push_back(normalizationConstraint);
     }
 
     SCIP_SOL* warmStartSolution = nullptr;
+    RequireScipSuccess(SCIPcreateSol(scip, &warmStartSolution, nullptr), "creating the warm-start solution");
     RequireScipSuccess(
-        SCIPcreateSol(scip, &warmStartSolution, nullptr),
-        "creating the warm-start solution");
-    RequireScipSuccess(
-        SCIPsetSolVal(
-            scip,
-            warmStartSolution,
-            alphaVar,
-            standardScaledAlpha),
-        "setting a warm-start alpha value");
+        SCIPsetSolVal(scip, warmStartSolution, alphaVar, standardScaledAlpha), "setting a warm-start alpha value");
     for (int channelIndex = 0; channelIndex < numOptimizedChannels; ++channelIndex) {
       const double absProxyWeight =
           standardPositiveProxyWeights[channelIndex] + standardNegativeProxyWeights[channelIndex];
-      const double support = absProxyWeight > DISTRIBUTION_PRUNE_THRESHOLD ? 1.0 : 0.0;
+      const double support = ((absProxyWeight > DISTRIBUTION_PRUNE_THRESHOLD) ? 1.0 : 0.0);
       RequireScipSuccess(
           SCIPsetSolVal(
               scip,
@@ -3038,9 +2577,7 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
           "setting a warm-start support value");
     }
     SCIP_Bool warmStartStored = FALSE;
-    RequireScipSuccess(
-        SCIPaddSolFree(scip, &warmStartSolution, &warmStartStored),
-        "adding the warm-start solution");
+    RequireScipSuccess(SCIPaddSolFree(scip, &warmStartSolution, &warmStartStored), "adding the warm-start solution");
 
     RequireScipSuccess(SCIPsolve(scip), "solving the MILP");
     SCIP_SOL* bestSolution = SCIPgetBestSol(scip);
@@ -3051,8 +2588,7 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
 
     std::unordered_map<std::string, double> distribution;
     distribution.reserve(relevantBasisChannelPTMs.size());
-    const double scaledAlpha =
-        SCIPgetSolVal(scip, bestSolution, alphaVar);
+    const double scaledAlpha = SCIPgetSolVal(scip, bestSolution, alphaVar);
     const double alpha = scaledAlpha / alphaScale;
     const double gamma = 1.0 / alpha;
     double proxyL1 = 0.0;
@@ -3061,22 +2597,12 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
     }
     for (int channelIndex = 0; channelIndex < numOptimizedChannels; ++channelIndex) {
       const std::string& channelLabel = optimizedChannelLabels[channelIndex];
-      const double supportValue = SCIPgetSolVal(
-          scip,
-          bestSolution,
-          supportVars[channelIndex]);
-      const double positiveProxyWeight = SCIPgetSolVal(
-          scip,
-          bestSolution,
-          positiveProxyWeightVars[channelIndex]);
-      const double negativeProxyWeight = SCIPgetSolVal(
-          scip,
-          bestSolution,
-          negativeProxyWeightVars[channelIndex]);
+      const double supportValue = SCIPgetSolVal(scip, bestSolution, supportVars[channelIndex]);
+      const double positiveProxyWeight = SCIPgetSolVal(scip, bestSolution, positiveProxyWeightVars[channelIndex]);
+      const double negativeProxyWeight = SCIPgetSolVal(scip, bestSolution, negativeProxyWeightVars[channelIndex]);
       const double absProxyWeight = positiveProxyWeight + negativeProxyWeight;
       proxyL1 += absProxyWeight;
-      if (channelLabel != dominantChannelLabel &&
-          supportValue < 0.5 &&
+      if (channelLabel != dominantChannelLabel && supportValue < 0.5 &&
           absProxyWeight <= DISTRIBUTION_PRUNE_THRESHOLD) {
         continue;
       }
@@ -3092,8 +2618,8 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
     if (proxyL1 > sparseProxyL1UpperBound + std::max(TOLERANCE, 1e-8)) {
       throw std::runtime_error(
           "CalculateSparseChannelDistribution: MILP exceeded the proxy L1 bound. "
-          "proxy_l1=" + ToScientificString(proxyL1) +
-          ", allowed_threshold=" + ToScientificString(sparseProxyL1UpperBound) + ".");
+          "proxy_l1=" +
+          ToScientificString(proxyL1) + ", allowed_threshold=" + ToScientificString(sparseProxyL1UpperBound) + ".");
     }
 
     double weightSum = 0.0;
@@ -3103,7 +2629,8 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
     if (std::abs(weightSum - 1.0) > validationTolerance) {
       throw std::runtime_error(
           "CalculateSparseChannelDistribution: Decomposition failed. "
-          "1 - weight_sum=" + ToScientificString(1.0 - weightSum) + ".");
+          "1 - weight_sum=" +
+          ToScientificString(1.0 - weightSum) + ".");
     }
 
     Eigen::MatrixXd distributionMatrix = Eigen::MatrixXd::Zero(PTMDimension, PTMDimension);
@@ -3114,8 +2641,8 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
     if (frobeniusNorm > frobeniusTolerance) {
       throw std::runtime_error(
           "CalculateSparseChannelDistribution: Decomposition failed. "
-          "squared_frobenius_error=" + ToScientificString(frobeniusNorm) +
-          ", allowed_threshold=" + ToScientificString(frobeniusTolerance) + ".");
+          "squared_frobenius_error=" +
+          ToScientificString(frobeniusNorm) + ", allowed_threshold=" + ToScientificString(frobeniusTolerance) + ".");
     }
 
     ReleaseScipState();
@@ -3131,11 +2658,9 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
     const double targetInfidelity,
     double approximationFraction,
     const std::unordered_map<std::string, Eigen::MatrixXd>& basisChannelPTMs) {
-  const double TOLERANCE = std::max(
-      64.0 * std::numeric_limits<double>::epsilon(),
-      std::min(1e-8, std::max(0.0, targetInfidelity) / 1000.0));
-  if (!IsFiniteDistributionDouble(approximationFraction) ||
-      approximationFraction < 0.0 ||
+  const double TOLERANCE =
+      std::max(64.0 * std::numeric_limits<double>::epsilon(), std::min(1e-8, std::max(0.0, targetInfidelity) / 1000.0));
+  if (!IsFiniteDistributionDouble(approximationFraction) || approximationFraction < 0.0 ||
       approximationFraction > 1.0) {
     throw std::invalid_argument(
         "CalculateSparseApproximateChannelDistribution: approximationFraction must be finite and in [0, 1].");
@@ -3143,26 +2668,23 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
 
   const Eigen::Index PTMDimensionIndex = channelPTM.rows();
   if (channelPTM.cols() != PTMDimensionIndex) {
-    throw std::invalid_argument(
-        "CalculateSparseApproximateChannelDistribution: Channel PTM must be square.");
+    throw std::invalid_argument("CalculateSparseApproximateChannelDistribution: Channel PTM must be square.");
   }
-  const std::size_t PTMDimension = CheckedIntegerCast<std::size_t>(
-      PTMDimensionIndex,
-      "CalculateSparseApproximateChannelDistribution PTM dimension");
+  const std::size_t PTMDimension =
+      CheckedIntegerCast<std::size_t>(PTMDimensionIndex, "CalculateSparseApproximateChannelDistribution PTM dimension");
   if (!std::has_single_bit(PTMDimension)) {
-    throw std::invalid_argument(
-        "CalculateSparseApproximateChannelDistribution: Channel PTM size is not a power of 2.");
+    throw std::invalid_argument("CalculateSparseApproximateChannelDistribution: Channel PTM size is not a power of 2.");
   }
   const std::size_t numQubits = std::countr_zero(PTMDimension) / 2;
 
-  if (std::fabs(channelPTM(0, 0) - 1.0) > 1e-12) {
+  if (std::fabs(channelPTM(0, 0) - 1.0) > 1e-10) {
     throw std::invalid_argument(
         "CalculateSparseApproximateChannelDistribution: Channel PTM is not trace-preserving. "
         "PTM(0,0) must be 1 : off by " +
         ToScientificString(std::fabs(channelPTM(0, 0) - 1.0)));
   }
   for (Eigen::Index col = 1; col < channelPTM.cols(); ++col) {
-    if (std::fabs(channelPTM(0, col)) > 1e-12) {
+    if (std::fabs(channelPTM(0, col)) > 1e-10) {
       throw std::invalid_argument(
           "CalculateSparseApproximateChannelDistribution: Channel PTM is not trace-preserving. "
           "First row must be [1, 0, ..., 0].");
@@ -3181,23 +2703,20 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
     }
     relevantBasisChannelPTMsPtr = &basisChannelPTMs;
   }
-  const std::unordered_map<std::string, Eigen::MatrixXd>& relevantBasisChannelPTMs =
-      *relevantBasisChannelPTMsPtr;
+  const std::unordered_map<std::string, Eigen::MatrixXd>& relevantBasisChannelPTMs = *relevantBasisChannelPTMsPtr;
 
   const std::unordered_map<std::string, double> standardDistribution =
       CalculateChannelDistribution(channelPTM, targetInfidelity, relevantBasisChannelPTMs);
-  if (approximationFraction == 0.0 ||
-      targetInfidelity == 0.0) {
+  if (approximationFraction == 0.0 || targetInfidelity == 0.0) {
     return standardDistribution;
   }
-  if (const auto stochasticCandidate =
-          FindCertifiedStochasticApproximation(
-              channelPTM,
-              targetInfidelity,
-              approximationFraction,
-              numQubits,
-              standardDistribution,
-              relevantBasisChannelPTMs)) {
+  if (const auto stochasticCandidate = FindCertifiedStochasticApproximation(
+          channelPTM,
+          targetInfidelity,
+          approximationFraction,
+          numQubits,
+          standardDistribution,
+          relevantBasisChannelPTMs)) {
     return *stochasticCandidate;
   }
 
@@ -3210,12 +2729,10 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
 
   const std::size_t numChannels = channelLabels.size();
   const Eigen::Index numPTMEntries = channelPTM.size();
-  const int solverNumPTMEntries = CheckedIntegerCast<int>(
-      numPTMEntries,
-      "CalculateSparseApproximateChannelDistribution PTM entry count");
-  const int solverPTMDimension = CheckedIntegerCast<int>(
-      PTMDimension,
-      "CalculateSparseApproximateChannelDistribution PTM dimension");
+  const int solverNumPTMEntries =
+      CheckedIntegerCast<int>(numPTMEntries, "CalculateSparseApproximateChannelDistribution PTM entry count");
+  const int solverPTMDimension =
+      CheckedIntegerCast<int>(PTMDimension, "CalculateSparseApproximateChannelDistribution PTM dimension");
   const Eigen::VectorXd targetVector = channelPTM.reshaped(numPTMEntries, 1).eval();
 
   double standardL1Norm = 0.0;
@@ -3226,36 +2743,26 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
   }
   std::size_t standardNonidentitySupport = 0;
   for (const auto& [label, weight] : standardDistribution) {
-    if (label != "I" &&
-        std::abs(weight) > DISTRIBUTION_PRUNE_THRESHOLD) {
+    if (label != "I" && std::abs(weight) > DISTRIBUTION_PRUNE_THRESHOLD) {
       ++standardNonidentitySupport;
     }
   }
   const double bigM = std::max(1.0, 2.0 * standardL1Norm + maxStandardWeightMagnitude + 1.0);
-  const double proxyL1UpperBound =
-      1.0 +
-      2.0 *
-          CalculateDistributionProxyNegativity(
-              standardDistribution);
+  const double proxyL1UpperBound = 1.0 + 2.0 * CalculateDistributionProxyNegativity(standardDistribution);
   const double targetFrobeniusScale = std::max(1.0, channelPTM.norm());
   const int numRelaxedEntries = solverNumPTMEntries - solverPTMDimension;
-  const double entryAllowance = std::max(TOLERANCE, approximationFraction * targetFrobeniusScale / std::sqrt(std::max(1, numRelaxedEntries)));
-  const double allowedSquaredFrobeniusError =
-      std::pow(
-          approximationFraction * targetFrobeniusScale,
-          2);
+  const double entryAllowance =
+      std::max(TOLERANCE, approximationFraction * targetFrobeniusScale / std::sqrt(std::max(1, numRelaxedEntries)));
+  const double allowedSquaredFrobeniusError = std::pow(approximationFraction * targetFrobeniusScale, 2);
   std::vector<Eigen::VectorXd> basisVectors;
   basisVectors.reserve(numChannels);
   for (const std::string& channelLabel : channelLabels) {
-    basisVectors.push_back(
-        relevantBasisChannelPTMs.at(channelLabel).reshaped(numPTMEntries, 1).eval());
+    basisVectors.push_back(relevantBasisChannelPTMs.at(channelLabel).reshaped(numPTMEntries, 1).eval());
   }
   std::vector<Eigen::MatrixXcd> basisChoiMatrices;
   basisChoiMatrices.reserve(numChannels);
   for (const std::string& channelLabel : channelLabels) {
-    basisChoiMatrices.push_back(
-        ConstructChoiFromPTM(
-            relevantBasisChannelPTMs.at(channelLabel)));
+    basisChoiMatrices.push_back(ConstructChoiFromPTM(relevantBasisChannelPTMs.at(channelLabel)));
   }
 
   SCIP* scip = nullptr;
@@ -3294,8 +2801,8 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
   const auto RequireScipSuccess = [&](SCIP_RETCODE returnCode, const std::string& action) {
     if (returnCode != SCIP_OKAY) {
       throw std::runtime_error(
-          "CalculateSparseApproximateChannelDistribution: SCIP failed while " + action +
-          " (code " + std::to_string(static_cast<int>(returnCode)) + ").");
+          "CalculateSparseApproximateChannelDistribution: SCIP failed while " + action + " (code " +
+          std::to_string(static_cast<int>(returnCode)) + ").");
     }
   };
 
@@ -3303,20 +2810,12 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
     RequireScipSuccess(SCIPcreate(&scip), "creating the solver");
     RequireScipSuccess(SCIPincludeDefaultPlugins(scip), "including default plugins");
     RequireScipSuccess(
-        SCIPcreateProbBasic(scip, "sparse_approximate_channel_distribution"),
-        "creating the MILP problem");
+        SCIPcreateProbBasic(scip, "sparse_approximate_channel_distribution"), "creating the MILP problem");
+    RequireScipSuccess(SCIPsetObjsense(scip, SCIP_OBJSENSE_MINIMIZE), "setting the objective sense");
+    RequireScipSuccess(SCIPsetIntParam(scip, "display/verblevel", 0), "silencing solver output");
     RequireScipSuccess(
-        SCIPsetObjsense(scip, SCIP_OBJSENSE_MINIMIZE),
-        "setting the objective sense");
-    RequireScipSuccess(
-        SCIPsetIntParam(scip, "display/verblevel", 0),
-        "silencing solver output");
-    RequireScipSuccess(
-        SCIPsetRealParam(scip, "numerics/feastol", TOLERANCE / 10.0),
-        "setting the feasibility tolerance");
-    RequireScipSuccess(
-        SCIPsetRealParam(scip, "limits/time", 180.0),
-        "setting the solve time limit");
+        SCIPsetRealParam(scip, "numerics/feastol", TOLERANCE / 10.0), "setting the feasibility tolerance");
+    RequireScipSuccess(SCIPsetRealParam(scip, "limits/time", 180.0), "setting the solve time limit");
 
     weightVars.reserve(numChannels);
     absoluteWeightVars.reserve(numChannels);
@@ -3330,24 +2829,11 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
       const std::string supportName = "z_" + channelLabels[channelIndex];
 
       RequireScipSuccess(
-          SCIPcreateVarBasic(
-              scip,
-              &weightVar,
-              weightName.c_str(),
-              -bigM,
-              bigM,
-              0.0,
-              SCIP_VARTYPE_CONTINUOUS),
+          SCIPcreateVarBasic(scip, &weightVar, weightName.c_str(), -bigM, bigM, 0.0, SCIP_VARTYPE_CONTINUOUS),
           "creating weight variable " + weightName);
       RequireScipSuccess(
           SCIPcreateVarBasic(
-              scip,
-              &absoluteWeightVar,
-              absoluteWeightName.c_str(),
-              0.0,
-              bigM,
-              0.0,
-              SCIP_VARTYPE_CONTINUOUS),
+              scip, &absoluteWeightVar, absoluteWeightName.c_str(), 0.0, bigM, 0.0, SCIP_VARTYPE_CONTINUOUS),
           "creating absolute-weight variable " + absoluteWeightName);
       RequireScipSuccess(
           SCIPcreateVarBasic(
@@ -3356,17 +2842,11 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
               supportName.c_str(),
               0.0,
               1.0,
-              channelLabels[channelIndex] == "I"
-                  ? 0.0
-                  : 1.0,
-              numQubits == 1
-                  ? SCIP_VARTYPE_BINARY
-                  : SCIP_VARTYPE_CONTINUOUS),
+              (channelLabels[channelIndex] == "I") ? 0.0 : 1.0,
+              (numQubits == 1) ? SCIP_VARTYPE_BINARY : SCIP_VARTYPE_CONTINUOUS),
           "creating support variable " + supportName);
       RequireScipSuccess(SCIPaddVar(scip, weightVar), "adding variable " + weightName);
-      RequireScipSuccess(
-          SCIPaddVar(scip, absoluteWeightVar),
-          "adding variable " + absoluteWeightName);
+      RequireScipSuccess(SCIPaddVar(scip, absoluteWeightVar), "adding variable " + absoluteWeightName);
       RequireScipSuccess(SCIPaddVar(scip, supportVar), "adding variable " + supportName);
       weightVars.push_back(weightVar);
       absoluteWeightVars.push_back(absoluteWeightVar);
@@ -3386,23 +2866,15 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
               0.0,
               static_cast<SCIP_Real>(standardNonidentitySupport)),
           "creating the support bound constraint");
-      for (std::size_t channelIndex = 0;
-           channelIndex < numChannels;
-           ++channelIndex) {
+      for (std::size_t channelIndex = 0; channelIndex < numChannels; ++channelIndex) {
         if (channelLabels[channelIndex] == "I") {
           continue;
         }
         RequireScipSuccess(
-            SCIPaddCoefLinear(
-                scip,
-                supportBoundConstraint,
-                supportVars[channelIndex],
-                1.0),
+            SCIPaddCoefLinear(scip, supportBoundConstraint, supportVars[channelIndex], 1.0),
             "adding a support coefficient");
       }
-      RequireScipSuccess(
-          SCIPaddCons(scip, supportBoundConstraint),
-          "adding the support bound constraint");
+      RequireScipSuccess(SCIPaddCons(scip, supportBoundConstraint), "adding the support bound constraint");
       constraints.push_back(supportBoundConstraint);
     }
 
@@ -3431,8 +2903,7 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
           SCIPaddCoefLinear(scip, upperLinkConstraint, supportVars[channelIndex], -bigM),
           "adding a positive linking support coefficient");
       RequireScipSuccess(
-          SCIPaddCons(scip, upperLinkConstraint),
-          "adding the positive linking constraint for " + channelLabel);
+          SCIPaddCons(scip, upperLinkConstraint), "adding the positive linking constraint for " + channelLabel);
       constraints.push_back(upperLinkConstraint);
 
       RequireScipSuccess(
@@ -3453,8 +2924,7 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
           SCIPaddCoefLinear(scip, lowerLinkConstraint, supportVars[channelIndex], -bigM),
           "adding a negative linking support coefficient");
       RequireScipSuccess(
-          SCIPaddCons(scip, lowerLinkConstraint),
-          "adding the negative linking constraint for " + channelLabel);
+          SCIPaddCons(scip, lowerLinkConstraint), "adding the negative linking constraint for " + channelLabel);
       constraints.push_back(lowerLinkConstraint);
 
       RequireScipSuccess(
@@ -3506,52 +2976,30 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
       SCIP_CONS* l1BoundConstraint = nullptr;
       RequireScipSuccess(
           SCIPcreateConsBasicLinear(
-              scip,
-              &l1BoundConstraint,
-              "proxy_l1_bound",
-              0,
-              nullptr,
-              nullptr,
-              0.0,
-              proxyL1UpperBound),
+              scip, &l1BoundConstraint, "proxy_l1_bound", 0, nullptr, nullptr, 0.0, proxyL1UpperBound),
           "creating the proxy-L1 bound constraint");
-      for (std::size_t channelIndex = 0;
-           channelIndex < numChannels;
-           ++channelIndex) {
+      for (std::size_t channelIndex = 0; channelIndex < numChannels; ++channelIndex) {
         if (channelLabels[channelIndex] == "I") {
           RequireScipSuccess(
-              SCIPaddCoefLinear(
-                  scip,
-                  l1BoundConstraint,
-                  weightVars[channelIndex],
-                  proxyL1UpperBound),
+              SCIPaddCoefLinear(scip, l1BoundConstraint, weightVars[channelIndex], proxyL1UpperBound),
               "adding the identity proxy-L1 coefficient");
           continue;
         }
         RequireScipSuccess(
-            SCIPaddCoefLinear(
-                scip,
-                l1BoundConstraint,
-                absoluteWeightVars[channelIndex],
-                1.0),
+            SCIPaddCoefLinear(scip, l1BoundConstraint, absoluteWeightVars[channelIndex], 1.0),
             "adding a nonidentity proxy-L1 coefficient");
       }
-      RequireScipSuccess(
-          SCIPaddCons(scip, l1BoundConstraint),
-          "adding the L1 bound constraint");
+      RequireScipSuccess(SCIPaddCons(scip, l1BoundConstraint), "adding the L1 bound constraint");
       constraints.push_back(l1BoundConstraint);
     }
 
     for (int entryIndex = 0; entryIndex < solverNumPTMEntries; ++entryIndex) {
       SCIP_CONS* reconstructionConstraint = nullptr;
       const double targetEntry = targetVector(entryIndex);
-      const bool isTracePreservationEntry = entryIndex % solverPTMDimension == 0;
-      const bool isExactEntry =
-          isTracePreservationEntry || std::abs(targetEntry) <= TOLERANCE;
-      const double lowerReconstructionBound =
-          isExactEntry ? targetEntry : targetEntry - entryAllowance;
-      const double upperReconstructionBound =
-          isExactEntry ? targetEntry : targetEntry + entryAllowance;
+      const bool isTracePreservationEntry = (entryIndex % solverPTMDimension == 0);
+      const bool isExactEntry = (isTracePreservationEntry || std::abs(targetEntry) <= TOLERANCE);
+      const double lowerReconstructionBound = (isExactEntry ? targetEntry : targetEntry - entryAllowance);
+      const double upperReconstructionBound = (isExactEntry ? targetEntry : targetEntry + entryAllowance);
       RequireScipSuccess(
           SCIPcreateConsBasicLinear(
               scip,
@@ -3570,11 +3018,7 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
           continue;
         }
         RequireScipSuccess(
-            SCIPaddCoefLinear(
-                scip,
-                reconstructionConstraint,
-                weightVars[channelIndex],
-                coefficient),
+            SCIPaddCoefLinear(scip, reconstructionConstraint, weightVars[channelIndex], coefficient),
             "adding approximate reconstruction coefficient for " + channelLabels[channelIndex]);
       }
 
@@ -3587,66 +3031,44 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
     {
       SCIP_CONS* normalizationConstraint = nullptr;
       RequireScipSuccess(
-          SCIPcreateConsBasicLinear(
-              scip,
-              &normalizationConstraint,
-              "normalization",
-              0,
-              nullptr,
-              nullptr,
-              1.0,
-              1.0),
+          SCIPcreateConsBasicLinear(scip, &normalizationConstraint, "normalization", 0, nullptr, nullptr, 1.0, 1.0),
           "creating the normalization constraint");
       for (std::size_t channelIndex = 0; channelIndex < numChannels; ++channelIndex) {
         RequireScipSuccess(
             SCIPaddCoefLinear(scip, normalizationConstraint, weightVars[channelIndex], 1.0),
             "adding a normalization coefficient");
       }
-      RequireScipSuccess(
-          SCIPaddCons(scip, normalizationConstraint),
-          "adding the normalization constraint");
+      RequireScipSuccess(SCIPaddCons(scip, normalizationConstraint), "adding the normalization constraint");
       constraints.push_back(normalizationConstraint);
     }
 
     SCIP_SOL* warmStartSolution = nullptr;
-    RequireScipSuccess(
-        SCIPcreateSol(scip, &warmStartSolution, nullptr),
-        "creating the warm-start solution");
+    RequireScipSuccess(SCIPcreateSol(scip, &warmStartSolution, nullptr), "creating the warm-start solution");
     for (std::size_t channelIndex = 0; channelIndex < numChannels; ++channelIndex) {
       const std::string& channelLabel = channelLabels[channelIndex];
       const auto standardWeightIterator = standardDistribution.find(channelLabel);
       const double weight =
-          standardWeightIterator == standardDistribution.end() ? 0.0 : standardWeightIterator->second;
-      const double support = std::abs(weight) > DISTRIBUTION_PRUNE_THRESHOLD ? 1.0 : 0.0;
+          ((standardWeightIterator == standardDistribution.end()) ? 0.0 : standardWeightIterator->second);
+      const double support = ((std::abs(weight) > DISTRIBUTION_PRUNE_THRESHOLD) ? 1.0 : 0.0);
       RequireScipSuccess(
           SCIPsetSolVal(scip, warmStartSolution, weightVars[channelIndex], weight),
           "setting a warm-start weight value");
       RequireScipSuccess(
-          SCIPsetSolVal(
-              scip,
-              warmStartSolution,
-              absoluteWeightVars[channelIndex],
-              std::abs(weight)),
+          SCIPsetSolVal(scip, warmStartSolution, absoluteWeightVars[channelIndex], std::abs(weight)),
           "setting a warm-start absolute-weight value");
       RequireScipSuccess(
           SCIPsetSolVal(scip, warmStartSolution, supportVars[channelIndex], support),
           "setting a warm-start support value");
     }
     SCIP_Bool warmStartStored = FALSE;
-    RequireScipSuccess(
-        SCIPaddSolFree(scip, &warmStartSolution, &warmStartStored),
-        "adding the warm-start solution");
+    RequireScipSuccess(SCIPaddSolFree(scip, &warmStartSolution, &warmStartStored), "adding the warm-start solution");
 
     std::unordered_map<std::string, double> distribution;
     std::size_t activeSupportCount = 0;
     bool choiCertified = false;
     constexpr std::size_t MAXIMUM_CHOI_CUT_WAVES = 32;
-    for (std::size_t cutWave = 0;
-         cutWave <= MAXIMUM_CHOI_CUT_WAVES;
-         ++cutWave) {
-      RequireScipSuccess(
-          SCIPsolve(scip),
-          "solving the approximate MILP");
+    for (std::size_t cutWave = 0; cutWave <= MAXIMUM_CHOI_CUT_WAVES; ++cutWave) {
+      RequireScipSuccess(SCIPsolve(scip), "solving the approximate MILP");
       SCIP_SOL* bestSolution = SCIPgetBestSol(scip);
       if (bestSolution == nullptr) {
         break;
@@ -3655,13 +3077,8 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
       distribution.clear();
       distribution.reserve(relevantBasisChannelPTMs.size());
       activeSupportCount = 0;
-      for (std::size_t channelIndex = 0;
-           channelIndex < numChannels;
-           ++channelIndex) {
-        const double weight = SCIPgetSolVal(
-            scip,
-            bestSolution,
-            weightVars[channelIndex]);
+      for (std::size_t channelIndex = 0; channelIndex < numChannels; ++channelIndex) {
+        const double weight = SCIPgetSolVal(scip, bestSolution, weightVars[channelIndex]);
         if (std::abs(weight) <= DISTRIBUTION_PRUNE_THRESHOLD) {
           continue;
         }
@@ -3672,28 +3089,16 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
       }
 
       const Eigen::MatrixXd candidatePTM =
-          ReconstructDistributionPTM(
-              distribution,
-              relevantBasisChannelPTMs,
-              PTMDimensionIndex);
-      const Eigen::MatrixXcd candidateChoi =
-          ConstructChoiFromPTM(candidatePTM);
-      const Eigen::MatrixXcd hermitianCandidateChoi =
-          0.5 * (candidateChoi + candidateChoi.adjoint());
-      Eigen::SelfAdjointEigenSolver<Eigen::MatrixXcd>
-          choiEigenSolver(hermitianCandidateChoi);
+          ReconstructDistributionPTM(distribution, relevantBasisChannelPTMs, PTMDimensionIndex);
+      const Eigen::MatrixXcd candidateChoi = ConstructChoiFromPTM(candidatePTM);
+      const Eigen::MatrixXcd hermitianCandidateChoi = 0.5 * (candidateChoi + candidateChoi.adjoint());
+      Eigen::SelfAdjointEigenSolver<Eigen::MatrixXcd> choiEigenSolver(hermitianCandidateChoi);
       if (choiEigenSolver.info() != Eigen::Success) {
         break;
       }
-      const double choiCutTolerance =
-          std::max(
-              1e-14,
-              1e-10 *
-                  std::max(1.0, candidateChoi.norm()));
+      const double choiCutTolerance = std::max(1e-14, 1e-10 * std::max(1.0, candidateChoi.norm()));
       Eigen::Index minimumEigenvalueIndex = 0;
-      const double minimumEigenvalue =
-          choiEigenSolver.eigenvalues().minCoeff(
-              &minimumEigenvalueIndex);
+      const double minimumEigenvalue = choiEigenSolver.eigenvalues().minCoeff(&minimumEigenvalueIndex);
       if (minimumEigenvalue >= -choiCutTolerance) {
         choiCertified = true;
         break;
@@ -3702,47 +3107,30 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
         break;
       }
 
-      const Eigen::VectorXcd witness =
-          choiEigenSolver.eigenvectors().col(
-              minimumEigenvalueIndex);
-      RequireScipSuccess(
-          SCIPfreeTransform(scip),
-          "returning the approximate MILP to the problem stage");
+      const Eigen::VectorXcd witness = choiEigenSolver.eigenvectors().col(minimumEigenvalueIndex);
+      RequireScipSuccess(SCIPfreeTransform(scip), "returning the approximate MILP to the problem stage");
       SCIP_CONS* choiCutConstraint = nullptr;
       RequireScipSuccess(
           SCIPcreateConsBasicLinear(
               scip,
               &choiCutConstraint,
-              ("choi_cut_" +
-               std::to_string(cutWave)).c_str(),
+              ("choi_cut_" + std::to_string(cutWave)).c_str(),
               0,
               nullptr,
               nullptr,
               -choiCutTolerance,
               SCIPinfinity(scip)),
           "creating a Choi negative-eigenvector cut");
-      for (std::size_t channelIndex = 0;
-           channelIndex < numChannels;
-           ++channelIndex) {
-        const double witnessCoefficient =
-            (witness.adjoint() *
-             basisChoiMatrices[channelIndex] *
-             witness)(0, 0).real();
-        if (std::abs(witnessCoefficient) <=
-            std::numeric_limits<double>::epsilon()) {
+      for (std::size_t channelIndex = 0; channelIndex < numChannels; ++channelIndex) {
+        const double witnessCoefficient = (witness.adjoint() * basisChoiMatrices[channelIndex] * witness)(0, 0).real();
+        if (std::abs(witnessCoefficient) <= std::numeric_limits<double>::epsilon()) {
           continue;
         }
         RequireScipSuccess(
-            SCIPaddCoefLinear(
-                scip,
-                choiCutConstraint,
-                weightVars[channelIndex],
-                witnessCoefficient),
+            SCIPaddCoefLinear(scip, choiCutConstraint, weightVars[channelIndex], witnessCoefficient),
             "adding a Choi-cut coefficient");
       }
-      RequireScipSuccess(
-          SCIPaddCons(scip, choiCutConstraint),
-          "adding a Choi negative-eigenvector cut");
+      RequireScipSuccess(SCIPaddCons(scip, choiCutConstraint), "adding a Choi negative-eigenvector cut");
       constraints.push_back(choiCutConstraint);
     }
     if (!choiCertified) {
@@ -3751,8 +3139,7 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
     }
     PruneDistributionByThreshold(distribution, DISTRIBUTION_PRUNE_THRESHOLD);
 
-    if (activeSupportCount > standardNonidentitySupport ||
-        distribution.size() > standardDistribution.size()) {
+    if (activeSupportCount > standardNonidentitySupport || distribution.size() > standardDistribution.size()) {
       throw std::runtime_error(
           "CalculateSparseApproximateChannelDistribution: MILP returned more nonzero terms than "
           "the standard decomposition.");
@@ -3771,11 +3158,8 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
     for (const auto& [channelLabel, weight] : distribution) {
       distributionMatrix += weight * relevantBasisChannelPTMs.at(channelLabel);
     }
-    const double squaredFrobeniusError =
-        (channelPTM - distributionMatrix).squaredNorm();
-    if (squaredFrobeniusError >
-        allowedSquaredFrobeniusError +
-            std::pow(TOLERANCE, 2)) {
+    const double squaredFrobeniusError = (channelPTM - distributionMatrix).squaredNorm();
+    if (squaredFrobeniusError > allowedSquaredFrobeniusError + std::pow(TOLERANCE, 2)) {
       ReleaseScipState();
       return standardDistribution;
     }
@@ -3787,14 +3171,13 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
             channelPTM,
             targetInfidelity,
             approximationFraction)) {
-      const auto calibratedDistribution =
-          CalibrateApproximateDistributionInfidelity(
-              distribution,
-              standardDistribution,
-              relevantBasisChannelPTMs,
-              channelPTM,
-              targetInfidelity,
-              approximationFraction);
+      const auto calibratedDistribution = CalibrateApproximateDistributionInfidelity(
+          distribution,
+          standardDistribution,
+          relevantBasisChannelPTMs,
+          channelPTM,
+          targetInfidelity,
+          approximationFraction);
       if (!calibratedDistribution) {
         ReleaseScipState();
         return standardDistribution;
@@ -3810,74 +3193,48 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
   }
 }
 
-namespace {
-
 ////////////////////////////////////////////////////////////
 /// @brief Allowed multiplicative increase over minimum conditional negativity.
 ////////////////////////////////////////////////////////////
 constexpr double STABLE_DISTRIBUTION_NEGATIVITY_FACTOR = 1.05;
+
 ////////////////////////////////////////////////////////////
 /// @brief Primal feasibility and independent-row rank tolerance for continuation.
 ////////////////////////////////////////////////////////////
 constexpr double STABLE_DISTRIBUTION_MINIMAX_PRIMAL_TOLERANCE = 1e-14;
+
 ////////////////////////////////////////////////////////////
 /// @brief Residual tolerance used to validate the continuation solution.
 ////////////////////////////////////////////////////////////
 constexpr double STABLE_DISTRIBUTION_MINIMAX_VALIDATION_TOLERANCE = 1e-7;
 
-////////////////////////////////////////////////////////////
-/// @brief Selects a restricted reconstruction close to the normalized reference coefficients.
-///
-/// Minimizes the maximum relative coefficient deviation under reconstruction and
-/// conditional-negativity constraints. Signs may change or coefficients become zero.
-/// If the LP cannot be solved, validates and returns the restricted minimum with
-/// zero entries inserted for missing reference labels.
-/// @param channelPTM Target channel PTM.
-/// @param minimumNegativityDistribution Restricted minimum establishing identity weight and L1 bound.
-/// @param referenceDistribution Signed support and normalized coefficients to continue from.
-/// @param restrictedBasis PTMs for all retained labels, including identity.
-/// @return Validated signed reconstruction on the retained support.
-/// @throws std::runtime_error If inputs or the resulting reconstruction fail validation.
-////////////////////////////////////////////////////////////
-std::unordered_map<std::string, double>
-StabilizeRestrictedDistributionByContinuation(
+std::unordered_map<std::string, double> ChannelCalculationsStabilizeRestrictedDistributionByContinuation(
     const Eigen::MatrixXd& channelPTM,
     const std::unordered_map<std::string, double>& minimumNegativityDistribution,
     const std::unordered_map<std::string, double>& referenceDistribution,
     const std::unordered_map<std::string, Eigen::MatrixXd>& restrictedBasis) {
-  if (!minimumNegativityDistribution.contains("I") ||
-      !referenceDistribution.contains("I") ||
+  if (!minimumNegativityDistribution.contains("I") || !referenceDistribution.contains("I") ||
       !restrictedBasis.contains("I")) {
     throw std::runtime_error(
         "CalculateRestrictedChannelDistribution: continuation requires identity in both distributions and the basis.");
   }
 
-  const double identityWeight =
-      minimumNegativityDistribution.at("I");
-  const double gamma =
-      1.0 - identityWeight;
-  const double referenceGamma =
-      1.0 - referenceDistribution.at("I");
-  if (!(gamma > 0.0) ||
-      !(referenceGamma > 0.0) ||
-      !std::isfinite(gamma) ||
-      !std::isfinite(referenceGamma)) {
-    throw std::runtime_error(
-        "CalculateRestrictedChannelDistribution: invalid nonidentity scale for continuation.");
+  const double identityWeight = minimumNegativityDistribution.at("I");
+  const double gamma = 1.0 - identityWeight;
+  const double referenceGamma = 1.0 - referenceDistribution.at("I");
+  if (!(gamma > 0.0) || !(referenceGamma > 0.0) || !std::isfinite(gamma) || !std::isfinite(referenceGamma)) {
+    throw std::runtime_error("CalculateRestrictedChannelDistribution: invalid nonidentity scale for continuation.");
   }
 
   std::vector<std::string> labels;
   labels.reserve(referenceDistribution.size());
-  for (const auto& [label, coefficient] :
-       referenceDistribution) {
+  for (const auto& [label, coefficient] : referenceDistribution) {
     if (label == "I") {
       continue;
     }
-    if (!restrictedBasis.contains(label) ||
-        !std::isfinite(coefficient)) {
+    if (!restrictedBasis.contains(label) || !std::isfinite(coefficient)) {
       throw std::runtime_error(
-          "CalculateRestrictedChannelDistribution: invalid continuation reference label " +
-          label + ".");
+          "CalculateRestrictedChannelDistribution: invalid continuation reference label " + label + ".");
     }
     labels.push_back(label);
   }
@@ -3887,255 +3244,125 @@ StabilizeRestrictedDistributionByContinuation(
         "CalculateRestrictedChannelDistribution: continuation reference has no nonidentity support.");
   }
 
-  const Eigen::Index entryCount =
-      channelPTM.size();
+  const Eigen::Index entryCount = channelPTM.size();
   const Eigen::Index labelCount =
-      CheckedIntegerCast<Eigen::Index>(
-          labels.size(),
-          "restricted continuation label count");
-  Eigen::MatrixXd affineMatrix(
-      entryCount + 1,
-      labelCount);
-  Eigen::VectorXd target(
-      entryCount + 1);
-  const Eigen::MatrixXd normalizedResidual =
-      (channelPTM -
-       identityWeight * restrictedBasis.at("I")) /
-      gamma;
-  target.head(entryCount) =
-      normalizedResidual.reshaped(
-          entryCount,
-          1);
+      CheckedIntegerCast<Eigen::Index>(labels.size(), "restricted continuation label count");
+  Eigen::MatrixXd affineMatrix(entryCount + 1, labelCount);
+  Eigen::VectorXd target(entryCount + 1);
+  const Eigen::MatrixXd normalizedResidual = (channelPTM - identityWeight * restrictedBasis.at("I")) / gamma;
+  target.head(entryCount) = normalizedResidual.reshaped(entryCount, 1);
   target(entryCount) = 1.0;
 
-  Eigen::VectorXd minimumProxyWeights =
-      Eigen::VectorXd::Zero(labelCount);
+  Eigen::VectorXd minimumProxyWeights = Eigen::VectorXd::Zero(labelCount);
   Eigen::VectorXd referenceProxyWeights(labelCount);
-  for (Eigen::Index labelIndex = 0;
-       labelIndex < labelCount;
-       ++labelIndex) {
+  for (Eigen::Index labelIndex = 0; labelIndex < labelCount; ++labelIndex) {
     const std::string& label =
-        labels[CheckedIntegerCast<std::size_t>(
-            labelIndex,
-            "restricted continuation label index")];
-    affineMatrix.col(labelIndex)
-        .head(entryCount) =
-        restrictedBasis.at(label)
-            .reshaped(entryCount, 1);
-    affineMatrix(entryCount, labelIndex) =
-        1.0;
+        labels[CheckedIntegerCast<std::size_t>(labelIndex, "restricted continuation label index")];
+    affineMatrix.col(labelIndex).head(entryCount) = restrictedBasis.at(label).reshaped(entryCount, 1);
+    affineMatrix(entryCount, labelIndex) = 1.0;
     if (minimumNegativityDistribution.contains(label)) {
-      minimumProxyWeights(labelIndex) =
-          minimumNegativityDistribution.at(label) /
-          gamma;
+      minimumProxyWeights(labelIndex) = minimumNegativityDistribution.at(label) / gamma;
     }
-    referenceProxyWeights(labelIndex) =
-        referenceDistribution.at(label) /
-        referenceGamma;
+    referenceProxyWeights(labelIndex) = referenceDistribution.at(label) / referenceGamma;
   }
-  const double minimumProxyL1 =
-      minimumProxyWeights.lpNorm<1>();
-  const double minimumProxyNegativity =
-      std::max(
-          0.0,
-          0.5 * (minimumProxyL1 - 1.0));
-  const double maximumProxyL1 =
-      1.0 +
-      2.0 *
-          STABLE_DISTRIBUTION_NEGATIVITY_FACTOR *
-          minimumProxyNegativity +
-      1e-10;
+  const double minimumProxyL1 = minimumProxyWeights.lpNorm<1>();
+  const double minimumProxyNegativity = std::max(0.0, 0.5 * (minimumProxyL1 - 1.0));
+  const double maximumProxyL1 = 1.0 + 2.0 * STABLE_DISTRIBUTION_NEGATIVITY_FACTOR * minimumProxyNegativity + 1e-10;
 
-  Eigen::ColPivHouseholderQR<Eigen::MatrixXd>
-      independentRowDecomposition(
-          affineMatrix.transpose());
-  independentRowDecomposition.setThreshold(
-      STABLE_DISTRIBUTION_MINIMAX_PRIMAL_TOLERANCE);
-  const Eigen::Index independentRowCount =
-      independentRowDecomposition.rank();
-  const Eigen::VectorXi pivotedRowIndices =
-      independentRowDecomposition
-          .colsPermutation()
-          .indices();
+  Eigen::ColPivHouseholderQR<Eigen::MatrixXd> independentRowDecomposition(affineMatrix.transpose());
+  independentRowDecomposition.setThreshold(STABLE_DISTRIBUTION_MINIMAX_PRIMAL_TOLERANCE);
+  const Eigen::Index independentRowCount = independentRowDecomposition.rank();
+  const Eigen::VectorXi pivotedRowIndices = independentRowDecomposition.colsPermutation().indices();
   std::vector<Eigen::Index> independentRows;
   independentRows.reserve(
-      CheckedIntegerCast<std::size_t>(
-          independentRowCount,
-          "restricted continuation independent row count"));
-  for (Eigen::Index rowIndex = 0;
-       rowIndex < independentRowCount;
-       ++rowIndex) {
-    independentRows.push_back(
-        pivotedRowIndices(rowIndex));
+      CheckedIntegerCast<std::size_t>(independentRowCount, "restricted continuation independent row count"));
+  for (Eigen::Index rowIndex = 0; rowIndex < independentRowCount; ++rowIndex) {
+    independentRows.push_back(pivotedRowIndices(rowIndex));
   }
-  std::sort(
-      independentRows.begin(),
-      independentRows.end());
+  std::sort(independentRows.begin(), independentRows.end());
 
-  const int numLabels =
-      CheckedIntegerCast<int>(
-          labels.size(),
-          "restricted continuation LP label count");
+  const int numLabels = CheckedIntegerCast<int>(labels.size(), "restricted continuation LP label count");
   const int absoluteOffset = numLabels;
-  const int maximumDeviationIndex =
-      2 * numLabels;
-  const int variableCount =
-      maximumDeviationIndex + 1;
+  const int maximumDeviationIndex = 2 * numLabels;
+  const int variableCount = maximumDeviationIndex + 1;
   CoinPackedMatrix matrix(false, 0, 0);
   matrix.setDimensions(0, variableCount);
   std::vector<double> rowLowerBounds;
   std::vector<double> rowUpperBounds;
 
-  const auto AppendRow =
-      [&](const CoinPackedVector& row,
-          double lowerBound,
-          double upperBound) {
+  const auto AppendRow = [&](const CoinPackedVector& row, double lowerBound, double upperBound) {
     matrix.appendRow(row);
     rowLowerBounds.push_back(lowerBound);
     rowUpperBounds.push_back(upperBound);
   };
 
-  for (const Eigen::Index rowIndex :
-       independentRows) {
-    double rowScale =
-        std::max(1.0, std::abs(target(rowIndex)));
-    for (int labelIndex = 0;
-         labelIndex < numLabels;
-         ++labelIndex) {
-      rowScale =
-          std::max(
-              rowScale,
-              std::abs(
-                  affineMatrix(
-                      rowIndex,
-                      labelIndex)));
+  for (const Eigen::Index rowIndex : independentRows) {
+    double rowScale = std::max(1.0, std::abs(target(rowIndex)));
+    for (int labelIndex = 0; labelIndex < numLabels; ++labelIndex) {
+      rowScale = std::max(rowScale, std::abs(affineMatrix(rowIndex, labelIndex)));
     }
     CoinPackedVector row;
-    for (int labelIndex = 0;
-         labelIndex < numLabels;
-         ++labelIndex) {
-      const double coefficient =
-          affineMatrix(rowIndex, labelIndex) /
-          rowScale;
+    for (int labelIndex = 0; labelIndex < numLabels; ++labelIndex) {
+      const double coefficient = affineMatrix(rowIndex, labelIndex) / rowScale;
       if (coefficient != 0.0) {
         row.insert(labelIndex, coefficient);
       }
     }
-    const double scaledTarget =
-        target(rowIndex) / rowScale;
+    const double scaledTarget = target(rowIndex) / rowScale;
     AppendRow(row, scaledTarget, scaledTarget);
   }
 
-  for (int labelIndex = 0;
-       labelIndex < numLabels;
-       ++labelIndex) {
+  for (int labelIndex = 0; labelIndex < numLabels; ++labelIndex) {
     CoinPackedVector positiveAbsoluteRow;
     positiveAbsoluteRow.insert(labelIndex, 1.0);
-    positiveAbsoluteRow.insert(
-        absoluteOffset + labelIndex,
-        -1.0);
-    AppendRow(
-        positiveAbsoluteRow,
-        -COIN_DBL_MAX,
-        0.0);
+    positiveAbsoluteRow.insert(absoluteOffset + labelIndex, -1.0);
+    AppendRow(positiveAbsoluteRow, -COIN_DBL_MAX, 0.0);
 
     CoinPackedVector negativeAbsoluteRow;
     negativeAbsoluteRow.insert(labelIndex, -1.0);
-    negativeAbsoluteRow.insert(
-        absoluteOffset + labelIndex,
-        -1.0);
-    AppendRow(
-        negativeAbsoluteRow,
-        -COIN_DBL_MAX,
-        0.0);
+    negativeAbsoluteRow.insert(absoluteOffset + labelIndex, -1.0);
+    AppendRow(negativeAbsoluteRow, -COIN_DBL_MAX, 0.0);
 
-    const double referenceCoefficient =
-        referenceProxyWeights(labelIndex);
-    const double relativeScale =
-        std::max(
-            std::abs(referenceCoefficient),
-            1e-12);
+    const double referenceCoefficient = referenceProxyWeights(labelIndex);
+    const double relativeScale = std::max(std::abs(referenceCoefficient), 1e-12);
     CoinPackedVector positiveDeviationRow;
     positiveDeviationRow.insert(labelIndex, 1.0);
-    positiveDeviationRow.insert(
-        maximumDeviationIndex,
-        -relativeScale);
-    AppendRow(
-        positiveDeviationRow,
-        -COIN_DBL_MAX,
-        referenceCoefficient);
+    positiveDeviationRow.insert(maximumDeviationIndex, -relativeScale);
+    AppendRow(positiveDeviationRow, -COIN_DBL_MAX, referenceCoefficient);
 
     CoinPackedVector negativeDeviationRow;
     negativeDeviationRow.insert(labelIndex, -1.0);
-    negativeDeviationRow.insert(
-        maximumDeviationIndex,
-        -relativeScale);
-    AppendRow(
-        negativeDeviationRow,
-        -COIN_DBL_MAX,
-        -referenceCoefficient);
+    negativeDeviationRow.insert(maximumDeviationIndex, -relativeScale);
+    AppendRow(negativeDeviationRow, -COIN_DBL_MAX, -referenceCoefficient);
   }
 
   CoinPackedVector proxyL1Row;
-  for (int labelIndex = 0;
-       labelIndex < numLabels;
-       ++labelIndex) {
-    proxyL1Row.insert(
-        absoluteOffset + labelIndex,
-        1.0);
+  for (int labelIndex = 0; labelIndex < numLabels; ++labelIndex) {
+    proxyL1Row.insert(absoluteOffset + labelIndex, 1.0);
   }
-  AppendRow(
-      proxyL1Row,
-      -COIN_DBL_MAX,
-      maximumProxyL1);
+  AppendRow(proxyL1Row, -COIN_DBL_MAX, maximumProxyL1);
 
   std::vector<double> lowerBounds(
-      CheckedIntegerCast<std::size_t>(
-          variableCount,
-          "restricted continuation lower bounds"),
-      -COIN_DBL_MAX);
-  std::vector<double> upperBounds(
-      lowerBounds.size(),
-      COIN_DBL_MAX);
-  for (int labelIndex = 0;
-       labelIndex < numLabels;
-       ++labelIndex) {
+      CheckedIntegerCast<std::size_t>(variableCount, "restricted continuation lower bounds"), -COIN_DBL_MAX);
+  std::vector<double> upperBounds(lowerBounds.size(), COIN_DBL_MAX);
+  for (int labelIndex = 0; labelIndex < numLabels; ++labelIndex) {
     lowerBounds[CheckedIntegerCast<std::size_t>(
-        absoluteOffset + labelIndex,
-        "restricted continuation absolute bound")] =
-        0.0;
+        absoluteOffset + labelIndex, "restricted continuation absolute bound")] = 0.0;
   }
   lowerBounds[CheckedIntegerCast<std::size_t>(
-      maximumDeviationIndex,
-      "restricted continuation maximum deviation bound")] =
-      0.0;
-  std::vector<double> objective(
-      lowerBounds.size(),
-      0.0);
+      maximumDeviationIndex, "restricted continuation maximum deviation bound")] = 0.0;
+  std::vector<double> objective(lowerBounds.size(), 0.0);
   objective[CheckedIntegerCast<std::size_t>(
-      maximumDeviationIndex,
-      "restricted continuation maximum deviation objective")] =
-      1.0;
+      maximumDeviationIndex, "restricted continuation maximum deviation objective")] = 1.0;
 
   std::vector<double> initialColumnSolution(
-      CheckedIntegerCast<std::size_t>(
-          variableCount,
-          "restricted continuation initial solution size"),
-      0.0);
-  for (int labelIndex = 0;
-       labelIndex < numLabels;
-       ++labelIndex) {
-    const double referenceCoefficient =
-        referenceProxyWeights(labelIndex);
-    initialColumnSolution[
-        CheckedIntegerCast<std::size_t>(
-            labelIndex,
-            "restricted continuation initial coefficient index")] =
-        referenceCoefficient;
-    initialColumnSolution[
-        CheckedIntegerCast<std::size_t>(
-            absoluteOffset + labelIndex,
-            "restricted continuation initial absolute index")] =
+      CheckedIntegerCast<std::size_t>(variableCount, "restricted continuation initial solution size"), 0.0);
+  for (int labelIndex = 0; labelIndex < numLabels; ++labelIndex) {
+    const double referenceCoefficient = referenceProxyWeights(labelIndex);
+    initialColumnSolution[CheckedIntegerCast<std::size_t>(
+        labelIndex, "restricted continuation initial coefficient index")] = referenceCoefficient;
+    initialColumnSolution[CheckedIntegerCast<std::size_t>(
+        absoluteOffset + labelIndex, "restricted continuation initial absolute index")] =
         std::abs(referenceCoefficient);
   }
 
@@ -4146,8 +3373,7 @@ StabilizeRestrictedDistributionByContinuation(
 
     ClpSimplex model;
     model.setLogLevel(0);
-    model.setPrimalTolerance(
-        STABLE_DISTRIBUTION_MINIMAX_PRIMAL_TOLERANCE);
+    model.setPrimalTolerance(STABLE_DISTRIBUTION_MINIMAX_PRIMAL_TOLERANCE);
     model.loadProblem(
         matrix,
         modelLowerBounds.data(),
@@ -4155,20 +3381,15 @@ StabilizeRestrictedDistributionByContinuation(
         objective.data(),
         rowLowerBounds.data(),
         rowUpperBounds.data());
-    model.setColSolution(
-        initialColumnSolution.data());
+    model.setColSolution(initialColumnSolution.data());
     model.dual();
     if (!model.isProvenOptimal()) {
       model.primal();
     }
-    if (!model.isProvenOptimal() ||
-        model.primalColumnSolution() == nullptr) {
+    if (!model.isProvenOptimal() || model.primalColumnSolution() == nullptr) {
       return false;
     }
-    solvedColumns.assign(
-        model.primalColumnSolution(),
-        model.primalColumnSolution() +
-            variableCount);
+    solvedColumns.assign(model.primalColumnSolution(), model.primalColumnSolution() + variableCount);
     return true;
   };
 
@@ -4182,87 +3403,55 @@ StabilizeRestrictedDistributionByContinuation(
   std::unordered_map<std::string, double> stabilized;
   stabilized.reserve(referenceDistribution.size());
   if (SolveContinuationModel()) {
-    const Eigen::Map<const Eigen::VectorXd> solution(
-        solvedColumns.data(),
-        variableCount);
-    const Eigen::VectorXd proxyWeights =
-        solution.head(numLabels);
-    const double equationResidual =
-        (affineMatrix * proxyWeights - target).norm();
-    const double proxyWeightSum =
-        proxyWeights.sum();
-    const double proxyL1 =
-        proxyWeights.lpNorm<1>();
-    if (!proxyWeights.allFinite() ||
-        !std::isfinite(equationResidual) ||
-        equationResidual >
-            STABLE_DISTRIBUTION_MINIMAX_VALIDATION_TOLERANCE *
-                std::max(1.0, target.norm()) ||
-        std::abs(proxyWeightSum - 1.0) >
-            STABLE_DISTRIBUTION_MINIMAX_VALIDATION_TOLERANCE ||
-        proxyL1 >
-            maximumProxyL1 +
-                STABLE_DISTRIBUTION_MINIMAX_VALIDATION_TOLERANCE) {
+    const Eigen::Map<const Eigen::VectorXd> solution(solvedColumns.data(), variableCount);
+    const Eigen::VectorXd proxyWeights = solution.head(numLabels);
+    const double equationResidual = (affineMatrix * proxyWeights - target).norm();
+    const double proxyWeightSum = proxyWeights.sum();
+    const double proxyL1 = proxyWeights.lpNorm<1>();
+    if (!proxyWeights.allFinite() || !std::isfinite(equationResidual) ||
+        equationResidual > STABLE_DISTRIBUTION_MINIMAX_VALIDATION_TOLERANCE * std::max(1.0, target.norm()) ||
+        std::abs(proxyWeightSum - 1.0) > STABLE_DISTRIBUTION_MINIMAX_VALIDATION_TOLERANCE ||
+        proxyL1 > maximumProxyL1 + STABLE_DISTRIBUTION_MINIMAX_VALIDATION_TOLERANCE) {
       throw std::runtime_error(
           "CalculateRestrictedChannelDistribution: compact continuation LP failed validation; residual=" +
-          ToScientificString(equationResidual) +
-          ", proxy_sum_error=" +
-          ToScientificString(
-              std::abs(proxyWeightSum - 1.0)) +
-          ", proxy_l1=" +
-          ToScientificString(proxyL1) +
-          ", maximum_proxy_l1=" +
-          ToScientificString(maximumProxyL1) +
-          ".");
+          ToScientificString(equationResidual) + ", proxy_sum_error=" +
+          ToScientificString(std::abs(proxyWeightSum - 1.0)) + ", proxy_l1=" + ToScientificString(proxyL1) +
+          ", maximum_proxy_l1=" + ToScientificString(maximumProxyL1) + ".");
     }
 
     stabilized["I"] = identityWeight;
-    for (int labelIndex = 0;
-         labelIndex < numLabels;
-         ++labelIndex) {
-      const double coefficient =
-          gamma * proxyWeights(labelIndex);
+    for (int labelIndex = 0; labelIndex < numLabels; ++labelIndex) {
+      const double coefficient = gamma * proxyWeights(labelIndex);
       if (!std::isfinite(coefficient)) {
         throw std::runtime_error(
             "CalculateRestrictedChannelDistribution: continuation produced a nonfinite coefficient.");
       }
-      stabilized[labels[CheckedIntegerCast<std::size_t>(
-          labelIndex,
-          "restricted continuation output label")]] =
+      stabilized[labels[CheckedIntegerCast<std::size_t>(labelIndex, "restricted continuation output label")]] =
           coefficient;
     }
   } else {
     stabilized = minimumNegativityDistribution;
-    for (const auto& [label, coefficient] :
-         referenceDistribution) {
+    for (const auto& [label, coefficient] : referenceDistribution) {
       (void)coefficient;
       stabilized.try_emplace(label, 0.0);
     }
   }
 
   double coefficientSum = 0.0;
-  Eigen::MatrixXd reconstructedPTM =
-      Eigen::MatrixXd::Zero(
-          channelPTM.rows(),
-          channelPTM.cols());
+  Eigen::MatrixXd reconstructedPTM = Eigen::MatrixXd::Zero(channelPTM.rows(), channelPTM.cols());
   for (const auto& [label, coefficient] : stabilized) {
     coefficientSum += coefficient;
-    reconstructedPTM +=
-        coefficient * restrictedBasis.at(label);
+    reconstructedPTM += coefficient * restrictedBasis.at(label);
   }
-  if (std::abs(coefficientSum - 1.0) > 1e-8 ||
-      !reconstructedPTM.isApprox(channelPTM, 1e-8)) {
+  if (std::abs(coefficientSum - 1.0) > 1e-8 || !reconstructedPTM.isApprox(channelPTM, 1e-8)) {
     throw std::runtime_error(
         "CalculateRestrictedChannelDistribution: restricted distribution changed the represented channel.");
   }
-  const auto samplingDistribution =
-      CalculateSamplingDistribution(stabilized);
+  const auto samplingDistribution = CalculateSamplingDistribution(stabilized);
   double samplingSum = 0.0;
-  for (const auto& [label, probability] :
-       samplingDistribution) {
+  for (const auto& [label, probability] : samplingDistribution) {
     (void)(label);
-    if (!std::isfinite(probability) ||
-        probability < 0.0) {
+    if (!std::isfinite(probability) || probability < 0.0) {
       throw std::runtime_error(
           "CalculateRestrictedChannelDistribution: restricted distribution produced an invalid sampling distribution.");
     }
@@ -4275,12 +3464,10 @@ StabilizeRestrictedDistributionByContinuation(
   return stabilized;
 }
 
-}
-
 std::unordered_map<std::string, double> CalculateRestrictedChannelDistribution(
     const Eigen::MatrixXd& channelPTM,
     const double targetInfidelity,
-    const std::unordered_map<std::string, double>& initialDistribution, 
+    const std::unordered_map<std::string, double>& initialDistribution,
     const std::unordered_map<std::string, Eigen::MatrixXd>& basisChannelPTMs) {
   std::size_t PTMDimension = channelPTM.rows();
   if (!std::has_single_bit(PTMDimension)) {
@@ -4297,94 +3484,59 @@ std::unordered_map<std::string, double> CalculateRestrictedChannelDistribution(
   } else {
     std::size_t basisPTMDimension = basisChannelPTMs.begin()->second.rows();
     if (basisPTMDimension != PTMDimension) {
-      throw std::invalid_argument("CalculateChannelDistribution: Basis channel PTMs dimension is not the same as the channel PTM dimension.");
+      throw std::invalid_argument(
+          "CalculateChannelDistribution: Basis channel PTMs dimension is not the same as the channel PTM dimension.");
     }
     relevantBasisChannelPTMsPtr = &basisChannelPTMs;
   }
-  const std::unordered_map<std::string, Eigen::MatrixXd>& relevantBasisChannelPTMs =
-      *relevantBasisChannelPTMsPtr;
+  const std::unordered_map<std::string, Eigen::MatrixXd>& relevantBasisChannelPTMs = *relevantBasisChannelPTMsPtr;
 
   std::unordered_map<std::string, Eigen::MatrixXd> restrictedBasis;
   restrictedBasis.reserve(initialDistribution.size());
   for (const auto& [label, _] : initialDistribution) {
     if (!relevantBasisChannelPTMs.contains(label)) {
-      throw std::invalid_argument("CalculateRestrictedChannelDistribution: Basis channel " + label + " is not in the provided basis.");
+      throw std::invalid_argument(
+          "CalculateRestrictedChannelDistribution: Basis channel " + label + " is not in the provided basis.");
     }
     restrictedBasis.emplace(label, relevantBasisChannelPTMs.at(label));
   }
   try {
-    const Eigen::MatrixXd& identityPTM =
-        restrictedBasis.at("I");
-    const double relativeIdentityDistance =
-        (channelPTM - identityPTM).norm() /
-        std::max(1.0, identityPTM.norm());
-    if (relativeIdentityDistance < 1e-5 &&
-        relativeIdentityDistance > 0.0) {
-      const double residualScale =
-          1e-3 /
-          relativeIdentityDistance;
-      Eigen::MatrixXd amplifiedPTM =
-          identityPTM +
-          residualScale *
-              (channelPTM - identityPTM);
+    const Eigen::MatrixXd& identityPTM = restrictedBasis.at("I");
+    const double relativeIdentityDistance = (channelPTM - identityPTM).norm() / std::max(1.0, identityPTM.norm());
+    if (relativeIdentityDistance < 1e-5 && relativeIdentityDistance > 0.0) {
+      const double residualScale = 1e-3 / relativeIdentityDistance;
+      Eigen::MatrixXd amplifiedPTM = identityPTM + residualScale * (channelPTM - identityPTM);
       amplifiedPTM(0, 0) = 1.0;
-      for (Eigen::Index columnIndex = 1;
-           columnIndex < amplifiedPTM.cols();
-           ++columnIndex) {
+      for (Eigen::Index columnIndex = 1; columnIndex < amplifiedPTM.cols(); ++columnIndex) {
         amplifiedPTM(0, columnIndex) = 0.0;
       }
-      auto amplifiedMinimumDistribution =
-          CalculateChannelDistribution(
-              amplifiedPTM,
-              1e-3,
-              restrictedBasis,
-              true);
+      auto amplifiedMinimumDistribution = CalculateChannelDistribution(amplifiedPTM, 1e-3, restrictedBasis, true);
       amplifiedMinimumDistribution.try_emplace("I", 0.0);
-      auto amplifiedDistribution =
-          StabilizeRestrictedDistributionByContinuation(
-              amplifiedPTM,
-              amplifiedMinimumDistribution,
-              initialDistribution,
-              restrictedBasis);
+      auto amplifiedDistribution = ChannelCalculationsStabilizeRestrictedDistributionByContinuation(
+          amplifiedPTM, amplifiedMinimumDistribution, initialDistribution, restrictedBasis);
       double nonidentityWeightSum = 0.0;
-      for (auto& [label, coefficient] :
-           amplifiedDistribution) {
+      for (auto& [label, coefficient] : amplifiedDistribution) {
         if (label != "I") {
           coefficient /= residualScale;
           nonidentityWeightSum += coefficient;
         }
       }
-      amplifiedDistribution["I"] =
-          1.0 - nonidentityWeightSum;
-      Eigen::MatrixXd reconstructedPTM =
-          Eigen::MatrixXd::Zero(
-              channelPTM.rows(),
-              channelPTM.cols());
-      for (const auto& [label, coefficient] :
-           amplifiedDistribution) {
-        reconstructedPTM +=
-            coefficient * restrictedBasis.at(label);
+      amplifiedDistribution["I"] = 1.0 - nonidentityWeightSum;
+      Eigen::MatrixXd reconstructedPTM = Eigen::MatrixXd::Zero(channelPTM.rows(), channelPTM.cols());
+      for (const auto& [label, coefficient] : amplifiedDistribution) {
+        reconstructedPTM += coefficient * restrictedBasis.at(label);
       }
-      if (!reconstructedPTM.isApprox(
-              channelPTM,
-              1e-8)) {
+      if (!reconstructedPTM.isApprox(channelPTM, 1e-8)) {
         throw std::runtime_error(
             "CalculateRestrictedChannelDistribution: normalized weak-noise solve failed reconstruction.");
       }
       return amplifiedDistribution;
     }
 
-    auto distribution =
-        CalculateChannelDistribution(
-            channelPTM,
-            targetInfidelity,
-            restrictedBasis);
+    auto distribution = CalculateChannelDistribution(channelPTM, targetInfidelity, restrictedBasis);
     distribution.try_emplace("I", 0.0);
-    return StabilizeRestrictedDistributionByContinuation(
-        channelPTM,
-        distribution,
-        initialDistribution,
-        restrictedBasis);
+    return ChannelCalculationsStabilizeRestrictedDistributionByContinuation(
+        channelPTM, distribution, initialDistribution, restrictedBasis);
   } catch (const std::runtime_error& error) {
     throw std::runtime_error(
         "CalculateRestrictedChannelDistribution: restricted solve failed for the supplied basis. " +
@@ -4429,29 +3581,27 @@ std::unordered_map<std::string, double> CalculateSamplingDistribution(
   return samplingDistribution;
 }
 
-Eigen::MatrixXd ExtendChannel(
-    const Eigen::MatrixXd& singleQubitChannelPTM,
-    std::size_t numQubits) {
+Eigen::MatrixXd ExtendChannel(const Eigen::MatrixXd& singleQubitChannelPTM, std::size_t numQubits) {
   if (singleQubitChannelPTM.rows() != 4 || singleQubitChannelPTM.cols() != 4) {
     throw std::invalid_argument("ExtendChannel: singleQubitChannelPTM must be 4x4 for single-qubit channel.");
   }
-  
+
   if (numQubits == 0) {
     throw std::invalid_argument("ExtendChannel: numQubits must be positive.");
   }
-  
+
   if (numQubits == 1) {
     return singleQubitChannelPTM;
   }
-  
+
   // Start with the single-qubit PTM
   Eigen::MatrixXd extendedPTM = singleQubitChannelPTM;
-  
+
   // Apply tensor product (numQubits - 1) more times
   for (std::size_t i = 1; i < numQubits; ++i) {
     extendedPTM = Eigen::kroneckerProduct(extendedPTM, singleQubitChannelPTM).eval();
   }
-  
+
   return extendedPTM;
 }
 
@@ -4461,55 +3611,53 @@ std::vector<Eigen::MatrixXcd> ExtendChannel(
   if (singleQubitKrausOperators.empty()) {
     throw std::invalid_argument("ExtendChannel: singleQubitKrausOperators cannot be empty.");
   }
-  
+
   if (singleQubitKrausOperators[0].rows() != 2 || singleQubitKrausOperators[0].cols() != 2) {
     throw std::invalid_argument("ExtendChannel: singleQubitKrausOperators must be 2x2 for single-qubit channel.");
   }
-  
+
   if (numQubits == 0) {
     throw std::invalid_argument("ExtendChannel: numQubits must be positive.");
   }
-  
+
   if (numQubits == 1) {
     return singleQubitKrausOperators;
   }
-  
+
   // Start with the single-qubit Kraus operators
   std::vector<Eigen::MatrixXcd> extendedKrausOperators = singleQubitKrausOperators;
-  
+
   // Apply tensor product (numQubits - 1) more times
   for (std::size_t i = 1; i < numQubits; ++i) {
     std::vector<Eigen::MatrixXcd> currentKrausOperators = std::move(extendedKrausOperators);
     extendedKrausOperators.clear();
     extendedKrausOperators.reserve(currentKrausOperators.size() * singleQubitKrausOperators.size());
-    
+
     for (const auto& currentKraus : currentKrausOperators) {
       for (const auto& singleQubitKraus : singleQubitKrausOperators) {
         extendedKrausOperators.emplace_back(Eigen::kroneckerProduct(currentKraus, singleQubitKraus).eval());
       }
     }
   }
-  
+
   return extendedKrausOperators;
 }
 
-double CalculateChannelInfidelity(
-    const Eigen::MatrixXd& channelPTM) {
+double CalculateChannelInfidelity(const Eigen::MatrixXd& channelPTM) {
   std::size_t PTMDimension = channelPTM.rows();
   if (!std::has_single_bit(PTMDimension)) {
     throw std::invalid_argument("CalculateChannelInfidelity: channelPTM size is not a power of 2.");
   }
-  
+
   // Convert PTM to Choi matrix, then to Kraus operators
   auto choiMatrix = ConstructChoiFromPTM(channelPTM);
   auto krausOperators = ConstructKrausFromChoi(choiMatrix);
-  
+
   // Use the working Kraus version
   return CalculateChannelInfidelity(krausOperators);
 }
 
-double CalculateChannelInfidelity(
-    const std::vector<Eigen::MatrixXcd>& krausOperators) {
+double CalculateChannelInfidelity(const std::vector<Eigen::MatrixXcd>& krausOperators) {
   if (krausOperators.empty()) {
     throw std::invalid_argument("CalculateChannelInfidelity: krausOperators cannot be empty.");
   }
@@ -4519,22 +3667,17 @@ double CalculateChannelInfidelity(
   // Initialize angles based on dimension (2 angles for 1-qubit, 4 for 2-qubit, etc.)
   const int numAngles = 2 * (dimension - 1);
   std::vector<double> initialAngles(numAngles, M_PI);
-  
+
   const std::vector<double> lowerBounds(initialAngles.size(), 0.0);
   const std::vector<double> upperBounds(initialAngles.size(), 2.0 * M_PI);
 
   double lowestFidelity = 1.0;
   bool foundFiniteFidelity = false;
 
-  const auto RunOptimizer = [&krausOps,
-                             &lowerBounds,
-                             &upperBounds,
-                             &lowestFidelity,
-                             &foundFiniteFidelity](
+  const auto RunOptimizer = [&krausOps, &lowerBounds, &upperBounds, &lowestFidelity, &foundFiniteFidelity](
                                 nlopt::algorithm solver,
                                 std::vector<double> angles,
-                                int maximumEvaluations)
-      -> std::optional<std::vector<double>> {
+                                int maximumEvaluations) -> std::optional<std::vector<double>> {
     try {
       nlopt::opt optimizer(solver, angles.size());
       optimizer.set_min_objective(ObjectiveChannelFidelityKraus, &krausOps);
@@ -4559,13 +3702,11 @@ double CalculateChannelInfidelity(
   };
 
   std::vector<std::vector<double>> localStarts;
-  if (const std::optional<std::vector<double>> globalResult =
-          RunOptimizer(nlopt::GN_DIRECT_L, initialAngles, 1000)) {
+  if (const std::optional<std::vector<double>> globalResult = RunOptimizer(nlopt::GN_DIRECT_L, initialAngles, 1000)) {
     localStarts.push_back(*globalResult);
   }
 
-  const auto BuildAnglesFromState = [dimension](
-                                        const Eigen::VectorXcd& inputState) {
+  const auto BuildAnglesFromState = [dimension](const Eigen::VectorXcd& inputState) {
     Eigen::VectorXcd state = inputState.normalized();
     std::vector<double> angles(2 * (dimension - 1), 0.0);
 
@@ -4583,11 +3724,8 @@ double CalculateChannelInfidelity(
         remainingNormSquared += std::norm(state(remaining));
       }
       if (remainingNormSquared > 1e-28) {
-        const double magnitudeRatio = std::clamp(
-            std::abs(state(component)) /
-                std::sqrt(remainingNormSquared),
-            0.0,
-            1.0);
+        const double magnitudeRatio =
+            std::clamp(std::abs(state(component)) / std::sqrt(remainingNormSquared), 0.0, 1.0);
         angles[component] = 4.0 * std::acos(magnitudeRatio);
       }
 
@@ -4612,9 +3750,7 @@ double CalculateChannelInfidelity(
 
   if (dimension == 4) {
     const double inverseSqrtTwo = 1.0 / std::sqrt(2.0);
-    for (const std::pair<int, int>& pair :
-         {std::pair<int, int>{0, 3},
-          std::pair<int, int>{1, 2}}) {
+    for (const std::pair<int, int>& pair : {std::pair<int, int>{0, 3}, std::pair<int, int>{1, 2}}) {
       for (const std::complex<double>& phase :
            {std::complex<double>(1.0, 0.0),
             std::complex<double>(-1.0, 0.0),
@@ -4633,19 +3769,14 @@ double CalculateChannelInfidelity(
   for (std::size_t sample = 0; sample < 4; ++sample) {
     Eigen::VectorXcd generalState(dimension);
     for (int component = 0; component < dimension; ++component) {
-      generalState(component) = std::complex<double>(
-          normalDistribution(generator),
-          normalDistribution(generator));
+      generalState(component) = std::complex<double>(normalDistribution(generator), normalDistribution(generator));
     }
     localStarts.push_back(BuildAnglesFromState(generalState));
   }
 
   std::vector<double> unusedGradient;
   for (const std::vector<double>& localStart : localStarts) {
-    const double startingFidelity = ObjectiveChannelFidelityKraus(
-        localStart,
-        unusedGradient,
-        &krausOps);
+    const double startingFidelity = ObjectiveChannelFidelityKraus(localStart, unusedGradient, &krausOps);
     if (std::isfinite(startingFidelity)) {
       lowestFidelity = std::min(lowestFidelity, startingFidelity);
       foundFiniteFidelity = true;
@@ -4660,8 +3791,7 @@ double CalculateChannelInfidelity(
   return std::clamp(1.0 - lowestFidelity, 0.0, 1.0);
 }
 
-double CalculateAverageChannelInfidelity(
-    const std::vector<Eigen::MatrixXcd>& krausOperators) {
+double CalculateAverageChannelInfidelity(const std::vector<Eigen::MatrixXcd>& krausOperators) {
   if (krausOperators.empty()) {
     throw std::invalid_argument("CalculateAverageChannelInfidelity: krausOperators cannot be empty.");
   }
@@ -4674,14 +3804,13 @@ double CalculateAverageChannelInfidelity(
   double traceNormSum = 0.0;
   for (const auto& kraus : krausOperators) {
     if (kraus.rows() != dimension || kraus.cols() != dimension) {
-      throw std::invalid_argument("CalculateAverageChannelInfidelity: all Kraus matrices must have the same square dimension.");
+      throw std::invalid_argument(
+          "CalculateAverageChannelInfidelity: all Kraus matrices must have the same square dimension.");
     }
     traceNormSum += std::norm(kraus.trace());
   }
 
-  const double averageFidelity =
-      (dimension + traceNormSum) /
-      (dimension * (dimension + 1.0));
+  const double averageFidelity = (dimension + traceNormSum) / (dimension * (dimension + 1.0));
 
   const double averageInfidelity = 1.0 - averageFidelity;
   if (averageInfidelity < 0.0 && std::abs(averageInfidelity) < 1e-12) {
@@ -4690,14 +3819,11 @@ double CalculateAverageChannelInfidelity(
   return averageInfidelity;
 }
 
-double ObjectiveChannelFidelityKraus(
-    const std::vector<double>& angles,
-    std::vector<double>& grad,
-    void* data) {
+double ObjectiveChannelFidelityKraus(const std::vector<double>& angles, std::vector<double>& grad, void* data) {
   (void)(grad);  // Gradient is not used
   auto* krausOperators = static_cast<std::vector<Eigen::MatrixXcd>*>(data);
   const Eigen::Index dimension = krausOperators->at(0).rows();
-  
+
   // Create a hyperspherical density matrix for the given dimension
   Eigen::MatrixXcd rho = Eigen::MatrixXcd::Zero(dimension, dimension);
   Eigen::VectorXcd unitVec = Eigen::VectorXcd::Zero(dimension);
@@ -4713,7 +3839,7 @@ double ObjectiveChannelFidelityKraus(
     unitVec(k + 1) = phaseTerm * sinTerms * cosTerm;
   }
   rho = unitVec * unitVec.adjoint();
-  
+
   auto rhoPrime = ApplyChannel(*krausOperators, rho);
 
   double channelFidelity = (rho * rhoPrime).trace().real();
@@ -4750,24 +3876,20 @@ KrausMap ConvertEigenKrausOperatorsToQuestKrausMap(
     throw std::overflow_error(
         "ConvertEigenKrausOperatorsToQuestKrausMap: numQubits exceeds QuEST matrix integer range.");
   }
-  const int questNumQubits = CheckedIntegerCast<int>(
-      numQubits,
-      "ConvertEigenKrausOperatorsToQuestKrausMap qubit count");
+  const int questNumQubits =
+      CheckedIntegerCast<int>(numQubits, "ConvertEigenKrausOperatorsToQuestKrausMap qubit count");
   const int matrixDimension = 1 << questNumQubits;
   const std::size_t numOperators = krausOperators.size();
 
   std::vector<std::vector<std::vector<qcomp>>> questKrausOperators(
-      numOperators,
-      std::vector<std::vector<qcomp>>(
-          matrixDimension,
-          std::vector<qcomp>(matrixDimension)));
+      numOperators, std::vector<std::vector<qcomp>>(matrixDimension, std::vector<qcomp>(matrixDimension)));
 
   for (std::size_t krausIndex = 0; krausIndex < numOperators; ++krausIndex) {
     const Eigen::MatrixXcd& kraus = krausOperators[krausIndex];
     if (kraus.rows() != matrixDimension || kraus.cols() != matrixDimension) {
       throw std::invalid_argument(
-          "ConvertEigenKrausOperatorsToQuestKrausMap: Kraus dimension mismatch for " +
-          std::to_string(numQubits) + " qubits");
+          "ConvertEigenKrausOperatorsToQuestKrausMap: Kraus dimension mismatch for " + std::to_string(numQubits) +
+          " qubits");
     }
     std::vector<std::vector<qcomp>>& questMatrix = questKrausOperators[krausIndex];
     for (int row = 0; row < matrixDimension; ++row) {
@@ -4778,8 +3900,5 @@ KrausMap ConvertEigenKrausOperatorsToQuestKrausMap(
     }
   }
 
-  return createInlineKrausMap(
-      questNumQubits,
-      numOperators,
-      questKrausOperators);
+  return createInlineKrausMap(questNumQubits, numOperators, questKrausOperators);
 }

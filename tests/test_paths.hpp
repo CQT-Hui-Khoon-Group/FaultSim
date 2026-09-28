@@ -4,6 +4,9 @@
 ///
 /// Redirects mutable path globals (`RESULTS_PATH`, `DATA_PATH`, `NOISE_CONFIG_DIR`, …) under
 /// `Testing/` with no `Configs` symlink at the test invoker's working directory.
+///
+/// Author: Mark Myers II with the aid of Codex
+/// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
 #ifndef TEST_PATHS_HPP
@@ -23,61 +26,40 @@
 ///
 /// @return Relative path to the test resources directory.
 ////////////////////////////////////////////////////////////
-inline std::filesystem::path GetTestResourcesPath() {
-  return std::filesystem::path("Testing") / "Resources";
-}
+std::filesystem::path GetTestResourcesPath();
 
 ////////////////////////////////////////////////////////////
 /// @brief `Testing/Results` relative to the test invoker's working directory.
 ///
 /// @return Relative path to the test results directory.
 ////////////////////////////////////////////////////////////
-inline std::filesystem::path GetTestResultsPath() {
-  return std::filesystem::path("Testing") / "Results";
-}
+std::filesystem::path GetTestResultsPath();
 
 ////////////////////////////////////////////////////////////
 /// @brief `Testing/Data` relative to the test invoker's working directory.
 ///
 /// @return Relative path to the test data directory.
 ////////////////////////////////////////////////////////////
-inline std::filesystem::path GetTestDataPath() {
-  return std::filesystem::path("Testing") / "Data";
-}
+std::filesystem::path GetTestDataPath();
 
 ////////////////////////////////////////////////////////////
 /// @brief `Testing/Logging` relative to the test invoker's working directory.
 ///
 /// @return Relative path to the test logging directory.
 ////////////////////////////////////////////////////////////
-inline std::filesystem::path GetTestLoggingPath() {
-  return std::filesystem::path("Testing") / "Logging";
-}
+std::filesystem::path GetTestLoggingPath();
 
 ////////////////////////////////////////////////////////////
 /// @brief `Testing/Configs/Noise` (same as `NOISE_CONFIG_DIR` after redirection).
 ///
 /// @return Relative path to the test noise configuration directory.
 ////////////////////////////////////////////////////////////
-inline std::filesystem::path GetTestNoiseConfigDir() {
-  return std::filesystem::path("Testing") / "Configs" / "Noise";
-}
+std::filesystem::path GetTestNoiseConfigDir();
 
 ////////////////////////////////////////////////////////////
 /// @brief Sets path globals under `Testing/` (including `NOISE_CONFIG_DIR`).
 ////////////////////////////////////////////////////////////
-inline void ApplyTestPathRedirects() {
-  RESOURCES_PATH = GetTestResourcesPath();
-  RESULTS_PATH = GetTestResultsPath();
-  DATA_PATH = GetTestDataPath();
-  LOGGING_PATH = GetTestLoggingPath();
-  NOISE_CONFIG_DIR = GetTestNoiseConfigDir();
-  std::filesystem::create_directories(RESOURCES_PATH);
-  std::filesystem::create_directories(RESULTS_PATH);
-  std::filesystem::create_directories(DATA_PATH);
-  std::filesystem::create_directories(LOGGING_PATH);
-  std::filesystem::create_directories(NOISE_CONFIG_DIR);
-}
+void ApplyTestPathRedirects();
 
 ////////////////////////////////////////////////////////////
 /// @brief Writes a noise JSON file under `Testing/Configs/Noise/`.
@@ -86,18 +68,6 @@ inline void ApplyTestPathRedirects() {
 /// @param contents Full JSON document body.
 /// @return Absolute path to the file that was written.
 ////////////////////////////////////////////////////////////
-inline std::string WriteTestNoiseConfigFile(
-    const std::string& filename,
-    const std::string& contents) {
-  ApplyTestPathRedirects();
-  const std::filesystem::path fullPath =
-      std::filesystem::absolute(GetTestNoiseConfigDir() / filename);
-  std::filesystem::create_directories(fullPath.parent_path());
-  {
-    std::ofstream configFile(fullPath);
-    configFile << contents;
-  }
-  return fullPath.string();
-}
+std::string WriteTestNoiseConfigFile(const std::string& filename, const std::string& contents);
 
 #endif  // TEST_PATHS_HPP

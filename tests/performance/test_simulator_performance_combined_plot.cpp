@@ -4,17 +4,21 @@
 ///
 /// Uses isolated sample timing records to verify plot generation independently
 /// of benchmark execution and other tests' output cleanup.
+///
+/// Author: Mark Myers II with the aid of Codex
+/// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
-#include <gtest/gtest.h>
 #include <Simulation/Configurator/Configurator.hpp>
 #include <Simulation/Visualization/VisualizationHelpers.hpp>
-#include <simulator_performance_combined_plot.hpp>
-#include <test_paths.hpp>
 
 #include <filesystem>
 #include <fstream>
+#include <gtest/gtest.h>
+#include <simulator_performance_combined_plot.hpp>
 #include <sstream>
+#include <test_paths.hpp>
+#include <visualization_test_theme.hpp>
 
 CombinedPlotResult TryGenerateSimulatorPerformanceCombinedPlot(const std::filesystem::path& resultsPath) {
   const std::filesystem::path perfRoot = resultsPath / "CollatedData" / "Performance";
@@ -23,13 +27,15 @@ CombinedPlotResult TryGenerateSimulatorPerformanceCombinedPlot(const std::filesy
 
   const std::vector<std::string> backends = {"StabilizerState", "StateVector", "DensityMatrix"};
   std::stringstream plotCmd;
-  plotCmd << "set terminal pngcairo size 1920,1080\n";
+  plotCmd << "set terminal pngcairo size 1920,1080 background rgb '" << ThemePlotColor("white", TEST_PLOT_DARK_MODE)
+          << "'\n";
+  WriteGnuplotTheme(plotCmd, TEST_PLOT_DARK_MODE);
   plotCmd << "set output '" << (outDir / "Runtime_vs_QubitCount.png").string() << "'\n";
   plotCmd << "set title 'Simulator runtime vs qubit count'\n";
   plotCmd << "set xlabel 'Qubit count'\n";
   plotCmd << "set ylabel 'Mean runtime (s)'\n";
   plotCmd << "set logscale xy\n";
-  plotCmd << "set key outside right\n";
+  plotCmd << "set key outside right textcolor rgb '" << ThemePlotColor("black", TEST_PLOT_DARK_MODE) << "'\n";
 
   bool firstSeries = true;
   int colorIndex = 0;

@@ -5,62 +5,61 @@
 /// This file implements helper routines shared by visualization entry points
 /// and focused visualization tests.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
-#include <Simulation/Visualization/VisualizationHelpers.hpp>
+#include "VisualizationHelpers.hpp"
 
 #include <Simulation/Circuit/Circuit.hpp>
+#include <Simulation/Collation/FaultCountData.hpp>
 #include <Simulation/Configurator/Configurator.hpp>
 #include <Simulation/Decoding/Decoding.hpp>
 #include <Simulation/Encoding/Encoding.hpp>
 #include <Simulation/Experiment/Experiment.hpp>
-#include <Simulation/Numerics/Statistics.hpp>
+#include <Simulation/Logging/Logging.hpp>
 #include <Simulation/Noise/Noise.hpp>
+#include <Simulation/Numerics/Statistics.hpp>
 #include <Simulation/Progress/ProgressBar.hpp>
 #include <Simulation/Utility/Utility.hpp>
 
 #include <algorithm>
+#include <array>
+#include <cairo.h>
+#include <cctype>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
+#include <execution>
+#include <fcntl.h>
 #include <filesystem>
+#include <fstream>
+#include <future>
 #include <iomanip>
 #include <iostream>
 #include <iterator>
 #include <limits>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <numeric>
 #include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <syncstream>
+#include <sys/mman.h>
+#include <thread>
 #include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
-void ComplementFaultCountExpectationSpace(
-    std::vector<std::vector<double>>& series) {
-  if (series.size() >= 2) {
-    for (double& mean : series[1]) {
-      mean = std::clamp(1.0 - mean, 0.0, 1.0);
-    }
-  }
-
-  if (series.size() >= 5) {
-    const std::size_t pointCount = std::min(series[3].size(), series[4].size());
-    for (std::size_t index = 0; index < pointCount; ++index) {
-      const double lowerCI = series[3][index];
-      const double upperCI = series[4][index];
-      series[3][index] = std::clamp(1.0 - upperCI, 0.0, 1.0);
-      series[4][index] = std::clamp(1.0 - lowerCI, 0.0, 1.0);
-    }
-  }
-}
+#include "FastPng.h"
 
 void ValidateFaultCountExpectationPlotSeries(
     const std::vector<std::vector<double>>& plotSeries,
@@ -82,70 +81,18 @@ void ValidateFaultCountExpectationPlotSeries(
     const double mean = plotSeries[1][rowIndex];
     const double lowerCI = plotSeries[2][rowIndex];
     const double upperCI = plotSeries[3][rowIndex];
-    if (!std::isfinite(faultCount) || !std::isfinite(mean) ||
-        !std::isfinite(lowerCI) || !std::isfinite(upperCI) ||
-        lowerCI > upperCI + tolerance ||
-        mean < lowerCI - tolerance ||
-        mean > upperCI + tolerance) {
+    if (!std::isfinite(faultCount) || !std::isfinite(mean) || !std::isfinite(lowerCI) || !std::isfinite(upperCI) ||
+        lowerCI > upperCI + tolerance || mean < lowerCI - tolerance || mean > upperCI + tolerance) {
       std::ostringstream message;
-      message << std::setprecision(17)
-              << context
-              << ": invalid confidence band at fault count " << faultCount
-              << " (mean=" << mean
-              << ", lowerCI=" << lowerCI
-              << ", upperCI=" << upperCI << ")";
+      message << std::setprecision(17) << context << ": invalid confidence band at fault count " << faultCount
+              << " (mean=" << mean << ", lowerCI=" << lowerCI << ", upperCI=" << upperCI << ")";
       throw std::runtime_error(message.str());
     }
   }
 }
 
-std::vector<std::size_t> FaultCountGrid(
-    const std::vector<std::vector<double>>& collatedSeries) {
-  std::vector<std::size_t> grid;
-  if (collatedSeries.empty()) {
-    return grid;
-  }
-  grid.reserve(collatedSeries[0].size());
-  for (const double faultCountValue : collatedSeries[0]) {
-    const auto roundedFaultCount = std::llround(faultCountValue);
-    if (roundedFaultCount < 0) {
-      return {};
-    }
-    grid.push_back(roundedFaultCount);
-  }
-  return grid;
-}
-
-bool ComponentFaultCountGridsAlign(
-    const std::unordered_map<std::string, std::vector<std::vector<double>>>& seriesByComponent,
-    const std::vector<std::string>& componentsWithData) {
-  bool hasReferenceGrid = false;
-  std::vector<std::size_t> referenceGrid;
-  for (const auto& componentCircuit : componentsWithData) {
-    const auto componentIt = seriesByComponent.find(componentCircuit);
-    if (componentIt == seriesByComponent.end()) {
-      continue;
-    }
-    const auto componentGrid = FaultCountGrid(componentIt->second);
-    if (componentGrid.empty()) {
-      return false;
-    }
-    if (!hasReferenceGrid) {
-      referenceGrid = componentGrid;
-      hasReferenceGrid = true;
-    } else if (componentGrid != referenceGrid) {
-      return false;
-    }
-  }
-  return hasReferenceGrid;
-}
-
-std::string BuildLogScaleTics(
-    double axisMin,
-    double axisMax,
-    const std::string& labelFormat) {
-  if (!std::isfinite(axisMin) || !std::isfinite(axisMax) ||
-      axisMin <= 0.0 || axisMax <= 0.0 || axisMin >= axisMax) {
+std::string BuildLogScaleTics(double axisMin, double axisMax, const std::string& labelFormat) {
+  if (!std::isfinite(axisMin) || !std::isfinite(axisMax) || axisMin <= 0.0 || axisMax <= 0.0 || axisMin >= axisMax) {
     return "";
   }
 
@@ -177,9 +124,13 @@ std::string BuildLogScaleTics(
       AddLogTic(tics, (mantissa / 10.0) * decadeScale, "", 1, axisMin, axisMax);
     }
   } else {
+    const int firstLabeledDecade = std::ceil(std::log10(axisMin) - 1e-10);
+    const int labelStride = std::max(1, (maxDecade - firstLabeledDecade + 7) / 8);
     for (int decade = minDecade; decade <= maxDecade; ++decade) {
       const double decadeScale = std::pow(10.0, decade);
-      AddLogTic(tics, decadeScale, FormatTicLabel(decadeScale, labelFormat), 0, axisMin, axisMax);
+      const bool labelDecade = decade >= firstLabeledDecade &&
+                               ((decade - firstLabeledDecade) % labelStride == 0 || decade == maxDecade);
+      AddLogTic(tics, decadeScale, labelDecade ? FormatTicLabel(decadeScale, labelFormat) : "", 0, axisMin, axisMax);
       for (int mantissa = 2; mantissa <= 9; ++mantissa) {
         AddLogTic(tics, mantissa * decadeScale, "", 1, axisMin, axisMax);
       }
@@ -190,9 +141,7 @@ std::string BuildLogScaleTics(
     return "";
   }
 
-  std::sort(tics.begin(), tics.end(), [](const LogTic& lhs, const LogTic& rhs) {
-    return lhs.value < rhs.value;
-  });
+  std::sort(tics.begin(), tics.end(), [](const LogTic& lhs, const LogTic& rhs) { return lhs.value < rhs.value; });
 
   std::ostringstream stream;
   stream << "(";
@@ -200,19 +149,13 @@ std::string BuildLogScaleTics(
     if (i != 0) {
       stream << ", ";
     }
-    stream << "\"" << tics[i].label << "\" "
-           << FormatGnuplotValue(tics[i].value) << " "
-           << tics[i].level;
+    stream << "\"" << tics[i].label << "\" " << FormatGnuplotValue(tics[i].value) << " " << tics[i].level;
   }
   stream << ")";
   return stream.str();
 }
 
-void MapCollatedInfidelityToSweepPlotMetric(
-    bool plotInfidelity,
-    double& mean,
-    double& lowerCi,
-    double& upperCi) {
+void MapCollatedInfidelityToSweepPlotMetric(bool plotInfidelity, double& mean, double& lowerCi, double& upperCi) {
   if (plotInfidelity) {
     return;
   }
@@ -224,8 +167,7 @@ void MapCollatedInfidelityToSweepPlotMetric(
   upperCi = fidUpper;
 }
 
-std::vector<std::vector<double>> FilterNonNegativeXSeries(
-    const std::vector<std::vector<double>>& inSeries) {
+std::vector<std::vector<double>> FilterNonNegativeXSeries(const std::vector<std::vector<double>>& inSeries) {
   if (inSeries.empty()) {
     return {};
   }
@@ -241,6 +183,109 @@ std::vector<std::vector<double>> FilterNonNegativeXSeries(
   return outSeries;
 }
 
+std::vector<std::vector<double>> FilterPlotRange(
+    const std::vector<std::vector<double>>& series,
+    double xMin,
+    double xMax) {
+  if (series.empty())
+    return {};
+  if (xMin > xMax)
+    throw std::invalid_argument("Invalid plot range.");
+  const auto& x = series.front();
+  for (const auto& column : series)
+    if (column.size() != x.size())
+      throw std::invalid_argument("Plot columns must have equal lengths.");
+  std::vector<bool> keep(x.size());
+  for (std::size_t i = 0; i < x.size(); ++i) {
+    keep[i] = (keep[i] || (x[i] >= xMin && x[i] <= xMax));
+    for (const auto& column : series)
+      if (!std::isfinite(column[i]))
+        keep[i] = true;
+    if (i && std::isfinite(x[i - 1]) && std::isfinite(x[i]) && std::min(x[i - 1], x[i]) <= xMax &&
+        std::max(x[i - 1], x[i]) >= xMin) {
+      keep[i - 1] = true;
+      keep[i] = true;
+    }
+  }
+  std::vector<std::vector<double>> result(series.size());
+  for (std::size_t i = 0; i < x.size(); ++i)
+    if (keep[i])
+      for (std::size_t c = 0; c < series.size(); ++c)
+        result[c].push_back(series[c][i]);
+  return result;
+}
+
+std::string FormatGnuplotHeading(const std::string& text, const std::string& plotSize, const std::string& plotFont) {
+  double width = 3240.0;
+  double fontSize = 32.0;
+  try {
+    const double parsedWidth = std::stod(plotSize);
+    const double parsedFont = std::stod(plotFont.substr(plotFont.rfind(',') + 1));
+    if (std::isfinite(parsedWidth) && parsedWidth > 100 && std::isfinite(parsedFont) && parsedFont > 0) {
+      width = parsedWidth;
+      fontSize = parsedFont;
+    }
+  } catch (const std::exception&) {
+    // Approximate defaults also cover terminals whose dimensions are not pixels.
+  }
+  const std::size_t limit = std::max<std::size_t>(20, 0.85 * width / (0.75 * fontSize));
+  std::string normalized;
+  for (std::size_t i = 0; i < text.size(); ++i) {
+    if (text[i] == '\\' && i + 1 < text.size() && text[i + 1] == 'n') {
+      normalized += '\n';
+      ++i;
+    } else {
+      normalized += text[i];
+    }
+  }
+  std::string wrapped;
+  std::size_t start = 0;
+  do {
+    const auto end = normalized.find('\n', start);
+    std::string line = normalized.substr(start, (end == std::string::npos) ? end : end - start);
+    while (line.size() > limit) {
+      const std::size_t target = ((line.size() <= 2 * limit) ? line.size() / 2 : limit);
+      std::size_t split = std::string::npos;
+      std::size_t distance = std::string::npos;
+      for (std::size_t pos = line.find(" | "); pos != std::string::npos && pos <= limit;
+           pos = line.find(" | ", pos + 3)) {
+        const auto delta = ((pos > target) ? pos - target : target - pos);
+        if (delta < distance) {
+          split = pos;
+          distance = delta;
+        }
+      }
+      std::size_t skip = 3;
+      if (split == std::string::npos || split == 0) {
+        split = line.rfind(' ', target);
+        skip = 1;
+      }
+      if (split == std::string::npos || split == 0) {
+        split = limit;
+        skip = 0;
+      }
+      wrapped += line.substr(0, split) + '\n';
+      line.erase(0, split + skip);
+    }
+    wrapped += line;
+    if (end == std::string::npos)
+      break;
+    wrapped += '\n';
+    start = end + 1;
+  } while (start <= normalized.size());
+  std::string quoted = "\"";
+  for (const char c : wrapped) {
+    if (c == '\n')
+      quoted += "\\n";
+    else {
+      if (c == '\\' || c == '"')
+        quoted += '\\';
+      quoted += (c == '\r') ? ' ' : c;
+    }
+  }
+  return quoted + '"';
+}
+
 std::pair<double, double> ComputeSignificantFaultCountRange(
     const std::vector<std::vector<double>>& probabilitySeries,
     const std::unordered_map<std::size_t, double>& varianceByFaultCount,
@@ -248,6 +293,9 @@ std::pair<double, double> ComputeSignificantFaultCountRange(
     double coverageTarget,
     const std::string& faultCountRangeAttribute,
     double zeroVarianceTolerance) {
+  (void)varianceByFaultCount;
+  (void)expectationByFaultCount;
+  (void)zeroVarianceTolerance;
   const auto fullBounds = ProbabilitySeriesFullBounds(probabilitySeries);
   if (probabilitySeries.size() < 2 || probabilitySeries[0].empty()) {
     return fullBounds;
@@ -265,7 +313,8 @@ std::pair<double, double> ComputeSignificantFaultCountRange(
     if (rangeMin > rangeMax) {
       throw std::invalid_argument("FaultCount fixed range requires a <= b.");
     }
-    return {rangeMin - 0.5, rangeMax + 0.5};
+    const auto likely = ComputeSignificantFaultCountRange(probabilitySeries, {}, {}, coverageTarget);
+    return {std::min(rangeMin - 0.5, likely.first), std::max(rangeMax + 0.5, likely.second)};
   }
 
   std::vector<std::pair<std::size_t, double>> massByFaultCount;
@@ -296,19 +345,15 @@ std::pair<double, double> ComputeSignificantFaultCountRange(
     std::size_t minFaultCount = massByFaultCount.front().first;
     std::size_t maxFaultCount = massByFaultCount.front().first;
     for (std::size_t index = 0; index < keepCount; ++index) {
-      minFaultCount =
-          std::min(minFaultCount, massByFaultCount[index].first);
-      maxFaultCount =
-          std::max(maxFaultCount, massByFaultCount[index].first);
+      minFaultCount = std::min(minFaultCount, massByFaultCount[index].first);
+      maxFaultCount = std::max(maxFaultCount, massByFaultCount[index].first);
     }
     minimumLikelyBounds = {minFaultCount - 0.5, maxFaultCount + 0.5};
   }
 
   if (!faultCountRangeAttribute.empty()) {
     if (IsInteger(faultCountRangeAttribute)) {
-      const std::size_t topK = ParsePositiveSize(
-          faultCountRangeAttribute,
-          "FaultCount top-k attribute");
+      const std::size_t topK = ParsePositiveSize(faultCountRangeAttribute, "FaultCount top-k attribute");
       if (massByFaultCount.empty()) {
         return fullBounds;
       }
@@ -316,18 +361,14 @@ std::pair<double, double> ComputeSignificantFaultCountRange(
       std::size_t minFaultCount = massByFaultCount.front().first;
       std::size_t maxFaultCount = massByFaultCount.front().first;
       for (std::size_t index = 0; index < keepCount; ++index) {
-        minFaultCount =
-            std::min(minFaultCount, massByFaultCount[index].first);
-        maxFaultCount =
-            std::max(maxFaultCount, massByFaultCount[index].first);
+        minFaultCount = std::min(minFaultCount, massByFaultCount[index].first);
+        maxFaultCount = std::max(maxFaultCount, massByFaultCount[index].first);
       }
       return {minFaultCount - 0.5, maxFaultCount + 0.5};
     }
 
     if (IsFloatingPoint(faultCountRangeAttribute)) {
-      const double threshold = ParseFloatingPoint(
-          faultCountRangeAttribute,
-          "FaultCount probability threshold");
+      const double threshold = ParseFloatingPoint(faultCountRangeAttribute, "FaultCount probability threshold");
       if (threshold <= 0.0 || threshold > 1.0) {
         throw std::invalid_argument("FaultCount probability threshold must be in (0, 1].");
       }
@@ -357,406 +398,40 @@ std::pair<double, double> ComputeSignificantFaultCountRange(
         "FaultCount attribute must be empty, a:b, positive integer N, or probability threshold.");
   }
 
-  double excludedMass = 0.0;
-  auto eligibleMassByFaultCount = CollectNonExcludedProbabilityMass(
-      probabilitySeries,
-      varianceByFaultCount,
-      expectationByFaultCount,
-      zeroVarianceTolerance,
-      excludedMass);
-
-  if (eligibleMassByFaultCount.empty()) {
+  // Plot coverage follows the full distribution, including ideal and unsampled strata.
+  if (massByFaultCount.empty())
     return minimumLikelyBounds;
+  double totalMass = 0.0;
+  for (const auto& [faultCount, probability] : massByFaultCount) {
+    (void)faultCount;
+    totalMass += probability;
   }
-
-  const double remainingMass = std::max(0.0, 1.0 - excludedMass);
-  if (remainingMass <= 0.0) {
-    return minimumLikelyBounds;
-  }
-
-  std::sort(eligibleMassByFaultCount.begin(), eligibleMassByFaultCount.end(), [](const auto& a, const auto& b) {
-    if (a.second == b.second) {
-      return a.first < b.first;
-    }
-    return a.second > b.second;
-  });
 
   double accumulatedMass = 0.0;
-  std::size_t rangeMinK = eligibleMassByFaultCount.front().first;
-  std::size_t rangeMaxK = eligibleMassByFaultCount.front().first;
+  std::size_t rangeMinK = massByFaultCount.front().first;
+  std::size_t rangeMaxK = massByFaultCount.front().first;
   const double clampedCoverageTarget = std::clamp(coverageTarget, 1e-12, 1.0);
-  for (const auto& [faultCount, probability] : eligibleMassByFaultCount) {
+  for (const auto& [faultCount, probability] : massByFaultCount) {
     accumulatedMass += probability;
     rangeMinK = std::min(rangeMinK, faultCount);
     rangeMaxK = std::max(rangeMaxK, faultCount);
-    if ((accumulatedMass / remainingMass) >= clampedCoverageTarget) {
+    if ((accumulatedMass / totalMass) >= clampedCoverageTarget) {
       break;
     }
   }
 
-  return {
-      std::min(rangeMinK - 0.5, minimumLikelyBounds.first),
-      std::max(rangeMaxK + 0.5, minimumLikelyBounds.second)};
-}
-
-void VisualizeFaultCountInternal(
-    const Configurator& cfg,
-    const std::string& sweepFactorAttribute) {
-  const bool useIS = std::find(cfg.estimators.begin(), cfg.estimators.end(), "IS") != cfg.estimators.end();
-  const bool useNIS = std::find(cfg.estimators.begin(), cfg.estimators.end(), "NIS") != cfg.estimators.end();
-  const bool useRIS = std::find(cfg.estimators.begin(), cfg.estimators.end(), "RIS") != cfg.estimators.end();
-  if (!useIS && !useNIS && !useRIS) {
-    throw std::invalid_argument(
-        "VisualizeFaultCount: at least one estimator must be selected (IS, NIS, and/or RIS).");
-  }
-  // Every estimator file carries the same trial-count column. The first requested
-  // estimator is used only as a source for that shared metadata.
-  const std::string trialCountLookupEstimator = cfg.estimators.front();
-
-  const std::tuple<double, double, std::size_t> noiseRange{cfg.minPhysicalMetric, cfg.maxPhysicalMetric, cfg.resolution};
-  constexpr double zeroVarianceTolerance = 1e-12;
-
-  const std::filesystem::path inputDir = RESULTS_PATH / "CollatedData";
-  const std::filesystem::path outputDir = RESULTS_PATH / "Visualizations" / "FaultCount";
-  std::filesystem::create_directories(outputDir);
-  const double coverageTarget = std::clamp(cfg.confidenceLevel / 100.0, 1e-12, 1.0);
-  const auto noiseParameters = GenerateRange(cfg.minPhysicalMetric, cfg.maxPhysicalMetric, cfg.resolution);
-  const std::size_t numTasks = cfg.circuitConfigs.size() *
-      cfg.encodings.size() * noiseParameters.size() * cfg.noises.size() *
-      cfg.decoders.size();
-
-  ProgressBar progressBar(std::max<std::size_t>(1, numTasks));
-  for (const auto& circuitConfig : cfg.circuitConfigs) {
-    const auto componentCircuitConfigs = Circuit::GetComponentCircuitConfigurations(circuitConfig);
-    const bool hasComposite = componentCircuitConfigs.size() > 1;
-    for (const auto& encoding : cfg.encodings) {
-      for (const auto& noise : cfg.noises) {
-        for (const auto& decoder : cfg.decoders) {
-          const std::filesystem::path comboDir = outputDir / Experiment::GetExperimentPath(
-              circuitConfig,
-              encoding,
-              noise,
-              cfg.physicalMetric,
-              "StabilizerState",
-              decoder,
-              cfg.noisePlacement,
-              cfg.decompositionApproximationTolerance);
-          if (ShouldInvalidateDataCache("Visualization", "")) {
-            ClearCachePath(comboDir);
-          }
-
-          for (const auto& referenceNoiseParameter : noiseParameters) {
-            progressBar.StartTask(ToScientificString(referenceNoiseParameter));
-            std::vector<std::string> renderCommands;
-
-            std::unordered_map<std::string, std::vector<std::string>>
-                applicableEncodingsByCircuit;
-            for (const auto& componentCircuitConfig : componentCircuitConfigs) {
-              applicableEncodingsByCircuit.emplace(
-                  componentCircuitConfig,
-                  Encoding::GetComponentEncodingSchemes(
-                      encoding,
-                      componentCircuitConfig,
-                      {referenceNoiseParameter, referenceNoiseParameter, 1}));
-            }
-
-            std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>> exactByEstimator;
-            std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>> fitByEstimator;
-
-            for (const auto& componentCircuit : componentCircuitConfigs) {
-              const auto& applicableEncodings =
-                  applicableEncodingsByCircuit.at(componentCircuit);
-              std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>> exactComponentsByEstimator;
-              std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>> fitComponentsByEstimator;
-              for (const auto& componentEncoding : applicableEncodings) {
-                std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>> componentExactByEstimator;
-                std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>> componentFitByEstimator;
-                LoadFaultCountCollatedMaps(
-                    inputDir,
-                    {componentCircuit},
-                    componentEncoding,
-                    noise,
-                    cfg.physicalMetric,
-                    decoder,
-                    cfg.noisePlacement,
-                    cfg.decompositionApproximationTolerance,
-                    referenceNoiseParameter,
-                    cfg.estimators,
-                    componentExactByEstimator,
-                    componentFitByEstimator);
-                AugmentFaultCountCollatedMapsWithTrialCounts(
-                    componentCircuit,
-                    componentEncoding,
-                    noise,
-                    cfg.physicalMetric,
-                    decoder,
-                    cfg.noisePlacement,
-                    cfg.decompositionApproximationTolerance,
-                    referenceNoiseParameter,
-                    componentExactByEstimator);
-                for (const auto& estimator : cfg.estimators) {
-                  if (componentExactByEstimator.contains(estimator) &&
-                      componentExactByEstimator.at(estimator).contains(componentCircuit)) {
-                    exactComponentsByEstimator[estimator][componentEncoding] =
-                        std::move(componentExactByEstimator[estimator][componentCircuit]);
-                  }
-                  if (componentFitByEstimator.contains(estimator) &&
-                      componentFitByEstimator.at(estimator).contains(componentCircuit)) {
-                    fitComponentsByEstimator[estimator][componentEncoding] =
-                        std::move(componentFitByEstimator[estimator][componentCircuit]);
-                  }
-                }
-              }
-              for (const auto& estimator : cfg.estimators) {
-                if (exactComponentsByEstimator.contains(estimator) &&
-                    exactComponentsByEstimator.at(estimator).size() ==
-                        applicableEncodings.size()) {
-                  exactByEstimator[estimator][componentCircuit] =
-                      UniformAverageKeyedDataVectors(
-                          exactComponentsByEstimator.at(estimator),
-                          {2, 3, 4},
-                          cfg.confidenceLevel);
-                }
-                if (fitComponentsByEstimator.contains(estimator) &&
-                    fitComponentsByEstimator.at(estimator).size() ==
-                        applicableEncodings.size()) {
-                  fitByEstimator[estimator][componentCircuit] =
-                      UniformAverageKeyedDataVectors(
-                          fitComponentsByEstimator.at(estimator),
-                          {2, 3, 4},
-                          cfg.confidenceLevel);
-                }
-              }
-            }
-
-            std::vector<std::string> componentsWithData;
-            for (const auto& componentCircuit : componentCircuitConfigs) {
-              for (const auto& estimator : cfg.estimators) {
-                if (exactByEstimator.contains(estimator) &&
-                    exactByEstimator.at(estimator).contains(componentCircuit) &&
-                    !exactByEstimator.at(estimator).at(componentCircuit).empty()) {
-                  componentsWithData.push_back(componentCircuit);
-                  break;
-                }
-              }
-            }
-            if (componentsWithData.empty()) {
-              progressBar.EndTask("Visualization | FaultCount");
-              continue;
-            }
-
-            const bool canAggregateCompositeFaultCounts = hasComposite &&
-                CanAggregateFaultCountAcrossComponents(
-                    exactByEstimator,
-                    fitByEstimator,
-                    componentsWithData,
-                    cfg.estimators);
-
-            auto BuildProbabilitySeriesForCircuit =
-                [&](const std::string& circuitForDistribution,
-                    const std::vector<std::string>& componentEncodings) {
-              std::map<std::size_t, double> averagedProbabilityByFaultCount;
-              bool conditionalDistribution = false;
-              for (const auto& componentEncoding : componentEncodings) {
-                Experiment distributionExperiment(
-                    circuitForDistribution,
-                    noise,
-                    noiseRange,
-                    cfg.physicalMetric,
-                    componentEncoding,
-                    {decoder},
-                    "StabilizerState",
-                    cfg.quickSimulation,
-                    cfg.useRejectionSampling,
-                    cfg.minimumRejectionAcceptance,
-                    cfg.interpolateFaultCounts,
-                    cfg.useFaultCountRange,
-                    cfg.minFaultCount,
-                    cfg.maxFaultCount,
-                    cfg.confidenceLevel,
-                    cfg.noisePlacement,
-                    cfg.decompositionApproximationTolerance);
-                auto faultDistribution =
-                    distributionExperiment.GetFaultDistribution(referenceNoiseParameter);
-                const std::filesystem::path collatedComponentPath = inputDir / Experiment::GetExperimentPath(
-                    circuitForDistribution,
-                    componentEncoding,
-                    noise,
-                    cfg.physicalMetric,
-                    "StabilizerState",
-                    decoder,
-                    cfg.noisePlacement,
-                    cfg.decompositionApproximationTolerance) / ToScientificString(referenceNoiseParameter);
-                const std::filesystem::path acceptanceDataFile =
-                    collatedComponentPath / "Acceptance_Data_Real.txt";
-                if (Encoding::CheckRejectionSupport(componentEncoding) &&
-                    std::filesystem::exists(acceptanceDataFile)) {
-                  const auto acceptanceData = ReadData(acceptanceDataFile);
-                  if (acceptanceData.size() >= 3 &&
-                      acceptanceData[0].size() == acceptanceData[2].size()) {
-                    const auto AcceptancePredictor =
-                        [&acceptanceData](std::size_t faultCount) -> double {
-                      double fittedRate = 1.0;
-                      for (std::size_t index = 0;
-                           index < acceptanceData[0].size();
-                           ++index) {
-                        if (acceptanceData[0][index] <= faultCount) {
-                          fittedRate = acceptanceData[2][index];
-                        }
-                      }
-                      return std::clamp(fittedRate, 0.0, 1.0);
-                    };
-                    faultDistribution = BuildConditionalFaultDistribution(
-                        faultDistribution,
-                        AcceptancePredictor);
-                    conditionalDistribution = true;
-                  }
-                }
-                for (const auto& [faultCount, probability] :
-                     faultDistribution) {
-                  averagedProbabilityByFaultCount[faultCount] +=
-                      probability / componentEncodings.size();
-                }
-              }
-              std::vector<double> probabilityX;
-              std::vector<double> probabilityY;
-              for (const auto& [faultCount, probability] :
-                   averagedProbabilityByFaultCount) {
-                probabilityX.push_back(faultCount);
-                probabilityY.push_back(probability);
-              }
-              return std::make_pair(
-                  SortProbabilitySeriesByFaultCount({probabilityX, probabilityY}),
-                  conditionalDistribution ? std::string{"P(k|A)"}
-                                          : std::string{"P(k)"});
-            };
-
-            const std::string referenceNoiseParameterString = ToScientificString(referenceNoiseParameter);
-            const std::filesystem::path comboNoiseParameterDir = comboDir / referenceNoiseParameterString;
-            if (!hasComposite || canAggregateCompositeFaultCounts) {
-              std::filesystem::create_directories(comboNoiseParameterDir);
-            }
-
-            const auto [singleCircuitProbabilitySeries, singleCircuitProbabilityLabel] =
-                hasComposite
-                    ? std::make_pair(
-                          std::vector<std::vector<double>>{},
-                          std::string{})
-                    : BuildProbabilitySeriesForCircuit(
-                          circuitConfig,
-                          applicableEncodingsByCircuit.at(circuitConfig));
-
-            std::unordered_map<std::string, std::filesystem::path> probabilityFileByCircuit;
-            for (const auto& componentCircuit : componentsWithData) {
-              const auto [componentProbabilitySeries, componentProbabilityLabel] = hasComposite
-                  ? BuildProbabilitySeriesForCircuit(
-                        componentCircuit,
-                        applicableEncodingsByCircuit.at(componentCircuit))
-                  : std::make_pair(
-                        singleCircuitProbabilitySeries,
-                        singleCircuitProbabilityLabel);
-              std::filesystem::path targetOutputDir = comboDir;
-              if (hasComposite && componentCircuit != circuitConfig) {
-                targetOutputDir = outputDir / Experiment::GetExperimentPath(
-                    componentCircuit,
-                    encoding,
-                    noise,
-                    cfg.physicalMetric,
-                    "StabilizerState",
-                    decoder,
-                    cfg.noisePlacement,
-                    cfg.decompositionApproximationTolerance);
-              }
-              const std::filesystem::path targetChannelDir =
-                  targetOutputDir / referenceNoiseParameterString;
-              std::filesystem::create_directories(targetChannelDir);
-              const std::string safeComponent =
-                  SanitizeFilenameToken(componentCircuit);
-              const std::filesystem::path probabilityDataFile =
-                  targetChannelDir /
-                  (safeComponent + "_FaultProbability_Data.txt");
-              WriteData(probabilityDataFile, componentProbabilitySeries);
-              probabilityFileByCircuit[componentCircuit] = probabilityDataFile;
-
-              auto commands = PrepareFaultCountPlotsForTarget(
-                  cfg,
-                  componentCircuit,
-                  encoding,
-                  noise,
-                  decoder,
-                  targetChannelDir,
-                  safeComponent + "_FaultCountExpectation",
-                  safeComponent + "_FaultCountVariance",
-                  componentProbabilitySeries,
-                  probabilityFileByCircuit.at(componentCircuit),
-                  exactByEstimator,
-                  fitByEstimator,
-                  {componentCircuit},
-                  trialCountLookupEstimator,
-                  referenceNoiseParameter,
-                  coverageTarget,
-                  sweepFactorAttribute,
-                  zeroVarianceTolerance,
-                  componentProbabilityLabel);
-              renderCommands.insert(renderCommands.end(),
-                  std::make_move_iterator(commands.begin()), std::make_move_iterator(commands.end()));
-            }
-
-            if (canAggregateCompositeFaultCounts) {
-              const auto& representativeComponentCircuit =
-                  componentsWithData.front();
-              const auto [compositeProbabilitySeries,
-                          compositeProbabilityLabel] =
-                  BuildProbabilitySeriesForCircuit(
-                      circuitConfig,
-                      applicableEncodingsByCircuit.at(
-                          representativeComponentCircuit));
-              const std::filesystem::path compositeProbabilityDataFile =
-                  comboNoiseParameterDir / "FaultProbability_Data.txt";
-              WriteData(
-                  compositeProbabilityDataFile,
-                  compositeProbabilitySeries);
-              AggregateCompositeFaultCountMaps(
-                  circuitConfig,
-                  cfg.estimators,
-                  cfg.confidenceLevel,
-                  exactByEstimator,
-                  fitByEstimator);
-              auto commands = PrepareFaultCountPlotsForTarget(
-                  cfg,
-                  circuitConfig,
-                  encoding,
-                  noise,
-                  decoder,
-                  comboNoiseParameterDir,
-                  "Combined_FaultCountExpectation",
-                  "Combined_FaultCountVariance",
-                  compositeProbabilitySeries,
-                  compositeProbabilityDataFile,
-                  exactByEstimator,
-                  fitByEstimator,
-                  componentsWithData,
-                  trialCountLookupEstimator,
-                  referenceNoiseParameter,
-                  coverageTarget,
-                  sweepFactorAttribute,
-                  zeroVarianceTolerance,
-                  compositeProbabilityLabel);
-              renderCommands.insert(renderCommands.end(),
-                  std::make_move_iterator(commands.begin()), std::make_move_iterator(commands.end()));
-            }
-
-            ExecuteGnuplotCommands(renderCommands, cfg.parallel);
-            progressBar.EndTask("Visualization | FaultCount");
-          }
-        }
-      }
-    }
-  }
+  return {std::min(rangeMinK - 0.5, minimumLikelyBounds.first), std::max(rangeMaxK + 0.5, minimumLikelyBounds.second)};
 }
 
 std::string MakeMonoSubtitle(
-    bool monoCircuit, const std::string& circuit, bool monoDecoder, const std::string& decoder, bool monoNoise, const std::string& noise, bool monoEncoding, const std::string& encoding) {
+    bool monoCircuit,
+    const std::string& circuit,
+    bool monoDecoder,
+    const std::string& decoder,
+    bool monoNoise,
+    const std::string& noise,
+    bool monoEncoding,
+    const std::string& encoding) {
   std::string subtitle;
 
   auto Add = [&](bool active, const std::string& text) {
@@ -777,6 +452,56 @@ std::string MakeMonoSubtitle(
   return subtitle;
 }
 
+std::string ThemePlotColor(const std::string& color, bool darkMode) {
+  if (!darkMode) {
+    return color;
+  }
+  if (color == "black") {
+    return "white";
+  }
+  if (color == "white") {
+    return "black";
+  }
+  if (color == "gray" || color == "grey") {
+    return color;
+  }
+  if (color.size() == 7 && color.front() == '#' &&
+      std::all_of(color.begin() + 1, color.end(), [](unsigned char c) { return std::isxdigit(c); })) {
+    const auto red = std::stoi(color.substr(1, 2), nullptr, 16);
+    const auto green = std::stoi(color.substr(3, 2), nullptr, 16);
+    const auto blue = std::stoi(color.substr(5, 2), nullptr, 16);
+    if (red == green && green == blue) {
+      std::ostringstream resolved;
+      resolved << '#' << std::hex << std::setfill('0');
+      for (int component = 0; component < 3; ++component) {
+        resolved << std::setw(2) << 255 - red;
+      }
+      return resolved.str();
+    }
+  }
+  return color;
+}
+
+void WriteGnuplotTheme(std::ostream& out, bool darkMode) {
+  const auto foreground = ThemePlotColor("black", darkMode);
+  out << "set border lc rgb '" << foreground << "'\n"
+      << "set tics textcolor rgb '" << foreground << "'\n"
+      << "set title textcolor rgb '" << foreground << "'\n";
+  for (const auto* axis : {"x", "x2", "y", "y2", "z", "cb"}) {
+    out << "set " << axis << "label textcolor rgb '" << foreground << "'\n";
+  }
+}
+
+void WriteLatexTheme(std::ostream& out, bool darkMode) {
+  out << "\\definecolor{fsBackground}{HTML}{" << (darkMode ? "000000" : "FFFFFF") << "}\n"
+      << "\\definecolor{fsForeground}{HTML}{" << (darkMode ? "FFFFFF" : "000000") << "}\n"
+      << "\\colorlet{fsWire}{fsForeground!40!fsBackground}\n"
+      << "\\colorlet{fsMuted}{fsForeground!55!fsBackground}\n"
+      << "\\colorlet{fsGrid}{fsForeground!25!fsBackground}\n"
+      << "\\colorlet{fsPanel}{fsForeground!5!fsBackground}\n"
+      << "\\pagecolor{fsBackground}\n\\color{fsForeground}\n";
+}
+
 std::string BuildRejectionRangesGnuplotCommand(
     const std::string& filename,
     const std::string& dataFile,
@@ -785,26 +510,25 @@ std::string BuildRejectionRangesGnuplotCommand(
     const std::string& plotExtension,
     const std::string& xAxisLabel,
     double minNoiseParameter,
-    double maxNoiseParameter) {
+    double maxNoiseParameter,
+    bool darkMode) {
   std::stringstream gnuplotCommand;
-  
+
   // Terminal and output
   std::string terminal = PLOT_EXTENSIONS.at(plotExtension);
-  const int plotHeight = std::max(
-      720,
-      500 + 170 * static_cast<int>(schemeLabels.size()));
-  gnuplotCommand << "set terminal " << terminal
-                 << " enhanced font 'Arial,22' size 3000,"
-                 << plotHeight << "\n";
+  const int plotHeight = std::max(720, 500 + 170 * static_cast<int>(schemeLabels.size()));
+  gnuplotCommand << "set terminal " << terminal << " enhanced font 'Arial,22' size 3000," << plotHeight
+                 << " background rgb '" << ThemePlotColor("white", darkMode) << "'\n";
+  WriteGnuplotTheme(gnuplotCommand, darkMode);
   gnuplotCommand << "set output '" << filename << "'\n";
-  
+
   // Title
-  gnuplotCommand << "set title \"" << title << "\"\n";
-  
+  gnuplotCommand << "set title " << FormatGnuplotHeading(title, "3000,720", "Arial,22") << "\n";
+
   // Axes
   gnuplotCommand << "set xlabel '" << xAxisLabel << "'\n";
   gnuplotCommand << "set ylabel ''\n";
-  
+
   // Y-axis ticks
   gnuplotCommand << "set ytics (";
   for (const auto& [yPos, label] : schemeLabels) {
@@ -812,7 +536,7 @@ std::string BuildRejectionRangesGnuplotCommand(
   }
   gnuplotCommand << ")\n";
   gnuplotCommand << "set ytics font 'Arial,17'\n";
-  
+
   // Format
   gnuplotCommand << "set format x '%1.1e'\n";
   gnuplotCommand << "set logscale x\n";
@@ -820,13 +544,12 @@ std::string BuildRejectionRangesGnuplotCommand(
   if (!xTics.empty()) {
     gnuplotCommand << "set xtics " << xTics << "\n";
   }
-  
+
   // X-axis range
-  const double logarithmicSpan =
-      std::abs(std::log(maxNoiseParameter / minNoiseParameter));
+  const double logarithmicSpan = std::abs(std::log(maxNoiseParameter / minNoiseParameter));
   const double rangePadding = std::exp(std::max(0.02 * logarithmicSpan, 0.02));
-  gnuplotCommand << "set xrange [" << minNoiseParameter / rangePadding << ":"
-                 << maxNoiseParameter * rangePadding << "]\n";
+  gnuplotCommand << "set xrange [" << minNoiseParameter / rangePadding << ":" << maxNoiseParameter * rangePadding
+                 << "]\n";
   int minimumYPosition = std::numeric_limits<int>::max();
   int maximumYPosition = std::numeric_limits<int>::min();
   for (const auto& [yPosition, label] : schemeLabels) {
@@ -834,18 +557,19 @@ std::string BuildRejectionRangesGnuplotCommand(
     minimumYPosition = std::min(minimumYPosition, yPosition);
     maximumYPosition = std::max(maximumYPosition, yPosition);
   }
-  gnuplotCommand << "set yrange [" << minimumYPosition - 0.6 << ":"
-                 << maximumYPosition + 1.3 << "]\n";
-  
+  gnuplotCommand << "set yrange [" << minimumYPosition - 0.6 << ":" << maximumYPosition + 1.3 << "]\n";
+
   // Style
-  gnuplotCommand << "set style fill transparent solid 0.8 border lc rgb '#263238'\n";
+  gnuplotCommand << "set style fill transparent solid 0.8 border lc rgb '" << (darkMode ? "#dfdfdf" : "#263238")
+                 << "'\n";
   gnuplotCommand << "unset key\n";
-  
+
   // Plot intervals and reference points. Detailed diagnostics remain in the data file.
   gnuplotCommand << "plot "
-                 << "'" << dataFile << "' u 1:2:3:4:5:6:(rgbcolor(strcol(7))) w boxxyerror fc rgb variable notitle, \\\n"
-                 << "'' u 1:2 w points pt 7 ps 1.6 lc rgb '#111111' notitle\n";
-  
+                 << "'" << dataFile
+                 << "' u 1:2:3:4:5:6:(rgbcolor(strcol(7))) w boxxyerror fc rgb variable notitle, \\\n"
+                 << "'' u 1:2 w points pt 7 ps 1.6 lc rgb '" << ThemePlotColor("#111111", darkMode) << "' notitle\n";
+
   return gnuplotCommand.str();
 }
 
@@ -869,8 +593,7 @@ std::string GetTimestamp() {
   return ss.str();
 }
 
-std::tuple<int, int, int> HEXtoRGB(
-    const std::string& hexColor) {
+std::tuple<int, int, int> HEXtoRGB(const std::string& hexColor) {
   int r = 0, g = 0, b = 0;
   if (hexColor[0] == '#') {
     std::stringstream ss;
@@ -884,16 +607,14 @@ std::tuple<int, int, int> HEXtoRGB(
   return std::make_tuple(r, g, b);
 }
 
-std::string RGBtoHEX(
-    const std::tuple<int, int, int>& rgb) {
+std::string RGBtoHEX(const std::tuple<int, int, int>& rgb) {
   std::stringstream ss;
-  ss << "#" << std::hex << std::setfill('0') << std::setw(2) << std::uppercase
-     << std::get<0>(rgb) << std::setw(2) << std::get<1>(rgb) << std::setw(2) << std::get<2>(rgb);
+  ss << "#" << std::hex << std::setfill('0') << std::setw(2) << std::uppercase << std::get<0>(rgb) << std::setw(2)
+     << std::get<1>(rgb) << std::setw(2) << std::get<2>(rgb);
   return ss.str();
 }
 
-std::tuple<double, double, double> RGBtoHSV(
-    const std::tuple<int, int, int>& rgb) {
+std::tuple<double, double, double> RGBtoHSV(const std::tuple<int, int, int>& rgb) {
   double r = std::get<0>(rgb) / 255.0;
   double g = std::get<1>(rgb) / 255.0;
   double b = std::get<2>(rgb) / 255.0;
@@ -921,8 +642,7 @@ std::tuple<double, double, double> RGBtoHSV(
   return std::make_tuple(h, s, v);
 }
 
-std::tuple<int, int, int> HSVtoRGB(
-    const std::tuple<double, double, double>& hsv) {
+std::tuple<int, int, int> HSVtoRGB(const std::tuple<double, double, double>& hsv) {
   double h = std::get<0>(hsv);
   double s = std::get<1>(hsv);
   double v = std::get<2>(hsv);
@@ -960,9 +680,110 @@ std::tuple<int, int, int> HSVtoRGB(
   return std::make_tuple(r, g, b);
 }
 
-std::vector<std::string> GetColorShades(
-    const std::string& hexColor, 
-    std::size_t numShades) {
+std::pair<std::string, std::size_t> MetricEncodingGroup(const std::string& encoding) {
+  const std::string prefix = "RotatedSurfaceCode(";
+  if (encoding.starts_with(prefix) && encoding.ends_with(')')) {
+    const auto value = encoding.substr(prefix.size(), encoding.size() - prefix.size() - 1);
+    if (!value.empty() && std::all_of(value.begin(), value.end(), [](unsigned char c) { return std::isdigit(c); })) {
+      return {"RotatedSurfaceCode", std::stoull(value)};
+    }
+  }
+  return {encoding, 0};
+}
+
+std::string MetricBaseColor(std::size_t index) {
+  if (index < COLORS.size())
+    return COLORS[index];
+  std::vector<double> hues;
+  for (const auto& color : COLORS)
+    hues.push_back(std::get<0>(RGBtoHSV(HEXtoRGB(color))));
+  double hue = 0;
+  for (std::size_t next = COLORS.size(); next <= index; ++next) {
+    std::sort(hues.begin(), hues.end());
+    double largestGap = -1;
+    for (std::size_t i = 0; i < hues.size(); ++i) {
+      const double end = ((i + 1 < hues.size()) ? hues[i + 1] : hues[0] + 360);
+      if (end - hues[i] > largestGap) {
+        largestGap = end - hues[i];
+        hue = std::fmod(hues[i] + largestGap / 2, 360.0);
+      }
+    }
+    hues.push_back(hue);
+  }
+  return RGBtoHEX(HSVtoRGB({hue, 1.0, 1.0}));
+}
+
+void MetricSeriesStyles::Register(
+    const std::string& circuit,
+    const std::string& noise,
+    const std::string& encoding,
+    const std::string& simulator) {
+  const auto [family, distance] = MetricEncodingGroup(encoding);
+  groups[{circuit, noise, family, simulator}].insert(distance);
+  const auto separator = noise.find('[');
+  channels.insert({noise.substr(0, separator), simulator});
+  encodings[family].insert(distance);
+  patterns.insert({family, (separator == std::string::npos) ? "" : noise.substr(separator)});
+}
+
+MetricSeriesStyle MetricSeriesStyles::Get(
+    const std::string& circuit,
+    const std::string& noise,
+    const std::string& encoding,
+    const std::string& simulator,
+    const std::string& decoder,
+    const std::string& estimator,
+    bool darkMode) const {
+  const auto [family, distance] = MetricEncodingGroup(encoding);
+  const auto group = groups.find({circuit, noise, family, simulator});
+  if (group == groups.end() || !group->second.contains(distance)) {
+    throw std::invalid_argument("MetricSeriesStyles: unregistered context");
+  }
+  const auto separator = noise.find('[');
+  const auto channel = channels.find({noise.substr(0, separator), simulator});
+  auto color = MetricBaseColor(std::distance(channels.begin(), channel));
+  const auto& distances = encodings.at(family);
+  if (distances.size() > 1) {
+    const double rank = static_cast<double>(std::distance(distances.begin(), distances.find(distance))) /
+        static_cast<double>(distances.size() - 1);
+    const double hue = std::get<0>(RGBtoHSV(HEXtoRGB(color)));
+    // Light-to-dark distance ordering, with a brighter floor on black backgrounds.
+    color = RGBtoHEX(HSVtoRGB({hue, 0.45 + 0.45 * rank, darkMode ? 1.0 - 0.22 * rank : 0.9 - 0.35 * rank}));
+  }
+  const auto normalizedDecoder = Decoding::ConstructDecoderIdentifier(decoder);
+  if (normalizedDecoder != "MWPM" && normalizedDecoder != "NATIVE") {
+    throw std::invalid_argument("MetricSeriesStyles: unsupported decoder " + decoder);
+  }
+  const auto pattern = patterns.find(
+      {family, (separator == std::string::npos) ? "" : noise.substr(separator)});
+  const std::map<std::string, int> estimators{{"", 0}, {"NIS", 0}, {"IS", 1}, {"RIS", 2}};
+  const int patternIndex = static_cast<int>(std::distance(patterns.begin(), pattern)) +
+      static_cast<int>(patterns.size()) * estimators.at(estimator);
+  const int dash = 1 + patternIndex * (compareDecoders ? 2 : 1) +
+      ((compareDecoders && normalizedDecoder == "MWPM") ? 1 : 0);
+  const std::array<int, 6> markers{7, 5, 9, 13, 11, 3};
+  const auto encodingIndex = static_cast<std::size_t>(std::distance(encodings.begin(), encodings.find(family)));
+  int marker = markers[encodingIndex % markers.size()];
+  if ((simulator == "StateVector" || simulator == "DensityMatrix") && marker != 3)
+    --marker;
+  return {color, dash, marker};
+}
+
+MetricSeriesStyles BuildMetricSeriesStyles(const Configurator& cfg) {
+  MetricSeriesStyles styles(cfg.decoders.size() > 1);
+  for (const auto& parent : cfg.circuitConfigs) {
+    auto circuits = Circuit::GetComponentCircuitConfigurations(parent);
+    circuits.push_back(parent);
+    for (const auto& circuit : circuits)
+      for (const auto& noise : cfg.noises)
+        for (const auto& encoding : cfg.encodings)
+          for (const auto& simulator : cfg.simulators)
+            styles.Register(circuit, noise, encoding, simulator);
+  }
+  return styles;
+}
+
+std::vector<std::string> GetColorShades(const std::string& hexColor, std::size_t numShades) {
   if (numShades == 0) {
     throw std::invalid_argument("GetColorShades: numShades must be positive.");
   }
@@ -989,228 +810,9 @@ std::vector<std::string> GetColorShades(
   return shades;
 }
 
-void LoadFaultCountCollatedMaps(
-    const std::filesystem::path& inputDir,
-    const std::vector<std::string>& componentCircuitConfigs,
-    const std::string& encoding,
-    const std::string& noise,
-    const std::string& physicalMetric,
-    const std::string& decoder,
-    NoisePlacement noisePlacement,
-    double decompositionApproximationTolerance,
-    double referenceNoiseParameter,
-    const std::vector<std::string>& estimators,
-    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
-    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& fitByEstimator) {
-  const std::string referenceNoiseParameterString = ToScientificString(referenceNoiseParameter);
-  for (const auto& componentCircuit : componentCircuitConfigs) {
-    const std::filesystem::path componentPath = inputDir / Experiment::GetExperimentPath(
-        componentCircuit,
-        encoding,
-        noise,
-        physicalMetric,
-        "StabilizerState",
-        decoder,
-        noisePlacement,
-        decompositionApproximationTolerance) / referenceNoiseParameterString;
-
-    for (const auto& estimator : estimators) {
-      const std::filesystem::path exactFile = componentPath / (estimator + "_Data_Real.txt");
-      const std::filesystem::path fitFile = componentPath / (estimator + "_Data_Fit.txt");
-
-      if (std::filesystem::exists(exactFile)) {
-        auto exactCollated = FilterNonNegativeXSeries(ReadData(exactFile));
-        if (exactCollated.size() >= 3 && !exactCollated[0].empty()) {
-          exactByEstimator[estimator][componentCircuit] = std::move(exactCollated);
-        }
-      }
-      if (std::filesystem::exists(fitFile)) {
-        auto fitCollated = FilterNonNegativeXSeries(ReadData(fitFile));
-        if (fitCollated.size() >= 3 && !fitCollated[0].empty()) {
-          fitByEstimator[estimator][componentCircuit] = std::move(fitCollated);
-        }
-      }
-    }
-  }
-}
-
-bool CanAggregateFaultCountAcrossComponents(
-    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
-    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& fitByEstimator,
-    const std::vector<std::string>& componentsWithData,
-    const std::vector<std::string>& estimators) {
-  if (componentsWithData.size() <= 1) {
-    return false;
-  }
-  bool hasAggregatableSeries = false;
-  for (const auto& estimator : estimators) {
-    if (exactByEstimator.contains(estimator) && !exactByEstimator.at(estimator).empty()) {
-      if (!ComponentFaultCountGridsAlign(exactByEstimator.at(estimator), componentsWithData)) {
-        return false;
-      }
-      hasAggregatableSeries = true;
-    }
-    if (fitByEstimator.contains(estimator) && !fitByEstimator.at(estimator).empty()) {
-      if (!ComponentFaultCountGridsAlign(fitByEstimator.at(estimator), componentsWithData)) {
-        return false;
-      }
-      hasAggregatableSeries = true;
-    }
-  }
-  return hasAggregatableSeries;
-}
-
-void AggregateCompositeFaultCountMaps(
-    const std::string& circuitConfig,
-    const std::vector<std::string>& estimators,
-    double confidenceLevel,
-    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
-    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& fitByEstimator) {
-  const auto [circuitRoot, circuitArgs] = ParseParameterizedIdentifier(circuitConfig);
-  const bool aggregateMemoryWrstInInfidelitySpace =
-      circuitRoot == "Memory" && circuitArgs == "WRST";
-
-  if (aggregateMemoryWrstInInfidelitySpace) {
-    for (const auto& estimator : estimators) {
-      if (exactByEstimator.contains(estimator)) {
-        for (auto& [componentConfig, series] : exactByEstimator.at(estimator)) {
-          (void)componentConfig;
-          ComplementFaultCountExpectationSpace(series);
-        }
-      }
-      if (fitByEstimator.contains(estimator)) {
-        for (auto& [componentConfig, series] : fitByEstimator.at(estimator)) {
-          (void)componentConfig;
-          ComplementFaultCountExpectationSpace(series);
-        }
-      }
-    }
-  }
-
-  for (const auto& estimator : estimators) {
-    if (exactByEstimator.contains(estimator) && !exactByEstimator.at(estimator).empty()) {
-      exactByEstimator[estimator][circuitConfig] =
-          Circuit::AggregateData(
-              circuitConfig,
-              exactByEstimator.at(estimator),
-              std::tuple<int, int, int>{2, 3, 4},
-              confidenceLevel);
-    }
-    if (fitByEstimator.contains(estimator) && !fitByEstimator.at(estimator).empty()) {
-      fitByEstimator[estimator][circuitConfig] =
-          Circuit::AggregateData(
-              circuitConfig,
-              fitByEstimator.at(estimator),
-              std::tuple<int, int, int>{2, 3, 4},
-              confidenceLevel);
-    }
-  }
-
-  if (aggregateMemoryWrstInInfidelitySpace) {
-    for (const auto& estimator : estimators) {
-      if (exactByEstimator.contains(estimator)) {
-        for (auto& [componentConfig, series] : exactByEstimator.at(estimator)) {
-          (void)componentConfig;
-          ComplementFaultCountExpectationSpace(series);
-        }
-      }
-      if (fitByEstimator.contains(estimator)) {
-        for (auto& [componentConfig, series] : fitByEstimator.at(estimator)) {
-          (void)componentConfig;
-          ComplementFaultCountExpectationSpace(series);
-        }
-      }
-    }
-  }
-}
-
-void AugmentFaultCountCollatedMapsWithTrialCounts(
-    const std::string& componentCircuit,
-    const std::string& componentEncoding,
-    const std::string& noise,
-    const std::string& physicalMetric,
-    const std::string& decoder,
-    NoisePlacement noisePlacement,
-    double decompositionApproximationTolerance,
-    double referenceNoiseParameter,
-    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator) {
-  bool needsTrialCountColumn = false;
-  std::set<std::size_t> faultCountsToLoad;
-  for (const auto& [estimator, collatedByCircuit] : exactByEstimator) {
-    (void)(estimator);
-    if (!collatedByCircuit.contains(componentCircuit)) {
-      continue;
-    }
-    const auto& collatedSeries = collatedByCircuit.at(componentCircuit);
-    if (collatedSeries.size() == 5 && !collatedSeries[0].empty()) {
-      needsTrialCountColumn = true;
-      for (const double faultCountValue : collatedSeries[0]) {
-        const auto roundedFaultCount = std::llround(faultCountValue);
-        if (roundedFaultCount >= 0) {
-          faultCountsToLoad.insert(roundedFaultCount);
-        }
-      }
-    }
-  }
-  if (!needsTrialCountColumn) {
-    return;
-  }
-
-  const std::filesystem::path experimentDataDir =
-      DATA_PATH / Experiment::GetExperimentPath(
-          componentCircuit,
-          componentEncoding,
-          noise,
-          physicalMetric,
-          "StabilizerState",
-          decoder,
-          noisePlacement,
-          decompositionApproximationTolerance) / ToScientificString(referenceNoiseParameter);
-  if (!std::filesystem::exists(experimentDataDir)) {
-    return;
-  }
-
-  std::unordered_map<std::size_t, double> trialCountByFaultCount;
-  for (const std::size_t faultCount : faultCountsToLoad) {
-    const std::filesystem::path statsFilePath =
-        experimentDataDir / (std::to_string(faultCount) + "_cumulative_stats.bin");
-    if (!std::filesystem::exists(statsFilePath)) {
-      continue;
-    }
-    const auto stats = ReadExperimentStatsFromFile(statsFilePath);
-    const double totalNumTrials = stats.totalNumTrials;
-    if (totalNumTrials > 0.0) {
-      trialCountByFaultCount[faultCount] = totalNumTrials;
-    }
-  }
-
-  for (auto& [estimator, collatedByCircuit] : exactByEstimator) {
-    (void)(estimator);
-    if (!collatedByCircuit.contains(componentCircuit)) {
-      continue;
-    }
-    auto& collatedSeries = collatedByCircuit[componentCircuit];
-    if (collatedSeries.size() != 5) {
-      continue;
-    }
-    std::vector<double> trialCountColumn;
-    trialCountColumn.reserve(collatedSeries[0].size());
-    for (const double faultCountValue : collatedSeries[0]) {
-      const auto roundedFaultCount = std::llround(faultCountValue);
-      if (roundedFaultCount < 0) {
-        trialCountColumn.push_back(0.0);
-        continue;
-      }
-      const std::size_t faultCount = roundedFaultCount;
-      const auto trialCountIt = trialCountByFaultCount.find(faultCount);
-      trialCountColumn.push_back(trialCountIt != trialCountByFaultCount.end() ? trialCountIt->second : 0.0);
-    }
-    collatedSeries.push_back(std::move(trialCountColumn));
-  }
-}
-
 std::vector<std::pair<std::size_t, std::string>> BuildFaultCountTrialCountLabels(
-    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
+    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>&
+        exactByEstimator,
     const std::string& estimator,
     const std::vector<std::string>& sourceCircuits,
     double xMin,
@@ -1229,13 +831,14 @@ std::vector<std::pair<std::size_t, std::string>> BuildFaultCountTrialCountLabels
     }
     const auto& faultCountColumn = collatedSeries[0];
     const auto& trialCountColumn = collatedSeries[5];
-    for (std::size_t rowIndex = 0; rowIndex < faultCountColumn.size() && rowIndex < trialCountColumn.size(); ++rowIndex) {
+    for (std::size_t rowIndex = 0; rowIndex < faultCountColumn.size() && rowIndex < trialCountColumn.size();
+         ++rowIndex) {
       const auto roundedFaultCount = std::llround(faultCountColumn[rowIndex]);
       if (roundedFaultCount < 0) {
         continue;
       }
       const std::size_t faultCount = roundedFaultCount;
-      if (faultCount + 0.5 < xMin || faultCount - 0.5 > xMax) {
+      if (faultCount < xMin || faultCount > xMax) {
         continue;
       }
       if (trialCountColumn[rowIndex] <= 0.0) {
@@ -1251,12 +854,8 @@ std::vector<std::pair<std::size_t, std::string>> BuildFaultCountTrialCountLabels
     if (trialCounts.empty()) {
       continue;
     }
-    const double averageTrialCount =
-        std::accumulate(trialCounts.begin(), trialCounts.end(), 0.0) /
-        trialCounts.size();
-    labels.emplace_back(
-        faultCount,
-        std::to_string(std::llround(averageTrialCount)));
+    const double averageTrialCount = std::accumulate(trialCounts.begin(), trialCounts.end(), 0.0) / trialCounts.size();
+    labels.emplace_back(faultCount, std::to_string(std::llround(averageTrialCount)));
   }
   return labels;
 }
@@ -1272,41 +871,45 @@ std::vector<std::string> PrepareFaultCountPlotsForTarget(
     const std::string& varianceImageStem,
     const std::vector<std::vector<double>>& probabilitySeries,
     const std::filesystem::path& probabilityDataFile,
-    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
-    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& fitByEstimator,
+    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>&
+        exactByEstimator,
+    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>&
+        fitByEstimator,
     const std::vector<std::string>& trialCountSourceCircuits,
     const std::string& trialCountLookupEstimator,
     double referenceNoiseParameter,
     double coverageTarget,
     const std::string& sweepFactorAttribute,
     double zeroVarianceTolerance,
-    const std::string& probabilitySeriesLabel) {
+    const std::string& probabilitySeriesLabel,
+    const MetricSeriesStyles* sharedStyles) {
   (void)probabilityDataFile;
+  MetricSeriesStyles localStyles;
+  if (!sharedStyles) {
+    localStyles = BuildMetricSeriesStyles(cfg);
+    localStyles.Register(targetCircuit, noiseScheme, encodingScheme, "StabilizerState");
+  }
+  const auto& styles = (sharedStyles ? *sharedStyles : localStyles);
+  const auto probabilityStyle =
+      styles.Get(targetCircuit, noiseScheme, encodingScheme, "StabilizerState", decoderScheme, "", cfg.darkMode);
   std::filesystem::create_directories(targetChannelDir);
   const std::string safeTargetCircuit = SanitizeFilenameToken(targetCircuit);
-  const std::string subtitle =
-      "Circuit: " + targetCircuit + " | Encoding: " + encodingScheme +
-      " | Decoder: " + decoderScheme +
-      "\\nNoise: " + noiseScheme + " | Simulator: StabilizerState" +
-      " | Noise Placement: " + NoisePlacementToString(cfg.noisePlacement) +
-      "\\n" + cfg.physicalMetric + ": " +
+  const std::string subtitle = "Circuit: " + targetCircuit + " | Encoding: " + encodingScheme +
+      " | Decoder: " + decoderScheme + "\\nNoise: " + noiseScheme + " | Simulator: StabilizerState" +
+      " | Noise Placement: " + NoisePlacementToString(cfg.noisePlacement) + "\\n" + cfg.physicalMetric + ": " +
       ToScientificString(referenceNoiseParameter);
 
   std::pair<double, double> xRange;
   bool hasEstimatorRange = false;
   for (const auto& estimator : cfg.estimators) {
-    if (!exactByEstimator.contains(estimator) ||
-        !exactByEstimator.at(estimator).contains(targetCircuit)) {
+    if (!exactByEstimator.contains(estimator) || !exactByEstimator.at(estimator).contains(targetCircuit)) {
       continue;
     }
-    const auto& collatedSeries =
-        exactByEstimator.at(estimator).at(targetCircuit);
-    const auto varianceByFaultCount =
-        BuildVarianceByFaultCountFromCollatedData(collatedSeries);
+    const auto& collatedSeries = exactByEstimator.at(estimator).at(targetCircuit);
+    const auto varianceByFaultCount = BuildVarianceByFaultCountFromCollatedData(collatedSeries);
     std::unordered_map<std::size_t, double> expectationByFaultCount;
     if (collatedSeries.size() >= 2) {
-      const auto pointCount =
-          std::min(collatedSeries[0].size(), collatedSeries[1].size());
+      const auto pointCount = std::min(collatedSeries[0].size(), collatedSeries[1].size());
       for (std::size_t i = 0; i < pointCount; ++i) {
         const auto roundedFaultCount = std::llround(collatedSeries[0][i]);
         if (roundedFaultCount >= 0) {
@@ -1331,12 +934,36 @@ std::vector<std::string> PrepareFaultCountPlotsForTarget(
   }
   if (!hasEstimatorRange) {
     xRange = ComputeSignificantFaultCountRange(
-        probabilitySeries,
-        {},
-        {},
-        coverageTarget,
-        sweepFactorAttribute,
-        zeroVarianceTolerance);
+        probabilitySeries, {}, {}, coverageTarget, sweepFactorAttribute, zeroVarianceTolerance);
+  }
+
+  std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>> rangedFits;
+  if (fitByEstimator.empty()) {
+    const auto directory = RESULTS_PATH / "CollatedData" /
+        Experiment::GetExperimentPath(
+                               targetCircuit,
+                               encodingScheme,
+                               noiseScheme,
+                               cfg.physicalMetric,
+                               "StabilizerState",
+                               decoderScheme,
+                               cfg.noisePlacement,
+                               cfg.decompositionApproximationTolerance) /
+        ToScientificString(referenceNoiseParameter);
+    const auto start = std::chrono::steady_clock::now();
+    for (const auto& estimator : cfg.estimators)
+      rangedFits[estimator][targetCircuit] =
+          ReadFaultCountFit(directory / (estimator + "_FaultCount.bin"), cfg.confidenceLevel, xRange);
+    if (!Quiet())
+      std::osyncstream(std::cout) << "FaultCount fit range read: "
+                                  << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()
+                                  << " s\n";
+  }
+
+  if (!fitByEstimator.empty()) {
+    for (const auto& [estimator, targets] : fitByEstimator)
+      if (targets.contains(targetCircuit))
+        rangedFits[estimator][targetCircuit] = SliceFaultCountFit(targets.at(targetCircuit), xRange);
   }
 
   auto MinPositiveProbabilityInRange = [](const std::vector<std::vector<double>>& series, double xMin, double xMax) {
@@ -1363,6 +990,7 @@ std::vector<std::string> PrepareFaultCountPlotsForTarget(
   };
 
   PlotCommandConfig expectationPlot;
+  expectationPlot.darkMode = cfg.darkMode;
   expectationPlot.plotExtension = cfg.plotExtension;
   expectationPlot.imageFilename = (targetChannelDir / (expectationImageStem + "." + cfg.plotExtension)).string();
   expectationPlot.independentVariable = "Fault Count";
@@ -1398,32 +1026,23 @@ std::vector<std::string> PrepareFaultCountPlotsForTarget(
       expectationPlot.xTics = xTicStream.str();
     }
   }
-  const auto plotProbabilitySeries =
-      FilterProbabilitySeriesToXRange(probabilitySeries, xRange.first, xRange.second);
+  const auto plotProbabilitySeries = FilterProbabilitySeriesToXRange(probabilitySeries, xRange.first, xRange.second);
   const std::filesystem::path plotProbabilityDataFile =
       targetChannelDir / (safeTargetCircuit + "_FaultProbability_PlotData.txt");
   WriteData(plotProbabilityDataFile, plotProbabilitySeries);
-  const double minProbability =
-      MinPositiveProbabilityInRange(plotProbabilitySeries, xRange.first, xRange.second);
-  if (!sweepFactorAttribute.empty() &&
-      sweepFactorAttribute.find(':') == std::string::npos &&
-      !IsInteger(sweepFactorAttribute) &&
-      IsFloatingPoint(sweepFactorAttribute)) {
-    expectationPlot.y2Min =
-        ParseFloatingPoint(sweepFactorAttribute, "FaultCount probability threshold");
+  const double minProbability = MinPositiveProbabilityInRange(plotProbabilitySeries, xRange.first, xRange.second);
+  if (!sweepFactorAttribute.empty() && sweepFactorAttribute.find(':') == std::string::npos &&
+      !IsInteger(sweepFactorAttribute) && IsFloatingPoint(sweepFactorAttribute)) {
+    expectationPlot.y2Min = ParseFloatingPoint(sweepFactorAttribute, "FaultCount probability threshold");
   } else {
     expectationPlot.y2Min = std::max(minProbability * 0.1, std::numeric_limits<double>::min());
   }
   expectationPlot.dataFileInfo.emplace_back(
-      plotProbabilityDataFile.string(), "1:2", probabilitySeriesLabel, COLORS[0], -1);
+      plotProbabilityDataFile.string(), "1:2", probabilitySeriesLabel, probabilityStyle.color, -1);
   expectationPlot.dataSeriesStyles[0] = "boxes";
   expectationPlot.dataSeriesAxes[0] = "x1y2";
   expectationPlot.faultCountTrialCountLabels = BuildFaultCountTrialCountLabels(
-      exactByEstimator,
-      trialCountLookupEstimator,
-      trialCountSourceCircuits,
-      xRange.first,
-      xRange.second);
+      exactByEstimator, trialCountLookupEstimator, trialCountSourceCircuits, xRange.first, xRange.second);
 
   PlotCommandConfig variancePlot = expectationPlot;
   variancePlot.imageFilename = (targetChannelDir / (varianceImageStem + "." + cfg.plotExtension)).string();
@@ -1432,13 +1051,11 @@ std::vector<std::string> PrepareFaultCountPlotsForTarget(
   variancePlot.yLogScale = false;
   variancePlot.dataFileInfo.clear();
   variancePlot.dataSeriesStyles.clear();
+  variancePlot.dataSeriesPointTypes.clear();
   variancePlot.dataSeriesAxes.clear();
   variancePlot.faultCountTrialCountLabels.clear();
 
-  const std::unordered_map<std::string, std::string> estimatorColors{
-      {"IS", "#FF0000"},
-      {"NIS", "#0000FF"},
-      {"RIS", "#008000"}};
+  // Match bars, estimates and bands; estimators differ only by measured-point shape.
   double maxVarianceY = 0.0;
   const auto UpdateMaxVariance = [&](const auto& series) {
     if (series.size() < 3) {
@@ -1446,8 +1063,7 @@ std::vector<std::string> PrepareFaultCountPlotsForTarget(
     }
     const auto pointCount = std::min(series[0].size(), series[2].size());
     for (std::size_t i = 0; i < pointCount; ++i) {
-      if (series[0][i] + 0.5 < xRange.first ||
-          series[0][i] - 0.5 > xRange.second) {
+      if (series[0][i] + 0.5 < xRange.first || series[0][i] - 0.5 > xRange.second) {
         continue;
       }
       maxVarianceY = std::max(maxVarianceY, series[2][i]);
@@ -1456,72 +1072,64 @@ std::vector<std::string> PrepareFaultCountPlotsForTarget(
   std::size_t expectationSeriesIndex = 1;
   std::size_t varianceSeriesIndex = 0;
   for (const auto& estimator : cfg.estimators) {
-    const std::string estimatorColor = estimatorColors.contains(estimator)
-        ? estimatorColors.at(estimator)
-        : COLORS[expectationSeriesIndex % COLORS.size()];
+    const auto style = styles.Get(
+        targetCircuit, noiseScheme, encodingScheme, "StabilizerState", decoderScheme, estimator, cfg.darkMode);
+    const auto& estimatorColor = style.color;
+    const int estimatorDash = style.dashType;
 
-    if (exactByEstimator.contains(estimator) &&
-        exactByEstimator.at(estimator).contains(targetCircuit)) {
-      const auto plotExactCollated =
-          FilterCollatedSeriesToFaultCountRange(exactByEstimator.at(estimator).at(targetCircuit), xRange.first, xRange.second);
+    if (exactByEstimator.contains(estimator) && exactByEstimator.at(estimator).contains(targetCircuit)) {
+      const auto plotExactCollated = FilterCollatedSeriesToFaultCountRange(
+          exactByEstimator.at(estimator).at(targetCircuit), xRange.first, xRange.second);
       UpdateMaxVariance(plotExactCollated);
+      const auto estimatorExactFile = targetChannelDir / (safeTargetCircuit + "_" + estimator + "_Exact.txt");
+      if (plotExactCollated.size() >= 3 && !plotExactCollated[0].empty())
+        WriteData(estimatorExactFile, plotExactCollated);
       if (plotExactCollated.size() >= 5 && !plotExactCollated[0].empty()) {
-        const std::filesystem::path estimatorExactExpectationFile =
-            targetChannelDir / (safeTargetCircuit + "_" + estimator + "_ExactExpectation.txt");
         const auto plotExactExpectationSeries = ExtractColumns(plotExactCollated, {0, 1, 3, 4});
-        ValidateFaultCountExpectationPlotSeries(
-            plotExactExpectationSeries,
-            estimatorExactExpectationFile.string());
-        WriteData(estimatorExactExpectationFile, plotExactExpectationSeries);
+        ValidateFaultCountExpectationPlotSeries(plotExactExpectationSeries, estimatorExactFile.string());
         expectationPlot.dataFileInfo.emplace_back(
-            estimatorExactExpectationFile.string(), "1:2:3:4", "Exact (" + estimator + ")", estimatorColor, -1);
+            estimatorExactFile.string(), "1:2:4:5", "Exact (" + estimator + ")", estimatorColor, -1);
         expectationPlot.dataSeriesStyles[expectationSeriesIndex] = "yerrorbars";
+        expectationPlot.dataSeriesPointTypes[expectationSeriesIndex] = style.pointType;
         expectationPlot.dataSeriesAxes[expectationSeriesIndex] = "x1y1";
         expectationSeriesIndex++;
       }
       if (plotExactCollated.size() >= 3 && !plotExactCollated[0].empty()) {
-        const std::filesystem::path estimatorExactVarianceFile =
-            targetChannelDir / (safeTargetCircuit + "_" + estimator + "_ExactVariance.txt");
-        WriteData(estimatorExactVarianceFile, plotExactCollated);
         variancePlot.dataFileInfo.emplace_back(
-            estimatorExactVarianceFile.string(), "1:3", "Exact Variance (" + estimator + ")", estimatorColor, -1);
+            estimatorExactFile.string(), "1:3", "Exact Variance (" + estimator + ")", estimatorColor, estimatorDash);
         variancePlot.dataSeriesStyles[varianceSeriesIndex] = "linespoints";
+        variancePlot.dataSeriesPointTypes[varianceSeriesIndex] = style.pointType;
         variancePlot.dataSeriesAxes[varianceSeriesIndex] = "x1y1";
         varianceSeriesIndex++;
       }
     }
 
-    if (fitByEstimator.contains(estimator) &&
-        fitByEstimator.at(estimator).contains(targetCircuit)) {
-      const auto plotFitCollated =
-          FilterNonNegativeXSeries(fitByEstimator.at(estimator).at(targetCircuit));
+    if (rangedFits.contains(estimator) && rangedFits.at(estimator).contains(targetCircuit)) {
+      const auto plotFitCollated = FilterPlotRange(
+          FilterNonNegativeXSeries(rangedFits.at(estimator).at(targetCircuit)), xRange.first, xRange.second);
       UpdateMaxVariance(plotFitCollated);
+      const auto estimatorFitFile = targetChannelDir / (safeTargetCircuit + "_" + estimator + "_Fit.txt");
+      if (plotFitCollated.size() >= 3 && !plotFitCollated[0].empty())
+        WriteData(estimatorFitFile, plotFitCollated);
       if (plotFitCollated.size() >= 5 && !plotFitCollated[0].empty()) {
-        const std::filesystem::path estimatorFitExpectationFile =
-            targetChannelDir / (safeTargetCircuit + "_" + estimator + "_FitExpectation.txt");
         const auto plotFitExpectationSeries = ExtractColumns(plotFitCollated, {0, 1, 3, 4});
-        ValidateFaultCountExpectationPlotSeries(
-            plotFitExpectationSeries,
-            estimatorFitExpectationFile.string());
-        WriteData(estimatorFitExpectationFile, plotFitExpectationSeries);
-        expectationPlot.dataFileInfo.emplace_back(
-            estimatorFitExpectationFile.string(), "1:3:4", "", estimatorColor, -1);
+        ValidateFaultCountExpectationPlotSeries(plotFitExpectationSeries, estimatorFitFile.string());
+        expectationPlot.dataFileInfo.emplace_back(estimatorFitFile.string(), "1:4:5", "", estimatorColor, -1);
         expectationPlot.dataSeriesStyles[expectationSeriesIndex] = "filledcurves";
         expectationPlot.dataSeriesAxes[expectationSeriesIndex] = "x1y1";
         expectationSeriesIndex++;
         expectationPlot.dataFileInfo.emplace_back(
-            estimatorFitExpectationFile.string(), "1:2", "Fit (" + estimator + ")", estimatorColor, -1);
-        expectationPlot.dataSeriesStyles[expectationSeriesIndex] = "lines";
+            estimatorFitFile.string(), "1:2", "Fit (" + estimator + ")", estimatorColor, estimatorDash);
+        expectationPlot.dataSeriesStyles[expectationSeriesIndex] = "linespoints-key";
+        expectationPlot.dataSeriesPointTypes[expectationSeriesIndex] = style.pointType;
         expectationPlot.dataSeriesAxes[expectationSeriesIndex] = "x1y1";
         expectationSeriesIndex++;
       }
       if (plotFitCollated.size() >= 3 && !plotFitCollated[0].empty()) {
-        const std::filesystem::path estimatorFitVarianceFile =
-            targetChannelDir / (safeTargetCircuit + "_" + estimator + "_FitVariance.txt");
-        WriteData(estimatorFitVarianceFile, plotFitCollated);
         variancePlot.dataFileInfo.emplace_back(
-            estimatorFitVarianceFile.string(), "1:3", "Fit Variance (" + estimator + ")", estimatorColor, -1);
-        variancePlot.dataSeriesStyles[varianceSeriesIndex] = "lines";
+            estimatorFitFile.string(), "1:3", "Fit Variance (" + estimator + ")", estimatorColor, estimatorDash);
+        variancePlot.dataSeriesStyles[varianceSeriesIndex] = "linespoints-key";
+        variancePlot.dataSeriesPointTypes[varianceSeriesIndex] = style.pointType;
         variancePlot.dataSeriesAxes[varianceSeriesIndex] = "x1y1";
         varianceSeriesIndex++;
       }
@@ -1539,6 +1147,63 @@ std::vector<std::string> PrepareFaultCountPlotsForTarget(
     commands.push_back(BuildGnuplotCommand(variancePlot));
   }
   return commands;
+}
+
+std::string PrepareAcceptanceProbabilityPlot(
+    const Configurator& cfg,
+    const FaultCountData& data,
+    const std::filesystem::path& directory,
+    const std::string& stem,
+    const std::string& caption) {
+  if (data.acceptance.at(0).empty())
+    return {};
+  std::filesystem::create_directories(directory);
+  const auto probabilityFile = directory / (stem + "_Data.txt");
+  const auto observedFile = directory / (stem + "_Observed.txt");
+  WriteData(probabilityFile, data.acceptance);
+  WriteData(observedFile, data.acceptanceObservations);
+  const auto range = ComputeSignificantFaultCountRange(
+      {data.acceptance[0], data.acceptance[1]}, {}, {}, cfg.confidenceLevel / 100.0, "", 1e-12);
+  const auto quote = [](const std::string& value) {
+    std::string escaped;
+    for (char c : value) {
+      if (c == '\n') {
+        escaped += "\\n";
+        continue;
+      }
+      if (c == '\'' || c == '\\')
+        escaped += '\\';
+      escaped += c;
+    }
+    return "'" + escaped + "'";
+  };
+  std::ostringstream command;
+  const std::string foreground = " textcolor rgb '" + ThemePlotColor("black", cfg.darkMode) + "'";
+  command << "reset\nset terminal " << PLOT_EXTENSIONS.at(cfg.plotExtension)
+          << " enhanced font 'Arial,20' size 1800,1100 background rgb '"
+          << ThemePlotColor("white", cfg.darkMode) << "'\n";
+  WriteGnuplotTheme(command, cfg.darkMode);
+  command << "set output " << quote((directory / (stem + "." + cfg.plotExtension)).string()) << "\n"
+          << "set multiplot layout 2,1 title " << FormatGnuplotHeading(caption, "1800,1100", "Arial,20") << foreground << "\n"
+          << "set key" << foreground << "\n"
+          << "set xrange [-0.5:" << std::max(10.5, range.second) << "]\nset xlabel 'Fault Count k'" << foreground << "\n"
+          << "set grid ytics\nset boxwidth 0.8 absolute\nset style fill solid 0.4\n"
+          << "set yrange [0:*]\nset ylabel 'P(k)'" << foreground << "\nplot " << quote(probabilityFile.string())
+          << " using 1:2 with boxes lc rgb '#3399cc' title '"
+          << (data.averagedAcceptance ? "Mean constituent P(k)" : "Unconditional P(k)") << "'\n"
+          << "set yrange [0:1.05]\nset ylabel 'P(A|k)'" << foreground << "\nset tics" << foreground << "\nset title '"
+          << (data.averagedAcceptance ? "Independent component means; not a conditioning identity"
+                                      : "Fitted acceptance; acceptance-model uncertainty excluded") << "'" << foreground << "\n"
+          << "plot " << quote(probabilityFile.string())
+          << " using 1:3 with boxes lc rgb '#ee9933' title 'Predicted P(A|k)'";
+  if (!data.acceptanceObservations[0].empty())
+    command << ", " << quote(observedFile.string())
+            << " using 1:($2/$3) with points pt 7 ps 1.4 lc rgb '"
+            << ThemePlotColor("black", cfg.darkMode) << "' title 'Observed accepted / attempted'";
+  command << "\nunset multiplot\nunset output\n";
+  std::ofstream script(directory / (stem + ".gnuplot"));
+  script << command.str();
+  return command.str();
 }
 
 std::unordered_map<std::size_t, double> BuildVarianceByFaultCountFromCollatedData(
@@ -1656,8 +1321,7 @@ std::vector<std::vector<double>> FilterCollatedSeriesToFaultCountRange(
   return filteredSeries;
 }
 
-std::pair<double, double> ProbabilitySeriesFullBounds(
-    const std::vector<std::vector<double>>& probabilitySeries) {
+std::pair<double, double> ProbabilitySeriesFullBounds(const std::vector<std::vector<double>>& probabilitySeries) {
   if (probabilitySeries.size() < 2 || probabilitySeries[0].empty()) {
     return {0.0, 0.0};
   }
@@ -1679,7 +1343,7 @@ std::vector<std::pair<std::size_t, double>> CollectNonExcludedProbabilityMass(
     return eligibleMassByFaultCount;
   }
   const auto anchorExpectationIt = expectationByFaultCount.find(0);
-  const bool hasAnchorExpectation = anchorExpectationIt != expectationByFaultCount.end();
+  const bool hasAnchorExpectation = (anchorExpectationIt != expectationByFaultCount.end());
   const auto& probabilityX = probabilitySeries[0];
   const auto& probabilityY = probabilitySeries[1];
   for (std::size_t i = 0; i < probabilityX.size() && i < probabilityY.size(); ++i) {
@@ -1692,7 +1356,7 @@ std::vector<std::pair<std::size_t, double>> CollectNonExcludedProbabilityMass(
     if (probability <= 0.0) {
       continue;
     }
-    bool isIdealStratum = faultCount == 0;
+    bool isIdealStratum = (faultCount == 0);
     if (!isIdealStratum && hasAnchorExpectation) {
       const auto expectationIt = expectationByFaultCount.find(faultCount);
       if (expectationIt != expectationByFaultCount.end() &&
@@ -1700,8 +1364,7 @@ std::vector<std::pair<std::size_t, double>> CollectNonExcludedProbabilityMass(
         isIdealStratum = true;
       }
     }
-    if (!isIdealStratum &&
-        IsZeroVarianceStratum(faultCount, varianceByFaultCount, zeroVarianceTolerance)) {
+    if (!isIdealStratum && IsZeroVarianceStratum(faultCount, varianceByFaultCount, zeroVarianceTolerance)) {
       isIdealStratum = true;
     }
     if (isIdealStratum) {
@@ -1713,32 +1376,24 @@ std::vector<std::pair<std::size_t, double>> CollectNonExcludedProbabilityMass(
   return eligibleMassByFaultCount;
 }
 
-bool ApproximatelyEqual(
-    double lhs,
-    double rhs) {
+bool ApproximatelyEqual(double lhs, double rhs) {
   const double scale = std::max({1.0, std::abs(lhs), std::abs(rhs)});
   return std::abs(lhs - rhs) <= scale * 1e-10;
 }
 
-bool InRange(
-    double value,
-    double axisMin,
-    double axisMax) {
+bool InRange(double value, double axisMin, double axisMax) {
   const double tolerance = std::max({1.0, std::abs(axisMin), std::abs(axisMax)}) * 1e-10;
   return value >= axisMin - tolerance && value <= axisMax + tolerance;
 }
 
-std::string FormatGnuplotValue(
-    double value) {
+std::string FormatGnuplotValue(double value) {
   std::ostringstream stream;
   stream << std::setprecision(12) << value;
   return stream.str();
 }
 
-std::string FormatTicLabel(
-    double value,
-    const std::string& labelFormat) {
-  const std::string format = labelFormat.empty() ? "%g" : labelFormat;
+std::string FormatTicLabel(double value, const std::string& labelFormat) {
+  const std::string format = (labelFormat.empty() ? "%g" : labelFormat);
   char buffer[128];
   const int written = std::snprintf(buffer, sizeof(buffer), format.c_str(), value);
   if (written < 0) {
@@ -1761,11 +1416,12 @@ void AddLogTic(
     int level,
     double axisMin,
     double axisMax) {
-  if (!std::isfinite(value) || !InRange(value, axisMin, axisMax)) {
+  if (!std::isfinite(value) || value <= 0.0 || value < axisMin * (1.0 - 1e-10) ||
+      value > axisMax * (1.0 + 1e-10)) {
     return;
   }
   for (auto& tic : tics) {
-    if (!ApproximatelyEqual(tic.value, value)) {
+    if (std::abs(tic.value - value) > 1e-10 * std::max(std::abs(tic.value), std::abs(value))) {
       continue;
     }
     if (tic.label.empty() && !label.empty()) {
@@ -1775,4 +1431,397 @@ void AddLogTic(
     return;
   }
   tics.push_back({value, label, level});
+}
+
+PlotHeaderCache::PlotHeaderCache() : storage(std::make_unique<Storage>()) {
+}
+PlotHeaderCache::~PlotHeaderCache() {
+  if (!Quiet() && storage->generation)
+    std::osyncstream(std::cout) << "Pixel cache: loads=" << storage->generation
+                                << " live_bytes=" << storage->liveBytes->load() << " peak_bytes=" << storage->peakBytes
+                                << " | " << storage->scratch->directory.string() << '\n';
+}
+
+PlotFramesImage PlotFramesReadImage(const std::filesystem::path& path) {
+  PlotFramesImage image(cairo_image_surface_create_from_png(path.c_str()), cairo_surface_destroy);
+  if (cairo_surface_status(image.get()) != CAIRO_STATUS_SUCCESS)
+    throw std::runtime_error("Cannot read plot frame: " + path.string());
+  const auto format = cairo_image_surface_get_format(image.get());
+  if (format != CAIRO_FORMAT_RGB24 && format != CAIRO_FORMAT_ARGB32)
+    throw std::runtime_error("Unsupported plot frame pixels: " + path.string());
+  cairo_surface_flush(image.get());
+  return image;
+}
+
+std::shared_ptr<const PlotHeaderCache::Storage::Pixels> PlotFramesLoadLayer(
+    PlotHeaderCache::Storage& cache,
+    const std::filesystem::path& path,
+    std::size_t& stagedBytes) {
+  using Pixels = PlotHeaderCache::Storage::Pixels;
+  std::promise<std::shared_ptr<const Pixels>> producer;
+  std::shared_future<std::shared_ptr<const Pixels>> future;
+  std::filesystem::path raw;
+  bool owned;
+  {
+    std::lock_guard lock(cache.mutex);
+    if (const auto found = cache.loaded.find(path); found != cache.loaded.end())
+      if (auto value = found->second.lock())
+        return value;
+    const auto [entry, inserted] = cache.headers.try_emplace(path, producer.get_future().share());
+    future = entry->second;
+    owned = inserted;
+    if (owned)
+      raw = cache.scratch->directory / (std::to_string(++cache.generation) + ".pixels");
+  }
+  if (!owned)
+    return future.get();
+  try {
+    auto image = PlotFramesReadImage(path);
+    auto value = std::make_shared<Pixels>();
+    value->width = cairo_image_surface_get_width(image.get());
+    value->height = cairo_image_surface_get_height(image.get());
+    value->format = cairo_image_surface_get_format(image.get());
+    const auto stride = static_cast<std::size_t>(value->width) * 4;
+    const auto size = stride * value->height;
+    std::string bytes(size, '\0');
+    const auto data = cairo_image_surface_get_data(image.get());
+    const auto background = *reinterpret_cast<const std::uint32_t*>(data);
+    value->blankRows = value->height;
+    for (int y = 0; y < value->height; ++y) {
+      const auto row = reinterpret_cast<const std::uint32_t*>(data + y * cairo_image_surface_get_stride(image.get()));
+      std::memcpy(bytes.data() + y * stride, row, stride);
+      for (int x = 0; x < value->width; ++x) {
+        const auto pixel = row[x];
+        if (pixel != background)
+          value->blankRows = std::min(value->blankRows, y);
+        if ((pixel >> 24) != 255)
+          value->lastNonopaqueRow = y;
+      }
+    }
+    RenderScratch::PublishBytes(bytes, raw);
+    stagedBytes += bytes.size();
+    const int fd = open(raw.c_str(), O_RDONLY);
+    if (fd < 0)
+      throw std::runtime_error("Cannot open shared plot pixels.");
+    void* address = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (address == MAP_FAILED)
+      throw std::runtime_error("Cannot map shared plot pixels.");
+    cache.liveBytes->fetch_add(size);
+    value->bytes = {
+        static_cast<const char*>(address),
+        [size, raw, scratch = cache.scratch, live = cache.liveBytes](const char* pixels) {
+          munmap(const_cast<char*>(pixels), size);
+          std::error_code error;
+          std::filesystem::remove(raw, error);
+          if (error)
+            std::osyncstream(std::cerr) << "Cannot remove plot pixels: " << raw << ": " << error.message() << '\n';
+          live->fetch_sub(size);
+        }};
+    {
+      std::lock_guard lock(cache.mutex);
+      cache.peakBytes = std::max(cache.peakBytes, cache.liveBytes->load());
+      cache.loaded[path] = value;
+      producer.set_value(value);
+      cache.headers.erase(path);
+    }
+    return value;
+  } catch (...) {
+    std::error_code error;
+    std::filesystem::remove(raw, error);
+    std::lock_guard lock(cache.mutex);
+    producer.set_exception(std::current_exception());
+    cache.headers.erase(path);
+    throw;
+  }
+}
+
+std::string PlotFramesWriteImage(
+    cairo_surface_t* image,
+    const std::filesystem::path& path,
+    double* encoding,
+    double* publication) {
+  const auto start = std::chrono::steady_clock::now();
+  std::string bytes;
+  const auto append = [](void* target, const unsigned char* data, unsigned size) noexcept {
+    try {
+      static_cast<std::string*>(target)->append(reinterpret_cast<const char*>(data), size);
+    } catch (...) {
+      return CAIRO_STATUS_WRITE_ERROR;
+    }
+    return CAIRO_STATUS_SUCCESS;
+  };
+  if (faultsim_write_png(image, append, &bytes) != CAIRO_STATUS_SUCCESS)
+    throw std::runtime_error("Cannot encode plot frame: " + path.string());
+  const auto encoded = std::chrono::steady_clock::now();
+  RenderScratch::PublishBytes(bytes, path);
+  if (encoding)
+    *encoding += std::chrono::duration<double>(encoded - start).count();
+  if (publication)
+    *publication += std::chrono::duration<double>(std::chrono::steady_clock::now() - encoded).count();
+  return bytes;
+}
+
+void PlotFramesConvertRow(
+    const std::uint32_t* source,
+    unsigned char* target,
+    int width,
+    cairo_format_t format,
+    int channels,
+    bool clamp) {
+  for (int x = 0; x < width; ++x) {
+    const auto pixel = source[x];
+    const unsigned a = (format == CAIRO_FORMAT_RGB24 ? 255 : pixel >> 24);
+    if (a == 255) {
+      target[x * channels] = (pixel >> 16) & 255;
+      target[x * channels + 1] = (pixel >> 8) & 255;
+      target[x * channels + 2] = pixel & 255;
+    } else {
+      for (int c = 0; c < 3; ++c) {
+        const unsigned channel = (pixel >> (16 - 8 * c)) & 255;
+        const unsigned straight = (a ? (channel * 255 + a / 2) / a : 0);
+        target[x * channels + c] = (clamp ? std::min(255u, straight) : straight);
+      }
+    }
+    if (channels == 4)
+      target[x * channels + 3] = a;
+  }
+}
+
+std::string PlotFramesWriteLayers(
+    const PlotHeaderCache::Storage::Pixels& body,
+    const PlotHeaderCache::Storage::Pixels& header,
+    const std::filesystem::path& path,
+    double& encoding,
+    double& publication) {
+  const auto start = std::chrono::steady_clock::now();
+  const bool opaque =
+      (body.format == CAIRO_FORMAT_RGB24 || (body.lastNonopaqueRow < header.height && header.lastNonopaqueRow < 0));
+  const int channels = (opaque ? 3 : 4);
+  std::string bytes;
+  std::vector<unsigned char> row(body.width * 4);
+  png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
+  png_infop info = (png ? png_create_info_struct(png) : nullptr);
+  if (!png || !info) {
+    if (png)
+      png_destroy_write_struct(&png, nullptr);
+    throw std::runtime_error("Cannot allocate plot PNG writer.");
+  }
+  if (setjmp(png_jmpbuf(png))) {
+    png_destroy_write_struct(&png, &info);
+    throw std::runtime_error("Cannot encode plot frame: " + path.string());
+  }
+  png_set_write_fn(
+      png,
+      &bytes,
+      [](png_structp writer, png_bytep data, png_size_t size) {
+        bool failed = false;
+        try {
+          static_cast<std::string*>(png_get_io_ptr(writer))->append(reinterpret_cast<char*>(data), size);
+        } catch (...) {
+          failed = true;
+        }
+        if (failed)
+          png_error(writer, "PNG output failed");
+      },
+      nullptr);
+  png_set_compression_level(png, 1);
+  png_set_filter(png, PNG_FILTER_TYPE_BASE, PNG_FILTER_NONE);
+  png_set_IHDR(
+      png,
+      info,
+      body.width,
+      body.height,
+      8,
+      opaque ? PNG_COLOR_TYPE_RGB : PNG_COLOR_TYPE_RGBA,
+      PNG_INTERLACE_NONE,
+      PNG_COMPRESSION_TYPE_DEFAULT,
+      PNG_FILTER_TYPE_DEFAULT);
+  png_write_info(png, info);
+  for (int y = 0; y < body.height; ++y) {
+    const auto& layer = (y < header.height ? header : body);
+    const auto source = reinterpret_cast<const std::uint32_t*>(layer.bytes.get()) + y * body.width;
+    PlotFramesConvertRow(source, row.data(), body.width, body.format, channels, false);
+    png_write_row(png, row.data());
+  }
+  png_write_end(png, info);
+  png_destroy_write_struct(&png, &info);
+  const auto encoded = std::chrono::steady_clock::now();
+  RenderScratch::PublishBytes(bytes, path);
+  encoding += std::chrono::duration<double>(encoded - start).count();
+  publication += std::chrono::duration<double>(std::chrono::steady_clock::now() - encoded).count();
+  return bytes;
+}
+
+std::pair<int, int> PlotFrameDimensions(const std::filesystem::path& path) {
+  auto image = PlotFramesReadImage(path);
+  return {cairo_image_surface_get_width(image.get()), cairo_image_surface_get_height(image.get())};
+}
+
+void CropPlotHeader(const std::filesystem::path& path, std::optional<unsigned> requestedHeight) {
+  auto original = PlotFramesReadImage(path);
+  const int width = cairo_image_surface_get_width(original.get());
+  unsigned height = requestedHeight.value_or(1);
+  if (!requestedHeight) {
+    const auto pixels = cairo_image_surface_get_data(original.get());
+    const auto background = *reinterpret_cast<const std::uint32_t*>(pixels);
+    for (int y = 0; y < cairo_image_surface_get_height(original.get()); ++y) {
+      const auto row =
+          reinterpret_cast<const std::uint32_t*>(pixels + y * cairo_image_surface_get_stride(original.get()));
+      for (int x = 0; x < width; ++x)
+        if (row[x] != background) {
+          height = y + 1;
+          break;
+        }
+    }
+  }
+  if (!height || height >= static_cast<unsigned>(cairo_image_surface_get_height(original.get())))
+    throw std::runtime_error("Invalid plot header height.");
+  PlotFramesImage cropped(
+      cairo_image_surface_create(cairo_image_surface_get_format(original.get()), width, height), cairo_surface_destroy);
+  if (cairo_surface_status(cropped.get()) != CAIRO_STATUS_SUCCESS)
+    throw std::runtime_error("Cannot allocate plot header.");
+  for (unsigned y = 0; y < height; ++y)
+    std::memcpy(
+        cairo_image_surface_get_data(cropped.get()) + y * cairo_image_surface_get_stride(cropped.get()),
+        cairo_image_surface_get_data(original.get()) + y * cairo_image_surface_get_stride(original.get()),
+        width * 4);
+  cairo_surface_mark_dirty(cropped.get());
+  PlotFramesWriteImage(cropped.get(), path);
+}
+
+void ComposePlotFrames(
+    const std::vector<std::pair<std::filesystem::path, std::filesystem::path>>& layers,
+    const std::vector<std::filesystem::path>& outputs,
+    const std::function<void(const std::string&)>& write,
+    PlotHeaderCache* cache,
+    const std::function<void(int, int, const PlotFrameProducer&)>& consumePixels) {
+  if (!outputs.empty() && layers.size() != outputs.size())
+    throw std::invalid_argument("Plot layers must match frame outputs.");
+  const auto localCache = (cache ? nullptr : std::make_unique<PlotHeaderCache>());
+  auto& storage = *(cache ? cache : localCache.get())->storage;
+  const auto start = std::chrono::steady_clock::now();
+  double loading = 0, encoding = 0, publication = 0, pipe = 0, rawSeconds = 0;
+  std::size_t stagedBytes = 0;
+  std::map<std::filesystem::path, std::size_t> remaining;
+  for (const auto& [body, header] : layers) {
+    ++remaining[body];
+    ++remaining[header];
+  }
+  std::map<std::filesystem::path, std::shared_ptr<const PlotHeaderCache::Storage::Pixels>> active;
+  const auto load = [&](const auto& path) {
+    auto& value = active[path];
+    if (!value)
+      value = PlotFramesLoadLayer(storage, path, stagedBytes);
+    return value;
+  };
+  for (std::size_t i = 0; i < layers.size(); ++i) {
+    const auto loadStart = std::chrono::steady_clock::now();
+    const auto& [bodyPath, headerPath] = layers[i];
+    const auto body = load(bodyPath), header = load(headerPath);
+    const int width = body->width, height = header->height;
+    if (width != header->width || height >= body->height)
+      throw std::runtime_error("Plot header dimensions do not match graph body.");
+    if (height > body->blankRows)
+      throw std::runtime_error("Plot header overlaps graph artwork.");
+    const auto stride = static_cast<std::size_t>(width) * 4;
+    loading += std::chrono::duration<double>(std::chrono::steady_clock::now() - loadStart).count();
+    const auto bytes =
+        (outputs.empty() ? std::string{} : PlotFramesWriteLayers(*body, *header, outputs[i], encoding, publication));
+    if (consumePixels) {
+      const auto rawStart = std::chrono::steady_clock::now();
+      // Convert small row groups only when consumed; no second mapped raster.
+      consumePixels(width, body->height, [body, header, stride](const auto& emit) {
+        std::string chunk(stride * 32, '\0');
+        for (int first = 0; first < body->height; first += 32) {
+          const int rows = std::min(32, body->height - first);
+          chunk.resize(rows * stride);
+          for (int r = 0; r < rows; ++r) {
+            const int y = first + r;
+            const auto& layer = (y < header->height ? header : body);
+            PlotFramesConvertRow(
+                reinterpret_cast<const std::uint32_t*>(layer->bytes.get()) + y * body->width,
+                reinterpret_cast<unsigned char*>(chunk.data()) + r * stride,
+                body->width,
+                body->format,
+                4,
+                true);
+          }
+          emit(chunk);
+        }
+      });
+      rawSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - rawStart).count();
+    }
+    const auto pipeStart = std::chrono::steady_clock::now();
+    if (write)
+      write(bytes);
+    pipe += std::chrono::duration<double>(std::chrono::steady_clock::now() - pipeStart).count();
+    if (--remaining[bodyPath] == 0)
+      active.erase(bodyPath);
+    if (--remaining[headerPath] == 0)
+      active.erase(headerPath);
+  }
+  if (!Quiet() && !layers.empty())
+    std::osyncstream(std::cout)
+        << "Frame composition: frames=" << layers.size()
+        << " elapsed=" << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()
+        << " load=" << loading << " encode=" << encoding << " publish=" << publication << " consumer=" << pipe
+        << " raw=" << rawSeconds << " layer_bytes=" << stagedBytes << " | "
+        << (outputs.empty() ? layers.front().first.parent_path() : outputs.front().parent_path()).string() << '\n';
+}
+
+MetricSeriesStyles::MetricSeriesStyles(bool compareDecoders) : compareDecoders(compareDecoders) {
+}
+
+RenderScratch::RenderScratch() {
+  const auto root = std::filesystem::absolute(LOGGING_PATH / "Temporary");
+  std::filesystem::create_directories(root);
+  auto name = (root / ("faultsim-render-" + std::to_string(getpid()) + "-XXXXXX")).string();
+  if (!mkdtemp(name.data()))
+    throw std::runtime_error("Cannot create renderer scratch under " + root.string() + ": " + std::strerror(errno));
+  directory = name;
+}
+
+RenderScratch::~RenderScratch() {
+  std::error_code error;
+  std::filesystem::remove_all(directory, error);
+  if (error)
+    std::osyncstream(std::cerr) << "Cannot remove renderer scratch: " << directory << ": " << error.message() << '\n';
+}
+
+void RenderScratch::PublishBytes(const std::string& bytes, const std::filesystem::path& target) {
+  const auto partial = std::filesystem::path(target.string() + ".part");
+  try {
+    std::ofstream out(partial, std::ios::binary);
+    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    out.close();
+    if (!out)
+      throw std::runtime_error("Cannot publish renderer bytes: " + target.string());
+    std::filesystem::rename(partial, target);
+  } catch (...) {
+    std::error_code error;
+    std::filesystem::remove(partial, error);
+    throw;
+  }
+}
+
+void RenderScratch::Publish(const std::filesystem::path& source, const std::filesystem::path& target) {
+  if (source == target)
+    return;
+  std::error_code error;
+  std::filesystem::rename(source, target, error);
+  if (!error)
+    return;
+  if (error != std::errc::cross_device_link)
+    throw std::filesystem::filesystem_error("Cannot publish renderer artifact", source, target, error);
+  const auto partial = std::filesystem::path(target.string() + ".part");
+  try {
+    std::filesystem::copy_file(source, partial, std::filesystem::copy_options::overwrite_existing);
+    std::filesystem::rename(partial, target);
+    std::filesystem::remove(source);
+  } catch (...) {
+    std::error_code error;
+    std::filesystem::remove(partial, error);
+    throw;
+  }
 }

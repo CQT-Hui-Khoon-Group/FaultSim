@@ -7,7 +7,7 @@
 /// task-level and batch-level progress reporting, and supports displaying real-time
 /// statistics such as runtime, task throughput, and custom metrics.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -18,9 +18,7 @@
 #include <algorithm>
 #include <sstream>
 
-ProgressBar::ProgressBar(
-    std::size_t totalTasks,
-    std::uint64_t batchSize)
+ProgressBar::ProgressBar(std::size_t totalTasks, std::uint64_t batchSize)
     : totalTasks(totalTasks),
       currentTasksCompleted(0),
       batchSize(batchSize),
@@ -29,8 +27,7 @@ ProgressBar::ProgressBar(
       startTime(std::chrono::high_resolution_clock::now()) {
 }
 
-void ProgressBar::StartTask(
-    const std::string& taskTag) {
+void ProgressBar::StartTask(const std::string& taskTag) {
   if (!Quiet()) {
     double progress = static_cast<double>(currentTasksCompleted) / totalTasks;
     double averageTaskTime = 0;
@@ -43,10 +40,8 @@ void ProgressBar::StartTask(
       averageTaskTime = currentTime.count() / currentTasksCompleted;
     }
     std::ostringstream stream;
-    stream << "Average Time: "
-           << std::fixed << std::setprecision(2) << averageTaskTime << "s"
-           << " | Cumulative Runtime: "
-           << std::fixed << std::setprecision(2) << currentTime.count() << "s";
+    stream << "Average Time: " << std::fixed << std::setprecision(2) << averageTaskTime << "s"
+           << " | Cumulative Runtime: " << std::fixed << std::setprecision(2) << currentTime.count() << "s";
     std::string progInfo = stream.str();
     DisplayProgress(progress, label, progInfo);
     taskStartTime = std::chrono::high_resolution_clock::now();
@@ -57,57 +52,47 @@ void ProgressBar::StartTask(
   }
 }
 
-void ProgressBar::AddTasks(
-    std::size_t numAdditionalTasks) {
+void ProgressBar::AddTasks(std::size_t numAdditionalTasks) {
   totalTasks += numAdditionalTasks;
   std::cout << "\033[F\033[K";
   std::cout.flush();
 }
 
-void ProgressBar::StartBatch(
-    const ProgressStats& statistics) {
+void ProgressBar::StartBatch(const ProgressStats& statistics) {
   if (batchSize > 0 && !Quiet()) {
     currentBatchOperationsCompleted = 0;
     const std::uint64_t completedBatches =
-        totalTaskOperationsCompleted == 0 ? 0 : ((totalTaskOperationsCompleted - 1) / batchSize) + 1;
+        ((totalTaskOperationsCompleted == 0) ? 0 : ((totalTaskOperationsCompleted - 1) / batchSize) + 1);
     const std::uint64_t batchIndex = completedBatches + 1;
     std::string label = "  Batch[ " + std::to_string(batchIndex) + " ]:";
     double progress = static_cast<double>(currentTasksCompleted) / totalTasks;
     std::chrono::duration<double> currentTime = std::chrono::high_resolution_clock::now() - taskStartTime;
     std::ostringstream stream;
-    stream << "Total Trials: "
-           << totalTaskOperationsCompleted
-           << " | Runtime: "
-           << std::fixed << std::setprecision(2) << currentTime.count() << "s";
+    stream << "Total Trials: " << totalTaskOperationsCompleted << " | Runtime: " << std::fixed << std::setprecision(2)
+           << currentTime.count() << "s";
     std::string progInfo = stream.str();
     DisplayBatchProgress(progress, label, progInfo, statistics);
   }
 }
 
-void ProgressBar::UpdateBatch(
-    const ProgressStats& statistics,
-    std::uint64_t completedOps) {
+void ProgressBar::UpdateBatch(const ProgressStats& statistics, std::uint64_t completedOps) {
   if (batchSize > 0 && !Quiet()) {
     currentBatchOperationsCompleted += completedOps;
     totalTaskOperationsCompleted += completedOps;
     const std::uint64_t batchIndex =
-        totalTaskOperationsCompleted == 0 ? 0 : ((totalTaskOperationsCompleted - 1) / batchSize) + 1;
+        ((totalTaskOperationsCompleted == 0) ? 0 : ((totalTaskOperationsCompleted - 1) / batchSize) + 1);
     std::string label = "  Batch[ " + std::to_string(batchIndex) + " ]:";
     double batchProgress = static_cast<double>(currentBatchOperationsCompleted) / batchSize;
     std::chrono::duration<double> currentTime = std::chrono::high_resolution_clock::now() - taskStartTime;
     std::ostringstream stream;
-    stream << "Total Trials: "
-           << totalTaskOperationsCompleted
-           << " | Runtime: "
-           << std::fixed << std::setprecision(2) << currentTime.count() << "s";
+    stream << "Total Trials: " << totalTaskOperationsCompleted << " | Runtime: " << std::fixed << std::setprecision(2)
+           << currentTime.count() << "s";
     std::string progInfo = stream.str();
     DisplayBatchProgress(batchProgress, label, progInfo, statistics);
   }
 }
 
-void ProgressBar::EndTask(
-    const std::string& taskTag,
-    bool earlyTermination) {
+void ProgressBar::EndTask(const std::string& taskTag, bool earlyTermination) {
   if (!Quiet()) {
     currentTasksCompleted++;
     double progress = static_cast<double>(currentTasksCompleted) / totalTasks;
@@ -125,10 +110,8 @@ void ProgressBar::EndTask(
         averageTaskTime = currentTime.count() / currentTasksCompleted;
       }
       std::ostringstream stream;
-      stream << "Average Time: "
-             << std::fixed << std::setprecision(2) << averageTaskTime << "s"
-             << " | Cumulative Runtime: "
-             << std::fixed << std::setprecision(2) << currentTime.count() << "s"
+      stream << "Average Time: " << std::fixed << std::setprecision(2) << averageTaskTime << "s"
+             << " | Cumulative Runtime: " << std::fixed << std::setprecision(2) << currentTime.count() << "s"
              << " | Total Tasks: " << totalTasks;
       std::string progInfo = stream.str();
       DisplayProgress(progress, label, progInfo, false);
@@ -138,8 +121,7 @@ void ProgressBar::EndTask(
   }
 }
 
-void ProgressBar::DisplayProgress(
-    double progress, const std::string& label, const std::string progInfo, bool showBar) {
+void ProgressBar::DisplayProgress(double progress, const std::string& label, const std::string progInfo, bool showBar) {
   std::size_t barLength = BAR_WIDTH * progress;
   std::cout << "\r\033[K" << label << " [";
   if (showBar) {
@@ -183,7 +165,10 @@ void ProgressBar::ClearBatchDisplay() {
 }
 
 void ProgressBar::DisplayBatchProgress(
-    double progress, const std::string& label, const std::string& progInfo, const ProgressStats& statistics) {
+    double progress,
+    const std::string& label,
+    const std::string& progInfo,
+    const ProgressStats& statistics) {
   ClearBatchDisplay();
 
   std::string sharedInfo;
@@ -201,8 +186,7 @@ void ProgressBar::DisplayBatchProgress(
   std::cout.flush();
 }
 
-std::vector<std::string> ProgressBar::DisplayBatchStatistics(
-    const ProgressStats& statistics, std::string& sharedInfo) {
+std::vector<std::string> ProgressBar::DisplayBatchStatistics(const ProgressStats& statistics, std::string& sharedInfo) {
   sharedInfo.clear();
   if (statistics.empty()) {
     return {};
@@ -220,12 +204,10 @@ std::vector<std::string> ProgressBar::DisplayBatchStatistics(
     return {};
   }
 
-  const bool sharedDecoder = std::all_of(rowKeys.begin(), rowKeys.end(), [&](const auto& row) {
-    return row.first == rowKeys.front().first;
-  });
-  const bool sharedCircuit = std::all_of(rowKeys.begin(), rowKeys.end(), [&](const auto& row) {
-    return row.second == rowKeys.front().second;
-  });
+  const bool sharedDecoder =
+      std::all_of(rowKeys.begin(), rowKeys.end(), [&](const auto& row) { return row.first == rowKeys.front().first; });
+  const bool sharedCircuit = std::all_of(
+      rowKeys.begin(), rowKeys.end(), [&](const auto& row) { return row.second == rowKeys.front().second; });
   if (sharedDecoder) {
     sharedInfo += " | Decoder: " + rowKeys.front().first;
   }
@@ -235,9 +217,8 @@ std::vector<std::string> ProgressBar::DisplayBatchStatistics(
 
   std::vector<std::pair<std::string, std::string>> columns;
   const auto AddStatColumn = [&](const std::string& key) {
-    const bool alreadyPresent = std::any_of(columns.begin(), columns.end(), [&](const auto& column) {
-      return column.first == key;
-    });
+    const bool alreadyPresent =
+        std::any_of(columns.begin(), columns.end(), [&](const auto& column) { return column.first == key; });
     if (!alreadyPresent) {
       columns.emplace_back(key, "<" + key + ">");
     }
@@ -321,8 +302,7 @@ std::vector<std::string> ProgressBar::DisplayBatchStatistics(
   return lines;
 }
 
-std::string ProgressBar::StatusLabel(
-    double status) {
+std::string ProgressBar::StatusLabel(double status) {
   const int code = static_cast<int>(status);
   if (code == 1) {
     return "Converged";
@@ -336,9 +316,7 @@ std::string ProgressBar::StatusLabel(
   return "Pending";
 }
 
-std::string ProgressBar::FormatStatValue(
-    const std::unordered_map<std::string, double>& stats,
-    const std::string& key) {
+std::string ProgressBar::FormatStatValue(const std::unordered_map<std::string, double>& stats, const std::string& key) {
   const auto it = stats.find(key);
   if (it == stats.end()) {
     return "";
@@ -349,9 +327,6 @@ std::string ProgressBar::FormatStatValue(
   return ToScientificString(it->second);
 }
 
-void ProgressBar::AppendPadded(
-    std::ostringstream& stream,
-    const std::string& value,
-    std::size_t width) {
+void ProgressBar::AppendPadded(std::ostringstream& stream, const std::string& value, std::size_t width) {
   stream << std::left << std::setw(width) << value;
 }

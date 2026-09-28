@@ -7,7 +7,7 @@
 /// task-level and batch-level progress reporting, and supports displaying real-time
 /// statistics such as runtime, task throughput, and custom metrics.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -26,15 +26,16 @@
 #include <unordered_map>
 #include <vector>
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// Width of the textual progress bar drawn to stdout.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 const std::size_t BAR_WIDTH = 30;
 
 ////////////////////////////////////////////////////////////
 /// Progress statistics keyed as decoder -> circuit config -> stat label -> value.
 ////////////////////////////////////////////////////////////
-using ProgressStats = std::unordered_map<std::string, std::unordered_map<std::string, std::unordered_map<std::string, double>>>;
+using ProgressStats =
+    std::unordered_map<std::string, std::unordered_map<std::string, std::unordered_map<std::string, double>>>;
 
 ////////////////////////////////////////////////////////////
 /// @class ProgressBar
@@ -56,9 +57,7 @@ class ProgressBar {
     /// @param totalTasks Total number of high-level tasks (e.g., parameter sweeps).
     /// @param batchSize Number of operations per batch for fine-grained reporting (optional; defaults to 0 for task-only mode).
     ////////////////////////////////////////////////////////////
-    ProgressBar(
-        std::size_t totalTasks,
-        std::uint64_t batchSize = 0);
+    ProgressBar(std::size_t totalTasks, std::uint64_t batchSize = 0);
 
     ////////////////////////////////////////////////////////////
     /// @brief Starts a new task and displays initial task-level progress.
@@ -68,8 +67,7 @@ class ProgressBar {
     ///
     /// @param taskTag Optional string to label this task (useful when running multiple jobs).
     ////////////////////////////////////////////////////////////
-    void StartTask(
-        const std::string& taskTag = "");
+    void StartTask(const std::string& taskTag = "");
 
     ////////////////////////////////////////////////////////////
     /// @brief Dynamically add additional tasks to the total task count.
@@ -80,8 +78,7 @@ class ProgressBar {
     ///
     /// @param numAdditionalTasks The number of additional tasks to add.
     ////////////////////////////////////////////////////////////
-    void AddTasks(
-        std::size_t numAdditionalTasks);
+    void AddTasks(std::size_t numAdditionalTasks);
 
     ////////////////////////////////////////////////////////////
     /// @brief Starts a new batch within the current task.
@@ -91,8 +88,7 @@ class ProgressBar {
     ///
     /// @param statistics Optional map of custom statistics (e.g., accuracy, error rate) to display for this batch.
     ////////////////////////////////////////////////////////////
-    void StartBatch(
-        const ProgressStats& statistics = {});
+    void StartBatch(const ProgressStats& statistics = {});
 
     ////////////////////////////////////////////////////////////
     /// @brief Updates the batch progress with new statistics.
@@ -103,8 +99,7 @@ class ProgressBar {
     /// @param statistics Map of custom statistics (e.g., error rate, confidence interval).
     /// @param completedOps Number of additional trials completed since last update (default: 1).
     ////////////////////////////////////////////////////////////
-    void UpdateBatch(
-        const ProgressStats& statistics, std::uint64_t completedOps = 1);
+    void UpdateBatch(const ProgressStats& statistics, std::uint64_t completedOps = 1);
 
     ////////////////////////////////////////////////////////////
     /// @brief Ends the current task and updates task-level progress.
@@ -116,54 +111,52 @@ class ProgressBar {
     /// @param taskTag Optional task label (same as passed to StartTask).
     /// @param earlyTermination Set to true if task ended before reaching 100% (e.g., convergence detected).
     ////////////////////////////////////////////////////////////
-    void EndTask(
-        const std::string& taskTag = "",
-        bool earlyTermination = false);
-    
+    void EndTask(const std::string& taskTag = "", bool earlyTermination = false);
+
     ////////////////////////////////////////////////////////////
     /// @brief Grants the progress-bar test fixture access to private counters.
     ////////////////////////////////////////////////////////////
     friend class ProgressBarTest;
 
   private:
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// Total number of high-level tasks expected.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::size_t totalTasks;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// Number of completed high-level tasks.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::size_t currentTasksCompleted;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// Number of operations per batch for batch-level reporting.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::uint64_t batchSize;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// Number of operations completed in the current batch.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::uint64_t currentBatchOperationsCompleted;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// Number of operations reported since the current task started.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::uint64_t totalTaskOperationsCompleted;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// Number of terminal lines occupied by the current batch display block.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::size_t lastBatchDisplayLineCount = 0;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// Wall-clock time at which the overall progress started.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::chrono::high_resolution_clock::time_point startTime;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// Wall-clock time at which the current task started.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::chrono::high_resolution_clock::time_point taskStartTime;
 
     ////////////////////////////////////////////////////////////
@@ -177,7 +170,10 @@ class ProgressBar {
     /// @param showBar Whether to draw the bar (true) or print a single-line status (false).
     ////////////////////////////////////////////////////////////
     void DisplayProgress(
-        double progress, const std::string& label = "", const std::string progInfo = "", bool showBar = true);
+        double progress,
+        const std::string& label = "",
+        const std::string progInfo = "",
+        bool showBar = true);
 
     ////////////////////////////////////////////////////////////
     /// @brief Clears the current batch display block and returns the cursor to its top line.
@@ -193,7 +189,10 @@ class ProgressBar {
     /// @param statistics Per-decoder/circuit statistics to include below the bar.
     ////////////////////////////////////////////////////////////
     void DisplayBatchProgress(
-        double progress, const std::string& label, const std::string& progInfo, const ProgressStats& statistics);
+        double progress,
+        const std::string& label,
+        const std::string& progInfo,
+        const ProgressStats& statistics);
 
     ////////////////////////////////////////////////////////////
     /// @brief Formats per-decoder/circuit statistics as table rows.
@@ -202,8 +201,7 @@ class ProgressBar {
     /// @param sharedInfo Shared summary text updated for the rendered statistics block.
     /// @return Formatted table lines. Empty when no statistics are provided.
     ////////////////////////////////////////////////////////////
-    std::vector<std::string> DisplayBatchStatistics(
-        const ProgressStats& statistics, std::string& sharedInfo);
+    std::vector<std::string> DisplayBatchStatistics(const ProgressStats& statistics, std::string& sharedInfo);
 
     ////////////////////////////////////////////////////////////
     /// @brief Converts a numeric status code to the status label shown in batch tables.
@@ -211,8 +209,7 @@ class ProgressBar {
     /// @param status Numeric status code to render.
     /// @return Human-readable status label.
     ////////////////////////////////////////////////////////////
-    static std::string StatusLabel(
-        double status);
+    static std::string StatusLabel(double status);
 
     ////////////////////////////////////////////////////////////
     /// @brief Formats a stat value for display in a batch table cell.
@@ -221,9 +218,7 @@ class ProgressBar {
     /// @param key Statistic key to format.
     /// @return Formatted value, or an empty string when the key is absent.
     ////////////////////////////////////////////////////////////
-    static std::string FormatStatValue(
-        const std::unordered_map<std::string, double>& stats,
-        const std::string& key);
+    static std::string FormatStatValue(const std::unordered_map<std::string, double>& stats, const std::string& key);
 
     ////////////////////////////////////////////////////////////
     /// @brief Appends a left-aligned value padded to a fixed table-column width.
@@ -232,10 +227,7 @@ class ProgressBar {
     /// @param value Cell value to append.
     /// @param width Minimum table-column width.
     ////////////////////////////////////////////////////////////
-    static void AppendPadded(
-        std::ostringstream& stream,
-        const std::string& value,
-        std::size_t width);
+    static void AppendPadded(std::ostringstream& stream, const std::string& value, std::size_t width);
 };
 
 #endif  // PROGRESS_BAR_HPP

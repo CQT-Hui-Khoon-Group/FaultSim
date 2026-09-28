@@ -2,12 +2,15 @@
 /// @file test_quest_link.cpp
 /// @brief Smoke test that FaultSim links against QuEST (FetchContent).
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Creates a small QuEST-backed state to verify that the configured dependency
+/// links and runs through the test executable. Detailed backend behavior is
+/// covered by the statevector and density-matrix suites.
+///
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
 #include <gtest/gtest.h>
-
 #include <quest.h>
 
 ////////////////////////////////////////////////////////////

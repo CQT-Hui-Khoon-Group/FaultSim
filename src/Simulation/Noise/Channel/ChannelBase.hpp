@@ -8,7 +8,7 @@
 /// generation, stabilizer decomposition via convex and mixed-integer programming, and optimized sampling
 /// distribution construction for precise quantum noise description and analysis.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -18,27 +18,22 @@
 #include <Simulation/Numerics/Statistics.hpp>
 #include <Simulation/Utility/Utility.hpp>
 
-#include "ChannelCalculations.hpp"
-
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wclass-memaccess"
-#include <Eigen/Dense>
-#include <unsupported/Eigen/KroneckerProduct>
-#include <unsupported/Eigen/MatrixFunctions>
-#pragma GCC diagnostic pop
 #include <ClpSimplex.hpp>
 #include <CoinPackedMatrix.hpp>
 #include <CoinPackedVector.hpp>
-#include <cmath>
+#include <Eigen/Dense>
 #include <array>
+#include <cmath>
 #include <complex>
 #include <cstddef>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <glpk.h>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <random>
 #include <sstream>
@@ -46,16 +41,22 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <unsupported/Eigen/KroneckerProduct>
+#include <unsupported/Eigen/MatrixFunctions>
 #include <vector>
+
+#include "ChannelCalculations.hpp"
+
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wclass-memaccess"
+#pragma GCC diagnostic pop
 
 ////////////////////////////////////////////////////////////
 /// @brief Directory path for persisted channel cache resources.
 ///
 /// @return Path to the channel resource directory.
 ////////////////////////////////////////////////////////////
-inline std::filesystem::path GetChannelDir() {
-  return RESOURCES_PATH / "Noise/Channels";
-}
+std::filesystem::path GetChannelDir();
 
 ////////////////////////////////////////////////////////////
 /// @struct StableChannelDistributionRegion
@@ -71,27 +72,26 @@ inline std::filesystem::path GetChannelDir() {
 /// stable reference cannot cover the complete interval.
 ////////////////////////////////////////////////////////////
 struct StableChannelDistributionRegion {
-  ////////////////////////////////////////////////////////////
-  /// @brief Inclusive lower canonical WRST-infidelity lane.
-  ////////////////////////////////////////////////////////////
-  std::int64_t minimumChannelInfidelityLane = 0;
+    ////////////////////////////////////////////////////////////
+    /// @brief Inclusive lower canonical WRST-infidelity lane.
+    ////////////////////////////////////////////////////////////
+    std::int64_t minimumChannelInfidelityLane = 0;
 
-  ////////////////////////////////////////////////////////////
-  /// @brief Exclusive upper canonical WRST-infidelity lane.
-  ////////////////////////////////////////////////////////////
-  std::int64_t maximumChannelInfidelityLaneExclusive = 0;
+    ////////////////////////////////////////////////////////////
+    /// @brief Exclusive upper canonical WRST-infidelity lane.
+    ////////////////////////////////////////////////////////////
+    std::int64_t maximumChannelInfidelityLaneExclusive = 0;
 
-  ////////////////////////////////////////////////////////////
-  /// @brief Canonical lane represented by @c referenceDistribution.
-  ////////////////////////////////////////////////////////////
-  std::int64_t referenceChannelInfidelityLane = 0;
+    ////////////////////////////////////////////////////////////
+    /// @brief Canonical lane represented by @c referenceDistribution.
+    ////////////////////////////////////////////////////////////
+    std::int64_t referenceChannelInfidelityLane = 0;
 
-  ////////////////////////////////////////////////////////////
-  /// @brief Exact signed stabilizer-channel decomposition used
-  ///        as the restricted basis throughout this region.
-  ////////////////////////////////////////////////////////////
-  std::unordered_map<std::string, double>
-      referenceDistribution;
+    ////////////////////////////////////////////////////////////
+    /// @brief Exact signed stabilizer-channel decomposition used
+    ///        as the restricted basis throughout this region.
+    ////////////////////////////////////////////////////////////
+    std::unordered_map<std::string, double> referenceDistribution;
 };
 
 ////////////////////////////////////////////////////////////
@@ -110,9 +110,7 @@ class ChannelBase {
     /// @param channelIdentifier The identifier for the channel.
     /// @param noiseRange Configured physical noise-parameter range used by channel-strength solvers.
     ////////////////////////////////////////////////////////////
-    ChannelBase(
-        const std::string& channelIdentifier,
-        const std::tuple<double, double, std::size_t>& noiseRange);
+    ChannelBase(const std::string& channelIdentifier, const std::tuple<double, double, std::size_t>& noiseRange);
 
     ////////////////////////////////////////////////////////////
     /// @brief Virtual destructor for ChannelBase.
@@ -132,9 +130,7 @@ class ChannelBase {
     /// @param numQubits The number of qubits in the channel.
     /// @return A vector of Kraus operators as complex matrices.
     ////////////////////////////////////////////////////////////
-    virtual std::vector<Eigen::MatrixXcd> GetKrausOperators(
-        double channelInfidelity,
-        std::size_t numQubits) const;
+    virtual std::vector<Eigen::MatrixXcd> GetKrausOperators(double channelInfidelity, std::size_t numQubits) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Computes the Pauli Transfer Matrix (PTM) for a quantum channel.
@@ -148,9 +144,7 @@ class ChannelBase {
     /// @param numQubits The number of qubits in the channel.
     /// @return The Pauli Transfer Matrix (PTM) as an Eigen::MatrixXd with dimension d^2 x d^2.
     ////////////////////////////////////////////////////////////
-    Eigen::MatrixXd GetPauliTransferMatrix(
-        double channelInfidelity,
-        std::size_t numQubits) const;
+    Eigen::MatrixXd GetPauliTransferMatrix(double channelInfidelity, std::size_t numQubits) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves the quasi-distribution for a specified canonical WRST channel infidelity.
@@ -187,8 +181,7 @@ class ChannelBase {
     /// @throws std::invalid_argument If @p numQubits is not one or two.
     /// @throws std::runtime_error If valid regions cannot be constructed or saved.
     ////////////////////////////////////////////////////////////
-    const std::vector<StableChannelDistributionRegion>&
-    GetStableChannelDistributionRegions(
+    const std::vector<StableChannelDistributionRegion>& GetStableChannelDistributionRegions(
         std::size_t numQubits,
         double maximumChannelInfidelity = 1e-1) const;
 
@@ -227,9 +220,21 @@ class ChannelBase {
     /// @brief Reports unitary capability declared by the channel implementation.
     ///
     /// The base implementation returns false; it does not inspect Kraus operators.
+    ///
     /// @return True only when a derived override declares unitary behavior.
     ////////////////////////////////////////////////////////////
     virtual bool IsUnitary() const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns the upper endpoint used by strength calibration and sampling-region construction.
+    ///
+    /// Defaults to pi for unitary channels and one otherwise. Channels with a
+    /// different strength coordinate override this bound.
+    ///
+    /// @param numQubits Number of qubits acted on by the channel.
+    /// @return Maximum supported scalar strength.
+    ////////////////////////////////////////////////////////////
+    virtual double GetMaximumStrength(std::size_t numQubits) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns whether the nonidentity sampling distribution is independent
@@ -242,8 +247,7 @@ class ChannelBase {
     /// @return True when conditioning on a nonidentity outcome removes all
     ///         physical-metric dependence.
     ////////////////////////////////////////////////////////////
-    virtual bool HasParameterIndependentConditionalDistribution(
-        std::size_t numQubits) const;
+    virtual bool HasParameterIndependentConditionalDistribution(std::size_t numQubits) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves a cached QuEST Kraus map for direct density-matrix evolution.
@@ -256,22 +260,32 @@ class ChannelBase {
     /// @param numQubits Number of qubits acted on by the channel.
     /// @return Cached QuEST Kraus map.
     ////////////////////////////////////////////////////////////
-    const KrausMap& GetQuestKrausMap(
-        double channelInfidelity,
-        std::size_t numQubits) const;
+    const KrausMap& GetQuestKrausMap(double channelInfidelity, std::size_t numQubits) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Retrieves cached QuEST matrices for a trace-preserving Kraus channel.
+    ///
+    /// Preserves operator ordering and validates finite entries, dimensions and completeness
+    /// once on construction. Shared matrix owners may outlive cache clearing; the returned
+    /// vector reference is invalidated when this channel's cache is cleared.
+    ///
+    /// @param channelInfidelity Canonical WRST infidelity identifying the channel.
+    /// @param numQubits Number of channel target qubits.
+    /// @return Cached owning pointers to immutable Kraus matrices.
+    /// @throws std::runtime_error If the Kraus representation is invalid.
+    ////////////////////////////////////////////////////////////
+    const std::vector<std::shared_ptr<CompMatr>>& GetQuestKrausMatrices(double channelInfidelity, std::size_t numQubits) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves a cached QuEST dense matrix for unitary direct evolution.
     ///
-    /// Builds a general @c CompMatr from the channel's single Kraus operator on first use.
+    /// Uses @c GetQuestKrausMatrices and requires exactly one operator.
     ///
     /// @param channelInfidelity Canonical WRST channel infidelity used to retrieve/build the unitary.
     /// @param numQubits Number of target qubits for the matrix.
     /// @return Cached QuEST dense matrix.
     ////////////////////////////////////////////////////////////
-    const CompMatr& GetQuestCompMatr(
-        double channelInfidelity,
-        std::size_t numQubits) const;
+    const CompMatr& GetQuestCompMatr(double channelInfidelity, std::size_t numQubits) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Clears in-memory Kraus-derived caches.
@@ -312,9 +326,7 @@ class ChannelBase {
     /// @param numQubits The number of qubits in the channel.
     /// @return A vector of Kraus operators as complex matrices.
     ////////////////////////////////////////////////////////////
-    virtual std::vector<Eigen::MatrixXcd> GenerateKrausOperators(
-        double channelStrength,
-        std::size_t numQubits) const = 0;
+    virtual std::vector<Eigen::MatrixXcd> GenerateKrausOperators(double channelStrength, std::size_t numQubits) const = 0;
 
     ////////////////////////////////////////////////////////////
     /// @brief Computes Kraus operators for a specified target channel infidelity.
@@ -348,9 +360,7 @@ class ChannelBase {
     /// @throws std::invalid_argument If the target lies outside @f$[0,1]@f$.
     /// @throws std::runtime_error If the target is unreachable or resolution fails.
     ////////////////////////////////////////////////////////////
-    virtual double ComputeChannelStrengthAtTargetInfidelity(
-        double targetInfidelity,
-        std::size_t numQubits) const;
+    virtual double ComputeChannelStrengthAtTargetInfidelity(double targetInfidelity, std::size_t numQubits) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Computes the channel strength at a given target average infidelity.
@@ -364,9 +374,7 @@ class ChannelBase {
     /// @throws std::invalid_argument If the target lies outside @f$[0,1]@f$.
     /// @throws std::runtime_error If the target is unreachable or resolution fails.
     ////////////////////////////////////////////////////////////
-    virtual double ComputeChannelStrengthAtTargetAverageInfidelity(
-        double targetInfidelity,
-        std::size_t numQubits) const;
+    virtual double ComputeChannelStrengthAtTargetAverageInfidelity(double targetInfidelity, std::size_t numQubits) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Resolves a configured physical noise parameter to the WRST key used by channel caches.
@@ -392,9 +400,7 @@ class ChannelBase {
     /// @param numQubits The number of qubits in the channel.
     /// @return The channel strength that produces the specified infidelity.
     ////////////////////////////////////////////////////////////
-    double GetStrength(
-        double infidelity,
-        std::size_t numQubits) const;
+    double GetStrength(double infidelity, std::size_t numQubits) const;
 
   protected:
     ////////////////////////////////////////////////////////////
@@ -443,9 +449,7 @@ class ChannelBase {
     /// @param numQubits The number of qubits in the channel.
     /// @return A vector of Kraus operators as complex matrices.
     ////////////////////////////////////////////////////////////
-    std::vector<Eigen::MatrixXcd> LoadKrausFromFile(
-        double channelInfidelity,
-        std::size_t numQubits) const;
+    std::vector<Eigen::MatrixXcd> LoadKrausFromFile(double channelInfidelity, std::size_t numQubits) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Saves Kraus operators to a file for caching.
@@ -458,10 +462,7 @@ class ChannelBase {
     /// @param numQubits The number of qubits in the channel.
     /// @param krausOps Kraus operators to save as complex matrices.
     ////////////////////////////////////////////////////////////
-    void SaveKrausToFile(
-        double channelInfidelity,
-        std::size_t numQubits,
-        const std::vector<Eigen::MatrixXcd>& krausOps) const;
+    void SaveKrausToFile(double channelInfidelity, std::size_t numQubits, const std::vector<Eigen::MatrixXcd>& krausOps) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Loads the Pauli Transfer Matrix (PTM) from a file for a specified canonical WRST channel infidelity.
@@ -474,9 +475,7 @@ class ChannelBase {
     /// @param numQubits The number of qubits in the channel.
     /// @return The Pauli Transfer Matrix as an Eigen::MatrixXd with dimension d^2 x d^2.
     ////////////////////////////////////////////////////////////
-    Eigen::MatrixXd LoadPTMFromFile(
-        double channelInfidelity,
-        std::size_t numQubits) const;
+    Eigen::MatrixXd LoadPTMFromFile(double channelInfidelity, std::size_t numQubits) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Saves the Pauli Transfer Matrix (PTM) to a file for caching.
@@ -489,10 +488,7 @@ class ChannelBase {
     /// @param numQubits The number of qubits in the channel.
     /// @param channelPTM The Pauli Transfer Matrix to save with dimension d^2 x d^2.
     ////////////////////////////////////////////////////////////
-    void SavePTMToFile(
-        double channelInfidelity,
-        std::size_t numQubits,
-        const Eigen::MatrixXd& channelPTM) const;
+    void SavePTMToFile(double channelInfidelity, std::size_t numQubits, const Eigen::MatrixXd& channelPTM) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Loads the quasi-distribution from a file for a specified canonical WRST channel infidelity.
@@ -537,8 +533,7 @@ class ChannelBase {
     /// @param approximationTolerance Relative PTM reconstruction allowance.
     /// @return Cached signed quasi-probability coefficients.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, double>
-    LoadApproximateQuasiDistributionFromFile(
+    std::unordered_map<std::string, double> LoadApproximateQuasiDistributionFromFile(
         double channelInfidelity,
         std::size_t numQubits,
         double approximationTolerance) const;
@@ -601,8 +596,7 @@ class ChannelBase {
     /// @param approximationTolerance Relative PTM reconstruction allowance.
     /// @return Cached nonnegative sampling probabilities.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, double>
-    LoadApproximateSamplingDistributionFromFile(
+    std::unordered_map<std::string, double> LoadApproximateSamplingDistributionFromFile(
         double channelInfidelity,
         std::size_t numQubits,
         double approximationTolerance) const;
@@ -645,8 +639,7 @@ class ChannelBase {
     /// @throws std::invalid_argument If @p numQubits is not one or two.
     /// @throws std::runtime_error If exact contiguous coverage cannot be constructed.
     ////////////////////////////////////////////////////////////
-    std::vector<StableChannelDistributionRegion>
-    ConstructStableChannelDistributionRegions(
+    std::vector<StableChannelDistributionRegion> ConstructStableChannelDistributionRegions(
         std::size_t numQubits,
         double maximumChannelInfidelity = 1e-1) const;
 
@@ -664,8 +657,7 @@ class ChannelBase {
     /// @throws std::runtime_error If the file is absent, malformed, incomplete,
     ///         noncontiguous, or contains an invalid reference decomposition.
     ////////////////////////////////////////////////////////////
-    std::vector<StableChannelDistributionRegion>
-    LoadStableChannelDistributionRegionsFromFile(
+    std::vector<StableChannelDistributionRegion> LoadStableChannelDistributionRegionsFromFile(
         std::size_t numQubits,
         double minimumMaximumChannelInfidelity) const;
 
@@ -725,15 +717,16 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     using QuestCompMatrPtr = std::shared_ptr<CompMatr>;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Channel identifier including normalized channel arguments.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::string channelIdentifier;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Configured range used when searching channel strengths.
+    ///
     /// Low-level channel cache methods still take canonical WRST channel infidelity keys.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::tuple<double, double, std::size_t> channelInfidelityRange;
 
     ////////////////////////////////////////////////////////////
@@ -744,14 +737,17 @@ class ChannelBase {
       /// @brief Saved Kraus-operator payloads.
       ////////////////////////////////////////////////////////////
       Kraus,
+
       ////////////////////////////////////////////////////////////
       /// @brief Saved Pauli-transfer matrices.
       ////////////////////////////////////////////////////////////
       PTM,
+
       ////////////////////////////////////////////////////////////
       /// @brief Saved quasi-distributions.
       ////////////////////////////////////////////////////////////
       QuasiDistribution,
+
       ////////////////////////////////////////////////////////////
       /// @brief Saved sampling distributions.
       ////////////////////////////////////////////////////////////
@@ -770,24 +766,31 @@ class ChannelBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Immutable indexes and their source bytes for one channel-cache directory.
+    ///
+    /// Membership records which payloads may be loaded; it does not own their matrices
+    /// or distributions. Per-instance overrides track later writes and failed loads
+    /// without mutating a snapshot shared with other channel instances.
     ////////////////////////////////////////////////////////////
     struct ChannelCacheIndexes {
-      ////////////////////////////////////////////////////////////
-      /// @brief Payload indexes in CacheIndex order.
-      ////////////////////////////////////////////////////////////
-      std::array<CacheMembership, 4> membership;
-      ////////////////////////////////////////////////////////////
-      /// @brief Persisted strength values indexed by arity and canonical infidelity lane.
-      ////////////////////////////////////////////////////////////
-      std::unordered_map<std::size_t, std::unordered_map<std::int64_t, double>> strengths;
-      ////////////////////////////////////////////////////////////
-      /// @brief Exact contents of the four membership files followed by the strength file.
-      ////////////////////////////////////////////////////////////
-      std::array<std::string, 5> serializedFiles;
+        ////////////////////////////////////////////////////////////
+        /// @brief Payload indexes in CacheIndex order.
+        ////////////////////////////////////////////////////////////
+        std::array<CacheMembership, 4> membership;
+
+        ////////////////////////////////////////////////////////////
+        /// @brief Persisted strength values indexed by arity and canonical infidelity lane.
+        ////////////////////////////////////////////////////////////
+        std::unordered_map<std::size_t, std::unordered_map<std::int64_t, double>> strengths;
+
+        ////////////////////////////////////////////////////////////
+        /// @brief Exact contents of the four membership files followed by the strength file.
+        ////////////////////////////////////////////////////////////
+        std::array<std::string, 5> serializedFiles;
     };
 
     ////////////////////////////////////////////////////////////
     /// @brief Tests local membership overrides before the shared disk index.
+    ///
     /// @param index Payload index to query.
     /// @param numQubits Channel arity.
     /// @param infidelityLane Quantized canonical channel infidelity.
@@ -797,6 +800,7 @@ class ChannelBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Updates payload membership for this instance without changing the shared snapshot.
+    ///
     /// @param index Payload index to update.
     /// @param numQubits Channel arity.
     /// @param infidelityLane Quantized canonical channel infidelity.
@@ -806,13 +810,15 @@ class ChannelBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Clears this instance's index snapshot, overrides, and locally resolved strengths.
-    /// @details Does not delete files or clear operator/distribution payload caches.
+    ///
+    /// Does not delete files or clear operator/distribution payload caches.
     ////////////////////////////////////////////////////////////
     void ClearCacheIndexes() const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Shared disk-index snapshot captured during construction, or null before loading/after clearing.
-    /// @details Later disk writes do not mutate this snapshot; instance-local overrides track local changes.
+    ///
+    /// Later disk writes do not mutate this snapshot; instance-local overrides track local changes.
     ////////////////////////////////////////////////////////////
     mutable std::shared_ptr<const ChannelCacheIndexes> sharedCacheIndexes;
 
@@ -821,87 +827,93 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     mutable std::array<CacheMembershipOverrides, 4> cacheMembershipOverrides;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Cached Kraus operator payloads.
+    ///
     /// Maps qubit count -> infidelity lane -> Kraus operators.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     mutable std::unordered_map<std::size_t, std::unordered_map<std::int64_t, std::vector<Eigen::MatrixXcd>>> cachedKrausOperators;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Cached QuEST KrausMap payloads.
+    ///
     /// Maps qubit count -> infidelity lane -> owned QuEST KrausMap.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     mutable std::unordered_map<std::size_t, std::unordered_map<std::int64_t, QuestKrausMapPtr>> cachedQuestKrausMaps;
 
-    ///////////////////////////////////////////
-    /// @brief Cached QuEST CompMatr payloads for unitary channels.
-    /// Maps qubit count -> infidelity lane -> owned QuEST CompMatr.
-    ///////////////////////////////////////////
-    mutable std::unordered_map<std::size_t, std::unordered_map<std::int64_t, QuestCompMatrPtr>> cachedQuestCompMatrs;
+    ////////////////////////////////////////////////////////////
+    /// @brief Cached ordered QuEST Kraus matrices for direct statevector evolution.
+    ///
+    /// Maps qubit count -> infidelity lane -> shared, immutable operator matrices.
+    ////////////////////////////////////////////////////////////
+    mutable std::unordered_map<std::size_t, std::unordered_map<std::int64_t, std::vector<QuestCompMatrPtr>>> cachedQuestKrausMatrices;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Cached sampling-distribution payloads.
+    ///
     /// Maps qubit count -> infidelity lane -> operation probabilities.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     mutable std::unordered_map<std::size_t, std::unordered_map<std::int64_t, std::unordered_map<std::string, double>>> cachedSamplingDistributions;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Approximate quasi-distributions keyed by tolerance, arity, and infidelity lane.
-    ///////////////////////////////////////////
-    mutable std::unordered_map<std::int64_t,
-        std::unordered_map<std::size_t,
-            std::unordered_map<std::int64_t,
-                std::unordered_map<std::string, double>>>>
-        cachedApproximateQuasiDistributions;
+    ////////////////////////////////////////////////////////////
+    mutable std::unordered_map<
+        std::int64_t,
+        std::unordered_map<std::size_t, std::unordered_map<std::int64_t, std::unordered_map<std::string, double>>>> cachedApproximateQuasiDistributions;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Approximate sampling distributions keyed by tolerance, arity, and infidelity lane.
-    ///////////////////////////////////////////
-    mutable std::unordered_map<std::int64_t,
-        std::unordered_map<std::size_t,
-            std::unordered_map<std::int64_t,
-                std::unordered_map<std::string, double>>>>
-        cachedApproximateSamplingDistributions;
+    ////////////////////////////////////////////////////////////
+    mutable std::unordered_map<
+        std::int64_t,
+        std::unordered_map<std::size_t, std::unordered_map<std::int64_t, std::unordered_map<std::string, double>>>> cachedApproximateSamplingDistributions;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Cached stable quasi-distribution regions keyed by channel arity.
     ///
     /// Each vector is ordered by its inclusive lower lane and forms a
     /// nonoverlapping partition of the validated WRST-infidelity domain.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     mutable std::unordered_map<std::size_t, std::vector<StableChannelDistributionRegion>> cachedStableChannelDistributionRegions;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Per-instance channel strengths, overriding values in the shared disk snapshot.
+    ///
     /// Maps qubit count to canonical infidelity lane to channel strength.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     mutable std::unordered_map<std::size_t, std::unordered_map<std::int64_t, double>> cachedChannelStrengths;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Cached physical metric values resolved to canonical WRST channel infidelities.
+    ///
     /// Maps physical metric -> qubit count -> metric-value lane -> WRST channel infidelity.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     mutable std::unordered_map<std::string, std::unordered_map<std::size_t, std::unordered_map<std::int64_t, double>>> cachedResolvedChannelInfidelities;
 
   private:
     ////////////////////////////////////////////////////////////
     /// @brief Reads the five index files and reuses the last parsed snapshot when bytes match.
+    ///
+    /// Serializes reads with in-process index writes. Missing files supply empty indexes.
+    /// Every call reads the files; matching bytes reuse parsing results, not file reads.
+    /// Live instances retain their prior snapshots. File-open and read failures throw.
+    ///
     /// @param directory Channel-cache directory, resolved before comparison.
     /// @return Immutable parsed indexes; membership files precede the strength file.
-    /// @details Serializes reads with in-process index writes. Missing files supply empty indexes.
-    ///          Every call reads the files; matching bytes reuse parsing results, not file reads.
-    ///          Live instances retain their prior snapshots. File-open and read failures throw.
     ////////////////////////////////////////////////////////////
     static std::shared_ptr<const ChannelCacheIndexes> LoadCacheIndexes(const std::filesystem::path& directory);
 
     ////////////////////////////////////////////////////////////
     /// @brief Parses native binary index records into an immutable snapshot.
+    ///
+    /// Membership records contain uint64 arity and double infidelity; strength records
+    /// append a double strength. Infidelities are quantized with QuantizeDouble.
+    /// Duplicate strengths use the last record. Incomplete membership tails are ignored;
+    /// incomplete strength records throw rather than publishing an undefined value.
+    ///
     /// @param serializedFiles Four membership files followed by the strength file.
     /// @return Parsed indexes retaining their source bytes for exact reuse checks.
-    /// @details Membership records contain uint64 arity and double infidelity; strength records
-    ///          append a double strength. Infidelities are quantized with QuantizeDouble.
-    ///          Duplicate strengths use the last record. Incomplete membership tails are ignored;
-    ///          incomplete strength records throw rather than publishing an undefined value.
     ////////////////////////////////////////////////////////////
     static std::shared_ptr<const ChannelCacheIndexes> ParseCacheIndexes(std::array<std::string, 5> serializedFiles);
 };
@@ -920,49 +932,32 @@ double ChannelBase::SolveMonotoneChannelMetric(
     double allowedError,
     MetricEvaluator&& evaluateMetric,
     const std::string& errorContext) const {
-  if (!std::isfinite(targetMetric) ||
-      targetMetric < 0.0) {
-    throw std::invalid_argument(
-        errorContext +
-        ": target metric must be finite and nonnegative.");
+  if (!std::isfinite(targetMetric) || targetMetric < 0.0) {
+    throw std::invalid_argument(errorContext + ": target metric must be finite and nonnegative.");
   }
-  if (!std::isfinite(maximumStrength) ||
-      maximumStrength <= 0.0) {
-    throw std::invalid_argument(
-        errorContext +
-        ": maximum strength must be finite and positive.");
+  if (!std::isfinite(maximumStrength) || maximumStrength <= 0.0) {
+    throw std::invalid_argument(errorContext + ": maximum strength must be finite and positive.");
   }
-  if (!std::isfinite(allowedError) ||
-      allowedError < 0.0) {
-    throw std::invalid_argument(
-        errorContext +
-        ": allowed error must be finite and nonnegative.");
+  if (!std::isfinite(allowedError) || allowedError < 0.0) {
+    throw std::invalid_argument(errorContext + ": allowed error must be finite and nonnegative.");
   }
   if (targetMetric == 0.0) {
     return 0.0;
   }
 
-  std::unordered_map<std::int64_t, std::optional<double>>
-      evaluatedMetrics;
-  const auto Evaluate =
-      [&](double channelStrength) -> std::optional<double> {
-    const double boundedStrength =
-        std::clamp(channelStrength, 0.0, maximumStrength);
-    const std::int64_t strengthLane =
-        QuantizeDouble(boundedStrength);
-    const auto cachedIt =
-        evaluatedMetrics.find(strengthLane);
+  std::unordered_map<std::int64_t, std::optional<double>> evaluatedMetrics;
+  const auto Evaluate = [&](double channelStrength) -> std::optional<double> {
+    const double boundedStrength = std::clamp(channelStrength, 0.0, maximumStrength);
+    const std::int64_t strengthLane = QuantizeDouble(boundedStrength);
+    const auto cachedIt = evaluatedMetrics.find(strengthLane);
     if (cachedIt != evaluatedMetrics.end()) {
       return cachedIt->second;
     }
 
-    std::optional<double> metricValue =
-        evaluateMetric(boundedStrength);
-    if (metricValue.has_value() &&
-        !std::isfinite(metricValue.value())) {
+    std::optional<double> metricValue = evaluateMetric(boundedStrength);
+    if (metricValue.has_value() && !std::isfinite(metricValue.value())) {
       throw std::runtime_error(
-          errorContext +
-          ": metric evaluation returned a nonfinite value at strength " +
+          errorContext + ": metric evaluation returned a nonfinite value at strength " +
           std::to_string(boundedStrength) + ".");
     }
     evaluatedMetrics.emplace(strengthLane, metricValue);
@@ -971,79 +966,51 @@ double ChannelBase::SolveMonotoneChannelMetric(
 
   const std::optional<double> zeroMetric = Evaluate(0.0);
   if (!zeroMetric.has_value()) {
-    throw std::runtime_error(
-        errorContext +
-        ": the channel is not physical at zero strength.");
+    throw std::runtime_error(errorContext + ": the channel is not physical at zero strength.");
   }
   if (zeroMetric.value() > targetMetric + allowedError) {
     throw std::runtime_error(
-        errorContext +
-        ": requested metric " +
-        std::to_string(targetMetric) +
-        " is below the minimum achieved metric " +
+        errorContext + ": requested metric " + std::to_string(targetMetric) + " is below the minimum achieved metric " +
         std::to_string(zeroMetric.value()) + ".");
   }
 
   double lowerStrength = 0.0;
   double lowerMetric = zeroMetric.value();
-  double upperStrength = std::clamp(
-      targetMetric,
-      1e-12,
-      maximumStrength);
+  double upperStrength = std::clamp(targetMetric, 1e-12, maximumStrength);
   double upperMetric = lowerMetric;
   bool targetBracketed = false;
   bool physicalEndpointFound = false;
 
   while (!targetBracketed && !physicalEndpointFound) {
-    const std::optional<double> probeMetric =
-        Evaluate(upperStrength);
+    const std::optional<double> probeMetric = Evaluate(upperStrength);
     if (!probeMetric.has_value()) {
       double physicalStrength = lowerStrength;
       double physicalMetric = lowerMetric;
       double nonphysicalStrength = upperStrength;
 
-      for (std::size_t iteration = 0;
-           iteration < 128;
-           ++iteration) {
-        const double midpoint =
-            physicalStrength +
-            0.5 *
-                (nonphysicalStrength - physicalStrength);
-        if (QuantizeDouble(midpoint) ==
-                QuantizeDouble(physicalStrength) ||
-            QuantizeDouble(midpoint) ==
-                QuantizeDouble(nonphysicalStrength)) {
+      for (std::size_t iteration = 0; iteration < 128; ++iteration) {
+        const double midpoint = physicalStrength + 0.5 * (nonphysicalStrength - physicalStrength);
+        if (QuantizeDouble(midpoint) == QuantizeDouble(physicalStrength) ||
+            QuantizeDouble(midpoint) == QuantizeDouble(nonphysicalStrength)) {
           break;
         }
 
-        const std::optional<double> midpointMetric =
-            Evaluate(midpoint);
+        const std::optional<double> midpointMetric = Evaluate(midpoint);
         if (!midpointMetric.has_value()) {
           nonphysicalStrength = midpoint;
           continue;
         }
-        if (midpointMetric.value() + allowedError <
-            physicalMetric) {
-          throw std::runtime_error(
-              errorContext +
-              ": metric decreased while locating the physical endpoint.");
+        if (midpointMetric.value() + allowedError < physicalMetric) {
+          throw std::runtime_error(errorContext + ": metric decreased while locating the physical endpoint.");
         }
 
         physicalStrength = midpoint;
         physicalMetric = midpointMetric.value();
-        if (std::abs(
-                physicalMetric -
-                targetMetric) <= allowedError) {
-          const std::optional<double> finalMetric =
-              evaluateMetric(physicalStrength);
-          if (!finalMetric.has_value() ||
-              !std::isfinite(finalMetric.value()) ||
-              std::abs(
-                  finalMetric.value() -
-                  targetMetric) > allowedError) {
-            throw std::runtime_error(
-                errorContext +
-                ": physical-endpoint result failed final validation.");
+        if (std::abs(physicalMetric - targetMetric) <= allowedError) {
+          const std::optional<double> finalMetric = evaluateMetric(physicalStrength);
+          if (!finalMetric.has_value() || !std::isfinite(finalMetric.value()) ||
+              std::abs(finalMetric.value() - targetMetric) > allowedError) {
+            throw std::runtime_error(errorContext + ": physical-endpoint result failed final validation.");
           }
           return physicalStrength;
         }
@@ -1064,24 +1031,14 @@ double ChannelBase::SolveMonotoneChannelMetric(
     }
 
     if (probeMetric.value() + allowedError < lowerMetric) {
-      throw std::runtime_error(
-          errorContext +
-          ": metric decreased while expanding the strength bracket.");
+      throw std::runtime_error(errorContext + ": metric decreased while expanding the strength bracket.");
     }
     upperMetric = probeMetric.value();
-    if (std::abs(
-            upperMetric -
-            targetMetric) <= allowedError) {
-      const std::optional<double> finalMetric =
-          evaluateMetric(upperStrength);
-      if (!finalMetric.has_value() ||
-          !std::isfinite(finalMetric.value()) ||
-          std::abs(
-              finalMetric.value() -
-              targetMetric) > allowedError) {
-        throw std::runtime_error(
-            errorContext +
-            ": expanded-bracket result failed final validation.");
+    if (std::abs(upperMetric - targetMetric) <= allowedError) {
+      const std::optional<double> finalMetric = evaluateMetric(upperStrength);
+      if (!finalMetric.has_value() || !std::isfinite(finalMetric.value()) ||
+          std::abs(finalMetric.value() - targetMetric) > allowedError) {
+        throw std::runtime_error(errorContext + ": expanded-bracket result failed final validation.");
       }
       return upperStrength;
     }
@@ -1096,119 +1053,72 @@ double ChannelBase::SolveMonotoneChannelMetric(
       physicalEndpointFound = true;
       break;
     }
-    upperStrength = std::min(
-        maximumStrength,
-        2.0 * upperStrength);
+    upperStrength = std::min(maximumStrength, 2.0 * upperStrength);
   }
 
   if (!targetBracketed) {
     throw std::runtime_error(
-        errorContext +
-        ": requested metric " +
-        std::to_string(targetMetric) +
-        " exceeds the maximum achieved metric " +
-        std::to_string(lowerMetric) +
-        " at maximum physical strength " +
-        std::to_string(lowerStrength) + ".");
+        errorContext + ": requested metric " + std::to_string(targetMetric) + " exceeds the maximum achieved metric " +
+        std::to_string(lowerMetric) + " at maximum physical strength " + std::to_string(lowerStrength) + ".");
   }
 
   double lowerResidual = lowerMetric - targetMetric;
   double upperResidual = upperMetric - targetMetric;
-  double bestStrength =
-      std::abs(lowerResidual) <= std::abs(upperResidual)
-          ? lowerStrength
-          : upperStrength;
-  double bestMetric =
-      std::abs(lowerResidual) <= std::abs(upperResidual)
-          ? lowerMetric
-          : upperMetric;
+  double bestStrength = ((std::abs(lowerResidual) <= std::abs(upperResidual)) ? lowerStrength : upperStrength);
+  double bestMetric = ((std::abs(lowerResidual) <= std::abs(upperResidual)) ? lowerMetric : upperMetric);
   double thirdStrength = lowerStrength;
   double thirdResidual = lowerResidual;
   bool hasThirdPoint = false;
 
-  for (std::size_t iteration = 0;
-       iteration < 128;
-       ++iteration) {
-    if (std::abs(bestMetric - targetMetric) <=
-        allowedError) {
+  for (std::size_t iteration = 0; iteration < 128; ++iteration) {
+    if (std::abs(bestMetric - targetMetric) <= allowedError) {
       break;
     }
-    if (QuantizeDouble(lowerStrength) ==
-        QuantizeDouble(upperStrength)) {
+    if (QuantizeDouble(lowerStrength) == QuantizeDouble(upperStrength)) {
       break;
     }
 
-    const double bracketWidth =
-        upperStrength - lowerStrength;
-    double candidateStrength =
-        lowerStrength + 0.5 * bracketWidth;
+    const double bracketWidth = upperStrength - lowerStrength;
+    double candidateStrength = lowerStrength + 0.5 * bracketWidth;
 
     bool interpolationAccepted = false;
-    if (hasThirdPoint &&
-        lowerResidual != upperResidual &&
-        lowerResidual != thirdResidual &&
+    if (hasThirdPoint && lowerResidual != upperResidual && lowerResidual != thirdResidual &&
         upperResidual != thirdResidual) {
-      const double inverseQuadraticStrength =
-          lowerStrength * upperResidual * thirdResidual /
-              ((lowerResidual - upperResidual) *
-               (lowerResidual - thirdResidual)) +
+      const double inverseQuadraticStrength = lowerStrength * upperResidual * thirdResidual /
+              ((lowerResidual - upperResidual) * (lowerResidual - thirdResidual)) +
           upperStrength * lowerResidual * thirdResidual /
-              ((upperResidual - lowerResidual) *
-               (upperResidual - thirdResidual)) +
+              ((upperResidual - lowerResidual) * (upperResidual - thirdResidual)) +
           thirdStrength * lowerResidual * upperResidual /
-              ((thirdResidual - lowerResidual) *
-               (thirdResidual - upperResidual));
+              ((thirdResidual - lowerResidual) * (thirdResidual - upperResidual));
       const double safeguard = 0.1 * bracketWidth;
-      if (std::isfinite(inverseQuadraticStrength) &&
-          inverseQuadraticStrength >
-              lowerStrength + safeguard &&
-          inverseQuadraticStrength <
-              upperStrength - safeguard) {
+      if (std::isfinite(inverseQuadraticStrength) && inverseQuadraticStrength > lowerStrength + safeguard &&
+          inverseQuadraticStrength < upperStrength - safeguard) {
         candidateStrength = inverseQuadraticStrength;
         interpolationAccepted = true;
       }
     }
 
-    const double residualDifference =
-        upperResidual - lowerResidual;
-    if (!interpolationAccepted &&
-        std::isfinite(residualDifference) &&
-        std::abs(residualDifference) >
-            std::numeric_limits<double>::epsilon()) {
-      const double interpolatedStrength =
-          upperStrength -
-          upperResidual * bracketWidth /
-              residualDifference;
+    const double residualDifference = upperResidual - lowerResidual;
+    if (!interpolationAccepted && std::isfinite(residualDifference) &&
+        std::abs(residualDifference) > std::numeric_limits<double>::epsilon()) {
+      const double interpolatedStrength = upperStrength - upperResidual * bracketWidth / residualDifference;
       const double safeguard = 0.1 * bracketWidth;
-      if (std::isfinite(interpolatedStrength) &&
-          interpolatedStrength >
-              lowerStrength + safeguard &&
-          interpolatedStrength <
-              upperStrength - safeguard) {
+      if (std::isfinite(interpolatedStrength) && interpolatedStrength > lowerStrength + safeguard &&
+          interpolatedStrength < upperStrength - safeguard) {
         candidateStrength = interpolatedStrength;
       }
     }
 
-    const std::optional<double> candidateMetric =
-        Evaluate(candidateStrength);
+    const std::optional<double> candidateMetric = Evaluate(candidateStrength);
     if (!candidateMetric.has_value()) {
-      throw std::runtime_error(
-          errorContext +
-          ": bracket refinement encountered a nonphysical interior strength.");
+      throw std::runtime_error(errorContext + ": bracket refinement encountered a nonphysical interior strength.");
     }
-    if (candidateMetric.value() + allowedError <
-            lowerMetric ||
-        candidateMetric.value() - allowedError >
-            upperMetric) {
-      throw std::runtime_error(
-          errorContext +
-          ": metric evaluation violated the required monotone bracket.");
+    if (candidateMetric.value() + allowedError < lowerMetric || candidateMetric.value() - allowedError > upperMetric) {
+      throw std::runtime_error(errorContext + ": metric evaluation violated the required monotone bracket.");
     }
 
-    const double candidateResidual =
-        candidateMetric.value() - targetMetric;
-    if (std::abs(candidateResidual) <
-        std::abs(bestMetric - targetMetric)) {
+    const double candidateResidual = candidateMetric.value() - targetMetric;
+    if (std::abs(candidateResidual) < std::abs(bestMetric - targetMetric)) {
       bestStrength = candidateStrength;
       bestMetric = candidateMetric.value();
     }
@@ -1230,27 +1140,101 @@ double ChannelBase::SolveMonotoneChannelMetric(
     }
   }
 
-  const std::optional<double> finalMetric =
-      evaluateMetric(bestStrength);
+  const std::optional<double> finalMetric = evaluateMetric(bestStrength);
   if (!finalMetric.has_value()) {
-    throw std::runtime_error(
-        errorContext +
-        ": resolved strength is not physical during final validation.");
+    throw std::runtime_error(errorContext + ": resolved strength is not physical during final validation.");
   }
-  if (!std::isfinite(finalMetric.value()) ||
-      std::abs(finalMetric.value() - targetMetric) >
-          allowedError) {
+  if (!std::isfinite(finalMetric.value()) || std::abs(finalMetric.value() - targetMetric) > allowedError) {
     throw std::runtime_error(
-        errorContext +
-        ": bracketed solve failed to resolve target " +
-        std::to_string(targetMetric) +
-        "; achieved " +
-        std::to_string(finalMetric.value()) +
-        " at strength " +
-        std::to_string(bestStrength) + ".");
+        errorContext + ": bracketed solve failed to resolve target " + std::to_string(targetMetric) + "; achieved " +
+        std::to_string(finalMetric.value()) + " at strength " + std::to_string(bestStrength) + ".");
   }
 
   return bestStrength;
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Tests binary64 finiteness without fast-math predicates.
+///
+/// @param value Value to inspect.
+/// @return True unless the exponent denotes infinity or NaN.
+////////////////////////////////////////////////////////////
+bool ChannelBaseIsFiniteChannelDouble(double value);
+
+////////////////////////////////////////////////////////////
+/// @brief Checks normalized nonidentity magnitudes shared by reference construction and loading.
+///
+/// @param distribution Signed coefficients including identity.
+/// @return True for positive finite 1-c_I and finite nonidentity magnitudes at least 1e-12.
+////////////////////////////////////////////////////////////
+bool ChannelBaseHasStableReferenceCoefficientMagnitudes(const std::unordered_map<std::string, double>& distribution);
+
+////////////////////////////////////////////////////////////
+/// @brief Loads a host-binary labeled coefficient map with structural checks.
+///
+/// @param filePath File containing size_t entry count, then size_t label length,
+///        label bytes, and double coefficient for each entry.
+/// @return Unique labels with finite coefficients; no trailing bytes are accepted.
+/// @throws std::runtime_error For I/O errors, oversized fields, or malformed data.
+////////////////////////////////////////////////////////////
+std::unordered_map<std::string, double> ChannelBaseLoadDistributionMap(const std::filesystem::path& filePath);
+
+////////////////////////////////////////////////////////////
+/// @brief Writes a coefficient map to a sibling temporary file, then renames it into place.
+///
+/// @param filePath Destination cache file; parent directories are created as needed.
+/// @param distribution Labels and finite coefficients in the LoadDistributionMap() format.
+/// @throws std::runtime_error For invalid entries or write/rename failures.
+////////////////////////////////////////////////////////////
+void ChannelBaseSaveDistributionMap(
+    const std::filesystem::path& filePath,
+    const std::unordered_map<std::string, double>& distribution);
+
+////////////////////////////////////////////////////////////
+/// @brief Sums absolute nonidentity coefficients normalized by 1-c_I.
+///
+/// @param distribution Signed coefficient map containing identity.
+/// @return Conditional nonidentity L1 norm.
+/// @throws std::runtime_error If identity is missing or 1-c_I is not positive and finite.
+////////////////////////////////////////////////////////////
+double ChannelBaseCalculateDistributionProxyL1(const std::unordered_map<std::string, double>& distribution);
+
+////////////////////////////////////////////////////////////
+/// @brief Finds the upper usable strength by bisection when Kraus generation throws.
+///
+/// @tparam GenerateKrausOperators Callable accepting strength and returning Kraus operators.
+/// @param maximumStrength Candidate upper strength bound; zero must be valid.
+/// @param generateKrausOperators Generator whose exceptions mark unusable strengths.
+/// @return WRST infidelity of the last successfully generated channel.
+////////////////////////////////////////////////////////////
+template <typename GenerateKrausOperators>
+double CalculateMaximumPhysicalChannelInfidelity(
+    double maximumStrength,
+    GenerateKrausOperators&& generateKrausOperators) {
+  double physicalStrength = 0.0;
+  double nonphysicalStrength = maximumStrength;
+  auto physicalKrausOperators = generateKrausOperators(physicalStrength);
+
+  try {
+    physicalKrausOperators = generateKrausOperators(maximumStrength);
+    physicalStrength = maximumStrength;
+  } catch (const std::exception&) {
+    for (std::size_t iteration = 0; iteration < 128; ++iteration) {
+      const double midpoint = physicalStrength + 0.5 * (nonphysicalStrength - physicalStrength);
+      if (QuantizeDouble(midpoint) == QuantizeDouble(physicalStrength) ||
+          QuantizeDouble(midpoint) == QuantizeDouble(nonphysicalStrength)) {
+        break;
+      }
+
+      try {
+        physicalKrausOperators = generateKrausOperators(midpoint);
+        physicalStrength = midpoint;
+      } catch (const std::exception&) {
+        nonphysicalStrength = midpoint;
+      }
+    }
+  }
+
+  return CalculateChannelInfidelity(physicalKrausOperators);
+}
 #endif  // CHANNEL_BASE_HPP

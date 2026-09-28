@@ -7,7 +7,7 @@
 /// management for FaultSim simulations. It provides a unified interface for
 /// configuring all simulation parameters.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -26,57 +26,34 @@ std::filesystem::path LOGGING_PATH = "Logging";
 bool RESET_CACHE = false;
 std::unordered_set<std::string> CLEAR_DATA_TARGETS;
 
-std::string RemoveAllWhitespace(
-    const std::string& input) {
+std::string RemoveAllWhitespace(const std::string& input) {
   return RemoveWhitespace(input);
 }
 
-std::string ConvertStringToUppercase(
-    const std::string& input) {
+std::string ConvertStringToUppercase(const std::string& input) {
   std::string output = input;
   std::transform(
-      output.begin(),
-      output.end(),
-      output.begin(),
-      [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+      output.begin(), output.end(), output.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
   return output;
 }
 
-template <typename T>
-void stringToVector(
-    const std::string& str,
-    std::vector<T>& vec) {
-  vec.clear();
-  std::stringstream stream(str);
-  std::string tempStr;
-
-  while (std::getline(stream, tempStr, ',')) {
-    tempStr = RemoveWhitespace(tempStr);
-    T temp;
-    if constexpr (std::is_same_v<T, bool>) {
-      temp = stringToBool(tempStr);
-    } else {
-      std::stringstream(tempStr) >> temp;
-    }
-    vec.push_back(temp);
-  }
-}
-
-bool stringToBool(
-    const std::string& str) {
+bool stringToBool(const std::string& str) {
   return str == "true" || str == "yes" || str == "Yes" || str == "True";
 }
 
-Configurator::Configurator(
-    int argc,
-    char** argv) {
+Configurator::Configurator(int argc, char** argv) {
   argparse::ArgumentParser program(PROGRAM_NAME, VERSION);
 
   program.add_description("General-purpose simulation of noisy Clifford circuits and fault-tolerance protocols.");
-  program.add_epilog("______          _ _   _____ _           \n|  ___|        | | | /  ___(_)          \n| |_ __ _ _   _| | |_\\ `--. _ _ __ ___  \n|  _/ _` | | | | | __|`--. \\ | '_ ` _ \\ \n| || (_| | |_| | | |_/\\__/ / | | | | | |\n\\_| \\__,_|\\__,_|_|\\__\\____/|_|_| |_| |_|");
+  program.add_epilog(
+      "______          _ _   _____ _           \n|  ___|        | | | /  ___(_)          \n| |_ __ _ _   _| | |_\\ "
+      "`--. _ _ __ ___  \n|  _/ _` | | | | | __|`--. \\ | '_ ` _ \\ \n| || (_| | |_| | | |_/\\__/ / | | | | | |\n\\_| "
+      "\\__,_|\\__,_|_|\\__\\____/|_|_| |_| |_|");
 
   program.add_argument("CONFIG_FILE")
-      .help("The path to a configuration file. Parameter values specified through command line arguments will take priority over values specified from the provided config file.")
+      .help(
+          "The path to a configuration file. Parameter values specified through command line arguments will take "
+          "priority over values specified from the provided config file.")
       .default_value(DEFAULT_CONFIG_FILE);
 
   program.add_argument("-e", "--encodings")
@@ -84,7 +61,7 @@ Configurator::Configurator(
       .nargs(argparse::nargs_pattern::at_least_one);
 
   program.add_argument("-sf", "--sweep-factors")
-      .help("The factors of the simulation to sweep over when visualizing data.")
+      .help("The factors to visualize; CircuitDiagrams(N) limits saved trial replays (default 10).")
       .nargs(argparse::nargs_pattern::at_least_one);
 
   program.add_argument("-c", "--circuit-configs")
@@ -126,14 +103,11 @@ Configurator::Configurator(
       .nargs(1)
       .scan<'g', double>();
 
-  program.add_argument("-rd", "--result-dir")
-      .help("The path to an output directory for collated results and plots.");
+  program.add_argument("-rd", "--result-dir").help("The path to an output directory for collated results and plots.");
 
-  program.add_argument("-dd", "--data-dir")
-      .help("The path to an output directory for simulation results.");
+  program.add_argument("-dd", "--data-dir").help("The path to an output directory for simulation results.");
 
-  program.add_argument("-ld", "--log-dir")
-      .help("The path to an output directory for simulation logs.");
+  program.add_argument("-ld", "--log-dir").help("The path to an output directory for simulation logs.");
 
   program.add_argument("-sm", "--simulate")
       .help("Flag for running simulations of given parameters.")
@@ -181,14 +155,13 @@ Configurator::Configurator(
       .implicit_value(true);
 
   program.add_argument("-qk", "--quick-simulation")
-      .help("Flag to expedite the simulation by assuming an ECC can correct all errors when there are <=(Distance-1)/2 number of faults present in a given trial.")
+      .help(
+          "Flag to expedite the simulation by assuming an ECC can correct all errors when there are <=(Distance-1)/2 "
+          "number of faults present in a given trial.")
       .nargs(0)
       .implicit_value(true);
 
-  program.add_argument("-p", "--parallel")
-      .help("Flag to parallelize the simulation.")
-      .nargs(0)
-      .implicit_value(true);
+  program.add_argument("-p", "--parallel").help("Flag to parallelize the simulation.").nargs(0).implicit_value(true);
 
   program.add_argument("--clear-cache")
       .help("Flag to clear cached artifacts at startup.")
@@ -214,8 +187,7 @@ Configurator::Configurator(
   configFile = program.get<std::string>("CONFIG_FILE");
   std::ifstream fin(configFile);
   if (!fin) {
-    throw std::runtime_error(
-        "Configurator: unable to open configuration file: " + configFile);
+    throw std::runtime_error("Configurator: unable to open configuration file: " + configFile);
   }
   inipp::Ini<char> ini;
   ini.parse(fin);
@@ -227,8 +199,7 @@ Configurator::Configurator(
     temp.clear();
     inipp::get_value(ini.sections[SECTION_CODE_INIT], "Encodings", temp);
     if (RemoveWhitespace(temp).empty()) {
-      throw std::invalid_argument(
-          "Configurator: CodeInit Encodings must contain at least one identifier.");
+      throw std::invalid_argument("Configurator: CodeInit Encodings must contain at least one identifier.");
     }
     stringToVector(temp, encodings);
   }
@@ -252,18 +223,20 @@ Configurator::Configurator(
         "StratifiedTrialWeight"};
     for (const auto& sweepFactor : sweepFactors) {
       const auto [sweepFactorRoot, sweepFactorAttribute] = ParseParameterizedIdentifier(sweepFactor);
-      if (std::find(
-              physicalSweepFactorRoots.begin(),
-              physicalSweepFactorRoots.end(),
-              sweepFactorRoot) == physicalSweepFactorRoots.end()) {
+      if (sweepFactorRoot == "CircuitDiagrams" && RemoveWhitespace(sweepFactor) != "CircuitDiagrams") {
+        ParseSize(sweepFactorAttribute, "SweepFactors CircuitDiagrams");
+      }
+      if (std::find(physicalSweepFactorRoots.begin(), physicalSweepFactorRoots.end(), sweepFactorRoot) ==
+          physicalSweepFactorRoots.end()) {
         continue;
       }
       if (sweepFactorAttribute.empty()) {
         if (sweepFactor == sweepFactorRoot) {
           continue;
         }
-      } else if (sweepFactor == sweepFactorRoot + "(" + sweepFactorAttribute + ")" &&
-                 (sweepFactorAttribute == "WRST" || sweepFactorAttribute == "AVG")) {
+      } else if (
+          sweepFactor == sweepFactorRoot + "(" + sweepFactorAttribute + ")" &&
+          (sweepFactorAttribute == "WRST" || sweepFactorAttribute == "AVG")) {
         continue;
       }
       throw std::invalid_argument("Unsupported physical sweep factor form: " + sweepFactor);
@@ -276,8 +249,7 @@ Configurator::Configurator(
     temp.clear();
     inipp::get_value(ini.sections[SECTION_CODE_INIT], "Noises", temp);
     if (RemoveWhitespace(temp).empty()) {
-      throw std::invalid_argument(
-          "Configurator: CodeInit Noises must contain at least one identifier.");
+      throw std::invalid_argument("Configurator: CodeInit Noises must contain at least one identifier.");
     }
     stringToVector(temp, noises);
   }
@@ -292,15 +264,13 @@ Configurator::Configurator(
     temp.clear();
     inipp::get_value(ini.sections[SECTION_CODE_INIT], "CircuitLayouts", temp);
     if (RemoveWhitespace(temp).empty()) {
-      throw std::invalid_argument(
-          "Configurator: CodeInit CircuitLayouts must contain at least one identifier.");
+      throw std::invalid_argument("Configurator: CodeInit CircuitLayouts must contain at least one identifier.");
     }
     stringToVector(temp, circuitConfigs);
   }
 
   if (ini.sections[SECTION_CODE_INIT].contains("Metrics")) {
-    throw std::invalid_argument(
-        "Configurator: legacy CodeInit key Metrics is no longer supported. Use LogicalMetric.");
+    throw std::invalid_argument("Configurator: legacy CodeInit key Metrics is no longer supported. Use LogicalMetric.");
   }
   if (ini.sections[SECTION_CODE_SIM].contains("MinChannelInfidelity")) {
     throw std::invalid_argument(
@@ -321,8 +291,7 @@ Configurator::Configurator(
       logicalMetric = "Fidelity";
     } else {
       throw std::invalid_argument(
-          "Configurator: unsupported LogicalMetric value '" + temp +
-          "'. Supported values are Fidelity, Infidelity.");
+          "Configurator: unsupported LogicalMetric value '" + temp + "'. Supported values are Fidelity, Infidelity.");
     }
   }
 
@@ -353,8 +322,7 @@ Configurator::Configurator(
     temp.clear();
     inipp::get_value(ini.sections[SECTION_CODE_INIT], "Decoders", temp);
     if (RemoveWhitespace(temp).empty()) {
-      throw std::invalid_argument(
-          "Configurator: CodeInit Decoders must contain at least one identifier.");
+      throw std::invalid_argument("Configurator: CodeInit Decoders must contain at least one identifier.");
     }
     stringToVector(temp, decoders);
   }
@@ -381,35 +349,23 @@ Configurator::Configurator(
           ini.sections[SECTION_CODE_SIM],
           "DecompositionApproximationTolerance",
           decompositionApproximationToleranceText)) {
-    const std::string normalizedToleranceText =
-        RemoveWhitespace(decompositionApproximationToleranceText);
+    const std::string normalizedToleranceText = RemoveWhitespace(decompositionApproximationToleranceText);
     const bool containsDigit =
-        std::any_of(
-            normalizedToleranceText.begin(),
-            normalizedToleranceText.end(),
-            [](const unsigned char character) {
-              return std::isdigit(character) != 0;
-            });
+        std::any_of(normalizedToleranceText.begin(), normalizedToleranceText.end(), [](const unsigned char character) {
+          return std::isdigit(character) != 0;
+        });
     const bool containsOnlyNumericSyntax =
-        std::all_of(
-            normalizedToleranceText.begin(),
-            normalizedToleranceText.end(),
-            [](const unsigned char character) {
-              return std::isdigit(character) != 0 ||
-                  character == '+' || character == '-' ||
-                  character == '.' || character == 'e' ||
-                  character == 'E';
-            });
+        std::all_of(normalizedToleranceText.begin(), normalizedToleranceText.end(), [](const unsigned char character) {
+          return std::isdigit(character) != 0 || character == '+' || character == '-' || character == '.' ||
+              character == 'e' || character == 'E';
+        });
     if (!containsDigit || !containsOnlyNumericSyntax) {
       throw std::invalid_argument(
           "Configurator: CodeSim DecompositionApproximationTolerance must be a number in [0, 1].");
     }
     std::size_t parsedLength = 0;
     try {
-      decompositionApproximationTolerance =
-          std::stod(
-              normalizedToleranceText,
-              &parsedLength);
+      decompositionApproximationTolerance = std::stod(normalizedToleranceText, &parsedLength);
     } catch (const std::exception&) {
       throw std::invalid_argument(
           "Configurator: CodeSim DecompositionApproximationTolerance must be a number in [0, 1].");
@@ -419,8 +375,7 @@ Configurator::Configurator(
           "Configurator: CodeSim DecompositionApproximationTolerance must be a number in [0, 1].");
     }
   }
-  if (!std::isfinite(decompositionApproximationTolerance) ||
-      decompositionApproximationTolerance < 0.0 ||
+  if (!std::isfinite(decompositionApproximationTolerance) || decompositionApproximationTolerance < 0.0 ||
       decompositionApproximationTolerance > 1.0) {
     throw std::invalid_argument(
         "Configurator: CodeSim DecompositionApproximationTolerance must be finite and in [0, 1].");
@@ -459,14 +414,9 @@ Configurator::Configurator(
   temp = "true";
   inipp::get_value(ini.sections[SECTION_CODE_SIM], "UseRejectionSampling", temp);
   useRejectionSampling = stringToBool(temp);
-  inipp::get_value(
-      ini.sections[SECTION_CODE_SIM],
-      "MinimumRejectionAcceptance",
-      minimumRejectionAcceptance);
-  if (minimumRejectionAcceptance <= 0.0 ||
-      minimumRejectionAcceptance > 1.0) {
-    throw std::invalid_argument(
-        "Configurator: CodeSim MinimumRejectionAcceptance must be in (0, 1].");
+  inipp::get_value(ini.sections[SECTION_CODE_SIM], "MinimumRejectionAcceptance", minimumRejectionAcceptance);
+  if (minimumRejectionAcceptance <= 0.0 || minimumRejectionAcceptance > 1.0) {
+    throw std::invalid_argument("Configurator: CodeSim MinimumRejectionAcceptance must be in (0, 1].");
   }
   temp = "true";
   inipp::get_value(ini.sections[SECTION_CODE_SIM], "InterpolateFaultCounts", temp);
@@ -570,6 +520,10 @@ Configurator::Configurator(
     inipp::get_value(ini.sections[SECTION_DATA_PROCESSING], "ConfidenceLevel", confidenceLevel);
   }
 
+  temp = "false";
+  inipp::get_value(ini.sections[SECTION_DATA_PROCESSING], "DarkMode", temp);
+  darkMode = stringToBool(temp);
+
   plotExtension = "png";
   if (program.is_used("-pe")) {
     plotExtension = program.get<std::string>("-pe");
@@ -579,29 +533,25 @@ Configurator::Configurator(
 
   temp = "Hill";
   inipp::get_value(ini.sections[SECTION_DATA_PROCESSING], "CurveFitting", temp);
-  const std::string normalizedCurveFittingMode =
-      ConvertStringToUppercase(RemoveAllWhitespace(temp));
+  const std::string normalizedCurveFittingMode = ConvertStringToUppercase(RemoveAllWhitespace(temp));
   if (normalizedCurveFittingMode == "HILL") {
     curveFittingMode = "Hill";
   } else if (normalizedCurveFittingMode == "NONE") {
     curveFittingMode = "None";
   } else {
     throw std::invalid_argument(
-        "Configurator: unsupported CurveFitting mode '" + temp +
-        "'. Supported values are None, Hill.");
+        "Configurator: unsupported CurveFitting mode '" + temp + "'. Supported values are None, Hill.");
   }
 
   temp = "NIS";
   inipp::get_value(ini.sections[SECTION_DATA_PROCESSING], "Estimator", temp);
   stringToVector(temp, estimators);
   if (estimators.empty()) {
-    throw std::invalid_argument(
-        "Configurator: Estimator must include at least one value (IS, NIS, RIS).");
+    throw std::invalid_argument("Configurator: Estimator must include at least one value (IS, NIS, RIS).");
   }
   std::vector<std::string> normalizedEstimators;
   for (const auto& estimator : estimators) {
-    const std::string normalizedEstimator =
-        ConvertStringToUppercase(RemoveAllWhitespace(estimator));
+    const std::string normalizedEstimator = ConvertStringToUppercase(RemoveAllWhitespace(estimator));
     if (normalizedEstimator == "IS") {
       if (std::find(normalizedEstimators.begin(), normalizedEstimators.end(), "IS") == normalizedEstimators.end()) {
         normalizedEstimators.push_back("IS");
@@ -616,8 +566,7 @@ Configurator::Configurator(
       }
     } else {
       throw std::invalid_argument(
-          "Configurator: unsupported Estimator value '" + estimator +
-          "'. Supported values are IS, NIS, RIS.");
+          "Configurator: unsupported Estimator value '" + estimator + "'. Supported values are IS, NIS, RIS.");
     }
   }
   estimators = normalizedEstimators;
@@ -708,8 +657,7 @@ Configurator::Configurator(
               << "resultsDir: " << resultsDir << "\n"
               << "loggingDir: " << loggingDir << "\n"
               << "batchSize: " << batchSize << "\n"
-              << "decompositionApproximationTolerance: "
-              << decompositionApproximationTolerance << "\n"
+              << "decompositionApproximationTolerance: " << decompositionApproximationTolerance << "\n"
               << "logicalMetric: " << logicalMetric << "\n"
               << "physicalMetric: " << physicalMetric << "\n"
               << "noisePlacement: " << NoisePlacementToString(noisePlacement) << "\n"

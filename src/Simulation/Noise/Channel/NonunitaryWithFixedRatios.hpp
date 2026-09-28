@@ -5,7 +5,7 @@
 /// The configured count selects nonidentity stabilizer-channel terms, not
 /// Kraus operators. An index identifies the persisted coefficient ensemble.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -69,11 +69,11 @@ class NonunitaryWithFixedRatios : public ChannelBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Declares parameter-independent conditional ratios without inspecting the arity.
+    ///
     /// @param numQubits Channel arity; unused by this override.
     /// @return True for every arity.
     ////////////////////////////////////////////////////////////
-    bool HasParameterIndependentConditionalDistribution(
-        std::size_t numQubits) const override;
+    bool HasParameterIndependentConditionalDistribution(std::size_t numQubits) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Resolves WRST infidelity using the channel's linear strength scaling.
@@ -86,9 +86,7 @@ class NonunitaryWithFixedRatios : public ChannelBase {
     /// @param numQubits Channel arity.
     /// @return Channel strength that yields @p targetInfidelity.
     ////////////////////////////////////////////////////////////
-    double ComputeChannelStrengthAtTargetInfidelity(
-        double targetInfidelity,
-        std::size_t numQubits) const override;
+    double ComputeChannelStrengthAtTargetInfidelity(double targetInfidelity, std::size_t numQubits) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Resolves average infidelity using the channel's linear strength scaling.
@@ -101,9 +99,7 @@ class NonunitaryWithFixedRatios : public ChannelBase {
     /// @param numQubits Channel arity.
     /// @return Channel strength that yields @p targetInfidelity.
     ////////////////////////////////////////////////////////////
-    double ComputeChannelStrengthAtTargetAverageInfidelity(
-        double targetInfidelity,
-        std::size_t numQubits) const override;
+    double ComputeChannelStrengthAtTargetAverageInfidelity(double targetInfidelity, std::size_t numQubits) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Converts configured AVG values directly to canonical WRST infidelity.
@@ -113,10 +109,7 @@ class NonunitaryWithFixedRatios : public ChannelBase {
     /// @param physicalMetric Canonical physical metric identifier.
     /// @return Canonical WRST channel infidelity.
     ////////////////////////////////////////////////////////////
-    double ResolveChannelInfidelity(
-        double noiseParameter,
-        std::size_t numQubits,
-        const std::string& physicalMetric) const override;
+    double ResolveChannelInfidelity(double noiseParameter, std::size_t numQubits, const std::string& physicalMetric) const override;
 
   private:
     ////////////////////////////////////////////////////////////
@@ -129,8 +122,7 @@ class NonunitaryWithFixedRatios : public ChannelBase {
     /// @param numQubits Channel arity.
     /// @return Pair `(WRST per strength, AVG per strength)`.
     ////////////////////////////////////////////////////////////
-    std::pair<double, double> GetInfidelityPerStrength(
-        std::size_t numQubits) const;
+    std::pair<double, double> GetInfidelityPerStrength(std::size_t numQubits) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Parses the `args` string to extract the number of non-identity
@@ -138,8 +130,7 @@ class NonunitaryWithFixedRatios : public ChannelBase {
     ///
     /// @param args Canonical count/index arguments with optional three family weights.
     ////////////////////////////////////////////////////////////
-    void ParseArgs(
-        const std::string& args);
+    void ParseArgs(const std::string& args);
 
     ////////////////////////////////////////////////////////////
     /// @brief Generates or loads ratios between non-identity terms based on the numNonidentityTerms and identifier.
@@ -192,9 +183,7 @@ class NonunitaryWithFixedRatios : public ChannelBase {
     /// @param numQubits The number of qubits in the channel.
     /// @return A vector of Kraus operators with dimension d x d representing the quantum channel.
     ////////////////////////////////////////////////////////////
-    std::vector<Eigen::MatrixXcd> GenerateKrausOperators(
-        double channelStrength,
-        std::size_t numQubits) const override;
+    std::vector<Eigen::MatrixXcd> GenerateKrausOperators(double channelStrength, std::size_t numQubits) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Saves the non-identity ratios to a binary file.
@@ -205,8 +194,7 @@ class NonunitaryWithFixedRatios : public ChannelBase {
     ///
     /// @param filePath The file path where the non-identity ratios will be saved.
     ////////////////////////////////////////////////////////////
-    void SaveNonidentityRatiosToFile(
-        const std::filesystem::path& filePath) const;
+    void SaveNonidentityRatiosToFile(const std::filesystem::path& filePath) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Saves the chosen two-qubit correlated labels.
@@ -216,8 +204,7 @@ class NonunitaryWithFixedRatios : public ChannelBase {
     ///
     /// @param filePath Destination path for the correlated labels.
     ////////////////////////////////////////////////////////////
-    void SaveTwoQubitCorrelatedLabelsToFile(
-        const std::filesystem::path& filePath) const;
+    void SaveTwoQubitCorrelatedLabelsToFile(const std::filesystem::path& filePath) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Loads the non-identity ratios from a binary file.
@@ -227,8 +214,7 @@ class NonunitaryWithFixedRatios : public ChannelBase {
     ///
     /// @param filePath The file path where the non-identity ratios are saved.
     ////////////////////////////////////////////////////////////
-    void LoadNonidentityRatiosFromFile(
-        const std::filesystem::path& filePath) const;
+    void LoadNonidentityRatiosFromFile(const std::filesystem::path& filePath) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Loads the chosen two-qubit correlated labels.
@@ -238,16 +224,14 @@ class NonunitaryWithFixedRatios : public ChannelBase {
     ///
     /// @param filePath Source path containing the correlated labels.
     ////////////////////////////////////////////////////////////
-    void LoadTwoQubitCorrelatedLabelsFromFile(
-        const std::filesystem::path& filePath) const;
+    void LoadTwoQubitCorrelatedLabelsFromFile(const std::filesystem::path& filePath) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Samples one allowed two-qubit stabilizer channel for each selected single-qubit label.
     ///
     /// @param gen Random generator used for label sampling.
     ////////////////////////////////////////////////////////////
-    void GenerateTwoQubitCorrelatedLabels(
-        std::mt19937& gen) const;
+    void GenerateTwoQubitCorrelatedLabels(std::mt19937& gen) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Loads or generates the ratio-keyed two-qubit correlated labels.
@@ -282,53 +266,51 @@ class NonunitaryWithFixedRatios : public ChannelBase {
     /// @param numQubits The number of qubits in the channel.
     /// @return The Pauli Transfer Matrix (PTM) for the channel.
     ////////////////////////////////////////////////////////////
-    Eigen::MatrixXd GenerateChannelPTM(
-        double channelStrength,
-        std::size_t numQubits) const;
+    Eigen::MatrixXd GenerateChannelPTM(double channelStrength, std::size_t numQubits) const;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Number of non-identity terms in the decomposition.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::size_t numNonidentityTerms;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Identifier for saving/loading.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::size_t identifier;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Normalized weight for @f$S_i\otimes I@f$ terms.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     double localLeftWeight = 1.0 / 3.0;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Normalized weight for @f$I\otimes S_i@f$ terms.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     double localRightWeight = 1.0 / 3.0;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Normalized weight for correlated @f$D_i@f$ terms.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     double correlatedWeight = 1.0 / 3.0;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Reduced integer-ratio key for two-qubit correlated label storage.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::string twoQubitSeedKey = "1_1_1";
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Mapping between stabilizer channels and their weights in the ratios.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     mutable std::unordered_map<std::string, double> nonidentityRatios;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Mapping from each selected single-qubit label @f$S_i@f$ to a correlated two-qubit label @f$D_i@f$.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     mutable std::unordered_map<std::string, std::string> twoQubitCorrelatedLabels;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief WRST and AVG infidelity per unit strength, keyed by channel arity.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     mutable std::unordered_map<std::size_t, std::pair<double, double>> infidelityPerStrengthByQubitCount;
 };
 

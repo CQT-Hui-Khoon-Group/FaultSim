@@ -2,17 +2,20 @@
 /// @file Paths.cpp
 /// @brief Shared resource paths, cache invalidation helpers, and timestamp utilities.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Provides the configurable roots for resources, raw data, results and logs.
+/// Cache-clear helpers track paths already invalidated in the current invocation
+/// so later work does not repeatedly delete freshly regenerated artifacts.
+///
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
-
-#include <Simulation/Utility/Paths.hpp>
 
 #include <Simulation/Circuit/Circuit.hpp>
 #include <Simulation/Decoding/Decoding.hpp>
 #include <Simulation/Encoding/Encoding.hpp>
 #include <Simulation/Noise/Channel/Channel.hpp>
 #include <Simulation/Noise/Localization/Localization.hpp>
+#include <Simulation/Utility/Paths.hpp>
 #include <Simulation/Utility/Strings.hpp>
 
 #include <algorithm>
@@ -36,8 +39,7 @@ bool ShouldInvalidateCache() {
   return RESET_CACHE;
 }
 
-std::string ConstructDataCacheClearTargetIdentifier(
-    const std::string& token) {
+std::string ConstructDataCacheClearTargetIdentifier(const std::string& token) {
   const std::string normalizedToken = RemoveWhitespace(token);
   if (normalizedToken.empty()) {
     throw std::invalid_argument("Configurator: ClearData value cannot be empty.");
@@ -48,7 +50,7 @@ std::string ConstructDataCacheClearTargetIdentifier(
   }
 
   const auto [submodule, args] = ParseParameterizedIdentifier(normalizedToken);
-  const bool tokenIsSubmodule = args.empty() && normalizedToken == submodule;
+  const bool tokenIsSubmodule = (args.empty() && normalizedToken == submodule);
 
   if (std::ranges::find(CIRCUIT_SUBMODULES, submodule) != CIRCUIT_SUBMODULES.end()) {
     return tokenIsSubmodule ? submodule : Circuit::ConstructCircuitIdentifier(normalizedToken, false);
@@ -69,9 +71,7 @@ std::string ConstructDataCacheClearTargetIdentifier(
   throw std::invalid_argument("Configurator: invalid ClearData value '" + token + "'.");
 }
 
-bool ShouldInvalidateDataCache(
-    const std::string& module,
-    const std::string& identifier) {
+bool ShouldInvalidateDataCache(const std::string& module, const std::string& identifier) {
   if (std::ranges::find(FAULTSIM_MODULES, module) == FAULTSIM_MODULES.end()) {
     return false;
   }
@@ -97,19 +97,15 @@ bool ShouldInvalidateDataCache(
     for (const char character : args) {
       if (character == '(') {
         ++parenthesisDepth;
-      } else if (character == ')' &&
-                 parenthesisDepth > 0) {
+      } else if (character == ')' && parenthesisDepth > 0) {
         --parenthesisDepth;
       } else if (character == '[') {
         ++bracketDepth;
-      } else if (character == ']' &&
-                 bracketDepth > 0) {
+      } else if (character == ']' && bracketDepth > 0) {
         --bracketDepth;
       }
 
-      if (character == '|' &&
-          parenthesisDepth == 0 &&
-          bracketDepth == 0) {
+      if (character == '|' && parenthesisDepth == 0 && bracketDepth == 0) {
         argumentTerms.push_back(currentTerm);
         currentTerm.clear();
       } else {
@@ -117,12 +113,8 @@ bool ShouldInvalidateDataCache(
       }
     }
     argumentTerms.push_back(currentTerm);
-    for (const std::string& argumentTerm :
-         argumentTerms) {
-      if (!argumentTerm.empty() &&
-          ShouldInvalidateDataCache(
-              module,
-              argumentTerm)) {
+    for (const std::string& argumentTerm : argumentTerms) {
+      if (!argumentTerm.empty() && ShouldInvalidateDataCache(module, argumentTerm)) {
         return true;
       }
     }
@@ -130,19 +122,18 @@ bool ShouldInvalidateDataCache(
   return false;
 }
 
-bool ClearCachePath(
-    const std::filesystem::path& path) {
+bool ClearCachePath(const std::filesystem::path& path) {
   ////////////////////////////////////////////////////////////
   /// @brief Normalized absolute paths already claimed for clearing during this process.
   ////////////////////////////////////////////////////////////
   static std::unordered_set<std::string> clearedCachePaths;
+
   ////////////////////////////////////////////////////////////
   /// @brief Protects the check-and-insert operation on the cleared-path registry.
   ////////////////////////////////////////////////////////////
   static std::mutex clearedCachePathsMutex;
 
-  const std::string key =
-      std::filesystem::absolute(path).lexically_normal().string();
+  const std::string key = std::filesystem::absolute(path).lexically_normal().string();
 
   {
     std::lock_guard<std::mutex> lock(clearedCachePathsMutex);
@@ -174,15 +165,14 @@ void RemoveCacheArtifacts(
   }
 }
 
-bool FileTimestampMatches(
-    const std::filesystem::path& referenceFile,
-    const std::filesystem::path& timestampFile) {
+bool FileTimestampMatches(const std::filesystem::path& referenceFile, const std::filesystem::path& timestampFile) {
   if (!std::filesystem::exists(referenceFile) || !std::filesystem::exists(timestampFile)) {
     return false;
   }
 
   auto ftime = std::filesystem::last_write_time(referenceFile);
-  auto sctp = std::chrono::time_point_cast<std::chrono::system_clock::duration>(ftime - std::filesystem::file_time_type::clock::now() + std::chrono::system_clock::now());
+  auto sctp = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
+      ftime - std::filesystem::file_time_type::clock::now() + std::chrono::system_clock::now());
   std::time_t refTimestamp = std::chrono::system_clock::to_time_t(sctp);
 
   std::time_t savedTimestamp;
@@ -196,15 +186,14 @@ bool FileTimestampMatches(
   return fin.good() && refTimestamp == savedTimestamp;
 }
 
-void WriteFileTimestamp(
-    const std::filesystem::path& referenceFile,
-    const std::filesystem::path& timestampFile) {
+void WriteFileTimestamp(const std::filesystem::path& referenceFile, const std::filesystem::path& timestampFile) {
   if (!std::filesystem::exists(referenceFile)) {
     throw std::runtime_error("WriteFileTimestamp: Reference file does not exist.");
   }
 
   auto ftime = std::filesystem::last_write_time(referenceFile);
-  auto sctp = std::chrono::time_point_cast<std::chrono::system_clock::duration>(ftime - std::filesystem::file_time_type::clock::now() + std::chrono::system_clock::now());
+  auto sctp = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
+      ftime - std::filesystem::file_time_type::clock::now() + std::chrono::system_clock::now());
   std::time_t timestamp = std::chrono::system_clock::to_time_t(sctp);
 
   std::filesystem::create_directories(timestampFile.parent_path());

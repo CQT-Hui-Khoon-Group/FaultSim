@@ -6,7 +6,7 @@
 /// The Depolarizing class introduces random Pauli noise with a specified
 /// infidelity, allowing customized ratios for X, Y, and Z errors.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -31,11 +31,9 @@ class Depolarizing : public ChannelBase {
     /// @param channelArgs Normalized argument string inside the channel parentheses.
     /// @param noiseRange Configured physical noise-parameter range used by channel-strength solvers.
     ////////////////////////////////////////////////////////////
-    Depolarizing(
-        const std::string& channelArgs,
-        const std::tuple<double, double, std::size_t>& noiseRange);
+    Depolarizing(const std::string& channelArgs, const std::tuple<double, double, std::size_t>& noiseRange);
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Parses the channel argument string into Pauli operator ratios for the depolarizing model.
     ///
     /// Given an argument string formatted as "X:1|Y:1|Z:1" (or any subset), returns a map of Pauli
@@ -45,11 +43,10 @@ class Depolarizing : public ChannelBase {
     /// @param channelArgs Input argument string (e.g., "X:2|Z:1").
     /// @return std::unordered_map<std::string, std::size_t> mapping "X", "Y", "Z" to their specified ratios.
     /// @throw std::invalid_argument if an unrecognized Pauli key is found.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
-    static std::unordered_map<std::string, std::size_t> ParsePauliRatios(
-        const std::string& channelArgs);
+    ////////////////////////////////////////////////////////////
+    static std::unordered_map<std::string, std::size_t> ParsePauliRatios(const std::string& channelArgs);
 
-    //////////////////////////////////////////////////////////////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// @brief Normalizes the argument string for a depolarizing channel specification.
     ///
     /// Parses pipe-separated integer Pauli ratios, reduces them by their greatest common
@@ -58,9 +55,8 @@ class Depolarizing : public ChannelBase {
     ///
     /// @param channelArgs Argument string specifying depolarizing channel parameters.
     /// @return Normalized depolarizing channel argument string.
-    //////////////////////////////////////////////////////////////////////////////////////////////////
-    static std::string NormalizeArgumentFormat(
-        const std::string& channelArgs);
+    ////////////////////////////////////////////////////////////
+    static std::string NormalizeArgumentFormat(const std::string& channelArgs);
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves the quasi-distribution for a specified canonical WRST channel infidelity.
@@ -84,44 +80,40 @@ class Depolarizing : public ChannelBase {
     ///
     /// Single-qubit Pauli ratios are fixed. Multi-qubit ratios are fixed only
     /// for the equal-ratio depolarizing construction.
+    ///
     /// @param numQubits Channel arity.
     /// @return True for one qubit or equal X/Y/Z ratios.
     ////////////////////////////////////////////////////////////
-    bool HasParameterIndependentConditionalDistribution(
-        std::size_t numQubits) const override;
+    bool HasParameterIndependentConditionalDistribution(std::size_t numQubits) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Resolves balanced depolarizing WRST strength analytically.
+    ///
     /// @param targetInfidelity Requested WRST channel infidelity.
     /// @param numQubits Channel arity.
     /// @return Total nonidentity Pauli probability; unequal ratios use the base solver.
     /// @throws std::runtime_error If the balanced target is outside its reachable range.
     ////////////////////////////////////////////////////////////
-    double ComputeChannelStrengthAtTargetInfidelity(
-        double targetInfidelity,
-        std::size_t numQubits) const override;
+    double ComputeChannelStrengthAtTargetInfidelity(double targetInfidelity, std::size_t numQubits) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Resolves balanced depolarizing AVG strength analytically.
+    ///
     /// @param targetInfidelity Requested average channel infidelity.
     /// @param numQubits Channel arity.
     /// @return Total nonidentity Pauli probability; unequal ratios use the base solver.
     ////////////////////////////////////////////////////////////
-    double ComputeChannelStrengthAtTargetAverageInfidelity(
-        double targetInfidelity,
-        std::size_t numQubits) const override;
+    double ComputeChannelStrengthAtTargetAverageInfidelity(double targetInfidelity, std::size_t numQubits) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Uses the equality of AVG and WRST for balanced depolarizing noise.
+    ///
     /// @param noiseParameter Value expressed in the requested physical metric.
     /// @param numQubits Channel arity.
     /// @param physicalMetric Metric identifier; other cases use the base implementation.
     /// @return Canonical WRST infidelity, caching the strength for the balanced AVG case.
     ////////////////////////////////////////////////////////////
-    double ResolveChannelInfidelity(
-        double noiseParameter,
-        std::size_t numQubits,
-        const std::string& physicalMetric) const override;
+    double ResolveChannelInfidelity(double noiseParameter, std::size_t numQubits, const std::string& physicalMetric) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Creates a copy of the current Depolarizing object.
@@ -145,13 +137,11 @@ class Depolarizing : public ChannelBase {
     /// @param numQubits The number of qubits in the channel.
     /// @return A vector of Kraus operators as complex matrices with dimension d x d.
     ////////////////////////////////////////////////////////////
-    std::vector<Eigen::MatrixXcd> GenerateKrausOperators(
-        double channelStrength,
-        std::size_t numQubits) const override;
+    std::vector<Eigen::MatrixXcd> GenerateKrausOperators(double channelStrength, std::size_t numQubits) const override;
 
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     /// Ratios for X, Y, Z error probabilities.
-    ///////////////////////////////////////////
+    ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, std::size_t> pauliRatios;
 };
 

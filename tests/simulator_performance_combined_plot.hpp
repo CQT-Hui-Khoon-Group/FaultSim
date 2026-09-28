@@ -1,6 +1,13 @@
 ////////////////////////////////////////////////////////////
 /// @file simulator_performance_combined_plot.hpp
 /// @brief Overlay gnuplot for per-simulator performance `Plot_Data.txt` files.
+///
+/// Declares the shared plot writer for comparing collated backend timing data.
+/// The performance harness supplies the input tables and common display settings
+/// so simulator benchmarks use consistent axes and appearance.
+///
+/// Author: Mark Myers II with the aid of Codex
+/// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
 #ifndef SIMULATOR_PERFORMANCE_COMBINED_PLOT_HPP
@@ -17,6 +24,7 @@ enum class CombinedPlotResult {
   /// Plot data were found and the combined plot was written.
   ////////////////////////////////////////////////////////////
   generated,
+
   ////////////////////////////////////////////////////////////
   /// No input plot data were available, so no plot was generated.
   ////////////////////////////////////////////////////////////

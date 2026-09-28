@@ -2,7 +2,11 @@
 /// @file Simulation.cpp
 /// @brief Fault-count and direct physical-noise-parameter simulation drivers.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Creates experiments for fault-count sampling or direct channel evolution
+/// and forwards the configured convergence, estimator and execution settings.
+/// The experiment layer owns sampling and persistence; these functions coordinate it.
+///
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -69,7 +73,8 @@ void FaultSimulation(
         ProgressStats convergenceStats;
         const auto cumulativeTrials = experiment.GetCumulativeTrialCount();
         if (cumulativeTrials > 0) {
-          std::tie(converged, convergenceStats) = experiment.Converged(convergenceThreshold, confidenceLevel, estimators);
+          std::tie(converged, convergenceStats) =
+              experiment.Converged(convergenceThreshold, confidenceLevel, estimators);
           progressBar.StartBatch(convergenceStats);
           progressBar.UpdateBatch(convergenceStats, cumulativeTrials);
         }
@@ -78,7 +83,8 @@ void FaultSimulation(
 
           experiment.Run(batchSize, parallel);
           experiment.Export();
-          std::tie(converged, convergenceStats) = experiment.Converged(convergenceThreshold, confidenceLevel, estimators);
+          std::tie(converged, convergenceStats) =
+              experiment.Converged(convergenceThreshold, confidenceLevel, estimators);
 
           progressBar.UpdateBatch(convergenceStats, batchSize);
         } while (!converged);

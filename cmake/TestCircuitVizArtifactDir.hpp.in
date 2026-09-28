@@ -1,18 +1,24 @@
 ////////////////////////////////////////////////////////////
 /// @file TestCircuitVizArtifactDir.hpp
-/// @brief CMake-configured output path for circuit-visualization test artifacts.
+/// @brief CMake-configured directory for generated circuit-test artifacts.
+///
+/// Provides the configured output-directory macro used by circuit visualization
+/// tests. CMake substitutes the chosen artifact root when generating this header
+/// so tests do not hard-code the build-tree location.
+///
+/// Author: Mark Myers II with the aid of Codex
+/// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
-#pragma once
+#ifndef TEST_CIRCUIT_VIZ_ARTIFACT_DIR_HPP
+#define TEST_CIRCUIT_VIZ_ARTIFACT_DIR_HPP
 
 #include <filesystem>
 
 ////////////////////////////////////////////////////////////
-/// @brief Root directory where circuit visualization tests write .tex/.pdf artifacts.
-///
-/// Populated by CMake as an absolute path under the build directory, independent of the working directory.
-/// @return Build-specific Testing/Results/Visualizations/Testing path.
+/// @brief Absolute build-specific Testing/Results/Visualizations/Testing directory.
 ////////////////////////////////////////////////////////////
-inline std::filesystem::path FaultSimCircuitVizTestArtifactDir() {
-  return std::filesystem::path(R"(@FAULTSIM_CIRCUIT_VIZ_ARTIFACT_DIR@)");
-}
+inline const std::filesystem::path FAULTSIM_CIRCUIT_VIZ_TEST_ARTIFACT_DIR =
+    std::filesystem::path(R"(@FAULTSIM_CIRCUIT_VIZ_ARTIFACT_DIR@)");
+
+#endif // TEST_CIRCUIT_VIZ_ARTIFACT_DIR_HPP

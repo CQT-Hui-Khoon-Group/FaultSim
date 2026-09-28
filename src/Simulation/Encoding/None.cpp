@@ -1,7 +1,16 @@
 ////////////////////////////////////////////////////////////
 /// @file None.cpp
 /// @brief Trivial pass-through encoding implementation.
+///
+/// Executes logical circuits without an error-correcting encoding. Preparation,
+/// noise application and observable evaluation still use the common simulator
+/// interfaces so unencoded results can be compared with encoded experiments.
+///
+/// Author: Mark Myers II with the aid of Codex
+/// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
+
+#include "None.hpp"
 
 #include <Simulation/Configurator/Configurator.hpp>
 #include <Simulation/Decoding/Decoding.hpp>
@@ -12,25 +21,54 @@
 #include <Simulation/Utility/Utility.hpp>
 #include <Simulation/Visualization/CircuitVisualization.hpp>
 
-#include "None.hpp"
-
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <set>
 #include <stdexcept>
 
-None::None(
-    const std::string& encodingArgs,
-    const std::string& simulatorIdentifier)
+None::None(const std::string& encodingArgs, const std::string& simulatorIdentifier)
     : EncodingBase("None", simulatorIdentifier) {
   (void)None::NormalizeArgumentFormat(encodingArgs);
 }
 
-EncodingRunResult None::Run(
+EncodingRunResult None::Run(Noise& noise, Decoding& decoding, const std::string& simulatorIdentifier) {
+  return RunImpl<false>(noise, decoding, simulatorIdentifier, nullptr);
+}
+
+CircuitExecutionTrace None::TraceFaultConfiguration(
+    const std::string& circuitConfig,
+    const SampledFaultConfiguration& faults,
     Noise& noise,
     Decoding& decoding,
-    const std::string& simulatorIdentifier) {
+    const std::string& simulatorIdentifier,
+    std::optional<std::uint64_t> seed) {
+  auto trace = InitializeCircuitTrace(circuitConfig, faults, simulatorIdentifier, seed);
+  decoding.SetDiagnosticOutput(&trace.decoders);
+  EncodingRunResult result;
+  try {
+    result = RunImpl<true>(noise, decoding, simulatorIdentifier, &trace);
+  } catch (...) {
+    decoding.SetDiagnosticOutput(nullptr);
+    throw;
+  }
+  decoding.SetDiagnosticOutput(nullptr);
+  for (const auto& [decoder, circuits] : result.acceptedTrials) {
+    const auto found = circuits.find(circuitConfig);
+    if (found != circuits.end()) {
+      trace.accepted = true;
+      trace.expectations[decoder] = found->second.trialExpectation;
+    }
+  }
+  return trace;
+}
+
+template <bool recordExecution>
+EncodingRunResult None::RunImpl(
+    Noise& noise,
+    Decoding& decoding,
+    const std::string& simulatorIdentifier,
+    CircuitExecutionTrace* trace) {
   (void)(decoding);
   if (uninitialized) {
     throw std::runtime_error("None must be initialized before running");
@@ -42,7 +80,9 @@ EncodingRunResult None::Run(
   const bool isStabilizerSimulation = (simulatorIdentifier == "StabilizerState");
   SampledFaultConfiguration faultConfiguration;
   double trialWeight = 1.0;
-  if (isStabilizerSimulation) {
+  if constexpr (recordExecution) {
+    faultConfiguration = trace->faults;
+  } else if (isStabilizerSimulation) {
     std::tie(faultConfiguration, trialWeight) = noise.localization().SampleCircuit();
   }
 
@@ -50,36 +90,35 @@ EncodingRunResult None::Run(
   trialData.trialWeight = trialWeight;
   trialData.SetFaultConfiguration(faultConfiguration);
 
-  if (Verbose()) {
-    std::filesystem::path faultTex = LOGGING_PATH / "CircuitDiagrams" / GetEncodingIdentifier(true) /
-        noise.GetNoiseCacheIdentifier(true) /
-        noise.GetPhysicalMetric(true) / "NoisePlacement" / noise.GetNoisePlacementIdentifier() /
-        ("fault_trial_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tex");
-    std::filesystem::create_directories(faultTex.parent_path());
-    CircuitDiagramExportParams faultParams;
-    faultParams.outputTex = std::move(faultTex);
-    faultParams.mode = CircuitDiagramMode::FaultTrial;
-    faultParams.encodedCircuit = &encodedCircuitRef;
-    faultParams.evolveBatches =
-        BuildEvolveBatchesNone(encodedCircuitRef, noisyInitalization, noisyObservables);
-    faultParams.faultConfiguration = &faultConfiguration;
-    faultParams.encodedLocalizedSchedule = &noise.localization().GetEncodedLocalizedSchedule();
-    ExportCircuitDiagram(faultParams);
-  }
-
   for (const auto& [initialization, observableConfigs] : circuitConfigurations) {
+    if constexpr (recordExecution) {
+      if (std::none_of(observableConfigs.begin(), observableConfigs.end(), [&](const auto& item) {
+            return item.second == trace->circuitConfig;
+          })) {
+        continue;
+      }
+    }
     const auto& prepared = *preparedEncodedCircuits.at(initialization);
     const std::uint64_t numEncodedQubits = encodedQubitCount;
+    const auto attemptSeed = (recordExecution ? *trace->seed : GenerateTrialSeed());
+    trialData.randomSeed = attemptSeed;
     Simulator state;
 
     std::size_t startingIndex = 0;
     std::size_t endingIndex = encodedCircuitRef.size();
     if (!noisyInitalization) {
       state = encodedIdealInitalizationStates.at(initialization);
-      state.ReseedMeasurementRNG();
+      state.ReseedMeasurementRNG(attemptSeed);
+      if constexpr (recordExecution) {
+        state().SetExecutionRecord(&trace->execution);
+      }
     } else {
       state = Simulator(simulatorIdentifier, numEncodedQubits);
       state().RegisterQubits(prepared.coordinates);
+      state.ReseedMeasurementRNG(attemptSeed);
+      if constexpr (recordExecution) {
+        state().SetExecutionRecord(&trace->execution);
+      }
       state().Evolve(*prepared.batches[0], faultConfiguration, noise);
       startingIndex++;
     }
@@ -104,7 +143,7 @@ EncodingRunResult None::Run(
           trialSample = ComputeSampleFidelity(initialization, logicalQubits, measurementRegister);
         } else {
           trialSample = ComputeSampleObservableExpectation(observable, measurementRegister);
-          const int eigenspaceSign = observable.first ? -1 : 1;
+          const int eigenspaceSign = (observable.first ? -1 : 1);
           trialSample = std::abs(1.0 + (eigenspaceSign * trialSample)) / 2.0;
         }
       } else if (observable.second.empty()) {
@@ -115,20 +154,23 @@ EncodingRunResult None::Run(
         trialSample = ComputeSampleFidelity(initialization, logicalQubits, measurementRegister);
       } else {
         const double pauliExpectation = state().PeekPauliExpectation(observable);
-        const int eigenspaceSign = observable.first ? -1 : 1;
+        const int eigenspaceSign = (observable.first ? -1 : 1);
         trialSample = std::abs(1.0 + eigenspaceSign * pauliExpectation) / 2.0;
       }
 
       trialData.trialExpectation = trialSample;
       results.acceptedTrials[NATIVE_DECODER_IDENTIFIER][circuitConfig] = trialData;
+      if constexpr (recordExecution) {
+        if (circuitConfig == trace->circuitConfig)
+          return results;
+      }
     }
   }
 
   return results;
 }
 
-void None::EncodeCircuit(
-    Noise& noise) {
+void None::EncodeCircuit(Noise& noise) {
   (void)(noise);
   const auto& logicalCircuitRef = logicalCircuit;
   const auto& logicalQubitsRef = logicalQubits;
@@ -213,6 +255,9 @@ Simulator None::EncodeState(
   (void)(noise);
   const std::size_t numLogicalQubits = logicalQubits.size();
   Simulator encodedState(simulatorIdentifier, numLogicalQubits);
+  if (preparationRecord) {
+    encodedState().SetExecutionRecord(preparationRecord);
+  }
 
   for (const auto& logicalQubit : logicalQubits) {
     char axis = 'Z';
@@ -240,10 +285,15 @@ std::unique_ptr<EncodingBase> None::Clone() const {
   return std::make_unique<None>(*this);
 }
 
-std::string None::NormalizeArgumentFormat(
-    const std::string& encodingArgs) {
+std::string None::NormalizeArgumentFormat(const std::string& encodingArgs) {
   if (!encodingArgs.empty()) {
     throw std::invalid_argument("None: Invalid encoding arguments : " + encodingArgs);
   }
   return encodingArgs;
+}
+
+FidelityPredictor None::GetFidelityPredictor(
+    const std::string& args, const FidelityFitRequest& request) {
+  (void)args;
+  return GetStretchedExponentialFidelityPredictor(request);
 }

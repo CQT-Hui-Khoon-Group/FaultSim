@@ -6,8 +6,9 @@
 /// including weighted means, probability distributions, confidence intervals, and
 /// importance-sampling estimators. Selected reductions use STL parallel policies;
 /// iterative probability and fitting calculations are sequential.
+/// Tail-adapted interval sampling supplies truncated-normal draws for constrained fits.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -17,9 +18,46 @@
 #include <cstddef>
 #include <map>
 
-double Mean(
-    const std::vector<double>& data,
-    const std::vector<double>& weights) {
+double SampleTruncatedNormal(double mean, double deviation, double lower, double upper, std::mt19937& rng) {
+  if (!std::isfinite(mean) || !std::isfinite(deviation) || !(deviation > 0.0) || !(lower < upper)) {
+    throw std::runtime_error("SampleTruncatedNormal: invalid or collapsed interval");
+  }
+  double a = (lower - mean) / deviation;
+  double b = (upper - mean) / deviation;
+  const bool reflect = (b < 0.0);
+  if (reflect) {
+    const double oldA = a;
+    a = -b;
+    b = -oldA;
+  }
+  std::uniform_real_distribution<double> uniform(0.0, 1.0);
+  std::normal_distribution<double> normal(0.0, 1.0);
+  for (std::size_t attempt = 0; attempt < 100000; ++attempt) {
+    double z;
+    double logAcceptance = 0.0;
+    if (std::isfinite(b - a) && (b - a) < 1.0 / std::max(1.0, std::abs(a))) {
+      z = a + (b - a) * uniform(rng);
+      const double mode = std::clamp(0.0, a, b);
+      logAcceptance = -0.5 * (z - mode) * (z + mode);
+    } else if (a > 0.0) {
+      const double rate = 0.5 * a + 0.5 * std::hypot(a, 2.0);
+      z = a - std::log1p(-uniform(rng)) / rate;
+      logAcceptance = -0.5 * (z - rate) * (z - rate);
+    } else {
+      z = normal(rng);
+    }
+    if (z < a || z > b || std::log1p(-uniform(rng)) > logAcceptance) {
+      continue;
+    }
+    const double value = mean + deviation * (reflect ? -z : z);
+    if (std::isfinite(value) && value >= lower && value <= upper) {
+      return value;
+    }
+  }
+  throw std::runtime_error("SampleTruncatedNormal: numerical sampling exhaustion");
+}
+
+double Mean(const std::vector<double>& data, const std::vector<double>& weights) {
   if (data.empty()) {
     throw std::invalid_argument("Data cannot be empty.");
   }
@@ -32,17 +70,14 @@ double Mean(
     if (weights.size() != data.size()) {
       throw std::invalid_argument("Weights size must match the data size.");
     }
-    double weightedSum = std::transform_reduce(std::execution::par_unseq, data.begin(), data.end(), weights.begin(), 0.0);
+    double weightedSum =
+        std::transform_reduce(std::execution::par_unseq, data.begin(), data.end(), weights.begin(), 0.0);
     double weightSum = std::reduce(std::execution::par_unseq, weights.begin(), weights.end(), 0.0);
     return weightedSum / weightSum;
   }
 }
 
-std::vector<double> GenerateRange(
-    double minValue,
-    double maxValue,
-    std::size_t resolution,
-    bool logScale) {
+std::vector<double> GenerateRange(double minValue, double maxValue, std::size_t resolution, bool logScale) {
   std::vector<double> values;
   if (resolution == 0) {
     return values;
@@ -70,8 +105,7 @@ std::vector<double> GenerateRange(
   return values;
 }
 
-double NormalDistributionQuantile(
-    double confidenceLevel) {
+double NormalDistributionQuantile(double confidenceLevel) {
   if (confidenceLevel <= 0.0 || confidenceLevel >= 100.0) {
     throw std::invalid_argument("Confidence level must be between 0 and 100.");
   }
@@ -96,16 +130,13 @@ double NormalDistributionQuantile(
   return std::sqrt(2.0) * erfInv;
 }
 
-std::vector<double> BinomialPMF(
-    std::size_t numTrials,
-    double successProbability) {
+std::vector<double> BinomialPMF(std::size_t numTrials, double successProbability) {
   std::vector<double> pmf(numTrials + 1);
   const double logP = std::log(successProbability);
   const double log1mP = std::log(1.0 - successProbability);
 
   for (std::size_t k = 0; k <= numTrials; ++k) {
-    const double logChoose =
-        std::lgamma(numTrials + 1) - std::lgamma(k + 1) - std::lgamma(numTrials - k + 1);
+    const double logChoose = std::lgamma(numTrials + 1) - std::lgamma(k + 1) - std::lgamma(numTrials - k + 1);
     const double logProb = logChoose + k * logP + (numTrials - k) * log1mP;
     pmf[k] = std::exp(logProb);
   }
@@ -113,8 +144,7 @@ std::vector<double> BinomialPMF(
   return pmf;
 }
 
-std::vector<double> PoissonBinomialPMF(
-    const std::vector<double>& probabilities) {
+std::vector<double> PoissonBinomialPMF(const std::vector<double>& probabilities) {
   const std::size_t N = probabilities.size();
 
   std::vector<double> dp(N + 1, 0.0);
@@ -185,11 +215,9 @@ std::tuple<double, double, double, double> ComputeISComplementEstimators(
     const double totalSqrWeightSqrExpectSum,
     const double totalNumTrials,
     const double confidenceLevel) {
-  const double totalWeightComplementSum =
-      totalWeightSum - totalWeightExpectSum;
+  const double totalWeightComplementSum = totalWeightSum - totalWeightExpectSum;
   const double totalSqrWeightSqrComplementSum =
-      totalSqrWeightSum - 2.0 * totalSqrWeightExpectSum +
-      totalSqrWeightSqrExpectSum;
+      totalSqrWeightSum - 2.0 * totalSqrWeightExpectSum + totalSqrWeightSqrExpectSum;
   return ComputeISEstimators(
       weightMagnitude,
       totalWeightComplementSum,
@@ -208,11 +236,7 @@ std::tuple<double, double, double, double> ComputeMinimumVarianceISEstimators(
     const double totalNumTrials,
     const double confidenceLevel) {
   const auto direct = ComputeISEstimators(
-      weightMagnitude,
-      totalWeightExpectSum,
-      totalSqrWeightSqrExpectSum,
-      totalNumTrials,
-      confidenceLevel);
+      weightMagnitude, totalWeightExpectSum, totalSqrWeightSqrExpectSum, totalNumTrials, confidenceLevel);
   const auto complement = ComputeISComplementEstimators(
       weightMagnitude,
       totalWeightSum,
@@ -224,20 +248,14 @@ std::tuple<double, double, double, double> ComputeMinimumVarianceISEstimators(
       confidenceLevel);
 
   const auto [directMean, directVariance, directLowerCI, directUpperCI] = direct;
-  const auto [complementMean, complementVariance, complementLowerCI, complementUpperCI] =
-      complement;
+  const auto [complementMean, complementVariance, complementLowerCI, complementUpperCI] = complement;
   const bool useComplement =
-      std::isfinite(complementVariance) &&
-      (!std::isfinite(directVariance) ||
-       std::fabs(complementVariance) < std::fabs(directVariance));
+      (std::isfinite(complementVariance) &&
+       (!std::isfinite(directVariance) || std::fabs(complementVariance) < std::fabs(directVariance)));
   if (!useComplement) {
     return direct;
   }
-  return {
-      1.0 - complementMean,
-      complementVariance,
-      1.0 - complementUpperCI,
-      1.0 - complementLowerCI};
+  return {1.0 - complementMean, complementVariance, 1.0 - complementUpperCI, 1.0 - complementLowerCI};
 }
 
 std::tuple<double, double, double, double> ComputeRegressionISEstimators(
@@ -264,59 +282,40 @@ std::tuple<double, double, double, double> ComputeRegressionISEstimators(
     return fallback();
   }
 
-  const double centeredWeightSqrSum =
-      totalSqrWeightSum -
-      (totalWeightSum * totalWeightSum / totalNumTrials);
-  const double denominatorScale = std::max({
-      1.0,
-      std::fabs(totalSqrWeightSum),
-      std::fabs(totalWeightSum * totalWeightSum / totalNumTrials)});
+  const double centeredWeightSqrSum = totalSqrWeightSum - (totalWeightSum * totalWeightSum / totalNumTrials);
+  const double denominatorScale =
+      std::max({1.0, std::fabs(totalSqrWeightSum), std::fabs(totalWeightSum * totalWeightSum / totalNumTrials)});
   if (!std::isfinite(centeredWeightSqrSum) ||
-      centeredWeightSqrSum <=
-          64.0 * std::numeric_limits<double>::epsilon() * denominatorScale) {
+      centeredWeightSqrSum <= 64.0 * std::numeric_limits<double>::epsilon() * denominatorScale) {
     return fallback();
   }
 
   const double centeredWeightExpectationSum =
-      totalSqrWeightExpectSum -
-      (totalWeightSum * totalWeightExpectSum / totalNumTrials);
+      totalSqrWeightExpectSum - (totalWeightSum * totalWeightExpectSum / totalNumTrials);
   const double beta = centeredWeightExpectationSum / centeredWeightSqrSum;
   if (!std::isfinite(beta)) {
     return fallback();
   }
 
-  const double meanWeightedExpectation =
-      weightMagnitude * totalWeightExpectSum / totalNumTrials;
-  const double meanWeightControl =
-      weightMagnitude * totalWeightSum / totalNumTrials - 1.0;
+  const double meanWeightedExpectation = weightMagnitude * totalWeightExpectSum / totalNumTrials;
+  const double meanWeightControl = weightMagnitude * totalWeightSum / totalNumTrials - 1.0;
   const double mean = meanWeightedExpectation - beta * meanWeightControl;
 
   const double weightMagnitudeSqr = weightMagnitude * weightMagnitude;
-  const double totalAdjustedSqrSum =
-      weightMagnitudeSqr * totalSqrWeightSqrExpectSum -
-      2.0 * beta *
-          (weightMagnitudeSqr * totalSqrWeightExpectSum -
-           weightMagnitude * totalWeightExpectSum) +
-      beta * beta *
-          (weightMagnitudeSqr * totalSqrWeightSum -
-           2.0 * weightMagnitude * totalWeightSum +
-           totalNumTrials);
+  const double totalAdjustedSqrSum = weightMagnitudeSqr * totalSqrWeightSqrExpectSum -
+      2.0 * beta * (weightMagnitudeSqr * totalSqrWeightExpectSum - weightMagnitude * totalWeightExpectSum) +
+      beta * beta * (weightMagnitudeSqr * totalSqrWeightSum - 2.0 * weightMagnitude * totalWeightSum + totalNumTrials);
   double variance = totalAdjustedSqrSum / totalNumTrials - mean * mean;
   variance /= totalNumTrials;
   if (!std::isfinite(mean) || !std::isfinite(variance)) {
     return fallback();
   }
 
-  const double halfCI =
-      NormalDistributionQuantile(confidenceLevel) * std::sqrt(std::fabs(variance));
+  const double halfCI = NormalDistributionQuantile(confidenceLevel) * std::sqrt(std::fabs(variance));
   return {mean, variance, mean - halfCI, mean + halfCI};
 }
 
-double RelativeConfidenceIntervalWidth(
-    double mean,
-    double lowerCI,
-    double upperCI,
-    double meanMagnitudeFloor) {
+double RelativeConfidenceIntervalWidth(double mean, double lowerCI, double upperCI, double meanMagnitudeFloor) {
   const double meanDenominator = std::max(std::fabs(mean), meanMagnitudeFloor);
   const double relativeLower = std::fabs(lowerCI - mean) / meanDenominator;
   const double relativeUpper = std::fabs(upperCI - mean) / meanDenominator;
@@ -338,33 +337,37 @@ std::function<double(std::size_t)> FitBinomialIsotonic(
   /// @brief Pooled binomial observations with a common fitted acceptance rate.
   ////////////////////////////////////////////////////////////
   struct IsotonicBlock {
-    ////////////////////////////////////////////////////////////
-    /// @brief First fault count in this pooled block.
-    ////////////////////////////////////////////////////////////
-    std::size_t kMin = 0;
-    ////////////////////////////////////////////////////////////
-    /// @brief Last fault count in this pooled block.
-    ////////////////////////////////////////////////////////////
-    std::size_t kMax = 0;
-    ////////////////////////////////////////////////////////////
-    /// @brief Sum of accepted counts in the block.
-    ////////////////////////////////////////////////////////////
-    double successes = 0.0;
-    ////////////////////////////////////////////////////////////
-    /// @brief Sum of attempted counts in the block.
-    ////////////////////////////////////////////////////////////
-    double trials = 0.0;
+      ////////////////////////////////////////////////////////////
+      /// @brief First fault count in this pooled block.
+      ////////////////////////////////////////////////////////////
+      std::size_t kMin = 0;
 
-    ////////////////////////////////////////////////////////////
-    /// @brief Returns successes/trials, or zero when trials is not positive.
-    /// @return Pooled acceptance rate; zero for a nonpositive attempt count.
-    ////////////////////////////////////////////////////////////
-    double Rate() const {
-      if (!(trials > 0.0)) {
-        return 0.0;
+      ////////////////////////////////////////////////////////////
+      /// @brief Last fault count in this pooled block.
+      ////////////////////////////////////////////////////////////
+      std::size_t kMax = 0;
+
+      ////////////////////////////////////////////////////////////
+      /// @brief Sum of accepted counts in the block.
+      ////////////////////////////////////////////////////////////
+      double successes = 0.0;
+
+      ////////////////////////////////////////////////////////////
+      /// @brief Sum of attempted counts in the block.
+      ////////////////////////////////////////////////////////////
+      double trials = 0.0;
+
+      ////////////////////////////////////////////////////////////
+      /// @brief Returns successes/trials, or zero when trials is not positive.
+      ///
+      /// @return Pooled acceptance rate; zero for a nonpositive attempt count.
+      ////////////////////////////////////////////////////////////
+      double Rate() const {
+        if (!(trials > 0.0)) {
+          return 0.0;
+        }
+        return successes / trials;
       }
-      return successes / trials;
-    }
   };
 
   std::vector<IsotonicBlock> blocks;
@@ -378,9 +381,8 @@ std::function<double(std::size_t)> FitBinomialIsotonic(
     blocks.push_back({faultCount, faultCount, mass.first, mass.second});
   }
 
-  std::sort(blocks.begin() + 1, blocks.end(), [](const IsotonicBlock& a, const IsotonicBlock& b) {
-    return a.kMin < b.kMin;
-  });
+  std::sort(
+      blocks.begin() + 1, blocks.end(), [](const IsotonicBlock& a, const IsotonicBlock& b) { return a.kMin < b.kMin; });
 
   bool merged = true;
   while (merged && blocks.size() > 1) {

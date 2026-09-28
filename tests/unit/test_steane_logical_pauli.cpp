@@ -4,6 +4,9 @@
 ///
 /// Verifies same-basis readout (trialExpectation == 1) and cross-basis readout (~0.5 mean)
 /// under noiseless ideal SPAM with SteaneCode(1|1).
+///
+/// Author: Mark Myers II with the aid of Codex
+/// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
 #include <Simulation/Decoding/Decoding.hpp>
@@ -11,11 +14,10 @@
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Utility/Utility.hpp>
 
-#include <gtest/gtest.h>
-#include <test_paths.hpp>
-
 #include <cmath>
+#include <gtest/gtest.h>
 #include <string>
+#include <test_paths.hpp>
 #include <vector>
 
 ////////////////////////////////////////////////////////////
@@ -46,9 +48,7 @@ static Noise MakeNoiselessDepolarizing() {
 /// @param obsLabel Signed Pauli readout label.
 /// @return Memory identifier for the supplied signed labels.
 ////////////////////////////////////////////////////////////
-static std::string BuildMemoryCircuitId(
-    const std::string& prepLabel,
-    const std::string& obsLabel) {
+static std::string BuildMemoryCircuitId(const std::string& prepLabel, const std::string& obsLabel) {
   if (prepLabel == obsLabel) {
     return "Memory(" + prepLabel + ")";
   }
@@ -105,8 +105,7 @@ static double RunSteaneMemoryShot(
   Encoding encoding("SteaneCode(1|1)", simulatorIdentifier);
   Noise noise = MakeNoiselessDepolarizing();
 
-  const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
-      {circuitId, BuildSingleQubitIdentityBody()}};
+  const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{circuitId, BuildSingleQubitIdentityBody()}};
   const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
       {initializationState, {{observable, circuitId}}}};
 
@@ -127,10 +126,7 @@ static double RunSteaneMemoryShot(
 /// @param numShots Number of shots; must be positive for averaging.
 /// @return Arithmetic mean; numShots must be positive.
 ////////////////////////////////////////////////////////////
-static double SampleMeanExpectation(
-    const std::string& prepLabel,
-    const std::string& obsLabel,
-    std::size_t numShots) {
+static double SampleMeanExpectation(const std::string& prepLabel, const std::string& obsLabel, std::size_t numShots) {
   double sum = 0.0;
   for (std::size_t shot = 0; shot < numShots; ++shot) {
     sum += RunSteaneMemoryShot(prepLabel, obsLabel);
@@ -162,8 +158,7 @@ TEST_F(SteaneLogicalPauliTest, SameBasis_AllSixEigenstates_ExpectationOneEverySh
     for (std::size_t shot = 0; shot < shotsPerState; ++shot) {
       SCOPED_TRACE("prep=" + label + " obs=" + label + " shot=" + std::to_string(shot));
       const double expectation = RunSteaneMemoryShot(label, label);
-      EXPECT_DOUBLE_EQ(expectation, 1.0)
-          << "Same-basis Steane readout should match the prepared eigenstate sign.";
+      EXPECT_DOUBLE_EQ(expectation, 1.0) << "Same-basis Steane readout should match the prepared eigenstate sign.";
     }
   }
 }
@@ -174,8 +169,7 @@ TEST_F(SteaneLogicalPauliTest, SameBasis_AllSixEigenstates_ExpectationOneEverySh
 TEST_F(SteaneLogicalPauliTest, CrossBasis_PlusX_MeasureZ_ExpectationHalfOnAverage) {
   constexpr std::size_t numShots = 400;
   const double mean = SampleMeanExpectation("+X", "+Z", numShots);
-  EXPECT_NEAR(mean, 0.5, 0.08)
-      << "Prepared |+X> with logical +Z measurement should yield 0/1 with mean 0.5.";
+  EXPECT_NEAR(mean, 0.5, 0.08) << "Prepared |+X> with logical +Z measurement should yield 0/1 with mean 0.5.";
 }
 
 ////////////////////////////////////////////////////////////
@@ -184,8 +178,7 @@ TEST_F(SteaneLogicalPauliTest, CrossBasis_PlusX_MeasureZ_ExpectationHalfOnAverag
 TEST_F(SteaneLogicalPauliTest, CrossBasis_PlusX_MeasureY_ExpectationHalfOnAverage) {
   constexpr std::size_t numShots = 400;
   const double mean = SampleMeanExpectation("+X", "+Y", numShots);
-  EXPECT_NEAR(mean, 0.5, 0.08)
-      << "Prepared |+X> with logical +Y measurement should yield 0/1 with mean 0.5.";
+  EXPECT_NEAR(mean, 0.5, 0.08) << "Prepared |+X> with logical +Y measurement should yield 0/1 with mean 0.5.";
 }
 
 ////////////////////////////////////////////////////////////
@@ -204,8 +197,7 @@ TEST_F(SteaneLogicalPauliTest, CrossBasis_OffDiagonalPauliPairs_ExpectationHalfO
       const std::string obsLabel = std::string("+") + measAxis;
       SCOPED_TRACE("prep=" + prepLabel + " obs=" + obsLabel);
       const double mean = SampleMeanExpectation(prepLabel, obsLabel, numShots);
-      EXPECT_NEAR(mean, 0.5, 0.09)
-          << "Cross-basis Pauli readout should be uniformly random over +/- eigenvalues.";
+      EXPECT_NEAR(mean, 0.5, 0.09) << "Cross-basis Pauli readout should be uniformly random over +/- eigenvalues.";
     }
   }
 }

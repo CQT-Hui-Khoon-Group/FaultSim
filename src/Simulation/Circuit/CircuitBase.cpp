@@ -6,7 +6,7 @@
 /// which serves as the foundational abstract base class for arbitrary quantum
 /// circuit simulation in FaultSim.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -38,18 +38,15 @@ CircuitBase::CircuitBase(
     const double decompositionApproximationTolerance)
     : circuitIdentifier(circuitConfig),
       quickSimulation(quickSimulation),
-      noise(
-          noiseScheme,
-          noiseRange,
-          physicalMetric,
-          noisePlacement,
-          decompositionApproximationTolerance),
+      noise(noiseScheme, noiseRange, physicalMetric, noisePlacement, decompositionApproximationTolerance),
       encoding(encodingScheme, simulatorIdentifier),
-      decoding(decoderNames) {}
+      decoding(decoderNames) {
+}
 
 void CircuitBase::Setup(
     const std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
-    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>& initalStateObservableConfigs,
+    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>&
+        initalStateObservableConfigs,
     bool noisyLogicalInitialization,
     bool noisyLogicalObservables,
     const std::string& simulatorIdentifier,
@@ -67,35 +64,13 @@ void CircuitBase::Setup(
     decoding.Initialize(encoding, noise, circuitIdentifier);
   }
   idealCircuitObservableExpectation = CalculateIdealCircuitObservableExpectation();
-
-  std::filesystem::path outTex = RESULTS_PATH / "Visualizations" / "CircuitDiagrams" / GetCircuitIdentifier(true) /
-      encoding().GetEncodingIdentifier(true) / noise.GetNoiseCacheIdentifier(true) / noise.GetPhysicalMetric(true) /
-      "NoisePlacement" / noise.GetNoisePlacementIdentifier() / ("conceptual_unique.tex");
-  const std::filesystem::path outPdf = outTex.parent_path() / (outTex.stem().string() + ".pdf");
-  if (Verbose() && (!std::filesystem::exists(outPdf) || RESET_CACHE)) {
-    std::filesystem::create_directories(outTex.parent_path());
-    std::cout << "Conceptual Circuit Diagram: Building...\n";
-    auto start = std::chrono::steady_clock::now();
-    CircuitDiagramExportParams params;
-    params.outputTex = std::move(outTex);
-    params.mode = CircuitDiagramMode::Conceptual;
-    params.encodedCircuit = &encoding().GetEncodedCircuit();
-    params.conceptualNoiseSites = BuildConceptualNoiseSites(noise);
-    params.evolveBatches.clear();
-    ExportCircuitDiagram(params);
-    auto end = std::chrono::steady_clock::now();
-    auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
-    std::cout << "\033[1A\rConceptual Circuit Diagram: Built in " << duration.count() << "ms\n";
-  }
 }
 
-EncodingRunResult CircuitBase::Run(
-    const std::string& simulatorIdentifier) {
+EncodingRunResult CircuitBase::Run(const std::string& simulatorIdentifier) {
   return encoding().Run(noise, decoding, simulatorIdentifier);
 }
 
-std::string CircuitBase::GetCircuitIdentifier(
-    bool filesystemSafe) const {
+std::string CircuitBase::GetCircuitIdentifier(bool filesystemSafe) const {
   if (!filesystemSafe) {
     return circuitIdentifier;
   }
@@ -134,7 +109,7 @@ std::unordered_map<std::string, double> CircuitBase::CalculateIdealCircuitObserv
         }
         state().Evolve(resetCircuit);
         state().Evolve(logicalCircuit);
-        const int eigenspaceSign = observable.first ? -1 : 1;
+        const int eigenspaceSign = (observable.first ? -1 : 1);
         const double pauliExpectation = state().PeekPauliExpectation(observable);
         rowExpectation = std::abs(1.0 + eigenspaceSign * pauliExpectation) / 2.0;
       }

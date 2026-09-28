@@ -1,10 +1,17 @@
 ////////////////////////////////////////////////////////////
 /// @file test_steane_code.cpp
 /// @brief Unit tests for SteaneCode encoding, syndromes, decoding, and MWPM plumbing.
+///
+/// Checks Steane block construction, preparation, syndrome extraction and
+/// logical correction. Native and matching-decoder cases exercise the same
+/// encoded execution and diagnostic interfaces.
+///
+/// Author: Mark Myers II with the aid of Codex
+/// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
-#include <Simulation/Decoding/Decoding.hpp>
 #include <Simulation/Circuit/Memory.hpp>
+#include <Simulation/Decoding/Decoding.hpp>
 #include <Simulation/Encoding/Encoding.hpp>
 #include <Simulation/Encoding/SteaneCode.hpp>
 #include <Simulation/Logging/Logging.hpp>
@@ -12,18 +19,16 @@
 #include <Simulation/Simulator/Simulator.hpp>
 #include <Simulation/Utility/Utility.hpp>
 
-#include <gtest/gtest.h>
-#include <test_paths.hpp>
-
 #include <cmath>
 #include <filesystem>
-
-namespace {
+#include <gtest/gtest.h>
+#include <test_paths.hpp>
 
 ////////////////////////////////////////////////////////////
 /// @brief Minimum physical metric, maximum physical metric, and resolution for Steane tests.
 ////////////////////////////////////////////////////////////
 constexpr std::tuple<double, double, std::size_t> TEST_NOISE_RANGE = {1e-5, 1e-3, 3};
+
 ////////////////////////////////////////////////////////////
 /// @brief Worst-case channel-infidelity metric used by this fixture.
 ////////////////////////////////////////////////////////////
@@ -34,7 +39,7 @@ constexpr const char* DEFAULT_PHYSICAL_METRIC = "ChannelInfidelity(WRST)";
 ///
 /// @return One-cycle identity body.
 ////////////////////////////////////////////////////////////
-CircuitLayout BuildSingleQubitIdentityBody() {
+static CircuitLayout TestSteaneCodeBuildSingleQubitIdentityBody() {
   return {{{"I", {{0}}}}};
 }
 
@@ -46,7 +51,7 @@ CircuitLayout BuildSingleQubitIdentityBody() {
 /// @param body Logical circuit body.
 /// @param circuitIdentifier Circuit identifier.
 ////////////////////////////////////////////////////////////
-void InitializeSteaneEncoding(
+static void TestSteaneCodeInitializeSteaneEncoding(
     Encoding& encoding,
     Noise& noise,
     const CircuitLayout& body,
@@ -55,8 +60,7 @@ void InitializeSteaneEncoding(
   circuitLayouts[circuitIdentifier] = body;
 
   std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs;
-  initObs[PauliEigenstate{{{0}, {'Z', true}}}] = {
-      {PauliOperator{false, {}}, circuitIdentifier}};
+  initObs[PauliEigenstate{{{0}, {'Z', true}}}] = {{PauliOperator{false, {}}, circuitIdentifier}};
 
   std::unordered_map<std::string, std::vector<QubitCoordinates>> logicalQubits;
   logicalQubits[circuitIdentifier] = {{0}};
@@ -64,13 +68,7 @@ void InitializeSteaneEncoding(
   std::unordered_map<std::string, int> circuitInfo;
   circuitInfo[circuitIdentifier] = 1;
 
-  encoding().Initialize(
-      circuitLayouts,
-      initObs,
-      noise,
-      false,
-      false,
-      "StabilizerState");
+  encoding().Initialize(circuitLayouts, initObs, noise, false, false, "StabilizerState");
   noise.localization().Initialize(encoding, noise);
 }
 
@@ -82,7 +80,7 @@ void InitializeSteaneEncoding(
 /// @param decoding Decoder collection used by the fixture.
 /// @param circuitId Circuit identifier.
 ////////////////////////////////////////////////////////////
-void InitializeSteaneDecoding(
+static void TestSteaneCodeInitializeSteaneDecoding(
     Encoding& encoding,
     Noise& noise,
     Decoding& decoding,
@@ -100,8 +98,7 @@ void InitializeSteaneDecoding(
 /// @param layout Instruction layout to inspect or construct.
 /// @return Number of recorded Z-measurement applications.
 ////////////////////////////////////////////////////////////
-std::size_t CountMzMeasurements(
-    const CircuitLayout& layout) {
+static std::size_t TestSteaneCodeCountMzMeasurements(const CircuitLayout& layout) {
   std::size_t measurementCount = 0;
   for (const InstructionCycle& cycle : layout) {
     const auto mzIt = cycle.find("MZ");
@@ -118,8 +115,7 @@ std::size_t CountMzMeasurements(
 /// @param layout Instruction layout to inspect or construct.
 /// @return Number of single-qubit measurement applications.
 ////////////////////////////////////////////////////////////
-std::size_t CountMeasurementOperations(
-    const CircuitLayout& layout) {
+static std::size_t TestSteaneCodeCountMeasurementOperations(const CircuitLayout& layout) {
   std::size_t measurementCount = 0;
   for (const InstructionCycle& cycle : layout) {
     for (const auto& [operation, qubits] : cycle) {
@@ -140,147 +136,141 @@ const std::vector<std::string>& MemoryPauliEigenstates() {
   ////////////////////////////////////////////////////////////
   /// @brief Six signed Pauli eigenstate labels used for logical-memory checks.
   ////////////////////////////////////////////////////////////
-  static const std::vector<std::string> eigenstates = {
-      "+X", "-X", "+Y", "-Y", "+Z", "-Z"};
+  static const std::vector<std::string> eigenstates = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
   return eigenstates;
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Probe exposing native decoding after encoded-body evolution.
 ////////////////////////////////////////////////////////////
-class SteaneBodyOnlyDecodeAccessor : public SteaneCode {
- public:
-  ////////////////////////////////////////////////////////////
-  /// @brief Inherit Steane-code construction for body-only decoding tests.
-  /// @copydetails SteaneCode::SteaneCode
-  ////////////////////////////////////////////////////////////
-  using SteaneCode::SteaneCode;
+class TestSteaneCodeSteaneBodyOnlyDecodeAccessor : public SteaneCode {
+  public:
+    ////////////////////////////////////////////////////////////
+    /// @brief Inherit Steane-code construction for body-only decoding tests.
+    ///
+    /// @copydetails SteaneCode::SteaneCode
+    ////////////////////////////////////////////////////////////
+    using SteaneCode::SteaneCode;
 
-  ////////////////////////////////////////////////////////////
-  /// @brief Run the encoded body on a fresh stabilizer state and decode natively; initialization is unused.
-  ///
-  /// @param noise Noise object used by the fixture.
-  /// @param decoding Decoder collection used by the fixture.
-  /// @param initialization Logical preparation map. Unused in this fixture.
-  /// @param observable Signed logical Pauli observable.
-  /// @return Logical-coordinate-to-measurement-sign map.
-  ////////////////////////////////////////////////////////////
-  std::unordered_map<QubitCoordinates, std::int8_t> RunBodyOnlyNativeDecode(
-      Noise& noise,
-      Decoding& decoding,
-      const PauliEigenstate& initialization,
-      const PauliOperator& observable) {
-    (void)(initialization);
-    Simulator state("StabilizerState", encodedQubitCount);
-    state().SetCycleIndex(1000);
+    ////////////////////////////////////////////////////////////
+    /// @brief Run the encoded body on a fresh stabilizer state and decode natively; initialization is unused.
+    ///
+    /// @param noise Noise object used by the fixture.
+    /// @param decoding Decoder collection used by the fixture.
+    /// @param initialization Logical preparation map. Unused in this fixture.
+    /// @param observable Signed logical Pauli observable.
+    /// @return Logical-coordinate-to-measurement-sign map.
+    ////////////////////////////////////////////////////////////
+    std::unordered_map<QubitCoordinates, std::int8_t> RunBodyOnlyNativeDecode(
+        Noise& noise,
+        Decoding& decoding,
+        const PauliEigenstate& initialization,
+        const PauliOperator& observable) {
+      (void)(initialization);
+      Simulator state("StabilizerState", encodedQubitCount);
+      state().SetCycleIndex(1000);
 
-    const SampledFaultConfiguration emptyFaultConfiguration;
-    for (const std::vector<CircuitLayout>& encodedCycle : encodedCircuit) {
-      state().Evolve(encodedCycle, emptyFaultConfiguration, noise);
+      const SampledFaultConfiguration emptyFaultConfiguration;
+      for (const std::vector<CircuitLayout>& encodedCycle : encodedCircuit) {
+        state().Evolve(encodedCycle, emptyFaultConfiguration, noise);
+      }
+
+      const int blockId = 0;
+      SetDestructiveReadoutBasisForBlock(blockId, 'Z');
+      CircuitLayout measurementCircuit(1);
+      for (std::size_t dataIndex = 0; dataIndex < STEANE_DATA_QUBIT_COUNT; ++dataIndex) {
+        measurementCircuit.back()["MZ"].push_back(
+            {static_cast<std::uint16_t>(dataIndex), static_cast<std::uint16_t>(blockId)});
+      }
+      state().Evolve(measurementCircuit);
+
+      return DecodeLogicalRegisters(decoding, state, observable).at(NATIVE_DECODER_IDENTIFIER);
     }
-
-    const int blockId = 0;
-    SetDestructiveReadoutBasisForBlock(blockId, 'Z');
-    CircuitLayout measurementCircuit(1);
-    for (std::size_t dataIndex = 0; dataIndex < STEANE_DATA_QUBIT_COUNT; ++dataIndex) {
-      measurementCircuit.back()["MZ"].push_back({
-          static_cast<std::uint16_t>(dataIndex),
-          static_cast<std::uint16_t>(blockId)});
-    }
-    state().Evolve(measurementCircuit);
-
-    return DecodeLogicalRegisters(decoding, state, observable).at(NATIVE_DECODER_IDENTIFIER);
-  }
 };
 
 ////////////////////////////////////////////////////////////
 /// @brief Probe exposing ideal observable circuits and physical-error readout diagnostics.
 ////////////////////////////////////////////////////////////
-class SteaneExactObservableAccessor : public SteaneCode {
- public:
-  ////////////////////////////////////////////////////////////
-  /// @brief Inherit Steane-code construction for observable diagnostics.
-  /// @copydetails SteaneCode::SteaneCode
-  ////////////////////////////////////////////////////////////
-  using SteaneCode::SteaneCode;
+class TestSteaneCodeSteaneExactObservableAccessor : public SteaneCode {
+  public:
+    ////////////////////////////////////////////////////////////
+    /// @brief Inherit Steane-code construction for observable diagnostics.
+    ///
+    /// @copydetails SteaneCode::SteaneCode
+    ////////////////////////////////////////////////////////////
+    using SteaneCode::SteaneCode;
 
-  ////////////////////////////////////////////////////////////
-  /// @brief Expose encoded ideal readout circuits without running them.
-  ///
-  /// @param initialization Logical preparation map.
-  /// @param observable Signed logical Pauli observable.
-  /// @return Ideal observable layouts from the protected encoding helper.
-  ////////////////////////////////////////////////////////////
-  const std::vector<std::vector<CircuitLayout>>& IdealObservableCircuits(
-      const PauliEigenstate& initialization,
-      const PauliOperator& observable) const {
-    return encodedIdealObservableCircuits.at({initialization, observable});
-  }
-
-  ////////////////////////////////////////////////////////////
-  /// @brief Evolve the fault-free encoded body, inject a physical error, and evaluate ideal readout.
-  ///
-  /// @param noise Noise object used by the fixture.
-  /// @param decoding Decoder collection used by the fixture.
-  /// @param initialization Logical preparation map.
-  /// @param observable Signed logical Pauli observable.
-  /// @param errorOperation Physical operation label to inject.
-  /// @param errorQubit Target coordinate for the injected error.
-  /// @param simulatorIdentifier Simulator backend identifier. Unused in this fixture.
-  /// @return Signed-projector probability for a nonempty observable, or fidelity for an empty observable.
-  ////////////////////////////////////////////////////////////
-  double RunExactIdealObservableWithPhysicalError(
-      Noise& noise,
-      Decoding& decoding,
-      const PauliEigenstate& initialization,
-      const PauliOperator& observable,
-      const std::string& errorOperation,
-      const QubitCoordinates& errorQubit,
-      const std::string& simulatorIdentifier) {
-    (void)(simulatorIdentifier);
-    Simulator state = encodedIdealInitalizationStates.at(initialization);
-
-    const SampledFaultConfiguration emptyFaultConfiguration;
-    for (const std::vector<CircuitLayout>& encodedCycle : encodedCircuit) {
-      state().Evolve(encodedCycle, emptyFaultConfiguration, noise);
+    ////////////////////////////////////////////////////////////
+    /// @brief Expose encoded ideal readout circuits without running them.
+    ///
+    /// @param initialization Logical preparation map.
+    /// @param observable Signed logical Pauli observable.
+    /// @return Ideal observable layouts from the protected encoding helper.
+    ////////////////////////////////////////////////////////////
+    const std::vector<std::vector<CircuitLayout>>& IdealObservableCircuits(
+        const PauliEigenstate& initialization,
+        const PauliOperator& observable) const {
+      return encodedIdealObservableCircuits.at({initialization, observable});
     }
 
-    if (!errorOperation.empty()) {
-      CircuitLayout errorCircuit(1);
-      errorCircuit.back()[errorOperation].push_back(errorQubit);
-      state().Evolve(errorCircuit);
+    ////////////////////////////////////////////////////////////
+    /// @brief Evolve the fault-free encoded body, inject a physical error, and evaluate ideal readout.
+    ///
+    /// @param noise Noise object used by the fixture.
+    /// @param decoding Decoder collection used by the fixture.
+    /// @param initialization Logical preparation map.
+    /// @param observable Signed logical Pauli observable.
+    /// @param errorOperation Physical operation label to inject.
+    /// @param errorQubit Target coordinate for the injected error.
+    /// @param simulatorIdentifier Simulator backend identifier. Unused in this fixture.
+    /// @return Signed-projector probability for a nonempty observable, or fidelity for an empty observable.
+    ////////////////////////////////////////////////////////////
+    double RunExactIdealObservableWithPhysicalError(
+        Noise& noise,
+        Decoding& decoding,
+        const PauliEigenstate& initialization,
+        const PauliOperator& observable,
+        const std::string& errorOperation,
+        const QubitCoordinates& errorQubit,
+        const std::string& simulatorIdentifier) {
+      (void)(simulatorIdentifier);
+      Simulator state = encodedIdealInitalizationStates.at(initialization);
+
+      const SampledFaultConfiguration emptyFaultConfiguration;
+      for (const std::vector<CircuitLayout>& encodedCycle : encodedCircuit) {
+        state().Evolve(encodedCycle, emptyFaultConfiguration, noise);
+      }
+
+      if (!errorOperation.empty()) {
+        CircuitLayout errorCircuit(1);
+        errorCircuit.back()[errorOperation].push_back(errorQubit);
+        state().Evolve(errorCircuit);
+      }
+
+      const auto expectations = DecodeObservableExpectations(decoding, state, initialization, observable);
+      const double expectation = expectations.at(NATIVE_DECODER_IDENTIFIER);
+      if (observable.second.empty()) {
+        return expectation;
+      }
+      const int eigenspaceSign = (observable.first ? -1 : 1);
+      return std::abs(1.0 + eigenspaceSign * expectation) / 2.0;
     }
 
-    const auto expectations = DecodeObservableExpectations(
-        decoding,
-        state,
-        initialization,
-        observable);
-    const double expectation = expectations.at(NATIVE_DECODER_IDENTIFIER);
-    if (observable.second.empty()) {
-      return expectation;
+    ////////////////////////////////////////////////////////////
+    /// @brief Execute noisy readout and check that it records measurements.
+    ///
+    /// @param noise Noise object used by the fixture.
+    /// @param initialization Logical preparation map.
+    /// @return True when the observable workflow leaves measurement records.
+    ////////////////////////////////////////////////////////////
+    bool RunNoisyObservableRecordsMeasurement(Noise& noise, const PauliEigenstate& initialization) {
+      Simulator state = encodedIdealInitalizationStates.at(initialization);
+      const SampledFaultConfiguration emptyFaultConfiguration;
+      for (const std::vector<CircuitLayout>& encodedCycle : encodedCircuit) {
+        state().Evolve(encodedCycle, emptyFaultConfiguration, noise);
+      }
+      return !state().GetMeasurementRegister().empty();
     }
-    const int eigenspaceSign = observable.first ? -1 : 1;
-    return std::abs(1.0 + eigenspaceSign * expectation) / 2.0;
-  }
-
-  ////////////////////////////////////////////////////////////
-  /// @brief Execute noisy readout and check that it records measurements.
-  ///
-  /// @param noise Noise object used by the fixture.
-  /// @param initialization Logical preparation map.
-  /// @return True when the observable workflow leaves measurement records.
-  ////////////////////////////////////////////////////////////
-  bool RunNoisyObservableRecordsMeasurement(
-      Noise& noise,
-      const PauliEigenstate& initialization) {
-    Simulator state = encodedIdealInitalizationStates.at(initialization);
-    const SampledFaultConfiguration emptyFaultConfiguration;
-    for (const std::vector<CircuitLayout>& encodedCycle : encodedCircuit) {
-      state().Evolve(encodedCycle, emptyFaultConfiguration, noise);
-    }
-    return !state().GetMeasurementRegister().empty();
-  }
 };
 
 ////////////////////////////////////////////////////////////
@@ -289,8 +279,7 @@ class SteaneExactObservableAccessor : public SteaneCode {
 /// @param simulatorIdentifier Simulator backend identifier.
 /// @return Native-decoder accepted trial expectation.
 ////////////////////////////////////////////////////////////
-double RunSteaneUnitaryMemoryExpectation(
-    const std::string& simulatorIdentifier) {
+static double TestSteaneCodeRunSteaneUnitaryMemoryExpectation(const std::string& simulatorIdentifier) {
   constexpr double coherentInfidelity = 1e-2;
   const std::string circuitId = "Memory(+X|+Y)";
   Memory memory(
@@ -306,33 +295,31 @@ double RunSteaneUnitaryMemoryExpectation(
   return results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(circuitId).trialExpectation;
 }
 
-}  // namespace
-
 ////////////////////////////////////////////////////////////
 /// @brief Steane encoding and readout fixture with per-test logging restoration.
 ////////////////////////////////////////////////////////////
 class SteaneCodeTest : public ::testing::Test {
- protected:
-  ////////////////////////////////////////////////////////////
-  /// @brief Save the logging level and silence this test.
-  ////////////////////////////////////////////////////////////
-  void SetUp() override {
-    savedLogging_ = LOGGING;
-    LOGGING = Logging::NONE;
-  }
+  protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Save the logging level and silence this test.
+    ////////////////////////////////////////////////////////////
+    void SetUp() override {
+      savedLogging_ = LOGGING;
+      LOGGING = Logging::NONE;
+    }
 
-  ////////////////////////////////////////////////////////////
-  /// @brief Restore the logging level saved by SetUp.
-  ////////////////////////////////////////////////////////////
-  void TearDown() override {
-    LOGGING = savedLogging_;
-  }
+    ////////////////////////////////////////////////////////////
+    /// @brief Restore the logging level saved by SetUp.
+    ////////////////////////////////////////////////////////////
+    void TearDown() override {
+      LOGGING = savedLogging_;
+    }
 
- private:
-  ////////////////////////////////////////////////////////////
-  /// @brief Logging level saved for restoration.
-  ////////////////////////////////////////////////////////////
-  Logging savedLogging_ = Logging::INFO;
+  private:
+    ////////////////////////////////////////////////////////////
+    /// @brief Logging level saved for restoration.
+    ////////////////////////////////////////////////////////////
+    Logging savedLogging_ = Logging::INFO;
 };
 
 ////////////////////////////////////////////////////////////
@@ -357,9 +344,8 @@ TEST_F(SteaneCodeTest, EncodingIdentifierIncludesNormalizedArguments) {
 TEST_F(SteaneCodeTest, InitializeEncodedPipeline) {
   Encoding encoding("SteaneCode(1|1)", "StabilizerState");
   Noise noise("Depolarizing[CodeCapacity]", TEST_NOISE_RANGE);
-  EXPECT_NO_THROW({
-    InitializeSteaneEncoding(encoding, noise, BuildSingleQubitIdentityBody());
-  });
+  EXPECT_NO_THROW(
+      { TestSteaneCodeInitializeSteaneEncoding(encoding, noise, TestSteaneCodeBuildSingleQubitIdentityBody()); });
 }
 
 ////////////////////////////////////////////////////////////
@@ -368,7 +354,7 @@ TEST_F(SteaneCodeTest, InitializeEncodedPipeline) {
 TEST_F(SteaneCodeTest, IdealInitializationYieldsUnitFidelity) {
   Encoding encoding("SteaneCode(1|1)", "StabilizerState");
   Noise noise("Depolarizing[CodeCapacity]", TEST_NOISE_RANGE);
-  InitializeSteaneEncoding(encoding, noise, BuildSingleQubitIdentityBody());
+  TestSteaneCodeInitializeSteaneEncoding(encoding, noise, TestSteaneCodeBuildSingleQubitIdentityBody());
 
   Decoding decoding({"Native"});
   const auto results = encoding().Run(noise, decoding);
@@ -386,24 +372,24 @@ TEST_F(SteaneCodeTest, IdealObservableCircuitsAppendMeasurementsOnlyForEmptyObse
   const PauliOperator emptyObservable{false, {}};
   const PauliOperator zObservable{false, {{{0}, 'Z'}}};
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
-      {circuitId, BuildSingleQubitIdentityBody()}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-      initObs = {{initialization, {{emptyObservable, circuitId}, {zObservable, circuitId}}}};
+      {circuitId, TestSteaneCodeBuildSingleQubitIdentityBody()}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+      {initialization, {{emptyObservable, circuitId}, {zObservable, circuitId}}}};
 
   Noise noise("Depolarizing[CodeCapacity]", TEST_NOISE_RANGE);
-  SteaneExactObservableAccessor steane("1|1", "StabilizerState");
+  TestSteaneCodeSteaneExactObservableAccessor steane("1|1", "StabilizerState");
   steane.Initialize(circuitLayouts, initObs, noise, false, false, "StabilizerState");
 
   const auto& emptyIdealCircuits = steane.IdealObservableCircuits(initialization, emptyObservable);
   ASSERT_EQ(emptyIdealCircuits.size(), 1U);
   ASSERT_EQ(emptyIdealCircuits.front().size(), 1U);
-  EXPECT_GT(CountMeasurementOperations(emptyIdealCircuits.front().front()), 0)
+  EXPECT_GT(TestSteaneCodeCountMeasurementOperations(emptyIdealCircuits.front().front()), 0)
       << "Empty ideal observables should measure in the initialization basis for sample fidelity.";
 
   const auto& zIdealCircuits = steane.IdealObservableCircuits(initialization, zObservable);
   ASSERT_EQ(zIdealCircuits.size(), 1U);
   ASSERT_EQ(zIdealCircuits.front().size(), 1U);
-  EXPECT_EQ(CountMeasurementOperations(zIdealCircuits.front().front()), 0)
+  EXPECT_EQ(TestSteaneCodeCountMeasurementOperations(zIdealCircuits.front().front()), 0)
       << "Non-empty ideal observables should remain exact Pauli-expectation peeks.";
 }
 
@@ -415,23 +401,17 @@ TEST_F(SteaneCodeTest, EmptyIdealObservableCorrectsResidualSinglePauliBeforePeek
   const PauliEigenstate initialization{{{0}, {'Z', true}}};
   const PauliOperator emptyObservable{false, {}};
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
-      {circuitId, BuildSingleQubitIdentityBody()}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-      initObs = {{initialization, {{emptyObservable, circuitId}}}};
+      {circuitId, TestSteaneCodeBuildSingleQubitIdentityBody()}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+      {initialization, {{emptyObservable, circuitId}}}};
 
   Noise noise("Depolarizing[CodeCapacity]", TEST_NOISE_RANGE);
-  SteaneExactObservableAccessor steane("1|1", "StabilizerState");
+  TestSteaneCodeSteaneExactObservableAccessor steane("1|1", "StabilizerState");
   steane.Initialize(circuitLayouts, initObs, noise, false, false, "StabilizerState");
   Decoding decoding({NATIVE_DECODER_IDENTIFIER});
 
   const double fidelity = steane.RunExactIdealObservableWithPhysicalError(
-      noise,
-      decoding,
-      initialization,
-      emptyObservable,
-      "X",
-      {0, 0},
-      "StabilizerState");
+      noise, decoding, initialization, emptyObservable, "X", {0, 0}, "StabilizerState");
   EXPECT_NEAR(fidelity, 1.0, 1e-12);
 }
 
@@ -443,23 +423,17 @@ TEST_F(SteaneCodeTest, NonemptyIdealObservableCorrectsResidualSinglePauliBeforeP
   const PauliEigenstate initialization{{{0}, {'Z', true}}};
   const PauliOperator zObservable{false, {{{0}, 'Z'}}};
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
-      {circuitId, BuildSingleQubitIdentityBody()}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-      initObs = {{initialization, {{zObservable, circuitId}}}};
+      {circuitId, TestSteaneCodeBuildSingleQubitIdentityBody()}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+      {initialization, {{zObservable, circuitId}}}};
 
   Noise noise("Depolarizing[CodeCapacity]", TEST_NOISE_RANGE);
-  SteaneExactObservableAccessor steane("1|1", "StabilizerState");
+  TestSteaneCodeSteaneExactObservableAccessor steane("1|1", "StabilizerState");
   steane.Initialize(circuitLayouts, initObs, noise, false, false, "StabilizerState");
   Decoding decoding({NATIVE_DECODER_IDENTIFIER});
 
   const double projectedExpectation = steane.RunExactIdealObservableWithPhysicalError(
-      noise,
-      decoding,
-      initialization,
-      zObservable,
-      "X",
-      {0, 0},
-      "StabilizerState");
+      noise, decoding, initialization, zObservable, "X", {0, 0}, "StabilizerState");
   EXPECT_NEAR(projectedExpectation, 1.0, 1e-12);
 }
 
@@ -467,8 +441,8 @@ TEST_F(SteaneCodeTest, NonemptyIdealObservableCorrectsResidualSinglePauliBeforeP
 /// @brief Verify coherent unitary ideal observable returns fractional exact expectation.
 ////////////////////////////////////////////////////////////
 TEST_F(SteaneCodeTest, CoherentUnitaryIdealObservableReturnsFractionalExactExpectation) {
-  const double stateVectorExpectation = RunSteaneUnitaryMemoryExpectation("StateVector");
-  const double densityMatrixExpectation = RunSteaneUnitaryMemoryExpectation("DensityMatrix");
+  const double stateVectorExpectation = TestSteaneCodeRunSteaneUnitaryMemoryExpectation("StateVector");
+  const double densityMatrixExpectation = TestSteaneCodeRunSteaneUnitaryMemoryExpectation("DensityMatrix");
 
   EXPECT_TRUE(std::isfinite(stateVectorExpectation));
   EXPECT_TRUE(std::isfinite(densityMatrixExpectation));
@@ -486,16 +460,13 @@ TEST_F(SteaneCodeTest, NoisyObservablePathStillRecordsDestructiveMeasurements) {
   const std::string circuitId = "NoisyObservable(+Z)";
   const PauliEigenstate initialization{{{0}, {'Z', true}}};
   const PauliOperator zObservable{false, {{{0}, 'Z'}}};
-  const CircuitLayout noisyReadoutCircuit = {
-      {{"I", {{0}}}},
-      {{"MZ", {{0}}}}};
-  const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
-      {circuitId, noisyReadoutCircuit}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-      initObs = {{initialization, {{zObservable, circuitId}}}};
+  const CircuitLayout noisyReadoutCircuit = {{{"I", {{0}}}}, {{"MZ", {{0}}}}};
+  const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{circuitId, noisyReadoutCircuit}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+      {initialization, {{zObservable, circuitId}}}};
 
   Noise noise("Depolarizing[CodeCapacity]", TEST_NOISE_RANGE);
-  SteaneExactObservableAccessor steane("1|1", "StabilizerState");
+  TestSteaneCodeSteaneExactObservableAccessor steane("1|1", "StabilizerState");
   steane.Initialize(circuitLayouts, initObs, noise, false, true, "StabilizerState");
 
   EXPECT_TRUE(steane.RunNoisyObservableRecordsMeasurement(noise, initialization));
@@ -509,17 +480,16 @@ TEST_F(SteaneCodeTest, NativeMeasuredBodyDecodeToleratesMissingInitializationMea
   const PauliEigenstate initialization{{{0}, {'Z', true}}};
   const PauliOperator observable{false, {}};
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
-      {circuitId, BuildSingleQubitIdentityBody()}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-      initObs = {{initialization, {{observable, circuitId}}}};
+      {circuitId, TestSteaneCodeBuildSingleQubitIdentityBody()}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+      {initialization, {{observable, circuitId}}}};
 
   Noise noise("Depolarizing[Phenomenological]", TEST_NOISE_RANGE);
-  SteaneBodyOnlyDecodeAccessor steane("1|1", "StabilizerState");
+  TestSteaneCodeSteaneBodyOnlyDecodeAccessor steane("1|1", "StabilizerState");
   steane.Initialize(circuitLayouts, initObs, noise, false, false, "StabilizerState");
 
   Decoding decoding({NATIVE_DECODER_IDENTIFIER});
-  const auto logicalRegister =
-      steane.RunBodyOnlyNativeDecode(noise, decoding, initialization, observable);
+  const auto logicalRegister = steane.RunBodyOnlyNativeDecode(noise, decoding, initialization, observable);
 
   const QubitCoordinates logicalQubit{0};
   ASSERT_TRUE(logicalRegister.contains(logicalQubit));
@@ -532,14 +502,14 @@ TEST_F(SteaneCodeTest, NativeMeasuredBodyDecodeToleratesMissingInitializationMea
 TEST_F(SteaneCodeTest, SyndromeScheduleHasTwoHadamardLayersAndMeasurements) {
   Encoding encoding("SteaneCode(1|3)", "StabilizerState");
   Noise noise("Depolarizing[GateLevel]", TEST_NOISE_RANGE);
-  InitializeSteaneEncoding(encoding, noise, {{{"H", {{0}}}}});
+  TestSteaneCodeInitializeSteaneEncoding(encoding, noise, {{{"H", {{0}}}}});
 
   const auto& encodedCircuit = encoding().GetEncodedCircuit();
   ASSERT_FALSE(encodedCircuit.empty());
   ASSERT_FALSE(encodedCircuit[0].empty());
 
   const CircuitLayout& firstOperation = encodedCircuit[0].front();
-  const std::size_t totalMz = CountMzMeasurements(firstOperation);
+  const std::size_t totalMz = TestSteaneCodeCountMzMeasurements(firstOperation);
 
   bool seenZCheck = false;
   bool seenXCheck = false;
@@ -603,37 +573,24 @@ TEST_F(SteaneCodeTest, GateLevelMemoryPauliComponentsExposeAppendixFaultLocation
 ////////////////////////////////////////////////////////////
 TEST_F(SteaneCodeTest, MwpmInitializesFromFaultOutcomes) {
   ApplyTestPathRedirects();
-  constexpr const char* circuitIdentifier =
-      "AffineBranchAggregationTest";
+  constexpr const char* circuitIdentifier = "AffineBranchAggregationTest";
   Encoding encoding("SteaneCode(1|1)", "StabilizerState");
   Noise noise("Depolarizing[Phenomenological]", TEST_NOISE_RANGE);
-  InitializeSteaneEncoding(
-      encoding,
-      noise,
-      BuildSingleQubitIdentityBody(),
-      circuitIdentifier);
+  TestSteaneCodeInitializeSteaneEncoding(
+      encoding, noise, TestSteaneCodeBuildSingleQubitIdentityBody(), circuitIdentifier);
 
-  ASSERT_GT(
-      noise.localization().GetEncodedLocalizedSchedule().size(),
-      0U)
+  ASSERT_GT(noise.localization().GetEncodedLocalizedSchedule().size(), 0U)
       << "Localization should register encoded fault sites before fault-outcome generation";
   const PauliEigenstate initialization{{{0}, {'Z', true}}};
   const PauliOperator observable{false, {}};
-  const std::filesystem::path cachePath = BuildFaultOutcomeCachePath(
-      encoding(),
-      noise,
-      circuitIdentifier,
-      initialization,
-      observable);
+  const std::filesystem::path cachePath =
+      BuildFaultOutcomeCachePath(encoding(), noise, circuitIdentifier, initialization, observable);
   std::filesystem::remove(cachePath);
-  const std::vector<FaultEvent>& faultEvents =
-      encoding().GetFaultOutcomes(noise, circuitIdentifier);
+  const std::vector<FaultEvent>& faultEvents = encoding().GetFaultOutcomes(noise, circuitIdentifier);
   ASSERT_FALSE(faultEvents.empty()) << "Expected phenomenological localized fault sites on the encoded Steane circuit";
   for (const FaultEvent& event : faultEvents) {
     double totalProbability = 0.0;
-    for (std::size_t outcomeIndex = 0;
-         outcomeIndex < event.outcomes.size();
-         ++outcomeIndex) {
+    for (std::size_t outcomeIndex = 0; outcomeIndex < event.outcomes.size(); ++outcomeIndex) {
       totalProbability += event.outcomes[outcomeIndex].probability;
       EXPECT_EQ(event.outcomes[outcomeIndex].branchId, outcomeIndex);
     }
@@ -658,14 +615,12 @@ TEST_F(SteaneCodeTest, MwpmInitializesFromFaultOutcomes) {
 TEST_F(SteaneCodeTest, DecodeObservablesIncludesMwpmDecoder) {
   Encoding encoding("SteaneCode(1|1)", "StabilizerState");
   Noise noise("Depolarizing[Phenomenological]", TEST_NOISE_RANGE);
-  InitializeSteaneEncoding(encoding, noise, BuildSingleQubitIdentityBody());
+  TestSteaneCodeInitializeSteaneEncoding(encoding, noise, TestSteaneCodeBuildSingleQubitIdentityBody());
 
-  ASSERT_GT(
-      noise.localization().GetEncodedLocalizedSchedule().size(),
-      0U)
+  ASSERT_GT(noise.localization().GetEncodedLocalizedSchedule().size(), 0U)
       << "Localization should register encoded fault sites before fault-outcome generation";
   Decoding decoding({"Native", "MWPM"});
-  InitializeSteaneDecoding(encoding, noise, decoding);
+  TestSteaneCodeInitializeSteaneDecoding(encoding, noise, decoding);
   ASSERT_FALSE(encoding().GetFaultOutcomes(noise, "Memory(+Z)").empty())
       << "Expected phenomenological localized fault sites on the encoded Steane circuit";
   const auto results = encoding().Run(noise, decoding);

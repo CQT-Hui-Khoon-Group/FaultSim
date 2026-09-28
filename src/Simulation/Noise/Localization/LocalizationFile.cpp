@@ -6,7 +6,7 @@
 /// which parse structured noise files and apply logical and physical noisy-gate
 /// rules to encoded circuit locations.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -15,17 +15,20 @@
 #include <Simulation/Noise/Channel/Channel.hpp>
 #include <Simulation/Noise/Noise.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <fstream>
+#include <iomanip>
+#include <limits>
+#include <set>
+#include <sstream>
 
-bool LocalizationFile::IsInitializationOperation(
-    const std::string& operationType) {
+bool LocalizationFile::IsInitializationOperation(const std::string& operationType) {
   return !operationType.empty() && operationType[0] == 'R';
 }
 
-bool LocalizationFile::IsMeasurementOperation(
-    const std::string& operationType) {
+bool LocalizationFile::IsMeasurementOperation(const std::string& operationType) {
   return !operationType.empty() && operationType[0] == 'M';
 }
 
@@ -48,8 +51,7 @@ const std::unordered_set<std::string>& LocalizationFile::GetValidLogicalGateType
   static const std::unordered_set<std::string> validGateTypes = []() {
     std::unordered_set<std::string> gateTypes;
     for (const auto& gateType : GetValidPhysicalGateTypes()) {
-      if (!IsInitializationOperation(gateType) &&
-          !IsMeasurementOperation(gateType)) {
+      if (!IsInitializationOperation(gateType) && !IsMeasurementOperation(gateType)) {
         gateTypes.insert(gateType);
       }
     }
@@ -58,9 +60,9 @@ const std::unordered_set<std::string>& LocalizationFile::GetValidLogicalGateType
   return validGateTypes;
 }
 
-LocalizationFile::LocalizationFile(
-    const std::string& localizationArgs)
-    : LocalizationBase(ConstructParameterizedIdentifier("LocalizationFile", NormalizeArgumentFormat(localizationArgs))) {
+LocalizationFile::LocalizationFile(const std::string& localizationArgs)
+    : LocalizationBase(
+          ConstructParameterizedIdentifier("LocalizationFile", NormalizeArgumentFormat(localizationArgs))) {
   configPath = NOISE_CONFIG_DIR / NormalizeArgumentFormat(localizationArgs);
   ParseConfigurationFile();
 }
@@ -72,9 +74,7 @@ std::string LocalizationFile::NormalizeArgumentFormat(const std::string& localiz
   return localizationArgs;
 }
 
-void LocalizationFile::Initialize(
-    const Encoding& encoding,
-    const Noise& noise) {
+void LocalizationFile::Initialize(const Encoding& encoding, const Noise& noise) {
   encodedLocalizedInfo.clear();
   encodedLocalizedMultipliers.clear();
   encodedLocalizedFaultProbabilities.clear();
@@ -84,12 +84,13 @@ void LocalizationFile::Initialize(
   }
 
   const auto& encodedCircuit = encoding().GetEncodedCircuit();
+  ValidateDisjointTargets(encodedCircuit);
   if (encodedCircuit.empty()) {
     throw std::runtime_error("LocalizationFile::Initialize: encoded circuit is empty.");
   }
   std::uint64_t encodedCycleOffset = 0;
 
-  std::unordered_set<QubitCoordinates> allEncodedQubits = {};
+  std::set<QubitCoordinates> allEncodedQubits = {};
   for (const auto& encodedInstructionCycle : encodedCircuit) {
     for (const auto& encodedSubcircuit : encodedInstructionCycle) {
       auto qubits = GetQubitCoordinates(encodedSubcircuit);
@@ -104,7 +105,7 @@ void LocalizationFile::Initialize(
     }
 
     for (std::size_t cycle = 0; cycle < maxSubcircuitDepth; cycle++) {
-      std::unordered_set<QubitCoordinates> idleQubits = allEncodedQubits;
+      std::set<QubitCoordinates> idleQubits = allEncodedQubits;
 
       for (const auto& encodedSubcircuit : encodedInstructionCycle) {
         if (cycle >= encodedSubcircuit.size()) {
@@ -122,8 +123,7 @@ void LocalizationFile::Initialize(
           for (std::size_t i = 0; i < qubits.size(); i++) {
             circuitLocation.qubits.clear();
 
-            if (useTwoQubitChannels &&
-                TWO_QUBIT_OPERATIONS.contains(operation)) {
+            if (useTwoQubitChannels && TWO_QUBIT_OPERATIONS.contains(operation)) {
               circuitLocation.qubits.push_back(qubits[i]);
               circuitLocation.qubits.push_back(qubits[i + 1]);
               i++;
@@ -134,11 +134,9 @@ void LocalizationFile::Initialize(
             if (!IsNoisyOperation(circuitLocation)) {
               continue;
             }
-            const auto& [channelIdentifier, configuredPhysicalMetricValue] = physicalNoiseRules.at(operation);
-            const auto channelIndex = noise.GetChannelIndex(channelIdentifier);
-            encodedLocalizedInfo.push_back({circuitLocation, channelIndex});
-            encodedLocalizedMultipliers.push_back(configuredPhysicalMetricValue);
-            encodedLocalizedFaultProbabilities.push_back(configuredPhysicalMetricValue);
+            const auto& [channelIdentifier, strength] = physicalNoiseRules.at(operation);
+            encodedLocalizedInfo.push_back({circuitLocation, noise.GetChannelIndex(channelIdentifier)});
+            encodedLocalizedMultipliers.push_back(strength);
           }
         }
       }
@@ -151,11 +149,9 @@ void LocalizationFile::Initialize(
         if (!IsNoisyOperation(circuitLocation)) {
           continue;
         }
-        const auto& [channelIdentifier, configuredPhysicalMetricValue] = physicalNoiseRules.at("I");
-        const auto channelIndex = noise.GetChannelIndex(channelIdentifier);
-        encodedLocalizedInfo.push_back({circuitLocation, channelIndex});
-        encodedLocalizedMultipliers.push_back(configuredPhysicalMetricValue);
-        encodedLocalizedFaultProbabilities.push_back(configuredPhysicalMetricValue);
+        const auto& [channelIdentifier, strength] = physicalNoiseRules.at("I");
+        encodedLocalizedInfo.push_back({circuitLocation, noise.GetChannelIndex(channelIdentifier)});
+        encodedLocalizedMultipliers.push_back(strength);
       }
     }
 
@@ -165,9 +161,8 @@ void LocalizationFile::Initialize(
   ConstructNoisePlacementMap(noise);
 }
 
-bool LocalizationFile::IsNoisyOperation(
-    const CircuitLocation circuitLocation,
-    const std::string& operationLevel) const {
+bool LocalizationFile::IsNoisyOperation(const CircuitLocation circuitLocation, const std::string& operationLevel)
+    const {
   const std::string& operationType = circuitLocation.operationType;
   if (operationLevel == "Logical") {
     if (IsInitializationOperation(operationType)) {
@@ -195,6 +190,26 @@ std::vector<std::string> LocalizationFile::GetRequiredChannelIdentifiers() const
   return channelIdentifiers;
 }
 
+std::string LocalizationFile::GetConfigurationFingerprint() const {
+  nlohmann::json model;
+  model["twoQubit"] = useTwoQubitChannels;
+  model["relative"] = relativePhysicalMetricValues;
+  model["allLogicalGates"] = allLogicalGates;
+  model["initialization"] = noisyLogicalInitialization;
+  model["measurement"] = noisyLogicalMeasurement;
+  model["gates"] = std::set<std::string>(logicalGateOperations.begin(), logicalGateOperations.end());
+  for (const auto& [gate, rules] : physicalNoiseRules)
+    model["rules"][gate] = rules;
+  // The compiled channel identifier includes ordered children and exact multipliers.
+  std::uint64_t hash = 14695981039346656037ULL;
+  for (const unsigned char byte : model.dump()) {
+    hash = (hash ^ byte) * 1099511628211ULL;
+  }
+  std::ostringstream out;
+  out << std::hex << hash;
+  return out.str();
+}
+
 std::unique_ptr<LocalizationBase> LocalizationFile::Clone() const {
   return std::make_unique<LocalizationFile>(*this);
 }
@@ -209,16 +224,17 @@ void LocalizationFile::ParseConfigurationFile() {
   try {
     configFile >> configJson;
   } catch (const nlohmann::json::exception&) {
-    throw std::invalid_argument("LocalizationFile::ParseConfigurationFile: invalid JSON in " + configPath.string() + ".");
+    throw std::invalid_argument(
+        "LocalizationFile::ParseConfigurationFile: invalid JSON in " + configPath.string() + ".");
   }
 
-  if (configJson.contains("useTwoQubitChannels") &&
-      !configJson.at("useTwoQubitChannels").is_boolean()) {
+  if (configJson.contains("useTwoQubitChannels ") && !configJson.at(" useTwoQubitChannels ").is_boolean()) {
     throw std::invalid_argument("LocalizationFile::ParseConfigurationFile: useTwoQubitChannels must be a boolean.");
   }
   if (configJson.contains("relativePhysicalMetricValues") &&
       !configJson.at("relativePhysicalMetricValues").is_boolean()) {
-    throw std::invalid_argument("LocalizationFile::ParseConfigurationFile: relativePhysicalMetricValues must be a boolean.");
+    throw std::invalid_argument(
+        "LocalizationFile::ParseConfigurationFile: relativePhysicalMetricValues must be a boolean.");
   }
   useTwoQubitChannels = configJson.value("useTwoQubitChannels", USE_TWO_QUBIT_CHANNELS);
   relativePhysicalMetricValues = configJson.value("relativePhysicalMetricValues", true);
@@ -248,9 +264,22 @@ void LocalizationFile::ParseConfigurationFile() {
   }
 
   physicalNoiseRules.clear();
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Rules grouped by gate; each tuple stores sequence, channel identifier, and configured value.
+  ///
+  /// Values are relative infidelity multipliers or absolute targets according to the file setting.
+  ////////////////////////////////////////////////////////////
+  std::unordered_map<std::string, std::vector<std::tuple<std::uint32_t, std::string, double>>> orderedRules;
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Gate types with an omitted sequence; valid only when that gate has one rule.
+  ////////////////////////////////////////////////////////////
+  std::unordered_set<std::string> implicitSequences;
   for (const auto& physicalRule : configJson.at("physicalNoise")) {
     if (!physicalRule.is_object()) {
-      throw std::invalid_argument("LocalizationFile::ParseConfigurationFile: each physicalNoise entry must be an object.");
+      throw std::invalid_argument(
+          "LocalizationFile::ParseConfigurationFile: each physicalNoise entry must be an object.");
     }
     if (!physicalRule.contains("gateType") || !physicalRule.at("gateType").is_string()) {
       throw std::invalid_argument("LocalizationFile::ParseConfigurationFile: physicalNoise.gateType must be a string.");
@@ -259,23 +288,60 @@ void LocalizationFile::ParseConfigurationFile() {
       throw std::invalid_argument("LocalizationFile::ParseConfigurationFile: physicalNoise.channel must be a string.");
     }
     if (!physicalRule.contains("channelInfidelity") || !physicalRule.at("channelInfidelity").is_number()) {
-      throw std::invalid_argument("LocalizationFile::ParseConfigurationFile: physicalNoise.channelInfidelity must be a number.");
+      throw std::invalid_argument(
+          "LocalizationFile::ParseConfigurationFile: physicalNoise.channelInfidelity must be a number.");
     }
 
     const std::string gateType = physicalRule.at("gateType").get<std::string>();
     if (!IsValidPhysicalGateType(gateType)) {
-      throw std::invalid_argument("LocalizationFile::ParseConfigurationFile: unknown physical gate type '" + gateType + "'.");
+      throw std::invalid_argument(
+          "LocalizationFile::ParseConfigurationFile: unknown physical gate type '" + gateType + "'.");
     }
-    if (physicalNoiseRules.contains(gateType)) {
-      throw std::invalid_argument("LocalizationFile::ParseConfigurationFile: duplicate physicalNoise rule for gateType '" + gateType + "'.");
+    std::uint32_t sequence = 0;
+    if (physicalRule.contains("sequence")) {
+      const auto& value = physicalRule.at("sequence");
+      if (!value.is_number_integer() || value.get<double>() < 0.0 ||
+          value.get<double>() > std::numeric_limits<std::uint32_t>::max()) {
+        throw std::invalid_argument("LocalizationFile: sequence must be a non-negative 32-bit integer.");
+      }
+      sequence = value.get<std::uint32_t>();
+    } else {
+      implicitSequences.insert(gateType);
     }
 
-    const std::string channelIdentifier = Channel::ConstructChannelIdentifier(physicalRule.at("channel").get<std::string>());
+    const std::string channelIdentifier =
+        Channel::ConstructChannelIdentifier(physicalRule.at("channel").get<std::string>());
     const double channelInfidelity = physicalRule.at("channelInfidelity").get<double>();
     if (!std::isfinite(channelInfidelity) || channelInfidelity < 0.0) {
       throw std::invalid_argument("LocalizationFile::ParseConfigurationFile: channelInfidelity must be non-negative.");
     }
-    physicalNoiseRules[gateType] = {channelIdentifier, channelInfidelity};
+    orderedRules[gateType].emplace_back(sequence, channelIdentifier, channelInfidelity);
+  }
+  for (auto& [gate, rules] : orderedRules) {
+    if (rules.size() > 1 && implicitSequences.contains(gate)) {
+      throw std::invalid_argument(
+          "LocalizationFile: multiple rules for '" + gate + "' require explicit sequence values.");
+    }
+    std::sort(rules.begin(), rules.end());
+    std::ostringstream composition;
+    composition << std::setprecision(std::numeric_limits<double>::max_digits10);
+    bool anyPositive = false;
+    for (std::size_t i = 0; i < rules.size(); ++i) {
+      const auto& [sequence, channel, strength] = rules[i];
+      if (i > 0 && sequence == std::get<0>(rules[i - 1])) {
+        throw std::invalid_argument("LocalizationFile: duplicate sequence for gate '" + gate + "'.");
+      }
+      if (i)
+        composition << '|';
+      composition << strength << '|' << channel;
+      anyPositive |= (strength > 0);
+    }
+    if (rules.size() == 1 || !anyPositive) {
+      physicalNoiseRules[gate] = {std::get<1>(rules.front()), std::get<2>(rules.front())};
+    } else {
+      physicalNoiseRules[gate] = {
+          Channel::ConstructChannelIdentifier("DirectComposition(" + composition.str() + ")"), 1.0};
+    }
   }
 }
 
@@ -297,7 +363,9 @@ void LocalizationFile::ParseGateSelector(
       return;
     }
     if (!IsValidLogicalGateType(selectorValue)) {
-      throw std::invalid_argument("LocalizationFile::ParseGateSelector: unknown logical gate type '" + selectorValue + "' for " + fieldName + ".");
+      throw std::invalid_argument(
+          "LocalizationFile::ParseGateSelector: unknown logical gate type '" + selectorValue + "' for " + fieldName +
+          ".");
     }
     operations.insert(selectorValue);
     return;
@@ -309,14 +377,19 @@ void LocalizationFile::ParseGateSelector(
     }
     for (const auto& operation : selector) {
       if (!operation.is_string()) {
-        throw std::invalid_argument("LocalizationFile::ParseGateSelector: " + fieldName + " must contain only strings.");
+        throw std::invalid_argument(
+            "LocalizationFile::ParseGateSelector: " + fieldName + " must contain only strings.");
       }
       const auto operationType = operation.get<std::string>();
       if (operationType == "ALL" || operationType == "NONE") {
-        throw std::invalid_argument("LocalizationFile::ParseGateSelector: " + fieldName + " lists must contain gate names, not selector keywords.");
+        throw std::invalid_argument(
+            "LocalizationFile::ParseGateSelector: " + fieldName +
+            " lists must contain gate names, not selector keywords.");
       }
       if (!IsValidLogicalGateType(operationType)) {
-        throw std::invalid_argument("LocalizationFile::ParseGateSelector: unknown logical gate type '" + operationType + "' for " + fieldName + ".");
+        throw std::invalid_argument(
+            "LocalizationFile::ParseGateSelector: unknown logical gate type '" + operationType + "' for " + fieldName +
+            ".");
       }
       operations.insert(operationType);
     }
@@ -326,9 +399,7 @@ void LocalizationFile::ParseGateSelector(
   throw std::invalid_argument("LocalizationFile::ParseGateSelector: invalid selector for " + fieldName + ".");
 }
 
-bool LocalizationFile::ParseBooleanSelector(
-    const nlohmann::json& selector,
-    const std::string& fieldName) const {
+bool LocalizationFile::ParseBooleanSelector(const nlohmann::json& selector, const std::string& fieldName) const {
   if (!selector.is_boolean()) {
     throw std::invalid_argument("LocalizationFile::ParseBooleanSelector: " + fieldName + " must be a boolean.");
   }
@@ -342,12 +413,10 @@ bool LocalizationFile::MatchesLogicalSelector(
   return allOperations || operations.contains(operationType);
 }
 
-bool LocalizationFile::IsValidLogicalGateType(
-    const std::string& operationType) const {
+bool LocalizationFile::IsValidLogicalGateType(const std::string& operationType) const {
   return GetValidLogicalGateTypes().contains(operationType);
 }
 
-bool LocalizationFile::IsValidPhysicalGateType(
-    const std::string& operationType) const {
+bool LocalizationFile::IsValidPhysicalGateType(const std::string& operationType) const {
   return GetValidPhysicalGateTypes().contains(operationType);
 }

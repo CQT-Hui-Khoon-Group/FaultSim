@@ -2,6 +2,9 @@
 /// @file FourTwoTwoCode.cpp
 /// @brief Implementation of the replicated-logical [[4,2,2]] error-detecting code.
 ///
+/// Implements encoded preparation, syndrome postselection, logical readout, and
+/// encoding-owned fidelity and acceptance predictors used during collation.
+///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
@@ -9,6 +12,7 @@
 #include "FourTwoTwoCode.hpp"
 
 #include <Simulation/Decoding/Decoding.hpp>
+#include <Simulation/Circuit/Circuit.hpp>
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Simulator/Simulator.hpp>
 #include <Simulation/Utility/Numeric.hpp>
@@ -17,6 +21,8 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <map>
+#include <set>
 #include <stdexcept>
 #include <unordered_set>
 
@@ -44,6 +50,80 @@ std::string FourTwoTwoCode::NormalizeArgumentFormat(
 
 bool FourTwoTwoCode::CheckRejectionSupport() {
   return true;
+}
+
+std::function<double(std::size_t)> FourTwoTwoCode::GetAcceptancePredictor(
+    const std::string& args,
+    const std::string& circuitConfig,
+    const std::vector<std::pair<std::size_t, double>>& successesByFaultCount,
+    const std::vector<std::pair<std::size_t, double>>& trialsByFaultCount) {
+  NormalizeArgumentFormat(args);
+  Circuit::GetLogicalQubitAndGateCount(circuitConfig);
+  std::map<std::size_t, double> successes, rates{{0, 1.0}};
+  for (const auto& [k, accepted] : successesByFaultCount) {
+    if (!std::isfinite(accepted) || accepted < 0.0 || !successes.emplace(k, accepted).second)
+      throw std::invalid_argument("FourTwoTwo acceptance: invalid or duplicate accepted counts");
+  }
+  std::set<std::size_t> seen;
+  for (const auto& [k, attempts] : trialsByFaultCount) {
+    if (!seen.insert(k).second || !successes.contains(k) || !std::isfinite(attempts) || attempts < successes.at(k))
+      throw std::invalid_argument("FourTwoTwo acceptance: inconsistent proposal counts");
+    if (k == 0 && successes.at(k) != attempts)
+      throw std::invalid_argument("FourTwoTwo acceptance: zero-fault proposals must be accepted");
+    if (k > 0 && attempts > 0.0)
+      rates.emplace(k, successes.at(k) / attempts);
+  }
+  if (seen.size() != successes.size() || rates.size() < 2)
+    throw std::invalid_argument("FourTwoTwo acceptance: missing positive-fault observations");
+
+  std::vector<std::size_t> knots;
+  std::vector<double> values, widths, secants;
+  for (const auto& [k, probability] : rates) {
+    knots.push_back(k);
+    values.push_back(probability);
+  }
+  for (std::size_t i = 1; i < knots.size(); ++i) {
+    widths.push_back(static_cast<double>(knots[i] - knots[i - 1]));
+    secants.push_back((values[i] - values[i - 1]) / widths.back());
+  }
+  std::vector<double> slopes(knots.size(), 0.0);
+  if (knots.size() == 2) {
+    slopes.front() = slopes.back() = secants.front();
+  } else {
+    for (std::size_t i = 1; i + 1 < knots.size(); ++i) {
+      const double left = secants[i - 1], right = secants[i];
+      if (left == 0.0 || right == 0.0 || std::signbit(left) != std::signbit(right))
+        continue;
+      const double w1 = 2.0 * widths[i] + widths[i - 1];
+      const double w2 = widths[i] + 2.0 * widths[i - 1];
+      slopes[i] = (w1 + w2) / (w1 / left + w2 / right);
+    }
+    // One-sided PCHIP endpoint slopes, limited to preserve the adjacent segment's shape.
+    for (const bool last : {false, true}) {
+      const std::size_t edge = last ? secants.size() - 1 : 0;
+      const std::size_t neighbor = last ? edge - 1 : 1;
+      const double h0 = widths[edge], h1 = widths[neighbor];
+      const double m0 = secants[edge], m1 = secants[neighbor];
+      double slope = ((2.0 * h0 + h1) * m0 - h0 * m1) / (h0 + h1);
+      if (m0 == 0.0 || std::signbit(slope) != std::signbit(m0))
+        slope = 0.0;
+      else if (std::signbit(m0) != std::signbit(m1) && std::abs(slope) > 3.0 * std::abs(m0))
+        slope = 3.0 * m0;
+      slopes[last ? slopes.size() - 1 : 0] = slope;
+    }
+  }
+  return [knots = std::move(knots), values = std::move(values), slopes = std::move(slopes)](std::size_t k) {
+    if (k >= knots.back())
+      return values.back();
+    const std::size_t i = std::upper_bound(knots.begin(), knots.end(), k) - knots.begin() - 1;
+    const double width = static_cast<double>(knots[i + 1] - knots[i]);
+    const double t = static_cast<double>(k - knots[i]) / width;
+    const double t2 = t * t, t3 = t2 * t;
+    const double probability = (2.0 * t3 - 3.0 * t2 + 1.0) * values[i] +
+        (t3 - 2.0 * t2 + t) * width * slopes[i] +
+        (-2.0 * t3 + 3.0 * t2) * values[i + 1] + (t3 - t2) * width * slopes[i + 1];
+    return std::clamp(probability, std::min(values[i], values[i + 1]), std::max(values[i], values[i + 1]));
+  };
 }
 
 std::vector<QubitCoordinates> FourTwoTwoCode::GetDataQubits(
@@ -736,7 +816,9 @@ std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t
 FourTwoTwoCode::DecodeLogicalRegisters(
     Decoding& decoding,
     const Simulator& state,
-    const PauliOperator& observable) {
+    const PauliOperator& observable,
+    const PauliEigenstate& initialization) {
+  (void)initialization;
   (void)(decoding);
   std::unordered_map<QubitCoordinates, std::int8_t> logicalRegister;
   if (observable.second.empty()) {
@@ -852,4 +934,9 @@ double FourTwoTwoCode::EvolveAttemptAndConditionOnAcceptance(
 
 std::unique_ptr<EncodingBase> FourTwoTwoCode::Clone() const {
   return std::make_unique<FourTwoTwoCode>(*this);
+}
+
+FidelityPredictor FourTwoTwoCode::GetFidelityPredictor(const std::string& args, const FidelityFitRequest& request) {
+  (void)args;
+  return GetLogisticFidelityPredictor(request);
 }

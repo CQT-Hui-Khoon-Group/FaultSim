@@ -12,11 +12,46 @@
 #include <Simulation/Encoding/Encoding.hpp>
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Simulator/Simulator.hpp>
+#include <Simulation/Visualization/CircuitTrace.hpp>
 
 #include <gtest/gtest.h>
 
 #include <tuple>
 #include <limits>
+
+////////////////////////////////////////////////////////////
+/// @brief Accepted and rejected FourTwoTwo attempts retain reproducible seeds after integration.
+////////////////////////////////////////////////////////////
+TEST(FourTwoTwoCodeReplay, AcceptedAndRejectedAttemptsReproduce) {
+  for (const std::string backend : {"StabilizerState", "StateVector"}) {
+    SCOPED_TRACE(backend);
+    Noise noise("AmplitudeDamping[CircuitLevel(0)]", {0.01, 0.01, 1});
+    Encoding encoding("FourTwoTwoCode", backend);
+    const PauliEigenstate initialization{{{0}, {'Z', true}}};
+    const std::string id = "IntegrationReplay";
+    encoding().Initialize(
+        {{id, {{{"I", {{0}}}}}}},
+        {{initialization, {{{false, {}}, id}}}}, noise, false, false, backend);
+    noise.localization().Initialize(encoding, noise);
+    noise.localization().UpdateNoiseParameter(0.01, 1);
+    noise.localization().ConstructNoiseMap(encoding, noise);
+    Decoding decoding({"Native"});
+    for (int i = 0; i < 8; ++i) {
+      const auto result = encoding().Run(noise, decoding, backend);
+      const auto& trial = result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(id);
+      const auto replay = encoding().ReplayTrial(id, trial, noise, decoding, backend);
+      ASSERT_TRUE(replay.accepted);
+      EXPECT_NEAR(replay.expectations.at(NATIVE_DECODER_IDENTIFIER), trial.trialExpectation, 1e-10);
+      if (result.rejectedConfigurations.contains(NATIVE_DECODER_IDENTIFIER)) {
+        for (const auto& rejected : result.rejectedConfigurations.at(NATIVE_DECODER_IDENTIFIER).at(id)) {
+          const auto trace = encoding().TraceFaultConfiguration(
+              id, rejected.faultConfiguration, noise, decoding, backend, rejected.randomSeed);
+          EXPECT_FALSE(trace.accepted);
+        }
+      }
+    }
+  }
+}
 
 TEST(NewErrorCorrectionCodeFactory, CanonicalIdentifiersAndRejectionSupport) {
   Encoding fourTwoTwo("FourTwoTwoCode");

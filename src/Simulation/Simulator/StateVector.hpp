@@ -2,7 +2,11 @@
 /// @file StateVector.hpp
 /// @brief Pure statevector quantum simulator backed by QuEST.
 ///
-/// Author: Mark Myers II with the aid of Cursor
+/// Provides pure-state evolution, measurement and observables with QuEST
+/// statevectors. Direct noise evolution applies unitary channels exactly and samples
+/// general trace-preserving channels as normalized Kraus trajectories.
+///
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
@@ -10,12 +14,13 @@
 #define STATE_VECTOR_HPP
 
 #include <Simulation/Simulator/SimulatorBase.hpp>
-#include <quest.h>
 #include <Simulation/Utility/Utility.hpp>
 
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <memory>
+#include <quest.h>
 #include <random>
 #include <string>
 #include <unordered_map>
@@ -31,9 +36,10 @@ class Noise;
 /// measurements. Construction calls @c initQuESTEnv when needed; the QuEST register is destroyed in
 /// the destructor but the global environment is not finalized.
 ///
-/// Direct @c Evolve with @c Noise applies only unitary Kraus factors; non-unitary channels
-/// throw @c std::runtime_error. Fault-template sampling is stabilizer-only; this backend uses
-/// localized channel noise from @c Noise.
+/// Direct @c Evolve with @c Noise applies single-operator channels without sampling and
+/// samples general trace-preserving Kraus channels using Born probabilities. Each trajectory
+/// remains normalized; averaging its observables reproduces density-matrix evolution.
+/// Fault-template sampling is stabilizer-only; this backend uses localized channel noise.
 ////////////////////////////////////////////////////////////
 class StateVector : public SimulatorBase {
   public:
@@ -41,11 +47,9 @@ class StateVector : public SimulatorBase {
     /// @brief Constructs an @f$n@f$-qubit zero statevector.
     ///
     /// @param numQubits Number of qubits in the QuEST register.
-    /// @param rng Random engine used for measurement sampling.
+    /// @param rng Random engine used for measurements and Kraus-trajectory sampling.
     ////////////////////////////////////////////////////////////
-    StateVector(
-        uint64_t numQubits = 1,
-        std::mt19937 rng = std::mt19937(std::random_device{}()));
+    StateVector(uint64_t numQubits = 1, std::mt19937 rng = std::mt19937(std::random_device{}()));
 
     ////////////////////////////////////////////////////////////
     /// @brief Copy constructor (independent QuEST register with copied RNG state).
@@ -77,12 +81,14 @@ class StateVector : public SimulatorBase {
     std::unique_ptr<SimulatorBase> Clone() const override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Reseeds this statevector's measurement-randomness stream.
+    /// @brief Reseeds this statevector's measurement and Kraus-trajectory randomness.
+    ///
+    /// Retains the common backend method name. Saved trial seeds reproduce both streams
+    /// of stochastic decisions in execution order; unitary channels consume no draws.
     ///
     /// @param seed Optional explicit seed; omit it to use fresh entropy.
     ////////////////////////////////////////////////////////////
-    void ReseedMeasurementRNG(
-        std::optional<std::uint64_t> seed = std::nullopt) override;
+    void ReseedMeasurementRNG(std::optional<std::uint64_t> seed = std::nullopt) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the number of qubits in the QuEST register.
@@ -91,18 +97,15 @@ class StateVector : public SimulatorBase {
     ////////////////////////////////////////////////////////////
     uint64_t GetNumQubits() const override;
 
-    ////////////////////////////////////////////////////////////
-    /// @brief Expose base-class Evolve overloads alongside the noisy execution overrides.
-    /// @see SimulatorBase::Evolve for each overload's input and execution contract.
-    ////////////////////////////////////////////////////////////
+    // Expose inherited overloads; their contracts are documented in SimulatorBase.
     using SimulatorBase::Evolve;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Executes prepared cycles with direct localized unitary noise channels.
+    /// @brief Executes prepared cycles with direct localized noise channels.
     ///
     /// @param circuit Prepared instructions with a compatible backend and mapping.
     /// @param faultConfiguration Ignored by this direct QuEST backend.
-    /// @param noise Localized unitary channels applied at scheduled pre/post-cycle positions.
+    /// @param noise Localized channels applied at scheduled pre/post-cycle positions.
     ////////////////////////////////////////////////////////////
     void Evolve(const PreparedCircuit& circuit, const SampledFaultConfiguration& faultConfiguration, const Noise& noise) override;
 
@@ -119,13 +122,13 @@ class StateVector : public SimulatorBase {
         const Noise& noise) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Evolves one layout with localized unitary channels before and after each cycle.
+    /// @brief Evolves one layout with localized channels before and after each cycle.
     ///
     /// Each cycle advances both the execution and noise-schedule indices once.
     ///
     /// @param circuitLayout Layout read synchronously without copying or retaining it.
     /// @param faultConfiguration Ignored by this direct QuEST backend.
-    /// @param noise Noise model supplying the localized unitary channels.
+    /// @param noise Noise model supplying the localized channels.
     ////////////////////////////////////////////////////////////
     void Evolve(
         const CircuitLayout& circuitLayout,
@@ -243,20 +246,37 @@ class StateVector : public SimulatorBase {
     static void EmbedStateVectorIntoLargerQureg(Qureg& qureg, std::uint64_t newNumQubits);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Applies localized unitary Kraus maps from @p noise for selected localization indices.
+    /// @brief Applies localized Kraus channels at selected localization indices.
+    ///
+    /// Resolves per-location strengths and ordered targets before applying a unitary
+    /// directly or sampling a physical Kraus trajectory. No importance weight is added.
     ///
     /// @param noise Active noise model.
     /// @param channelInfidelity Historical parameter name; value is the configured physical noise parameter before per-location weighting.
     /// @param localizedIndices Localization schedule indices to apply.
-    /// @throws std::runtime_error If @p noise contains non-unitary effects.
+    /// @throws std::runtime_error If a channel is not a valid trace-preserving map.
     ////////////////////////////////////////////////////////////
-    void ApplyLocalizedUnitaryChannels(
+    void ApplyLocalizedChannels(
         const Noise& noise,
         double channelInfidelity,
         const std::vector<std::size_t>& localizedIndices);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Per-instance random engine used to sample measurements.
+    /// @brief Samples a normalized physical branch using a reusable scratch register.
+    ///
+    /// Evaluates the ordered cumulative distribution only until a branch is selected.
+    /// Operators must already have passed ChannelBase's completeness validation.
+    ///
+    /// @param targets Ordered backend qubit IDs acted on by each operator.
+    /// @param operators Cached immutable Kraus matrices for this channel.
+    /// @throws std::runtime_error If branch norms are nonfinite or materially invalid.
+    ////////////////////////////////////////////////////////////
+    void ApplyKrausTrajectory(
+        const std::vector<int>& targets,
+        const std::vector<std::shared_ptr<CompMatr>>& operators);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Per-instance random engine for measurements and Kraus trajectories.
     ////////////////////////////////////////////////////////////
     std::mt19937 rng;
 
@@ -266,9 +286,17 @@ class StateVector : public SimulatorBase {
     Qureg qureg{};
 
     ////////////////////////////////////////////////////////////
+    /// @brief Reusable workspace holding one candidate Kraus branch.
+    ///
+    /// Allocated lazily, resized with the physical register, and not copied with the
+    /// physical state. Unitary-only evolution never allocates this workspace.
+    ////////////////////////////////////////////////////////////
+    Qureg trajectoryScratch{};
+
+    ////////////////////////////////////////////////////////////
     /// @brief Allocated register width, updated when qubits are appended; not coordinate-map size.
     ////////////////////////////////////////////////////////////
     uint64_t allocatedQubits = 0;
 };
 
-#endif // STATE_VECTOR_HPP
+#endif  // STATE_VECTOR_HPP

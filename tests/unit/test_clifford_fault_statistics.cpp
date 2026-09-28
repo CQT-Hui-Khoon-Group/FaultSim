@@ -1,26 +1,34 @@
 ////////////////////////////////////////////////////////////
 /// @file test_clifford_fault_statistics.cpp
 /// @brief Exact literal-Clifford measurement statistics and per-operation twirl comparisons.
+///
+/// Compares exact measurement-outcome probabilities for literal Clifford
+/// faults with sampled and twirled alternatives. The cases distinguish genuine
+/// branching behavior from an averaged Pauli approximation.
+///
+/// Author: Mark Myers II with the aid of Codex
+/// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
 #include <Simulation/Noise/Channel/PauliTwirling.hpp>
 #include <Simulation/Simulator/Simulator.hpp>
 #include <Simulation/Simulator/StabilizerState.hpp>
-#include <gtest/gtest.h>
 
+#include <gtest/gtest.h>
 #include <map>
 #include <numeric>
 
-namespace {
 ////////////////////////////////////////////////////////////
 /// @brief Enumerates all measurement branches of a small stabilizer circuit.
+///
+/// Prefix expansion follows actual random decisions instead of assuming identical
+/// branch positions in different fault configurations. Intended only for small tests.
+///
 /// @param circuit Circuit including the measurements whose joint distribution is returned.
 /// @param numQubits Register size; coordinates are initialized in ascending order.
 /// @return Joint eigenvalue strings and their probabilities, including reset measurements.
-/// @details Prefix expansion follows actual random decisions instead of assuming identical
-///          branch positions in different fault configurations. Intended only for small tests.
 ////////////////////////////////////////////////////////////
-std::map<std::vector<std::int8_t>, double> ExactMeasurementDistribution(
+static std::map<std::vector<std::int8_t>, double> TestCliffordFaultStatisticsExactMeasurementDistribution(
     const CircuitLayout& circuit,
     const std::size_t numQubits = 1) {
   std::vector<std::vector<std::int8_t>> pending(1);
@@ -51,7 +59,8 @@ std::map<std::vector<std::int8_t>, double> ExactMeasurementDistribution(
         expanded = true;
         break;
       }
-      probability *= measurement.measurementEigenvalue == 1 ? measurement.plusProbability : measurement.minusProbability;
+      probability *=
+          (measurement.measurementEigenvalue == 1) ? measurement.plusProbability : measurement.minusProbability;
       outcomes.push_back(measurement.measurementEigenvalue);
     }
     if (!expanded) {
@@ -63,22 +72,24 @@ std::map<std::vector<std::int8_t>, double> ExactMeasurementDistribution(
 
 ////////////////////////////////////////////////////////////
 /// @brief Builds a signed matrix for a Pauli on coordinates {0},...,{n-1}.
+///
 /// @param pauli Signed Pauli in simulator coordinates.
 /// @param numQubits Matrix arity.
 /// @return Matrix in the same tensor ordering as the channel operators.
 ////////////////////////////////////////////////////////////
-Eigen::MatrixXcd PauliMatrix(const PauliOperator& pauli, const std::size_t numQubits) {
+static Eigen::MatrixXcd TestCliffordFaultStatisticsPauliMatrix(
+    const PauliOperator& pauli,
+    const std::size_t numQubits) {
   const auto basis = GetPauliOperators(1);
   Eigen::MatrixXcd matrix = Eigen::MatrixXcd::Ones(1, 1);
   for (std::size_t qubit = 0; qubit < numQubits; ++qubit) {
     const QubitCoordinates coordinates{CheckedIntegerCast<std::uint16_t>(qubit, "test Pauli")};
     const auto it = pauli.second.find(coordinates);
-    const std::string letter(1, it == pauli.second.end() ? 'I' : it->second);
+    const std::string letter(1, (it == pauli.second.end()) ? 'I' : it->second);
     matrix = Eigen::kroneckerProduct(matrix, basis.at(letter)).eval();
   }
   return pauli.first ? -matrix : matrix;
 }
-}  // namespace
 
 ////////////////////////////////////////////////////////////
 /// @brief One literal Hadamard has the same Bell-check distribution as its X/Z mixture.
@@ -89,13 +100,18 @@ TEST(CliffordFaultStatisticsTest, HadamardTwirlMatchesDistinguishingBellChecks) 
   ////////////////////////////////////////////////////////////
   const auto Circuit = [](const std::string& fault) {
     return CircuitLayout{
-        {{"H", {{0}}}}, {{"CNOT", {{0}, {1}}}}, {{fault, {{0}}}},
-        {{"CNOT", {{0}, {1}}}}, {{"H", {{0}}}}, {{"MZ", {{0}, {1}}}}};
+        {{"H", {{0}}}},
+        {{"CNOT", {{0}, {1}}}},
+        {{fault, {{0}}}},
+        {{"CNOT", {{0}, {1}}}},
+        {{"H", {{0}}}},
+        {{"MZ", {{0}, {1}}}}};
   };
-  const auto literal = ExactMeasurementDistribution(Circuit("H"), 2);
+  const auto literal = TestCliffordFaultStatisticsExactMeasurementDistribution(Circuit("H"), 2);
   std::map<std::vector<std::int8_t>, double> mixture;
   for (const auto& fault : {"X", "Z"}) {
-    for (const auto& [outcome, probability] : ExactMeasurementDistribution(Circuit(fault), 2)) {
+    for (const auto& [outcome, probability] :
+         TestCliffordFaultStatisticsExactMeasurementDistribution(Circuit(fault), 2)) {
       mixture[outcome] += 0.5 * probability;
     }
   }
@@ -124,16 +140,20 @@ TEST(CliffordFaultStatisticsTest, EverySingleCliffordTwirlMatchesCompleteBellChe
   const auto& layouts = GetStabilizerChannelCircuitLayouts(1);
   for (const auto& [label, matrix] : GetSingleQubitCliffordOperators()) {
     SCOPED_TRACE(label);
-    const auto literal = ExactMeasurementDistribution(Circuit(layouts.at(label)), 2);
+    const auto literal = TestCliffordFaultStatisticsExactMeasurementDistribution(Circuit(layouts.at(label)), 2);
     std::map<std::vector<std::int8_t>, double> mixture;
     for (const auto& [pauli, weight] : PauliTwirling::CalculateTwirledPauliDistribution({matrix}, 1)) {
-      if (weight == 0.0) continue;
-      for (const auto& [outcome, probability] : ExactMeasurementDistribution(Circuit(layouts.at(pauli)), 2)) mixture[outcome] += weight * probability;
+      if (weight == 0.0)
+        continue;
+      for (const auto& [outcome, probability] :
+           TestCliffordFaultStatisticsExactMeasurementDistribution(Circuit(layouts.at(pauli)), 2))
+        mixture[outcome] += weight * probability;
     }
-    for (const auto& [outcome, probability] : literal) EXPECT_NEAR(mixture[outcome], probability, 1e-12);
+    for (const auto& [outcome, probability] : literal)
+      EXPECT_NEAR(mixture[outcome], probability, 1e-12);
     for (const auto& [outcome, probability] : mixture) {
       const auto expected = literal.find(outcome);
-      EXPECT_NEAR(probability, expected == literal.end() ? 0.0 : expected->second, 1e-12);
+      EXPECT_NEAR(probability, (expected == literal.end()) ? 0.0 : expected->second, 1e-12);
     }
   }
 }
@@ -142,11 +162,11 @@ TEST(CliffordFaultStatisticsTest, EverySingleCliffordTwirlMatchesCompleteBellChe
 /// @brief A measurement retaining H's cross terms distinguishes H from its Pauli mixture.
 ////////////////////////////////////////////////////////////
 TEST(CliffordFaultStatisticsTest, HadamardTwirlDoesNotPreserveEveryMeasurement) {
-  const auto literal = ExactMeasurementDistribution({{{"H", {{0}}}}, {{"MX", {{0}}}}});
+  const auto literal = TestCliffordFaultStatisticsExactMeasurementDistribution({{{"H", {{0}}}}, {{"MX", {{0}}}}});
   ASSERT_EQ(literal.size(), 1U);
   EXPECT_DOUBLE_EQ(literal.at({1}), 1.0);
   for (const auto& fault : {"X", "Z"}) {
-    const auto component = ExactMeasurementDistribution({{{fault, {{0}}}}, {{"MX", {{0}}}}});
+    const auto component = TestCliffordFaultStatisticsExactMeasurementDistribution({{{fault, {{0}}}}, {{"MX", {{0}}}}});
     EXPECT_DOUBLE_EQ(component.at({1}), 0.5);
     EXPECT_DOUBLE_EQ(component.at({-1}), 0.5);
   }
@@ -156,12 +176,14 @@ TEST(CliffordFaultStatisticsTest, HadamardTwirlDoesNotPreserveEveryMeasurement) 
 /// @brief Literal HH cancels, whereas independent twirls leave a half-probability Y fault.
 ////////////////////////////////////////////////////////////
 TEST(CliffordFaultStatisticsTest, TwoHadamardsCancelOnlyBeforeIndependentTwirling) {
-  const auto literal = ExactMeasurementDistribution({{{"H", {{0}}}}, {{"H", {{0}}}}, {{"MZ", {{0}}}}});
+  const auto literal =
+      TestCliffordFaultStatisticsExactMeasurementDistribution({{{"H", {{0}}}}, {{"H", {{0}}}}, {{"MZ", {{0}}}}});
   EXPECT_EQ(literal, (std::map<std::vector<std::int8_t>, double>{{{1}, 1.0}}));
   std::map<std::vector<std::int8_t>, double> mixture;
   for (const auto& first : {"X", "Z"}) {
     for (const auto& second : {"X", "Z"}) {
-      for (const auto& [outcome, probability] : ExactMeasurementDistribution({{{first, {{0}}}}, {{second, {{0}}}}, {{"MZ", {{0}}}}})) {
+      for (const auto& [outcome, probability] : TestCliffordFaultStatisticsExactMeasurementDistribution(
+               {{{first, {{0}}}}, {{second, {{0}}}}, {{"MZ", {{0}}}}})) {
         mixture[outcome] += 0.25 * probability;
       }
     }
@@ -174,12 +196,14 @@ TEST(CliffordFaultStatisticsTest, TwoHadamardsCancelOnlyBeforeIndependentTwirlin
 /// @brief Literal SS is Z; commuting I/Z probability mixtures do not reproduce that result.
 ////////////////////////////////////////////////////////////
 TEST(CliffordFaultStatisticsTest, TwoPhaseGatesComposeToDeterministicLogicalFlip) {
-  const auto literal = ExactMeasurementDistribution({{{"H", {{0}}}}, {{"S", {{0}}}}, {{"S", {{0}}}}, {{"MX", {{0}}}}});
+  const auto literal = TestCliffordFaultStatisticsExactMeasurementDistribution(
+      {{{"H", {{0}}}}, {{"S", {{0}}}}, {{"S", {{0}}}}, {{"MX", {{0}}}}});
   EXPECT_EQ(literal, (std::map<std::vector<std::int8_t>, double>{{{-1}, 1.0}}));
   for (const auto& first : {"I", "Z"}) {
     for (const auto& second : {"I", "Z"}) {
-      const auto component = ExactMeasurementDistribution({{{"H", {{0}}}}, {{first, {{0}}}}, {{second, {{0}}}}, {{"MX", {{0}}}}});
-      EXPECT_DOUBLE_EQ(component.at({first == second ? std::int8_t{1} : std::int8_t{-1}}), 1.0);
+      const auto component = TestCliffordFaultStatisticsExactMeasurementDistribution(
+          {{{"H", {{0}}}}, {{first, {{0}}}}, {{second, {{0}}}}, {{"MX", {{0}}}}});
+      EXPECT_DOUBLE_EQ(component.at({(first == second) ? std::int8_t{1} : std::int8_t{-1}}), 1.0);
     }
   }
 }
@@ -188,13 +212,15 @@ TEST(CliffordFaultStatisticsTest, TwoPhaseGatesComposeToDeterministicLogicalFlip
 /// @brief An intervening measurement destroys HH cancellation; a reset erases an earlier X.
 ////////////////////////////////////////////////////////////
 TEST(CliffordFaultStatisticsTest, MeasurementsAndResetsChangeJointFaultResponse) {
-  const auto measured = ExactMeasurementDistribution({{{"H", {{0}}}}, {{"MZ", {{0}}}}, {{"H", {{0}}}}, {{"MZ", {{0}}}}});
+  const auto measured = TestCliffordFaultStatisticsExactMeasurementDistribution(
+      {{{"H", {{0}}}}, {{"MZ", {{0}}}}, {{"H", {{0}}}}, {{"MZ", {{0}}}}});
   ASSERT_EQ(measured.size(), 4U);
   for (const auto& [outcome, probability] : measured) {
     (void)outcome;
     EXPECT_DOUBLE_EQ(probability, 0.25);
   }
-  const auto reset = ExactMeasurementDistribution({{{"X", {{0}}}}, {{"RZ", {{0}}}}, {{"MZ", {{0}}}}});
+  const auto reset =
+      TestCliffordFaultStatisticsExactMeasurementDistribution({{{"X", {{0}}}}, {{"RZ", {{0}}}}, {{"MZ", {{0}}}}});
   for (const auto& [outcome, probability] : reset) {
     EXPECT_EQ(outcome.back(), 1);
     EXPECT_DOUBLE_EQ(probability, 1.0);
@@ -224,13 +250,14 @@ TEST(CliffordFaultStatisticsTest, FixedOperationPauliProbabilities) {
 TEST(CliffordFaultStatisticsTest, TwoQubitMatricesMatchExecutedTemplates) {
   const auto& layouts = GetStabilizerChannelCircuitLayouts(2);
   const std::vector<PauliOperator> generators{
-      {false, {{{0}, 'X'}}}, {false, {{{0}, 'Z'}}},
-      {false, {{{1}, 'X'}}}, {false, {{{1}, 'Z'}}}};
+      {false, {{{0}, 'X'}}}, {false, {{{0}, 'Z'}}}, {false, {{{1}, 'X'}}}, {false, {{{1}, 'Z'}}}};
   for (const auto& [label, matrix] : GetTwoQubitCliffordOperators()) {
     const auto conjugated = StabilizerState::ConjugatePauliOperators(generators, layouts.at(label));
     for (std::size_t index = 0; index < generators.size(); ++index) {
-      const Eigen::MatrixXcd expected = matrix * PauliMatrix(generators[index], 2) * matrix.adjoint();
-      ASSERT_LT((expected - PauliMatrix(conjugated[index], 2)).norm(), 1e-10) << label << " generator " << index;
+      const Eigen::MatrixXcd expected =
+          matrix * TestCliffordFaultStatisticsPauliMatrix(generators[index], 2) * matrix.adjoint();
+      ASSERT_LT((expected - TestCliffordFaultStatisticsPauliMatrix(conjugated[index], 2)).norm(), 1e-10)
+          << label << " generator " << index;
     }
   }
 }

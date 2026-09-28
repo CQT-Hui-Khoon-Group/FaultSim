@@ -1,6 +1,13 @@
 ////////////////////////////////////////////////////////////
 /// @file test_encoding_fault_outcomes.cpp
 /// @brief Unit tests for ErrorCorrectionCodeBase fault-outcome cache I/O.
+///
+/// Checks binary fault-outcome persistence using isolated cache fixtures.
+/// Round trips, replacement and corrupt inputs exercise the storage contract
+/// without relying on a previously trained decoder.
+///
+/// Author: Mark Myers II with the aid of Codex
+/// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
 #include <Simulation/Encoding/EncodingBase.hpp>
@@ -8,12 +15,11 @@
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Utility/Utility.hpp>
 
-#include <gtest/gtest.h>
-#include <test_paths.hpp>
-
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <gtest/gtest.h>
+#include <test_paths.hpp>
 #include <vector>
 
 ////////////////////////////////////////////////////////////
@@ -24,11 +30,12 @@ class FaultOutcomesIoTestAccessor : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     /// @brief Construct the minimal concrete error-correction object used only for outcome I/O.
     ////////////////////////////////////////////////////////////
-    FaultOutcomesIoTestAccessor()
-        : ErrorCorrectionCodeBase("SteaneCode(1|3)") {}
+    FaultOutcomesIoTestAccessor() : ErrorCorrectionCodeBase("SteaneCode(1|3)") {
+    }
 
     ////////////////////////////////////////////////////////////
     /// @brief Rejects circuit construction because this fixture only tests fault-outcome I/O.
+    ///
     /// @param noise Unused noise description.
     /// @throws std::logic_error Always, because circuit construction is outside this probe.
     ////////////////////////////////////////////////////////////
@@ -39,13 +46,15 @@ class FaultOutcomesIoTestAccessor : public ErrorCorrectionCodeBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Rejects state preparation because the I/O tests do not execute quantum states.
+    ///
     /// @param initialization Unused logical preparation.
     /// @param noise Unused noise description.
     /// @param simulatorIdentifier Unused backend identifier.
     /// @return Never returns a simulator; this probe always throws.
     /// @throws std::logic_error Always, because state preparation is outside this probe.
     ////////////////////////////////////////////////////////////
-    Simulator EncodeState(const PauliEigenstate& initialization, Noise& noise, const std::string& simulatorIdentifier) override {
+    Simulator EncodeState(const PauliEigenstate& initialization, Noise& noise, const std::string& simulatorIdentifier)
+        override {
       (void)initialization;
       (void)noise;
       (void)simulatorIdentifier;
@@ -54,6 +63,7 @@ class FaultOutcomesIoTestAccessor : public ErrorCorrectionCodeBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Constructs an empty probe for the required encoding clone interface.
+    ///
     /// @return Fresh I/O probe without an initialized circuit or simulator state.
     ////////////////////////////////////////////////////////////
     std::unique_ptr<EncodingBase> Clone() const override {
@@ -66,15 +76,18 @@ class FaultOutcomesIoTestAccessor : public ErrorCorrectionCodeBase {
     /// @param decoding Decoder collection used by the fixture. Unused in this fixture.
     /// @param state Simulator state to inspect or evolve. Unused in this fixture.
     /// @param observable Signed logical Pauli observable. Unused in this fixture.
+    /// @param initialization Logical preparation. Unused in this fixture.
     /// @return Empty decoder/register map; all inputs are unused.
     ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>> DecodeLogicalRegisters(
         Decoding& decoding,
         const Simulator& state,
-        const PauliOperator& observable) override {
+        const PauliOperator& observable,
+        const PauliEigenstate& initialization = {}) override {
       (void)(decoding);
       (void)(state);
       (void)(observable);
+      (void)(initialization);
       return {};
     }
 
@@ -106,8 +119,7 @@ class FaultOutcomesIoTestAccessor : public ErrorCorrectionCodeBase {
     /// @param state Simulator state to inspect or evolve. Unused in this fixture.
     /// @return Empty detector vector; state is unused.
     ////////////////////////////////////////////////////////////
-    std::vector<Detector> ExtractDetectorFlips(
-        const Simulator& state) const override {
+    std::vector<Detector> ExtractDetectorFlips(const Simulator& state) const override {
       (void)(state);
       return {};
     }
@@ -130,11 +142,14 @@ class FaultOutcomesIoTestAccessor : public ErrorCorrectionCodeBase {
   public:
     ////////////////////////////////////////////////////////////
     /// @brief Expose fault-outcome loading for persistence tests.
+    ///
     /// @copydetails ErrorCorrectionCodeBase::LoadFaultOutcomes
     ////////////////////////////////////////////////////////////
     using ErrorCorrectionCodeBase::LoadFaultOutcomes;
+
     ////////////////////////////////////////////////////////////
     /// @brief Expose fault-outcome saving for persistence tests.
+    ///
     /// @copydetails ErrorCorrectionCodeBase::SaveFaultOutcomes
     ////////////////////////////////////////////////////////////
     using ErrorCorrectionCodeBase::SaveFaultOutcomes;
@@ -147,9 +162,7 @@ class FaultOutcomesIoTestAccessor : public ErrorCorrectionCodeBase {
 /// @param rhs Second record or sequence.
 /// @return True when both detector records match.
 ////////////////////////////////////////////////////////////
-bool ExpectDetectorsEqual(
-    const Detector& lhs,
-    const Detector& rhs) {
+bool ExpectDetectorsEqual(const Detector& lhs, const Detector& rhs) {
   if (lhs.family != rhs.family || lhs.size() != rhs.size()) {
     return false;
   }
@@ -169,11 +182,8 @@ bool ExpectDetectorsEqual(
 /// @param rhs Second record or sequence.
 /// @return True when all compared outcome fields match.
 ////////////////////////////////////////////////////////////
-bool ExpectFaultOutcomesEqual(
-    const FaultOutcome& lhs,
-    const FaultOutcome& rhs) {
-  if (std::abs(lhs.probability - rhs.probability) > 1e-12 ||
-      lhs.branchId != rhs.branchId) {
+bool ExpectFaultOutcomesEqual(const FaultOutcome& lhs, const FaultOutcome& rhs) {
+  if (std::abs(lhs.probability - rhs.probability) > 1e-12 || lhs.branchId != rhs.branchId) {
     return false;
   }
   if (lhs.detectors.size() != rhs.detectors.size()) {
@@ -203,9 +213,7 @@ bool ExpectFaultOutcomesEqual(
 /// @param rhs Second record or sequence.
 /// @return True when both fault events match.
 ////////////////////////////////////////////////////////////
-bool ExpectFaultEventsEqual(
-    const FaultEvent& lhs,
-    const FaultEvent& rhs) {
+bool ExpectFaultEventsEqual(const FaultEvent& lhs, const FaultEvent& rhs) {
   if (lhs.faultOperationType != rhs.faultOperationType) {
     return false;
   }
@@ -229,9 +237,7 @@ bool ExpectFaultEventsEqual(
 /// @param lhs First record or sequence.
 /// @param rhs Second record or sequence.
 ////////////////////////////////////////////////////////////
-void ExpectFaultEventVectorsEqual(
-    const std::vector<FaultEvent>& lhs,
-    const std::vector<FaultEvent>& rhs) {
+void ExpectFaultEventVectorsEqual(const std::vector<FaultEvent>& lhs, const std::vector<FaultEvent>& rhs) {
   ASSERT_EQ(lhs.size(), rhs.size());
   for (std::size_t eventIndex = 0; eventIndex < lhs.size(); ++eventIndex) {
     EXPECT_TRUE(ExpectFaultEventsEqual(lhs[eventIndex], rhs[eventIndex]))
@@ -268,10 +274,7 @@ std::vector<FaultEvent> BuildSampleFaultEvents() {
   {
     FaultEvent faultEvent;
     faultEvent.faultOperationType = "Depolarizing_X";
-    faultEvent.circuitLocation = {
-        7,
-        "CX",
-        {QubitCoordinates{0, 1}, QubitCoordinates{2, 3, 4}}};
+    faultEvent.circuitLocation = {7, "CX", {QubitCoordinates{0, 1}, QubitCoordinates{2, 3, 4}}};
     FaultOutcome faultOutcome;
     faultOutcome.probability = 0.25;
     faultOutcome.detectors.push_back(MakeDetector({1, 2}, {3, 4}, DetectorFamily::XCheck));
@@ -329,8 +332,7 @@ class FaultOutcomesIoTest : public ::testing::Test {
     /// @param filename Fixture filename.
     /// @return Fixture cache path.
     ////////////////////////////////////////////////////////////
-    std::filesystem::path CachePath(
-        const std::string& filename) const {
+    std::filesystem::path CachePath(const std::string& filename) const {
       return cacheDir / filename;
     }
 
@@ -350,8 +352,7 @@ TEST_F(FaultOutcomesIoTest, RoundTripEmptyFaultOutcomes) {
   FaultOutcomesIoTestAccessor::SaveFaultOutcomes(cachePath, originalFaultEvents);
   ASSERT_TRUE(std::filesystem::exists(cachePath));
 
-  const std::vector<FaultEvent> loadedFaultEvents =
-      FaultOutcomesIoTestAccessor::LoadFaultOutcomes(cachePath);
+  const std::vector<FaultEvent> loadedFaultEvents = FaultOutcomesIoTestAccessor::LoadFaultOutcomes(cachePath);
   ExpectFaultEventVectorsEqual(loadedFaultEvents, originalFaultEvents);
 }
 
@@ -363,8 +364,7 @@ TEST_F(FaultOutcomesIoTest, RoundTripSampleFaultOutcomes) {
   const std::vector<FaultEvent> originalFaultEvents = BuildSampleFaultEvents();
 
   FaultOutcomesIoTestAccessor::SaveFaultOutcomes(cachePath, originalFaultEvents);
-  const std::vector<FaultEvent> loadedFaultEvents =
-      FaultOutcomesIoTestAccessor::LoadFaultOutcomes(cachePath);
+  const std::vector<FaultEvent> loadedFaultEvents = FaultOutcomesIoTestAccessor::LoadFaultOutcomes(cachePath);
   ExpectFaultEventVectorsEqual(loadedFaultEvents, originalFaultEvents);
 }
 
@@ -379,8 +379,7 @@ TEST_F(FaultOutcomesIoTest, OverwriteExistingCacheFile) {
   FaultOutcomesIoTestAccessor::SaveFaultOutcomes(cachePath, firstFaultEvents);
   FaultOutcomesIoTestAccessor::SaveFaultOutcomes(cachePath, secondFaultEvents);
 
-  const std::vector<FaultEvent> loadedFaultEvents =
-      FaultOutcomesIoTestAccessor::LoadFaultOutcomes(cachePath);
+  const std::vector<FaultEvent> loadedFaultEvents = FaultOutcomesIoTestAccessor::LoadFaultOutcomes(cachePath);
   ExpectFaultEventVectorsEqual(loadedFaultEvents, secondFaultEvents);
 }
 
@@ -394,7 +393,5 @@ TEST_F(FaultOutcomesIoTest, RejectsCorruptFile) {
   file.write(reinterpret_cast<const char*>(&garbage), sizeof(garbage));
   file.close();
 
-  EXPECT_THROW(
-      FaultOutcomesIoTestAccessor::LoadFaultOutcomes(cachePath),
-      std::runtime_error);
+  EXPECT_THROW(FaultOutcomesIoTestAccessor::LoadFaultOutcomes(cachePath), std::runtime_error);
 }

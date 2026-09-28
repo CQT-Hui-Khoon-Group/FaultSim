@@ -57,8 +57,7 @@ class NonunitaryWithDilutedUnitaryKraus : public ChannelBase {
     /// @throws std::invalid_argument If the count is below two, the index is
     ///         invalid, or the angle lies outside @f$(0,\pi]@f$.
     ////////////////////////////////////////////////////////////
-    static std::string NormalizeArgumentFormat(
-        const std::string& channelArgs);
+    static std::string NormalizeArgumentFormat(const std::string& channelArgs);
 
   protected:
     ////////////////////////////////////////////////////////////
@@ -72,9 +71,7 @@ class NonunitaryWithDilutedUnitaryKraus : public ChannelBase {
     /// @throws std::invalid_argument If the dilution probability or arity is unsupported.
     /// @throws std::runtime_error If the persisted axis ensemble is unavailable.
     ////////////////////////////////////////////////////////////
-    std::vector<Eigen::MatrixXcd> GenerateKrausOperators(
-        double channelStrength,
-        std::size_t numQubits) const override;
+    std::vector<Eigen::MatrixXcd> GenerateKrausOperators(double channelStrength, std::size_t numQubits) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Creates a polymorphic copy of this channel.
@@ -89,8 +86,7 @@ class NonunitaryWithDilutedUnitaryKraus : public ChannelBase {
     ///
     /// @param channelArgs Canonical argument string.
     ////////////////////////////////////////////////////////////
-    void ParseArgs(
-        const std::string& channelArgs);
+    void ParseArgs(const std::string& channelArgs);
 
     ////////////////////////////////////////////////////////////
     /// @brief Parses a decimal-radian or PI-based angle token.
@@ -98,8 +94,7 @@ class NonunitaryWithDilutedUnitaryKraus : public ChannelBase {
     /// @param token Angle token.
     /// @return Fixed angle in radians.
     ////////////////////////////////////////////////////////////
-    static double ParseAngle(
-        const std::string& token);
+    static double ParseAngle(const std::string& token);
 
     ////////////////////////////////////////////////////////////
     /// @brief Formats an angle as a shortest round-trip decimal.
@@ -107,8 +102,7 @@ class NonunitaryWithDilutedUnitaryKraus : public ChannelBase {
     /// @param angle Angle in radians.
     /// @return Canonical decimal representation.
     ////////////////////////////////////////////////////////////
-    static std::string FormatAngle(
-        double angle);
+    static std::string FormatAngle(double angle);
 
     ////////////////////////////////////////////////////////////
     /// @brief Loads or creates the indexed random-axis ensemble.
@@ -128,8 +122,7 @@ class NonunitaryWithDilutedUnitaryKraus : public ChannelBase {
     ///
     /// @param filePath Destination binary file.
     ////////////////////////////////////////////////////////////
-    void SaveRandomAxesToFile(
-        const std::filesystem::path& filePath) const;
+    void SaveRandomAxesToFile(const std::filesystem::path& filePath) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Loads and validates the indexed axis ensemble.
@@ -139,8 +132,7 @@ class NonunitaryWithDilutedUnitaryKraus : public ChannelBase {
     ///
     /// @param filePath Source binary file.
     ////////////////////////////////////////////////////////////
-    void LoadRandomAxesFromFile(
-        const std::filesystem::path& filePath);
+    void LoadRandomAxesFromFile(const std::filesystem::path& filePath);
 
     ////////////////////////////////////////////////////////////
     /// @brief Attempts to clear channel-directory entries matching this class's
