@@ -486,6 +486,9 @@ for one dense double-precision density matrix; ideal-state copies and other work
 This resolves the dense-memory barrier, not the sampling cost of rare logical errors. Operator
 completeness is checked once when the in-memory matrix cache is built. Persisted channel and trial
 formats are unchanged; no cache migration or format version is introduced.
+Approximate channel distributions use unversioned, tolerance-specific cache directories.
+Older `V1` subdirectories are not read or migrated; missing entries are regenerated
+when requested. No raw trial data needs to be removed for this path change.
 Use `SweepFactors = QuasiDistribution` to visualize the signed decomposition.
 
 `SweepFactors = FaultCount` plots the logical metric against fault count, with

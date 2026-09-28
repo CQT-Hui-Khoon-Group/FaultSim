@@ -612,11 +612,11 @@ TEST_F(ChannelBaseTest, ApproximateQuasiDistributionCertificationAndCaching) {
   const auto channelDirectory = GetChannelDir() / amplitudeDampingChannel->GetChannelIdentifier(true);
   EXPECT_TRUE(
       std::filesystem::exists(
-          channelDirectory / "ApproximateQuasiDistributions" / "V1" /
+          channelDirectory / "ApproximateQuasiDistributions" /
           ("Tolerance_" + std::to_string(QuantizeDouble(approximationTolerance)))));
   EXPECT_TRUE(
       std::filesystem::exists(
-          channelDirectory / "ApproximateSamplingDistributions" / "V1" /
+          channelDirectory / "ApproximateSamplingDistributions" /
           ("Tolerance_" + std::to_string(QuantizeDouble(approximationTolerance)))));
 
   for (const double invalidTolerance :

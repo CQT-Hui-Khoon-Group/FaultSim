@@ -2533,9 +2533,9 @@ TEST_F(ChannelImplementationsStandaloneTest, ApproximateDistributionCachesRegene
   const std::string distributionFile = "1q_" + std::to_string(QuantizeDouble(targetInfidelity)) + ".bin";
   const std::filesystem::path channelDirectory = GetChannelDir() / channel.GetChannelIdentifier(true);
   const std::filesystem::path quasiPath =
-      channelDirectory / "ApproximateQuasiDistributions" / "V1" / toleranceDirectory / distributionFile;
+      channelDirectory / "ApproximateQuasiDistributions" / toleranceDirectory / distributionFile;
   const std::filesystem::path samplingPath =
-      channelDirectory / "ApproximateSamplingDistributions" / "V1" / toleranceDirectory / distributionFile;
+      channelDirectory / "ApproximateSamplingDistributions" / toleranceDirectory / distributionFile;
 
   TestChannelImplementationsWriteDistributionFile(quasiPath, {{"I", 1.0}});
   AmplitudeDamping reloadedQuasiChannel("", noiseRange);

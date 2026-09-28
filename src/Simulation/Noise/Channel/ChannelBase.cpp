@@ -2232,7 +2232,7 @@ std::unordered_map<std::string, double> ChannelBase::LoadApproximateQuasiDistrib
     std::size_t numQubits,
     double approximationTolerance) const {
   const std::filesystem::path filePath = GetChannelDir() / GetChannelIdentifier(true) /
-      "ApproximateQuasiDistributions" / "V1" / ("Tolerance_" + std::to_string(QuantizeDouble(approximationTolerance))) /
+      "ApproximateQuasiDistributions" / ("Tolerance_" + std::to_string(QuantizeDouble(approximationTolerance))) /
       (std::to_string(numQubits) + "q_" + std::to_string(QuantizeDouble(channelInfidelity)) + ".bin");
   return ChannelBaseLoadDistributionMap(filePath);
 }
@@ -2244,7 +2244,7 @@ void ChannelBase::SaveApproximateQuasiDistributionToFile(
     const std::unordered_map<std::string, double>& distribution) const {
   std::scoped_lock cacheWriteLock(channelCacheWriteMutex);
   const std::filesystem::path filePath = GetChannelDir() / GetChannelIdentifier(true) /
-      "ApproximateQuasiDistributions" / "V1" / ("Tolerance_" + std::to_string(QuantizeDouble(approximationTolerance))) /
+      "ApproximateQuasiDistributions" / ("Tolerance_" + std::to_string(QuantizeDouble(approximationTolerance))) /
       (std::to_string(numQubits) + "q_" + std::to_string(QuantizeDouble(channelInfidelity)) + ".bin");
   ChannelBaseSaveDistributionMap(filePath, distribution);
 }
@@ -2284,7 +2284,7 @@ std::unordered_map<std::string, double> ChannelBase::LoadApproximateSamplingDist
     std::size_t numQubits,
     double approximationTolerance) const {
   const std::filesystem::path filePath = GetChannelDir() / GetChannelIdentifier(true) /
-      "ApproximateSamplingDistributions" / "V1" /
+      "ApproximateSamplingDistributions" /
       ("Tolerance_" + std::to_string(QuantizeDouble(approximationTolerance))) /
       (std::to_string(numQubits) + "q_" + std::to_string(QuantizeDouble(channelInfidelity)) + ".bin");
   return ChannelBaseLoadDistributionMap(filePath);
@@ -2297,7 +2297,7 @@ void ChannelBase::SaveApproximateSamplingDistributionToFile(
     const std::unordered_map<std::string, double>& distribution) const {
   std::scoped_lock cacheWriteLock(channelCacheWriteMutex);
   const std::filesystem::path filePath = GetChannelDir() / GetChannelIdentifier(true) /
-      "ApproximateSamplingDistributions" / "V1" /
+      "ApproximateSamplingDistributions" /
       ("Tolerance_" + std::to_string(QuantizeDouble(approximationTolerance))) /
       (std::to_string(numQubits) + "q_" + std::to_string(QuantizeDouble(channelInfidelity)) + ".bin");
   ChannelBaseSaveDistributionMap(filePath, distribution);
