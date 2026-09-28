@@ -1759,6 +1759,30 @@ TEST_F(ChannelCalculationsTest, StabilizerCircuitLayoutConstructionSizes) {
 }
 
 ////////////////////////////////////////////////////////////
+/// @brief Two-qubit Clifford matrices follow the execution order of their layouts.
+///
+/// Uses noncommuting local and entangling layers so reversing the circuit-product
+/// order cannot pass through a coincidental commutation or global phase.
+////////////////////////////////////////////////////////////
+TEST_F(ChannelCalculationsTest, TwoQubitCliffordMatricesFollowCircuitExecutionOrder) {
+    const auto& twoQubitCliffords = GetTwoQubitCliffordOperators();
+    const std::string label = "HW|HCNOTI|W";
+    ASSERT_TRUE(twoQubitCliffords.contains(label));
+
+    const Eigen::MatrixXcd beforeCnot =
+        Eigen::kroneckerProduct(S, H).eval();
+    const Eigen::MatrixXcd afterCnot =
+        Eigen::kroneckerProduct(I, W).eval();
+    const Eigen::MatrixXcd expectedOperator =
+        afterCnot * CNOT_01 * beforeCnot;
+
+    EXPECT_TRUE(MatricesApproximatelyEqual(
+        ComputePauliTransferMatrix({twoQubitCliffords.at(label)}),
+        ComputePauliTransferMatrix({expectedOperator}),
+        1e-10));
+}
+
+////////////////////////////////////////////////////////////
 /// @brief Verify two qubit layouts preserve same label targets.
 ////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, TwoQubitLayoutsPreserveSameLabelTargets) {

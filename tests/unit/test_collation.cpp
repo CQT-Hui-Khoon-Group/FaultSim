@@ -717,6 +717,160 @@ TEST_F(CollationTest, DirectCollationUsesAvailableOffGridDataFiles) {
     EXPECT_DOUBLE_EQ(fitData[0][1], 3e-5);
 }
 
+///////////////////////////////////////////
+/// @brief FourTwoTwo collation weights fitted strata by the acceptance-conditioned fault distribution.
+///////////////////////////////////////////
+TEST_F(CollationTest, FourTwoTwoCollationUsesConditionalFaultDistribution) {
+    ApplyTestPathRedirects();
+    std::filesystem::remove_all(DATA_PATH);
+    std::filesystem::remove_all(RESULTS_PATH / "CollatedData");
+    std::filesystem::create_directories(DATA_PATH);
+    std::filesystem::create_directories(RESULTS_PATH);
+
+    const std::string circuitConfig = "Memory(+X)";
+    const std::string encodingScheme = "FourTwoTwoCode";
+    const std::string noiseScheme = "Depolarizing[GateLevel]";
+    const std::string simulatorIdentifier = "StabilizerState";
+    const std::string decoderName = "NATIVE";
+    const double channelInfidelity = 1e-2;
+    const std::tuple<double, double, std::size_t> noiseRange = {
+        channelInfidelity, channelInfidelity, 1};
+    Experiment experiment(
+        circuitConfig,
+        noiseScheme,
+        noiseRange,
+        DEFAULT_PHYSICAL_METRIC,
+        encodingScheme,
+        {decoderName},
+        simulatorIdentifier,
+        false,
+        false,
+        0.85,
+        false,
+        true,
+        1,
+        2,
+        99.0);
+    const auto experimentPath = experiment.GetExperimentPaths().at(
+        Decoding::ConstructDecoderIdentifier(decoderName, true));
+
+    constexpr std::size_t acceptedTrials = 64;
+    const auto WriteRejectionStratum = [&](const std::size_t faultCount,
+                                            const double expectation,
+                                            const std::size_t rejectionsPerAcceptedTrial) {
+        const std::filesystem::path directory =
+            DATA_PATH / experimentPath / ToScientificString(channelInfidelity);
+        std::filesystem::create_directories(directory);
+        std::ofstream rawTrials(
+            directory / (std::to_string(faultCount) + "_data.bin.zst"),
+            std::ios::binary);
+        ASSERT_TRUE(rawTrials.is_open());
+        ExperimentStats stats;
+        std::vector<TrialData> trials;
+        for (std::size_t trialIndex = 0;
+             trialIndex < acceptedTrials;
+             ++trialIndex) {
+            TrialData trial;
+            trial.trialWeight = 1.0;
+            trial.trialExpectation = expectation;
+            trial.configurationAcceptanceProbability = 1.0 / (1.0 + rejectionsPerAcceptedTrial);
+            trial.SetFaultConfiguration({});
+            AccumulateExperimentStats(
+                stats,
+                trial.trialWeight,
+                trial.trialExpectation,
+                1.0,
+                1.0);
+            trials.push_back(std::move(trial));
+        }
+        WriteCompressedTrialDataBatch(rawTrials, trials);
+        rawTrials.close();
+        const std::vector<SampledFaultConfiguration> rejectedConfigurations(
+            acceptedTrials * rejectionsPerAcceptedTrial);
+        std::ofstream rejectedOut(
+            directory / (std::to_string(faultCount) + "_rejected_configurations.bin.zst"),
+            std::ios::binary);
+        ASSERT_TRUE(rejectedOut.is_open());
+        WriteCompressedRejectedConfigurationBatch(rejectedOut, rejectedConfigurations);
+        rejectedOut.close();
+        stats.totalConfigurationAttempts += rejectedConfigurations.size();
+        WriteExperimentStatsToFile(
+            directory /
+                (std::to_string(faultCount) + "_cumulative_stats.bin"),
+            stats);
+    };
+    WriteRejectionStratum(1, 0.9, 1);
+    WriteRejectionStratum(2, 0.4, 3);
+
+    ScopedStreamSilencer silence;
+    ASSERT_NO_THROW(CollateData(
+        experiment,
+        circuitConfig,
+        encodingScheme,
+        noiseScheme,
+        noiseRange,
+        decoderName,
+        99.0,
+        "None",
+        {"NIS"},
+        "png",
+        acceptedTrials));
+
+    const std::filesystem::path collatedDirectory =
+        RESULTS_PATH / "CollatedData" / experimentPath;
+    const auto acceptanceData = ReadData(
+        collatedDirectory / ToScientificString(channelInfidelity) /
+        "Acceptance_Data_Real.txt");
+    ASSERT_GE(acceptanceData.size(), 3u);
+    ASSERT_EQ(acceptanceData[0].size(), 2u);
+    EXPECT_DOUBLE_EQ(acceptanceData[1][0], 0.5);
+    EXPECT_DOUBLE_EQ(acceptanceData[1][1], 0.25);
+
+    const auto fittedStrata = ReadData(
+        collatedDirectory / ToScientificString(channelInfidelity) /
+        "NIS_Data_Fit.txt");
+    ASSERT_GE(fittedStrata.size(), 2u);
+    ASSERT_EQ(fittedStrata[0].size(), fittedStrata[1].size());
+    std::map<std::size_t, double> fittedFidelityByFaultCount;
+    for (std::size_t index = 0; index < fittedStrata[0].size(); ++index) {
+        fittedFidelityByFaultCount[static_cast<std::size_t>(
+            std::llround(fittedStrata[0][index]))] = fittedStrata[1][index];
+    }
+
+    const auto acceptancePredictor = FitBinomialIsotonic(
+        {{1, acceptedTrials}, {2, acceptedTrials}},
+        {{1, 2 * acceptedTrials}, {2, 4 * acceptedTrials}});
+    const auto unconditionalDistribution =
+        experiment.GetFaultDistribution(channelInfidelity);
+    const auto conditionalDistribution = BuildConditionalFaultDistribution(
+        unconditionalDistribution,
+        acceptancePredictor);
+    double conditionalFidelity = 0.0;
+    double unconditionalFidelity = 0.0;
+    for (const auto& [faultCount, probability] : conditionalDistribution) {
+        ASSERT_TRUE(fittedFidelityByFaultCount.contains(faultCount));
+        conditionalFidelity +=
+            probability * fittedFidelityByFaultCount.at(faultCount);
+    }
+    for (const auto& [faultCount, probability] : unconditionalDistribution) {
+        ASSERT_TRUE(fittedFidelityByFaultCount.contains(faultCount));
+        unconditionalFidelity +=
+            probability * fittedFidelityByFaultCount.at(faultCount);
+    }
+
+    const auto collatedData = ReadData(
+        collatedDirectory / "NIS_Collated_Data.txt");
+    ASSERT_GE(collatedData.size(), 2u);
+    ASSERT_EQ(collatedData[1].size(), 1u);
+    EXPECT_NEAR(
+        collatedData[1][0],
+        1.0 - conditionalFidelity,
+        1e-12);
+    EXPECT_GT(
+        std::abs((1.0 - unconditionalFidelity) - collatedData[1][0]),
+        1e-8);
+}
+
 ////////////////////////////////////////////////////////////
 /// @brief Verify IS collation initializes trial weight denormalization.
 ////////////////////////////////////////////////////////////

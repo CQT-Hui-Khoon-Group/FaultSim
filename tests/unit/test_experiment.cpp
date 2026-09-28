@@ -3106,6 +3106,141 @@ TEST_F(ExperimentTest, ExportAddsNewBatchToPreloadedCumulativeStatsOnce) {
 }
 
 ///////////////////////////////////////////
+/// @brief FourTwoTwo export counts accepted and rejected configurations as separate attempts.
+///////////////////////////////////////////
+TEST_F(ExperimentTest, FourTwoTwoExportRecordsConfigurationAttempts) {
+    ApplyTestPathRedirects();
+    RESET_CACHE = false;
+    std::filesystem::remove_all(DATA_PATH);
+    std::filesystem::create_directories(DATA_PATH);
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-3, 1e-3, 1};
+    Experiment experiment(
+        "Memory(+Z)",
+        "Depolarizing[GateLevel]",
+        noiseRange,
+        DEFAULT_PHYSICAL_METRIC,
+        "FourTwoTwoCode",
+        {"Native"},
+        "StabilizerState",
+        false);
+    const double noiseParameter = experiment.GetNoiseParameters().front();
+    const auto circuitIdeals = CircuitIdealObservableExpectation(experiment);
+    ASSERT_EQ(circuitIdeals.size(), 1u);
+    const std::string circuitConfig = circuitIdeals.begin()->first;
+
+    TrialData trial;
+    trial.trialWeight = 1.0;
+    trial.trialExpectation = 0.75;
+    trial.configurationAcceptanceProbability = 1.0 / 3.0;
+    trial.SetFaultConfiguration({});
+    experiment.UpdateNoiseParameter(noiseParameter, 1);
+    AssignBatchTrialData(
+        experiment,
+        NATIVE_DECODER_IDENTIFIER,
+        circuitConfig,
+        {trial});
+    AssignBatchRejectedConfigurations(
+        experiment,
+        NATIVE_DECODER_IDENTIFIER,
+        circuitConfig,
+        std::vector<SampledFaultConfiguration>(2));
+
+    experiment.Export();
+
+    const std::filesystem::path statsFilePath =
+        DATA_PATH / Experiment::GetExperimentPath(
+            circuitConfig,
+            "FourTwoTwoCode",
+            "Depolarizing[GateLevel]",
+            DEFAULT_PHYSICAL_METRIC,
+            "StabilizerState",
+            NATIVE_DECODER_IDENTIFIER) /
+        ToScientificString(noiseParameter) / "1_cumulative_stats.bin";
+    const auto stats = ReadExperimentStatsFromFile(statsFilePath);
+    EXPECT_DOUBLE_EQ(stats.totalNumTrials, 1.0);
+    EXPECT_DOUBLE_EQ(stats.totalConfigurationAttempts, 3.0);
+}
+
+///////////////////////////////////////////
+/// @brief Import rebuilds missing configuration attempts from compressed accepted and rejected data.
+///////////////////////////////////////////
+TEST_F(ExperimentTest, ImportRebuildsMissingConfigurationAttemptsFromAcceptedAndRejectedData) {
+    ApplyTestPathRedirects();
+    RESET_CACHE = false;
+    std::filesystem::remove_all(DATA_PATH);
+    std::filesystem::create_directories(DATA_PATH);
+    const std::tuple<double, double, std::size_t> noiseRange = {1e-3, 1e-3, 1};
+    Experiment experiment(
+        "Memory(+Z)",
+        "Depolarizing[GateLevel]",
+        noiseRange,
+        DEFAULT_PHYSICAL_METRIC,
+        "FourTwoTwoCode",
+        {"Native"},
+        "StabilizerState",
+        false);
+    const double noiseParameter = experiment.GetNoiseParameters().front();
+    const auto circuitIdeals = CircuitIdealObservableExpectation(experiment);
+    ASSERT_EQ(circuitIdeals.size(), 1u);
+    const std::string circuitConfig = circuitIdeals.begin()->first;
+    const std::filesystem::path stratumDirectory =
+        DATA_PATH / Experiment::GetExperimentPath(
+            circuitConfig,
+            "FourTwoTwoCode",
+            "Depolarizing[GateLevel]",
+            DEFAULT_PHYSICAL_METRIC,
+            "StabilizerState",
+            NATIVE_DECODER_IDENTIFIER) /
+        ToScientificString(noiseParameter);
+    std::filesystem::create_directories(stratumDirectory);
+
+    {
+        std::ofstream rawTrials(stratumDirectory / "1_data.bin.zst", std::ios::binary);
+        ASSERT_TRUE(rawTrials.is_open());
+        std::vector<TrialData> trials;
+        for (const double acceptanceProbability : {0.5, 0.25}) {
+            TrialData trial;
+            trial.trialWeight = 1.0;
+            trial.trialExpectation = 0.75;
+            trial.configurationAcceptanceProbability = acceptanceProbability;
+            trial.SetFaultConfiguration({});
+            trials.push_back(std::move(trial));
+        }
+        WriteCompressedTrialDataBatch(rawTrials, trials);
+        std::ofstream rejectedOut(
+            stratumDirectory / "1_rejected_configurations.bin.zst",
+            std::ios::binary);
+        ASSERT_TRUE(rejectedOut.is_open());
+        WriteCompressedRejectedConfigurationBatch(
+            rejectedOut,
+            std::vector<SampledFaultConfiguration>(4));
+    }
+    WriteExperimentStatsToFile(
+        stratumDirectory / "1_cumulative_stats.bin",
+        {2.0, 2.0, 1.5, 1.5, 1.125, 2.0, 1.5, 0.0});
+    std::filesystem::create_directories(
+        RESULTS_PATH / "CollatedData" / Experiment::GetExperimentPath(
+            circuitConfig,
+            "FourTwoTwoCode",
+            "Depolarizing[GateLevel]",
+            DEFAULT_PHYSICAL_METRIC,
+            "StabilizerState",
+            NATIVE_DECODER_IDENTIFIER));
+
+    const auto imported = experiment.Import(
+        noiseParameter,
+        {noiseParameter},
+        {1},
+        NATIVE_DECODER_IDENTIFIER,
+        100,
+        95.0,
+        false);
+    const auto& stats = imported.at(QuantizeDouble(noiseParameter)).at(1);
+    EXPECT_DOUBLE_EQ(stats.totalNumTrials, 2.0);
+    EXPECT_DOUBLE_EQ(stats.totalConfigurationAttempts, 6.0);
+}
+
+///////////////////////////////////////////
 /// @brief Clear-cache does not delete existing trial data during export.
 ///////////////////////////////////////////
 TEST_F(ExperimentTest, ClearCacheExportPreservesExistingTrialData) {

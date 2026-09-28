@@ -186,6 +186,7 @@ CircuitLayout FourTwoTwoCode::BuildSyndromeRound(
     xRecord.ancilla = xAncilla;
     xRecord.encodedMeasurementCycleIndex = syndrome.size() - 1;
     xRecord.measurementOrdinal = nextSyndromeMeasurementOrdinal++;
+    xRecord.detectorIdentity.family = DetectorFamily::XCheck;
     xRecord.detectorIdentity[xAncilla] = {xRecord.measurementOrdinal};
     syndromeMeasurementRecords.push_back(xRecord);
     detectors.push_back(xRecord.detectorIdentity);
@@ -197,6 +198,7 @@ CircuitLayout FourTwoTwoCode::BuildSyndromeRound(
     zRecord.ancilla = zAncilla;
     zRecord.encodedMeasurementCycleIndex = syndrome.size() - 1;
     zRecord.measurementOrdinal = nextSyndromeMeasurementOrdinal++;
+    zRecord.detectorIdentity.family = DetectorFamily::ZCheck;
     zRecord.detectorIdentity[zAncilla] = {zRecord.measurementOrdinal};
     syndromeMeasurementRecords.push_back(zRecord);
     detectors.push_back(zRecord.detectorIdentity);

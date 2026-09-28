@@ -796,6 +796,62 @@ TEST_F(DecodingTest, MWPMRefreshDecoderWeightsPreservesDecode) {
     EXPECT_EQ(afterRefresh, beforeRefresh);
 }
 
+///////////////////////////////////////////
+/// @brief MWPM fault training retains every two-qubit support used across a channel range.
+///////////////////////////////////////////
+TEST_F(DecodingTest, MWPMRefreshCoversAmplitudeDampingSupportAcrossConfiguredRange) {
+    const ScopedDecodingResourcesRoot resourcesRoot(
+        std::filesystem::temp_directory_path() /
+        "FaultSimAmplitudeDampingMwpmRangeTest");
+    RESET_CACHE = true;
+    LOGGING = Logging::NONE;
+
+    const std::string circuitIdentifier = "Memory(+Z)";
+    const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
+        {circuitIdentifier, {{{"I", {QubitCoordinates{0, 0}}}}}}};
+    const PauliEigenstate initialization;
+    const PauliOperator observable{
+        false,
+        {{QubitCoordinates{0, 0}, 'Z'}}};
+    const std::unordered_map<
+        PauliEigenstate,
+        std::vector<std::pair<PauliOperator, std::string>>>
+        initializationObservableConfigs = {
+            {initialization, {{observable, circuitIdentifier}}}};
+
+    Encoding encoding("RepetitionCode(X|2)", "StabilizerState");
+    Noise noise(
+        "AmplitudeDamping[CircuitLevel(1)]",
+        {1e-5, 1e-2, 3});
+    encoding().Initialize(
+        circuitLayouts,
+        initializationObservableConfigs,
+        noise,
+        false,
+        false,
+        "StabilizerState");
+    noise.localization().Initialize(encoding, noise);
+    noise.localization().UpdateNoiseParameter(1e-2, 0);
+    noise.localization().ConstructNoiseMap(encoding, noise);
+
+    Decoding decoding({"MWPM"});
+    ASSERT_NO_THROW(
+        decoding.Initialize(
+            encoding,
+            noise,
+            circuitIdentifier));
+
+    for (const double noiseParameter : {1e-5, std::sqrt(1e-7), 1e-2}) {
+      noise.localization().UpdateNoiseParameter(noiseParameter, 0);
+      noise.localization().ConstructNoiseMap(encoding, noise);
+      EXPECT_NO_THROW(
+          decoding.RefreshDecoderWeights(
+              encoding,
+              noise,
+              circuitIdentifier));
+    }
+}
+
 ////////////////////////////////////////////////////////////
 /// @brief Verify MWPM uses active localized probabilities and rejects incomplete topology.
 ////////////////////////////////////////////////////////////

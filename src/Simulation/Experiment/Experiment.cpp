@@ -2304,7 +2304,13 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
         // accumulated sufficient statistics directly so previously compacted raw trials remain
         // usable and their exact sample count is preserved.
         alwaysAcceptStats = ReadExperimentStatsFromFile(cumulativeStatsFile);
-        loadedAlwaysAcceptStats = true;
+        loadedAlwaysAcceptStats =
+            !tracksConfigurationAcceptance ||
+            !(alwaysAcceptStats.totalNumTrials > 0.0) ||
+            (alwaysAcceptStats.totalConfigurationAttempts > 0.0);
+        if (!loadedAlwaysAcceptStats) {
+          alwaysAcceptStats = ExperimentStats{};
+        }
       }
     }
 

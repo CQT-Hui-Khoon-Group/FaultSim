@@ -955,6 +955,11 @@ void CollateData(
             acceptanceFaultCountValues.push_back(faultCount);
             rawAcceptanceRates.push_back(numAccepted / configurationAttempts);
           }
+          if (successesByFaultCount.empty() && !channelFaultData.empty()) {
+            throw std::runtime_error(
+                "CollateData: rejection-capable encoding has no configuration attempts; "
+                "accepted and rejected data must be imported to construct the acceptance-conditioned fault distribution.");
+          }
           const auto acceptancePredictor =
               FitBinomialIsotonic(successesByFaultCount, trialsByFaultCount);
           for (const std::size_t faultCount : acceptanceFaultCounts) {

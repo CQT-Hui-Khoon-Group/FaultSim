@@ -255,6 +255,8 @@ CircuitLayout RepetitionCode::BuildSyndromeRound(
       record.encodedMeasurementCycleIndex = measurementCycle;
       record.measurementOrdinal = nextSyndromeMeasurementOrdinal++;
       record.predictedSign = 1;
+      record.detectorIdentity.family = stabilizerCheckType == 'X' ?
+          DetectorFamily::XCheck : DetectorFamily::ZCheck;
       record.detectorIdentity[record.ancilla] = {record.measurementOrdinal};
       syndromeMeasurementRecords.push_back(record);
       detectors.push_back(record.detectorIdentity);

@@ -1021,8 +1021,93 @@ TEST(RepetitionCodeMwpm, BuildsFaultOutcomesForBothCheckAxes) {
       const std::vector<FaultEvent>& outcomes =
           encoding().GetFaultOutcomes(noise, circuitIdentifier);
       EXPECT_FALSE(outcomes.empty());
+      const DetectorFamily expectedFamily = checkAxis == 'X' ?
+          DetectorFamily::XCheck : DetectorFamily::ZCheck;
+      bool foundExpectedFamily = false;
+      for (const FaultEvent& event : outcomes) {
+        for (const FaultOutcome& outcome : event.outcomes) {
+          for (const Detector& detector : outcome.detectors) {
+            foundExpectedFamily =
+                foundExpectedFamily || detector.family == expectedFamily;
+          }
+        }
+      }
+      EXPECT_TRUE(foundExpectedFamily);
       Decoding decoding({"MWPM"});
       decoding.Initialize(encoding, noise, circuitIdentifier);
     });
   }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Fault extraction uses a stabilizer reference even when the code was initialized with StateVector.
+////////////////////////////////////////////////////////////
+TEST(RepetitionCodeMwpm, StateVectorInitializationUsesStabilizerFaultOutcomeReference) {
+  const std::tuple<double, double, std::size_t> range = {1e-3, 1e-3, 1};
+  const std::string circuitIdentifier = "StateVectorFaultOutcomeReference";
+  const std::unordered_map<std::string, CircuitLayout> circuits = {
+      {circuitIdentifier, {{{"I", {{0, 0}}}}}}};
+  const PauliEigenstate initialization;
+  const PauliOperator observable{false, {{{0, 0}, 'Z'}}};
+  const std::unordered_map<
+      PauliEigenstate,
+      std::vector<std::pair<PauliOperator, std::string>>> configurations = {
+          {initialization, {{observable, circuitIdentifier}}}};
+  Encoding encoding("RepetitionCode(X|2)");
+  Noise noise("AmplitudeDamping[CodeCapacity]", range);
+  encoding().Initialize(
+      circuits,
+      configurations,
+      noise,
+      false,
+      false,
+      "StateVector");
+  noise.localization().Initialize(encoding, noise);
+
+  EXPECT_NO_THROW({
+    const std::vector<FaultEvent>& outcomes =
+        encoding().GetFaultOutcomes(noise, circuitIdentifier);
+    EXPECT_FALSE(outcomes.empty());
+  });
+}
+
+////////////////////////////////////////////////////////////
+/// @brief FourTwoTwo fault outcomes retain distinct X-check and Z-check detector families.
+////////////////////////////////////////////////////////////
+TEST(FourTwoTwoCodeFaultOutcomes, DistinguishesXAndZCheckDetectorFamilies) {
+  const std::tuple<double, double, std::size_t> range = {1e-3, 1e-3, 1};
+  const std::string circuitIdentifier = "Memory(+Z)";
+  const std::unordered_map<std::string, CircuitLayout> circuits = {
+      {circuitIdentifier, {{{"I", {{0}}}}}}};
+  const PauliEigenstate initialization;
+  const PauliOperator observable{false, {{{0}, 'Z'}}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
+      configurations = {{initialization, {{observable, circuitIdentifier}}}};
+  Encoding encoding("FourTwoTwoCode");
+  Noise noise("Depolarizing[GateLevel(1)]", range);
+  encoding().Initialize(
+      circuits,
+      configurations,
+      noise,
+      false,
+      false,
+      "StabilizerState");
+  noise.localization().Initialize(encoding, noise);
+
+  const std::vector<FaultEvent>& outcomes =
+      encoding().GetFaultOutcomes(noise, circuitIdentifier);
+  bool foundXCheck = false;
+  bool foundZCheck = false;
+  for (const FaultEvent& event : outcomes) {
+    for (const FaultOutcome& outcome : event.outcomes) {
+      for (const Detector& detector : outcome.detectors) {
+        foundXCheck =
+            foundXCheck || detector.family == DetectorFamily::XCheck;
+        foundZCheck =
+            foundZCheck || detector.family == DetectorFamily::ZCheck;
+      }
+    }
+  }
+  EXPECT_TRUE(foundXCheck);
+  EXPECT_TRUE(foundZCheck);
 }

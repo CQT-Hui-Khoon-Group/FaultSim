@@ -516,14 +516,16 @@ std::string FaultOutcomeEventKey(
 /// @brief Lists operation labels required in a single-fault outcome table.
 ///
 /// Single-qubit-only localization uses all single-qubit stabilizer-channel
-/// labels. Genuine two-qubit localization uses the active channel
-/// decomposition for the localized site.
+/// labels. Genuine two-qubit localization uses the union of stable channel
+/// supports needed across the configured noise range so one decoder topology
+/// remains valid when weights are refreshed between physical-metric points.
 ///
 /// @param noise Noise object whose channel/localization settings are active.
 /// @param circuitLocation Localized circuit operation.
 /// @param channelIndex Channel index assigned to the localized site.
 /// @param configuredPhysicalMetricValue Configured localization multiplier or absolute value.
-/// @param noiseParameter Current configured physical noise parameter.
+/// @param noiseParameter Current physical noise parameter, included in addition
+///        to the configured range when positive.
 /// @return Sorted non-identity operation labels.
 ////////////////////////////////////////////////////////////
 std::vector<std::string> FaultOutcomeOperationLabels(

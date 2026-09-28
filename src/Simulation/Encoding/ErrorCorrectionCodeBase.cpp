@@ -8,6 +8,7 @@
 #include <Simulation/Logging/Logging.hpp>
 #include <Simulation/Noise/Channel/ChannelCalculations.hpp>
 #include <Simulation/Noise/Noise.hpp>
+#include <Simulation/Numerics/Statistics.hpp>
 #include <Simulation/Progress/ProgressBar.hpp>
 #include <Simulation/Simulator/Simulator.hpp>
 #include <Simulation/Utility/Utility.hpp>
@@ -1275,39 +1276,81 @@ std::vector<std::string> FaultOutcomeOperationLabels(
     const double configuredPhysicalMetricValue,
     const double noiseParameter) {
   const int channelQubitArity = FaultOutcomeChannelArity(noise, circuitLocation);
-  std::vector<std::string> operationLabels;
+  std::set<std::string> operationLabelSet;
 
   if (channelQubitArity == 1 && !noise.UseTwoQubitChannels()) {
     const auto& singleQubitFaultLayouts = GetStabilizerChannelCircuitLayouts(1);
-    operationLabels.reserve(singleQubitFaultLayouts.size());
     for (const auto& [operationLabel, layout] : singleQubitFaultLayouts) {
       (void)(layout);
       if (operationLabel != "I") {
-        operationLabels.push_back(operationLabel);
+        operationLabelSet.insert(operationLabel);
       }
     }
-    std::sort(operationLabels.begin(), operationLabels.end());
-    return operationLabels;
+    return {operationLabelSet.begin(), operationLabelSet.end()};
   }
 
-  const double effectivePhysicalMetricValue = noise.RelativePhysicalMetricValues() ?
-      (configuredPhysicalMetricValue * noiseParameter) :
-      configuredPhysicalMetricValue;
   const auto& channel = noise.GetChannel(channelIndex);
-  const double channelInfidelity =
-      channel().ResolveChannelInfidelity(effectivePhysicalMetricValue, channelQubitArity, noise.GetPhysicalMetric());
-  const auto& samplingDistribution = channel().GetSamplingDistribution(
-      channelInfidelity,
-      channelQubitArity,
-      noise.GetDecompositionApproximationTolerance());
-  operationLabels.reserve(samplingDistribution.size());
-  for (const auto& [operationLabel, probability] : samplingDistribution) {
-    if (operationLabel != "I" && probability > 0.0) {
-      operationLabels.push_back(operationLabel);
+  const auto AddSamplingSupport = [&](const double configuredNoiseParameter) {
+    const double effectivePhysicalMetricValue = noise.RelativePhysicalMetricValues() ?
+        (configuredPhysicalMetricValue * configuredNoiseParameter) :
+        configuredPhysicalMetricValue;
+    const double channelInfidelity = channel().ResolveChannelInfidelity(
+        effectivePhysicalMetricValue,
+        channelQubitArity,
+        noise.GetPhysicalMetric());
+    const auto& samplingDistribution = channel().GetSamplingDistribution(
+        channelInfidelity,
+        channelQubitArity,
+        noise.GetDecompositionApproximationTolerance());
+    for (const auto& [operationLabel, probability] : samplingDistribution) {
+      if (operationLabel != "I" && probability > 0.0) {
+        operationLabelSet.insert(operationLabel);
+      }
+    }
+  };
+
+  const auto [minimumNoiseParameter, maximumNoiseParameter, resolution] =
+      noise.GetChannelInfidelityRange();
+  std::vector<double> configuredNoiseParameters = GenerateRange(
+      minimumNoiseParameter,
+      maximumNoiseParameter,
+      resolution);
+  if (noiseParameter > 0.0) {
+    configuredNoiseParameters.push_back(noiseParameter);
+  }
+
+  if (noise.GetDecompositionApproximationTolerance() == 0.0 &&
+      !channel().HasParameterIndependentConditionalDistribution(channelQubitArity)) {
+    double maximumChannelInfidelity = 0.0;
+    for (const double configuredNoiseParameter : configuredNoiseParameters) {
+      const double effectivePhysicalMetricValue = noise.RelativePhysicalMetricValues() ?
+          (configuredPhysicalMetricValue * configuredNoiseParameter) :
+          configuredPhysicalMetricValue;
+      maximumChannelInfidelity = std::max(
+          maximumChannelInfidelity,
+          channel().ResolveChannelInfidelity(
+              effectivePhysicalMetricValue,
+              channelQubitArity,
+              noise.GetPhysicalMetric()));
+    }
+    const auto& stableRegions = channel().GetStableChannelDistributionRegions(
+        channelQubitArity,
+        maximumChannelInfidelity);
+    for (const StableChannelDistributionRegion& stableRegion : stableRegions) {
+      for (const auto& [operationLabel, coefficient] : stableRegion.referenceDistribution) {
+        (void)coefficient;
+        if (operationLabel != "I") {
+          operationLabelSet.insert(operationLabel);
+        }
+      }
+    }
+  } else {
+    for (const double configuredNoiseParameter : configuredNoiseParameters) {
+      AddSamplingSupport(configuredNoiseParameter);
     }
   }
-  std::sort(operationLabels.begin(), operationLabels.end());
-  return operationLabels;
+
+  return {operationLabelSet.begin(), operationLabelSet.end()};
 }
 
 bool FaultOutcomeCacheCoversLocalization(
