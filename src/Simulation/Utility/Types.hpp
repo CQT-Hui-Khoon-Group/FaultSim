@@ -471,6 +471,14 @@ struct FaultEvent {
     /// @brief Possible detector/logical outcomes for the event.
     ////////////////////////////////////////////////////////////
     std::vector<FaultOutcome> outcomes;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Whether this event exists only to complete decoder topology.
+    ///
+    /// Synthetic events participate in decoding, but do not establish physical
+    /// noise support. Stored directly in the current fault-outcome cache layout.
+    ////////////////////////////////////////////////////////////
+    bool synthetic = false;
 };
 
 ////////////////////////////////////////////////////////////

@@ -117,6 +117,9 @@ struct PlotCommandConfig {
 
     ////////////////////////////////////////////////////////////
     /// @brief Explicit x-range minimum; NaN means automatic.
+    ///
+    /// Equal finite limits are padded for singleton plots: five percent on linear axes
+    /// (half a unit at zero), or a factor of two on positive logarithmic axes.
     ////////////////////////////////////////////////////////////
     double xMin = std::numeric_limits<double>::quiet_NaN();
 
@@ -236,8 +239,7 @@ struct PlotCommandConfig {
         std::string,  // legend label (empty means notitle)
         std::string,  // color HEX
         int  // gnuplot dashtype (non-negative; -1 means omit `dt`, solid line)
-        >>
-        dataFileInfo;
+        >> dataFileInfo;
 };
 
 ////////////////////////////////////////////////////////////

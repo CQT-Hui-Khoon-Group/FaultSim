@@ -15,6 +15,7 @@
 #define ROTATED_SURFACE_CODE_HPP
 
 #include <cstddef>
+#include <Simulation/Numerics/FidelityFitting.hpp>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -276,6 +277,19 @@ struct RotatedFaultEventFingerprintHash {
 ////////////////////////////////////////////////////////////
 class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
   public:
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Gets the encoding's configured-estimator fidelity model and paired uncertainty.
+    ///
+    /// Retains the existing logistic model, endpoint policy and correction constraints.
+    ///
+    /// @param args Normalized encoding arguments.
+    /// @param request Constituent estimator observations and structural fit metadata.
+    /// @return Owned predictor and cross-k paired uncertainty draws.
+    ////////////////////////////////////////////////////////////
+    static FidelityPredictor GetFidelityPredictor(
+        const std::string& args, const FidelityFitRequest& request);
+
     ////////////////////////////////////////////////////////////
     /// @brief Adds code-specific physical geometry to the diagnostic circuit description.
     ///
@@ -342,8 +356,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @return Accepted trial data keyed by decoder then circuit configuration; the rejected map
     ///         is empty because rotated-surface-code trials are not configuration-rejected.
     ////////////////////////////////////////////////////////////
-    EncodingRunResult Run(Noise& noise, Decoding& decoding, const std::string& simulatorIdentifier = "StabilizerState")
-        override;
+    EncodingRunResult Run(Noise& noise, Decoding& decoding, const std::string& simulatorIdentifier = "StabilizerState") override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Prepares a product of logical Pauli eigenstates by ideal projection.
@@ -406,8 +419,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param circuitIdentifier Circuit identifier from the owning circuit.
     /// @return Combined fault outcomes for the configured decoder contexts.
     ////////////////////////////////////////////////////////////
-    const std::vector<FaultEvent>& GetFaultOutcomes(const Noise& noise, const std::string& circuitIdentifier)
-        const override;
+    const std::vector<FaultEvent>& GetFaultOutcomes(const Noise& noise, const std::string& circuitIdentifier) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Native decoder hook; currently returns no corrections.
@@ -473,6 +485,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// Groups are joined only when their probabilities agree and each probe
     /// determines a unique logical parity. The primary probe validates the result;
     /// its individual branches and synthetic boundary events are retained.
+    /// Boundary events are identified by FaultEvent::synthetic, never by a probability cutoff.
     ///
     /// @param primaryFaults Outcomes whose detectors, probabilities, and identifiers are retained.
     /// @param xFaults Outcomes measured in the logical X basis.
@@ -546,8 +559,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param observable Logical observable label for the configured row.
     /// @return First matching component identifier, or an empty string if no row matches.
     ////////////////////////////////////////////////////////////
-    std::string FindDecoderCircuitIdentifier(const PauliEigenstate& initialization, const PauliOperator& observable)
-        const;
+    std::string FindDecoderCircuitIdentifier(const PauliEigenstate& initialization, const PauliOperator& observable) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Caches a missing ideal decoder-training state using StabilizerState.
@@ -713,8 +725,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param logicalCycleIndex Logical cycle being scheduled.
     /// @return Route metadata.
     ////////////////////////////////////////////////////////////
-    RotatedPatchRouteStep BuildRouteStep(std::size_t sourceBlockId, std::size_t targetBlockId, int logicalCycleIndex)
-        const;
+    RotatedPatchRouteStep BuildRouteStep(std::size_t sourceBlockId, std::size_t targetBlockId, int logicalCycleIndex) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Builds an ideal logical readout circuit.
@@ -734,8 +745,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param state Simulator measurement register to inspect.
     /// @param referenceInitialization Exact ideal initialization prefix, when known.
     ////////////////////////////////////////////////////////////
-    void EnsureSyndromeMeasurementCyclesBound(const Simulator& state, const PauliEigenstate* referenceInitialization)
-        const;
+    void EnsureSyndromeMeasurementCyclesBound(const Simulator& state, const PauliEigenstate* referenceInitialization) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Extracts detector flips with an optional exact initialization prefix.
@@ -805,8 +815,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     void ApplyLogicalCorrections(
         std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>>& registers,
-        const std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>>&
-            decodedFlipsByDecoder,
+        const std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>>& decodedFlipsByDecoder,
         const PauliOperator& observable,
         const PauliEigenstate& initialization) const;
 
@@ -951,6 +960,8 @@ RotatedFaultEventFingerprint BuildRotatedDetectorFingerprint(const Detector& det
 ///
 /// Used for deduplication without a full-payload equality check; hash collisions
 /// are possible, and location-qubit order is intentionally not distinguished.
+/// The synthetic-event flag is included so decoder-only boundary events are not
+/// identified with otherwise identical physical events.
 ///
 /// @param faultEvent Fault event to fingerprint.
 /// @return Deterministic fault-event fingerprint.

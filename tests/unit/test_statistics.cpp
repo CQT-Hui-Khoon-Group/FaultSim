@@ -4,7 +4,8 @@
 ///
 /// Covers IS/RIS moments and fallback behavior, relative confidence widths,
 /// isotonic acceptance prediction (including gaps, block boundaries, and tail extension),
-/// and conditional fault-count normalization.
+/// conditional fault-count normalization, and interval-conditioned normal sampling
+/// with moment checks and extreme-tail coverage.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -15,6 +16,33 @@
 #include <cmath>
 #include <gtest/gtest.h>
 #include <vector>
+
+////////////////////////////////////////////////////////////
+/// @brief Truncated-normal draws preserve bounded-normal moments and extreme-tail support.
+////////////////////////////////////////////////////////////
+TEST(TruncatedNormalTest, MomentsAndExtremeIntervals) {
+  std::mt19937 rng(8243);
+  double sum = 0.0, square = 0.0;
+  constexpr std::size_t count = 40000;
+  for (std::size_t i = 0; i < count; ++i) {
+    const double x = SampleTruncatedNormal(0.0, 1.0, -1.0, 1.0, rng);
+    ASSERT_GE(x, -1.0);
+    ASSERT_LE(x, 1.0);
+    sum += x;
+    square += x * x;
+  }
+  EXPECT_NEAR(sum / count, 0.0, 0.01);
+  EXPECT_NEAR(square / count, 0.2911250948, 0.01);
+  for (const auto& bounds : {std::pair{30.0, 31.0}, std::pair{-41.0, -40.0}, std::pair{8.0, 8.00000001}}) {
+    for (int i = 0; i < 100; ++i) {
+      const double x = SampleTruncatedNormal(0.0, 1.0, bounds.first, bounds.second, rng);
+      EXPECT_GE(x, bounds.first);
+      EXPECT_LE(x, bounds.second);
+    }
+  }
+  EXPECT_THROW(SampleTruncatedNormal(0.0, 1.0, 1.0, 1.0, rng), std::runtime_error);
+  EXPECT_THROW(SampleTruncatedNormal(0.0, 0.0, -1.0, 1.0, rng), std::runtime_error);
+}
 
 ////////////////////////////////////////////////////////////
 /// @brief Test fixture for Statistics tests

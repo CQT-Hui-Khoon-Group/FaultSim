@@ -180,7 +180,7 @@ Encodings that assemble complementary ideal-memory probes join them by physical 
 The simulator system provides three selectable quantum state representations:
 
 - **`SimulatorBase`**: Shared simulator interface
-- **`StateVector`**: Dense pure-state simulation for unitary noise channels; nonunitary combinations are skipped and reported
+- **`StateVector`**: Dense pure-state simulation with direct unitary evolution and physical Kraus trajectories for general trace-preserving noise
 - **`DensityMatrix`**: Dense mixed-state simulation supporting general Kraus channels
 - **`StabilizerState`**: Efficient stabilizer simulation suitable for larger Clifford circuits
 - **`PauliFrame`**: Internal Pauli-frame tracking helper; it is not a `Simulators` configuration identifier
@@ -216,6 +216,7 @@ ordering, preserving fault-location identities and seeded gate traversal after r
   (pkg-config modules `cairo-pdf` and `poppler-glib`)
 
 CMake fetches the remaining C++ dependencies, including argparse, inipp, nlohmann-json, ALGLIB, SCS, SCIP, QuEST, PyMatching/libstim and GoogleTest.
+SCIP's automatic SoPlex build uses the selected C and C++ compilers so that both libraries use the same C++ runtime as FaultSim.
 
 CMake builds a private GNUplot renderer in `build/renderer/`. It preserves Cairo drawing and uses
 faster lossless PNG compression (larger files, identical pixels). Both plot and circuit
@@ -349,6 +350,7 @@ MinLogicalView = 1e-9
 MaxLogicalView = 1.0
 
 # Visible physical/swept-axis limits.
+# Equal limits are padded for plotting a single strength; simulation limits are unchanged.
 MinPhysicalView = 1e-9
 MaxPhysicalView = 1e-1
 
@@ -357,6 +359,7 @@ MetricAxisLogScale = True
 SweptAxisLogScale = True
 
 # False shows error bars; True shows shaded uncertainty bands.
+# Channel-infidelity series with one x-value always use error bars so uncertainty remains visible.
 DisplayShadedUncertainty = false
 
 # Add a y=x reference line to channel-infidelity plots when True.
@@ -450,7 +453,7 @@ are rejected rather than silently choosing a different construction. The configu
 physical metric supplies the child metric; an explicit `AVG|` or `WRST|` prefix
 inside `DirectComposition(...)` fixes it in the channel identifier and must match the
 configured physical metric when used in localization. Only one- and two-qubit
-compositions are supported. Direct state-vector evolution remains unitary-only.
+compositions are supported by both direct QuEST backends, including Kraus trajectories in StateVector.
 
 Circuit cycles must have disjoint targets. Imported Stim operations sharing a target
 must occupy separate `TICK`-delimited cycles; conflicting targets are rejected during
@@ -463,8 +466,26 @@ test-generated figures default to dark mode except tests of the light theme.
 `DecompositionApproximationTolerance` defaults to `0`. A positive value in `[0,1]`
 allows a certified relative PTM deviation for stabilizer-channel quasi-distributions;
 the reconstructed channel must remain CPTP and preserve the requested WRST infidelity.
-State-vector evolution uses exact unitary channel factors, while density-matrix evolution uses
-the exact Kraus channel. These direct backends do not use the stabilizer-channel approximation.
+State-vector evolution applies single-operator unitary channels directly. For general channels it
+samples a Kraus operator with state-dependent probability `||K_j psi||^2`, then normalizes the
+selected branch. The no-jump branch is also applied: amplitude damping is not replaced by a
+Pauli error or an identity operation. Trajectories have weight one; their averaged observables
+reproduce the density-matrix channel up to sampling and numerical error. DensityMatrix instead
+sums the Kraus branches explicitly. Neither direct backend uses the stabilizer-channel approximation.
+
+Use the existing `Simulators = StateVector` setting for amplitude damping, mixtures, and direct
+compositions; no trajectory flag is required. Direct runs use ordinary trials, not fault-count strata
+or stabilizer rejection sampling. Saved trial seeds reproduce Kraus draws and measurements together.
+The historical `ReseedMeasurementRNG` API reseeds both kinds of StateVector decisions; unitary-only
+runs consume no additional random draws. Direct circuit diagrams label the applied channel, not a
+sampled Pauli substitute or a particular Kraus index.
+
+StateVector caches small Kraus matrices per channel strength/arity and reuses one scratch register.
+At 17 qubits, the state and scratch amplitudes together require about 4 MiB, compared with 256 GiB
+for one dense double-precision density matrix; ideal-state copies and other working storage are extra.
+This resolves the dense-memory barrier, not the sampling cost of rare logical errors. Operator
+completeness is checked once when the in-memory matrix cache is built. Persisted channel and trial
+formats are unchanged; no cache migration or format version is introduced.
 Use `SweepFactors = QuasiDistribution` to visualize the signed decomposition.
 
 `SweepFactors = FaultCount` plots the logical metric against fault count, with
@@ -485,6 +506,28 @@ distributions. Products are loaded once per view; fits proven identical across s
 share one stored source and one context-scoped in-memory table. Plotting selects the
 visible interval and its neighbors without reopening the product. The complete curve
 remains stored. Missing products or changed confidence levels require collation.
+For rejecting CliNR constituents, collation fits proposal acceptance as
+`c + (1-c) exp(-(k/scale)^shape)`, with `c` in `[0,1]`, positive scale,
+and shape in `[0.1,5]`. Zero-fault acceptance is one. Accepted/attempted
+counts determine a deterministic multistart likelihood fit; the same model applies
+to all channels and subcircuit counts. All-accepted or all-rejected observations
+use constant limiting predictors for positive fault counts. The floor is fitted,
+not fixed to `2^-R`.
+Sparse observations may not identify the floor, and nonmonotone reset-channel tails
+are an acknowledged model limitation. No acceptance-model uncertainty is propagated;
+logical-fidelity fit uncertainty remains unchanged.
+Rejection-enabled fault-count views also write `*_AcceptanceProbability` figures
+with separate `P(k)` and predicted `P(A|k)` bar panels and sampled acceptance points.
+Their full-support tables are persisted by collation, not fitted by visualization.
+Fault-count composites are emitted only for complete constituent groups with identical
+sampled grids, full probability supports and matching P(k). Rejecting groups must also
+agree on P(A|k) and conditioning. Only linear averages are eligible; incompatible groups
+retain their concrete circuit/encoding plots, including every component observation.
+The displayed k interval never affects eligibility. Main physical-metric comparisons
+continue to aggregate their separately collated constituent results as before.
+The fault-count product layout now includes these diagnostic tables. Regenerate old
+collation products using `ForceCollation = True`; no format migration or compatibility
+reader is provided, and raw simulation records do not need regeneration.
 Related fault-count plots share one
 gnuplot session per strength; independent sessions run in parallel. Small sweeps retain
 per-plot jobs to avoid reducing parallelism. Each plot resets its
@@ -493,14 +536,18 @@ are reported separately. Fault-count input preparation runs in parallel across d
 strength directories and uses the saved probability tables. Channel-infidelity comparison plots also render in parallel,
 after their input files have been prepared.
 
-Combined metric plots keep configured comparisons together. Circuit, noise channel,
-encoding family and simulator select the base color; surface-code distances use
-light-to-dark shades within that group. Other encoding parameters retain distinct
-colors. Lines default to solid; when comparing decoders, Native and MWPM use solid
-and dashed lines, respectively. NIS, IS
-and RIS use circles, squares and triangles. Markers identify collated evaluation
-points or measured fault strata, not the dense fitted curve. For single-estimator
-metric curves, extra markers are omitted when uncertainty is shown as a band.
+Combined metric plots keep configured comparisons together. The noise channel
+(including channel parameters, excluding localization) and simulator select the base color.
+Surface-code distances use light-to-dark shades with a shared marker and pattern;
+other encoding parameters retain distinct strategy identities. Encoding strategies
+select marker shapes. StateVector and DensityMatrix use open counterparts of the
+StabilizerState markers. Line patterns distinguish strategy/localization
+combinations, with additional distinctions for decoder and estimator comparisons.
+Changing only simulator preserves the line pattern.
+Sorted configured identities make styles independent of registration order and
+missing data within a comparison. Individual plots reuse the same mapping.
+Markers identify collated evaluation points or measured fault strata, never the
+dense fitted curve, including single-estimator plots and shaded uncertainty plots.
 
 Long figure headings wrap automatically at field separators or spaces, using the
 configured plot width and font size. Existing line breaks are preserved.
@@ -536,6 +583,10 @@ The resolved circuit, observable order, and CliNR checks are stored in
 `Data/<experiment>/ReplaySetup/`. Replay restores this setup and reproduces the attempt
 without retrying rejected outcomes. Use the original backend and numerical environment
 for reproducible replay.
+
+Ideal preparations are constructed in canonical initialization order. Steane's
+ideal projection uses a fixed preparation seed so reloading also reproduces its
+measurement history and cycle offsets; noisy trials keep their independent saved seeds.
 
 Direct state-vector and density-matrix records use
 `Data/<experiment>/<strength>/Direct/trials_data.bin.zst` and
@@ -874,16 +925,30 @@ Input freshness uses paths, sizes and modification times, not content checksums;
 same-size edits preserving timestamps are not detected. Resource-directory paths
 are included in the settings, but resource-file contents are not snapshotted.
 
-Fault-count fits retain a measured right endpoint when its confidence-interval half-width
+Steane and surface-code logistic fault-count fits retain a measured right endpoint when its confidence-interval half-width
 meets either the absolute or relative precision criterion set by
 `ConvergenceThreshold`. An unresolved observed endpoint instead uses **0.5** as a fixed assumed anchor.
-An endpoint with accepted trials whose signed importance weights sum exactly to zero
+An endpoint with nonconstant accepted trials whose signed importance weights sum exactly to zero
 also uses the **0.5** anchor: its normalized estimate is undefined, not a precise zero.
+If all retained expectations are identical, their common value is used instead.
 Collation records this decision and omits that undefined observation from the exact-data
 table; raw trial data are retained. No neighbouring-point rule or near-zero threshold is used.
 A genuinely missing endpoint observation remains an error, not permission to invent an anchor.
 The assumed anchor's uncertainty is not propagated.
 A resolved endpoint with nonzero variance is propagated through bootstrap refits.
+None and CliNR instead fit `Fideal * exp(-(k/tau)^beta)`, with positive tau and beta,
+to the configured estimator means and variances. This zero-asymptote model is an
+explicit approximation motivated by unweighted trajectory diagnostics; it does not
+replace the configured estimator by those diagnostic averages. Real endpoint rows
+retain their estimator uncertainty, but no synthetic 0.5 row is added to this model.
+Both parameters are fitted, and a genuine two-dimensional information/covariance
+calculation feeds the same bounded-Gaussian sampler used by the logistic model.
+Numerically the fit uses `a = -beta*log(tau)` and `beta`, evaluating
+`Fideal * exp(-exp(a + beta*log(k)))` for positive k. This equivalent form avoids
+an unbounded scale search on nearly flat observations; uncertainty is computed in
+these same fit coordinates. Empty evaluation grids retain the nominal-only path
+used by adaptive mass checks, without generating unused uncertainty draws.
+Draw indices remain paired across k when projecting through fault probabilities.
 Collation parallelizes bootstrap fits and uncertainty-curve evaluation independently
 of `Parallel`, which controls only simulation workers. Visualization also always uses
 parallel execution for independent rendering jobs; neither stage has a serial toggle.
@@ -897,7 +962,7 @@ Fits are constructed separately for constituent circuits before average or worst
 aggregation. Parameter-dependent conditional fidelities retain separate fits at each
 physical-metric value; only the fault-probability scaling metadata is shared.
 
-Let `t` be the quick-simulation ideal-fault bound, `q` the decoder-supported logical
+Let `t` be the noise-aware correctable fault count, `q = t+1` the decoder-supported logical
 suppression order, and `alpha` the weighted log-log slope of expected fault count
 against channel infidelity. Scaling uses weights `exp(-E[k])` to emphasize the
 low-fault regime. When `q - alpha*(t+1) > 1e-3`, and the asymptotes differ,
@@ -918,18 +983,68 @@ ordinary fit is retained. Nominal fits, bootstrap refits, and covariance samples
 use the same bounds and the existing normalized endpoint-excess limit of `1e-3`.
 Invalid distributions and infeasible constrained fits are rejected explicitly.
 
-Here `q = floor((d-1)/2) + 1` for the smallest applicable advertised distance of a
-distance-preserving decoder; it is not fixed to two. The current `t` instead comes
-from the quick-simulation shortcut and is zero when that shortcut is disabled or
-not supported by every configured decoder.
+Here `t = floor((d-1)/2)` uses the smallest relevant error-sector distance of a
+distance-preserving decoder. X/Z refer to error components, not flipped check names;
+Y activates both. Independent single-wire Clifford suffixes can certify a narrower
+sector from active localized channel support across the complete configured target grid.
+Entangling, correlated, reset, or otherwise unsupported paths retain both sectors.
+No small-probability cutoff or absence of observed detector flips establishes a guarantee.
+`QuickSimulation` controls only whether ideal strata are executed, not these fit bounds.
+Reference-range planning retains the conservative code distance because it has no selected
+decoder guarantee.
 
-Covariance-based uncertainty currently requires at least three fitting rows and
-2,000 valid parameter draws from at most 200,000 Gaussian proposals. If the row or
-covariance checks fail, or too few proposals satisfy the constraints, the fitted-curve
-uncertainty contribution is omitted. Its exported fault-count intervals then have zero
-width; that does not establish statistical certainty. Conditional-distribution uncertainty
-can still contribute to the projected logical estimates. Endpoint-bootstrap exhaustion
-instead raises an error.
+Adaptive interpolation retains its endpoint, doubling, bisection, and plateau search.
+Normal stops require four distinct observed strata beyond the structural ideal prefix;
+zero empirical variance counts, and an actually sampled endpoint counts once. Synthetic
+ideal points do not count; replacing a sampled endpoint by the 0.5 assumption does not
+add another observation. Missing points are requested
+from the lowest eligible unsampled fault count, not by chasing covariance or flat tails.
+Constant ideal curves and exhausted configured ranges may stop earlier. Noise-limited
+termination requires the two highest observed interior strata to remain unresolved,
+and passes through the same four-observation minimum. A noisy maximum endpoint alone
+does not prevent low-k exploration. Conditional fault-count estimates use CI half-width
+divided by max(abs(mean), abs(1-mean)); this denominator is between 0.5 and 1 for a physical
+mean. A useful estimate near zero or one is not overridden by a fixed variance heuristic.
+This is useful fidelity resolution, not relative precision in a rare logical failure.
+Direct StateVector/DensityMatrix relative-precision scaling still uses the smaller
+absolute mean/complement. Within a stratum, two consecutive
+strongly noise-limited estimates with worsening variance stop as stalled, not precision
+converged. Improving uncertainty remains eligible for more batches.
+
+Collation keeps empirical zero variances unchanged, but uses a common variance floor
+of `1e-10` for observed-row objective and information weights. Assumed endpoints
+contribute no empirical information. Weak shape-information directions receive a
+`1e-12` relative precision floor after diagonal scaling, yielding broad finite
+covariance instead of dropping null directions or failing solely on rank deficiency.
+This regularization is a numerical assumption, not additional observations.
+The nominal logistic solver compares steepness starts of one and two using the same weighted
+objective, avoiding a collapsed-transition local minimum induced by precise plateau rows.
+
+When every retained trial has the same expectation, NIS uses that constant with zero
+empirical variance even when signed weights cancel. Empty or mixed samples do not qualify;
+nonconstant zero-weight endpoints use the 0.5 policy for logistic fits. None/CliNR
+instead retain their zero-tail model without adding a synthetic endpoint observation.
+Statistics store retained expectation minima and maxima as well as the eight moment/count
+fields. Regenerate derived statistics and import results from saved raw trials after a
+layout change; old statistics formats are not supported.
+
+Covariance uncertainty uses a joint Gaussian restricted to the existing physical bounds.
+Coordinate-wise truncated-normal sampling preserves covariance coupling and the width/tail
+constraints. Box-only cases use covariance-aligned coordinates with exactly transformed
+intervals. Coupled constraints use reversible ordered conditional updates interspersed
+with ordinary Gibbs draws. Four chains undergo warm-up, split-chain agreement, effective-size, and
+99%-tail stability checks before returning 2,000 aligned parameter draws. Sampling work
+is bounded; invalid information or failed sampling diagnostics raises an error for the affected
+nonconstant curve rather than exporting a zero-width uncertainty band. Resolved-endpoint
+bootstrap refits and the fixed 0.5 uncertain-endpoint policy remain unchanged.
+Fitted bands are conditional on that endpoint policy; they do not include uncertainty
+or model bias in the assumed value of 0.5.
+
+Fault-outcome caches store an explicit synthetic-event flag for decoder-only boundary
+events. Boundary classification uses this flag, not a small-probability threshold, so
+rare physical events retain their identity. `FaultOutcomes.bin`, its `.model` sidecar,
+and dependent MWPM topology files are derived caches and can be regenerated; they are
+separate from raw trial records and figures.
 
 ## 🤝 Contributing
 

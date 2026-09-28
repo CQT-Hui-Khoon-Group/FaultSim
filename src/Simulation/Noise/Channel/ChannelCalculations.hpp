@@ -535,6 +535,9 @@ Eigen::MatrixXd ConstructPTMFromChoi(const Eigen::MatrixXcd& choi);
 /// The function minimizes proxy negativity \f$\nu = (\sum_i |r_i| - 1) / 2\f$, which measures
 /// the required negativity in the channel decomposition.
 ///
+/// Input trace preservation permits absolute roundoff of at most 1e-10 in each
+/// entry of the first PTM row; reconstruction and solver tolerances are unchanged.
+///
 /// @param channelPTM The Pauli Transfer Matrix (PTM) for the channel.
 /// @param targetInfidelity The target infidelity for the channel.
 /// @param basisChannelPTMs An unordered map of basis channel labels (string) to their corresponding Pauli Transfer Matrix (PTM) representations.
@@ -562,6 +565,9 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
 /// channel directly with coefficient one. A positive-infidelity channel is
 /// never collapsed to the identity by this endpoint shortcut.
 ///
+/// Input trace preservation uses the same 1e-10 per-entry tolerance as the
+/// standard decomposition; the remaining solver and reconstruction checks still apply.
+///
 /// @param channelPTM The Pauli Transfer Matrix (PTM) for the channel.
 /// @param targetInfidelity The target infidelity for the channel.
 /// @param basisChannelPTMs An unordered map of basis channel labels (string) to their corresponding Pauli Transfer Matrix (PTM) representations.
@@ -587,6 +593,9 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
 /// certified as CPTP and checked against the requested WRST infidelity. When no
 /// approximate candidate passes certification, the exact minimum-negativity
 /// incumbent is returned unchanged.
+///
+/// Input trace preservation permits absolute roundoff of at most 1e-10 per
+/// first-row entry; the returned approximation must still pass its CPTP certification.
 ///
 /// @param channelPTM The Pauli Transfer Matrix (PTM) for the channel.
 /// @param targetInfidelity The target infidelity for the channel.

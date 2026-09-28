@@ -291,3 +291,9 @@ std::string None::NormalizeArgumentFormat(const std::string& encodingArgs) {
   }
   return encodingArgs;
 }
+
+FidelityPredictor None::GetFidelityPredictor(
+    const std::string& args, const FidelityFitRequest& request) {
+  (void)args;
+  return GetStretchedExponentialFidelityPredictor(request);
+}

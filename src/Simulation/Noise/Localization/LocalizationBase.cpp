@@ -1164,6 +1164,8 @@ std::vector<double> LocalizationBase::CalculateNoiseParameterCoverage(
   }
 
   std::size_t minimumSignificantFaultCount = 1;
+  // Reference planning has no selected decoder guarantee. Retain the weakest
+  // advertised distance here; sector-specific promotion is certified in Experiment.
   const auto& correctionCapacities = encoding().GetCorrectionCapacities();
   if (!correctionCapacities.empty()) {
     std::size_t correctionCapacity = std::numeric_limits<std::size_t>::max();

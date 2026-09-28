@@ -98,8 +98,7 @@ class DensityMatrix : public SimulatorBase {
     /// @param faultConfiguration Ignored by this direct QuEST backend.
     /// @param noise Localized channels applied at scheduled pre/post-cycle positions.
     ////////////////////////////////////////////////////////////
-    void Evolve(const PreparedCircuit& circuit, const SampledFaultConfiguration& faultConfiguration, const Noise& noise)
-        override;
+    void Evolve(const PreparedCircuit& circuit, const SampledFaultConfiguration& faultConfiguration, const Noise& noise) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Evolves circuits and applies localized channel noise.

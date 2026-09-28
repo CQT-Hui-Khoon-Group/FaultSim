@@ -6,6 +6,8 @@
 /// abstract base class for quantum error correction codes. It provides a common interface
 /// for trial execution, fault-outcome caching, detector extraction, and decoding hooks.
 /// Derived classes implement encoding-specific circuits and syndrome bookkeeping.
+/// Structural noise-support analysis selects relevant error-sector distances when
+/// independent localized faults permit certification; other circuits remain conservative.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -115,8 +117,7 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @return Accepted trial data keyed by decoder then circuit configuration; the rejected map
     ///         is empty because this base does not reject sampled configurations.
     ////////////////////////////////////////////////////////////
-    EncodingRunResult Run(Noise& noise, Decoding& decoding, const std::string& simulatorIdentifier = "StabilizerState")
-        override;
+    EncodingRunResult Run(Noise& noise, Decoding& decoding, const std::string& simulatorIdentifier = "StabilizerState") override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Decodes syndrome defects and builds per-decoder logical measurement registers.
@@ -156,6 +157,25 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     const std::unordered_map<char, std::uint16_t>& GetCorrectionCapacities() const override;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Gets certified error sectors for independent localized faults.
+    ///
+    /// Inspects active signed-decomposition support across the complete target grid
+    /// and propagates single-wire Clifford support. Correlated, entangling, reset,
+    /// or unrecognized suffixes retain both sectors: code distance alone does not
+    /// certify their circuit-fault distance. No probability cutoff excludes support.
+    /// Unnormalized Gaussian-integer Clifford representatives prevent roundoff
+    /// from creating spurious operator support; noisy preparation/readout stays conservative.
+    /// Equal X/Z distances need no narrowing. Multi-block or multi-part encoded layouts
+    /// also retain both sectors; the current certification applies only to a single layout.
+    ///
+    /// @param noise Prepared localization, placement, and target range.
+    /// @param circuitIdentifier Requested constituent context.
+    /// @return X/Z components; Y contributes both, including logical-only errors.
+    /// @throws std::runtime_error If resolving the active channel support fails.
+    ////////////////////////////////////////////////////////////
+    std::set<char> GetRelevantErrorTypes(const Noise& noise, const std::string& circuitIdentifier) const override;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Retrieves fault outcomes for the resolved circuit/initialization/observable contexts.
     ///
     /// @param noise The noise object (localization must already be initialized).
@@ -163,8 +183,7 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @return The shared working table, populated from the resolved contexts, or empty if none.
     ///         Subsequent fault-outcome retrieval can replace its contents.
     ////////////////////////////////////////////////////////////
-    virtual const std::vector<FaultEvent>& GetFaultOutcomes(const Noise& noise, const std::string& circuitIdentifier)
-        const override;
+    virtual const std::vector<FaultEvent>& GetFaultOutcomes(const Noise& noise, const std::string& circuitIdentifier) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Identifies the resolved detector model without generating fault outcomes.
@@ -317,8 +336,7 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @return Per-decoder logical measurement registers after applying corrections.
     ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>> ApplyDecodedCorrections(
-        const std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>>&
-            decodedFlipsByDecoder,
+        const std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>>& decodedFlipsByDecoder,
         const Simulator& state,
         const PauliOperator& observable) const;
 
@@ -424,19 +442,23 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Loads fault outcomes from a cache file.
     ///
-    /// Reads SaveFaultOutcomes()'s native format and reconstructs branch IDs from outcome order.
+    /// Reads SaveFaultOutcomes()'s current native format, including the synthetic byte,
+    /// and reconstructs branch IDs from outcome order. Regenerate derived caches after
+    /// layout changes; no legacy reader or migration is provided.
     /// Checks stream failures and detector-family names, but not probability normalization,
     /// allocation bounds, or trailing bytes. Model coverage is checked separately by the caller.
     ///
     /// @param faultOutcomesPath Path to the cached fault-outcomes binary file.
     /// @return Deserialized fault events.
+    /// @throws std::runtime_error For read failures or an invalid synthetic flag.
     ////////////////////////////////////////////////////////////
     static std::vector<FaultEvent> LoadFaultOutcomes(const std::filesystem::path& faultOutcomesPath);
 
     ////////////////////////////////////////////////////////////
     /// @brief Saves fault outcomes to a cache file.
     ///
-    /// Replaces the file with a native uint64_t event count and event records. Each event stores
+    /// Replaces the file with a native uint64_t event count and event records. Each event starts
+    /// with a uint8_t synthetic flag (zero or one), followed by
     /// length-prefixed fault/location labels, a uint64_t cycle, location coordinates, and outcomes.
     /// Outcomes contain a double probability, detector families with coordinate/cycle lists, and
     /// coordinate-to-Pauli-flip lists. Counts and string lengths are uint32_t, coordinate dimensions
@@ -445,6 +467,7 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     ///
     /// @param faultOutcomesPath Path to the cached fault-outcomes binary file.
     /// @param faultOutcomesToSave The fault events to save.
+    /// @throws std::runtime_error For write failures or field sizes outside the native format.
     ////////////////////////////////////////////////////////////
     static void SaveFaultOutcomes(
         const std::filesystem::path& faultOutcomesPath,
@@ -477,6 +500,14 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @brief Exact prepared-model identities associated with in-memory calibration tables.
     ////////////////////////////////////////////////////////////
     mutable std::unordered_map<std::string, std::string> faultOutcomeModels;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Structurally certified support keyed by prepared model, noise, and complete target grid.
+    ///
+    /// Query access is serialized. This in-memory summary avoids repeated support
+    /// analysis during adaptive stopping and bootstrap fits; it has no disk format.
+    ////////////////////////////////////////////////////////////
+    mutable std::unordered_map<std::string, std::set<char>> relevantErrorTypesByIdentity;
 
     ////////////////////////////////////////////////////////////
     /// @brief Mutable working copy used to return selected fault-outcome data.
@@ -610,7 +641,9 @@ bool FaultOutcomeCacheMatchesDetectorModel(
 /// @brief Adds tiny artificial boundary columns for missing one-detector nodes.
 ///
 /// Each added event copies the first event's location/label and has one detector, no logical
-/// flips, and probability 1e-12. An empty input table is left unchanged.
+/// flips, probability 1e-12, and synthetic=true. The explicit flag distinguishes these
+/// decoder-only events from physical faults with small probabilities. An empty input
+/// table is left unchanged.
 ///
 /// @param faultEvents Fault-event table to extend.
 /// @param registeredDetectors Detector model built by the encoding.

@@ -27,7 +27,7 @@ void Welcome(const Configurator& cfg);
 /// @brief Simulates the different parameter permutations.
 ///
 /// Does nothing when simulation is disabled. Resolves composite circuits and encodings,
-/// skips StateVector/nonunitary combinations, and dispatches to the selected simulation path.
+/// and dispatches to stabilizer fault sampling or direct QuEST evolution.
 /// Simulation exceptions propagate to the caller.
 ///
 /// @param cfg Configuration object containing all parameters for the simulation.

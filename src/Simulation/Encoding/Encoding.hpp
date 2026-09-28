@@ -14,7 +14,9 @@
 #define ENCODING_HPP
 
 #include <array>
+#include <Simulation/Numerics/FidelityFitting.hpp>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <regex>
 #include <stdexcept>
@@ -52,6 +54,19 @@ inline const std::array<std::string, 4> ENCODING_SUBMODULES = {
 ////////////////////////////////////////////////////////////
 class Encoding {
   public:
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Gets the encoding's configured-estimator fidelity model and paired uncertainty.
+    ///
+    /// Dispatches concrete encoding identifiers before any constituent aggregation.
+    ///
+    /// @param encodingScheme Concrete encoding identifier.
+    /// @param request Constituent estimator observations and structural fit metadata.
+    /// @return Owned predictor and cross-k paired uncertainty draws.
+    ////////////////////////////////////////////////////////////
+    static FidelityPredictor GetFidelityPredictor(
+        const std::string& encodingScheme, const FidelityFitRequest& request);
+
     ////////////////////////////////////////////////////////////
     /// @brief Constructs an Encoding object with the specified encoding scheme.
     ///
@@ -100,6 +115,24 @@ class Encoding {
     /// @return True when rejection statistics must be tracked for conditional estimators.
     ////////////////////////////////////////////////////////////
     static bool CheckRejectionSupport(const std::string& encodingScheme);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Fits the encoding-owned acceptance model for one concrete constituent.
+    ///
+    /// Non-rejecting encodings return one. The predictor is fitted during collation;
+    /// its uncertainty is not included in logical-fidelity confidence intervals.
+    ///
+    /// @param encodingScheme Concrete encoding identifier, not an overhead sweep.
+    /// @param circuitConfig Concrete constituent circuit identifier.
+    /// @param successesByFaultCount Accepted proposal counts at sampled fault counts.
+    /// @param trialsByFaultCount Corresponding total proposal counts.
+    /// @return Acceptance probability as a function of fault count.
+    ////////////////////////////////////////////////////////////
+    static std::function<double(std::size_t)> GetAcceptancePredictor(
+        const std::string& encodingScheme,
+        const std::string& circuitConfig,
+        const std::vector<std::pair<std::size_t, double>>& successesByFaultCount,
+        const std::vector<std::pair<std::size_t, double>>& trialsByFaultCount);
 
     ////////////////////////////////////////////////////////////
     /// @brief Combines per-component result matrices (from several child encodings) into one matrix.

@@ -414,6 +414,12 @@ void VisualizeChannelInfidelitySweepCurves(const Configurator& cfg, const std::s
     double yMin = cfg.minLogicalView;
     double yMax = cfg.maxLogicalView;
 
+    // A singleton has no horizontal area to shade; retain its interval as error bars.
+    const bool singleton = std::all_of(channelInfidelities.begin(), channelInfidelities.end(), [&](double x) {
+      return x == channelInfidelities.front();
+    });
+    const bool shadeUncertainty = cfg.displayShadedUncertainty && !singleton;
+
     PlotCommandConfig plotCommandConfig;
     plotCommandConfig.darkMode = cfg.darkMode;
     plotCommandConfig.plotExtension = cfg.plotExtension;
@@ -434,11 +440,11 @@ void VisualizeChannelInfidelitySweepCurves(const Configurator& cfg, const std::s
     plotCommandConfig.yMin = yMin;
     plotCommandConfig.xLogScale = cfg.sweptAxisLogScale;
     plotCommandConfig.yLogScale = cfg.metricAxisLogScale;
-    plotCommandConfig.useErrorBarsForUncertainty = (!cfg.displayShadedUncertainty);
+    plotCommandConfig.useErrorBarsForUncertainty = !shadeUncertainty;
     plotCommandConfig.displayLinearReference = displayLinearReference;
     plotCommandConfig.dataFileInfo.emplace_back(
         plotDataFilename.string(),
-        cfg.displayShadedUncertainty ? shadedUncertaintyColumns : errorBarUncertaintyColumns,
+        shadeUncertainty ? shadedUncertaintyColumns : errorBarUncertaintyColumns,
         "",
         color,
         -1);
@@ -446,7 +452,7 @@ void VisualizeChannelInfidelitySweepCurves(const Configurator& cfg, const std::s
     plotCommandConfig.dataSeriesPointTypes[0] = 0;
     // Mark collated evaluation points, never the dense physical-fit grid.
     std::filesystem::path markerFile;
-    if (cfg.estimators.size() > 1 && pointType != 0) {
+    if (pointType != 0) {
       const auto source =
           dataFilename.parent_path() / (estimator.empty() ? "Collated_Data.txt" : estimator + "_Collated_Data.txt");
       if (std::filesystem::exists(source)) {
@@ -490,10 +496,12 @@ void VisualizeChannelInfidelitySweepCurves(const Configurator& cfg, const std::s
 
       combinedPlotCommandConfig.dataFileInfo.emplace_back(
           plotDataFilename.string(),
-          cfg.displayShadedUncertainty ? shadedUncertaintyColumns : errorBarUncertaintyColumns,
+          shadeUncertainty ? shadedUncertaintyColumns : errorBarUncertaintyColumns,
           "",
           color,
           -1);
+      if (singleton)
+        combinedPlotCommandConfig.dataSeriesStyles[combinedPlotCommandConfig.dataFileInfo.size() - 1] = "yerrorbars";
       std::string monoPlotLabel = MakeMonoSubtitle(
           !monoCircuit, targetCircuitConfig, !monoDecoder, decoder, !monoNoise, noise, !monoEncoding, encoding);
       if (!monoSimulator) {
@@ -2177,7 +2185,7 @@ void VisualizeSweepFactorCurves(
                 plotCommandConfig.dataFileInfo.emplace_back(
                     rootDataFile.string(), "1:2", "", seriesColor, style.dashType);
                 plotCommandConfig.dataSeriesPointTypes[0] = style.pointType;
-                if (cfg.estimators.size() > 1 && style.pointType != 0) {
+                if (style.pointType != 0) {
                   plotCommandConfig.dataSeriesStyles[1] = "linespoints";
                   plotCommandConfig.dataSeriesPointTypes[1] = style.pointType;
                 }
@@ -2217,7 +2225,7 @@ void VisualizeSweepFactorCurves(
                     rootDataFile.string(), "1:2", monoPlotLabel, seriesColor, style.dashType);
                 const auto curveIndex = combinedPlotCommandConfig.dataFileInfo.size() - 1;
                 combinedPlotCommandConfig.dataSeriesPointTypes[curveIndex - 1] = style.pointType;
-                if (cfg.estimators.size() > 1 && style.pointType != 0) {
+                if (style.pointType != 0) {
                   combinedPlotCommandConfig.dataSeriesStyles[curveIndex] = "linespoints";
                   combinedPlotCommandConfig.dataSeriesPointTypes[curveIndex] = style.pointType;
                 }
@@ -2376,7 +2384,20 @@ std::string BuildGnuplotCommand(const PlotCommandConfig& cfg, bool withBoxes) {
     gnuplotCommand << "set logscale y2\n";
   }
   if (!std::isnan(cfg.xMin) && !std::isnan(cfg.xMax)) {
-    gnuplotCommand << "set xrange [" << cfg.xMin << ":" << cfg.xMax << "]\n";
+    double xMin = cfg.xMin;
+    double xMax = cfg.xMax;
+    // Equal physical-view defaults are valid for one sampled strength, but not for GNUplot.
+    if (std::isfinite(xMin) && xMin == xMax) {
+      if (cfg.xLogScale && xMin > 0.0) {
+        xMin /= 2.0;
+        xMax *= 2.0;
+      } else if (!cfg.xLogScale) {
+        const double padding = (xMin == 0.0) ? 0.5 : std::abs(xMin) * 0.05;
+        xMin -= padding;
+        xMax += padding;
+      }
+    }
+    gnuplotCommand << "set xrange [" << xMin << ":" << xMax << "]\n";
   }
   if (!std::isnan(cfg.yMin) && !std::isnan(cfg.yMax)) {
     gnuplotCommand << "set yrange [" << cfg.yMin << ":" << cfg.yMax << "]\n";
@@ -2420,16 +2441,16 @@ std::string BuildGnuplotCommand(const PlotCommandConfig& cfg, bool withBoxes) {
                      << ThemePlotColor("#202020", cfg.darkMode) << "' lw 1 fc rgb '" << dataColor << "' ";
     } else if (seriesStyle == "points") {
       gnuplotCommand << "'" << dataFilename << "' using " << dataColumns << " with points pt " << pointType << " ps "
-                     << ((pointType == 0) ? "0" : "1.0") << " lc rgb '" << dataColor << "' ";
+                     << ((pointType == 0) ? "0" : "1.3") << " lc rgb '" << dataColor << "' ";
     } else if (seriesStyle == "linespoints") {
       gnuplotCommand << "'" << dataFilename << "' using " << dataColumns << " with linespoints pt " << pointType
-                     << " ps " << ((pointType == 0) ? "0" : "0.9") << " lw 2 lc rgb '" << dataColor << "' ";
+                     << " ps " << ((pointType == 0) ? "0" : "1.3") << " lw 2 lc rgb '" << dataColor << "' ";
       if (dashIndex != -1) {
         gnuplotCommand << "dt " << dashIndex << " ";
       }
     } else if (seriesStyle == "yerrorbars") {
       gnuplotCommand << "'" << dataFilename << "' using " << dataColumns << " with yerrorbars pt " << pointType
-                     << " ps " << ((pointType == 0) ? "0" : "0.8") << " lw 2 lc rgb '" << dataColor << "' ";
+                     << " ps " << ((pointType == 0) ? "0" : "1.3") << " lw 2 lc rgb '" << dataColor << "' ";
     } else if (seriesStyle == "filledcurves") {
       gnuplotCommand << "'" << dataFilename << "' using " << dataColumns
                      << " with filledcurves fs transparent solid 0.2 fc rgb '" << dataColor << "' ";
@@ -2446,14 +2467,15 @@ std::string BuildGnuplotCommand(const PlotCommandConfig& cfg, bool withBoxes) {
                      << " with filledcurves fs transparent solid 0.2 fc rgb '" << dataColor << "' ";
     } else if (numColons == 3 && cfg.useErrorBarsForUncertainty) {
       gnuplotCommand << "'" << dataFilename << "' using " << dataColumns << " with yerrorbars pt " << pointType
-                     << " ps " << ((pointType == 0) ? "0" : "0.8") << " lw 2 lc rgb '" << dataColor << "' ";
+                     << " ps " << ((pointType == 0) ? "0" : "1.3") << " lw 2 lc rgb '" << dataColor << "' ";
     }
     if (!seriesAxes.empty()) {
       gnuplotCommand << "axes " << seriesAxes << " ";
     }
     if (seriesStyle == "linespoints-key" && !dataLabel.empty()) {
       gnuplotCommand << "notitle, keyentry with linespoints lw 2 lc rgb '" << dataColor << "' dt "
-                     << ((dashIndex == -1) ? 1 : dashIndex) << " pt " << pointType << " title '" << dataLabel << "'";
+                     << ((dashIndex == -1) ? 1 : dashIndex) << " pt " << pointType << " ps "
+                     << ((pointType == 0) ? "0" : "1.3") << " title '" << dataLabel << "'";
     } else if (dataLabel.empty()) {
       gnuplotCommand << "notitle";
     } else {
@@ -2673,15 +2695,31 @@ void VisualizeFaultCountInternal(const Configurator& cfg, const std::string& swe
   const auto input = RESULTS_PATH / "CollatedData";
   const auto output = RESULTS_PATH / "Visualizations" / "FaultCount";
   const auto parameters = GenerateRange(cfg.minPhysicalMetric, cfg.maxPhysicalMetric, cfg.resolution);
-  const auto styles = BuildMetricSeriesStyles(cfg);
+  auto styles = BuildMetricSeriesStyles(cfg);
+  // Fault-count figures also publish concrete encodings behind requested overhead groups.
+  for (const auto& circuit : cfg.circuitConfigs)
+    for (const auto& component : Circuit::GetComponentCircuitConfigurations(circuit))
+      for (const auto& requestedEncoding : cfg.encodings)
+        for (const auto& encoding : Encoding::GetComponentEncodingSchemes(
+                 requestedEncoding, component, {cfg.minPhysicalMetric, cfg.maxPhysicalMetric, cfg.resolution}))
+          for (const auto& noise : cfg.noises)
+            styles.Register(component, noise, encoding, "StabilizerState");
   const auto coverage = std::clamp(cfg.confidenceLevel / 100.0, 1e-12, 1.0);
   double rendering = 0, loading = 0;
   std::size_t plots = 0;
+  std::set<std::filesystem::path> renderedContexts;
   for (const auto& circuit : cfg.circuitConfigs)
-    for (const auto& encoding : cfg.encodings)
+    for (const auto& requestedEncoding : cfg.encodings)
       for (const auto& noise : cfg.noises)
         for (const auto& decoder : cfg.decoders) {
           auto components = Circuit::GetComponentCircuitConfigurations(circuit);
+          std::set<std::string> encodingTargets{requestedEncoding};
+          for (const auto& component : components)
+            for (const auto& leaf : Encoding::GetComponentEncodingSchemes(
+                     requestedEncoding, component,
+                     {cfg.minPhysicalMetric, cfg.maxPhysicalMetric, cfg.resolution}))
+              encodingTargets.insert(leaf);
+          for (const auto& encoding : encodingTargets) {
           auto targets = components;
           const bool composite = (components.size() > 1);
           if (composite)
@@ -2695,8 +2733,11 @@ void VisualizeFaultCountInternal(const Configurator& cfg, const std::string& swe
                 "StabilizerState",
                 decoder,
                 cfg.noisePlacement,
-                cfg.decompositionApproximationTolerance);
+                     cfg.decompositionApproximationTolerance);
           };
+          std::erase_if(targets, [&](const std::string& target) {
+            return !renderedContexts.insert(context(target)).second;
+          });
           FaultCountFitCache fitCache;
           // Rounded parameter directories cannot be prepared concurrently with one another.
           std::size_t next = 0;
@@ -2721,6 +2762,25 @@ void VisualizeFaultCountInternal(const Configurator& cfg, const std::string& swe
                 for (const auto& target : targets) {
                   for (const auto& estimator : cfg.estimators) {
                     const auto file = input / context(target) / strength / (estimator + "_FaultCount.bin");
+                    if (!std::filesystem::exists(file)) {
+                      bool leaf = false;
+                      if (!composite || target != circuit) {
+                        const auto leafEncodings = Encoding::GetComponentEncodingSchemes(
+                            requestedEncoding, target, {parameter, parameter, 1});
+                        leaf = std::find(leafEncodings.begin(), leafEncodings.end(), encoding) != leafEncodings.end();
+                      }
+                      if (leaf)
+                        throw std::runtime_error("Missing constituent fault-count product: " + file.string());
+                      // Remove only named derived figures for an unavailable aggregate.
+                      // Raw records and valid constituent products are never touched.
+                      const auto directory = output / context(target) / strength;
+                      const auto prefix = composite && target == circuit ? "Combined" : SanitizeFilenameToken(target);
+                      for (const auto* suffix : {"_FaultCountExpectation", "_FaultCountVariance", "_AcceptanceProbability"}) {
+                        std::filesystem::remove(directory / (prefix + suffix + "." + cfg.plotExtension));
+                        std::filesystem::remove(directory / (prefix + suffix + ".gnuplot"));
+                      }
+                      continue;
+                    }
                     auto data = ReadFaultCountData(file, cfg.confidenceLevel, std::nullopt, true, &fitCache);
                     if (data.exact[0].empty())
                       continue;  // Explicitly unavailable aggregate grid.
@@ -2740,6 +2800,12 @@ void VisualizeFaultCountInternal(const Configurator& cfg, const std::string& swe
                       directory / (combined ? "FaultProbability_Data.txt" : safe + "_FaultProbability_Data.txt");
                   const auto& data = metadata.at(target);
                   WriteData(probabilityFile, data.probability);
+                  const auto acceptanceCommand = PrepareAcceptanceProbabilityPlot(
+                      cfg, data, directory, combined ? "Combined_AcceptanceProbability" : safe + "_AcceptanceProbability",
+                      target + " | " + encoding + " | " + decoder + "\n" + noise + " | " + cfg.physicalMetric +
+                          ": " + strength);
+                  if (!acceptanceCommand.empty())
+                    commands[i].push_back(acceptanceCommand);
                   auto prepared = PrepareFaultCountPlotsForTarget(
                       cfg,
                       target,
@@ -2799,6 +2865,7 @@ void VisualizeFaultCountInternal(const Configurator& cfg, const std::string& swe
             rendering += std::chrono::duration<double>(std::chrono::steady_clock::now() - renderStart).count();
           }
         }
+          }
   const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
   if (!Quiet())
     std::cout << "FaultCount: elapsed=" << elapsed << " s; distribution contexts=0; plots=" << plots

@@ -68,14 +68,6 @@ void Simulate(const Configurator& cfg) {
         const auto noiseRange = std::make_tuple(cfg.minPhysicalMetric, cfg.maxPhysicalMetric, cfg.resolution);
         Noise noiseProbe(
             noise, noiseRange, cfg.physicalMetric, cfg.noisePlacement, cfg.decompositionApproximationTolerance);
-        if (simulatorIdentifier == "StateVector" && noiseProbe.ContainsNonunitaryEffects()) {
-          if (!Quiet()) {
-            std::cout << "Skipping StateVector simulation for Noise \"" << noise
-                      << "\": StateVector supports only unitary noise channels.\n ";
-          }
-          continue;
-        }
-
         for (const auto& circuitConfig : cfg.circuitConfigs) {
           const auto resolvedCircuitConfigs = Circuit::ResolveCompositeCircuitConfigurations(circuitConfig, noiseProbe);
           for (const auto& resolvedCircuitConfig : resolvedCircuitConfigs) {

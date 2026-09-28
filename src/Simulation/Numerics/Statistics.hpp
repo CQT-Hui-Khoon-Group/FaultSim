@@ -5,6 +5,7 @@
 /// This file defines statistical functions for quantum error correction analysis,
 /// including weighted means, probability distributions, confidence intervals, importance-sampling
 /// estimators, and sampling with or without replacement. Selected operations use STL parallel policies.
+/// Interval-conditioned normal draws support bounded fit-parameter uncertainty without clipping.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -59,6 +60,23 @@ struct EstimatorStats {
 /// @brief Number of fitted-curve and acceptance-bootstrap samples used for uncertainty propagation.
 ////////////////////////////////////////////////////////////
 inline constexpr std::size_t ESTIMATOR_UNCERTAINTY_SAMPLE_COUNT = 2000;
+
+////////////////////////////////////////////////////////////
+/// @brief Draws a normal variate conditioned on an interval without clipping.
+///
+/// Uses tail-adapted exponential rejection or a narrow-interval uniform envelope
+/// to avoid subtracting nearly equal normal CDF values.
+///
+/// @param mean Unrestricted normal mean.
+/// @param deviation Strictly positive finite standard deviation.
+/// @param lower Lower interval endpoint, possibly negative infinity.
+/// @param upper Upper interval endpoint, possibly positive infinity.
+/// @param rng Caller-owned random stream.
+/// @return One finite draw inside the specified interval.
+/// @throws std::runtime_error For invalid inputs, collapsed intervals, or numerical exhaustion.
+////////////////////////////////////////////////////////////
+double SampleTruncatedNormal(
+    double mean, double deviation, double lower, double upper, std::mt19937& rng);
 
 ////////////////////////////////////////////////////////////
 /// @brief Computes the arithmetic mean (expected value) of a dataset.

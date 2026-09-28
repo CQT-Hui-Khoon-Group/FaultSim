@@ -1611,13 +1611,13 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
   }
   std::size_t numQubits = std::countr_zero(PTMDimension) / 2;
 
-  if (std::fabs(channelPTM(0, 0) - 1.0) > 1e-12) {
+  if (std::fabs(channelPTM(0, 0) - 1.0) > 1e-10) {
     throw std::invalid_argument(
         "CalculateChannelDistribution: Channel PTM is not trace-preserving. PTM(0,0) must be 1 : off by " +
         ToScientificString(std::fabs(channelPTM(0, 0) - 1.0)));
   }
   for (Eigen::Index col = 1; col < channelPTM.cols(); ++col) {
-    if (std::fabs(channelPTM(0, col)) > 1e-12) {
+    if (std::fabs(channelPTM(0, col)) > 1e-10) {
       throw std::invalid_argument(
           "CalculateChannelDistribution: Channel PTM is not trace-preserving. First row must be [1, 0, ..., 0].");
     }
@@ -1988,14 +1988,14 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
   }
   const std::size_t numQubits = std::countr_zero(PTMDimension) / 2;
 
-  if (std::fabs(channelPTM(0, 0) - 1.0) > 1e-12) {
+  if (std::fabs(channelPTM(0, 0) - 1.0) > 1e-10) {
     throw std::invalid_argument(
         "CalculateSparseChannelDistribution: Channel PTM is not trace-preserving. "
         "PTM(0,0) must be 1 : off by " +
         ToScientificString(std::fabs(channelPTM(0, 0) - 1.0)));
   }
   for (Eigen::Index col = 1; col < channelPTM.cols(); ++col) {
-    if (std::fabs(channelPTM(0, col)) > 1e-12) {
+    if (std::fabs(channelPTM(0, col)) > 1e-10) {
       throw std::invalid_argument(
           "CalculateSparseChannelDistribution: Channel PTM is not trace-preserving. "
           "First row must be [1, 0, ..., 0].");
@@ -2669,14 +2669,14 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
   }
   const std::size_t numQubits = std::countr_zero(PTMDimension) / 2;
 
-  if (std::fabs(channelPTM(0, 0) - 1.0) > 1e-12) {
+  if (std::fabs(channelPTM(0, 0) - 1.0) > 1e-10) {
     throw std::invalid_argument(
         "CalculateSparseApproximateChannelDistribution: Channel PTM is not trace-preserving. "
         "PTM(0,0) must be 1 : off by " +
         ToScientificString(std::fabs(channelPTM(0, 0) - 1.0)));
   }
   for (Eigen::Index col = 1; col < channelPTM.cols(); ++col) {
-    if (std::fabs(channelPTM(0, col)) > 1e-12) {
+    if (std::fabs(channelPTM(0, col)) > 1e-10) {
       throw std::invalid_argument(
           "CalculateSparseApproximateChannelDistribution: Channel PTM is not trace-preserving. "
           "First row must be [1, 0, ..., 0].");

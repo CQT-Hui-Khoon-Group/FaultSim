@@ -15,6 +15,7 @@
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Simulator/StabilizerState.hpp>
 #include <Simulation/Simulator/StateVector.hpp>
+#include <Simulation/Simulator/DensityMatrix.hpp>
 #include <Simulation/Utility/Utility.hpp>
 
 #include <cmath>
@@ -326,5 +327,180 @@ TEST_F(StateVectorTest, AppliesMeasurementNoiseBeforeIdealMeasurement) {
     const auto& outcomes = measurementHistory.rbegin()->second;
     ASSERT_TRUE(outcomes.contains(qubit));
     EXPECT_EQ(outcomes.at(qubit), -1) << "placement=" << NoisePlacementToString(placement);
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Kraus ensembles reproduce density-matrix observables on entangled asymmetric targets.
+///
+/// Fixed seeds and measured standard errors check physical trajectories without requiring
+/// individual trajectories to equal the mixed state. Includes both localization placements,
+/// multi-qubit Kraus maps, mixtures and direct compositions at AVG and WRST strengths.
+////////////////////////////////////////////////////////////
+TEST_F(StateVectorTest, KrausEnsemblesMatchDensityMatrix) {
+  const CircuitLayout layout = {{{"H", {{0}}}}, {{"CNOT", {{0}, {1}}}}, {{"X", {{1}}}}};
+  const std::vector<PauliOperator> observables = {
+      {false, {{{0}, 'Z'}}}, {false, {{{1}, 'Z'}}}, {false, {{{0}, 'X'}}},
+      {false, {{{0}, 'X'}, {{1}, 'X'}}}, {false, {{{0}, 'Y'}, {{1}, 'Y'}}},
+      {false, {{{0}, 'Z'}, {{1}, 'Z'}}}};
+  // Fixed-angle diluted channels have a bounded reachable infidelity.
+  for (const auto& [scheme, infidelity] : std::vector<std::pair<std::string, double>>{
+           {"AmplitudeDamping", 0.1}, {"Depolarizing", 0.1},
+           {"Mixture(1|AmplitudeDamping|1|Unitary(Z))", 0.1},
+           {"DirectComposition(1|AmplitudeDamping|0.5|Unitary(Z))", 0.1},
+           {"NonunitaryWithDilutedUnitaryKraus(2|74012|PI/4)", 0.05},
+           {"StochasticStabilizer(2|95070)", 0.1}}) {
+    for (const auto placement : {NoisePlacement::before, NoisePlacement::after}) {
+      for (const auto& localization : {"[CircuitLevel(0)]", "[CircuitLevel(1)]"}) {
+        for (const auto& metric : {"ChannelInfidelity(AVG)", "ChannelInfidelity(WRST)"}) {
+          SCOPED_TRACE(std::string(scheme) + localization + metric + NoisePlacementToString(placement));
+          Noise noise(scheme + localization, {infidelity, infidelity, 1}, metric, placement);
+          Encoding encoding("None", "StateVector");
+          encoding().Initialize(
+              {{"KrausEnsemble", layout}},
+              {{PauliEigenstate{{{0}, {'Z', true}}, {{1}, {'Z', true}}},
+                {{observables.front(), "KrausEnsemble"}}}},
+              noise, false, false, "StateVector");
+          noise.localization().Initialize(encoding, noise);
+          noise.localization().UpdateNoiseParameter(infidelity, 0);
+          // Also exercise shared experiment initialization before direct evolution.
+          ASSERT_NO_THROW(noise.localization().ConstructNoiseMap(encoding, noise));
+          DensityMatrix exact(2);
+          exact.RegisterQubits({{0}, {1}});
+          exact.Evolve(layout, {}, noise);
+          std::vector<double> sums(observables.size()), squares(observables.size());
+          constexpr int shots = 4000;
+          StateVector trajectory(2);
+          for (int shot = 0; shot < shots; ++shot) {
+            trajectory = StateVector(2);
+            trajectory.RegisterQubits({{0}, {1}});
+            trajectory.ReseedMeasurementRNG(static_cast<std::uint64_t>(shot));
+            trajectory.Evolve(layout, {}, noise);
+            for (std::size_t j = 0; j < observables.size(); ++j) {
+              const double value = trajectory.PeekPauliExpectation(observables[j]);
+              ASSERT_TRUE(std::isfinite(value));
+              ASSERT_LE(std::abs(value), 1.0 + 1e-10);
+              sums[j] += value;
+              squares[j] += value * value;
+            }
+          }
+          for (std::size_t j = 0; j < observables.size(); ++j) {
+            const double mean = sums[j] / shots;
+            const double variance = std::max(0.0, (squares[j] / shots - mean * mean) / (shots - 1));
+            EXPECT_NEAR(mean, exact.PeekPauliExpectation(observables[j]), 6.0 * std::sqrt(variance) + 0.002);
+          }
+        }
+      }
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Zero/full damping and the normalized no-jump branch retain their physical action.
+////////////////////////////////////////////////////////////
+TEST_F(StateVectorTest, KrausAmplitudeDampingBranches) {
+  const CircuitLayout layout = {{{"I", {{0}}}}};
+  for (const double infidelity : {0.0, 0.25, 1.0}) {
+    Noise noise("AmplitudeDamping[GateLevel]", {infidelity, infidelity, 1});
+    Encoding encoding("None", "StateVector");
+    encoding().Initialize(
+        {{"DampingBranches", layout}},
+        {{PauliEigenstate{{{0}, {'Z', true}}}, {{PauliOperator{false, {{{0}, 'Z'}}}, "DampingBranches"}}}},
+        noise, false, false, "StateVector");
+    noise.localization().Initialize(encoding, noise);
+    noise.localization().UpdateNoiseParameter(infidelity, 0);
+    noise.localization().ConstructNoiseMap(encoding, noise);
+    int jumps = 0;
+    for (int shot = 0; shot < 1000; ++shot) {
+      StateVector state(1);
+      state.RegisterQubits({{0}});
+      state.H({0});
+      state.ReseedMeasurementRNG(static_cast<std::uint64_t>(shot));
+      state.Evolve(layout, {}, noise);
+      const double z = state.PeekPauliExpectation({false, {{{0}, 'Z'}}});
+      const double x = state.PeekPauliExpectation({false, {{{0}, 'X'}}});
+      if (infidelity == 0.0) {
+        EXPECT_NEAR(x, 1.0, 1e-10);
+        EXPECT_NEAR(z, 0.0, 1e-10);
+      } else if (infidelity == 1.0) {
+        EXPECT_NEAR(z, 1.0, 1e-10);
+      } else if (z > 0.99) {
+        ++jumps;
+        EXPECT_NEAR(x, 0.0, 1e-10);
+      } else {
+        // For WRST damping r=1/4, the no-jump branch is proportional to (1,sqrt(3/4)).
+        EXPECT_NEAR(z, 1.0 / 7.0, 1e-9);
+        EXPECT_NEAR(x, 4.0 * std::sqrt(3.0) / 7.0, 1e-9);
+      }
+    }
+    if (infidelity == 0.25) {
+      EXPECT_NEAR(jumps / 1000.0, 0.125, 0.05);
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Seeded Kraus evolution survives copy, assignment, register growth and all overloads.
+////////////////////////////////////////////////////////////
+TEST_F(StateVectorTest, KrausWorkspaceAndSeededOverloads) {
+  const CircuitLayout layout = {{{"H", {{0}}}}, {{"MZ", {{0}}}}, {{"RX", {{0}}}}};
+  CircuitLayout fullLayout = layout;
+  fullLayout.insert(fullLayout.end(), layout.begin(), layout.end());
+  Noise noise("AmplitudeDamping[GateLevel]", {0.2, 0.2, 1});
+  Encoding encoding("None", "StateVector");
+  encoding().Initialize(
+      {{"KrausCopies", fullLayout}},
+      {{PauliEigenstate{{{0}, {'Z', true}}}, {{PauliOperator{false, {{{0}, 'Z'}}}, "KrausCopies"}}}},
+      noise, false, false, "StateVector");
+  noise.localization().Initialize(encoding, noise);
+  noise.localization().UpdateNoiseParameter(0.2, 0);
+  noise.localization().ConstructNoiseMap(encoding, noise);
+  for (std::uint64_t seed = 0; seed < 32; ++seed) {
+    StateVector initial(1);
+    initial.RegisterQubits({{0}});
+    initial.ReseedMeasurementRNG(seed);
+    initial.Evolve(layout, {}, noise);
+    initial.AddQubits(std::uint64_t{1});
+    initial.RegisterQubits({{0}, {1}});
+    StateVector copy(initial), assigned(1);
+    assigned = initial;
+    SimulatorBase::ExecutionRecord record;
+    copy.SetExecutionRecord(&record);
+    initial.Evolve(layout, {}, noise);
+    copy.Evolve(std::vector<CircuitLayout>{layout}, {}, noise);
+    assigned.Evolve(*assigned.PrepareCircuit(layout), {}, noise);
+    EXPECT_EQ(initial.GetMeasurementRegister(), copy.GetMeasurementRegister());
+    EXPECT_EQ(initial.GetMeasurementRegister(), assigned.GetMeasurementRegister());
+    EXPECT_NEAR(initial.PeekPauliExpectation({false, {{{0}, 'X'}}}),
+                assigned.PeekPauliExpectation({false, {{{0}, 'X'}}}), 1e-12);
+    EXPECT_FALSE(record.operations.empty());
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief The single-operator path does not consume a trajectory random draw.
+////////////////////////////////////////////////////////////
+TEST_F(StateVectorTest, UnitaryNoisePreservesMeasurementRandomStream) {
+  const CircuitLayout layout = {{{"I", {{0}}}}};
+  Noise noise("Unitary(Z)[GateLevel]", {0.1, 0.1, 1});
+  Encoding encoding("None", "StateVector");
+  encoding().Initialize(
+      {{"UnitaryStream", layout}},
+      {{PauliEigenstate{{{0}, {'Z', true}}}, {{PauliOperator{false, {{{0}, 'Z'}}}, "UnitaryStream"}}}},
+      noise, false, false, "StateVector");
+  noise.localization().Initialize(encoding, noise);
+  noise.localization().UpdateNoiseParameter(0.1, 0);
+  noise.localization().ConstructNoiseMap(encoding, noise);
+  for (std::uint64_t seed = 0; seed < 64; ++seed) {
+    StateVector reference(1), noisy(1);
+    reference.RegisterQubits({{0}});
+    noisy.RegisterQubits({{0}});
+    reference.H({0});
+    noisy.H({0});
+    reference.ReseedMeasurementRNG(seed);
+    noisy.ReseedMeasurementRNG(seed);
+    noisy.Evolve(layout, {}, noise);
+    // A Z rotation changes phase, but not these Born probabilities.
+    EXPECT_EQ(reference.MZ({0}), noisy.MZ({0}));
   }
 }

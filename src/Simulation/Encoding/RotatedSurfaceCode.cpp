@@ -1282,11 +1282,7 @@ std::vector<FaultEvent> RotatedSurfaceCode::CombineMemoryProbeOutcomes(
     const std::vector<FaultEvent>& zFaults,
     const PauliEigenstate& primaryInitialization) {
   const auto IsBoundary = [](const FaultEvent& event) {
-    return !event.outcomes.empty() &&
-        std::all_of(event.outcomes.begin(), event.outcomes.end(), [](const FaultOutcome& outcome) {
-          return outcome.probability > 0.0 && outcome.probability <= 1e-12 && outcome.detectors.size() == 1 &&
-              outcome.observables.empty();
-        });
+    return event.synthetic;
   };
   const auto EventKey = [](const FaultEvent& event) {
     return FaultOutcomeLocationKey(event.circuitLocation) + "|" + event.faultOperationType;
@@ -1781,8 +1777,15 @@ RotatedFaultEventFingerprint BuildRotatedDetectorFingerprint(const Detector& det
   return fingerprint;
 }
 
+FidelityPredictor RotatedSurfaceCode::GetFidelityPredictor(
+    const std::string& args, const FidelityFitRequest& request) {
+  (void)args;
+  return GetLogisticFidelityPredictor(request);
+}
+
 RotatedFaultEventFingerprint BuildRotatedFaultEventFingerprint(const FaultEvent& faultEvent) {
   RotatedFaultEventFingerprint fingerprint;
+  MixRotatedFingerprint(fingerprint, static_cast<std::uint64_t>(faultEvent.synthetic));
   MixRotatedFingerprint(fingerprint, faultEvent.circuitLocation.cycleIndex);
   MixRotatedFingerprint(fingerprint, faultEvent.circuitLocation.operationType);
   MixRotatedFingerprint(fingerprint, faultEvent.faultOperationType);

@@ -33,6 +33,7 @@
 #include <fstream>
 #include <limits>
 #include <map>
+#include <nlopt.hpp>
 #include <random>
 #include <set>
 #include <sstream>
@@ -47,6 +48,75 @@ CliNR::CliNR(const std::string& encodingArgs, const std::string& simulatorIdenti
   const auto [numSubcircuitsArg, stabilizerSetIndexArg] = ParseResolvedAttributes(encodingArgs);
   numSubcircuits = numSubcircuitsArg;
   stabilizerSetIndex = stabilizerSetIndexArg;
+}
+
+std::function<double(std::size_t)> CliNR::GetAcceptancePredictor(
+    const std::string& encodingArgs,
+    const std::string& circuitConfig,
+    const std::vector<std::pair<std::size_t, double>>& successesByFaultCount,
+    const std::vector<std::pair<std::size_t, double>>& trialsByFaultCount) {
+  ParseResolvedAttributes(encodingArgs);
+  Circuit::GetLogicalQubitAndGateCount(circuitConfig);
+  std::map<std::size_t, double> successes;
+  for (const auto& [k, s] : successesByFaultCount)
+    if (!std::isfinite(s) || s < 0 || !successes.emplace(k, s).second)
+      throw std::invalid_argument("CliNR acceptance: invalid or duplicate accepted counts");
+  std::vector<std::array<double, 3>> rows;
+  std::set<std::size_t> seen;
+  double total = 0, accepted = 0, maximum = 1;
+  for (const auto& [k, n] : trialsByFaultCount) {
+    if (!seen.insert(k).second || !successes.contains(k) || !std::isfinite(n) || n < successes.at(k))
+      throw std::invalid_argument("CliNR acceptance: inconsistent proposal counts");
+    const double s = successes.at(k);
+    if (k == 0 && s != n)
+      throw std::invalid_argument("CliNR acceptance: zero-fault proposals must be accepted");
+    if (k && n > 0) {
+      rows.push_back({static_cast<double>(k), s, n});
+      maximum = std::max(maximum, static_cast<double>(k));
+      total += n;
+      accepted += s;
+    }
+  }
+  if (seen.size() != successes.size() || rows.empty())
+    throw std::invalid_argument("CliNR acceptance: missing positive-fault observations");
+  if (accepted == total || accepted == 0)
+    return [allAccepted = (accepted == total)](std::size_t k) { return k == 0 || allAccepted ? 1.0 : 0.0; };
+  // Normalize coordinates and counts so optimization is insensitive to circuit or batch size.
+  for (auto& row : rows) {
+    row[0] /= maximum;
+    row[1] /= total;
+    row[2] /= total;
+  }
+  const auto objective = [](const std::vector<double>& p, std::vector<double>&, void* context) {
+    const auto& observations = *static_cast<const std::vector<std::array<double, 3>>*>(context);
+    double loss = 0;
+    for (const auto& [k, s, n] : observations) {
+      const double q = std::clamp(p[0] + (1 - p[0]) * std::exp(-std::pow(k / std::exp(p[1]), p[2])), 1e-15, 1 - 1e-15);
+      loss -= s * std::log(q) + (n - s) * std::log1p(-q);
+    }
+    return loss;
+  };
+  std::vector<double> best;
+  double bestLoss = std::numeric_limits<double>::infinity();
+  for (double floor : {0.0, 0.5 * accepted / total})
+    for (double shape : {0.5, 1.0, 2.0}) {
+      std::vector<double> parameters{floor, -1.0, shape};
+      nlopt::opt optimizer(nlopt::LN_NELDERMEAD, 3);
+      optimizer.set_lower_bounds({0.0, -12.0, 0.1});
+      optimizer.set_upper_bounds({1.0, 12.0, 5.0});
+      optimizer.set_min_objective(objective, &rows);
+      optimizer.set_xtol_rel(1e-8);
+      optimizer.set_maxeval(2000);
+      double loss;
+      optimizer.optimize(parameters, loss);
+      if (loss < bestLoss) {
+        bestLoss = loss;
+        best = parameters;
+      }
+    }
+  return [floor = best[0], scale = maximum * std::exp(best[1]), shape = best[2]](std::size_t k) {
+    return k == 0 ? 1.0 : floor + (1 - floor) * std::exp(-std::pow(static_cast<double>(k) / scale, shape));
+  };
 }
 
 std::string CliNR::NormalizeArgumentFormat(const std::string& encodingArgs) {
@@ -1303,4 +1373,10 @@ std::vector<PauliOperator> CliNR::GenerateRandomStabilizers(std::size_t subcircu
 
 void CliNR::SetOutcomeAnalysisEnabled(bool enabled) {
   analyzeMeasurementOutcomes = enabled;
+}
+
+FidelityPredictor CliNR::GetFidelityPredictor(
+    const std::string& args, const FidelityFitRequest& request) {
+  (void)args;
+  return GetStretchedExponentialFidelityPredictor(request);
 }

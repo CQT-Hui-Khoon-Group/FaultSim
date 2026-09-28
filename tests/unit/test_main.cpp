@@ -252,6 +252,40 @@ TEST_F(MainTest, ValidSimulationExitsWithSuccess) {
 }
 
 ////////////////////////////////////////////////////////////
+/// @brief The CLI executes nonunitary StateVector configurations instead of skipping them.
+////////////////////////////////////////////////////////////
+TEST_F(MainTest, StateVectorAmplitudeDampingIsNotSkipped) {
+  const auto configPath = WriteExecutionConfig("trajectory.ini", true, false, true);
+  std::ifstream input(configPath);
+  std::string contents((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+  input.close();
+  const std::vector<std::pair<std::string, std::string>> replacements = {
+      {"Simulators = StabilizerState", "Simulators = StateVector"},
+      {"Noises = Depolarizing[GateLevel(0)]", "Noises = AmplitudeDamping[GateLevel(0)]"},
+      {"ConvergenceThreshold = 0", "ConvergenceThreshold = 1"}};
+  for (const auto& [from, to] : replacements) {
+    const auto position = contents.find(from);
+    ASSERT_NE(position, std::string::npos);
+    contents.replace(position, from.size(), to);
+  }
+  std::ofstream output(configPath);
+  output << contents;
+  output.close();
+  ASSERT_EQ(RunFaultSim(configPath), EXIT_SUCCESS);
+  ASSERT_TRUE(std::filesystem::exists(testDir / "Data"));
+  std::size_t statisticsFiles = 0;
+  for (const auto& entry : std::filesystem::recursive_directory_iterator(testDir / "Data")) {
+    if (entry.path().filename() == TrialStorageFile("StateVector", 0, "cumulative_stats.bin").filename()) {
+      const auto stats = ReadExperimentStatsFromFile(entry.path());
+      EXPECT_GT(stats.totalNumTrials, 0.0);
+      EXPECT_DOUBLE_EQ(stats.totalWeightSum, stats.totalNumTrials);
+      ++statisticsFiles;
+    }
+  }
+  EXPECT_EQ(statisticsFiles, 2U);
+}
+
+////////////////////////////////////////////////////////////
 /// @brief A CLI channel diagnostic writes nonempty PNG images with valid signatures.
 ////////////////////////////////////////////////////////////
 TEST_F(MainTest, ValidVisualizationExitsWithSuccess) {

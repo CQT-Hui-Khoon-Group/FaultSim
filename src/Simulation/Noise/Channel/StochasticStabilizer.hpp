@@ -118,8 +118,7 @@ class StochasticStabilizer : public ChannelBase {
     /// @param numQubits Channel arity.
     /// @return Identity-dilution strength producing the target.
     ////////////////////////////////////////////////////////////
-    double ComputeChannelStrengthAtTargetAverageInfidelity(double targetInfidelity, std::size_t numQubits)
-        const override;
+    double ComputeChannelStrengthAtTargetAverageInfidelity(double targetInfidelity, std::size_t numQubits) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Converts a configured physical metric to canonical WRST infidelity.
@@ -129,8 +128,7 @@ class StochasticStabilizer : public ChannelBase {
     /// @param physicalMetric Canonical physical-metric identifier.
     /// @return Canonical WRST channel infidelity.
     ////////////////////////////////////////////////////////////
-    double ResolveChannelInfidelity(double noiseParameter, std::size_t numQubits, const std::string& physicalMetric)
-        const override;
+    double ResolveChannelInfidelity(double noiseParameter, std::size_t numQubits, const std::string& physicalMetric) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Creates a deep polymorphic copy of the channel.
@@ -234,8 +232,7 @@ class StochasticStabilizer : public ChannelBase {
     /// @param numQubits Channel arity.
     /// @return Nonnegative stabilizer-channel probabilities.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, double> BuildStrengthDistribution(double channelStrength, std::size_t numQubits)
-        const;
+    std::unordered_map<std::string, double> BuildStrengthDistribution(double channelStrength, std::size_t numQubits) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Generates the channel PTM at a raw strength.

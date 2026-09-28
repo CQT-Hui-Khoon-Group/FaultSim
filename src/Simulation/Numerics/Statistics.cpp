@@ -6,6 +6,7 @@
 /// including weighted means, probability distributions, confidence intervals, and
 /// importance-sampling estimators. Selected reductions use STL parallel policies;
 /// iterative probability and fitting calculations are sequential.
+/// Tail-adapted interval sampling supplies truncated-normal draws for constrained fits.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -16,6 +17,45 @@
 #include <algorithm>
 #include <cstddef>
 #include <map>
+
+double SampleTruncatedNormal(double mean, double deviation, double lower, double upper, std::mt19937& rng) {
+  if (!std::isfinite(mean) || !std::isfinite(deviation) || !(deviation > 0.0) || !(lower < upper)) {
+    throw std::runtime_error("SampleTruncatedNormal: invalid or collapsed interval");
+  }
+  double a = (lower - mean) / deviation;
+  double b = (upper - mean) / deviation;
+  const bool reflect = (b < 0.0);
+  if (reflect) {
+    const double oldA = a;
+    a = -b;
+    b = -oldA;
+  }
+  std::uniform_real_distribution<double> uniform(0.0, 1.0);
+  std::normal_distribution<double> normal(0.0, 1.0);
+  for (std::size_t attempt = 0; attempt < 100000; ++attempt) {
+    double z;
+    double logAcceptance = 0.0;
+    if (std::isfinite(b - a) && (b - a) < 1.0 / std::max(1.0, std::abs(a))) {
+      z = a + (b - a) * uniform(rng);
+      const double mode = std::clamp(0.0, a, b);
+      logAcceptance = -0.5 * (z - mode) * (z + mode);
+    } else if (a > 0.0) {
+      const double rate = 0.5 * a + 0.5 * std::hypot(a, 2.0);
+      z = a - std::log1p(-uniform(rng)) / rate;
+      logAcceptance = -0.5 * (z - rate) * (z - rate);
+    } else {
+      z = normal(rng);
+    }
+    if (z < a || z > b || std::log1p(-uniform(rng)) > logAcceptance) {
+      continue;
+    }
+    const double value = mean + deviation * (reflect ? -z : z);
+    if (std::isfinite(value) && value >= lower && value <= upper) {
+      return value;
+    }
+  }
+  throw std::runtime_error("SampleTruncatedNormal: numerical sampling exhaustion");
+}
 
 double Mean(const std::vector<double>& data, const std::vector<double>& weights) {
   if (data.empty()) {

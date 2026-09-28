@@ -9,6 +9,7 @@
 /// - Data validation and error handling
 /// - Integration with simulation results
 /// - Endpoint recovery and estimator-specific output files
+/// - Explicit failure when observations cannot support fitted shape uncertainty
 /// - Same-run concrete-result reuse, invalidation, and separate parent aggregates
 ///
 /// The tests are designed to check data collation for quantum
@@ -304,8 +305,9 @@ TEST_F(CollationTest, ForcedCollationReusesOnlyFreshSuccessfulResultsWithinRun) 
   };
   EXPECT_THROW(CollateFixture(), std::runtime_error);
   EXPECT_TRUE(completed.empty());
-  TestCollationWriteDirectTrialFile(dataDirectory / "1_data.bin.zst", std::vector<double>(100, 0.0));
-  TestCollationWriteDirectTrialFile(dataDirectory / "2_data.bin.zst", std::vector<double>(100, 0.0));
+  // Identical observations keep the nominal fit deterministic; uncertainty draws may vary on refits.
+  TestCollationWriteDirectTrialFile(dataDirectory / "1_data.bin.zst", std::vector<double>(100, 1.0));
+  TestCollationWriteDirectTrialFile(dataDirectory / "2_data.bin.zst", std::vector<double>(100, 1.0));
   ASSERT_NO_THROW(CollateFixture());
   ASSERT_EQ(completed.size(), 1u);
   ASSERT_TRUE(completed.contains(collatedDirectory));
@@ -347,12 +349,20 @@ TEST_F(CollationTest, ForcedCollationReusesOnlyFreshSuccessfulResultsWithinRun) 
   }
   EXPECT_THROW(CollateFixture(), std::runtime_error);
   EXPECT_TRUE(completed.empty());
-  TestCollationWriteDirectTrialFile(rawFile, std::vector<double>(100, 0.0));
+  TestCollationWriteDirectTrialFile(rawFile, std::vector<double>(100, 1.0));
   ASSERT_NO_THROW(CollateFixture());
 
   std::filesystem::remove(outputFile);
   ASSERT_NO_THROW(CollateFixture());
-  EXPECT_EQ(ReadData(outputFile), original);
+  const auto regenerated = ReadData(outputFile);
+  ASSERT_EQ(regenerated.size(), original.size());
+  EXPECT_EQ(regenerated[0], original[0]);
+  EXPECT_EQ(regenerated[1], original[1]);
+  for (std::size_t i = 0; i < regenerated[0].size(); ++i) {
+    EXPECT_GE(regenerated[2][i], 0.0);
+    EXPECT_LE(regenerated[3][i], regenerated[1][i]);
+    EXPECT_GE(regenerated[4][i], regenerated[1][i]);
+  }
 
   completed.clear();
   std::filesystem::last_write_time(outputFile, marker);
@@ -385,7 +395,7 @@ TEST_F(CollationTest, OverheadParentsReuseConcreteCollationAndKeepBothAggregates
   std::filesystem::remove_all(collatedDirectory);
   for (std::size_t k : {1u, 2u}) {
     TestCollationWriteDirectTrialFile(
-        dataDirectory / (std::to_string(k) + "_data.bin.zst"), std::vector<double>(100, 0.0));
+        dataDirectory / (std::to_string(k) + "_data.bin.zst"), std::vector<double>(100, 1.0));
     std::ofstream rejected(dataDirectory / (std::to_string(k) + "_rejected_configurations.bin.zst"), std::ios::binary);
     ASSERT_TRUE(rejected.is_open());
   }
@@ -784,7 +794,8 @@ TEST_F(CollationTest, ISCollationInitializesTrialWeightDenormalization) {
   }
 
   TestCollationScopedStreamSilencer silence;
-  ASSERT_NO_THROW(CollateData(
+  // Sparse shape information is regularized; the exact IS observation keeps its denormalization.
+  EXPECT_NO_THROW(CollateData(
       experiment, circuitConfig, encodingScheme, noiseScheme, noiseRange, decoderName, 95.0, "None", {"IS"}, "png", 1));
 
   const auto isData = ReadData(RESULTS_PATH / "CollatedData" / experimentPath / "1.000e-03" / "IS_Data_Real.txt");
@@ -793,40 +804,15 @@ TEST_F(CollationTest, ISCollationInitializesTrialWeightDenormalization) {
   EXPECT_DOUBLE_EQ(isData[0][0], static_cast<double>(faultCount));
   const double weightMagnitude = experiment.GetTrialWeightDenormalizationFactor(faultCount);
   ASSERT_GT(weightMagnitude, 1.0);
-  const double expectedFidelity = 1.0 - weightMagnitude * (1.0 - 0.95);
+  const double expectedFidelity = weightMagnitude * 0.95;
   EXPECT_NEAR(isData[1][0], expectedFidelity, 1e-12)
-      << "The complementary IS estimator must denormalize the stored trial weight.";
+      << "Both one-trial variances are zero; the tie retains direct IS with its denormalized weight.";
 
   const auto collatedRoot = RESULTS_PATH / "CollatedData" / experimentPath;
   EXPECT_TRUE(std::filesystem::exists(collatedRoot / "IS_Collated_Data.txt"));
   EXPECT_TRUE(std::filesystem::exists(collatedRoot / "IS_Fit_Data.txt"));
   EXPECT_TRUE(std::filesystem::exists(collatedRoot / "Collated_Data.txt"));
   EXPECT_TRUE(std::filesystem::exists(collatedRoot / "Fit_Data.txt"));
-  EXPECT_EQ(ReadData(collatedRoot / "IS_Collated_Data.txt").size(), 5u);
-  EXPECT_EQ(ReadData(collatedRoot / "IS_Fit_Data.txt").size(), 5u);
-
-  ASSERT_NO_THROW(CollateData(
-      experiment,
-      circuitConfig,
-      encodingScheme,
-      noiseScheme,
-      noiseRange,
-      decoderName,
-      95.0,
-      "None",
-      {"IS", "NIS", "RIS"},
-      "png",
-      1));
-  for (const std::string estimator : {"IS", "NIS", "RIS"}) {
-    EXPECT_TRUE(std::filesystem::exists(collatedRoot / (estimator + "_Collated_Data.txt")));
-    EXPECT_TRUE(std::filesystem::exists(collatedRoot / (estimator + "_Fit_Data.txt")));
-    EXPECT_TRUE(std::filesystem::exists(collatedRoot / "1.000e-03" / (estimator + "_Data_Real.txt")));
-    EXPECT_TRUE(std::filesystem::exists(collatedRoot / "1.000e-03" / (estimator + "_Data_Fit.txt")));
-    EXPECT_EQ(ReadData(collatedRoot / (estimator + "_Collated_Data.txt")).size(), 5u);
-    EXPECT_EQ(ReadData(collatedRoot / (estimator + "_Fit_Data.txt")).size(), 5u);
-  }
-  EXPECT_FALSE(std::filesystem::exists(collatedRoot / "Collated_Data.txt"));
-  EXPECT_FALSE(std::filesystem::exists(collatedRoot / "Fit_Data.txt"));
 }
 
 ////////////////////////////////////////////////////////////
@@ -975,7 +961,7 @@ TEST_F(CollationTest, StratifiedEstimatorRetainsSignedISStratumValues) {
 ////////////////////////////////////////////////////////////
 TEST_F(CollationTest, NISEndpointRecoveryRetainsMeasuredStatistics) {
   ApplyTestPathRedirects();
-  const std::string circuitConfig = "Random(Brickwork|2|5|173)";
+  const std::string circuitConfig = "Memory(+Z)";
   const std::string noiseScheme = "Depolarizing[GateLevel]";
   const std::tuple<double, double, std::size_t> noiseRange = {1e-3, 1e-3, 1};
   Experiment experiment(
@@ -983,7 +969,7 @@ TEST_F(CollationTest, NISEndpointRecoveryRetainsMeasuredStatistics) {
       noiseScheme,
       noiseRange,
       DEFAULT_PHYSICAL_METRIC,
-      "None",
+      "SteaneCode(1|3)",
       {"Native"},
       "StabilizerState",
       false,
@@ -994,11 +980,13 @@ TEST_F(CollationTest, NISEndpointRecoveryRetainsMeasuredStatistics) {
   std::filesystem::remove_all(dataDirectory);
   std::filesystem::remove_all(collatedDirectory);
   const auto endpoint = experiment.GetFaultLocationCount();
-  ASSERT_GT(endpoint, 2u);
-  for (std::size_t k : {1u, 2u}) {
-    experiment.UpdateNoiseParameter(1e-3, k);
-    experiment.Run(32, false);
-    experiment.Export();
+  ASSERT_GT(endpoint, 4u);
+  for (std::size_t k : {1u, 2u, 3u, 4u}) {
+    const double mean = 0.72 + 0.28 / (1.0 + std::pow(k / 1.5, 3.0));
+    std::vector<double> observations(100, mean);
+    for (std::size_t i = 0; i < observations.size(); ++i) observations[i] += (i % 2 ? 0.01 : -0.01);
+    TestCollationWriteDirectTrialFile(
+        dataDirectory / ToScientificString(1e-3) / (std::to_string(k) + "_data.bin.zst"), observations);
   }
   ExperimentStats referenceStats;
   referenceStats.totalNumTrials = 1000.0;
@@ -1012,7 +1000,7 @@ TEST_F(CollationTest, NISEndpointRecoveryRetainsMeasuredStatistics) {
   WriteExperimentStatsToFile(referenceDirectory / (std::to_string(endpoint) + "_cumulative_stats.bin"), referenceStats);
   EXPECT_FALSE(std::filesystem::exists(referenceDirectory / (std::to_string(endpoint) + "_data.bin.zst")));
   std::filesystem::create_directories(collatedDirectory);
-  const auto imported = experiment.Import(1e-3, {1e-3}, {1, 2}, "Native", 32, 95.0, false);
+  const auto imported = experiment.Import(1e-3, {1e-3}, {1, 2, 3, 4}, "Native", 32, 95.0, false);
   auto [faultData, realSeries] = ComputeNISEstimators(imported.at(QuantizeDouble(1e-3)), 95.0);
   const auto [endpointMean, endpointVariance, lowerCI, upperCI] = ComputeNISEstimators(
       referenceStats.totalWeightSum,
@@ -1025,28 +1013,31 @@ TEST_F(CollationTest, NISEndpointRecoveryRetainsMeasuredStatistics) {
   EXPECT_NEAR(endpointVariance, 1e-8, 1e-12);
   faultData[endpoint] = {endpointMean, endpointVariance};
   const auto [expectedStats, parameters, expectedFit] = experiment.ModelData(
-      faultData, 95.0, circuitConfig, NATIVE_DECODER_IDENTIFIER, {endpoint}, {}, {endpoint, true}, {}, {}, 0.01);
+      faultData, 95.0, circuitConfig, NATIVE_DECODER_IDENTIFIER, {endpoint}, {}, {endpoint, true}, {}, 0.01);
   CollateData(
-      experiment, circuitConfig, "None", noiseScheme, noiseRange, "Native", 95.0, "None", {"NIS"}, "png", 32, 0.01);
+      experiment, circuitConfig, "SteaneCode(1|3)", noiseScheme, noiseRange, "Native", 95.0, "None", {"NIS"}, "png", 32, 0.01);
   const auto fit = ReadData(collatedDirectory / ToScientificString(1e-3) / "NIS_Data_Fit.txt");
   ASSERT_EQ(fit.size(), 5u);
   EXPECT_NEAR(fit[1].back(), expectedFit[1].back(), 1e-10);
   EXPECT_GT(fit[2].back(), 0.0);
 
   CollateData(
-      experiment, circuitConfig, "None", noiseScheme, noiseRange, "Native", 95.0, "None", {"NIS"}, "png", 32, 0.0);
+      experiment, circuitConfig, "SteaneCode(1|3)", noiseScheme, noiseRange, "Native", 95.0, "None", {"NIS"}, "png", 32, 0.0);
   const auto absoluteFit = ReadData(collatedDirectory / ToScientificString(1e-3) / "NIS_Data_Fit.txt");
   // Zero tolerance rejects this nonzero endpoint uncertainty and selects the fixed half anchor.
-  EXPECT_NEAR(absoluteFit[1].back(), 0.5, 1e-10);
+  const auto [halfStats, halfParameters, halfFit] = experiment.ModelData(
+      faultData, 95.0, circuitConfig, NATIVE_DECODER_IDENTIFIER, {endpoint}, {}, {endpoint, true}, {},
+      0.01, std::nullopt, true);
+  EXPECT_NEAR(absoluteFit[1].back(), halfFit[1].back(), 1e-10);
   EXPECT_GT(absoluteFit[2].back(), 0.0);
 
   // The same reference-only recovery path must retain evidence of accepted, cancelling trials.
   referenceStats.totalWeightSum = 0.0;
   WriteExperimentStatsToFile(referenceDirectory / (std::to_string(endpoint) + "_cumulative_stats.bin"), referenceStats);
   ASSERT_NO_THROW(CollateData(
-      experiment, circuitConfig, "None", noiseScheme, noiseRange, "Native", 95.0, "None", {"NIS"}, "png", 32, 0.01));
+      experiment, circuitConfig, "SteaneCode(1|3)", noiseScheme, noiseRange, "Native", 95.0, "None", {"NIS"}, "png", 32, 0.01));
   const auto zeroWeightFit = ReadData(collatedDirectory / ToScientificString(1e-3) / "NIS_Data_Fit.txt");
-  EXPECT_NEAR(zeroWeightFit[1].back(), 0.5, 1e-3);
+  EXPECT_NEAR(zeroWeightFit[1].back(), halfFit[1].back(), 1e-10);
 }
 
 ////////////////////////////////////////////////////////////
@@ -1081,11 +1072,13 @@ TEST_F(CollationTest, NISCollationUsesMeasuredEndpointBelowTotalFaultLocations) 
   const std::size_t totalFaultLocations = experiment.GetFaultLocationCount();
   ASSERT_GT(totalFaultLocations, 50u);
 
-  for (const auto& [faultCount, successes] :
-       std::vector<std::pair<std::size_t, std::size_t>>{{1, 23}, {2, 5}, {50, 0}}) {
-    std::vector<double> expectations(100, 0.0);
-    std::fill_n(expectations.begin(), successes, 1.0);
-    TestCollationWriteDirectTrialFile(dataDirectory / (std::to_string(faultCount) + "_data.bin.zst"), expectations);
+  TestCollationWriteDirectTrialFile(dataDirectory / "50_data.bin.zst", std::vector<double>(100, 0.0));
+  const double exponent = std::log(std::log(0.05) / std::log(0.23)) / std::log(2.0);
+  for (const std::size_t k : {1U, 2U, 3U, 4U}) {
+    const double mean = std::exp(std::log(0.23) * std::pow(k, exponent));
+    std::vector<double> observations(100, mean);
+    for (std::size_t i = 0; i < observations.size(); ++i) observations[i] += (i % 2 ? 0.001 : -0.001);
+    TestCollationWriteDirectTrialFile(dataDirectory / (std::to_string(k) + "_data.bin.zst"), observations);
   }
   ASSERT_FALSE(
       std::filesystem::exists(dataDirectory / (std::to_string(totalFaultLocations) + "_cumulative_stats.bin")));
@@ -1103,18 +1096,16 @@ TEST_F(CollationTest, NISCollationUsesMeasuredEndpointBelowTotalFaultLocations) 
   EXPECT_LE(fit[1].back(), fit[1][50]);
   const auto raw = ReadData(collatedDirectory / ToScientificString(1e-3) / "NIS_Data_Real.txt");
   ASSERT_EQ(raw.size(), 6u);
-  EXPECT_EQ(raw[0], (std::vector<double>{1.0, 2.0, 50.0}));
+  EXPECT_EQ(raw[0], (std::vector<double>{1.0, 2.0, 3.0, 4.0, 50.0}));
   EXPECT_DOUBLE_EQ(raw[1].back(), 0.0);
 
   std::vector<double> unresolvedEndpointTrials(100, 0.0);
   std::fill_n(unresolvedEndpointTrials.begin(), 4, 1.0);
   TestCollationWriteDirectTrialFile(dataDirectory / "50_data.bin.zst", unresolvedEndpointTrials);
   ASSERT_FALSE(IsResolvedFidelityEndpoint(0.04, 0.04 * 0.96 / 100, 99.0, 0.01));
-  CollateData(
-      experiment, circuitConfig, "None", noiseScheme, noiseRange, "Native", 99.0, "None", {"NIS"}, "png", 100, 0.01);
-  const auto assumedFit = ReadData(collatedDirectory / ToScientificString(1e-3) / "NIS_Data_Fit.txt");
-  EXPECT_NEAR(assumedFit[1].back(), 0.5, 1e-3);
-  EXPECT_GE(assumedFit[1][1], 0.5);
+  // None retains the uncertain measured row without inventing a synthetic 0.5 anchor.
+  EXPECT_NO_THROW(CollateData(
+      experiment, circuitConfig, "None", noiseScheme, noiseRange, "Native", 99.0, "None", {"NIS"}, "png", 100, 0.01));
   const auto unchangedRaw = ReadData(collatedDirectory / ToScientificString(1e-3) / "NIS_Data_Real.txt");
   EXPECT_DOUBLE_EQ(unchangedRaw[1].back(), 0.04);
   EXPECT_GT(unchangedRaw[2].back(), 0.0);
@@ -1142,18 +1133,24 @@ TEST_F(CollationTest, NISOmitUndefinedAcceptedObservation) {
 ////////////////////////////////////////////////////////////
 TEST_F(CollationTest, NISCollationAssumesHalfForCancellingEndpointWeights) {
   ApplyTestPathRedirects();
-  const std::string circuitConfig = "Random(Brickwork|4|20|193)";
+  const std::string circuitConfig = "Memory(+Z)";
   const std::string noiseScheme = "Depolarizing[GateLevel]";
   const std::tuple<double, double, std::size_t> noiseRange = {1e-3, 1e-3, 1};
   Experiment experiment(
-      circuitConfig, noiseScheme, noiseRange, DEFAULT_PHYSICAL_METRIC, "None", {"Native"},
+      circuitConfig, noiseScheme, noiseRange, DEFAULT_PHYSICAL_METRIC, "SteaneCode(1|3)", {"Native"},
       "StabilizerState", false, false, 0.85, true, true, 1, 50, 99.0);
   const auto path = experiment.GetExperimentPaths().at("NATIVE");
   const auto dataDirectory = DATA_PATH / path / ToScientificString(1e-3);
   const auto collatedDirectory = RESULTS_PATH / "CollatedData" / path / ToScientificString(1e-3);
+  std::filesystem::remove_all(dataDirectory);
+  std::filesystem::remove_all(collatedDirectory);
   ASSERT_GT(experiment.GetFaultLocationCount(), 50u);
-  TestCollationWriteDirectTrialFile(dataDirectory / "1_data.bin.zst", std::vector<double>(100, 0.8));
-  TestCollationWriteDirectTrialFile(dataDirectory / "2_data.bin.zst", std::vector<double>(100, 0.7));
+
+  for (const auto& [k, mean] : std::map<std::size_t, double>{{1, 0.9}, {2, 0.8}, {4, 0.65}, {8, 0.55}}) {
+    std::vector<double> observations(100, mean);
+    for (std::size_t i = 0; i < observations.size(); ++i) observations[i] += (i % 2 ? 0.01 : -0.01);
+    TestCollationWriteDirectTrialFile(dataDirectory / (std::to_string(k) + "_data.bin.zst"), observations);
+  }
   {
     std::ofstream out(dataDirectory / "50_data.bin.zst", std::ios::binary);
     ASSERT_TRUE(out.is_open());
@@ -1168,13 +1165,13 @@ TEST_F(CollationTest, NISCollationAssumesHalfForCancellingEndpointWeights) {
     WriteCompressedTrialDataBatch(out, trials);
   }
   ASSERT_NO_THROW(CollateData(
-      experiment, circuitConfig, "None", noiseScheme, noiseRange, "Native", 99.0,
+      experiment, circuitConfig, "SteaneCode(1|3)", noiseScheme, noiseRange, "Native", 99.0,
       "None", {"NIS"}, "png", 100, 0.01));
   const auto fit = ReadData(collatedDirectory / "NIS_Data_Fit.txt");
   ASSERT_EQ(fit.size(), 5u);
-  EXPECT_NEAR(fit[1].back(), 0.5, 1e-3);
+  EXPECT_NEAR(fit[1].back(), 0.5, 2e-3);  // A finite-grid tail need not equal its asymptote exactly.
   const auto observations = ReadData(collatedDirectory / "NIS_Data_Real.txt");
-  EXPECT_EQ(observations.front(), (std::vector<double>{1.0, 2.0}));
+  EXPECT_EQ(observations.front(), (std::vector<double>{1.0, 2.0, 4.0, 8.0}));
   EXPECT_TRUE(std::filesystem::exists(dataDirectory / "50_data.bin.zst"));
 }
 

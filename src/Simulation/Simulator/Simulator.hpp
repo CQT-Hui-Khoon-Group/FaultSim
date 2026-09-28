@@ -82,7 +82,9 @@ class Simulator {
     Simulator& operator=(Simulator&& other) noexcept = default;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Replaces the active backend's measurement-randomness stream.
+    /// @brief Replaces the active backend's stochastic-evolution random stream.
+    ///
+    /// StateVector uses this stream for both measurements and Kraus trajectories.
     ///
     /// @param seed Optional explicit seed; omit it to use fresh entropy.
     /// @throws std::logic_error If no backend is owned.

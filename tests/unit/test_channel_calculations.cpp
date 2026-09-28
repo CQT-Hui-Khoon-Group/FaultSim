@@ -1053,6 +1053,48 @@ TEST_F(ChannelCalculationsTest, AverageChannelInfidelityMatchesKrausTraceFormula
 }
 
 ////////////////////////////////////////////////////////////
+/// @brief Decomposition accepts first-row roundoff below 1e-10 and rejects larger deviations.
+///
+/// Covers both signs in every first-row entry for standard, sparse and approximate
+/// decompositions. Accepted results must still reconstruct the input and normalize.
+////////////////////////////////////////////////////////////
+TEST_F(ChannelCalculationsTest, ChannelDistributionTracePreservationTolerance) {
+  const auto& basis = GetStabilizerChannelPTMs(1);
+  const Eigen::MatrixXd target = ComputePauliTransferMatrix(depolarizingKraus);
+  const double infidelity = CalculateChannelInfidelity(target);
+  for (int solver = 0; solver < 3; ++solver) {
+    const auto decompose = [&](const Eigen::MatrixXd& ptm) {
+      if (solver == 0)
+        return CalculateChannelDistribution(ptm, infidelity, basis);
+      if (solver == 1)
+        return CalculateSparseChannelDistribution(ptm, infidelity, basis);
+      return CalculateSparseApproximateChannelDistribution(ptm, infidelity, 0.0, basis);
+    };
+    for (Eigen::Index column = 0; column < target.cols(); ++column) {
+      for (const double sign : {-1.0, 1.0}) {
+        SCOPED_TRACE("solver=" + std::to_string(solver) + " column=" + std::to_string(column) +
+                     " sign=" + std::to_string(sign));
+        Eigen::MatrixXd perturbed = target;
+        perturbed(0, column) += sign * 5e-11;
+        std::unordered_map<std::string, double> distribution;
+        ASSERT_NO_THROW(distribution = decompose(perturbed));
+        double weightSum = 0.0;
+        Eigen::MatrixXd reconstructed = Eigen::MatrixXd::Zero(4, 4);
+        for (const auto& [label, weight] : distribution) {
+          weightSum += weight;
+          reconstructed += weight * basis.at(label);
+        }
+        EXPECT_NEAR(weightSum, 1.0, 1e-10);
+        EXPECT_LT((reconstructed - perturbed).norm(), 1e-6);
+        perturbed = target;
+        perturbed(0, column) += sign * 2e-10;
+        EXPECT_THROW(decompose(perturbed), std::invalid_argument);
+      }
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
 /// @brief Test for channel distribution calculations
 ///
 /// This test checks that channel distributions are calculated correctly

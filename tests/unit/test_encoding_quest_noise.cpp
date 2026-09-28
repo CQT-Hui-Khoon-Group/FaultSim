@@ -80,12 +80,13 @@ struct TestEncodingQuestNoiseQuestEncodingNoiseCase {
 ////////////////////////////////////////////////////////////
 /// @brief Enumerate direct-encoding workloads supported by each QuEST backend.
 ///
-/// @return Unitary-only state-vector cases and unitary/nonunitary density-matrix cases.
+/// @return Unitary and Kraus-trajectory statevector cases and matching density-matrix channels.
 ////////////////////////////////////////////////////////////
 static std::vector<TestEncodingQuestNoiseQuestEncodingNoiseCase> TestEncodingQuestNoiseBuildQuestEncodingNoiseCases() {
   std::vector<TestEncodingQuestNoiseQuestEncodingNoiseCase> cases;
 
-  const std::vector<std::string> stateVectorNoiseSchemes = {"Unitary(Z)[GateLevel]", "Unitary(X)[GateLevel]"};
+  const std::vector<std::string> stateVectorNoiseSchemes = {
+      "Unitary(Z)[GateLevel]", "Unitary(X)[GateLevel]", "AmplitudeDamping[GateLevel]", "Depolarizing[GateLevel]"};
   const std::vector<std::string> densityMatrixNoiseSchemes = {
       "Unitary(Z)[GateLevel]", "Depolarizing(X:1|Y:1|Z:1)[GateLevel]", "AmplitudeDamping[GateLevel]"};
 

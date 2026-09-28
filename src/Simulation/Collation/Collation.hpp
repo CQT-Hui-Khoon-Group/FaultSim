@@ -355,9 +355,10 @@ std::tuple<std::map<std::size_t, std::tuple<double, double>>, std::vector<std::v
 ///
 /// Computes mean and variance from raw NIS statistics, clamps the mean to [0,1], and
 /// rebuilds normal confidence bounds clipped to [0,1]. The model map excludes strata
-/// without trials or with zero total weight. Accepted strata with cancelling weights
-/// are also omitted from exported observations because their normalized estimates are
-/// undefined. Their raw sampling status remains available to endpoint selection.
+/// without trials or with undefined normalized estimates. Identical retained expectations
+/// give their common value with zero empirical variance, including cancelling weights.
+/// Nonconstant strata with cancelling weights are omitted from exported observations;
+/// their raw sampling status remains available to endpoint selection.
 ///
 /// @param faultData Accumulated NIS statistics keyed by fault count.
 /// @param confidenceLevel The confidence level for CI estimation.
@@ -490,61 +491,37 @@ std::vector<double> DiscoverDirectNoiseParametersAtPath(
     double upperBound);
 
 ////////////////////////////////////////////////////////////
-/// @brief Samples acceptance-conditioned fault-count distributions from a fitted binomial model.
+/// @brief Loads or regenerates constituent-specific estimator and plotting products.
 ///
-/// Each bootstrap replicate draws accepted counts at the recorded stratum attempt counts, refits
-/// the non-increasing acceptance curve, and conditions the supplied fault distribution on that
-/// curve. Attempt counts are validated and rounded, and nominal acceptance probabilities are
-/// evaluated and clamped to [0,1], once per stratum. Replicates reuse those binomial parameters,
-/// not the draws or refitted curves.
+/// Rejection-capable encodings fit their acceptance predictor once per constituent
+/// and strength. Logical uncertainty excludes this predictor's uncertainty.
 ///
-/// @param faultDistribution Unconditioned fault-count distribution.
-/// @param trialsByFaultCount Recorded configuration-attempt counts by fault count.
-/// @param acceptancePredictor Fitted nominal acceptance probability by fault count; must return
-///        a finite value that depends only on the fault count.
-/// @param bootstrapSampleCount Number of conditional distributions to sample.
-/// @return Bootstrap samples of the acceptance-conditioned fault distribution.
-/// @throws std::runtime_error If a recorded attempt count is negative, nonfinite, or exceeds
-///         the supported count range.
-////////////////////////////////////////////////////////////
-std::vector<std::vector<std::pair<std::size_t, double>>> BuildConditionalFaultDistributionSamples(
-    const std::vector<std::pair<std::size_t, double>>& faultDistribution,
-    const std::vector<std::pair<std::size_t, double>>& trialsByFaultCount,
-    const std::function<double(std::size_t)>& acceptancePredictor,
-    std::size_t bootstrapSampleCount);
-
-////////////////////////////////////////////////////////////
-/// @brief Loads or regenerates separate raw and fitted series for every requested estimator.
-///
-/// @param circuitConfig Resolved circuit identifier.
-/// @param encodingScheme Encoding identifier.
-/// @param noiseScheme Noise identifier.
-/// @param noiseRange Physical-metric minimum, maximum, and resolution.
-/// @param physicalMetric Metric used by the supplied range.
-/// @param simulatorIdentifier Simulator backend identifier.
+/// @param circuitConfig Concrete circuit identifier.
+/// @param encodingScheme Concrete encoding identifier.
+/// @param noiseScheme Channel and localization identifier.
+/// @param noiseRange Minimum, maximum, and resolution of physical strengths.
+/// @param physicalMetric Physical channel metric used by the saved data.
+/// @param simulatorIdentifier Simulation backend identifier.
 /// @param decoderName Decoder identifier.
-/// @param confidenceLevel Confidence percentage for interval bounds.
-/// @param quickSimulation Whether to enable simulation shortcuts.
-/// @param curveFittingMode Physical-curve fitting mode.
-/// @param estimators Requested IS, NIS, or RIS series.
+/// @param confidenceLevel Confidence percentage for logical estimators.
+/// @param quickSimulation Whether to enable simulation shortcuts in the experiment metadata.
+/// @param curveFittingMode Physical-metric curve fitting mode, separate from the encoding's fault-count model.
+/// @param estimators Requested statistical estimators.
 /// @param plotExtension Forwarded to CollateData; unused by collation.
 /// @param batchSize Import batch-size hint.
-/// @param useRejectionSampling Whether to reuse compatible reference data.
+/// @param useRejectionSampling Whether to reuse rejection-sampled trial records.
 /// @param minimumRejectionAcceptance Minimum reference-envelope acceptance.
-/// @param interpolateFaultCounts Forwarded to Experiment; collation uses a dense fault-count grid.
-/// @param useFaultCountRange Whether explicit fault-count bounds apply.
-/// @param minFaultCount Inclusive lower fault-count bound.
-/// @param maxFaultCount Inclusive upper fault-count bound.
-/// @param forceCollation Whether to regenerate data not already completed and fresh in this run.
-/// @param noisePlacement Placement of ordinary gate noise.
-/// @param decompositionApproximationTolerance Relative PTM approximation allowance.
-/// @param convergenceThreshold Absolute and relative CI half-width threshold for measured fidelity endpoints.
-/// @param completedCollations Optional concrete outputs and input metadata from this invocation.
-///        Reuse requires expected files, matching settings, and unchanged inputs. Fresh entries
-///        bypass forced or invalidation-driven regeneration; the caller serializes access.
-///
-/// @return Estimator-keyed raw/fitted series. Direct-evolution data contain one entry with
-///         an empty estimator identifier.
+/// @param interpolateFaultCounts Whether adaptive fault-count selection is enabled.
+/// @param useFaultCountRange Whether an explicit sampled fault-count range is configured.
+/// @param minFaultCount Inclusive minimum sampled fault count.
+/// @param maxFaultCount Inclusive maximum sampled fault count.
+/// @param forceCollation Regenerate existing products unless already completed and fresh in this invocation.
+/// @param noisePlacement Noise placement relative to circuit operations.
+/// @param decompositionApproximationTolerance Channel decomposition approximation tolerance.
+/// @param convergenceThreshold Endpoint confidence threshold.
+/// @param completedCollations Optional same-invocation concrete-result reuse registry. Reuse requires
+///        matching settings, unchanged input metadata and expected files; the caller serializes access.
+/// @return Separate raw and fitted series for each requested estimator. Direct backends use an empty key.
 ////////////////////////////////////////////////////////////
 CollatedEstimatorData GetCollatedDataByEstimator(
     const std::string& circuitConfig,

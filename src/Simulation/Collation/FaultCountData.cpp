@@ -35,11 +35,11 @@ constexpr std::uint64_t signature = 0x4641554c54444154ULL;
 ////////////////////////////////////////////////////////////
 /// @brief Fixed header size before the shared-fit reference and table data.
 ////////////////////////////////////////////////////////////
-constexpr std::uint64_t headerBytes = sizeof(std::uint64_t) * 8 + sizeof(double);
+constexpr std::uint64_t headerBytes = sizeof(std::uint64_t) * 13 + sizeof(double);
 
 void WriteFaultCountData(const std::filesystem::path& path, const FaultCountData& data) {
-  const std::array tables{&data.exact, &data.probability, &data.fit};
-  std::array<FaultCountDataDimensions, 3> dimensions{};
+  const std::array tables{&data.exact, &data.probability, &data.fit, &data.acceptance, &data.acceptanceObservations};
+  std::array<FaultCountDataDimensions, 5> dimensions{};
   for (std::size_t t = 0; t < tables.size(); ++t) {
     const auto& table = *tables[t];
     dimensions[t] = {table.size(), table.empty() ? 0 : table.front().size()};
@@ -50,10 +50,11 @@ void WriteFaultCountData(const std::filesystem::path& path, const FaultCountData
       for (std::size_t i = 0; i < table.front().size(); ++i)
         // Probability tables retain the sampler's probability-ranked order. Only
         // observed/fitted curves use ordered coordinates; range reads apply to fits.
-        if (!(table[0][i] >= 0) || (t != 1 && i && !(table[0][i] > table[0][i - 1])))
+        if (!(table[0][i] >= 0) || (t != 1 && t != 3 && i && !(table[0][i] > table[0][i - 1])))
           throw std::runtime_error("Unordered fault-count coordinates: " + path.string());
   }
-  if (data.exact.size() != 6 || data.probability.size() != 2 || data.fit.size() != 5)
+  if (data.exact.size() != 6 || data.probability.size() != 2 || data.fit.size() != 5 ||
+      data.acceptance.size() != 3 || data.acceptanceObservations.size() != 3)
     throw std::runtime_error("Incomplete fault-count collation: " + path.string());
   std::filesystem::create_directories(path.parent_path());
   const auto partial = std::filesystem::path(path.string() + ".part");
@@ -62,6 +63,7 @@ void WriteFaultCountData(const std::filesystem::path& path, const FaultCountData
     WriteBinaryPod(out, signature);
     WriteBinaryPod(out, data.confidenceLevel);
     WriteBinaryPod(out, std::uint64_t(data.conditional));
+    WriteBinaryPod(out, std::uint64_t(data.averagedAcceptance));
     for (const auto& dims : dimensions)
       for (auto value : dims)
         WriteBinaryPod(out, value);
@@ -109,7 +111,8 @@ FaultCountData ReadProduct(
   if (data.confidenceLevel != confidenceLevel)
     throw std::runtime_error("Fault-count confidence changed; run collation: " + path.string());
   data.conditional = (ReadBinaryPod<std::uint64_t>(in, path) != 0);
-  std::array<FaultCountDataDimensions, 3> dimensions{};
+  data.averagedAcceptance = (ReadBinaryPod<std::uint64_t>(in, path) != 0);
+  std::array<FaultCountDataDimensions, 5> dimensions{};
   std::uint64_t required = headerBytes;
   for (auto& dims : dimensions) {
     for (auto& value : dims)
@@ -127,15 +130,14 @@ FaultCountData ReadProduct(
   required += sizeof(std::uint64_t) + referenceBytes;
   if ((!data.fitSource.empty() &&
        (!follow || dimensions[2][1] != 0 || std::filesystem::path(data.fitSource).is_absolute())) ||
-      required != bytes || dimensions[0][0] != 6 || dimensions[1][0] != 2 || dimensions[2][0] != 5)
+      required != bytes || dimensions[0][0] != 6 || dimensions[1][0] != 2 || dimensions[2][0] != 5 ||
+      dimensions[3][0] != 3 || dimensions[4][0] != 3)
     throw std::runtime_error("Incomplete fault-count tables: " + path.string());
-  const std::array tables{&data.exact, &data.probability, &data.fit};
+  const std::array tables{&data.exact, &data.probability, &data.fit, &data.acceptance, &data.acceptanceObservations};
   std::uint64_t offset = headerBytes + sizeof(std::uint64_t) + referenceBytes;
   for (std::size_t t = 0; t < tables.size(); ++t) {
     const auto [columns, rows] = dimensions[t];
-    if (t == 2 && !readFit)
-      break;
-    if (t < 2 && !readMetadata) {
+    if ((t == 2 && !readFit) || (t != 2 && !readMetadata)) {
       offset += columns * rows * sizeof(double);
       continue;
     }
@@ -196,6 +198,24 @@ FaultCountData ReadProduct(
     }
   }
   return data;
+}
+
+std::vector<std::vector<double>> AverageAcceptanceDiagnostics(const std::vector<std::vector<std::vector<double>>>& tables) {
+  std::map<double, std::array<double, 3>> sums;
+  for (const auto& table : tables)
+    for (std::size_t i = 0; i < table.at(0).size(); ++i) {
+      auto& sum = sums[table[0][i]];
+      sum[0] += table.at(1).at(i);
+      sum[1] += table.at(2).at(i);
+      sum[2] += 1;
+    }
+  std::vector<std::vector<double>> result(3);
+  for (const auto& [k, sum] : sums) {
+    result[0].push_back(k);
+    result[1].push_back(sum[0] / tables.size());
+    result[2].push_back(sum[1] / sum[2]);
+  }
+  return result;
 }
 
 FaultCountData ReadFaultCountData(
@@ -295,32 +315,49 @@ bool ComponentFaultCountGridsAlign(
   return hasReferenceGrid;
 }
 
-bool CanAggregateFaultCountAcrossComponents(
-    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>&
-        exactByEstimator,
-    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>&
-        fitByEstimator,
-    const std::vector<std::string>& componentsWithData,
-    const std::vector<std::string>& estimators) {
-  if (componentsWithData.size() <= 1) {
+bool CanAggregateFaultCountAcrossComponents(const std::vector<FaultCountData>& components) {
+  if (components.size() < 2) return false;
+  const auto& reference = components.front();
+  if (reference.exact.empty() || reference.exact[0].empty() ||
+      reference.fit.empty() || reference.fit[0].empty() || reference.averagedAcceptance)
     return false;
-  }
-  bool hasAggregatableSeries = false;
-  for (const auto& estimator : estimators) {
-    if (exactByEstimator.contains(estimator) && !exactByEstimator.at(estimator).empty()) {
-      if (!ComponentFaultCountGridsAlign(exactByEstimator.at(estimator), componentsWithData)) {
-        return false;
+  const auto SameProbabilityTable = [](const auto& left, const auto& right) {
+    if (left.size() != right.size() || left.empty() || left[0].empty() ||
+        left[0].size() != right[0].size()) return false;
+    std::map<double, std::vector<double>> a, b;
+    const auto Index = [](const auto& table, auto& indexed) {
+      for (const auto& column : table)
+        if (column.size() != table[0].size()) return false;
+      for (std::size_t i = 0; i < table[0].size(); ++i) {
+        std::vector<double> values;
+        for (std::size_t c = 1; c < table.size(); ++c) {
+          if (!std::isfinite(table[c][i])) return false;
+          values.push_back(table[c][i]);
+        }
+        if (!std::isfinite(table[0][i]) || !indexed.emplace(table[0][i], values).second) return false;
       }
-      hasAggregatableSeries = true;
+      return true;
+    };
+    if (!Index(left, a) || !Index(right, b)) return false;
+    auto j = b.begin();
+    for (const auto& [k, values] : a) {
+      if (j == b.end() || k != j->first) return false;
+      for (std::size_t c = 0; c < values.size(); ++c)
+        if (std::abs(values[c] - j->second[c]) >
+            1e-12 + 1e-9 * std::max(std::abs(values[c]), std::abs(j->second[c]))) return false;
+      ++j;
     }
-    if (fitByEstimator.contains(estimator) && !fitByEstimator.at(estimator).empty()) {
-      if (!ComponentFaultCountGridsAlign(fitByEstimator.at(estimator), componentsWithData)) {
-        return false;
-      }
-      hasAggregatableSeries = true;
-    }
+    return true;
+  };
+  for (const auto& data : components) {
+    if (data.averagedAcceptance || data.conditional != reference.conditional ||
+        data.exact.empty() || data.fit.empty() ||
+        FaultCountGrid(data.exact) != FaultCountGrid(reference.exact) ||
+        FaultCountGrid(data.fit) != FaultCountGrid(reference.fit) ||
+        !SameProbabilityTable(data.probability, reference.probability)) return false;
+    if (reference.conditional && !SameProbabilityTable(data.acceptance, reference.acceptance)) return false;
   }
-  return hasAggregatableSeries;
+  return true;
 }
 
 void AggregateCompositeFaultCountMaps(

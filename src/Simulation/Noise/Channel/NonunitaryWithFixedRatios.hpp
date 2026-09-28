@@ -99,8 +99,7 @@ class NonunitaryWithFixedRatios : public ChannelBase {
     /// @param numQubits Channel arity.
     /// @return Channel strength that yields @p targetInfidelity.
     ////////////////////////////////////////////////////////////
-    double ComputeChannelStrengthAtTargetAverageInfidelity(double targetInfidelity, std::size_t numQubits)
-        const override;
+    double ComputeChannelStrengthAtTargetAverageInfidelity(double targetInfidelity, std::size_t numQubits) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Converts configured AVG values directly to canonical WRST infidelity.
@@ -110,8 +109,7 @@ class NonunitaryWithFixedRatios : public ChannelBase {
     /// @param physicalMetric Canonical physical metric identifier.
     /// @return Canonical WRST channel infidelity.
     ////////////////////////////////////////////////////////////
-    double ResolveChannelInfidelity(double noiseParameter, std::size_t numQubits, const std::string& physicalMetric)
-        const override;
+    double ResolveChannelInfidelity(double noiseParameter, std::size_t numQubits, const std::string& physicalMetric) const override;
 
   private:
     ////////////////////////////////////////////////////////////

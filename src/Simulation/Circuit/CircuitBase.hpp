@@ -102,8 +102,7 @@ class CircuitBase {
     ////////////////////////////////////////////////////////////
     void Setup(
         const std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
-        const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>&
-            initalStateObservableConfigs,
+        const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>& initalStateObservableConfigs,
         bool noisyLogicalInitialization,
         bool noisyLogicalObservables,
         const std::string& simulatorIdentifier,

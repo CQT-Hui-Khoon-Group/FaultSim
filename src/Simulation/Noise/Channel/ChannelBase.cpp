@@ -418,56 +418,73 @@ const KrausMap& ChannelBase::GetQuestKrausMap(const double channelInfidelity, co
   return *cachedMapsForQubitCount.at(infidelityLane);
 }
 
-const CompMatr& ChannelBase::GetQuestCompMatr(const double channelInfidelity, const std::size_t numQubits) const {
+const std::vector<std::shared_ptr<CompMatr>>& ChannelBase::GetQuestKrausMatrices(
+    const double channelInfidelity,
+    const std::size_t numQubits) const {
   const std::int64_t infidelityLane = QuantizeDouble(channelInfidelity);
-  auto& cachedMatricesForQubitCount = cachedQuestCompMatrs[numQubits];
-  if (cachedMatricesForQubitCount.contains(infidelityLane)) {
-    return *cachedMatricesForQubitCount.at(infidelityLane);
+  auto& cachedMatrices = cachedQuestKrausMatrices[numQubits];
+  if (cachedMatrices.contains(infidelityLane)) {
+    return cachedMatrices.at(infidelityLane);
   }
-
   if (!isQuESTEnvInit()) {
     initQuESTEnv();
   }
-  const auto krausOperators = GetKrausOperators(channelInfidelity, numQubits);
-  if (krausOperators.size() != 1) {
-    throw std::runtime_error("ChannelBase::GetQuestCompMatr: unitary channels must provide exactly one Kraus operator");
+  if (numQubits == 0 || numQubits >= std::numeric_limits<int>::digits) {
+    throw std::overflow_error("ChannelBase::GetQuestKrausMatrices: invalid target count");
   }
-
-  constexpr std::size_t maxShiftQubits = std::numeric_limits<int>::digits;
-  if (numQubits == 0 || numQubits >= maxShiftQubits) {
-    throw std::overflow_error("ChannelBase::GetQuestCompMatr: numQubits exceeds QuEST matrix integer range.");
-  }
-  const int questNumQubits = CheckedIntegerCast<int>(numQubits, "ChannelBase::GetQuestCompMatr qubit count");
+  const int questNumQubits = CheckedIntegerCast<int>(numQubits, "QuEST Kraus target count");
   const int dimension = 1 << questNumQubits;
-  const Eigen::MatrixXcd& unitary = krausOperators.front();
-  if (unitary.rows() != dimension || unitary.cols() != dimension) {
-    throw std::invalid_argument(
-        "ChannelBase::GetQuestCompMatr: unitary dimension mismatch for " + std::to_string(numQubits) + " qubits");
+  const auto krausOperators = GetKrausOperators(channelInfidelity, numQubits);
+  if (krausOperators.empty()) {
+    throw std::runtime_error("ChannelBase::GetQuestKrausMatrices: empty channel");
   }
-
-  CompMatr matrix = createCompMatr(questNumQubits);
-  std::vector<std::vector<qcomp>> values(dimension, std::vector<qcomp>(dimension));
-  for (int row = 0; row < dimension; row++) {
-    for (int col = 0; col < dimension; col++) {
-      values[row][col] = qcomp(unitary(row, col).real(), unitary(row, col).imag());
+  Eigen::MatrixXcd completeness = Eigen::MatrixXcd::Zero(dimension, dimension);
+  for (const auto& op : krausOperators) {
+    if (op.rows() != dimension || op.cols() != dimension) {
+      throw std::runtime_error("ChannelBase::GetQuestKrausMatrices: operator dimension mismatch");
     }
+    for (Eigen::Index i = 0; i < op.size(); ++i) {
+      if (!IsFiniteDistributionDouble(op.data()[i].real()) || !IsFiniteDistributionDouble(op.data()[i].imag())) {
+        throw std::runtime_error("ChannelBase::GetQuestKrausMatrices: nonfinite operator");
+      }
+    }
+    completeness.noalias() += op.adjoint() * op;
   }
-  setCompMatr(matrix, values);
+  const double residual = (completeness - Eigen::MatrixXcd::Identity(dimension, dimension)).norm();
+  if (!IsFiniteDistributionDouble(residual) || residual > 1e-10) {
+    throw std::runtime_error("ChannelBase::GetQuestKrausMatrices: channel is not trace preserving");
+  }
+  std::vector<QuestCompMatrPtr> matrices;
+  matrices.reserve(krausOperators.size());
+  for (const auto& op : krausOperators) {
+    auto matrix = QuestCompMatrPtr(new CompMatr(createCompMatr(questNumQubits)), [](CompMatr* value) {
+      destroyCompMatr(*value);
+      delete value;
+    });
+    std::vector<std::vector<qcomp>> values(dimension, std::vector<qcomp>(dimension));
+    for (int row = 0; row < dimension; ++row) {
+      for (int col = 0; col < dimension; ++col) {
+        values[row][col] = qcomp(op(row, col).real(), op(row, col).imag());
+      }
+    }
+    setCompMatr(*matrix, values);
+    matrices.push_back(std::move(matrix));
+  }
+  return cachedMatrices.emplace(infidelityLane, std::move(matrices)).first->second;
+}
 
-  cachedMatricesForQubitCount[infidelityLane] =
-      std::shared_ptr<CompMatr>(new CompMatr(matrix), [](CompMatr* questMatrix) {
-        if (questMatrix != nullptr) {
-          destroyCompMatr(*questMatrix);
-          delete questMatrix;
-        }
-      });
-  return *cachedMatricesForQubitCount.at(infidelityLane);
+const CompMatr& ChannelBase::GetQuestCompMatr(const double channelInfidelity, const std::size_t numQubits) const {
+  const auto& operators = GetQuestKrausMatrices(channelInfidelity, numQubits);
+  if (operators.size() != 1) {
+    throw std::runtime_error("ChannelBase::GetQuestCompMatr: expected one Kraus operator");
+  }
+  return *operators.front();
 }
 
 void ChannelBase::ClearKrausCaches() const {
   cachedKrausOperators.clear();
   cachedQuestKrausMaps.clear();
-  cachedQuestCompMatrs.clear();
+  cachedQuestKrausMatrices.clear();
 }
 
 Eigen::MatrixXd ChannelBase::GetPauliTransferMatrix(double channelInfidelity, std::size_t numQubits) const {

@@ -45,8 +45,7 @@ inline const std::unordered_map<std::string, std::string> INVERSE_CLIFFORD_OPERA
 /// These expansions mirror @c SimulatorBase call order and are intended for frame/syndrome
 /// bookkeeping, not for changing the physical operation labels used by encoded circuits.
 ////////////////////////////////////////////////////////////
-inline const std::unordered_map<std::string, std::vector<std::string>>
-    CLIFFORD_PRIMITIVE_EXECUTION_EXPANSIONS_ALL_QUBITS = {
+inline const std::unordered_map<std::string, std::vector<std::string>> CLIFFORD_PRIMITIVE_EXECUTION_EXPANSIONS_ALL_QUBITS = {
         {"I", {}},
         {"X", {"X"}},
         {"Y", {"Y"}},

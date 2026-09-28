@@ -15,6 +15,7 @@
 #define NONE_HPP
 
 #include <Simulation/Encoding/EncodingBase.hpp>
+#include <Simulation/Numerics/FidelityFitting.hpp>
 
 ////////////////////////////////////////////////////////////
 /// @class None
@@ -28,6 +29,19 @@
 ////////////////////////////////////////////////////////////
 class None : public EncodingBase {
   public:
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Gets the encoding's configured-estimator fidelity model and paired uncertainty.
+    ///
+    /// Uses a zero-tail stretched exponential, not a synthetic endpoint anchor.
+    ///
+    /// @param args Normalized encoding arguments.
+    /// @param request Constituent estimator observations and structural fit metadata.
+    /// @return Owned predictor and cross-k paired uncertainty draws.
+    ////////////////////////////////////////////////////////////
+    static FidelityPredictor GetFidelityPredictor(
+        const std::string& args, const FidelityFitRequest& request);
+
     ////////////////////////////////////////////////////////////
     /// @copydoc EncodingBase::TraceFaultConfiguration
     ////////////////////////////////////////////////////////////
@@ -69,8 +83,7 @@ class None : public EncodingBase {
     /// @return Accepted trial data keyed by decoder then circuit/observable configuration (always
     ///         the native entry for None); the rejected map is empty.
     ////////////////////////////////////////////////////////////
-    EncodingRunResult Run(Noise& noise, Decoding& decoding, const std::string& simulatorIdentifier = "StabilizerState")
-        override;
+    EncodingRunResult Run(Noise& noise, Decoding& decoding, const std::string& simulatorIdentifier = "StabilizerState") override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Builds the None-encoded circuit batches from `logicalCircuit`.

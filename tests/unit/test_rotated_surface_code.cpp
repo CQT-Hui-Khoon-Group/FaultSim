@@ -2526,7 +2526,8 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelMemoryWrsGeneratesFaultOutcomesForPlu
       {"MWPM"},
       "StabilizerState",
       true);
-  Noise noise("Depolarizing", noiseRange);
+  const auto& noise = memory.noise;
+  ASSERT_FALSE(noise.localization().GetEncodedLocalizedSchedule().empty());
   const PauliEigenstate plusX{{{0, 0}, {'X', true}}};
   const auto& rotatedEncoding = dynamic_cast<const ErrorCorrectionCodeBase&>(memory.encoding());
   EXPECT_NO_THROW({

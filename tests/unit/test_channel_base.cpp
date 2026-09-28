@@ -17,6 +17,7 @@
 ////////////////////////////////////////////////////////////
 
 #include <Simulation/Noise/Channel/AmplitudeDamping.hpp>
+#include <Simulation/Noise/Channel/Channel.hpp>
 #include <Simulation/Noise/Channel/ChannelBase.hpp>
 #include <Simulation/Noise/Channel/ChannelCalculations.hpp>
 #include <Simulation/Noise/Channel/Depolarizing.hpp>
@@ -1243,4 +1244,29 @@ TEST_F(ChannelBaseTest, AmplitudeDampingWeakRestrictedDistributionRetainsSupport
     sparseReconstruction += weight * basis.at(label);
   }
   EXPECT_TRUE(sparseTargetPTM.isApprox(sparseReconstruction, 1e-10));
+}
+
+////////////////////////////////////////////////////////////
+/// @brief QuEST Kraus caches preserve ordering, separate arities and retain shared ownership.
+////////////////////////////////////////////////////////////
+TEST_F(ChannelBaseTest, QuestKrausMatricesCacheAndOwnership) {
+  Channel channel("AmplitudeDamping", {0.1, 0.2, 2});
+  const auto operators = channel().GetQuestKrausMatrices(0.1, 1);
+  ASSERT_EQ(operators.size(), 2U);
+  EXPECT_EQ(operators.front().get(), channel().GetQuestKrausMatrices(0.1, 1).front().get());
+  EXPECT_NE(operators.front().get(), channel().GetQuestKrausMatrices(0.2, 1).front().get());
+  EXPECT_EQ(channel().GetQuestKrausMatrices(0.1, 2).size(), 4U);
+  EXPECT_THROW(channel().GetQuestCompMatr(0.1, 1), std::runtime_error);
+  EXPECT_THROW(channel().GetQuestKrausMatrices(0.1, 0), std::overflow_error);
+  Channel copy(channel);
+  channel().ClearKrausCaches();
+  EXPECT_EQ(operators.front().get(), copy().GetQuestKrausMatrices(0.1, 1).front().get());
+  EXPECT_NE(operators.front().get(), channel().GetQuestKrausMatrices(0.1, 1).front().get());
+  Qureg state = createQureg(1);
+  initZeroState(state);
+  leftapplyCompMatr(state, std::vector<int>{0}, *operators.front());
+  EXPECT_NEAR(calcTotalProb(state), 1.0, 1e-12);
+  destroyQureg(state);
+  Channel unitary("Unitary(Z)", {0.1, 0.1, 1});
+  EXPECT_EQ(&unitary().GetQuestCompMatr(0.1, 1), unitary().GetQuestKrausMatrices(0.1, 1).front().get());
 }

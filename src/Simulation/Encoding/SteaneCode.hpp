@@ -15,6 +15,7 @@
 #define STEANE_CODE_HPP
 
 #include <Simulation/Simulator/PauliFrame.hpp>
+#include <Simulation/Numerics/FidelityFitting.hpp>
 
 #include <array>
 #include <cstddef>
@@ -195,6 +196,19 @@ struct SteanePauliString {
 ////////////////////////////////////////////////////////////
 class SteaneCode : public ErrorCorrectionCodeBase {
   public:
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Gets the encoding's configured-estimator fidelity model and paired uncertainty.
+    ///
+    /// Retains the existing logistic model, endpoint policy and correction constraints.
+    ///
+    /// @param args Normalized encoding arguments.
+    /// @param request Constituent estimator observations and structural fit metadata.
+    /// @return Owned predictor and cross-k paired uncertainty draws.
+    ////////////////////////////////////////////////////////////
+    static FidelityPredictor GetFidelityPredictor(
+        const std::string& args, const FidelityFitRequest& request);
+
     ////////////////////////////////////////////////////////////
     /// @brief Adds code-specific physical geometry to the diagnostic circuit description.
     ///
@@ -246,11 +260,23 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     void EncodeCircuit(Noise& noise) override;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Resets detector construction before preparing a new circuit configuration.
+    ///
+    /// Initialization can be repeated on a live object when loading replay setup.
+    /// Previous layout offsets and syndrome records must not enter the new model.
+    ///
+    /// @param noise Noise scheme used by the subsequent encoding steps.
+    ////////////////////////////////////////////////////////////
+    void Setup(Noise& noise) override;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Prepares the encoded stabilizer state for a logical initialization.
     ///
     /// Resets each data block, measures CSS checks, and applies projection corrections.
     /// Y preparation starts from an X product state and ends with transversal St.
     /// Replaces initialization syndrome records and updates the expected frame.
+    /// A fixed ideal-preparation seed preserves measurements and cycle offsets on reload;
+    /// noisy executions retain their independent per-trial seeds.
     ///
     /// @param initializationState Pauli eigenstate label per logical coordinate.
     /// @param noise Passed to syndrome builders; ideal preparation uses one round of each type.
@@ -341,8 +367,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     /// @param logicalBlockId Logical block index.
     /// @return Six measured signs; entries without a matching record remain zero.
     ////////////////////////////////////////////////////////////
-    std::array<std::int8_t, 6> ReadLatestBodySyndromeParitySigns(const Simulator& state, std::size_t logicalBlockId)
-        const;
+    std::array<std::int8_t, 6> ReadLatestBodySyndromeParitySigns(const Simulator& state, std::size_t logicalBlockId) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Measured parity signs for the CSS initialization syndrome round (@c roundIndex @c -1).
@@ -353,8 +378,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     /// @param logicalBlockId Logical block index.
     /// @return Six measured initialization signs; missing records leave zero entries.
     ////////////////////////////////////////////////////////////
-    std::array<std::int8_t, 6> ReadInitializationSyndromeParitySigns(const Simulator& state, std::size_t logicalBlockId)
-        const;
+    std::array<std::int8_t, 6> ReadInitializationSyndromeParitySigns(const Simulator& state, std::size_t logicalBlockId) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns predicted initialization signs for the first logical block.
@@ -876,8 +900,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     /// @param logicalBlockId Encoded block index.
     /// @return Signed Pauli on physical data-qubit coordinates.
     ////////////////////////////////////////////////////////////
-    PauliOperator PauliOperatorFromSteanePauliString(const SteanePauliString& blockPauli, std::size_t logicalBlockId)
-        const;
+    PauliOperator PauliOperatorFromSteanePauliString(const SteanePauliString& blockPauli, std::size_t logicalBlockId) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Builds a canonical transversal logical Pauli for terminal readout.
@@ -931,8 +954,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     /// @param bodyState State before terminal readout.
     /// @param readoutState State after terminal readout.
     ////////////////////////////////////////////////////////////
-    void RecordTerminalRecoveryDiagnostic(Decoding& decoding, const Simulator& bodyState, const Simulator& readoutState)
-        const;
+    void RecordTerminalRecoveryDiagnostic(Decoding& decoding, const Simulator& bodyState, const Simulator& readoutState) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Expands terminal recovery adjoint action for one block-local Pauli.
@@ -1015,8 +1037,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     /// @param initialization Logical Pauli eigenstate specification.
     /// @return Terminal-recovered logical state fidelity.
     ////////////////////////////////////////////////////////////
-    double EvaluateRecoveredInitializationProjector(const Simulator& state, const PauliEigenstate& initialization)
-        const;
+    double EvaluateRecoveredInitializationProjector(const Simulator& state, const PauliEigenstate& initialization) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Appends transversal destructive measurement primitives for one logical block.

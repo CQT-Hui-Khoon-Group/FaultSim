@@ -357,8 +357,15 @@ void EncodingBase::EncodeCircuits(Noise& noise, const std::string& simulatorIden
   Setup(noise);
 
   if (!noisyInitalization) {
+    // Preparation may populate shared detector metadata. Keep its final context
+    // independent of hash-table insertion order, including after JSON reload.
+    std::vector<PauliEigenstate> initializations;
     for (const auto& [initState, obsConfigs] : circuitConfigurations) {
       (void)(obsConfigs);
+      initializations.push_back(initState);
+    }
+    std::sort(initializations.begin(), initializations.end());
+    for (const auto& initState : initializations) {
       if (!encodedIdealInitalizationStates.contains(initState)) {
         encodedIdealInitalizationStates.emplace(initState, EncodeState(initState, noise, simulatorIdentifier));
       }
@@ -393,6 +400,21 @@ bool EncodingBase::CheckDecoderSupport(const std::vector<std::string>& decoderId
 
 bool EncodingBase::DecoderPreservesCodeDistance(const std::string& decoderIdentifier) const {
   return distancePreservingDecoderIdentifiers.contains(decoderIdentifier);
+}
+
+std::set<char> EncodingBase::GetRelevantErrorTypes(const Noise& noise, const std::string& circuitIdentifier) const {
+  (void)noise;
+  (void)circuitIdentifier;
+  std::set<char> types;
+  for (const auto& [type, distance] : GetCorrectionCapacities()) {
+    (void)distance;
+    if (type == 'Y') {
+      types.insert({'X', 'Z'});
+    } else {
+      types.insert(type);
+    }
+  }
+  return types;
 }
 
 const std::vector<FaultEvent>& EncodingBase::GetFaultOutcomes(const Noise& noise, const std::string& circuitIdentifier)

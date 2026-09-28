@@ -3597,7 +3597,7 @@ TEST_F(MixedUnitaryChannelTest, FixedChannelCorpusMatchesIndependentWrst) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Diluted-unitary channels use density-matrix Kraus evolution and reject state-vector evolution.
+/// @brief Diluted-unitary channels support density-matrix evolution and normalized statevector trajectories.
 ////////////////////////////////////////////////////////////
 TEST_F(MixedUnitaryChannelTest, DilutedUnitaryBackendIntegration) {
   TestChannelImplementationsScopedResourcesPath scopedResources(
@@ -3623,11 +3623,11 @@ TEST_F(MixedUnitaryChannelTest, DilutedUnitaryBackendIntegration) {
     backendNoise.localization().ConstructNoiseMap(encoding, backendNoise);
 
     Simulator simulator(simulatorIdentifier, 1, std::mt19937(74012U));
-    if (simulatorIdentifier == "DensityMatrix") {
-      EXPECT_NO_THROW(simulator().Evolve({layout}, {}, backendNoise));
-    } else {
-      EXPECT_THROW(simulator().Evolve({layout}, {}, backendNoise), std::runtime_error);
-    }
+    ASSERT_NO_THROW(simulator().Evolve({layout}, {}, backendNoise));
+    EXPECT_NEAR(simulator().PeekPauliExpectation({false, {}}), 1.0, 1e-10);
+    const double expectation = simulator().PeekPauliExpectation({false, {{{0}, 'Z'}}});
+    EXPECT_TRUE(std::isfinite(expectation));
+    EXPECT_LE(std::abs(expectation), 1.0 + 1e-10);
   }
 }
 
@@ -3871,7 +3871,7 @@ TEST(StochasticStabilizerTest, TwoQubitFamilyRatiosAndZeroFamilies) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Stochastic stabilizer noise runs on stabilizer and density backends and rejects state vectors.
+/// @brief Stochastic stabilizer noise supports all backends, including normalized Kraus trajectories.
 ////////////////////////////////////////////////////////////
 TEST(StochasticStabilizerTest, BackendIntegration) {
   TestChannelImplementationsScopedResourcesPath scopedResources(
@@ -3897,11 +3897,11 @@ TEST(StochasticStabilizerTest, BackendIntegration) {
     backendNoise.localization().ConstructNoiseMap(encoding, backendNoise);
 
     Simulator simulator(simulatorIdentifier, 1, std::mt19937(95070U));
-    if (simulatorIdentifier == "StateVector") {
-      EXPECT_THROW(simulator().Evolve({layout}, {}, backendNoise), std::runtime_error);
-    } else {
-      EXPECT_NO_THROW(simulator().Evolve({layout}, {}, backendNoise));
-    }
+    ASSERT_NO_THROW(simulator().Evolve({layout}, {}, backendNoise));
+    EXPECT_NEAR(simulator().PeekPauliExpectation({false, {}}), 1.0, 1e-10);
+    const double expectation = simulator().PeekPauliExpectation({false, {{{0}, 'Z'}}});
+    EXPECT_TRUE(std::isfinite(expectation));
+    EXPECT_LE(std::abs(expectation), 1.0 + 1e-10);
   }
 }
 

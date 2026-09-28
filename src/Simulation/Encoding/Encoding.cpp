@@ -77,6 +77,17 @@ bool Encoding::CheckRejectionSupport(const std::string& encodingScheme) {
   return false;
 }
 
+std::function<double(std::size_t)> Encoding::GetAcceptancePredictor(
+    const std::string& encodingScheme,
+    const std::string& circuitConfig,
+    const std::vector<std::pair<std::size_t, double>>& successesByFaultCount,
+    const std::vector<std::pair<std::size_t, double>>& trialsByFaultCount) {
+  const auto [type, args] = ParseParameterizedIdentifier(ConstructEncodingIdentifier(encodingScheme));
+  if (type == "CliNR")
+    return CliNR::GetAcceptancePredictor(args, circuitConfig, successesByFaultCount, trialsByFaultCount);
+  return [](std::size_t) { return 1.0; };
+}
+
 std::vector<std::vector<double>> Encoding::AggregateData(
     const std::string& parentEncodingScheme,
     const std::string& circuitConfig,
@@ -143,6 +154,16 @@ EncodingBase& Encoding::operator()() {
     throw std::runtime_error("Encoding is not initialized.");
   }
   return *encodingBase;
+}
+
+FidelityPredictor Encoding::GetFidelityPredictor(
+    const std::string& encodingScheme, const FidelityFitRequest& request) {
+  const auto [type, args] = ParseParameterizedIdentifier(ConstructEncodingIdentifier(encodingScheme));
+  if (type == "CliNR") return CliNR::GetFidelityPredictor(args, request);
+  if (type == "None") return None::GetFidelityPredictor(args, request);
+  if (type == "SteaneCode") return SteaneCode::GetFidelityPredictor(args, request);
+  if (type == "RotatedSurfaceCode") return RotatedSurfaceCode::GetFidelityPredictor(args, request);
+  throw std::invalid_argument("Encoding::GetFidelityPredictor: unsupported encoding: " + type);
 }
 
 const EncodingBase& Encoding::operator()() const {

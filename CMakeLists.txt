@@ -183,7 +183,25 @@ set(CMAKE_BUILD_TYPE "Release" CACHE STRING "" FORCE)
 FetchContent_GetProperties(scip_fc)
 if(NOT scip_fc_POPULATED)
   FetchContent_Populate(scip_fc)
+  # SCIP configures missing SoPlex in a separate CMake process. Forward the
+  # selected compilers so that its C++ runtime matches FaultSim's runtime.
+  foreach(_compiler IN ITEMS CC CXX)
+    set(_saved_${_compiler}_defined FALSE)
+    if(DEFINED ENV{${_compiler}})
+      set(_saved_${_compiler}_defined TRUE)
+      set(_saved_${_compiler} "$ENV{${_compiler}}")
+    endif()
+  endforeach()
+  set(ENV{CC} "${CMAKE_C_COMPILER}")
+  set(ENV{CXX} "${CMAKE_CXX_COMPILER}")
   add_subdirectory("${scip_fc_SOURCE_DIR}" "${scip_fc_BINARY_DIR}" EXCLUDE_FROM_ALL)
+  foreach(_compiler IN ITEMS CC CXX)
+    if(_saved_${_compiler}_defined)
+      set(ENV{${_compiler}} "${_saved_${_compiler}}")
+    else()
+      unset(ENV{${_compiler}})
+    endif()
+  endforeach()
 endif()
 set(FAULTSIM_SCIP_TARGET "")
 if(TARGET libscip)
@@ -316,7 +334,8 @@ target_sources(FaultSimLib PRIVATE ${CMAKE_SOURCE_DIR}/cmake/FastPng.cpp)
 target_link_libraries(FaultSimLib PRIVATE PNG::PNG)
 target_include_directories(FaultSimLib PRIVATE ${CMAKE_SOURCE_DIR}/cmake)
 
-# Preserve finite-value checks in plot generation, decoder probabilities, and fitting.
+# Preserve finite-value checks in plotting, decoding, fitting, and bounded sampling.
+# Structural noise-support certification also requires reliable exact-zero comparisons.
 # Fitting also requires small projected losses to survive arithmetic reassociation.
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
   set_source_files_properties(
@@ -326,6 +345,9 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
     "${CMAKE_SOURCE_DIR}/src/Simulation/Decoding/MWPM.cpp"
     "${CMAKE_SOURCE_DIR}/src/Simulation/Experiment/Experiment.cpp"
     "${CMAKE_SOURCE_DIR}/src/Simulation/Experiment/ExperimentHelpers.cpp"
+    "${CMAKE_SOURCE_DIR}/src/Simulation/Numerics/Statistics.cpp"
+    "${CMAKE_SOURCE_DIR}/src/Simulation/Numerics/FidelityFitting.cpp"
+    "${CMAKE_SOURCE_DIR}/src/Simulation/Encoding/ErrorCorrectionCodeBase.cpp"
     PROPERTIES COMPILE_OPTIONS "-fno-fast-math"
   )
 endif()

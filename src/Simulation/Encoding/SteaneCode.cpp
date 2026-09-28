@@ -1063,6 +1063,14 @@ std::vector<CircuitLayout> SteaneCode::EncodeLogicalOperation(
   throw std::invalid_argument("SteaneCode::EncodeLogicalOperation: Invalid logical operation: " + logicalOperation);
 }
 
+void SteaneCode::Setup(Noise& noise) {
+  (void)noise;
+  encodedLayoutStepCounter = 0;
+  syndromeMeasurementRecords.clear();
+  detectors.clear();
+  bodySyndromeCycleBindingComplete = false;
+}
+
 void SteaneCode::EncodeCircuit(Noise& noise) {
   phenomenologicalAbsoluteSyndromeDetectors = noise.localization().RequiresFaultTolerance();
   useRoundToRoundSyndromeDetectors = (!phenomenologicalAbsoluteSyndromeDetectors);
@@ -1335,6 +1343,10 @@ Simulator SteaneCode::EncodeState(
   const std::uint64_t numEncodedQubits =
       ((encodedQubitCount > 0) ? encodedQubitCount : static_cast<std::uint64_t>(logicalQubits.size() * 11));
   Simulator encodedState(simulatorIdentifier, numEncodedQubits);
+  // Ideal projection is corrected into the requested code state. Reproduce its
+  // measurement history and correction-cycle count when reconstructing replay;
+  // RunImpl separately seeds each noisy trial from its recorded trial seed.
+  encodedState.ReseedMeasurementRNG(0);
   if (preparationRecord) {
     encodedState().SetExecutionRecord(preparationRecord);
   }
@@ -2510,4 +2522,10 @@ double ClampNear(const double value, const double lower, const double upper) {
 
 bool SteaneCode::UsesReadoutParityFaultModel() const {
   return true;
+}
+
+FidelityPredictor SteaneCode::GetFidelityPredictor(
+    const std::string& args, const FidelityFitRequest& request) {
+  (void)args;
+  return GetLogisticFidelityPredictor(request);
 }

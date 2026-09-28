@@ -7,6 +7,8 @@
 /// helpers share statistical conventions with collation and seeded replay.
 /// Implements distribution validation, shared scaling metadata, and bounded logistic
 /// objectives with analytic derivatives for constituent-specific fault-count fits.
+/// Shape-information checks and constrained Gaussian sampling propagate uncertainty
+/// while retaining the physical bounds and validating chain diagnostics.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -379,6 +381,26 @@ void AccumulateExperimentStats(
   stats.totalNumTrials += trialCountContribution;
   stats.totalExpectationSum += trialExpectation * trialCountContribution;
   stats.totalConfigurationAttempts += configurationAttemptContribution;
+  if (trialCountContribution > 0.0) {
+    stats.minimumTrialExpectation = std::min(stats.minimumTrialExpectation, trialExpectation);
+    stats.maximumTrialExpectation = std::max(stats.maximumTrialExpectation, trialExpectation);
+  }
+}
+
+std::optional<double> GetConstantTrialExpectation(const ExperimentStats& stats) {
+  if (stats.totalNumTrials > 0.0 && stats.minimumTrialExpectation == stats.maximumTrialExpectation &&
+      (std::bit_cast<std::uint64_t>(stats.minimumTrialExpectation) & 0x7ff0000000000000ULL) != 0x7ff0000000000000ULL) {
+    return stats.minimumTrialExpectation;
+  }
+  return std::nullopt;
+}
+
+std::tuple<double, double, double, double> ComputeNISEstimators(const ExperimentStats& stats, double confidenceLevel) {
+  if (const auto constant = GetConstantTrialExpectation(stats)) {
+    return {*constant, 0.0, *constant, *constant};
+  }
+  return ComputeNISEstimators(stats.totalWeightSum, stats.totalWeightExpectSum, stats.totalSqrWeightExpectSum,
+                              stats.totalSqrWeightSqrExpectSum, stats.totalSqrWeightSum, confidenceLevel);
 }
 
 void WriteExperimentStatsToFile(const std::filesystem::path& path, const ExperimentStats& data) {
@@ -395,6 +417,8 @@ void WriteExperimentStatsToFile(const std::filesystem::path& path, const Experim
   fout.write(reinterpret_cast<const char*>(&data.totalNumTrials), sizeof(double));
   fout.write(reinterpret_cast<const char*>(&data.totalExpectationSum), sizeof(double));
   fout.write(reinterpret_cast<const char*>(&data.totalConfigurationAttempts), sizeof(double));
+  fout.write(reinterpret_cast<const char*>(&data.minimumTrialExpectation), sizeof(double));
+  fout.write(reinterpret_cast<const char*>(&data.maximumTrialExpectation), sizeof(double));
 }
 
 ExperimentStats ReadExperimentStatsFromFile(const std::filesystem::path& path) {
@@ -403,12 +427,9 @@ ExperimentStats ReadExperimentStatsFromFile(const std::filesystem::path& path) {
     throw std::runtime_error("ReadExperimentStatsFromFile - Failed to open file: " + path.string());
   }
 
-  constexpr std::uintmax_t legacyBatchStatsFileSize = 6 * sizeof(double);
-  constexpr std::uintmax_t legacyConfigurationAttemptStatsFileSize = 7 * sizeof(double);
-  constexpr std::uintmax_t currentStatsFileSize = 8 * sizeof(double);
+  constexpr std::uintmax_t currentStatsFileSize = 10 * sizeof(double);
   const std::uintmax_t statsFileSize = std::filesystem::file_size(path);
-  if (statsFileSize != legacyBatchStatsFileSize && statsFileSize != legacyConfigurationAttemptStatsFileSize &&
-      statsFileSize != currentStatsFileSize) {
+  if (statsFileSize != currentStatsFileSize) {
     throw std::runtime_error("ReadExperimentStatsFromFile - Unexpected stats file size: " + path.string());
   }
 
@@ -419,15 +440,10 @@ ExperimentStats ReadExperimentStatsFromFile(const std::filesystem::path& path) {
   fin.read(reinterpret_cast<char*>(&data.totalSqrWeightExpectSum), sizeof(double));
   fin.read(reinterpret_cast<char*>(&data.totalSqrWeightSqrExpectSum), sizeof(double));
   fin.read(reinterpret_cast<char*>(&data.totalNumTrials), sizeof(double));
-  if (statsFileSize == legacyBatchStatsFileSize) {
-    data.totalExpectationSum = std::numeric_limits<double>::quiet_NaN();
-  } else if (statsFileSize == legacyConfigurationAttemptStatsFileSize) {
-    fin.read(reinterpret_cast<char*>(&data.totalConfigurationAttempts), sizeof(double));
-    data.totalExpectationSum = std::numeric_limits<double>::quiet_NaN();
-  } else if (statsFileSize == currentStatsFileSize) {
-    fin.read(reinterpret_cast<char*>(&data.totalExpectationSum), sizeof(double));
-    fin.read(reinterpret_cast<char*>(&data.totalConfigurationAttempts), sizeof(double));
-  }
+  fin.read(reinterpret_cast<char*>(&data.totalExpectationSum), sizeof(double));
+  fin.read(reinterpret_cast<char*>(&data.totalConfigurationAttempts), sizeof(double));
+  fin.read(reinterpret_cast<char*>(&data.minimumTrialExpectation), sizeof(double));
+  fin.read(reinterpret_cast<char*>(&data.maximumTrialExpectation), sizeof(double));
   return data;
 }
 
@@ -442,6 +458,10 @@ ExperimentStats SumExperimentStats(const std::vector<ExperimentStats>& stats) {
     total.totalNumTrials += stat.totalNumTrials;
     total.totalExpectationSum += stat.totalExpectationSum;
     total.totalConfigurationAttempts += stat.totalConfigurationAttempts;
+    if (stat.totalNumTrials > 0.0) {
+      total.minimumTrialExpectation = std::min(total.minimumTrialExpectation, stat.minimumTrialExpectation);
+      total.maximumTrialExpectation = std::max(total.maximumTrialExpectation, stat.maximumTrialExpectation);
+    }
   }
   return total;
 }
@@ -474,6 +494,8 @@ void WriteStratifiedRejectionResults(
       out.write(reinterpret_cast<const char*>(&stats.totalNumTrials), sizeof(double));
       out.write(reinterpret_cast<const char*>(&stats.totalExpectationSum), sizeof(double));
       out.write(reinterpret_cast<const char*>(&stats.totalConfigurationAttempts), sizeof(double));
+      out.write(reinterpret_cast<const char*>(&stats.minimumTrialExpectation), sizeof(double));
+      out.write(reinterpret_cast<const char*>(&stats.maximumTrialExpectation), sizeof(double));
     }
   }
 }
@@ -513,11 +535,8 @@ bool StratifiedResultsFileMatchesStatsValueCount(
 }
 
 std::size_t StratifiedResultsStatsValueCount(const std::filesystem::path& filename) {
-  if (StratifiedResultsFileMatchesStatsValueCount(filename, 8)) {
-    return 8;
-  }
-  if (StratifiedResultsFileMatchesStatsValueCount(filename, 7)) {
-    return 7;
+  if (StratifiedResultsFileMatchesStatsValueCount(filename, 10)) {
+    return 10;
   }
   throw std::runtime_error("ReadStratifiedRejectionResults: Unexpected stats file size: " + filename.string());
 }
@@ -530,7 +549,7 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> ReadStratifiedRej
   }
 
   std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> allResults;
-  const std::size_t statsValueCount = StratifiedResultsStatsValueCount(filename);
+  StratifiedResultsStatsValueCount(filename);
 
   std::size_t outerSize = 0;
   in.read(reinterpret_cast<char*>(&outerSize), sizeof(std::size_t));
@@ -554,13 +573,10 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> ReadStratifiedRej
       in.read(reinterpret_cast<char*>(&stats.totalSqrWeightExpectSum), sizeof(double));
       in.read(reinterpret_cast<char*>(&stats.totalSqrWeightSqrExpectSum), sizeof(double));
       in.read(reinterpret_cast<char*>(&stats.totalNumTrials), sizeof(double));
-      if (statsValueCount == 7) {
-        in.read(reinterpret_cast<char*>(&stats.totalConfigurationAttempts), sizeof(double));
-        stats.totalExpectationSum = std::numeric_limits<double>::quiet_NaN();
-      } else {
-        in.read(reinterpret_cast<char*>(&stats.totalExpectationSum), sizeof(double));
-        in.read(reinterpret_cast<char*>(&stats.totalConfigurationAttempts), sizeof(double));
-      }
+      in.read(reinterpret_cast<char*>(&stats.totalExpectationSum), sizeof(double));
+      in.read(reinterpret_cast<char*>(&stats.totalConfigurationAttempts), sizeof(double));
+      in.read(reinterpret_cast<char*>(&stats.minimumTrialExpectation), sizeof(double));
+      in.read(reinterpret_cast<char*>(&stats.maximumTrialExpectation), sizeof(double));
 
       allResults[lane][faultCount] = stats;
     }
@@ -591,7 +607,7 @@ void LogisticFixedAsymptotes(
   ordinate = EvaluateFixedAsymptoteLogistic(abscissa[0], asymptotes[0], asymptotes[1], coeffs[0], coeffs[1], coeffs[2]);
 }
 
-double ComputeFaultProbabilityScalingExponent(
+double GetFaultProbabilityScalingExponent(
     const std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>>& projectedFaultDistributions) {
   std::vector<double> logChannelInfidelities;
   std::vector<double> logExpectedFaultCounts;
@@ -602,7 +618,7 @@ double ComputeFaultProbabilityScalingExponent(
 
   for (const auto& [channelInfidelity, faultDistribution] : projectedFaultDistributions) {
     if (!std::isfinite(channelInfidelity) || channelInfidelity < 0.0) {
-      throw std::runtime_error("ComputeFaultProbabilityScalingExponent: invalid channel infidelity");
+      throw std::runtime_error("GetFaultProbabilityScalingExponent: invalid channel infidelity");
     }
     if (!(channelInfidelity > 0.0)) {
       continue;
@@ -612,13 +628,13 @@ double ComputeFaultProbabilityScalingExponent(
     double probabilitySum = 0.0;
     for (const auto& [faultCount, probability] : faultDistribution) {
       if (!std::isfinite(probability) || probability < 0.0) {
-        throw std::runtime_error("ComputeFaultProbabilityScalingExponent: invalid fault probability");
+        throw std::runtime_error("GetFaultProbabilityScalingExponent: invalid fault probability");
       }
       expectedFaultCount += faultCount * probability;
       probabilitySum += probability;
     }
     if (!std::isfinite(expectedFaultCount) || std::abs(probabilitySum - 1.0) > 1e-8) {
-      throw std::runtime_error("ComputeFaultProbabilityScalingExponent: distribution must be normalized");
+      throw std::runtime_error("GetFaultProbabilityScalingExponent: distribution must be normalized");
     }
     if (!(expectedFaultCount > 0.0)) {
       continue;
@@ -707,7 +723,6 @@ void BoundedLogisticFitContext::Evaluate(
   const double shiftB = parameters[0];
   const double scaleC = parameters[1];
   const double steepnessG = parameters[2];
-  const double logScaleC = std::log(scaleC);
 
   if (!std::isfinite(shiftB) || !std::isfinite(scaleC) || !std::isfinite(steepnessG) || scaleC <= 0.0 ||
       steepnessG <= 0.0) {
@@ -737,35 +752,13 @@ void BoundedLogisticFitContext::Evaluate(
          std::log((steepnessG - 1.0) / (steepnessG + 1.0)) / (steepnessG * steepnessG));
   }
 
-  ////////////////////////////////////////////////////////////
-  /// FidelityGradient takes a fault count shifted past the ideal low-fault region and its
-  /// evaluated, clamped fidelity. It returns derivatives in `{B, C, G}` order, with zeros
-  /// on inactive or clipped branches.
-  ////////////////////////////////////////////////////////////
-  const auto FidelityGradient = [&](double shiftedFaultCount, double fidelity) {
-    std::array<double, 3> gradient{};
-    const double transitionedFaultCount = shiftedFaultCount - shiftB;
-    if (transitionedFaultCount > 0.0 && fidelity > 0.0 && fidelity < 1.0) {
-      const double transitionPower = std::pow(transitionedFaultCount / scaleC, steepnessG);
-      if (std::isfinite(transitionPower)) {
-        const double slopeFactor =
-            (asymptoteTop - asymptoteBottom) * (transitionPower / (1.0 + transitionPower)) / (1.0 + transitionPower);
-        gradient = {
-            slopeFactor * (steepnessG / transitionedFaultCount),
-            slopeFactor * (steepnessG / scaleC),
-            -slopeFactor * (std::log(transitionedFaultCount) - logScaleC)};
-      }
-    }
-    return gradient;
-  };
-
   double dataObjective = 0.0;
   for (std::size_t rowIndex = 0; rowIndex < fitContext->faultCounts.size(); ++rowIndex) {
     const std::size_t faultCount = fitContext->faultCounts[rowIndex];
     const double fittedFidelity =
-        ((faultCount <= fitContext->shiftFaultCountLeft) ? fitContext->asymptoteTop
+        ((faultCount <= fitContext->idealFaultCount) ? fitContext->asymptoteTop
                                                          : EvaluateFixedAsymptoteLogistic(
-                                                               faultCount - fitContext->shiftFaultCountLeft,
+                                                               faultCount - fitContext->idealFaultCount,
                                                                fitContext->asymptoteTop,
                                                                fitContext->asymptoteBottom,
                                                                shiftB,
@@ -773,8 +766,8 @@ void BoundedLogisticFitContext::Evaluate(
                                                                steepnessG));
     const double residual = fittedFidelity - fitContext->observedFidelities[rowIndex];
     dataObjective += fitContext->squaredResidualWeights[rowIndex] * residual * residual;
-    if (jacobian && faultCount > shiftFaultCountLeft) {
-      const auto gradient = FidelityGradient(faultCount - shiftFaultCountLeft, fittedFidelity);
+    if (jacobian && faultCount > idealFaultCount) {
+      const auto gradient = GetLogisticGradient(*this, faultCount, Eigen::Vector3d(shiftB, scaleC, steepnessG));
       for (int column = 0; column < 3; ++column) {
         (*jacobian)[0][column] += 2.0 * squaredResidualWeights[rowIndex] * residual * gradient[column];
       }
@@ -785,14 +778,14 @@ void BoundedLogisticFitContext::Evaluate(
   const double transitionAmplitude = fitContext->asymptoteTop - fitContext->asymptoteBottom;
   if (fitContext->enforceEndpoint && (std::abs(transitionAmplitude) > std::numeric_limits<double>::epsilon())) {
     const double shiftedEndpoint =
-        ((fitContext->endpointFaultCount > fitContext->shiftFaultCountLeft)
-             ? fitContext->endpointFaultCount - fitContext->shiftFaultCountLeft
+        ((fitContext->endpointFaultCount > fitContext->idealFaultCount)
+             ? fitContext->endpointFaultCount - fitContext->idealFaultCount
              : 0.0);
     const double endpointFidelity = EvaluateFixedAsymptoteLogistic(
         shiftedEndpoint, fitContext->asymptoteTop, fitContext->asymptoteBottom, shiftB, scaleC, steepnessG);
     endpointExcess = std::clamp((endpointFidelity - fitContext->asymptoteBottom) / transitionAmplitude, 0.0, 1.0);
     if (jacobian && endpointExcess > 0.0 && endpointExcess < 1.0) {
-      const auto gradient = FidelityGradient(shiftedEndpoint, endpointFidelity);
+      const auto gradient = GetLogisticGradient(*this, endpointFaultCount, Eigen::Vector3d(shiftB, scaleC, steepnessG));
       for (int column = 0; column < 3; ++column) {
         (*jacobian)[2][column] = gradient[column] / transitionAmplitude / endpointExcessLimit;
       }
@@ -830,27 +823,143 @@ void ValidateConfidenceBandContainsMean(
 }
 
 bool InvertInformationMatrix(const Eigen::Matrix3d& information, Eigen::Matrix3d& covariance) {
-  double trace = 0.0;
-  for (Eigen::Index i = 0; i < 3; ++i) {
-    trace += std::max(0.0, information(i, i));
-  }
-  const double averageDiagonal = std::max(trace / 3.0, 1.0);
-  for (const double ridgeScale : {1e-10, 1e-9, 1e-8, 1e-7, 1e-6}) {
-    Eigen::Matrix3d regularized = information;
-    const double ridge = ridgeScale * averageDiagonal;
-    for (Eigen::Index i = 0; i < 3; ++i) {
-      regularized(i, i) += ridge;
+  covariance.setZero();
+  for (Eigen::Index i = 0; i < information.size(); ++i) {
+    if ((std::bit_cast<std::uint64_t>(information.data()[i]) & 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL) {
+      return false;
     }
-    const Eigen::FullPivLU<Eigen::Matrix3d> decomposition(regularized);
-    if (!decomposition.isInvertible()) {
+  }
+  if (!information.allFinite() || (information.diagonal().array() < 0.0).any()) {
+    return false;
+  }
+  Eigen::Vector3d scales = Eigen::Vector3d::Ones();
+  for (Eigen::Index i = 0; i < 3; ++i) {
+    if (information(i, i) > 0.0) {
+      scales[i] = 1.0 / std::sqrt(information(i, i));
+    }
+  }
+  const Eigen::Matrix3d normalized = scales.asDiagonal() *
+      (0.5 * (information + information.transpose())) * scales.asDiagonal();
+  Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> solver(normalized);
+  if (solver.info() != Eigen::Success) {
+    return false;
+  }
+  const double precisionFloor = 1e-12 * std::max(1.0, solver.eigenvalues().maxCoeff());
+  if (solver.eigenvalues().minCoeff() < -precisionFloor) {
+    return false;
+  }
+  covariance = scales.asDiagonal() * solver.eigenvectors() *
+      solver.eigenvalues().cwiseMax(precisionFloor).cwiseInverse().asDiagonal() *
+      solver.eigenvectors().transpose() * scales.asDiagonal();
+  covariance = (0.5 * (covariance + covariance.transpose())).eval();
+  return covariance.allFinite();
+}
+
+Eigen::Vector3d GetLogisticGradient(
+    const BoundedLogisticFitContext& context, std::size_t faultCount, const Eigen::Vector3d& parameters) {
+  const double x = static_cast<double>(faultCount) - context.idealFaultCount - parameters[0];
+  if (!(x > 0.0) || !(parameters[1] > 0.0) || !(parameters[2] > 0.0)) {
+    return Eigen::Vector3d::Zero();
+  }
+  const double logRatio = std::log(x / parameters[1]);
+  const double power = parameters[2] * logRatio;
+  const double e = std::exp(-std::abs(power));
+  const double fraction = (power >= 0.0 ? e / (1.0 + e) : 1.0 / (1.0 + e));
+  const double fidelity = context.asymptoteBottom +
+      (context.asymptoteTop - context.asymptoteBottom) * fraction;
+  if (!(fidelity > 0.0 && fidelity < 1.0)) {
+    return Eigen::Vector3d::Zero();
+  }
+  const double sensitivity = (context.asymptoteTop - context.asymptoteBottom) * e / ((1.0 + e) * (1.0 + e));
+  return Eigen::Vector3d(sensitivity * parameters[2] / x,
+                         sensitivity * parameters[2] / parameters[1], -sensitivity * logRatio);
+}
+
+Eigen::Matrix3d GetFitInformation(const LogisticFitResult& fit, std::size_t& informativeStrata) {
+  informativeStrata = 0;
+  Eigen::Matrix3d information = Eigen::Matrix3d::Zero();
+  const Eigen::Vector3d parameters(fit.shiftB, fit.scaleC, fit.steepnessG);
+  const Eigen::Vector3d scales = parameters.cwiseAbs().cwiseMax(1.0);
+  std::set<std::size_t> included;
+  for (std::size_t row = 0; row < fit.fittedFaultCounts.size(); ++row) {
+    const auto k = fit.fittedFaultCounts[row];
+    if ((fit.endpointAnchorAssumed && k == fit.endpointFaultCount) ||
+        !std::isfinite(fit.informationWeights.at(row)) || !(fit.informationWeights[row] > 0.0) ||
+        !included.insert(k).second) {
       continue;
     }
-    covariance = decomposition.inverse();
-    if (covariance.allFinite()) {
-      return true;
+    const Eigen::Vector3d gradient = GetLogisticGradient(fit.context, k, parameters);
+    if (!gradient.allFinite() || gradient.cwiseProduct(scales).norm() <= 1e-10) {
+      continue;
+    }
+    ++informativeStrata;
+    information.noalias() += fit.informationWeights[row] * gradient * gradient.transpose();
+  }
+  return information;
+}
+
+double GetMinimumFitShift(std::optional<std::size_t> correctableFaultCount, double scalingExponent) {
+  if (!std::isfinite(scalingExponent) || scalingExponent < 0.0) {
+    throw std::runtime_error("GetMinimumFitShift: invalid fault scaling exponent");
+  }
+  if (!correctableFaultCount || scalingExponent == 0.0) return 0.0;
+  const double targetOrder = *correctableFaultCount + 1.0;
+  if (targetOrder * (1.0 - scalingExponent) <= 1e-3) return 0.0;
+  return std::max(0.0, std::ceil(targetOrder / scalingExponent) - targetOrder);
+}
+
+std::pair<double, double> BoundedLogisticFitContext::GetConditionalParameterBounds(
+    std::size_t parameter, const Eigen::Vector3d& parameters) const {
+  if (parameter >= 3 || !parameters.allFinite()) {
+    throw std::runtime_error("GetConditionalParameterBounds: invalid coordinate or shape");
+  }
+  double lower = lowerBounds[parameter];
+  double upper = upperBounds[parameter];
+  const double b = parameters[0], c = parameters[1], g = parameters[2];
+  if (minimumScaleFactor > 0.0) {
+    if (parameter == 1) {
+      lower = std::max(lower, minimumScaleFactor * LogisticPeakSlope(g));
+    } else if (parameter == 2) {
+      // The calibrated domain G >= 1.9 is on the increasing branch of h(G).
+      if (lower < 1.9 || !std::isfinite(upper)) {
+        throw std::runtime_error("GetConditionalParameterBounds: unsupported width-constraint domain");
+      }
+      if (minimumScaleFactor * LogisticPeakSlope(lower) > c) {
+        throw std::runtime_error("GetConditionalParameterBounds: empty width interval");
+      }
+      if (minimumScaleFactor * LogisticPeakSlope(upper) > c) {
+        double lo = lower, hi = upper;
+        for (int i = 0; i < 64; ++i) {
+          const double mid = 0.5 * (lo + hi);
+          if (minimumScaleFactor * LogisticPeakSlope(mid) <= c) lo = mid;
+          else hi = mid;
+        }
+        upper = lo;
+      }
     }
   }
-  return false;
+  if (enforceEndpoint) {
+    if (!(endpointExcessLimit > 0.0 && endpointExcessLimit < 0.5)) {
+      throw std::runtime_error("GetConditionalParameterBounds: invalid endpoint excess");
+    }
+    const double endpoint = static_cast<double>(endpointFaultCount) - idealFaultCount;
+    const double logTail = std::log(1.0 / endpointExcessLimit - 1.0);
+    if (parameter == 0) {
+      upper = std::min(upper, endpoint - c * std::exp(logTail / g));
+    } else if (parameter == 1) {
+      upper = std::min(upper, (endpoint - b) * std::exp(-logTail / g));
+    } else {
+      const double ratio = (endpoint - b) / c;
+      if (!(ratio > 1.0)) {
+        throw std::runtime_error("GetConditionalParameterBounds: infeasible endpoint tail");
+      }
+      lower = std::max(lower, logTail / std::log(ratio));
+    }
+  }
+  if (!(lower < upper)) {
+    throw std::runtime_error("GetConditionalParameterBounds: empty conditional interval");
+  }
+  return {lower, upper};
 }
 
 bool IsResolvedFidelityEndpoint(double mean, double variance, double confidenceLevel, double convergenceThreshold) {
@@ -864,6 +973,216 @@ bool IsResolvedFidelityEndpoint(double mean, double variance, double confidenceL
   const double halfCI = NormalDistributionQuantile(confidenceLevel) * std::sqrt(variance);
   const double scale = std::max(std::min(mean, 1.0 - mean), CONVERGENCE_RELATIVE_FLOOR);
   return halfCI <= convergenceThreshold || (convergenceThreshold > 0.0 && halfCI / scale <= convergenceThreshold);
+}
+
+std::vector<Eigen::VectorXd> SampleBoundedFitParameters(
+    const Eigen::VectorXd& mean,
+    const Eigen::MatrixXd& covariance,
+    const Eigen::VectorXd& lowerBounds,
+    const Eigen::VectorXd& upperBounds,
+    bool boxOnly,
+    const std::function<std::pair<double, double>(std::size_t, const Eigen::VectorXd&)>& conditionalBounds,
+    std::size_t minimumSampleCount,
+    std::mt19937& rng) {
+  if (minimumSampleCount == 0 || mean.size() < 2 || covariance.rows() != mean.size() ||
+      covariance.cols() != mean.size() || lowerBounds.size() != mean.size() ||
+      upperBounds.size() != mean.size() || !conditionalBounds || !mean.allFinite() || !covariance.allFinite()) {
+    throw std::runtime_error("SampleBoundedFitParameters: invalid input");
+  }
+  const Eigen::MatrixXd symmetric = 0.5 * (covariance + covariance.transpose());
+  Eigen::LLT<Eigen::MatrixXd> decomposition(symmetric);
+  if (decomposition.info() != Eigen::Success) {
+    throw std::runtime_error("SampleConstrainedFitParameters: covariance is not positive definite");
+  }
+  const Eigen::MatrixXd precision = decomposition.solve(Eigen::MatrixXd::Identity(mean.size(), mean.size()));
+  const Eigen::MatrixXd directions = decomposition.matrixL();
+  std::array<Eigen::VectorXd, 4> current;
+  std::array<std::vector<Eigen::VectorXd>, 4> chains;
+  std::uniform_real_distribution<double> uniform(0.0, 1.0);
+  for (std::size_t chain = 0; chain < chains.size(); ++chain) {
+    bool initialized = false;
+    for (std::size_t attempt = 0; attempt < 4096 && !initialized; ++attempt) {
+      Eigen::VectorXd start = mean;
+      for (int coordinate = 0; coordinate < mean.size(); ++coordinate) {
+        if (coordinate == 1) continue;
+        const double lower = lowerBounds[coordinate];
+        const double upper = upperBounds[coordinate];
+        start[coordinate] = (std::isfinite(upper) ? lower + (upper - lower) * uniform(rng)
+            : SampleTruncatedNormal(mean[coordinate], std::sqrt(symmetric(coordinate, coordinate)), lower, upper, rng));
+      }
+      try {
+        const auto [lower, upper] = conditionalBounds(1, start);
+        start[1] = SampleTruncatedNormal(mean[1], std::sqrt(symmetric(1, 1)), lower, upper, rng);
+        for (int coordinate = 0; coordinate < mean.size(); ++coordinate) {
+          const auto interval = conditionalBounds(coordinate, start);
+          if (start[coordinate] < interval.first || start[coordinate] > interval.second) {
+            throw std::runtime_error("infeasible start");
+          }
+        }
+        current[chain] = start;
+        initialized = true;
+      } catch (const std::runtime_error&) {
+        // Initial points are proposals only; no infeasible point enters a chain.
+      }
+    }
+    if (!initialized) {
+      throw std::runtime_error("SampleConstrainedFitParameters: no feasible dispersed start");
+    }
+  }
+  const auto Sweep = [&](Eigen::VectorXd& value) {
+    if (boxOnly) {
+      // Box constraints stay linear in whitened coordinates. Conditional Gibbs
+      // along covariance-aligned directions avoids almost immobile B/C/G updates
+      // on narrow Gaussian ridges; the original parameter bounds remain exact.
+      for (int coordinate = 0; coordinate < mean.size(); ++coordinate) {
+        const Eigen::VectorXd direction = directions.col(coordinate);
+        double lower = -std::numeric_limits<double>::infinity();
+        double upper = std::numeric_limits<double>::infinity();
+        for (int axis = 0; axis < mean.size(); ++axis) {
+          if (direction[axis] == 0.0) continue;
+          const double a = (lowerBounds[axis] - value[axis]) / direction[axis];
+          const double b = (upperBounds[axis] - value[axis]) / direction[axis];
+          lower = std::max(lower, std::min(a, b));
+          upper = std::min(upper, std::max(a, b));
+        }
+        const double inverseVariance = direction.dot(precision * direction);
+        const double conditionalMean = -direction.dot(precision * (value - mean)) / inverseVariance;
+        value += direction * SampleTruncatedNormal(
+            conditionalMean, 1.0 / std::sqrt(inverseVariance), lower, upper, rng);
+      }
+      return;
+    }
+    for (int coordinate = 0; coordinate < mean.size(); ++coordinate) {
+      double conditionalMean = mean[coordinate];
+      for (int other = 0; other < mean.size(); ++other) {
+        if (other != coordinate) {
+          conditionalMean -= precision(coordinate, other) * (value[other] - mean[other]) /
+              precision(coordinate, coordinate);
+        }
+      }
+      const auto [lower, upper] = conditionalBounds(coordinate, value);
+      const double deviation = 1.0 / std::sqrt(precision(coordinate, coordinate));
+      if (uniform(rng) < 0.125) {
+        value[coordinate] = SampleTruncatedNormal(conditionalMean, deviation, lower, upper, rng);
+      } else {
+        // Ordered overrelaxation is a reversible conditional-Gibbs update: reflect
+        // the old value's rank among seven independent conditional draws and itself.
+        // It reduces random walks along correlated ridges without changing the target.
+        std::array<double, 8> candidates;
+        candidates[0] = value[coordinate];
+        std::size_t rank = 0;
+        for (std::size_t i = 1; i < candidates.size(); ++i) {
+          candidates[i] = SampleTruncatedNormal(conditionalMean, deviation, lower, upper, rng);
+          rank += (candidates[i] < value[coordinate]);
+        }
+        std::sort(candidates.begin(), candidates.end());
+        value[coordinate] = candidates[candidates.size() - 1U - rank];
+      }
+    }
+  };
+  for (auto& value : current) {
+    for (std::size_t warmup = 0; warmup < 1024; ++warmup) Sweep(value);
+  }
+  double worstRhat = 0.0, minimumEffective = 0.0, worstTailDifference = 0.0;
+  for (std::size_t length = 1024; length <= 1048576; length *= 2) {
+    for (std::size_t chain = 0; chain < chains.size(); ++chain) {
+      while (chains[chain].size() < length) {
+        Sweep(current[chain]);
+        chains[chain].push_back(current[chain]);
+      }
+    }
+    worstRhat = 1.0;
+    minimumEffective = std::numeric_limits<double>::infinity();
+    worstTailDifference = 0.0;
+    // Extend discarded warm-up with the run: fixed short warm-up can contaminate
+    // extreme quantiles long after the means agree on a highly correlated ridge.
+    const std::size_t retainedLength = length / 2;
+    for (int coordinate = 0; coordinate < mean.size(); ++coordinate) {
+      std::array<double, 8> means{}, variances{};
+      std::array<std::array<double, 2>, 8> tails{};
+      const std::size_t half = retainedLength / 2;
+      double totalBatchVariance = 0.0;
+      const std::size_t batchSize = std::max<std::size_t>(16, std::sqrt(half));
+      const std::size_t batches = half / batchSize;
+      for (std::size_t segment = 0; segment < 8; ++segment) {
+        std::vector<double> values;
+        values.reserve(half);
+        for (std::size_t i = 0; i < half; ++i) {
+          values.push_back(chains[segment / 2][retainedLength + (segment % 2) * half + i][coordinate]);
+        }
+        means[segment] = std::accumulate(values.begin(), values.end(), 0.0) / half;
+        for (const double value : values) variances[segment] += std::pow(value - means[segment], 2);
+        variances[segment] /= half - 1;
+        double batchVariance = 0.0;
+        for (std::size_t batch = 0; batch < batches; ++batch) {
+          const auto begin = values.begin() + batch * batchSize;
+          const double batchMean = std::accumulate(begin, begin + batchSize, 0.0) / batchSize;
+          batchVariance += std::pow(batchMean - means[segment], 2);
+        }
+        totalBatchVariance += batchSize * batchVariance / (batches - 1);
+        std::sort(values.begin(), values.end());
+        tails[segment] = {values[static_cast<std::size_t>(0.005 * (half - 1))],
+                          values[static_cast<std::size_t>(0.995 * (half - 1))]};
+      }
+      const double within = std::accumulate(variances.begin(), variances.end(), 0.0) / 8.0;
+      const double grand = std::accumulate(means.begin(), means.end(), 0.0) / 8.0;
+      double between = 0.0;
+      for (const double value : means) between += std::pow(value - grand, 2);
+      between *= static_cast<double>(half) / 7.0;
+      if (!(within > 0.0)) {
+        throw std::runtime_error("SampleConstrainedFitParameters: chain has no measurable variation");
+      }
+      worstRhat = std::max(worstRhat, std::sqrt((1.0 - 1.0 / half) + between / (half * within)));
+      minimumEffective = std::min(minimumEffective,
+          4.0 * retainedLength * within / std::max(within, totalBatchVariance / 8.0));
+      for (int tail = 0; tail < 2; ++tail) {
+        double first = 0.0, second = 0.0;
+        for (std::size_t chain = 0; chain < 4; ++chain) {
+          first += tails[2 * chain][tail] / 4.0;
+          second += tails[2 * chain + 1][tail] / 4.0;
+        }
+        worstTailDifference = std::max(worstTailDifference, std::abs(first - second) / std::sqrt(within));
+      }
+    }
+    if (worstRhat <= 1.03 && minimumEffective >= 2.0 * minimumSampleCount && worstTailDifference <= 0.15) {
+      std::vector<Eigen::VectorXd> draws;
+      draws.reserve(minimumSampleCount);
+      std::uniform_int_distribution<std::size_t> select(0, chains.size() * retainedLength - 1U);
+      std::set<std::size_t> selected;
+      while (draws.size() < minimumSampleCount) {
+        const std::size_t index = select(rng);
+        if (!selected.insert(index).second) continue;
+        const auto& value = chains[index / retainedLength][retainedLength + index % retainedLength];
+        draws.push_back(value);
+      }
+      // Uniform sampling without replacement preserves pairing without copying entire chains.
+      return draws;
+    }
+  }
+  std::ostringstream message;
+  message << "SampleConstrainedFitParameters: diagnostics failed (split Rhat=" << worstRhat
+          << ", effective draws=" << minimumEffective << ", tail drift=" << worstTailDifference
+          << "; mean=" << mean.transpose() << "; covariance=" << symmetric << ')';
+  throw std::runtime_error(message.str());
+}
+
+
+std::vector<std::array<double, 3>> SampleConstrainedFitParameters(
+    const Eigen::Vector3d& mean,
+    const Eigen::Matrix3d& covariance,
+    const BoundedLogisticFitContext& context,
+    std::size_t minimumSampleCount,
+    std::mt19937& rng) {
+  const auto draws = SampleBoundedFitParameters(
+      mean, covariance, context.lowerBounds, context.upperBounds,
+      context.minimumScaleFactor == 0.0 && !context.enforceEndpoint,
+      [&](std::size_t coordinate, const Eigen::VectorXd& value) {
+        return context.GetConditionalParameterBounds(coordinate, value);
+      }, minimumSampleCount, rng);
+  std::vector<std::array<double, 3>> result;
+  result.reserve(draws.size());
+  for (const auto& draw : draws) result.push_back({draw[0], draw[1], draw[2]});
+  return result;
 }
 
 std::optional<double> ComputeUnweightedFidelity(const ExperimentStats& stats) {
@@ -884,13 +1203,17 @@ int ClassifyFaultStratum(
     const double mean,
     const double variance,
     const double idealLogicalSuccess,
-    const bool canonicalEndpointOnly) {
+    const bool canonicalEndpointOnly,
+    const double confidenceLevel,
+    const double convergenceThreshold) {
   const double varianceTolerance = VARIANCE_GIVE_UP_CEILING;
   constexpr double pinTolerance = 1e-6;
   constexpr double idealTolerance = 1e-3;
   constexpr double highVarianceFraction = 0.25;
 
   const bool lowVariance = (variance < varianceTolerance);
+  if (!std::isfinite(mean) || !std::isfinite(variance) || variance < 0.0 || mean < 0.0 || mean > 1.0)
+    return 3;
   if (canonicalEndpointOnly) {
     const bool nearZero = (std::abs(mean) <= ANCHOR_MEAN_MATCH_TOLERANCE);
     const bool nearHalf = (std::abs(mean - 0.5) <= ANCHOR_MEAN_MATCH_TOLERANCE);
@@ -905,6 +1228,10 @@ int ClassifyFaultStratum(
   }
 
   const bool pinnedAtZeroOrOne = (mean < pinTolerance || mean > 1.0 - pinTolerance);
+  const double halfWidth = NormalDistributionQuantile(confidenceLevel) * std::sqrt(variance);
+  if (convergenceThreshold > 0.0 &&
+      halfWidth <= convergenceThreshold * std::max(std::abs(mean), std::abs(1.0 - mean)))
+    return pinnedAtZeroOrOne ? 1 : 2;
   if (lowVariance && pinnedAtZeroOrOne) {
     return 1;
   }

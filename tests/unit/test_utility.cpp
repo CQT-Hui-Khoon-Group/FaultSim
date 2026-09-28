@@ -1038,7 +1038,7 @@ TEST_F(UtilityTest, FileTimestampNonexistentFiles) {
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, WriteAndReadStratifiedRejectionResults) {
   std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> results;
-  results[QuantizeDouble(0.1)][1] = {1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0};
+  results[QuantizeDouble(0.1)][1] = {1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 0.25, 0.75};
   results[QuantizeDouble(0.1)][2] = {2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0};
   results[QuantizeDouble(0.2)][1] = {3.0, 6.0, 9.0, 12.0, 15.0, 18.0, 21.0, 24.0};
 
@@ -1059,13 +1059,15 @@ TEST_F(UtilityTest, WriteAndReadStratifiedRejectionResults) {
   EXPECT_DOUBLE_EQ(stats.totalNumTrials, 6.0);
   EXPECT_DOUBLE_EQ(stats.totalExpectationSum, 7.0);
   EXPECT_DOUBLE_EQ(stats.totalConfigurationAttempts, 8.0);
+  EXPECT_DOUBLE_EQ(stats.minimumTrialExpectation, 0.25);
+  EXPECT_DOUBLE_EQ(stats.maximumTrialExpectation, 0.75);
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify ExperimentStats binary I/O preserves every named statistics field.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, WriteAndReadExperimentStats) {
-  ExperimentStats data{1.1, 2.2, 3.3, 4.4, 5.5, 6.6, 7.7, 8.8};
+  ExperimentStats data{1.1, 2.2, 3.3, 4.4, 5.5, 6.6, 7.7, 8.8, 0.2, 0.9};
   std::filesystem::path filename = testDir / "tuple_data.bin";
 
   // Test WriteExperimentStatsToFile
@@ -1082,12 +1084,14 @@ TEST_F(UtilityTest, WriteAndReadExperimentStats) {
   EXPECT_DOUBLE_EQ(loaded.totalNumTrials, 6.6);
   EXPECT_DOUBLE_EQ(loaded.totalExpectationSum, 7.7);
   EXPECT_DOUBLE_EQ(loaded.totalConfigurationAttempts, 8.8);
+  EXPECT_DOUBLE_EQ(loaded.minimumTrialExpectation, 0.2);
+  EXPECT_DOUBLE_EQ(loaded.maximumTrialExpectation, 0.9);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Legacy cumulative stats retain attempts while marking the missing unweighted sum unavailable.
+/// @brief Statistics with a different record width require regeneration.
 ////////////////////////////////////////////////////////////
-TEST_F(UtilityTest, ReadLegacySevenValueExperimentStatsMapsConfigurationAttempts) {
+TEST_F(UtilityTest, RejectsOutdatedExperimentStats) {
   std::filesystem::path filename = testDir / "legacy_tuple_data.bin";
   const std::array<double, 7> legacyValues = {1.1, 2.2, 3.3, 4.4, 5.5, 6.6, 7.7};
   {
@@ -1098,17 +1102,13 @@ TEST_F(UtilityTest, ReadLegacySevenValueExperimentStatsMapsConfigurationAttempts
     }
   }
 
-  const auto loaded = ReadExperimentStatsFromFile(filename);
-  EXPECT_DOUBLE_EQ(loaded.totalWeightSum, 1.1);
-  EXPECT_DOUBLE_EQ(loaded.totalNumTrials, 6.6);
-  EXPECT_FALSE(ComputeUnweightedFidelity(loaded).has_value());
-  EXPECT_DOUBLE_EQ(loaded.totalConfigurationAttempts, 7.7);
+  EXPECT_THROW(ReadExperimentStatsFromFile(filename), std::runtime_error);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Legacy import records never expose a weighted expectation sum as an unweighted mean.
+/// @brief Imported statistics with a different record width require regeneration.
 ////////////////////////////////////////////////////////////
-TEST_F(UtilityTest, LegacyStratifiedResultsMarkUnweightedMeanUnavailable) {
+TEST_F(UtilityTest, RejectsOutdatedStratifiedResults) {
   const auto filename = testDir / "legacy_stratified_stats.bin";
   {
     std::ofstream out(filename, std::ios::binary);
@@ -1124,12 +1124,7 @@ TEST_F(UtilityTest, LegacyStratifiedResultsMarkUnweightedMeanUnavailable) {
     }
     ASSERT_TRUE(out.good());
   }
-  const auto results = ReadStratifiedRejectionResults(filename);
-  const auto& stats = results.at(QuantizeDouble(1e-3)).at(50);
-  EXPECT_DOUBLE_EQ(stats.totalWeightExpectSum, 0.25);
-  EXPECT_DOUBLE_EQ(stats.totalNumTrials, 2.0);
-  EXPECT_DOUBLE_EQ(stats.totalConfigurationAttempts, 20.0);
-  EXPECT_FALSE(ComputeUnweightedFidelity(stats).has_value());
+  EXPECT_THROW(ReadStratifiedRejectionResults(filename), std::runtime_error);
 }
 
 ////////////////////////////////////////////////////////////

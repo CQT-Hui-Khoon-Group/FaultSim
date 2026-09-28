@@ -20,9 +20,11 @@
 #define CLINR_HPP
 
 #include <cstddef>
+#include <Simulation/Numerics/FidelityFitting.hpp>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <optional>
 #include <random>
 #include <string>
@@ -58,6 +60,41 @@ class StabilizerState;
 ////////////////////////////////////////////////////////////
 class CliNR : public EncodingBase {
   public:
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Gets the encoding's configured-estimator fidelity model and paired uncertainty.
+    ///
+    /// Uses a zero-tail stretched exponential, not a synthetic endpoint anchor.
+    ///
+    /// @param args Normalized encoding arguments.
+    /// @param request Constituent estimator observations and structural fit metadata.
+    /// @return Owned predictor and cross-k paired uncertainty draws.
+    ////////////////////////////////////////////////////////////
+    static FidelityPredictor GetFidelityPredictor(
+        const std::string& args, const FidelityFitRequest& request);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Fits a bounded stretched-exponential acceptance curve from proposal counts.
+    ///
+    /// Uses c + (1-c) exp(-(k/scale)^shape), with a fitted floor in [0,1]
+    /// and shape in [0.1,5], for every channel and subcircuit count. The zero-fault
+    /// value is one. Sparse observations need not identify all three parameters;
+    /// deterministic multistart likelihood minimization supplies a point predictor,
+    /// not evidence that its extrapolated floor is known. No uncertainty is propagated.
+    ///
+    /// @param encodingArgs Resolved subcircuit count and stabilizer-set index.
+    /// @param circuitConfig Concrete constituent circuit identifier.
+    /// @param successesByFaultCount Accepted counts, keyed by fault count.
+    /// @param trialsByFaultCount Attempt counts with the same unique keys.
+    /// @return Non-increasing acceptance predictor bounded by zero and one.
+    /// @throws std::invalid_argument If counts are inconsistent or no positive-k observations exist.
+    ////////////////////////////////////////////////////////////
+    static std::function<double(std::size_t)> GetAcceptancePredictor(
+        const std::string& encodingArgs,
+        const std::string& circuitConfig,
+        const std::vector<std::pair<std::size_t, double>>& successesByFaultCount,
+        const std::vector<std::pair<std::size_t, double>>& trialsByFaultCount);
+
     ////////////////////////////////////////////////////////////
     /// @brief Enables exact conditional contributions for stabilizer execution (default true).
     ///
@@ -133,8 +170,7 @@ class CliNR : public EncodingBase {
     ////////////////////////////////////////////////////////////
     void Initialize(
         const std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
-        const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>&
-            initalStateObservableConfigs,
+        const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>& initalStateObservableConfigs,
         Noise& noise,
         bool noisyLogicalInitialization,
         bool noisyLogicalObservables,
@@ -172,8 +208,7 @@ class CliNR : public EncodingBase {
     /// @param simulatorIdentifier Backend used for the trial simulation.
     /// @return Accepted native trial data and every rejected fault configuration encountered.
     ////////////////////////////////////////////////////////////
-    EncodingRunResult Run(Noise& noise, Decoding& decoding, const std::string& simulatorIdentifier = "StabilizerState")
-        override;
+    EncodingRunResult Run(Noise& noise, Decoding& decoding, const std::string& simulatorIdentifier = "StabilizerState") override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Encodes a single circuit for the CliNR encoding scheme.
@@ -569,8 +604,7 @@ class CliNR : public EncodingBase {
     ////////////////////////////////////////////////////////////
     /// Propagated Pauli corrections for each subcircuit, keyed by subcircuit index.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::size_t, std::vector<std::pair<PauliOperator, PauliOperator>>>
-        propagatedTeleportCorrectionPaulis;
+    std::unordered_map<std::size_t, std::vector<std::pair<PauliOperator, PauliOperator>>> propagatedTeleportCorrectionPaulis;
 
     ////////////////////////////////////////////////////////////
     /// @brief 1-based stabilizer set index (from encoding identifier) for file-backed random stabilizers.

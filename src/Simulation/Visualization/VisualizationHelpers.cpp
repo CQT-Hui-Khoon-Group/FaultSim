@@ -24,6 +24,7 @@
 #include <Simulation/Utility/Utility.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cairo.h>
 #include <cctype>
 #include <chrono>
@@ -123,9 +124,13 @@ std::string BuildLogScaleTics(double axisMin, double axisMax, const std::string&
       AddLogTic(tics, (mantissa / 10.0) * decadeScale, "", 1, axisMin, axisMax);
     }
   } else {
+    const int firstLabeledDecade = std::ceil(std::log10(axisMin) - 1e-10);
+    const int labelStride = std::max(1, (maxDecade - firstLabeledDecade + 7) / 8);
     for (int decade = minDecade; decade <= maxDecade; ++decade) {
       const double decadeScale = std::pow(10.0, decade);
-      AddLogTic(tics, decadeScale, FormatTicLabel(decadeScale, labelFormat), 0, axisMin, axisMax);
+      const bool labelDecade = decade >= firstLabeledDecade &&
+                               ((decade - firstLabeledDecade) % labelStride == 0 || decade == maxDecade);
+      AddLogTic(tics, decadeScale, labelDecade ? FormatTicLabel(decadeScale, labelFormat) : "", 0, axisMin, axisMax);
       for (int mantissa = 2; mantissa <= 9; ++mantissa) {
         AddLogTic(tics, mantissa * decadeScale, "", 1, axisMin, axisMax);
       }
@@ -715,6 +720,10 @@ void MetricSeriesStyles::Register(
     const std::string& simulator) {
   const auto [family, distance] = MetricEncodingGroup(encoding);
   groups[{circuit, noise, family, simulator}].insert(distance);
+  const auto separator = noise.find('[');
+  channels.insert({noise.substr(0, separator), simulator});
+  encodings[family].insert(distance);
+  patterns.insert({family, (separator == std::string::npos) ? "" : noise.substr(separator)});
 }
 
 MetricSeriesStyle MetricSeriesStyles::Get(
@@ -730,23 +739,34 @@ MetricSeriesStyle MetricSeriesStyles::Get(
   if (group == groups.end() || !group->second.contains(distance)) {
     throw std::invalid_argument("MetricSeriesStyles: unregistered context");
   }
-  auto color = MetricBaseColor(std::distance(groups.begin(), group));
-  if (group->second.size() > 1) {
-    const double rank = static_cast<double>(std::distance(group->second.begin(), group->second.find(distance))) /
-        static_cast<double>(group->second.size() - 1);
+  const auto separator = noise.find('[');
+  const auto channel = channels.find({noise.substr(0, separator), simulator});
+  auto color = MetricBaseColor(std::distance(channels.begin(), channel));
+  const auto& distances = encodings.at(family);
+  if (distances.size() > 1) {
+    const double rank = static_cast<double>(std::distance(distances.begin(), distances.find(distance))) /
+        static_cast<double>(distances.size() - 1);
     const double hue = std::get<0>(RGBtoHSV(HEXtoRGB(color)));
     // Light-to-dark distance ordering, with a brighter floor on black backgrounds.
     color = RGBtoHEX(HSVtoRGB({hue, 0.45 + 0.45 * rank, darkMode ? 1.0 - 0.22 * rank : 0.9 - 0.35 * rank}));
   }
   const auto normalizedDecoder = Decoding::ConstructDecoderIdentifier(decoder);
-  int dash = 1;
-  if (normalizedDecoder == "MWPM")
-    dash = (compareDecoders ? 2 : 1);
-  else if (normalizedDecoder != "NATIVE") {
+  if (normalizedDecoder != "MWPM" && normalizedDecoder != "NATIVE") {
     throw std::invalid_argument("MetricSeriesStyles: unsupported decoder " + decoder);
   }
-  const std::map<std::string, int> markers{{"", 0}, {"NIS", 7}, {"IS", 5}, {"RIS", 9}};
-  return {color, dash, markers.at(estimator)};
+  const auto pattern = patterns.find(
+      {family, (separator == std::string::npos) ? "" : noise.substr(separator)});
+  const std::map<std::string, int> estimators{{"", 0}, {"NIS", 0}, {"IS", 1}, {"RIS", 2}};
+  const int patternIndex = static_cast<int>(std::distance(patterns.begin(), pattern)) +
+      static_cast<int>(patterns.size()) * estimators.at(estimator);
+  const int dash = 1 + patternIndex * (compareDecoders ? 2 : 1) +
+      ((compareDecoders && normalizedDecoder == "MWPM") ? 1 : 0);
+  const std::array<int, 6> markers{7, 5, 9, 13, 11, 3};
+  const auto encodingIndex = static_cast<std::size_t>(std::distance(encodings.begin(), encodings.find(family)));
+  int marker = markers[encodingIndex % markers.size()];
+  if ((simulator == "StateVector" || simulator == "DensityMatrix") && marker != 3)
+    --marker;
+  return {color, dash, marker};
 }
 
 MetricSeriesStyles BuildMetricSeriesStyles(const Configurator& cfg) {
@@ -1129,6 +1149,63 @@ std::vector<std::string> PrepareFaultCountPlotsForTarget(
   return commands;
 }
 
+std::string PrepareAcceptanceProbabilityPlot(
+    const Configurator& cfg,
+    const FaultCountData& data,
+    const std::filesystem::path& directory,
+    const std::string& stem,
+    const std::string& caption) {
+  if (data.acceptance.at(0).empty())
+    return {};
+  std::filesystem::create_directories(directory);
+  const auto probabilityFile = directory / (stem + "_Data.txt");
+  const auto observedFile = directory / (stem + "_Observed.txt");
+  WriteData(probabilityFile, data.acceptance);
+  WriteData(observedFile, data.acceptanceObservations);
+  const auto range = ComputeSignificantFaultCountRange(
+      {data.acceptance[0], data.acceptance[1]}, {}, {}, cfg.confidenceLevel / 100.0, "", 1e-12);
+  const auto quote = [](const std::string& value) {
+    std::string escaped;
+    for (char c : value) {
+      if (c == '\n') {
+        escaped += "\\n";
+        continue;
+      }
+      if (c == '\'' || c == '\\')
+        escaped += '\\';
+      escaped += c;
+    }
+    return "'" + escaped + "'";
+  };
+  std::ostringstream command;
+  const std::string foreground = " textcolor rgb '" + ThemePlotColor("black", cfg.darkMode) + "'";
+  command << "reset\nset terminal " << PLOT_EXTENSIONS.at(cfg.plotExtension)
+          << " enhanced font 'Arial,20' size 1800,1100 background rgb '"
+          << ThemePlotColor("white", cfg.darkMode) << "'\n";
+  WriteGnuplotTheme(command, cfg.darkMode);
+  command << "set output " << quote((directory / (stem + "." + cfg.plotExtension)).string()) << "\n"
+          << "set multiplot layout 2,1 title " << FormatGnuplotHeading(caption, "1800,1100", "Arial,20") << foreground << "\n"
+          << "set key" << foreground << "\n"
+          << "set xrange [-0.5:" << std::max(10.5, range.second) << "]\nset xlabel 'Fault Count k'" << foreground << "\n"
+          << "set grid ytics\nset boxwidth 0.8 absolute\nset style fill solid 0.4\n"
+          << "set yrange [0:*]\nset ylabel 'P(k)'" << foreground << "\nplot " << quote(probabilityFile.string())
+          << " using 1:2 with boxes lc rgb '#3399cc' title '"
+          << (data.averagedAcceptance ? "Mean constituent P(k)" : "Unconditional P(k)") << "'\n"
+          << "set yrange [0:1.05]\nset ylabel 'P(A|k)'" << foreground << "\nset tics" << foreground << "\nset title '"
+          << (data.averagedAcceptance ? "Independent component means; not a conditioning identity"
+                                      : "Fitted acceptance; acceptance-model uncertainty excluded") << "'" << foreground << "\n"
+          << "plot " << quote(probabilityFile.string())
+          << " using 1:3 with boxes lc rgb '#ee9933' title 'Predicted P(A|k)'";
+  if (!data.acceptanceObservations[0].empty())
+    command << ", " << quote(observedFile.string())
+            << " using 1:($2/$3) with points pt 7 ps 1.4 lc rgb '"
+            << ThemePlotColor("black", cfg.darkMode) << "' title 'Observed accepted / attempted'";
+  command << "\nunset multiplot\nunset output\n";
+  std::ofstream script(directory / (stem + ".gnuplot"));
+  script << command.str();
+  return command.str();
+}
+
 std::unordered_map<std::size_t, double> BuildVarianceByFaultCountFromCollatedData(
     const std::vector<std::vector<double>>& collatedSeries) {
   std::unordered_map<std::size_t, double> varianceByFaultCount;
@@ -1339,11 +1416,12 @@ void AddLogTic(
     int level,
     double axisMin,
     double axisMax) {
-  if (!std::isfinite(value) || !InRange(value, axisMin, axisMax)) {
+  if (!std::isfinite(value) || value <= 0.0 || value < axisMin * (1.0 - 1e-10) ||
+      value > axisMax * (1.0 + 1e-10)) {
     return;
   }
   for (auto& tic : tics) {
-    if (!ApproximatelyEqual(tic.value, value)) {
+    if (std::abs(tic.value - value) > 1e-10 * std::max(std::abs(tic.value), std::abs(value))) {
       continue;
     }
     if (tic.label.empty() && !label.empty()) {

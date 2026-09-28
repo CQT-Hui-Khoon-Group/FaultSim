@@ -193,8 +193,7 @@ class LocalizationBase {
     /// @param operationLevel The level of the operation (Logical or Encoded).
     /// @return True if the operation is localized as noisy.
     ////////////////////////////////////////////////////////////
-    virtual bool IsNoisyOperation(const CircuitLocation circuitLocation, const std::string& operationLevel = "Encoded")
-        const = 0;
+    virtual bool IsNoisyOperation(const CircuitLocation circuitLocation, const std::string& operationLevel = "Encoded") const = 0;
 
     ////////////////////////////////////////////////////////////
     /// @brief Constructs a noise map based on the encoding and noise object.
@@ -256,8 +255,7 @@ class LocalizationBase {
     /// @return `(faultCount, probability)` pairs sorted by decreasing probability,
     ///         with increasing fault count breaking ties.
     ////////////////////////////////////////////////////////////
-    std::vector<std::pair<std::size_t, double>> CalculateFaultDistribution(const Noise& noise, double noiseParameter)
-        const;
+    std::vector<std::pair<std::size_t, double>> CalculateFaultDistribution(const Noise& noise, double noiseParameter) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves the fault distribution for a circuit.
@@ -489,8 +487,7 @@ class LocalizationBase {
     /// @param noise The noise model providing channel instances.
     /// @param noiseParameters Global noise scales to warm (reference and reject targets).
     ////////////////////////////////////////////////////////////
-    void WarmSamplingDistributionsForNoiseParameters(const Noise& noise, const std::vector<double>& noiseParameters)
-        const;
+    void WarmSamplingDistributionsForNoiseParameters(const Noise& noise, const std::vector<double>& noiseParameters) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Denormalization factor for stored trial importance weights.
@@ -797,8 +794,7 @@ class LocalizationBase {
     /// @brief Quantized reference to (lower bound, upper bound, worst probed acceptance,
     ///        significant fault count at lower bound, significant fault count at upper bound).
     ////////////////////////////////////////////////////////////
-    mutable std::unordered_map<std::int64_t, std::tuple<double, double, double, std::size_t, std::size_t>>
-        coveredRanges = {};
+    mutable std::unordered_map<std::int64_t, std::tuple<double, double, double, std::size_t, std::size_t>> coveredRanges = {};
 
     ////////////////////////////////////////////////////////////
     /// @brief Quantized configured target to reference assignments for the active selection.
@@ -825,8 +821,7 @@ class LocalizationBase {
     ////////////////////////////////////////////////////////////
     /// @brief Localized schedule indices grouped by noisy cycle and pre/post slot.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::uint64_t, std::pair<std::vector<std::size_t>, std::vector<std::size_t>>>
-        encodedLocalizedScheduleIndices = {};
+    std::unordered_map<std::uint64_t, std::pair<std::vector<std::size_t>, std::vector<std::size_t>>> encodedLocalizedScheduleIndices = {};
 
     ////////////////////////////////////////////////////////////
     /// @brief Canonical per-location fault probabilities used for exact fixed-count sampling.
@@ -938,16 +933,14 @@ class LocalizationBase {
     ////////////////////////////////////////////////////////////
     std::unordered_map<
         uint8_t,
-        std::unordered_map<std::size_t, std::unordered_map<std::int64_t, std::unordered_map<std::string, double>>>>
-        operationWeights = {};
+        std::unordered_map<std::size_t, std::unordered_map<std::int64_t, std::unordered_map<std::string, double>>>> operationWeights = {};
 
     ////////////////////////////////////////////////////////////
     /// @brief Quasi-distributions by channel, qubit count, and effective noise-parameter lane.
     ////////////////////////////////////////////////////////////
     std::unordered_map<
         uint8_t,
-        std::unordered_map<std::size_t, std::unordered_map<std::int64_t, std::unordered_map<std::string, double>>>>
-        quasiChannelDistributions = {};
+        std::unordered_map<std::size_t, std::unordered_map<std::int64_t, std::unordered_map<std::string, double>>>> quasiChannelDistributions = {};
 
     ////////////////////////////////////////////////////////////
     /// @brief In-memory event log-probability tables keyed by quantized noise parameter.

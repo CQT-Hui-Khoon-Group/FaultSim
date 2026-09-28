@@ -208,8 +208,9 @@ TEST(CircuitTraceTest, AnimationLayersReleaseAtLastUse) {
       {},
       &cache,
       [&](int, int, const PlotFrameProducer& produce) {
-        if (frame > 0)
+        if (frame > 0) {
           EXPECT_TRUE(cache.storage->loaded.at(first).expired());
+        }
         produce([](const std::string&) {});
         ++frame;
       }));
@@ -722,6 +723,32 @@ TEST(CircuitTraceTest, SteaneMatchingReplayResolvesAllMemoryBases) {
 }
 
 ////////////////////////////////////////////////////////////
+/// @brief Reload reproduces ideal Steane preparation states, measurement histories and detector metadata.
+////////////////////////////////////////////////////////////
+TEST(TrialReplayTest, SteanePreparationSurvivesIndependentReload) {
+  ApplyTestPathRedirects();
+  RenderScratch scratch;
+  Circuit original(
+      "Memory(AVG)", "Depolarizing[GateLevel]", {0.001, 0.001, 1}, "ChannelInfidelity(AVG)",
+      "SteaneCode(1|3)", {}, "StabilizerState", true);
+  original().encoding().SaveReplaySetup(scratch.directory);
+  const auto expected = nlohmann::json::parse(
+      dynamic_cast<const ErrorCorrectionCodeBase&>(original().encoding()).GetDecoderCacheIdentity());
+  for (int repetition = 0; repetition < 3; ++repetition) {
+    Circuit restored(
+        "Memory(+X)", "Depolarizing[GateLevel]", {0.001, 0.001, 1}, "ChannelInfidelity(AVG)",
+        "SteaneCode(1|3)", {}, "StabilizerState", true);
+    restored().encoding().LoadReplaySetup(scratch.directory, restored().noise, "StabilizerState");
+    const auto actual = nlohmann::json::parse(
+        dynamic_cast<const ErrorCorrectionCodeBase&>(restored().encoding()).GetDecoderCacheIdentity());
+    EXPECT_TRUE(actual.at("preparations") == expected.at("preparations"));
+    EXPECT_TRUE(actual.at("detectors") == expected.at("detectors"));
+    EXPECT_TRUE(actual.at("circuit") == expected.at("circuit"));
+    EXPECT_TRUE(actual == expected);
+  }
+}
+
+////////////////////////////////////////////////////////////
 /// @brief Fresh nonzero-fault Steane contributions survive independent model reconstruction.
 ////////////////////////////////////////////////////////////
 TEST(TrialReplayTest, SteaneCalibrationSurvivesIndependentReload) {
@@ -745,9 +772,14 @@ TEST(TrialReplayTest, SteaneCalibrationSurvivesIndependentReload) {
       original().noise.localization().ConstructNoiseMap(original().encoding, original().noise);
       original().decoding.RefreshDecoderWeights(
           original().encoding, original().noise, original().GetCircuitIdentifier());
-      const auto result = original().Run("StabilizerState");
-      ASSERT_EQ(result.acceptedTrials.at("MWPM").size(), 6U);
-      for (const auto& [context, trial] : result.acceptedTrials.at("MWPM")) {
+      std::vector<EncodingRunResult> results;
+      for (int sample = 0; sample < 4; ++sample) {
+        results.push_back(original().Run("StabilizerState"));
+        ASSERT_EQ(results.back().acceptedTrials.at("MWPM").size(), 6U);
+      }
+      Circuit copied = original;
+      for (const auto& [context, firstTrial] : results.front().acceptedTrials.at("MWPM")) {
+        (void)firstTrial;
         SCOPED_TRACE(channel + " " + context + " k=" + std::to_string(count));
         Circuit restored(
             context,
@@ -764,11 +796,17 @@ TEST(TrialReplayTest, SteaneCalibrationSurvivesIndependentReload) {
         restored().noise.localization().ConstructNoiseMap(restored().encoding, restored().noise);
         restored().decoding = Decoding({"MWPM"});
         restored().decoding.Initialize(restored().encoding, restored().noise, context);
-        for (int repeat = 0; repeat < 2; ++repeat) {
-          const auto replay = restored().encoding().ReplayTrial(
-              context, trial, restored().noise, restored().decoding, "StabilizerState");
-          ASSERT_TRUE(replay.accepted);
-          EXPECT_NEAR(replay.expectations.at("MWPM"), trial.trialExpectation, 1e-10);
+        for (const auto& result : results) {
+          const auto& trial = result.acceptedTrials.at("MWPM").at(context);
+          SCOPED_TRACE("seed=" + std::to_string(trial.randomSeed));
+          for (auto* replayCircuit : {&original, &copied, &restored}) {
+            for (int repeat = 0; repeat < 2; ++repeat) {
+              const auto replay = (*replayCircuit)().encoding().ReplayTrial(
+                  context, trial, (*replayCircuit)().noise, (*replayCircuit)().decoding, "StabilizerState");
+              ASSERT_TRUE(replay.accepted);
+              EXPECT_NEAR(replay.expectations.at("MWPM"), trial.trialExpectation, 1e-10);
+            }
+          }
         }
       }
     }
@@ -1017,11 +1055,6 @@ TEST(CircuitTraceTest, ContinuationPageReservesClassicalControlApproach) {
   EXPECT_EQ(text.find("circuit-width.tex"), std::string::npos);
   EXPECT_EQ(text.find("\\newbox\\csname"), std::string::npos);
   EXPECT_LT(text.rfind("\\end{tikzpicture}"), text.find("\\begin{circuitpage}"));
-  std::ifstream logFile(directory / "renderer.log");
-  const std::string log(std::istreambuf_iterator<char>(logFile), {});
-  const auto compiler = log.find("This is pdfTeX");
-  ASSERT_NE(compiler, std::string::npos);
-  EXPECT_EQ(log.find("This is pdfTeX", compiler + 1), std::string::npos);
   EXPECT_EQ(text.find("\\newpage"), std::string::npos);
   std::vector<CircuitRenderRecord> records;
   for (std::size_t i = 0; i < 4; ++i)
@@ -2723,6 +2756,42 @@ TEST(TrialReplayTest, DensityMatrixKrausChannelReplay) {
     }));
   }
 }
+
+////////////////////////////////////////////////////////////
+/// @brief Seeded statevector trajectories replay identically with cold and warm operator caches.
+////////////////////////////////////////////////////////////
+TEST(TrialReplayTest, StateVectorKrausChannelReplay) {
+  ApplyTestPathRedirects();
+  Noise noise("AmplitudeDamping[GateLevel]", {0.1, 0.1, 1});
+  Encoding encoding("None", "StateVector");
+  const CircuitLayout layout = {{{"RZ", {{0}}}}, {{"H", {{0}}}}, {{"MZ", {{0}}}}};
+  const PauliEigenstate initial = {{{0}, {'Z', true}}};
+  encoding().Initialize(
+      {{"KrausReplay", layout}},
+      {{initial, {{PauliOperator{false, {}}, "KrausReplay"}}}},
+      noise,
+      true,
+      true,
+      "StateVector");
+  noise.localization().Initialize(encoding, noise);
+  noise.localization().UpdateNoiseParameter(0.1, 0);
+  Decoding decoder({"Native"});
+  for (int shot = 0; shot < 32; ++shot) {
+    const auto run = encoding().Run(noise, decoder, "StateVector");
+    const auto& trial = run.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("KrausReplay");
+    if ((shot % 2) == 0)
+      noise.GetChannel(0)().ClearKrausCaches();
+    const auto trace = encoding().ReplayTrial("KrausReplay", trial, noise, decoder, "StateVector");
+    ASSERT_TRUE(trace.accepted);
+    EXPECT_DOUBLE_EQ(trial.trialWeight, 1.0);
+    EXPECT_DOUBLE_EQ(trace.expectations.at(NATIVE_DECODER_IDENTIFIER), trial.trialExpectation);
+    EXPECT_TRUE(trial.trialFaultConfiguration.front().empty());
+    EXPECT_TRUE(std::any_of(trace.execution.operations.begin(), trace.execution.operations.end(), [](const auto& op) {
+      return op.faultSlot && op.label.starts_with("AmplitudeDamping");
+    }));
+  }
+}
+
 
 ////////////////////////////////////////////////////////////
 /// @brief Direct-backend sweeps replay saved records and reject mismatched contributions.

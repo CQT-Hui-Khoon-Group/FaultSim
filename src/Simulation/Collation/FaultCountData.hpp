@@ -65,7 +65,37 @@ struct FaultCountData {
     /// @brief Relative product path for a collation-proven shared fit; empty owns its fit.
     ////////////////////////////////////////////////////////////
     std::string fitSource = {};
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Full-support columns k, unconditional P(k), and fitted P(A|k).
+    ///
+    /// Empty for non-rejecting encodings. The acceptance model is a point
+    /// estimate; its uncertainty is excluded from the logical confidence bands.
+    ////////////////////////////////////////////////////////////
+    std::vector<std::vector<double>> acceptance = std::vector<std::vector<double>>(3);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Sampled columns k, accepted proposals, and attempted proposals.
+    ////////////////////////////////////////////////////////////
+    std::vector<std::vector<double>> acceptanceObservations = std::vector<std::vector<double>>(3);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Marks independently averaged component probabilities, not a conditioning identity.
+    ////////////////////////////////////////////////////////////
+    bool averagedAcceptance = false;
 };
+
+////////////////////////////////////////////////////////////
+/// @brief Averages diagnostic probabilities over available constituent grids.
+///
+/// Missing-support unconditional probabilities contribute zero; acceptance is
+/// averaged only over constituents that contain that k. Does not pool trials or
+/// assert that the averaged probabilities obey Bayes' conditioning identity.
+///
+/// @param tables Full-support k, P(k), P(A|k) tables from rejecting constituents.
+/// @return Independently averaged diagnostic columns, or three empty columns.
+////////////////////////////////////////////////////////////
+std::vector<std::vector<double>> AverageAcceptanceDiagnostics(const std::vector<std::vector<std::vector<double>>>& tables);
 
 ////////////////////////////////////////////////////////////
 /// @brief Context-owned immutable shared fits, keyed by source and confidence level.
@@ -174,21 +204,15 @@ bool ComponentFaultCountGridsAlign(
 ////////////////////////////////////////////////////////////
 /// @brief Returns whether composite fault-count plots may be averaged across components.
 ///
-/// @param exactByEstimator Collated exact series keyed by estimator then circuit.
-/// @param fitByEstimator Collated fit series keyed by estimator then circuit.
-/// @param componentsWithData Component circuits that have exact collated data.
-/// @param estimators Estimators to inspect.
-/// @return True when more than one component is listed and each nonempty estimator map
-///         has aligned full grids among its available components. Missing entries are skipped;
-///         at least one usable estimator map is required.
+/// Checks complete supports, exact/fit grids, conditioning and probability laws.
+/// Rejecting constituents must also agree on unconditional P(k) and P(A|k).
+/// Callers must supply every requested constituent and restrict aggregation to
+/// linear averages; a display interval never changes eligibility.
+///
+/// @param components Complete concrete collation products in the requested group.
+/// @return True when at least two complete products have compatible semantics.
 ////////////////////////////////////////////////////////////
-bool CanAggregateFaultCountAcrossComponents(
-    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>&
-        exactByEstimator,
-    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>&
-        fitByEstimator,
-    const std::vector<std::string>& componentsWithData,
-    const std::vector<std::string>& estimators);
+bool CanAggregateFaultCountAcrossComponents(const std::vector<FaultCountData>& components);
 
 ////////////////////////////////////////////////////////////
 /// @brief Aggregates component fault-count maps into the parent composite circuit key.
@@ -203,8 +227,7 @@ void AggregateCompositeFaultCountMaps(
     const std::string& circuitConfig,
     const std::vector<std::string>& estimators,
     double confidenceLevel,
-    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>&
-        exactByEstimator,
+    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
     std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& fitByEstimator);
 
 ////////////////////////////////////////////////////////////

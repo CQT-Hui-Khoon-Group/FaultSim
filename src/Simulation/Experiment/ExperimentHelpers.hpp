@@ -7,6 +7,8 @@
 /// helpers share statistical conventions with collation and seeded replay.
 /// Shared scaling metadata, bounded logistic objectives, and analytic derivatives
 /// support constituent-specific fault-count fits without sharing observed fidelities.
+/// Shape-information checks and constrained Gaussian sampling propagate uncertainty
+/// without relaxing physical parameter bounds or treating failed diagnostics as precision.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -19,6 +21,7 @@
 
 #include <Eigen/Dense>
 #include <alglib/ap.h>
+#include <alglib/interpolation.h>
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -169,7 +172,7 @@ struct ExperimentStats {
     double totalNumTrials = 0.0;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Sum of unweighted trial expectations; NaN when absent from legacy statistics.
+    /// @brief Sum of unweighted retained-trial expectations.
     ////////////////////////////////////////////////////////////
     double totalExpectationSum = 0.0;
 
@@ -177,7 +180,46 @@ struct ExperimentStats {
     /// @brief Accepted and rejected configuration attempts.
     ////////////////////////////////////////////////////////////
     double totalConfigurationAttempts = 0.0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Smallest retained-trial expectation; infinity when no trials are retained.
+    ////////////////////////////////////////////////////////////
+    double minimumTrialExpectation = std::numeric_limits<double>::infinity();
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Largest retained-trial expectation; negative infinity when no trials are retained.
+    ////////////////////////////////////////////////////////////
+    double maximumTrialExpectation = -std::numeric_limits<double>::infinity();
 };
+
+////////////////////////////////////////////////////////////
+/// @brief Numerical variance floor used only for observed-row fit and information weights.
+///
+/// Empirical variances and plotted observation intervals remain unchanged. Assumed
+/// endpoints anchor the objective separately and contribute no empirical information.
+////////////////////////////////////////////////////////////
+inline constexpr double FitVarianceFloor = 1e-10;
+
+////////////////////////////////////////////////////////////
+/// @brief Returns the common expectation when every retained trial has the same value.
+///
+/// This is an empirical constant-data assumption, including cancelling signed weights;
+/// it does not assert that unsampled executions have the same expectation.
+///
+/// @param stats Retained-trial moments and expectation extrema.
+/// @return Common finite expectation, or no value for empty or nonconstant data.
+////////////////////////////////////////////////////////////
+std::optional<double> GetConstantTrialExpectation(const ExperimentStats& stats);
+
+////////////////////////////////////////////////////////////
+/// @brief Computes NIS statistics, resolving constant retained observations before dividing by weights.
+///
+/// @param stats Retained-trial moments and expectation extrema.
+/// @param confidenceLevel Requested confidence level in percent.
+/// @return Mean, empirical variance, lower and upper confidence limits.
+/// @throws std::runtime_error For a nonconstant sample with zero signed weight sum.
+////////////////////////////////////////////////////////////
+std::tuple<double, double, double, double> ComputeNISEstimators(const ExperimentStats& stats, double confidenceLevel);
 
 ////////////////////////////////////////////////////////////
 /// @brief Appends one compressed batch of accepted trial records to a stream.
@@ -308,7 +350,7 @@ void AccumulateExperimentStats(
 ////////////////////////////////////////////////////////////
 /// @brief Writes experiment statistics to a binary file.
 ///
-/// Writes the eight @c double members of @c ExperimentStats in declaration order using their host
+/// Writes the ten @c double members of @c ExperimentStats in declaration order using their host
 /// binary representation. The destination is replaced rather than appended.
 ///
 /// @param path Output binary file path.
@@ -319,11 +361,8 @@ void WriteExperimentStatsToFile(const std::filesystem::path& path, const Experim
 ////////////////////////////////////////////////////////////
 /// @brief Reads experiment statistics from a binary file.
 ///
-/// Reads the eight host-representation @c double values written by
-/// WriteExperimentStatsToFile(). Also accepts legacy six-value records and seven-value
-/// records whose final value is the configuration-attempt count. For both legacy forms,
-/// the unavailable unweighted expectation sum is marked as NaN;
-/// the six-value form leaves the attempt count at zero.
+/// Reads the ten host-representation @c double values written by
+/// WriteExperimentStatsToFile(). Derived statistics must be regenerated when their layout changes.
 ///
 /// @param path Input binary file path.
 /// @return Deserialized experiment statistics.
@@ -344,7 +383,7 @@ ExperimentStats SumExperimentStats(const std::vector<ExperimentStats>& stats);
 ///
 /// Replaces the destination with a host-representation @c size_t target count, then for
 /// each target a representative @c double parameter and @c size_t stratum count. Each
-/// stratum stores a @c size_t fault count followed by the eight @c double statistics in
+/// stratum stores a @c size_t fault count followed by the ten @c double statistics in
 /// declaration order. Quantized target keys are converted using RepresentativeDouble().
 ///
 /// @param filename Output binary file path.
@@ -368,14 +407,13 @@ void WriteStratifiedRejectionResults(
 bool StratifiedResultsFileMatchesStatsValueCount(const std::filesystem::path& filename, std::size_t statsValueCount);
 
 ////////////////////////////////////////////////////////////
-/// @brief Detects the stats record width stored in a stratified result file.
+/// @brief Validates the current stats record width in a stratified result file.
 ///
-/// Current files store eight double values per `ExperimentStats` record, while
-/// legacy imports may store seven values without @c totalExpectationSum. Their last
-/// value is @c totalConfigurationAttempts.
+/// Files store ten double values per ExperimentStats record. Older derived files
+/// must be regenerated from trial records rather than interpreted as current statistics.
 ///
 /// @param filename Stratified rejection result file to inspect.
-/// @return Supported stats value count, either `8` or legacy `7`.
+/// @return Current stats value count, `10`.
 /// @throws std::runtime_error if the file does not match a supported layout.
 ////////////////////////////////////////////////////////////
 std::size_t StratifiedResultsStatsValueCount(const std::filesystem::path& filename);
@@ -384,8 +422,7 @@ std::size_t StratifiedResultsStatsValueCount(const std::filesystem::path& filena
 /// @brief Reads stratified rejection sampling results from a binary file.
 ///
 /// Reads the layout written by WriteStratifiedRejectionResults(), quantizing target
-/// parameters back to map keys. Legacy seven-value records mark the unavailable unweighted
-/// expectation sum as NaN. Duplicate keys replace earlier records.
+/// parameters back to map keys. Duplicate keys replace earlier records.
 ///
 /// @param filename Input binary file path.
 /// @return Results keyed by quantized target noise parameter and fault count.
@@ -425,7 +462,7 @@ double EvaluateFixedAsymptoteLogistic(
 /// @throws std::runtime_error If a positive-point distribution is invalid or a physical
 ///         value is negative or nonfinite.
 ////////////////////////////////////////////////////////////
-double ComputeFaultProbabilityScalingExponent(
+double GetFaultProbabilityScalingExponent(
     const std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>>& projectedFaultDistributions);
 
 ////////////////////////////////////////////////////////////
@@ -467,9 +504,12 @@ struct BoundedLogisticFitContext {
     std::vector<double> squaredResidualWeights;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Largest low-fault count treated as exactly ideal.
+    /// @brief Correctable-fault prefix removed before evaluating the logistic shape.
+    ///
+    /// The shift B can extend the ideal region beyond this prefix. Adaptive eligibility
+    /// uses this prefix plus the structural lower bound of B, not its fitted value.
     ////////////////////////////////////////////////////////////
-    std::size_t shiftFaultCountLeft = 0;
+    std::size_t idealFaultCount = 0;
 
     ////////////////////////////////////////////////////////////
     /// @brief Inclusive fault-count endpoint used by the asymptote constraint.
@@ -507,6 +547,30 @@ struct BoundedLogisticFitContext {
     ////////////////////////////////////////////////////////////
     bool enforceEndpoint = false;
 
+    ////////////////////////////////////////////////////////////
+    /// @brief Inclusive physical lower bounds for B, C, and G.
+    ////////////////////////////////////////////////////////////
+    Eigen::Vector3d lowerBounds = Eigen::Vector3d(0.0, 1e-6, 1.0);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Physical upper bounds; infinity denotes an inactive bound.
+    ////////////////////////////////////////////////////////////
+    Eigen::Vector3d upperBounds = Eigen::Vector3d::Constant(std::numeric_limits<double>::infinity());
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Gets the feasible interval for one coordinate conditional on the others.
+    ///
+    /// Includes coupled minimum-width and endpoint-tail constraints. A bracketed
+    /// monotone solve handles the steepness restriction; bounds are never relaxed.
+    ///
+    /// @param parameter Coordinate index in B, C, G order.
+    /// @param parameters Current feasible joint shape parameters.
+    /// @return Inclusive lower and upper conditional bounds.
+    /// @throws std::runtime_error For empty intervals or invalid parameters.
+    ////////////////////////////////////////////////////////////
+    std::pair<double, double> GetConditionalParameterBounds(
+        std::size_t parameter, const Eigen::Vector3d& parameters) const;
+
   private:
     ////////////////////////////////////////////////////////////
     /// @brief Evaluates the objective and constraints, optionally with their shape derivatives.
@@ -535,6 +599,219 @@ struct BoundedLogisticFitContext {
         alglib::real_2d_array& jacobian,
         void* context);
 };
+
+////////////////////////////////////////////////////////////
+/// @brief Fitted shape, endpoint statistics, and weighted observations for one logistic curve.
+///
+/// Keeps nominal fit success separate from covariance availability. Source rows can
+/// constrain the nominal curve without supplying independent stochastic information;
+/// an assumed endpoint anchors the curve but does not count as measured information.
+////////////////////////////////////////////////////////////
+struct LogisticFitResult {
+    ////////////////////////////////////////////////////////////
+    /// @brief Right fidelity asymptote, set from the resolved or assumed endpoint.
+    ////////////////////////////////////////////////////////////
+    double asymptoteBottom = 1.0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Fitted shift parameter of the logistic curve.
+    ////////////////////////////////////////////////////////////
+    double shiftB = 0.0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Fitted positive scale parameter.
+    ////////////////////////////////////////////////////////////
+    double scaleC = 1.0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Fitted positive steepness parameter.
+    ////////////////////////////////////////////////////////////
+    double steepnessG = 1.0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Whether a right-endpoint fault count is available.
+    ////////////////////////////////////////////////////////////
+    bool hasEndpointAnchor = false;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Fault count identifying the right-endpoint observation.
+    ////////////////////////////////////////////////////////////
+    std::size_t endpointFaultCount = 0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Resolved estimator fidelity or the fixed 0.5 assumed endpoint.
+    ////////////////////////////////////////////////////////////
+    double endpointMean = 1.0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Estimator variance retained for a resolved right-asymptote observation.
+    ////////////////////////////////////////////////////////////
+    double endpointVariance = 0.0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Whether the endpoint is the fixed 0.5 assumption rather than a resolved estimator.
+    ////////////////////////////////////////////////////////////
+    bool endpointAnchorAssumed = false;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Number of source rows above the correctable prefix, excluding the extra left anchor.
+    ///
+    /// Includes zero-weight rows and an assumed endpoint row. This is neither the
+    /// observed-stratum stopping count nor the number of informative sensitivity rows.
+    ////////////////////////////////////////////////////////////
+    std::size_t rowCount = 0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Whether fitting was performed and ALGLIB returned coefficients.
+    ////////////////////////////////////////////////////////////
+    bool succeeded = false;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Whether a usable shape-parameter covariance was obtained.
+    ///
+    /// Uses scaled information with a precision floor for weak directions. Invalid
+    /// information still fails; a false value does not mean zero statistical uncertainty.
+    ////////////////////////////////////////////////////////////
+    bool covarianceAvailable = false;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Covariance for shape parameters (shiftB, scaleC, steepnessG).
+    ////////////////////////////////////////////////////////////
+    Eigen::Matrix3d covariance = Eigen::Matrix3d::Zero();
+
+    ////////////////////////////////////////////////////////////
+    /// @brief ALGLIB fit diagnostics.
+    ////////////////////////////////////////////////////////////
+    alglib::lsfitreport report;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Fault counts of fitted source rows, in row order.
+    ////////////////////////////////////////////////////////////
+    std::vector<std::size_t> fittedFaultCounts;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Response values in fittedFaultCounts order; out-of-range means become zero-weight rows.
+    ////////////////////////////////////////////////////////////
+    std::vector<double> observedFidelities;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Squared least-squares weights for each fitted source row.
+    ////////////////////////////////////////////////////////////
+    std::vector<double> squaredResidualWeights;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Observed-row information weights, using the same variance floor as the objective.
+    ///
+    /// Zero empirical variances use FitVarianceFloor without changing stored observations.
+    /// Assumed endpoint rows contribute no empirical information.
+    ////////////////////////////////////////////////////////////
+    std::vector<double> informationWeights;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Shared physical bounds and constituent observations used by every fit consumer.
+    ////////////////////////////////////////////////////////////
+    BoundedLogisticFitContext context;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Number of distinct observed strata with non-negligible shape sensitivity.
+    ///
+    /// Counts only positive finite information weights and excludes assumed endpoints.
+    /// This covariance diagnostic never requests additional adaptive samples.
+    ////////////////////////////////////////////////////////////
+    std::size_t informativeStrata = 0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Weighted gradient outer-product sum, without a diagonal ridge or regularization.
+    ////////////////////////////////////////////////////////////
+    Eigen::Matrix3d information = Eigen::Matrix3d::Zero();
+};
+
+////////////////////////////////////////////////////////////
+/// @brief Gets the fidelity sensitivity to B, C, and G at one stratum.
+///
+/// @param context Constituent asymptotes and ideal prefix.
+/// @param faultCount Observed or candidate stratum.
+/// @param parameters Shape vector in B, C, G order.
+/// @return Analytic gradient, zero in the ideal region or a constant model.
+////////////////////////////////////////////////////////////
+Eigen::Vector3d GetLogisticGradient(
+    const BoundedLogisticFitContext& context, std::size_t faultCount, const Eigen::Vector3d& parameters);
+
+////////////////////////////////////////////////////////////
+/// @brief Gets observed shape information without counting imposed anchors.
+///
+/// @param fit Nominal constituent fit with observed information weights.
+/// @param informativeStrata Output count of distinct sensitive observed strata.
+/// @return Weighted three-parameter information matrix, without regularization.
+////////////////////////////////////////////////////////////
+Eigen::Matrix3d GetFitInformation(const LogisticFitResult& fit, std::size_t& informativeStrata);
+
+////////////////////////////////////////////////////////////
+/// @brief Gets the structural shift imposed by correction order and fault-probability scaling.
+///
+/// The same lower bound defines the fitted ideal prefix and which observed strata
+/// count toward the stopping minimum, not the first fault count executed. It does
+/// not depend on fitted sensitivity or QuickSimulation.
+///
+/// @param correctableFaultCount Noise-aware correction guarantee, absent when unavailable.
+/// @param scalingExponent Nonnegative exponent of fault probability versus channel infidelity.
+/// @return Minimum shift beyond the correctable prefix; zero without a scaling deficit.
+/// @throws std::runtime_error If the scaling exponent is negative or nonfinite.
+////////////////////////////////////////////////////////////
+double GetMinimumFitShift(std::optional<std::size_t> correctableFaultCount, double scalingExponent);
+
+////////////////////////////////////////////////////////////
+/// @brief Samples a joint Gaussian conditioned on all physical fit constraints.
+///
+/// Four truncated-normal chains retain covariance coupling. Box-only bounds use
+/// covariance-aligned directions; coupled width/tail bounds use conditional coordinate
+/// updates with ordered overrelaxation. Warm-up, split-chain agreement, batch-mean
+/// effective sizes, and 0.5%/99.5% tail stability are checked before returning draws.
+/// The retained-chain effective-size target is twice the requested output count;
+/// output vectors are sampled without replacement and remain jointly aligned.
+/// Work is bounded and draws are not guaranteed to be independent.
+///
+/// @param mean Nominal feasible B, C, G vector.
+/// @param covariance Positive-definite unconstrained shape covariance.
+/// @param context Shared box, width, and endpoint constraints.
+/// @param minimumSampleCount Positive number of joint draws to return after diagnostics pass.
+/// @param rng Caller-owned random stream.
+/// @return Joint parameter draws; all retained draws satisfy the original constraints.
+/// @throws std::runtime_error For invalid covariance, infeasibility, or failed diagnostics.
+////////////////////////////////////////////////////////////
+std::vector<std::array<double, 3>> SampleConstrainedFitParameters(
+    const Eigen::Vector3d& mean,
+    const Eigen::Matrix3d& covariance,
+    const BoundedLogisticFitContext& context,
+    std::size_t minimumSampleCount,
+    std::mt19937& rng);
+
+////////////////////////////////////////////////////////////
+/// @brief Samples a bounded Gaussian in the model's actual parameter dimension.
+///
+/// Shares the existing four-chain, covariance-aligned sampler and convergence
+/// diagnostics between two-parameter exponential and three-parameter logistic fits.
+///
+/// @param mean Nominal feasible parameter vector.
+/// @param covariance Positive-definite shape covariance.
+/// @param lowerBounds Inclusive box lower bounds.
+/// @param upperBounds Inclusive box upper bounds.
+/// @param boxOnly Whether all constraints are rectangular.
+/// @param conditionalBounds Feasible coordinate interval at the current joint vector.
+/// @param minimumSampleCount Number of paired draws to retain.
+/// @param rng Caller-owned random stream.
+/// @return Joint draws after the existing chain diagnostics pass.
+/// @throws std::runtime_error For infeasibility or failed sampling diagnostics.
+////////////////////////////////////////////////////////////
+std::vector<Eigen::VectorXd> SampleBoundedFitParameters(
+    const Eigen::VectorXd& mean,
+    const Eigen::MatrixXd& covariance,
+    const Eigen::VectorXd& lowerBounds,
+    const Eigen::VectorXd& upperBounds,
+    bool boxOnly,
+    const std::function<std::pair<double, double>(std::size_t, const Eigen::VectorXd&)>& conditionalBounds,
+    std::size_t minimumSampleCount,
+    std::mt19937& rng);
 
 ////////////////////////////////////////////////////////////
 /// @brief Logistic callback with three fitted parameters and two fixed asymptotes.
@@ -604,11 +881,15 @@ void ValidateConfidenceBandContainsMean(
     double upperCI);
 
 ////////////////////////////////////////////////////////////
-/// @brief Inverts a logistic-fit information matrix with small diagonal ridge retries.
+/// @brief Inverts scaled shape information with a small precision floor for weak directions.
+///
+/// Eigenvalues below 1e-12 times the larger of one and the largest normalized eigenvalue
+/// are raised to that floor. This numerical assumption gives broad finite uncertainty,
+/// rather than discarding null directions. Materially negative information is rejected.
 ///
 /// @param information Fisher/information matrix.
 /// @param covariance Output covariance estimate when inversion succeeds.
-/// @return True when a regularized inversion succeeds.
+/// @return True when valid information produces finite regularized covariance.
 ////////////////////////////////////////////////////////////
 bool InvertInformationMatrix(const Eigen::Matrix3d& information, Eigen::Matrix3d& covariance);
 
@@ -647,14 +928,24 @@ std::optional<double> ComputeUnweightedFidelity(const ExperimentStats& stats);
 /// are emitted only for low-variance means within @c ANCHOR_MEAN_MATCH_TOLERANCE
 /// of `0`/`1` and `0.5`, respectively; other values return `3`. This diagnostic
 /// classification does not establish endpoint precision; use IsResolvedFidelityEndpoint.
+/// In ordinary mode, a physical estimate first passes when its CI half-width divided
+/// by max(abs(mean), abs(1-mean)) meets the supplied positive tolerance. Otherwise,
+/// pinned means with variance at or above VARIANCE_GIVE_UP_CEILING are noise-limited.
+/// Interior means are noise-limited when estimator variance exceeds
+/// one quarter of mean*(1-mean). These are stopping heuristics, not a guarantee that
+/// variance increases at every larger fault count.
 ///
-/// @param mean Sample mean of the Pauli-projector observable in `[0,1]`.
-/// @param variance Sample variance of the observable.
+/// @param mean Estimated projector fidelity; signed-weight estimates may lie outside `[0,1]`.
+/// @param variance Variance of the fidelity estimator, not the variance of individual trials.
 /// @param idealLogicalSuccess Noise-free logical success for the circuit.
 /// @param canonicalEndpointOnly Whether to classify only canonical max-k endpoints.
+/// @param confidenceLevel Confidence percentage for ordinary precision classification.
+/// @param convergenceThreshold Positive precision tolerance; zero retains heuristic-only classification.
 /// @return Stratum classification code.
 ////////////////////////////////////////////////////////////
-int ClassifyFaultStratum(double mean, double variance, double idealLogicalSuccess, bool canonicalEndpointOnly = false);
+int ClassifyFaultStratum(
+    double mean, double variance, double idealLogicalSuccess, bool canonicalEndpointOnly = false,
+    double confidenceLevel = 99.0, double convergenceThreshold = 0.0);
 
 ////////////////////////////////////////////////////////////
 /// @brief Weighted mean of predictor values over an empirical fault distribution `P(k)`.

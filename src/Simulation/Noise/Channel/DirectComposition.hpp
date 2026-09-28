@@ -89,8 +89,7 @@ class DirectComposition : public ChannelBase {
     /// @return Kraus representation of the ordered composite channel.
     /// @throws std::invalid_argument If the reference, arity, or child target is invalid.
     ////////////////////////////////////////////////////////////
-    std::vector<Eigen::MatrixXcd> GenerateKrausOperators(double referenceChannelInfidelity, std::size_t numQubits)
-        const override;
+    std::vector<Eigen::MatrixXcd> GenerateKrausOperators(double referenceChannelInfidelity, std::size_t numQubits) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Resolves reference child infidelity to achieved composite WRST infidelity.

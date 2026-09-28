@@ -219,8 +219,7 @@ class StabilizerState : public SimulatorBase {
     /// @param faultConfiguration Sampled pre- and post-cycle faults.
     /// @param noise Schedule resolving sampled faults.
     ////////////////////////////////////////////////////////////
-    void Evolve(const PreparedCircuit& circuit, const SampledFaultConfiguration& faultConfiguration, const Noise& noise)
-        override;
+    void Evolve(const PreparedCircuit& circuit, const SampledFaultConfiguration& faultConfiguration, const Noise& noise) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Evolve the quantum state according to backend-wide simulator interface.

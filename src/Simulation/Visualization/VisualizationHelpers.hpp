@@ -68,30 +68,30 @@ using PlotFrameProducer = std::function<void(const PlotFrameWriter&)>;
 
 ////////////////////////////////////////////////////////////
 /// @struct MetricSeriesStyle
-/// @brief Color, decoder dash type, and estimator marker for a metric series.
+/// @brief Noise color, comparison line pattern, and encoding marker for a metric series.
 ///
 /// Resolved plotting attributes shared by metric curves and fault-count plots.
 ////////////////////////////////////////////////////////////
 struct MetricSeriesStyle {
     ////////////////////////////////////////////////////////////
-    /// @brief Hexadecimal RGB context color with distance-dependent shade.
+    /// @brief Hexadecimal RGB channel/backend color with distance-dependent shade.
     ////////////////////////////////////////////////////////////
     std::string color;
 
     ////////////////////////////////////////////////////////////
-    /// @brief GNUplot dash type: one for solid; two for MWPM in a decoder comparison.
+    /// @brief GNUplot pattern distinguishing encoding, localization, decoder, and estimator.
     ////////////////////////////////////////////////////////////
     int dashType;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Estimator-specific GNUplot marker; zero for direct results.
+    /// @brief Encoding-specific GNUplot marker; direct backends use the open counterpart.
     ////////////////////////////////////////////////////////////
     int pointType;
 };
 
 ////////////////////////////////////////////////////////////
 /// @class MetricSeriesStyles
-/// @brief Shared metric styling: context hue, distance shade, decoder dash, estimator marker.
+/// @brief Shared metric styling: channel/backend hue, distance shade, and encoding marker.
 ///
 /// Register all contexts before querying. Sorted keys make configuration order irrelevant.
 /// Only RotatedSurfaceCode has a variable distance; other encoding arguments retain identity.
@@ -99,7 +99,7 @@ struct MetricSeriesStyle {
 class MetricSeriesStyles {
   public:
     ////////////////////////////////////////////////////////////
-    /// @brief Uses solid lines unless a multi-decoder comparison needs dash distinctions.
+    /// @brief Initializes semantic styles with optional additional decoder distinctions.
     ///
     /// @param compareDecoders Whether multiple decoders are configured.
     ////////////////////////////////////////////////////////////
@@ -122,8 +122,10 @@ class MetricSeriesStyles {
     ////////////////////////////////////////////////////////////
     /// @brief Resolves a registered context, decoder, and estimator for the chosen theme.
     ///
-    /// Lines default to solid; decoder comparisons use Native solid and MWPM dashed.
-    /// NIS/IS/RIS use circle/square/triangle markers.
+    /// Distance variants share marker shapes and line patterns. Localization,
+    /// decoder, and estimator comparisons receive additional line-pattern distinctions.
+    /// Backends have distinct base colors without changing line patterns.
+    /// Direct backends use open markers without changing the encoding's shape.
     ///
     /// @param circuit Registered circuit configuration.
     /// @param noise Registered noise scheme.
@@ -132,7 +134,7 @@ class MetricSeriesStyles {
     /// @param decoder Native or MWPM decoder identifier.
     /// @param estimator NIS, IS, RIS, or empty for direct results.
     /// @param darkMode Whether to use shades suitable for a dark background.
-    /// @return Context color, decoder dash type, and estimator point type.
+    /// @return Channel/backend color, comparison dash type, and encoding point type.
     ////////////////////////////////////////////////////////////
     MetricSeriesStyle Get(
         const std::string& circuit,
@@ -160,6 +162,21 @@ class MetricSeriesStyles {
     /// @brief Sorted distances per context; zero denotes an encoding without a distance parameter.
     ////////////////////////////////////////////////////////////
     std::map<Key, std::set<std::size_t>> groups;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Sorted channel/backend pairs, excluding localization, used to assign base hues.
+    ////////////////////////////////////////////////////////////
+    std::set<std::pair<std::string, std::string>> channels;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Encoding strategies and all configured distances, shared across noise and backend.
+    ////////////////////////////////////////////////////////////
+    std::map<std::string, std::set<std::size_t>> encodings;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Sorted encoding/localization pairs used to assign backend-independent line patterns.
+    ////////////////////////////////////////////////////////////
+    std::set<std::pair<std::string, std::string>> patterns;
 };
 
 ////////////////////////////////////////////////////////////
@@ -483,6 +500,8 @@ std::string FormatTicLabel(double value, const std::string& labelFormat);
 ////////////////////////////////////////////////////////////
 /// @brief Adds or merges a log-scale tic into a tic collection.
 ///
+/// Uses relative tolerances so distinct small probabilities retain distinct ticks.
+///
 /// @param tics Tic collection to update.
 /// @param value Numeric tic value.
 /// @param label Optional tic label.
@@ -500,6 +519,9 @@ void AddLogTic(
 
 ////////////////////////////////////////////////////////////
 /// @brief Builds an explicit GNUplot tic list for a bounded log-scale axis.
+///
+/// Wide ranges label spaced decades across the full axis while retaining unlabeled
+/// decade and minor ticks, avoiding crowded labels for very small probabilities.
 ///
 /// @param axisMin Positive finite lower axis bound.
 /// @param axisMax Positive finite upper axis bound.
@@ -569,10 +591,8 @@ std::vector<std::string> PrepareFaultCountPlotsForTarget(
     const std::string& varianceImageStem,
     const std::vector<std::vector<double>>& probabilitySeries,
     const std::filesystem::path& probabilityDataFile,
-    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>&
-        exactByEstimator,
-    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>&
-        fitByEstimator,
+    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
+    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& fitByEstimator,
     const std::vector<std::string>& trialCountSourceCircuits,
     const std::string& trialCountLookupEstimator,
     double referenceNoiseParameter,
@@ -581,6 +601,27 @@ std::vector<std::string> PrepareFaultCountPlotsForTarget(
     double zeroVarianceTolerance,
     const std::string& probabilitySeriesLabel = "P(k)",
     const MetricSeriesStyles* sharedStyles = nullptr);
+
+////////////////////////////////////////////////////////////
+/// @brief Prepares a two-panel unconditional-probability and acceptance diagnostic.
+///
+/// Uses collation products only; never refits acceptance. Averaged component
+/// probabilities are labeled as independent means, not a conditioning identity.
+/// Full-support tables are saved even when the display clips negligible tails.
+///
+/// @param cfg Plot format, theme, and confidence coverage configuration.
+/// @param data Collated probabilities and observed accepted/attempted counts.
+/// @param directory Original fault-count visualization destination.
+/// @param stem Output filename stem without extension.
+/// @param caption Concrete circuit, encoding, noise, and physical-metric provenance.
+/// @return Gnuplot command, or empty when no acceptance diagnostics exist.
+////////////////////////////////////////////////////////////
+std::string PrepareAcceptanceProbabilityPlot(
+    const Configurator& cfg,
+    const FaultCountData& data,
+    const std::filesystem::path& directory,
+    const std::string& stem,
+    const std::string& caption);
 
 ////////////////////////////////////////////////////////////
 /// @brief Builds gnuplot labels for exact-estimator sample counts by fault count.
@@ -594,8 +635,7 @@ std::vector<std::string> PrepareFaultCountPlotsForTarget(
 ///         sample counts, not their sum.
 ////////////////////////////////////////////////////////////
 std::vector<std::pair<std::size_t, std::string>> BuildFaultCountTrialCountLabels(
-    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>&
-        exactByEstimator,
+    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
     const std::string& estimator,
     const std::vector<std::string>& sourceCircuits,
     double xMin,

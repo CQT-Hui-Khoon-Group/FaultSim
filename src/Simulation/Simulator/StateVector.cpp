@@ -3,8 +3,8 @@
 /// @brief Pure statevector quantum simulator backed by QuEST.
 ///
 /// Provides pure-state evolution, measurement and observables with QuEST
-/// statevectors. Direct noise evolution accepts unitary channels; nonunitary
-/// channel evolution belongs to the density-matrix backend.
+/// statevectors. Direct noise evolution applies unitary channels exactly and samples
+/// general trace-preserving channels as normalized Kraus trajectories.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -20,8 +20,6 @@
 #include <random>
 #include <stdexcept>
 #include <vector>
-
-#include "SimulatorBase.hpp"
 
 StateVector::StateVector(const uint64_t numQubits, std::mt19937 rng) : rng(std::move(rng)), allocatedQubits(numQubits) {
   if (!isQuESTEnvInit()) {
@@ -56,9 +54,9 @@ void StateVector::Evolve(
   for (std::size_t i = 0; i < PreparedCircuitDepth(circuit); ++i) {
     const auto& [preNoiseIndices, postNoiseIndices] =
         noise.localization().GetEncodedLocalizedScheduleIndices(noisyCycleIndex);
-    ApplyLocalizedUnitaryChannels(noise, channelInfidelity, preNoiseIndices);
+    ApplyLocalizedChannels(noise, channelInfidelity, preNoiseIndices);
     ApplyPreparedCycle(circuit, i);
-    ApplyLocalizedUnitaryChannels(noise, channelInfidelity, postNoiseIndices);
+    ApplyLocalizedChannels(noise, channelInfidelity, postNoiseIndices);
     ++cycleIndex;
     ++noisyCycleIndex;
   }
@@ -77,10 +75,10 @@ void StateVector::Evolve(
   for (const auto& instructionCycle : circuitLayout) {
     const auto& [preNoiseIndices, postNoiseIndices] =
         noise.localization().GetEncodedLocalizedScheduleIndices(noisyCycleIndex);
-    ApplyLocalizedUnitaryChannels(noise, channelInfidelity, preNoiseIndices);
+    ApplyLocalizedChannels(noise, channelInfidelity, preNoiseIndices);
 
     ApplyInstructionCycle(instructionCycle);
-    ApplyLocalizedUnitaryChannels(noise, channelInfidelity, postNoiseIndices);
+    ApplyLocalizedChannels(noise, channelInfidelity, postNoiseIndices);
     cycleIndex++;
     noisyCycleIndex++;
   }
@@ -104,7 +102,7 @@ void StateVector::Evolve(
   for (std::size_t i = 0; i < maxDepth; i++) {
     const auto& [preNoiseIndices, postNoiseIndices] =
         noise.localization().GetEncodedLocalizedScheduleIndices(noisyCycleIndex);
-    ApplyLocalizedUnitaryChannels(noise, channelInfidelity, preNoiseIndices);
+    ApplyLocalizedChannels(noise, channelInfidelity, preNoiseIndices);
 
     for (const auto& instructionCycleCircuit : instructionCycleCircuits) {
       if (i >= instructionCycleCircuit.size()) {
@@ -112,22 +110,16 @@ void StateVector::Evolve(
       }
       ApplyInstructionCycle(instructionCycleCircuit[i]);
     }
-    ApplyLocalizedUnitaryChannels(noise, channelInfidelity, postNoiseIndices);
+    ApplyLocalizedChannels(noise, channelInfidelity, postNoiseIndices);
     cycleIndex++;
     noisyCycleIndex++;
   }
 }
 
-void StateVector::ApplyLocalizedUnitaryChannels(
+void StateVector::ApplyLocalizedChannels(
     const Noise& noise,
     const double channelInfidelity,
     const std::vector<std::size_t>& localizedIndices) {
-  if (noise.ContainsNonunitaryEffects()) {
-    throw std::runtime_error(
-        "StateVector::ApplyLocalizedUnitaryChannels: non-unitary direct evolution is not supported on the statevector "
-        "backend");
-  }
-
   const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
   const auto& localizedMultipliers = noise.localization().GetEncodedLocalizedMultipliers();
   for (const auto localizedIndex : localizedIndices) {
@@ -141,14 +133,68 @@ void StateVector::ApplyLocalizedUnitaryChannels(
     targets.reserve(location.qubits.size());
     for (const auto& coord : location.qubits) {
       const std::uint64_t target = qubitCoordinateToID.at(coord);
-      targets.push_back(CheckedIntegerCast<int>(target, "StateVector::ApplyLocalizedUnitaryChannels target qubit"));
+      targets.push_back(CheckedIntegerCast<int>(target, "StateVector::ApplyLocalizedChannels target qubit"));
     }
     const auto& channel = noise.GetChannel(channelIndex);
     const std::size_t numChannelQubits = targets.size();
     const double channelInfidelity =
         channel().ResolveChannelInfidelity(effectivePhysicalMetricValue, numChannelQubits, noise.GetPhysicalMetric());
-    applyCompMatr(qureg, targets, channel().GetQuestCompMatr(channelInfidelity, numChannelQubits));
+    const auto& operators = channel().GetQuestKrausMatrices(channelInfidelity, numChannelQubits);
+    if (operators.size() == 1) {
+      applyCompMatr(qureg, targets, *operators.front());
+    } else {
+      ApplyKrausTrajectory(targets, operators);
+    }
   }
+}
+
+void StateVector::ApplyKrausTrajectory(
+    const std::vector<int>& targets,
+    const std::vector<std::shared_ptr<CompMatr>>& operators) {
+  if (trajectoryScratch.numQubits != qureg.numQubits) {
+    if (trajectoryScratch.numQubits > 0) {
+      destroyQureg(trajectoryScratch);
+      trajectoryScratch = Qureg{};
+    }
+    trajectoryScratch = createQureg(qureg.numQubits);
+  }
+  double remaining = std::generate_canonical<double, std::numeric_limits<double>::digits>(rng);
+  double totalProbability = 0.0;
+  double lastProbability = 0.0;
+  std::size_t lastPositive = 0;
+  for (std::size_t index = 0; index < operators.size(); ++index) {
+    setQuregToClone(trajectoryScratch, qureg);
+    leftapplyCompMatr(trajectoryScratch, targets, *operators[index]);
+    const double probability = calcTotalProb(trajectoryScratch);
+    totalProbability += probability;
+    if (!IsFiniteDistributionDouble(probability) || probability < 0.0 || totalProbability > 1.0 + 1e-10) {
+      throw std::runtime_error("StateVector::ApplyKrausTrajectory: invalid branch probability");
+    }
+    if (probability == 0.0) {
+      continue;
+    }
+    lastPositive = index;
+    lastProbability = probability;
+    if (remaining < probability) {
+      qcomp factor = 1.0 / std::sqrt(probability);
+      setQuregToWeightedSum(trajectoryScratch, &factor, &trajectoryScratch, 1);
+      std::swap(qureg, trajectoryScratch);
+      return;
+    }
+    remaining -= probability;
+  }
+  // Only a roundoff-sized deficit may close the final CDF interval. Never prune
+  // positive branches or normalize a materially non-trace-preserving map.
+  if (lastProbability == 0.0 || std::abs(totalProbability - 1.0) > 1e-10 || remaining > 1e-10) {
+    throw std::runtime_error("StateVector::ApplyKrausTrajectory: incomplete branch probabilities");
+  }
+  if (lastPositive + 1 != operators.size()) {
+    setQuregToClone(trajectoryScratch, qureg);
+    leftapplyCompMatr(trajectoryScratch, targets, *operators[lastPositive]);
+  }
+  qcomp factor = 1.0 / std::sqrt(lastProbability);
+  setQuregToWeightedSum(trajectoryScratch, &factor, &trajectoryScratch, 1);
+  std::swap(qureg, trajectoryScratch);
 }
 
 std::unique_ptr<SimulatorBase> StateVector::Clone() const {
@@ -158,6 +204,10 @@ std::unique_ptr<SimulatorBase> StateVector::Clone() const {
 StateVector& StateVector::operator=(const StateVector& other) {
   if (this == &other) {
     return *this;
+  }
+  if (trajectoryScratch.numQubits > 0) {
+    destroyQureg(trajectoryScratch);
+    trajectoryScratch = Qureg{};
   }
   if (qureg.numQubits > 0) {
     destroyQureg(qureg);
@@ -174,6 +224,9 @@ StateVector& StateVector::operator=(const StateVector& other) {
 }
 
 StateVector::~StateVector() {
+  if (trajectoryScratch.numQubits > 0) {
+    destroyQureg(trajectoryScratch);
+  }
   if (qureg.numQubits > 0) {
     destroyQureg(qureg);
     qureg = Qureg{};

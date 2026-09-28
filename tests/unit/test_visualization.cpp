@@ -519,7 +519,7 @@ TEST_F(VisualizationTest, GetColorShades) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Distances share hue; only decoder and estimator control dash and marker.
+/// @brief Distances share hue and shape while decoder and estimator comparisons retain distinct patterns.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, MetricStylesSeparateVisualDimensions) {
   MetricSeriesStyles styles(true);
@@ -531,7 +531,7 @@ TEST_F(VisualizationTest, MetricStylesSeparateVisualDimensions) {
             "RotatedSurfaceCode(7)",
             "SteaneCode(1|3)",
             "SteaneCode(2|3)"})
-        for (const auto& backend : {"StabilizerState", "DensityMatrix"})
+        for (const auto& backend : {"StabilizerState", "DensityMatrix", "StateVector"})
           styles.Register(circuit, noise, encoding, backend);
   const auto get =
       [&](const std::string& encoding, const std::string& decoder, const std::string& estimator, bool dark) {
@@ -558,13 +558,13 @@ TEST_F(VisualizationTest, MetricStylesSeparateVisualDimensions) {
     const auto is = get("RotatedSurfaceCode(3)", "MWPM", "IS", dark);
     const auto ris = get("RotatedSurfaceCode(3)", "MWPM", "RIS", dark);
     EXPECT_EQ(is.color, d3.color);
-    EXPECT_EQ(is.dashType, d3.dashType);
-    EXPECT_EQ(d3.pointType, 7);
-    EXPECT_EQ(is.pointType, 5);
-    EXPECT_EQ(ris.pointType, 9);
+    EXPECT_NE(is.dashType, d3.dashType);
+    EXPECT_NE(ris.dashType, is.dashType);
+    EXPECT_EQ(is.pointType, d3.pointType);
+    EXPECT_EQ(ris.pointType, d3.pointType);
   }
   const auto original = get("RotatedSurfaceCode(3)", "MWPM", "NIS", true).color;
-  EXPECT_NE(
+  EXPECT_EQ(
       original,
       styles.Get("Memory(+Z)", "Depolarizing", "RotatedSurfaceCode(3)", "StabilizerState", "MWPM", "NIS", true).color);
   EXPECT_NE(
@@ -574,23 +574,74 @@ TEST_F(VisualizationTest, MetricStylesSeparateVisualDimensions) {
   EXPECT_NE(
       original,
       styles.Get("Memory(AVG)", "Depolarizing", "RotatedSurfaceCode(3)", "DensityMatrix", "MWPM", "", true).color);
-  EXPECT_NE(get("SteaneCode(1|3)", "Native", "NIS", true).color, get("SteaneCode(2|3)", "Native", "NIS", true).color);
+  EXPECT_EQ(
+      get("RotatedSurfaceCode(3)", "MWPM", "NIS", true).dashType,
+      styles.Get("Memory(AVG)", "Depolarizing", "RotatedSurfaceCode(3)", "DensityMatrix", "MWPM", "", true).dashType);
+  const auto stateVector = styles.Get(
+      "Memory(AVG)", "Depolarizing", "RotatedSurfaceCode(3)", "StateVector", "MWPM", "", true);
+  EXPECT_NE(stateVector.color, original);
+  EXPECT_NE(stateVector.color,
+      styles.Get("Memory(AVG)", "Depolarizing", "RotatedSurfaceCode(3)", "DensityMatrix", "MWPM", "", true).color);
+  EXPECT_EQ(stateVector.dashType, get("RotatedSurfaceCode(3)", "MWPM", "NIS", true).dashType);
+  EXPECT_EQ(get("SteaneCode(1|3)", "Native", "NIS", true).color, get("SteaneCode(2|3)", "Native", "NIS", true).color);
+  EXPECT_NE(get("SteaneCode(1|3)", "Native", "NIS", true).pointType, get("SteaneCode(2|3)", "Native", "NIS", true).pointType);
+  EXPECT_EQ(
+      get("RotatedSurfaceCode(3)", "MWPM", "NIS", true).pointType - 1,
+      styles.Get("Memory(AVG)", "Depolarizing", "RotatedSurfaceCode(3)", "DensityMatrix", "MWPM", "", true).pointType);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Palette extensions do not repeat after nine groups or depend on registration order.
+/// @brief Noise colors and encoding shapes remain independent of localization and registration order.
+////////////////////////////////////////////////////////////
+TEST_F(VisualizationTest, MetricStylesShareNoiseAndEncodingIdentity) {
+  MetricSeriesStyles forward, reverse;
+  const std::vector<std::string> encodings{"None", "CliNR(2|1:10)", "CliNR(4|1:10)"};
+  const std::vector<std::string> noises{"AmplitudeDamping[CircuitLevel(0)]", "AmplitudeDamping[CircuitLevel(1)]", "Unitary(Z)[CircuitLevel(0)]"};
+  for (const auto& encoding : encodings)
+    for (const auto& noise : noises)
+      forward.Register("C", noise, encoding, "StabilizerState");
+  for (auto encoding = encodings.rbegin(); encoding != encodings.rend(); ++encoding)
+    for (auto noise = noises.rbegin(); noise != noises.rend(); ++noise)
+      reverse.Register("C", *noise, *encoding, "StabilizerState");
+  std::set<int> markers;
+  std::set<int> patterns;
+  std::set<std::string> colors;
+  for (const auto& encoding : encodings) {
+    const auto base = forward.Get("C", noises[0], encoding, "StabilizerState", "Native", "NIS", true);
+    const auto localized = forward.Get("C", noises[1], encoding, "StabilizerState", "Native", "NIS", true);
+    const auto unitary = forward.Get("C", noises[2], encoding, "StabilizerState", "Native", "NIS", true);
+    const auto reordered = reverse.Get("C", noises[0], encoding, "StabilizerState", "Native", "NIS", true);
+    EXPECT_EQ(base.color, localized.color);
+    EXPECT_NE(base.color, unitary.color);
+    EXPECT_EQ(base.pointType, unitary.pointType);
+    EXPECT_EQ(base.dashType, unitary.dashType);
+    EXPECT_NE(base.dashType, localized.dashType);
+    EXPECT_EQ(base.color, reordered.color);
+    EXPECT_EQ(base.pointType, reordered.pointType);
+    EXPECT_EQ(base.dashType, reordered.dashType);
+    markers.insert(base.pointType);
+    patterns.insert(base.dashType);
+    colors.insert(base.color);
+  }
+  EXPECT_EQ(markers.size(), 3u);
+  EXPECT_EQ(patterns.size(), 3u);
+  EXPECT_EQ(colors.size(), 1u);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Palette extensions do not repeat after nine channels or depend on registration order.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, MetricStylesExtendPaletteAndIsolateThemes) {
   MetricSeriesStyles forward, reverse;
   for (int i = 0; i < 30; ++i) {
-    forward.Register("Circuit" + std::to_string(i), "Noise", "None", "StabilizerState");
-    reverse.Register("Circuit" + std::to_string(29 - i), "Noise", "None", "StabilizerState");
+    forward.Register("Circuit", "Noise" + std::to_string(i), "None", "StabilizerState");
+    reverse.Register("Circuit", "Noise" + std::to_string(29 - i), "None", "StabilizerState");
   }
   std::unordered_set<std::string> colors;
   for (int i = 0; i < 30; ++i) {
-    const auto circuit = "Circuit" + std::to_string(i);
-    const auto a = forward.Get(circuit, "Noise", "None", "StabilizerState", "Native", "NIS", true);
-    const auto b = reverse.Get(circuit, "Noise", "None", "StabilizerState", "Native", "NIS", true);
+    const auto noise = "Noise" + std::to_string(i);
+    const auto a = forward.Get("Circuit", noise, "None", "StabilizerState", "Native", "NIS", true);
+    const auto b = reverse.Get("Circuit", noise, "None", "StabilizerState", "Native", "NIS", true);
     EXPECT_EQ(a.color, b.color);
     colors.insert(a.color);
   }
@@ -651,9 +702,9 @@ TEST_F(VisualizationTest, MetricMarkerOverridesRender) {
     config.dataSeriesStyles = {{0, "linespoints-key"}, {1, "yerrorbars"}, {2, "linespoints"}};
     config.dataSeriesPointTypes = {{0, 5}, {1, 5}, {2, 9}};
     const auto command = BuildGnuplotCommand(config);
-    EXPECT_NE(command.find("keyentry with linespoints lw 2 lc rgb '#EE6600' dt 2 pt 5"), std::string::npos);
-    EXPECT_NE(command.find("with yerrorbars pt 5"), std::string::npos);
-    EXPECT_NE(command.find("with linespoints pt 9"), std::string::npos);
+    EXPECT_NE(command.find("keyentry with linespoints lw 2 lc rgb '#EE6600' dt 2 pt 5 ps 1.3"), std::string::npos);
+    EXPECT_NE(command.find("with yerrorbars pt 5 ps 1.3"), std::string::npos);
+    EXPECT_NE(command.find("with linespoints pt 9 ps 1.3"), std::string::npos);
     EXPECT_EQ(command.find("with linespoints pt 5"), std::string::npos);
     EXPECT_NO_THROW(ExecuteGnuplotCommand(command));
     EXPECT_TRUE(std::filesystem::exists(config.imageFilename));
@@ -784,7 +835,31 @@ TEST_F(VisualizationTest, FaultCountRangeUsesFullMassOutsideRequestedInterval) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Basic plot command generation.
+/// @brief Equal x-limits are padded while explicit singleton error bars override shading.
+////////////////////////////////////////////////////////////
+TEST_F(VisualizationTest, SingletonRangesAndExplicitErrorBars) {
+  PlotCommandConfig cfg;
+  cfg.imageFilename = (testDir / "singleton.svg").string();
+  cfg.plotExtension = "svg";
+  cfg.xMin = cfg.xMax = .001;
+  cfg.xLogScale = true;
+  cfg.useErrorBarsForUncertainty = false;
+  cfg.dataFileInfo.emplace_back("point.txt", "1:2:4:5", "singleton", "red", -1);
+  cfg.dataSeriesStyles[0] = "yerrorbars";
+  auto command = BuildGnuplotCommand(cfg);
+  EXPECT_NE(command.find("set xrange [0.0005:0.002]"), std::string::npos);
+  EXPECT_NE(command.find("with yerrorbars"), std::string::npos);
+  cfg.xLogScale = false;
+  EXPECT_NE(BuildGnuplotCommand(cfg).find("set xrange [0.00095:0.00105]"), std::string::npos);
+  cfg.xMin = cfg.xMax = 0;
+  EXPECT_NE(BuildGnuplotCommand(cfg).find("set xrange [-0.5:0.5]"), std::string::npos);
+  cfg.xMin = .001;
+  cfg.xMax = .01;
+  EXPECT_NE(BuildGnuplotCommand(cfg).find("set xrange [0.001:0.01]"), std::string::npos);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Basic plot configuration retains its title and series.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandBasic) {
   PlotCommandConfig config;
@@ -971,6 +1046,32 @@ TEST_F(VisualizationTest, BuildGnuplotCommandPreservesExplicitTicksOnLogAxis) {
 
   EXPECT_NE(command.find("set xtics (\"custom\" 0.01)"), std::string::npos);
   EXPECT_EQ(command.find("set xtics (\"1.0e-05\""), std::string::npos);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Tiny log-axis values remain distinct, bounded, and labeled across wide ranges.
+////////////////////////////////////////////////////////////
+TEST_F(VisualizationTest, TinyProbabilityTicksRemainDistinctAndReadable) {
+  std::vector<LogTic> ticks;
+  AddLogTic(ticks, 1e-30, "low", 0, 1e-30, 1.0);
+  AddLogTic(ticks, 1e-20, "middle", 0, 1e-30, 1.0);
+  AddLogTic(ticks, 1e-30 * (1.0 + 1e-12), "duplicate", 0, 1e-30, 1.0);
+  AddLogTic(ticks, 1e-31, "outside", 0, 1e-30, 1.0);
+  ASSERT_EQ(ticks.size(), 2u);
+  EXPECT_EQ(ticks[0].label, "low");
+  EXPECT_EQ(ticks[1].label, "middle");
+
+  PlotCommandConfig config;
+  config.enableY2Axis = true;
+  config.y2LogScale = true;
+  config.y2Min = 1e-30;
+  config.y2Max = 1.0;
+  const std::string command = BuildGnuplotCommand(config);
+  EXPECT_NE(command.find("\"1.0e-30\" 1e-30 0"), std::string::npos);
+  EXPECT_NE(command.find("\"1.0e-18\" 1e-18 0"), std::string::npos);
+  EXPECT_NE(command.find("\"1.0e+00\" 1 0"), std::string::npos);
+  EXPECT_EQ(command.find("\"1.0e-29\""), std::string::npos);
+  EXPECT_NE(command.find("\"\" 1e-29 0"), std::string::npos);
 }
 
 ////////////////////////////////////////////////////////////
@@ -1445,23 +1546,26 @@ TEST_F(VisualizationTest, AutomaticFaultCountRangeRetainsZeroVarianceStrata) {
 /// @brief Verify can aggregate fault count across components requires matching grids.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, CanAggregateFaultCountAcrossComponentsRequiresMatchingGrids) {
-  std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>> exactByEstimator;
-  std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>> fitByEstimator;
-  exactByEstimator["NIS"]["Random(Unitary|5|1)"] = {{0.0, 1.0, 2.0}, {}, {}, {}, {}, {}};
-  exactByEstimator["NIS"]["Random(Unitary|10|1)"] = {{0.0, 1.0, 2.0, 3.0}, {}, {}, {}, {}, {}};
-
-  EXPECT_FALSE(CanAggregateFaultCountAcrossComponents(
-      exactByEstimator, fitByEstimator, {"Random(Unitary|5|1)", "Random(Unitary|10|1)"}, {"NIS"}));
-
-  exactByEstimator["NIS"]["Random(Unitary|10|1)"] = {{0.0, 1.0, 2.0}, {}, {}, {}, {}, {}};
-  fitByEstimator["NIS"]["Random(Unitary|5|1)"] = {{0.0, 1.0, 2.0}, {}, {}, {}, {}};
-  fitByEstimator["NIS"]["Random(Unitary|10|1)"] = {{0.0, 1.0, 2.0}, {}, {}, {}, {}};
-  EXPECT_TRUE(CanAggregateFaultCountAcrossComponents(
-      exactByEstimator, fitByEstimator, {"Random(Unitary|5|1)", "Random(Unitary|10|1)"}, {"NIS"}));
-
-  fitByEstimator["NIS"]["Random(Unitary|10|1)"] = {{0.0, 1.0, 2.0, 3.0}, {}, {}, {}, {}};
-  EXPECT_FALSE(CanAggregateFaultCountAcrossComponents(
-      exactByEstimator, fitByEstimator, {"Random(Unitary|5|1)", "Random(Unitary|10|1)"}, {"NIS"}));
+  FaultCountData a;
+  a.exact = {{0, 1, 2}, {1, 0.8, 0.5}, {0, 0.01, 0.01}, {1, 0.7, 0.4}, {1, 0.9, 0.6}, {100, 100, 100}};
+  a.fit = {{0, 1, 2}, {1, 0.8, 0.5}, {0, 0.01, 0.01}, {1, 0.7, 0.4}, {1, 0.9, 0.6}};
+  a.probability = {{0, 1, 2}, {0.8, 0.15, 0.05}};
+  auto b = a;
+  EXPECT_TRUE(CanAggregateFaultCountAcrossComponents({a, b}));
+  b.exact[0] = {0, 1, 3};
+  EXPECT_FALSE(CanAggregateFaultCountAcrossComponents({a, b}));
+  b = a;
+  b.probability[1] = {0.7, 0.25, 0.05};
+  EXPECT_FALSE(CanAggregateFaultCountAcrossComponents({a, b}));
+  b = a;
+  b.exact[0].clear();
+  EXPECT_FALSE(CanAggregateFaultCountAcrossComponents({a, b}));
+  a.conditional = true;
+  a.acceptance = {{0, 1, 2}, {0.8, 0.15, 0.05}, {1, 0.7, 0.4}};
+  b = a;
+  EXPECT_TRUE(CanAggregateFaultCountAcrossComponents({a, b}));
+  b.acceptance[2][1] = 0.6;
+  EXPECT_FALSE(CanAggregateFaultCountAcrossComponents({a, b}));
 }
 
 ////////////////////////////////////////////////////////////

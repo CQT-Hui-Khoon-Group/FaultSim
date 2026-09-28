@@ -253,11 +253,15 @@ class Experiment {
     /// @brief Checks whether batch statistics have converged for the active fault stratum.
     ///
     /// For each enabled estimator in @p estimators (`IS`, `NIS`, `RIS`), compares the relative
-    /// confidence-interval half-width, scaled by the smaller absolute mean/complement, to
+    /// confidence-interval half-width, scaled by the larger absolute mean/complement
+    /// for conditional fault-count observations (the smaller for direct backends), to
     /// @p convergenceThreshold. An absolute-width exception, stable cumulative moments, or
-    /// increasing high variance with an unphysical mean can also stop sampling. Statistics
-    /// are collapsed to one cumulative record. A zero threshold commits a probe without
-    /// requiring precision; this is not evidence of statistical convergence.
+    /// increasing high variance with an unphysical mean can also stop sampling. Consecutive
+    /// strongly noise-limited estimates with worsening variance also stop, even for physical
+    /// means; they are marked stalled, not precision-converged. Improving uncertainty does
+    /// not trigger this rule. Statistics are collapsed to one cumulative record. A zero
+    /// threshold commits a probe without requiring precision; this is not evidence of
+    /// statistical convergence.
     ///
     /// @param convergenceThreshold Maximum relative CI width (0 skips checking).
     /// @param confidenceLevel Two-sided confidence level for estimator CIs.
@@ -271,11 +275,13 @@ class Experiment {
         const std::vector<std::string>& estimators);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Fits a weighted logistic model to fault-count data with fixed asymptotes.
+    /// @brief Fits the encoding-selected model to configured-estimator fault-count observations.
     ///
-    /// The left asymptote is the circuit ideal for @p circuitConfig. The right asymptote is
-    /// selected from endpoint precision; unresolved observed anchors use a fixed 0.5.
-    /// When distance and fault-probability scaling imply a suppression-order deficit,
+    /// None/CliNR use a zero-tail stretched exponential with scale tau and exponent beta.
+    /// Steane/surface retain the logistic curve described below. The left asymptote is
+    /// the circuit ideal for @p circuitConfig. The logistic right asymptote is selected
+    /// from endpoint precision; unresolved observed anchors use a fixed 0.5.
+    /// For logistic fits, when distance and fault-probability scaling imply a suppression-order deficit,
     /// shared bounds restrict the onset and steepness and couple the minimum scale to
     /// steepness. Fits remain constituent-specific, including parameter-dependent channels.
     /// Bounds and endpoint constraints are checked after optimization and applied to
@@ -284,8 +290,8 @@ class Experiment {
     /// with the inactive-side derivative at the logistic transition boundary.
     /// Curve samples retain their common sample index across fault counts during projection.
     /// Fitted-grid percentile selection operates on copies so it does not reorder those samples.
-    /// Without fitted-curve samples, conditional-distribution samples reuse nominal fidelities
-    /// cached by fault count within this call, including counts absent from the nominal distribution.
+    /// Acceptance-conditioned probabilities are fixed point estimates. Only logical-fidelity
+    /// fit uncertainty is propagated; acceptance-model uncertainty is excluded.
     ///
     /// @param faultData        faultCount -> {mean , variance}.
     /// @param confidenceLevel  two-sided confidence level (0 < level < 100).
@@ -300,51 +306,53 @@ class Experiment {
     /// @param projectedFaultDistributions Physical-metric values paired with complete fault-count
     ///        distributions used to construct logical estimates. Their scaling also supplies
     ///        metadata for shared shape bounds when no explicit exponent is provided.
-    /// @param conditionalFaultDistributionSamplesByPhysicalMetric Optional bootstrap samples of
-    ///        the conditional fault distribution, keyed by quantized physical-metric value.
-    ///        When fitted-curve samples are available, sample counts must match and every sampled fault
-    ///        count must appear in @p faultCounts. Samples are combined by their common index.
     /// @param convergenceThreshold Absolute and relative endpoint CI half-width threshold.
     ///        Zero accepts only zero-width intervals. Defaults to 0.01.
     /// @param faultScalingExponent Optional shared exponent alpha in E[K] ~ r^alpha.
     ///        When omitted, estimated from projectedFaultDistributions; zero means unknown.
     ///        This metadata never shares observations across constituents or physical strengths.
-    /// @param assumeEndpoint Whether collation verified accepted endpoint trials whose signed
+    /// @param assumeEndpoint Logistic-only indication that collation verified endpoint trials whose signed
     ///        weights sum to zero. Requires an explicit endpoint and fixes its anchor at 0.5
     ///        without treating that assumption as a measured observation.
     ///
     /// @return
     ///     - Logical estimator statistics keyed by quantized physical-metric value. Each value
     ///       contains the nominal fidelity, sample variance, and potentially asymmetric bounds
-    ///       from available fitted-curve and conditional-distribution samples. With neither
+    ///       from available fitted-curve samples. With no uncertainty
     ///       source available, variance is zero and bounds equal the nominal mean.
-    ///     - Parameter CIs: @c {B,C,G} each as @c {value, half-width} from the fit covariance
-    ///       or the empirical parameter variances of endpoint bootstrap refits.
+    ///     - Parameter CIs: @c {B,C,G} for Steane/surface logistic fits, or @c {a,beta}
+    ///       for None/CliNR stretched exponentials, each as @c {value, half-width} from the fit covariance
+    ///       or the empirical parameter variances of endpoint bootstrap refits. Here
+    ///       @c a = -beta*log(tau); its interval is in log-rate coordinates, not scale units.
     ///     - Fit series: @c {k, mean, variance, lower, upper} for @c *_Data_Fit.txt (empty if
     ///       @p faultCounts is empty). Bands come from constrained samples of fitted curves;
     ///       the variance column is reconstructed from the
     ///       exported CI half-width so downstream component aggregation can combine bands.
-    ///       Resolved physical endpoints retain their measured means and variances. Their
-    ///       uncertainty is propagated by parametric bootstrap refits of the observed rows,
+    ///       Resolved logistic endpoints retain their measured means and variances. When
+    ///       endpoint variance is positive, uncertainty uses parametric bootstrap refits of the observed rows,
     ///       with sampled fidelities restricted to [0,1] and nominal reliability held fixed.
     ///       Bootstrap inputs are generated serially and fitted in bounded batches with the
     ///       parallel execution policy. Solver contexts are private; successes are retained in attempt
     ///       order, with the same sample count and stopping rule as serial execution.
-    ///       Unresolved observed endpoints use a fixed 0.5 anchor. Its uncertainty and
+    ///       Logistic unresolved observed endpoints use a fixed 0.5 anchor. Its uncertainty and
     ///       possible model bias are not included in the fitted bands.
-    ///       Accepted endpoints with zero signed weight sum use the same anchor when
+    ///       Nonconstant accepted endpoints with zero signed weight sum use the same anchor when
     ///       collation supplies assumeEndpoint. A missing explicit endpoint otherwise never
-    ///       borrows a smaller-k observation. The input data are not modified.
-    ///       If covariance-based curve sampling cannot produce the required sample count,
-    ///       its uncertainty contribution is omitted; endpoint-bootstrap exhaustion throws.
-    ///       Accepted covariance parameters are generated serially; independent fault-count rows
-    ///       are evaluated with par_unseq into preallocated storage, preserving sample alignment.
+    ///       borrows a smaller-k observation. None/CliNR use a zero-tail stretched
+    ///       exponential and never insert that synthetic anchor. All models fit the
+    ///       configured estimator observations; the input data are not modified.
+    ///       Observed-row objective and information weights share a numerical variance floor.
+    ///       Scaled information is regularized in weak directions independently of the
+    ///       adaptive observed-stratum minimum. Covariance draws use joint constrained
+    ///       sampling with chain/effective-size/tail diagnostics. Failed information or
+    ///       sampling checks raise an error, never an artificial zero-width curve band.
+    ///       Joint parameter samples retain the same index across all evaluated fault counts.
     ///
     /// @throws std::runtime_error If bounded optimization fails, scaling metadata are invalid,
-    ///        or insufficient valid endpoint bootstrap refits are available. Also thrown when
+    ///        shape information or constrained-sampling diagnostics fail, or insufficient
+    ///        valid endpoint bootstrap refits are available. Also thrown when
     ///        assumeEndpoint has no explicit endpoint, a selected endpoint has no observation
-    ///        or verified assumption, or conditional samples cannot be paired with fitted
-    ///        samples by sample count or fault-count grid.
+    ///        or verified assumption.
     ////////////////////////////////////////////////////////////
     std::tuple<std::map<std::int64_t, EstimatorStats>, std::vector<std::tuple<double, double>>, std::vector<std::vector<double>>> ModelData(
         const std::map<std::size_t, std::tuple<double, double>>& faultData,
@@ -356,8 +364,6 @@ class Experiment {
         std::pair<std::size_t, bool> explicitEndpointFaultCount = {0, false},
         const std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>>& projectedFaultDistributions =
             {},
-        const std::map<std::int64_t, std::vector<std::vector<std::pair<std::size_t, double>>>>&
-            conditionalFaultDistributionSamplesByPhysicalMetric = {},
         double convergenceThreshold = 0.01,
         std::optional<double> faultScalingExponent = std::nullopt,
         bool assumeEndpoint = false) const;
@@ -373,9 +379,15 @@ class Experiment {
     ///   stratum changes the conditional non-ideal stratified mean by at least
     ///   @p convergenceThreshold.
     /// - Interpolate mode: compares low @c k means to the converged @c k_max anchor, doubles
-    ///   until a match or variance ceiling, and bisects unresolved transition brackets. Sampling
+    ///   until a match or a noise-limited interior tail, and bisects unresolved transition brackets. Sampling
     ///   stops early when a confidence-bounded tail lies within one percentage point of an
     ///   established constant endpoint plateau.
+    ///   Normal stops require four observed strata beyond the correction/scaling prefix;
+    ///   zero-variance observations count, while analytical ideal points do not. Missing
+    ///   observations are requested from the lowest eligible unsampled count. A constant
+    ///   ideal curve or exhausted range may terminate earlier. A noise-limited interior
+    ///   still passes through the same four-observation minimum before stopping.
+    ///   Covariance rank is validated during collation and never forces tail sampling.
     ///   Max-@c k endpoints that fail the configured precision criterion are matched as
     ///   fixed 0.5 endpoints; resolved anchors retain their measured variances.
     ///
@@ -582,34 +594,30 @@ class Experiment {
     };
 
     ////////////////////////////////////////////////////////////
-    /// @brief Returns the weak-noise logical suppression order guaranteed by a decoder.
+    /// @brief Gets the noise-aware correctable fault count for one decoder and constituent.
     ///
-    /// For odd code distance @c d, the order is @c floor((d - 1) / 2) + 1.
-    /// Returns @c 0 when the decoder does not preserve code distance or no nonzero
-    /// correction capacity is available.
+    /// Uses the smallest floor((d-1)/2) among the relevant error-sector distances.
+    /// Missing guarantees remain distinct from a valid zero. Physical fitting does
+    /// not depend on the QuickSimulation execution shortcut. Empty support or an
+    /// absent/zero advertised distance yields no guarantee rather than an unlimited one.
     ///
-    /// @param decoderIdentifier Decoder name or canonical identifier used for the fitted data.
-    /// @return Guaranteed logical suppression order, or @c 0 when unavailable.
+    /// @param decoderIdentifier Requested decoder identifier.
+    /// @param circuitIdentifier Constituent circuit context.
+    /// @return Guaranteed count, or no value when metadata or decoder support is absent.
     ////////////////////////////////////////////////////////////
-    std::size_t LogicalSuppressionOrder(const std::string& decoderIdentifier) const;
+    std::optional<std::size_t> GetCorrectableFaultCount(
+        const std::string& decoderIdentifier, const std::string& circuitIdentifier) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Highest fault count whose expectation is deterministic/ideal.
+    /// @brief Gets the first stratum needing execution across configured constituents and decoders.
     ///
-    /// Returns @c 0 by default. In quick simulation for error-correction codes, returns
-    /// @c floor((d - 1) / 2) for the smallest nonzero correction capacity only when every
-    /// configured decoder is explicitly registered as preserving code distance.
+    /// QuickSimulation may skip a guaranteed ideal prefix. Disabling it retains
+    /// stochastic execution without changing the physical fitting assumptions.
     ///
-    /// @return Largest fault count that can use ideal deterministic handling.
+    /// @return Minimum positive sampled fault count; explicit zero handling is separate.
     ////////////////////////////////////////////////////////////
-    std::size_t IdealFaultCountUpperBound() const;
+    std::size_t GetMinimumSampledFaultCount() const;
 
-    ////////////////////////////////////////////////////////////
-    /// @brief First fault count that needs stochastic simulation.
-    ///
-    /// @return Minimum fault count that must be simulated non-ideally.
-    ////////////////////////////////////////////////////////////
-    std::size_t MinimumNonIdealFaultCount() const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Records interpolate-mode endpoint shape after a max-@c k probe commits.
@@ -720,8 +728,7 @@ class Experiment {
         std::string,
         std::unordered_map<
             std::string,
-            std::unordered_map<std::string, std::map<std::size_t, std::tuple<double, double>>>>>
-        convergedFaultCountResults;
+            std::unordered_map<std::string, std::map<std::size_t, std::tuple<double, double>>>>> convergedFaultCountResults;
 
     ////////////////////////////////////////////////////////////
     /// @brief Raw trial data collected in the most recent Run() batch.
@@ -740,8 +747,7 @@ class Experiment {
     /// decoder-specific result. Run() fills this alongside @c batchData, and Export() persists and
     /// clears it.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<RejectedTrialData>>>
-        batchRejectedConfigurations;
+    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<RejectedTrialData>>> batchRejectedConfigurations;
 
     ////////////////////////////////////////////////////////////
     /// @brief Per-batch statistics accumulators for convergence checks.
@@ -789,12 +795,19 @@ class Experiment {
     double confidenceLevel = 95.0;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Scaling summary over this experiment's complete, immutable target grid.
+    ///
+    /// Resolved once for adaptive planning; changing the current reference does not
+    /// change the target grid or its physical fault-probability exponent.
+    ////////////////////////////////////////////////////////////
+    std::optional<double> adaptiveFaultScalingExponent;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Per-curve interpolate-mode search state keyed as [estimator][decoder][circuitConfig].
     ////////////////////////////////////////////////////////////
     std::unordered_map<
         std::string,
-        std::unordered_map<std::string, std::unordered_map<std::string, AdaptiveCurveState>>>
-        adaptiveCurveStates;
+        std::unordered_map<std::string, std::unordered_map<std::string, AdaptiveCurveState>>> adaptiveCurveStates;
 
     ////////////////////////////////////////////////////////////
     /// @brief Interpolate-mode low search endpoint (initially @c 1).

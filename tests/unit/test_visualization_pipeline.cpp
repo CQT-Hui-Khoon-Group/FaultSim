@@ -1636,6 +1636,48 @@ TEST_F(VisualizationPipelineTest, ChannelInfidelityMarkersUseCollatedPointsWitho
 }
 
 ////////////////////////////////////////////////////////////
+/// @brief Single-strength plots render with default equal limits and requested shading.
+////////////////////////////////////////////////////////////
+TEST_F(VisualizationPipelineTest, ChannelInfidelitySingletonRendersWithShading) {
+  const auto root = std::filesystem::temp_directory_path() / "FaultSimSingletonPlot";
+  std::filesystem::create_directories(root);
+  const auto configPath = root / "singleton.ini";
+  {
+    std::ofstream out(configPath);
+    out << "[CodeInit]\nCircuitLayouts = Memory(+Z)\nEncodings = None\n"
+        << "Noises = Depolarizing\nDecoders = Native\nSimulators = StabilizerState\n"
+        << "LogicalMetric = Infidelity\nPhysicalMetric = ChannelInfidelity(WRST)\n"
+        << "[CodeSim]\nBatchSize = 10\nConvergenceThreshold = 0.1\n"
+        << "MinPhysicalMetric = 1e-3\nMaxPhysicalMetric = 1e-3\nResolution = 1\n"
+        << "[DataProcessing]\nConfidenceLevel = 99\nEstimator = NIS\nMinLogicalView = 0\nMaxLogicalView = 1\n"
+        << "MetricAxisLogScale = False\nSweptAxisLogScale = True\n"
+        << "DisplayShadedUncertainty = True\nSweepFactors = ChannelInfidelity\nPlotExtension = svg\n"
+        << "Simulate = False\nCollate = False\nVisualize = True\n"
+        << "ResultsDirectory = " << RESULTS_PATH.string() << '\n'
+        << "DataDirectory = " << DATA_PATH.string() << '\n'
+        << "LogsDirectory = " << (root / "Logs").string() << '\n'
+        << "[General]\nClearData = Visualization\n";
+  }
+  std::string name = configPath.string();
+  const char* argv[] = {"FaultSim", name.c_str()};
+  Configurator cfg(2, const_cast<char**>(argv));
+  ApplyTestPathRedirects();
+  const auto experiment = Experiment::GetExperimentPath(
+      "Memory(+Z)", "None", "Depolarizing", DEFAULT_PHYSICAL_METRIC, "StabilizerState", "Native");
+  const auto input = RESULTS_PATH / "CollatedData" / experiment;
+  std::filesystem::create_directories(input);
+  const std::vector<std::vector<double>> point{{.001}, {.4}, {.01}, {.2}, {.6}};
+  WriteData(input / "NIS_Fit_Data.txt", point);
+  WriteData(input / "NIS_Collated_Data.txt", point);
+  for (bool logarithmic : {false, true}) {
+    cfg.sweptAxisLogScale = logarithmic;
+    ASSERT_NO_THROW(Visualization(cfg));
+  }
+  EXPECT_EQ(ReadData(input / "NIS_Fit_Data.txt"), point);
+  std::filesystem::remove_all(root);
+}
+
+////////////////////////////////////////////////////////////
 /// @brief Missing backend data is reported once without creating an empty plot directory.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationPipelineTest, ChannelInfidelityMissingSimulatorPrintsOneSummaryAndNoEmptyDirectory) {
@@ -2420,191 +2462,60 @@ TEST_F(VisualizationPipelineTest, FaultCountSweep_OverlayPlotPipeline) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify setup reuse, strength-specific conditioning and CliNR stabilizer-set averaging.
+/// @brief Missing incompatible aggregates preserve every concrete plot and remove stale aggregate figures.
 ////////////////////////////////////////////////////////////
-TEST_F(VisualizationPipelineTest, FaultCountSweepCliNRAveragesApplicableStabilizerSets) {
-  const std::filesystem::path testRoot = std::filesystem::temp_directory_path() / "FaultSimCliNRFaultCountVizPipeline";
-  std::filesystem::remove_all(testRoot);
+TEST_F(VisualizationPipelineTest, FaultCountSweepCliNRPreservesLeavesWithoutInvalidAggregate) {
+  const auto testRoot = std::filesystem::temp_directory_path() / "FaultSimCliNRFaultCountVizPipeline";
   std::filesystem::create_directories(testRoot);
-
-  const std::filesystem::path configPath = testRoot / "faultcount_clinr.ini";
+  const auto configPath = testRoot / "faultcount_clinr.ini";
   {
-    std::ofstream cfg(configPath);
-    ASSERT_TRUE(cfg.is_open());
-    cfg << "[CodeInit]\n"
-        << "CircuitLayouts = Memory(+Z)\n"
-        << "LogicalMetric = Infidelity\n"
-        << "PhysicalMetric = ChannelInfidelity(WRST)\n"
-        << "Encodings = CliNR(2|1:2)\n"
-        << "Noises = Depolarizing\n"
-        << "Decoders = NATIVE\n\n"
-        << "[CodeSim]\n"
-        << "BatchSize = 10\n"
-        << "ConvergenceThreshold = 0.1\n"
-        << "MinPhysicalMetric = 1e-3\n"
-        << "MaxPhysicalMetric = 1e-2\n"
-        << "Resolution = 3\n\n"
-        << "[DataProcessing]\nDarkMode = True\n"
-        << "ConfidenceLevel = 99\n"
-        << "MinLogicalView = 0.0\n"
-        << "MaxLogicalView = 1.0\n"
-        << "MetricAxisLogScale = false\n"
-        << "SweptAxisLogScale = false\n"
-        << "DisplayShadedUncertainty = false\n"
-        << "SweepFactors = FaultCount(1:2)\n"
-        << "Estimator = NIS\n"
-        << "PlotExtension = png\n"
-        << "Simulate = false\n"
-        << "Collate = false\n"
-        << "Visualize = true\n"
-        << "ResultsDirectory = " << RESULTS_PATH.string() << "\n"
-        << "DataDirectory = " << DATA_PATH.string() << "\n"
-        << "LogsDirectory = " << (testRoot / "Logs").string() << "\n\n"
-        << "[General]\n"
-        << "Quiet = true\n"
-        << "Verbose = false\n"
-        << "QuickSimulation = true\n"
-        << "Parallel = false\n";
+    std::ofstream out(configPath);
+    out << "[CodeInit]\nCircuitLayouts = Random(Brickwork|2:3|5|92173:92174)\n"
+        << "LogicalMetric = Infidelity\nPhysicalMetric = ChannelInfidelity(WRST)\n"
+        << "Encodings = CliNR(2|1:2)\nNoises = Depolarizing\nDecoders = NATIVE\n"
+        << "[CodeSim]\nBatchSize = 10\nConvergenceThreshold = 0.1\n"
+        << "MinPhysicalMetric = 1e-3\nMaxPhysicalMetric = 1e-3\nResolution = 1\n"
+        << "[DataProcessing]\nConfidenceLevel = 99\nMinLogicalView = 0\nMaxLogicalView = 1\n"
+        << "SweepFactors = FaultCount(0:2)\nEstimator = NIS\nPlotExtension = png\n"
+        << "Simulate = False\nCollate = False\nVisualize = True\n"
+        << "[General]\nQuickSimulation = True\nParallel = False\nQuiet = True\n";
   }
-
   std::vector<std::string> args = {"FaultSim", configPath.string()};
   std::vector<char*> argv;
-  argv.reserve(args.size());
-  for (auto& arg : args) {
-    argv.push_back(arg.data());
-  }
+  for (auto& arg : args) argv.push_back(arg.data());
   Configurator cfg(argv.size(), argv.data());
   ApplyTestPathRedirects();
-
-  const std::string circuitConfig = "Memory(+Z)";
-  const std::vector<std::pair<std::string, double>> componentMeans = {{"CliNR(1|1)", 0.9}, {"CliNR(1|2)", 0.7}};
-  const auto parameters = GenerateRange(cfg.minPhysicalMetric, cfg.maxPhysicalMetric, cfg.resolution);
-  for (const double parameter : parameters) {
-    for (const auto& [componentEncoding, mean] : componentMeans) {
-      const auto experimentPath = Experiment::GetExperimentPath(
-          circuitConfig,
-          componentEncoding,
-          "Depolarizing",
-          cfg.physicalMetric,
-          "StabilizerState",
-          "NATIVE",
-          cfg.noisePlacement,
-          cfg.decompositionApproximationTolerance);
-      const std::filesystem::path collatedDir =
-          RESULTS_PATH / "CollatedData" / experimentPath / ToScientificString(parameter);
-      std::filesystem::create_directories(collatedDir);
-      const std::vector<std::vector<double>> series = {
-          {1.0, 2.0}, {mean, mean - 0.1}, {1e-4, 1e-4}, {mean - 0.02, mean - 0.12}, {mean + 0.02, mean - 0.08}};
-      WriteData(collatedDir / "NIS_Data_Real.txt", series);
-      WriteData(collatedDir / "NIS_Data_Fit.txt", series);
-      // Distinct acceptance at each strength catches conditioning a cached table in place.
-      const double acceptance = 0.25 + 25.0 * parameter;
-      WriteData(collatedDir / "Acceptance_Data_Real.txt", {{0.0, 1.0}, {1.0, acceptance}, {1.0, acceptance}});
+  const auto components = Circuit::GetComponentCircuitConfigurations(cfg.circuitConfigs.front());
+  ASSERT_GT(components.size(), 1U);
+  std::vector<std::filesystem::path> expected;
+  for (const auto& component : components) {
+    const auto encodings = Encoding::GetComponentEncodingSchemes(
+        cfg.encodings.front(), component, {1e-3, 1e-3, 1});
+    for (const auto& encoding : encodings) {
+      const std::vector<std::vector<double>> series = {{1, 2}, {.8, .6}, {.0001, .0001}, {.78, .58}, {.82, .62}};
+      TestVisualizationPipelineWriteFaultFixture(
+          cfg, component, encoding, 1e-3, "NIS", series, series, {{0, 1, 2}, {.7, .2, .1}});
+      const auto path = Experiment::GetExperimentPath(
+          component, encoding, "Depolarizing", cfg.physicalMetric, "StabilizerState", "NATIVE",
+          cfg.noisePlacement, cfg.decompositionApproximationTolerance);
+      expected.push_back(RESULTS_PATH / "Visualizations" / "FaultCount" / path / ToScientificString(1e-3) /
+                         (SanitizeFilenameToken(component) + "_FaultCountExpectation.png"));
     }
   }
-
-  for (double parameter : parameters) {
-    std::map<std::size_t, double> expected;
-    for (const auto& [encoding, mean] : componentMeans) {
-      Experiment experiment(
-          circuitConfig,
-          "Depolarizing",
-          {cfg.minPhysicalMetric, cfg.maxPhysicalMetric, cfg.resolution},
-          cfg.physicalMetric,
-          encoding,
-          {},
-          "StabilizerState",
-          cfg.quickSimulation,
-          cfg.useRejectionSampling,
-          cfg.minimumRejectionAcceptance,
-          cfg.interpolateFaultCounts,
-          cfg.useFaultCountRange,
-          cfg.minFaultCount,
-          cfg.maxFaultCount,
-          cfg.confidenceLevel,
-          cfg.noisePlacement,
-          cfg.decompositionApproximationTolerance);
-      const auto probabilities = BuildConditionalFaultDistribution(
-          experiment.GetFaultDistribution(parameter),
-          [parameter](std::size_t k) { return k == 0 ? 1.0 : 0.25 + 25.0 * parameter; });
-      for (const auto& [k, p] : probabilities)
-        expected[k] += p / componentMeans.size();
-    }
-    std::vector<std::vector<double>> probability(2);
-    for (const auto& [k, p] : expected) {
-      probability[0].push_back(k);
-      probability[1].push_back(p);
-    }
-    const std::vector<std::vector<double>> average = {{1, 2}, {.8, .7}, {.00005, .00005}, {.78, .68}, {.82, .72}};
-    TestVisualizationPipelineWriteFaultFixture(
-        cfg, circuitConfig, cfg.encodings.front(), parameter, "NIS", average, average, probability, true);
-  }
-  LOGGING = Logging::INFO;
-  std::string output;
-  {
-    TestVisualizationPipelineScopedStreamCapture capture;
-    EXPECT_NO_THROW(Visualization(cfg));
-    output = capture.Output();
-  }
-  EXPECT_NE(output.find("distribution contexts=0;"), std::string::npos);
-  EXPECT_NE(output.find("FaultCount: rendering "), std::string::npos);
-  EXPECT_EQ(output.find("FaultCount: rendering "), output.rfind("FaultCount: rendering "));
-
-  const auto parentExperimentPath = Experiment::GetExperimentPath(
-      circuitConfig,
-      cfg.encodings.front(),
-      "Depolarizing",
-      cfg.physicalMetric,
-      "StabilizerState",
-      "NATIVE",
-      cfg.noisePlacement,
-      cfg.decompositionApproximationTolerance);
-  const std::filesystem::path faultCountPlotDir =
-      RESULTS_PATH / "Visualizations" / "FaultCount" / parentExperimentPath / ToScientificString(1e-3);
-  const std::string safeCircuit = SanitizeFilenameToken(circuitConfig);
-  const auto averagedExact = ReadData(faultCountPlotDir / (safeCircuit + "_NIS_Exact.txt"));
-  ASSERT_GE(averagedExact.size(), 2u);
-  ASSERT_EQ(averagedExact[1].size(), 2u);
-  EXPECT_NEAR(averagedExact[1][0], 0.8, 1e-12);
-  EXPECT_NEAR(averagedExact[1][1], 0.7, 1e-12);
-
-  for (const double parameter : parameters) {
-    std::map<std::size_t, double> expected;
-    for (const auto& [componentEncoding, mean] : componentMeans) {
-      Experiment experiment(
-          circuitConfig,
-          "Depolarizing",
-          {cfg.minPhysicalMetric, cfg.maxPhysicalMetric, cfg.resolution},
-          cfg.physicalMetric,
-          componentEncoding,
-          {"NATIVE"},
-          "StabilizerState",
-          cfg.quickSimulation,
-          cfg.useRejectionSampling,
-          cfg.minimumRejectionAcceptance,
-          cfg.interpolateFaultCounts,
-          cfg.useFaultCountRange,
-          cfg.minFaultCount,
-          cfg.maxFaultCount,
-          cfg.confidenceLevel,
-          cfg.noisePlacement,
-          cfg.decompositionApproximationTolerance);
-      const auto conditional = BuildConditionalFaultDistribution(
-          experiment.GetFaultDistribution(parameter),
-          [parameter](std::size_t k) { return k == 0 ? 1.0 : 0.25 + 25.0 * parameter; });
-      for (const auto& [k, probability] : conditional) {
-        expected[k] += probability / componentMeans.size();
-      }
-    }
-    const auto plotDir =
-        RESULTS_PATH / "Visualizations" / "FaultCount" / parentExperimentPath / ToScientificString(parameter);
-    const auto actual = ReadData(plotDir / (safeCircuit + "_FaultProbability_Data.txt"));
-    ASSERT_EQ(actual.size(), 2u);
-    ASSERT_EQ(actual[0].size(), expected.size());
-    for (std::size_t index = 0; index < actual[0].size(); ++index) {
-      EXPECT_NEAR(actual[1][index], expected.at(static_cast<std::size_t>(actual[0][index])), 1e-12);
-    }
-    EXPECT_GT(TestVisualizationPipelineCountPngUnder(plotDir), 0u);
+  const auto parentPath = Experiment::GetExperimentPath(
+      cfg.circuitConfigs.front(), cfg.encodings.front(), "Depolarizing", cfg.physicalMetric,
+      "StabilizerState", "NATIVE", cfg.noisePlacement, cfg.decompositionApproximationTolerance);
+  const auto parentInput = RESULTS_PATH / "CollatedData" / parentPath / ToScientificString(1e-3) / "NIS_FaultCount.bin";
+  std::filesystem::remove(parentInput);
+  const auto stale = RESULTS_PATH / "Visualizations" / "FaultCount" / parentPath / ToScientificString(1e-3) /
+                     "Combined_FaultCountExpectation.png";
+  std::filesystem::create_directories(stale.parent_path());
+  { std::ofstream out(stale); out << "obsolete aggregate"; }
+  ASSERT_NO_THROW(Visualization(cfg));
+  EXPECT_FALSE(std::filesystem::exists(stale));
+  for (const auto& image : expected) {
+    EXPECT_TRUE(std::filesystem::exists(image)) << image;
+    EXPECT_GT(std::filesystem::file_size(image), 100U);
   }
 }
 

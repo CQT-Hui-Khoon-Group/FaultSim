@@ -5,6 +5,8 @@
 /// Checks logical readout, inverse circuit handling and decoder-specific
 /// corrections across encodings. Cases distinguish fidelity projectors from
 /// ordinary signed Pauli observables and preserve recorded execution metadata.
+/// Asymmetric-code cases check noise-aware sector guarantees and conservative circuit
+/// handling; cache round trips preserve explicit synthetic-event identity.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -17,6 +19,7 @@
 #include <Simulation/Simulator/Simulator.hpp>
 #include <Simulation/Visualization/CircuitTrace.hpp>
 
+#include <bit>
 #include <fstream>
 #include <gtest/gtest.h>
 #include <test_paths.hpp>
@@ -29,6 +32,19 @@ class ReadoutProbe : public Code {
   public:
     using Code::Code;
     using Code::ComputeFaultOutcomes;
+    using Code::LoadFaultOutcomes;
+    using Code::SaveFaultOutcomes;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Installs a small independent-wire support fixture without decoder calibration.
+    ///
+    /// @param layout Ideal circuit whose suffix propagates the localized faults.
+    ////////////////////////////////////////////////////////////
+    void SetAsymmetricSupportFixture(const CircuitLayout& layout) {
+      this->codeDistances = {{'X', 1}, {'Z', 5}};
+      this->encodedCircuit = {{layout}};
+      this->noisyInitalization = false;
+    }
 
     ////////////////////////////////////////////////////////////
     /// @brief Copy the cached encoded preparation.
@@ -95,6 +111,94 @@ class ReadoutProbe : public Code {
         state().Evolve(batch, faults, noise);
     }
 };
+
+////////////////////////////////////////////////////////////
+/// @brief Active support, not a calibration catalogue or probe eigenstate, selects error sectors.
+////////////////////////////////////////////////////////////
+TEST(EncodingReadoutRegression, AsymmetricStructuralNoiseSupport) {
+  ApplyTestPathRedirects();
+  for (const auto& channel : {"Depolarizing(Z)", "Depolarizing", "Unitary(Z)", "Depolarizing(X)",
+                            "Depolarizing(Y)", "Depolarizing(X:1|Y:0|Z:1000000000000)",
+                            "DirectComposition(1|Depolarizing(Z)|1|Depolarizing(X))"}) {
+    SCOPED_TRACE(channel);
+    Noise noise(std::string(channel) + "[GateLevel]", {1e-4, 1e-3, 2});
+    Encoding wrapper("None", "StabilizerState");
+    const CircuitLayout layout = {{{"I", {{0}}}}};
+    const PauliEigenstate init{{{0}, {'Z', true}}};
+    wrapper().Initialize({{"support", layout}}, {{init, {{{false, {{{0}, 'Z'}}}, "support"}}}},
+                         noise, false, false, "StabilizerState");
+    noise.localization().Initialize(wrapper, noise);
+    ReadoutProbe<SteaneCode> code("1|1");
+    code.SetAsymmetricSupportFixture(layout);
+    const auto types = code.GetRelevantErrorTypes(noise, "support");
+    if (std::string(channel) == "Depolarizing(Z)" || std::string(channel) == "Unitary(Z)") {
+      EXPECT_EQ(types, (std::set<char>{'Z'}));
+    } else if (std::string(channel) == "Depolarizing(X)") {
+      EXPECT_EQ(types, (std::set<char>{'X'}));
+    } else {
+      EXPECT_EQ(types, (std::set<char>{'X', 'Z'}));
+    }
+    std::size_t correctable = 2;
+    for (const char axis : types) correctable = std::min(correctable,
+        static_cast<std::size_t>((code.GetCorrectionCapacities().at(axis) - 1U) / 2U));
+    EXPECT_EQ(correctable, (types == std::set<char>{'Z'} ? 2U : 0U));
+    code.SetAsymmetricSupportFixture({{{"I", {{0}}}}, {{"H", {{0}}}}});
+    const auto propagated = code.GetRelevantErrorTypes(noise, "support");
+    EXPECT_TRUE(propagated.contains(std::string(channel) == "Depolarizing(X)" ? 'Z' : 'X'));
+    code.SetAsymmetricSupportFixture({{{"I", {{0}}}}, {{"CNOT", {{0}, {1}}}}});
+    EXPECT_EQ(code.GetRelevantErrorTypes(noise, "support"), (std::set<char>{'X', 'Z'}));
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Every zero-, one-, and two-Z fault has a unique syndrome in the five-wire phase repetition fixture.
+///
+/// Checks X_i X_(i+1) stabilizers without relying on one logical preparation/readout.
+/// The five-Z logical operator has distance five; a single X is an undetected
+/// logical operator, so adding any X support must retain the weak-sector limit.
+////////////////////////////////////////////////////////////
+TEST(EncodingReadoutRegression, AsymmetricRepetitionFaultCombinationClosure) {
+  std::map<unsigned, unsigned> correctionBySyndrome;
+  for (unsigned errors = 0; errors < 32; ++errors) {
+    if (std::popcount(errors) > 2) continue;
+    const unsigned syndrome = (errors ^ (errors >> 1U)) & 15U;
+    EXPECT_TRUE(correctionBySyndrome.emplace(syndrome, errors).second);
+  }
+  EXPECT_EQ(correctionBySyndrome.size(), 16U);
+  for (unsigned first = 0; first < 5; ++first) {
+    for (unsigned second = 0; second < 5; ++second) {
+      const unsigned errors = (1U << first) ^ (1U << second);
+      const unsigned syndrome = (errors ^ (errors >> 1U)) & 15U;
+      EXPECT_EQ(correctionBySyndrome.at(syndrome), errors);
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Fault-outcome serialization preserves explicit synthetic-event provenance.
+////////////////////////////////////////////////////////////
+TEST(EncodingReadoutRegression, SyntheticFaultCurrentLayoutRoundTrip) {
+  ApplyTestPathRedirects();
+  const auto path = GetTestResultsPath() / "synthetic-fault-roundtrip.bin";
+  FaultEvent physical{"Z", {0, "I", {{0}}}, {{1.0, {}, {}}}};
+  FaultEvent synthetic = physical;
+  synthetic.synthetic = true;
+  ReadoutProbe<SteaneCode>::SaveFaultOutcomes(path, {physical, synthetic});
+  const auto loaded = ReadoutProbe<SteaneCode>::LoadFaultOutcomes(path);
+  ASSERT_EQ(loaded.size(), 2U);
+  EXPECT_FALSE(loaded[0].synthetic);
+  EXPECT_TRUE(loaded[1].synthetic);
+  EXPECT_EQ(loaded[0].faultOperationType, loaded[1].faultOperationType);
+  EXPECT_NE(BuildRotatedFaultEventFingerprint(loaded[0]), BuildRotatedFaultEventFingerprint(loaded[1]));
+  {
+    std::fstream file(path, std::ios::in | std::ios::out | std::ios::binary);
+    file.seekp(sizeof(std::uint64_t));
+    const char invalid = 2;
+    file.write(&invalid, 1);
+  }
+  EXPECT_THROW(ReadoutProbe<SteaneCode>::LoadFaultOutcomes(path), std::runtime_error);
+  std::filesystem::remove(path);
+}
 
 ////////////////////////////////////////////////////////////
 /// @brief Steane figures retain round histories, the actual MWPM path, and native analytical recovery.

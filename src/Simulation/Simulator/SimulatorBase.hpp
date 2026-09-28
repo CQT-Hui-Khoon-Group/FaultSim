@@ -374,11 +374,13 @@ class SimulatorBase {
     virtual std::unique_ptr<SimulatorBase> Clone() const = 0;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Replaces the backend's measurement-randomness stream.
+    /// @brief Replaces the backend's stochastic-evolution random stream.
     ///
     /// This does not modify the represented quantum state or simulator bookkeeping.
     /// Supplying a seed creates a reproducible backend-local stream; omitting it uses
     /// fresh entropy from @c std::random_device.
+    ///
+    /// StateVector uses this stream for both measurements and Kraus trajectories.
     ///
     /// @param seed Optional explicit 64-bit seed.
     ////////////////////////////////////////////////////////////
@@ -410,8 +412,7 @@ class SimulatorBase {
     ///
     /// @return Recorded measurement outcomes by cycle and logical qubit coordinate.
     ////////////////////////////////////////////////////////////
-    virtual const std::map<std::uint64_t, std::unordered_map<QubitCoordinates, std::int8_t>>& GetMeasurementRegister()
-        const;
+    virtual const std::map<std::uint64_t, std::unordered_map<QubitCoordinates, std::int8_t>>& GetMeasurementRegister() const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Starts recording measurement probabilities and optionally conditioning branches.

@@ -5,6 +5,8 @@
 /// Connects encoded state preparation, syndrome extraction and logical readout
 /// to decoder training. Shared helpers enumerate fault outcomes, validate persisted
 /// calibration models, and expose execution metadata for replay and rendering.
+/// Structural operator support certifies error sectors for eligible independent-wire
+/// circuits, while explicit synthetic flags preserve decoder-only event identity.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -311,6 +313,118 @@ const std::unordered_map<char, std::uint16_t>& ErrorCorrectionCodeBase::GetCorre
   return codeDistances;
 }
 
+std::set<char> ErrorCorrectionCodeBase::GetRelevantErrorTypes(
+    const Noise& noise, const std::string& circuitIdentifier) const {
+  const std::set<char> conservative = {'X', 'Z'};
+  // Equal distances cannot benefit from sector narrowing. More complicated circuit
+  // schedules require a circuit-fault guarantee beyond their advertised code distance.
+  if (noisyInitalization || noisyObservables || encodedCircuit.size() != 1 || encodedCircuit.front().size() != 1 ||
+      (codeDistances.contains('X') && codeDistances.contains('Z') &&
+       codeDistances.at('X') == codeDistances.at('Z'))) {
+    return conservative;
+  }
+  // Separate from fault-outcome construction: this never invokes reference selection.
+  static std::mutex supportMutex;
+  const std::lock_guard lock(supportMutex);
+  const std::string identity = GetFaultCalibrationIdentity(noise) + circuitIdentifier +
+      nlohmann::json(noise.GetChannelInfidelityRange()).dump();
+  if (const auto found = relevantErrorTypesByIdentity.find(identity); found != relevantErrorTypesByIdentity.end()) {
+    return found->second;
+  }
+  const auto AnalyzeSupport = [&]() -> std::set<char> {
+    const auto& layout = encodedCircuit.front().front();
+    const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
+    const auto& multipliers = noise.localization().GetEncodedLocalizedMultipliers();
+    const auto [lower, upper, resolution] = noise.GetChannelInfidelityRange();
+    const auto targets = GenerateRange(lower, upper, resolution);
+    const auto paulis = GetPauliOperators(1);
+    // Omit Hadamard normalization: these Gaussian-integer representatives have
+    // exactly the same support, without cancellation residuals in nominal zeros.
+    // This is structural algebra, not a cutoff on an active fault probability.
+    const Eigen::Matrix2cd hadamard = (Eigen::Matrix2cd() << 1, 1, 1, -1).finished();
+    const std::map<char, Eigen::Matrix2cd> primitives = {
+        {'I', I}, {'X', X}, {'Y', Y}, {'Z', Z}, {'H', hadamard},
+        {'V', hadamard * S * hadamard * S}, {'W', hadamard * S}};
+    std::map<std::string, Eigen::Matrix2cd> cliffords;
+    for (const auto& [label, matrix] : GetCliffordOperators(1)) {
+      Eigen::Matrix2cd exact = Eigen::Matrix2cd::Identity();
+      for (const char primitive : label) exact = (exact * primitives.at(primitive)).eval();
+      cliffords.emplace(label, std::move(exact));
+    }
+    cliffords.emplace("S", S);
+    cliffords.emplace("St", S.adjoint());
+    cliffords.emplace("SqrtX", hadamard * S * hadamard);
+    cliffords.emplace("SqrtXt", hadamard * S.adjoint() * hadamard);
+    std::set<char> relevant;
+    for (std::size_t index = 0; index < schedule.size(); ++index) {
+      const auto& [location, channelIndex] = schedule[index];
+      if (location.qubits.size() != 1 || location.cycleIndex >= layout.size()) {
+        return conservative;
+      }
+      std::set<char> components;
+      for (const double target : targets) {
+        const double physical = (noise.RelativePhysicalMetricValues() ? multipliers.at(index) * target
+                                                                      : multipliers.at(index));
+        const auto& channel = noise.GetChannel(channelIndex)();
+        const double infidelity = channel.ResolveChannelInfidelity(physical, 1, noise.GetPhysicalMetric());
+        const auto& distribution = channel.GetSamplingDistribution(
+            infidelity, 1, noise.GetDecompositionApproximationTolerance());
+        for (const auto& [operation, probability] : distribution) {
+          if (probability == 0.0 || operation == "I") {
+            continue;
+          }
+          const auto found = cliffords.find(operation);
+          if (found == cliffords.end()) {
+            return conservative;
+          }
+          // Exact zeros establish absence; even a tiny residual retains its sector.
+          for (const char axis : {'X', 'Y', 'Z'}) {
+            if ((paulis.at(std::string(1, axis)) * found->second).trace() != std::complex<double>(0.0, 0.0)) {
+              components.insert(axis);
+            }
+          }
+        }
+      }
+      const std::size_t firstCycle = location.cycleIndex +
+          (noise.localization().GetEncodedLocalizedNoisePlacement(index) == NoisePlacement::after ? 1U : 0U);
+      for (std::size_t cycle = firstCycle; cycle < layout.size() && !components.empty(); ++cycle) {
+        for (const auto& [operation, qubits] : layout[cycle]) {
+          if (std::find(qubits.begin(), qubits.end(), location.qubits.front()) == qubits.end()) {
+            continue;
+          }
+          const auto gate = cliffords.find(operation);
+          if (gate == cliffords.end() || TWO_QUBIT_OPERATIONS.contains(operation)) {
+            return conservative;
+          }
+          std::set<char> propagated;
+          for (const char input : components) {
+            const Eigen::MatrixXcd output = gate->second * paulis.at(std::string(1, input)) * gate->second.adjoint();
+            for (const char axis : {'X', 'Y', 'Z'}) {
+              if ((paulis.at(std::string(1, axis)) * output).trace() != std::complex<double>(0.0, 0.0)) {
+                propagated.insert(axis);
+              }
+            }
+          }
+          components = std::move(propagated);
+        }
+      }
+      for (const char component : components) {
+        if (component == 'Y') {
+          relevant.insert({'X', 'Z'});
+        } else {
+          relevant.insert(component);
+        }
+      }
+    }
+    // These are operator-support unions, independent of the preparation/readout probe.
+    // Products on independent wires remain in the same sector algebra.
+    return relevant;
+  };
+  const auto result = AnalyzeSupport();
+  relevantErrorTypesByIdentity.emplace(identity, result);
+  return result;
+}
+
 std::string ErrorCorrectionCodeBase::GetDecoderCacheIdentity() const {
   nlohmann::json model = {
       {"encoding", GetEncodingIdentifier(true)},
@@ -320,8 +434,8 @@ std::string ErrorCorrectionCodeBase::GetDecoderCacheIdentity() const {
       {"width", encodedQubitCount},
       {"initializationNoisy", noisyInitalization},
       {"readoutNoisy", noisyObservables},
-      {"readouts", encodedIdealObservableCircuits},
-      {"contexts", circuitConfigurations}};
+      {"readouts", std::map(encodedIdealObservableCircuits.begin(), encodedIdealObservableCircuits.end())},
+      {"contexts", std::map(circuitConfigurations.begin(), circuitConfigurations.end())}};
   std::vector<std::string> detectorKeys;
   for (const auto& detector : detectors)
     detectorKeys.push_back(FaultOutcomeDetectorKey(detector));
@@ -1041,6 +1155,13 @@ std::vector<FaultEvent> ErrorCorrectionCodeBase::LoadFaultOutcomes(const std::fi
   for (std::uint64_t eventIndex = 0; eventIndex < faultEventCount; ++eventIndex) {
     FaultEvent faultEvent;
 
+    std::uint8_t synthetic = 0;
+    file.read(reinterpret_cast<char*>(&synthetic), sizeof(synthetic));
+    if (!file || synthetic > 1U) {
+      throw std::runtime_error("ErrorCorrectionCodeBase::LoadFaultOutcomes: invalid synthetic flag.");
+    }
+    faultEvent.synthetic = (synthetic != 0U);
+
     std::uint32_t faultOperationTypeLength = 0;
     file.read(reinterpret_cast<char*>(&faultOperationTypeLength), sizeof(faultOperationTypeLength));
     faultEvent.faultOperationType.resize(faultOperationTypeLength);
@@ -1178,6 +1299,8 @@ void ErrorCorrectionCodeBase::SaveFaultOutcomes(
   }
 
   for (const FaultEvent& faultEvent : faultOutcomesToSave) {
+    const std::uint8_t synthetic = (faultEvent.synthetic ? 1U : 0U);
+    file.write(reinterpret_cast<const char*>(&synthetic), sizeof(synthetic));
     const std::uint32_t faultOperationTypeLength = CheckedIntegerCast<std::uint32_t>(
         faultEvent.faultOperationType.size(), "ErrorCorrectionCodeBase::SaveFaultOutcomes fault operation type length");
     file.write(reinterpret_cast<const char*>(&faultOperationTypeLength), sizeof(faultOperationTypeLength));
@@ -1513,6 +1636,7 @@ void AddMissingDetectorBoundaryFaultEvents(
     }
 
     FaultEvent boundaryFaultEvent;
+    boundaryFaultEvent.synthetic = true;
     boundaryFaultEvent.faultOperationType = templateFaultEvent.faultOperationType;
     boundaryFaultEvent.circuitLocation = templateFaultEvent.circuitLocation;
 
