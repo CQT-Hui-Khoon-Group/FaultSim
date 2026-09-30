@@ -5,6 +5,8 @@
 /// Covers backend and prepared-circuit ownership, mapping compatibility, measurement RNGs,
 /// resets, noise placement, and template dispatch. Legacy statistics cases exercise Mean
 /// independently of simulation.
+/// Analytical asymmetric-channel cases check tensor target ordering on both QuEST backends,
+/// including prepared execution and nonconsecutive coordinate mappings.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -21,6 +23,8 @@
 #include <Simulation/Utility/Utility.hpp>
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -755,6 +759,124 @@ TEST_F(SimulatorTest, SingleQubitResetsPrepareRequestedEigenstatesForAllBackends
             resetCase.expectedExpectation,
             tolerance)
             << "simulator=" << simulatorIdentifier << " reset=" << resetCase.operation << " trial=" << trial;
+      }
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Asymmetric unitary and Kraus channels preserve physical tensor target ordering.
+///
+/// Analytic Z expectations independently check both backend adapters, physical target orders,
+/// coordinate registration orders and readable/prepared execution. The damping channel only
+/// maps |01> to |00>; its unaffected |10> branch must remain unchanged on every trajectory.
+////////////////////////////////////////////////////////////
+TEST(SimulatorNoiseTest, AsymmetricChannelsRespectTensorTargetOrder) {
+  const QubitCoordinates first{9}, second{27}, spectator{44};
+  const PauliEigenstate initialization = {{first, {'Z', true}}, {second, {'Z', true}}};
+  for (const std::string scheme : {"Unitary(X|1|0|0)", "Unitary(X|0|1|0)", "AmplitudeDamping(1|0|0|0|0)"}) {
+    const bool damping = scheme.starts_with("AmplitudeDamping");
+    const double infidelity = damping ? 0.2 : 0.1;
+    for (const bool reverseTargets : {false, true}) {
+      const std::vector<QubitCoordinates> targets = reverseTargets
+          ? std::vector<QubitCoordinates>{second, first} : std::vector<QubitCoordinates>{first, second};
+      const CircuitLayout layout = {{{"CZ", targets}}};
+      Noise noise(scheme + "[GateLevel(1)]", {infidelity, infidelity, 1});
+      Encoding encoding("None", "StateVector");
+      encoding().Initialize(
+          {{"TensorOrdering", layout}},
+          {{initialization, {{PauliOperator{false, {{first, 'Z'}}}, "TensorOrdering"}}}},
+          noise, false, false, "StateVector");
+      noise.localization().Initialize(encoding, noise);
+      noise.localization().UpdateNoiseParameter(infidelity, 0);
+      noise.localization().ConstructNoiseMap(encoding, noise);
+      for (const std::string backend : {"StateVector", "DensityMatrix"}) {
+        for (const bool reverseRegistration : {false, true}) {
+          for (const bool prepared : {false, true}) {
+            for (unsigned basis = 0; basis < (damping ? 2U : 1U); ++basis) {
+              SCOPED_TRACE(backend + scheme + " targets=" + std::to_string(reverseTargets) + " mapping=" +
+                           std::to_string(reverseRegistration) + " prepared=" + std::to_string(prepared) +
+                           " basis=" + std::to_string(basis));
+              const std::size_t shots = !damping || backend == "DensityMatrix" ? 1 : (basis == 0 ? 8 : 4000);
+              std::array<double, 3> expected = {1.0, 1.0, 1.0}, sums{}, squares{};
+              if (damping) {
+                expected[basis] = basis == 0 ? -1.0 : 2.0 * infidelity - 1.0;
+              } else {
+                expected[scheme == "Unitary(X|1|0|0)" ? 0 : 1] = 1.0 - 2.0 * infidelity;
+              }
+              const std::vector<QubitCoordinates> coordinates = {targets[0], targets[1], spectator};
+              for (std::size_t shot = 0; shot < shots; ++shot) {
+                Simulator simulator(backend, 3);
+                simulator().RegisterQubits(reverseRegistration
+                    ? std::vector<QubitCoordinates>{second, first, spectator}
+                    : std::vector<QubitCoordinates>{first, second, spectator});
+                simulator.ReseedMeasurementRNG(200000 + shot);
+                if (damping) simulator().Evolve(CircuitLayout{{{"X", {targets[basis]}}}});
+                if (prepared) {
+                  simulator().Evolve(*simulator().PrepareCircuit(layout), {}, noise);
+                } else {
+                  simulator().Evolve(layout, {}, noise);
+                }
+                for (std::size_t index = 0; index < coordinates.size(); ++index) {
+                  const double value = simulator().PeekPauliExpectation({false, {{coordinates[index], 'Z'}}});
+                  ASSERT_TRUE(std::isfinite(value));
+                  sums[index] += value;
+                  squares[index] += value * value;
+                }
+              }
+              for (std::size_t index = 0; index < coordinates.size(); ++index) {
+                const double mean = sums[index] / shots;
+                const double variance = shots > 1 ? std::max(0.0, (squares[index] / shots - mean * mean) / (shots - 1)) : 0.0;
+                const double tolerance = damping && backend == "StateVector" && basis == 1 && index == 1
+                    ? 6.0 * std::sqrt(variance) + 0.002 : 1e-12;
+                EXPECT_NEAR(mean, expected[index], tolerance);
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Native CNOT, CY and SWAP retain analytic control/target semantics on both execution paths.
+////////////////////////////////////////////////////////////
+TEST(SimulatorPreparedTest, NativeTwoQubitOrderingMatchesAnalyticStates) {
+  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
+    for (const bool reversed : {false, true}) {
+      const std::uint16_t control = reversed ? 1 : 0, target = reversed ? 0 : 1;
+      for (const bool prepared : {false, true}) {
+        SCOPED_TRACE(backend + " reversed=" + std::to_string(reversed) + " prepared=" + std::to_string(prepared));
+        const auto evolve = [prepared](Simulator& simulator, const CircuitLayout& layout) {
+          if (prepared) simulator().Evolve(*simulator().PrepareCircuit(layout));
+          else simulator().Evolve(layout);
+        };
+        for (unsigned basis = 0; basis < 4; ++basis) {
+          Simulator simulator(backend, 2);
+          simulator().RegisterQubits({{0}, {1}});
+          if (basis & 1U) simulator().X({0});
+          if (basis & 2U) simulator().X({1});
+          evolve(simulator, CircuitLayout{{{"CNOT", {{control}, {target}}}}});
+          const unsigned expected = basis ^ (((basis >> control) & 1U) << target);
+          for (std::uint16_t qubit = 0; qubit < 2; ++qubit) {
+            EXPECT_NEAR(simulator().PeekPauliExpectation({false, {{{qubit}, 'Z'}}}),
+                        ((expected >> qubit) & 1U) ? -1.0 : 1.0, 1e-12);
+          }
+        }
+        Simulator phase(backend, 2);
+        phase().RegisterQubits({{0}, {1}});
+        phase().H({control});
+        evolve(phase, CircuitLayout{{{"CY", {{control}, {target}}}}});
+        EXPECT_NEAR(phase().PeekPauliExpectation({false, {{{control}, 'X'}, {{target}, 'Y'}}}), 1.0, 1e-12);
+        EXPECT_NEAR(phase().PeekPauliExpectation({false, {{{control}, 'Y'}, {{target}, 'X'}}}), 1.0, 1e-12);
+        EXPECT_NEAR(phase().PeekPauliExpectation({false, {{{0}, 'Z'}, {{1}, 'Z'}}}), 1.0, 1e-12);
+        Simulator swap(backend, 2);
+        swap().RegisterQubits({{0}, {1}});
+        swap().X({control});
+        evolve(swap, CircuitLayout{{{"SWAP", {{control}, {target}}}}});
+        EXPECT_NEAR(swap().PeekPauliExpectation({false, {{{control}, 'Z'}}}), 1.0, 1e-12);
+        EXPECT_NEAR(swap().PeekPauliExpectation({false, {{{target}, 'Z'}}}), -1.0, 1e-12);
       }
     }
   }

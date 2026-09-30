@@ -1,6 +1,6 @@
 ////////////////////////////////////////////////////////////
 /// @file FourTwoTwoCode.cpp
-/// @brief Implementation of the replicated-logical [[4,2,2]] error-detecting code.
+/// @brief Implementation of the data-plus-gauge [[4,2,2]] error-detecting code.
 ///
 /// Implements encoded preparation, syndrome postselection, logical readout, and
 /// encoding-owned fidelity and acceptance predictors used during collation.
@@ -191,52 +191,40 @@ PauliOperator FourTwoTwoCode::BuildInternalLogicalPauli(
   return logicalY;
 }
 
-PauliOperator FourTwoTwoCode::BuildReplicatedLogicalPauli(
-    const std::size_t logicalBlockId,
-    const char axis) const {
-  return MultiplyPauliOperators(
-      BuildInternalLogicalPauli(logicalBlockId, 0, axis),
-      BuildInternalLogicalPauli(logicalBlockId, 1, axis));
-}
-
-CircuitLayout FourTwoTwoCode::BuildReplicatedStatePreparation(
+CircuitLayout FourTwoTwoCode::BuildDataStatePreparation(
     const std::size_t logicalBlockId,
     const char axis,
-    const bool plusEigen) const {
+    const bool plusEigen,
+    const bool registerDetectors) {
   if (axis != 'X' && axis != 'Y' && axis != 'Z') {
     throw std::invalid_argument(
-        "FourTwoTwoCode::BuildReplicatedStatePreparation: axis must be X, Y, or Z");
+        "FourTwoTwoCode::BuildDataStatePreparation: axis must be X, Y, or Z");
   }
   const auto data = GetDataQubits(logicalBlockId);
   CircuitLayout preparation;
   preparation.push_back({{"RZ", data}});
 
-  if (axis == 'Y') {
-    preparation.push_back({{"H", {data[0]}}});
-    preparation.push_back({{"S", {data[0]}}});
-    preparation.push_back({{"H", {data[1]}}});
-    preparation.push_back({{"S", {data[1]}}});
-    preparation.push_back({{"H", {data[2]}}});
-    preparation.push_back({{"CNOT", {data[0], data[3]}}});
-    preparation.push_back({{"CNOT", {data[2], data[0]}}});
-    preparation.push_back({{"CNOT", {data[0], data[1]}}});
-    preparation.push_back({{"CNOT", {data[1], data[3]}}});
-    if (!plusEigen) {
-      preparation.push_back({{"Z", {data[1], data[2]}}});
-    }
-    return preparation;
-  }
-
   preparation.push_back({{"H", {data[0]}}});
   preparation.push_back({{"CNOT", {data[0], data[1]}}});
   preparation.push_back({{"CNOT", {data[0], data[2]}}});
   preparation.push_back({{"CNOT", {data[0], data[3]}}});
-  if (axis == 'X') {
+  // Verify the initialized data Z eigenvalue before changing basis. Gauge flips
+  // are harmless; code checks at the attempt boundary detect residual single errors.
+  const auto ancilla = GetZAncilla(logicalBlockId);
+  preparation.push_back({{"RZ", {ancilla}}});
+  preparation.push_back({{"CNOT", {data[1], ancilla}}});
+  preparation.push_back({{"CNOT", {data[3], ancilla}}});
+  AppendCheckMeasurement(preparation, logicalBlockId, ancilla, 'Z', "preparation", 0, registerDetectors);
+  if (axis == 'X' || axis == 'Y') {
     preparation.push_back({{"H", data}});
   }
+  if (axis == 'Y') {
+    const auto phase = BuildProtectedRotation(logicalBlockId, 'Z', registerDetectors);
+    preparation.insert(preparation.end(), phase.begin(), phase.end());
+  }
   if (!plusEigen) {
-    const std::string operation = axis == 'Z' ? "X" : "Z";
-    preparation.push_back({{operation, {data[1], data[2]}}});
+    const auto correction = EncodeSingleQubitOperation(axis == 'Z' ? "X" : "Z", logicalBlockId, registerDetectors);
+    preparation.insert(preparation.end(), correction.begin(), correction.end());
   }
   return preparation;
 }
@@ -246,44 +234,110 @@ CircuitLayout FourTwoTwoCode::BuildSyndromeRound(
     const std::size_t roundIndex,
     const bool registerDetectors) {
   const auto data = GetDataQubits(logicalBlockId);
-  const QubitCoordinates xAncilla = GetXAncilla(logicalBlockId);
-  const QubitCoordinates zAncilla = GetZAncilla(logicalBlockId);
   CircuitLayout syndrome;
-  syndrome.push_back({{"RZ", {xAncilla, zAncilla}}});
-  syndrome.push_back({{"H", {xAncilla}}});
-  for (const QubitCoordinates& dataQubit : data) {
-    syndrome.push_back({{"CNOT", {xAncilla, dataQubit}}});
-    syndrome.push_back({{"CNOT", {dataQubit, zAncilla}}});
-  }
-  syndrome.push_back({{"H", {xAncilla}}});
-  syndrome.push_back({{"MZ", {xAncilla, zAncilla}}});
-
-  if (registerDetectors) {
-    FourTwoTwoSyndromeMeasurementRecord xRecord;
-    xRecord.logicalBlockId = logicalBlockId;
-    xRecord.roundIndex = roundIndex;
-    xRecord.checkAxis = 'X';
-    xRecord.ancilla = xAncilla;
-    xRecord.encodedMeasurementCycleIndex = syndrome.size() - 1;
-    xRecord.measurementOrdinal = nextSyndromeMeasurementOrdinal++;
-    xRecord.detectorIdentity.family = DetectorFamily::XCheck;
-    xRecord.detectorIdentity[xAncilla] = {xRecord.measurementOrdinal};
-    syndromeMeasurementRecords.push_back(xRecord);
-    detectors.push_back(xRecord.detectorIdentity);
-
-    FourTwoTwoSyndromeMeasurementRecord zRecord;
-    zRecord.logicalBlockId = logicalBlockId;
-    zRecord.roundIndex = roundIndex;
-    zRecord.checkAxis = 'Z';
-    zRecord.ancilla = zAncilla;
-    zRecord.encodedMeasurementCycleIndex = syndrome.size() - 1;
-    zRecord.measurementOrdinal = nextSyndromeMeasurementOrdinal++;
-    zRecord.detectorIdentity.family = DetectorFamily::ZCheck;
-    zRecord.detectorIdentity[zAncilla] = {zRecord.measurementOrdinal};
-    syndromeMeasurementRecords.push_back(zRecord);
-    detectors.push_back(zRecord.detectorIdentity);
+  // The other check ancilla flags hooks while each weight-four check is measured.
+  // Reset/measure before exchanging roles; no simultaneous ownership is assumed.
+  for (const char axis : {'X', 'Z'}) {
+    const auto ancilla = axis == 'X' ? GetXAncilla(logicalBlockId) : GetZAncilla(logicalBlockId);
+    const auto flag = axis == 'X' ? GetZAncilla(logicalBlockId) : GetXAncilla(logicalBlockId);
+    syndrome.push_back({{"RZ", {ancilla, flag}}});
+    syndrome.push_back({{"H", {axis == 'X' ? ancilla : flag}}});
+    for (std::size_t i = 0; i < data.size(); ++i) {
+      if (i == 1 || i == 3)
+        syndrome.push_back({{"CNOT", axis == 'X' ? std::vector{ancilla, flag} : std::vector{flag, ancilla}}});
+      syndrome.push_back({{"CNOT", axis == 'X' ? std::vector{ancilla, data[i]} : std::vector{data[i], ancilla}}});
+    }
+    syndrome.push_back({{"H", {axis == 'X' ? ancilla : flag}}});
+    AppendCheckMeasurement(syndrome, logicalBlockId, ancilla, axis, "syndrome", roundIndex, registerDetectors);
+    AppendCheckMeasurement(syndrome, logicalBlockId, flag, axis, "flag", roundIndex, registerDetectors);
   }
   return syndrome;
+}
+
+void FourTwoTwoCode::AppendCheckMeasurement(
+    CircuitLayout& circuit,
+    const std::size_t block,
+    const QubitCoordinates& ancilla,
+    const char axis,
+    const std::string& role,
+    const std::size_t round,
+    const bool registerDetectors) {
+  circuit.push_back({{"MZ", {ancilla}}});
+  if (!registerDetectors)
+    return;
+  FourTwoTwoSyndromeMeasurementRecord record;
+  record.logicalBlockId = block;
+  record.roundIndex = round;
+  record.checkAxis = axis;
+  record.checkRole = role;
+  record.ancilla = ancilla;
+  record.encodedMeasurementCycleIndex = circuit.size() - 1;
+  record.measurementOrdinal = nextSyndromeMeasurementOrdinal++;
+  record.detectorIdentity.family = axis == 'X' ? DetectorFamily::XCheck : DetectorFamily::ZCheck;
+  record.detectorIdentity[ancilla] = {record.measurementOrdinal};
+  syndromeMeasurementRecords.push_back(record);
+  detectors.push_back(record.detectorIdentity);
+}
+
+void FourTwoTwoCode::AppendPhysicalRotation(
+    CircuitLayout& circuit,
+    const char axis,
+    const QubitCoordinates& first,
+    const QubitCoordinates& second) const {
+  const std::vector<QubitCoordinates> pair{first, second};
+  if (axis == 'Y')
+    circuit.push_back({{"St", pair}});
+  if (axis != 'Z')
+    circuit.push_back({{"H", pair}});
+  circuit.push_back({{"CNOT", pair}});
+  circuit.push_back({{axis == 'X' ? "St" : "S", {second}}});
+  circuit.push_back({{"CNOT", pair}});
+  if (axis != 'Z')
+    circuit.push_back({{"H", pair}});
+  if (axis == 'Y')
+    circuit.push_back({{"S", pair}});
+}
+
+CircuitLayout FourTwoTwoCode::BuildProtectedRotation(
+    const std::size_t block,
+    const char axis,
+    const bool registerDetectors) {
+  const auto data = GetDataQubits(block);
+  const auto a = GetXAncilla(block), b = GetZAncilla(block);
+  const auto c = axis == 'Z' ? data[1] : data[0];
+  const auto d = axis == 'Z' ? data[3] : data[1];
+  CircuitLayout circuit{{{"RZ", {a, b}}}, {{"H", {a}}}, {{"CNOT", {a, b}}}};
+  // Gerhard--Brun, arXiv:2408.14828v4, Figs. 4(a)/5(a), Table I.
+  // Bell -> ++ permits independent destructive checks before ancilla reuse.
+  if (axis == 'Z') {
+    AppendPhysicalRotation(circuit, 'Z', a, d);
+    AppendPhysicalRotation(circuit, 'X', a, c);
+    AppendPhysicalRotation(circuit, 'Z', a, b);
+    AppendPhysicalRotation(circuit, 'Y', b, c);
+    AppendPhysicalRotation(circuit, 'X', a, c);
+    circuit.push_back({{"SqrtX", {b}}});
+    AppendPhysicalRotation(circuit, 'Z', a, b);
+    AppendPhysicalRotation(circuit, 'Z', a, d);
+    AppendPhysicalRotation(circuit, 'Y', b, c);
+    circuit.push_back({{"Z", {a, c}}});
+  } else if (axis == 'X') {
+    AppendPhysicalRotation(circuit, 'X', a, d);
+    AppendPhysicalRotation(circuit, 'Z', a, c);
+    AppendPhysicalRotation(circuit, 'X', a, c);
+    AppendPhysicalRotation(circuit, 'Y', b, c);
+    AppendPhysicalRotation(circuit, 'Z', a, b);
+    AppendPhysicalRotation(circuit, 'Z', a, c);
+    circuit.push_back({{"SqrtX", {b}}});
+    AppendPhysicalRotation(circuit, 'X', a, d);
+    AppendPhysicalRotation(circuit, 'Z', a, b);
+    circuit.push_back({{"Z", {b}}, {"Y", {c}}});
+  } else {
+    throw std::invalid_argument("FourTwoTwo protected rotation requires X or Z");
+  }
+  circuit.push_back({{"H", {a, b}}});
+  AppendCheckMeasurement(circuit, block, a, 'X', "gadget", 0, registerDetectors);
+  AppendCheckMeasurement(circuit, block, b, 'X', "gadget", 0, registerDetectors);
+  return circuit;
 }
 
 CircuitLayout FourTwoTwoCode::BuildAllBlockSyndromeRounds(
@@ -309,22 +363,48 @@ std::size_t FourTwoTwoCode::GetNoisySyndromeRoundCount(
 
 CircuitLayout FourTwoTwoCode::EncodeSingleQubitOperation(
     const std::string& logicalOperation,
-    const std::size_t logicalBlockId) const {
+    const std::size_t logicalBlockId,
+    const bool registerDetectors) {
   const auto data = GetDataQubits(logicalBlockId);
   if (logicalOperation == "I") {
     return {{{"I", data}}};
   }
   if (logicalOperation == "H") {
-    return {{{"H", data}}, {{"SWAP", {data[1], data[2]}}}};
+    CircuitLayout result = BuildProtectedRotation(logicalBlockId, 'Z', registerDetectors);
+    const auto rotation = BuildProtectedRotation(logicalBlockId, 'X', registerDetectors);
+    result.insert(result.end(), rotation.begin(), rotation.end());
+    // The published XX gadget rotates by -pi/2; X converts it to +pi/2.
+    const auto correction = EncodeSingleQubitOperation("X", logicalBlockId, registerDetectors);
+    result.insert(result.end(), correction.begin(), correction.end());
+    const auto phase = BuildProtectedRotation(logicalBlockId, 'Z', registerDetectors);
+    result.insert(result.end(), phase.begin(), phase.end());
+    return result;
+  }
+  if (logicalOperation == "S" || logicalOperation == "St") {
+    auto result = BuildProtectedRotation(logicalBlockId, 'Z', registerDetectors);
+    if (logicalOperation == "St") {
+      const auto correction = EncodeSingleQubitOperation("Z", logicalBlockId, registerDetectors);
+      result.insert(result.end(), correction.begin(), correction.end());
+    }
+    return result;
   }
   if (logicalOperation == "X" || logicalOperation == "Y" || logicalOperation == "Z") {
     const PauliOperator physical =
-        BuildReplicatedLogicalPauli(logicalBlockId, logicalOperation.front());
+        BuildInternalLogicalPauli(logicalBlockId, 0, logicalOperation.front());
     InstructionCycle cycle;
     for (const auto& [qubit, letter] : physical.second) {
       cycle[std::string(1, letter)].push_back(qubit);
     }
     return {cycle};
+  }
+  const auto expansion = CLIFFORD_PRIMITIVE_EXECUTION_EXPANSIONS_ALL_QUBITS.find(logicalOperation);
+  if (expansion != CLIFFORD_PRIMITIVE_EXECUTION_EXPANSIONS_ALL_QUBITS.end()) {
+    CircuitLayout result;
+    for (const auto& primitive : expansion->second) {
+      const auto part = EncodeSingleQubitOperation(primitive, logicalBlockId, registerDetectors);
+      result.insert(result.end(), part.begin(), part.end());
+    }
+    return result;
   }
   throw std::invalid_argument(
       "FourTwoTwoCode::EncodeSingleQubitOperation: unsupported logical operation: " +
@@ -333,7 +413,8 @@ CircuitLayout FourTwoTwoCode::EncodeSingleQubitOperation(
 
 CircuitLayout FourTwoTwoCode::EncodeTwoQubitOperation(
     const std::string& logicalOperation,
-    const std::pair<std::size_t, std::size_t> logicalBlockIds) const {
+    const std::pair<std::size_t, std::size_t> logicalBlockIds,
+    const bool registerDetectors) {
   const auto control = GetDataQubits(logicalBlockIds.first);
   const auto target = GetDataQubits(logicalBlockIds.second);
   CircuitLayout result;
@@ -347,16 +428,31 @@ CircuitLayout FourTwoTwoCode::EncodeTwoQubitOperation(
     return result;
   }
   if (logicalOperation == "CZ") {
-    result.push_back({{"H", target}});
-    result.push_back({{"SWAP", {target[1], target[2]}}});
+    result = EncodeSingleQubitOperation("H", logicalBlockIds.second, registerDetectors);
     InstructionCycle cnotCycle;
     for (std::size_t index = 0; index < control.size(); ++index) {
       cnotCycle["CNOT"].push_back(control[index]);
       cnotCycle["CNOT"].push_back(target[index]);
     }
     result.push_back(std::move(cnotCycle));
-    result.push_back({{"SWAP", {target[1], target[2]}}});
-    result.push_back({{"H", target}});
+    const auto hadamard = EncodeSingleQubitOperation("H", logicalBlockIds.second, registerDetectors);
+    result.insert(result.end(), hadamard.begin(), hadamard.end());
+    return result;
+  }
+  if (logicalOperation == "CY") {
+    result = EncodeSingleQubitOperation("St", logicalBlockIds.second, registerDetectors);
+    const auto cnot = EncodeTwoQubitOperation("CNOT", logicalBlockIds, registerDetectors);
+    result.insert(result.end(), cnot.begin(), cnot.end());
+    const auto phase = EncodeSingleQubitOperation("S", logicalBlockIds.second, registerDetectors);
+    result.insert(result.end(), phase.begin(), phase.end());
+    return result;
+  }
+  if (logicalOperation == "XCY") {
+    result = EncodeSingleQubitOperation("H", logicalBlockIds.first, registerDetectors);
+    const auto controlled = EncodeTwoQubitOperation("CY", logicalBlockIds, registerDetectors);
+    result.insert(result.end(), controlled.begin(), controlled.end());
+    const auto hadamard = EncodeSingleQubitOperation("H", logicalBlockIds.first, registerDetectors);
+    result.insert(result.end(), hadamard.begin(), hadamard.end());
     return result;
   }
   if (logicalOperation == "SWAP") {
@@ -389,10 +485,10 @@ CircuitLayout FourTwoTwoCode::EncodeReset(
     throw std::invalid_argument(
         "FourTwoTwoCode::EncodeReset: unsupported reset operation: " + resetOperation);
   }
-  return BuildReplicatedStatePreparation(
+  return BuildDataStatePreparation(
       logicalBlockId,
       eigenstate->second.first,
-      eigenstate->second.second);
+      eigenstate->second.second, true);
 }
 
 CircuitLayout FourTwoTwoCode::EncodeMeasurement(
@@ -406,25 +502,10 @@ CircuitLayout FourTwoTwoCode::EncodeMeasurement(
         measurementOperation);
   }
   destructiveReadoutBasisByBlock[logicalBlockId] = basis->second;
-  destructiveReadoutExpectedSignByBlock[logicalBlockId] = 1;
   const PauliOperator first = BuildInternalLogicalPauli(logicalBlockId, 0, basis->second);
-  const PauliOperator second = BuildInternalLogicalPauli(logicalBlockId, 1, basis->second);
   InstructionCycle measurementCycle;
   for (const auto& [qubit, letter] : first.second) {
     measurementCycle[SINGLE_QUBIT_BASIS_TO_MEASUREMENT_PRIMITIVE.at(letter)].push_back(qubit);
-  }
-  for (const auto& [qubit, letter] : second.second) {
-    bool alreadyMeasured = false;
-    for (const auto& [operation, qubits] : measurementCycle) {
-      (void)(operation);
-      if (std::find(qubits.begin(), qubits.end(), qubit) != qubits.end()) {
-        alreadyMeasured = true;
-        break;
-      }
-    }
-    if (!alreadyMeasured) {
-      measurementCycle[SINGLE_QUBIT_BASIS_TO_MEASUREMENT_PRIMITIVE.at(letter)].push_back(qubit);
-    }
   }
   return {measurementCycle};
 }
@@ -468,7 +549,7 @@ std::vector<CircuitLayout> FourTwoTwoCode::EncodeLogicalOperation(
     for (std::size_t index = 0; index < blocks.size(); index += 2) {
       CircuitLayout operation = EncodeTwoQubitOperation(
           logicalOperation,
-          {blocks[index], blocks[index + 1]});
+          {blocks[index], blocks[index + 1]}, true);
       for (std::size_t round = 0; round < noisyRoundCount; ++round) {
         const CircuitLayout checks = ConstructInterleavedCircuit({
             BuildSyndromeRound(blocks[index], round, true),
@@ -482,7 +563,7 @@ std::vector<CircuitLayout> FourTwoTwoCode::EncodeLogicalOperation(
 
   if (SINGLE_QUBIT_OPERATIONS.contains(logicalOperation)) {
     for (const std::size_t block : blocks) {
-      CircuitLayout operation = EncodeSingleQubitOperation(logicalOperation, block);
+      CircuitLayout operation = EncodeSingleQubitOperation(logicalOperation, block, true);
       for (std::size_t round = 0; round < noisyRoundCount; ++round) {
         const CircuitLayout checks = BuildSyndromeRound(block, round, true);
         operation.insert(operation.end(), checks.begin(), checks.end());
@@ -522,12 +603,12 @@ CircuitLayout FourTwoTwoCode::BuildLogicalReadoutCircuit(
         for (std::size_t index = 0; index < blocks.size(); index += 2) {
           const CircuitLayout encoded = EncodeTwoQubitOperation(
               operation,
-              {blocks[index], blocks[index + 1]});
+              {blocks[index], blocks[index + 1]}, false);
           readout.insert(readout.end(), encoded.begin(), encoded.end());
         }
       } else {
         for (const std::size_t block : blocks) {
-          const CircuitLayout encoded = EncodeSingleQubitOperation(operation, block);
+          const CircuitLayout encoded = EncodeSingleQubitOperation(operation, block, false);
           readout.insert(readout.end(), encoded.begin(), encoded.end());
         }
       }
@@ -537,18 +618,14 @@ CircuitLayout FourTwoTwoCode::BuildLogicalReadoutCircuit(
   std::vector<CircuitLayout> blockMeasurements;
   for (const QubitCoordinates& logicalQubit : logicalQubits) {
     char axis = 'Z';
-    bool plusEigen = true;
     const auto target = initialization.find(logicalQubit);
     if (target != initialization.end()) {
       axis = target->second.first;
-      plusEigen = target->second.second;
     }
     const std::size_t block = logicalQubitID.at(logicalQubit);
-    destructiveReadoutExpectedSignByBlock[block] = plusEigen ? 1 : -1;
     const std::string measurement =
         SINGLE_QUBIT_BASIS_TO_MEASUREMENT_PRIMITIVE.at(axis);
     blockMeasurements.push_back(EncodeMeasurement(measurement, block));
-    destructiveReadoutExpectedSignByBlock[block] = plusEigen ? 1 : -1;
   }
   const CircuitLayout measurements = ConstructInterleavedCircuit(blockMeasurements);
   readout.insert(readout.end(), measurements.begin(), measurements.end());
@@ -559,7 +636,6 @@ void FourTwoTwoCode::EncodeCircuit(
     Noise& noise) {
   syndromeMeasurementRecords.clear();
   destructiveReadoutBasisByBlock.clear();
-  destructiveReadoutExpectedSignByBlock.clear();
   detectors.clear();
   encodedIdealObservableCircuits.clear();
   syndromeCycleBindingComplete = false;
@@ -634,10 +710,14 @@ Simulator FourTwoTwoCode::EncodeState(
       axis = initialization->second.first;
       plusEigen = initialization->second.second;
     }
-    const CircuitLayout preparation = BuildReplicatedStatePreparation(
+    CircuitLayout preparation = BuildDataStatePreparation(
         logicalQubitID.at(logicalQubit),
         axis,
-        plusEigen);
+        plusEigen, false);
+    // These ideal checks are deterministic +1. Omit their readouts from the cached
+    // preparation so noisy-body measurement occurrences start at zero on every backend.
+    for (auto& cycle : preparation)
+      std::erase_if(cycle, [](const auto& operation) { return operation.first == "MZ"; });
     encodedState().Evolve({preparation});
   }
   return encodedState;
@@ -725,57 +805,20 @@ std::int8_t FourTwoTwoCode::ReadInternalLogicalSign(
   return sign;
 }
 
-std::int8_t FourTwoTwoCode::ReadReplicatedLogicalSign(
-    const Simulator& state,
-    const std::size_t logicalBlockId,
-    const char axis,
-    const std::int8_t expectedSign) const {
-  const std::int8_t first =
-      ReadInternalLogicalSign(state, logicalBlockId, 0, axis);
-  const std::int8_t second =
-      ReadInternalLogicalSign(state, logicalBlockId, 1, axis);
-  if (first != second) {
-    return static_cast<std::int8_t>(-expectedSign);
-  }
-  return first;
-}
-
-double FourTwoTwoCode::EvaluateReplicatedObservableProjector(
+double FourTwoTwoCode::EvaluateDataObservableProjector(
     const Simulator& state,
     const PauliOperator& observable) const {
-  PauliOperator firstReplica{false, {}};
-  PauliOperator secondReplica{false, {}};
-  for (const auto& [logicalQubit, axis] : observable.second) {
-    const std::size_t block = logicalQubitID.at(logicalQubit);
-    firstReplica = MultiplyPauliOperators(
-        firstReplica,
-        BuildInternalLogicalPauli(block, 0, axis));
-    secondReplica = MultiplyPauliOperators(
-        secondReplica,
-        BuildInternalLogicalPauli(block, 1, axis));
-  }
-  const PauliOperator product =
-      MultiplyPauliOperators(firstReplica, secondReplica);
+  const auto physical = EncodeObservable(observable);
   const double requestedSign = observable.first ? -1.0 : 1.0;
-  const double firstExpectation =
-      (firstReplica.first ? -1.0 : 1.0) * state().PeekPauliExpectation(firstReplica);
-  const double secondExpectation =
-      (secondReplica.first ? -1.0 : 1.0) * state().PeekPauliExpectation(secondReplica);
-  const double productExpectation =
-      (product.first ? -1.0 : 1.0) * state().PeekPauliExpectation(product);
-  return std::clamp(
-      (1.0 + requestedSign * firstExpectation +
-       requestedSign * secondExpectation + productExpectation) /
-          4.0,
-      0.0,
-      1.0);
+  const double expectation = (physical.first ? -1.0 : 1.0) * state().PeekPauliExpectation(physical);
+  return std::clamp((1.0 + requestedSign * expectation) / 2.0, 0.0, 1.0);
 }
 
-double FourTwoTwoCode::EvaluateReplicatedInitializationProjector(
+double FourTwoTwoCode::EvaluateDataInitializationProjector(
     const Simulator& state,
     const PauliEigenstate& initialization) const {
   std::vector<PauliOperator> generators;
-  generators.reserve(logicalQubitCount * 2);
+  generators.reserve(logicalQubitCount);
   for (const QubitCoordinates& logicalQubit : logicalQubits) {
     char axis = 'Z';
     bool plusEigen = true;
@@ -785,18 +828,14 @@ double FourTwoTwoCode::EvaluateReplicatedInitializationProjector(
       plusEigen = target->second.second;
     }
     const std::size_t block = logicalQubitID.at(logicalQubit);
-    for (std::size_t internal = 0; internal < 2; ++internal) {
-      PauliOperator generator =
-          BuildInternalLogicalPauli(block, internal, axis);
-      if (!plusEigen) {
-        generator.first = !generator.first;
-      }
-      generators.push_back(std::move(generator));
-    }
+    PauliOperator generator = BuildInternalLogicalPauli(block, 0, axis);
+    if (!plusEigen)
+      generator.first = !generator.first;
+    generators.push_back(std::move(generator));
   }
   if (generators.size() >= std::numeric_limits<std::uint64_t>::digits) {
     throw std::runtime_error(
-        "FourTwoTwoCode::EvaluateReplicatedInitializationProjector: too many logical blocks");
+        "FourTwoTwoCode::EvaluateDataInitializationProjector: too many logical blocks");
   }
   const std::uint64_t termCount = std::uint64_t{1} << generators.size();
   double sum = 0.0;
@@ -826,23 +865,18 @@ FourTwoTwoCode::DecodeLogicalRegisters(
       const std::size_t block = logicalQubitID.at(logicalQubit);
       const char axis = destructiveReadoutBasisByBlock.contains(block) ?
           destructiveReadoutBasisByBlock.at(block) : 'Z';
-      const std::int8_t target = destructiveReadoutExpectedSignByBlock.contains(block) ?
-          destructiveReadoutExpectedSignByBlock.at(block) : 1;
       logicalRegister[logicalQubit] =
-          ReadReplicatedLogicalSign(state, block, axis, target);
+          ReadInternalLogicalSign(state, block, 0, axis);
     }
   } else {
     std::int8_t firstProduct = 1;
-    std::int8_t secondProduct = 1;
     for (const auto& [logicalQubit, axis] : observable.second) {
       const std::size_t block = logicalQubitID.at(logicalQubit);
       firstProduct = static_cast<std::int8_t>(
           firstProduct * ReadInternalLogicalSign(state, block, 0, axis));
-      secondProduct = static_cast<std::int8_t>(
-          secondProduct * ReadInternalLogicalSign(state, block, 1, axis));
     }
     const std::int8_t target = observable.first ? -1 : 1;
-    const bool success = firstProduct == target && secondProduct == target;
+    const bool success = firstProduct == target;
     for (const auto& [logicalQubit, axis] : observable.second) {
       (void)(axis);
       logicalRegister[logicalQubit] = 1;
@@ -862,9 +896,9 @@ FourTwoTwoCode::DecodeObservableExpectations(
   double fidelity = 0.0;
   double requestedSign = 1.0;
   if (observable.second.empty()) {
-    fidelity = EvaluateReplicatedInitializationProjector(state, initialization);
+    fidelity = EvaluateDataInitializationProjector(state, initialization);
   } else {
-    fidelity = EvaluateReplicatedObservableProjector(state, observable);
+    fidelity = EvaluateDataObservableProjector(state, observable);
     requestedSign = observable.first ? -1.0 : 1.0;
   }
   return {{NATIVE_DECODER_IDENTIFIER, requestedSign * (2.0 * fidelity - 1.0)}};
@@ -876,7 +910,7 @@ PauliOperator FourTwoTwoCode::EncodeObservable(
   for (const auto& [logicalQubit, axis] : observable.second) {
     encoded = MultiplyPauliOperators(
         encoded,
-        BuildReplicatedLogicalPauli(logicalQubitID.at(logicalQubit), axis));
+        BuildInternalLogicalPauli(logicalQubitID.at(logicalQubit), 0, axis));
   }
   return encoded;
 }
@@ -901,7 +935,7 @@ FourTwoTwoCode::ExtractObservableFlips(
     const Simulator& state,
     const PauliEigenstate& referenceInitialization) const {
   std::unordered_map<QubitCoordinates, std::vector<char>> flips;
-  if (EvaluateReplicatedInitializationProjector(state, referenceInitialization) < 0.5) {
+  if (EvaluateDataInitializationProjector(state, referenceInitialization) < 0.5) {
     for (const QubitCoordinates& logicalQubit : logicalQubits) {
       flips[logicalQubit] = {'X', 'Z'};
     }
@@ -938,5 +972,5 @@ std::unique_ptr<EncodingBase> FourTwoTwoCode::Clone() const {
 
 FidelityPredictor FourTwoTwoCode::GetFidelityPredictor(const std::string& args, const FidelityFitRequest& request) {
   (void)args;
-  return GetLogisticFidelityPredictor(request);
+  return GetProtectedFidelityPredictor(request, 1);
 }

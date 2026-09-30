@@ -16,6 +16,7 @@
 
 #include <cstring>
 #include <mutex>
+#include <numeric>
 
 ////////////////////////////////////////////////////////////
 /// @brief Initial WRST infidelity used to propose a stable support.
@@ -408,14 +409,26 @@ const KrausMap& ChannelBase::GetQuestKrausMap(const double channelInfidelity, co
     initQuESTEnv();
   }
   const auto krausOperators = GetKrausOperators(channelInfidelity, numQubits);
-  KrausMap map = ConvertEigenKrausOperatorsToQuestKrausMap(krausOperators, numQubits);
-  cachedMapsForQubitCount[infidelityLane] = std::shared_ptr<KrausMap>(new KrausMap(map), [](KrausMap* questMap) {
+  auto mapOwner = QuestKrausMapPtr(new KrausMap(ConvertEigenKrausOperatorsToQuestKrausMap(krausOperators, numQubits)), [](KrausMap* questMap) {
     if (questMap != nullptr) {
       destroyKrausMap(*questMap);
       delete questMap;
     }
   });
-  return *cachedMapsForQubitCount.at(infidelityLane);
+  const int questNumQubits = CheckedIntegerCast<int>(numQubits, "QuEST Kraus target count");
+  std::vector<int> targets(numQubits);
+  std::iota(targets.begin(), targets.end(), 0);
+  // Resolve QuEST's non-atomic lazy CPTP flag before this payload can be shared by worker copies.
+  Qureg validationRegister = createDensityQureg(questNumQubits);
+  try {
+    initZeroState(validationRegister);
+    mixKrausMap(validationRegister, targets, *mapOwner);
+  } catch (...) {
+    destroyQureg(validationRegister);
+    throw;
+  }
+  destroyQureg(validationRegister);
+  return *cachedMapsForQubitCount.emplace(infidelityLane, std::move(mapOwner)).first->second;
 }
 
 const std::vector<std::shared_ptr<CompMatr>>& ChannelBase::GetQuestKrausMatrices(
@@ -469,6 +482,20 @@ const std::vector<std::shared_ptr<CompMatr>>& ChannelBase::GetQuestKrausMatrices
     }
     setCompMatr(*matrix, values);
     matrices.push_back(std::move(matrix));
+  }
+  if (matrices.size() == 1) {
+    std::vector<int> targets(numQubits);
+    std::iota(targets.begin(), targets.end(), 0);
+    // Only the single-operator path uses unitary application and its lazy validation flag.
+    Qureg validationRegister = createQureg(questNumQubits);
+    try {
+      initZeroState(validationRegister);
+      applyCompMatr(validationRegister, targets, *matrices.front());
+    } catch (...) {
+      destroyQureg(validationRegister);
+      throw;
+    }
+    destroyQureg(validationRegister);
   }
   return cachedMatrices.emplace(infidelityLane, std::move(matrices)).first->second;
 }

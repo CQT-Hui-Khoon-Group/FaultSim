@@ -802,7 +802,8 @@ std::tuple<std::map<std::int64_t, EstimatorStats>, std::vector<std::tuple<double
     const std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>>& projectedFaultDistributions,
     const double convergenceThreshold,
     const std::optional<double> faultScalingExponent,
-    const bool assumeEndpoint) const {
+    const bool assumeEndpoint,
+    const std::optional<double> meanFaultProbability) const {
   FidelityFitRequest request;
   request.faultData = faultData;
   request.faultCountFitWeights = std::move(faultCountFitWeights);
@@ -821,6 +822,27 @@ std::tuple<std::map<std::int64_t, EstimatorStats>, std::vector<std::tuple<double
   request.convergenceThreshold = convergenceThreshold;
   request.faultScalingExponent = faultScalingExponent.value_or(
       GetFaultProbabilityScalingExponent(projectedFaultDistributions));
+  if (ParseParameterizedIdentifier(encodingScheme).first == "FourTwoTwoCode") {
+    if (projectedFaultDistributions.size() > 1)
+      throw std::invalid_argument("FourTwoTwo ModelData requires a separate fit per physical strength");
+    const double parameter = !projectedFaultDistributions.empty() && projectedFaultDistributions.front().first > 0.0
+        ? projectedFaultDistributions.front().first : std::get<0>(circuit().noise.localization().GetNoiseParameter());
+    request.meanFaultProbability = meanFaultProbability;
+    if (!request.meanFaultProbability) {
+      double expected = 0.0;
+      for (const auto& [k, probability] : GetFaultDistribution(parameter)) expected += k * probability;
+      request.meanFaultProbability = GetFaultLocationCount() == 0 ? 0.0 : expected / GetFaultLocationCount();
+    }
+    if (request.faultCountFitWeights.empty() && !projectedFaultDistributions.empty())
+      request.faultCountFitWeights = projectedFaultDistributions.front().second;
+    if (*request.meanFaultProbability > 0.0 && !(request.faultScalingExponent > 0.0)) {
+      // A one-point plot still needs raw probability scaling, not the zero/unknown
+      // exponent returned by a regression with only one physical strength.
+      request.faultScalingExponent = GetFaultProbabilityScalingExponent({
+          {parameter * 0.1, GetFaultDistribution(parameter * 0.1)},
+          {parameter, GetFaultDistribution(parameter)}});
+    }
+  }
   if (!std::isfinite(request.faultScalingExponent) || request.faultScalingExponent < 0.0)
     throw std::runtime_error("Experiment::ModelData: invalid fault-probability scaling exponent");
   request.correctableFaultCount = GetCorrectableFaultCount(decoderIdentifier, circuitConfig);

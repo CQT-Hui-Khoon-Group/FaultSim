@@ -311,9 +311,12 @@ class Experiment {
     /// @param faultScalingExponent Optional shared exponent alpha in E[K] ~ r^alpha.
     ///        When omitted, estimated from projectedFaultDistributions; zero means unknown.
     ///        This metadata never shares observations across constituents or physical strengths.
-    /// @param assumeEndpoint Logistic-only indication that collation verified endpoint trials whose signed
+    /// @param assumeEndpoint Indication that collation verified endpoint trials whose signed
     ///        weights sum to zero. Requires an explicit endpoint and fixes its anchor at 0.5
     ///        without treating that assumption as a measured observation.
+    /// @param meanFaultProbability Optional unconditional E[K]/Kmax for protected fitting.
+    ///        If absent, FourTwoTwo derives it from the single target's raw distribution
+    ///        (or the active reference in adaptive checks), never from P(k|A).
     ///
     /// @return
     ///     - Logical estimator statistics keyed by quantized physical-metric value. Each value
@@ -346,6 +349,11 @@ class Experiment {
     ///       adaptive observed-stratum minimum. Covariance draws use joint constrained
     ///       sampling with chain/effective-size/tail diagnostics. Failed information or
     ///       sampling checks raise an error, never an artificial zero-width curve band.
+    ///       FourTwoTwo instead uses a protected robust decay with the unconditional density,
+    ///       a supported-zero or assumed-0.5 asymptote, and bounded two-dimensional
+    ///       likelihood/penalty quadrature. Its parameter order is log(lambda), beta;
+    ///       intervals are conditional on that model and its shared penalties, not Gaussian
+    ///       covariance or endpoint bootstrap intervals. No synthetic endpoint row is added.
     ///       Joint parameter samples retain the same index across all evaluated fault counts.
     ///
     /// @throws std::runtime_error If bounded optimization fails, scaling metadata are invalid,
@@ -366,7 +374,8 @@ class Experiment {
             {},
         double convergenceThreshold = 0.01,
         std::optional<double> faultScalingExponent = std::nullopt,
-        bool assumeEndpoint = false) const;
+        bool assumeEndpoint = false,
+        std::optional<double> meanFaultProbability = std::nullopt) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns fault counts that still need simulation for the active noise parameter.

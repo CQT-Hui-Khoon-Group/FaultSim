@@ -2,6 +2,9 @@
 /// @file test_new_error_correction_codes.cpp
 /// @brief Tests for FourTwoTwoCode and axis-specific RepetitionCode.
 ///
+/// Verifies logical gates, restart acceptance, stored replays and single-fault
+/// protection of the expanded circuits, including two-block operations.
+///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
@@ -80,77 +83,32 @@ TEST(NewErrorCorrectionCodeFactory, CanonicalIdentifiersAndRejectionSupport) {
       "RepetitionCode(Z|3)");
 }
 
-TEST(FourTwoTwoCodeState, VerifiedYPreparationHasBothLogicalYSigns) {
-  Simulator state("StabilizerState", 4);
-  const QubitCoordinates q0{0, 0};
-  const QubitCoordinates q1{1, 0};
-  const QubitCoordinates q2{2, 0};
-  const QubitCoordinates q3{3, 0};
-  state().Evolve({CircuitLayout{
-      {{"RZ", {q0, q1, q2, q3}}},
-      {{"H", {q0}}},
-      {{"S", {q0}}},
-      {{"H", {q1}}},
-      {{"S", {q1}}},
-      {{"H", {q2}}},
-      {{"CNOT", {q0, q3}}},
-      {{"CNOT", {q2, q0}}},
-      {{"CNOT", {q0, q1}}},
-      {{"CNOT", {q1, q3}}}}});
-  EXPECT_DOUBLE_EQ(
-      state().PeekPauliExpectation(
-          PauliOperator{false, {{q0, 'X'}, {q1, 'X'}, {q2, 'X'}, {q3, 'X'}}}),
-      1.0);
-  EXPECT_DOUBLE_EQ(
-      state().PeekPauliExpectation(
-          PauliOperator{false, {{q0, 'Z'}, {q1, 'Z'}, {q2, 'Z'}, {q3, 'Z'}}}),
-      1.0);
-  EXPECT_DOUBLE_EQ(
-      state().PeekPauliExpectation(
-          PauliOperator{false, {{q0, 'X'}, {q1, 'Y'}, {q3, 'Z'}}}),
-      1.0);
-  EXPECT_DOUBLE_EQ(
-      state().PeekPauliExpectation(
-          PauliOperator{false, {{q0, 'X'}, {q2, 'Y'}, {q3, 'Z'}}}),
-      1.0);
-  const QubitCoordinates xAncilla{4, 0};
-  const QubitCoordinates zAncilla{5, 0};
-  state().Evolve({CircuitLayout{
-      {{"RZ", {xAncilla, zAncilla}}},
-      {{"H", {xAncilla}}},
-      {{"CNOT", {xAncilla, q0}}},
-      {{"CNOT", {q0, zAncilla}}},
-      {{"CNOT", {xAncilla, q1}}},
-      {{"CNOT", {q1, zAncilla}}},
-      {{"CNOT", {xAncilla, q2}}},
-      {{"CNOT", {q2, zAncilla}}},
-      {{"CNOT", {xAncilla, q3}}},
-      {{"CNOT", {q3, zAncilla}}},
-      {{"H", {xAncilla}}},
-      {{"MZ", {xAncilla, zAncilla}}}}});
-  EXPECT_DOUBLE_EQ(
-      state().PeekPauliExpectation(
-          PauliOperator{false, {{q0, 'X'}, {q1, 'Y'}, {q3, 'Z'}}}),
-      1.0);
-  EXPECT_DOUBLE_EQ(
-      state().PeekPauliExpectation(
-          PauliOperator{false, {{q0, 'X'}, {q2, 'Y'}, {q3, 'Z'}}}),
-      1.0);
-  state().Evolve({CircuitLayout{{
-      {"MX", {q0}},
-      {"MY", {q1, q2}},
-      {"MZ", {q3}}}}});
-  const auto& measured = state().GetMeasurementRegister().rbegin()->second;
-  EXPECT_EQ(
-      (measured.at(q0) < 0 ? -1 : 1) *
-          (measured.at(q1) < 0 ? -1 : 1) *
-          (measured.at(q3) < 0 ? -1 : 1),
-      1);
-  EXPECT_EQ(
-      (measured.at(q0) < 0 ? -1 : 1) *
-          (measured.at(q2) < 0 ? -1 : 1) *
-          (measured.at(q3) < 0 ? -1 : 1),
-      1);
+////////////////////////////////////////////////////////////
+/// @brief Data preparation and readout are insensitive to gauge-only Pauli errors.
+////////////////////////////////////////////////////////////
+TEST(FourTwoTwoCodeState, GaugeErrorsDoNotChangeDataFidelity) {
+  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
+    Noise noise("Depolarizing[CodeCapacity]", {0.0, 0.0, 1});
+    FourTwoTwoCode code({}, backend);
+    const PauliEigenstate initial{{{0}, {'Z', true}}};
+    code.Initialize({{"Gauge", {{{"I", {{0}}}}}}}, {{initial, {{{false, {}}, "Gauge"}}}},
+                    noise, false, false, backend);
+    Decoding decoding({"Native"});
+    for (const char axis : {'X', 'Y', 'Z'}) {
+      for (const bool positive : {false, true}) {
+        const PauliEigenstate preparation{{{0}, {axis, positive}}};
+        for (const CircuitLayout& error : {
+                 CircuitLayout{{{"X", {{0, 0}, {2, 0}}}}},
+                 CircuitLayout{{{"Z", {{2, 0}, {3, 0}}}}}}) {
+          auto state = code.EncodeState(preparation, noise, backend);
+          state().Evolve({error});
+          EXPECT_NEAR(code.DecodeObservableExpectations(decoding, state, preparation, {false, {}})
+                          .at(NATIVE_DECODER_IDENTIFIER), 1.0, 1e-10)
+              << backend << " axis " << axis << " sign " << positive;
+        }
+      }
+    }
+  }
 }
 
 TEST(FourTwoTwoCodeState, StabilizersAndInternalLogicalRepresentativesMatchEveryPreparedState) {
@@ -198,7 +156,7 @@ TEST(FourTwoTwoCodeState, StabilizersAndInternalLogicalRepresentativesMatchEvery
             PauliOperator{false, {{q0, 'X'}, {q1, 'Y'}, {q3, 'Z'}}},
             PauliOperator{false, {{q0, 'X'}, {q2, 'Y'}, {q3, 'Z'}}}};
       }
-      for (const PauliOperator& representative : logicalRepresentatives) {
+      for (const PauliOperator& representative : {logicalRepresentatives.front()}) {
         EXPECT_DOUBLE_EQ(
             state().PeekPauliExpectation(representative),
             plusEigen ? 1.0 : -1.0);
@@ -240,7 +198,7 @@ TEST(NewErrorCorrectionCodeFactory, ClonePreservesIdentifiersAndDistances) {
   EXPECT_EQ(xRepetition().GetCorrectionCapacities().at('Z'), 5);
 }
 
-TEST(FourTwoTwoCodeRun, AllSixCleanReplicatedPreparationsHaveUnitFidelity) {
+TEST(FourTwoTwoCodeRun, AllSixCleanDataPreparationsHaveUnitFidelity) {
   const std::tuple<double, double, std::size_t> range = {0.0, 0.0, 1};
   for (const char axis : {'X', 'Y', 'Z'}) {
     for (const bool plusEigen : {true, false}) {
@@ -275,7 +233,74 @@ TEST(FourTwoTwoCodeRun, AllSixCleanReplicatedPreparationsHaveUnitFidelity) {
   }
 }
 
-TEST(FourTwoTwoCodeProjector, InternalCopyDisagreementIsLogicalFailure) {
+////////////////////////////////////////////////////////////
+/// @brief Every primitive single fault is rejected or harmless on the data subsystem.
+///
+/// Enumerates all one-/two-qubit Pauli errors, including Bell preparation,
+/// flag checks, and gate composition. Ideal closing checks define acceptance.
+////////////////////////////////////////////////////////////
+TEST(FourTwoTwoCodeGates, ExpandedPrimitiveSingleFaultsPreserveAcceptedData) {
+  for (const std::string operation : {"I", "S", "St", "H", "V"}) {
+    for (const char axis : {'X', 'Y', 'Z'}) {
+      const PauliEigenstate initial{{{0}, {axis, true}}};
+      Noise noise("Depolarizing[CircuitLevel(1)]", {0.0, 0.0, 1});
+      FourTwoTwoCodeTestProbe code;
+      code.Initialize({{"Audit", {{{operation, {{0}}}}}}}, {{initial, {{{false, {}}, "Audit"}}}},
+                      noise, false, false, "StabilizerState");
+      CircuitLayout body;
+      for (const auto& group : code.GetEncodedCircuit()) {
+        const auto layout = ConstructInterleavedCircuit(group);
+        body.insert(body.end(), layout.begin(), layout.end());
+      }
+      Simulator logical("StabilizerState", 1);
+      logical().Evolve({CircuitLayout{{{std::string("R") + axis, {{0}}}},
+                                     {{operation, {{0}}}}}});
+      char outputAxis = 'Z';
+      double expected = 0;
+      for (const char candidate : {'X', 'Y', 'Z'}) {
+        const auto value = logical().PeekPauliExpectation({false, {{{0}, candidate}}});
+        if (std::abs(value) > 0.5) {
+          outputAxis = candidate;
+          expected = value;
+        }
+      }
+      for (std::size_t cycle = 0; cycle < body.size(); ++cycle) {
+        for (const auto& [gate, operands] : body[cycle]) {
+          const std::size_t arity = TWO_QUBIT_OPERATIONS.contains(gate) ? 2 : 1;
+          for (std::size_t start = 0; start < operands.size(); start += arity) {
+            for (std::size_t fault = 1; fault < (arity == 2 ? 16u : 4u); ++fault) {
+              SCOPED_TRACE(operation + " " + axis + " cycle=" + std::to_string(cycle) + " " + gate +
+                           " fault=" + std::to_string(fault));
+              auto state = code.EncodeState(initial, noise, "StabilizerState");
+              state().BeginPostselectedMeasurements({{{4, 0}, 1}, {{5, 0}, 1}});
+              for (std::size_t i = 0; i < body.size(); ++i) {
+                state().Evolve({CircuitLayout{body[i]}});
+                if (i == cycle) {
+                  InstructionCycle error;
+                  for (std::size_t j = 0; j < arity; ++j) {
+                    const char pauli = "IXYZ"[(fault >> (2 * j)) & 3];
+                    if (pauli != 'I')
+                      error[std::string(1, pauli)].push_back(operands[start + j]);
+                  }
+                  state().Evolve({CircuitLayout{error}});
+                }
+              }
+              const double bodyAcceptance = state().EndPostselectedMeasurements();
+              if (bodyAcceptance == 0.0 || code.CheckFourTwoTwoAcceptance(state, initial, noise) == 0.0)
+                continue;
+              Decoding decoding({"Native"});
+              const auto value = code.DecodeObservableExpectations(
+                  decoding, state, initial, {false, {{{0}, outputAxis}}}).at(NATIVE_DECODER_IDENTIFIER);
+              ASSERT_NEAR(value, expected, 1e-10);
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+TEST(FourTwoTwoCodeProjector, OnlyDataFlipsAreLogicalFailure) {
   const std::tuple<double, double, std::size_t> range = {0.0, 0.0, 1};
   const std::string circuitIdentifier = "Projector";
   const std::unordered_map<std::string, CircuitLayout> circuits = {
@@ -319,7 +344,57 @@ TEST(FourTwoTwoCodeProjector, InternalCopyDisagreementIsLogicalFailure) {
                 initialization,
                 PauliOperator{false, {}})
             .at(NATIVE_DECODER_IDENTIFIER),
-        -1.0);
+        (logicalX == std::vector<QubitCoordinates>{{0, 0}, {2, 0}} ? 1.0 : -1.0));
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Noisy preparation cannot turn one primitive Pauli fault into accepted data damage.
+////////////////////////////////////////////////////////////
+TEST(FourTwoTwoCodeState, VerifiedNoisyPreparationSingleFaults) {
+  for (const char axis : {'X', 'Y', 'Z'}) {
+    const PauliEigenstate initial{{{0}, {axis, true}}};
+    Noise noise("Depolarizing[CircuitLevel(1)]", {0.0, 0.0, 1});
+    FourTwoTwoCodeTestProbe code;
+    const CircuitLayout input{{{std::string("R") + axis, {{0}}}}, {{"I", {{0}}}}};
+    code.Initialize({{"Preparation", input}}, {{initial, {{{false, {}}, "Preparation"}}}},
+                    noise, true, false, "StabilizerState");
+    CircuitLayout body;
+    for (const auto& group : code.GetEncodedCircuit()) {
+      const auto layout = ConstructInterleavedCircuit(group);
+      body.insert(body.end(), layout.begin(), layout.end());
+    }
+    for (std::size_t cycle = 0; cycle < body.size(); ++cycle) {
+      for (const auto& [gate, operands] : body[cycle]) {
+        const std::size_t arity = TWO_QUBIT_OPERATIONS.contains(gate) ? 2 : 1;
+        for (std::size_t start = 0; start < operands.size(); start += arity) {
+          for (std::size_t fault = 1; fault < (arity == 2 ? 16u : 4u); ++fault) {
+            SCOPED_TRACE(std::string(1, axis) + " cycle=" + std::to_string(cycle) + " " + gate +
+                         " fault=" + std::to_string(fault));
+            auto state = code.EncodeState(initial, noise, "StabilizerState");
+            state().BeginPostselectedMeasurements({{{4, 0}, 1}, {{5, 0}, 1}});
+            for (std::size_t i = 0; i < body.size(); ++i) {
+              state().Evolve({CircuitLayout{body[i]}});
+              if (i == cycle) {
+                InstructionCycle error;
+                for (std::size_t j = 0; j < arity; ++j) {
+                  const char pauli = "IXYZ"[(fault >> (2 * j)) & 3];
+                  if (pauli != 'I')
+                    error[std::string(1, pauli)].push_back(operands[start + j]);
+                }
+                state().Evolve({CircuitLayout{error}});
+              }
+            }
+            const double bodyAcceptance = state().EndPostselectedMeasurements();
+            if (bodyAcceptance == 0.0 || code.CheckFourTwoTwoAcceptance(state, initial, noise) == 0.0)
+              continue;
+            Decoding decoding({"Native"});
+            ASSERT_NEAR(code.DecodeObservableExpectations(decoding, state, initial, {false, {}})
+                            .at(NATIVE_DECODER_IDENTIFIER), 1.0, 1e-10);
+          }
+        }
+      }
+    }
   }
 }
 
@@ -330,6 +405,8 @@ TEST(FourTwoTwoCodeGates, SupportedLogicalGatesMatchReferenceEigenstates) {
       {"X", PauliEigenstate{{{0}, {'Z', true}}}, PauliOperator{true, {{{0}, 'Z'}}}},
       {"Y", PauliEigenstate{{{0}, {'Z', true}}}, PauliOperator{true, {{{0}, 'Z'}}}},
       {"Z", PauliEigenstate{{{0}, {'X', true}}}, PauliOperator{true, {{{0}, 'X'}}}},
+      {"S", PauliEigenstate{{{0}, {'X', true}}}, PauliOperator{false, {{{0}, 'Y'}}}},
+      {"St", PauliEigenstate{{{0}, {'X', true}}}, PauliOperator{true, {{{0}, 'Y'}}}},
       {"H", PauliEigenstate{{{0}, {'Z', true}}}, PauliOperator{false, {{{0}, 'X'}}}}};
   for (const auto& [operation, initialization, observable] : cases) {
     SCOPED_TRACE(operation);
@@ -405,6 +482,112 @@ TEST(FourTwoTwoCodeGates, SupportedLogicalGatesMatchReferenceEigenstates) {
           .at(swapCircuitIdentifier)
           .trialExpectation,
       1.0);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Two-block Cliffords preserve every logical Pauli expectation, including entangled outputs.
+////////////////////////////////////////////////////////////
+TEST(FourTwoTwoCodeGates, TwoBlockCliffordsMatchLogicalPauliAlgebra) {
+  for (const std::string operation : {"CNOT", "CX", "CY", "CZ", "XCY", "SWAP"}) {
+    for (const auto& axes : {std::pair{'X', 'Z'}, std::pair{'Y', 'X'}, std::pair{'Z', 'Y'}}) {
+      SCOPED_TRACE(operation + " " + axes.first + axes.second);
+      const PauliEigenstate initial{{{0}, {axes.first, true}}, {{1}, {axes.second, true}}};
+      Noise noise("Depolarizing[CircuitLevel(1)]", {0.0, 0.0, 1});
+      FourTwoTwoCodeTestProbe code;
+      code.Initialize({{"Pair", {{{operation, {{0}, {1}}}}}}}, {{initial, {{{false, {}}, "Pair"}}}},
+                      noise, false, false, "StabilizerState");
+      auto state = code.EncodeState(initial, noise, "StabilizerState");
+      // Independent gauge flips must not change the exposed two-wire channel.
+      state().Evolve({CircuitLayout{{{"X", {{0, 0}, {2, 0}}}, {"Z", {{2, 1}, {3, 1}}}}}});
+      state().BeginPostselectedMeasurements({{{4, 0}, 1}, {{5, 0}, 1}, {{4, 1}, 1}, {{5, 1}, 1}});
+      for (const auto& group : code.GetEncodedCircuit())
+        state().Evolve(group);
+      ASSERT_NEAR(state().EndPostselectedMeasurements(), 1.0, 1e-12);
+      ASSERT_NEAR(code.CheckFourTwoTwoAcceptance(state, initial, noise), 1.0, 1e-12);
+      Simulator reference("StabilizerState", 2);
+      reference().Evolve({CircuitLayout{{{std::string("R") + axes.first, {{0}}}},
+                                       {{std::string("R") + axes.second, {{1}}}},
+                                       {{operation, {{0}, {1}}}}}});
+      Decoding decoding({"Native"});
+      for (const char first : {'I', 'X', 'Y', 'Z'}) {
+        for (const char second : {'I', 'X', 'Y', 'Z'}) {
+          if (first == 'I' && second == 'I')
+            continue;
+          PauliOperator observable{false, {}};
+          if (first != 'I') observable.second[{0}] = first;
+          if (second != 'I') observable.second[{1}] = second;
+          EXPECT_NEAR(code.DecodeObservableExpectations(decoding, state, initial, observable).at(NATIVE_DECODER_IDENTIFIER),
+                      reference().PeekPauliExpectation(observable), 1e-12);
+        }
+      }
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Accepted single primitive faults in two-block gadgets preserve logical observables.
+///
+/// Checks every nonidentity Pauli at each primitive location after decomposition,
+/// rather than treating a logical two-block gate as one indivisible operation.
+////////////////////////////////////////////////////////////
+TEST(FourTwoTwoCodeGates, TwoBlockSingleFaultsPreserveAcceptedData) {
+  for (const std::string operation : {"CNOT", "CY", "CZ", "XCY", "SWAP"}) {
+    for (const auto& axes : {std::pair{'X', 'Z'}, std::pair{'Y', 'X'}, std::pair{'Z', 'Y'}}) {
+      const PauliEigenstate initial{{{0}, {axes.first, true}}, {{1}, {axes.second, true}}};
+      Noise noise("Depolarizing[CircuitLevel(1)]", {0.0, 0.0, 1});
+      FourTwoTwoCodeTestProbe code;
+      code.Initialize({{"PairFault", {{{operation, {{0}, {1}}}}}}},
+                      {{initial, {{{false, {}}, "PairFault"}}}}, noise, false, false, "StabilizerState");
+      CircuitLayout body;
+      for (const auto& group : code.GetEncodedCircuit()) {
+        const auto layout = ConstructInterleavedCircuit(group);
+        body.insert(body.end(), layout.begin(), layout.end());
+      }
+      Simulator reference("StabilizerState", 2);
+      reference().Evolve({CircuitLayout{{{std::string("R") + axes.first, {{0}}}},
+                                       {{std::string("R") + axes.second, {{1}}}},
+                                       {{operation, {{0}, {1}}}}}});
+      std::vector<std::pair<PauliOperator, double>> observables;
+      for (char first : {'I', 'X', 'Y', 'Z'}) {
+        for (char second : {'I', 'X', 'Y', 'Z'}) {
+          if (first == 'I' && second == 'I') continue;
+          PauliOperator observable{false, {}};
+          if (first != 'I') observable.second[{0}] = first;
+          if (second != 'I') observable.second[{1}] = second;
+          observables.emplace_back(observable, reference().PeekPauliExpectation(observable));
+        }
+      }
+      for (std::size_t cycle = 0; cycle < body.size(); ++cycle) {
+        for (const auto& [gate, operands] : body[cycle]) {
+          const std::size_t arity = TWO_QUBIT_OPERATIONS.contains(gate) ? 2 : 1;
+          for (std::size_t start = 0; start < operands.size(); start += arity) {
+            for (std::size_t fault = 1; fault < (arity == 2 ? 16u : 4u); ++fault) {
+              SCOPED_TRACE(operation + " cycle=" + std::to_string(cycle) + " " + gate +
+                           " fault=" + std::to_string(fault));
+              auto state = code.EncodeState(initial, noise, "StabilizerState");
+              state().BeginPostselectedMeasurements({{{4,0},1}, {{5,0},1}, {{4,1},1}, {{5,1},1}});
+              for (std::size_t i = 0; i < body.size(); ++i) {
+                state().Evolve({CircuitLayout{body[i]}});
+                if (i != cycle) continue;
+                InstructionCycle error;
+                for (std::size_t j = 0; j < arity; ++j) {
+                  const char pauli = "IXYZ"[(fault >> (2*j)) & 3];
+                  if (pauli != 'I') error[std::string(1, pauli)].push_back(operands[start+j]);
+                }
+                state().Evolve({CircuitLayout{error}});
+              }
+              if (state().EndPostselectedMeasurements() == 0.0 ||
+                  code.CheckFourTwoTwoAcceptance(state, initial, noise) == 0.0) continue;
+              Decoding decoding({"Native"});
+              for (const auto& [observable, expected] : observables)
+                ASSERT_NEAR(code.DecodeObservableExpectations(decoding, state, initial, observable)
+                                .at(NATIVE_DECODER_IDENTIFIER), expected, 1e-10);
+            }
+          }
+        }
+      }
+    }
+  }
 }
 
 TEST(RepetitionCodeRun, BothAxesAndAllSixCleanPreparationsHaveUnitFidelity) {
@@ -714,7 +897,7 @@ TEST(RepetitionCodeNative, EvenDistanceTieUsesLexicographicallySmallestCorrectio
   }
 }
 
-TEST(NewErrorCorrectionCodeScheduling, LocalizationSelectsEffectiveSyndromeRoundsWithoutThirdCheck) {
+TEST(NewErrorCorrectionCodeScheduling, LocalizationSelectsSyndromeRoundsIncludingFlags) {
   const std::tuple<double, double, std::size_t> range = {0.0, 0.0, 1};
   const std::string circuitIdentifier = "Scheduling";
   const PauliEigenstate initialization{{{0}, {'Z', true}}};
@@ -747,7 +930,7 @@ TEST(NewErrorCorrectionCodeScheduling, LocalizationSelectsEffectiveSyndromeRound
   }
 
   for (const std::pair<std::string, std::size_t>& encodingExpected : {
-           std::pair<std::string, std::size_t>{"FourTwoTwoCode", 4},
+           std::pair<std::string, std::size_t>{"FourTwoTwoCode", 8},
            std::pair<std::string, std::size_t>{"RepetitionCode(Z|3|2)", 4},
            std::pair<std::string, std::size_t>{"RepetitionCode(X|3|2)", 4},
            std::pair<std::string, std::size_t>{"RepetitionCode(Z|3)", 6},
@@ -796,22 +979,21 @@ TEST(NewErrorCorrectionCodeOperations, RejectsUnsupportedAxisChangingGates) {
   }
 
   Noise fourNoise("Depolarizing[CodeCapacity]", range);
-  for (const std::string operation : {"S", "St", "V", "W", "CY", "XCY"}) {
+  for (const std::string operation : {"XCY"}) {
     SCOPED_TRACE("FourTwoTwoCode " + operation);
     Encoding fourTwoTwo("FourTwoTwoCode");
     const std::vector<QubitCoordinates> qubits =
         TWO_QUBIT_OPERATIONS.contains(operation) ?
         std::vector<QubitCoordinates>{{0}, {1}} :
         std::vector<QubitCoordinates>{{0}};
-    EXPECT_THROW(
+    EXPECT_NO_THROW(
         fourTwoTwo().Initialize(
             {{"Unsupported", CircuitLayout{{{operation, qubits}}}}},
             configurations,
             fourNoise,
             false,
             false,
-            "StabilizerState"),
-        std::invalid_argument);
+            "StabilizerState"));
   }
 }
 
@@ -997,11 +1179,11 @@ TEST(FourTwoTwoCodeAcceptance, CleanStateAcceptsAndOneNegativeCheckRejects) {
   EXPECT_DOUBLE_EQ(
       probe.CheckFourTwoTwoAcceptance(negativeXCheck, initialization, noise), 0.0);
 
-  Simulator replicaDisagreement =
+  Simulator logicalDataFlip =
       probe.EncodeState(initialization, noise, "StabilizerState");
-  replicaDisagreement().Evolve({CircuitLayout{{{"X", {{0, 0}, {1, 0}}}}}});
+  logicalDataFlip().Evolve({CircuitLayout{{{"X", {{0, 0}, {1, 0}}}}}});
   EXPECT_DOUBLE_EQ(
-      probe.CheckFourTwoTwoAcceptance(replicaDisagreement, initialization, noise), 1.0);
+      probe.CheckFourTwoTwoAcceptance(logicalDataFlip, initialization, noise), 1.0);
 }
 
 ////////////////////////////////////////////////////////////

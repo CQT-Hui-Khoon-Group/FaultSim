@@ -735,7 +735,10 @@ void CollateData(
     const auto channelInfidelities = experiment.GetChannelInfidelityList();
     ProgressBar progressBar(resolution);
     const bool encodingSupportsRejection = Encoding::CheckRejectionSupport(encodingScheme);
+    const bool protectedFidelity = ParseParameterizedIdentifier(encodingScheme).first == "FourTwoTwoCode";
     std::map<std::int64_t, std::vector<std::pair<std::size_t, double>>> faultDistributionsByChannel;
+    std::map<std::int64_t, double> meanFaultProbabilities;
+    std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>> rawFaultDistributions;
     std::map<std::int64_t, CollatedSeries> acceptanceByChannel, acceptanceObservationsByChannel;
     std::map<std::string, std::map<std::int64_t, std::map<std::size_t, std::tuple<double, double>>>>
         faultDataByEstimator;
@@ -778,6 +781,13 @@ void CollateData(
           endpointsByEstimator[estimator][quantizedChannelInfidelity] = endpointIt->first;
         }
         auto faultDistribution = experiment.GetFaultDistribution(channelInfidelity);
+        if (protectedFidelity) {
+          double expected = 0.0;
+          for (const auto& [k, probability] : faultDistribution) expected += k * probability;
+          const auto locationCount = experiment.GetFaultLocationCount();
+          meanFaultProbabilities[quantizedChannelInfidelity] = locationCount == 0 ? 0.0 : expected / locationCount;
+          rawFaultDistributions.emplace_back(channelInfidelity, faultDistribution);
+        }
         if (encodingSupportsRejection) {
           std::vector<std::pair<std::size_t, double>> successesByFaultCount;
           std::vector<std::pair<std::size_t, double>> trialsByFaultCount;
@@ -915,7 +925,8 @@ void CollateData(
     }
 
     // Share only distribution-derived scaling metadata, never constituent observations or fitted curves.
-    const double faultScalingExponent = GetFaultProbabilityScalingExponent(projectedFaultDistributions);
+    const double faultScalingExponent = GetFaultProbabilityScalingExponent(
+        protectedFidelity ? rawFaultDistributions : projectedFaultDistributions);
 
     const std::size_t maximumEvaluationFaultCount = experiment.GetFaultLocationCount();
     std::vector<std::size_t> faultCounts(maximumEvaluationFaultCount + 1);
@@ -929,7 +940,7 @@ void CollateData(
     std::map<std::string, std::map<std::int64_t, FitSeries>> fitSeriesByEstimator;
 
     const bool sharedConditionalFaultDistribution =
-        experiment.HasSharedConditionalFaultDistribution(channelInfidelities);
+        !protectedFidelity && experiment.HasSharedConditionalFaultDistribution(channelInfidelities);
     // Reusing one F(k) predictor is valid only when conditioning on k removes all dependence on
     // the physical parameter. Parameter-dependent channel decompositions instead require one
     // fitted predictor per point so each fit uses the appropriate conditional distribution.
@@ -982,7 +993,8 @@ void CollateData(
             targetFaultDistribution,
             convergenceThreshold,
             faultScalingExponent,
-            assumedChannelEndpoints.contains(channelKey));
+            assumedChannelEndpoints.contains(channelKey),
+            protectedFidelity ? std::optional<double>(meanFaultProbabilities.at(channelKey)) : std::nullopt);
         (void)parameterInfo;
         for (auto& [physicalMetricKey, estimatorStats] : logicalEstimatorStats) {
           estimatorStatsByPhysicalMetric[physicalMetricKey] = std::move(estimatorStats);

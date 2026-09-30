@@ -4,7 +4,8 @@
 ///
 /// Shares estimator-observation fitting without coupling numerical models to
 /// experiment ownership. None/CliNR use a zero-tail stretched exponential;
-/// error-correcting codes retain the existing constrained logistic procedure.
+/// Steane/surface/repetition retain the constrained logistic procedure. FourTwoTwo
+/// uses a protected robust decay with bounded likelihood/penalty quadrature.
 /// Draw indices remain paired across k for subsequent probability projection.
 ///
 /// Author: Mark Myers II with the aid of Codex
@@ -69,6 +70,14 @@ struct FidelityFitRequest {
     double faultScalingExponent = 1.0;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Unconditional E[K]/Kmax for the protected model, before acceptance conditioning.
+    ///
+    /// Required by protected fitting; absent metadata is an error, not zero noise.
+    /// Other models ignore it. Kmax is the circuit's full fault-location count.
+    ////////////////////////////////////////////////////////////
+    std::optional<double> meanFaultProbability;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Ideal constituent fidelity at k=0.
     ////////////////////////////////////////////////////////////
     double idealFidelity = 1.0;
@@ -84,10 +93,11 @@ struct FidelityFitRequest {
     std::pair<std::size_t, bool> explicitEndpointFaultCount = {};
 
     ////////////////////////////////////////////////////////////
-    /// @brief Forces the logistic 0.5 anchor for a verified undefined endpoint observation.
+    /// @brief Marks a verified undefined endpoint observation for the encoding's 0.5 policy.
     ///
     /// Requires an explicit endpoint count. False leaves selection to the observed
-    /// endpoint's precision; stretched-exponential fitting ignores this assumption.
+    /// endpoint's precision. None/CliNR ignore this assumption; protected fitting
+    /// uses a 0.5 asymptote without inserting a synthetic observation.
     ////////////////////////////////////////////////////////////
     bool assumeEndpoint = false;
 
@@ -126,7 +136,8 @@ struct FidelityPredictor {
     /// @brief Nominal parameter values and confidence half-widths in model order.
     ///
     /// Logistic order is B, C, G; stretched-exponential order is a, beta with
-    /// a = -beta*log(tau). Half-widths are not transformed back to tau units.
+    /// a = -beta*log(tau). Protected order is log(lambda), beta. Half-widths
+    /// are not transformed back to scale units.
     ////////////////////////////////////////////////////////////
     std::vector<std::tuple<double, double>> parameterCIs;
 };
@@ -138,6 +149,102 @@ struct FidelityPredictor {
 /// @return Owned nominal and paired-sample predictors.
 ////////////////////////////////////////////////////////////
 FidelityPredictor GetLogisticFidelityPredictor(const FidelityFitRequest& request);
+
+////////////////////////////////////////////////////////////
+/// @brief Numerical state for the protected robust model, independent of noise identifiers.
+///
+/// Observations retain their estimator means and variances. Objective weights affect
+/// fitting influence only; subsequent logical projection still uses P(k|A) unchanged.
+////////////////////////////////////////////////////////////
+struct ProtectedFidelityFitContext {
+    ////////////////////////////////////////////////////////////
+    /// @brief Faults harmless conditional on acceptance, not the advertised code distance.
+    ////////////////////////////////////////////////////////////
+    std::size_t protectedFaultCount = 1;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Positive weak-noise exponent in E[K] proportional to physical infidelity^alpha.
+    ////////////////////////////////////////////////////////////
+    double scalingExponent = 1.0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Mean unconditional fault probability per circuit fault location.
+    ////////////////////////////////////////////////////////////
+    double meanFaultProbability = 0.0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Ideal observable fidelity retained throughout the protected prefix.
+    ////////////////////////////////////////////////////////////
+    double idealFidelity = 1.0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Supported zero endpoint, otherwise the common 0.5 asymptote.
+    ////////////////////////////////////////////////////////////
+    double asymptote = 0.5;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Shared log-scale penalty center derived from protection and scaling.
+    ////////////////////////////////////////////////////////////
+    double logScaleCenter = 0.0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Observed k, estimator mean, standard error and mixed objective weight.
+    ///
+    /// The standard error uses the numerical variance floor; stored statistics
+    /// are unchanged, including zero empirical variance and out-of-range means.
+    ////////////////////////////////////////////////////////////
+    std::vector<std::tuple<double, double, double, double>> observations;
+};
+
+////////////////////////////////////////////////////////////
+/// @brief Evaluates a protected stretched decay with density-dependent weak-noise suppression.
+///
+/// @param k Nonnegative fault count.
+/// @param logScale Finite log(lambda), with lambda the positive transition scale.
+/// @param beta Positive stretch exponent.
+/// @param context Protection, density, scaling and asymptote metadata.
+/// @return Conditional fidelity, exactly ideal at zero density or within the protected prefix.
+/// @throws std::invalid_argument If model inputs are invalid.
+////////////////////////////////////////////////////////////
+double EvaluateProtectedFidelity(double k, double logScale, double beta, const ProtectedFidelityFitContext& context);
+
+////////////////////////////////////////////////////////////
+/// @brief Supplies Student-t-shaped observation residuals and two shared parameter penalties.
+///
+/// @param parameters Log-scale and stretch exponent.
+/// @param residuals Preallocated observation-count plus two residuals.
+/// @param context Pointer to ProtectedFidelityFitContext owned by the calling fit.
+////////////////////////////////////////////////////////////
+void ProtectedFidelityCallback(const alglib::real_1d_array& parameters, alglib::real_1d_array& residuals, void* context);
+
+////////////////////////////////////////////////////////////
+/// @brief Integrates the bounded two-parameter likelihood and penalties into paired draws.
+///
+/// Uses deterministic area-weighted quadrature, not a Gaussian covariance approximation.
+/// A global grid plus mode-centered nonuniform cells resolve narrow and broad regions.
+/// The caller checks refinement before exporting model-conditional uncertainty bands.
+///
+/// @param context Observations and fixed physical metadata.
+/// @param mode Nominal bounded log-scale and shape parameters.
+/// @param resolution Number of intervals per axis in each global and mode-centered grid.
+/// @return Equally weighted paired parameter draws in log-scale, beta order.
+////////////////////////////////////////////////////////////
+std::vector<Eigen::Vector2d> GetProtectedFidelityParameterSamples(
+    const ProtectedFidelityFitContext& context, const Eigen::Vector2d& mode, std::size_t resolution);
+
+////////////////////////////////////////////////////////////
+/// @brief Fits protected conditional fidelity with common robust constraints and paired uncertainty.
+///
+/// Constants and rules are shared across channels. This effective model is not a
+/// direct-backend inverse reconstruction and does not guarantee accuracy for every noise.
+///
+/// @param request Estimator observations, conditional objective weights and raw density metadata.
+/// @param protectedFaultCount Circuit faults harmless conditional on acceptance.
+/// @return Owned nominal predictor and jointly paired uncertainty draws.
+/// @throws std::runtime_error If optimization or quadrature refinement fails.
+/// @throws std::invalid_argument If required metadata or observation inputs are invalid.
+////////////////////////////////////////////////////////////
+FidelityPredictor GetProtectedFidelityPredictor(const FidelityFitRequest& request, std::size_t protectedFaultCount);
 
 ////////////////////////////////////////////////////////////
 /// @brief Fits a zero-tail stretched exponential to the configured estimator observations.

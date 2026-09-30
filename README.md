@@ -264,6 +264,10 @@ To run the test binary directly, use the build directory as the working director
 (cd build && ./FaultSimTests)
 ```
 
+Test translation units retain `-O3` but disable fast-math assumptions so NaN/infinity
+assertions and independent numerical references remain reliable. The linked production
+library keeps its existing optimization flags.
+
 The optional composition comparison covers one- and two-qubit channel sequences,
 independent strengths, decomposition cost, L1 overhead, observable variance, and
 neighboring-strength sample reuse:
@@ -489,6 +493,12 @@ selected branch. The no-jump branch is also applied: amplitude damping is not re
 Pauli error or an identity operation. Trajectories have weight one; their averaged observables
 reproduce the density-matrix channel up to sampling and numerical error. DensityMatrix instead
 sums the Kraus branches explicitly. Neither direct backend uses the stabilizer-channel approximation.
+For a multi-qubit channel, the first localized physical target corresponds to the leftmost
+matrix tensor factor. Both QuEST adapters convert this convention to QuEST's reversed target
+significance order; native gates keep their existing explicit control/target order.
+This corrects asymmetric multi-qubit channels. Swap-symmetric channel maps retain their ensemble
+predictions, but individual seeded multi-Kraus trajectories can change. Regenerate affected
+replay baselines rather than expecting bit-for-bit agreement with older trials.
 
 Use the existing `Simulators = StateVector` setting for amplitude damping, mixtures, and direct
 compositions; no trajectory flag is required. Direct runs use ordinary trials, not fault-count strata
@@ -503,6 +513,10 @@ for one dense double-precision density matrix; ideal-state copies and other work
 This resolves the dense-memory barrier, not the sampling cost of rare logical errors. Operator
 completeness is checked once when the in-memory matrix cache is built. Persisted channel and trial
 formats are unchanged; no cache migration or format version is introduced.
+Single-operator matrices and density-matrix Kraus maps complete QuEST's lazy numerical validation
+on a temporary channel-sized register before publication. Worker copies can then share the payload
+without first-use validation writes; cache construction itself remains per-instance. Validation
+does not consume the simulator's measurement or trajectory random stream.
 Approximate channel distributions use unversioned, tolerance-specific cache directories.
 Older `V1` subdirectories are not read or migrated; missing entries are regenerated
 when requested. No raw trial data needs to be removed for this path change.
@@ -536,7 +550,25 @@ not fixed to `2^-R`.
 Sparse observations may not identify the floor, and nonmonotone reset-channel tails
 are an acknowledged model limitation. No acceptance-model uncertainty is propagated;
 logical-fidelity fit uncertainty remains unchanged.
-FourTwoTwo acceptance instead uses PCHIP interpolation through the measured
+`FourTwoTwoCode` maps each circuit wire to one six-qubit block: four data qubits
+plus two reusable ancillas. The first internal logical qubit stores the input;
+the second is a gauge/spectator and is excluded from logical fidelity. This is
+not the earlier two-replica success criterion. Pauli operations address the data
+logical qubit. Inter-block CNOT is transversal; the accompanying gauge CNOT is
+harmless. Logical H and S use protected fixed-angle rotation gadgets expanded
+into existing Clifford primitives (Gerhard--Brun, arXiv:2408.14828v4, Figures
+4(a)/5(a) and Table I). There are no new simulator gate labels or atomic UZZ/UXX
+noise assumptions. Both ancillas finish each gadget with separate positive-outcome
+checks before reuse. Periodic XXXX/ZZZZ checks run sequentially with the other
+ancilla flagging hook errors. Mandatory gadget/preparation checks are not disabled
+when periodic noisy syndrome rounds are omitted. Final ideal checks condition the
+accepted ensemble; gauge errors alone are not logical failures.
+
+Existing replicated-block raw trials are scientifically incompatible with this
+data-plus-gauge definition: keep them separate and simulate new data. Regenerate
+affected derived encoding/decoder artifacts; no legacy-format conversion is supplied.
+
+FourTwoTwo acceptance uses PCHIP interpolation through the measured
 accepted/attempted fractions, anchored at `P(A|0)=1`. It preserves local rises,
 falls and plateaus without overshooting adjacent observations; it does not impose
 a monotone decay or a universal floor. Zero-attempt strata are omitted. At least
@@ -958,7 +990,7 @@ Input freshness uses paths, sizes and modification times, not content checksums;
 same-size edits preserving timestamps are not detected. Resource-directory paths
 are included in the settings, but resource-file contents are not snapshotted.
 
-Steane, surface, repetition, and FourTwoTwo logistic fault-count fits retain a measured right endpoint when its confidence-interval half-width
+Steane, surface, and repetition logistic fault-count fits retain a measured right endpoint when its confidence-interval half-width
 meets either the absolute or relative precision criterion set by
 `ConvergenceThreshold`. An unresolved observed endpoint instead uses **0.5** as a fixed assumed anchor.
 An endpoint with nonconstant accepted trials whose signed importance weights sum exactly to zero
@@ -982,6 +1014,54 @@ an unbounded scale search on nearly flat observations; uncertainty is computed i
 these same fit coordinates. Empty evaluation grids retain the nominal-only path
 used by adaptive mass checks, without generating unused uncertainty draws.
 Draw indices remain paired across k when projecting through fault probabilities.
+
+FourTwoTwo instead uses a two-parameter **protected robust decay**. Its audited
+restart gadget protects one circuit fault conditional on acceptance (`t=1`); the
+advertised code distances remain two. This is an effective estimator model, not
+a claim that direct StateVector/DensityMatrix runs measure a physical fault-count curve.
+For `k<=t`, fidelity is ideal. Otherwise, with `q=t+1`, fault-probability exponent
+`alpha`, and unconditional density `pi=E[K]/Kmax`, the model is
+
+```
+d = max(0, q/alpha - k)
+h = ((k-t)/lambda)^beta * min(1, pi/0.3)^d
+F = L + (Fideal-L)*exp(-h)
+```
+
+The full circuit location count defines `Kmax`, never the largest sampled stratum.
+Raw distributions supply density and scaling before acceptance conditioning. A
+single-strength fit estimates otherwise unknown scaling from that strength and a
+ten-times weaker raw distribution. No extra simulation is performed. Zero density
+is ideal. Each strength has its own fit; projection still uses the original `P(k|A)`.
+A selected, resolved endpoint **equal to zero** gives `L=0`; otherwise `L=0.5`
+(bounded by `Fideal` for nonstandard observables). An undefined or missing endpoint
+does not establish zero. The asymptote is never inserted as a synthetic observation.
+In particular, a sparse endpoint at one does not declare the entire curve invariant.
+
+The shared objective is `sum w*5*log(1+z^2/4)` with standardized estimator residual
+`z` and `w=0.1+0.9*P(k|A)/mean_observed(P(k|A))`. Without supplied positive
+objective weights it uses uniform influence. Finite estimator means outside
+`[0,1]` remain observations; zero empirical variance remains zero in saved data,
+using only the existing `FitVarianceFloor=1e-10` inside the objective. No minimum
+accepted-count filter is added. All channels share `log(lambda)` bounds `[-5,10]`,
+`beta` bounds `[0.25,4]`, and quadratic penalties centered on
+`log(2*(m_scaled+1))` and `1.5`, with scales `1.5` and `0.75` respectively.
+Here `m_scaled=max(t,ceil(q/alpha-1e-3)-1)`; the small order tolerance avoids
+near-integer numerical jumps and does not extend the exactly ideal prefix.
+
+Protected-model bands integrate `exp(-objective/2)` over the bounded parameter
+region, including those penalties, with area-weighted two-dimensional quadrature.
+Global and mode-centered grids are refined until evaluated fidelity means and
+interval endpoints differ by less than 0.005; failure is reported, never replaced
+by a zero-width band. Paired parameter draws preserve cross-k dependence. These
+are **model-conditional likelihood/penalty intervals**, not calibrated frequentist
+coverage or uncertainty over model selection, protection assumptions, acceptance
+prediction, or the fitted common constants. They are not the earlier external
+block-bootstrap bands. The 0.5-tail model cannot represent accepted logical
+infidelity above 0.5; coherent and mixed-noise reference discrepancies can remain.
+Other encoding policies are unchanged. Re-collate derived fits after changing
+this model; no raw-data format or cache version is introduced.
+
 Collation parallelizes bootstrap fits and uncertainty-curve evaluation independently
 of `Parallel`, which controls only simulation workers. Visualization also always uses
 parallel execution for independent rendering jobs; neither stage has a serial toggle.

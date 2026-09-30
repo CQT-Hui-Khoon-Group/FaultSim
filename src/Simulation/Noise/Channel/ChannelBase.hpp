@@ -255,6 +255,9 @@ class ChannelBase {
     /// Builds the map from @c GetKrausOperators on first use and owns the QuEST
     /// allocation through shared ownership. Copies may retain the payload after
     /// this object's caches are cleared or the object is destroyed.
+    /// A temporary channel-sized register completes QuEST's CPTP validation before
+    /// publication, preventing first-use validation writes to shared worker payloads.
+    /// Cache containers remain per-instance; concurrent construction on one instance is unsupported.
     ///
     /// @param channelInfidelity Canonical WRST channel infidelity used to retrieve/build Kraus operators.
     /// @param numQubits Number of qubits acted on by the channel.
@@ -268,10 +271,13 @@ class ChannelBase {
     /// Preserves operator ordering and validates finite entries, dimensions and completeness
     /// once on construction. Shared matrix owners may outlive cache clearing; the returned
     /// vector reference is invalidated when this channel's cache is cleared.
+    /// Single-operator channels also complete QuEST's unitary validation before publication.
+    /// Operator entries are unchanged; QuEST's relevant validation metadata is ready for sharing.
+    /// Cache containers remain per-instance; concurrent construction on one instance is unsupported.
     ///
     /// @param channelInfidelity Canonical WRST infidelity identifying the channel.
     /// @param numQubits Number of channel target qubits.
-    /// @return Cached owning pointers to immutable Kraus matrices.
+    /// @return Cached owning pointers to Kraus matrices with unchanged operator entries.
     /// @throws std::runtime_error If the Kraus representation is invalid.
     ////////////////////////////////////////////////////////////
     const std::vector<std::shared_ptr<CompMatr>>& GetQuestKrausMatrices(double channelInfidelity, std::size_t numQubits) const;
@@ -280,6 +286,7 @@ class ChannelBase {
     /// @brief Retrieves a cached QuEST dense matrix for unitary direct evolution.
     ///
     /// Uses @c GetQuestKrausMatrices and requires exactly one operator.
+    /// QuEST's cached unitarity validation is completed before the matrix is shared.
     ///
     /// @param channelInfidelity Canonical WRST channel infidelity used to retrieve/build the unitary.
     /// @param numQubits Number of target qubits for the matrix.
@@ -837,14 +844,15 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Cached QuEST KrausMap payloads.
     ///
-    /// Maps qubit count -> infidelity lane -> owned QuEST KrausMap.
+    /// Maps qubit count -> infidelity lane -> owned, prevalidated QuEST KrausMap.
     ////////////////////////////////////////////////////////////
     mutable std::unordered_map<std::size_t, std::unordered_map<std::int64_t, QuestKrausMapPtr>> cachedQuestKrausMaps;
 
     ////////////////////////////////////////////////////////////
     /// @brief Cached ordered QuEST Kraus matrices for direct statevector evolution.
     ///
-    /// Maps qubit count -> infidelity lane -> shared, immutable operator matrices.
+    /// Maps qubit count -> infidelity lane -> shared operator matrices. Single-operator
+    /// payloads have completed QuEST's unitary validation before publication.
     ////////////////////////////////////////////////////////////
     mutable std::unordered_map<std::size_t, std::unordered_map<std::int64_t, std::vector<QuestCompMatrPtr>>> cachedQuestKrausMatrices;
 

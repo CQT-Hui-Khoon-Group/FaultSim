@@ -2,9 +2,9 @@
 /// @file FidelityFitting.cpp
 /// @brief Shared encoding-selected fidelity fitting and paired uncertainty propagation.
 ///
-/// Retains the correction-code logistic procedure and adds a zero-tail stretched
-/// exponential for None/CliNR. Both consume configured estimator observations and
-/// share bounded Gaussian sampling without substituting diagnostic averages.
+/// Retains logistic and None/CliNR zero-tail policies, and supplies a protected
+/// robust decay for FourTwoTwo. Its uncertainty integrates the bounded likelihood
+/// and shared penalties rather than reusing a Gaussian fit covariance.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -14,7 +14,261 @@
 #include <Simulation/Experiment/ExperimentHelpers.hpp>
 #include <Simulation/Numerics/Statistics.hpp>
 #include <alglib/optimization.h>
+#include <array>
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <numeric>
+#include <stdexcept>
 #include <unordered_map>
+
+double EvaluateProtectedFidelity(
+    double k, double logScale, double beta, const ProtectedFidelityFitContext& context) {
+  if (!std::isfinite(k) || k < 0.0 || !std::isfinite(logScale) || !std::isfinite(beta) || beta <= 0.0 ||
+      !std::isfinite(context.idealFidelity) || context.idealFidelity < 0.0 || context.idealFidelity > 1.0 ||
+      !std::isfinite(context.asymptote) || context.asymptote < 0.0 || context.asymptote > context.idealFidelity ||
+      !std::isfinite(context.meanFaultProbability) || context.meanFaultProbability < 0.0 ||
+      context.meanFaultProbability > 1.0 || !std::isfinite(context.scalingExponent) ||
+      context.scalingExponent < 0.0 || (context.meanFaultProbability > 0.0 && context.scalingExponent == 0.0))
+    throw std::invalid_argument("EvaluateProtectedFidelity: invalid metadata or parameters");
+  if (k <= context.protectedFaultCount || context.meanFaultProbability == 0.0) return context.idealFidelity;
+  const double deficit = std::max(0.0, (context.protectedFaultCount + 1.0) / context.scalingExponent - k);
+  // One shared density crossover, not a per-channel or AVG/WRST threshold.
+  const double logSuppression = deficit * std::log(std::min(1.0, context.meanFaultProbability / 0.3));
+  const double logHazard = beta * (std::log(k - context.protectedFaultCount) - logScale) + logSuppression;
+  if (logHazard > std::log(745.0)) return context.asymptote;
+  return context.asymptote + (context.idealFidelity - context.asymptote) * std::exp(-std::exp(logHazard));
+}
+
+void ProtectedFidelityCallback(
+    const alglib::real_1d_array& parameters, alglib::real_1d_array& residuals, void* context) {
+  const auto& fit = *static_cast<const ProtectedFidelityFitContext*>(context);
+  std::size_t i = 0;
+  for (const auto& [k, mean, error, weight] : fit.observations) {
+    const double z = (EvaluateProtectedFidelity(k, parameters[0], parameters[1], fit) - mean) / error;
+    // log1p retains small residuals; the large branch avoids overflowing z*z.
+    const double loss = std::abs(z) < 1e150 ? 5.0 * std::log1p(z*z/4.0)
+        : 10.0 * (std::log(std::abs(z)) - std::log(2.0));
+    residuals[i++] = std::copysign(std::sqrt(weight * loss), z);
+  }
+  residuals[i++] = (parameters[0] - fit.logScaleCenter) / 1.5;
+  residuals[i] = (parameters[1] - 1.5) / 0.75;
+}
+
+std::vector<Eigen::Vector2d> GetProtectedFidelityParameterSamples(
+    const ProtectedFidelityFitContext& context, const Eigen::Vector2d& mode, std::size_t resolution) {
+  if (resolution < 8 || resolution > 1024)
+    throw std::invalid_argument("Protected fidelity quadrature: resolution outside [8,1024]");
+  alglib::real_1d_array parameters, residuals;
+  parameters.setlength(2);
+  residuals.setlength(context.observations.size() + 2);
+  const auto Objective = [&](double a, double b) {
+    parameters[0] = a;
+    parameters[1] = b;
+    ProtectedFidelityCallback(parameters, residuals, const_cast<ProtectedFidelityFitContext*>(&context));
+    double value = 0.0;
+    for (alglib::ae_int_t i = 0; i < residuals.length(); ++i) value += residuals[i] * residuals[i];
+    return value;
+  };
+  const double baseline = Objective(mode[0], mode[1]);
+  constexpr double step = 1e-5;
+  Eigen::Matrix2d curvature;
+  for (int axis = 0; axis < 2; ++axis) {
+    auto left = mode, right = mode;
+    left[axis] -= step;
+    right[axis] += step;
+    curvature(axis, axis) = (Objective(left[0], left[1]) + Objective(right[0], right[1]) - 2 * baseline) /
+        (2 * step * step);
+  }
+  curvature(0, 1) = curvature(1, 0) =
+      (Objective(mode[0]+step, mode[1]+step) - Objective(mode[0]+step, mode[1]-step) -
+       Objective(mode[0]-step, mode[1]+step) + Objective(mode[0]-step, mode[1]-step)) / (8 * step * step);
+  // Curvature only places integration cells; it is not the uncertainty distribution.
+  const double determinant = curvature(0,0) * curvature(1,1) - curvature(0,1) * curvature(1,0);
+  std::array<double, 2> widths = {1.5, 0.75};
+  if (curvature(0,0) > 0 && curvature(1,1) > 0 && determinant > 0) {
+    widths = {std::sqrt(curvature(1,1) / determinant), std::sqrt(curvature(0,0) / determinant)};
+  }
+  const std::array<double, 2> lower = {-5.0, 0.25}, upper = {10.0, 4.0};
+  std::array<std::vector<double>, 2> edges;
+  for (int axis = 0; axis < 2; ++axis) {
+    const double width = std::clamp(widths[axis], 1e-7, upper[axis] - lower[axis]);
+    const double left = std::asinh((lower[axis] - mode[axis]) / width);
+    const double right = std::asinh((upper[axis] - mode[axis]) / width);
+    for (std::size_t i = 0; i <= resolution; ++i) {
+      const double fraction = static_cast<double>(i) / resolution;
+      edges[axis].push_back(lower[axis] + fraction * (upper[axis] - lower[axis]));
+      edges[axis].push_back(std::clamp(mode[axis] + width * std::sinh(left + fraction * (right-left)),
+                                     lower[axis], upper[axis]));
+    }
+    std::sort(edges[axis].begin(), edges[axis].end());
+    edges[axis].erase(std::unique(edges[axis].begin(), edges[axis].end()), edges[axis].end());
+  }
+  std::vector<Eigen::Vector2d> nodes;
+  std::vector<Eigen::Vector2d> cellWidths;
+  std::vector<double> logMasses;
+  std::vector<std::size_t> rowEnds;
+  for (std::size_t i = 1; i < edges[0].size(); ++i) {
+    for (std::size_t j = 1; j < edges[1].size(); ++j) {
+      const double x = std::midpoint(edges[0][i-1], edges[0][i]);
+      const double y = std::midpoint(edges[1][j-1], edges[1][j]);
+      const double area = (edges[0][i]-edges[0][i-1]) * (edges[1][j]-edges[1][j-1]);
+      if (!(area > 0.0)) continue;
+      nodes.emplace_back(x, y);
+      cellWidths.emplace_back(edges[0][i]-edges[0][i-1], edges[1][j]-edges[1][j-1]);
+      logMasses.push_back(-0.5 * (Objective(x, y) - baseline) + std::log(area));
+    }
+    if (!nodes.empty() && (rowEnds.empty() || rowEnds.back() != nodes.size())) rowEnds.push_back(nodes.size());
+  }
+  const double maximum = *std::max_element(logMasses.begin(), logMasses.end());
+  double total = 0.0;
+  for (double& mass : logMasses) {
+    total += std::exp(mass - maximum);
+    mass = total;
+  }
+  if (!std::isfinite(total) || !(total > 0.0))
+    throw std::runtime_error("Protected fidelity quadrature: invalid integrated mass");
+  std::vector<Eigen::Vector2d> samples;
+  samples.reserve(ESTIMATOR_UNCERTAINTY_SAMPLE_COUNT);
+  std::size_t row = 0;
+  for (std::size_t i = 0; i < ESTIMATOR_UNCERTAINTY_SAMPLE_COUNT; ++i) {
+    const double xTarget = total * (i + 0.5) / ESTIMATOR_UNCERTAINTY_SAMPLE_COUNT;
+    while (row + 1 < rowEnds.size() && logMasses[rowEnds[row]-1] <= xTarget) ++row;
+    const std::size_t begin = row == 0 ? 0 : rowEnds[row-1];
+    const double before = begin == 0 ? 0.0 : logMasses[begin-1];
+    // Invert the marginal and conditional CDF separately. Flattened systematic
+    // resampling aliases the y grid (and can manufacture non-convergence).
+    double fraction = 0.0, place = 0.5;
+    for (std::size_t bits = i+1; bits != 0; bits >>= 1, place *= 0.5) fraction += (bits & 1) * place;
+    const double rowMassEnd = logMasses[rowEnds[row]-1];
+    const double yTarget = std::min(before + fraction * (rowMassEnd-before), std::nextafter(rowMassEnd, before));
+    const auto position = std::upper_bound(logMasses.begin()+begin, logMasses.begin()+rowEnds[row], yTarget);
+    const std::size_t node = std::distance(logMasses.begin(), position);
+    const double cellBefore = node == 0 ? 0.0 : logMasses[node-1];
+    const double xFraction = (xTarget-before) / (logMasses[rowEnds[row]-1]-before);
+    const double yFraction = (yTarget-cellBefore) / (logMasses[node]-cellBefore);
+    // The quadrature approximates density as constant within a cell, not a point
+    // mass at its center. Inverting within that cell avoids stair-stepped tail quantiles.
+    samples.push_back(nodes[node] + cellWidths[node].cwiseProduct(Eigen::Vector2d(xFraction-0.5, yFraction-0.5)));
+  }
+  return samples;
+}
+
+FidelityPredictor GetProtectedFidelityPredictor(const FidelityFitRequest& request, std::size_t protectedFaultCount) {
+  if (!request.meanFaultProbability)
+    throw std::invalid_argument("Protected fidelity fit requires unconditional fault density: " + request.description);
+  if (!std::isfinite(request.confidenceLevel) || request.confidenceLevel <= 0.0 || request.confidenceLevel > 100.0 ||
+      !std::isfinite(request.convergenceThreshold) || request.convergenceThreshold < 0.0 ||
+      (request.assumeEndpoint && !request.explicitEndpointFaultCount.second))
+    throw std::invalid_argument("Protected fidelity fit: invalid confidence or endpoint metadata");
+  ProtectedFidelityFitContext context;
+  context.protectedFaultCount = protectedFaultCount;
+  context.meanFaultProbability = *request.meanFaultProbability;
+  context.scalingExponent = request.faultScalingExponent;
+  context.idealFidelity = request.idealFidelity;
+  context.asymptote = std::min(0.5, context.idealFidelity);
+  (void)EvaluateProtectedFidelity(0, 0, 1, context);
+  if (context.meanFaultProbability == 0.0 || context.idealFidelity == 0.0) {
+    FidelityPredictor result;
+    result.mean = [ideal = context.idealFidelity](std::size_t) { return ideal; };
+    return result;
+  }
+  const auto endpoint = request.explicitEndpointFaultCount.second
+      ? request.faultData.find(request.explicitEndpointFaultCount.first)
+      : (request.faultData.empty() ? request.faultData.end() : std::prev(request.faultData.end()));
+  if (!request.assumeEndpoint && endpoint != request.faultData.end() &&
+      std::get<0>(endpoint->second) == 0.0 &&
+      IsResolvedFidelityEndpoint(0.0, std::get<1>(endpoint->second), request.confidenceLevel, request.convergenceThreshold))
+    context.asymptote = 0.0;
+  const double scaledOrder = (protectedFaultCount + 1.0) / context.scalingExponent;
+  if (!std::isfinite(scaledOrder))
+    throw std::invalid_argument("Protected fidelity fit: scaling exponent is numerically unresolved");
+  // Reuse the existing 1e-3 order tolerance at near-integer scaling boundaries.
+  const double scaledPrefix = std::max<double>(protectedFaultCount, std::ceil(scaledOrder - 1e-3) - 1);
+  context.logScaleCenter = std::log(2.0 * (scaledPrefix + 1.0));
+  std::map<std::size_t, double> weights;
+  for (const auto& [k, weight] : request.faultCountFitWeights) {
+    if (!std::isfinite(weight) || weight < 0.0)
+      throw std::invalid_argument("Protected fidelity fit: invalid objective weight");
+    weights[k] += weight;
+  }
+  double weightSum = 0.0;
+  for (const auto& [k, stats] : request.faultData) {
+    const auto [mean, variance] = stats;
+    if (k == 0 || !std::isfinite(mean) || !std::isfinite(variance) || variance < 0.0) continue;
+    const double weight = weights.empty() ? 1.0 : weights[k];
+    context.observations.emplace_back(k, mean, std::sqrt(std::max(variance, FitVarianceFloor)), weight);
+    weightSum += weight;
+  }
+  if (context.observations.empty())
+    throw std::runtime_error("Protected fidelity fit: no finite observations for " + request.description);
+  const double averageWeight = weightSum / context.observations.size();
+  for (auto& observation : context.observations)
+    std::get<3>(observation) = averageWeight > 0 ? 0.1 + 0.9 * std::get<3>(observation) / averageWeight : 1.0;
+  alglib::real_1d_array lower = "[-5,0.25]", upper = "[10,4]", parameters, residuals;
+  parameters.setlength(2);
+  residuals.setlength(context.observations.size()+2);
+  Eigen::Vector2d mode;
+  double best = std::numeric_limits<double>::infinity();
+  for (double beta : {1.0, 2.5}) {
+    parameters[0] = std::clamp(context.logScaleCenter, -5.0, 10.0);
+    parameters[1] = beta;
+    alglib::minlmstate state;
+    alglib::minlmreport report;
+    alglib::minlmcreatev(residuals.length(), parameters, 1e-5, state);
+    alglib::minlmsetbc(state, lower, upper);
+    alglib::minlmsetcond(state, 1e-8, 1000);
+    alglib::minlmoptimize(state, ProtectedFidelityCallback, nullptr, &context);
+    alglib::minlmresults(state, parameters, report);
+    if (report.terminationtype <= 0 || report.terminationtype == 5) continue;
+    ProtectedFidelityCallback(parameters, residuals, &context);
+    double value = 0.0;
+    for (alglib::ae_int_t i = 0; i < residuals.length(); ++i) value += residuals[i]*residuals[i];
+    if (value < best) {
+      best = value;
+      mode = {parameters[0], parameters[1]};
+    }
+  }
+  if (!std::isfinite(best)) throw std::runtime_error("Protected fidelity optimization failed: " + request.description);
+  FidelityPredictor result;
+  result.mean = [context, mode](std::size_t k) { return EvaluateProtectedFidelity(k, mode[0], mode[1], context); };
+  result.parameterCIs = {{mode[0], 0.0}, {mode[1], 0.0}};
+  if (request.faultCounts.empty()) return result;
+  auto samples = GetProtectedFidelityParameterSamples(context, mode, 64);
+  const double tail = std::clamp((100.0-request.confidenceLevel)/200.0, 0.0, 0.5);
+  const auto Summary = [&](const auto& draws, std::size_t k) {
+    std::vector<double> values;
+    for (const auto& draw : draws) values.push_back(EvaluateProtectedFidelity(k, draw[0], draw[1], context));
+    const double mean = std::accumulate(values.begin(), values.end(), 0.0) / values.size();
+    std::sort(values.begin(), values.end());
+    return Eigen::Vector3d(mean, values[std::floor(tail*(values.size()-1))],
+                          values[std::ceil((1-tail)*(values.size()-1))]);
+  };
+  bool converged = false;
+  for (std::size_t resolution : {128, 256, 512, 1024}) {
+    auto refined = GetProtectedFidelityParameterSamples(context, mode, resolution);
+    double difference = 0.0;
+    for (std::size_t k : request.faultCounts)
+      difference = std::max(difference, (Summary(samples, k)-Summary(refined, k)).cwiseAbs().maxCoeff());
+    samples = std::move(refined);
+    if (difference < 0.005) { converged = true; break; }
+  }
+  if (!converged) throw std::runtime_error("Protected fidelity quadrature did not refine: " + request.description);
+  for (std::size_t axis = 0; axis < 2; ++axis) {
+    std::vector<double> values;
+    for (const auto& draw : samples) values.push_back(draw[axis]);
+    std::sort(values.begin(), values.end());
+    std::get<1>(result.parameterCIs[axis]) = std::max(
+        std::abs(mode[axis]-values[std::floor(tail*(values.size()-1))]),
+        std::abs(mode[axis]-values[std::ceil((1-tail)*(values.size()-1))]));
+  }
+  result.sampleCount = samples.size();
+  result.sample = [context, samples = std::move(samples)](std::size_t k, std::size_t draw) {
+    const auto& parameters = samples.at(draw);
+    return EvaluateProtectedFidelity(k, parameters[0], parameters[1], context);
+  };
+  return result;
+}
 
 double EvaluateStretchedExponential(double k, double ideal, double logRate, double beta) {
   if (!std::isfinite(k) || k < 0.0 || !std::isfinite(ideal) || ideal < 0.0 || ideal > 1.0 ||

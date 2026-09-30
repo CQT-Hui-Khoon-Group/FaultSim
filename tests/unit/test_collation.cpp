@@ -948,6 +948,21 @@ TEST_F(CollationTest, FourTwoTwoCollationUsesConditionalFaultDistribution) {
     const auto conditionalDistribution = BuildConditionalFaultDistribution(
         unconditionalDistribution,
         acceptancePredictor);
+    EXPECT_DOUBLE_EQ(fittedFidelityByFaultCount.at(0), 1.0);
+    EXPECT_DOUBLE_EQ(fittedFidelityByFaultCount.at(1), 1.0);
+    double expectedFaultCount = 0.0;
+    for (const auto& [k, probability] : unconditionalDistribution) expectedFaultCount += k * probability;
+    FidelityFitRequest request;
+    request.meanFaultProbability = expectedFaultCount / experiment.GetFaultLocationCount();
+    request.faultScalingExponent = GetFaultProbabilityScalingExponent({
+        {channelInfidelity * 0.1, experiment.GetFaultDistribution(channelInfidelity * 0.1)},
+        {channelInfidelity, unconditionalDistribution}});
+    request.faultData = {{1, {0.9, 0}}, {2, {0.4, 0}}};
+    request.faultCountFitWeights = conditionalDistribution;
+    request.explicitEndpointFaultCount = {2, true};
+    const auto predictor = Encoding::GetFidelityPredictor(encodingScheme, request);
+    for (const auto& [k, fitted] : fittedFidelityByFaultCount)
+        EXPECT_NEAR(fitted, predictor.mean(k), 1e-10);
     double conditionalFidelity = 0.0;
     double unconditionalFidelity = 0.0;
     for (const auto& [faultCount, probability] : conditionalDistribution) {

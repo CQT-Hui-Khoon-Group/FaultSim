@@ -11,6 +11,8 @@
 /// - File-based caching and retrieval
 ///
 /// Metric-conversion tests also check bounded solver failures and cache separation by arity.
+/// QuEST cache tests verify validation before sharing, retained ownership and parallel application.
+/// Runtime finite-value assertions guard both the test compiler flags and optimized channel checks.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -30,6 +32,7 @@
 #include <complex>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <gtest/gtest.h>
 #include <limits>
 #include <vector>
@@ -1247,9 +1250,9 @@ TEST_F(ChannelBaseTest, AmplitudeDampingWeakRestrictedDistributionRetainsSupport
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief QuEST Kraus caches preserve ordering, separate arities and retain shared ownership.
+/// @brief QuEST caches validate before sharing, separate arities and retain shared ownership.
 ////////////////////////////////////////////////////////////
-TEST_F(ChannelBaseTest, QuestKrausMatricesCacheAndOwnership) {
+TEST_F(ChannelBaseTest, QuestKrausCachesValidateBeforeSharingAndRetainOwnership) {
   Channel channel("AmplitudeDamping", {0.1, 0.2, 2});
   const auto operators = channel().GetQuestKrausMatrices(0.1, 1);
   ASSERT_EQ(operators.size(), 2U);
@@ -1268,5 +1271,69 @@ TEST_F(ChannelBaseTest, QuestKrausMatricesCacheAndOwnership) {
   EXPECT_NEAR(calcTotalProb(state), 1.0, 1e-12);
   destroyQureg(state);
   Channel unitary("Unitary(Z)", {0.1, 0.1, 1});
-  EXPECT_EQ(&unitary().GetQuestCompMatr(0.1, 1), unitary().GetQuestKrausMatrices(0.1, 1).front().get());
+  const auto& matrix = unitary().GetQuestCompMatr(0.1, 1);
+  EXPECT_EQ(&matrix, unitary().GetQuestKrausMatrices(0.1, 1).front().get());
+  EXPECT_EQ(*matrix.isApproxUnitary, 1);
+  const auto& map = channel().GetQuestKrausMap(0.1, 1);
+  EXPECT_EQ(*map.isApproxCPTP, 1);
+  EXPECT_EQ(&map, &channel().GetQuestKrausMap(0.1, 1));
+  ASSERT_EQ(*matrix.isApproxUnitary, 1);
+  ASSERT_EQ(*map.isApproxCPTP, 1);
+  Channel retainedUnitary(unitary), retainedDamping(channel);
+  std::vector<std::future<std::pair<double, double>>> workers;
+  for (unsigned worker = 0; worker < 4; ++worker) {
+    Channel unitaryCopy(unitary), dampingCopy(channel);
+    EXPECT_EQ(&matrix, &unitaryCopy().GetQuestCompMatr(0.1, 1));
+    EXPECT_EQ(&map, &dampingCopy().GetQuestKrausMap(0.1, 1));
+    workers.push_back(std::async(std::launch::async, [unitaryCopy, dampingCopy] {
+      Qureg vector = createQureg(1), density = createDensityQureg(1);
+      try {
+        initZeroState(vector);
+        initZeroState(density);
+        applyCompMatr(vector, std::vector<int>{0}, unitaryCopy().GetQuestCompMatr(0.1, 1));
+        applyPauliX(density, 0);
+        mixKrausMap(density, std::vector<int>{0}, dampingCopy().GetQuestKrausMap(0.1, 1));
+        const std::pair<double, double> result = {calcProbOfQubitOutcome(vector, 0, 0),
+                                                 calcProbOfQubitOutcome(density, 0, 0)};
+        destroyQureg(vector);
+        destroyQureg(density);
+        return result;
+      } catch (...) {
+        destroyQureg(vector);
+        destroyQureg(density);
+        throw;
+      }
+    }));
+  }
+  unitary().ClearKrausCaches();
+  channel().ClearKrausCaches();
+  for (auto& worker : workers) {
+    const auto [unitaryProbability, dampingProbability] = worker.get();
+    EXPECT_NEAR(unitaryProbability, 1.0, 1e-12);
+    EXPECT_NEAR(dampingProbability, 0.1, 1e-12);
+  }
+  EXPECT_EQ(&matrix, &retainedUnitary().GetQuestCompMatr(0.1, 1));
+  EXPECT_EQ(&map, &retainedDamping().GetQuestKrausMap(0.1, 1));
+  EXPECT_EQ(*matrix.isApproxUnitary, 1);
+  EXPECT_EQ(*map.isApproxCPTP, 1);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Runtime finite-value predicates reject NaN and both infinities in tests and optimized helpers.
+////////////////////////////////////////////////////////////
+TEST(ChannelNumericsTest, FinitePredicatesDetectRuntimeNonfiniteValues) {
+  for (const double value : {0.0, -1.0, std::numeric_limits<double>::max()}) {
+    volatile double runtimeValue = value;
+    EXPECT_TRUE(std::isfinite(runtimeValue));
+    EXPECT_TRUE(IsFiniteDistributionDouble(runtimeValue));
+    EXPECT_TRUE(ChannelBaseIsFiniteChannelDouble(runtimeValue));
+  }
+  for (const double value : {std::numeric_limits<double>::quiet_NaN(),
+                             std::numeric_limits<double>::infinity(),
+                             -std::numeric_limits<double>::infinity()}) {
+    volatile double runtimeValue = value;
+    EXPECT_FALSE(std::isfinite(runtimeValue));
+    EXPECT_FALSE(IsFiniteDistributionDouble(runtimeValue));
+    EXPECT_FALSE(ChannelBaseIsFiniteChannelDouble(runtimeValue));
+  }
 }

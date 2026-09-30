@@ -133,8 +133,9 @@ void DensityMatrix::ApplyLocalizedChannels(
     AddQubits(std::unordered_set<QubitCoordinates>(location.qubits.begin(), location.qubits.end()));
     std::vector<int> targets;
     targets.reserve(location.qubits.size());
-    for (const auto& coord : location.qubits) {
-      const std::uint64_t target = qubitCoordinateToID.at(coord);
+    // Channel matrices use the first target as their leftmost tensor factor; QuEST orders targets least-significant first.
+    for (auto coordinate = location.qubits.rbegin(); coordinate != location.qubits.rend(); ++coordinate) {
+      const std::uint64_t target = qubitCoordinateToID.at(*coordinate);
       targets.push_back(CheckedIntegerCast<int>(target, "DensityMatrix::ApplyLocalizedChannels target qubit"));
     }
     const auto& channel = noise.GetChannel(channelIndex);

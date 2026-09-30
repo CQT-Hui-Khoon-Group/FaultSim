@@ -436,6 +436,10 @@ target_compile_options(FaultSimTests PRIVATE
   ${FAULTSIM_WARNING_OPTIONS}
   ${FAULTSIM_PERFORMANCE_OPTIONS}
 )
+# Keep NaN/infinity assertions and independent references reliable without changing production flags.
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
+  target_compile_options(FaultSimTests PRIVATE -fno-fast-math)
+endif()
 
 target_compile_definitions(FaultSimTests PRIVATE
   FAULTSIM_EXECUTABLE_PATH="$<TARGET_FILE:FaultSim>"
