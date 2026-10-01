@@ -4,6 +4,7 @@
 ///
 /// Implements encoded preparation, syndrome postselection, logical readout, and
 /// encoding-owned fidelity and acceptance predictors used during collation.
+/// Validates periodic syndrome repetitions while retaining the ideal closing check.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -33,19 +34,20 @@ FourTwoTwoCode::FourTwoTwoCode(
           ConstructParameterizedIdentifier(
               "FourTwoTwoCode",
               NormalizeArgumentFormat(encodingArgs)),
-          simulatorIdentifier) {
+          simulatorIdentifier),
+      configuredSyndromeRounds(ParsePositiveSize(
+          NormalizeArgumentFormat(encodingArgs),
+          "FourTwoTwoCode::FourTwoTwoCode syndrome rounds")) {
   supportedDecoderIdentifiers.erase("MWPM");
   distancePreservingDecoderIdentifiers.erase("MWPM");
   codeDistances = {{'X', 2}, {'Z', 2}};
 }
 
-std::string FourTwoTwoCode::NormalizeArgumentFormat(
-    const std::string& encodingArgs) {
-  if (!encodingArgs.empty()) {
-    throw std::invalid_argument(
-        "FourTwoTwoCode::NormalizeArgumentFormat: FourTwoTwoCode accepts no arguments");
-  }
-  return {};
+std::string FourTwoTwoCode::NormalizeArgumentFormat(const std::string& encodingArgs) {
+  const std::string token = RemoveWhitespace(encodingArgs);
+  if (token.empty())
+    return "2";
+  return std::to_string(ParsePositiveSize(token, "FourTwoTwoCode::NormalizeArgumentFormat syndrome rounds"));
 }
 
 bool FourTwoTwoCode::CheckRejectionSupport() {
@@ -356,9 +358,8 @@ CircuitLayout FourTwoTwoCode::BuildAllBlockSyndromeRounds(
   return allRounds;
 }
 
-std::size_t FourTwoTwoCode::GetNoisySyndromeRoundCount(
-    const Noise& noise) const {
-  return noise.localization().RequiresFaultTolerance() ? 2 : 0;
+std::size_t FourTwoTwoCode::GetNoisySyndromeRoundCount(const Noise& noise) const {
+  return noise.localization().RequiresFaultTolerance() ? configuredSyndromeRounds : 0;
 }
 
 CircuitLayout FourTwoTwoCode::EncodeSingleQubitOperation(

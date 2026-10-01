@@ -3204,7 +3204,15 @@ constexpr double STABLE_DISTRIBUTION_NEGATIVITY_FACTOR = 1.05;
 constexpr double STABLE_DISTRIBUTION_MINIMAX_PRIMAL_TOLERANCE = 1e-14;
 
 ////////////////////////////////////////////////////////////
-/// @brief Residual tolerance used to validate the continuation solution.
+/// @brief Conditional reconstruction tolerance used to validate the continuation solution.
+///
+/// Compact support can leave small residuals in equations omitted from the LP.
+/// The final channel reconstruction check remains separate and unchanged.
+////////////////////////////////////////////////////////////
+constexpr double STABLE_DISTRIBUTION_MINIMAX_RECONSTRUCTION_TOLERANCE = 1e-6;
+
+////////////////////////////////////////////////////////////
+/// @brief Normalization and negativity tolerance used to validate the continuation solution.
 ////////////////////////////////////////////////////////////
 constexpr double STABLE_DISTRIBUTION_MINIMAX_VALIDATION_TOLERANCE = 1e-7;
 
@@ -3409,7 +3417,7 @@ std::unordered_map<std::string, double> ChannelCalculationsStabilizeRestrictedDi
     const double proxyWeightSum = proxyWeights.sum();
     const double proxyL1 = proxyWeights.lpNorm<1>();
     if (!proxyWeights.allFinite() || !std::isfinite(equationResidual) ||
-        equationResidual > STABLE_DISTRIBUTION_MINIMAX_VALIDATION_TOLERANCE * std::max(1.0, target.norm()) ||
+        equationResidual > STABLE_DISTRIBUTION_MINIMAX_RECONSTRUCTION_TOLERANCE * std::max(1.0, target.norm()) ||
         std::abs(proxyWeightSum - 1.0) > STABLE_DISTRIBUTION_MINIMAX_VALIDATION_TOLERANCE ||
         proxyL1 > maximumProxyL1 + STABLE_DISTRIBUTION_MINIMAX_VALIDATION_TOLERANCE) {
       throw std::runtime_error(

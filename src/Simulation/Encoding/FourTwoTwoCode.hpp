@@ -5,6 +5,7 @@
 /// Each input wire occupies four data qubits and two reusable check ancillas. The
 /// first internal logical qubit carries data; the second is an unobserved gauge.
 /// Protected Clifford gadgets and flagged stabilizer checks share the ancillas.
+/// A configurable number of periodic noisy checks complements the ideal closing round.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -81,6 +82,9 @@ struct FourTwoTwoSyndromeMeasurementRecord {
 /// Each block has four data qubits and two check ancillas. Logical operations act
 /// on the data subsystem, with arbitrary gauge evolution excluded from fidelity.
 /// Mandatory gadget checks are retained even when periodic syndrome rounds are off.
+/// FourTwoTwoCode(r) requests r periodic syndrome rounds, defaulting to two.
+/// Fault-tolerant localizations insert them after eligible single-/two-qubit
+/// operations on touched blocks; each complete attempt has one ideal closing round.
 ////////////////////////////////////////////////////////////
 class FourTwoTwoCode : public ErrorCorrectionCodeBase {
   public:
@@ -93,13 +97,14 @@ class FourTwoTwoCode : public ErrorCorrectionCodeBase {
     /// this boundary convention is not an inferred physical asymptote. Sparse knots
     /// do not establish unsampled tail behavior. No predictor uncertainty is propagated.
     ///
-    /// @param args Encoding arguments; must be empty for this parameter-free code.
+    /// @param args Positive periodic syndrome-round count; empty selects two.
     /// @param circuitConfig Concrete constituent circuit identifier.
     /// @param successesByFaultCount Accepted proposal counts keyed by sampled fault count.
     /// @param trialsByFaultCount Corresponding total proposal counts, including rejections.
     /// @return Bounded acceptance probability as a function of fault count.
-    /// @throws std::invalid_argument If counts are inconsistent, duplicated, non-finite,
-    ///         or contain no positive-fault observation with positive attempts.
+    /// @throws std::invalid_argument If encoding/circuit arguments are invalid, counts are
+    ///         inconsistent, duplicated, non-finite, or contain no positive-fault
+    ///         observation with positive attempts.
     ////////////////////////////////////////////////////////////
     static std::function<double(std::size_t)> GetAcceptancePredictor(
         const std::string& args,
@@ -115,17 +120,22 @@ class FourTwoTwoCode : public ErrorCorrectionCodeBase {
     /// constraints, a supported-zero or assumed-0.5 asymptote, and paired bounded
     /// likelihood/penalty uncertainty. No channel-specific constants or reference data.
     ///
-    /// @param args Canonical encoding arguments; unused for this parameter-free code.
+    /// @param args Canonical syndrome-round count; unused by the shared fidelity fitting policy.
     /// @param request Estimator observations, unconditional fault density, scaling and uncertainty settings.
     /// @return Nominal fidelity and aligned uncertainty predictions.
     ////////////////////////////////////////////////////////////
     static FidelityPredictor GetFidelityPredictor(const std::string& args, const FidelityFitRequest& request);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Constructs the parameter-free code.
+    /// @brief Constructs the code with a configurable periodic syndrome-round count.
     ///
-    /// @param encodingArgs Text inside optional parentheses; must be empty.
+    /// Periodic checks are inserted only for localizations requiring fault tolerance.
+    /// The canonical identifier always includes the count, including the default two.
+    /// Mandatory gadget/preparation checks and the one ideal closing round are independent.
+    ///
+    /// @param encodingArgs Positive integer repetition count; empty selects two.
     /// @param simulatorIdentifier Simulator backend identifier.
+    /// @throws std::invalid_argument If the repetition count is not a positive integer.
     ////////////////////////////////////////////////////////////
     FourTwoTwoCode(
         const std::string& encodingArgs,
@@ -137,10 +147,14 @@ class FourTwoTwoCode : public ErrorCorrectionCodeBase {
     ~FourTwoTwoCode() = default;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Validates that no encoding arguments were supplied.
+    /// @brief Validates and canonicalizes the periodic syndrome-round count.
     ///
-    /// @param encodingArgs Raw parameter text.
-    /// @return Empty canonical parameter text.
+    /// Removes whitespace before parsing a single positive integer. Empty input
+    /// selects the default two; extra fields and fractional counts are invalid.
+    ///
+    /// @param encodingArgs Raw parameter text inside optional encoding parentheses.
+    /// @return Positive integer text without leading zeros; empty input becomes @c 2.
+    /// @throws std::invalid_argument If the argument is zero, malformed, or exceeds std::size_t.
     ////////////////////////////////////////////////////////////
     static std::string NormalizeArgumentFormat(const std::string& encodingArgs);
 
@@ -253,6 +267,15 @@ class FourTwoTwoCode : public ErrorCorrectionCodeBase {
         std::size_t endingCycleIndex) const override;
 
   private:
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Periodic noisy syndrome repetitions requested by the encoding identifier.
+    ///
+    /// Applies per eligible operation and touched block, not once per complete circuit.
+    /// Defaults to two; localizations not requiring fault tolerance omit these rounds.
+    /// The mandatory gadget/preparation checks and ideal closing round are not counted here.
+    ////////////////////////////////////////////////////////////
+    std::size_t configuredSyndromeRounds;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the four data coordinates for a block.
@@ -377,15 +400,22 @@ class FourTwoTwoCode : public ErrorCorrectionCodeBase {
         bool registerDetectors);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Returns two noisy rounds for fault-tolerant localization, else zero.
+    /// @brief Returns the configured noisy rounds for fault-tolerant localization, else zero.
+    ///
+    /// This is a per-site repetition count. Mandatory gadget/preparation checks
+    /// and the additional ideal closing round do not use this count.
     ///
     /// @param noise Active localization policy.
-    /// @return Number of ordinary syndrome repetitions; does not disable gadget flags.
+    /// @return Configured periodic repetitions, or zero when fault tolerance is not required.
     ////////////////////////////////////////////////////////////
     std::size_t GetNoisySyndromeRoundCount(const Noise& noise) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Encodes one logical operation and any required noisy checks.
+    ///
+    /// Eligible single-/two-qubit operations append the configured syndrome rounds
+    /// on touched blocks. Measurement, reset, and cycle-zero initialization paths
+    /// do not append these periodic rounds; their mandatory checks remain intact.
     ///
     /// @param logicalOperation Input operation identifier.
     /// @param operationQubits Logical operands in execution order.

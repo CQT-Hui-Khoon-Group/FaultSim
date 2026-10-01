@@ -550,7 +550,7 @@ not fixed to `2^-R`.
 Sparse observations may not identify the floor, and nonmonotone reset-channel tails
 are an acknowledged model limitation. No acceptance-model uncertainty is propagated;
 logical-fidelity fit uncertainty remains unchanged.
-`FourTwoTwoCode` maps each circuit wire to one six-qubit block: four data qubits
+`FourTwoTwoCode(r)` maps each circuit wire to one six-qubit block: four data qubits
 plus two reusable ancillas. The first internal logical qubit stores the input;
 the second is a gauge/spectator and is excluded from logical fidelity. This is
 not the earlier two-replica success criterion. Pauli operations address the data
@@ -560,9 +560,20 @@ into existing Clifford primitives (Gerhard--Brun, arXiv:2408.14828v4, Figures
 4(a)/5(a) and Table I). There are no new simulator gate labels or atomic UZZ/UXX
 noise assumptions. Both ancillas finish each gadget with separate positive-outcome
 checks before reuse. Periodic XXXX/ZZZZ checks run sequentially with the other
-ancilla flagging hook errors. Mandatory gadget/preparation checks are not disabled
-when periodic noisy syndrome rounds are omitted. Final ideal checks condition the
-accepted ensemble; gauge errors alone are not logical failures.
+ancilla flagging hook errors.
+
+The positive integer `r` sets the number of complete
+XXXX/ZZZZ round pairs after each eligible encoded single-/two-qubit operation on
+its touched blocks; it is not a total round budget for the circuit. Measurement,
+reset, and cycle-zero noisy initialization do not append these periodic rounds.
+Bare `FourTwoTwoCode` defaults to and canonicalizes as `FourTwoTwoCode(2)`.
+Localizations requiring fault tolerance use `r` noisy repetitions; CodeCapacity
+omits periodic noisy rounds. Mandatory gadget/preparation checks are not disabled
+when periodic noisy syndrome rounds are omitted. Every complete attempt still ends
+with one additional ideal XXXX/ZZZZ round, independent of `r`, which can trigger a
+restart. Final ideal checks condition the accepted ensemble; gauge errors alone
+are not logical failures. Different round counts have distinct canonical result/cache
+identifiers; no older identifier conversion or cache versioning is provided.
 
 Existing replicated-block raw trials are scientifically incompatible with this
 data-plus-gauge definition: keep them separate and simulate new data. Regenerate

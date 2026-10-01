@@ -4,6 +4,7 @@
 ///
 /// Verifies logical gates, restart acceptance, stored replays and single-fault
 /// protection of the expanded circuits, including two-block operations.
+/// Checks configurable periodic syndrome repetitions and canonical identifiers.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -24,42 +25,50 @@
 
 ////////////////////////////////////////////////////////////
 /// @brief Accepted and rejected FourTwoTwo attempts retain reproducible seeds after integration.
+///
+/// Checks r=1/2/3 with amplitude damping on StabilizerState and StateVector,
+/// replaying accepted trials and any observed rejected configurations.
 ////////////////////////////////////////////////////////////
 TEST(FourTwoTwoCodeReplay, AcceptedAndRejectedAttemptsReproduce) {
-  for (const std::string backend : {"StabilizerState", "StateVector"}) {
-    SCOPED_TRACE(backend);
-    Noise noise("AmplitudeDamping[CircuitLevel(0)]", {0.01, 0.01, 1});
-    Encoding encoding("FourTwoTwoCode", backend);
-    const PauliEigenstate initialization{{{0}, {'Z', true}}};
-    const std::string id = "IntegrationReplay";
-    encoding().Initialize(
-        {{id, {{{"I", {{0}}}}}}},
-        {{initialization, {{{false, {}}, id}}}}, noise, false, false, backend);
-    noise.localization().Initialize(encoding, noise);
-    noise.localization().UpdateNoiseParameter(0.01, 1);
-    noise.localization().ConstructNoiseMap(encoding, noise);
-    Decoding decoding({"Native"});
-    for (int i = 0; i < 8; ++i) {
-      const auto result = encoding().Run(noise, decoding, backend);
-      const auto& trial = result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(id);
-      const auto replay = encoding().ReplayTrial(id, trial, noise, decoding, backend);
-      ASSERT_TRUE(replay.accepted);
-      EXPECT_NEAR(replay.expectations.at(NATIVE_DECODER_IDENTIFIER), trial.trialExpectation, 1e-10);
-      if (result.rejectedConfigurations.contains(NATIVE_DECODER_IDENTIFIER)) {
-        for (const auto& rejected : result.rejectedConfigurations.at(NATIVE_DECODER_IDENTIFIER).at(id)) {
-          const auto trace = encoding().TraceFaultConfiguration(
-              id, rejected.faultConfiguration, noise, decoding, backend, rejected.randomSeed);
-          EXPECT_FALSE(trace.accepted);
+  for (const std::size_t rounds : {1, 2, 3}) {
+    for (const std::string backend : {"StabilizerState", "StateVector"}) {
+      SCOPED_TRACE(std::to_string(rounds) + " " + backend);
+      Noise noise("AmplitudeDamping[CircuitLevel(0)]", {0.01, 0.01, 1});
+      Encoding encoding("FourTwoTwoCode(" + std::to_string(rounds) + ")", backend);
+      const PauliEigenstate initialization{{{0}, {'Z', true}}};
+      const std::string id = "IntegrationReplay";
+      encoding().Initialize(
+          {{id, {{{"I", {{0}}}}}}},
+          {{initialization, {{{false, {}}, id}}}}, noise, false, false, backend);
+      noise.localization().Initialize(encoding, noise);
+      noise.localization().UpdateNoiseParameter(0.01, 1);
+      noise.localization().ConstructNoiseMap(encoding, noise);
+      Decoding decoding({"Native"});
+      for (int i = 0; i < 8; ++i) {
+        const auto result = encoding().Run(noise, decoding, backend);
+        const auto& trial = result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(id);
+        const auto replay = encoding().ReplayTrial(id, trial, noise, decoding, backend);
+        ASSERT_TRUE(replay.accepted);
+        EXPECT_NEAR(replay.expectations.at(NATIVE_DECODER_IDENTIFIER), trial.trialExpectation, 1e-10);
+        if (result.rejectedConfigurations.contains(NATIVE_DECODER_IDENTIFIER)) {
+          for (const auto& rejected : result.rejectedConfigurations.at(NATIVE_DECODER_IDENTIFIER).at(id)) {
+            const auto trace = encoding().TraceFaultConfiguration(
+                id, rejected.faultConfiguration, noise, decoding, backend, rejected.randomSeed);
+            EXPECT_FALSE(trace.accepted);
+          }
         }
       }
     }
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Default encoding identities retain the expected rejection and decoder capabilities.
+////////////////////////////////////////////////////////////
 TEST(NewErrorCorrectionCodeFactory, CanonicalIdentifiersAndRejectionSupport) {
   Encoding fourTwoTwo("FourTwoTwoCode");
-  EXPECT_EQ(fourTwoTwo().GetEncodingIdentifier(), "FourTwoTwoCode");
-  EXPECT_EQ(fourTwoTwo().GetEncodingIdentifier(true), "FourTwoTwoCode");
+  EXPECT_EQ(fourTwoTwo().GetEncodingIdentifier(), "FourTwoTwoCode(2)");
+  EXPECT_EQ(fourTwoTwo().GetEncodingIdentifier(true), "FourTwoTwoCode_2_");
   EXPECT_TRUE(Encoding::CheckRejectionSupport("FourTwoTwoCode"));
   EXPECT_FALSE(fourTwoTwo().DecoderPreservesCodeDistance(NATIVE_DECODER_IDENTIFIER));
   EXPECT_THROW(
@@ -81,6 +90,97 @@ TEST(NewErrorCorrectionCodeFactory, CanonicalIdentifiersAndRejectionSupport) {
   EXPECT_EQ(
       whitespaceNormalized().GetEncodingIdentifier(),
       "RepetitionCode(Z|3)");
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Periodic syndrome counts are positive integers with an explicit default identity.
+////////////////////////////////////////////////////////////
+TEST(NewErrorCorrectionCodeFactory, NormalizesAndValidatesFourTwoTwoRounds) {
+  for (const std::string scheme : {"FourTwoTwoCode", "FourTwoTwoCode()", "FourTwoTwoCode( 002 )"}) {
+    SCOPED_TRACE(scheme);
+    Encoding encoding(scheme);
+    EXPECT_EQ(encoding().GetEncodingIdentifier(), "FourTwoTwoCode(2)");
+    EXPECT_EQ(Encoding::ConstructEncodingIdentifier(scheme), "FourTwoTwoCode(2)");
+    EXPECT_EQ(Encoding::ConstructEncodingIdentifier(scheme, true), "FourTwoTwoCode_2_");
+    EXPECT_EQ(Encoding::GetComponentEncodingSchemes(scheme, "Memory(+Z)", {0.0, 0.0, 1}),
+              (std::vector<std::string>{"FourTwoTwoCode(2)"}));
+  }
+  for (const std::size_t rounds : {1, 2, 3}) {
+    const std::string scheme = "FourTwoTwoCode(" + std::to_string(rounds) + ")";
+    EXPECT_EQ(Encoding(scheme)().GetEncodingIdentifier(), scheme);
+  }
+  EXPECT_EQ(FourTwoTwoCode::NormalizeArgumentFormat(" \t "), "2");
+  EXPECT_EQ(FourTwoTwoCode::NormalizeArgumentFormat(std::to_string(std::numeric_limits<std::size_t>::max())),
+            std::to_string(std::numeric_limits<std::size_t>::max()));
+  for (const std::string argument : {"0", "-1", "1.5", "1|2", "1,2", "abc", "999999999999999999999999999999999"}) {
+    SCOPED_TRACE(argument);
+    EXPECT_THROW(Encoding("FourTwoTwoCode(" + argument + ")"), std::invalid_argument);
+    EXPECT_THROW(Encoding::ConstructEncodingIdentifier("FourTwoTwoCode(" + argument + ")"), std::invalid_argument);
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Each touched block receives the requested noisy rounds only at existing periodic check sites.
+///
+/// Counts four MZ measurements per round and touched block in identity/CNOT bodies.
+/// Checks both original instances and clones; the ideal closing round is separate
+/// from the encoded noisy body and CodeCapacity adds no periodic rounds.
+////////////////////////////////////////////////////////////
+TEST(FourTwoTwoCodeSyndrome, ConfiguredRoundsAndClonesRespectLocalization) {
+  const PauliEigenstate initialization{{{0}, {'Z', true}}};
+  for (const std::size_t rounds : {1, 2, 3}) {
+    for (const std::string localization : {"CircuitLevel(0)", "CircuitLevel(1)", "GateLevel(1)",
+                                           "Phenomenological", "CodeCapacity"}) {
+      for (const auto& [circuit, touchedBlocks] : std::vector<std::pair<CircuitLayout, std::size_t>>{
+               {CircuitLayout{{{"I", {{0}}}}}, 1},
+               {CircuitLayout{{{"I", {{0}}}}, {{"I", {{0}}}}}, 2},
+               {CircuitLayout{{{"CNOT", {{0}, {1}}}}}, 2}}) {
+        SCOPED_TRACE(std::to_string(rounds) + " " + localization + " blocks " + std::to_string(touchedBlocks));
+        Noise noise("Depolarizing[" + localization + "]", {0.0, 0.0, 1});
+        Encoding encoding("FourTwoTwoCode(" + std::to_string(rounds) + ")");
+        auto clone = encoding().Clone();
+        for (EncodingBase* code : {&encoding(), clone.get()}) {
+          code->Initialize({{"Rounds", circuit}}, {{initialization, {{{false, {}}, "Rounds"}}}},
+                           noise, false, false);
+          std::size_t measurements = 0;
+          for (const auto& group : code->GetEncodedCircuit())
+            for (const CircuitLayout& layout : group)
+              for (const auto& cycle : layout)
+                for (const auto& [operation, qubits] : cycle)
+                  if (operation == "MZ")
+                    measurements += qubits.size();
+          EXPECT_EQ(measurements, localization == "CodeCapacity" ? 0 : 4 * rounds * touchedBlocks);
+        }
+      }
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Nondefault periodic repetitions preserve clean acceptance, fidelity, and recorded replay across backends.
+////////////////////////////////////////////////////////////
+TEST(FourTwoTwoCodeRun, ConfiguredRoundsPreserveCleanAttemptsAcrossBackends) {
+  const PauliEigenstate initialization{{{0}, {'Z', true}}};
+  for (const std::size_t rounds : {1, 2, 3}) {
+    for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
+      SCOPED_TRACE(std::to_string(rounds) + " " + backend);
+      Noise noise("Depolarizing[CircuitLevel(0)]", {0.0, 0.0, 1});
+      Encoding encoding("FourTwoTwoCode(" + std::to_string(rounds) + ")", backend);
+      encoding().Initialize({{"CleanRounds", {{{"I", {{0}}}}}}},
+                            {{initialization, {{{false, {}}, "CleanRounds"}}}}, noise, false, false, backend);
+      noise.localization().Initialize(encoding, noise);
+      noise.localization().UpdateNoiseParameter(0.0, 0);
+      noise.localization().ConstructNoiseMap(encoding, noise);
+      Decoding decoding({"Native"});
+      const auto result = encoding().Run(noise, decoding, backend);
+      const auto& trial = result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("CleanRounds");
+      EXPECT_NEAR(trial.trialExpectation, 1.0, 1e-10);
+      EXPECT_TRUE(result.rejectedConfigurations.empty());
+      const auto replay = encoding().ReplayTrial("CleanRounds", trial, noise, decoding, backend);
+      EXPECT_TRUE(replay.accepted);
+      EXPECT_NEAR(replay.expectations.at(NATIVE_DECODER_IDENTIFIER), 1.0, 1e-10);
+    }
+  }
 }
 
 ////////////////////////////////////////////////////////////
@@ -177,13 +277,15 @@ TEST(NewErrorCorrectionCodeFactory, RejectsMalformedRepetitionArguments) {
   EXPECT_THROW(Encoding("RepetitionCode(Z|3.5)"), std::invalid_argument);
   EXPECT_THROW(Encoding("RepetitionCode(Z|-3)"), std::invalid_argument);
   EXPECT_THROW(Encoding("RepetitionCode(Z|3|-1)"), std::invalid_argument);
-  EXPECT_THROW(Encoding("FourTwoTwoCode(1)"), std::invalid_argument);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Cloning preserves nondefault FourTwoTwo rounds and axis-specific correction metadata.
+////////////////////////////////////////////////////////////
 TEST(NewErrorCorrectionCodeFactory, ClonePreservesIdentifiersAndDistances) {
-  Encoding fourTwoTwo("FourTwoTwoCode");
+  Encoding fourTwoTwo("FourTwoTwoCode(3)");
   std::unique_ptr<EncodingBase> fourClone = fourTwoTwo().Clone();
-  EXPECT_EQ(fourClone->GetEncodingIdentifier(), "FourTwoTwoCode");
+  EXPECT_EQ(fourClone->GetEncodingIdentifier(), "FourTwoTwoCode(3)");
   EXPECT_EQ(fourClone->GetCorrectionCapacities().at('X'), 2);
   EXPECT_EQ(fourClone->GetCorrectionCapacities().at('Z'), 2);
 
