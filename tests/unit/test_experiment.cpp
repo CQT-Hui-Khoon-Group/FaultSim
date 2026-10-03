@@ -2790,7 +2790,6 @@ TEST_F(ExperimentTest, ImportRebuildsMissingConfigurationAttemptsFromAcceptedAnd
         {1},
         NATIVE_DECODER_IDENTIFIER,
         100,
-        95.0,
         false);
     const auto& stats = imported.at(QuantizeDouble(noiseParameter)).at(1);
     EXPECT_DOUBLE_EQ(stats.totalNumTrials, 2.0);
