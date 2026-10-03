@@ -2717,7 +2717,7 @@ TEST_F(LocalizationTest, LocalizedChannelSamplingModelsEqualMixedAritySameParame
 /// @brief The supported composed-Pauli example retains every k=5 class, including the former cutoff tail.
 ////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, ImportEnvelopePreservesComposedPauliTargetLaw) {
-  Noise noise("DirectComposition(1|Depolarizing(X:1)|2|Depolarizing(Z:1))[GateLevel]",
+  Noise noise("ScaledComposition(1|Depolarizing(X:1)|2|Depolarizing(Z:1))[GateLevel]",
       {0.001, 0.002, 3}, DEFAULT_PHYSICAL_METRIC);
   Encoding encoding("None");
   CircuitLayout layout(1000, {{"I", {{0}}}});
