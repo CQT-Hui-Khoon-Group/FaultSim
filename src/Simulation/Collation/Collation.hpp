@@ -317,7 +317,7 @@ std::tuple<double, double, double, double> ComputeStratifiedEstimator(
 /// returns a per-fault-count map of (mean, variance) and a vector of values for export.
 ///
 /// @param experiment The experiment used to compute weight magnitudes.
-/// @param channelInfidelity Unused; weight magnitudes use the experiment's active parameter.
+/// @param channelInfidelity Target physical parameter used to evaluate weight denormalization.
 /// @param faultData Accumulated IS statistics keyed by fault count.
 /// @param confidenceLevel The confidence level for CI estimation.
 ///
@@ -338,7 +338,7 @@ std::tuple<std::map<std::size_t, std::tuple<double, double>>, std::vector<std::v
 /// independently in each fault-count stratum.
 ///
 /// @param experiment The experiment used to compute weight magnitudes.
-/// @param channelInfidelity Unused; weight magnitudes use the experiment's active parameter.
+/// @param channelInfidelity Target physical parameter used to evaluate weight denormalization.
 /// @param faultData A map of faultCount to accumulated experiment statistics.
 /// @param confidenceLevel The confidence level for CI estimation.
 /// @return The mean/variance map for strata with trials and the exported columns

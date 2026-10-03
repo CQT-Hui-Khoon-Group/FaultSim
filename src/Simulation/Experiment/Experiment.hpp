@@ -502,13 +502,19 @@ class Experiment {
     double GetTrialWeightDenormalizationFactor(std::size_t faultCount) const;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Target-specific weight denormalization, evaluated without changing decoder calibration.
+    ////////////////////////////////////////////////////////////
+    double GetTrialWeightDenormalizationFactor(double targetParameter, std::size_t faultCount) const;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Bulk-imports and importance-resamples trial data for multiple target noise parameters.
     ///
-    /// Reuses cumulative statistics when localized conditional distributions agree. Otherwise
-    /// reads accepted and, when supported, rejected configurations and applies empirical
-    /// probability-ratio rejection for each target. Results are cached per reference, with a
+    /// Reuses cumulative statistics when localized conditional distributions and normalized
+    /// importance weights agree. Otherwise reads accepted and, when supported, rejected configurations,
+    /// applies rejection sampling with a bound for each fault-count stratum, and accumulates
+    /// target weights with saved reference-calibrated decoder expectations. Results are cached per reference, with a
     /// representative timestamp from the first requested stratum. Cache reuse does not separately
-    /// validate the requested target set, fault-count set, or confidence level.
+    /// validate the requested target or fault-count sets.
     ///
     /// @param referanceNoiseParameter  Reference noise parameter at which the original trials were simulated.
     /// @param targetNoiseParameters    A list of noise parameters for which to reweight the reference data.
@@ -516,7 +522,6 @@ class Experiment {
     /// @param decoder                  Identifier of the decoder backend used to locate the raw data files.
     /// @param trialBatchSize           Accepted-row processing batch size; zero becomes one.
     ///                                Compressed frames are decoded whole; no trials are generated.
-    /// @param confidenceLevel          Percentage of empirical importance-ratio mass used for the cutoff.
     /// @param showProgress             Whether to display progress while importing and resampling trials.
     /// @return Statistics keyed first by quantized target noise parameter and then by fault count.
     ////////////////////////////////////////////////////////////
@@ -526,7 +531,6 @@ class Experiment {
         const std::set<std::size_t>& relevantFaultCounts,
         const std::string& decoder,
         std::size_t trialBatchSize,
-        double confidenceLevel,
         bool showProgress = true) const;
 
   private:

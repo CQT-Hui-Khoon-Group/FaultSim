@@ -599,7 +599,7 @@ TEST(ExperimentHelpersTest, RejectionImportRetainsTargetSpecificUnweightedMeans)
       {0.0, 0.0},
       {0.0, 0.0, 0.0},
       {0.0, 0.0, 0.0, impossible, 0.0, 0.0},
-      {1.0, -1.0, 0.0},
+      {1.0, 1.0, -1.0, -1.0, 0.0, 0.0},
       {0.2, 0.8, 0.0},
       {1, 1, 0},
       true);
@@ -627,17 +627,41 @@ TEST(ExperimentHelpersTest, ClassifyFaultStratumCanonicalEndpointMode) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Import cutoffs consume finite log probabilities below the ordinary double range.
+/// @brief Import operates on log probabilities below the ordinary floating-point range.
 ////////////////////////////////////////////////////////////
-TEST(ExperimentHelpersTest, ImportCutoffsConsumeLogProbabilitiesBelowOrdinaryRange) {
-  const std::vector<double> referenceEventLogProbabilities = {-1000.0, -1100.0};
-  const std::vector<double> targetEventLogProbabilitiesFlat = {-999.0, -1098.0};
+TEST(ExperimentHelpersTest, ImportEnvelopeConsumesLogProbabilitiesBelowOrdinaryRange) {
+  const auto stats = AccumulateImportRejectionStats(
+      2, 1, {2.0}, {-1000.0, -1100.0}, {-998.0, -1098.0},
+      {1.0, 1.0}, {0.25, 0.75}, {1, 1}, false);
+  EXPECT_DOUBLE_EQ(stats.front().totalNumTrials, 2.0);
+  EXPECT_DOUBLE_EQ(stats.front().totalWeightExpectSum, 1.0);
+}
 
-  const auto cutoffs =
-      ComputeImportRejectionCutoffs(2, 1, 0.5, referenceEventLogProbabilities, targetEventLogProbabilitiesFlat);
+////////////////////////////////////////////////////////////
+/// @brief Invalid envelopes fail explicitly rather than dropping high-ratio configurations.
+////////////////////////////////////////////////////////////
+TEST(ExperimentHelpersTest, ImportRejectsUnderestimatedEnvelope) {
+  EXPECT_THROW(AccumulateImportRejectionStats(
+      1, 1, {0.0}, {0.0}, {0.1}, {1.0}, {1.0}, {1}, false), std::runtime_error);
+}
 
-  ASSERT_EQ(cutoffs.size(), 1u);
-  EXPECT_DOUBLE_EQ(cutoffs.front(), 2.0);
+////////////////////////////////////////////////////////////
+/// @brief Target weights vary by both row and target while recorded expectations remain fixed.
+////////////////////////////////////////////////////////////
+TEST(ExperimentHelpersTest, ImportAccumulatesTargetSpecificSignedWeights) {
+  const auto stats = AccumulateImportRejectionStats(
+      3, 2, {0.0, 0.0}, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0, 0.0, 0.0, 0.0},
+      {1.0, 0.5, -0.25, -1.0, 0.0, 0.0}, {0.2, 0.8, 0.0}, {1, 1, 0}, true);
+  ASSERT_EQ(stats.size(), 2U);
+  EXPECT_DOUBLE_EQ(stats[0].totalWeightSum, 0.75);
+  EXPECT_DOUBLE_EQ(stats[1].totalWeightSum, -0.5);
+  EXPECT_NEAR(stats[0].totalWeightExpectSum, 0.0, 1e-15);
+  EXPECT_NEAR(stats[1].totalWeightExpectSum, -0.7, 1e-15);
+  for (const auto& target : stats) {
+    EXPECT_DOUBLE_EQ(target.totalNumTrials, 2.0);
+    EXPECT_DOUBLE_EQ(target.totalConfigurationAttempts, 3.0);
+    EXPECT_DOUBLE_EQ(target.totalExpectationSum, 1.0);
+  }
 }
 
 ////////////////////////////////////////////////////////////
@@ -2027,7 +2051,7 @@ TEST_F(ExperimentTest, ImportSuppressesInternalProgressWhenDisabled) {
   {
     TestExperimentScopedStreamCapture capture;
     importResults =
-        experiment.Import(noiseParameter, {noiseParameter, targetNoiseParameter}, {0}, "Native", 2, 95.0, false);
+        experiment.Import(noiseParameter, {noiseParameter, targetNoiseParameter}, {0}, "Native", 2, false);
     EXPECT_EQ(capture.Output().find("Rejection Sampling"), std::string::npos);
   }
 
@@ -2080,7 +2104,7 @@ TEST_F(ExperimentTest, ImportEqualTargetUsesCumulativeStatistics) {
   TestExperimentWriteTrialDataFile(stratumDirectory / "0_data.bin.zst", {0.0, 0.0});
   WriteExperimentStatsToFile(stratumDirectory / "0_cumulative_stats.bin", {2.0, 2.0, 1.0, 1.0, 0.625, 2.0, 1.0, 0.0});
 
-  const auto imported = experiment.Import(noiseParameter, {noiseParameter}, {0}, "Native", 2, 95.0, false);
+  const auto imported = experiment.Import(noiseParameter, {noiseParameter}, {0}, "Native", 2, false);
   const auto& stats = imported.at(QuantizeDouble(noiseParameter)).at(0);
   EXPECT_DOUBLE_EQ(stats.totalWeightSum, 2.0);
   EXPECT_DOUBLE_EQ(stats.totalSqrWeightSum, 2.0);
@@ -2091,7 +2115,7 @@ TEST_F(ExperimentTest, ImportEqualTargetUsesCumulativeStatistics) {
   EXPECT_DOUBLE_EQ(stats.totalConfigurationAttempts, 0.0);
 
   WriteExperimentStatsToFile(stratumDirectory / "0_cumulative_stats.bin", {2.0, 2.0, 0.5, 0.5, 0.125, 2.0, 0.5, 0.0});
-  const auto updatedImport = experiment.Import(noiseParameter, {noiseParameter}, {0}, "Native", 2, 95.0, false);
+  const auto updatedImport = experiment.Import(noiseParameter, {noiseParameter}, {0}, "Native", 2, false);
   const auto& updatedStats = updatedImport.at(QuantizeDouble(noiseParameter)).at(0);
   EXPECT_DOUBLE_EQ(updatedStats.totalWeightExpectSum, 0.5);
   EXPECT_DOUBLE_EQ(updatedStats.totalSqrWeightSqrExpectSum, 0.125);
@@ -2578,7 +2602,7 @@ TEST_F(ExperimentTest, ExportStoresRejectedConfigurationsAndAttemptCount) {
       RESULTS_PATH / "CollatedData" /
       Experiment::GetExperimentPath(
           circuitConfig, "CliNR(2.0|1)", "Depolarizing", DEFAULT_PHYSICAL_METRIC, "StabilizerState", "Native"));
-  const auto imported = experiment.Import(noiseParameter, {noiseParameter}, {1}, "Native", 1, 95.0, false);
+  const auto imported = experiment.Import(noiseParameter, {noiseParameter}, {1}, "Native", 1, false);
   const ExperimentStats& importedStats = imported.at(QuantizeDouble(noiseParameter)).at(1);
   EXPECT_DOUBLE_EQ(importedStats.totalNumTrials, 1.0);
   EXPECT_DOUBLE_EQ(importedStats.totalConfigurationAttempts, 3.0);
@@ -5345,7 +5369,7 @@ TEST_F(ExperimentTest, RejectionCoverageCollatesSingletonFromExistingReferenceTr
   ASSERT_EQ(singleton.GetNoiseParameters("Native"), references);
   EXPECT_TRUE(singleton.GetFaultCountsWithDataOnDisk(1e-3, "Native").empty());
   std::filesystem::create_directories(RESULTS_PATH / "CollatedData" / path);
-  const auto imported = singleton.Import(reference, {1e-3}, {1, 2, 3}, "Native", 32, 95.0, false);
+  const auto imported = singleton.Import(reference, {1e-3}, {1, 2, 3}, "Native", 32, false);
   ASSERT_TRUE(imported.contains(QuantizeDouble(1e-3)));
   for (const auto& [k, stats] : imported.at(QuantizeDouble(1e-3))) {
     (void)k;
@@ -5423,7 +5447,7 @@ TEST_F(ExperimentTest, RejectionCoverageMemoryComponentsCollateWithoutParentCach
     EXPECT_EQ(standalone.GetNoiseParameters("Native"), references);
     EXPECT_EQ(standalone.GetFaultCountsWithDataOnDisk(references.front(), "Native"), std::set<std::size_t>{1});
     std::filesystem::create_directories(RESULTS_PATH / "CollatedData" / standalone.GetExperimentPaths().at("NATIVE"));
-    const auto imported = standalone.Import(references.front(), {1e-3}, {1}, "Native", 64, 95.0, false);
+    const auto imported = standalone.Import(references.front(), {1e-3}, {1}, "Native", 64, false);
     EXPECT_DOUBLE_EQ(imported.at(QuantizeDouble(1e-3)).at(1).totalNumTrials, 64.0);
   }
   for (const auto& request : {"Memory(+Z)", "Memory(AVG)"}) {
@@ -6016,7 +6040,7 @@ TEST_F(ExperimentTest, MixedArityAverageAndWrstRejectionRangesResolve) {
     const auto assignedValues = experiment.GetChannelInfidelityList(references.front());
     TestExperimentWriteTrialDataFile(
         DATA_PATH / experimentPath / ToScientificString(references.front()) / "0_data.bin.zst", {1.0, 1.0});
-    const auto imported = experiment.Import(references.front(), assignedValues, {0}, "Native", 2, 95.0, false);
+    const auto imported = experiment.Import(references.front(), assignedValues, {0}, "Native", 2, false);
     for (const double assignedValue : assignedValues) {
       const std::int64_t assignedLane = QuantizeDouble(assignedValue);
       ASSERT_TRUE(imported.contains(assignedLane)) << physicalMetric << " at " << assignedValue;

@@ -1047,7 +1047,7 @@ void AccumulateTrialStats(
 /// @brief Appends imported trials and fills per-row probability buffers.
 ///
 /// Each accepted trial contributes one row to the shared import-rejection population. Its stored
-/// estimator values are retained, @p configurationAccepted receives true, and its reference and
+/// expectation is retained, target weights are recalculated, @p configurationAccepted receives true, and its reference and
 /// target configuration log probabilities are calculated when @p hasRejectTargets is true.
 /// Per-parameter all-identity log probabilities are reused across rows. The input batch is cleared
 /// after its records are appended.
@@ -1063,6 +1063,7 @@ void AccumulateTrialStats(
 /// @param trialExpectation Per-trial observable expectations.
 /// @param configurationAccepted Per-row accepted status; appended entries are true.
 /// @param referenceEventLogProbabilities Per-trial reference event log probabilities.
+/// @param targetTrialWeightsFlat Row-major target normalized weights; rejected rows receive zero.
 /// @param targetEventLogProbabilitiesFlat Row-major `accepted row x rejectCount` target log
 ///        probabilities.
 ////////////////////////////////////////////////////////////
@@ -1078,7 +1079,8 @@ void AppendImportTrialBatch(
     std::vector<double>& trialExpectation,
     std::vector<std::uint8_t>& configurationAccepted,
     std::vector<double>& referenceEventLogProbabilities,
-    std::vector<double>& targetEventLogProbabilitiesFlat);
+    std::vector<double>& targetEventLogProbabilitiesFlat,
+    std::vector<double>& targetTrialWeightsFlat);
 
 ////////////////////////////////////////////////////////////
 /// @brief Appends rejected configurations to the shared import-rejection row buffers.
@@ -1099,6 +1101,7 @@ void AppendImportTrialBatch(
 /// @param trialExpectation Per-row expectations; rejected rows receive zero.
 /// @param configurationAccepted Per-row accepted status; appended entries are false.
 /// @param referenceEventLogProbabilities Per-row reference event log probabilities.
+/// @param targetTrialWeightsFlat Row-major target normalized weights; rejected rows receive zero.
 /// @param targetEventLogProbabilitiesFlat Row-major `row x rejectCount` target log probabilities.
 ////////////////////////////////////////////////////////////
 void AppendImportRejectedConfigurationBatch(
@@ -1112,45 +1115,24 @@ void AppendImportRejectedConfigurationBatch(
     std::vector<double>& trialExpectation,
     std::vector<std::uint8_t>& configurationAccepted,
     std::vector<double>& referenceEventLogProbabilities,
-    std::vector<double>& targetEventLogProbabilitiesFlat);
-
-////////////////////////////////////////////////////////////
-/// @brief Computes per-target log importance-weight cutoffs for import rejection sampling.
-///
-/// Sorts the observed target/reference ratios and chooses the first ratio reaching the
-/// requested fraction of their summed mass. This is an empirical cutoff, not a bound on
-/// all possible configurations. Rows with either log probability equal to negative infinity
-/// are skipped. Buffer dimensions and @p massCoverage are caller preconditions.
-///
-/// @param rowCount Total number of accepted and rejected configuration rows.
-/// @param rejectCount Number of reject targets.
-/// @param massCoverage Target cumulative mass in `(0,1]`.
-/// @param referenceEventLogProbabilities Per-row reference configuration log probabilities.
-/// @param targetEventLogProbabilitiesFlat Row-major `row x rejectCount` target log probabilities.
-/// @return Per-target log cutoffs; non-finite entries mean no valid weights for that target.
-////////////////////////////////////////////////////////////
-std::vector<double> ComputeImportRejectionCutoffs(
-    std::size_t rowCount,
-    std::size_t rejectCount,
-    double massCoverage,
-    const std::vector<double>& referenceEventLogProbabilities,
-    const std::vector<double>& targetEventLogProbabilitiesFlat);
+    std::vector<double>& targetEventLogProbabilitiesFlat,
+    std::vector<double>& targetTrialWeightsFlat);
 
 ////////////////////////////////////////////////////////////
 /// @brief Applies import rejection to configuration rows and accumulates per-target statistics.
 ///
-/// For each target, rows above the supplied log-ratio cutoff are discarded. Remaining rows
-/// are retained with probability exp(logRatio - cutoff). Rows with either log probability
-/// equal to negative infinity are skipped. Retained accepted rows contribute their stored estimator values;
+/// Rows are retained with probability exp(logRatio - envelope). A violated envelope raises an error.
+/// Rows with either log probability equal to negative infinity are skipped.
+/// Retained accepted rows contribute target weights and saved reference-decoder expectations;
 /// retained rejected rows contribute only to the configuration-attempt count when
 /// @p countConfigurationAttempts is true.
 ///
 /// @param rowCount Total number of accepted and rejected configuration rows.
 /// @param rejectCount Number of reject targets.
-/// @param logImportRejectionCutoffs Per-target log cutoffs from ComputeImportRejectionCutoffs().
+/// @param logImportRejectionCutoffs Per-target unconditional log-ratio envelopes for the imported stratum.
 /// @param referenceEventLogProbabilities Per-row reference configuration log probabilities.
+/// @param targetTrialWeightsFlat Row-major target normalized weights; rejected rows receive zero.
 /// @param targetEventLogProbabilitiesFlat Row-major `row x rejectCount` target log probabilities.
-/// @param trialWeight Per-row importance weights; rejected rows contain zero.
 /// @param trialExpectation Per-row observable expectations; rejected rows contain zero.
 /// @param configurationAccepted Per-row accepted or rejected status.
 /// @param countConfigurationAttempts Whether retained rows contribute to the attempt-count slot.
@@ -1162,7 +1144,7 @@ std::vector<ExperimentStats> AccumulateImportRejectionStats(
     const std::vector<double>& logImportRejectionCutoffs,
     const std::vector<double>& referenceEventLogProbabilities,
     const std::vector<double>& targetEventLogProbabilitiesFlat,
-    const std::vector<double>& trialWeight,
+    const std::vector<double>& targetTrialWeightsFlat,
     const std::vector<double>& trialExpectation,
     const std::vector<std::uint8_t>& configurationAccepted,
     bool countConfigurationAttempts);

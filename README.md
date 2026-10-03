@@ -918,6 +918,17 @@ each component identifier. Component results can therefore be collated independe
 without loading the parent configuration. Existing component partitions retain their
 precedence, and repeated preparation does not duplicate identical snapshots.
 
+Each reference dataset uses a decoder calibrated at that reference noise parameter.
+Reusing its trials at a target parameter keeps the saved configuration expectations fixed,
+while applying target configuration probabilities and target signed importance weights.
+The resulting estimate evaluates the assigned reference-calibrated decoder under the target
+noise model. Changing the assigned reference can also change the decoder calibration.
+
+Reference selection evaluates the minimum acceptance criterion at the target's most probable
+eligible fault count. Acceptance can differ at other fault counts. Import uses a separate
+rejection bound for each processed stratum; statistical confidence levels affect uncertainty
+estimates rather than which configurations belong to the target distribution.
+
 Within one collation run, parent configurations reuse shared concrete results only
 while the expected files exist and analysis settings and input-file metadata still
 match. These checks precede experiment construction. With
