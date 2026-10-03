@@ -32,6 +32,26 @@
 #include <thread>
 #include <unordered_set>
 
+namespace {
+////////////////////////////////////////////////////////////
+/// @brief Sums the largest fixed-count log-ratio contributions, respecting group multiplicities.
+/// @return Negative infinity when fewer than count fault locations have target support.
+////////////////////////////////////////////////////////////
+double MaximumFixedCountContribution(std::vector<std::pair<double, std::size_t>> contributions, std::size_t count) {
+  std::sort(contributions.begin(), contributions.end(), [](const auto& left, const auto& right) {
+    return left.first > right.first;
+  });
+  double result = 0.0;
+  for (const auto& [contribution, multiplicity] : contributions) {
+    if (count == 0) break;
+    const std::size_t selected = std::min(count, multiplicity);
+    result += selected * contribution;
+    count -= selected;
+  }
+  return count == 0 ? result : -std::numeric_limits<double>::infinity();
+}
+}
+
 std::vector<std::size_t> SampleUniformLocations(const std::vector<std::size_t>& locations, const std::size_t count) {
   if (count > locations.size()) {
     throw std::invalid_argument("SampleUniformLocations: requested count exceeds group size.");
@@ -1500,20 +1520,8 @@ std::vector<double> LocalizationBase::CalculateNoiseParameterCoverage(
       selectedContributions.emplace_back(maximumOperationLogRatio - groupLogIdentityRatio, multiplicity);
     }
 
-    std::sort(selectedContributions.begin(), selectedContributions.end(), [](const auto& left, const auto& right) {
-      return left.first > right.first;
-    });
-    std::size_t remainingFaults = targetFaultCount;
-    double selectedContribution = 0.0;
-    for (const auto& [contribution, multiplicity] : selectedContributions) {
-      const std::size_t selected = std::min(remainingFaults, multiplicity);
-      selectedContribution += selected * contribution;
-      remainingFaults -= selected;
-      if (remainingFaults == 0) {
-        break;
-      }
-    }
-    if (remainingFaults != 0) {
+    const double selectedContribution = MaximumFixedCountContribution(std::move(selectedContributions), targetFaultCount);
+    if (!std::isfinite(selectedContribution)) {
       logEnvelopeCache[cacheKey] = std::numeric_limits<double>::infinity();
       return std::numeric_limits<double>::infinity();
     }
@@ -2518,6 +2526,9 @@ const LocalizationBase::EventLogProbabilityData& LocalizationBase::GetEventLogPr
 
   EventLogProbabilityData probabilityData;
   probabilityData.faultLogRatios.resize(encodedLocalizedInfo.size());
+  probabilityData.normalizedWeights.resize(encodedLocalizedInfo.size());
+  probabilityData.identityProbabilities.resize(encodedLocalizedInfo.size());
+  probabilityData.maximumImportanceWeight = 0.0;
   const std::string physicalMetric = noise.GetPhysicalMetric();
   const auto& labelIndexMap = GetSerializedFaultOperationLabelIndexMap();
 
@@ -2526,6 +2537,8 @@ const LocalizationBase::EventLogProbabilityData& LocalizationBase::GetEventLogPr
   ////////////////////////////////////////////////////////////
   std::map<std::tuple<std::size_t, std::size_t, std::int64_t>, std::unordered_map<std::string, double>>
       samplingDistributions;
+
+  std::map<std::tuple<std::size_t, std::size_t, std::int64_t>, std::unordered_map<std::string, double>> quasiDistributions;
 
   for (std::size_t scheduleIndex = 0; scheduleIndex < encodedLocalizedInfo.size(); ++scheduleIndex) {
     const auto& [circuitLocation, channelIndex] = encodedLocalizedInfo[scheduleIndex];
@@ -2551,10 +2564,13 @@ const LocalizationBase::EventLogProbabilityData& LocalizationBase::GetEventLogPr
     if (inserted) {
       distributionIt->second = channelBase.GetSamplingDistribution(
           channelInfidelity, channelQubitArity, noise.GetDecompositionApproximationTolerance());
+      quasiDistributions[distributionKey] = channelBase.GetQuasiDistribution(
+          channelInfidelity, channelQubitArity, noise.GetDecompositionApproximationTolerance());
     }
     const auto& distribution = distributionIt->second;
     const auto identityIt = distribution.find("I");
     const double identityProbability = ((identityIt != distribution.end()) ? identityIt->second : 0.0);
+    probabilityData.identityProbabilities[scheduleIndex] = identityProbability;
     const double identityLogProbability = ((identityProbability > 0.0) ? std::log(identityProbability) : 0.0);
     if (identityProbability > 0.0) {
       probabilityData.allIdentityLogProbability += identityLogProbability;
@@ -2570,10 +2586,90 @@ const LocalizationBase::EventLogProbabilityData& LocalizationBase::GetEventLogPr
         continue;
       }
       faultLogRatios[labelIndex->second] = std::log(operationProbability) - identityLogProbability;
+      const double weight = quasiDistributions.at(distributionKey).at(operationLabel) / operationProbability;
+      probabilityData.normalizedWeights[scheduleIndex][labelIndex->second] = weight;
+      probabilityData.maximumImportanceWeight = std::max(probabilityData.maximumImportanceWeight, std::abs(weight));
     }
   }
 
+  if (probabilityData.maximumImportanceWeight <= 0.0) probabilityData.maximumImportanceWeight = 1.0;
+  for (auto& weights : probabilityData.normalizedWeights) {
+    for (auto& [label, weight] : weights) {
+      (void)label;
+      weight /= probabilityData.maximumImportanceWeight;
+    }
+  }
   return eventLogProbabilityData.emplace(noiseParameterLane, std::move(probabilityData)).first->second;
+}
+
+double LocalizationBase::GetImportLogEnvelope(
+    const Noise& noise, double referenceParameter, double targetParameter, std::size_t faultCount) const {
+  const auto& reference = GetEventLogProbabilityData(noise, referenceParameter);
+  const auto& target = GetEventLogProbabilityData(noise, targetParameter);
+  if (faultCount == 0) {
+    return target.allIdentityLogProbability - reference.allIdentityLogProbability;
+  }
+  std::vector<std::pair<double, std::size_t>> contributions;
+  contributions.reserve(target.faultLogRatios.size());
+  for (std::size_t i = 0; i < target.faultLogRatios.size(); ++i) {
+    if (reference.identityProbabilities[i] <= 0.0 || target.identityProbabilities[i] <= 0.0) {
+      throw std::runtime_error("Import envelope requires positive localized identity probabilities.");
+    }
+    double maximum = -std::numeric_limits<double>::infinity();
+    for (const auto& [label, targetRatio] : target.faultLogRatios[i]) {
+      const auto found = reference.faultLogRatios[i].find(label);
+      if (found == reference.faultLogRatios[i].end()) {
+        throw std::runtime_error("Import target has a fault operation absent from the reference support.");
+      }
+      maximum = std::max(maximum, targetRatio - found->second);
+    }
+    contributions.emplace_back(maximum, 1);
+  }
+  return target.allIdentityLogProbability - reference.allIdentityLogProbability +
+      MaximumFixedCountContribution(std::move(contributions), faultCount);
+}
+
+double LocalizationBase::GetNormalizedTrialWeight(
+    const Noise& noise, double targetParameter, const TrialData& trial) const {
+  const auto& data = GetEventLogProbabilityData(noise, targetParameter);
+  double weight = 1.0;
+  for (const auto& configuration : trial.trialFaultConfiguration) {
+    for (const auto& [cycle, faults] : configuration) {
+      (void)cycle;
+      for (const auto* placements : {&faults.first, &faults.second}) {
+        for (std::size_t i = 0; i < placements->first.size(); ++i) {
+          const auto& weights = data.normalizedWeights.at(placements->first[i]);
+          const auto found = weights.find(placements->second[i]);
+          if (found == weights.end()) return 0.0;
+          weight *= found->second;
+        }
+      }
+    }
+  }
+  return weight;
+}
+
+bool LocalizationBase::CheckLocalizedNormalizedWeightEquality(
+    const Noise& noise, double referenceParameter, double targetParameter, double relativeTolerance) const {
+  const auto& reference = GetEventLogProbabilityData(noise, referenceParameter).normalizedWeights;
+  const auto& target = GetEventLogProbabilityData(noise, targetParameter).normalizedWeights;
+  for (std::size_t i = 0; i < reference.size(); ++i) {
+    if (reference[i].size() != target[i].size()) return false;
+    for (const auto& [label, weight] : reference[i]) {
+      const auto found = target[i].find(label);
+      if (found == target[i].end() ||
+          std::abs(weight - found->second) > relativeTolerance * std::max(std::abs(weight), std::abs(found->second))) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+double LocalizationBase::GetTrialWeightDenormalizationFactor(
+    const Noise& noise, double targetParameter, std::size_t faultCount) const {
+  if (faultCount == 0) return 1.0;
+  return std::pow(GetEventLogProbabilityData(noise, targetParameter).maximumImportanceWeight, faultCount);
 }
 
 double LocalizationBase::GetAllIdentityLogProbability(const Noise& noise, const double& noiseParameter) const {

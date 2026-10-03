@@ -503,6 +503,35 @@ class LocalizationBase {
     double GetTrialWeightDenormalizationFactor(std::size_t faultCount) const;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Maximum unconditional target/reference log ratio at a fixed fault count.
+    /// @return A log envelope; negative infinity for an empty target stratum.
+    /// @throws std::runtime_error If target configurations lack reference support.
+    ////////////////////////////////////////////////////////////
+    double GetImportLogEnvelope(
+        const Noise& noise, double referenceParameter, double targetParameter, std::size_t faultCount) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Recalculates the saved configuration's normalized signed weight at a target parameter.
+    /// @return Product of target c/p factors divided by the target maximum per fault.
+    ////////////////////////////////////////////////////////////
+    double GetNormalizedTrialWeight(const Noise& noise, double targetParameter, const TrialData& trial) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Compares normalized per-operation weights for cumulative-statistics reuse.
+    ////////////////////////////////////////////////////////////
+    bool CheckLocalizedNormalizedWeightEquality(
+        const Noise& noise, double referenceParameter, double targetParameter, double relativeTolerance) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns the target maximum importance weight raised to the stratum fault count.
+    /// Evaluates target distributions without changing the active noise parameter or decoder.
+    ////////////////////////////////////////////////////////////
+    double GetTrialWeightDenormalizationFactor(
+        const Noise& noise, double targetParameter, std::size_t faultCount) const;
+
+
+
+    ////////////////////////////////////////////////////////////
     /// @brief Returns the required channel identifiers for this localization.
     ///
     /// File-backed localizations can override this to report the deduplicated
@@ -622,6 +651,15 @@ class LocalizationBase {
         /// @brief Per-location map from serialized operation label to fault/identity log ratio.
         ////////////////////////////////////////////////////////////
         std::vector<std::unordered_map<std::uint16_t, double>> faultLogRatios = {};
+
+        /// @brief Per-location normalized c/p weights indexed by serialized operation label.
+        std::vector<std::unordered_map<std::uint16_t, double>> normalizedWeights = {};
+
+        /// @brief Largest absolute c/p over all localized nonidentity operations.
+        double maximumImportanceWeight = 1.0;
+
+        /// @brief Identity probabilities used to validate event-ratio envelopes.
+        std::vector<double> identityProbabilities = {};
     };
 
     ////////////////////////////////////////////////////////////

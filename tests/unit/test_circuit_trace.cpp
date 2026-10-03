@@ -2711,7 +2711,7 @@ TEST(TrialReplayTest, DirectExportsImportAndResumeWithoutFaultStrata) {
     std::filesystem::create_directories(
         RESULTS_PATH / "CollatedData" /
         Experiment::GetExperimentPath(circuitName, "None", noiseName, "ChannelInfidelity(WRST)", backend, "Native"));
-    const auto imported = experiment.Import(0.01, {0.01}, {0}, "Native", 10, 95, false);
+    const auto imported = experiment.Import(0.01, {0.01}, {0}, "Native", 10, false);
     ASSERT_FALSE(imported.empty());
     EXPECT_DOUBLE_EQ(imported.begin()->second.at(0).totalNumTrials, 4.0);
     Experiment resumed(

@@ -1393,7 +1393,6 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
     const std::set<std::size_t>& relevantFaultCounts,
     const std::string& decoderIdentifier,
     const std::size_t trialBatchSize,
-    const double confidenceLevel,
     const bool showProgress) const {
   std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> allResults;
   const bool tracksConfigurationAcceptance = Encoding::CheckRejectionSupport(encodingScheme);
@@ -1412,6 +1411,8 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
   constexpr double distributionEqualityTolerance = 1e-12;
   for (const auto targetNoiseParameter : uniqueTargets) {
     if (circuit().noise.localization().CheckLocalizedSamplingDistributionEquality(
+            circuit().noise, referanceNoiseParameter, targetNoiseParameter, distributionEqualityTolerance) &&
+        circuit().noise.localization().CheckLocalizedNormalizedWeightEquality(
             circuit().noise, referanceNoiseParameter, targetNoiseParameter, distributionEqualityTolerance)) {
       alwaysAcceptTargetNoiseParameters.insert(targetNoiseParameter);
     }
@@ -1457,7 +1458,6 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
     return ReadStratifiedRejectionResults(collatedFaultDataFile);
   }
 
-  const double massCoverage = std::clamp(confidenceLevel / 100.0, 0.0, 1.0);
   std::size_t readBatchSize = trialBatchSize;
   if (readBatchSize == 0) {
     readBatchSize = 1;
@@ -1498,9 +1498,6 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
           ToScientificString(referanceNoiseParameter) /
           TrialStorageFile(GetSimulatorIdentifier(), faultCount, "cumulative_stats.bin");
       if (std::filesystem::exists(cumulativeStatsFile)) {
-        // Equal conditional distributions require no per-trial rejection reweighting. Import the
-        // accumulated sufficient statistics directly so previously compacted raw trials remain
-        // usable and their exact sample count is preserved.
         alwaysAcceptStats = ReadExperimentStatsFromFile(cumulativeStatsFile);
         loadedAlwaysAcceptStats =
             !tracksConfigurationAcceptance ||
@@ -1525,6 +1522,7 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
     std::vector<double> referenceEventLogProbabilities;
     std::vector<double> targetEventLogProbabilitiesFlat;
     std::vector<double> trialWeight;
+    std::vector<double> targetTrialWeightsFlat;
     std::vector<double> trialExpectation;
     std::vector<std::uint8_t> configurationAccepted;
     std::vector<TrialData> trialBatch;
@@ -1556,7 +1554,8 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
                 trialExpectation,
                 configurationAccepted,
                 referenceEventLogProbabilities,
-                targetEventLogProbabilitiesFlat);
+                targetEventLogProbabilitiesFlat,
+                targetTrialWeightsFlat);
           }
         }
       }
@@ -1574,7 +1573,8 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
           trialExpectation,
           configurationAccepted,
           referenceEventLogProbabilities,
-          targetEventLogProbabilitiesFlat);
+          targetEventLogProbabilitiesFlat,
+          targetTrialWeightsFlat);
     }
     if (fin.is_open()) {
       fin.close();
@@ -1605,7 +1605,8 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
               trialExpectation,
               configurationAccepted,
               referenceEventLogProbabilities,
-              targetEventLogProbabilitiesFlat);
+              targetEventLogProbabilitiesFlat,
+              targetTrialWeightsFlat);
         }
       }
     }
@@ -1616,15 +1617,18 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
 
     if (hasRejectTargets) {
       const std::size_t rowCount = trialWeight.size();
-      const auto logImportRejectionCutoffs = ComputeImportRejectionCutoffs(
-          rowCount, rejectCount, massCoverage, referenceEventLogProbabilities, targetEventLogProbabilitiesFlat);
+      std::vector<double> logImportRejectionCutoffs(rejectCount);
+      for (std::size_t j = 0; j < rejectCount; ++j) {
+        logImportRejectionCutoffs[j] = localization.GetImportLogEnvelope(
+            noise, referanceNoiseParameter, rejectTargets[j], faultCount);
+      }
       const auto rejectStats = AccumulateImportRejectionStats(
           rowCount,
           rejectCount,
           logImportRejectionCutoffs,
           referenceEventLogProbabilities,
           targetEventLogProbabilitiesFlat,
-          trialWeight,
+          targetTrialWeightsFlat,
           trialExpectation,
           configurationAccepted,
           tracksConfigurationAcceptance);
@@ -1955,6 +1959,10 @@ bool Experiment::HasSharedConditionalFaultDistribution(const std::vector<double>
 
 std::size_t Experiment::GetFaultLocationCount() const {
   return circuit().noise.localization().GetFaultLocationCount();
+}
+
+double Experiment::GetTrialWeightDenormalizationFactor(double targetParameter, std::size_t faultCount) const {
+  return circuit().noise.localization().GetTrialWeightDenormalizationFactor(circuit().noise, targetParameter, faultCount);
 }
 
 double Experiment::GetTrialWeightDenormalizationFactor(std::size_t faultCount) const {

@@ -715,7 +715,7 @@ void CollateData(
     for (const auto& channelInfidelity : availableChannelInfidelities) {
       progressBar.StartTask(ToScientificString(channelInfidelity));
       const auto allResults = experiment.Import(
-          channelInfidelity, {channelInfidelity}, {0}, decoderName, batchSize, confidenceLevel, false);
+          channelInfidelity, {channelInfidelity}, {0}, decoderName, batchSize, false);
       const auto quantized = QuantizeDouble(channelInfidelity);
       const auto& stats = allResults.at(quantized).at(0);
       const auto [meanExpectation, varianceExpectation, lowerCI, upperCI] =
@@ -766,7 +766,7 @@ void CollateData(
         experiment.UpdateNoiseParameter(noiseParameter, *relevantFaultCounts.begin());
       }
       const auto allResults = experiment.Import(
-          noiseParameter, coveredChannelInfidelities, relevantFaultCounts, decoderName, batchSize, confidenceLevel);
+          noiseParameter, coveredChannelInfidelities, relevantFaultCounts, decoderName, batchSize);
 
       for (const double channelInfidelity : coveredChannelInfidelities) {
         const std::int64_t quantizedChannelInfidelity = QuantizeDouble(channelInfidelity);
@@ -1209,7 +1209,6 @@ std::tuple<std::map<std::size_t, std::tuple<double, double>>, std::vector<std::v
     double channelInfidelity,
     const std::map<std::size_t, ExperimentStats>& faultData,
     const double confidenceLevel) {
-  (void)(channelInfidelity);
   std::vector<double> faultCounts, meanISValues, varianceISValues, lowerCIISValues, upperCIISValues, trialCountValues;
   std::map<std::size_t, std::tuple<double, double>> faultDataIS;
 
@@ -1226,7 +1225,7 @@ std::tuple<std::map<std::size_t, std::tuple<double, double>>, std::vector<std::v
     double lowerCIIS = 0.0;
     double upperCIIS = 0.0;
     if (totalNumTrials > 0) {
-      double weightMagnitude = experiment.GetTrialWeightDenormalizationFactor(faultCount);
+      double weightMagnitude = experiment.GetTrialWeightDenormalizationFactor(channelInfidelity, faultCount);
       std::tie(meanIS, varianceIS, lowerCIIS, upperCIIS) = ComputeMinimumVarianceISEstimators(
           weightMagnitude,
           totalWeightSum,
@@ -1257,7 +1256,6 @@ std::tuple<std::map<std::size_t, std::tuple<double, double>>, std::vector<std::v
     const double channelInfidelity,
     const std::map<std::size_t, ExperimentStats>& faultData,
     const double confidenceLevel) {
-  (void)(channelInfidelity);
   std::vector<double> faultCounts, meanValues, varianceValues, lowerCIValues, upperCIValues, trialCountValues;
   std::map<std::size_t, std::tuple<double, double>> modelData;
 
@@ -1274,7 +1272,7 @@ std::tuple<std::map<std::size_t, std::tuple<double, double>>, std::vector<std::v
     double lowerCI = 0.0;
     double upperCI = 0.0;
     if (totalNumTrials > 0.0) {
-      const double weightMagnitude = experiment.GetTrialWeightDenormalizationFactor(faultCount);
+      const double weightMagnitude = experiment.GetTrialWeightDenormalizationFactor(channelInfidelity, faultCount);
       std::tie(mean, variance, lowerCI, upperCI) = ComputeRegressionISEstimators(
           weightMagnitude,
           totalWeightSum,

@@ -21,6 +21,7 @@
 
 #include <Simulation/Circuit/Circuit.hpp>
 #include <Simulation/Encoding/Encoding.hpp>
+#include <Simulation/Experiment/ExperimentHelpers.hpp>
 #include <Simulation/Noise/Channel/Channel.hpp>
 #include <Simulation/Noise/Localization/CircuitLevel.hpp>
 #include <Simulation/Noise/Localization/CodeCapacity.hpp>
@@ -2710,4 +2711,181 @@ TEST_F(LocalizationTest, LocalizedChannelSamplingModelsEqualMixedAritySameParame
   noise.localization().Initialize(encoding, noise);
 
   EXPECT_TRUE(noise.localization().CheckLocalizedSamplingDistributionEquality(noise, 1e-3, 1e-3, 1e-12));
+}
+
+////////////////////////////////////////////////////////////
+/// @brief The supported composed-Pauli example retains every k=5 class, including the former cutoff tail.
+////////////////////////////////////////////////////////////
+TEST_F(LocalizationTest, ImportEnvelopePreservesComposedPauliTargetLaw) {
+  Noise noise("DirectComposition(1|Depolarizing(X:1)|2|Depolarizing(Z:1))[GateLevel]",
+      {0.001, 0.002, 3}, DEFAULT_PHYSICAL_METRIC);
+  Encoding encoding("None");
+  CircuitLayout layout(1000, {{"I", {{0}}}});
+  const std::unordered_map<std::string, CircuitLayout> layouts = {{"ImportPauli", layout}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> observables = {
+      {PauliEigenstate{{{0}, {'Z', false}}}, {{PauliOperator{false, {{{0}, 'Z'}}}, "ImportPauli"}}}};
+  encoding().Initialize(layouts, observables, noise, false, false);
+  auto& localization = noise.localization();
+  localization.Initialize(encoding, noise);
+  const auto references = localization.CalculateNoiseParameters("ImportPauli", noise, encoding, 0.85);
+  ASSERT_EQ(references.size(), 1U);
+  const double reference = references.front();
+  const double target = 0.001;
+  auto& channel = noise.GetChannel(0)();
+  const auto distribution = [&](double value) {
+    return channel.GetSamplingDistribution(channel.ResolveChannelInfidelity(value, 1, noise.GetPhysicalMetric()), 1);
+  };
+  const auto pr = distribution(reference), pt = distribution(target);
+  const auto& labels = GetSerializedFaultOperationLabelIndexMap();
+  for (std::size_t k : {0U, 1U, 5U, 1000U}) {
+    double maximumFaultRatio = -std::numeric_limits<double>::infinity();
+    for (const auto& label : {"X", "Y", "Z"}) {
+      maximumFaultRatio = std::max(maximumFaultRatio, std::log(pt.at(label) / pr.at(label)));
+    }
+    const double expected = (1000 - k) * std::log(pt.at("I") / pr.at("I")) + k * maximumFaultRatio;
+    EXPECT_NEAR(localization.GetImportLogEnvelope(noise, reference, target, k), expected, 1e-9);
+    EXPECT_NEAR(localization.GetImportLogEnvelope(noise, target, target, k), 0.0, 1e-12);
+  }
+  const double bound = localization.GetImportLogEnvelope(noise, reference, target, 5);
+  double retainedMass = 0.0, targetMass = 0.0, acceptedFailure = 0.0, targetFailure = 0.0;
+  for (std::size_t x = 0; x <= 5; ++x) {
+    for (std::size_t y = 0; y <= 5 - x; ++y) {
+      const std::size_t z = 5 - x - y;
+      const double multiplicity = std::tgamma(6.0) / (std::tgamma(x + 1.0) * std::tgamma(y + 1.0) * std::tgamma(z + 1.0));
+      const auto mass = [&](const auto& p) {
+        return multiplicity * std::pow(p.at("X") / (1.0 - p.at("I")), x) *
+            std::pow(p.at("Y") / (1.0 - p.at("I")), y) * std::pow(p.at("Z") / (1.0 - p.at("I")), z);
+      };
+      TrialData trial{};
+      SampledFaultConfiguration configuration;
+      for (std::size_t index = 0; index < 5; ++index) {
+        configuration[index].second.first.push_back(index);
+        configuration[index].second.second.push_back(labels.at(index < x ? "X" : index < x + y ? "Y" : "Z"));
+      }
+      trial.SetFaultConfiguration(configuration);
+      const double ratio = localization.GetEventLogProbability(noise, target, trial) -
+          localization.GetEventLogProbability(noise, reference, trial);
+      EXPECT_LE(ratio, bound + 1e-10);
+      const double retained = mass(pr) * std::exp(ratio - bound);
+      retainedMass += retained;
+      targetMass += mass(pt);
+      acceptedFailure += retained * ((x + y) % 2);
+      targetFailure += mass(pt) * ((x + y) % 2);
+      if (x == 5) {
+        EXPECT_NEAR(mass(pt), 0.00408784635264452, 1e-10);
+        EXPECT_NEAR(ratio, bound, 1e-10);
+      }
+    }
+  }
+  EXPECT_NEAR(targetMass, 1.0, 1e-12);
+  EXPECT_NEAR(retainedMass, 0.99332892755637, 1e-9);
+  EXPECT_NEAR(acceptedFailure / retainedMass, targetFailure, 1e-12);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Target c/p weights reproduce enumeration for the supported heterogeneous coherent/Pauli circuit.
+////////////////////////////////////////////////////////////
+TEST_F(LocalizationTest, ImportedMixedChannelWeightsMatchTargetEnumeration) {
+  const auto filename = WriteTestNoiseConfigFile("import_mixed_weights.json", R"json({
+    "useTwoQubitChannels":false,"relativePhysicalMetricValues":true,
+    "logicalNoise":{"gates":"ALL","initialization":false,"measurement":false},
+    "physicalNoise":[
+      {"gateType":"X","channel":"Unitary(Z)","channelInfidelity":1},
+      {"gateType":"I","channel":"Depolarizing(Z:1)","channelInfidelity":20}]
+  })json");
+  const double low = std::pow(std::sin(0.05), 2), high = std::pow(std::sin(0.055), 2);
+  Noise noise(filename, {low, high, 3}, DEFAULT_PHYSICAL_METRIC);
+  Encoding encoding("None");
+  const std::unordered_map<std::string, CircuitLayout> layouts = {
+      {"ImportMixed", {{{"X", {{0}}}}, {{"I", {{0}}}}}}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> observables = {
+      {PauliEigenstate{{{0}, {'X', false}}}, {{PauliOperator{false, {{{0}, 'X'}}}, "ImportMixed"}}}};
+  encoding().Initialize(layouts, observables, noise, false, false);
+  auto& localization = noise.localization();
+  localization.Initialize(encoding, noise);
+  const auto references = localization.CalculateNoiseParameters("ImportMixed", noise, encoding, 0.85);
+  ASSERT_EQ(references.size(), 1U);
+  const double reference = references.front();
+  localization.UpdateNoiseParameter(reference, 1);
+  localization.ConstructNoiseMap(encoding, noise);
+  const auto sites = localization.GetEncodedLocalizedSchedule();
+  const auto multipliers = localization.GetEncodedLocalizedMultipliers();
+  ASSERT_EQ(sites.size(), 2U);
+  const auto& labels = GetSerializedFaultOperationLabelIndexMap();
+  for (double target : {low, high}) {
+    std::vector<std::unordered_map<std::string, double>> probabilities, coefficients;
+    double maximum = 0.0;
+    for (std::size_t i = 0; i < sites.size(); ++i) {
+      auto& channel = noise.GetChannel(sites[i].second)();
+      const double value = channel.ResolveChannelInfidelity(target * multipliers[i], 1, noise.GetPhysicalMetric());
+      probabilities.push_back(channel.GetSamplingDistribution(value, 1));
+      coefficients.push_back(channel.GetQuasiDistribution(value, 1));
+      for (const auto& [label, p] : probabilities.back()) {
+        if (label != "I" && p > 0) maximum = std::max(maximum, std::abs(coefficients.back().at(label) / p));
+      }
+    }
+    EXPECT_NEAR(localization.GetTrialWeightDenormalizationFactor(noise, target, 1), maximum, 1e-12);
+    EXPECT_FALSE(localization.CheckLocalizedNormalizedWeightEquality(noise, reference, target, 1e-12));
+    const double pk = (1 - probabilities[0].at("I")) * probabilities[1].at("I") +
+        (1 - probabilities[1].at("I")) * probabilities[0].at("I");
+    double numerator = 0.0, denominator = 0.0, expected = 0.0, oldNumerator = 0.0, oldDenominator = 0.0;
+    std::vector<TrialData> savedTrials;
+    for (std::size_t i = 0; i < sites.size(); ++i) {
+      for (const auto& [label, p] : probabilities[i]) {
+        if (label == "I" || p == 0.0) continue;
+        TrialData trial{};
+        SampledFaultConfiguration configuration;
+        configuration[i].second = {{i}, {labels.at(label)}};
+        trial.SetFaultConfiguration(configuration);
+        const double weight = localization.GetNormalizedTrialWeight(noise, target, trial);
+        EXPECT_NEAR(weight * maximum, coefficients[i].at(label) / p, 1e-12);
+        const double mass = p * probabilities[1 - i].at("I") / pk;
+        const double expectation = 0.5 * (1.0 + GetStabilizerChannelPTMs(1).at(label)(1, 1));
+        numerator += mass * weight * expectation;
+        denominator += mass * weight;
+        expected += mass * coefficients[i].at(label) / p * expectation;
+        const double oldWeight = localization.GetNormalizedTrialWeight(noise, reference, trial);
+        oldNumerator += mass * oldWeight * expectation;
+        oldDenominator += mass * oldWeight;
+        trial.trialWeight = oldWeight;
+        trial.trialExpectation = expectation;
+        savedTrials.push_back(trial);
+      }
+    }
+    std::stringstream stream(std::ios::in | std::ios::out | std::ios::binary);
+    WriteCompressedTrialDataBatch(stream, savedTrials);
+    stream.seekg(0);
+    std::vector<TrialData> restored;
+    ASSERT_TRUE(ReadCompressedTrialDataBatch(stream, restored));
+    std::vector<double> referenceWeights, expectations, referenceLogs, targetLogs, targetWeights;
+    std::vector<std::uint8_t> accepted;
+    for (auto& restoredTrial : restored) {
+      std::vector<TrialData> batch = {restoredTrial};
+      AppendImportTrialBatch(batch, true, 2, {reference, target}, reference, localization, noise,
+          referenceWeights, expectations, accepted, referenceLogs, targetLogs, targetWeights);
+      EXPECT_TRUE(batch.empty());
+    }
+    ASSERT_EQ(targetWeights.size(), 2 * savedTrials.size());
+    for (std::size_t row = 0; row < savedTrials.size(); ++row) {
+      EXPECT_DOUBLE_EQ(expectations[row], savedTrials[row].trialExpectation);
+      EXPECT_NEAR(targetWeights[2 * row], savedTrials[row].trialWeight, 1e-12);
+      EXPECT_NEAR(targetWeights[2 * row + 1],
+          localization.GetNormalizedTrialWeight(noise, target, savedTrials[row]), 1e-12);
+    }
+    std::vector<RejectedTrialData> rejected = {{savedTrials.front().trialFaultConfiguration.front(), 0}};
+    AppendImportRejectedConfigurationBatch(rejected, 2, {reference, target}, reference, localization, noise,
+        referenceWeights, expectations, accepted, referenceLogs, targetLogs, targetWeights);
+    EXPECT_EQ(accepted.back(), 0);
+    EXPECT_DOUBLE_EQ(targetWeights[targetWeights.size() - 1], 0.0);
+    EXPECT_DOUBLE_EQ(targetWeights[targetWeights.size() - 2], 0.0);
+    EXPECT_NEAR(numerator * maximum, expected, 1e-12);
+    EXPECT_NEAR(numerator / denominator, expected, 1e-12);
+    EXPECT_GT(std::abs(oldNumerator / oldDenominator - expected), 0.0007);
+    EXPECT_DOUBLE_EQ(std::get<0>(localization.GetNoiseParameter()), reference);
+  }
+  EXPECT_TRUE(localization.CheckLocalizedNormalizedWeightEquality(noise, reference, reference, 1e-12));
+  for (std::size_t k : {0U, 1U, 2U}) {
+    EXPECT_NEAR(localization.GetTrialWeightDenormalizationFactor(noise, reference, k),
+        localization.GetTrialWeightDenormalizationFactor(k), 1e-12);
+  }
 }

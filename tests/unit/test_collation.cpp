@@ -1244,7 +1244,7 @@ TEST_F(CollationTest, NISEndpointRecoveryRetainsMeasuredStatistics) {
   WriteExperimentStatsToFile(referenceDirectory / (std::to_string(endpoint) + "_cumulative_stats.bin"), referenceStats);
   EXPECT_FALSE(std::filesystem::exists(referenceDirectory / (std::to_string(endpoint) + "_data.bin.zst")));
   std::filesystem::create_directories(collatedDirectory);
-  const auto imported = experiment.Import(1e-3, {1e-3}, {1, 2, 3, 4}, "Native", 32, 95.0, false);
+  const auto imported = experiment.Import(1e-3, {1e-3}, {1, 2, 3, 4}, "Native", 32, false);
   auto [faultData, realSeries] = ComputeNISEstimators(imported.at(QuantizeDouble(1e-3)), 95.0);
   const auto [endpointMean, endpointVariance, lowerCI, upperCI] = ComputeNISEstimators(
       referenceStats.totalWeightSum,
@@ -1710,4 +1710,25 @@ TEST_F(CollationTest, CollationRejectsZeroAndHundredPercentConfidence) {
           {"IS", "NIS"},
           "png"),
       std::invalid_argument);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief IS and RIS use target denormalization while the experiment retains reference calibration.
+////////////////////////////////////////////////////////////
+TEST_F(CollationTest, ImportedEstimatorsUseTargetWeightDenormalization) {
+  const double reference = std::pow(std::sin(0.05), 2), target = std::pow(std::sin(0.055), 2);
+  Experiment experiment("Memory(+X|+X)", "Unitary(Z)[GateLevel]", {reference, target, 3},
+      DEFAULT_PHYSICAL_METRIC, "None", {"Native"}, "StabilizerState", false);
+  experiment.UpdateNoiseParameter(reference, 1);
+  const double referenceScale = experiment.GetTrialWeightDenormalizationFactor(1);
+  const double targetScale = experiment.GetTrialWeightDenormalizationFactor(target, 1);
+  EXPECT_GT(std::abs(referenceScale - targetScale), 0.001);
+  ExperimentStats stats;
+  AccumulateExperimentStats(stats, 1.0, 0.5);
+  const std::map<std::size_t, ExperimentStats> strata = {{1, stats}};
+  const auto [is, isValues] = ComputeISEstimators(experiment, target, strata, 95.0);
+  const auto [ris, risValues] = ComputeRISEstimators(experiment, target, strata, 95.0);
+  EXPECT_NEAR(std::get<0>(is.at(1)), targetScale * 0.5, 1e-12);
+  EXPECT_NEAR(std::get<0>(ris.at(1)), targetScale * 0.5, 1e-12);
+  EXPECT_DOUBLE_EQ(experiment.GetTrialWeightDenormalizationFactor(1), referenceScale);
 }
